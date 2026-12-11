@@ -132,3 +132,119 @@ it("tameLinks keeps canonical credential-free http(s) URLs and strips unsafe or 
     expect(el.hasAttribute("rel"), id).toBe(false);
   }
 });
+
+it("keeps finite positive iframe dimensions when DocFrame measures a zero-width container", async () => {
+  const zip = new JSZip();
+  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  zip.file("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file("_rels/.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`);
+  zip.file("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Scaled doc</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>');
+  const data = await zip.generateAsync({ type: "uint8array" });
+  const { FilePreview } = await office.load();
+  if (!FilePreview) throw new Error("missing file preview");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let resizeCb: (() => void) | null = null;
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(data as Uint8Array<ArrayBuffer>)));
+  vi.stubGlobal("Blob", NodeBlob);
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(cb: () => void) { resizeCb = cb; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const file = { name: "Small.docx", path: "/Small.docx", size: data.length, stream: true, is_dir: false, truncated: false };
+    await act(async () => root.render(<FilePreview mid="demo" file={file} onDownload={() => {}} />));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector("iframe")?.getAttribute("srcdoc")).toContain("Scaled doc");
+    });
+    const iframe = host.querySelector("iframe")!;
+    // jsdom clientWidth/clientHeight are 0; ResizeObserver firing at 0x0 must not produce scale(0) or empty/NaN dimensions.
+    await act(async () => { resizeCb?.(); });
+    expect(iframe.style.width).toMatch(/^\d+(\.\d+)?px$/);
+    expect(iframe.style.height).toMatch(/^\d+(\.\d+)?px$/);
+    expect(parseFloat(iframe.style.width)).toBeGreaterThan(0);
+    expect(parseFloat(iframe.style.height)).toBeGreaterThan(0);
+    expect(iframe.style.transform).not.toBe("scale(0)");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows convert error instead of spinning forever when PDF URL signing returns empty", async () => {
+  const { FilePreview } = await office.load();
+  if (!FilePreview) throw new Error("missing file preview");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/file/convert")) {
+      return new Response(JSON.stringify({ path: "/tmp/legacy.pdf" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }));
+  try {
+    // No auth token is set in jsdom, so signURL resolves to "" after /file/convert succeeds.
+    const file = { name: "Legacy.doc", path: "/Legacy.doc", size: 2048, stream: true, is_dir: false, truncated: false };
+    await act(async () => root.render(<FilePreview mid="demo" file={file} onDownload={() => {}} />));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.textContent).toContain(t("office.convert_failed"));
+    });
+    expect(host.textContent).not.toContain(t("office.converting"));
+    expect(host.textContent).toContain(t("office.download"));
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("resets preview mode when file changes from renderable docx to legacy doc without remounting", async () => {
+  const zip = new JSZip();
+  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  zip.file("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file("_rels/.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`);
+  zip.file("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First doc</w:t></w:r></w:p></w:body></w:document>');
+  const data = await zip.generateAsync({ type: "uint8array" });
+  const { FilePreview } = await office.load();
+  if (!FilePreview) throw new Error("missing file preview");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const seenUrls: string[] = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("Blob", NodeBlob);
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    seenUrls.push(url);
+    if (url.includes("/file/convert")) {
+      return new Response(JSON.stringify({ error: "no converter", code: "no_converter" }), {
+        status: 501,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(data as Uint8Array<ArrayBuffer>);
+  }));
+  try {
+    const docx = { name: "First.docx", path: "/First.docx", size: data.length, stream: true, is_dir: false, truncated: false };
+    await act(async () => root.render(<FilePreview mid="demo" file={docx} onDownload={() => {}} />));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector("iframe")?.getAttribute("srcdoc")).toContain("First doc");
+    });
+
+    const doc = { name: "Second.doc", path: "/Second.doc", size: 4096, stream: true, is_dir: false, truncated: false };
+    await act(async () => root.render(<FilePreview mid="demo" file={doc} onDownload={() => {}} />));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(seenUrls.some((u) => u.includes("/file/convert") && u.includes("Second.doc"))).toBe(true);
+    });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

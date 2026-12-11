@@ -35,8 +35,12 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
   const ext = extOf(file.name);
   const renderable = OFFICE_RENDERED.includes(ext) && typeof file.text !== "string";
   const iwork = IWORK.includes(ext) && typeof file.text !== "string";
+  const defaultWant = renderable ? "render" : iwork ? "preview" : "pdf";
+  const fileKey = `${mid}\0${cwd ?? ""}\0${file.path}\0${file.name}\0${defaultWant}`;
   const [state, setState] = useState<State>({ kind: "loading", label: t("office.opening") });
-  const [want, setWant] = useState<"render" | "preview" | "pdf">(renderable ? "render" : iwork ? "preview" : "pdf");
+  const [wantState, setWantState] = useState<{ key: string; want: "render" | "preview" | "pdf" }>({ key: fileKey, want: defaultWant });
+  const want = wantState.key === fileKey ? wantState.want : defaultWant;
+  const setWant = (next: "render" | "preview" | "pdf") => setWantState({ key: fileKey, want: next });
 
   useEffect(() => {
     const ac = new AbortController();
@@ -49,12 +53,12 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
       readZipEntry(rangeReader(mid, file, cwd, ac.signal), file.size, IWORK_PREVIEWS, DOCUMENT_BYTES, ac.signal)
         .then((got) => {
           if (ac.signal.aborted) return;
-          if (!got) return setWant("pdf");
+          if (!got) return setWantState({ key: fileKey, want: "pdf" });
           const pdf = got.name.toLowerCase().endsWith(".pdf");
           url = URL.createObjectURL(new Blob([got.data as Uint8Array<ArrayBuffer>], { type: pdf ? "application/pdf" : got.name.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg" }));
           setState({ kind: "preview", url, pdf });
         })
-        .catch((e) => (isAbort(e) || ac.signal.aborted ? undefined : setWant("pdf")));
+        .catch((e) => (isAbort(e) || ac.signal.aborted ? undefined : setWantState({ key: fileKey, want: "pdf" })));
       return () => {
         ac.abort();
         if (url) URL.revokeObjectURL(url);
@@ -78,12 +82,14 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
       api<{ path: string }>(`/machines/${enc(mid)}/file/convert?path=${enc(file.path)}&cwd=${enc(cwd ?? "")}&to=pdf`, { signal: ac.signal, timeout: pastHub(120_000) })
         .then(async (r) => {
           const signed = await signURL(fileDownloadURL(mid, r.path, "", { inline: true }), { signal: ac.signal });
-          if (!ac.signal.aborted && signed) setState({ kind: "pdf", url: signed });
+          if (ac.signal.aborted) return;
+          if (!signed) throw new Error(t("office.convert_failed"));
+          setState({ kind: "pdf", url: signed });
         })
         .catch((e) => fail(t("office.convert_failed"), e, false));
     }
     return () => ac.abort();
-  }, [mid, cwd, file, ext, want]);
+  }, [mid, cwd, file, ext, want, fileKey]);
 
   const bar = (left: React.ReactNode, right?: React.ReactNode) => (
     <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-line px-3 py-1 text-submeta whitespace-nowrap text-ink-3 tabular-nums">
@@ -182,14 +188,19 @@ function DocFrame({ doc, title }: { doc: Rendered; title: string }) {
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    const measure = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        setSize((prev) => (prev.w === el.clientWidth && prev.h === el.clientHeight ? prev : { w: el.clientWidth, h: el.clientHeight }));
+      }
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
     return () => ro.disconnect();
   }, []);
   const dark = document.documentElement.classList.contains("dark");
-  const natural = doc.width + PAD * 2;
-  const scale = Math.min(1, size.w / natural);
+  const natural = Math.max(1, doc.width + PAD * 2);
+  const scale = size.w > 0 ? Math.min(1, size.w / natural) : 1;
   const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
 <style>:root{--muted:${dark ? "#9aa0a6" : "#5f6368"};color-scheme:${dark ? "dark" : "light"}}html,body{margin:0;background:${dark ? "#161719" : "#eceef1"}}body{padding:${PAD}px}${doc.css}</style>
