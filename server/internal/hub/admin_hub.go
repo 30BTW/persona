@@ -240,9 +240,7 @@ func (h *Hub) adminHubRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
+		_ = http.NewResponseController(w).Flush()
 		go func() {
 			time.Sleep(300 * time.Millisecond) // the answer gets out first
 			h.restartHub()

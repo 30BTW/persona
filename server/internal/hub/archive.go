@@ -140,14 +140,12 @@ func (h *Hub) archiveEntry(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return
 	}
 
-	flusher, _ := w.(http.Flusher)
+	rc := http.NewResponseController(w)
 	if len(first.Data) > 0 {
 		if _, err := w.Write(first.Data); err != nil {
 			return
 		}
-		if flusher != nil {
-			flusher.Flush()
-		}
+		_ = rc.Flush()
 	}
 	if first.EOF {
 		return
@@ -189,9 +187,7 @@ func (h *Hub) archiveEntry(w http.ResponseWriter, r *http.Request, m *Machine) {
 			if _, err := w.Write(chunk.Data); err != nil {
 				return
 			}
-			if flusher != nil {
-				flusher.Flush()
-			}
+			_ = rc.Flush()
 			written += int64(len(chunk.Data))
 		}
 		streamID = chunk.StreamID

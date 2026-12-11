@@ -982,6 +982,32 @@ func TestAdminRestartOnlyWhenSupervised(t *testing.T) {
 	}
 }
 
+func TestAdminRestartFlushesThroughOuterLayers(t *testing.T) {
+	h, _, routes := adminTestHub(t)
+	restarted := make(chan struct{}, 2)
+	h.admin.restart = func() { restarted <- struct{}{} }
+	c := signedIn(t, routes, ip4(192, 168, 1, 21)+":1")
+	t.Setenv("INVOCATION_ID", "abc")
+
+	for _, enc := range []string{"identity", "gzip"} {
+		t.Run(enc, func(t *testing.T) {
+			c.header = http.Header{"Accept-Encoding": []string{enc}}
+			code, _, rec := c.do("POST", "/api/v1/admin/restart", `{}`)
+			if code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", code, rec.Body.String())
+			}
+			if !rec.Flushed {
+				t.Fatalf("admin restart response was not flushed through outerLayers (%s)", enc)
+			}
+			select {
+			case <-restarted:
+			case <-time.After(3 * time.Second):
+				t.Fatal("no restart")
+			}
+		})
+	}
+}
+
 func TestAdminReloadNeedsMasterTokenOverLoopback(t *testing.T) {
 	h, _, mux := adminTestHub(t)
 	_ = os.WriteFile(filepath.Join(h.cfg.dir, "hub.json"), []byte(`{"admin":{"access":"loopback"},"name":"新名字"}`), 0o600)
