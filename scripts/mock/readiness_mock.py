@@ -256,7 +256,7 @@ CODE_ACTIONS = {"no_machine": "add_computer", "machine_pending": "confirm_comput
 START_CODES = tuple(CODE_ACTIONS) + ("node_unreachable", "node_outdated", "assistant_offline")
 # What devices/machine.go call() refuses assistant.send / session.start with on a node from before model config once a model
 # is configured (apierr.Call: 409, the node's words, no action).
-NODE_OUTDATED_ERROR = "这台电脑的 node 还不支持统一模型配置，请更新 node"
+NODE_OUTDATED_ERROR = "更新这台电脑上的 Persona 后，才能使用统一模型配置"
 
 
 def refusal(code, lang, machine_name="", launcher="claude"):

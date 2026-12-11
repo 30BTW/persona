@@ -356,9 +356,9 @@ export function installMock(scenario: string) {
         contributes: { connectors: ["examplecal"] }, permissions: [RUNS, net("calendar.example.com"), keys("API Key")] },
       { market: MA, market_name: "", id: "telegram", name: "Telegram", version: "1.0.0", description: "用你自己的 Telegram 账号收消息（只读）", publisher: "example", tags: ["连接器"], contributes: { connectors: ["telegram"] }, permissions: [RUNS] },
       { market: MB, market_name: "", id: "team-digest", name: "每日摘要", version: "2.3.0", description: "每天早上把收件箱和 Agent 的进展总结成一条消息", publisher: "team", tags: ["摘要", "事件"],
-        contributes: { events: ["digest"] }, permissions: [RUNS, { key: "events", title: "收到 hub 的事件", detail: "收件箱里有新的或更新了的条目；有 Agent 做完了" }] },
+        contributes: { events: ["digest"] }, permissions: [RUNS, { key: "events", title: "收到 Persona 服务器的事件", detail: "收件箱里有新的或更新了的条目；有 Agent 做完了" }] },
       { market: MB, market_name: "", id: "team-windows", name: "Windows 工具", version: "0.2.0", description: "只有 Windows 版的包", publisher: "team", tags: [], contributes: { assistant: ["tools"] }, permissions: [RUNS],
-        problem: "没有这台 hub（linux-amd64）能用的包" },
+        problem: "没有这台 Persona 服务器（linux-amd64）能用的包" },
     ];
     return raw
       .filter((c) => markets.some((m) => m.id === c.market))
@@ -386,7 +386,7 @@ export function installMock(scenario: string) {
     restart,
   });
 
-  const memberHub = () => fail(409, "member_hub", `这台 hub 是组里的成员，设备由中心 hub「${mesh.center.name}」管理：到它的管理界面去`);
+  const memberHub = () => fail(409, "member_hub", `这台 Persona 服务器是组里的成员，设备由中心服务器「${mesh.center.name}」管理：到它的管理界面去`);
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const fail = (status: number, code: string, error = code, extra: Record<string, unknown> = {}) => json({ error, code, ...extra }, status);
   const wait = (ms = 220) => new Promise((r) => setTimeout(r, ms));
@@ -441,12 +441,12 @@ export function installMock(scenario: string) {
               level: "ok",
               item: "候选地址",
               detail:
-                "已读取运行中的 hub 当前发布列表（不代表外部可达）\nhttps://[2001:db8::2]:18662（ipv6，端口 18662，发现时间 2026-11-13T08:00:00Z）\nhttps://192.0.2.10:18662（lan，端口 18662，发现时间 2026-11-13T08:00:00Z）",
+                "已读取运行中的 Persona 服务器当前发布列表（不代表外部可达）\nhttps://[2001:db8::2]:18662（ipv6，端口 18662，发现时间 2026-11-13T08:00:00Z）\nhttps://192.0.2.10:18662（lan，端口 18662，发现时间 2026-11-13T08:00:00Z）",
             },
             { level: "problem", item: "本机 IPv6", detail: "没有可确认稳定的全局 IPv6；请检查运营商 IPv6 和网卡地址" },
             { level: "info", item: "外部可达性", detail: "未验证。本机连自己的地址走环回，不能证明公网可达。" },
           ],
-          next: ["在主机、路由器和光猫上，对公网只放行 hub 的 TCP TLS 端口 18662；明文端口仅限内网或 VPN", "用手机关掉 Wi-Fi，打开 https://hub.example.com:18662/api/v1/health 测一次（不要携带 token）"],
+          next: ["在主机、路由器和光猫上，对公网只放行 Persona 服务器的 TCP TLS 端口 18662；明文端口仅限内网或 VPN", "用手机关掉 Wi-Fi，打开 https://hub.example.com:18662/api/v1/health 测一次（不要携带 token）"],
         });
       case "POST /restart":
         restart = { required: false, reasons: [] };
@@ -909,9 +909,9 @@ export function installMock(scenario: string) {
     const c = /^\/peers\/([^/]+)\/center$/.exec(path);
     if (c && method === "POST") {
       const target = mesh.hubs.find((h) => h.hub_id === decodeURIComponent(c[1]));
-      if (!target) return fail(404, "not_in_group", "这台 hub 不在组里");
+      if (!target) return fail(404, "not_in_group", "这台服务器不在组里");
       await wait(600);
-      if (!target.self && !target.online) return fail(409, "unreachable", "那台 hub 现在连不上");
+      if (!target.self && !target.online) return fail(409, "unreachable", "那台 Persona 服务器现在连不上");
       const centerDown = !mesh.center.online || (scenario === "member-stale" && mesh.term === 5);
       if (centerDown && !body.confirm) return fail(409, "confirm_required", `现在的中心「${mesh.center.name}」连不上`);
       const hubs = mesh.hubs.map((h) => ({ ...h, role: h.hub_id === target.hub_id ? ("center" as const) : ("member" as const) }));

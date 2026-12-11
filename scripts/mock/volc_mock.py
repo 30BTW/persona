@@ -19,8 +19,8 @@ _MODELS = [("volc.seedasr.sauc.duration", "豆包 2.0，按时长计费（默认
 
 FORM = [
     {"name": "meetings", "type": "boolean", "title": "用于会议转录", "default": False,
-     "description": "新会议默认「在 Hub 上转录」，用火山引擎识别。和录音设置里的转录服务是同一个选择。",
-     "confirm": "打开后，新会议默认在 Hub 上转录：录音会实时发给火山引擎识别，纪要写好后 Hub 删除音频。"},
+     "description": "新会议默认「在 Persona 服务器上」转录，用火山引擎识别。和录音设置里的转录服务是同一个选择。",
+     "confirm": "打开后，新会议默认在 Persona 服务器上转录：录音会实时发给火山引擎识别，纪要写好后 Persona 服务器删除音频。"},
     {"name": "read_answers", "type": "boolean", "title": "参与者回答用火山朗读", "default": True,
      "description": "会议设成「参与者」时，用下面的音色念 Persona 的回答；关掉或出错时用手机自带的声音。"},
     {"name": "voice", "type": "string", "title": "音色", "default": _VOICES[0][0], "enum": [{"value": v, "title": t} for v, t in _VOICES]},
@@ -43,7 +43,7 @@ def plugin(runs):
     """The extension's entry in the mock's PLUGINS (runs: the mock's line for a program run on the hub)."""
     return {"id": EXT, "name": "火山语音", "kind": "ui", "status": "disabled", "version": "202611160000", "source": "builtin",
             "enabled": False, "homepage": "https://www.volcengine.com/product/voice-tech",
-            "description": "用你的火山引擎（豆包语音）账号做会议的 Hub 转录，并在会议设成「参与者」时把回答念出来。粘贴 API Key，打开「用于会议转录」就能用。",
+            "description": "用你的火山引擎（豆包语音）账号做会议的 Persona 服务器转写，并在会议设成「参与者」时把回答念出来。粘贴 API Key，打开「用于会议转录」就能用。",
             "contributes": {"transcription": ["volc"], "speech": ["volc"], "ui": ["status"]},
             "form": {"fields": FORM}, "config": {},
             "secrets": [{"name": "key", "title": "API Key", "set": False,
@@ -137,7 +137,7 @@ def page_post(pl, req):
 
 # The hub's speech setup (#23457, docs/extensions/volcengine-speech.md "Recommending it"): GET …/-/speech-setup and
 # POST …/-/speech-setup/meetings, worded as the hub words them in Chinese.
-_NOTE = "会议录音会实时发给火山引擎转写，纪要写好后 hub 删除音频。可以在火山语音的设置里关掉。"
+_NOTE = "会议录音会实时发给火山引擎转写，纪要写好后 Persona 服务器删除音频。可以在火山语音的设置里关掉。"
 
 
 def _offer(keyed):

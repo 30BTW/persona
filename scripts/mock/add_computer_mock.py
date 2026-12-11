@@ -12,7 +12,7 @@ HELP = (
 )
 PENDING_TEXT = "等你在新版 App 或网页里确认这是你的电脑"
 ERRORS = {
-    "tls_required": (409, "hub 还没打开安全连接，电脑接不进来"),
+    "tls_required": (409, "Persona 服务器还没打开安全连接，电脑接不进来"),
     "mesh_member": (409, "这台 hub 是组里的成员，到中心 hub 上添加电脑"),
     "too_many_pending": (429, "已经有 3 台电脑在等确认"),
 }
