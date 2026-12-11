@@ -28,7 +28,7 @@ import (
 //
 //	history/plan-<source>.json     the chats a source lists and the approval (kb_history_plan; kbhistory/plan.go)
 //	history/state/<chat id>.json   how far each chat got (kb.Store.HistoryState)
-//	history/anchors-<source>.json  the owner's messages a searchable source found, by year (kbhistory/anchor.go)
+//	history/anchors-<source>.json  the owner's messages a searchable source found, by year: a snapshot line and append-only progress deltas (kbhistory/anchor.go)
 //	history/status.json            each source's state, last call, slowdown, pause and stop, for kb_history_status
 //	history/run.lock               one import at a time: a file lock and a lease with a heartbeat
 //	history/STOP                   there: nothing is read until a person resumes (kb_history_resume, or deleting it)

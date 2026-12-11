@@ -80,8 +80,10 @@ type historyAnchorKey struct {
 	position string
 }
 
-// historyAnchorsCache is anchors-<source>.json.
+// historyAnchorsCache is anchors-<source>.json. The file starts with one full snapshot line (Format 1), followed by
+// one delta line per save; the runtime fields below are never persisted.
 type historyAnchorsCache struct {
+	Format  int                           `json:"format,omitempty"`
 	Source  string                        `json:"source"`
 	Years   []historyAnchorYear           `json:"years"`
 	Anchors []connectorwire.HistoryAnchor `json:"anchors,omitempty"`
@@ -91,6 +93,22 @@ type historyAnchorsCache struct {
 	UpdatedAt time.Time `json:"updated_at"`
 
 	anchorIndex map[historyAnchorKey]int
+	// savedYears is the year state already present in the file. Comparing the small year/period slice at each save
+	// avoids writing the whole anchor store again.
+	savedYears map[int]historyAnchorYear
+	// pendingAnchors are the merges received since the last successful save, coalesced by chat and position.
+	pendingAnchors     []connectorwire.HistoryAnchor
+	pendingAnchorIndex map[historyAnchorKey]int
+	deltaBytes         int64
+	// compactAfter overrides historyAnchorCompactAfter in tests.
+	compactAfter int64
+	needsCompact bool
+	// Write accounting for the scaling test and operational diagnostics.
+	writeBytes     int64
+	appendBytes    int64
+	fullBytes      int64
+	maxAppendBytes int64
+	fullWrites     int
 }
 
 // since is how far back the gathered years go.
@@ -136,13 +154,13 @@ func historyAnchorsPath(data, source string) string {
 }
 
 func loadHistoryAnchors(data, source string) (*historyAnchorsCache, error) {
-	c := &historyAnchorsCache{Source: source}
-	if _, err := ReadJSONFile(historyAnchorsPath(data, source), c); err != nil {
+	c, err := readHistoryAnchors(historyAnchorsPath(data, source), source)
+	if err != nil {
 		return nil, err
 	}
-	// Older files and overlapping rescans can hold the same hit more than once. Build the key index up front so
-	// every later writer (including keepAnchorHits for an unreadable chat) sees one record per chat and position.
-	c.dedupeAnchors()
+	c.savedYears = cloneHistoryAnchorYears(c.Years)
+	c.pendingAnchors = nil
+	c.pendingAnchorIndex = make(map[historyAnchorKey]int)
 	return c, nil
 }
 
@@ -192,12 +210,25 @@ func (c *historyAnchorsCache) dedupeAnchors() {
 }
 
 // addAnchor appends a new hit or merges its classes into the one already stored. It reports whether a new record
-// was added, which is the only case that raises hit counts.
+// was added, which is the only case that raises hit counts. The incoming merge is also queued for the next delta;
+// replay applies the same merge, so both a new record and new classes on an existing one survive a restart.
 func (c *historyAnchorsCache) addAnchor(a connectorwire.HistoryAnchor) bool {
 	if a.Chat == "" || a.Position == "" {
 		return false
 	}
 	sanitizeHistoryAnchor(&a)
+	if c.anchorIndex == nil {
+		c.dedupeAnchors()
+	}
+	c.queuePendingAnchor(a)
+	return c.mergeAnchor(a)
+}
+
+// mergeAnchor applies one incoming hit without queuing it for another write (journal replay and compaction setup).
+func (c *historyAnchorsCache) mergeAnchor(a connectorwire.HistoryAnchor) bool {
+	if a.Chat == "" || a.Position == "" {
+		return false
+	}
 	if c.anchorIndex == nil {
 		c.dedupeAnchors()
 	}
@@ -211,6 +242,19 @@ func (c *historyAnchorsCache) addAnchor(a connectorwire.HistoryAnchor) bool {
 	return true
 }
 
+func (c *historyAnchorsCache) queuePendingAnchor(a connectorwire.HistoryAnchor) {
+	k := historyAnchorKey{chat: a.Chat, position: a.Position}
+	if c.pendingAnchorIndex == nil {
+		c.pendingAnchorIndex = make(map[historyAnchorKey]int)
+	}
+	if i, ok := c.pendingAnchorIndex[k]; ok {
+		mergeHistoryAnchor(&c.pendingAnchors[i], a)
+		return
+	}
+	c.pendingAnchorIndex[k] = len(c.pendingAnchors)
+	c.pendingAnchors = append(c.pendingAnchors, a)
+}
+
 func historyAnchorAt(a connectorwire.HistoryAnchor) time.Time {
 	if !a.At.IsZero() || a.Message == nil {
 		return a.At
@@ -219,8 +263,7 @@ func historyAnchorAt(a connectorwire.HistoryAnchor) time.Time {
 }
 
 func (d *historyDriver) saveAnchors(ctx context.Context, c *historyAnchorsCache) error {
-	c.UpdatedAt = d.now().UTC()
-	if err := writeJSONFile(historyAnchorsPath(d.data, d.source), c); err != nil {
+	if err := saveHistoryAnchors(d.data, d.source, c, d.now()); err != nil {
 		return failed(ctx, "anchors_save_failed", err)
 	}
 	return nil
