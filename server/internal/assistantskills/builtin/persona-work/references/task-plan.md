@@ -5,7 +5,8 @@ Use `task_plan(tasks, supervisor?, wait_seconds?)` within Persona's approval and
 ## Before planning
 
 - Check machines, existing Agents and the owner's preferences. Use the owner's repository URL or path when given, and resolve `machine` and `cwd` separately from bindings.
-- Main or lead plans, read-only, explicitly requested and preapproved tasks can start immediately. Plans with `owner_step` need Start, unless the `autonomous` orchestration tier starts them with an audit entry. Use the task record to distinguish waiting for Start, queued, running and awaiting review.
+- Main or lead plans, read-only, explicitly requested and preapproved tasks can start immediately. Plans with `owner_step` need Start. Autonomous mode can release eligible money or outward plans with an audit entry. Every irreversible plan requires its own Start. Use the task record to distinguish waiting for Start, queued, running and awaiting review.
+- After a completed read-only inventory, if the owner wants to consider execution, use `task_plan` with `owner_step: irreversible` to propose the cleanup as its own writable task. Put the reviewed targets, execution bounds and effects in the task prompt and the card's brief (`goal`, `done_when`, `out_of_bounds`). Use `ask_user` for facts the owner still needs to supply. For a change to these targets, bounds or effects, withdraw the pending plan with `task_plan_withdraw` and propose a fresh Start card. Respect a dismissal or cancellation.
 
 ## Placement
 
@@ -43,7 +44,7 @@ Use `task_plan(tasks, supervisor?, wait_seconds?)` within Persona's approval and
 - Writable tasks need `done_when` (up to 6 checkable results, shared with the Agent; ignored with `continues`). Read-only tasks need `goal`; a writable task's goal defaults to its title.
 - `out_of_bounds`: optional forbidden actions or areas, one per entry (up to 6).
 - `completion_mode` (new task): `inherit` uses the assistant settings, `draft` is a draft artifact, `ready` is ready for review, `landed` is merged or published, `verified` is confirmed live.
-- `user_requested` is true only when the owner's latest message asked for it. `started_why` saves the reason for a start the owner did not request. `owner_step` is `money`, `outward` (speaking for the owner) or `irreversible` (an irreversible step not yet agreed).
+- `user_requested` is true only when the owner's latest message asked for it. `started_why` saves the reason for a start the owner did not request. `owner_step` is `money`, `outward` (speaking for the owner) or `irreversible` (including deletion).
 - `why`: one line on the machine, directory and model choice.
 - `due`: a date, RFC 3339, or `2h`/`3d`; omit to keep or auto-set. `expect_minutes` overrides the expected minutes (0 or omitted: automatic or 60 minutes).
 - `attachments`: up to 8 absolute paths of chat files (Claude or app); they are copied and mentions updated.

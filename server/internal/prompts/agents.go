@@ -31,6 +31,11 @@ func RenderReadonlyTaskConstraint(language string) string {
 	return render("agents/readonly_task", struct{ Language string }{language})
 }
 
+// RenderIrreversibleTaskConstraint tells the Agent when the plan's approval needs to be renewed.
+func RenderIrreversibleTaskConstraint(language string) string {
+	return render("agents/irreversible_task", struct{ Language string }{language})
+}
+
 type TaskContinuation struct {
 	TodoID   string
 	Readonly bool

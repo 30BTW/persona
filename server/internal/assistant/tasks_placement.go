@@ -324,6 +324,9 @@ func appendDeferredPromptSection(prompt, section string) string {
 // and answers the machine's id and the session's: the machine it reached is the one the agent is linked to (looking it
 // up again after the start could find another, or none). A failed start counts against the launcher there.
 func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (mid, sid string, err error) {
+	if t.OwnerStep == ownerStepIrreversible && !t.OwnerStarted {
+		return "", "", i18n.Err("assistant-tasks.irreversible_plan_owner_start")
+	}
 	shareDel := t.shareDelegation
 	t.shareDelegation = nil
 	if t.startAttempt != nil || t.reconnectReplay {
@@ -711,13 +714,15 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if promptContinues != "" && !slim {
 		prompt += "\n\n" + prompts.RenderTaskContinuation(prompts.TaskContinuation{TodoID: promptContinues, Readonly: t.Readonly})
 	}
+	language := answerLanguage(s.hello(ctx).Locale)
 	if t.Readonly {
-		prompt += "\n\n" + prompts.RenderReadonlyTaskConstraint(answerLanguage(s.hello(ctx).Locale))
+		prompt += "\n\n" + prompts.RenderReadonlyTaskConstraint(language)
+	} else if t.OwnerStep == ownerStepIrreversible {
+		prompt += "\n\n" + prompts.RenderIrreversibleTaskConstraint(language)
 	}
 	if t.planFirst && !slim {
 		prompt += "\n\n" + prompts.RenderPlanFirstTaskConstraint()
 	}
-	language := answerLanguage(s.hello(ctx).Locale)
 	var entry prompts.TaskHandoff // none verified: no to-do
 	if t.TodoID != "" {
 		entryHost, _ := params["host"].(string)

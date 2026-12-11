@@ -1773,9 +1773,14 @@ Table `task_plans`: `id`, `conversation`, `tasks` (JSON: each item's `title`, `n
 
 - MCP tool `task_plan` (assistant only): accepts a task list. From the main conversation or a direction's lead, start directly unless an item has a request gate or an `owner_step`, or the track confirms every hand-off ("A supervisor's own plan starts at once" above). Elsewhere, start directly if every item is read-only, `user_requested` (with `assistant.start_requested_tasks` enabled; not in a direction's lead that a hand-over of the owner's quoted words was sent into, until the owner next writes there), covered by a `tasks.trust` entry (its directory or one above it), or, in a round the hub started for a scheduled task, covered by that scheduled task's own start grant ("A scheduled task's own start grant" below); otherwise save an `open` plan and emit chat activity.
   Return the plan ID and each task's state (text). Automatic dispatch is reported as queued, not as proof of an Agent start. `machine_policy` defaults to `fixed` (including old saved plans); only explicit `flexible` tasks may move off an unhealthy machine. The policy survives storage, card edits and retry. Fixed tasks fail on their own target and can retry there after health recovery.
+- After a read-only inventory, the Assistant can propose requested cleanup with one Start card when the targets, scope
+  and effects are clear. The plan brief shows what the owner is approving. Every plan containing `owner_step: irreversible`
+  waits for the owner's Start, including in autonomous mode. A change to the work or its target needs a new plan and
+  Start. The dispatch instructs the Agent to check the approved scope before acting and report differences to its supervisor.
 - `POST /api/v1/task-plans/{id}/start`: may include user-edited fields. Create a to-do per task (`origin`, `plan_id`), then start its Agent (`startSession` with `todo_id`). An owner API client can set `close_tab_on_accept: true` on a new task in `tasks` (see `docs/assistant/todos.md` "Close a task's tab after acceptance").
   With `remember: true`, record this kind (`machine|<repository or folder>|read-or-edit`, "Start These Directly" above) in `tasks.trust`.
-  With `schedule_grant: true` on a plan a scheduled task's round made, add the same kind to that scheduled task's start grant instead (below). `POST …/dismiss`: do not start.
+  With `schedule_grant: true` on a plan a scheduled task's round made, add the same kind to that scheduled task's start grant (below).
+  Both options are ignored for plans with an irreversible step. `POST …/dismiss` closes an unstarted plan.
 - MCP tool `task_plan_withdraw` (assistant only, #6739): the conversation that put up an `open` plan takes it down with a
   one-sentence `reason`: `dismissed` as `POST …/dismiss` leaves it (the apps are told), with a `task_plan_withdrawn`
   work event (plan, conversation, reason, task titles). Another conversation's plan, a plan not `open`, and an empty

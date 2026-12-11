@@ -140,6 +140,8 @@
   "gateway_quota_unsaved": "Persona 无法保存此任务的账号池等待状态，请重新启动任务。",
   "admission_queued": "排队中，hub 会自动重试：{reason}",
   "admission_queue_supervision": "所选电脑已多次拒绝启动此任务。任务仍在排队，会自动重试。{reason}",
+  "irreversible_plan_owner_start": "请在计划卡片上点击「开始」，确认执行这项不可逆操作。",
+  "irreversible_plan_scope_changed": "修改后的计划需要重新确认。请让助手发一张新的「开始」卡。",
   "request_owner_start": "此请求有前置任务。请在任务计划卡片上批准启动。",
   "request_edit_piece": "请在计划启动前编辑现有待办的请求关系。计划不能更改这些关系。",
   "request_new_plan": "请在同一待办上创建新计划，并在卡片上批准启动。此请求不支持直接继续或重试启动。",

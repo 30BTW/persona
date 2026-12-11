@@ -82,6 +82,37 @@ func TestScheduledRoundStartsTheKindItsOwnerGranted(t *testing.T) {
 	}
 }
 
+func TestInventoryCleanupApprovalCannotBeRemembered(t *testing.T) {
+	g := newGrantFixture(t)
+	machine, session := g.round("deps", nil)
+	id, out := g.plan(machine, session, "/wt/app/deps-1", map[string]any{
+		"owner_step": "irreversible",
+		"title":      "Remove sample cache entries",
+		"prompt":     "Remove only cache-a and cache-b. Their contents cannot be recovered.",
+	})
+	if !waitsForStart(out) || id == "" {
+		t.Fatalf("the cleanup did not wait for approval: %s", out)
+	}
+	e := &todoEnv{t: t, s: g.s}
+	path := "/api/v1/task-plans/" + id
+	var card struct{ Plan TaskPlan }
+	if err := json.Unmarshal(e.must("GET", path, "").Body.Bytes(), &card); err != nil {
+		t.Fatal(err)
+	}
+	if card.Plan.Tasks[0].Schedule != "" {
+		t.Fatalf("the pending cleanup card offers a future schedule grant: %+v", card.Plan.Tasks[0])
+	}
+	e.must("POST", path+"/start", `{"remember":true,"schedule_grant":true}`)
+	waitFor(t, "the approved cleanup", func() bool { return fakeStarts(g.f) == 1 })
+	if kinds := storedTrust(t, g.s.store().(*profileTaskStore).memStore); len(kinds) != 0 {
+		t.Fatalf("an irreversible approval remembered a general rule: %v", kinds)
+	}
+	task, _ := taskByID(g.s, "deps")
+	if task.LiveGrant() != nil {
+		t.Fatalf("an irreversible approval remembered a schedule rule: %+v", task.StartGrant)
+	}
+}
+
 // With the work guide on, a granted round gets its planning steps inline. File reads
 // or a native skill call still require the owner's Start, even for a covered kind.
 func TestWorkGuideScheduledGrant(t *testing.T) {

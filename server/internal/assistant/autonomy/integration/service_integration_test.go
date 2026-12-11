@@ -1282,6 +1282,22 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		}
 	})
 
+	t.Run("mixed_plan_requires_start_for_irreversible_work", func(t *testing.T) {
+		svc, _, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
+		res := svc.Tool(ctx, assistant.ToolCall{
+			Name: "task_plan", MachineID: "server", SessionID: "main-sess",
+			Arguments: json.RawMessage(`{"tasks":[
+				{"title":"Share status","prompt":"Share the sample status","role":"worker",
+				 "machine":"server","cwd":"/example/work","done_when":["Status shared"],"owner_step":"outward"},
+				{"title":"Clean sample cache","prompt":"Remove only cache-a. Its contents cannot be recovered.","role":"worker",
+				 "machine":"server","cwd":"/example/work","done_when":["Only cache-a removed"],"owner_step":"irreversible"}
+			]}`),
+		})
+		if res.IsError || !strings.Contains(toolResultText(res), "needs the user's Start on its card") {
+			t.Fatalf("the irreversible step was masked by the earlier outward step: %+v", res)
+		}
+	})
+
 	t.Run("real_call_chain_external_data_taint_clear_and_store_fail_closed", func(t *testing.T) {
 		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
 		now := time.Now().UTC()

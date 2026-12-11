@@ -95,10 +95,23 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			}
 		}()
 	}
+	irreversible := planOwnerStep(p.Tasks) == ownerStepIrreversible
+	if irreversible {
+		if !ownerStarts(ctx) {
+			return nil, planInvalid{i18n.Err("assistant-tasks.irreversible_plan_owner_start")}
+		}
+		if len(edits) > len(p.Tasks) {
+			return nil, planInvalid{i18n.Err("assistant-tasks.irreversible_plan_scope_changed")}
+		}
+	}
 	supervisors := make([]string, len(p.Tasks))
-	for i := range p.Tasks {
-		if i < len(edits) {
-			applyPlanEdit(&p.Tasks[i], edits[i])
+	for i := range min(len(edits), len(p.Tasks)) {
+		edit := edits[i]
+		task := &p.Tasks[i]
+		before := *task
+		applyPlanEdit(task, edit)
+		if before.OwnerStep == ownerStepIrreversible && irreversibleScopeChanged(before, *task, edit) {
+			return nil, planInvalid{i18n.Err("assistant-tasks.irreversible_plan_scope_changed")}
 		}
 	}
 	if settled, settledPlan, ovErr := s.resolvePlanStartOverlaps(ctx, p, from, retryVersion, opts); ovErr != nil {
@@ -282,6 +295,9 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		p.Tasks[i].OwnerStarted = ownerStarts(ctx)
 		// Remembered by startTaskAgent once admission fixed the folder that runs: its repository is the kind, never
 		// the one the plan was made from when the workspace is in another (#8259).
+		if irreversible {
+			continue
+		}
 		p.Tasks[i].rememberKind = remember
 		if schedule.ScheduleGrants(ctx) && ownerStarts(ctx) && p.Tasks[i].Schedule != "" && !p.Tasks[i].Readonly && !s.selfPolicy(ctx, p.Conversation).ConfirmOutbound {
 			p.Tasks[i].grantSchedule = p.Tasks[i].Schedule // added once admission fixed the folder (startTaskAgent)

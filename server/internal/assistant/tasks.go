@@ -143,9 +143,8 @@ type PlanTask struct {
 	// assistant.start_requested_tasks on it starts without the card's "Start".
 	UserRequested          bool `json:"user_requested,omitempty"`
 	OwnerRequestedVerified bool `json:"owner_requested_verified,omitempty"`
-	// OwnerStep: the task spends money (money), speaks outward as the owner (outward) or takes an irreversible step
-	// they have not agreed to (irreversible), as the planner says; "" for none. Any of them keeps the plan waiting for
-	// the owner's Start even when its supervisor releases it (task_plan, decision rights).
+	// OwnerStep declares spending (money), speaking as the owner (outward), or irreversible work (irreversible).
+	// Irreversible plans always wait for the owner's Start. Other steps can be released by the autonomous policy.
 	OwnerStep string `json:"owner_step,omitempty"`
 	Why       string `json:"why,omitempty"`
 	// OwnerStarted: the owner tapped Start on the plan's card (POST …/start), as against the hub starting it without

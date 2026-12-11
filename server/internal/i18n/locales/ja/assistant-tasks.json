@@ -140,6 +140,8 @@
   "gateway_quota_unsaved": "Persona はこのタスクのアカウントプール待機状態を保存できませんでした。タスクの開始をやり直してください。",
   "admission_queued": "順番待ちです。hub が自動で再試行します：{reason}",
   "admission_queue_supervision": "選択したコンピューターで、このタスクの起動が繰り返し拒否されました。タスクは待機中で、自動で再試行します。{reason}",
+  "irreversible_plan_owner_start": "この操作は元に戻せません。計画カードの「開始」で承認してください。",
+  "irreversible_plan_scope_changed": "変更した計画には新しい「開始」カードが必要です。アシスタントに変更後の計画を提示するよう依頼してください。",
   "request_owner_start": "この依頼には前提タスクがあります。タスク計画カードで開始を承認してください。",
   "request_edit_piece": "開始を計画する前に、既存の To-do の依頼リンクを編集してください。計画からは変更できません。",
   "request_new_plan": "この To-do で新しい計画を作成し、カードで開始を承認してください。この依頼は直接の続行や起動の再試行に対応していません。",

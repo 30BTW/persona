@@ -11,11 +11,10 @@ var tierConfirmClauses = []string{
 	"写操作会在手机上让用户确认。",
 	"发信前会在手机上确认）",
 	"改动须手机确认；",
-	"需要用户确认或做选择时用 `ask_user`：",
-	"已有明确授权就继续，缺少授权时用它确认。",
+	"需要用户澄清或作出没有专用流程的决定时，用 `ask_user`。",
 	"模型推断、无人值守或跨轮弹确认卡；",
 	"先查证、起草，再请用户确认。",
-	"填 `owner_step`（money/outward/irreversible），等用户点「开始」。",
+	"填 `owner_step`（money/outward），等用户点「开始」。",
 }
 
 // Text only the autonomous tier renders.
@@ -24,10 +23,10 @@ var tierAutonomousClauses = []string{
 	"非密写操作由全托管闸门免卡执行并记审计",
 	"全托管下发信免卡执行并记审计",
 	"全托管下非敏感改动免卡执行并记审计",
-	"全托管下日常决定自己拍板",
+	"全托管下只为物理解锁、登录或仅用户知道的信息用 `ask_user`。",
 	"由全托管闸门免卡建并记审计",
 	"再自行办结并汇报结果。",
-	"全托管下由 Persona 免卡开工并记审计。",
+	"全托管下按策略开工并记审计。",
 }
 
 func tierClaudeMD(tier, lang string, workGuide bool) string {
@@ -92,7 +91,8 @@ func TestTierClaudeMDAutonomousDropsConflictingConfirmations(t *testing.T) {
 			}
 			// The hard limits stay.
 			for _, want := range []string{"physical passwords/unlocks/logins/2FA", "privacy-space outbound",
-				"escalation to `autonomous`", "someone else's PR", "external data", "personal_unlock", "only_owner_knows"} {
+				"escalation to `autonomous`", "someone else's PR", "external data", "personal_unlock", "only_owner_knows",
+				"Require explicit approval for deletion and irreversible plans."} {
 				if !strings.Contains(got, want) {
 					t.Errorf("autonomous lang=%q workGuide=%v lost the hard limit %q", lang, workGuide, want)
 				}

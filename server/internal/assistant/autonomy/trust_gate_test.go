@@ -529,6 +529,9 @@ func TestEvaluateTaskPlanParkWatchAndRoutineCheck(t *testing.T) {
 	if dec := EvaluateTaskPlan(trustedLeader, false, "outward", false); !dec.Allowed() || dec.Target() != "task_plan:outward" {
 		t.Fatalf("outward owner_step task_plan must be allowed under PR-3 autonomous: %+v", dec)
 	}
+	if dec := EvaluateTaskPlan(trustedLeader, false, "irreversible", false); dec.Allowed() {
+		t.Fatal("an irreversible plan needs the owner's Start even in autonomous mode")
+	}
 	if dec := EvaluateTaskPlan(trustedLeader, true, "outward", false); dec.Allowed() {
 		t.Fatal("privacy-space confirmsOutbound must still block outward owner_step task_plan")
 	}

@@ -140,6 +140,8 @@
   "gateway_quota_unsaved": "Persona could not save this task's wait for the account pool. Try starting the task again.",
   "admission_queued": "Queued, the hub will retry automatically: {reason}",
   "admission_queue_supervision": "The selected computer has repeatedly refused to start this task. It is still queued and will retry automatically. {reason}",
+  "irreversible_plan_owner_start": "Approve this irreversible task using its Start card.",
+  "irreversible_plan_scope_changed": "These changes need a new Start card. Ask the Assistant to show the updated plan.",
   "request_owner_start": "This request has prerequisites. Approve the start on its task plan card.",
   "request_edit_piece": "Edit the existing to-do's request links before planning its start. The plan cannot change them.",
   "request_new_plan": "Make a new plan on this to-do and approve its start on the card. This request does not support continuing or retrying a launch directly.",

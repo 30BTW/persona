@@ -118,6 +118,7 @@ func TestTaskLeaderTaskPlanCallEnforcement(t *testing.T) {
 	refused("a call with no session", call("", workerArgs(nil)), "unknown tool task_plan")
 	refused("a leader taking another todo", call("s1", workerArgs(map[string]any{"todo_id": other.ID})), "todo_id")
 	refused("a leader making a leader", call("s1", workerArgs(map[string]any{"role": "leader"})), "role")
+	refused("a leader delegating an irreversible step", call("s1", workerArgs(map[string]any{"owner_step": "irreversible"})), "owner_step")
 	refused("a leader attaching files", call("s1", workerArgs(map[string]any{"attachments": []string{"/tmp/a.png"}})), "attachments")
 	if got := len(todosOpenedBy(s, "box/s1")); got != 0 {
 		t.Fatalf("refused calls opened %d todos", got)
