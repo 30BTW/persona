@@ -14,8 +14,9 @@ export GOFLAGS
 # function is shared by compile, build and all so the two lanes cannot drift. `compile` exits before Postgres and the
 # test shards; it is NOT a substitute for `build`'s build-tag, tunnel, core-only, module-omission, schema/SDK and
 # sample-extension steps, or for any test, privacy, guard or ratchet acceptance (docs/operations/testing.md).
-# CI_VET_SECONDS: the two vet steps' budget (600 s unless set). CI's compile-only job sets 1800: on a hosted runner
-# with no cache a whole-tree go vet took 576 s or more (three of four runs of 2026-12-09 stopped at 600 s).
+# CI_VET_SECONDS: the two vet steps' budget (600 s unless set). With no cache on a hosted runner, Server vet took
+# 248-373 s and Windows node build and vet 256-387 s in three runs of 2026-12-10 (#28437); before #28554 a cold vet
+# took 576 s or more and the compile-only job had 1800 s (#28111).
 compile_steps() {
   local vet_seconds="${CI_VET_SECONDS:-600}"
   ci_run 'Go formatting' 120 python3 scripts/ci/gofmt.py server sdk/go

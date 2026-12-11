@@ -143,7 +143,6 @@ jobs:
     env:
       CI_SERVER_SHARD: ${{ matrix.shard }}
       CI_SERVER_TESTS: '0'
-      CI_VET_SECONDS: '1800'
     steps:
       - uses: actions/checkout@v4
         with:
