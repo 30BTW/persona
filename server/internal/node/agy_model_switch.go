@@ -118,7 +118,7 @@ func (n *Node) agyCatalogFor(launcher, model string) (agyCatalogEntry, bool) {
 				return entry, true
 			}
 		}
-		if name != agyAgent && n.runtimes != nil {
+		if n.runtimes != nil {
 			if res, ok := launcherModelsOf(n.runtimes.launcherRuntime(name), name); ok && (res.Agent == "" || res.Agent == agyAgent) && len(res.Models) > 0 {
 				if entry, found := lookupAgyCatalogEntry(res.Models, model); found {
 					return entry, true
@@ -185,6 +185,47 @@ func (n *Node) agyCatalogModels(launcher string) []proto.AgentModel {
 	return nil
 }
 
+func agyCatalogVariantGroup(catalog []proto.AgentModel, base string) map[string]string {
+	variants := map[string]string{}
+	for _, row := range catalog {
+		id := strings.TrimSpace(row.ID)
+		if row.Custom || id == "" || proto.IsOrchestratorModelID(id) {
+			continue
+		}
+		idCore := proto.TrimModelWindow(id)
+		lvl := agyModelEffort(idCore)
+		if lvl == "" {
+			continue
+		}
+		if rb := trimAgyEffortSuffix(idCore); rb != "" && strings.EqualFold(rb, base) {
+			if _, exists := variants[lvl]; !exists {
+				variants[lvl] = id
+			}
+		}
+	}
+	return variants
+}
+
+func agyCatalogHasModel(catalog []proto.AgentModel, modelCore string) bool {
+	for _, row := range catalog {
+		id := strings.TrimSpace(row.ID)
+		if id == "" {
+			continue
+		}
+		if strings.EqualFold(proto.TrimModelWindow(id), modelCore) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendAgyModelWindow(target, window string) string {
+	if window != "" && !strings.HasSuffix(strings.ToLower(target), proto.OneMillionSuffix) {
+		return target + window
+	}
+	return target
+}
+
 // agyRuntimeModelEffort folds an explicit effort into the concrete Antigravity sibling variant model ID before
 // forwarding options to the ACP runtime, preventing misaligned (model="...-medium", effort="xhigh") dispatches.
 func (n *Node) agyRuntimeModelEffort(launcher, model, effort string) (string, string) {
@@ -207,23 +248,7 @@ func (n *Node) agyRuntimeModelEffort(launcher, model, effort string) (string, st
 		}
 	}
 	if catalog := n.agyCatalogModels(launcher); len(catalog) > 0 {
-		variants := map[string]string{}
-		for _, row := range catalog {
-			id := strings.TrimSpace(row.ID)
-			if row.Custom || id == "" || proto.IsOrchestratorModelID(id) {
-				continue
-			}
-			idCore := proto.TrimModelWindow(id)
-			lvl := agyModelEffort(idCore)
-			if lvl == "" {
-				continue
-			}
-			if rb := trimAgyEffortSuffix(idCore); rb != "" && strings.EqualFold(rb, base) {
-				if _, exists := variants[lvl]; !exists {
-					variants[lvl] = id
-				}
-			}
-		}
+		variants := agyCatalogVariantGroup(catalog, base)
 		isVariantGroup := len(variants) > 1 || (!hasSuffix && len(variants) >= 1)
 		if !isVariantGroup {
 			return model, effort
@@ -232,10 +257,7 @@ func (n *Node) agyRuntimeModelEffort(launcher, model, effort string) (string, st
 		if !ok {
 			return model, effort
 		}
-		if window != "" && !strings.HasSuffix(strings.ToLower(target), proto.OneMillionSuffix) {
-			target += window
-		}
-		return target, ""
+		return appendAgyModelWindow(target, window), ""
 	}
 	if hasSuffix {
 		return resolvedSuffix, ""
@@ -696,7 +718,7 @@ func (n *Node) setAgyPaneModes(ctx context.Context, id string, a host.Agent, mod
 		active := cmp.Or(model, curModel)
 		nextModel, effortModel := "", active
 		if active != "" {
-			if variant := agyEffortModel(active, effort); variant != active {
+			if variant, _ := n.agyRuntimeModelEffort(launcher, active, effort); variant != active {
 				nextModel = variant
 				effortModel = variant
 			}
