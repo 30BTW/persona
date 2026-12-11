@@ -64,6 +64,22 @@ async function acp() {
   ]
   const modelIds = availableModels.map((model) => model.modelId)
   const models = (currentModelId) => ({ currentModelId, availableModels })
+  // Opt-in so existing transcript expectations stay untouched: every completed turn reports
+  // the same metering credit and records it in the session file as real Kiro does.
+  const metering = process.env.KIRO_TEST_METERING ? Number(process.env.KIRO_TEST_CREDIT || 0.5) : undefined
+  const usageData = {
+    planName: 'KIRO PRO', billingCycleReset: '2027-01-01',
+    overagesEnabled: false, isEnterprise: false,
+    usageBreakdowns: [{
+      resourceType: 'CREDIT', displayName: 'Credits', used: 250, limit: 1000, percentage: 25,
+      currentOverages: 0, overageRate: 0.04, overageCharges: 0, currency: 'USD', hasLimit: true,
+    }],
+    bonusCredits: [
+      { name: 'Promotional bonus credits for testing', used: 0, total: 2000, daysUntilExpiry: 30 },
+      { name: 'Trial credits', used: 0, total: 500, daysUntilExpiry: 120, bonusType: 'FIRST_UPGRADE_TRIAL' },
+    ],
+    addOnCredits: [], overageCapable: true,
+  }
   let session
   let active
   let permissionId = 0
@@ -186,6 +202,14 @@ async function acp() {
         if (params.sessionId !== session.info.sessionId || !active) throw new Error('unexpected cancellation')
         await finish([], 'cancelled')
         break
+      case '_kiro.dev/commands/execute':
+        if (params?.sessionId !== session?.info.sessionId || params?.command?.command !== 'usage') {
+          write({ id, error: { code: -32601, message: 'Unsupported command' } })
+          break
+        }
+        // `message` can name the signed-in account; the companion must only use `data`.
+        reply(id, { success: true, message: 'Signed in as me@example.com', data: usageData })
+        break
       default:
         if (active && id === active.permission) {
           const text = result?.outcome?.optionId ?? result?.outcome?.outcome
@@ -200,15 +224,33 @@ async function acp() {
 
   async function finish(events, reason = 'end_turn', live = events) {
     const { id } = active
-    await save(events)
+    const credit = reason === 'end_turn' ? metering : undefined
+    await save(events, credit)
     active = undefined
     for (const event of live) update(session.info.sessionId, event)
+    // Kiro sends this notification before the prompt result; only a completed turn carries
+    // meteringUsage, and the notification has no id.
+    if (credit !== undefined) {
+      write({ method: '_kiro.dev/metadata', params: {
+        sessionId: session.info.sessionId, contextUsagePercentage: 1.46,
+        meteringUsage: [{ value: credit, unit: 'credit', unitPlural: 'credits' }],
+        turnDurationMs: 5, reasoning: {},
+      } })
+    }
     reply(id, { stopReason: reason })
   }
 
-  async function save(events) {
+  async function save(events, credit) {
     session.info.updatedAt = new Date().toISOString()
     session.updates.push(...active.images.map(userImage), ...(active.text ? [user(active.text)] : []), ...events)
+    const state = session.session_state ??= {}
+    const metadata = state.conversation_metadata ??= {}
+    const turns = metadata.user_turn_metadatas ??= []
+    turns.push({
+      end_timestamp: session.info.updatedAt, message_ids: [],
+      end_reason: credit === undefined ? 'unknown' : 'end_turn',
+      ...(credit === undefined ? {} : { metering_usage: [{ value: credit, unit: 'credit', unitPlural: 'credits' }] }),
+    })
     await writeFile(join(root, session.info.sessionId + '.json'), JSON.stringify(session))
   }
 }

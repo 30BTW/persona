@@ -58,6 +58,9 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 - Interrupt an active turn. Persona waits for the ACP prompt to settle before confirming. Each working
   conversation has its own ACP process. An idle saved conversation releases its process and can be loaded
   again.
+- Each completed turn ends with Kiro's own credit line (turn and session credits). Reopening a conversation
+  restores those lines from Kiro's session file, and the companion reports Kiro's subscription usage windows
+  to the node while a worker is live. Reading usage never starts a worker.
 
 ## Limits
 
