@@ -71,5 +71,8 @@
   "inspector_flag_INJ": "表示可能な挿入コンテキスト。キャッシュ状態は不明",
   "inspector_flag_RW+": "読み込み済みの会話テキストとツール出力",
   "inspector_size": "約 {tokens} トークン",
-  "inspector_unmeasured": "未測定"
+  "inspector_unmeasured": "未測定",
+  "inspector_label_R--": "システム",
+  "inspector_label_INJ": "追加情報",
+  "inspector_label_RW+": "会話"
 }

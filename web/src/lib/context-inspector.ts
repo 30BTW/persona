@@ -190,11 +190,11 @@ export function buildContextInspector(items: readonly Item[], reported?: Session
   const occupiedTokens = buckets.reduce((n, b) => n + b.tokens, 0);
   const capacity = typeof window === "number" && Number.isFinite(window) && window > 0 ? window : 0;
   const totalTokens = reported?.totalTokens || (capacity ? Math.max(capacity, occupiedTokens) : 0);
-  const freeTokens = reported?.freeTokens ?? (capacity ? Math.max(0, capacity - occupiedTokens) : null);
+  const freeTokens = reported?.freeTokens ?? null;
   const categories = buckets.map(b => ({ key: b.key, tokens: b.tokens, windowShare: totalTokens ? 100 * b.tokens / totalTokens : 0, usedShare: occupiedTokens ? 100 * b.tokens / occupiedTokens : 0 }));
   const breakdown: InspectorBreakdown = {
     source: "estimated", segments: categories, occupiedTokens, totalTokens,
-    freeTokens, freeShare: reported?.freeShare ?? (freeTokens !== null && totalTokens ? 100 * freeTokens / totalTokens : null),
+    freeTokens, freeShare: reported?.freeShare ?? null,
     autoCompactThreshold: reported?.autoCompactThreshold ?? null, autoCompactShare: reported?.autoCompactShare ?? null,
     topConsumer: categories.reduce<InspectorCategory | null>((best, s) => s.tokens > (best?.tokens ?? 0) ? s : best, null),
   };

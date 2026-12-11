@@ -71,5 +71,8 @@
   "inspector_flag_INJ": "可见的注入上下文；缓存状态未知",
   "inspector_flag_RW+": "已加载的对话文本与工具输出",
   "inspector_size": "约 {tokens} 个 token",
-  "inspector_unmeasured": "未测量"
+  "inspector_unmeasured": "未测量",
+  "inspector_label_R--": "系统",
+  "inspector_label_INJ": "补充上下文",
+  "inspector_label_RW+": "对话"
 }

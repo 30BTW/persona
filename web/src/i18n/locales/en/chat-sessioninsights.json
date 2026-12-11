@@ -71,5 +71,8 @@
   "inspector_flag_INJ": "Visible injected context; cache status unknown",
   "inspector_flag_RW+": "Loaded conversation text and tool output",
   "inspector_size": "~{tokens} tokens",
-  "inspector_unmeasured": "Not measured"
+  "inspector_unmeasured": "Not measured",
+  "inspector_label_R--": "System",
+  "inspector_label_INJ": "Added context",
+  "inspector_label_RW+": "Conversation"
 }

@@ -53,7 +53,9 @@ describe("context inspector projection", () => {
     expect(data.buckets[2].segments).toEqual([]);
     expect(data.top).toEqual([]);
     expect(segmentPreview(data.buckets[0].segments[0])).toEqual({ text: "", truncated: false });
-    expect(buildContextInspector([item("u", "12345678")], null, 100).breakdown.freeTokens).toBe(98);
+    const partial = buildContextInspector([item("u", "12345678")], null, 100);
+    expect(partial.breakdown.freeTokens).toBeNull();
+    expect(partial.breakdown.freeShare).toBeNull();
   });
   it("bounds segment rendering but keeps late large calls and their matching outputs in the totals", () => {
     const messages = Array.from({ length: SEGMENT_LIMIT + 10 }, (_, i) => item("u" + i, "small"));
