@@ -3,6 +3,7 @@ package node
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -922,4 +923,127 @@ func TestCommandGateRuleCacheConcurrentRace(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestCommandGateRulesPathGlobSymlinkedRulePrefix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink layout test")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	realRoot := filepath.Join(base, "real")
+	aliasRoot := filepath.Join(base, "alias")
+	allowedDir := filepath.Join(realRoot, "allowed")
+	prodDir := filepath.Join(realRoot, "prod")
+	outsideDir := filepath.Join(realRoot, "outside")
+	workDir := filepath.Join(realRoot, "work")
+	for _, d := range []string{allowedDir, prodDir, outsideDir, workDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realRoot, aliasRoot); err != nil {
+		t.Fatal(err)
+	}
+	outsideSecret := filepath.Join(outsideDir, "secret")
+	if err := os.WriteFile(outsideSecret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prodRun := filepath.Join(prodDir, "run.sh")
+	if err := os.WriteFile(prodRun, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideSecret, filepath.Join(allowedDir, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "future.cfg"), filepath.Join(allowedDir, "dangling-escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(prodDir, filepath.Join(workDir, "prod-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(prodDir, "new.cfg"), filepath.Join(workDir, "dangling-prod")); err != nil {
+		t.Fatal(err)
+	}
+
+	aliasAllowed := filepath.Join(aliasRoot, "allowed")
+	allowRules := []proto.CommandGateRule{
+		{Name: "allow-alias", PathGlob: filepath.ToSlash(aliasAllowed) + "/**", Action: proto.CommandGateActionAllow},
+	}
+	for _, tc := range []struct {
+		name string
+		cwd  string
+		cmd  string
+	}{
+		{"via_alias_path", aliasAllowed, "mycli status > " + filepath.Join(aliasAllowed, "ok.log")},
+		{"via_canonical_path", allowedDir, "mycli status > " + filepath.Join(allowedDir, "ok.log")},
+	} {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			got, ok := matchCommandGateRules(allowRules, commandGateRuleRequest{
+				rawCommand:     tc.cmd,
+				cwd:            tc.cwd,
+				permissionMode: proto.ModeDefault,
+				allowEligible:  true,
+			})
+			if !ok || got.rule.Name != "allow-alias" || got.action != proto.CommandGateActionAllow {
+				t.Fatalf("cmd=%q (cwd=%q): got (%+v, %v), want allow-alias/allow", tc.cmd, tc.cwd, got, ok)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		cwd  string
+		cmd  string
+	}{
+		{"escape_via_alias", aliasAllowed, "cat " + filepath.Join(aliasAllowed, "escape")},
+		{"escape_via_canonical", allowedDir, "cat " + filepath.Join(allowedDir, "escape")},
+		{"dangling_escape_via_alias", aliasAllowed, "echo x > " + filepath.Join(aliasAllowed, "dangling-escape")},
+		{"outside_direct", aliasAllowed, "cat " + outsideSecret},
+	} {
+		t.Run("allow_escape_blocked/"+tc.name, func(t *testing.T) {
+			if got, ok := matchCommandGateRules(allowRules, commandGateRuleRequest{
+				rawCommand:     tc.cmd,
+				cwd:            tc.cwd,
+				permissionMode: proto.ModeDefault,
+				allowEligible:  true,
+			}); ok {
+				t.Fatalf("symlink escape %q must not match allow rule, got %+v", tc.cmd, got)
+			}
+		})
+	}
+
+	aliasProd := filepath.Join(aliasRoot, "prod")
+	denyRules := []proto.CommandGateRule{
+		{Name: "deny-alias-prod", PathGlob: filepath.ToSlash(aliasProd) + "/**", Action: proto.CommandGateActionDeny, Reason: "Protected."},
+	}
+	for _, tc := range []struct {
+		name string
+		cmd  string
+	}{
+		{"symlink_into_prod", "cat < " + filepath.Join(workDir, "prod-link", "run.sh")},
+		{"canonical_prod_direct", "cat " + prodRun},
+		{"dangling_symlink_into_prod", "echo x > " + filepath.Join(workDir, "dangling-prod")},
+	} {
+		t.Run("deny/"+tc.name, func(t *testing.T) {
+			got, ok := matchCommandGateRules(denyRules, commandGateRuleRequest{
+				rawCommand:     tc.cmd,
+				cwd:            workDir,
+				permissionMode: proto.ModeBypass,
+				allowEligible:  true,
+			})
+			if !ok || got.rule.Name != "deny-alias-prod" || got.action != proto.CommandGateActionDeny {
+				t.Fatalf("cmd=%q: got (%+v, %v), want deny-alias-prod/deny", tc.cmd, got, ok)
+			}
+		})
+	}
+	if got, ok := matchCommandGateRules(denyRules, commandGateRuleRequest{
+		rawCommand:     "cat " + filepath.Join(workDir, "safe.txt"),
+		cwd:            workDir,
+		permissionMode: proto.ModeBypass,
+		allowEligible:  true,
+	}); ok {
+		t.Fatalf("unrelated path should not match deny rule, got %+v", got)
+	}
 }

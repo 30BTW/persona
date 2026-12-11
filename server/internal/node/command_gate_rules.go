@@ -1424,9 +1424,66 @@ func dynamicArgMayEnterPathGlob(sp string) bool {
 	return !strings.Contains(sp, "://")
 }
 
+// resolveGlobPatternPrefix resolves symlinks in the leading static directory prefix
+// of an absolute path_glob (before the first wildcard segment containing *, ?, or [),
+// so symlinked system prefixes (such as macOS /var -> /private/var and /tmp -> /private/tmp)
+// match resolved target paths without relaxing symlink-escape checks.
+func resolveGlobPatternPrefix(pattern string) string {
+	slash := strings.ReplaceAll(pattern, "\\", "/")
+	absUnix := strings.HasPrefix(slash, "/")
+	absWin := len(slash) >= 3 && ((slash[0] >= 'A' && slash[0] <= 'Z') || (slash[0] >= 'a' && slash[0] <= 'z')) && slash[1] == ':' && slash[2] == '/'
+	if !absUnix && !absWin {
+		return ""
+	}
+	parts := strings.Split(slash, "/")
+	staticEnd := 1 // skip leading "" (Unix) or "C:" (Windows)
+	for staticEnd < len(parts) {
+		seg := parts[staticEnd]
+		if seg == "" || seg == "." {
+			staticEnd++
+			continue
+		}
+		if seg == ".." || strings.ContainsAny(seg, "*?[") {
+			break
+		}
+		staticEnd++
+	}
+	staticPrefix := strings.Join(parts[:staticEnd], "/")
+	if staticPrefix == "" || staticPrefix == "/" || (absWin && len(staticPrefix) <= 2) {
+		return ""
+	}
+	resolvedPrefix, ok := resolvePathWithDanglingSymlinks(filepath.FromSlash(staticPrefix))
+	if !ok || resolvedPrefix == "" {
+		return ""
+	}
+	resolvedSlash := strings.TrimRight(filepath.ToSlash(resolvedPrefix), "/")
+	if resolvedSlash == "" {
+		resolvedSlash = "/"
+	}
+	if staticEnd >= len(parts) {
+		if resolvedSlash == slash {
+			return ""
+		}
+		return resolvedSlash
+	}
+	suffix := strings.Join(parts[staticEnd:], "/")
+	var combined string
+	if resolvedSlash == "/" {
+		combined = "/" + suffix
+	} else {
+		combined = resolvedSlash + "/" + suffix
+	}
+	if combined == slash {
+		return ""
+	}
+	return combined
+}
+
 func strictPathMatchesGlob(pattern, target string) bool {
 	clean := filepath.Clean(target)
-	if !proto.MatchCommandGatePathGlob(pattern, clean) {
+	resolvedPat := resolveGlobPatternPrefix(pattern)
+	if !proto.MatchCommandGatePathGlob(pattern, clean) &&
+		(resolvedPat == "" || !proto.MatchCommandGatePathGlob(resolvedPat, clean)) {
 		return false
 	}
 	resolved, ok := resolvePathWithDanglingSymlinks(clean)
@@ -1434,6 +1491,9 @@ func strictPathMatchesGlob(pattern, target string) bool {
 		return false
 	}
 	if resolved != "" && resolved != clean {
+		if resolvedPat != "" {
+			return proto.MatchCommandGatePathGlob(resolvedPat, resolved)
+		}
 		return proto.MatchCommandGatePathGlob(pattern, resolved)
 	}
 	return true
@@ -1441,11 +1501,17 @@ func strictPathMatchesGlob(pattern, target string) bool {
 
 func loosePathMatchesGlob(pattern, target string) bool {
 	clean := filepath.Clean(target)
-	if proto.MatchCommandGatePathGlob(pattern, clean) {
+	resolvedPat := resolveGlobPatternPrefix(pattern)
+	if proto.MatchCommandGatePathGlob(pattern, clean) ||
+		(resolvedPat != "" && proto.MatchCommandGatePathGlob(resolvedPat, clean)) {
 		return true
 	}
 	resolved, ok := resolvePathWithDanglingSymlinks(clean)
-	return ok && resolved != "" && resolved != clean && proto.MatchCommandGatePathGlob(pattern, resolved)
+	if !ok || resolved == "" || resolved == clean {
+		return false
+	}
+	return proto.MatchCommandGatePathGlob(pattern, resolved) ||
+		(resolvedPat != "" && proto.MatchCommandGatePathGlob(resolvedPat, resolved))
 }
 
 // resolvePathThroughExistingAncestors resolves symlinks even when the leaf file does not exist yet
