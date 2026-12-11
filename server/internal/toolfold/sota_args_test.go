@@ -55,6 +55,28 @@ func TestDispatchPlanRejectsInvalidCompactArguments(t *testing.T) {
 	}
 }
 
+func TestCompactScheduleFollowupTags(t *testing.T) {
+	for _, tc := range []struct{ name, raw, want string }{
+		{"tags", `{"at":"1h","prompt":"Check status","tags":["work","daily"]}`, ""},
+		{"empty tags", `{"at":"1h","prompt":"Check status","tags":[]}`, ""},
+		{"omitted tags", `{"at":"1h","prompt":"Check status"}`, ""},
+		{"unknown field", `{"at":"1h","prompt":"Check status","tags":["work"],"unknown":true}`, `does not accept "unknown"`},
+		{"advanced field", `{"at":"1h","prompt":"Check status","tags":["work"],"every":"1h"}`, `does not accept "every"`},
+		{"missing at", `{"prompt":"Check status","tags":["work"]}`, "requires at and prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateCompactCall("schedule_followup", json.RawMessage(tc.raw))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCompactCallsAndAdvancedRoutes(t *testing.T) {
 	for _, tc := range []struct{ name, raw, alternate string }{
 		{"agent_send", `{"machine":"local","session_id":"agent-1","text":"Check status","wait_seconds":10}`, AdvancedSendTool},
