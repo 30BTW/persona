@@ -1,6 +1,6 @@
 {
   "name": "todo_visual",
-  "description": "Refresh your assigned todo's adaptive UI v14 canvas at meaningful progress, blocker, or verification points, not every turn. Before composing the view, call `todo_decisions` and read the current todo fields (including notes, completion and relationships), decisions, blockers, external observations and its exact `material_revision`; pass that token as `expected_hash`. Do not draft from older facts and fetch only a last-second token: if the material or external observations changed, recompose from a fresh read. The server rejects a stale token and you must read again. The server derives the todo, provenance, and source revision; todo_id is only an optional matching assertion. View \u003c=32 KiB, declarative UI v14 only: no html, pages, secrets, image refs, or row/tile controls. summary is mandatory for text_only/legacy; in text_only do not generate, keeping summary/timeline. Returns {todo_id, stale, updated_at} or the real error.",
+  "description": "Refresh your assigned todo's adaptive UI v14 canvas at meaningful progress, blocker, or verification points, not every turn. First call `todo_decisions` and read the current todo fields (notes, completion, relationships), decisions, blockers, external observations and its exact `material_revision`; pass that token as `expected_hash`. Never pair older facts with a last-second token: if material or observations changed, recompose from a fresh read; the server rejects a stale token. The server derives the todo, provenance, and source revision. summary is mandatory for text_only/legacy; in text_only do not generate, keeping summary/timeline. Returns {todo_id, stale, updated_at} or the real error.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -17,16 +17,47 @@
       "expected_hash": {
         "type": "string",
         "minLength": 1,
-        "description": "The exact material_revision from the todo_decisions snapshot used to compose this view; rejects a rendering based on stale material."
+        "description": "The exact material_revision of the todo_decisions read behind this view; a stale one is rejected."
       },
       "view": {
         "type": "object",
-        "description": "A single-canvas declarative UI v14 View, \u003c=32 KiB. No html, pages, secret fields, image refs, or row/tile controls."
+        "description": "UI v14 View, \u003c=32 KiB: top-level sections, no canvas wrapper. Section items are typed components; rows go only in a table. Minimal: {\"sections\":[{\"items\":[{\"type\":\"text\",\"text\":\"Done\"}]}]}. No html, pages, secrets, image refs, or row/tile controls.",
+        "required": [
+          "sections"
+        ],
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "items"
+              ],
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       },
       "summary": {
         "type": "string",
         "minLength": 1,
-        "description": "Current plain-text conclusion and next step, always available in text_only mode."
+        "description": "Current plain-text conclusion and next step; text_only shows it."
       }
     }
   }
