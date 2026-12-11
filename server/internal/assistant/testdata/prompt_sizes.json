@@ -14,7 +14,7 @@
   "assistant_claude_md.full#你能访问的数据（优先用 persona 的 MCP 工具：快、结构化、不用找 token）": 4660,
   "assistant_claude_md.full#做事方式": 4154,
   "assistant_claude_md.full#关于用户（用户在 App 的 设置 › 助手 › 关于我 里写的）": 143,
-  "assistant_claude_md.full#和用户互动": 7186,
+  "assistant_claude_md.full#和用户互动": 7043,
   "assistant_claude_md.lark_cli#head": 1131,
   "assistant_claude_md.lark_cli#主对话和上下文": 440,
   "assistant_claude_md.lark_cli#你能访问的数据（优先用 persona 的 MCP 工具：快、结构化、不用找 token）": 4969,
@@ -171,5 +171,5 @@
   "supervise.review_rework": 555,
   "supervise.rework": 396,
   "supervise.task_goal": 111,
-  "supervision_instructions": 15061
+  "supervision_instructions": 15070
 }
