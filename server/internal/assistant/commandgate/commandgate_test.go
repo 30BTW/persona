@@ -3,6 +3,7 @@ package commandgate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -214,17 +215,21 @@ func TestReadCommandGateCustomRulesFailClosedAndReload(t *testing.T) {
 }
 
 type fakeGateHost struct {
-	file        string
-	invalidated int
-	logs        []string
+	file         string
+	invalidated  int
+	invalidateFn func(context.Context) error
+	logs         []string
 }
 
 func (h *fakeGateHost) ConfigFile() string { return h.file }
 func (h *fakeGateHost) ReadPolicy(file string) (proto.CommandGatePolicy, error) {
 	return readTestPolicy(file)
 }
-func (h *fakeGateHost) InvalidateLark(context.Context) error {
+func (h *fakeGateHost) InvalidateLark(ctx context.Context) error {
 	h.invalidated++
+	if h.invalidateFn != nil {
+		return h.invalidateFn(ctx)
+	}
 	return nil
 }
 func (h *fakeGateHost) Logf(format string, args ...any) { h.logs = append(h.logs, format) }
@@ -278,4 +283,202 @@ func TestComponentSyncCustomRulesAndExecutablesFailClosed(t *testing.T) {
 	if !got.RelaxNonGatedBypassScripts || len(got.Rules) != 2 || len(got.Rules[0].Executables) != 3 || got.Rules[1].Name != "confirm-kube" {
 		t.Fatalf("after valid update: got=%+v", got)
 	}
+}
+
+func TestComponentSyncRetriesInvalidateLarkAfterTransientFailure(t *testing.T) {
+	writeAt := func(t *testing.T, file, raw string, mt time.Time) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainWake := func(c *Component) bool {
+		select {
+		case <-c.wake:
+			return true
+		default:
+			return false
+		}
+	}
+
+	t.Run("command_gate policy retries on next Sync without wake spin", func(t *testing.T) {
+		cfgFile := filepath.Join(t.TempDir(), "manager.json")
+		t0 := time.Now().Add(-10 * time.Second).Truncate(time.Second)
+		writeAt(t, cfgFile, `{"assistant":{"command_gate":{"allow_local_download_paths":false}}}`, t0)
+
+		failNext := true
+		host := &fakeGateHost{
+			file: cfgFile,
+			invalidateFn: func(context.Context) error {
+				if failNext {
+					return errors.New("temporary node rpc failure")
+				}
+				return nil
+			},
+		}
+		comp := New(host)
+		ctx := context.Background()
+
+		// Edit policy -> first Sync fails InvalidateLark.
+		writeAt(t, cfgFile, `{"assistant":{"command_gate":{"allow_local_download_paths":true}}}`, t0.Add(2*time.Second))
+		if comp.Sync(ctx, false) {
+			t.Fatal("Sync reported broadcast success despite InvalidateLark error")
+		}
+		if host.invalidated != 1 {
+			t.Fatalf("invalidated = %d, want 1", host.invalidated)
+		}
+
+		// Repeated Policy() reads on the unchanged file must not spin the wake channel while awaiting retry.
+		drainWake(comp)
+		if !comp.Policy().AllowLocalDownloadPaths {
+			t.Fatal("Policy did not return updated local policy")
+		}
+		if drainWake(comp) {
+			t.Fatal("Policy() spuriously woke reload loop for already-deferred failed broadcast")
+		}
+
+		// A fresh config edit while deferred must still wake the reload loop immediately.
+		writeAt(t, cfgFile, `{"assistant":{"command_gate":{"allow_local_download_paths":true,"relax_non_gated_bypass_scripts":true}}}`, t0.Add(4*time.Second))
+		if !comp.Policy().RelaxNonGatedBypassScripts {
+			t.Fatal("Policy did not reload second edit")
+		}
+		if !drainWake(comp) {
+			t.Fatal("fresh policy edit did not wake reload loop while prior failure was deferred")
+		}
+
+		// Second Sync still fails -> remains pending.
+		if comp.Sync(ctx, false) || host.invalidated != 2 {
+			t.Fatalf("second failing Sync: invalidated=%d", host.invalidated)
+		}
+
+		// Third Sync succeeds -> broadcasts once and settles.
+		failNext = false
+		if !comp.Sync(ctx, false) || host.invalidated != 3 {
+			t.Fatalf("recovery Sync did not retry InvalidateLark: invalidated=%d", host.invalidated)
+		}
+		if comp.Sync(ctx, false) || host.invalidated != 3 {
+			t.Fatalf("settled Sync triggered extra invalidation: invalidated=%d", host.invalidated)
+		}
+	})
+
+	t.Run("write_boundary retries without duplicating sota_tool_surface notification", func(t *testing.T) {
+		cfgFile := filepath.Join(t.TempDir(), "manager.json")
+		t0 := time.Now().Add(-10 * time.Second).Truncate(time.Second)
+		writeAt(t, cfgFile, `{"assistant":{"sota_tool_surface":false,"write_boundary":{"mode":"off"}}}`, t0)
+
+		failNext := true
+		host := &fakeGateHost{
+			file: cfgFile,
+			invalidateFn: func(context.Context) error {
+				if failNext {
+					return errors.New("temporary rpc error")
+				}
+				return nil
+			},
+		}
+		notifications := 0
+		comp := New(host, func() { notifications++ })
+		ctx := context.Background()
+
+		// Change both sota_tool_surface and write_boundary together.
+		writeAt(t, cfgFile, `{"assistant":{"sota_tool_surface":true,"write_boundary":{"mode":"enforce"}}}`, t0.Add(2*time.Second))
+		if !comp.Sync(ctx, false) {
+			t.Fatal("Sync did not report in-process sota_tool_surface notification")
+		}
+		if notifications != 1 || host.invalidated != 1 {
+			t.Fatalf("after first attempt: notifications=%d invalidated=%d, want 1, 1", notifications, host.invalidated)
+		}
+		drainWake(comp)
+		_ = comp.Features()
+		if drainWake(comp) {
+			t.Fatal("Features() spuriously woke reload loop while boundary invalidation retry is deferred")
+		}
+
+		// Retry succeeds: InvalidateLark runs again, but featureChanged is not duplicated.
+		failNext = false
+		if !comp.Sync(ctx, false) {
+			t.Fatal("retry Sync did not report boundary invalidation success")
+		}
+		if notifications != 1 || host.invalidated != 2 {
+			t.Fatalf("after retry: notifications=%d invalidated=%d, want 1, 2", notifications, host.invalidated)
+		}
+		if comp.Sync(ctx, false) || notifications != 1 || host.invalidated != 2 {
+			t.Fatalf("settled Sync: notifications=%d invalidated=%d", notifications, host.invalidated)
+		}
+	})
+
+	t.Run("reverting sota_tool_surface and write_boundary after failed InvalidateLark notifies rollback cleanly", func(t *testing.T) {
+		cfgFile := filepath.Join(t.TempDir(), "manager.json")
+		t0 := time.Now().Add(-10 * time.Second).Truncate(time.Second)
+		writeAt(t, cfgFile, `{"assistant":{"sota_tool_surface":false,"write_boundary":{"mode":"off"}}}`, t0)
+
+		host := &fakeGateHost{
+			file: cfgFile,
+			invalidateFn: func(context.Context) error {
+				return errors.New("temporary rpc error")
+			},
+		}
+		notifications := 0
+		comp := New(host, func() { notifications++ })
+		ctx := context.Background()
+
+		// Enable both; featureChanged runs once, InvalidateLark fails.
+		writeAt(t, cfgFile, `{"assistant":{"sota_tool_surface":true,"write_boundary":{"mode":"enforce"}}}`, t0.Add(2*time.Second))
+		if !comp.Sync(ctx, false) || notifications != 1 || host.invalidated != 1 {
+			t.Fatalf("first Sync: notifications=%d invalidated=%d", notifications, host.invalidated)
+		}
+
+		// Revert both back to initial values before InvalidateLark succeeds.
+		writeAt(t, cfgFile, `{"assistant":{"sota_tool_surface":false,"write_boundary":{"mode":"off"}}}`, t0.Add(4*time.Second))
+		drainWake(comp)
+		_ = comp.Features()
+		if !drainWake(comp) {
+			t.Fatal("reverting sota_tool_surface while boundary retry was pending did not wake reload loop")
+		}
+		// Sync delivers the tool-surface rollback without needing another InvalidateLark (boundary matches broadcasted off).
+		if !comp.Sync(ctx, false) || notifications != 2 || host.invalidated != 1 {
+			t.Fatalf("rollback Sync: notifications=%d invalidated=%d, want 2, 1", notifications, host.invalidated)
+		}
+		if comp.Sync(ctx, false) || notifications != 2 || host.invalidated != 1 {
+			t.Fatalf("settled Sync after rollback: notifications=%d invalidated=%d", notifications, host.invalidated)
+		}
+	})
+
+	t.Run("concurrent policy reload during in-flight InvalidateLark is not lost", func(t *testing.T) {
+		cfgFile := filepath.Join(t.TempDir(), "manager.json")
+		t0 := time.Now().Add(-10 * time.Second).Truncate(time.Second)
+		writeAt(t, cfgFile, `{"assistant":{"command_gate":{"allow_local_download_paths":false}}}`, t0)
+
+		var comp *Component
+		first := true
+		host := &fakeGateHost{
+			file: cfgFile,
+			invalidateFn: func(context.Context) error {
+				if first {
+					first = false
+					// A newer config arrives and is read while InvalidateLark for v1 is still in flight.
+					writeAt(t, cfgFile, `{"assistant":{"command_gate":{"allow_local_download_paths":true,"relax_non_gated_bypass_scripts":true}}}`, t0.Add(4*time.Second))
+					_ = comp.Policy()
+				}
+				return nil
+			},
+		}
+		comp = New(host)
+		ctx := context.Background()
+
+		writeAt(t, cfgFile, `{"assistant":{"command_gate":{"allow_local_download_paths":true}}}`, t0.Add(2*time.Second))
+		if !comp.Sync(ctx, false) || host.invalidated != 1 {
+			t.Fatalf("v1 Sync: invalidated=%d", host.invalidated)
+		}
+		// v2 was loaded while v1's InvalidateLark was running and must still trigger its own invalidation.
+		if !comp.Sync(ctx, false) || host.invalidated != 2 {
+			t.Fatalf("v2 Sync after concurrent reload: invalidated=%d, want 2", host.invalidated)
+		}
+		if comp.Sync(ctx, false) || host.invalidated != 2 {
+			t.Fatalf("settled Sync after v2: invalidated=%d, want 2", host.invalidated)
+		}
+	})
 }

@@ -49,6 +49,8 @@ type Component struct {
 	featureChanged func()
 	wake           chan struct{}
 
+	syncMu sync.Mutex
+
 	mu       sync.Mutex
 	interval time.Duration // 0: defaultReloadInterval
 }
@@ -100,19 +102,44 @@ func (c *Component) Policy() proto.CommandGatePolicy {
 
 // Sync rereads the settings and notifies the consumers of changed policies. A forced read ignores the file metadata.
 func (c *Component) Sync(ctx context.Context, force bool) bool {
+	c.syncMu.Lock()
+	defer c.syncMu.Unlock()
+
 	c.cache.read(c.host.ConfigFile(), force, c.host.ReadPolicy, c.host.Logf)
 	c.features.read(c.host.ConfigFile(), force, ReadFeatures, c.host.Logf)
-	policyChanged := c.cache.takePendingBroadcast()
-	before, after, featuresChanged := c.features.takeBroadcastChange()
-	if featuresChanged && before.ToolSurfaceMode() != after.ToolSurfaceMode() && c.featureChanged != nil {
-		c.featureChanged()
+
+	_, policyAfter, policyPending := c.cache.pendingBroadcast()
+	featBefore, featAfter, featPending := c.features.pendingBroadcast()
+
+	toolSurfaceChanged := featPending && featBefore.ToolSurfaceMode() != featAfter.ToolSurfaceMode()
+	if toolSurfaceChanged {
+		if c.featureChanged != nil {
+			c.featureChanged()
+		}
+		progressed := featBefore
+		progressed.sotaToolSurface = featAfter.sotaToolSurface
+		c.features.commitBroadcast(progressed)
+		featBefore = progressed
 	}
-	boundaryChanged := featuresChanged && !before.Boundary().Equal(after.Boundary())
-	if !policyChanged && !boundaryChanged {
-		return featuresChanged
+	boundaryChanged := featPending && !featBefore.Boundary().Equal(featAfter.Boundary())
+	if !policyPending && !boundaryChanged {
+		return toolSurfaceChanged
 	}
 	if err := c.host.InvalidateLark(ctx); err != nil {
+		if policyPending {
+			c.cache.deferBroadcast(policyAfter)
+		}
+		if boundaryChanged {
+			c.features.deferBroadcast(featAfter)
+		}
 		c.host.Logf("assistant: invalidate command gate policy: %v", err)
+		return toolSurfaceChanged
+	}
+	if policyPending {
+		c.cache.commitBroadcast(policyAfter)
+	}
+	if boundaryChanged {
+		c.features.commitBroadcast(featAfter)
 	}
 	return true
 }
@@ -169,6 +196,15 @@ type policyCache[T cachedPolicy[T]] struct {
 	errSize        int64
 	broadcasted    T
 	broadcastedSet bool
+	deferred       T
+	deferredSet    bool
+}
+
+func (c *policyCache[T]) wakeNeededLocked() bool {
+	if !c.broadcastedSet || c.policy.Equal(c.broadcasted) {
+		return false
+	}
+	return !c.deferredSet || !c.policy.Equal(c.deferred)
 }
 
 func (c *policyCache[T]) read(file string, force bool, readPolicy func(string) (T, error), logf func(string, ...any)) (T, bool) {
@@ -190,7 +226,7 @@ func (c *policyCache[T]) read(file string, force bool, readPolicy func(string) (
 			if !c.broadcastedSet {
 				c.broadcasted, c.broadcastedSet = c.policy.Clone(), true
 			}
-			return c.policy.Clone(), !c.policy.Equal(c.broadcasted)
+			return c.policy.Clone(), c.wakeNeededLocked()
 		}
 		if !c.errSeen {
 			c.errSeen = true
@@ -202,7 +238,7 @@ func (c *policyCache[T]) read(file string, force bool, readPolicy func(string) (
 	}
 	if !force && c.loaded && !c.missing && c.info != nil &&
 		os.SameFile(c.info, info) && c.modTime.Equal(info.ModTime()) && c.size == info.Size() {
-		return c.policy.Clone(), c.broadcastedSet && !c.policy.Equal(c.broadcasted)
+		return c.policy.Clone(), c.wakeNeededLocked()
 	}
 	if !force && c.errSeen && c.errInfo != nil &&
 		os.SameFile(c.errInfo, info) && c.errModTime.Equal(info.ModTime()) && c.errSize == info.Size() {
@@ -225,7 +261,40 @@ func (c *policyCache[T]) read(file string, force bool, readPolicy func(string) (
 	if !c.broadcastedSet {
 		c.broadcasted, c.broadcastedSet = c.policy.Clone(), true
 	}
-	return c.policy.Clone(), !c.policy.Equal(c.broadcasted)
+	return c.policy.Clone(), c.wakeNeededLocked()
+}
+
+func (c *policyCache[T]) pendingBroadcast() (before, after T, pending bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.broadcastedSet {
+		c.broadcasted, c.broadcastedSet = c.policy.Clone(), true
+		return before, after, false
+	}
+	if c.policy.Equal(c.broadcasted) {
+		c.deferredSet = false
+		return before, after, false
+	}
+	return c.broadcasted.Clone(), c.policy.Clone(), true
+}
+
+func (c *policyCache[T]) commitBroadcast(target T) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.broadcasted = target.Clone()
+	c.broadcastedSet = true
+	if c.deferredSet && c.deferred.Equal(target) {
+		c.deferredSet = false
+	}
+}
+
+func (c *policyCache[T]) deferBroadcast(target T) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.policy.Equal(target) {
+		c.deferred = target.Clone()
+		c.deferredSet = true
+	}
 }
 
 func (c *policyCache[T]) takePendingBroadcast() bool {
@@ -245,5 +314,6 @@ func (c *policyCache[T]) takeBroadcastChange() (before, after T, changed bool) {
 	}
 	before, after = c.broadcasted, c.policy.Clone()
 	c.broadcasted = after
+	c.deferredSet = false
 	return before, after, true
 }
