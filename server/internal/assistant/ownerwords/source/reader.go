@@ -18,12 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // owner_messages (#22324): the owner's own messages over a fixed window, from the Persona conversations and every
@@ -45,7 +43,7 @@ const (
 	ownerPageBudget   = 4000 // pages the read of one computer takes at most, across its sessions
 	ownerReadTimeout  = 4 * time.Minute
 	ownerCallTimeout  = 30 * time.Second
-	ownerReaders      = 4 // sessions of one computer read at once; the computers are read side by side
+	ownerReaders      = 4 // pages in flight across the whole fleet
 	ownerCacheTTL     = 10 * time.Minute
 	ownerCacheMax     = 4
 	ownerDefaultLimit = 50
@@ -171,6 +169,9 @@ type ownerScan struct {
 	incomplete []ownerGap // what was read only part of the way: a session not read back to the window's start, a disk search that did not finish
 	at         time.Time  // when the read finished
 	done       chan struct{}
+	cancel     context.CancelFunc
+	limited    bool
+	bytes      int
 }
 
 // ownerGap is one entry of unread or incomplete: the computer it is about and the words a result gives it.
@@ -214,9 +215,12 @@ type Host interface {
 // Reader answers owner_messages over its host, keeping the last few reads so the pages of one answer come from one
 // read. The zero Reader is not one: New makes it.
 type Reader struct {
-	host  Host
-	mu    sync.Mutex
-	scans map[ownerScanKey]*ownerScan
+	host   Host
+	mu     sync.Mutex
+	scans  map[ownerScanKey]*ownerScan
+	timer  *time.Timer
+	closed bool
+	reads  sync.WaitGroup
 }
 
 // New is a Reader over h.
@@ -365,52 +369,6 @@ func (r *Reader) targets(ctx context.Context, from time.Time) []ownerTarget {
 	return out
 }
 
-// scanCached is the read of key: the one kept, or a new one when there is none or it is older than ownerCacheTTL
-// (the pages of one answer come from one read; a window still open shows what came since only after that). Calls for
-// the same window share a read going on; it does not stop when a caller gives up, and the next call gets it.
-// targets lists what a new read reads.
-func (r *Reader) scanCached(ctx context.Context, key ownerScanKey, targets func() []ownerTarget) (*ownerScan, error) {
-	r.mu.Lock()
-	sc := r.scans[key]
-	r.mu.Unlock()
-	if sc == nil || sc.stale() {
-		list := targets()
-		r.mu.Lock()
-		if sc = r.scans[key]; sc == nil || sc.stale() {
-			sc = &ownerScan{done: make(chan struct{})}
-			r.keepScan(key, sc)
-			go r.scan(context.WithoutCancel(ctx), key, list, sc)
-		}
-		r.mu.Unlock()
-	}
-	select {
-	case <-sc.done:
-		return sc, nil
-	case <-ctx.Done():
-		return nil, errStillReading
-	}
-}
-
-// keepScan keeps sc as the read of key, dropping the oldest finished read when the book is full. Called with r.mu.
-func (r *Reader) keepScan(key ownerScanKey, sc *ownerScan) {
-	delete(r.scans, key)
-	for len(r.scans) >= ownerCacheMax {
-		var oldest ownerScanKey
-		var at time.Time
-		found := false
-		for k, old := range r.scans {
-			if old.finished() && (!found || old.at.Before(at)) {
-				oldest, at, found = k, old.at, true
-			}
-		}
-		if !found {
-			break // every read kept is still going on
-		}
-		delete(r.scans, oldest)
-	}
-	r.scans[key] = sc
-}
-
 // scan reads key's window over targets into sc, then asks the computers' disks for senders (disk.go), and closes
 // sc.done.
 func (r *Reader) scan(ctx context.Context, key ownerScanKey, targets []ownerTarget, sc *ownerScan) {
@@ -422,11 +380,11 @@ func (r *Reader) scan(ctx context.Context, key ownerScanKey, targets []ownerTarg
 	}
 	read := ownerScanTargets(ctx, targets, key.from, key.until, r.readPage, offline, ownerPageBudget)
 	sc.lines, sc.evidence, sc.unread, sc.incomplete = read.lines, read.evidence, read.unread, read.incomplete
+	sc.limited = read.limited
 	r.diskSenders(ctx, sc)
 	sortGaps(sc.unread)
 	sortGaps(sc.incomplete)
-	sc.at = time.Now()
-	close(sc.done)
+	r.finishScan(key, sc)
 }
 
 // readPage reads one page through the host.
@@ -440,157 +398,6 @@ func (r *Reader) readPage(ctx context.Context, machine, session string, before i
 	var page ownerPage
 	err := r.host.Call(ctx, machine, assistantwire.DeviceSessionItems, params, &page)
 	return page, err
-}
-
-// ownerScanTargets reads every target's lines in [from, until) and tool calls from ownerLookback before it, within
-// ownerReadTimeout: the computers side by side, each a few sessions at once within a budget of its own of pages
-// (ownerPageBudget), so one busy computer does not use up another's read. The targets of an offline computer are not
-// read.
-func ownerScanTargets(ctx context.Context, targets []ownerTarget, from, until time.Time, read ownerReader, offline map[string]string, pages int) *ownerScan {
-	ctx, cancel := context.WithTimeout(ctx, ownerReadTimeout)
-	defer cancel()
-	sc := &ownerScan{}
-	for id, name := range offline {
-		sc.unread = append(sc.unread, ownerGap{machine: id, text: name + ": offline"})
-	}
-	byMachine := map[string][]*ownerTarget{}
-	var machines []string
-	for i := range targets {
-		t := &targets[i]
-		if _, off := offline[t.machine]; off {
-			continue
-		}
-		if _, ok := byMachine[t.machine]; !ok {
-			machines = append(machines, t.machine)
-		}
-		byMachine[t.machine] = append(byMachine[t.machine], t)
-	}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, m := range machines {
-		wg.Go(func() {
-			got := ownerReadMachine(ctx, byMachine[m], from, until, read, pages)
-			mu.Lock()
-			defer mu.Unlock()
-			sc.lines = append(sc.lines, got.lines...)
-			sc.evidence.calls = append(sc.evidence.calls, got.evidence.calls...)
-			sc.unread = append(sc.unread, got.unread...)
-			sc.incomplete = append(sc.incomplete, got.incomplete...)
-		})
-	}
-	wg.Wait()
-	sortGaps(sc.unread)
-	sortGaps(sc.incomplete)
-	sc.evidence.sort()
-	return sc
-}
-
-// ownerReadMachine reads one computer's targets, ownerReaders at once within pages pages. A session not read at all
-// (its read failed, or the budget or the time ran out before it) is unread; one read part of the way is incomplete. A
-// computer none of whose sessions could be read is unread as a whole, not a computer with nothing to say.
-func ownerReadMachine(ctx context.Context, targets []*ownerTarget, from, until time.Time, read ownerReader, pages int) *ownerScan {
-	sc := &ownerScan{}
-	var mu sync.Mutex
-	var budget atomic.Int64
-	budget.Store(int64(pages))
-	failed, skipped := 0, 0
-	work := make(chan *ownerTarget)
-	var wg sync.WaitGroup
-	for range ownerReaders {
-		wg.Go(func() {
-			for t := range work {
-				lines, calls, pages, done, err := ownerReadTarget(ctx, t, from, until, read, &budget)
-				where := t.machineName + " / " + t.title + " (" + t.session + "): "
-				mu.Lock()
-				sc.lines = append(sc.lines, lines...)
-				sc.evidence.calls = append(sc.evidence.calls, calls...)
-				switch {
-				case err != nil && pages == 0:
-					failed++
-					sc.unread = append(sc.unread, ownerGap{machine: t.machine, text: where + err.Error()})
-				case !done && pages == 0:
-					skipped++
-					sc.unread = append(sc.unread, ownerGap{machine: t.machine, text: where + "not read (the read's time or page budget ran out first)"})
-				case err != nil:
-					sc.incomplete = append(sc.incomplete, ownerGap{machine: t.machine, text: where + err.Error()})
-				case !done:
-					sc.incomplete = append(sc.incomplete, ownerGap{machine: t.machine, text: where + "not read back to the window's start (the read's time or page budget ran out)"})
-				}
-				mu.Unlock()
-			}
-		})
-	}
-	for _, t := range targets {
-		work <- t
-	}
-	close(work)
-	wg.Wait()
-	if len(targets) > 0 && failed+skipped == len(targets) {
-		why := "no session could be read"
-		switch {
-		case skipped == 0:
-			why = "every read failed"
-		case failed == 0:
-			why = "not read (the read's time or page budget ran out first)"
-		}
-		sc.unread = []ownerGap{{machine: targets[0].machine, text: targets[0].machineName + ": " + why}}
-	}
-	return sc
-}
-
-// ownerReadTarget reads one target back from its latest page until a page reaches before the lookback: its user
-// lines in the window, and its tool calls from the lookback before it. pages: how many pages it read; done: it read
-// back that far.
-func ownerReadTarget(ctx context.Context, t *ownerTarget, from, until time.Time, read ownerReader, budget *atomic.Int64) (lines []ownerScanned, calls []ownerCall, pages int, done bool, err error) {
-	start := from.Add(-ownerLookback)
-	who := t.machineName + " / " + t.title
-	var ev ownerEvidence
-	before := 0
-	for {
-		if ctx.Err() != nil || budget.Add(-1) < 0 {
-			return lines, ev.calls, pages, false, nil
-		}
-		page, err := read(ctx, t.machine, t.session, before)
-		if err != nil {
-			if ctx.Err() != nil {
-				return lines, ev.calls, pages, false, nil
-			}
-			return lines, ev.calls, pages, false, err
-		}
-		pages++
-		typed := map[int]bool{}
-		for _, pos := range transcript.UserInputPositions(page.Items) {
-			typed[pos.Seq] = true
-		}
-		first, reached := 0, false
-		for _, it := range page.Items {
-			if first == 0 || it.Seq < first {
-				first = it.Seq
-			}
-			if it.TS.IsZero() {
-				continue
-			}
-			if it.TS.Before(start) {
-				reached = true
-				continue
-			}
-			if !it.TS.Before(until) {
-				continue
-			}
-			if it.Kind == proto.KindToolUse {
-				ev.add(it, t.machine, t.session, who)
-				continue
-			}
-			if it.Role == "user" && !it.TS.Before(from) {
-				lines = append(lines, ownerScanned{target: t, line: ownerLine{item: it, machine: t.machine, session: t.session,
-					pane: t.pane, persona: t.persona, typedTurn: typed[it.Seq]}})
-			}
-		}
-		if reached || !page.HasMore || len(page.Items) == 0 || first <= 1 || (before > 0 && first >= before) {
-			return lines, ev.calls, pages, true, nil
-		}
-		before = first
-	}
 }
 
 // sortGaps orders unread or incomplete entries by their words.

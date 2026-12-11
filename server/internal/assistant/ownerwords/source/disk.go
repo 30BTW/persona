@@ -74,7 +74,7 @@ func (r *Reader) diskSenders(ctx context.Context, sc *ownerScan) {
 		if v.skip || (v.source != ownerSourceTyped && v.source != ownerSourceRoute) {
 			continue
 		}
-		if _, ok := sc.evidence.sender(v.words, l.line.item.TS, l.line.machine, l.line.session); ok {
+		if _, ok := sc.evidence.proof(v.words, l.line); ok {
 			continue
 		}
 		q, ok := proto.SenderQueryFor(ownerLineID(l.line), l.line.item.TS, l.line.session, l.line.pane, v.words)

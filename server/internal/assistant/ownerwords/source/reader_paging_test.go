@@ -63,6 +63,7 @@ func TestOwnerMessagesComputersAddUpToTheFleet(t *testing.T) {
 		senders: map[string]func(proto.SendersRequest) (proto.SendersResult, error){"hub": completeSearch, "studio": completeSearch, "mac": completeSearch},
 	}).start(t)
 	r := New(h)
+	t.Cleanup(r.Close)
 	window := map[string]any{"since": "2026-11-10", "until": "2026-12-10"}
 	fleet, _, err := askOwner(t, r, context.Background(), window)
 	if err != nil {
@@ -176,6 +177,7 @@ func TestOwnerMessagesPagesFitAndTheCursorReachesTheEnd(t *testing.T) {
 		senders:  map[string]func(proto.SendersRequest) (proto.SendersResult, error){"mac": completeSearch},
 	}).start(t)
 	r := New(h)
+	t.Cleanup(r.Close)
 	seen := map[string]int{}
 	cursor, pagesRead := "", 0
 	for {
@@ -316,6 +318,7 @@ func TestOwnerMessagesFullGapListsStillFitTheBoundary(t *testing.T) {
 		senders[id] = incomplete
 	}
 	r := New((&fakeHost{owners: true, machines: machines, pages: &ownerPages{items: items}, senders: senders}).start(t))
+	t.Cleanup(r.Close)
 	seen := map[string]int{}
 	cursor, pages := "", 0
 	for {
@@ -367,6 +370,7 @@ func TestOwnerMessagesReadOutlivesTheCaller(t *testing.T) {
 		senders:  map[string]func(proto.SendersRequest) (proto.SendersResult, error){"mac": completeSearch},
 	}).start(t)
 	r := New(h)
+	t.Cleanup(r.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	window := map[string]any{"since": "2026-11-10", "until": "2026-12-10"}

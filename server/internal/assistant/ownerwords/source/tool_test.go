@@ -22,6 +22,7 @@ func TestOwnerMessagesToolIsTheOwnersOnly(t *testing.T) {
 		}},
 	}).start(t)
 	r := New(h)
+	t.Cleanup(r.Close)
 	r.Tool() // a valid seam tool: NewTool raises a defect on a bad name or a nil function
 	run := func() (string, error) {
 		return r.answerOwners(context.Background(), json.RawMessage(`{"since":"2026-11-20T00:00:00Z","until":"2026-11-27T00:00:00Z"}`))

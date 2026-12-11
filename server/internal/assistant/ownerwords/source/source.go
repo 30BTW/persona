@@ -238,7 +238,10 @@ type ownerCall struct {
 }
 
 // ownerEvidence is every tool call read, by time.
-type ownerEvidence struct{ calls []ownerCall }
+type ownerEvidence struct {
+	calls  []ownerCall
+	proofs map[string]ownerCall
+}
 
 // add keeps a tool_use item's arguments.
 func (e *ownerEvidence) add(it proto.Item, machine, session, who string) {
@@ -252,14 +255,14 @@ func (e *ownerEvidence) add(it proto.Item, machine, session, who string) {
 		return
 	}
 	if len(words) > ownerEvidenceMax {
-		words = strings.ToValidUTF8(words[:ownerEvidenceMax], "")
+		words = strings.Clone(strings.ToValidUTF8(words[:ownerEvidenceMax], ""))
 	}
 	e.calls = append(e.calls, ownerCall{at: it.TS, machine: machine, session: session, name: it.ToolName, who: who, words: words})
 }
 
 // sort orders the calls by time, for sender.
 func (e *ownerEvidence) sort() {
-	sort.SliceStable(e.calls, func(i, j int) bool { return e.calls[i].at.Before(e.calls[j].at) })
+	sort.SliceStable(e.calls, func(i, j int) bool { return ownerCallLess(e.calls[i], e.calls[j]) })
 }
 
 // sender is the latest tool call of another session that carried words in the lookback before at; false for none.
@@ -295,7 +298,7 @@ func judgeOwnerSender(v ownerVerdict, l ownerLine, recorded bool, e *ownerEviden
 		v.source, v.why = ownerSourceApp, "the owner's app sent it (Persona's record of the send)"
 		return v
 	}
-	if c, ok := e.sender(v.words, l.item.TS, l.machine, l.session); ok {
+	if c, ok := e.proof(v.words, l); ok {
 		v.source = ownerSourceAgent
 		v.why = "another session's " + c.name + " call carried the same words " + ownerAgo(l.item.TS.Sub(c.at)) + " before it arrived: " + c.who
 		return v

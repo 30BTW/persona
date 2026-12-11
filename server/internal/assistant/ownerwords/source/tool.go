@@ -34,4 +34,8 @@ func NewModule(host Host) Module { return Module{host: host} }
 func (Module) Name() seam.ModuleName { return seam.NewModuleName("owner-words") }
 
 // Register registers owner_messages.
-func (m Module) Register(k seam.Kernel) { k.Tool(New(m.host).Tool()) }
+func (m Module) Register(k seam.Kernel) {
+	r := New(m.host)
+	k.Tool(r.Tool())
+	k.Stopped(r.Close)
+}

@@ -28,7 +28,9 @@ func TestOwnerMessagesMarkVoiceAndPastedWords(t *testing.T) {
 			ownerText(3, in.Add(2*time.Minute), "Thanks, that is all for today."),
 		}}},
 	}).start(t)
-	res, _, err := askOwner(t, New(h), context.Background(), map[string]any{"since": "2026-11-10", "until": "2026-11-11"})
+	r := New(h)
+	t.Cleanup(r.Close)
+	res, _, err := askOwner(t, r, context.Background(), map[string]any{"since": "2026-11-10", "until": "2026-11-11"})
 	if err != nil {
 		t.Fatal(err)
 	}

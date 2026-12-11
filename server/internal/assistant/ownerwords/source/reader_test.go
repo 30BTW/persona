@@ -256,7 +256,7 @@ func TestOwnerScanReadsBackToTheWindow(t *testing.T) {
 	if strings.Join(texts, "|") != "Inside the window.|Also inside." && strings.Join(texts, "|") != "Also inside.|Inside the window." {
 		t.Fatalf("lines %q", texts)
 	}
-	if len(sc.evidence.calls) != 1 || !strings.Contains(sc.evidence.calls[0].words, "inthelookback") {
+	if len(sc.evidence.calls) != 0 || len(sc.evidence.proofs) != 0 {
 		t.Fatalf("calls %+v", sc.evidence.calls)
 	}
 	// A computer none of whose sessions answered is unread once, as a whole.
@@ -423,6 +423,7 @@ func TestOwnerMessagesTool(t *testing.T) {
 		},
 	}).start(t)
 	r := New(h)
+	t.Cleanup(r.Close)
 	call := func(args map[string]any) ownerResult {
 		t.Helper()
 		raw, _ := json.Marshal(args)
