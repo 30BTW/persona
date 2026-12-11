@@ -2032,3 +2032,64 @@ func TestPermissionTierGatewayReadOnlyFilterFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+func TestPermissionTierGatewayCommandLookupFlags(t *testing.T) {
+	gw := newPermissionTierGateway(policyProfile{
+		name:                      "command-lookup-fp",
+		relaxCompoundReadOnlyGate: true,
+		requireApprovalForWrites:  true,
+		enforceOpGate:             true,
+	})
+	cfg := testGatewayConfig()
+	eval := func(cmd string) gatewayVerdict {
+		return gw.evaluate(gatewayRequest{
+			command:        cmd,
+			toolName:       "Bash",
+			permissionMode: proto.ModeBypass,
+			config:         cfg,
+			risk:           testGatewayRisk,
+			enforceOpGate:  true,
+		})
+	}
+
+	for _, cmd := range []string{
+		`command -V ol`,
+		`command -p -v ol`,
+		`command -pv ol`,
+		`command -pV ol`,
+		`command -vp ol`,
+		`command -v -p ol`,
+		`command -v -- ol`,
+		`command -pv op`,
+		`command -p -v op`,
+		`command -pv lark-cli`,
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			v := eval(cmd)
+			assertValidVerdict(t, v)
+			if v.tier != tier0ReadOnly || v.decision != "allow" {
+				t.Fatalf("cmd=%q: got tier=%v decision=%q reason=%q, want tier0ReadOnly/allow", cmd, v.tier, v.decision, v.humanReason)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		cmd          string
+		wantTier     permissionTier
+		wantDecision string
+	}{
+		{`command -p op read op://vault/item/field`, tierDeny, "deny"},
+		{`command -x -v op`, tierDeny, "deny"},
+		{`command -p ol POST /messages '{"text":"hi"}'`, tier2OwnerApproval, "ask"},
+		{`command -p ol --help`, tier2OwnerApproval, "ask"},
+		{`command -- -v ol`, tier2OwnerApproval, "ask"},
+	} {
+		t.Run("reject/"+tc.cmd, func(t *testing.T) {
+			v := eval(tc.cmd)
+			assertValidVerdict(t, v)
+			if v.tier != tc.wantTier || v.decision != tc.wantDecision {
+				t.Fatalf("cmd=%q: got tier=%v decision=%q, want %v/%q", tc.cmd, v.tier, v.decision, tc.wantTier, tc.wantDecision)
+			}
+		})
+	}
+}

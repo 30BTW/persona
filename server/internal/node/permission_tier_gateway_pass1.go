@@ -805,16 +805,34 @@ func unwrapCommandWrappers(words []string, gates []proto.CommandGate) (inner []s
 				w = w[1:] // duration
 			}
 			continue
-		case "sudo", "nice", "nohup", "exec", "command", "time", "stdbuf":
+		case "command":
+			wrappedNonTimeout = true
+			w = w[1:]
+			lookup, allValid := false, true
+			for len(w) > 0 && strings.HasPrefix(w[0], "-") && w[0] != "-" {
+				if w[0] == "--" {
+					w = w[1:]
+					break
+				}
+				isLookup, valid := isCommandLookupFlag(w[0])
+				if !valid {
+					allValid = false
+				} else if isLookup {
+					lookup = true
+				}
+				w = w[1:]
+			}
+			if allValid && lookup {
+				return nil, true, true
+			}
+			continue
+		case "sudo", "nice", "nohup", "exec", "time", "stdbuf":
 			wrappedNonTimeout = true
 			w = w[1:]
 			for len(w) > 0 && strings.HasPrefix(w[0], "-") {
 				if w[0] == "--" {
 					w = w[1:]
 					break
-				}
-				if base == "command" && (w[0] == "-v" || w[0] == "-V") {
-					return nil, true, true
 				}
 				if opWrapperValues[base][w[0]] && len(w) > 1 {
 					w = w[2:]

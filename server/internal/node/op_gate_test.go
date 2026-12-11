@@ -98,6 +98,9 @@ func TestOpBashVerdict(t *testing.T) {
 		"$'op' item list",
 		`$"op" item list`,
 		"(o'p' vault list)",
+		"command -p op vault list",
+		"command -p -- op vault list",
+		"command -x -v op",
 	}
 	for _, cmd := range denied {
 		if why := opBashVerdict(cmd); why == "" {
@@ -114,6 +117,18 @@ func TestOpBashVerdict(t *testing.T) {
 		"op whoami",
 		"op whoami --account my",
 		"command -v op",
+		"command -V op",
+		"command -p -v op",
+		"command -p -V op",
+		"command -pv op",
+		"command -pV op",
+		"command -vp op",
+		"command -Vp op",
+		"command -v -p op",
+		"command -v -- op",
+		"command -pv env op",
+		"sh -c 'command -p -v op'",
+		"bash -c 'command -pv op'",
 		"echo op",
 		"grep -r op .",
 		"echo 'op vault list'",

@@ -147,7 +147,7 @@ func (g *permissionTierGateway) proveReadOnlySegment(call *syntax.CallExpr, isPi
 		if proveCommandVArgs(args) {
 			return nil
 		}
-		return failArgProof(cmd, "command only permits `-v` with static command names.")
+		return failArgProof(cmd, "command only permits lookup flags (`-v`/`-V`, optional `-p`) with static command names.")
 	case "ls":
 		if proveLSArgs(args) {
 			return nil
@@ -288,10 +288,32 @@ func proveWhichArgs(args []string) bool {
 }
 
 func proveCommandVArgs(args []string) bool {
-	if len(args) < 2 || len(args) > 17 || args[0] != "-v" {
+	if len(args) < 2 {
 		return false
 	}
-	for _, a := range args[1:] {
+	i := 0
+	lookup := false
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			break
+		}
+		isLookup, valid := isCommandLookupFlag(a)
+		if !valid {
+			return false
+		}
+		lookup = lookup || isLookup
+		i++
+	}
+	names := args[i:]
+	if !lookup || len(names) == 0 || len(names) > 16 {
+		return false
+	}
+	for _, a := range names {
 		if strings.HasPrefix(a, "-") || !gwCmdNameRe.MatchString(a) {
 			return false
 		}

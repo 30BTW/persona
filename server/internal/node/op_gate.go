@@ -424,8 +424,26 @@ func opAnalyzeCallWords(words []string, serviceAccount bool, depth int) (calls [
 		}
 		name := filepath.Base(words[0])
 		words = words[1:]
-		if name == "command" && len(words) > 0 && (words[0] == "-v" || words[0] == "-V") {
-			commandLookup = true
+		if name == "command" {
+			lookup, allValid := false, true
+			for len(words) > 0 && strings.HasPrefix(words[0], "-") && words[0] != "-" {
+				w := words[0]
+				words = words[1:]
+				if w == "--" {
+					break
+				}
+				isLookup, valid := isCommandLookupFlag(w)
+				if !valid {
+					allValid = false
+				} else if isLookup {
+					lookup = true
+				}
+			}
+			if allValid && lookup {
+				commandLookup = true
+				break
+			}
+			continue
 		}
 		for len(words) > 0 && strings.HasPrefix(words[0], "-") {
 			w := words[0]
