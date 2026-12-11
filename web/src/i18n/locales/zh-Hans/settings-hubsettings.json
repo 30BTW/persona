@@ -89,7 +89,7 @@
   "update_now_ellipsis": "立即更新…",
   "copy": "复制",
   "copied": "已复制",
-  "nodes": "各台电脑上的 personad",
+  "nodes": "各台电脑上的 Persona",
   "nodes_footer": "关闭电脑服务自动更新后，你仍可在对应电脑页面中选择「重新部署」来手动更新。",
   "dev_nodes_footer": "各助手优先使用 Persona 服务器提供并已通过校验的软件包。如果缺少对应平台的安装包，助手将需要在所在电脑上使用 Git 和 Go 本地编译已确认的提交。如需手动更新，请打开对应电脑页面并选择「重新部署」。",
   "managed_by": "由「{name}」管理",

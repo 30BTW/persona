@@ -208,5 +208,68 @@
   ],
   "hub-machine.deploy_local": [
     "The hub machine updates along with the hub"
+  ],
+  "link-errors.node_how_darwin": [
+    "use Install Resident Node Service in the Persona Link menu bar app, or run persona-link node install"
+  ],
+  "link-errors.pin_mismatch": [
+    "The TLS public-key fingerprint differs from pairing; this isn't the same hub"
+  ],
+  "link-errors.proxy_connect_failed": [
+    "The outbound proxy did not open a connection to the hub"
+  ],
+  "link-errors.proxy_rejected": [
+    "The outbound proxy refused to connect to the hub (HTTP {status})"
+  ],
+  "link-errors.proxy_only_none": [
+    "Proxy-only mode is on, but no outbound proxy is set for the hub's addresses"
+  ],
+  "link-errors.credential_refused": [
+    "The hub rejected this computer's credentials (they may have been revoked): pair again"
+  ],
+  "link-errors.heartbeat_timeout": [
+    "The hub didn't answer the heartbeat: {error}"
+  ],
+  "link-errors.heartbeat_after_network_change": [
+    "The hub didn't answer after the network changed: {error}"
+  ],
+  "link-errors.no_candidates": [
+    "No hub addresses to try: pair again, or add one with persona-link address add"
+  ],
+  "link-errors.hub_restarted": [
+    "The hub restarted"
+  ],
+  "link-errors.hello_refused": [
+    "The hub rejected this computer's hello (machine id and credentials don't match)"
+  ],
+  "link-errors.http_response": [
+    "the hub answered {error}"
+  ],
+  "link-errors.pair_tls_required": [
+    "This hub has no TLS (public.tls_listen in hub.json), and public_url isn't an HTTPS reverse proxy: computer links require HTTPS"
+  ],
+  "link-errors.pair_no_addresses": [
+    "The pairing link has no hub address"
+  ],
+  "link-errors.pair_machine_required": [
+    "Enter this computer's machine id on the hub (the entry with kind link in hub.json)"
+  ],
+  "link-errors.hub_rejected": [
+    "the hub rejected it: {error}"
+  ],
+  "link-errors.hub_no_credential": [
+    "The hub returned no Link credentials: upgrade the hub"
+  ],
+  "link-errors.address_https_required": [
+    "{address} isn't an HTTPS address: Link uses only the hub's TLS port"
+  ],
+  "link-errors.no_local_address": [
+    "No local address the hub can reach (only loopback, tunnel, or temporary addresses): use --addr, such as --addr this-computer.example.com"
+  ],
+  "link-errors.mode_invalid": [
+    "Mode must be {active} (connect to the hub) or {passive} (let the hub connect)"
+  ],
+  "link-tray.ssh_error_target_unreachable": [
+    "The hub isn't answering at {target} through the SSH server; check that the hub is running and the target port is right."
   ]
 }

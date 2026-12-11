@@ -89,7 +89,7 @@
   "update_now_ellipsis": "Update now…",
   "copy": "Copy",
   "copied": "Copied",
-  "nodes": "personad on your computers",
+  "nodes": "Persona on your computers",
   "nodes_footer": "When automatic computer updates are off, open a computer and choose Redeploy to update it.",
   "dev_nodes_footer": "Assistants use verified packages from the Persona server first. If a platform has no package, the assistant needs Git and Go on its own computer to build the confirmed commit. For a manual update, open a computer and choose Redeploy.",
   "managed_by": "Managed by {name}",

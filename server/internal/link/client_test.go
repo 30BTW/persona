@@ -135,7 +135,7 @@ func TestRaceStartsInTurnAndKeepsTheFirstThatWorks(t *testing.T) {
 		return "", &httpError{status: http.StatusUnauthorized}
 	}, func(string) {})
 	var he *httpError
-	if !errors.As(err, &he) || he.status != http.StatusUnauthorized || !strings.Contains(summary(err), "内网 a：hub 回了 HTTP 401") {
+	if !errors.As(err, &he) || he.status != http.StatusUnauthorized || !strings.Contains(summary(err), "内网 a：Persona 服务器回了 HTTP 401") {
 		t.Fatalf("joined error %v / %q", err, summary(err))
 	}
 }

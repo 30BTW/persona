@@ -196,5 +196,68 @@
   ],
   "hub-machine.deploy_local": [
     "hub 所在的机器跟着 hub 一起更新"
+  ],
+  "link-errors.node_how_darwin": [
+    "菜单栏 App「Persona Link」里的「安装本机 node 服务」，或者 persona-link node install"
+  ],
+  "link-errors.pin_mismatch": [
+    "TLS 公钥指纹和配对时的不一样，不是那台 hub"
+  ],
+  "link-errors.proxy_connect_failed": [
+    "出站代理没有建立到 hub 的连接"
+  ],
+  "link-errors.proxy_rejected": [
+    "出站代理拒绝连接 hub（HTTP {status}）"
+  ],
+  "link-errors.proxy_only_none": [
+    "已设总是走代理，但没有可用于 hub 地址的出站代理"
+  ],
+  "link-errors.credential_refused": [
+    "hub 不认这台的凭据（可能撤销了）：重新配对"
+  ],
+  "link-errors.heartbeat_timeout": [
+    "hub 没有回应心跳：{error}"
+  ],
+  "link-errors.heartbeat_after_network_change": [
+    "网络变了以后 hub 没有回应：{error}"
+  ],
+  "link-errors.no_candidates": [
+    "没有 hub 的候选地址：重新配对，或用 persona-link address add 加一个"
+  ],
+  "link-errors.hub_restarted": [
+    "hub 重启了"
+  ],
+  "link-errors.hello_refused": [
+    "hub 不认这台的 hello（机器 id 和凭据对不上）"
+  ],
+  "link-errors.http_response": [
+    "hub 回了 {error}"
+  ],
+  "link-errors.pair_tls_required": [
+    "这台 hub 没开 TLS（hub.json 的 public.tls_listen），public_url 也不是 https 的反向代理地址：电脑链路只走 HTTPS"
+  ],
+  "link-errors.pair_no_addresses": [
+    "配对链接里没有 hub 的地址"
+  ],
+  "link-errors.pair_machine_required": [
+    "要填这台电脑在 hub 里的机器 id（hub.json 里 kind 为 link 的那台）"
+  ],
+  "link-errors.hub_rejected": [
+    "hub 拒绝了：{error}"
+  ],
+  "link-errors.hub_no_credential": [
+    "hub 没给出链路凭据：升级 hub"
+  ],
+  "link-errors.address_https_required": [
+    "{address} 不是 https 地址：链路只走 hub 的 TLS 端口"
+  ],
+  "link-errors.no_local_address": [
+    "找不到 hub 能连的本机地址（只有回环、隧道或临时地址）：用 --addr 指定，比如 --addr 这台的域名"
+  ],
+  "link-errors.mode_invalid": [
+    "模式只有 {active}（我去连 hub）和 {passive}（让 hub 来连）"
+  ],
+  "link-tray.ssh_error_target_unreachable": [
+    "经 SSH 连不上 {target} 上的 hub，请检查 hub 在不在运行、目标端口对不对。"
   ]
 }

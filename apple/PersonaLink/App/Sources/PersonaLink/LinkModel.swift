@@ -204,7 +204,7 @@ enum LinkText {
         case "forward_refused":
             return linkText("The SSH server refused port forwarding to \(target); check AllowTcpForwarding and permitopen on the server.")
         case "target_unreachable":
-            return linkText("The hub isn't answering at \(target) through the SSH server; check that the hub is running and the target port is right.")
+            return linkText("The Persona server isn't answering at \(target) through the SSH server; check that the Persona server is running and the target port is right.")
         case "invalid":
             return linkText("Enter an SSH server as [user@]host[:port] or an alias, and a target as host:port.")
         default:
@@ -235,9 +235,9 @@ enum LinkText {
     /// The hub line: its name, and how many hubs its mesh has when that is known.
     static func hub(name: String, mesh: Int?) -> String {
         switch mesh {
-        case let n? where n > 1: linkText("Hub “\(name)” · \(n) hubs in its mesh")
-        case 1: linkText("Hub “\(name)” · not meshed with other hubs")
-        default: linkText("Hub “\(name)”")
+        case let n? where n > 1: linkText("Persona server “\(name)” · \(n) linked servers in its group")
+        case 1: linkText("Persona server “\(name)” · not linked with other servers")
+        default: linkText("Persona server “\(name)”")
         }
     }
 
@@ -266,7 +266,7 @@ enum LinkText {
         return linkText("\(s / 60) min")
     }
 
-    static func mode(_ passive: Bool) -> String { passive ? linkText("The hub connects to me (passive)") : linkText("I connect to the hub (active)") }
+    static func mode(_ passive: Bool) -> String { passive ? linkText("Persona server connects (passive)") : linkText("This computer connects (active)") }
 }
 
 /// What the menu bar App knows about the independently installed persona-link (launchd `com.persona.link`,
@@ -462,7 +462,7 @@ enum LinkText {
             refresh()
             Task { await refreshNodeService() }
         case .verificationTimedOut:
-            serviceNote = linkText("The background node did not finish restarting after update; check logs if offline.")
+            serviceNote = linkText("Persona's background service did not finish restarting after update; check logs if offline.")
             refresh()
             Task { await refreshNodeService() }
         }
@@ -700,7 +700,7 @@ enum LinkText {
         case .alreadyMigrated, .migrated, .requiresApproval, .unsupportedBundle:
             return nil
         case .hubOrManagerHost:
-            return linkText("This computer also hosts a Persona hub or manager, so its existing service was kept as is.")
+            return linkText("This computer also runs the Persona server or an assistant, so its existing service was kept as is.")
         case .multipleProfiles(let homes):
             let list = homes.joined(separator: ", ")
             return linkText("Multiple Persona data folders are active (\(list)). Keep or remove the extra service first before migrating.")
@@ -866,7 +866,7 @@ enum LinkText {
         if let reply = try? JSONDecoder().decode(Reply.self, from: Data(r.out.utf8)) {
             if reply.ok {
                 let resolved = reply.target ?? tgt
-                return (true, linkText("SSH tunnel reached the hub at \(resolved)."), reply.target)
+                return (true, linkText("SSH tunnel reached the Persona server at \(resolved)."), reply.target)
             }
             if let code = reply.code, !code.isEmpty {
                 let se = SSHStatusError(code: code, server: reply.server ?? server, target: reply.target ?? tgt)
@@ -951,7 +951,7 @@ enum LinkText {
                     _ = try manager.registerIfNeeded(.node)
                     return (true, nil)
                 } catch {
-                    return (true, linkText("Couldn't set up the local node service: \(error.localizedDescription)"))
+                    return (true, linkText("Couldn't set up Persona's background service: \(error.localizedDescription)"))
                 }
             }.value
             if result.handled {

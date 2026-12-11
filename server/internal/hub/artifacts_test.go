@@ -1934,8 +1934,8 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 		Files: []assistantwire.ArtifactFileEntry{{Path: "index.html", SHA256: hHex, SizeBytes: int64(len(htmlBytes)), ContentType: "text/html; charset=utf-8"}},
 	})
 	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != "manager_owner_unbound" || !strings.Contains(re.Message, "Hub Admin › Sharing › Sharing owners › Assistants") {
-		t.Fatalf("unbound draft submit err = %v, want manager_owner_unbound with Hub Admin path", err)
+	if !errors.As(err, &re) || re.Code != "manager_owner_unbound" || !strings.Contains(re.Message, "Server admin › Sharing › Sharing owners › Assistants") {
+		t.Fatalf("unbound draft submit err = %v, want manager_owner_unbound with the Server admin path", err)
 	}
 }
 

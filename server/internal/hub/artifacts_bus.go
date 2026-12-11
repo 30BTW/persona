@@ -560,7 +560,7 @@ func (h *Hub) handleArtifactsBlobPut(ctx context.Context, caller artifactBusCall
 func errArtifactManagerOwnerUnbound() error {
 	return &rpc.Error{
 		Code:    "manager_owner_unbound",
-		Message: "This assistant isn't bound to a sharing owner yet. Ask an administrator to bind it under Hub Admin › Sharing › Sharing owners › Assistants, then try again.",
+		Message: "This assistant isn't bound to a sharing owner yet. Ask an administrator to bind it under Server admin › Sharing › Sharing owners › Assistants, then try again.",
 	}
 }
 

@@ -478,6 +478,7 @@ type savedIndex struct {
 
 var savedCatalog = sync.OnceValue(func() *savedIndex {
 	index := &savedIndex{exact: make(map[string]*fixedLabel), kinds: make(map[string]string)}
+	retired := i18n.Retired(i18n.Default)
 	for _, kind := range textKinds {
 		index.kinds[kindText(i18n.Default, kind)+" "] = kind
 	}
@@ -499,20 +500,10 @@ ssh_error_target_unreachable ssh_error_ssh_unreachable ssh_error_invalid`},
 	} {
 		for name := range strings.FieldsSeq(group.names) {
 			key := group.prefix + name
-			canonical := defaultText(key)
-			prefix, tail, hasArgs := strings.Cut(canonical, "{")
-			if !hasArgs {
-				index.exact[canonical] = &fixedLabel{key: key}
-				continue
+			// The current wording, then the earlier ones an older persona-link may have stored or sent (#29207).
+			for _, canonical := range append([]string{defaultText(key)}, retired[key]...) {
+				index.add(key, canonical)
 			}
-			first, tail, _ := strings.Cut(tail, "}")
-			middle, tail, two := strings.Cut(tail, "{")
-			f := savedForm{key: key, prefix: prefix, first: first, suffix: middle}
-			if two {
-				f.middle = middle
-				f.second, f.suffix, _ = strings.Cut(tail, "}")
-			}
-			index.forms = append(index.forms, f)
 		}
 	}
 	// A specific wrapper precedes a more open-ended one.
@@ -520,6 +511,24 @@ ssh_error_target_unreachable ssh_error_ssh_unreachable ssh_error_invalid`},
 	slices.SortStableFunc(index.forms, func(a, b savedForm) int { return fixed(b) - fixed(a) })
 	return index
 })
+
+// add indexes one canonical wording of key: a fixed text as is, a template by its fixed parts around one or two
+// placeholders.
+func (index *savedIndex) add(key, canonical string) {
+	prefix, tail, hasArgs := strings.Cut(canonical, "{")
+	if !hasArgs {
+		index.exact[canonical] = &fixedLabel{key: key}
+		return
+	}
+	first, tail, _ := strings.Cut(tail, "}")
+	middle, tail, two := strings.Cut(tail, "{")
+	f := savedForm{key: key, prefix: prefix, first: first, suffix: middle}
+	if two {
+		f.middle = middle
+		f.second, f.suffix, _ = strings.Cut(tail, "}")
+	}
+	index.forms = append(index.forms, f)
+}
 
 // StatusErrorText renders old canonical status text too. Unknown peer and operating-system text is opaque.
 func StatusErrorText(l i18n.Lang, text string) string { return statusErrorText(l, text, 0) }

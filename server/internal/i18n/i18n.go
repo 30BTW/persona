@@ -234,6 +234,10 @@ func retired(l Lang) map[string][]string {
 	return m
 }
 
+// Retired is l's earlier wordings by key (_retired.json), for a reader outside this package that must still recognise
+// text an older version stored or sent: persona-link's saved status and errors (internal/link, #29207).
+func Retired(l Lang) map[string][]string { return retired(l) }
+
 func loadLang(l Lang) map[string]string {
 	out := map[string]string{}
 	entries, err := fs.ReadDir(files, "locales/"+string(l))
