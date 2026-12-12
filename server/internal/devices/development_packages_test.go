@@ -209,6 +209,10 @@ func TestDevelopmentHostedRedeployAndWithdrawal(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				manager, err := d.lookupDevelopment(ctx, packageKey{goos: otherOS, arch: otherArch, program: "persona-manager", own: d.edition(), development: target})
+				if err != nil || manager.Program != program || manager.file != pkg.file {
+					t.Fatalf("a manager joining a node-only platform did not select the hosted personad: %v", err)
+				}
 				path, source, err := d.fetchDevelopment(ctx, pkg)
 				if err != nil || source != sourceHub || downloads.Load() != 1 {
 					t.Fatalf("cache: %q %v", source, err)

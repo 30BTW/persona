@@ -275,8 +275,10 @@ replaces the program and restarts the node, so it can interrupt work. See [node-
 The compile gate runs `npm ci` and `npm run build:development` for Web, generates runtime packages,
 then runs tagged `go build`. Package targets include the Hub's platform, the last known
 OS and architecture of computers across all owners, and the reported platforms of connected
-independent assistants. Machines on the same platform share a build. The Hub also builds
-its own `persona-hub` and `persona-manager` programs. Web assets
+independent assistants. Machines on the same platform share `personad` and `persona-node` builds.
+The Hub builds `persona-manager` only for itself and the platforms of connected independent
+assistants, and `persona-hub` only for itself. The build helper requests a nice increment of 10
+when supported. Its tools inherit that priority; the running Hub does not. Web assets
 are embedded and precompressed. No full tests, vet, mobile builds, release publication or hosted
 CI are required. The development command retains TypeScript, Vite, WebAssembly, localization
 and asset-graph checks, but skips the release's first-screen/idle performance budgets. The
@@ -319,8 +321,10 @@ Writers remain paused across **all** database dumps and the file archive. A dump
 PostgreSQL header and pass `pg_restore --list`. Once the helper saves the effective database
 connections and opens the selected program files, it runs the resume hook or requests and
 waits for the Hub's built-in resume acknowledgement. The open files preserve the selected
-binaries across atomic replacements. Compression, SHA-256 hashing of staged data and programs,
-verification, publication and retention all run with writers resumed under the snapshot lock.
+binaries across atomic replacements. Only after writers resume does the backup helper request
+the same nice increment as the build. It then compresses programs, hashes staged data, verifies
+the snapshot, publishes it and applies retention under the snapshot lock. Executables and the
+history archive use level-one gzip to trade some disk space for faster packing.
 Each private snapshot directory is synced, published and verified before cleanup. Credentials
 remain inside private config/key backups (0700 directories, 0600 files), never in receipts or
 the API. `database-0.dump` is the Hub; subsequent dumps follow sorted manager config paths,

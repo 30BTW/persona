@@ -433,10 +433,8 @@ func (u *updater) resolveDevelopment(ctx context.Context) (*update.Published, er
 	return r, nil
 }
 
-// Build only this Hub and the platforms its registered computers last reported.
-// Offline computers keep their platform; never-seen computers supply none yet.
-func (u *updater) developmentPlatforms() []string {
-	platforms := u.developmentComputerPlatforms(true)
+func (u *updater) developmentManagerPlatforms() []string {
+	platforms := []string{}
 	for _, peer := range u.h.busRoster() {
 		if peer.Role == bus.RoleManager && peer.ID != assistantwire.AssistantID && peer.OS != "" && peer.Arch != "" {
 			platforms = append(platforms, peer.OS+"-"+peer.Arch)
@@ -446,6 +444,8 @@ func (u *updater) developmentPlatforms() []string {
 	return slices.Compact(platforms)
 }
 
+// Build only this Hub and the platforms its registered computers last reported.
+// Offline computers keep their platform; never-seen computers supply none yet.
 func (u *updater) developmentComputerPlatforms(allOwners bool) []string {
 	platforms := []string{runtime.GOOS + "-" + runtime.GOARCH}
 	for _, mc := range u.h.knownEntries() {
@@ -474,13 +474,6 @@ func (u *updater) buildDevelopment(ctx context.Context, r *update.Published) err
 		Ancestors []string        `json:"ancestors"`
 		Preflight json.RawMessage `json:"hub_preflight"`
 	}
-	platforms := u.developmentPlatforms()
-	if operation == "prepare_backup" {
-		platforms = []string{runtime.GOOS + "-" + runtime.GOARCH}
-		if u.nodesEnabled() {
-			platforms = u.developmentComputerPlatforms(false)
-		}
-	}
 	source := u.h.updateSource()
 	releaseURL := source.url
 	if releaseURL == "" && source.urlErr == nil && !u.h.cfg.Security.PrivateNetworkOnly {
@@ -490,7 +483,15 @@ func (u *updater) buildDevelopment(ctx context.Context, r *update.Published) err
 	input := map[string]any{
 		"candidate": r.Development, "version": r.Manifest.Version, "build": r.Manifest.Build,
 		"backup_id": r.Development.BackupID, "runtime": u.h.cfg.dir,
-		"platform": runtime.GOOS + "-" + runtime.GOARCH, "platforms": platforms, "release_url": releaseURL}
+		"platform": runtime.GOOS + "-" + runtime.GOARCH, "release_url": releaseURL}
+	if operation == "build" {
+		input["platforms"] = u.developmentComputerPlatforms(true)
+		input["manager_platforms"] = u.developmentManagerPlatforms()
+	} else if u.nodesEnabled() {
+		input["platforms"] = u.developmentComputerPlatforms(false)
+	} else {
+		input["platforms"] = []string{runtime.GOOS + "-" + runtime.GOARCH}
+	}
 	if operation == "build" && runtime.GOOS == "darwin" {
 		target, err := u.target()
 		if err != nil {

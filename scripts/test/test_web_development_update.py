@@ -36,6 +36,7 @@ class DevelopmentFixtures(unittest.TestCase):
                                           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
         self.env.start()
         self.addCleanup(self.env.stop)
+        self.nice = self.enterContext(patch.object(os, "nice", create=True))
 
     def tool(self, name, source):
         path = self.bin / name
@@ -99,6 +100,12 @@ if args == ['tool', 'dist', 'list']:
         self.tool("go", fixture)
         self.tool("npm", fixture)
 
+    def assert_fast_gzip(self, path, expected_hash):
+        data = path.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), expected_hash)
+        self.assertEqual(data[8], 4, f"{path.name} should use the fastest gzip level (XFL)")
+        return gzip.decompress(data)
+
     def test_project_main_and_fixed_compile_candidate(self):
         self.build_fixture()
         resolve_work = self.root/"resolve"
@@ -113,14 +120,15 @@ if args == ['tool', 'dist', 'list']:
         work.mkdir()
         events = []
         with patch.object(webdev, "HISTORY_LIMIT", 1):
-            built = webdev.build({"platforms":["linux-amd64", "linux-riscv64", "darwin-arm64", "windows-amd64"], "work":str(work), "candidate":selected,
+            built = webdev.build({"platforms":["linux-amd64", "linux-riscv64", "darwin-arm64"],
+                                  "manager_platforms":["windows-amd64"], "work":str(work), "candidate":selected,
                                   "version":"web-dev-fixture", "build":202611130001, "platform":"linux-amd64"},
                                  webdev.Progress("building", events.append))
         self.assertEqual(list(dict.fromkeys(event["step"] for event in events)),
                          ["fetch", "npm_install", "web_build", "runtime_packages", "go_build", "manifest"])
         targets = [event for event in events if event.get("item_label")]
         self.assertEqual(targets[0]["item_label"], "personad (darwin-arm64)")
-        self.assertEqual((targets[0]["item_done"], targets[0]["item_total"]), (0, 13))
+        self.assertEqual((targets[0]["item_done"], targets[0]["item_total"]), (0, 11))
         self.assertNotIn(str(self.root), json.dumps(events))
         self.assertEqual(built["ancestors"], [selected["commit"]])
         self.assertEqual(subprocess.check_output(["git", "-C", str(work/"source"), "rev-list", "--count", "HEAD"], text=True).strip(), "1")
@@ -129,21 +137,25 @@ if args == ['tool', 'dist', 'list']:
         self.assertEqual({p.name for p in Path(built["artifacts"]).glob("*.gz")}, {
             "personad-linux-amd64.gz", "personad-darwin-arm64.gz", "personad-windows-amd64.exe.gz",
             "persona-node-linux-amd64.gz", "persona-node-darwin-arm64.gz", "persona-node-windows-amd64.exe.gz",
-            "persona-manager-linux-amd64.gz", "persona-manager-darwin-arm64.gz", "persona-manager-windows-amd64.exe.gz",
-            "personad-linux-riscv64.gz", "persona-node-linux-riscv64.gz", "persona-manager-linux-riscv64.gz",
+            "persona-manager-linux-amd64.gz", "persona-manager-windows-amd64.exe.gz",
+            "personad-linux-riscv64.gz", "persona-node-linux-riscv64.gz",
             "persona-hub-linux-amd64.gz"})
         artifacts = Path(built["artifacts"])
         manifest = json.loads((artifacts / "manifest.json").read_text())
+        self.assertEqual(set(manifest["programs"]["persona-manager"]), {"linux-amd64", "windows-amd64"})
+        self.assertEqual(set(manifest["programs"]["persona-hub"]), {"linux-amd64"})
+        self.assertEqual(set(manifest["files"]), set(manifest["nodes"]["persona-node"]))
         self.assertEqual((manifest["protocol"], manifest["min_client_protocol"], manifest["min_app_build"]), (3, 2, 9))
         self.assertEqual(manifest["hub_preflight"], {"format": 1, "client": {"min_client_protocol": 2, "min_app_build": 9}})
         self.assertEqual((manifest["commit"], manifest["version"], manifest["build"]),
                          (selected["commit"], "web-dev-fixture", 202611130001))
         for files in (manifest["files"], *manifest["nodes"].values(), *manifest["programs"].values()):
             for entry in files.values():
-                archive = (artifacts / entry["name"]).read_bytes()
-                self.assertEqual(entry["size"], len(archive))
-                self.assertEqual(entry["sha256"], hashlib.sha256(archive).hexdigest())
-                self.assertEqual(entry["binary_sha256"], hashlib.sha256(gzip.decompress(archive)).hexdigest())
+                archive = artifacts / entry["name"]
+                self.assertEqual(entry["size"], archive.stat().st_size)
+                unpacked = self.assert_fast_gzip(archive, entry["sha256"])
+                self.assertEqual(unpacked, (work / archive.stem).read_bytes())
+                self.assertEqual(entry["binary_sha256"], hashlib.sha256(unpacked).hexdigest())
         commands = [json.loads(line) for line in self.trace.read_text().splitlines()]
         self.assertFalse(any("test" in args or "vet" in args for _, args in commands))
         self.git("branch", "-m", "other")
@@ -211,6 +223,14 @@ if args == ['tool', 'dist', 'list']:
         (cache / "shallow").write_text("corrupt\n")
         self.build_head("build-recovered")
         self.assertEqual(self.git("rev-parse", "--is-bare-repository", cwd=cache), "true")
+
+    def test_build_priority_is_best_effort(self):
+        self.build_fixture()
+        self.nice.side_effect = PermissionError("priority change denied")
+        self.build_head("denied")
+        self.nice.assert_called_once_with(10)
+        with patch.object(os, "nice", None):
+            self.build_head("unsupported")
 
     def history_fixture(self):
         runtime = self.root / "runtime"
@@ -423,8 +443,12 @@ pathlib.Path({str(resumed)!r}).touch()
         manifest = webdev.verify(snapshots[-1])
         self.assertEqual(manifest["databases"], 1)
         self.assertEqual(json.loads((snapshots[-1]/"effective-databases.json").read_text()),["effective-fixture-database"])
-        self.assertIn("personad",manifest["programs"])
-        with tarfile.open(snapshots[-1]/"files.tar.gz") as archive:
+        program = manifest["programs"]["personad"]
+        unpacked = self.assert_fast_gzip(snapshots[-1] / program["file"], manifest["files"][program["file"]])
+        self.assertEqual(unpacked, Path(request["executables"]["personad"]).read_bytes())
+        self.assertEqual(hashlib.sha256(unpacked).hexdigest(), program["sha256"])
+        history = self.assert_fast_gzip(snapshots[-1] / "files.tar.gz", manifest["files"]["files.tar.gz"])
+        with tarfile.open(fileobj=io.BytesIO(history), mode="r:") as archive:
             self.assertEqual(archive.extractfile("root-0/data/history.txt").read(), b"synthetic history")
             self.assertEqual(archive.extractfile("root-0/secret.key").read(), b"fixture-key")
             self.assertEqual(archive.extractfile("root-0/web/index.html").read(), b"saved web override")
@@ -815,8 +839,10 @@ pathlib.Path({str(resumed)!r}).touch()
             steps.append(step)
             if step in ("database_dump", "archive_files", "resume_writers"):
                 self.assertEqual(events.read_text().splitlines(), ["pause"])
+                self.nice.assert_not_called()
             if step in ("archive_programs", "verify_snapshot"):
                 self.assertEqual(events.read_text().splitlines(), ["pause", "resume"])
+                self.nice.assert_called_once_with(10)
         webdev.snapshot(request, webdev.Progress("backing_up", observe))
         self.assertEqual(steps, ["preflight", "quiesce", "database_dump", "archive_files", "resume_writers",
                                  "archive_programs", "verify_snapshot"])
