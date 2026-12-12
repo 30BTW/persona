@@ -744,6 +744,14 @@ def write_private(path, content):
         output.write(data)
 
 
+def publish_report(path, content):
+    with tempfile.TemporaryDirectory(prefix=".restore-report-", dir=path.parent) as directory:
+        pending = Path(directory) / "report.json"
+        write_private(pending, content)
+        # Link only after close, and leave any concurrently published report in place.
+        os.link(pending, path)
+
+
 def config_parses(home, hub_db, manager_db):
     from urllib.parse import urlsplit
     try:
@@ -876,7 +884,7 @@ def main(argv=None):
     verdict = report["verdict"]
     if args.report:
         try:
-            write_private(args.report, text + "\n")
+            publish_report(args.report, text + "\n")
         except OSError as error:
             print("the report could not be written to --report (" + error.__class__.__name__ + ")", flush=True)
             verdict = "FAIL" if verdict == "PASS" else verdict

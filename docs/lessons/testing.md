@@ -21,6 +21,10 @@
   that happened to be copied cannot detect an omitted installer. Stop on failed copies, require bootstrap files before
   binding the CLI/Web receipt, and test missing outputs as well as a complete build.
 
+- When a restore drill report must be new and complete (#30564), finish the write beside its destination and publish
+  it without replacing that destination. Exercise a partial write and a competing publisher so both retry behavior
+  and the existing report are protected.
+
 - New relayed routes need both extension-scope inventories checked (#7100): `TestRouteScopes` records the exact
   scope, and `TestEveryExtensionRouteIsBounded` records how ownership is enforced. Updating `extwire.RouteScopes`
   alone leaves those checks failing. Exercise allowed and refused tokens, another manager's Todo and explicit manager

@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -217,6 +218,54 @@ def snapshot():
 def failing(hub, manager):
     expected_hub, expected_manager = snapshot()
     return sorted(name for name, ok, _ in drill.compare_states(expected_hub, expected_manager, hub, manager) if not ok)
+
+
+class ReportPublicationTest(Fixture):
+    def run_with_report(self, report_path):
+        output = io.StringIO()
+        with patch.object(drill, "Drill") as fixture, patch.object(drill.signal, "signal"):
+            fixture.return_value.run.return_value = {"run": "fixture", "verdict": "PASS"}
+            with contextlib.redirect_stdout(output):
+                code = drill.main(["--execute", "--binary", str(self.binary), "--report", str(report_path)])
+        return code, output.getvalue()
+
+    def test_partial_write_leaves_no_report_and_allows_a_retry(self):
+        target = self.tmp / "report.json"
+        initial_paths = set(self.tmp.iterdir())
+        write_private = drill.write_private
+
+        def fail_after_write(path, content):
+            write_private(path, content[:10])
+            raise OSError("simulated short write")
+
+        with patch.object(drill, "write_private", side_effect=fail_after_write):
+            code, output = self.run_with_report(target)
+        self.assertEqual(code, 1)
+        self.assertIn("the report could not be written", output)
+        self.assertTrue(output.endswith("FAIL: restore drill fixture\n"))
+        self.assertEqual(set(self.tmp.iterdir()), initial_paths)
+
+        code, output = self.run_with_report(target)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(target.read_text()), {"run": "fixture", "verdict": "PASS"})
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(set(self.tmp.iterdir()), initial_paths | {target})
+
+    def test_a_report_published_during_the_write_is_kept(self):
+        target = self.tmp / "report.json"
+        initial_paths = set(self.tmp.iterdir())
+        write_private = drill.write_private
+
+        def publish_concurrent_report(path, content):
+            write_private(target, '{"run":"other"}\n')
+            write_private(path, content)
+
+        with patch.object(drill, "write_private", side_effect=publish_concurrent_report):
+            code, output = self.run_with_report(target)
+        self.assertEqual(code, 1)
+        self.assertIn("FileExistsError", output)
+        self.assertEqual(json.loads(target.read_text()), {"run": "other"})
+        self.assertEqual(set(self.tmp.iterdir()), initial_paths | {target})
 
 
 class AcceptanceTest(unittest.TestCase):
