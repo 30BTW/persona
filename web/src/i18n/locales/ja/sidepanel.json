@@ -1,6 +1,7 @@
 {
   "conversation_tasks": "会話のタスク",
   "inbox_chat": "会話",
+  "local_draft": "ここではまだ送信できません。このページを離れると下書きは消えます。",
   "conversation_tasks_empty": "この会話にはまだタスクがありません。",
   "resize_label": "ドラッグしてパネルの幅を調整",
   "resize_title": "ドラッグして幅を調整",

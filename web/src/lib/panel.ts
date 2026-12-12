@@ -6,6 +6,7 @@
 import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { DiffScope, MarkdownAnchor } from "./comments";
 import type { MessagePinRole } from "./message-pins";
+import type { ExtensionConversation } from "./extension-conversation";
 import { followSubagentLink } from "./subagent-link";
 
 /** Maximum number of previous panels kept in the side-panel back stack. */
@@ -76,6 +77,7 @@ export interface ReviewSpot {
 export type TaskPanelAgent = { mid: string; sid: string; awaitingLink?: boolean };
 
 export type Panel =
+  | { kind: "extension-conversation"; conversation: ExtensionConversation }
   /** `path`: the folder to open at; `file`: a file open in it (a panel brought back, lib/panel-memory.ts); `highlight`: a name
    *  in the folder to mark (the viewer's Show in Files, #5827); `kept`: brought back by lib/panel-memory.ts, so a folder or
    *  file gone since falls back quietly (#25359). */
@@ -193,6 +195,8 @@ function setTracking(on: boolean) {
 
 function panelTargetKey(p: Panel): string {
   switch (p.kind) {
+    case "extension-conversation":
+      return `extension-conversation:${p.conversation.key}`;
     case "files":
     case "git":
     case "review":
@@ -274,6 +278,14 @@ export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
 export function clearPanelHistory() {
   if (!history.length) return;
   history = [];
+  emit();
+}
+
+export function releaseExtensionConversation(conversation: ExtensionConversation) {
+  if (current?.kind === "extension-conversation" && current.conversation === conversation) return closePanel();
+  const remaining = history.filter((panel) => panel.kind !== "extension-conversation" || panel.conversation !== conversation);
+  if (remaining.length === history.length) return;
+  history = remaining;
   emit();
 }
 

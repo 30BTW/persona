@@ -15,6 +15,7 @@ import { colorOf } from "./extension-ui-colors";
 import { imageLoadable, isImagePath } from "./extension-ui-v6";
 import { readV6 } from "./extension-ui-v6-read";
 import { isHttps, isObject, readAction, readPush } from "./extension-ui-read";
+import type { ConversationIntent, UIParams } from "./extension-wire";
 import { decodeSettingsPrefill } from "./settings-prefill";
 import { currentLanguage, t } from "../i18n";
 import type { Comment, Hunk, Thread, TreeEntry } from "./code-view";
@@ -479,6 +480,7 @@ export interface UIReview {
 /** What a button's press answered: a new view, a word, a link; nothing at all: draw again. */
 export interface UIActionResult {
   view?: UIView;
+  conversation?: ConversationIntent;
   toast?: string;
   open_url?: string;
   /** UI version 3: open another page (a saved form's detail), or go back a page (the one below is drawn again). */
@@ -491,6 +493,7 @@ export interface UIActionResult {
 
 /** Where a view is drawn: the launcher (launcher_section), the machine (machine_section), the inbox item (inbox_item), the size (a card). */
 export interface UIContext {
+  conversationPanel?: boolean;
   launcher?: string;
   machine?: string;
   item?: string;
@@ -501,7 +504,8 @@ export interface UIContext {
 }
 
 /** What the web says with every render and action (docs/extensions/extensions.md "Context"): time zone, language, platform, UI version. */
-export interface UIContextSent extends UIContext {
+export interface UIContextSent extends Omit<UIContext, "conversationPanel"> {
+  conversation_presentations?: UIParams["conversation_presentations"];
   tz?: string;
   locale?: string;
   platform: "web" | "desktop";
@@ -523,6 +527,7 @@ export function uiContext(context?: UIContext): UIContextSent {
   // the existing render context for compatibility with older hubs and pages.
   const platform = typeof window !== "undefined" && window.personaDesktop ? "desktop" : CLIENT_PLATFORM;
   const out: UIContextSent = { platform, ui_version: UI_VERSION };
+  if (context?.conversationPanel) out.conversation_presentations = ["panel"];
   if (tz) out.tz = tz;
   if (locale) out.locale = locale;
   if (context?.launcher) out.launcher = context.launcher;

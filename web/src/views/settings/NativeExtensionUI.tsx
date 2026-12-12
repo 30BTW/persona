@@ -1,7 +1,9 @@
 // Actual extension-page navigation, with owner-bound socket sessions retained below the top of the stack.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { LegacyExtensionUI } from "./ExtensionView";
-import { composeAssistant, openOwnExtensionSettings, pageHref } from "./ExtensionView";
+import { composeAssistant, openOwnExtensionSettings, pageHref, useInvalidate } from "./ExtensionView";
+import { useExtensionConversation } from "./use-extension-conversation";
+import { readConversation } from "../../lib/extension-conversation";
 import { appUIStreamPage, type AppUIStreamPage, type NativePagePermission } from "../../lib/extension-ui-app-stream";
 import { NATIVE_STREAM_COMPONENTS, type StreamPageIdentity } from "../../lib/extension-ui-stream";
 import { composeText, extensionSettingsIntent, isPhoneSettingsURL, MAX_STACK, phoneSettingsNote, uiContext, type UIPush } from "../../lib/extension-ui";
@@ -98,7 +100,8 @@ export function NativeExtensionUI({ openPage, readRememberedState, ...props }: P
       onRememberedStateFailed={index ? undefined : props.onRememberedStateFailed}
       page={page}
       manager={manager}
-      active={index === stack.length - 1}
+      active={props.active !== false && index === stack.length - 1}
+      isTop={() => stackRef.current.at(-1)?.key === page.key}
       push={(p, legacy) => push(page.key, p, legacy)}
       pop={() => pop(page.key)}
       back={index > 0 ? stack[index - 1].title || t("settings-extensionview.back") : undefined}
@@ -112,6 +115,7 @@ function ConnectedPage(props: Props & {
   page: Page;
   manager: string;
   active: boolean;
+  isTop: () => boolean;
   push: (p: UIPush, legacy?: boolean) => void;
   pop: () => void;
   back?: string;
@@ -128,19 +132,33 @@ function ConnectedPage(props: Props & {
   const confirmationRef = useRef(confirmation); confirmationRef.current = confirmation;
   const [identity] = useState<StreamPageIdentity>(() => ({ owner: credentialOwner(), hubGroup: getState().mesh.find((h) => h.self)?.hub_id || location.origin, extension: props.extension, contribution: props.page.ui, navigation: props.page.key }));
   const contextKey = JSON.stringify([props.context ?? {}, currentLanguage()]);
+  const openConversation = useExtensionConversation(props.manager, props.extension, props.page.ui, JSON.stringify([props.page.key, contextKey, openState]), props.active && !fallback);
+  const conversationPanel = !!openConversation;
+  const currentOpen = useRef(openConversation);
+  useLayoutEffect(() => {
+    currentOpen.current = openConversation;
+    return () => adapter?.discardPendingEffects();
+  }, [adapter, openConversation, props.active]);
   useEffect(() => {
     if (props.page.legacy) return;
     setFallback(false);
     const page = appUIStreamPage({
       identity, state: openState,
       context: {
-        ...uiContext(props.context),
+        ...uiContext({ ...props.context, conversationPanel }),
         // Electron uses the web renderer for protocol 1. HTTP dashboards have a separate desktop context.
         platform: CLIENT_PLATFORM, locale: currentLanguage(), ui_version: NATIVE_UI_VERSION,
         stream: { protocol: 1, components: [...NATIVE_STREAM_COMPONENTS] },
       },
     }, props.manager,
       (result) => {
+        if (!callbacks.current.active || !callbacks.current.isTop()) return;
+        if (result.conversation !== undefined) {
+          const intent = readConversation(result);
+          if (intent) currentOpen.current?.(intent);
+          if (result.toast) toast(result.toast, "ok");
+          return;
+        }
         const phone = !!result.open_url && isPhoneSettingsURL(result.open_url);
         // The phone's own settings live on the Android phone: say so in place of the page's own toast.
         if (phone) toast(phoneSettingsNote(), "ok");
@@ -174,12 +192,15 @@ function ConnectedPage(props: Props & {
     return () => { offSnapshot(); confirmationRef.current?.finish(false); page.dispose(); };
     // The page's captured context and manager remain part of its authenticated navigation partition.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identity, props.manager, contextKey, openState]);
+  }, [identity, props.manager, contextKey, openState, conversationPanel]);
+  useInvalidate(props.manager, props.extension, props.page.ui, () => {
+    if (!fallback && props.active) adapter?.invalidate();
+  }, () => true);
   const revision = useRef(props.revision);
   useEffect(() => {
     if (revision.current === props.revision) return;
     revision.current = props.revision;
-    adapter?.session.refresh();
+    adapter?.invalidate();
   }, [props.revision, adapter]);
   useEffect(() => {
     if (!fallback) return;

@@ -33,6 +33,8 @@ vi.mock("../../lib/extension-ui", async (original) => ({
 import { openOverlay, overlayDepth } from "../../lib/back-close";
 import { NativeExtensionUI } from "./NativeExtensionUI";
 import { LegacyExtensionUI } from "./ExtensionView";
+import { closePanel, getPanel, useSidePanelHost } from "../../lib/panel";
+import { navigate } from "../../lib/router";
 import charts from "../../../../schema/extension/examples/View.v6-charts.json";
 import overview from "../../../../schema/extension/examples/View.overview-card.json";
 let root: Root, host: HTMLDivElement;
@@ -70,6 +72,35 @@ async function click(text: string) {
   expect(button).toBeDefined(); await act(async () => button.click()); await flushSnapshots();
 }
 describe("native navigation repairs", () => {
+  it.each(["current", "departed", "conflict"])("presents a %s conversation receipt at most once on the originating visit", async (scenario) => {
+    function Host() { useSidePanelHost(); return null; }
+    await act(async () => root.render(<Host />));
+    seam.views = [{ sections: [{ key: "section", items: [{ type: "button", key: "open", title: "Discuss", action: { id: "open" } }] }] }];
+    await act(async () => root.render(<><Host /><NativeExtensionUI extension="example" ui="main" manager="manager" legacy={() => null} /></>));
+    await flushSnapshots();
+    const entry = seam.entries[0];
+    expect(entry.sent[0]).toMatchObject({ request: "open", context: { conversation_presentations: ["panel"] } });
+    await click("Discuss");
+    const request = entry.sent.find((item) => item.request === "event")!;
+    if (request.request !== "event") throw Error("event expected");
+    const { session, epoch, event_id } = request.interaction;
+    const conversation = { scope: "list", object_ref: "obj_aaaa", context_ref: "ctx_abcd" };
+    const result = scenario === "conflict" ? { conversation, push: { ui: "detail" } } : { conversation };
+    const frame = { kind: "receipt", request_id: request.request_id, receipt: { session, epoch, event_id, version: 2, status: "accepted", result } };
+    if (scenario === "departed") act(() => navigate("/settings"));
+    await act(async () => {
+      entry.frame(frame);
+      entry.frame(frame);
+      entry.frame({ kind: "delta", delta: { protocol: 1, session, epoch, base_version: 1, version: 2, operations: [] } });
+    });
+    if (scenario === "current") expect(getPanel()).toMatchObject({ kind: "extension-conversation", conversation: { intent: conversation } });
+    else expect(getPanel()).toBeNull();
+    act(() => closePanel());
+    await act(async () => entry.frame(frame));
+    expect(getPanel()).toBeNull();
+    expect(seam.entries).toHaveLength(1);
+  });
+
   it("offers a streamed push to the full-page navigator before opening a native stack entry", async () => {
     const openPage = vi.fn(() => true);
     await act(async () => root.render(<NativeExtensionUI extension="example" ui="main" openPage={openPage} legacy={(props) => <LegacyExtensionUI {...props} />} />));

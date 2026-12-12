@@ -10,7 +10,7 @@ import { canTryUIStream } from "./extension-ui-stream-gate";
 export type NativePagePermission = Interaction & { manager?: string };
 
 export { canTryUIStream } from "./extension-ui-stream-gate";
-type Waiting = { request: UIStreamRequest; action?: Action; resolve: (accepted?: boolean) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; receipt?: UIStreamReceipt };
+type Waiting = { request: UIStreamRequest; action?: Action; resolve: (accepted?: boolean) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; receipt?: UIStreamReceipt; departed?: boolean };
 export interface AppStreamChannel {
   send(request: UIStreamRequest): void;
   frames(listener: (raw: string) => void): () => void;
@@ -138,6 +138,15 @@ export class AppUIStreamPage {
       this.session.refresh();
     }
   }
+  discardPendingEffects() {
+    for (const pending of this.waiting.values()) pending.departed = true;
+    this.presentations = [];
+  }
+  private invalidated = false;
+  invalidate() {
+    this.invalidated = true;
+    this.flush();
+  }
   private flushing = false;
   private flush() {
     if (this.flushing || this.disposed) return;
@@ -152,7 +161,7 @@ export class AppUIStreamPage {
         if (!this.receipts.has(key)) {
           if (this.receipts.size >= 256) this.receipts.delete(this.receipts.keys().next().value!);
           this.receipts.set(key, r); // Mark before presentation, including reentrant navigation.
-          if (r.status === "accepted" && r.result && pending.request.request === "event") this.presentations.push({ receipt: r, event: pending.request.interaction });
+          if (!pending.departed && r.status === "accepted" && r.result && pending.request.request === "event") this.presentations.push({ receipt: r, event: pending.request.interaction });
           else if (r.status !== "accepted") this.failed(new Error(r.status), false);
         }
         // A consumed ambiguous callback is settled, never transformed into a fresh action.
@@ -163,6 +172,10 @@ export class AppUIStreamPage {
       if (this.session.getState().pending === 0) for (const presentation of this.presentations.splice(0)) {
         if (this.disposed) break;
         if (presentation.receipt.session === snapshot.session && presentation.receipt.epoch === snapshot.epoch) this.effect(presentation.receipt.result!, presentation.event);
+      }
+      if (this.invalidated && !this.disposed && this.session.getState().pending === 0) {
+        this.invalidated = false;
+        this.session.refresh();
       }
     } finally { this.flushing = false; }
   }

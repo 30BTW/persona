@@ -14,6 +14,7 @@ import { NATIVE, NativeTabs } from "../../ui/ExtensionNative";
 import { LineCache } from "../../lib/code-review";
 import { NativeMediaContext } from "./native-media";
 import { t } from "../../i18n";
+import { RefreshAnchor } from "./extension-refresh";
 const reviewCaches = new WeakMap<ExtensionUIStreamSession, { epoch: string; lines: Map<string, LineCache> }>();
 
 export interface ExtensionStreamSectionsProps {
@@ -220,6 +221,7 @@ function StreamPage({ session, displayed, handlers: h, active, embedded, compact
       local.set("scroll", [...saved.filter((p) => p.key !== node.dataset.nativeKey || p.index !== index), { key: node.dataset.nativeKey!, index, top: target.scrollTop, left: target.scrollLeft }]);
     }}>
     {!compact && !embedded && view.title !== undefined && <h2 className="text-xl font-semibold text-ink">{view.title}</h2>}
+    <RefreshAnchor root={ref} view={view} />
     {view.tabs && <NativeTabs name={view.tabs.name} items={view.tabs.items} value={tab} disabled={h.locked} onChoose={(value) => { setTab(value); void h.onNativeAct?.(view.tabs!.action, { ...queryValues, [view.tabs!.name]: value }); }} />}
     {(view.search || view.filter) && <div className="flex flex-wrap items-center gap-2">
       {view.search && <input type="search" aria-label={view.search.placeholder ?? t("settings-extensionview.search")} placeholder={view.search.placeholder} className={NATIVE.field} value={q} disabled={h.locked} onChange={(e) => {

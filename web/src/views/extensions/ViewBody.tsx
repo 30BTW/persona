@@ -109,6 +109,7 @@ export interface ViewHandlers extends V6Handlers {
   /** Opt-in native stream binding: callbacks and controlled drafts belong to the stable node, not an action ID. */
   nodeHandlers?: (key: string) => ViewHandlers;
   draft?: { value: string; setValue: (value: string) => void };
+  composerDraft?: (item: UIItem) => ViewHandlers["draft"];
   nativeAvailable?: () => boolean;
   nativeFetch?: (a: UIAction, values?: Record<string, string>) => Promise<import("../../lib/extension-ui").UIActionResult | null>;
   local?: NativeLocal;
@@ -300,7 +301,7 @@ function Run({ items, sourceIndexes, embedded, compact, unified, bare, onPicked,
     if (b.kind === "metrics") return { key, draw: (style) => <div key={key} className={span} style={style}>{b.items.map((item) => <Item key={item.key} item={item} unified={unified} {...rest} />)}</div> };
     if (b.kind === "buttons")
       return { key, draw: (style) => (
-        <div key={key} {...mark} className={cx(pinned ? "flex flex-col gap-2 px-4 py-2" : unified ? "p-v14-action-row" : "flex flex-wrap items-center gap-2 px-4 py-2.5", span)} style={style}>
+        <div key={key} {...mark} data-extension-anchor={first?.key} className={cx(pinned ? "flex flex-col gap-2 px-4 py-2" : unified ? "p-v14-action-row" : "flex flex-wrap items-center gap-2 px-4 py-2.5", span)} style={style}>
           {b.items.map((it, j) => (
             <ItemButton key={it.key ?? j} item={it} unified={unified} busy={rest.busy} onPress={rest.onPress} nodeHandlers={rest.nodeHandlers} canPress={rest.canPress} chosen={rest.chosen} />
           ))}
@@ -313,6 +314,7 @@ function Run({ items, sourceIndexes, embedded, compact, unified, bare, onPicked,
       <div
         key={key}
         {...mark}
+        data-extension-anchor={first?.key}
         data-v14-item-wrap={unifiedSplit ? "" : undefined}
         data-v14-control-stack={isControlStack ? "" : undefined}
         className={cx(divided && !unified && !pinned && "border-t border-line", span)}
@@ -469,7 +471,7 @@ function Item(props: Omit<SectionProps, "section" | "embedded" | "onMore" | "bar
   return <div data-native-key={props.item.key}>{custom === undefined ? <NativeItem {...handlers} /> : custom}</div>;
 }
 
-function NativeItem({ item: it, compact, unified, values, setValue, busy, onPress, onChoose, canPress, chosen, locked, onAct, onPicked, draft, local, nativeFetch, nativeAvailable, renderHtml, model, onModelChange, exportMode, readOnly, ...v6 }: Omit<SectionProps, "section" | "embedded" | "onMore" | "bare"> & { item: UIItem }) {
+function NativeItem({ item: it, compact, unified, values, setValue, busy, onPress, onChoose, canPress, chosen, locked, onAct, onPicked, draft, composerDraft, local, nativeFetch, nativeAvailable, renderHtml, model, onModelChange, exportMode, readOnly, ...v6 }: Omit<SectionProps, "section" | "embedded" | "onMore" | "bare"> & { item: UIItem }) {
   const manager = useLinkManager();
   const pressable = (a: UIAction) => (canPress ? canPress(a) : true);
   const tiles = { glyphs: ROW_ICON, busy, onPress, canPress, ...v6 };
@@ -490,7 +492,7 @@ function NativeItem({ item: it, compact, unified, values, setValue, busy, onPres
     case "comment_thread":
       return <CodeItem><CommentThread item={it} {...code} /></CodeItem>;
     case "composer":
-      return locked && !local ? null : <CodeItem><Composer item={it} draft={draft} {...code} /></CodeItem>;
+      return locked && !local ? null : <CodeItem><Composer item={it} draft={draft ?? composerDraft?.(it)} {...code} /></CodeItem>;
     case "chart":
       return (
         // the chart's own frame (header, detail) around an empty plot of its height while its chunk loads, so the

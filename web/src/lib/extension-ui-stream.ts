@@ -539,7 +539,7 @@ export class ExtensionUIStreamSession {
       if (!n || n.kind !== "item" || n.value.type !== "field" && n.value.type !== "composer" && n.value.type !== "segmented"
         || before?.kind !== "item" || before.value.type !== n.value.type || !("name" in before.value) || before.value.name !== n.value.name
         || n.value.type === "field" && (before.value as Component & { kind?: string }).kind !== n.value.kind
-        || !same((before.value as { value?: string }).value, n.value.value)) this.drafts.delete(k);
+        || n.value.type === "segmented" && !same((before.value as { value?: string }).value, n.value.value)) this.drafts.delete(k);
     }
     for (const k of this.local.keys()) {
       const n = nodes.get(k), old = previousNodes?.get(k);
@@ -597,7 +597,19 @@ export class ExtensionUIStreamSession {
     if (displayed !== this.state.snapshot || this.state.pending) throw new Error("Displayed version changed or control busy");
     const request = this.eventRequest(displayed, k, action, event, value);
     if (this.state.phase !== "ready" || !this.visible || !this.connected || this.awaitingSnapshot) throw new Error("Stream not ready");
+    const submit = this.callback(k, action, event)?.submit;
     const accepted = await this.enqueue(request);
+    const current = this.state.snapshot;
+    const sent = request.interaction.value;
+    if (accepted && (submit || event === "submit") && object(sent) && current?.session === displayed.session && current.epoch === displayed.epoch) {
+      for (const section of displayed.view.sections) for (const item of section.items) {
+        if (!submit && item.key !== k) continue;
+        if ((item.type === "field" || item.type === "composer") && this.drafts.has(item.key!) && sent[item.name] === this.drafts.get(item.key!)) {
+          this.drafts.delete(item.key!);
+        }
+      }
+      this.publish({});
+    }
     return accepted === false ? null : request.interaction;
   }
   private eventRequest(s: UIStreamSnapshot, k: string, action: string, event: "press" | "change" | "submit", value: UIStreamValue): UIStreamEventRequest {

@@ -313,6 +313,19 @@ describe("injected native page sessions (not real Deno E2E)", () => {
     await session.event("seg", "shared", "change", "a");
     expect(sent.filter((r) => r.request === "event")).toHaveLength(1);
   });
+  it.each([true, false])("retires only accepted, unchanged submitted drafts (accepted: %s)", async (accepted) => {
+    const action = { id: "save", submit: true };
+    const { session, options } = opened(undefined, snap([{ ...button(), action }, field, { ...field, key: "note", name: "note" }]));
+    await tick();
+    options.transport.send = async () => accepted;
+    session.setDraft("field", "sent");
+    session.setDraft("note", "first");
+    const submit = session.eventDisplayed(session.getState().snapshot!, "button", "save", "press", { text: "sent", note: "first" });
+    session.setDraft("note", "newer");
+    await submit;
+    expect(session.getDraft("field")).toBe(accepted ? undefined : "sent");
+    expect(session.getDraft("note")).toBe("newer");
+  });
   it("preserves keyed drafts/local state on text updates, reorders and snapshot recovery, removes deleted keys", () => {
     const { session } = opened();
     session.setDraft("field", "unsent draft"); session.setLocal("button", { expanded: true, scroll: 120 });

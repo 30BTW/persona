@@ -15,15 +15,17 @@ import { extIdOf } from "../../lib/extension-api";
 import { openLink } from "../../lib/links";
 import { openTargetOf } from "../../ui/AssistantCard";
 import {
-  actUI, fieldValues, httpOnlyUI, isUnsupported, numberProblem, outcome, pushPage, refreshDelay, renderUI, submitValues, uiPlaces, UI_VERSION,
+  actUI, fieldValues, httpOnlyUI, isUnsupported, numberProblem, pushPage, refreshDelay, renderUI, submitValues, uiPlaces, UI_VERSION,
   type ExtensionSettingsIntent, type UIAction, type UIContext, type UIFilter, type UIItem, type UIMore, type UIPage, type UIPlace, type UIPush, type UISearch, type UITabs, type UIView,
 } from "../../lib/extension-ui";
+import { pageOutcome } from "../../lib/extension-conversation";
 import { takeOverlayEntry, withoutOverlayState } from "../../lib/back-close";
 import { navigate } from "../../lib/router";
 import { isResumed } from "../../lib/reconnect";
 import { appSocketReady, onAppSocket, onHubEvent, useStore } from "../../lib/store";
 import { wideView } from "../../lib/code-view";
-import { applySetAction, evalBindableBoolean } from "../../lib/view-expr";
+import { evalBindableBoolean } from "../../lib/view-expr";
+import { composerKey, refreshedEdits, RefreshAnchor, useExtensionModel } from "../extensions/extension-refresh";
 import { INERT, sectionVisible, ViewSections, type ViewHandlers } from "../extensions/ViewBody";
 import { Button, cx, Dialog, Loading, Spinner, toast } from "../../ui/atoms";
 import { NATIVE, NativeTabs } from "../../ui/ExtensionNative";
@@ -40,6 +42,7 @@ import { defaultKnown, defaultManager, messageManager, otherManager, useKnownDef
 import { clearKeptState, keepState, keepView, NATIVE_UI_VERSION, readKeptState, readKeptView, secretFieldValues } from "../../lib/extension-view-cache";
 import type { UIRowControl } from "../../lib/extension-ui-v6";
 import { ExtensionSetupNotice } from "./ExtensionSetupNotice";
+import { useExtensionConversation } from "./use-extension-conversation";
 import { integrationHref } from "../../lib/settings-href";
 import { currentLanguage, t } from "../../i18n";
 import { HEALTH_INTAKE_UI, STRENGTH_EVENT } from "../../lib/health-intake-ui";
@@ -81,7 +84,7 @@ function useRefresh(delay: number, drawnAt: number, draw: () => void) {
  * extension_ui {invalidate} from this manager for this extension and UI: `draw` now when the page is visible, else
  * once it is visible again. At most once a second.
  */
-function useInvalidate(manager: string | undefined, extension: string, ui: string, draw: () => void, skipHello?: () => boolean) {
+export function useInvalidate(manager: string | undefined, extension: string, ui: string, draw: () => void, skipHello?: () => boolean) {
   const drawRef = useRef(draw);
   drawRef.current = draw;
   const skipHelloRef = useRef(skipHello);
@@ -421,7 +424,7 @@ function shouldFallbackFromRememberedState(e: unknown): boolean {
 }
 
 export function LegacyExtensionUI({
-  extension, ui, context, embedded, compact, bare, title, onUnsupported, onMissing, onFailed, revision, onOpenSource, pages, history: withHistory, state: firstState, rememberedState, onRememberedStateFailed, onWide, onDepth, navigation, active = true, manager, client,
+  extension, ui, context: placement, embedded, compact, bare, title, onUnsupported, onMissing, onFailed, revision, onOpenSource, pages, history: withHistory, state: firstState, rememberedState, onRememberedStateFailed, onWide, onDepth, navigation, active = true, manager, client,
   placeholder, onView, onTitle, openPage, onClose, setupOwner, missingView, renderSections,
 }: {
   extension: string; ui: string; context?: UIContext; embedded?: boolean; compact?: boolean; bare?: boolean; title?: string;
@@ -478,24 +481,21 @@ export function LegacyExtensionUI({
   const pageKey = `${top.id}\n${depth}\n${top.ui}`;
   const pageKeyRef = useRef(pageKey);
   pageKeyRef.current = pageKey;
-  const ctxKey = `${context?.launcher ?? ""}\n${context?.machine ?? ""}\n${context?.item ?? ""}\n${context?.size ?? ""}`;
+  const ctxKey = `${placement?.launcher ?? ""}\n${placement?.machine ?? ""}\n${placement?.item ?? ""}\n${placement?.size ?? ""}`;
   const targetKey = `${extension}\0${pageKey}\0${ctxKey}\0${client?.key ?? manager ?? ""}`;
+  const openConversation = useExtensionConversation(manager ?? defaultId, extension, top.ui, targetKey, active);
+  const conversationPanel = !!openConversation;
+  const context = conversationPanel ? { ...placement, conversationPanel } : placement;
+  const selection = useRef(0);
   const targetKeyRef = useRef(targetKey);
   targetKeyRef.current = targetKey;
   const [shownView, setShownView] = useState<{ key: string; view: UIView; manager?: string } | null>(null);
   const shown = shownView?.key === targetKey ? shownView : null;
   const view = shown?.view ?? null;
-  const [localModel, setLocalModel] = useState<{ source: NonNullable<UIView["model"]>; current: NonNullable<UIView["model"]> }>();
-  const sourceModel = view?.model;
-  const liveModel = localModel && localModel.source === sourceModel ? localModel.current : sourceModel;
-  const changeModel: ViewHandlers["onModelChange"] = sourceModel && ((key, value) => {
-    if (!Object.prototype.hasOwnProperty.call(sourceModel, key)) return;
-    setLocalModel((previous) => {
-      const before = previous?.source === sourceModel ? previous.current : sourceModel;
-      const next = applySetAction(before, { [key]: value });
-      return next.ok ? { source: sourceModel, current: next.model } : previous;
-    });
-  });
+  const viewNow = useRef(view);
+  viewNow.current = view;
+  const pageRoot = useRef<HTMLDivElement>(null);
+  const { model: liveModel, change: changeModel, apply: applyModel } = useExtensionModel(view);
   const viewManager = shown ? shown.manager : manager;
   const linkManager = linkOwner ?? viewManager;
   const patchItems = (items: UIItem[]) => {
@@ -509,7 +509,8 @@ export function LegacyExtensionUI({
     onUnsupported?.();
   };
   const [loading, setLoading] = useState(false);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const values = useMemo(() => ({ ...fieldValues(view), ...edits }), [view, edits]);
   const [busy, setBusy] = useState("");
   const busyReqRef = useRef(0);
   const loadReqRef = useRef(0);
@@ -529,6 +530,7 @@ export function LegacyExtensionUI({
   const asked = useRef(0);
   const visitRef = useRef(0);
   const inFlightRef = useRef(false);
+  const refreshPending = useRef(false);
   const mountedRef = useRef(true);
   const isCurrentPage = (
     expectedKey: string,
@@ -601,8 +603,8 @@ export function LegacyExtensionUI({
     setShownView((cur) => ({
       key: expectedTarget, manager, view: keep ? keepLoaded(cur?.key === expectedTarget ? cur.view : null, v) : v,
     }));
-    const start = fieldValues(v);
-    setValues((old) => (keep ? Object.fromEntries(Object.entries(start).map(([k, x]) => [k, old[k] ?? x])) : start));
+    const before = keep ? viewNow.current : null;
+    setEdits((old) => refreshedEdits(before, v, old));
     const nextState = v.state ?? curTop.initialState;
     stateRef.current = nextState;
     const nextTitle = v.title || curTop.title;
@@ -628,6 +630,7 @@ export function LegacyExtensionUI({
   // whose number is not the latest any more is older than what was asked since (a press, another page, the next search)
   // and is not drawn, nor its error shown (#4931).
   const load = useCallback((keep?: boolean) => {
+    refreshPending.current = false;
     const mine = ++asked.current;
     const loadMine = ++loadReqRef.current;
     const expectedKey = pageKey;
@@ -678,7 +681,7 @@ export function LegacyExtensionUI({
         }
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [extension, pageKey, ctxKey, manager, client, owner]);
+  }, [extension, pageKey, ctxKey, manager, client, owner, conversationPanel]);
   // a new page (pushed, popped, another one): its own state, a fresh view
   useEffect(() => {
     visitRef.current += 1;
@@ -720,13 +723,18 @@ export function LegacyExtensionUI({
   useRefresh(active && !busy ? refreshDelay(view) : 0, drawnAt, () => {
     if (!busy && !inFlightRef.current) load(true);
   });
+  const refresh = () => {
+    if (!active || busy || inFlightRef.current) refreshPending.current = true;
+    else load(true);
+  };
+  useEffect(() => {
+    if (refreshPending.current && active && !busy && !loading) load(true);
+  }, [active, busy, loading, load]);
   useInvalidate(
     viewManager ?? (defaultId || undefined),
     extension,
     top.ui,
-    () => {
-      if (active && !busy) load(true);
-    },
+    refresh,
     // Skip the initial non-resumed hello while the first draw started before hello is already in flight.
     () => !drawnRef.current && inFlightRef.current,
   );
@@ -734,7 +742,7 @@ export function LegacyExtensionUI({
   useEffect(() => {
     if (drawnFor.current === revision) return;
     drawnFor.current = revision;
-    if (drawnRef.current) load(true);
+    if (drawnRef.current) refresh();
   }, [revision, load]);
 
   // the browser's back pops a page pushed here (a full page only: a section or a card never holds one)
@@ -815,12 +823,8 @@ export function LegacyExtensionUI({
 
   // resolves to whether the action was done: false when it did not go (a field not a number) or failed
   const run = async (action: UIAction, extra?: Record<string, string>): Promise<boolean> => {
-    if (action.set) {
-      if (!sourceModel || !liveModel) return false;
-      const next = applySetAction(liveModel, action.set);
-      if (next.ok) setLocalModel({ source: sourceModel, current: next.model });
-      return next.ok;
-    }
+    const selected = ++selection.current;
+    if (action.set) return applyModel(action.set);
     // A full page may open an existing Persona session or to-do (#14617): route locally, like an assistant card.
     // The hub only keeps session and task targets on extension pages; other forms still go through ui.action.
     if (action.open) {
@@ -855,15 +859,16 @@ export function LegacyExtensionUI({
     const expectedVisit = visitRef.current;
     const expectedTarget = targetKey;
     try {
-      const r = outcome(await actUI(extension, top.ui, action.id, { context, state: stateRef.current, values: sent, manager: viewManager, client }), context?.item, extension);
+      const r = pageOutcome(await actUI(extension, top.ui, action.id, { context, state: stateRef.current, values: sent, manager: viewManager, client }), context?.item, extension);
       // Do not apply view updates or trigger navigation/open/pop/reload side effects after unmount or page switch.
       const sameEntry = isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget);
-      if (!sameEntry) return false;
+      if (!sameEntry || (r.conversation && selected !== selection.current)) return false;
       // what it says to do is still done; the view it answers only while nothing was asked since
       const latest = mine === asked.current;
-      if (r.view && latest) show(r.view, viewManager, !!(extra && "q" in extra), expectedKey, expectedId, expectedVisit, expectedTarget); // a search keeps what is typed
+      if (r.view && latest) show(r.view, viewManager, !!r.conversation || !!(extra && "q" in extra), expectedKey, expectedId, expectedVisit, expectedTarget);
       if (r.items && latest) patchItems(r.items);
       if (r.toast) toast(r.toast, "ok");
+      if (r.conversation) openConversation?.(r.conversation);
       if (r.url) openLink(r.url, undefined, linkManager);
       if (r.track) navigate(r.track);
       if (r.source) onOpenSource?.();
@@ -873,7 +878,7 @@ export function LegacyExtensionUI({
       if (r.compose) composeAssistant(r.compose);
       if (r.push) push(r.push);
       if (r.pop) pop();
-      if (r.reload && !r.push && !r.pop && isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) load();
+      if (r.reload && !r.push && !r.pop && isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) load(!action.submit);
       return true;
     } catch (e) {
       if (!isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return false;
@@ -916,6 +921,7 @@ export function LegacyExtensionUI({
   // view or items say what the control is now; an empty answer draws the page again; a failure puts the extension's
   // last value back and says why. A redraw meanwhile (invalidate, refresh) keeps the user's value until its own answer.
   const sendControl = async (c: UIRowControl, value: string) => {
+    const selected = ++selection.current;
     const entry: { timer: ReturnType<typeof setTimeout>; queued?: { c: UIRowControl; value: string } } = {
       timer: setTimeout(() => {
         if (mountedRef.current && flight.current.get(c.name) === entry) setSlow((x) => ({ ...x, [c.name]: true }));
@@ -927,10 +933,10 @@ export function LegacyExtensionUI({
     const expectedId = top.id;
     const expectedVisit = visitRef.current;
     const expectedTarget = targetKey;
-    let r: ReturnType<typeof outcome> | null = null;
+    let r: ReturnType<typeof pageOutcome> | null = null;
     let failed: unknown = null;
     try {
-      r = outcome(await actUI(extension, top.ui, c.action.id, { context, state: stateRef.current, values: { ...c.action.values, [c.name]: value }, manager: viewManager, client }), context?.item, extension);
+      r = pageOutcome(await actUI(extension, top.ui, c.action.id, { context, state: stateRef.current, values: { ...c.action.values, [c.name]: value }, manager: viewManager, client }), context?.item, extension);
     } catch (e) {
       failed = e;
     }
@@ -942,12 +948,13 @@ export function LegacyExtensionUI({
     // changed again while this one was on its way: the latest goes now, and stays shown (unless leaving this page)
     if (entry.queued && !r?.push && !r?.pop) void sendControl(entry.queued.c, entry.queued.value);
     else if (!r) setControls((x) => without(x, c.name)); // failed: the extension's last value again
-    if (!r) return;
+    if (!r || (r.conversation && selected !== selection.current)) return;
     const applied = (!!r.view && at === asked.current) || !!r.items;
     if (r.view && at === asked.current) show(r.view, viewManager, true, expectedKey, expectedId, expectedVisit, expectedTarget);
     if (r.items) patchItems(r.items);
     if (applied && !entry.queued) setControls((x) => without(x, c.name));
     if (r.toast) toast(r.toast, "ok");
+    if (r.conversation) openConversation?.(r.conversation);
     if (r.url) openLink(r.url, undefined, linkManager);
     if (r.push) push(r.push);
     if (r.pop) pop();
@@ -998,7 +1005,7 @@ export function LegacyExtensionUI({
   // a segmented acts as soon as another choice is made: its own value goes along (the rest only when it submits)
   const choose = (item: UIItem, value: string) => {
     if (busy || !item.name || !item.action) return;
-    setValues((x) => ({ ...x, [item.name!]: value }));
+    setEdits((old) => ({ ...old, [item.name!]: value }));
     void run(item.action, { [item.name]: value });
   };
   // the search box, the filter and "Load more" send what the list is narrowed to: the text typed and the filter's choice
@@ -1055,11 +1062,15 @@ export function LegacyExtensionUI({
     const sectionProps: ExtensionSectionsProps = {
       view: currentView,
       model: currentView === view ? liveModel : currentView.model,
-      onModelChange: currentView === view ? changeModel : undefined,
+      onModelChange: currentView === view ? (key, value) => { selection.current++; changeModel(key, value); } : undefined,
+      composerDraft: (item) => {
+        const key = composerKey(item);
+        return { value: edits[key] ?? item.value ?? "", setValue: (value) => setEdits((old) => ({ ...old, [key]: value })) };
+      },
       embedded,
       compact,
       values,
-      setValue: (k, v) => setValues((x) => ({ ...x, [k]: v })),
+      setValue: (key, value) => setEdits((old) => ({ ...old, [key]: value })),
       busy,
       onPress: press,
       onChoose: choose,
@@ -1074,7 +1085,8 @@ export function LegacyExtensionUI({
     return Sections ? <Sections {...sectionProps} /> : <ViewSections {...sectionProps} />;
   };
   return (
-    <div className={cx("flex flex-col", compact ? "gap-1" : embedded ? "gap-3" : "gap-6")}>
+    <div ref={pageRoot} className={cx("flex flex-col", compact ? "gap-1" : embedded ? "gap-3" : "gap-6")}>
+      <RefreshAnchor root={pageRoot} view={view} />
       {back}
       {!light && (!bare || depth > 1) && heading && (
         <div className="flex items-center gap-2 px-1">
@@ -1090,7 +1102,7 @@ export function LegacyExtensionUI({
           onChoose={(v) => {
             const tb = view.tabs!;
             if (busy || v === (values[tb.name] ?? tb.value)) return;
-            setValues((x) => ({ ...x, [tb.name]: v }));
+            setEdits((old) => ({ ...old, [tb.name]: v }));
             void run(tb.action, { ...listValues(), [tb.name]: v });
           }}
         />
@@ -1106,7 +1118,7 @@ export function LegacyExtensionUI({
           onQuery={setQuery}
           onFilter={(next) => {
             const f = view.filter!;
-            setValues((x) => ({ ...x, [f.name]: next }));
+            setEdits((old) => ({ ...old, [f.name]: next }));
             void run(f.action, { ...listValues(), [f.name]: next });
           }}
         />

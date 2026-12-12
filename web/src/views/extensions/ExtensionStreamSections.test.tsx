@@ -50,6 +50,44 @@ async function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
 function d(operations: UIStreamDelta["operations"]): UIStreamDelta { return { protocol: 1, session: "session-a", epoch: "epoch-a", base_version: 1, version: 2, operations }; }
 
 describe("explicit available native renderer guard", () => {
+  it("retains local tabs, search and filters across consecutive snapshots", async () => {
+    const initial = structuredClone(snapshot);
+    const choices = [{ value: "all", title: "All" }, { value: "new", title: "Unread" }];
+    initial.view.tabs = { name: "area", value: "all", items: choices, action: { id: "area" } };
+    initial.view.filter = { name: "filter", value: "all", choices, action: { id: "filter" } };
+    initial.view.search = { action: { id: "search" } };
+    const { session, host } = await mount(undefined, initial);
+    await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "Unread")!.click());
+    const filter = host.querySelector("select")!;
+    await act(async () => { filter.value = "new"; filter.dispatchEvent(new Event("change", { bubbles: true })); });
+    await type(host.querySelector<HTMLInputElement>('input[type="search"]')!, "pending search");
+    for (const version of [2, 3]) {
+      await act(async () => { expect(session.receiveSnapshot({ ...initial, version })).toBe(true); });
+      expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Unread");
+      expect(host.querySelector("select")?.value).toBe("new");
+      expect(host.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe("pending search");
+    }
+  });
+
+  it("protects edited values when consecutive snapshots change the same field and composer defaults", async () => {
+    const { session, host } = await mount();
+    await type(host.querySelector("input")!, "private note");
+    await type(host.querySelector("textarea")!, "unfinished comment");
+    for (const version of [2, 3]) {
+      const next = structuredClone(snapshot);
+      next.version = version;
+      for (const item of next.view.sections[0].items) {
+        if (item.type === "field") item.value = version === 2 ? "private note" : "changed remotely";
+        if (item.type === "composer") item.value = `remote ${version}`;
+        if (item.type === "text") item.text = `revision ${version}`;
+      }
+      await act(async () => { expect(session.receiveSnapshot(next)).toBe(true); });
+      expect(host.textContent).toContain(`revision ${version}`);
+      expect(host.querySelector("input")?.value).toBe("private note");
+      expect(host.querySelector("textarea")?.value).toBe("unfinished comment");
+    }
+  });
+
   it.each(["ambiguous", "rejected"] as const)("rolls back an optimistic switch after an actual adapter %s receipt with unchanged canonical value", async (status) => {
     const sent: UIStreamRequest[] = [];
     let receive: (raw: string) => void = () => {};

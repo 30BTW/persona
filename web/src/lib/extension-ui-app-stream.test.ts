@@ -23,6 +23,29 @@ function fixture(onEffect?: (page: AppUIStreamPage) => void) {
   return { page, sent, effects, failures, snapshot, frame, open, delta, receipt, reconnect: (value: boolean) => { connected = value; connection(value); } };
 }
 describe("actual app UI stream adapter contract", () => {
+  it("defers invalidations behind a receipt and merges them into one snapshot without re-opening a departed visit", async () => {
+    const stream = fixture();
+    await stream.open();
+    const event = stream.page.session.event("button", "save", "press", null);
+    const request = stream.sent.at(-1)!;
+    stream.page.invalidate();
+    stream.page.invalidate();
+    stream.page.discardPendingEffects();
+    expect(stream.sent.map((item) => item.request)).toEqual(["open", "event"]);
+    stream.receipt(request, { conversation: { scope: "list", object_ref: "obj_aaaa" } });
+    stream.delta();
+    await event;
+    await tick();
+    expect(stream.effects).toEqual([]);
+    expect(stream.sent.map((item) => item.request)).toEqual(["open", "event", "snapshot"]);
+    const refresh = stream.sent.at(-1)!;
+    stream.page.invalidate();
+    stream.page.invalidate();
+    stream.frame({ kind: "snapshot", request_id: refresh.request_id, snapshot: { ...stream.snapshot, version: 3 } });
+    await tick();
+    expect(stream.sent.map((item) => item.request)).toEqual(["open", "event", "snapshot", "snapshot"]);
+  });
+
   it("reuses the complete original open when the first snapshot is lost, without extra allocation requests", async () => {
     const f = fixture(); f.page.session.open();
     const original = f.sent[0];

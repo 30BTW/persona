@@ -1,6 +1,7 @@
 {
   "conversation_tasks": "Conversation tasks",
   "inbox_chat": "Conversation",
+  "local_draft": "Draft only. You can’t send messages here yet. Leaving this page clears the draft.",
   "conversation_tasks_empty": "No tasks from this conversation yet.",
   "resize_label": "Drag to resize the panel",
   "resize_title": "Drag to resize",

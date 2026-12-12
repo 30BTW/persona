@@ -35,7 +35,9 @@ vi.mock("./chat/BackgroundPanel", async () => {
   };
 });
 import { registerComposer } from "../lib/links";
-import { closePanel, openPanel, type Panel } from "../lib/panel";
+import { closePanel, getPanel, getPanelHistory, openPanel, useSidePanelHost, type Panel } from "../lib/panel";
+import { readConversation } from "../lib/extension-conversation";
+import { useExtensionConversation } from "./settings/use-extension-conversation";
 import { CHAT_MIN, panelWidth, SidePanel, type SidePanelDeps } from "./SidePanel";
 import { BackHeader } from "./session/files/parts";
 
@@ -62,6 +64,40 @@ afterEach(() => {
 });
 
 describe("侧边面板按需加载", () => {
+  it("keeps drafts on close and removes a departed extension visit even from panel history", async () => {
+    let open: ReturnType<typeof useExtensionConversation>;
+    function Page({ manager, extension }: { manager: string; extension: string }) {
+      useSidePanelHost();
+      open = useExtensionConversation(manager, extension, "main", "page", true);
+      return <SidePanel />;
+    }
+    const first = readConversation({ conversation: { scope: "list", object_ref: "obj_aaaa" } })!;
+    const second = readConversation({ conversation: { scope: "list", object_ref: "obj_bbbb" } })!;
+    act(() => root.render(<Page manager="one" extension="example" />));
+    act(() => open!(first));
+    await until(() => !!host.querySelector("textarea"));
+    const panel = getPanel();
+    if (panel?.kind !== "extension-conversation") throw new Error("Missing conversation panel");
+    act(() => panel.conversation.setDraft("unsent"));
+    act(() => closePanel());
+    act(() => open!(first));
+    expect(host.querySelector("textarea")?.value).toBe("unsent");
+    act(() => open!(second));
+    expect(host.querySelector("textarea")?.value).toBe("");
+    expect(getPanelHistory()).toEqual([]);
+    const stale = open!;
+    act(() => root.render(<Page manager="two" extension="example" />));
+    act(() => stale(first));
+    expect(getPanel()).toBeNull();
+    act(() => open!(first));
+    expect(host.querySelector("textarea")?.value).toBe("");
+    act(() => openPanel({ kind: "usage" }, { push: true }));
+    expect(getPanelHistory()).toHaveLength(1);
+    act(() => root.render(<Page manager="two" extension="another" />));
+    expect(getPanel()?.kind).toBe("usage");
+    expect(getPanelHistory()).toEqual([]);
+  });
+
   it("shows the loading look until the panel's chunk is there, then the panel", async () => {
     act(() => openPanel({ kind: "files", mid: "m1", sid: "s1", cwd: "/work/demo" }));
     act(() => root.render(<SidePanel />));

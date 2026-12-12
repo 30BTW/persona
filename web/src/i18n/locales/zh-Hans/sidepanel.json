@@ -1,6 +1,7 @@
 {
   "conversation_tasks": "会话任务",
   "inbox_chat": "对话",
+  "local_draft": "这里只能写草稿，暂时无法发送。离开此页会清除草稿。",
   "conversation_tasks_empty": "此会话暂无任务。",
   "resize_label": "拖动调整面板宽度",
   "resize_title": "拖动调整宽度",
