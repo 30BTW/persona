@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -267,28 +268,43 @@ class AssistOverlayCardsUiTest {
         )
         setOverlay({ ui })
 
-        fun endIsVisible(marker: String): Boolean {
+        fun waitForMarker(marker: String) {
             rule.waitUntil(5_000) { rule.onAllNodesWithText(marker, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+
+        fun endInView(marker: String): Boolean {
             val transcript = rule.onNodeWithTag("assist-transcript").getUnclippedBoundsInRoot()
             val end = rule.onNodeWithText(marker, substring = true).getUnclippedBoundsInRoot()
             return end.bottom <= transcript.bottom + 1.dp && end.top >= transcript.top
         }
 
+        fun assertEndInView(message: String, marker: String) {
+            try {
+                waitForMarker(marker)
+                // Since #25159 the reply compiles off the main thread, so its row can grow after idle.
+                rule.waitUntil(5_000) { endInView(marker) }
+            } catch (timeout: ComposeTimeoutException) {
+                throw AssertionError(message, timeout)
+            }
+        }
+
         // The reply is taller than the transcript: its end, not its first line, is in view.
         rule.waitForIdle()
-        assertTrue("the end of a long reply must be scrolled into view", endIsVisible("TAIL-ONE"))
+        assertEndInView("the end of a long reply must be scrolled into view", "TAIL-ONE")
 
         // Streaming more text keeps the end in view.
         rule.runOnIdle { ui = ui.copy(turns = listOf(ui.turns[0], ui.turns[1].copy(text = reply(60, "TAIL-TWO")))) }
         rule.waitForIdle()
-        assertTrue("streamed text keeps following the end", endIsVisible("TAIL-TWO"))
+        assertEndInView("streamed text keeps following the end", "TAIL-TWO")
 
         // The user scrolls back to read: new output no longer pulls the transcript down.
         rule.onNodeWithTag("assist-transcript").performTouchInput { swipeDown() }
         rule.waitForIdle()
         rule.runOnIdle { ui = ui.copy(turns = listOf(ui.turns[0], ui.turns[1].copy(text = reply(80, "TAIL-THREE")))) }
         rule.waitForIdle()
-        assertTrue("a reader scrolled up stays where they are", !endIsVisible("TAIL-THREE"))
+        waitForMarker("TAIL-THREE")
+        // A later parse only makes the reply taller below the viewport, so the end stays out of view.
+        assertTrue("a reader scrolled up stays where they are", !endInView("TAIL-THREE"))
 
         // Sending a new message follows the end again.
         rule.runOnIdle {
@@ -298,6 +314,6 @@ class AssistOverlayCardsUiTest {
             )
         }
         rule.waitForIdle()
-        assertTrue("an own message returns to the end", endIsVisible("TAIL-FOUR"))
+        assertEndInView("an own message returns to the end", "TAIL-FOUR")
     }
 }
