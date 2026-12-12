@@ -166,11 +166,21 @@ func (e Editor[P]) saveGroup(ctx context.Context, p *proposal[P]) (bool, error) 
 }
 
 func (e Editor[P]) ReplaceGroups(ctx context.Context, expected, next []assistantwire.ConversationGroup) (bool, error) {
+	if expected == nil {
+		return false, e.book.refuseStale()
+	}
+	return e.replaceGroups(ctx, expected, next)
+}
+
+// Only the pre-conditional Web requests omit the client's snapshot. They still compare
+// the revisions read for this proposal and never replay a failed transaction.
+func (e Editor[P]) replaceGroups(ctx context.Context, expected, next []assistantwire.ConversationGroup) (bool, error) {
 	p, _, err := e.readGroup(ctx)
 	if err != nil {
 		return false, err
 	}
-	if expected == nil || next == nil || !slices.Equal(p.groups(), expected) {
+	groups := p.groups()
+	if next == nil || (expected == nil && !legacyListEdit(groups, next)) || (expected != nil && !slices.Equal(groups, expected)) {
 		return false, e.book.refuseStale()
 	}
 	// An explicit [] disables projection from filters; it is different from an absent saved list.
@@ -193,7 +203,7 @@ func (e Editor[P]) MoveConversationToGroup(ctx context.Context, id, group, color
 		return false, err
 	}
 	groups := p.groups()
-	if expected == nil || !slices.Equal(groups, expected) {
+	if expected != nil && !slices.Equal(groups, expected) {
 		return false, e.book.refuseStale()
 	}
 	before := p.records[id].tags()
@@ -223,7 +233,7 @@ func (e Editor[P]) RenameGroup(ctx context.Context, from, to string, expected []
 		return false, err
 	}
 	groups := p.groups()
-	if expected == nil || !slices.Equal(groups, expected) {
+	if expected != nil && !slices.Equal(groups, expected) {
 		return false, e.book.refuseStale()
 	}
 	i := indexOf(groups, from)

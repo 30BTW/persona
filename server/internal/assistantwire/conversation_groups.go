@@ -24,8 +24,9 @@ func init() {
 }
 
 // ConversationGroupMove is RouteConversationGroup's body: the group the chat goes into ("" takes it out of its group)
-// and, for a group that does not exist yet, its color ("" takes the next free one). The expected list must be explicit:
-// [] is an empty snapshot; an absent, misspelled or null field is not a snapshot.
+// and, for a group that does not exist yet, its color ("" takes the next free one). Current clients send an explicit expected list:
+// [] is an empty snapshot. Only the original Web request with just group and optional color may omit it.
+// A null or misspelled field never selects the legacy path.
 type ConversationGroupMove struct {
 	Group                      string              `json:"group"`
 	Color                      string              `json:"color,omitempty"`
@@ -40,7 +41,7 @@ type ConversationGroupsUpdate struct {
 	ExpectedConversationGroups []ConversationGroup `json:"expected_conversation_groups,case:strict"`
 }
 
-// ConversationGroupRename is RouteConversationGroupRename's body. It requires the same explicit snapshot as a move.
+// ConversationGroupRename is RouteConversationGroupRename's body. Only the old Web pair of from and to can omit the snapshot.
 type ConversationGroupRename struct {
 	From                       string              `json:"from"`
 	To                         string              `json:"to"`

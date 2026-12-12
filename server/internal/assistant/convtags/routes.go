@@ -19,7 +19,8 @@ import (
 type Host interface {
 	ValidConversationID(id string) bool
 	SetConversationTags(ctx context.Context, id string, tags []string) (bool, error)
-	// Group edits commit the group list and its membership together against the caller's exact group snapshot.
+	// Group edits commit the list and membership together. Only a legacy move or rename
+	// can supply nil for expected. An explicit empty slice is always a real precondition.
 	ReplaceGroups(ctx context.Context, expected, next []assistantwire.ConversationGroup) (bool, error)
 	MoveConversationToGroup(ctx context.Context, id, group, color string, expected []assistantwire.ConversationGroup) (bool, error)
 	RenameGroup(ctx context.Context, from, to string, expected []assistantwire.ConversationGroup) (bool, error)
@@ -75,11 +76,7 @@ func Routes(handle func(string, http.HandlerFunc), h Host) {
 			return
 		}
 		var in assistantwire.ConversationGroupMove
-		if err := reqbody.Decode(w, r, &in, bodyMax); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if in.ExpectedConversationGroups == nil {
+		if !decodeGroupCommand(w, r, &in) {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("http-status.bad_request"))
 			return
 		}
@@ -92,11 +89,7 @@ func Routes(handle func(string, http.HandlerFunc), h Host) {
 			return
 		}
 		var in assistantwire.ConversationGroupRename
-		if err := reqbody.Decode(w, r, &in, bodyMax); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if in.ExpectedConversationGroups == nil {
+		if !decodeGroupCommand(w, r, &in) {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("http-status.bad_request"))
 			return
 		}

@@ -64,7 +64,7 @@ func NoOpAndInvalid() []Edit {
 func AfterExplicitEmpty() []Edit {
 	var out []Edit
 	for _, e := range []Edit{{http.MethodPut, Move, `"group":"trip"`, 0}, {http.MethodPost, Rename, `"from":"planning","to":"plans"`, 0}} {
-		for _, expected := range []string{"", `,"expected_conversation_groups":null`} {
+		for _, expected := range []string{`,"expected_conversation_groups":null`, `,"expected_conversation_group":[]`} {
 			out = append(out, Edit{e.Method, e.Path, "{" + e.Body + expected + "}", 400})
 		}
 		out = append(out, Edit{e.Method, e.Path, "{" + e.Body + `,"expected_conversation_groups":` + Planning + "}", 409})

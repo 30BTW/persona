@@ -24,10 +24,18 @@ const renamePlanning = `{"from":"planning","to":"plans","expected_conversation_g
 // them through the same revision-checked transaction, without returning them in the assistant view.
 func TestConversationGroupsPostgresPreserveFutureProfile(t *testing.T) {
 	const future = `{"future_group_policy":{"steps":[null,false,9007199254740993]},"retired_choice":false}`
-	for _, tc := range []struct{ name, method, path, body string }{
-		{"replace", http.MethodPut, g.Groups, g.Clear},
-		{"move", http.MethodPut, g.Move, g.Trip},
-		{"rename", http.MethodPost, g.Rename, renamePlanning},
+	// Only a conditional client repeats a stale snapshot. An old tab repeating a
+	// completed list or move sees a no-op, and a repeated rename has no source.
+	for _, tc := range []struct {
+		name, method, path, body string
+		repeat                   int
+	}{
+		{"replace", http.MethodPut, g.Groups, g.Clear, http.StatusConflict},
+		{"move", http.MethodPut, g.Move, g.Trip, http.StatusConflict},
+		{"rename", http.MethodPost, g.Rename, renamePlanning, http.StatusConflict},
+		{"legacy-list", http.MethodPut, g.Root, `{"conversation_groups":[]}`, http.StatusOK},
+		{"legacy-move", http.MethodPut, g.Move, `{"group":"trip"}`, http.StatusOK},
+		{"legacy-rename", http.MethodPost, g.Rename, `{"from":"planning","to":"plans"}`, http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database, observer, _ := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
@@ -45,7 +53,11 @@ func TestConversationGroupsPostgresPreserveFutureProfile(t *testing.T) {
 				}
 				allow()
 			}
-			new(g.Trace).Edit(t, s, tc.method, tc.path, tc.body, http.StatusOK, true)
+			if tc.path == g.Root {
+				new(g.Trace).Do(t, s, tc.method, tc.path, tc.body, http.StatusOK)
+			} else {
+				new(g.Trace).Edit(t, s, tc.method, tc.path, tc.body, http.StatusOK, true)
+			}
 			after := g.ObservedPair(t, observer)
 			if after[0].Rev != before[0].Rev+1 || after[1].Rev != before[1].Rev+1 {
 				t.Errorf("profile/membership revisions: %d/%d -> %d/%d", before[0].Rev, before[1].Rev, after[0].Rev, after[1].Rev)
@@ -59,9 +71,11 @@ func TestConversationGroupsPostgresPreserveFutureProfile(t *testing.T) {
 			if err := json.Unmarshal(r.Body.Bytes(), &fields); err != nil || fields["future_group_policy"] != nil || fields["retired_choice"] != nil {
 				t.Fatalf("GET exposed private storage fields or was not JSON: %v", err)
 			}
-			new(g.Trace).Refusal(t, s, tc.method, tc.path, tc.body)
+			repeat := new(g.Trace)
+			repeat.Do(t, s, tc.method, tc.path, tc.body, tc.repeat)
+			repeat.WantEvents(t, 0)
 			if after != g.ObservedPair(t, observer) {
-				t.Fatal("GET or stale repeat rewrote the committed pair")
+				t.Fatal("GET or repeated request rewrote the committed pair")
 			}
 		})
 	}

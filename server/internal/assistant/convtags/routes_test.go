@@ -111,7 +111,7 @@ func TestRoutesDelegateOneMutation(t *testing.T) {
 	}
 }
 
-func TestGroupRoutesRequireExplicitArrays(t *testing.T) {
+func TestGroupRoutesRejectInvalidSnapshots(t *testing.T) {
 	for _, tc := range []struct {
 		route        testRoute
 		field, other string
@@ -127,6 +127,9 @@ func TestGroupRoutesRequireExplicitArrays(t *testing.T) {
 			{"missing", ""}, {"null", key + "null"}, {"not an array", key + "{}"}, {"wrong case", alias + "[]"},
 			{"alias cannot replace null", key + "null" + alias + "[]"},
 		} {
+			if bad.name == "missing" && tc.route.path != replaceRoute.path {
+				continue // Only the original Web commands can omit a snapshot.
+			}
 			t.Run(tc.route.path+"/"+tc.field+"/"+bad.name, func(t *testing.T) {
 				body := "{" + tc.other + bad.member + "}"
 				h := &fakeHost{}
