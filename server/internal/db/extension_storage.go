@@ -345,7 +345,7 @@ func (d *DB) DeleteExtensionRecordRetainingData(ctx context.Context, row extensi
 	if err = forgetExtensionTrust(ctx, tx, row.ID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM plugins WHERE id=$1`, row.StorageKey()); err != nil {
+	if err = deleteExtension(ctx, tx, row.StorageKey(), &row); err != nil {
 		return err
 	}
 	return extensionCommitResult(tx.Commit(ctx))

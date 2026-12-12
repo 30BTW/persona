@@ -485,6 +485,9 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// (as moveConfig read and checked them) and its own secret.key.
 	ext := peers.NewExtensions(extmgr.Options{Modules: moduleswitch.Off(modulesOff...), Dir: home, ConfigFile: o.ConfigFile, Config: o.ExtConfig, SecretKey: o.SecretKey,
 		Store: database, Build: build, ManagerID: o.ID, HubURL: hub, HubClient: httpClient, HubProofKey: extwire.ProofKey(token), HubRemote: deploy != "child",
+		WorkspaceTurns: func() extmgr.WorkspaceTurns {
+			return svc.workspaceTurns()
+		},
 		Logf: log.New(stderr, "extensions: ", log.LstdFlags).Printf,
 		Hub:  lazyHost{c: bh.Client, b: func() *BusHub { return bh }}, Devices: devs,
 		WebBundleReviewOptions: func(ctx context.Context) []extwire.WebBundleReviewOption {

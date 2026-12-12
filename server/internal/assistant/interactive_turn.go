@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -18,18 +19,11 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-type interactiveTurnStore interface {
-	EnqueueAssistantTurn(context.Context, db.AssistantTurn) (*db.AssistantTurn, error)
-	AssistantTurn(context.Context, string) (*db.AssistantTurn, error)
-	ClaimAssistantTurn(context.Context) (*db.AssistantTurn, error)
-	SettleAssistantTurn(context.Context, db.AssistantTurn, string, json.RawMessage, time.Duration) error
-	RecoverAssistantTurns(context.Context, time.Time, time.Time) error
-}
-
 type interactiveTurnInput struct {
-	Start   *appConversationStart `json:"start,omitempty"`
-	Handoff *queuedInboxHandoff   `json:"handoff,omitempty"`
-	Lang    i18n.Lang             `json:"lang,omitempty"`
+	Start     *appConversationStart  `json:"start,omitempty"`
+	Workspace *db.ExtensionTurnInput `json:"workspace,omitempty"`
+	Handoff   *queuedInboxHandoff    `json:"handoff,omitempty"`
+	Lang      i18n.Lang              `json:"lang,omitempty"`
 }
 
 type interactiveTurnResult struct {
@@ -45,11 +39,7 @@ type interactiveTurnReply struct {
 	Target *SessionRef `json:"target,omitempty"`
 }
 
-const (
-	interactiveTurnCallLimit = 110 * time.Second
-	interactiveTurnStale     = 4 * time.Minute
-	interactiveTurnRetention = 7 * 24 * time.Hour
-)
+const interactiveTurnCallLimit = 110 * time.Second
 
 // Serialize admitted turns that share a destination. New side conversations
 // get their IDs from the launcher and have no earlier work to wait behind.
@@ -66,7 +56,7 @@ func (in interactiveTurnInput) targetKey() string {
 // admitInteractiveTurn answers only after Postgres has the input. A replay
 // reads the existing receipt, even if runtime execution has gone ahead.
 func (s *Service) admitInteractiveTurn(w http.ResponseWriter, r *http.Request, id string, input interactiveTurnInput) bool {
-	st, ok := s.store().(interactiveTurnStore)
+	st, ok := s.store().(startops.InteractiveStore)
 	if !ok {
 		return false
 	}
@@ -105,16 +95,13 @@ func (s *Service) admitInteractiveTurn(w http.ResponseWriter, r *http.Request, i
 		apierr.WriteCode(w, http.StatusConflict, "op_id_reused", i18n.Err("http-status.conflict"))
 		return true
 	}
-	select {
-	case s.interactiveTurnWake <- struct{}{}:
-	default:
-	}
 	writeInteractiveTurn(w, row, http.StatusAccepted)
+	startops.WakeInteractiveTurns(s.interactiveTurnWake)
 	return true
 }
 
 func (s *Service) readInteractiveTurn(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.store().(interactiveTurnStore)
+	st, ok := s.store().(startops.InteractiveStore)
 	id := strings.ToLower(r.PathValue("id"))
 	if !ok || !fullRole(r) || !validClientID(id) {
 		apierr.Write(w, http.StatusNotFound, i18n.Err("http-status.not_found"))
@@ -137,10 +124,14 @@ func writeInteractiveTurn(w http.ResponseWriter, row *db.AssistantTurn, status i
 	_ = json.Unmarshal(row.Result, &reply.interactiveTurnResult)
 	// Existing destinations can be shown as soon as the input is durable.
 	// A new conversation's real ID is assigned by its launcher.
-	if row.State == "queued" && len(row.Input) > 0 {
+	if len(row.Input) > 0 {
 		var input interactiveTurnInput
-		if json.Unmarshal(row.Input, &input) == nil && input.Handoff != nil {
-			reply.Target = input.Handoff.Session
+		if json.Unmarshal(row.Input, &input) == nil {
+			if input.Workspace != nil {
+				reply.Target = &input.Workspace.Root
+			} else if row.State == "queued" && input.Handoff != nil {
+				reply.Target = input.Handoff.Session
+			}
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -150,55 +141,20 @@ func writeInteractiveTurn(w http.ResponseWriter, row *db.AssistantTurn, status i
 }
 
 func (s *Service) interactiveTurnsLoop(ctx context.Context) {
-	// Keep the number of simultaneous cold starts bounded without making one
-	// slow launcher stop unrelated turns from reaching their computers.
-	for range 2 {
-		go s.interactiveTurnWorker(ctx)
-	}
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		if st, ok := s.store().(interactiveTurnStore); ok {
-			bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
-			now := time.Now()
-			if err := st.RecoverAssistantTurns(bounded, now.Add(-interactiveTurnStale), now.Add(-interactiveTurnRetention)); err != nil {
-				s.logf("assistant turns: recover queue: %v", err)
-			}
-			cancel()
-		}
-		select {
-		case <-ctx.Done():
-		case <-tick.C:
-		}
-	}
+	startops.RunInteractiveTurns(ctx, func() startops.InteractiveStore {
+		store, _ := s.store().(startops.InteractiveStore)
+		return store
+	}, s.interactiveTurnWake, s.runInteractiveTurn, s.logf)
 }
 
-func (s *Service) interactiveTurnWorker(ctx context.Context) {
-	// The timer also covers rows enqueued just before a manager restart and
-	// wakes the second worker when both admission signals merged into one.
-	tick := time.NewTicker(10 * time.Second)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		if st, ok := s.store().(interactiveTurnStore); ok {
-			claim, cancel := context.WithTimeout(ctx, 5*time.Second)
-			row, err := st.ClaimAssistantTurn(claim)
-			cancel()
-			if err != nil {
-				s.logf("assistant turns: claim: %v", err)
-			} else if row != nil {
-				s.runInteractiveTurn(ctx, st, *row)
-				continue
-			}
-		}
-		select {
-		case <-ctx.Done():
-		case <-s.interactiveTurnWake:
-		case <-tick.C:
-		}
-	}
+func (s *Service) workspaceTurns() startops.WorkspaceTurns {
+	store, _ := s.store().(startops.WorkspaceStore)
+	return startops.NewWorkspaceTurns(store, func(ctx context.Context) (string, string) {
+		return s.settings(ctx).MachineID, s.launcherNow(ctx)
+	}, s.models().AssistantLaunchers, newGuestSessionID, s.interactiveTurnWake)
 }
 
-func (s *Service) runInteractiveTurn(ctx context.Context, st interactiveTurnStore, row db.AssistantTurn) {
+func (s *Service) runInteractiveTurn(ctx context.Context, st startops.InteractiveStore, row db.AssistantTurn) {
 	var in interactiveTurnInput
 	var result interactiveTurnResult
 	state, delay := "done", time.Duration(0)
@@ -242,10 +198,21 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 	var result interactiveTurnResult
 	var err error
 	switch {
-	case in.Start != nil:
-		in.Start.Start.ClientMsgID = row.ID
+	case in.Start != nil || in.Workspace != nil:
+		if in.Workspace != nil {
+			params, err := s.workspaceTurns().Prepare(ctx, *in.Workspace, row.ID)
+			if err != nil {
+				return "failed", interactiveTurnError(err), 0
+			}
+			in.Start = &appConversationStart{Start: params, Device: wireids.DeviceID(row.DeviceID)}
+		} else {
+			in.Start.Start.ClientMsgID = row.ID
+		}
 		var started appConversationStarted
 		started, err = s.launchAppConversation(ctx, *in.Start)
+		if err == nil && in.Workspace != nil && (started.Session.MachineID != in.Workspace.Root.MachineID || started.Session.SessionID != in.Workspace.Root.SessionID) {
+			return "unknown", interactiveTurnError(startops.ErrWorkspaceStartUnavailable), 0
+		}
 		result = interactiveTurnResult{Session: &started.Session, LauncherNote: started.LauncherNote}
 	case in.Handoff != nil:
 		result, err = s.deliverQueuedInboxHandoff(ctx, *in.Handoff, row.ID, wireids.DeviceID(row.DeviceID))

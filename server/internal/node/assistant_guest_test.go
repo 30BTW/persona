@@ -831,20 +831,20 @@ func TestNewSessionIDFirstMessageID(t *testing.T) {
 	id := "7d4a3c1e-1111-4222-8333-444455556666"
 	params := json.RawMessage(`{"new_session_id":"` + id + `","cwd":"` + t.TempDir() + `","launcher":"claude","text":"Draft the email to the vendor.","client_msg_id":"followup-x"}`)
 	out, err := n.handle(context.Background(), "assistant.send", params)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || out.(map[string]any)["session_id"] != id {
+		t.Fatalf("answer %v: %v", out, err)
 	}
 	t.Cleanup(func() { n.stopAssistant(id) })
-	if out.(map[string]any)["session_id"] != id {
-		t.Fatalf("answer %v", out)
-	}
 	if r, ok := n.echoes.record(id, "followup-x"); !ok || r.Text != "Draft the email to the vendor." || r.AfterSeq != 0 {
 		t.Fatalf("its first message is not expected under its id: %+v %v", r, ok)
 	}
 	out, err = n.handle(context.Background(), "assistant.send", params)
-	if err != nil || out.(map[string]any)["existed"] != true {
+	if err != nil || out.(map[string]any)["existed"] != true || out.(map[string]any)["session_id"] != id {
 		t.Fatalf("asked again: %v %v", out, err)
 	}
+	items := echoItems(t, userLine("first", time.Now(), "Draft the email to the vendor."))
+	n.echoes.match(id, echoInTranscript, items)
+	sameTags(t, n.echoes.tag(id, echoInTranscript, items), map[string]string{"first#0": "followup-x"})
 }
 
 // Regression test for local Claude Code enforcement gates with a 12-tool meeting room (above the 8-tool ordinary

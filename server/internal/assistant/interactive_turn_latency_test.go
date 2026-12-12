@@ -3,19 +3,19 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,55 +51,48 @@ func TestInteractiveTurnLegacyHandoffWaitsForSend(t *testing.T) {
 // claim and replay behavior is also exercised against Postgres in internal/db.
 type interactiveLatencyStore struct {
 	*inboxMemStore
-	mu     sync.Mutex
-	row    *db.AssistantTurn
-	reject bool
+	platformtest.InteractiveQueue
 }
 
-func (s *interactiveLatencyStore) EnqueueAssistantTurn(_ context.Context, row db.AssistantTurn) (*db.AssistantTurn, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.reject {
-		return nil, errors.New("store unavailable")
+func TestWorkspaceFirstTurnWorker(t *testing.T) {
+	ctx := t.Context()
+	store := todoTestDB(t)
+	env := newTodoEnv(t, store)
+	env.f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude", Source: "path"}}
+	now := time.Now()
+	record := extension.Record{ID: "example", Source: "local", Version: "1.0.0", Enabled: true, InstalledAt: now, UpdatedAt: now, Manifest: json.RawMessage(`{}`)}
+	if err := store.PutExtension(ctx, record); err != nil {
+		t.Fatal(err)
 	}
-	if s.row == nil {
-		row.State = "queued"
-		s.row = &row
+	key := db.ExtensionConversationKey{ExtensionInstallation: db.ExtensionInstallation{OwnerScope: "owner", ManagerScope: "manager",
+		InstallationScope: db.ExtensionInstallationScope(record.ID, now), ExtensionID: record.ID}, ScopeKind: "list", ObjectRef: "obj_aaaa"}
+	scope := db.ExtensionTurnScope{Key: key, StorageID: record.ID, UpdatedAt: now}
+	turns := env.s.workspaceTurns()
+	receipt, err := turns.Admit(ctx, scope, "first", handoffClient, "Compare")
+	if err != nil || receipt.State != "queued" || len(env.f.sends) != 0 {
+		t.Fatalf("before launch: %+v, %v", receipt, err)
 	}
-	r := *s.row
-	return &r, nil
-}
-
-func (s *interactiveLatencyStore) AssistantTurn(_ context.Context, id string) (*db.AssistantTurn, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.row == nil || s.row.ID != id {
-		return nil, nil
+	response := httptest.NewRecorder()
+	writeInteractiveTurn(response, receipt, http.StatusAccepted)
+	var reply interactiveTurnReply
+	if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || reply.Target == nil || reply.Target.SessionID == "" {
+		t.Fatalf("receipt: %s, %v", response.Body, err)
 	}
-	r := *s.row
-	return &r, nil
-}
-
-func (s *interactiveLatencyStore) ClaimAssistantTurn(context.Context) (*db.AssistantTurn, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.row == nil || s.row.State != "queued" && s.row.State != "recording" {
-		return nil, nil
+	env.f.onAssistantSend = func(_ *fakeHub, params map[string]any) {
+		row, err := store.ExtensionConversationBinding(ctx, key)
+		if err != nil || row == nil || row.Conversation != *reply.Target || params["new_session_id"] != row.Conversation.SessionID || params["client_msg_id"] != receipt.ID || params["is_main"] != false {
+			t.Errorf("first tool lookup during start: %+v, %v, %v", row, params, err)
+		}
 	}
-	s.row.State = "running"
-	r := *s.row
-	return &r, nil
-}
-
-func (s *interactiveLatencyStore) SettleAssistantTurn(_ context.Context, _ db.AssistantTurn, state string, result json.RawMessage, _ time.Duration) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.row.State, s.row.Result = state, result
-	return nil
-}
-
-func (s *interactiveLatencyStore) RecoverAssistantTurns(context.Context, time.Time, time.Time) error {
-	return nil
+	claim, err := store.ClaimAssistantTurn(ctx)
+	if err != nil || claim == nil {
+		t.Fatalf("claim: %v, %v", claim, err)
+	}
+	env.s.runInteractiveTurn(ctx, store, *claim)
+	replay, err := turns.Admit(ctx, scope, "second", handoffClient, "Compare")
+	if err != nil || replay.State != "done" || len(env.f.sends) != 1 {
+		t.Fatalf("after launch: %+v, %v", replay, err)
+	}
 }
 
 func useInteractiveLatencyStore(h *inboxHub) *interactiveLatencyStore {
@@ -229,7 +222,7 @@ func TestInteractiveTurnAdmissionAndReplayWhileStarting(t *testing.T) {
 func TestInteractiveTurnStoreFailureDoesNotStart(t *testing.T) {
 	h, _, _ := handoffHub(t)
 	st := useInteractiveLatencyStore(h)
-	st.reject = true
+	st.Reject = true
 	status, _ := inboxCall(t, h.Service, "POST", "/api/v1/assistant/conversations?defer_start="+handoffClient, `{"prompt":"Help"}`)
 	if status != 503 || len(recordedSessionActivity(h.f)) != 0 {
 		t.Fatalf("uncommitted admission started: HTTP=%d calls=%v", status, recordedSessionActivity(h.f))

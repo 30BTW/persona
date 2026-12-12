@@ -72,12 +72,13 @@ func (store *DB) CreateExtensionConversationBinding(ctx context.Context, key Ext
 }
 
 // Each transition consumes the observed revision. A later binding, even to the same root, gets a fresh revision.
-func endExtensionBinding(ctx context.Context, query conversationQuerier, key ExtensionConversationKey, revision int64, status, replacement string) error {
+func endExtensionBinding(ctx context.Context, query conversationQuerier, key ExtensionConversationKey, revision int64, status string, replacement assistantwire.SessionRef) error {
 	var ended int64
 	err := query.QueryRow(ctx, `UPDATE extension_conversation_bindings SET status=$8, revision=DEFAULT, updated_at=now()
-		WHERE `+extensionBindingObject+` AND revision=$7 AND status='active' AND logical_conversation_id IS DISTINCT FROM $9
+		WHERE `+extensionBindingObject+` AND revision=$7 AND status='active'
+		AND (machine_ref, logical_conversation_id) IS DISTINCT FROM ($9, $10)
 		RETURNING revision`, key.OwnerScope, key.ManagerScope, key.InstallationScope, key.ExtensionID, key.ScopeKind, key.ObjectRef,
-		revision, status, replacement).Scan(&ended)
+		revision, status, replacement.MachineID, replacement.SessionID).Scan(&ended)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrExtensionBindingConflict
 	}
@@ -85,11 +86,11 @@ func endExtensionBinding(ctx context.Context, query conversationQuerier, key Ext
 }
 
 func (store *DB) UnbindExtensionConversation(ctx context.Context, key ExtensionConversationKey, revision int64) error {
-	return endExtensionBinding(ctx, store.pool, key, revision, "unbound", "")
+	return endExtensionBinding(ctx, store.pool, key, revision, "unbound", assistantwire.SessionRef{})
 }
 
 func (store *DB) InvalidateExtensionConversation(ctx context.Context, key ExtensionConversationKey, revision int64) error {
-	return endExtensionBinding(ctx, store.pool, key, revision, "invalidated", "")
+	return endExtensionBinding(ctx, store.pool, key, revision, "invalidated", assistantwire.SessionRef{})
 }
 
 func (store *DB) InvalidateExtensionInstallation(ctx context.Context, installation ExtensionInstallation) error {
@@ -102,7 +103,7 @@ func (store *DB) InvalidateExtensionInstallation(ctx context.Context, installati
 func (store *DB) ReplaceExtensionConversationBinding(ctx context.Context, key ExtensionConversationKey, revision int64, root assistantwire.SessionRef) (int64, error) {
 	var next int64
 	err := conversationTransaction(ctx, store, func(ctx context.Context, tx pgx.Tx) error {
-		if err := endExtensionBinding(ctx, tx, key, revision, "replaced", root.SessionID); err != nil {
+		if err := endExtensionBinding(ctx, tx, key, revision, "replaced", root); err != nil {
 			return err
 		}
 		var err error

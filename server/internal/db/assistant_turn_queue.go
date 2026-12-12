@@ -28,9 +28,13 @@ func scanAssistantTurn(row pgx.Row) (*AssistantTurn, error) {
 	return &turn, err
 }
 
-func (d *DB) EnqueueAssistantTurn(ctx context.Context, t AssistantTurn) (*AssistantTurn, error) {
-	row, err := scanAssistantTurn(d.pool.QueryRow(ctx, `INSERT INTO assistant_turn_queue (id, device_id, digest, input, target_key)
+func insertAssistantTurn(ctx context.Context, query conversationQuerier, t AssistantTurn) (*AssistantTurn, error) {
+	return scanAssistantTurn(query.QueryRow(ctx, `INSERT INTO assistant_turn_queue (id, device_id, digest, input, target_key)
 		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING `+assistantTurnColumns, t.ID, t.DeviceID, t.Digest, t.Input, t.TargetKey))
+}
+
+func (d *DB) EnqueueAssistantTurn(ctx context.Context, t AssistantTurn) (*AssistantTurn, error) {
+	row, err := insertAssistantTurn(ctx, d.pool, t)
 	if err != nil || row != nil {
 		return row, err
 	}
