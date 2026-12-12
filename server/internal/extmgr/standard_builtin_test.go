@@ -249,14 +249,21 @@ func TestStandardBuiltinLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview, err := registry.PreviewMarket(t.Context(), market, marketID, entry, standardID)
-	if err != nil {
-		t.Fatal(err)
+	handoff := func() {
+		t.Helper()
+		if err := manager.marketsLoad(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		preview, err := registry.PreviewMarket(t.Context(), market, marketID, entry, standardID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		installed, err := registry.UpgradePlan(t.Context(), standardID, preview.ID, preview.Digest, nil, "test")
+		if err != nil || !installed.Record.VerifiedBuiltinPredecessor() {
+			t.Fatalf("official handoff failed: %v", err)
+		}
 	}
-	installed, err := registry.UpgradePlan(t.Context(), standardID, preview.ID, preview.Digest, nil, "test")
-	if err != nil || !installed.Record.VerifiedBuiltinPredecessor() {
-		t.Fatalf("official handoff failed: %v", err)
-	}
+	handoff()
 	check(extension.SourceInstalled, "2.0.0:saved", "", "before")
 	check(extension.SourceInstalled, "2.0.0:saved", "after", "after")
 	cycleModule()
@@ -264,4 +271,34 @@ func TestStandardBuiltinLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(extension.SourceBuiltin, "1.0.0:saved", "", "after")
+	if os.Getenv(dbtest.Env) != "" {
+		handoff()
+		if err := registry.Uninstall(t.Context(), standardID, true, "test"); err != nil {
+			t.Fatal(err)
+		}
+		registry = restartExtensions(manager)
+		manager.startExtensions(t.Context())
+		fresh := registry.SnapshotExact(standardID)
+		if fresh == nil || fresh.Record.InstalledAt.Equal(compiled.Record.InstalledAt) {
+			t.Fatal("expected a fresh built-in after keep-data uninstall")
+		}
+		if fresh.Problem != "" || fresh.Record.InstalledAt.IsZero() {
+			t.Fatalf("built-in failed to load after keep-data uninstall: %s", fresh.Problem)
+		}
+		compiled = fresh
+		_, err := renderStandard(t, manager, "state", "")
+		storageExpectCode(t, err, "not_found")
+		check(extension.SourceBuiltin, "1.0.0:fresh", "new", "new")
+		handoff()
+		check(extension.SourceInstalled, "2.0.0:saved", "", "new")
+		if err := registry.Uninstall(t.Context(), standardID, true, "test"); err != nil {
+			t.Fatalf("verified handoff left the old retention unclaimed: %v", err)
+		}
+		if err := registry.SetConfig(t.Context(), standardID, []byte(`{"label":"recent"}`), "test"); err != nil {
+			t.Fatal(err)
+		}
+		compiled = registry.SnapshotExact(standardID)
+		handoff()
+		check(extension.SourceInstalled, "2.0.0:recent", "latest", "latest")
+	}
 }

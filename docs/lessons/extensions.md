@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- A fresh built-in row is not a package reinstall (#30447). After a keep-data uninstall, restart the host and
+  check both providers: the compiled program starts with its own defaults and fresh storage, and only a verified
+  package handoff can claim retained preferences. Settings the owner saved on the replacement built-in take priority.
+
 - Send the chosen `keep_data` value explicitly in both directions (#30447). An omitted flag used to delete files;
   now it keeps them. A late node state can also follow the stop sync, so check the live switch as well as identity
   before publishing it: older nodes send revision zero even after the switch changes.

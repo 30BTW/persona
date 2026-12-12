@@ -185,7 +185,7 @@ func putExtension(ctx context.Context, executor extensionExecutor, r extension.R
 	if tag.RowsAffected() != 1 {
 		return extension.ErrIdentity
 	}
-	if r.NewInstallation || !r.ExpectedRetention.IsZero() {
+	if r.Source == extension.SourceInstalled && (r.NewInstallation || !r.ExpectedRetention.IsZero()) {
 		var matches bool
 		err := executor.QueryRow(ctx, `DELETE FROM extension_retained_settings WHERE storage_id=$1 OR extension_key=$2
 			RETURNING storage_id=$1 AND extension_key=$2 AND installed_at=$3 AND provider=$4`,

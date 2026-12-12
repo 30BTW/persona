@@ -533,7 +533,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		// Overwrite on every install/upgrade, including a return to unsigned code.
 		row.MarketKey = pv.verifiedMarketKey
 		row.PackageDigest = pv.fingerprint
-		if row.NewInstallation || r.yielding(old) {
+		if row.NewInstallation || pv.builtinHandoff || r.yielding(old) {
 			if err := r.prepareReinstall(ctx, &row); err != nil {
 				return nil, err
 			}
@@ -573,7 +573,11 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			return nil, err
 		}
 		if !row.ExpectedRetention.IsZero() {
-			row.Config = candidate.Schema.preferences(row.Config)
+			if pv.builtinHandoff && string(compactConfig(old.Record.Config)) != "{}" {
+				row.Config = old.Record.Config
+			} else {
+				row.Config = candidate.Schema.preferences(row.Config)
+			}
 			candidate.Record.Config = row.Config
 		}
 		if err = candidate.Schema.CheckSaved(row.Config); err != nil {
