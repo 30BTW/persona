@@ -27,6 +27,7 @@ type StorageScope struct {
 // atomically on uninstall; legacy Stores keep their existing contract.
 type StorageRetentionStore interface {
 	DeleteExtensionRecordRetainingData(context.Context, Record, bool) error
+	PrepareExtensionReinstall(context.Context, *Record) error
 }
 
 // Storage scope errors carry categories only, never data, logical key content,

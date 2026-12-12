@@ -704,9 +704,17 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			return
 		}
 		id, q, who := r.PathValue("id"), r.URL.Query(), actorOr(r, "personad extension")
+		keepData := true
+		if values, present := q["keep_data"]; present {
+			if len(values) != 1 || !slices.Contains([]string{"1", "0", "true", "false"}, values[0]) {
+				writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+				return
+			}
+			keepData = values[0] == "1" || values[0] == "true"
+		}
 		// cascade=1: the extensions that depend on it are switched off (else 409 has_dependents); members=1: a pack's
 		// members go with it.
-		h.uninstallOp(w, r, id, uninstallOptions{keepData: q.Get("keep_data") == "1", members: q.Get("members") == "1", cascade: q.Get("cascade") == "1", owner: h.fromThisMachine(r), failureStatus: http.StatusBadRequest, actor: who}, q.Get("async") == "1")
+		h.uninstallOp(w, r, id, uninstallOptions{keepData: keepData, members: q.Get("members") == "1", cascade: q.Get("cascade") == "1", owner: h.fromThisMachine(r), failureStatus: http.StatusBadRequest, actor: who}, q.Get("async") == "1")
 	})
 
 	// A plugin's program on a computer: the app's requests to it (extension_nodes.go).

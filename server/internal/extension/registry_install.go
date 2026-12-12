@@ -195,6 +195,7 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 		}
 		row.Aliases = slices.DeleteFunc(row.Aliases, func(alias string) bool { return alias == row.ID })
 		row.Version, row.PreviousVersion, row.UpdatedAt = prev, "", r.now()
+		row.PackageDigest = ""
 		// The old version's own provenance, never the current one's: a verified key goes back only with a snapshot.
 		row.MarketKey = ""
 		if row.PreviousOrigin != "" {
@@ -275,6 +276,17 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 			return fmt.Errorf("扩展 %s 在卸载之前变了，请重试", id)
 		}
 		old = snapshotExtension(cur)
+		store, supportsRetention := r.store.(StorageRetentionStore)
+		retired := old.Record
+		if supportsRetention && keepData {
+			retired.Config = old.Schema.preferences(retired.Config)
+			if retired.MarketKey == "" && retired.PackageDigest == "" && old.Dir != "" {
+				retired.PackageDigest, err = packageFingerprint(old.Dir, old.webBundles)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		slot := old.Record.StorageKey()
 		dirs := []string{filepath.Join("installed", slot), filepath.Join("tools", slot)}
 		if !keepData {
@@ -287,8 +299,8 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		if err != nil {
 			return err
 		}
-		if store, ok := r.store.(StorageRetentionStore); ok {
-			err = store.DeleteExtensionRecordRetainingData(ctx, old.Record, keepData)
+		if supportsRetention {
+			err = store.DeleteExtensionRecordRetainingData(ctx, retired, keepData)
 		} else if store, ok := r.store.(IdentityDeleteStore); ok {
 			err = store.DeleteExtensionRecord(ctx, old.Record)
 		} else {

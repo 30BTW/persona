@@ -310,13 +310,13 @@ func (h *Manager) adminExtensionRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("DELETE /api/v1/admin/extensions/{id}", one(func(w http.ResponseWriter, r *http.Request, ps *extensions, p *extension.Extension) {
 		var in struct {
-			KeepData bool `json:"keep_data"`
-			Cascade  bool `json:"cascade"` // switch off the extensions that depend on it
-			Members  bool `json:"members"` // a pack's members go with it
+			KeepData *bool `json:"keep_data"`
+			Cascade  bool  `json:"cascade"` // switch off the extensions that depend on it
+			Members  bool  `json:"members"` // a pack's members go with it
 		}
 		if !readAdminJSON(w, r, &in) {
 			return
 		}
-		h.uninstallPack(w, r, p.Record.ID, uninstallOptions{keepData: in.KeepData, members: in.Members, cascade: in.Cascade, owner: true, failureStatus: http.StatusConflict, actor: adminActor})
+		h.uninstallPack(w, r, p.Record.ID, uninstallOptions{keepData: in.KeepData == nil || *in.KeepData, members: in.Members, cascade: in.Cascade, owner: true, failureStatus: http.StatusConflict, actor: adminActor})
 	}))
 }

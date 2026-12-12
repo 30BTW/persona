@@ -37,8 +37,8 @@ func (h *Manager) NodeProgramHubCall(ctx context.Context, machineID string, raw 
 		return denied("not from a computer of this hub")
 	}
 	ps, id := h.extensions, string(p.ID)
-	pl := ps.reg.GetExact(id)
-	if pl == nil || !ps.nodeIdentityCurrent(id, p.Revision) {
+	pl := ps.reg.SnapshotExact(id)
+	if !nodeRevisionActive(pl, p.Revision) {
 		return denied("no such extension program")
 	}
 	if !ps.nodeRunsOn(ctx, pl, m) {

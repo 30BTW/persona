@@ -208,13 +208,12 @@ export interface ExtensionRemovalResult {
   warnings?: string[] | null;
 }
 /** Only one installed from a market (`origin` market:…); keepData leaves ~/.persona/extensions/data/<id>/. */
-export const uninstallExtension = (id: string, keepData = false, cascade = false, members = false, client?: ScopedAssistantClient) => {
-  const q = new URLSearchParams();
-  if (keepData) q.set("keep_data", "1");
+export const uninstallExtension = (id: string, keepData = true, cascade = false, members = false, client?: ScopedAssistantClient) => {
+  const q = new URLSearchParams({ keep_data: keepData ? "1" : "0" });
   if (cascade) q.set("cascade", "1");
   if (members) q.set("members", "1");
   const remove = client?.request ?? api;
-  return remove<ExtensionRemovalResult>(`${extRoot()}/${enc(id)}/-/${q.size ? `?${q}` : ""}`, { method: "DELETE" }).then(changed);
+  return remove<ExtensionRemovalResult>(`${extRoot()}/${enc(id)}/-/?${q}`, { method: "DELETE" }).then(changed);
 };
 
 // ── words and rules ─────────────────────────────────────

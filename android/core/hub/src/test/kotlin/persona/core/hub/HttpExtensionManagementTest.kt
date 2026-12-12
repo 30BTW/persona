@@ -593,7 +593,7 @@ class HttpExtensionManagementTest {
         server.takeRequest().let { assertEquals("DELETE", (it.method).zhAny()); assertEquals("/api/v1/plugins/example-gateway/-/?keep_data=1", (it.path).zhAny()) }
         server.enqueue(MockResponse().setBody("""{"ok":true}"""))
         api.uninstall("example-gateway", keepData = false)
-        assertEquals("/api/v1/plugins/example-gateway/-/", (server.takeRequest().path).zhAny())
+        assertEquals("/api/v1/plugins/example-gateway/-/?keep_data=0", (server.takeRequest().path).zhAny())
         // Like the web: an uninstall keeps the data unless told otherwise.
         server.enqueue(MockResponse().setBody("""{"ok":true}"""))
         api.uninstall("example-gateway")

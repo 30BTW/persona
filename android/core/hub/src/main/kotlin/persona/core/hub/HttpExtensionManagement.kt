@@ -328,7 +328,7 @@ class HttpExtensionManagement internal constructor(
     }
 
     private fun uninstallQuery(keepData: Boolean, cascade: Boolean, members: Boolean) =
-        listOfNotNull("keep_data=1".takeIf { keepData }, "cascade=1".takeIf { cascade }, "members=1".takeIf { members })
+        listOfNotNull(if (keepData) "keep_data=1" else "keep_data=0", "cascade=1".takeIf { cascade }, "members=1".takeIf { members })
 
     // ---- signing in (#4507): the extension's own sign-in, a step at a time; the values go to the extension only.
 

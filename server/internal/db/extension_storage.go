@@ -210,11 +210,15 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 	}
 	var plugin, run, previousRequest, previousFingerprint string
 	var installed *time.Time
-	var retained bool
+	var retained, legacyRetention bool
+	var provider, version string
 	var data json.RawMessage
 	// Only a retained row or this installation's own (replayed) row is locked, never
 	// another installation's active space: see the lock order at storageBudget.
-	err = tx.QueryRow(ctx, `SELECT coalesce(plugin,''),installed_at,retained,runtime,state,restore_request,restore_fingerprint FROM extension_storage_spaces WHERE id=$1 AND extension_key=$2 AND (retained OR plugin=$3) FOR UPDATE`, source, scope.PublicID, scope.Plugin).Scan(&plugin, &installed, &retained, &run, &data, &previousRequest, &previousFingerprint)
+	err = tx.QueryRow(ctx, `SELECT coalesce(plugin,''),installed_at,retained,runtime,state,restore_request,restore_fingerprint,
+		coalesce(retained_provider,''),retained_version,retained_provider IS NULL AND retained_version=''
+		FROM extension_storage_spaces WHERE id=$1 AND extension_key=$2 AND (retained OR plugin=$3) FOR UPDATE`,
+		source, scope.PublicID, scope.Plugin).Scan(&plugin, &installed, &retained, &run, &data, &previousRequest, &previousFingerprint, &provider, &version, &legacyRetention)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return extension.ErrStorageScope
 	}
@@ -225,6 +229,14 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 		if plugin == scope.Plugin && installed != nil && installed.UnixMicro() == scope.InstalledAt.UnixMicro() && previousRequest == requestID && previousFingerprint == fingerprint {
 			return extensionCommitResult(tx.Commit(ctx))
 		}
+		return extension.ErrStorageScope
+	}
+	var current extension.Record
+	if err = tx.QueryRow(ctx, `SELECT origin,market_key,package_digest,version FROM plugins WHERE id=$1`, scope.Plugin).
+		Scan(&current.Origin, &current.MarketKey, &current.PackageDigest, &current.Version); err != nil {
+		return err
+	}
+	if !legacyRetention && !current.AcceptsData(provider, version) {
 		return extension.ErrStorageScope
 	}
 	var occupied, pristine bool
@@ -254,6 +266,29 @@ func (d *DB) RestoreExtensionStorage(ctx context.Context, scope extension.Storag
 		return err
 	}
 	return extensionCommitResult(tx.Commit(ctx))
+}
+
+func (d *DB) PrepareExtensionReinstall(ctx context.Context, candidate *extension.Record) error {
+	var slot, id, provider, version string
+	var installed time.Time
+	var config json.RawMessage
+	err := d.pool.QueryRow(ctx, `SELECT storage_id,extension_key,installed_at,provider,version,config
+		FROM extension_retained_settings WHERE storage_id=$1 OR extension_key=$1`, candidate.ID).
+		Scan(&slot, &id, &installed, &provider, &version, &config)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if id != candidate.ID || !candidate.AcceptsData(provider, version) {
+		return extension.ErrIdentity
+	}
+	if slot != id {
+		candidate.StorageID = slot
+	}
+	candidate.ExpectedRetention, candidate.Config = installed, config
+	return nil
 }
 
 // DeleteExtensionRecordRetainingData is the registry's atomic uninstall hook.
@@ -291,13 +326,24 @@ func (d *DB) DeleteExtensionRecordRetainingData(ctx context.Context, row extensi
 		if hasData && count >= 8 {
 			return extension.ErrStorageQuota
 		}
-		if _, err = tx.Exec(ctx, `UPDATE extension_storage_spaces SET plugin=NULL,installed_at=NULL,retained=true,retired_at=now(),runtime='',extension_key=$3 WHERE plugin=$1 AND installed_at=$2`, row.StorageKey(), row.InstalledAt, row.ID); err != nil {
+		provider := row.DataProvider()
+		if _, err = tx.Exec(ctx, `INSERT INTO extension_retained_settings(storage_id,extension_key,installed_at,provider,version,config)
+			VALUES($1,$2,$3,$4,$5,coalesce($6::jsonb,'{}'::jsonb))`, row.StorageKey(), row.ID, row.InstalledAt, provider, row.Version, []byte(row.Config)); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE extension_storage_spaces SET plugin=NULL,installed_at=NULL,retained=true,retired_at=now(),runtime='',extension_key=$3,retained_provider=$4,retained_version=$5 WHERE plugin=$1 AND installed_at=$2`, row.StorageKey(), row.InstalledAt, row.ID, provider, row.Version); err != nil {
 			return err
 		}
 	} else {
+		if _, err = tx.Exec(ctx, `DELETE FROM extension_retained_settings WHERE storage_id=$1 AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE plugin=$1 OR retained AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {
 			return err
 		}
+	}
+	if err = forgetExtensionTrust(ctx, tx, row.ID); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM plugins WHERE id=$1`, row.StorageKey()); err != nil {
 		return err

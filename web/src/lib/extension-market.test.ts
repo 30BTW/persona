@@ -161,6 +161,7 @@ describe("市场的接口", () => {
     await upgradePreview("x", pv);
     await uninstallExtension("x");
     await uninstallExtension("x", true);
+    await uninstallExtension("x", false);
     expect(calls).toEqual([
       "GET /api/v1/extensions/-/markets",
       'POST /api/v1/extensions/-/markets {"spec":"github:example/x"}',
@@ -173,8 +174,9 @@ describe("市场的接口", () => {
       'POST /api/v1/extensions/-/catalog/preview {"market":"m1","extension":"x","plugin":"x"}',
       'POST /api/v1/extensions/-/install {"preview_id":"pv1","permissions_digest":"d1"}',
       'POST /api/v1/extensions/x/-/upgrade {"preview_id":"pv1","permissions_digest":"d1"}',
-      "DELETE /api/v1/extensions/x/-/",
       "DELETE /api/v1/extensions/x/-/?keep_data=1",
+      "DELETE /api/v1/extensions/x/-/?keep_data=1",
+      "DELETE /api/v1/extensions/x/-/?keep_data=0",
     ]);
     expect(catalogQuery()).toBe("");
   });

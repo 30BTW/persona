@@ -16,8 +16,8 @@ scripts/ci/core-only-smoke.py: nothing of this machine's own hub is read or reac
   off        `personad extension disable`: the flag and the entry are gone, the route answers 404 for a read and
              for a write, Core still answers, and the stored file is byte for byte what it was
   on again   `personad extension enable`: the same note is read back, the file still unchanged
-  uninstalled `personad extension uninstall`: the flag, entry and route are gone, Core answers, and the data directory
-             is deleted (the explicit alternative to switching off; --keep-data is documented but not used here)
+  uninstalled `personad extension uninstall`: no flag, entry or route; Core answers and the note survives reinstall
+  purged     `personad extension uninstall --purge`: the data directory is deleted too
 
 Every personad command runs with `env -i` and an explicit HOME and PERSONA_HOME of the temporary home: an inherited
 PERSONA_HOME would send the command to this machine's own hub (docs/lessons/workflow.md). Before every hub write the
@@ -273,7 +273,6 @@ def main():
         seen["on_again"] = {"flag": True, "entries": 1, "notes": body["notes"], "stored_sha256": sha(stored)}
         print("on again: flag and entry back, the stored note read back, file unchanged", flush=True)
 
-        # uninstalled: a separate, explicit deletion. Off above kept the file; the default uninstall removes it.
         confirm_target(bindir, env, work, resolved)
         write(bindir, env, work, resolved, "extension", "uninstall", ID)
         smoke.wait_for("the flag to go after uninstall", 30, lambda: FLAG not in features(base))
@@ -281,18 +280,28 @@ def main():
         status, _ = call(base, token, "GET", ROUTE)
         check(status == 404, f"uninstalled: the route answers {status}, want 404")
         core_answers(base, token)
-        check(not stored.parent.exists(), f"uninstalled: the data directory remains at {stored.parent}")
-        seen["uninstalled"] = {"flag": False, "entries": 0, "route": status, "data_dir_exists": False}
-        print("uninstalled: flag and entry gone, route 404, Core answers, data directory deleted", flush=True)
+        check(stored.exists() and sha(stored) == before, "uninstalled: the stored note was lost or changed")
+        seen["uninstalled"] = {"flag": False, "entries": 0, "route": status, "stored_sha256": before}
+        print("uninstalled: flag and entry gone, route 404, Core answers, stored note unchanged", flush=True)
+
+        confirm_target(bindir, env, sample, resolved)
+        write(bindir, env, sample, resolved, "extension", "install", str(package), "--yes")
+        smoke.wait_for("the reinstalled sample's route", 60, lambda: call(base, token, "GET", ROUTE)[0] == 200)
+        check(call(base, token, "GET", ROUTE)[1] == {"notes": [note]}, "reinstall lost the stored note")
+        confirm_target(bindir, env, work, resolved)
+        write(bindir, env, work, resolved, "extension", "uninstall", ID, "--purge")
+        smoke.wait_for("the flag to go after purge", 30, lambda: FLAG not in features(base))
+        check(not stored.parent.exists(), f"purged: the data directory remains at {stored.parent}")
+        seen["purged"] = {"flag": False, "data_dir_exists": False}
 
         smoke.stop_hub(hub, bindir)
         hub = None
         if a.evidence:
             Path(a.evidence).write_text(json.dumps(seen, ensure_ascii=False, indent=2) + "\n")
         print(f"PASS core-only sample: core-only hub, {ID} absent -> wrong --expect-home refused -> installed -> off -> "
-              f"on again -> uninstalled; every write bound to the sandbox by --expect-home / --expect-hub, flag, "
+              f"on again -> uninstalled -> reinstalled -> purged; every write bound to the sandbox by --expect-home / --expect-hub, flag, "
               f"navigation entry and route follow the switch, off leaves the stored value unchanged (sha256 {before[:12]}), "
-              f"uninstall deletes it, clean shutdown ({time.monotonic() - started:.0f}s)")
+              f"only purge deletes it, clean shutdown ({time.monotonic() - started:.0f}s)")
         return 0
     except (Failed, TimedOut) as e:
         verdict = "TIMEOUT" if isinstance(e, TimedOut) else "FAIL"

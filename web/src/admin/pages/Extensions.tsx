@@ -559,11 +559,11 @@ function RollBackDialog({ extension, onClose, onDone }: { extension: AdminExtens
 
 function UninstallDialog({ extension, onClose, onDone }: { extension: AdminExtension | null; onClose: () => void; onDone: () => void }) {
   const assistantId = useAdminExtensionAssistant();
-  const [keep, setKeep] = useState(false);
+  const [keep, setKeep] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [warnings, setWarnings] = useState<string[] | null>(null);
-  useEffect(() => (setKeep(false), setError(""), setWarnings(null)), [extension]);
+  useEffect(() => (setKeep(true), setError(""), setWarnings(null)), [extension]);
   const go = async () => {
     if (!extension || busy || warnings) return;
     setBusy(true);
@@ -609,8 +609,8 @@ function UninstallDialog({ extension, onClose, onDone }: { extension: AdminExten
         <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} className="mt-0.5 size-3.5 shrink-0 accent-[var(--accent)]" />
         <span className="min-w-0">
           <span className="block text-[12.5px] font-medium text-ink">{t("admin-pages-extensions.keep_data")}</span>
-          <span className="mt-0.5 block text-[11.5px] leading-relaxed break-all text-ink-3">
-            {tRich("admin-pages-extensions.keep_data_detail", { path: <span className="font-mono">~/.persona/extensions/data/{extension?.id}/</span> })}
+          <span className="mt-0.5 block text-[11.5px] leading-relaxed text-ink-3">
+            {tRich("admin-pages-extensions.keep_data_detail", { path: <span className="font-mono break-all">~/.persona/extensions/data/{extension?.id}/</span> })}
           </span>
         </span>
       </label>

@@ -54,7 +54,7 @@ const extensionUsage = `usage: personad extension <command> (also: personad ext,
   config <id> key=value …           set settings (a value is JSON when it parses, text otherwise)
   secret <id> <name>                set a secret, read from stdin (never an argument)
   secret <id> <name> --delete
-  uninstall <id> [--keep-data] [--cascade] [--members]
+  uninstall <id> [--keep-data | --purge] [--cascade] [--members]
                                     --members: a pack's members go with it
   market list                       the extension markets this hub reads
   market add <spec> [--token] [--key=ed25519:…]
@@ -472,16 +472,16 @@ func ExtensionCommand(ctx context.Context, args []string, stdin io.Reader, stdou
 		fmt.Fprintln(stdout, idStatus(l, d))
 		return nil
 	case "uninstall":
-		q := url.Values{}
-		for f, k := range map[string]string{"--keep-data": "keep_data", "--cascade": "cascade", "--members": "members"} {
+		q := url.Values{"keep_data": {"1"}}
+		if flag("--purge") {
+			q.Set("keep_data", "0")
+		}
+		for f, k := range map[string]string{"--cascade": "cascade", "--members": "members"} {
 			if flag(f) {
 				q.Set(k, "1")
 			}
 		}
-		path := "/api/v1/extensions/" + url.PathEscape(positional[0]) + "/-/"
-		if len(q) > 0 {
-			path += "?" + q.Encode()
-		}
+		path := "/api/v1/extensions/" + url.PathEscape(positional[0]) + "/-/?" + q.Encode()
 		var out struct {
 			Warnings []string `json:"warnings"`
 		}
@@ -559,7 +559,7 @@ var extensionCommandArgs = map[string]extensionArgs{
 	"auth":            {min: 1, max: 2, valueOptions: extensionTargetOptions, writesWhen: extensionAuthWrites},
 	"config":          extensionWrite(2, -1),
 	"secret":          extensionWrite(2, 2, "--delete"),
-	"uninstall":       extensionWrite(1, 1, "--keep-data", "--cascade", "--members"),
+	"uninstall":       extensionWrite(1, 1, "--keep-data", "--purge", "--cascade", "--members"),
 	"search":          {max: -1},
 	"auto-upgrade":    extensionWrite(1, 2),
 	"dev":             extensionWrite(0, 1),
@@ -644,6 +644,9 @@ func checkExtensionArgs(args []string) (extensionInvocation, error) {
 		if spec.exclusive && a != inv.options[0] {
 			return inv, mistake("%q and %q do not go together", inv.options[0], a)
 		}
+	}
+	if name == "uninstall" && slices.Contains(inv.options, "--purge") && slices.Contains(inv.options, "--keep-data") {
+		return inv, mistake("--keep-data and --purge do not go together")
 	}
 	inv.writes = spec.writes
 	if spec.writesWhen != nil {

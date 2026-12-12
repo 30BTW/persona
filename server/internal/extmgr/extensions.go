@@ -815,6 +815,12 @@ func (ps *extensions) changed(c extension.Change) {
 		}
 	}
 	switch c.Kind {
+	case "disabled":
+		ps.nodes.mu.Lock()
+		if current := ps.reg.SnapshotExact(c.ID); current != nil && !current.Record.Enabled {
+			delete(ps.nodes.states, c.ID)
+		}
+		ps.nodes.mu.Unlock()
 	case "removed", "upgraded", "rolled_back": // only the version installed now keeps its packages for computers
 		ps.dropNodePackages(c.ID)
 	}

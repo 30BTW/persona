@@ -168,6 +168,7 @@ func TestExtensionCommandRefusesUnknownArguments(t *testing.T) {
 		want  string // in the error: the offending word
 	}{
 		{args: []string{"uninstall", "example-extension", "--keep-dta"}, want: "--keep-dta"},
+		{args: []string{"uninstall", "example-extension", "--purge", "--keep-data"}, want: "--purge"},
 		{args: []string{"uninstall", "example-extension", "other", "--keep-data"}, want: `"other"`},
 		{args: []string{"disable", "example-extension", "--cascde"}, want: "--cascde"},
 		{args: []string{"enable", "example-extension", "--keep-data"}, want: "--keep-data"},
@@ -278,11 +279,13 @@ func TestExtensionCommandUninstallWarnings(t *testing.T) {
 			query:      "cascade=1&keep_data=1&members=1",
 			wantStderr: "Warning: data directory cleanup failed\nWarning: package directory cleanup failed\n",
 		},
-		{name: "legacy response", response: `{"ok":true}`},
-		{name: "null warnings", response: `{"ok":true,"warnings":null}`},
-		{name: "empty warnings", response: `{"ok":true,"warnings":[]}`},
+		{name: "legacy response", response: `{"ok":true}`, query: "keep_data=1"},
+		{name: "null warnings", response: `{"ok":true,"warnings":null}`, query: "keep_data=1"},
+		{name: "empty warnings", response: `{"ok":true,"warnings":[]}`, query: "keep_data=1"},
+		{name: "explicit purge", flags: []string{"--purge", "--members"}, response: `{"ok":true}`, query: "keep_data=0&members=1"},
 		{
 			name:      "API error remains an error",
+			query:     "keep_data=1",
 			response:  `{"error":"extension is required","warnings":["not a successful uninstall"]}`,
 			status:    http.StatusConflict,
 			wantError: "extension is required (HTTP 409)",

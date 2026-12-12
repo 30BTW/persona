@@ -532,6 +532,12 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		}
 		// Overwrite on every install/upgrade, including a return to unsigned code.
 		row.MarketKey = pv.verifiedMarketKey
+		row.PackageDigest = pv.fingerprint
+		if row.NewInstallation || r.yielding(old) {
+			if err := r.prepareReinstall(ctx, &row); err != nil {
+				return nil, err
+			}
+		}
 		row.WebBundleLineage = nextWebBundleLineage(old, row.MarketKey, pv.webBundles)
 		row.Manifest, _ = json.Marshal(m)
 		if pv.source.Kind == "remote" {
@@ -565,6 +571,10 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		candidate.Schema, err = ParseSchema(m.Configuration)
 		if err != nil {
 			return nil, err
+		}
+		if !row.ExpectedRetention.IsZero() {
+			row.Config = candidate.Schema.preferences(row.Config)
+			candidate.Record.Config = row.Config
 		}
 		if err = candidate.Schema.CheckSaved(row.Config); err != nil {
 			return nil, fmt.Errorf("扩展 %s 的已保存配置不符合新清单：%w", m.ID, err)

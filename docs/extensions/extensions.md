@@ -636,12 +636,14 @@ Stable error categories include `permission_denied`, `invalid_params`, `not_foun
 
 #### Uninstall, retention and explicit owner restore
 
-`keep_data=1` atomically detaches business data before removing the installation and its credentials. `keep_data=0` deletes its active/retained business spaces and credentials. A full retention set fails uninstall before deleting either data or credentials. Disable/logout retain business records without making a revoked scope usable. Existing plugin/connector credential stores retain their own revocation behavior and are never restored from business data.
+Uninstall defaults to `keep_data=1` and atomically detaches business data before removing the installation and its credentials. Explicit `keep_data=0` deletes its active and retained business spaces and credentials. A full retention set fails uninstall before deleting either data or credentials. Disable/logout retain business records without making a revoked scope usable. Existing plugin/connector credential stores retain their own revocation behavior and are never restored from business data.
 
 A new same-ID installation gets an empty namespace. It cannot list or read retained data on its own. Only the authenticated owner principal, not a full/paired/answer-only device role, a forged owner header or an extension token, may call:
 
 - `GET /api/v1/extensions/{id}/-/storage/retained`: opaque IDs, retirement times and encoded byte counts only.
 - `POST /api/v1/extensions/{id}/-/storage/restore` with `{source, request_id}`: explicitly bind that exact retained space to the new installation. A changed request or another extension/installation is refused. Actual new data is never overwritten; an untouched empty namespace may be replaced. A lost restore response can be replayed with the same identity and payload.
+
+Spaces retained before the hub recorded providers and versions remain recoverable only through this explicit owner request. They are never attached automatically. New uninstalls record provenance; an unknown or incompatible provider cannot use the legacy restore path.
 
 Restore commits atomically, clears old-installation replay receipts and leaves displaced leases unknown, then replaces the guest so initialization binds the restored space. Failure preserves the retained input and never silently recreates credentials.
 
@@ -2213,7 +2215,11 @@ Private extensions: clone the private repository on the hub machine and install 
 3. **Upgrade**: preview first as well; the version must be higher. The old process stops and the new version starts; if the new version fails to come up within 30 seconds (handshake fails, exits), it automatically rolls back to the old version. Only the current and previous versions' directories are kept. Config and secrets are kept.
 4. **Roll back**: back to the previous version (one step only).
 5. **Toggle**: a disabled extension runs no process and none of its contributions take effect (connectors are removed from the registry); config and secrets are kept.
-6. **Uninstall**: stops the process and deletes the database rows and secrets, the package directory and the data directory (`--keep-data` keeps the data directory); the rows for its contributed connectors in `connector_secrets` and connector settings are deleted too.
+6. **Disable, uninstall or purge.** For people trying an extension, turning it off should be reversible and removing it should not cost them their work.
+   - **Disable** withdraws navigation, pages, widgets, tools and prompt sections, stops the runtime, pauses schedules and sends computers a sync without the program. Configuration, permissions, secrets and data stay in place for re-enable. Offline computers stop on lease expiry and synchronize on reconnect.
+   - **Uninstall** also removes the package, schedule rows, grants, secret bindings and computer installation. The manager keeps business files, backups, detached storage and plain preferences by default (`--keep-data`). Connection, formatted, confirmation and secret-bearing fields, including selected computers, are not restored. Computer-local program directories are not manager backups.
+   - **Reinstall** requires fresh install consent. Before reusing files and preferences, the manager checks the origin, verified signing key (or identical package bytes for unsigned packages) and a non-downgrade in the same major version (also the same minor for 0.x). It checks preferences against the new schema. A mismatch refuses the install without deleting the retained data. Detached storage additionally requires the explicit owner restore described above, with provider and version checked again.
+   - **Purge** (`uninstall --purge`, `keep_data=0` or `keep_data=false`) deletes the manager's data directory, backups, storage spaces and preferences as part of uninstall. Only request it when the owner explicitly chooses deletion.
    Built-in ones and ones from manager.json can't be uninstalled.
    Servers that support cleanup warnings may return `{ok: true, warnings: [...]}`: the extension is uninstalled, but some files still need manual handling as indicated. The web marketplace and admin page keep the full result and refresh only after it is dismissed; the CLI keeps its success output and exit code and writes each warning to stderr. Old responses without warnings are handled as usual; cleanup warnings must not be treated as an uninstall failure and retried. The iOS / Mac market extension page (#4819) also counts it as uninstalled: an **Uninstalled** sheet lists every warning (selectable, so it can be copied) and closes only on **OK**, with no toast; for screenshots use `-tab settings -openMarketExtension <market>/<extension> -showRemovalWarnings YES`. Android shows the same result on both its catalog and installed-extension pages: the nonblank warnings stay in a sheet that closes only on **OK**, with no success toast; **Copy warnings** goes through the shared copy helper, and an empty result adds no dialog.
 
@@ -2632,7 +2638,7 @@ personad extension contributions <id>                Each contribution and its s
 personad extension contribution <id> <point>/<cid> on|off   Turn a single contribution on or off (for a connector, this is the connector's switch)
 personad extension config <id> key=value …           Values that parse as JSON are taken as JSON, otherwise as text; key= deletes the entry
 personad extension secret <id> <name> [--delete]     The value is read from stdin (not echoed in a terminal; first line from a pipe), never as a command-line argument; an empty one is refused (--delete removes it)
-personad extension uninstall <id> [--keep-data] [--cascade] [--members]   --members: also uninstall a bundle's members
+personad extension uninstall <id> [--keep-data | --purge] [--cascade] [--members]   --members: also uninstall a bundle's members
 personad extension market list                       Registered marketplaces: id, name, extension count, signing, address (the official one is marked "official")
 personad extension market add <spec> [--token | --token-from=<marketplace id>] [--key=ed25519:… …]
                                                      --token: read the token from stdin; --token-from: use the token of that registered marketplace (not shown);
@@ -3325,7 +3331,7 @@ The `-` endpoints below exist only when `features` in `/health` and hello includ
 | `POST /api/v1/extensions/{id}/-/upgrade` `{preview_id, permissions_digest?}` | Same as above | Needs the digest when permissions grow |
 | `POST /api/v1/extensions/{id}/-/rollback` | Same as above | Restores the previous package version, or the yielded compiled-in built-in predecessor on the anchored and anchor-less hand-off paths (#16263); 400 `rollback_failed` when no rollback is accepted (no previous version, `remote:` source, attached package, identity problem, or a build without the built-in). The detail's `rollback` object reports the same decision and the target version (#21926) |
 | `POST /api/v1/extensions/{id}/-/attach` `{source}`, `POST …/{id}/-/detach` | Same as above | Returns the details; a refusal is 400 `attach_failed` / `detach_failed` with the reason. See "Attaching an installed package" |
-| `DELETE /api/v1/extensions/{id}/-/` `?keep_data=1` | Same as above | |
+| `DELETE /api/v1/extensions/{id}/-/` `?keep_data=1` | Same as above | Omit or send `1`/`true` to keep data. Explicit `0`/`false` purges. |
 | `/api/v1/admin/extensions…` | Admin UI sessions | The same preview / install / upgrade / rollback / uninstall / switch, plus browser upload; see [admin.md](../operations/admin.md) ("API") |
 | Any `/api/v1/extensions/{id}/{path…}` | Full-access devices | HTTP forwarded to the extension (WebSocket too), with the app's `Authorization` and `token` removed and the caller's identity added (see below); on-demand extensions are started first |
 
@@ -6162,7 +6168,7 @@ The cases run in order, and each starts from the state the one before leaves. Wh
 9. **Downgrade.**
    - Run this before case 8's last step, while the last upgrade succeeded: an automatic rollback leaves no version to go back to. So after step 3, run `personad extension rollback github`: it goes back to B, with the takeover and the extension's settings kept. A rollback also takes back the permissions granted to C, so C now waits for you again rather than coming back by itself. Confirm C once more as in step 3, then go on with step 4.
    - To go further back, once case 8 is done:
-     1. Turn its auto-upgrade switch off and record a sandbox choice (`personad extension sandbox github off`). Then uninstall it (`--keep-data` keeps only its data directory). The hub's own comes back. Its sandbox choice, upgrade notes and the skipped version D go; its auto-upgrade switch stays off.
+     1. Turn its auto-upgrade switch off and record a sandbox choice (`personad extension sandbox github off`). Then uninstall it with `--purge` to test a fresh install from a different source. The hub's own comes back. Its sandbox choice, upgrade notes and the skipped version D go; its auto-upgrade switch stays off.
      2. Install an older package with `file:`, and run `personad extension sandbox github off`.
      3. It starts with only what the hub keeps by id, as in case 6: its own settings, `proxy` and `host` are gone.
      4. Set `proxy` again.

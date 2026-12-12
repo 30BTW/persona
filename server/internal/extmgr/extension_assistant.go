@@ -73,7 +73,8 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 		taken[s.Name] = s.Extension
 		out = append(out, s)
 	}
-	for _, p := range ps.reg.List() {
+	installed := ps.reg.Snapshots()
+	for _, p := range installed {
 		if !p.Record.Enabled || p.Problem != "" || p.Dir == "" {
 			continue
 		}
@@ -135,7 +136,7 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 			}
 		}
 	}
-	for _, p := range ps.reg.List() {
+	for _, p := range installed {
 		if !p.Record.Enabled || p.Problem != "" {
 			continue
 		}
@@ -212,7 +213,7 @@ func (ps *extensions) extensionInstructionBlocks(ctx context.Context, base strin
 	// sectionBytes counts the rendered section blocks already written across every extension, so the 24 KB budget is
 	// global to one render and a skipped block leaves room for the smaller sections that follow.
 	sectionBytes := 0
-	for _, p := range ps.reg.List() {
+	for _, p := range ps.reg.Snapshots() {
 		// An extension that declares memory_sources gives its memory through the hub's filter, not here
 		// (memory_sources.go); its prompt sections are text outlets around that same filter.
 		if !p.Record.Enabled || p.Problem != "" || extension.DeclaresMemorySources(p) {
@@ -364,7 +365,7 @@ func (ps *extensions) assistantGates(ctx context.Context, userRules func(connect
 	// entire assistant.lark deadline. Every contribution still has its complete static gate as the fallback.
 	dynamicCtx, cancelDynamic := context.WithTimeout(ctx, assistantGateRulesTimeout)
 	defer cancelDynamic()
-	for _, p := range ps.reg.List() {
+	for _, p := range ps.reg.Snapshots() {
 		if !p.Record.Enabled || p.Problem != "" || p.Dir == "" {
 			continue
 		}
@@ -410,7 +411,7 @@ func (ps *extensions) gateCommands(connectorID string) []string {
 	if ps == nil {
 		return out
 	}
-	for _, p := range ps.reg.List() {
+	for _, p := range ps.reg.Snapshots() {
 		if !p.Record.Enabled || p.Problem != "" || p.Dir == "" {
 			continue
 		}
@@ -461,7 +462,7 @@ func (ps *extensions) assistantSummary(ctx context.Context, title, summary strin
 	if ps == nil {
 		return summary, false
 	}
-	for _, p := range ps.reg.List() {
+	for _, p := range ps.reg.Snapshots() {
 		if !p.Record.Enabled || p.Problem != "" || p.Dir == "" {
 			continue
 		}
@@ -528,7 +529,7 @@ func (ps *extensions) assistantMCPServers() []proto.AssistantMCPServer {
 		return out
 	}
 	seen := map[string]bool{}
-	for _, p := range ps.reg.List() {
+	for _, p := range ps.reg.Snapshots() {
 		if !p.Record.Enabled || p.Problem != "" {
 			continue
 		}

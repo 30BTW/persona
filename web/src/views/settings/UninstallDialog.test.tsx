@@ -110,7 +110,7 @@ describe("uninstall warnings", () => {
     expect(done).not.toHaveBeenCalled();
     await click("卸载");
     expect(done).toHaveBeenCalledTimes(1);
-    expect(requests.map(({ url }) => url)).toEqual(Array(2).fill("/api/v1/extensions/example/-/?members=1"));
+    expect(requests.map(({ url }) => url)).toEqual(Array(2).fill("/api/v1/extensions/example/-/?keep_data=0&members=1"));
   });
 
   it("names a pack's members and lists a partial uninstall's three groups, then tries again the same way", async () => {

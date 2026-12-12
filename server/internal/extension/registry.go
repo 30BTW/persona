@@ -35,6 +35,7 @@ type Record struct {
 	// Transaction-only compare-and-swap guards.
 	ExpectedSource    string          `json:"-"`
 	ExpectedUpdatedAt time.Time       `json:"-"`
+	ExpectedRetention time.Time       `json:"-"`
 	ExpectedID        string          `json:"-"`
 	ExpectedVersion   string          `json:"-"`
 	ExpectedConfig    json.RawMessage `json:"-"`
@@ -48,6 +49,7 @@ type Record struct {
 	// MarketKey is the verified market key (official, or a private market's owner key) captured from this installed package's
 	// catalog entry, never inferred from the market's current mutable identity.
 	MarketKey       string `json:"market_key,omitempty"`
+	PackageDigest   string `json:"-"`
 	Version         string `json:"version"`
 	PreviousVersion string `json:"previous_version,omitempty"`
 	// PreviousOrigin and PreviousMarketKey are PreviousVersion's own Origin and MarketKey, kept by the upgrade that
@@ -479,6 +481,7 @@ func (r *Registry) loadInstalledRow(ctx context.Context, row Record) *Extension 
 func (r *Registry) fromRow(row Record) *Extension {
 	row.ExpectedID, row.ExpectedVersion, row.NewInstallation = "", "", false
 	row.ExpectedSource, row.ExpectedUpdatedAt = "", time.Time{}
+	row.ExpectedRetention = time.Time{}
 	row.ExpectedConfig, row.DeleteSecrets = nil, nil
 	p := &Extension{Record: row}
 	m, err := Parse(row.Manifest)

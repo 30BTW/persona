@@ -34,7 +34,7 @@ func (h *Manager) inboxAgentPrefixes() (prefixes []string, unreadable bool) {
 	}
 	var out []string
 	seen := map[string]bool{}
-	for _, p := range h.extensions.reg.List() {
+	for _, p := range h.extensions.reg.Snapshots() {
 		if !p.Record.Enabled || p.Problem != "" || !isLarkAgentExtension(p) {
 			continue
 		}

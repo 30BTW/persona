@@ -1,5 +1,11 @@
 # Lessons: extension settings lifecycle
 
+- Send the chosen `keep_data` value explicitly in both directions (#30447). An omitted flag used to delete files;
+  now it keeps them. A late node state can also follow the stop sync, so check the live switch as well as identity
+  before publishing it: older nodes send revision zero even after the switch changes.
+  Distinguish storage retained before provenance was recorded from a new uninstall with an unverifiable provider.
+  Only the former keeps the old explicit owner restore path.
+
 - A new UI action result needs more than generated types. Both SDK dispatchers decide whether an empty action
   should render again before applying legacy navigation. Test an intent-only response there, and check the original
   JSON on both HTTP and native receipts before a typed decoder can discard forbidden fields (#30425).

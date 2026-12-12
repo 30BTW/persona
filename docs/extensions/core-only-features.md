@@ -201,16 +201,15 @@ to the same target. `scripts/ci/core-sample.py` does both, and one of its steps 
 
    The apps' **Settings › Extensions** has the same switch. It takes effect at once: no hub or manager restart.
 
-8. **Uninstall, if that is what you mean.** This is different from switching off: without `--keep-data`, it explicitly
-   deletes the extension's data directory, including `notes.json`.
+8. **Uninstall, if that is what you mean.** This removes the program and its permissions but keeps your notes.
 
    ```sh
    sand extension list                      # verify the target before the write
-   sandw extension uninstall quicknotes     # entry and route gone; notes.json deleted
+   sandw extension uninstall quicknotes     # entry and route gone; notes.json kept
    ```
 
-   Use `sandw extension uninstall quicknotes --keep-data` instead only when you intentionally want the data directory
-   left on disk. In either case the flag, entry and route are gone and Core remains usable.
+   Use `sandw extension uninstall quicknotes --purge` instead only to delete the notes too. In either case the
+   flag, entry and route are gone and Core remains usable.
 
 ## Switched off: what goes, what stays
 
@@ -221,8 +220,8 @@ the user has") holds for an extension too, and the gate checks each line:
 | --- | --- | --- |
 | Feature flag, navigation entry, route (reads and writes), tools, events | Gone | Gone |
 | Core: the assistant, Agents, to-dos, computers, every other extension | Unchanged | Unchanged |
-| The data directory (`notes.json`) | **Kept, byte for byte**; the same notes are read when it is on again | Deleted, unless `uninstall --keep-data` |
-| Settings and secrets | Kept | Deleted |
+| The data directory (`notes.json`) | **Kept, byte for byte**; the same notes are read when it is on again | Kept unless you use `--purge` |
+| Settings and secrets | Kept | Only safe preferences stay, unless you use `--purge`. Secrets and permissions are removed. |
 | What it wrote into a Core store (the knowledge base) | Stays readable in Core's own pages and search | Stays |
 
 Off never deletes and never rewrites. Design for the part Core cannot do for you: **while your extension is off, no
@@ -246,7 +245,7 @@ and searchable without you.
   declared `quicknotes_find` tool), the route, the stored file, the closed sets and the three languages.
 - `python3 scripts/ci/core-sample.py`: builds the core-only programs, starts a hub in a temporary home on a disposable
   Postgres container and runs steps 4 to 8 with `sdk/examples/quicknotes`: absent, a refused wrong `--expect-home`,
-  installed, off, on again and uninstalled. Every hub write carries `--expect-home` and `--expect-hub` for the sandbox,
+  installed, off, on again, uninstalled, reinstalled and purged. Every hub write carries `--expect-home` and `--expect-hub` for the sandbox,
   and the refusal step shows the CLI stops a mismatched write before it reaches the hub. One PASS / FAIL / TIMEOUT line.
   `scripts/ci/server.sh build` runs it ('Core-only sample extension'), with the sample's own tests
   ('Sample extension tests').
