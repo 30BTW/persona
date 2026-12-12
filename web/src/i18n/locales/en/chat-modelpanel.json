@@ -29,5 +29,11 @@
   "switch_requested": "Switch requested. You can continue in this conversation.",
   "switch_unavailable": "Switching connections is unavailable. Refresh the conversation and try again.",
   "switch_unconfirmed": "The switch result is unconfirmed. Retrying uses the same request; it will not start another switch. {error}",
-  "supervision_unavailable": "This connection cannot receive separate task follow-up instructions."
+  "supervision_unavailable": "This connection cannot receive separate task follow-up instructions.",
+  "pin_label": "Keep this model when switching all models",
+  "pin_hint": "Switch all models leaves this conversation on this model, even when it makes the others follow the defaults.",
+  "pin_saved": "Pinned “{name}” to {target}",
+  "pin_cleared": "“{name}” is no longer pinned",
+  "pin_failed": "Couldn’t change the pin: {error}",
+  "pin_this_chat": "This conversation"
 }

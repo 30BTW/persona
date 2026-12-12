@@ -57,7 +57,9 @@ export type AssistantModelNotice = (text: string, tone?: AssistantModelNoticeTon
  *  no. */
 async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotice): Promise<boolean> {
   const before = s.model_pick;
-  upsertSession({ ...s, model_pick: pick });
+  // a pinned pick stays pinned when another model is picked (the hub keeps the pin; docs/assistant/model-config.md
+  // "Pinning a conversation's model")
+  upsertSession({ ...s, model_pick: before?.pinned ? { ...pick, pinned: true } : pick });
   try {
     await api(conversationModelPath(s), { method: "PUT", json: conversationModelBody(s, pick) });
     return true;
@@ -66,6 +68,38 @@ async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotic
     notify(t("chat-sessiondialogs.change_failed", { error: errorText(e) }), "error");
     return false;
   }
+}
+
+/** The feature that lets a pick be pinned: Switch all models then never makes the conversation follow the defaults. */
+export const ASSISTANT_MODEL_PICK_PIN_FEATURE = "assistant_model_pick_pin";
+
+/** PUT …/model {pinned} alone: pins or unpins the conversation's pick. Drawn at once, put back if the hub says no. */
+export async function keepPin(s: Session, pinned: boolean): Promise<boolean> {
+  const before = s.model_pick;
+  if (!before) return false;
+  upsertSession({ ...s, model_pick: { ...before, pinned } });
+  try {
+    await api(conversationModelPath(s), { method: "PUT", json: { pinned, machine_id: s.machine_id } });
+    return true;
+  } catch (e) {
+    upsertSession({ ...(getSession(s.machine_id, s.session_id) ?? s), model_pick: before });
+    toast(t("chat-modelpanel.pin_failed", { error: errorText(e) }), "error");
+    return false;
+  }
+}
+
+/** The pin row under the strip, while the conversation keeps a pick of its own on the hub. */
+export function PinRow({ pinned, busy, onChange }: { pinned: boolean; busy: boolean; onChange: (pinned: boolean) => void }) {
+  return (
+    <label data-testid="panel-pin" className="flex min-w-0 cursor-pointer items-start gap-2 border-b border-line px-3.5 py-2 text-[12px] leading-[1.45] text-ink-2">
+      <input type="checkbox" className="mt-0.5 shrink-0" data-testid="panel-pin-toggle" checked={pinned} disabled={busy}
+        onChange={(e) => onChange(e.target.checked)} />
+      <span className="min-w-0">
+        <span className="text-ink">{t("chat-modelpanel.pin_label")}</span>
+        <span className="block text-ink-3">{t("chat-modelpanel.pin_hint")}</span>
+      </span>
+    </label>
+  );
 }
 
 /** POST …/modes {effort} on an older hub (what the effort chip did): drawn at once, put back if it fails. */
@@ -135,6 +169,11 @@ export interface AssistantModelPanelProps {
   quotas?: Readonly<Record<string, LauncherQuotaAnswer>>;
   /** Controlled latest-session reader skips `getSession` store lookup. */
   getLatestSession?: () => Session | undefined;
+  /** Controlled hub capability: the pick can be pinned (feature `assistant_model_pick_pin`); omitted, read from the store
+   *  unless every other capability is controlled (then off). */
+  canPin?: boolean;
+  /** Controlled pin writer replacing `PUT .../model {pinned}` + `upsertSession`. */
+  onKeepPin?: (session: Session, pinned: boolean) => boolean | Promise<boolean>;
   /** Controlled persisted-pick writer replacing `PUT .../model` + `upsertSession`. */
   onKeepPick?: (session: Session, pick: ModelPick) => boolean | Promise<boolean>;
   /** Controlled pick reset replacing `dropConversationPick` and page-local pick reset. */
@@ -208,13 +247,14 @@ function DefaultCapabilitiesPanel(props: AssistantModelPanelProps) {
   const storeTyped = useStore((s) => hubHas(s.features, TYPED_MODELS_FEATURE));
   const storeStartServiceTier = useStore((s) => hubHas(s.features, ASSISTANT_START_SERVICE_TIER_FEATURE));
   const storeMachines = useStore((s) => s.machines ?? []);
+  const storeCanPin = useStore((s) => hubHas(s.features, ASSISTANT_MODEL_PICK_PIN_FEATURE));
   const canSwitch = props.canSwitch ?? storeCanSwitch;
   const typed = props.typed ?? storeTyped;
   const machines = props.machines ?? storeMachines;
   if (props.startServiceTier !== undefined) {
-    return <AssistantModelCatalog {...props} canSwitch={canSwitch} typed={typed} startServiceTier={props.startServiceTier} machines={machines} />;
+    return <AssistantModelCatalog {...props} canSwitch={canSwitch} typed={typed} startServiceTier={props.startServiceTier} machines={machines} canPin={props.canPin ?? storeCanPin} />;
   }
-  return <DefaultStartServiceTierPanel {...props} canSwitch={canSwitch} typed={typed} machines={machines} hubStartServiceTier={storeStartServiceTier} />;
+  return <DefaultStartServiceTierPanel {...props} canSwitch={canSwitch} typed={typed} machines={machines} hubStartServiceTier={storeStartServiceTier} canPin={props.canPin ?? storeCanPin} />;
 }
 
 function DefaultStartServiceTierPanel({
@@ -369,6 +409,8 @@ function AssistantModelPanelView({
   quotas: controlledQuotas,
   getLatestSession,
   onKeepPick,
+  onKeepPin,
+  canPin,
   onDropPick,
   onPickDraft,
   onPickServiceTier,
@@ -481,6 +523,7 @@ function AssistantModelPanelView({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `catalogVersion` stands for what was read from the default cache
     [setup.provider, setup.runtime, setup.channel, setup.model, setup.effort, setup.speed, info, listOf, typed, engine, runs, chat.session?.agent_label, chat.def, running, tiers, switchingMode, startingMode, supervisionRequired, catalogVersion, exec.catalog, mid],
   );
+  const [pinBusy, setPinBusy] = useState(false);
   const latest = () => (getLatestSession ? getLatestSession() : chat.session ? (getSession(chat.session.machine_id, chat.session.session_id) ?? chat.session) : undefined);
   const key = assistantPickKey(chat);
   const notify: AssistantModelNotice = (text, tone) => {
@@ -888,6 +931,9 @@ function AssistantModelPanelView({
     header: (
       <>
         <PickStrip chat={chat} setup={setup} named={named} onBack={back} />
+        {canPin && chat.kept && chat.session?.model_pick && (
+          <PinRow pinned={Boolean(chat.session.model_pick.pinned)} busy={pinBusy} onChange={(next) => void togglePin(next)} />
+        )}
         {canChooseMachine && chat.session && (
           <div data-testid="switch-computer-bar" className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-1.5 text-xs text-ink-2">
             <label htmlFor="assistant-panel-computer" className="shrink-0">{t("chat-modelpanel.switch_computer")}</label>
@@ -924,6 +970,18 @@ function AssistantModelPanelView({
     banner: lastGoodBanner,
     routeNote,
   };
+
+  async function togglePin(next: boolean) {
+    const s = latest();
+    if (!s?.model_pick || pinBusy) return;
+    setPinBusy(true);
+    try {
+      if (onKeepPin ? Boolean(await onKeepPin(s, next)) : await keepPin(s, next)) {
+        const name = s.title || t("chat-modelpanel.pin_this_chat");
+        notify(next ? t("chat-modelpanel.pin_saved", { name, target: named }) : t("chat-modelpanel.pin_cleared", { name }), "ok");
+      }
+    } finally { setPinBusy(false); }
+  }
 
   const activeQuotaTarget: QuotaTargets = [inspected.display, state.current];
   const switchDisplayName = switchLabel || providers.find((p) => p.id === switchPick?.launcher)?.name || switchPick?.launcher || "";

@@ -181,7 +181,9 @@ func (c *Component) PinnedPicks(ctx context.Context, main string, leads []string
 }
 
 // PinnedConversations is every conversation in the pin book by session id, with its machine; false while the book
-// cannot be read. Direction leads are not in it (DirectionModelPin).
+// cannot be read. A current direction lead is left out, as ConversationPinned leaves it: its pin is its direction pin
+// (DirectionModelPin), so a mark it got before it became a lead neither pins it nor shows, and counts again once it
+// is no longer a lead.
 func (c *Component) PinnedConversations(ctx context.Context) (map[string]string, bool) {
 	pins, ok := c.pickPins(ctx)
 	if !ok {
@@ -189,6 +191,9 @@ func (c *Component) PinnedConversations(ctx context.Context) (map[string]string,
 	}
 	out := make(map[string]string, len(pins))
 	for sid, p := range pins {
+		if c.isDirectionLead(ctx, sid) {
+			continue
+		}
 		out[sid] = p.MachineID
 	}
 	return out, true

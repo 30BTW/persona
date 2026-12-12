@@ -63,7 +63,7 @@
 | [model-inheritance-catalog](#model-inheritance-catalog) | `P2` | `api-migration` | `shipped` | `shipped` | `shipped` | `shipped` | `n/a` |
 | [model-override-reset-restore](#model-override-reset-restore) | `P2` | `api-migration` | `shipped` | `gap` | `shipped` | `shipped` | `n/a` |
 | [model-switch-all](#model-switch-all) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `n/a` |
-| [model-pick-pin](#model-pick-pin) | `P2` | `feature` | `shipped` | `gap` | `gap` | `gap` | `n/a` |
+| [model-pick-pin](#model-pick-pin) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `n/a` |
 | [share-first-use-and-one-dialog](#share-first-use-and-one-dialog) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 | [share-default-hub-address](#share-default-hub-address) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
 | [question-option-previews](#question-option-previews) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
@@ -989,7 +989,7 @@
 3. **Rollout**: Additive; nothing is pinned by default, and an older Hub has no `assistant_model_pick_pin` feature, no `leads` and no `pinned`, so clients show nothing about pins.
 4. **Client status**:
    - **Server** (`shipped`): `server/internal/assistant/models/model_pick_pins.go`: a lead's pin is its direction pin; other conversations keep a mark in `assistant.model_pick_pins`; `planFollow` skips them as `pinned_conversation`.
-   - **Web** (`gap`): Model panel pin switch, direction pins and pinned counts on the Switch all models card are in review.
+   - **Web** (`shipped`): `web/src/views/chat/AssistantModelPanel.tsx` (pin switch) and `web/src/views/settings/ModelSwitchAllCard.tsx` (direction pins, pinned counts, will-skip line, pinned skips in the preview).
    - **iOS** (`gap`): Generated PersonaWire contract only.
    - **Android** (`gap`): Model panel pin switch, direction pins and pinned counts on the Switch all models page are in review.
    - **Harmony** (`n/a`): No Harmony reader uses the model catalog yet.

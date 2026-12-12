@@ -33779,7 +33779,16 @@ def model_pick_route(handler, p, body):
     s = next((x for x in ASSISTANT if x["session_id"] == m.group(1)), None)
     if s is None: return handler.send_json({"error": "conversation not found"}, 404) or True
     req = json.loads(body or b"{}") if handler.command == "PUT" else {}
-    MODEL_PICK_LOG.append({"method": handler.command, "session_id": s["session_id"], **{k: req[k] for k in ("launcher", "model", "effort") if k in req}})
+    MODEL_PICK_LOG.append({"method": handler.command, "session_id": s["session_id"], **{k: req[k] for k in ("launcher", "model", "effort", "pinned") if k in req}})
+    # {"pinned"} alone pins or unpins the pick (assistant_model_pick_pin); a conversation without a pick has nothing to pin.
+    if handler.command == "PUT" and "pinned" in req and not any(req.get(k) for k in ("launcher", "model", "effort")):
+        if not s.get("model_pick"):
+            return handler.send_json({"error": "This conversation has no model of its own to pin"}, 400) or True
+        s["model_pick"] = {k: v for k, v in s["model_pick"].items() if k != "pinned"}
+        if req["pinned"]:
+            s["model_pick"]["pinned"] = True
+        push_machine(s["machine_id"])
+        return handler.send_json({"ok": True, "model_pick": s["model_pick"]}) or True
     if handler.command == "DELETE":
         s.pop("model_pick", None)
         push_machine(s["machine_id"])
@@ -33795,6 +33804,8 @@ def model_pick_route(handler, p, body):
     if launcher == "sonnetcc" and req.get("model"):
         return handler.send_json({"error": "sonnetcc sets its own model"}, 400) or True
     pick = {k: req[k] for k in ("launcher", "model", "effort") if req.get(k)}
+    if req.get("pinned") is True or ("pinned" not in req and (s.get("model_pick") or {}).get("pinned")):
+        pick["pinned"] = True  # a pinned pick stays pinned when another model is picked
     s["model_pick"] = pick
     push_machine(s["machine_id"])
     return handler.send_json({"ok": True, "model_pick": pick}) or True
@@ -33814,7 +33825,7 @@ _features_without_model_pick = features
 
 
 def features():
-    return _features_without_model_pick() + (["assistant_model_pick", "assistant_start_service_tier"] if MODEL_PICK_MODE else [])
+    return _features_without_model_pick() + (["assistant_model_pick", "assistant_model_pick_pin", "assistant_start_service_tier"] if MODEL_PICK_MODE else [])
 
 
 _features_without_start_remedies = features
@@ -33834,6 +33845,7 @@ MOCK_HELP.append("MOCK_TOOL_SEARCH=1  普通主对话的 tool_search_unsupported
 
 MOCK_HELP.append("MOCK_MODEL_PICK=1|picked|otherkind  Persona 对话自己的模型（#5033）：features 带 assistant_model_pick；主对话的启动器（?purpose=assistant）带默认和 unavailable"
                  "（一个 Responses 直连 API、一个不对这台电脑开放的服务商）；PUT / DELETE /api/v1/assistant/conversations/{id}/model 记下或清掉 model_pick。"
+                 "PUT 只带 {\"pinned\"} 时固定或取消固定这个选择（assistant_model_pick_pin），没有选择时 400；"
                  "picked：第二个对话一开始就有自己的选择；otherkind：当前主对话跑 Codex、默认仍是 Claude（#4662）。"
                  "GET /mock/model_pick 看请求，?reset=1 复原；?default=claude|codex|gone 改启动器列表的默认。"
                  "reset=1&speed=idle|working|no-tier|ack|pending|refusal|timeout：主对话的 Codex 当前 Speed；speed_requests 记每个 /modes 的 method/path/body；"

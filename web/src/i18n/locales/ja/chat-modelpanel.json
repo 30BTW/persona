@@ -29,5 +29,11 @@
   "switch_requested": "切り替えをリクエストしました。このチャットで続けられます。",
   "switch_unavailable": "接続を切り替えられません。チャットを更新して再試行してください。",
   "switch_unconfirmed": "切り替え結果を確認できません。再試行では同じリクエストを使い、新たな切り替えは開始しません。{error}",
-  "supervision_unavailable": "この接続は独立したタスクのフォローアップ指示を受け取れません。"
+  "supervision_unavailable": "この接続は独立したタスクのフォローアップ指示を受け取れません。",
+  "pin_label": "すべてのモデルを切り替えるときもこのモデルを固定",
+  "pin_hint": "一括切り替えでほかの会話を標準に従わせても、この会話はこのモデルのままです。",
+  "pin_saved": "「{name}」を {target} に固定しました",
+  "pin_cleared": "「{name}」の固定を解除しました",
+  "pin_failed": "固定を変更できませんでした：{error}",
+  "pin_this_chat": "この会話"
 }

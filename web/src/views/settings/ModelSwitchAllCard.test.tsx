@@ -11,6 +11,8 @@ vi.hoisted(() => {
 vi.mock("./ConfigurationManager", () => ({ ConfigurationManager: ({ children }: { children: (id: string) => unknown }) => children("assistant") }));
 vi.mock("./ModelProfiles", () => ({ ModelProfiles: () => null }));
 vi.mock("./SafetyApprovalsSettings", () => ({ SafetyApprovalsSettings: () => null }));
+const toasts = vi.hoisted(() => [] as string[]);
+vi.mock("../../ui/atoms", async (original) => ({ ...await original<typeof import("../../ui/atoms")>(), toast: (text: string) => { toasts.push(text); } }));
 import { initI18n } from "../../i18n";
 import type { ModelConfigurationBody } from "../../lib/model-config";
 import { getState, reset as resetStore } from "../../lib/store";
@@ -44,14 +46,21 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     return copy;
   }
 
-  interface Answers { switchAll?: (sent: { dry_run: boolean; expected_revision: string }) => Response | undefined; restore?: () => Response | undefined; catalog?: () => ModelConfigurationBody }
+  interface Answers {
+    switchAll?: (sent: { dry_run: boolean; expected_revision: string }) => Response | undefined;
+    restore?: () => Response | undefined;
+    catalog?: () => ModelConfigurationBody;
+    other?: (url: string, method: string, sent: unknown) => Response | undefined;
+  }
 
-  async function render(body: ModelConfigurationBody, calls: { url: string; body?: unknown }[], answers: Answers = {}) {
+  async function render(body: ModelConfigurationBody, calls: { url: string; body?: unknown; method?: string }[], answers: Answers = {}) {
     const preview = structuredClone(switchAll.ModelSwitchAllResult[0]) as { dry_run: boolean; applied: boolean; undo_receipt?: string };
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const sent = init?.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ url, body: sent });
+      calls.push({ url, body: sent, method: init?.method ?? "GET" });
+      const other = answers.other?.(url, init?.method ?? "GET", sent);
+      if (other) return other;
       if (url.includes("/model-config/switch-sources")) return json(switchAll.ModelSwitchSources[0]);
       if (url.includes("/model-config/switch-all")) {
         const answer = answers.switchAll?.(sent);
@@ -148,4 +157,67 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
       expect(q("switch-all-undo")).toBeNull();
     });
   }
+  // The entry says how many are pinned, a direction lead can be pinned and returned to the defaults
+  // with a toast each, a switch says first how many pinned ones it will skip, and its preview lists them.
+  it("pins and unpins direction leads and says what a switch will skip", async () => {
+    const calls: { url: string; body?: unknown; method?: string }[] = [];
+    const listed = structuredClone(switchAll.ModelDirectionPins[0]) as { pins: { direction_id: string; provider: string; model?: string }[]; leads: { direction_id: string; title: string; pinned?: boolean }[] };
+    const picks = structuredClone(switchAll.ModelConversationPicks[0]) as { conversations: { session_id: string; pinned?: boolean }[] };
+    picks.conversations[0].pinned = true;
+    const preview = structuredClone(switchAll.ModelSwitchAllResult[0]) as { skipped: unknown[] };
+    preview.skipped = [...preview.skipped, { kind: "conversation", id: picks.conversations[0].session_id, name: "Pinned chat", code: "pinned_conversation", reason: "pinned" }];
+    await render(catalog(true), calls, {
+      other: (url, method, sent) => {
+        if (url.endsWith("/model-config/direction-pins")) return json(listed);
+        if (url.includes("/model-config/conversation-picks")) return json(picks);
+        if (url.includes("/model-config/direction-pins/") && method === "PUT") {
+          const id = decodeURIComponent(url.split("/").at(-1)!);
+          const pin = { direction_id: id, ...(sent as object) } as { direction_id: string; provider: string };
+          listed.pins.push(pin);
+          return json(pin);
+        }
+        if (url.includes("/model-config/direction-pins/") && method === "DELETE") {
+          listed.pins = listed.pins.filter((p) => !url.endsWith(p.direction_id));
+          return json({ removed: true });
+        }
+        if (url.includes("/model-config/switch-all")) return json({ ...preview, dry_run: true, applied: false, undo_receipt: undefined });
+        return undefined;
+      },
+    });
+    expect(q("switch-all-pinned-count")?.textContent).toBe("Pinned directions: 1 · Pinned conversations: 1");
+    await click("switch-all-open");
+    expect(q("direction-pin-status-s-lead")?.textContent).toBe("Claude Code · claude-default · high");
+    expect(q("direction-pin-status-s-lead-2")?.textContent).toBe("Follows the defaults");
+    expect(q("switch-all-will-skip")?.textContent).toBe("Pinned directions to skip: 1");
+    await click("switch-all-followDefaults");
+    expect(q("switch-all-will-skip")?.textContent).toBe("Pinned to skip — directions: 1, conversations: 1");
+
+    await click("direction-pin-s-lead-2");
+    await pick("direction-pin-model", "claude-small");
+    await click("direction-pin-save");
+    const put = calls.find((c) => c.method === "PUT" && c.url.includes("/direction-pins/s-lead-2"));
+    expect(put?.body).toEqual({ provider: "launcher.claude", model: "claude-small" });
+    expect(toasts).toContain("Pinned “Docs lead” to Claude Code · claude-small");
+    expect(q("direction-pin-status-s-lead-2")?.textContent).toBe("Claude Code · claude-small");
+    expect(q("switch-all-will-skip")?.textContent).toBe("Pinned to skip — directions: 2, conversations: 1");
+
+    await click("direction-unpin-s-lead");
+    expect(calls.some((c) => c.method === "DELETE" && c.url.includes("/direction-pins/s-lead"))).toBe(true);
+    expect(toasts).toContain("“Release lead” now follows the global defaults");
+    expect(q("direction-pin-status-s-lead")?.textContent).toBe("Follows the defaults");
+
+    const sources = switchAll.ModelSwitchSources[0] as { sources: { provider: string }[] };
+    await pick("switch-all-source", sources.sources[0].provider);
+    await click("switch-all-preview");
+    expect(q("switch-all-pinned-skipped")?.textContent).toContain("Pinned, skipped (1)");
+    expect(q(`switch-all-pinned-skip-${picks.conversations[0].session_id}`)?.textContent).toContain("Pinned chat");
+  });
+
+  it("says nothing about pins on a server without them", async () => {
+    await render(catalog(true), [], { other: (url) => (url.includes("direction-pins") || url.includes("conversation-picks") ? json({ error: "not found" }, 404) : undefined) });
+    expect(q("switch-all-pinned-count")).toBeNull();
+    await click("switch-all-open");
+    expect(q("direction-pins-section")).toBeNull();
+    expect(q("switch-all-will-skip")).toBeNull();
+  });
 });

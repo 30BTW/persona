@@ -1090,4 +1090,73 @@ describe("AssistantModelPanel default fallback compatibility", () => {
     expect(onPickMachine).toHaveBeenLastCalledWith(undefined);
     expectNoDefaultSingletons();
   });
+  it("pins and unpins a conversation's own pick from the panel, only where the hub offers it", async () => {
+    const picked = makeSession({ title: "Release chat", model_pick: { launcher: "claude", model: "opus" } });
+    const onKeepPin = vi.fn(async () => true);
+    const onNotice = vi.fn();
+    const base = {
+      chat: makeChat({ session: picked }), canSwitch: true, typed: true, startServiceTier: false, launchersInfo, getModelList: controlledListOf,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "pick" } satisfies AssistantSetup, quotas: sampleQuotas,
+      supervisionRequired: false, getLatestSession: () => picked, onKeepPin, onNotice,
+    };
+    await mount({ ...base, canPin: false });
+    expect(host.querySelector('[data-testid="panel-pin"]')).toBeNull();
+    await mount({ ...base, canPin: true, chat: makeChat({ session: makeSession() }) });
+    expect(host.querySelector('[data-testid="panel-pin"]')).toBeNull(); // no pick: it follows the defaults, nothing to pin
+    await mount({ ...base, canPin: true });
+    const toggle = host.querySelector<HTMLInputElement>('[data-testid="panel-pin-toggle"]')!;
+    expect(toggle.checked).toBe(false);
+    await act(async () => { toggle.click(); });
+    await flush();
+    expect(onKeepPin).toHaveBeenCalledWith(picked, true);
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining("Release chat"), "ok");
+    const pinned = { ...picked, model_pick: { ...picked.model_pick!, pinned: true } };
+    await mount({ ...base, canPin: true, chat: makeChat({ session: pinned }), getLatestSession: () => pinned });
+    const on = host.querySelector<HTMLInputElement>('[data-testid="panel-pin-toggle"]')!;
+    expect(on.checked).toBe(true);
+    await act(async () => { on.click(); });
+    await flush();
+    expect(onKeepPin).toHaveBeenLastCalledWith(pinned, false);
+    expectNoDefaultSingletons();
+  });
+
+  it("pins through PUT …/model {pinned} and keeps the pin when another model is picked", async () => {
+    const picked = makeSession({ model_pick: { launcher: "claude", model: "opus", pinned: true } });
+    mocks.useStore.mockImplementation((selector: (s: { features: string[] }) => unknown) =>
+      selector({ features: ["assistant_segments", "typed_models", "assistant_model_pick_pin"] }));
+    mocks.getSession.mockReturnValue(picked);
+    await mount({ chat: makeChat({ session: picked }), launchersInfo, getModelList: controlledListOf, quotas: sampleQuotas, execution: null, supervisionRequired: false,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "pick" } satisfies AssistantSetup });
+    const toggle = host.querySelector<HTMLInputElement>('[data-testid="panel-pin-toggle"]')!;
+    expect(toggle.checked).toBe(true);
+    await act(async () => { toggle.click(); });
+    await flush();
+    expect(mocks.api).toHaveBeenCalledWith("/assistant/conversations/example-conv/model", { method: "PUT", json: { pinned: false, machine_id: "example-machine" } });
+    expect(mocks.upsertSession).toHaveBeenCalledWith(expect.objectContaining({ model_pick: { launcher: "claude", model: "opus", pinned: false } }));
+    mocks.api.mockClear(); mocks.upsertSession.mockClear();
+    await act(async () => { await mocks.panelProps!.onPick({ provider: "claude", model: "sonnet" }); });
+    await flush();
+    expect(mocks.upsertSession).toHaveBeenCalledWith(expect.objectContaining({ model_pick: expect.objectContaining({ model: "sonnet", pinned: true }) }));
+    const put = mocks.api.mock.calls.find((c) => String(c[0]).endsWith("/model"));
+    expect((put?.[1] as { json: object }).json).not.toHaveProperty("pinned");
+  });
+
+  it("puts the pin back and says why when the hub refuses it", async () => {
+    const picked = makeSession({ model_pick: { launcher: "claude", model: "opus" } });
+    mocks.useStore.mockImplementation((selector: (s: { features: string[] }) => unknown) =>
+      selector({ features: ["assistant_segments", "typed_models", "assistant_model_pick_pin"] }));
+    mocks.getSession.mockReturnValue(picked);
+    await mount({ chat: makeChat({ session: picked }), launchersInfo, getModelList: controlledListOf, quotas: sampleQuotas, execution: null, supervisionRequired: false,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "pick" } satisfies AssistantSetup });
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path.endsWith("/model")) throw new Error("hub rejected");
+      return {};
+    });
+    mocks.toast.mockClear(); mocks.upsertSession.mockClear();
+    await act(async () => { host.querySelector<HTMLInputElement>('[data-testid="panel-pin-toggle"]')!.click(); });
+    await flush();
+    expect(mocks.upsertSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ model_pick: { launcher: "claude", model: "opus", pinned: true } }));
+    expect(mocks.upsertSession).toHaveBeenLastCalledWith(expect.objectContaining({ model_pick: { launcher: "claude", model: "opus" } }));
+    expect(mocks.toast).toHaveBeenCalledWith(t("chat-modelpanel.pin_failed", { error: "hub rejected" }), "error");
+  });
 });

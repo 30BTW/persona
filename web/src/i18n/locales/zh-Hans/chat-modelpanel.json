@@ -29,5 +29,11 @@
   "switch_requested": "已发起切换请求，你可以继续在此对话中交流。",
   "switch_unavailable": "暂时无法切换连接，请刷新对话后重试。",
   "switch_unconfirmed": "尚未确认切换结果。重试会使用同一请求，不会再次发起切换。{error}",
-  "supervision_unavailable": "此连接无法接收独立的任务跟进指令。"
+  "supervision_unavailable": "此连接无法接收独立的任务跟进指令。",
+  "pin_label": "切换全部模型时固定这个模型",
+  "pin_hint": "一键切换全部模型时，即使让其他对话跟随默认，这个对话也保持当前模型。",
+  "pin_saved": "已将「{name}」固定到 {target}",
+  "pin_cleared": "已取消固定「{name}」",
+  "pin_failed": "没能修改固定：{error}",
+  "pin_this_chat": "这个对话"
 }

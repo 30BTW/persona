@@ -487,7 +487,9 @@ someone pins it, so without a pin Switch all models and the pick behave as befor
 - A direction lead's pin is its direction pin (above), not a second book: pinning writes the pick's launcher, model and
   effort as the direction pin, unpinning deletes it, and a model picked while it is pinned moves the pin with it.
   Going back to the default deletes the direction pin only when it is the pick that was dropped, so a pin set through
-  `/api/v1/model-config/direction-pins` for another model stays.
+  `/api/v1/model-config/direction-pins` for another model stays. A conversation pinned before it became a lead keeps
+  its mark in `assistant.model_pick_pins`, but while it leads only the direction pin counts, everywhere (the panel, the
+  counts and Switch all models alike); once it no longer leads, the mark pins it again.
 - **Switch all models** with `follow_defaults` lists a pinned conversation in `skipped` as `pinned_conversation` and never
   drops its pick; without `follow_defaults` no conversation is touched or listed, as before. Undo
   (`POST /api/v1/model-config/overrides/restore`) restores the defaults it wrote and never touches a pick, pinned or not.

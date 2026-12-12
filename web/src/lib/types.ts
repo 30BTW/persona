@@ -166,6 +166,9 @@ export interface ModelPick {
   /** The four dimensions' runtime and channel (lib/execution.ts); the hub projects them from the launcher, and back. */
   runtime?: string;
   channel?: string;
+  /** Pinned (feature `assistant_model_pick_pin`): Switch all models never makes this conversation follow the defaults.
+   *  Output only: the panel pins with PUT …/model {pinned}. */
+  pinned?: boolean;
 }
 
 /** Session.pending_switch (#5035). `agent` is set on a switch to the other engine (feature `engine_switch`, #5054):

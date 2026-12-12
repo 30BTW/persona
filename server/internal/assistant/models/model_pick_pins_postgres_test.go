@@ -154,6 +154,56 @@ func TestConversationPinPostgres(t *testing.T) {
 	}
 }
 
+// A conversation pinned from its model panel and only later made a direction lead keeps its mark in the pin book,
+// but while it leads only its direction pin counts, as everywhere it is shown: Switch all models with follow_defaults
+// does not skip it as pinned_conversation. Once it no longer leads, the mark pins it again.
+func TestPinBookMarkOfAPromotedLeadDoesNotSkipIt(t *testing.T) {
+	r := newPinRig(t)
+	picks := map[string]ModelPick{"session-1": {MachineID: "server", Launcher: "claude", Model: "claude-mine", At: time.Unix(10, 0).UTC()}}
+	r.put(ModelPicksKey, picks)
+	preview := func() assistantwire.ModelSwitchAllResult {
+		t.Helper()
+		return r.switchResult(r.switchAll(assistantwire.ModelSwitchAllRequest{Provider: "launcher.claude", Model: "claude-new",
+			FollowDefaults: true, DryRun: true, ExpectedRevision: r.catalog().OverridesRevision}))
+	}
+	follows := func(result assistantwire.ModelSwitchAllResult) bool {
+		return len(result.Conversations) == 1 && result.Conversations[0].SessionID == "session-1"
+	}
+
+	if code, got := pinRequest(t, r, "session-1", map[string]any{"pinned": true, "machine_id": "server"}); code != http.StatusOK || !got.Pinned {
+		t.Fatalf("pin = %d %+v", code, got)
+	}
+	// Not a lead: the mark skips it.
+	if got := preview(); follows(got) || !switchSkipped(got, "session-1", assistantwire.ModelSwitchSkipCodePinnedConversation) {
+		t.Fatalf("pinned conversation preview = %+v", got)
+	}
+
+	// Made a lead without a direction pin: shown unpinned, and the switch agrees.
+	r.h.leads = map[string]bool{"session-1": true}
+	if r.c.ConversationPinned(t.Context(), "server", "session-1") {
+		t.Fatal("a promoted lead without a direction pin is shown pinned")
+	}
+	if marked, ok := r.c.PinnedConversations(t.Context()); !ok || len(marked) != 0 {
+		t.Fatalf("pinned conversations with the lead = %v, %v", marked, ok)
+	}
+	if got := preview(); !follows(got) || switchSkipped(got, "session-1", assistantwire.ModelSwitchSkipCodePinnedConversation) {
+		t.Fatalf("promoted lead preview = %+v", got)
+	}
+	var pins map[string]pickPin
+	if _, err := r.db.Setting(t.Context(), ModelPickPinsKey, &pins); err != nil || pins["session-1"].MachineID != "server" {
+		t.Fatalf("the mark should stay in the book while it leads: %+v, %v", pins, err)
+	}
+
+	// No longer a lead: the mark pins it again.
+	r.h.leads = map[string]bool{}
+	if !r.c.ConversationPinned(t.Context(), "server", "session-1") {
+		t.Fatal("the mark no longer pins the former lead")
+	}
+	if got := preview(); follows(got) || !switchSkipped(got, "session-1", assistantwire.ModelSwitchSkipCodePinnedConversation) {
+		t.Fatalf("former lead preview = %+v", got)
+	}
+}
+
 // A direction lead pins through its direction pin: pinning writes the pick as the pin, the pin list names every lead,
 // and unpinning removes it.
 func TestConversationPinOfALeadIsItsDirectionPin(t *testing.T) {

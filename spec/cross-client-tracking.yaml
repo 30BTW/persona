@@ -1858,8 +1858,8 @@ items:
         status: shipped
         note: "`server/internal/assistant/models/model_pick_pins.go`: a lead's pin is its direction pin; other conversations keep a mark in `assistant.model_pick_pins`; `planFollow` skips them as `pinned_conversation`."
       web:
-        status: gap
-        note: Model panel pin switch, direction pins and pinned counts on the Switch all models card are in review.
+        status: shipped
+        note: "`web/src/views/chat/AssistantModelPanel.tsx` (pin switch) and `web/src/views/settings/ModelSwitchAllCard.tsx` (direction pins, pinned counts, will-skip line, pinned skips in the preview)."
       ios:
         status: gap
         note: Generated PersonaWire contract only.
