@@ -540,6 +540,10 @@ func toChannelKind(k proto.ChannelKind) launch.ChannelKind {
 }
 
 func toModelPolicy(p *proto.ModelPolicy, models []proto.ChannelModel) launch.ModelPolicy {
+	// Discovery fills the model list; it does not replace an explicit passthrough mode, whose list is only a recommendation.
+	if p != nil && p.Mode == proto.ModelPolicyPassthrough {
+		return launch.ModelPolicyPassthrough()
+	}
 	if p != nil && p.Discover != nil {
 		return launch.ModelPolicyDiscover()
 	}
