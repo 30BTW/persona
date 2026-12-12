@@ -22,6 +22,15 @@ public enum HubError: Error, Equatable, Sendable {
         case .badResponse: return "bad_response"
         }
     }
+
+    /// Non-nil when the Hub rejected a request with HTTP 409 `app_too_old` or `hub_too_old`.
+    public var incompatibility: HubIncompatibility? {
+        guard case let .http(status: 409, code: code, message: message) = self,
+              let reason = HubIncompatibility.Reason(code: code) else {
+            return nil
+        }
+        return HubIncompatibility(reason: reason, message: message)
+    }
 }
 
 public enum HubMethod: String, Sendable {
@@ -63,16 +72,26 @@ public final class HubClient {
     public private(set) var token: String
     public let transport: HubTransporting
     public var language: String
+    public let identity: HubClientIdentity
+    /// Invoked whenever a Hub HTTP call returns 409 `app_too_old` or `hub_too_old`.
+    public var onIncompatibility: ((HubIncompatibility) -> Void)?
 
-    public init(base: URL, token: String, transport: HubTransporting, language: String = Locale.preferredLanguages.first ?? "en") {
+    public init(
+        base: URL,
+        token: String,
+        transport: HubTransporting,
+        language: String = Locale.preferredLanguages.first ?? "en",
+        identity: HubClientIdentity = .current
+    ) {
         self.base = base
         self.token = token
         self.transport = transport
         self.language = language
+        self.identity = identity
     }
 
-    public convenience init(account: HubAccount) {
-        self.init(base: account.url, token: account.token, transport: URLSessionTransport(pin: account.pin))
+    public convenience init(account: HubAccount, identity: HubClientIdentity = .current) {
+        self.init(base: account.url, token: account.token, transport: URLSessionTransport(pin: account.pin), identity: identity)
     }
 
     public func replaceToken(_ token: String) { self.token = token }
@@ -113,6 +132,7 @@ public final class HubClient {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue(language, forHTTPHeaderField: "Accept-Language")
+        identity.applyHeaders(to: &req)
         if let body {
             req.httpBody = body
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -134,7 +154,11 @@ public final class HubClient {
             throw HubError.unauthorized
         default:
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            throw HubError.http(status: http.statusCode, code: object?["code"] as? String, message: object?["error"] as? String)
+            let error = HubError.http(status: http.statusCode, code: object?["code"] as? String, message: object?["error"] as? String)
+            if let incompatibility = error.incompatibility {
+                onIncompatibility?(incompatibility)
+            }
+            throw error
         }
     }
 
@@ -169,16 +193,21 @@ public final class HubClient {
         try await call(.post, path, body: try JSONSerialization.data(withJSONObject: json))
     }
 
-    /// The event socket's address: `ws(s)://…/api/v1/ws?features=…`. It carries no credential: the device token is a
-    /// long-lived secret, and an address ends up in logs that a header does not. Internal, so the authorized
-    /// `socketRequest` is the only way to open the socket.
+    /// The event socket's address: `ws(s)://…/api/v1/ws?features=…&client_protocol=…&min_hub_protocol=…&app_build=…`.
+    /// It carries no credential: the device token is a long-lived secret, and an address ends up in logs that a header
+    /// does not. Internal, so the authorized `socketRequest` is the only way to open the socket.
     func socketURL(features: [String]) -> URL? {
         guard var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         comps.scheme = comps.scheme == "https" ? "wss" : "ws"
         var path = comps.path
         while path.hasSuffix("/") { path.removeLast() }
         comps.path = path + "/api/v1/ws"
-        comps.queryItems = features.isEmpty ? nil : [URLQueryItem(name: "features", value: features.joined(separator: ","))]
+        var queryItems: [URLQueryItem] = []
+        if !features.isEmpty {
+            queryItems.append(URLQueryItem(name: "features", value: features.joined(separator: ",")))
+        }
+        queryItems.append(contentsOf: identity.socketQueryItems)
+        comps.queryItems = queryItems
         return comps.url
     }
 
@@ -191,6 +220,7 @@ public final class HubClient {
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue(language, forHTTPHeaderField: "Accept-Language")
+        identity.applyHeaders(to: &req)
         return req
     }
 }

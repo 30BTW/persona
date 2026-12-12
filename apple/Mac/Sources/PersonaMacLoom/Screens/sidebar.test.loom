@@ -38,3 +38,13 @@ test "conversation work opens in place and a single agent opens directly" {
     set(conversations: ["main": nil, "pinned": [], "recent": []])
     expect(element("nav-persona").exists && !element("chat-main").exists)
 }
+
+test "incompatible link status opens the compatibility guide on tap" {
+    set(link: "app_too_old")
+    expect(element("link").exists)
+    tap("link")
+    expectEvent("showCompatibility", args: [])
+    set(link: "hub_too_old")
+    tap("link")
+    expectEvent("showCompatibility", args: [])
+}

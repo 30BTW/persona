@@ -15,6 +15,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var sidebar: HostedScreen?
     private var conversationSidebar: Value?
     private var current: HostedScreen?
+    private var compatibilityGuideView: CompatibilityGuideView?
+    private var activeCompatibilityGuide: HubCompatibilityGuide?
     private(set) var currentRoute: AppRoute = .persona
     private var appearanceObservation: NSKeyValueObservation?
     private var promptTarget: PromptTarget?
@@ -55,6 +57,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
             sidebar = screen
             embed(screen.view, in: side.view)
             screen.view.onEmit = { [weak self] name, args in
+                if name == "showCompatibility" {
+                    self?.controller.openCompatibilityGuide()
+                    return
+                }
                 guard let target = args.first?.asString else { return }
                 if name == "navigate" { self?.controller.navigate(routeName: target) }
                 if name == "openPath" { self?.controller.open(path: target) }
@@ -64,6 +70,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             Task { @MainActor in
                 self?.sidebar?.followAppearance()
                 self?.current?.followAppearance()
+                self?.compatibilityGuideView?.needsDisplay = true
             }
         }
     }
@@ -78,20 +85,21 @@ final class MainWindow: NSObject, NSWindowDelegate {
     var isVisible: Bool { window.isVisible }
 
     func show() {
-        if current == nil {
-            if controller.account == nil || currentRoute.name == "setup" {
-                showSetup()
-            } else {
-                show(route: currentRoute)
-            }
+        if controller.account == nil || currentRoute.name == "setup" {
+            if current == nil { showSetup() }
+        } else if let issue = controller.incompatibility, currentRoute.name != "settings" {
+            showCompatibilityGuide(controller.compatibilityGuide(for: issue), checking: controller.isCheckingCompatibility, force: true)
+        } else if current == nil {
+            show(route: currentRoute)
         }
         Self.show(window)
     }
 
     func releaseHiddenScreen() {
-        guard current != nil else { return }
+        guard current != nil || compatibilityGuideView != nil else { return }
         controller.unwatchSession()
         current = nil
+        compatibilityGuideView = nil
         promptTarget = nil
         detail.view.subviews.forEach { $0.removeFromSuperview() }
     }
@@ -104,14 +112,74 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func showSetup(link: String = "") {
         sidebarItem.isCollapsed = true
+        activeCompatibilityGuide = nil
+        compatibilityGuideView = nil
         updateSidebarVisibility()
         guard let screen = HostedScreen.make("setup", controller: controller, state: link.isEmpty ? [:] : ["link": .string(link)]) else { return }
         replace(with: screen)
         currentRoute = AppRoute(name: "setup", path: "/")
     }
 
+    func showCompatibilityGuide(_ guide: HubCompatibilityGuide, checking: Bool, force: Bool = false) {
+        activeCompatibilityGuide = guide
+        if !force && (currentRoute.name == "setup" || currentRoute.name == "settings") {
+            return
+        }
+        sidebarItem.isCollapsed = false
+        updateSidebarVisibility()
+        controller.unwatchSession()
+        current = nil
+        promptTarget = nil
+        let view = compatibilityGuideView ?? makeCompatibilityGuideView()
+        view.update(guide: guide, checking: checking) { [weak self] key, args in
+            self?.controller.l10n(key, args: args) ?? key
+        }
+        if view.superview !== detail.view {
+            embed(view, in: detail.view)
+        }
+        compatibilityGuideView = view
+    }
+
+    func hideCompatibilityGuide() {
+        let wasShowing = compatibilityGuideView != nil
+        activeCompatibilityGuide = nil
+        compatibilityGuideView = nil
+        if wasShowing, controller.account != nil, currentRoute.name != "setup" {
+            show(route: currentRoute)
+        }
+    }
+
+    private func makeCompatibilityGuideView() -> CompatibilityGuideView {
+        let view = CompatibilityGuideView(frame: detail.view.bounds)
+        view.onPrimaryAction = { [weak self] in self?.controller.openCompatibilityPrimaryAction() }
+        view.onCheckAgain = { [weak self] in self?.controller.retryConnection() }
+        view.onSignOut = { [weak self] in self?.confirmCompatibilitySignOut() }
+        return view
+    }
+
+    private func confirmCompatibilitySignOut() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = controller.l10n("Settings.SignOutTitle")
+        alert.informativeText = controller.l10n("Settings.SignOutBody")
+        alert.addButton(withTitle: controller.l10n("Settings.SignOut"))
+        alert.addButton(withTitle: controller.l10n("Common.Cancel"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in await self?.controller.signOut() }
+        }
+    }
+
     func show(route: AppRoute) {
         sidebarItem.isCollapsed = false
+        if let issue = controller.incompatibility, route.name != "settings" {
+            currentRoute = route
+            let sidebarName = AppController.paths.keys.contains(route.name) ? route.name : (route.name == "session" ? "agent-list" : route.name)
+            sidebar?.set("current", .string(sidebarName))
+            showCompatibilityGuide(controller.compatibilityGuide(for: issue), checking: controller.isCheckingCompatibility, force: true)
+            return
+        }
+        compatibilityGuideView = nil
         var state = ["params": HostedScreen.params(route.params)]
         if route.name == "persona", let id = route.params["sid"], let chat = controller.sidebarConversation(id) {
             state["requestedChat"] = chat

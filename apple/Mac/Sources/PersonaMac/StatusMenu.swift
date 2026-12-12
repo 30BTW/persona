@@ -2,7 +2,8 @@ import AppKit
 import LoomCore
 import PersonaMacKit
 
-/// The menu bar item: the Needs-you count, the sessions waiting or working, and the main commands.
+/// The menu bar item: the Needs-you count, the sessions waiting or working, compatibility guidance when blocked,
+/// and the main commands.
 @MainActor
 final class StatusMenu: NSObject {
     private unowned let controller: AppController
@@ -19,12 +20,40 @@ final class StatusMenu: NSObject {
         item.button?.imagePosition = .imageLeading
         item.menu = menu
         self.item = item
-        update(model: .empty, sessions: [])
+        update(model: .empty, sessions: [], guide: nil, checking: false)
     }
 
-    func update(model: IslandModel, sessions: [Value]) {
-        item?.button?.title = model.badge > 0 ? " \(model.badge)" : ""
+    func update(model: IslandModel, sessions: [Value], guide: HubCompatibilityGuide? = nil, checking: Bool = false) {
         menu.removeAllItems()
+        if let guide {
+            item?.button?.image = NSImage(systemSymbolName: guide.menuSymbolName,
+                                          accessibilityDescription: controller.l10n(guide.menuHeaderKey))
+            item?.button?.title = ""
+
+            let header = NSMenuItem(title: controller.l10n(guide.menuHeaderKey),
+                                    action: #selector(showCompatibilityGuide), keyEquivalent: "")
+            header.target = self
+            header.image = NSImage(systemSymbolName: guide.menuSymbolName, accessibilityDescription: nil)
+            menu.addItem(header)
+
+            add(controller.l10n(guide.primaryActionKey), #selector(openCompatibilityPrimary))
+
+            let checkTitle = checking ? controller.l10n("Compat.Checking") : controller.l10n("Compat.CheckAgain")
+            let check = NSMenuItem(title: checkTitle, action: #selector(checkCompatibilityAgain), keyEquivalent: "")
+            check.target = self
+            check.isEnabled = !checking
+            menu.addItem(check)
+
+            menu.addItem(.separator())
+            add(controller.l10n("Action.ShowMainWindow"), #selector(showWindow))
+            add(controller.l10n("Nav.Settings"), #selector(openSettings))
+            menu.addItem(.separator())
+            add(controller.l10n("Action.Quit"), #selector(NSApplication.terminate(_:)), target: NSApp, key: "q")
+            return
+        }
+
+        item?.button?.image = NSImage(systemSymbolName: "circle.hexagongrid", accessibilityDescription: "Persona")
+        item?.button?.title = model.badge > 0 ? " \(model.badge)" : ""
         let header = NSMenuItem(title: model.badge > 0 ? controller.l10n("Menu.NeedsYou", "\(model.badge)") : controller.l10n("Menu.Nothing"),
                                 action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -62,6 +91,10 @@ final class StatusMenu: NSObject {
         controller.window.show()
         controller.open(path: path)
     }
+
+    @objc private func showCompatibilityGuide() { controller.openCompatibilityGuide() }
+    @objc private func openCompatibilityPrimary() { controller.openCompatibilityPrimaryAction() }
+    @objc private func checkCompatibilityAgain() { controller.retryConnection() }
 
     @objc private func showWindow() { controller.perform(.showMainWindow) }
 

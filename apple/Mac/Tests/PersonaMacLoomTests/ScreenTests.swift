@@ -36,8 +36,18 @@ final class ScreenTests: XCTestCase {
                 XCTAssertTrue(english.contains(key), "\(screen) uses missing key \(key)")
             }
         }
-        for code in ["bad_path", "unreachable", "pin_mismatch", "unauthorized", "http", "bad_response"] {
+        for code in ["bad_path", "unreachable", "pin_mismatch", "unauthorized", "http", "bad_response", "app_too_old", "hub_too_old"] {
             XCTAssertTrue(english.contains("Error.\(code)"), code)
+        }
+        for key in [
+            "Link.AppTooOld", "Link.HubTooOld",
+            "Compat.AppTooOld.Title", "Compat.AppTooOld.Body", "Compat.AppTooOld.OpenWeb",
+            "Compat.HubTooOld.Title", "Compat.HubTooOld.Body", "Compat.HubTooOld.OpenSettings",
+            "Compat.CheckAgain", "Compat.Checking",
+            "Compat.MacVersion", "Compat.HubVersion",
+            "Compat.Menu.AppTooOld", "Compat.Menu.HubTooOld",
+        ] {
+            XCTAssertTrue(english.contains(key), "missing compatibility key \(key)")
         }
         for error in DictationError.allCases {
             XCTAssertTrue(english.contains("Dictation.Error.\(error.rawValue)"), error.rawValue)
@@ -66,5 +76,17 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(r["d"], .null)
         let back = try JSONSerialization.data(withJSONObject: ValueJSON.object(value), options: [.sortedKeys])
         XCTAssertEqual(try ValueJSON.value(data: back), value)
+    }
+
+    @MainActor
+    func testSidebarCompilesAndAcceptsIncompatibleLinkStates() throws {
+        let profile = try loadBundledProfile()
+        let libs = profile.libraries()
+        let doc = try Document(data: profile.compile("sidebar", libraries: libs).encoded())
+        let runtime = LoomRuntime(document: doc, libraries: libs, trust: .app)
+        runtime.set("link", .string("app_too_old"))
+        XCTAssertEqual(runtime.value(of: "link"), .string("app_too_old"))
+        runtime.set("link", .string("hub_too_old"))
+        XCTAssertEqual(runtime.value(of: "link"), .string("hub_too_old"))
     }
 }

@@ -47,21 +47,25 @@ final class SessionWatchTests: XCTestCase {
         let b = SessionWatch.Key(machineID: "hub", sessionID: "main-1")
 
         socket.watch(machineID: "laptop", sessionID: "s-1")
-        XCTAssertEqual(sent, [], "nothing is sent before the connection opens")
-        socket.connectionOpened()
-        XCTAssertEqual(sent, [SessionWatch.frame("subscribe", a)])
-        socket.connectionOpened()
-        XCTAssertEqual(sent.count, 1, "one connection subscribes once")
+        XCTAssertEqual(sent, [], "nothing is sent before the connection is admitted")
+        socket.admitConnection()
+        XCTAssertEqual(sent.count, 2, "sends client_hello first, then subscribes")
+        XCTAssertEqual(object(sent[0])?["type"] as? String, "client_hello")
+        XCTAssertEqual(sent[1], SessionWatch.frame("subscribe", a))
+        socket.admitConnection()
+        XCTAssertEqual(sent.count, 2, "one connection admits and subscribes once")
 
         socket.watch(machineID: "hub", sessionID: "main-1")
-        XCTAssertEqual(Array(sent.dropFirst()), [SessionWatch.frame("unsubscribe", a), SessionWatch.frame("subscribe", b)])
+        XCTAssertEqual(Array(sent.dropFirst(2)), [SessionWatch.frame("unsubscribe", a), SessionWatch.frame("subscribe", b)])
 
         sent = []
         socket.connectionLost()
         socket.watch(machineID: "hub", sessionID: "main-1")
         XCTAssertEqual(sent, [])
-        socket.connectionOpened()
-        XCTAssertEqual(sent, [SessionWatch.frame("subscribe", b)], "a reconnect subscribes the watched session again")
+        socket.admitConnection()
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(object(sent[0])?["type"] as? String, "client_hello")
+        XCTAssertEqual(sent[1], SessionWatch.frame("subscribe", b), "a reconnect sends client_hello and subscribes the watched session again")
 
         sent = []
         socket.unwatch()

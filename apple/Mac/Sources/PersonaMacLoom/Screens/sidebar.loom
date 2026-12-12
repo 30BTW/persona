@@ -129,9 +129,11 @@ component NavItem(route, title, symbol, badge = 0) {
 
 VStack(spacing: 2, alignment: .leading) {
     HStack(spacing: 6) {
-        Circle().fill(link == "live" ? .green : link == "connecting" ? .orange : .red).frame(width: 8, height: 8)
-        Text(link == "live" ? l10n("Link.Live") : link == "connecting" ? l10n("Link.Connecting") : l10n("Link.Retrying")).font(.caption).color(.secondary).id("link")
-    }.padding(h: 12, top: 12, bottom: 8)
+        Circle().fill(link == "live" ? .green : (link == "connecting" || link == "app_too_old" || link == "hub_too_old") ? .orange : .red).frame(width: 8, height: 8)
+        Text(link == "live" ? l10n("Link.Live") : link == "connecting" ? l10n("Link.Connecting") : link == "app_too_old" ? l10n("Link.AppTooOld") : link == "hub_too_old" ? l10n("Link.HubTooOld") : l10n("Link.Retrying")).font(.caption).color(.secondary).id("link")
+    }.padding(h: 12, top: 12, bottom: 8).onTap {
+        if link == "app_too_old" || link == "hub_too_old" { emit("showCompatibility") }
+    }
     ScrollView {
         VStack(spacing: 2, alignment: .leading) {
             if conversations.main != nil && showsEntry("persona") {
