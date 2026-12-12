@@ -21,6 +21,20 @@ import PersonaWire
 
     @Test func titles() {
         #expect([Phase.waitingForNetwork, .connecting, .updating].map(\.title) == ["等待网络", "连接中…", "更新中…"])
+        #expect(Phase.appTooOld.title == String(localized: "App Update Required"))
+        #expect(Phase.hubTooOld.title == String(localized: "Hub Update Required"))
+    }
+
+    @Test func refinedIncompatibilityTakesPrecedenceOverConnectingAndRejected() {
+        #expect(ConnectionStatus.refined(.connecting, rejected: [true], incompatible: [.appTooOld]) == .appTooOld)
+        #expect(ConnectionStatus.refined(.connecting, rejected: [false], incompatible: [.hubTooOld]) == .hubTooOld)
+        #expect(ConnectionStatus.refined(.connecting, rejected: [false, false], incompatible: [.hubTooOld, .appTooOld]) == .appTooOld)
+        #expect(ConnectionStatus.refined(.connecting, rejected: [false, false], incompatible: [.ok, .appTooOld]) == .connecting)
+        #expect(ConnectionStatus.refined(.connecting, rejected: [true], incompatible: [.ok]) == .rejected)
+        #expect(ConnectionLabel.text(.appTooOld, hubRestarting: true) == String(localized: "App Update Required"))
+        #expect(ConnectionLabel.text(.hubTooOld, hubRestarting: true) == String(localized: "Hub Update Required"))
+        #expect(ConnectionDetails.explanation(.appTooOld, stalled: false, incompatibleMessage: "Server reason") == "Server reason")
+        #expect(ConnectionDetails.explanation(.hubTooOld, stalled: false) == HubCompat.hubTooOld.defaultFailureMessage)
     }
 
     /// What the title shows is also what VoiceOver reads (#3441): Connecting… becomes Hub updating… only while the hub restarts.

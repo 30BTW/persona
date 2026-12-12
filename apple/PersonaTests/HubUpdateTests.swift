@@ -175,9 +175,13 @@ struct HubUpdateTests {
             var wire = try #require(event["update"] as? [String: Any])
             let http = try JSON.decoder.decode(HubUpdateStatus.self, from: JSONSerialization.data(withJSONObject: wire))
             #expect(status == http)
+            let hadUpgrade = wire["upgrade"] != nil
+            #expect((status.upgrade != nil) == hadUpgrade)
             wire.removeValue(forKey: "upgrade")
             let legacy = try JSON.decoder.decode(HubUpdateStatus.self, from: JSONSerialization.data(withJSONObject: wire))
-            #expect(status == legacy)
+            var stripped = status
+            stripped.upgrade = nil
+            #expect(stripped == legacy && legacy.upgrade == nil)
         }
     }
 
@@ -722,5 +726,302 @@ struct HubUpdateTests {
         )
         #expect(HubUpdatePresentation.historySourceBadge(for: releaseRecord) == nil)
         #expect(HubUpdatePresentation.historyCommit(for: releaseRecord) == nil)
+    }
+
+    @Test func decodesHTTPUpgradeFixtureAndLenientN1Payloads() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/hub-upgrade/http.json"))
+        let fixture = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try #require(fixture["cases"] as? [[String: Any]])
+        try #require(cases.count == 1)
+        let httpObj = try #require(cases[0]["http"] as? [String: Any])
+        let decoded = try JSON.decoder.decode(HubUpdateStatus.self, from: JSONSerialization.data(withJSONObject: httpObj))
+        let upgrade = try #require(decoded.upgrade)
+        #expect(decoded.canUpdate && decoded.hasClientCompatWarning && !decoded.isHardBlocked)
+        #expect(upgrade.epoch == "11111111111111111111111111111111" && upgrade.revision == 1)
+        #expect(upgrade.candidateID == "22222222222222222222222222222222")
+        #expect(upgrade.risk == .clientCompatWarning)
+        #expect(upgrade.newlyIncompatibleCount == 1 && upgrade.previouslyIncompatibleCount == 1)
+        #expect(upgrade.affectedClients.count == 2)
+        #expect(upgrade.affectedClients[0].name == "Phone" && upgrade.affectedClients[0].online && !upgrade.affectedClients[0].collapsed)
+        #expect(upgrade.affectedClients[1].name == "Tablet" && !upgrade.affectedClients[1].online && upgrade.affectedClients[1].collapsed && upgrade.affectedClients[1].previouslyIncompatible && upgrade.affectedClients[1].lastSeen != nil)
+        #expect(upgrade.checks.first?.code == "client_incompatible" && upgrade.checks.first?.nextStep == "update_client")
+        #expect(try JSON.decoder.decode(HubUpdateStatus.self, from: JSON.encoder.encode(decoded)) == decoded)
+
+        // N-1 legacy payload omits upgrade/confirm_client_compat; future unknown risk decodes without failing.
+        let legacy = try status(Self.available)
+        #expect(legacy.upgrade == nil && legacy.confirmClientCompat == nil && !legacy.isHardBlocked && !legacy.hasClientCompatWarning)
+        let futureRisk = try status(#"{"version":"v1","build":1,"channel":"release","can_update":true,"state":"available","upgrade":{"epoch":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","revision":2,"risk":"future_notice"}}"#)
+        #expect(futureRisk.upgrade?.risk == .unknown("future_notice") && !futureRisk.isHardBlocked && !futureRisk.hasClientCompatWarning)
+    }
+
+    @Test func hubCompatChecksMinClientProtocolBuildAndHubFloor() {
+        #expect(HubCompat.minHubProtocol == 1)
+        #expect(HubCompat.of(HubHello(protocolVersion: 1, minAppBuild: 0, minClientProtocol: 0), appBuild: 100) == .ok)
+        #expect(HubCompat.of(HubHello(protocolVersion: 1, minAppBuild: 0, minClientProtocol: 1), appBuild: 100, clientProtocol: 1) == .ok)
+        #expect(HubCompat.of(HubHello(protocolVersion: 2, minAppBuild: 0, minClientProtocol: 2), appBuild: 100, clientProtocol: 1) == .appTooOld)
+        #expect(HubCompat.of(HubHello(protocolVersion: 1, minAppBuild: 120, minClientProtocol: 1), appBuild: 100, clientProtocol: 1) == .appTooOld)
+        #expect(HubCompat.of(HubHello(protocolVersion: 1, minAppBuild: 0, minClientProtocol: 0), appBuild: 100, clientProtocol: 2, minHubProtocol: 2) == .hubTooOld)
+        // Both app and hub floors violated: appTooOld takes precedence (matches server CheckClient).
+        #expect(HubCompat.of(HubHello(protocolVersion: 1, minAppBuild: 120, minClientProtocol: 2), appBuild: 100, clientProtocol: 1, minHubProtocol: 2) == .appTooOld)
+        // N-1 Hub omits min_client_protocol.
+        #expect(HubCompat.of(HubHello(protocolVersion: 1, minAppBuild: 0, minClientProtocol: nil), appBuild: 100) == .ok)
+
+        guard case .hello(let diagnostic)? = ServerEvent.decode(Data(#"{"build":99,"min_app_build":0,"min_client_protocol":2,"protocol":2,"server_version":"2.0.0","type":"hello"}"#.utf8)) else {
+            Issue.record("expected 6-field diagnostic hello"); return
+        }
+        #expect(diagnostic.build == 99 && diagnostic.protocolVersion == 2 && diagnostic.minClientProtocol == 2 && diagnostic.minAppBuild == 0)
+        #expect(HubCompat.of(diagnostic, appBuild: 100, clientProtocol: 1) == .appTooOld)
+    }
+
+    @Test func affectedClientPartitionOrdersOnlineFirstAndCollapsesLongOfflineByDefault() throws {
+        let now = try #require(JSON.parseDate("2026-12-12T12:00:00Z"))
+        let recent = try #require(JSON.parseDate("2026-12-12T10:00:00Z"))
+        let older = try #require(JSON.parseDate("2026-10-01T00:00:00Z"))
+        let oldest = try #require(JSON.parseDate("2026-09-01T00:00:00Z"))
+        let clients = [
+            HubUpdateStatus.AffectedClient(name: "Old iPad", platform: "ios", version: "1.0", build: "5", online: false, lastSeen: oldest, previouslyIncompatible: true, collapsed: true),
+            HubUpdateStatus.AffectedClient(name: "Recent Android", platform: "android", version: "1.1", build: "10", online: false, lastSeen: recent, previouslyIncompatible: false, collapsed: false),
+            HubUpdateStatus.AffectedClient(name: "Work Mac", platform: "macos", version: "1.2", build: "12", online: true, lastSeen: nil, previouslyIncompatible: false, collapsed: false),
+            HubUpdateStatus.AffectedClient(name: "Backup Phone", platform: "ios", version: "1.0", build: "4", online: false, lastSeen: older, previouslyIncompatible: false, collapsed: true),
+            HubUpdateStatus.AffectedClient(name: "Daily iPhone", platform: "ios", version: "1.2", build: "12", online: true, lastSeen: nil, previouslyIncompatible: false, collapsed: false),
+        ]
+        let partition = HubUpdatePresentation.partitionAffectedClients(clients, now: now)
+        #expect(partition.visible.map(\.title) == ["Daily iPhone", "Work Mac", "Recent Android"])
+        #expect(partition.visible.prefix(2).allSatisfy { $0.online })
+        #expect(!partition.visible[2].online)
+        #expect(partition.collapsed.map(\.title) == ["Backup Phone", "Old iPad"])
+        #expect(partition.collapsed.allSatisfy { $0.collapsed })
+        #expect(Set(partition.visible.map(\.id) + partition.collapsed.map(\.id)).count == 5)
+    }
+
+    @Test func twoLevelDecisionConfirmsClientCompatWarningAndNeverSkipsHardBlock() async throws {
+        let warningConflict = #"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","can_update":true,"state":"available","busy":[],"auto":true,"auto_notice":false,"confirmed":true,
+          "latest":{"version":"v2.0.0","build":200,"newer":true,"bad":false},
+          "confirm_client_compat":"token-abc",
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":2,"candidate_id":"22222222222222222222222222222222",
+            "risk":"client_compat_warning","newly_incompatible_count":1,"previously_incompatible_count":1,
+            "affected_clients":[
+              {"name":"Phone","platform":"ios","version":"1.2","build":"12","online":true,"previously_incompatible":false,"collapsed":false},
+              {"name":"Old Tablet","platform":"android","version":"1.0","build":"5","online":false,"last_seen":"2026-10-01T00:00:00Z","previously_incompatible":true,"collapsed":true}
+            ],
+            "checks":[{"category":"client","severity":"warning","code":"client_incompatible","affected":["active_clients"],"next_step":"update_client"}]
+          }
+        }
+        """#
+        let hardBlockConflict = #"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","can_update":false,"state":"available","busy":[],"auto":true,"auto_notice":false,"confirmed":true,
+          "error":"Database migration check failed",
+          "latest":{"version":"v2.0.0","build":200,"newer":true,"bad":false},
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":3,"candidate_id":"22222222222222222222222222222222",
+            "risk":"hard_block",
+            "checks":[{"category":"db","severity":"blocking","code":"database_incompatible","affected":["hub_database"],"next_step":"check_backup"}]
+          }
+        }
+        """#
+
+        let warningStatus = try status(warningConflict)
+        #expect(warningStatus.hasClientCompatWarning && !warningStatus.isHardBlocked && warningStatus.installable)
+        let warningBanner = try #require(HubUpdatePresentation.upgradeRiskBanner(for: warningStatus))
+        #expect(warningBanner.kind == .clientCompatWarning && warningBanner.autoPausedMessage != nil)
+        #expect(HubNotice.of(warningStatus, compat: .ok, dismissed: []) == .available(version: "v2.0.0", build: 200))
+
+        let hub = FakeHub()
+        var reported: [Error] = []
+        hub.on("POST", "/api/v1/hub/update") { req in
+            let parsed = (try? JSONSerialization.jsonObject(with: req.body ?? Data()) as? [String: Any]) ?? [:]
+            if parsed["confirm_client_compat"] as? String == "token-abc" {
+                return Data(Self.waiting.utf8)
+            }
+            throw APIError(status: 409, message: "client compatibility confirmation required", rawBody: Data(warningConflict.utf8))
+        }
+        let m = model(hub, report: { reported.append($0) })
+        m.apply(try status(Self.available))
+        let started = await m.update(now: false)
+        #expect(!started && reported.isEmpty)
+        let pending = try #require(m.pendingClientCompat)
+        #expect(pending.token == "token-abc" && pending.partition.visible.count == 1 && pending.partition.collapsed.count == 1)
+
+        // Dismissing keeps the hub untouched.
+        m.dismissClientCompatConfirmation()
+        #expect(m.pendingClientCompat == nil && m.status?.state == "available")
+
+        // Re-trigger and confirm carrying confirm_client_compat.
+        _ = await m.update(now: false)
+        #expect(m.pendingClientCompat?.token == "token-abc")
+        await m.confirmClientCompatUpgrade()
+        #expect(m.pendingClientCompat == nil && m.status?.state == "waiting_idle")
+        let posts = hub.sent("POST", "/api/v1/hub/update")
+        let confirmedBody = try #require(posts.last?.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        #expect(confirmedBody["confirm_client_compat"] as? String == "token-abc" && confirmedBody["now"] as? Bool == false)
+
+        // Hard block: never installable, never opens a confirmation/skip sheet, and blocks update calls.
+        let blockedHub = FakeHub()
+        blockedHub.on("POST", "/api/v1/hub/update") { _ in
+            throw APIError(status: 409, message: "hard block", rawBody: Data(hardBlockConflict.utf8))
+        }
+        let blockedModel = model(blockedHub)
+        blockedModel.apply(try status(Self.available))
+        _ = await blockedModel.update(now: false)
+        #expect(blockedModel.pendingClientCompat == nil)
+        #expect(blockedModel.status?.isHardBlocked == true && blockedModel.status?.installable == false)
+        #expect(blockedModel.riskBanner?.kind == .hardBlock)
+        #expect(HubUpdatePresentation.isUpdateDisabled(try #require(blockedModel.status), savingSource: false))
+        #expect(HubNotice.of(blockedModel.status, compat: .ok, dismissed: []) == nil)
+        // Calling update again while hard-blocked does not even send a request.
+        #expect(await blockedModel.update(now: false) == false)
+        #expect(blockedHub.sent("POST", "/api/v1/hub/update").count == 1)
+    }
+
+    @Test func redactedBroadcastPreservesAuthorizedDevicesAndTokenAndDropsOlderRevisions() throws {
+        let authorized = try status(#"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","source":"release","can_update":true,"state":"available",
+          "confirm_client_compat":"token-live",
+          "latest":{"version":"v2.0.0","build":200,"notes":"Release notes","newer":true,"bad":false},
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":5,"candidate_id":"22222222222222222222222222222222",
+            "risk":"client_compat_warning","newly_incompatible_count":1,"previously_incompatible_count":0,
+            "affected_clients":[{"name":"Phone","platform":"ios","version":"1.2","build":"12","online":true,"previously_incompatible":false,"collapsed":false}]
+          }
+        }
+        """#)
+        let redactedNewer = try status(#"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","source":"release","can_update":true,"state":"available",
+          "latest":{"version":"v2.0.0","build":200,"newer":true,"bad":false},
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":6,"candidate_id":"22222222222222222222222222222222",
+            "risk":"client_compat_warning","newly_incompatible_count":1,"previously_incompatible_count":0
+          }
+        }
+        """#)
+        let merged = authorized.mergingRedactedEvent(redactedNewer)
+        #expect(merged.upgrade?.revision == 6)
+        #expect(merged.upgrade?.affectedClients.count == 1)
+        #expect(merged.confirmClientCompat == "token-live")
+        #expect(merged.latest?.notes == "Release notes")
+
+        let stale = try status(#"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","source":"release","can_update":true,"state":"idle",
+          "upgrade":{"epoch":"11111111111111111111111111111111","revision":4}
+        }
+        """#)
+        #expect(merged.mergingRedactedEvent(stale) == merged)
+
+        let changedCount = try status(#"""
+        {
+          "version":"v1.0.0","build":100,"channel":"release","source":"release","can_update":true,"state":"available",
+          "latest":{"version":"v2.0.0","build":200,"newer":true,"bad":false},
+          "upgrade":{
+            "epoch":"11111111111111111111111111111111","revision":7,"candidate_id":"22222222222222222222222222222222",
+            "risk":"client_compat_warning","newly_incompatible_count":2,"previously_incompatible_count":0
+          }
+        }
+        """#)
+        let updated = merged.mergingRedactedEvent(changedCount)
+        #expect(updated.upgrade?.newlyIncompatibleCount == 2)
+        #expect(updated.upgrade?.affectedClients.isEmpty == true && updated.confirmClientCompat == nil)
+    }
+
+    private final class StubRejectionSocket: LocalSocket {
+        var openCount = 0
+        var sent: [[String: Any]] = []
+        var deliver: ((Data) -> Void)?
+        var dropped: (() -> Void)?
+        func open(deliver: @escaping (Data) -> Void) { open(deliver: deliver, dropped: {}) }
+        func open(deliver: @escaping (Data) -> Void, dropped: @escaping () -> Void) {
+            openCount += 1
+            self.deliver = deliver
+            self.dropped = dropped
+        }
+        func receive(_ message: [String: Any]) { sent.append(message) }
+        func close() {}
+    }
+
+    @Test func wsAdmissionRejectionRetainsPromptAfterDisconnectAndStopsAutoReconnect() {
+        let socket = StubRejectionSocket()
+        let live = LiveConnection()
+        live.makeLocalForTests = { socket }
+        live.appBuild = 100
+        live.clientProtocol = 1
+        live.minHubProtocol = 1
+        var connectedCalls = 0
+        var receivedEvents: [ServerEvent] = []
+        live.onConnected = { connectedCalls += 1 }
+        live.onEvent = { receivedEvents.append($0) }
+
+        live.connect(.demo)
+        #expect(socket.openCount == 1)
+
+        // 1. 6-field diagnostic hello -> must not transition to connected or send client_hello.
+        socket.deliver?(Data(#"{"build":200,"min_app_build":0,"min_client_protocol":2,"protocol":2,"server_version":"2.0.0","type":"hello"}"#.utf8))
+        #expect(connectedCalls == 0 && receivedEvents.isEmpty && socket.sent.isEmpty)
+        #expect(live.state == .connecting && live.incompatible == .appTooOld && live.rejectedHello?.minClientProtocol == 2)
+
+        // 2. Admission error frame.
+        socket.deliver?(Data(#"{"type":"error","code":"app_too_old","error":"Please update Persona to reconnect."}"#.utf8))
+        #expect(live.incompatible == .appTooOld && live.incompatibleMessage == "Please update Persona to reconnect.")
+
+        // 3. Close 1008 (policyViolation) -> failed state, retained notice, NO auto-reconnect.
+        live.handleSocketFailure(URLError(.networkConnectionLost), gen: live.generation, response: nil,
+                                 closeCode: .policyViolation, closeReason: "app_too_old")
+        #expect(live.state == .failed("Please update Persona to reconnect."))
+        #expect(live.incompatible == .appTooOld && live.nextTry == nil && !live.inGrace)
+
+        // Automatic triggers must not reopen an incompatible socket.
+        live.ensureConnected()
+        live.reconnectNow()
+        live.reroute()
+        #expect(socket.openCount == 1)
+
+        // Notice stays available even while disconnected.
+        #expect(HubNotice.of(nil, compat: live.incompatible, dismissed: []) == .appTooOld)
+
+        // Explicit user Retry Now clears incompatibility and attempts again.
+        live.reconnectNow(force: true)
+        #expect(live.incompatible == .ok && socket.openCount == 2)
+    }
+
+    @Test func http409AdmissionRefusalRetainsIncompatibilityAndHaltsReconnects() async {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/todos") { _ in
+            throw APIError(status: 409, message: "Hub is too old for this app.", fields: ["code": "hub_too_old"])
+        }
+        let socket = StubRejectionSocket()
+        let live = LiveConnection()
+        live.makeLocalForTests = { socket }
+        live.connect(.demo)
+        var client = hub.client
+        client.onIncompatibility = { compat, message in
+            Task { @MainActor in
+                live.reportHTTPIncompatibility(compat, message: message)
+            }
+        }
+        do {
+            _ = try await client.todos()
+            Issue.record("expected HTTP 409 hub_too_old")
+        } catch let error as APIError {
+            #expect(error.hubCompat == .hubTooOld)
+        } catch {
+            Issue.record("unexpected error: \(error)")
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while live.incompatible == .ok && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(live.incompatible == .hubTooOld)
+        #expect(live.incompatibleMessage == "Hub is too old for this app.")
+        #expect(live.nextTry == nil)
+        #expect(live.state == .failed("Hub is too old for this app."))
+        live.ensureConnected()
+        live.reconnectNow()
+        #expect(socket.openCount == 1)
     }
 }

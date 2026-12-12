@@ -815,7 +815,7 @@ private struct TodosTopLines: View {
     /// Whether the titles say the hub is out of reach (`ConnectionStatus`, after its delay).
     static func offline(_ app: AppModel) -> Bool {
         switch app.connection.shown {
-        case .waitingForNetwork, .connecting, .rejected: true
+        case .waitingForNetwork, .connecting, .rejected, .appTooOld, .hubTooOld: true
         case .online, .updating: false
         }
     }

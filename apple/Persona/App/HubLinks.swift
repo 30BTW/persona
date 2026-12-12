@@ -143,6 +143,11 @@ final class HubLink: Identifiable {
         c.sessionsPageCounts = features.contains("sessions_page_counts")
         c.sessionsHierarchy = features.contains(ChildSessions.feature)
         c.sessionsCrossMachineHierarchy = features.contains(ChildSessions.crossMachineFeature)
+        c.onIncompatibility = { [weak live] compat, message in
+            Task { @MainActor in
+                live?.reportHTTPIncompatibility(compat, message: message)
+            }
+        }
         #if DEBUG
         c.transport = transportForTests
         #endif

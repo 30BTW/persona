@@ -3508,7 +3508,11 @@ final class AppModel {
 
     /// This app's build (CFBundleVersion).
     static let appBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
-    var hubCompat: HubCompat { HubCompat.of(hubHello, appBuild: Self.appBuild) }
+    /// Retains WS/HTTP incompatibility after disconnect so update prompts do not depend on a live socket.
+    var hubCompat: HubCompat {
+        if let live = hub?.live, live.incompatible != .ok { return live.incompatible }
+        return HubCompat.of(hubHello, appBuild: Self.appBuild)
+    }
     /// The lines over the Agents list the user closed (`HubNotice.dismissKey`), the last few. Written only on a tap.
     private(set) var hubNoticeDismissed: [String] = UserDefaults.standard.stringArray(forKey: "hubNotice.dismissed") ?? []
     func dismissHubNotice(_ key: String) {
@@ -5009,7 +5013,10 @@ final class AppModel {
             link(group)?.fleet = state
             LiveActivityController.shared.apply(mergedFleet())
         case .hubUpdate(let status):
-            if isHub, hubUpdate != status { hubUpdate = status }
+            if isHub {
+                let merged = hubUpdate?.mergingRedactedEvent(status) ?? status
+                if hubUpdate != merged { hubUpdate = merged }
+            }
         case .readSettings(let manual, let manager):
             // The hub's own switch (#7703) has no manager; a manager's would be one only the default may set.
             if manager == nil || (isHub && pushedBy(manager) == nil) { readSwitch.pushed(group, manual: manual) }
@@ -7695,6 +7702,9 @@ final class AppModel {
     func show(_ error: Error) {
         if error.isOffline { notDone(); return }
         if (error as? APIError)?.code == DemoText.code { toast = Toast(DemoText.notSent); return } // Demo Mode: not an error
+        // Protocol admission refusals (HTTP 409 app_too_old / hub_too_old) already surface through the persistent
+        // connection title, HubNoticeRow, and HubSettingsPage banner; suppress overlapping red error toasts.
+        if (error as? APIError)?.hubCompat != nil { return }
         // A start or a send the hub refused with a code (no computer, Claude Code missing…): a card with what to do where
         // the conversation is, not a toast; a 409 is never quiet (docs/assistant/onboarding.md 5.2).
         if let coded = CodedFailure(error) {

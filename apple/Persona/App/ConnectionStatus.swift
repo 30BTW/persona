@@ -17,6 +17,10 @@ final class ConnectionStatus {
         /// The hub answers but turns this device's credential down (401, LiveConnection.rejected): revoked, or a
         /// pairing that never got its own token. Only pairing again fixes it, so the titles say so instead of Connecting….
         case rejected
+        /// The hub rejected this app's protocol/build at admission (WS 1008 or HTTP 409 `app_too_old`): updating the app fixes it.
+        case appTooOld
+        /// This app requires a newer Hub protocol than the server implements (WS 1008 or HTTP 409 `hub_too_old`).
+        case hubTooOld
 
         var title: String {
             switch self {
@@ -25,6 +29,8 @@ final class ConnectionStatus {
             case .connecting: String(localized: "Connecting… [Connection Status ee9ebe]")
             case .updating: String(localized: "Updating…")
             case .rejected: String(localized: "Pairing Expired")
+            case .appTooOld: String(localized: "App Update Required")
+            case .hubTooOld: String(localized: "Hub Update Required")
             }
         }
     }
@@ -72,12 +78,14 @@ final class ConnectionStatus {
     @ObservationIgnored private var awaiting: [String: Set<String>] = [:]
     @ObservationIgnored private var catchUpIDs: [String: Int] = [:]
     #if DEBUG
-    /// `-showConnection waiting|connecting|updating|rejected`: the titles show that state (screenshots).
+    /// `-showConnection waiting|connecting|updating|rejected|appTooOld|hubTooOld`: the titles show that state (screenshots).
     @ObservationIgnored private let forced: Phase? = switch UserDefaults.standard.string(forKey: "showConnection") {
     case "waiting": .waitingForNetwork
     case "connecting": .connecting
     case "updating": .updating
     case "rejected": .rejected
+    case "appTooOld": .appTooOld
+    case "hubTooOld": .hubTooOld
     default: nil
     }
     /// `-showConnectionCycle <waiting|connecting|updating>:<off>:<on>`: the link is fine for `off` seconds, then in that
@@ -131,13 +139,24 @@ final class ConnectionStatus {
         let lives = lives()
         let p = Self.phase(network: networkUp, links: lives.map { ($0.inGrace ? .connected : $0.state, $0.inGrace ? false : $0.stalled) },
                            catchingUp: catchingUp)
-        return Self.refined(p, rejected: lives.filter { $0.state != .idle }.map(\.rejected))
+        let active = lives.filter { $0.state != .idle }
+        return Self.refined(p, rejected: active.map(\.rejected), incompatible: active.map(\.incompatible))
     }
 
     /// Connecting… because every group's hub turned its credential down: Pairing Expired. One group refused while another is
     /// still trying stays Connecting… (the hub list says which).
     static func refined(_ phase: Phase, rejected: [Bool]) -> Phase {
-        phase == .connecting && !rejected.isEmpty && rejected.allSatisfy { $0 } ? .rejected : phase
+        refined(phase, rejected: rejected, incompatible: [])
+    }
+
+    /// Connecting… because every active link was refused at admission: incompatibility takes precedence over generic
+    /// Connecting… and Pairing Expired so disconnected clients retain their update prompt immediately.
+    static func refined(_ phase: Phase, rejected: [Bool], incompatible: [HubCompat]) -> Phase {
+        guard phase == .connecting else { return phase }
+        if !incompatible.isEmpty, incompatible.allSatisfy({ $0 != .ok }) {
+            return incompatible.contains(.appTooOld) ? .appTooOld : .hubTooOld
+        }
+        return !rejected.isEmpty && rejected.allSatisfy { $0 } ? .rejected : phase
     }
 
     /// How long a phase must last before the titles show it: none after a drop's grace ran out (it waited already).
@@ -181,7 +200,7 @@ final class ConnectionStatus {
             if shown != now { shown = now }
             return
         }
-        let wait = Self.showDelay(graceOver: lives().contains { $0.graceOver })
+        let wait = (now == .appTooOld || now == .hubTooOld) ? .zero : Self.showDelay(graceOver: lives().contains { $0.graceOver })
         if wait == .zero {
             due?.cancel()
             due = nil
