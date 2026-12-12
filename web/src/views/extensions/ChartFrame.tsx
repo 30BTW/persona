@@ -31,8 +31,8 @@ export function ChartFrame({ item, compact, colors, children }: { item: UIItem; 
         <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           {title && <h4 className={cx("min-w-0 truncate font-medium text-ink-2", compact ? "text-[11.5px]" : "text-[12.5px]")}>{title}</h4>}
           {/* the axis' numbers are in the unit: say it once */}
-          {item.unit && !compact && <span className="-ml-1.5 shrink-0 truncate text-[11px] text-ink-3">{title ? `· ${item.unit}` : item.unit}</span>}
-          {right && item.right_unit && !compact && <span data-right-unit className="-ml-1.5 shrink-0 truncate text-[11px] text-ink-3">{title || item.unit ? `· ${item.right_unit}` : item.right_unit}</span>}
+          {item.unit && !compact && <span className="-ml-1.5 shrink-0 truncate text-submeta text-ink-3">{title ? `· ${item.unit}` : item.unit}</span>}
+          {right && item.right_unit && !compact && <span data-right-unit className="-ml-1.5 shrink-0 truncate text-submeta text-ink-3">{title || item.unit ? `· ${item.right_unit}` : item.right_unit}</span>}
           <span className="flex-1" />
           {series.length > 1 && (
             <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
