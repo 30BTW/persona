@@ -205,6 +205,11 @@ interface BriefRowOwner {
   target?: ResourceRow;
 }
 
+// Rows from a scoped read can omit ownership, but an explicit mismatch is never evidence for this owner.
+function briefOwned(row: Record<string,Object>, group: string, manager: string): boolean {
+  return (!Wire.has(row,'group') || row['group']===group) && (!Wire.has(row,'manager') || row['manager']===manager);
+}
+
 interface AssistantRouteSnapshot {
   revision: number;
   admit: (() => boolean) | undefined;
@@ -330,6 +335,7 @@ export class AssistantFeedModel {
   private machineId: string = '';
   private mainPendingIds: string[] | undefined;
   private pageRead: number = 0;
+  private todoRead: number = 0;
   private lastPlanPage: number = 0;
   private tailState: TailReadState = createInitialTailReadState(false);
   private tailPendingPlanIds: string[] = [];
@@ -661,7 +667,7 @@ export class AssistantFeedModel {
   private briefScope(section: string, row: Record<string,Object>): string {
     if (!this.client || !this.current(this.generation)) return '';
     const owner=this.briefOwner(section,Wire.text(row,'id'));
-    return owner ? JSON.stringify([this.client.profile.id,owner.manager]) : '';
+    return owner && briefOwned(row,this.client.profile.id,owner.manager) ? JSON.stringify([this.client.profile.id,owner.manager]) : '';
   }
 
   briefOutcome(section: string, row: Record<string,Object>): string {
@@ -677,30 +683,43 @@ export class AssistantFeedModel {
     return scope ? this.briefRows.detail(scope,section,row) : '';
   }
 
+  /** Both the submit and its later reads must use the directory-verified task manager, not just a query on the home repository. */
+  private briefOwnerRoute(client: ClientModel, repository: HubRepository, owner: BriefRowOwner, run: number, admit: () => boolean): BriefRoute {
+    const group=client.profile.id, manager=owner.manager, target=owner.target;
+    let destination: ClientModel | undefined, destinationRepository: HubRepository | undefined;
+    let destinationGeneration=-1, destinationScope='';
+    const current = (): boolean => this.current(run) && client.connected && admit() && (!destination ||
+      destination.connected && destination.owns(destinationGeneration,destinationScope) && destination.profile.id===group &&
+      destination.profile.manager===manager && destination.repo()===destinationRepository);
+    const load=async ():Promise<HubRepository> => {
+      if (!target || manager===this.owner) return repository;
+      const view=await client.viewFor(target);
+      if (!current() || !view.connected || view.profile.id!==group || view.profile.manager!==manager) throw new Error('request_updated');
+      destination=view; destinationGeneration=view.connectionGeneration(); destinationScope=view.scope(); destinationRepository=view.repo();
+      return destinationRepository;
+    };
+    return {scope:JSON.stringify([group,manager]),manager:manager,loadRepository:load,current:current,
+      blocked:(path:string):boolean => (destination || client).operationBlocked(path), reloadTodos:() => this.refreshTodos(run)};
+  }
+
   private briefRoute(item: Record<string,Object>, section: string, row: Record<string,Object>, visible: () => boolean): BriefRoute | undefined {
     const client=this.client, repository=this.repository, run=this.generation, route=this.routeSnapshot();
     const itemId=Wire.text(item,'id'), id=Wire.text(row,'id'), round=Wire.text(row,'asked_at');
     if (!client || !repository || !itemId || !id || !['accept','later'].includes(section) || Wire.text(item,'kind')!=='brief' ||
-        Wire.text(item,'conversation',this.conversationId)!==this.conversationId || Wire.text(item,'manager',this.owner)!==this.owner ||
-        Wire.text(item,'group',client.profile.id)!==client.profile.id) return undefined;
+        Wire.text(item,'conversation',this.conversationId)!==this.conversationId || !briefOwned(item,client.profile.id,this.owner)) return undefined;
     const owner=this.briefOwner(section,id);
-    if (!owner) return undefined;
+    if (!owner || !briefOwned(row,client.profile.id,owner.manager)) return undefined;
     const targetTodo=owner.target, manager=owner.manager;
-    let destination: ClientModel | undefined;
-    let destinationGeneration=-1, destinationScope='';
-    let destinationRepository: HubRepository | undefined;
-    const current = (): boolean => {
-      if (!this.current(run) || !this.routeIsCurrent(route) || !visible() || !client.connected ||
-          client.selected.kind!=='conversation' || !briefWritable(client.selected.data())) return false;
-      if (destination && (!destination.connected || !destination.owns(destinationGeneration,destinationScope) ||
-          destination.profile.id!==client.profile.id || destination.profile.manager!==manager || destination.repo()!==destinationRepository)) return false;
+    const admit = (): boolean => {
+      if (!this.routeIsCurrent(route) || !visible() || client.selected.kind!=='conversation' || !briefWritable(client.selected.data())) return false;
       const live = this.itemById(itemId);
       if (!live || Wire.text(live,'kind')!=='brief' || Wire.text(live,'conversation',this.conversationId)!==this.conversationId ||
-          Wire.text(live,'manager',this.owner)!==this.owner || !briefWritable(live)) return false;
+          !briefOwned(live,client.profile.id,this.owner) || !briefWritable(live)) return false;
       const match=Wire.rows(Wire.object(live,'body'),section).find((v:Record<string,Object>) => Wire.text(v,'id')===id &&
         (section==='later' || Wire.text(v,'asked_at')===round && Wire.text(v,'outcome')===Wire.text(row,'outcome') &&
           Wire.text(v,'recommend')===Wire.text(row,'recommend')));
-      if (!match || !briefWritable(match) || Wire.text(match,'manager',manager)!==manager) return false;
+      if (!match || !briefWritable(match) || !briefOwned(match,client.profile.id,manager) ||
+          section==='accept' && Wire.bool(match,'handled')) return false;
       if (section==='later') return true;
       if (this.briefOwner(section,id)?.manager!==manager) return false;
       const fresh = this.directoryTodoById(id);
@@ -710,18 +729,8 @@ export class AssistantFeedModel {
         (r.manager || this.owner)===manager);
       return !!visibleTodo && briefWritable(visibleTodo.data());
     };
-    if (!current()) return undefined;
-    const load=async ():Promise<HubRepository> => {
-      if (!targetTodo || manager===this.owner) return repository;
-      const view=await client.viewFor(targetTodo);
-      if (!current() || !view.connected || view.profile.id!==client.profile.id || view.profile.manager!==manager) throw new Error('request_updated');
-      destination=view; destinationGeneration=view.connectionGeneration(); destinationScope=view.scope(); destinationRepository=view.repo();
-      return destinationRepository;
-    };
-    return {scope:JSON.stringify([client.profile.id,manager]),manager:manager,loadRepository:load,current:current,
-      blocked:(path:string):boolean => (destination || client).operationBlocked(path),
-      reloadTodos:async ():Promise<void> => { if (this.current(run)) await this.refreshTodos(run); }};
-
+    const access=this.briefOwnerRoute(client,repository,owner,run,admit);
+    return access.current() ? access : undefined;
   }
 
   canBriefAction(item: Record<string,Object>, section: string, row: Record<string,Object>, action: BriefAction): boolean {
@@ -1294,22 +1303,78 @@ export class AssistantFeedModel {
     return this.itemLookupStatus;
   }
 
+  /** Resolve briefing rows from their task owner's reads. A missing ask, a handled card, or a completed local write is not Agent delivery. */
+  private async refreshBriefDecisions(run: number, current: () => boolean): Promise<void> {
+    const client=this.client, repository=this.repository, items=this.items;
+    if (!client || !repository || !current()) return;
+    const group=client.profile.id, ledger=this.briefRows, seen=new Set<string>();
+    // Do not refetch a page for each copy/round of a briefing; keep transcript evidence only for this refresh.
+    const pages=new Map<string,Record<string,Object>>();
+    for (const item of items) {
+      if (Wire.text(item,'kind')!=='brief' || Wire.text(item,'conversation')!==this.conversationId || !briefOwned(item,group,this.owner)) continue;
+      for (const row of Wire.rows(Wire.object(item,'body'),'accept')) {
+        if (!current() || this.items!==items) return;
+        const id=Wire.text(row,'id'), round=Wire.text(row,'asked_at');
+        if (!id || !round) continue;
+        const owner=this.briefOwner('accept',id);
+        if (!owner || !briefOwned(row,group,owner.manager)) continue;
+        const manager=owner.manager, local=manager===this.owner, scope=JSON.stringify([group,manager]);
+        if (local) ledger.noteHandled(scope,row);
+        if (Wire.text(row,'outcome')!=='decide') continue;
+        const key=JSON.stringify([manager,id,round]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        let todo=local ? this.directoryTodoById(id) : undefined;
+        if (todo && ledger.reconcileBlocked(scope,row,todo)) continue;
+        const waiting=ledger.waitingForDelivery(scope,row);
+        if (!waiting && (local || Wire.bool(row,'handled') || ledger.outcome(scope,'accept',row))) continue;
+        const access=this.briefOwnerRoute(client,repository,owner,run,() => current() && this.items===items && this.briefOwner('accept',id)?.manager===manager);
+        try {
+          const repo=await access.loadRepository();
+          const read=async (path: string):Promise<Record<string,Object>> => {
+            if (!access.current()) throw new Error('request_updated');
+            const pageKey=JSON.stringify([manager,path]), known=pages.get(pageKey);
+            if (known) return known;
+            const page=await repo.call(path,'GET',{},'',access.current);
+            if (!access.current() || !briefOwned(page,group,manager)) throw new Error('request_updated');
+            pages.set(pageKey,page);
+            return page;
+          };
+          if (!local) {
+            todo=Wire.object(await read(briefRowPath(manager,id,'complete')),'todo');
+            if (!access.current() || !briefOwned(todo,group,manager) || Wire.text(todo,'id')!==id || ledger.reconcileBlocked(scope,row,todo)) continue;
+          }
+          if (!todo || !waiting || !access.current()) continue;
+          const origin=Wire.text(todo,'origin');
+          if (!origin) continue;
+          // The brief can be in the main conversation while the manager routed the recommendation in the task's origin.
+          const relays=local && origin===this.conversationId ? items : Wire.rows(await read(conversationFeedPath(origin,manager)),'items');
+          await ledger.reconcileEcho(scope,row,todo,relays.filter((r:Record<string,Object>) => briefOwned(r,group,manager)),
+            (mid:string,sid:string) => read('/api/v1/sessions/'+segment(mid)+'/'+segment(sid)+'/items?limit=80&strict=1&lazy_images=1'), access.current);
+        } catch (_) { /* The recorded answer stands; a missing or unreadable receipt is not a reason to send again. */ }
+      }
+    }
+  }
+
   private async refreshTodos(run: number): Promise<void> {
-    if (!this.current(run) || !this.repository) return;
+    if (!this.current(run) || !this.repository || !this.client) return;
+    const sequence=++this.todoRead, route=this.routeSnapshot(), group=this.client.profile.id;
+    const current=():boolean => this.current(run) && this.todoRead===sequence;
     let path = '/api/v1/todos';
     if (this.owner) path += '?manager=' + segment(this.owner);
     this.todosReady = false;
     try {
-      if (!this.current(run)) return;
       const result = await this.repository.call(path);
-      if (!this.current(run)) return;
+      if (!current()) return;
+      if (!briefOwned(result,group,this.owner)) throw new Error('request_updated');
       this.directoryTodos = Wire.rows(result, 'todos').filter((todo:Record<string,Object>) =>
-        !!Wire.text(todo,'id') && Wire.text(todo,'manager', this.owner) === this.owner);
+        !!Wire.text(todo,'id') && briefOwned(todo,group,this.owner));
       // Workflow writes stay with the supervising conversation, even when its main tray lists the whole directory.
       this.todos = this.directoryTodos.filter((todo:Record<string,Object>) => Wire.text(todo,'origin') === this.conversationId);
       this.todoError = '';
       this.todosReady = true;
-    } catch (error) { if (this.current(run)) { this.todoError = this.errorKey(error as Error); this.todosReady = false; } }
+      await this.refreshBriefDecisions(run,() => current() && this.routeIsCurrent(route));
+    } catch (error) { if (current()) { this.todoError = this.errorKey(error as Error); this.todosReady = false; } }
   }
 
   private errorKey(error: Error): string {

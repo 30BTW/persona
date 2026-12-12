@@ -1,7 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { AssistantFeedModel } from '../models/AssistantFeed';
 import type { BriefAction } from '../models/BriefRowActions';
-import { briefTake } from '../models/BriefRowActions';
+import { briefOutcomeTextKey, briefTake } from '../models/BriefRowActions';
 import { Wire } from '../models/Wire';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -71,7 +71,7 @@ export struct BriefRowActions {
             tall: this.section === 'accept', onOpen: () => this.onOpen()})
         }
         if (this.outcome && this.outcome !== 'busy') {
-          if (this.outcome !== 'completed') Text(tr('brief_row_' + this.outcome))
+          if (this.outcome !== 'completed') Text(tr(briefOutcomeTextKey(this.outcome)))
             .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontWeight(FontWeight.Medium)
             .fontColor(Colors.secondary).id('brief.outcome.' + Wire.text(this.row, 'id'))
         } else {

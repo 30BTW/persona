@@ -1,3 +1,4 @@
+import { ProjectMemoryCard } from './MemoryDreamingCard';
 import { phoneWhenText } from '../core/PhoneDate';
 import { isMeaningfulTime } from '../core/TimeRule';
 import { MinutesWaitResult, resolveMinutesWait } from '../core/MinutesWait';
@@ -1586,6 +1587,9 @@ export struct KnowledgeWorkspacePage {
   private openFacts():void { this.facts.begin(Wire.text(Wire.object(this.workspace.detail,'meta'),'pinned')); }
 
   @Builder entryEvidence() {
+    if (this.visible && this.row?.path === 'projects' && this.workspace.selected.id === this.row.id && !this.model.demo) {
+      ProjectMemoryCard({ model: this.model, project: this.row })
+    }
     if (this.workspace.agents.length) {
       Column({ space: Tokens.gap }) {
         PersonaSectionLabel({ text: tr('knowledge_project_agents') })

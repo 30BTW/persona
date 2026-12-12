@@ -693,7 +693,8 @@ export struct AssistantBriefCard {
       ForEach(this.rows(section), (row: Record<string, Object>) => {
         if (section !== 'accept' || this.feed.briefOutcome(section, row) !== 'completed') this.itemRow(section, row)
       },
-        (row: Record<string, Object>, index: number) => section + ':' + String(index) + ':' + Wire.text(row, 'id') + ':' + Wire.text(row, 'title') + ':' + Wire.text(row, 'verdict') + ':' + Wire.text(row, 'detail'))
+        (row: Record<string, Object>, index: number) => section + ':' + String(index) + ':' + Wire.text(row, 'id') + ':' + Wire.text(row, 'title') + ':' + Wire.text(row, 'verdict') + ':' + Wire.text(row, 'detail') +
+          (section === 'accept' ? ':' + Wire.text(row, 'group') + ':' + Wire.text(row, 'manager') + ':' + Wire.text(row, 'asked_at') : ''))
       this.more(this.count(section) - this.rows(section).length)
     }.width('100%').alignItems(HorizontalAlign.Start).id('assistant.brief.' + section)
   }

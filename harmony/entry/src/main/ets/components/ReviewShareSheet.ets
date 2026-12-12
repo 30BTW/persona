@@ -209,7 +209,7 @@ export struct ReviewShareSheet {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
           Button({ type: ButtonType.Capsule }) {
             Row({ space: Tokens.spaceXs }) {
-              SymbolGlyph($r('sys.symbol.doc_text_on_doc_text')).fontSize('14vp').fontColor([Colors.onAction]).accessibilityLevel('no')
+              SymbolGlyph($r('sys.symbol.doc_text_on_doc_text')).fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.onAction]).accessibilityLevel('no')
               Text(tr('review_share_copy_link'))
                 .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('buttonPrimary'))
@@ -228,7 +228,7 @@ export struct ReviewShareSheet {
 
           Button({ type: ButtonType.Capsule }) {
             Row({ space: Tokens.spaceXs }) {
-              SymbolGlyph($r('sys.symbol.share')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')
+              SymbolGlyph($r('sys.symbol.share')).fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.link]).accessibilityLevel('no')
               Text(tr('review_share_system_share'))
                 .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('buttonSecondary'))
@@ -248,7 +248,7 @@ export struct ReviewShareSheet {
           if (isSafeExternalReviewUrl(result.public_url)) {
             Button({ type: ButtonType.Capsule }) {
               Row({ space: Tokens.spaceXs }) {
-                SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')
+                SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.link]).accessibilityLevel('no')
                 Text(tr('review_share_open_link'))
                   .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('buttonSecondary'))
@@ -357,7 +357,7 @@ export struct ReviewShareSheet {
           } else {
             if (this.existingReviewId) {
               Row({ space: Tokens.spaceS }) {
-                SymbolGlyph($r('sys.symbol.text_bubble_left_2')).fontSize('18vp').fontColor([Colors.link]).accessibilityLevel('no')
+                SymbolGlyph($r('sys.symbol.text_bubble_left_2')).fontSize(Tokens.cappedFontVp('cardTitle', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.link]).accessibilityLevel('no')
                 Text(tr('review_center_manage_reviews'))
                   .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('bodyUi'))
@@ -365,7 +365,7 @@ export struct ReviewShareSheet {
                   .fontWeight(FontWeight.Medium)
                   .fontColor(Colors.link)
                   .layoutWeight(1)
-                SymbolGlyph($r('sys.symbol.chevron_right')).fontSize('14vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+                SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.secondary]).accessibilityLevel('no')
               }
               .width('100%')
               .constraintSize({ minHeight: Tokens.touch })
@@ -468,7 +468,7 @@ export struct ReviewShareSheet {
 
             if (this.localAssetCount > 0) {
               Row({ space: Tokens.spaceS }) {
-                SymbolGlyph($r('sys.symbol.link')).fontSize('15vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+                SymbolGlyph($r('sys.symbol.link')).fontSize(Tokens.cappedFontVp('secondary', this.env.fontScale, this.env.isCompactSlab)).fontColor([Colors.secondary]).accessibilityLevel('no')
                 Text(tr('review_share_assets_detected').replace('{count}', String(this.localAssetCount)))
                   .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('caption'))

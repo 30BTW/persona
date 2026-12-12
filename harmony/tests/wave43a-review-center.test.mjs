@@ -138,6 +138,7 @@ function makeMockClient({
     language: 'en-US',
     scope: () => `${hubId}/${manager}`,
     connectionGeneration: () => generation,
+    pairingRevision: () => 0,
     owns: (g, s) => g === generation && s === `${hubId}/${manager}`,
     activeRouteUrl: () => activeUrl || baseUrl,
     repo: () => repo,
@@ -318,6 +319,15 @@ test('ReviewCenterStore handles create, open/seen, invites, reply, optimistic re
       if (path.includes('arch.png')) {
         return { data: new Uint8Array([137, 80, 78, 71]).buffer, contentType: 'image/png' };
       }
+      if (path === '/api/v1/review-shares/rev-1') {
+        const detail = {
+          review: { ...summaryInitial, markdown: '# Intro\nHello world' },
+          assets: [], comments: [commentOpen], events: [],
+          invites: [{ id: 'inv-1', snapshot_id: 'rev-1', reviewer_label: 'QA', bypass_passcode: true, signed_token: 'tok-qa', status: 'active', expires_at: '', revoked_at: '', last_used_at: '', created_at: '2026-12-08T08:00:00Z' }],
+          section_titles: { 'sec-1': 'Introduction' }
+        };
+        return { data: new TextEncoder().encode(JSON.stringify(detail)).buffer, contentType: 'application/json' };
+      }
       throw new Error('not_found');
     },
     async handler(path, method, body) {
@@ -329,16 +339,6 @@ test('ReviewCenterStore handles create, open/seen, invites, reply, optimistic re
         return {
           review: makeSummary({ id: 'rev-2', title: body.title, unread_comment_count: 0, open_comment_count: 0, resolved_comment_count: 0, has_passcode: !!body.passcode }),
           public_url: '/r/newtok99'
-        };
-      }
-      if (path === '/api/v1/review-shares/rev-1' && method === 'GET') {
-        return {
-          review: { ...summaryInitial, markdown: '# Intro\nHello world' },
-          assets: [],
-          comments: [commentOpen],
-          events: [],
-          invites: [{ id: 'inv-1', snapshot_id: 'rev-1', reviewer_label: 'QA', bypass_passcode: true, signed_token: 'tok-qa', status: 'active', expires_at: '', revoked_at: '', last_used_at: '', created_at: '2026-12-08T08:00:00Z' }],
-          section_titles: { 'sec-1': 'Introduction' }
         };
       }
       if (path === '/api/v1/review-shares/rev-1/seen' && method === 'POST') {
@@ -368,7 +368,7 @@ test('ReviewCenterStore handles create, open/seen, invites, reply, optimistic re
         return { digested_count: 1, total_comments: 2, summary: '1 unresolved item', notified: true };
       }
       if (path === '/api/v1/review-shares/rev-1' && method === 'DELETE') {
-        return { review: { ...summaryInitial, status: 'revoked', unread_comment_count: 0 } };
+        return { review: { ...summaryInitial, status: 'revoked', revoked_at: '2026-12-08T09:20:00Z', unread_comment_count: 0 } };
       }
       return {};
     }
@@ -395,9 +395,10 @@ test('ReviewCenterStore handles create, open/seen, invites, reply, optimistic re
   assert.equal(createdPostBody.assets.length, 1);
   assert.equal(createdPostBody.assets[0].filename, 'arch.png');
 
-  // Open detail marks seen
+  // Opening is read-only; the explicit whole-share action receives the Hub's watermark.
   await store.openShare('rev-1', mock.model);
-  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(store.unreadTotal, 2);
+  assert.equal(await store.markAllCommentsRead('rev-1', mock.model), true);
   assert.equal(store.detail?.review.id, 'rev-1');
   assert.equal(store.unreadTotal, 0);
 

@@ -77,6 +77,17 @@ test('a decision and a repeated copy of its round share one in-flight and one re
   assert.equal(reopened.briefOutcome('accept',s.row),'recommended');assert.equal(await reopened.performBriefAction(copy,'accept',s.row,'complete',visible),false);
   assert.equal(reopened.briefOutcome('accept',{...s.row,asked_at:'next-round'}),'');
 });
+test('a recommendation recorded for later delivery stays pending on the briefing row',async()=>{
+  const s=await scenario(()=>({ok:true,delivered:'pending'}),{row:{outcome:'decide',recommend:'Yes'}});
+  assert.equal(await s.act('accept'),true);
+  assert.equal(s.feed.briefOutcome('accept',s.row),'recorded_pending');
+  assert.equal(s.feed.briefError('accept',s.row),'');
+  const waiting=await scenario(()=>{throw Object.assign(new Error('pending'),{status:202,resultPending:true});});
+  assert.equal(await waiting.act('accept'),false);
+  assert.equal(waiting.feed.briefOutcome('accept',waiting.row),'pending');
+  assert.equal(await waiting.act('accept'),false); assert.equal(waiting.calls.length,1);
+  assert.equal(await s.act('accept'),false); assert.equal(s.calls.length,1);
+});
 test('handled names the briefing manager, has no request body, and never sends a chat message',async()=>{
   const s=await scenario(()=>({ok:true}),{manager:'team / α'});assert.equal(await s.act('handled'),true);
   assert.equal(s.calls[0].method,'POST');assert.equal(s.calls[0].emptyBody,true);

@@ -23,7 +23,12 @@ export const REVIEW_EXPIRY_PRESETS_HOURS: readonly number[] = [24, 72, 168, 720,
 export const MAX_REVIEW_ASSETS: number = 32;
 export const MAX_REVIEW_ASSET_BYTES: number = 8 * 1024 * 1024;
 export const MAX_REVIEW_TOTAL_ASSET_BYTES: number = 16 * 1024 * 1024;
+// Creation includes asset uploads; this is the Hub's request limit, not a bound on an owner GET.
 export const MAX_REVIEW_BODY_BYTES: number = 24 * 1024 * 1024;
+// Local memory ceiling for the complete, unpaged owner response. Never decode a prefix as a bundle.
+export const REVIEW_OWNER_READ_BUDGET_BYTES: number = 32 * 1024 * 1024;
+// A full owner response can take minutes on mobile. The native transport keeps its normal idle timeout.
+export const REVIEW_OWNER_READ_TRANSFER_MS: number = 5 * 60 * 1000;
 export const MAX_REVIEW_DIRECT_HTTP_BYTES: number = 3_800_000;
 
 const MIN_REVIEW_PASSCODE_BYTES: number = 4;
@@ -1000,17 +1005,19 @@ export function nextToggleResolutionStatus(current: ReviewCommentResolutionStatu
 
 export function replaceSummaryInList(
   list: readonly ReviewSnapshotSummary[],
-  updated: ReviewSnapshotSummary
+  review: ReviewSnapshotSummary
 ): ReviewSnapshotSummary[] {
+  // A detail is structurally a summary, but retaining it here would pin its Markdown after close.
+  const summary = cloneSummaryWithCounts(review, review.open_comment_count, review.resolved_comment_count);
   let replaced = false;
   const next = list.map((item: ReviewSnapshotSummary): ReviewSnapshotSummary => {
-    if (item.id === updated.id) {
+    if (item.id === summary.id) {
       replaced = true;
-      return updated;
+      return reconcileReviewSummary(item, summary);
     }
     return item;
   });
-  return replaced ? next : [updated].concat(next);
+  return replaced ? next : [summary].concat(next);
 }
 
 /** Matches Hub SQL (`review_snapshots.go`): counts only root (`parent_id === ''`) reviewer comments. */
@@ -1085,146 +1092,55 @@ function cloneDetailWithCounts(
   };
 }
 
-export function applyTargetedShareLockSummary(
-  list: readonly ReviewSnapshotSummary[],
-  id: string,
-  locked: boolean,
-  status: ReviewSnapshotStatus
-): ReviewSnapshotSummary[] {
-  return list.map((item: ReviewSnapshotSummary): ReviewSnapshotSummary => {
-    if (item.id !== id) return item;
-    return {
-      id: item.id,
-      token_preview: item.token_preview,
-      title: item.title,
-      source_machine: item.source_machine,
-      source_session: item.source_session,
-      source_item_id: item.source_item_id,
-      supersedes_snapshot_id: item.supersedes_snapshot_id,
-      has_passcode: item.has_passcode,
-      locked,
-      status,
-      expires_at: item.expires_at,
-      revoked_at: item.revoked_at,
-      owner_seen_at: item.owner_seen_at,
-      created_at: item.created_at,
-      updated_at: item.updated_at,
-      comment_count: item.comment_count,
-      unread_comment_count: item.unread_comment_count,
-      open_comment_count: item.open_comment_count,
-      resolved_comment_count: item.resolved_comment_count,
-      asset_count: item.asset_count
-    };
+export function isReviewReceiptTime(stamp: string): boolean {
+  const parts = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(stamp);
+  if (!parts || !isMeaningfulTime(stamp, undefined, true)) return false;
+  // Date.parse normalizes February 30 and 24:00. Round-trip the local fields before applying the offset.
+  const wall = new Date(parts[1] + 'Z');
+  return Number.isFinite(wall.getTime()) && wall.toISOString().slice(0, 19) === parts[1];
+}
+
+// A comment resolution need not change the snapshot's updated_at. Compare the
+// available server evidence, then use request ordering for otherwise tied observations.
+export function compareReviewStamp(a: string, b: string): number {
+  if (a === b) return 0;
+  const left = Date.parse(a), right = Date.parse(b);
+  if (!Number.isFinite(left)) return Number.isFinite(right) ? -1 : 0;
+  if (!Number.isFinite(right)) return 1;
+  if (left !== right) return left - right;
+  const fraction = (stamp: string): string => (stamp.match(/\.(\d+)/)?.[1] || '').padEnd(9, '0');
+  const x = fraction(a), y = fraction(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+export function reconcileReviewSummary(current: ReviewSnapshotSummary, incoming: ReviewSnapshotSummary,
+  preferCurrentOnTie: boolean = false): ReviewSnapshotSummary {
+  // The Hub cannot reactivate a revoked share ID. Never combine fields from two observations.
+  if (current.status !== incoming.status) {
+    if (current.status === 'revoked') return current;
+    if (incoming.status === 'revoked') return incoming;
+  }
+  const seen = compareReviewStamp(current.owner_seen_at, incoming.owner_seen_at);
+  const metadata = compareReviewStamp(current.updated_at, incoming.updated_at);
+  if (seen > 0 || metadata > 0 || current.comment_count > incoming.comment_count) return current;
+  if (seen < 0 || metadata < 0 || current.comment_count < incoming.comment_count) return incoming;
+  return preferCurrentOnTie ? current : incoming;
+}
+
+export function reconcileReviewListSeen(current: readonly ReviewSnapshotSummary[], incoming: ReviewSnapshotSummary[],
+  atRequest: readonly ReviewSnapshotSummary[] = current): ReviewSnapshotSummary[] {
+  const known = new Map<string, ReviewSnapshotSummary>();
+  for (const row of current) known.set(row.id, row);
+  // A detail read or mutation may have installed a row missing from this earlier list.
+  const initial = new Map<string, ReviewSnapshotSummary>();
+  for (const row of atRequest) initial.set(row.id, row);
+  const result = incoming.map((row: ReviewSnapshotSummary): ReviewSnapshotSummary => {
+    const previous = known.get(row.id);
+    known.delete(row.id);
+    return previous ? reconcileReviewSummary(previous, row, initial.get(row.id) !== previous) : row;
   });
-}
-
-export function applyTargetedShareLockDetail(
-  bundle: ReviewDetailBundle,
-  locked: boolean,
-  status: ReviewSnapshotStatus
-): ReviewDetailBundle {
-  const review: ReviewSnapshotDetail = {
-    id: bundle.review.id,
-    token_preview: bundle.review.token_preview,
-    title: bundle.review.title,
-    source_machine: bundle.review.source_machine,
-    source_session: bundle.review.source_session,
-    source_item_id: bundle.review.source_item_id,
-    supersedes_snapshot_id: bundle.review.supersedes_snapshot_id,
-    has_passcode: bundle.review.has_passcode,
-    locked,
-    status,
-    expires_at: bundle.review.expires_at,
-    revoked_at: bundle.review.revoked_at,
-    owner_seen_at: bundle.review.owner_seen_at,
-    created_at: bundle.review.created_at,
-    updated_at: bundle.review.updated_at,
-    comment_count: bundle.review.comment_count,
-    unread_comment_count: bundle.review.unread_comment_count,
-    open_comment_count: bundle.review.open_comment_count,
-    resolved_comment_count: bundle.review.resolved_comment_count,
-    asset_count: bundle.review.asset_count,
-    markdown: bundle.review.markdown
-  };
-  return {
-    review,
-    assets: bundle.assets,
-    comments: bundle.comments,
-    events: bundle.events,
-    invites: bundle.invites,
-    section_titles: bundle.section_titles
-  };
-}
-
-export function applyTargetedSeenSummary(
-  list: readonly ReviewSnapshotSummary[],
-  id: string,
-  ownerSeenAt: string,
-  unreadCount: number
-): ReviewSnapshotSummary[] {
-  return list.map((item: ReviewSnapshotSummary): ReviewSnapshotSummary => {
-    if (item.id !== id) return item;
-    return {
-      id: item.id,
-      token_preview: item.token_preview,
-      title: item.title,
-      source_machine: item.source_machine,
-      source_session: item.source_session,
-      source_item_id: item.source_item_id,
-      supersedes_snapshot_id: item.supersedes_snapshot_id,
-      has_passcode: item.has_passcode,
-      locked: item.locked,
-      status: item.status,
-      expires_at: item.expires_at,
-      revoked_at: item.revoked_at,
-      owner_seen_at: ownerSeenAt || item.owner_seen_at,
-      created_at: item.created_at,
-      updated_at: item.updated_at,
-      comment_count: item.comment_count,
-      unread_comment_count: Math.max(0, unreadCount),
-      open_comment_count: item.open_comment_count,
-      resolved_comment_count: item.resolved_comment_count,
-      asset_count: item.asset_count
-    };
-  });
-}
-
-export function applyTargetedSeenBundle(
-  bundle: ReviewDetailBundle,
-  ownerSeenAt: string,
-  unreadCount: number
-): ReviewDetailBundle {
-  const review: ReviewSnapshotDetail = {
-    id: bundle.review.id,
-    token_preview: bundle.review.token_preview,
-    title: bundle.review.title,
-    source_machine: bundle.review.source_machine,
-    source_session: bundle.review.source_session,
-    source_item_id: bundle.review.source_item_id,
-    supersedes_snapshot_id: bundle.review.supersedes_snapshot_id,
-    has_passcode: bundle.review.has_passcode,
-    locked: bundle.review.locked,
-    status: bundle.review.status,
-    expires_at: bundle.review.expires_at,
-    revoked_at: bundle.review.revoked_at,
-    owner_seen_at: ownerSeenAt || bundle.review.owner_seen_at,
-    created_at: bundle.review.created_at,
-    updated_at: bundle.review.updated_at,
-    comment_count: bundle.review.comment_count,
-    unread_comment_count: Math.max(0, unreadCount),
-    open_comment_count: bundle.review.open_comment_count,
-    resolved_comment_count: bundle.review.resolved_comment_count,
-    asset_count: bundle.review.asset_count,
-    markdown: bundle.review.markdown
-  };
-  return {
-    review,
-    assets: bundle.assets,
-    comments: bundle.comments,
-    events: bundle.events,
-    invites: bundle.invites,
-    section_titles: bundle.section_titles
-  };
+  known.forEach((row: ReviewSnapshotSummary) => { if (initial.get(row.id) !== row) result.push(row); });
+  return result;
 }
 
 export function applyOptimisticCommentResolution(
@@ -1272,17 +1188,6 @@ export function applyOptimisticCommentResolution(
     invites: bundle.invites,
     section_titles: bundle.section_titles
   };
-}
-
-export function applySummaryResolutionCounts(
-  list: readonly ReviewSnapshotSummary[],
-  id: string,
-  open: number,
-  resolved: number
-): ReviewSnapshotSummary[] {
-  return list.map((item: ReviewSnapshotSummary): ReviewSnapshotSummary =>
-    item.id === id ? cloneSummaryWithCounts(item, open, resolved) : item
-  );
 }
 
 /** Matches Hub `notify_api` / web `attention-signals-runtime.ts` (`review-digest-*` IDs & `/review-center/<id>` links). */
@@ -1345,9 +1250,11 @@ export function classifyReviewError(error: Object | undefined | null): string {
   if (status === 423 || code === 'locked' || code === 'review_locked') {
     return 'review_share_error_locked';
   }
+  if (code === 'response_too_large' || message === 'response_too_large') return 'response_too_large';
   if (code === 'request_too_large' || code === 'asset_limit' || code === 'invalid_markdown' || code === 'invalid_asset' || message === 'request_too_large') {
     return 'review_share_error_too_large';
   }
+  if (code === 'review_receipt_unknown' || rec['resultUnknown'] === true) return 'w44c_review_receipt_unknown';
   if (code === 'invalid_title') return 'review_share_title_required';
   if (status === 404 || status === 405 || status === 501) return 'review_share_error_not_found';
   if (status === 401 || status === 403 || code === 'permission_denied') return 'review_share_error_forbidden';
@@ -1413,7 +1320,7 @@ export function appendBundleComment(bundle: ReviewDetailBundle, comment: ReviewE
     owner_seen_at: bundle.review.owner_seen_at,
     created_at: bundle.review.created_at,
     updated_at: bundle.review.updated_at,
-    comment_count: Math.max(bundle.review.comment_count + 1, comments.length),
+    comment_count: Math.max(bundle.review.comment_count + (comments.length > bundle.comments.length ? 1 : 0), comments.length),
     unread_comment_count: bundle.review.unread_comment_count,
     open_comment_count: counts.open,
     resolved_comment_count: counts.resolved,
@@ -1439,9 +1346,18 @@ export function reconcileBundleResolution(
     c.id === comment.id ? comment : c
   );
   const counts = countThreadStatuses(updatedComments);
-  const nextEvents = event && event.id
-    ? [event].concat(bundle.events.filter((e: ReviewCommentEvent) => e.id !== event.id))
-    : bundle.events;
+  let nextEvents = bundle.events;
+  if (event && event.id) {
+    // The owner GET returns (created_at ASC, id ASC). Insert only the confirmed event;
+    // an already observed receipt must not jump to the start or disturb the other rows.
+    const rows = bundle.events.filter((e: ReviewCommentEvent) => e.id !== event.id);
+    const index = rows.findIndex((e: ReviewCommentEvent): boolean => {
+      const order = compareReviewStamp(e.created_at, event.created_at);
+      return order > 0 || (order === 0 && e.id > event.id);
+    });
+    rows.splice(index < 0 ? rows.length : index, 0, event);
+    nextEvents = rows;
+  }
   return {
     review: cloneDetailWithCounts(bundle.review, counts.open, counts.resolved),
     assets: bundle.assets,

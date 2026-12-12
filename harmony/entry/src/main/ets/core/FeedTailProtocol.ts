@@ -10,6 +10,13 @@
  *   while leaving `body.plan` present as fallback for deleted or cross-conversation plans.
  */
 
+import { sha256Hex } from './DraftSha256.ts';
+
+/** Manager-authored routed text, not the localized button caption. Keep the full UTC round; Date truncates nanoseconds. */
+export function decisionRelayEchoId(todo: string, askedAt: string, session: string, relayText: string): string {
+  return 'task-decision:' + todo + ':' + askedAt + ':' + session + ':' + sha256Hex(relayText);
+}
+
 export const FEED_TAIL_FEATURE: string = 'feed_tail';
 export const MAIN_FEED_TAIL_LIMIT: number = 40;
 export const DEFAULT_FEED_TAIL_LIMIT: number = 200;

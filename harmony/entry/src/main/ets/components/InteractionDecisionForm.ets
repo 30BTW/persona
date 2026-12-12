@@ -1964,7 +1964,7 @@ export struct InteractionDecisionForm {
               .fontColor(Colors.ink)
               .maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%').padding(Tokens.spaceM).backgroundColor(Colors.subtle).borderRadius(Tokens.radiusControl)
-              .id('interaction.permission.command')
+              .id('interaction.permission.command.plain')
           }
         }
         if (this.permissionDetailNeeded(this.permissionSubject)) {
@@ -2060,7 +2060,7 @@ export struct InteractionDecisionForm {
           .maxFontScale(Tokens.typeMaxScale('bodyReading'))
           .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab) })
           .fontColor(Colors.ink).placeholderColor(Colors.secondary).caretColor(Colors.action)
-          .enabled(this.canRespond()).onChange((value: string) => this.screenText = value).id('interaction.screen.other')
+          .enabled(this.canRespond()).onChange((value: string) => this.screenText = value).id('interaction.screen.other.single')
       }
     } else if (this.request.kind === 'elicitation') {
       if (interactionElicitationMode(this.request) === 'url' && interactionElicitationUrl(this.request)) {
@@ -2340,7 +2340,7 @@ export struct InteractionDecisionForm {
           if (!this.supervisorHeld && !!this.cardActions().skip) Button(tr('card_action_skip'),{type:ButtonType.Normal})
             .constraintSize({minHeight:this.headerControlSide()}).padding({left:3,right:3}).fontSize(Tokens.typeLabel).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeLabel)).fontColor(Colors.link)
             .responseRegion({x:0,y:-5,width:'100%',height:Math.max(44,this.headerControlSide())})
-            .backgroundColor(Color.Transparent).enabled(this.canRespond() && !this.cardActions().skip!.disabled).onClick(() => this.submit('cancel')).id('interaction.task.skip')
+            .backgroundColor(Color.Transparent).enabled(this.canRespond() && !this.cardActions().skip!.disabled).onClick(() => this.submit('cancel')).id('interaction.task.skip.compact')
           else if (!this.supervisorHeld && interactionSkipReason(this.request)) Button({type:ButtonType.Circle}) {
             SymbolGlyph($r('sys.symbol.info_circle'))
               .fontSize(Tokens.interfaceFontVp(13,this.headerEnvironment.fontScale))
@@ -2453,6 +2453,8 @@ export struct InteractionDecisionForm {
     if(mode==='bypassPermissions') return tr('style_plan_mode_all');
     return mode==='auto' ? tr('style_plan_mode_auto') : tr('style_plan_mode_default');
   }
+  private readonly approveActionId: string = 'interaction.task.approve';
+
   @Builder taskPlanActions() {
     Column({space:this.docked ? 12 : 5}) {
       if (this.model.style==='beautiful') {
@@ -2464,7 +2466,7 @@ export struct InteractionDecisionForm {
           .minFontScale(Tokens.typeMinScale('bodyReading'))
           .maxFontScale(Tokens.typeMaxScale('bodyReading'))
           .constraintSize({minHeight:48})
-          .onChange((value:string) => this.setText('feedback',value)).id('interaction.task.feedback')
+          .onChange((value:string) => this.setText('feedback',value)).id('interaction.task.feedback.standard')
         Row({space:6}) {
           Button(tr('cancel')).layoutWeight(1).constraintSize({minHeight:Tokens.controlBar})
             .fontSize(Tokens.typeSize('buttonSecondary', this.headerEnvironment.isCompactSlab))
@@ -2497,7 +2499,7 @@ export struct InteractionDecisionForm {
             else if (event.type===TouchType.Up || event.type===TouchType.Cancel) { if (this.pressedButton==='plan_approve') this.pressedButton=''; }
           })
           .accessibilityText(tr(recordedPlanMode(this.request) ? 'approve' : 'session_task_approve_run')).enabled(this.canRespond())
-          .onClick(() => this.approveTaskPlan(recordedPlanMode(this.request) || 'bypassPermissions')).id('interaction.task.approve')
+          .onClick(() => this.approveTaskPlan(recordedPlanMode(this.request) || 'bypassPermissions')).id(this.approveActionId)
         if (this.headerEnvironment.fontScale >= 1.35) {
           Column({space:8}) {
             if (!recordedPlanMode(this.request)) this.dockSecondary('session_task_auto_edits','interaction.task.edits',true,true)
@@ -2528,7 +2530,7 @@ export struct InteractionDecisionForm {
             if (event.type===TouchType.Down) this.pressedButton='plan_approve';
             else if (event.type===TouchType.Up || event.type===TouchType.Cancel) { if (this.pressedButton==='plan_approve') this.pressedButton=''; }
           })
-          .onClick(() => this.approveTaskPlan(recordedPlanMode(this.request) || 'bypassPermissions')).id('interaction.task.approve')
+          .onClick(() => this.approveTaskPlan(recordedPlanMode(this.request) || 'bypassPermissions')).id(this.approveActionId)
         Row({space:Tokens.spaceS}) {
           if (!recordedPlanMode(this.request)) Button(tr('session_task_auto_edits'),{type:ButtonType.Capsule}).layoutWeight(1)
             .fontSize(Tokens.typeSize('buttonSecondary', this.headerEnvironment.isCompactSlab))
@@ -2562,7 +2564,7 @@ export struct InteractionDecisionForm {
               if (event.type===TouchType.Down) this.pressedButton='plan_return';
               else if (event.type===TouchType.Up || event.type===TouchType.Cancel) { if (this.pressedButton==='plan_return') this.pressedButton=''; }
             })
-            .enabled(this.canRespond()).onClick(() => { Haptics.tap(); this.selected='deny'; }).id('interaction.task.return')
+            .enabled(this.canRespond()).onClick(() => { Haptics.tap(); this.selected='deny'; }).id('interaction.task.return.standard')
         }.width('100%')
       }
       if (this.taskQueue?.error) Text(tr(this.taskQueue.error))
@@ -2774,7 +2776,7 @@ export struct InteractionDecisionForm {
             .padding(Tokens.spaceM)
             .backgroundColor(Colors.subtle)
             .borderRadius(Tokens.radiusControl)
-            .id('interaction.permission.editable_preview')
+            .id('interaction.permission.editable_preview.plain')
         } else {
           Text(foldCardText(this.isOutwardApproval() ? this.renderOutwardPlain(this.currentEditedTextDraft()) : this.currentEditedTextDraft(), { maxLines: 4 }).text)
             .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
@@ -2788,7 +2790,7 @@ export struct InteractionDecisionForm {
             .padding(Tokens.spaceM)
             .backgroundColor(Colors.subtle)
             .borderRadius(Tokens.radiusControl)
-            .id('interaction.permission.editable_preview')
+            .id('interaction.permission.editable_preview.folded')
         }
 
         if (this.permissionEditedTextBlank()) {
@@ -2888,7 +2890,7 @@ export struct InteractionDecisionForm {
               })
             }
             .width('100%').padding(12).backgroundColor(Colors.subtle).borderRadius(10)
-            .alignItems(HorizontalAlign.Start).id('interaction.permission.command')
+            .alignItems(HorizontalAlign.Start).id('interaction.agent.permission.command.markdown')
           } else {
             Text(foldCardText(this.isOutwardApproval() ? this.renderOutwardPlain(this.permissionSubject) : this.permissionSubject, { maxLines: 4 }).text)
               .fontFamily('monospace')
@@ -2899,7 +2901,7 @@ export struct InteractionDecisionForm {
               .letterSpacing(String(this.agentFontSize(13)/80)+'vp')
               .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
               .maxLines(4).textOverflow({overflow:TextOverflow.Ellipsis})
-              .width('100%').padding(12).backgroundColor(Colors.subtle).borderRadius(10).id('interaction.permission.command')
+              .width('100%').padding(12).backgroundColor(Colors.subtle).borderRadius(10).id('interaction.agent.permission.command.plain')
           }
         }
         if (this.permissionCommandPreview() && this.permissionCommandPreview()!.distinctFromSubject && this.permissionCommandPreview()!.previewText) {
@@ -2974,7 +2976,7 @@ export struct InteractionDecisionForm {
           .onFocus(() => this.setWaveTextInputFocus(true))
           .onBlur(() => this.setWaveTextInputFocus(false))
           .onChange((v: string) => this.setText('feedback', v))
-          .id('interaction.permission.deny_reason')
+          .id('interaction.agent.permission.deny_reason')
         Row({ space: 8 }) {
           Button(tr('cancel'), { type: ButtonType.Capsule }).layoutWeight(1).constraintSize({ minHeight: Tokens.controlBar })
             .fontSize(Tokens.typeSize('buttonSecondary', this.headerEnvironment.isCompactSlab))
@@ -3045,7 +3047,7 @@ export struct InteractionDecisionForm {
               .backgroundColor(Color.Transparent)
               .enabled(this.canRespond())
               .onClick(() => { Haptics.impactMedium(); this.submitOwnerReply(); })
-              .id('interaction.permission.owner_reply')
+              .id('interaction.agent.permission.owner_reply')
           }
           Button(tr('deny_explain_btn'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .constraintSize({ minHeight: Tokens.touch })
@@ -3098,7 +3100,7 @@ export struct InteractionDecisionForm {
           .minFontScale(Tokens.typeMinScale('cardTitle'))
           .maxFontScale(Tokens.typeMaxScale('cardTitle'))
           .fontWeight(600).fontColor(Colors.ink)
-          .width('100%').id('interaction.question.title')
+          .width('100%').id('interaction.question.title.plain')
       }
       this.questionBodyPreview(field)
       Column() {
@@ -3314,7 +3316,7 @@ export struct InteractionDecisionForm {
         Column() { this.agentBody() }.width('100%').alignItems(HorizontalAlign.Start)
           .onAreaChange((_before:Area,after:Area) => {
             const h=Number(after.height); if (h>0 && Math.abs(this.inlineBodyHeight-h)>0.5) this.inlineBodyHeight=h;
-          }).id('interaction.body')
+          }).id('interaction.body.agent')
         if (this.agentHasFooter()) Column() { this.agentFooter() }.width('100%')
           .onAreaChange((_before:Area,after:Area) => {
             const h=Number(after.height); if (h>0 && Math.abs(this.inlineFooterHeight-h)>0.5) this.inlineFooterHeight=h;
@@ -3336,7 +3338,7 @@ export struct InteractionDecisionForm {
       .overlay(this.cardSpecularRim(), { align: Alignment.Top })
       .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.floatingBorder(this.headerEnvironment.dark),radius:22}).borderRadius(22)
       .shadow(PhoneStyle.floatingElevation(this.headerEnvironment.dark))
-      .id('interaction.card')
+      .id('interaction.card.agent')
       .bindSheet($$this.fullPlan,this.planReader(),{height:SheetSize.LARGE,showClose:false,dragBar:false,preferType:SheetType.BOTTOM})
   }
 
@@ -3363,13 +3365,13 @@ export struct InteractionDecisionForm {
             .fontWeight(FontWeight.Medium)
             .constraintSize({ minHeight: Tokens.controlBar }).padding({ left: 16, right: 16 }).backgroundColor(Colors.action).fontColor(Colors.onAction)
             .accessibilityText(tr('answer')).enabled(this.canSubmit())
-            .onClick(() => this.submit('answer')).id('interaction.submit')
+            .onClick(() => this.submit('answer')).id('interaction.question.submit.pinned')
         }.width('100%')
         else {
           if (this.canDefer()) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('interaction_question_later')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('interaction_question_later', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('interaction_question_later')).bindTips(tr('interaction_question_later'))
-            .onClick(() => { this.deferred = true; this.onLater(); }).id('interaction.later')
+            .onClick(() => { this.deferred = true; this.onLater(); }).id('interaction.question.later')
           if (!!this.cardActions().skip) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('cancel')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('cancel', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('card_action_skip')).bindTips(tr('card_action_skip'))
-            .enabled(this.canRespond() && !this.cardActions().skip!.disabled).onClick(() => this.submit('cancel')).id('interaction.cancel')
+            .enabled(this.canRespond() && !this.cardActions().skip!.disabled).onClick(() => this.submit('cancel')).id('interaction.question.cancel')
           Button(tr('answer'), { type: ButtonType.Capsule })
             .fontSize(Tokens.typeSize('buttonPrimary', this.headerEnvironment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('buttonPrimary'))
@@ -3378,7 +3380,7 @@ export struct InteractionDecisionForm {
             .fontWeight(FontWeight.Medium)
             .constraintSize({ minHeight: Tokens.controlBar }).padding({ left: 16, right: 16 }).backgroundColor(Colors.action).fontColor(Colors.onAction)
             .accessibilityText(tr('answer')).enabled(this.canSubmit())
-            .onClick(() => this.submit('answer')).id('interaction.submit')
+            .onClick(() => this.submit('answer')).id('interaction.question.submit')
         }
       } else if (!this.readOnly && this.request.status !== 'resolved' && this.request.kind === 'elicitation') {
         if (interactionElicitationMode(this.request) === 'url' && interactionElicitationUrl(this.request)) {
@@ -3393,10 +3395,10 @@ export struct InteractionDecisionForm {
         Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('deny')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('deny', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('deny')).bindTips(tr('deny')).enabled(this.canRespond())
           .onClick(() => this.submit('decline')).id('interaction.decline')
         Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('cancel')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('cancel', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('cancel')).bindTips(tr('cancel')).enabled(this.canRespond())
-          .onClick(() => this.submit('cancel')).id('interaction.cancel')
+          .onClick(() => this.submit('cancel')).id('interaction.elicitation.cancel')
       } else if (!this.readOnly && this.request.status !== 'resolved' && !this.isSecretCard() && !this.isRawScreen() && !this.heldMessageData()) {
         Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol(this.submitIconKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.submitIconKey(), this.submitIconKey() !== 'deny')]) }.attributeModifier(this.submitIconKey() === 'deny' ? ButtonStyles.icon : ButtonStyles.iconPrimary).accessibilityText(this.submitIconLabel()).bindTips(this.submitIconLabel()).enabled(this.canSubmit())
-          .onClick(() => this.submit(this.submitButtonOption())).id('interaction.submit')
+          .onClick(() => this.submit(this.submitButtonOption())).id('interaction.decision.submit')
       }
       if (!this.isSecretCard() && !this.heldMessageData() && (this.taskQueue ? this.taskQueue.error : this.model.error))
         Text(trError(this.taskQueue ? this.taskQueue.error : this.model.error))
@@ -3609,17 +3611,13 @@ export struct InteractionDecisionForm {
         .background(this.dockBacklight)
         .overlay(this.cardSpecularRim(), { align: Alignment.Top })
         .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.floatingBorder(this.headerEnvironment.dark),radius:22}).borderRadius(22)
-        .shadow(PhoneStyle.floatingElevation(this.headerEnvironment.dark)).id('interaction.card')
+        .shadow(PhoneStyle.floatingElevation(this.headerEnvironment.dark)).id('interaction.card.supervisor')
         .bindSheet($$this.fullPlan,this.planReader(),{height:SheetSize.LARGE,showClose:false,dragBar:false,preferType:SheetType.BOTTOM})
       else if (this.agentCard) this.agentDecisionCard()
       else if (this.docked) this.dockPanel()
       else if (this.heightLimit > 0) Column({space: 6}) {
         if (this.docked || this.taskQueue) this.taskHeader()
         if (!this.cardFolded) Column({space: Tokens.gap}) {
-          if (this.docked && this.dockSource) Text(this.dockSource).fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption))
-            .fontColor(Colors.secondary).maxLines(2).width('100%').id('interaction.task.origin')
-          if (this.docked && this.skipReasonOpen && interactionSkipReason(this.request)) Text(tr(interactionSkipReason(this.request)))
-            .fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption)).fontColor(Colors.secondary).width('100%').id('interaction.task.skip_reason')
           if (!this.docked && !this.taskQueue) Row({space: 6}) {
             Circle().width(7).height(7).fill(this.headerSemanticColor())
             Text(this.cardHeading())
@@ -3630,7 +3628,7 @@ export struct InteractionDecisionForm {
         }.width('100%').alignItems(HorizontalAlign.Start).onAreaChange((_before: Area, area: Area) => {
           const h = Number(area.height);
           if (Number.isFinite(h) && h > 0 && Math.abs(this.inlineBodyHeight - h) > 0.5) this.inlineBodyHeight = h;
-        }).id('interaction.body')
+        }).id('interaction.body.limited')
         if (!this.cardFolded) Column() {
           if (this.taskQueue && this.request.kind==='plan') this.taskPlanActions()
           else if (!this.usesBeautifulQuestionStepper()) this.responseFooter()
@@ -3653,11 +3651,11 @@ export struct InteractionDecisionForm {
         .background(this.dockBacklight)
         .overlay(this.cardSpecularRim(), { align: Alignment.Top })
         .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.floatingBorder(this.headerEnvironment.dark),radius:22}).borderRadius(22)
-        .shadow(PhoneStyle.floatingElevation(this.headerEnvironment.dark)).id('interaction.card')
+        .shadow(PhoneStyle.floatingElevation(this.headerEnvironment.dark)).id('interaction.card.limited')
         .bindSheet($$this.fullPlan,this.planReader(),{height:SheetSize.LARGE,showClose:false,dragBar:false,preferType:SheetType.BOTTOM})
       else Column({ space: Tokens.gap }) {
         Column({ space: Tokens.gap }) { this.formBody() }
-          .width('100%').alignItems(HorizontalAlign.Start).id('interaction.body')
+          .width('100%').alignItems(HorizontalAlign.Start).id('interaction.body.full')
         if (!this.usesBeautifulQuestionStepper()) this.responseFooter()
       }.width('100%').height(this.pinFooter || this.fillAvailable ? '100%' : undefined)
         .padding({ left: this.fillAvailable ? 0 : Tokens.page, right: this.fillAvailable ? 0 : Tokens.page, top: Tokens.page, bottom: this.pinFooter || this.fillAvailable ? 0 : Tokens.page }).alignItems(HorizontalAlign.Start)

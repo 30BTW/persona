@@ -1,3 +1,6 @@
+import { ClientModel } from '../models/ClientModel';
+import { ResourceRow, Wire } from '../models/Wire';
+import { HttpFailure } from '../platform/HubTransport';
 import { Colors } from '../design/Colors';
 import { PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -102,5 +105,80 @@ export struct MemoryDreamingCard {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+  }
+}
+
+// The owner's lesson list is not a receipt for a particular leader snapshot.
+
+@ComponentV2
+export struct ProjectMemoryCard {
+  @Require @Param model: ClientModel;
+  @Require @Param project: ResourceRow;
+  @Local private lessons: Record<string, Object>[] = [];
+  @Local private lessonsEnabled: boolean = false;
+  @Local private state: string = '';
+  @Local private expanded: boolean = false;
+  private seq: number = 0;
+  private alive: boolean = false;
+  aboutToAppear(): void { this.alive = true; this.reload(); }
+  aboutToDisappear(): void { this.alive = false; this.seq++; }
+  @Monitor('model', 'model.profile', 'model.connected', 'project')
+  reload(): void {
+    this.seq++; this.lessons = []; this.lessonsEnabled = false; this.state = ''; this.expanded = false;
+    if (this.alive && this.model.connected && !this.model.demo && this.project.path === 'projects') void this.load();
+  }
+  private async load(): Promise<void> {
+    const seq = ++this.seq, root = this.model, project = this.project;
+    const generation = root.connectionGeneration(), scope = root.scope(), target = project.key();
+    const current = (): boolean => this.alive && seq === this.seq && root === this.model && root.owns(generation, scope) &&
+      root.connected && this.project.key() === target;
+    this.state = 'loading';
+    try {
+      const owner = await root.viewFor(project);
+      if (!current()) return;
+      const epoch = owner.connectionGeneration(), ownerScope = owner.scope();
+      const admit = (): boolean => current() && owner.connected && owner.owns(epoch, ownerScope) && root.directoryOwners().includes(owner);
+      if (!admit()) { this.state = 'failed'; return; }
+      const raw = await owner.repo().call('/api/v1/kb/projects/' + encodeURIComponent(project.id) + '/lessons', 'GET', {}, '', admit);
+      if (!admit()) { if (current()) this.state = 'failed'; return; }
+      const rows = Wire.rows(raw, 'lessons');
+      if (!Array.isArray(raw['lessons']) || typeof raw['enabled'] !== 'boolean' ||
+          rows.some((lesson: Record<string, Object>) => !Wire.text(lesson, 'id') || !Wire.text(lesson, 'text'))) { this.state = 'failed'; return; }
+      this.lessons = rows; this.lessonsEnabled = Wire.bool(raw, 'enabled'); this.state = 'ready';
+    } catch (e) {
+      if (current()) this.state = e instanceof HttpFailure && [403,404,405].includes(e.status) ? '' : 'failed';
+    }
+  }
+
+  build() {
+    Column({ space: Tokens.gap }) {
+      if (this.state === 'failed') {
+        Button(tr('w44c_retry_memory')).constraintSize({ minHeight: Tokens.touch })
+          .fontSize(Tokens.typeSize('buttonSecondary', nativeEnvironment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+          .accessibilityText(tr('w44c_retry_memory')).onClick(() => { void this.load(); })
+      } else if (this.lessons.length) {
+        Button(tr('w44c_memory_context_title').replace('{count}', String(this.lessons.length)), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .constraintSize({ minHeight: Tokens.touch }).fontSize(Tokens.typeSize('cardTitle', nativeEnvironment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .accessibilityText(tr('w44c_memory_context_title').replace('{count}', String(this.lessons.length)))
+          .accessibilitySelected(this.expanded).onClick(() => { this.expanded = !this.expanded; })
+        if (this.expanded) {
+          Text(tr(this.lessonsEnabled ? 'w44c_leader_context_note' : 'w44c_lessons_off'))
+            .fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
+          ForEach(this.lessons, (lesson: Record<string, Object>) => {
+            Column({ space: Tokens.spaceXs }) {
+              Text(Wire.text(lesson, 'text')).fontSize(Tokens.typeSize('bodyUi', nativeEnvironment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink)
+              if (Wire.bool(lesson, 'stale')) {
+                PersonaStatusPill({ tone: 'neutral', label: tr('w44c_older_lesson') })
+              }
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }, (lesson: Record<string, Object>): string => Wire.text(lesson, 'id') + ':' + Wire.text(lesson, 'last_seen_at') +
+            ':' + String(Wire.bool(lesson, 'stale')) + ':' + Wire.text(lesson, 'text'))
+        }
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 }
