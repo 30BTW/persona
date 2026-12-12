@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -450,6 +451,49 @@ func TestOneOffSourceFollowupTOCTOUBusyDefersDurablyAcrossRestart(t *testing.T) 
 		})
 		waitForBusyCondition(t, 5*time.Second, "legacy retry send", func() bool { return h.sendCount() >= 2 })
 	})
+
+	// A Codex conversation whose turn still holds its thread's writer refuses to reopen it (-32600 active writer).
+	// Nothing was delivered: the follow-up waits like conversation_send's queue instead of failing.
+	for _, writer := range []struct {
+		name string
+		err  error
+	}{
+		{"codex writer busy defers", &rpc.Error{Code: assistantwire.CodeCodexWriterBusy, Message: "writer busy",
+			Data: json.RawMessage(`{"delivered":"none"}`)}},
+		{"older node's codex active writer text defers", &rpc.Error{Code: "internal",
+			Message: "codex (codex app-server) did not start: codex: thread example already has an active writer (-32600)"}},
+	} {
+		t.Run(writer.name, func(t *testing.T) {
+			task := newTask("fu-" + strings.ReplaceAll(writer.name, " ", "-"))
+			c, h, _ := newBusyScheduleHarness(t, task.ID, idle)
+			c.sched.Tasks = []Task{task}
+			var attempts atomic.Int32
+			h.sendFn = func(busyCallRecord) error {
+				if attempts.Add(1) == 1 {
+					return writer.err
+				}
+				return nil
+			}
+			c.RunDue(t.Context(), base)
+			waitForBusyCondition(t, 5*time.Second, "writer refusal released with attempts=1", func() bool {
+				w, ok := busyDispatchDoc(t, c, task.ID)
+				return ok && w.Claim == "" && w.Dispatch.BusyAttempts == 1
+			})
+			for _, r := range busyTaskRuns(c, task.ID) {
+				if r.Status == RunFailed {
+					t.Fatalf("writer refusal recorded RunFailed: %+v", r)
+				}
+			}
+			waitForBusyCondition(t, 5*time.Second, "the retry after the writer refusal", func() bool { return h.sendCount() >= 2 })
+			calls := h.sendCalls()
+			if calls[0].params["once_id"] != calls[1].params["once_id"] || calls[1].params["session_id"] != "chat-1" {
+				t.Fatalf("retry changed its target or once_id: %v vs %v", calls[0].params, calls[1].params)
+			}
+			if h.startConvCalls.Load() != 0 {
+				t.Fatal("writer refusal fell back to a new conversation")
+			}
+		})
+	}
 
 	t.Run("rebuilt component recovers the persisted wait and delivers", func(t *testing.T) {
 		task := newTask("fu-restart-busy")

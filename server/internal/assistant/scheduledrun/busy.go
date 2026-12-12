@@ -42,7 +42,7 @@ const legacyRunnerBusyText = "runner conversation still running"
 
 // busyDeferCodes are the coded refusals that mean "the conversation/runner cannot take this message now and will
 // later": the target is working or compacting, an external adapter is busy, a runtime is away or handing over,
-// or the node is restarting. runtimebusy.Refusal additionally covers the Antigravity pool/upgrade/cold-start codes
+// the node is restarting, or Codex refused to open a thread whose turn still holds its writer lock. runtimebusy.Refusal additionally covers the Antigravity pool/upgrade/cold-start codes
 // and any coded refusal that says delivered:"none" and retryable:true.
 var busyDeferCodes = []string{
 	assistantwire.CodeConversationBusy,
@@ -51,11 +51,14 @@ var busyDeferCodes = []string{
 	"runtime_away",
 	"handover",
 	"node_restarting",
+	assistantwire.CodeCodexWriterBusy,
 }
 
 // IsBusyRefusal reports whether err is a confirmed-undelivered busy/retirement refusal that the scheduler may defer
 // and retry on the same occurrence. It accepts the structured CodeConversationBusy contract (delivered:"none"), the
-// runtime-busy codes, and the legacy node's bare "runner conversation still running" sentinel.
+// runtime-busy codes, and the legacy node's bare "runner conversation still running" sentinel. A Codex
+// active-writer refusal is read the way the conversation queue reads it (callerror.WithStartupDelivery), so an older
+// node's bare "(-32600)" startup text also counts as undelivered and busy.
 func IsBusyRefusal(err error) bool {
 	if err == nil {
 		return false
@@ -63,6 +66,7 @@ func IsBusyRefusal(err error) bool {
 	if strings.Contains(err.Error(), legacyRunnerBusyText) {
 		return true
 	}
+	err = callerror.WithStartupDelivery(err)
 	if !confirmedNotDelivered(err) {
 		return false
 	}

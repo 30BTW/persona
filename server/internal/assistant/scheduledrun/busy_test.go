@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -49,6 +50,12 @@ func TestIsBusyRefusalClassifiesTheBusyContract(t *testing.T) {
 		{"agy upgrading none", codedBusy(proto.CodeAgyUpgrading, "none", "upgrade", nil), true},
 		{"agy cold start timeout none", codedBusy(proto.CodeAgyColdStartTimeout, "none", "cold", nil), true},
 		{"runtimebusy generic retryable none", codedBusy("some_runtime_busy", "none", "x", &retry), true},
+		{"codex writer busy none", codedBusy(assistantwire.CodeCodexWriterBusy, "none", "writer", nil), true},
+		{"codex writer busy without delivery data", &rpc.Error{Code: assistantwire.CodeCodexWriterBusy, Message: "busy"}, true},
+		{"legacy node codex active writer text", &rpc.Error{Code: "internal",
+			Message: "codex (codex app-server) did not start: codex: thread example already has an active writer (-32600)"}, true},
+		{"legacy node codex active writer wrapped", fmt.Errorf("assistant.send: %w",
+			errors.New("codex: thread example already has an active writer (-32600)")), true},
 
 		{"nil", nil, false},
 		{"plain lost rpc error", errors.New("rpc: connection closed"), false},
@@ -60,6 +67,11 @@ func TestIsBusyRefusalClassifiesTheBusyContract(t *testing.T) {
 		{"model invalid confirmed none", codedBusy("err_model_invalid", "none", "model", nil), false},
 		{"setup code confirmed none", codedBusy("launcher_missing", "none", "setup", nil), false},
 		{"cancelled runtime", codedBusy("cancelled", "none", "cancel", nil), false},
+		{"codex writer busy but delivered", codedBusy(assistantwire.CodeCodexWriterBusy, "yes", "writer", nil), false},
+		{"codex writer busy delivery unknown", codedBusy(assistantwire.CodeCodexWriterBusy, "unknown", "writer", nil), false},
+		{"other codex invalid request", errors.New("codex: invalid request (-32600)"), false},
+		{"active writer text without the codex code", errors.New("thread example already has an active writer"), false},
+		{"active writer text after a lost reply", fmt.Errorf("codex: thread example already has an active writer (-32600): %w", context.DeadlineExceeded), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
