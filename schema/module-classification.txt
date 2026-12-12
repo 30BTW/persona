@@ -240,7 +240,9 @@ go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
 go server/internal/assistant/freshness core
 go server/internal/assistant/inboxautoagent core
+go server/internal/assistant/inboxautoagent/integration core
 go server/internal/assistant/inboxcontext core
+go server/internal/assistant/inboxcontext/integration core
 go server/internal/assistant/infotagcap core
 go server/internal/assistant/integrationcatalog core
 go server/internal/assistant/integrationcatalog/integration core
@@ -255,6 +257,7 @@ go server/internal/assistant/machineresources core
 go server/internal/assistant/maincompact core
 go server/internal/assistant/managedworkspace core
 go server/internal/assistant/managerhost core
+go server/internal/assistant/managerhost/integration core
 go server/internal/assistant/mcpdedup core
 go server/internal/assistant/mcpwaitreport core
 go server/internal/assistant/meetingtools core

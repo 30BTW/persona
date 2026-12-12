@@ -1,4 +1,4 @@
-package inboxcontext_test
+package integration_test
 
 import (
 	"context"
