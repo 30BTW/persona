@@ -59,7 +59,7 @@ Nothing binds a runtime to a channel: every managed runtime that speaks one of a
 
 For the older iOS and Web clients, older computers, the model configuration and `personad launch <alias>`, the hub
 makes a launcher alias of every runtime that runs on a channel, and of every endpoint marked `api` (a direct API
-launcher): `withChannelAliases` makes each a managed launcher on every read of `launchers.managed`, so the delivery to
+launcher): `WithChannelAliases` makes each a managed launcher on every read of `launchers.managed`, so the delivery to
 the computers (catalog, pull, scope, per-computer keys) keeps working unchanged. An alias is named
 `<channel>-<runtime>` (`<channel>-api-<messages|responses|chat>`), unless the channel keeps a name for it
 (`alias_names`): the names of an older save's bindings and of the launchers folded into it stay. Settings shows them
@@ -70,7 +70,7 @@ launcher carries `channel` when it is an alias.
 In the pickers that list launchers one row each (`GET /api/v1/machines/{mid}/launchers`: the iPhone's native picker, the
 web's provider rows), an alias's `display_name` is `<runtime> · <channel>` (`Codex · Team Gateway`), the channel's display
 name or else its name; a direct API alias shows the channel's. Its `name` stays what selection, presets and defaults use
-(`channelAliasTitle`).
+(`ChannelAliasTitle`).
 
 A save may fold existing launchers into the channel (`replace_launchers`): each must be a launcher of its own whose
 runtime speaks one of the channel's protocols (or a direct API the channel serves), at most one per runtime or API.
@@ -111,7 +111,7 @@ the value under a key derived from `secret.key`, cut to 16 hex digits; it tells 
   for rotation. When it cannot be read then, the channel keeps the reference as a channel folded in earlier did.
 - **Every daily use takes the channel's key as it is**: a computer's `launchers.pull` for any alias, and the
   manager's own calls (main chat and API purposes, the connection test, quota, balance) open `key_sealed` through
-  `openManagedKey`, with no computer, alias or provider in it; a computer with no secret provider at all gets the
+  `OpenManagedKey`, with no computer, alias or provider in it; a computer with no secret provider at all gets the
   same key. A channel still holding a reference (above) is answered once **per channel** (the provider's kept value
   for the channel itself, machine-free), never per alias or computer.
 - `POST /api/v1/execution/channels/{name}/rotate-key` is the only later use of the source: it reads the reference
@@ -191,7 +191,7 @@ Each runtime declares the protocols it speaks (preferred first), how it takes an
 without a restart), `resume_across_channel` (a restart on another channel of a protocol it speaks resumes the same
 session id), `start_only` (settings given only at start: base URL, key, headers, proxy), `families` (the model
 families it was made for) and whether a managed launcher runs it (only those run on managed channels). The built-in
-adapters' declarations are in `builtinRuntimeCaps`; the `assistant.execution` setting adds or replaces them by runtime
+adapters' declarations are in `BuiltinRuntimeCaps`; the `assistant.execution` setting adds or replaces them by runtime
 name (a runtime plugin's, or a correction). The built-in list contains only the managed adapters Persona ships
 (`claude`, `codex`, `agy`, `omp`). External runtimes such as `pi` are not statically declared there: launcher
 discovery reports the runtimes a computer has (a discovered runtime keeps its name and its native channel), and a
@@ -215,7 +215,7 @@ synced its launcher list yet is `known: false`, though combinations already esta
 
 ## ValidateCombination
 
-`execDecl.judge(spec, machine)` intersects the runtime's protocols, the channel's supply for the model, its model
+`ExecDecl.Judge(spec, machine)` intersects the runtime's protocols, the channel's supply for the model, its model
 policy and the computer's readiness; no launcher is consulted. A model whose family is not one of the runtime's,
 over an edge the channel did not declare for that model, runs as `bridged_experimental` (Claude Code on a gateway that
 serves Gemini over Messages, say). A verdict (`proto.CombinationVerdict`) has a level:
@@ -234,7 +234,7 @@ and effort the runtime will send and, for the clients that still name launchers,
 An effort taken as a model id suffix (`effort_wire.via: model_suffix`, or efforts listed as `<model>-<effort>` ids
 beside `<model>`) is the wire model's suffix and no effort of the runtime's own (`wire_effort` empty).
 
-`execDecl.resolve` first fills an empty runtime or channel with the best runnable pair of runtimes × channels
+`ExecDecl.Resolve` first fills an empty runtime or channel with the best runnable pair of runtimes × channels
 (silent before noticed, then by edge tier, then by name); `alternatives` walk the same pairs.
 
 ## Execution identity
@@ -244,25 +244,25 @@ The spec is what a record runs: a conversation's pick, a model profile's tier an
 (`conversation_segments.runtime` / `channel`, beside `model` and `effort`) keep the four dimensions, the model
 **canonical**. A launcher is only the alias that runs a (runtime, channel) pair on a computer.
 
-- **Coming in** (`projectSpec`): a record that names a runtime or a channel is that spec, its empty dimensions filled
+- **Coming in** (`ProjectSpec`): a record that names a runtime or a channel is that spec, its empty dimensions filled
   as the hub would run it, and its launcher is the alias that runs them; given with a launcher too, the dimensions win.
   A combination that can't run is refused with the blocking reason, and a pair no alias runs with
   `err_no_alias`. A record that names only a launcher (an older client, `personad launch`, a record from before) is
   read once, there, as the spec its alias stands for. A launcher no declaration stands for (an external adapter, a
   computer's own) is kept as it is.
-- **Going out** (`execTurnOf`): a turn on a spec is sent to its computer with `exec` (`proto.ExecTurn {spec,
+- **Going out** (`ExecTurnOf`): a turn on a spec is sent to its computer with `exec` (`proto.ExecTurn {spec,
   wire_model, wire_effort}`) and, beside it, the alias as `launcher`, the upstream's id as `model` (a suffixed effort
   folded in) and the runtime's `effort` (none when folded), which is all an older computer reads. The node runs the
   wire model and keeps the spec (`modelExecution.Exec`); `exec` is not part of the execution fingerprint. The same goes
   for a switch's target segment (`assistant.segment.prepare` / `receipt`) and every input that segment runs.
 - At dispatch, a candidate that keeps a runtime and channel runs on the alias that runs them now
-  (`reprojectCandidates`), whatever launcher it was saved with.
+  (`ReprojectCandidates`), whatever launcher it was saved with.
 - Clients never fall back to the launcher a chat ran before: the Web sends the spec with the catalog's alias for it,
   or none (`pickOfSpec`); a form that starts by launcher takes no spec without an alias.
 
 ## Switch levels
 
-Changing what a conversation runs on is classified once, on the hub, by `classifySwitch` (`assistant/models/switch_level.go`)
+Changing what a conversation runs on is classified once, on the hub, by `ClassifySwitch` (`assistant/models/switch_level.go`)
 from the dimensions that change; clients only show the result (`switch_level` on `POST /api/v1/execution/validate`
 given `from`):
 
@@ -274,8 +274,8 @@ given `from`):
 
 `conversations_switch`, the usage-limit fallback and its return go through the classifier: a `live` or `resume` item
 is applied as the conversation's pick (`runConversationSwitchInPlace`) and records its `level`, so the epoch it
-leaves is the one it ran on (`epochAfter`); only a `handoff` begins the next epoch. The fences that guard a switch
-compare executions as the declarations read them (`sameExecutionNow`): a session row's wire model (`g-xhigh`) and a
+leaves is the one it ran on (`EpochAfter`); only a `handoff` begins the next epoch. The fences that guard a switch
+compare executions as the declarations read them (`SameExecutionNow`): a session row's wire model (`g-xhigh`) and a
 kept canonical target (`g` at `xhigh`) are the same execution.
 
 A forward `conversations_switch` item with `fresh_segment: true` explicitly overrides that unchanged-execution result
@@ -291,7 +291,7 @@ process's `ProcFingerprint` apart from the model fingerprint and restarts only w
 without `proc_rev` keeps the whole-entry key, as before.
 
 After a handoff (epoch 2 or later, the active segment not the first), every turn of the new segment carries the
-segment's choice finished like a pick (`fingerprintSegmentTurn` → `finishModel`): its preparation, its queued inputs and
+segment's choice finished like a pick (`fingerprintSegmentTurn` → `FinishModel`): its preparation, its queued inputs and
 each direct send (`logicalSendModel`). A node honors the effort it is sent only with a `model_fingerprint` (`UseEffort`),
 so before this a model or effort changed on the segment after the handoff was saved but not run. Because the preparation
 carries the same fingerprints, the first input runs in the process the switch prepared.

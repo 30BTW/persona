@@ -1464,7 +1464,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
 // Launcher (from zsh: functions listed in _claude_launchers, plus aliases that call claude; docs/integrations/launchers.md). Each item from GET …/launchers also carries agent_type
 // (claude / codex / traex / a runtime's agent; treated as Claude when an old hub lacks it): when unset it is inferred from agent, then from the name (codex, traex). hub.json's
 // machines[].launchers can add wrapper functions or override the type, e.g. [{"name":"example_wrapper","agent_type":"codex"}]; same-name config keeps the model and gateway fields it doesn't override
-// (sessionLaunchers in the manager's assistant/models/models_launchers_routes.go). Android filters launchers by type.
+// (SessionLaunchers in the manager's assistant/models/models_launchers_routes.go). Android filters launchers by type.
 {"name":"example_launcher","base_url":"https://example.com","model":"<model name>","agent_type":"claude"}
 // Codex launchers (codex on PATH, aliases that run codex) carry agent; starting one requires prompt and can't be async (docs/integrations/codex.md "Starting from the phone")
 {"name":"codex","model":"Default","agent":"codex","agent_type":"codex"}
@@ -3260,7 +3260,7 @@ active. The Feishu bot's topic override follows its configured topic chats indep
 From the onboarding plan (#287) 4.2 and 5.3: a signed-in device can add a computer itself (feature `machines_add`); an added computer starts out **pending** (`trust: "pending"`) and is confirmed only when the user taps **It's mine**.
 Trust is stored in the Postgres table `machine_trust`, and **no record = confirmed**: machines from before the upgrade, ones added via `/admin`, and ones added via `hub pair --machine` are all confirmed directly, with unchanged behavior. A pending computer:
 
-- Doesn't receive Persona-managed providers (the assistant's `pushManaged` and `launchers.catalog` / `launchers.managed` on new connections all skip it, and `launchers.pull` is refused); all its requests to the manager (`assistant.context`, MCP tools) are refused;
+- Doesn't receive Persona-managed providers (the assistant's `PushManaged` and `launchers.catalog` / `launchers.managed` on new connections all skip it, and `launchers.pull` is refused); all its requests to the manager (`assistant.context`, MCP tools) are refused;
 - Isn't an assistant machine (`defaultAssistantMachine` and hello's `assistant.machines` exclude it), isn't in the assistant's `devices.list` (dispatch, starting Agents and to-dos don't see it), and the hub doesn't forward the assistant's `device.call` to it;
 - `POST /api/v1/sessions` starting an Agent on it returns 409 `machine_pending` (old Apps still list it in the new-Agent list);
 - Is still listed in the machine list (the App needs to show the confirmation), with `error` set to "Waiting for you to confirm this computer is yours in the latest app or on the web", followed by the original `error` in parentheses;
