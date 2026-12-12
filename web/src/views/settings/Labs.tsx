@@ -20,6 +20,7 @@ import { VERIFY_DRAWER_LABS_ID, verifyDrawerLabsSource } from "../../lib/labs-ve
 import { todoDetailLayoutLabsSource } from "../../lib/labs-todo-detail-layout";
 import { reviewReportLabsSource } from "../../lib/labs-review-report";
 import { sessionInsightsLabsSource } from "../../lib/labs-session-insights";
+import { GRAPH_NARROW_ID, graphNarrowLabsSource } from "../../lib/labs-graph-narrow";
 import { readableWorkRowsLabsSource } from "../../lib/labs-readable-work-rows";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
@@ -30,6 +31,7 @@ import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, t
 import { Dialog, Loading } from "../../ui/atoms";
 import { ConfigurationForm, ConfigurationFormView } from "./configuration/ConfigurationForm";
 import { VisualCardStylePreview, VisualDensityPreview } from "./VisualAnswerPreviews";
+import { GraphNarrowPreview } from "./GraphNarrowPreview";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
 
 export interface LabsModule {
@@ -45,6 +47,7 @@ const verifyDrawer = verifyDrawerLabsSource();
 const todoDetail = todoDetailLayoutLabsSource();
 const reviewReport = reviewReportLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
+const graphNarrow = graphNarrowLabsSource();
 const assistantSources = {
   timeline_highlights: timelineHighlightsLabsSource,
   collaboration_roles: collaborationRolesLabsSource,
@@ -79,6 +82,29 @@ function VisualAnswersLab({ manager }: { manager: string }) {
           return <VisualDensityPreview key={density} density={density} />;
         }
         if (field.id === "intelligent_ui_v1") return <VisualCardStylePreview frameless={value === true} />;
+      }}
+    />
+  );
+}
+
+/** The graph-card lab with its live Before / After miniature (docs/design/PRINCIPLES.md, "Visual and layout switches"),
+ *  following the pending choice before it is saved. */
+function GraphNarrowLab() {
+  const [ctl, setCtl] = useState<ConfigurationController | null>(null);
+  useEffect(() => {
+    const controller = new ConfigurationController(graphNarrow);
+    setCtl(controller);
+    controller.start();
+    return () => controller.dispose();
+  }, []);
+  if (!ctl) return <Group><div className="px-4 py-3"><Loading /></div></Group>;
+  return (
+    <ConfigurationFormView
+      ctl={ctl}
+      tocTitle={labTocTitle}
+      fieldExtra={(field, _ctl, state) => {
+        if (field.id !== "graph_narrow") return undefined;
+        return <GraphNarrowPreview on={(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true} />;
       }}
     />
   );
@@ -122,6 +148,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} tocTitle={labTocTitle} /></div>
       <div key={reviewReport.key} data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={reviewReport} tocTitle={labTocTitle} /></div>
       <div key={sessionInsights.key} data-settings-group="session-insights-lab" className="mb-6"><ConfigurationForm source={sessionInsights} tocTitle={labTocTitle} /></div>
+      <div key={GRAPH_NARROW_ID} data-settings-group="graph-narrow-lab" className="mb-6"><GraphNarrowLab /></div>
     </>
   );
 }

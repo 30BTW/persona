@@ -11,6 +11,7 @@ import { onDemand } from "../../lib/on-demand";
 import { lazyPage } from "../../lib/lazy-page";
 import { openLink } from "../../lib/links";
 import { useLinkManager } from "../../lib/manager-choice";
+import { useGraphNarrowLab } from "../../lib/labs";
 import { blocks, initials, isHttps, numberProblem, percent, toneOf } from "../../lib/extension-ui-presentation";
 import type { UIAction, UIItem, UIMore, UISection, UITone, UIView } from "../../lib/extension-ui";
 import { evalBindableBoolean } from "../../lib/view-expr";
@@ -526,11 +527,11 @@ function NativeItem({ item: it, compact, unified, values, setValue, busy, onPres
     case "scene": {
       const Canvas = it.type === "graph" ? GraphCanvas : SceneCanvas;
       return (
-        <div className={compact ? "" : "graph-shell"}>
+        <CanvasSlot graph={it.type === "graph"} compact={compact}>
           <Suspense fallback={<div className={compact ? "px-4 py-3" : "graph-canvas w-full"} aria-hidden>{compact && <div className="graph-preview" />}</div>}>
             <Canvas item={it} compact={compact} busy={busy} onPress={onPress} canPress={canPress} readOnly={readOnly} />
           </Suspense>
-        </div>
+        </CanvasSlot>
       );
     }
     case "map":
@@ -654,6 +655,15 @@ function splitStatValue(raw: string): { main: string; sep: string; unit: string 
   const m2 = STAT_UNIT_PCT_RE.exec(raw);
   if (m2) return { main: m2[1], sep: "", unit: m2[2] };
   return null;
+}
+
+/** Where a graph or a scene sits: on a page it keeps the canvas's height while its chunk loads. With Settings › Labs
+ *  "Graph cards that fit a phone" on, a graph keeps nothing itself — its own box does (the page's canvas keeps
+ *  `graph-shell`; a narrow card is a preview as tall as its drawing, which a reserved 70% of the window would leave
+ *  standing under it as a blank). */
+function CanvasSlot({ graph, compact, children }: { graph: boolean; compact?: boolean; children: ReactNode }) {
+  const lab = useGraphNarrowLab();
+  return <div className={compact || (graph && lab) ? "" : "graph-shell"}>{children}</div>;
 }
 
 function StatGrid({ item, compact, unified, exportMode }: { item: UIItem; compact?: boolean; unified?: boolean; exportMode?: boolean }) {

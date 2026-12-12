@@ -303,3 +303,52 @@ export function useSidebarDerivedNav(): boolean {
   const local = useSyncExternalStore(subscribeSidebarDerivedNav, sidebarDerivedNav, () => false);
   return typeof server === "boolean" ? server : local;
 }
+
+// Settings › Labs: graph cards that stay readable at phone width. Local to this browser (localStorage), off by
+// default. Off, a graph is drawn exactly as before: the view's own `direction` (right when it sets none), one line per
+// node title, no arrowheads, and a card in the chat that is the full canvas. On, in a narrow card a graph with no
+// `direction` is laid out top to bottom, opens fitted, lets the chat's own scroll through, draws a small arrowhead at
+// the end of each edge, and wraps a node's title to two lines. Nothing is written to the hub: the look depends on the
+// browser's width, which the hub cannot see.
+export const GRAPH_NARROW_KEY = "persona.labs.graph_narrow";
+
+const graphNarrowListeners = new Set<() => void>();
+
+/** Whether the graph-card lab is on in this browser; an unreadable store reads as off. */
+export function graphNarrowLab(): boolean {
+  try {
+    return localStorage.getItem(GRAPH_NARROW_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeGraphNarrowLab(on: boolean): boolean {
+  const raw = on ? "1" : null;
+  try {
+    if (raw === null) localStorage.removeItem(GRAPH_NARROW_KEY);
+    else localStorage.setItem(GRAPH_NARROW_KEY, raw);
+    if (localStorage.getItem(GRAPH_NARROW_KEY) !== raw) return false;
+  } catch {
+    return false;
+  }
+  graphNarrowListeners.forEach((l) => l());
+  return true;
+}
+
+export function subscribeGraphNarrowLab(l: () => void): () => void {
+  graphNarrowListeners.add(l);
+  const storage = (e: StorageEvent) => {
+    if (e.key === null || e.key === GRAPH_NARROW_KEY) l();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", storage);
+  return () => {
+    graphNarrowListeners.delete(l);
+    if (typeof window !== "undefined") window.removeEventListener("storage", storage);
+  };
+}
+
+/** The lab's value for drawing, subscribing so a toggle redraws open graphs: `useGraphNarrowLab`. */
+export function useGraphNarrowLab(): boolean {
+  return useSyncExternalStore(subscribeGraphNarrowLab, graphNarrowLab, () => false);
+}

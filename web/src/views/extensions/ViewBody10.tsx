@@ -4,10 +4,11 @@
 // Fit, and a Full screen overlay with the same canvas. A chunk of its own, loaded with the first view that has a
 // graph (ViewBody.tsx), never the first screen or the idle preload. The layout is lib/graph-layout.ts, the shared
 // rules in slots; this file only multiplies by the web's node pitch and draws.
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { layOutGraph } from "../../lib/graph-layout";
+import { routeGraph, type Box } from "../../lib/graph-route";
 import { toneOf, type UIAction, type UIItem, type UIGraphNode } from "../../lib/extension-ui";
 import { hue } from "../../lib/extension-ui-v6";
 import { linkHref, openLink, opensInApp } from "../../lib/links";
@@ -15,6 +16,7 @@ import { useLinkManager } from "../../lib/manager-choice";
 import { formatDuration } from "../../lib/turns";
 import { ownerContext } from "../../lib/extension-owner";
 import { useCloseOnBack } from "../../lib/back-close";
+import { useGraphNarrowLab } from "../../lib/labs";
 import { Button, cx, EASE, IconButton, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { useEscapeClose, useModalFocus } from "../../ui/overlay";
@@ -44,6 +46,27 @@ const STEP = 1.25;
 const FOLD_SIZE = 24;
 const FOLD_CLEARANCE = 4;
 const MAX_FOLD_SCALE = 1.35;
+// Settings › Labs "Graph cards that fit a phone" (lib/labs.ts GRAPH_NARROW_KEY), only while it is on: a canvas
+// narrower than NARROW_W draws a graph without a `direction` top to bottom as a still preview tall enough to read
+// (fitted with NARROW_INSET around it, at most NARROW_MAX_SHARE of the window), and Full screen opens it whole when
+// that is at least NARROW_FIT_FLOOR; every edge ends in an ARROW-long arrowhead; a node title wraps to two lines.
+const NARROW_W = 600;
+const NARROW_INSET = 4;
+const NARROW_FIT_FLOOR = 0.5;
+const NARROW_MAX_SHARE = 0.7;
+const PREVIEW_H = 200;
+const ARROW = 6;
+// A narrow canvas's node pitch (each client's own token, DESIGN_SYSTEM.md's graph): a node two thirds as wide, so two
+// of them side by side fit a phone near full size, with a title of about a dozen characters a line, and a thinner
+// margin around the layer.
+const NARROW_NODE_W = 152;
+const NARROW_PITCH_X = 180;
+const NARROW_MARGIN = 16;
+// The lab draws a top-to-bottom graph's lines and labels through lib/graph-route.ts; a graph with edge labels gets this
+// much more row gap for them. LABEL_H is a label's box height (text-submeta on one line), before the text size.
+const ROUTE_LABEL_ROOM = 20;
+const LABEL_H = 16;
+const LABEL_FONT = 11.5;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -65,6 +88,9 @@ export function graphFoldReach(zoom: number, gap: number): number {
 const TONE_HUE: Record<string, string> = { positive: "green", caution: "orange", danger: "red" };
 const nodeColor = (n: UIGraphNode): string | undefined => (n.color ? hue(n.color) : n.tone ? hue(TONE_HUE[toneOf(n.tone)]) : undefined);
 const EDGE_COLOR: Record<string, string> = { positive: "var(--green)", caution: "var(--orange)", danger: "var(--red)" };
+// The graph-card lab's arrowheads, one marker per stroke an edge can have: the plain hairline ink (the SVG's own
+// currentColor), a walkthrough step's accent ink, and the three semantic tones.
+const ARROW_FILLS: [string, string][] = [["plain", "currentColor"], ["step", "var(--accent-ink)"], ...Object.entries(EDGE_COLOR)];
 const edgeKey = (from: string, to: string) => JSON.stringify([from, to]);
 
 /** A node the control room opens in place: it carries readings, a summary or links. */
@@ -164,6 +190,8 @@ interface NodeProps {
   highlighted?: boolean;
   /** True when the previous committed render of this canvas drew this node differently (or not at all). */
   fade: boolean;
+  /** The graph-card lab: the title wraps to two lines instead of one. */
+  wrap?: boolean;
   fold?: React.ReactNode;
 }
 
@@ -173,7 +201,7 @@ interface NodeProps {
  *  focus included). A node without an action is a focusable group, so Tab reaches it too and a screen reader reads
  *  its whole label. The node being pressed stays enabled (as the row's own button, ViewBody's ItemButton): disabling
  *  it would blur it mid-action and the browser would drop the keyboard focus to the page. */
-const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h, still, busy, pressable, onPress, onReveal, rich, onInspect, selected, highlighted, fade, fold }: NodeProps) {
+const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h, still, busy, pressable, onPress, onReveal, rich, onInspect, selected, highlighted, fade, wrap, fold }: NodeProps) {
   const color = nodeColor(n);
   const glyph = glyphOf(n.icon, ROW_ICON);
   const label = nodeLabel(n, parentTitle);
@@ -191,7 +219,7 @@ const GraphNode = memo(function GraphNode({ node: n, parentTitle, id, x, y, w, h
       <span className={cx("flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-1.5", color && "pl-1")}>
         <span className="flex min-w-0 items-center gap-1.5">
           {color && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" style={{ color }} />}
-          <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink" title={n.title}>{n.title}</span>
+          <span className={cx("min-w-0 flex-1 text-meta font-medium text-ink", wrap ? "line-clamp-2 leading-tight break-words" : "truncate")} title={n.title}>{n.title}</span>
           {n.badge && <Badge badge={n.badge} />}
         </span>
         {n.subtitle && <span className="min-w-0 truncate text-submeta text-ink-3" title={n.subtitle}>{n.subtitle}</span>}
@@ -361,8 +389,15 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
   const savedFolds = useMemo(() => personFolds ?? new Set(item.folded ?? []), [personFolds, item.folded]);
   const [fullOpen, setFull] = useState(false);
   const full = !readOnly && fullOpen;
+  // Settings › Labs "Graph cards that fit a phone": off, nothing below reads it and the graph is drawn as before. On,
+  // the width the inline canvas was given decides whether this is a narrow card (measured while Full screen is
+  // closed, so opening it never turns the graph around), and a narrow card is a still preview like a compact one.
+  const lab = useGraphNarrowLab();
+  const arrowBase = `graph-arrow-${useId().replace(/[^\w-]/g, "")}-`;
+  const [boxW, setBoxW] = useState(0);
+  const narrow = lab && !readOnly && boxW > 0 && boxW < NARROW_W;
   // Compact previews and read-only evidence fit the drawing without registering canvas interactions.
-  const still = Boolean(readOnly || (compact && !full));
+  const still = Boolean(readOnly || ((compact || narrow) && !full));
   const [stepIndex, setStepIndex] = useState(0);
   const stepCount = readOnly ? 0 : (item.steps?.length ?? 0);
   const activeStepIndex = Math.min(stepIndex, Math.max(0, stepCount - 1));
@@ -395,6 +430,19 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
     [savedFolds, stepAncestors],
   );
   const stage = useRef<HTMLDivElement>(null);
+  // The lab measures the canvas's outer box: the same full-width block whether it holds the page's canvas, a card's
+  // preview or Full screen's placeholder, so the switch between them never changes what it measures.
+  const [boxEl, setBoxEl] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!lab || !boxEl) return;
+    const read = () => setBoxW(boxEl.clientWidth);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(read);
+    ro.observe(boxEl);
+    return () => ro.disconnect();
+  }, [lab, boxEl]);
+  const box = lab ? setBoxEl : undefined;
   const layer = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   // The control that opened Full screen: the page's Full screen button, or the compact preview button. Both are
@@ -435,30 +483,63 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-text-size"] });
     return () => mo.disconnect();
   }, []);
-  const nodeW = NODE_W * textScale;
+  const baseW = narrow ? NARROW_NODE_W : NODE_W;
+  const margin = narrow ? NARROW_MARGIN : MARGIN;
+  const nodeW = baseW * textScale;
   const nodeH = NODE_H * textScale;
-  const down = item.direction === "down";
+  // A narrow card lays out a graph that sets no direction top to bottom; one that sets it keeps it.
+  const direction = item.direction ?? (narrow ? "down" : undefined);
+  const down = direction === "down";
   const hasLabels = item.edges?.some((edge) => edge.label);
   // Horizontal annotations need room in the node gap. Vertical annotations sit to the side of the edge.
-  const pitchX = (PITCH_X + (hasLabels && !down ? NODE_W / 2 : 0)) * textScale;
-  const pitchY = PITCH_Y * textScale;
+  const pitchX = ((narrow ? NARROW_PITCH_X : PITCH_X) + (hasLabels && !down ? baseW / 2 : 0)) * textScale;
+  const routed = lab && down;
+  const pitchY = (PITCH_Y + (routed && hasLabels ? ROUTE_LABEL_ROOM : 0)) * textScale;
 
   // The layout follows from the nodes, edges and folds alone, so a redraw that changes only states keeps every node
   // in place (spec/fixtures/graph-layout/README.md).
   const laid = useMemo(
     () => layOutGraph(
-      { nodes: item.nodes ?? [], edges: item.edges, layout: item.layout, direction: item.direction },
+      { nodes: item.nodes ?? [], edges: item.edges, layout: item.layout, direction },
       [...folds],
       still ? { groupByTitle: true } : { maxLeafRows: 6, groupByTitle: true },
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- still is the only reading of `full`/`compact` this takes
-    [item.nodes, item.edges, item.layout, item.direction, folds, still],
+    [item.nodes, item.edges, item.layout, direction, folds, still],
   );
   const byId = useMemo(() => Object.fromEntries((item.nodes ?? []).map((n) => [n.id, n])), [item.nodes]);
   const edgesByKey = useMemo(() => new Map(item.edges?.map((edge) => [edgeKey(edge.from, edge.to), edge])), [item.edges]);
   const foldGap = down ? pitchY - nodeH : pitchX - nodeW;
-  const lw = (laid.size[0] - 1) * pitchX + nodeW + 2 * MARGIN;
-  const lh = (laid.size[1] - 1) * pitchY + nodeH + 2 * MARGIN;
+  const baseLh = (laid.size[1] - 1) * pitchY + nodeH + 2 * margin;
+  // The lab's top-to-bottom lines and labels (lib/graph-route.ts): lanes outside the nodes may widen (and, under the last
+  // row, lengthen) the layer and move every node right by `shift`.
+  const route = useMemo(() => {
+    if (!routed) return null;
+    const boxes: Record<string, Box> = {};
+    const depth: Record<string, number> = {};
+    const folded: Record<string, [number, number]> = {};
+    const foldScale = Math.min(MAX_FOLD_SCALE, Math.max(1, (foldGap - FOLD_CLEARANCE) / FOLD_SIZE));
+    for (const id of laid.order) {
+      const p = laid.at[id];
+      if (!p) continue;
+      boxes[id] = { x: p[0] * pitchX + margin, y: p[1] * pitchY + margin, w: nodeW, h: nodeH };
+      depth[id] = p[1];
+      const hidden = laid.folds[id];
+      if (!still && hidden !== undefined && !stepAncestors.has(id)) {
+        const w = folds.has(id) && hidden >= 100 ? Math.max(FOLD_SIZE, 14 + String(hidden).length * 7) : FOLD_SIZE;
+        folded[id] = [w * foldScale, FOLD_SIZE * foldScale];
+      }
+    }
+    return routeGraph({
+      boxes, depth, edges: laid.edges, folds: folded, gap: foldGap,
+      labels: Object.fromEntries(laid.edges.map(([f, to]) => [`${f} ${to}`, edgesByKey.get(edgeKey(f, to))?.label])),
+      width: (laid.size[0] - 1) * pitchX + nodeW + 2 * margin, height: baseLh,
+      fontPx: LABEL_FONT * textScale, labelH: LABEL_H * textScale, labelMax: nodeW,
+    });
+  }, [routed, laid, pitchX, pitchY, margin, nodeW, nodeH, foldGap, baseLh, still, stepAncestors, folds, edgesByKey, textScale]);
+  const shift = route?.shift ?? 0;
+  const lw = route?.width ?? (laid.size[0] - 1) * pitchX + nodeW + 2 * margin;
+  const lh = route?.height ?? baseLh;
 
   // The parent each node is read "under": the first edge that names it as a child, in the view's order.
   const parentTitle = useMemo(() => {
@@ -470,8 +551,8 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
   /** The node's place in the layer: slots × the web's pitch, plus the layer's margin. */
   const at = useCallback((id: string): [number, number] => {
     const p = laid.at[id];
-    return p ? [p[0] * pitchX + MARGIN, p[1] * pitchY + MARGIN] : [0, 0];
-  }, [laid, pitchX, pitchY]);
+    return p ? [p[0] * pitchX + margin + shift, p[1] * pitchY + margin] : [0, 0];
+  }, [laid, pitchX, pitchY, margin, shift]);
   const sel = item.selected && Object.hasOwn(laid.at, item.selected) ? item.selected : undefined;
 
   // ── the control room: the outline, the in-place inspector and the timeline (a page or Full screen, never still) ──
@@ -637,6 +718,12 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
       const { w, h } = size();
       if (!w || !h) return;
       const fit = Math.min((w - 2 * INSET) / lw, (h - 2 * INSET) / lh);
+      // the graph-card lab on a narrow screen: the whole shape when it stays readable, centred, never pinned to a node
+      if (narrow && fit >= NARROW_FIT_FLOOR) {
+        const zoom = Math.min(fit, 1);
+        apply({ x: (w - lw * zoom) / 2, y: (h - lh * zoom) / 2, zoom });
+        return;
+      }
       const zoom = fit < 0.65 ? clamp(Math.max(fit, 0.75), MIN_ZOOM, MAX_ZOOM) : clamp(fit, 0.5, 1);
       const focusId = sel ?? (fit < 0.65
         ? laid.order.find((id) => {
@@ -651,7 +738,7 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
             return { x: w / 2 - (sx + nodeW / 2) * zoom, y: h / 2 - (sy + nodeH / 2) * zoom };
           })()
         : (() => {
-            const [rx, ry] = laid.order.length ? at(laid.order[0]) : [MARGIN, MARGIN];
+            const [rx, ry] = laid.order.length ? at(laid.order[0]) : [margin, margin];
             return { x: INSET - rx * zoom, y: INSET - ry * zoom };
           })();
       apply(clampPan({ ...origin, zoom }));
@@ -663,7 +750,8 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
     const fit = (floor = MIN_ZOOM) => {
       const { w, h } = size();
       if (!w || !h) return;
-      const zoom = clamp(Math.min((w - 2 * INSET) / lw, (h - 2 * INSET) / lh), floor, 1);
+      const inset = narrow && still ? NARROW_INSET : INSET;
+      const zoom = clamp(Math.min((w - 2 * inset) / lw, (h - 2 * inset) / lh), floor, 1);
       if (!still) moved.current = true;
       apply({ x: (w - lw * zoom) / 2, y: (h - lh * zoom) / 2, zoom });
     };
@@ -808,7 +896,7 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
     };
     // laid changes when the view is drawn again or a fold is toggled; the person's view survives it in `view`.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- readStore closes over keyed/scoped only through the store's own id
-  }, [laid, still, full, storeKey, keyed, at, sel, byId, nodeW, nodeH, lw, lh, foldGap]);
+  }, [laid, still, full, storeKey, keyed, at, sel, byId, nodeW, nodeH, lw, lh, foldGap, narrow]);
 
   // A node the keyboard focuses is panned into view. It does not count as the person moving the canvas (an untouched
   // key still re-fits), but the shift itself is kept: without it, the next redraw of an untouched key would take the
@@ -898,6 +986,7 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
             selected={id === activeSelectedId}
             highlighted={stepNodes.has(id)}
             fade={fadeOf(id)}
+            wrap={lab}
             fold={needsFold ? <FoldControl id={id} w={nodeW} h={nodeH} gap={foldGap} down={down} folded={folded} hidden={hidden} onToggle={toggle} /> : undefined}
           />
         );
@@ -905,7 +994,7 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
     </div>
   );
 
-  const edgeDrawing = laid.edges.map(([from, to]) => {
+  const edgeDrawing = laid.edges.map(([from, to], i) => {
     const key = edgeKey(from, to);
     const edge = edgesByKey.get(key);
     const [fx, fy] = at(from);
@@ -914,14 +1003,24 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
       ? [fx + nodeW / 2, fy + nodeH, tx + nodeW / 2, ty]
       : [fx + nodeW, fy + nodeH / 2, tx, ty + nodeH / 2];
     const k = Math.max(24, down ? (ey - sy) / 2 : (ex - sx) / 2);
-    const path = down ? `M${sx} ${sy} C${sx} ${sy + k}, ${ex} ${ey - k}, ${ex} ${ey}` : `M${sx} ${sy} C${sx + k} ${sy}, ${ex - k} ${ey}, ${ex} ${ey}`;
+    const path = route ? route.edges[i].d : down ? `M${sx} ${sy} C${sx} ${sy + k}, ${ex} ${ey - k}, ${ex} ${ey}` : `M${sx} ${sy} C${sx + k} ${sy}, ${ex - k} ${ey}, ${ex} ${ey}`;
     return { key, edge, from, to, path, x: (sx + ex) / 2, y: (sy + ey) / 2 };
   });
   const annotated = Boolean(stepCount || item.edges?.some((edge) => edge.label || edge.tone));
   const edgeLayer = (
     <svg aria-hidden className="absolute top-0 left-0 text-ink-3" width={lw} height={lh} viewBox={`0 0 ${lw} ${lh}`}>
+      {lab && (
+        <defs>
+          {ARROW_FILLS.map(([name, fill]) => (
+            <marker key={name} id={arrowBase + name} viewBox={`0 0 ${ARROW} ${ARROW}`} refX={ARROW} refY={ARROW / 2} markerWidth={ARROW} markerHeight={ARROW} markerUnits="userSpaceOnUse" orient="auto">
+              <path d={`M0 0L${ARROW} ${ARROW / 2}L0 ${ARROW}Z`} fill={fill} />
+            </marker>
+          ))}
+        </defs>
+      )}
       {edgeDrawing.map(({ key, edge, from, to, path }) => {
         const highlighted = stepEdges.has(key);
+        const tone = toneOf(edge?.tone);
         return (
           <path
             key={key}
@@ -929,9 +1028,10 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
             data-graph-step-edge={highlighted || undefined}
             d={path}
             fill="none"
-            stroke={EDGE_COLOR[toneOf(edge?.tone)] ?? (highlighted ? "var(--accent-ink)" : "currentColor")}
+            stroke={EDGE_COLOR[tone] ?? (highlighted ? "var(--accent-ink)" : "currentColor")}
             strokeWidth={highlighted ? 3 : 1}
             strokeDasharray={highlighted ? "6 3" : undefined}
+            markerEnd={lab ? `url(#${arrowBase}${EDGE_COLOR[tone] ? tone : highlighted ? "step" : "plain"})` : undefined}
           />
         );
       })}
@@ -946,7 +1046,10 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
       tabIndex={still ? -1 : 0}
       data-graph-stage=""
       className={cx(
-        "relative h-full w-full touch-none overflow-hidden overscroll-none select-none rounded-card focus-visible:outline-2 focus-visible:outline-accent",
+        // the lab's still preview lets a swipe that starts on it scroll the chat (no touch-none, and no overscroll-none,
+        // which would keep the swipe from chaining past this overflow-hidden box); everywhere else the canvas pans
+        "relative h-full w-full", !(lab && still) && "touch-none", "overflow-hidden", !(lab && still) && "overscroll-none",
+        "select-none rounded-card focus-visible:outline-2 focus-visible:outline-accent",
         !still && "cursor-grab active:cursor-grabbing",
       )}
     >
@@ -970,7 +1073,23 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
         })}
         {/* Keep annotations and selected edges readable over a group's fill. */}
         {annotated && edgeLayer}
-        {edgeDrawing.map(({ key, edge, from, to, x, y }) => edge?.label && (
+        {route && route.labels.map(({ from, to, text, box: spot, align }) => (
+          // the lab's label: on the spot the router found beside its own edge, one line, cut with an ellipsis when the
+          // spot is narrower than the text; with no spot at all it only reads out
+          <span
+            key={edgeKey(from, to)}
+            data-graph-edge-label={`${from} ${to}`}
+            data-graph-label-hidden={spot ? undefined : ""}
+            className={cx(
+              "pointer-events-none absolute truncate rounded-control bg-surface px-1 text-submeta text-ink-2",
+              align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left", !spot && "sr-only",
+            )}
+            style={spot ? { left: spot.x, top: spot.y, width: spot.w, height: spot.h, lineHeight: `${spot.h}px` } : undefined}
+          >
+            <span className="sr-only">{t("extensions-viewbody.graph_edge_between", { from: byId[from]?.title ?? from, to: byId[to]?.title ?? to })} </span>{text}
+          </span>
+        ))}
+        {!route && edgeDrawing.map(({ key, edge, from, to, x, y }) => edge?.label && (
           <span
             key={key}
             data-graph-edge-label={`${from} ${to}`}
@@ -1359,6 +1478,17 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
     </div>
   );
 
+  // The lab's narrow preview: tall enough to show the whole graph at the width it has (up to NARROW_MAX_SHARE of the
+  // window, never under the 200 px preview), so it opens readable instead of as a 200 px speck.
+  const previewH = (() => {
+    if (!narrow) return undefined;
+    const w = boxW - 32; // the preview's px-4
+    const most = Math.max(PREVIEW_H, Math.round((typeof window === "undefined" ? 800 : window.innerHeight) * NARROW_MAX_SHARE));
+    const zoom = Math.min(1, (w - 2 * NARROW_INSET) / lw, (most - 2 * NARROW_INSET) / lh);
+    return Math.round(clamp(lh * zoom + 2 * NARROW_INSET, PREVIEW_H, most));
+  })();
+  const previewSize = previewH ? { height: previewH } : undefined;
+
   if (readOnly) {
     return (
       <div className="px-4 py-3">
@@ -1370,9 +1500,9 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
     return (
       <>
         {/* the page keeps the card's height while the overlay is over it, so it does not jump when it closes */}
-        {compact && (
-          <div aria-hidden className="px-4 py-3">
-            <div className="graph-preview" />
+        {(compact || narrow) && (
+          <div ref={box} aria-hidden className="px-4 py-3" data-graph-narrow={narrow || undefined}>
+            <div className={previewH ? undefined : "graph-preview"} style={previewSize} />
           </div>
         )}
         {createPortal(
@@ -1394,9 +1524,9 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
       </>
     );
   }
-  if (compact) {
+  if (compact || narrow) {
     return (
-      <div className="px-4 py-3">
+      <div ref={box} className="px-4 py-3" data-graph-narrow={narrow || undefined}>
         {stepControls}
         <button
           type="button"
@@ -1404,12 +1534,14 @@ export function GraphCanvas({ item, compact, readOnly, busy, onPress, canPress }
           aria-label={t("extensions-viewbody.graph_full_screen")}
           title={t("extensions-viewbody.graph_full_screen")}
           onClick={() => setFull(true)}
-          className="graph-preview block w-full cursor-zoom-in overflow-hidden rounded-card"
+          // the narrow preview keeps the nodes' own start alignment (a button would centre their text)
+          className={cx(previewH ? "block text-left" : "graph-preview block", "w-full cursor-zoom-in overflow-hidden rounded-card")}
+          style={previewSize}
         >
           {canvas}
         </button>
       </div>
     );
   }
-  return room;
+  return lab ? <div ref={box} className="w-full">{room}</div> : room;
 }
