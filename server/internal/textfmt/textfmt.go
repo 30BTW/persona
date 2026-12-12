@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"net/url"
 	"path"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -130,7 +130,7 @@ func Short(id string) string {
 }
 
 // validWebURLText is the same bounded URL shape the Assistant uses to extract links from prose.
-var validWebURLText = regexp.MustCompile(`https?://[^\s<>()\[\]"'，。；、）]+`)
+var validWebURLText = lazyre.New(`https?://[^\s<>()\[\]"'，。；、）]+`)
 
 // ValidWebURL returns raw trimmed when it is a well-formed http(s) URL with a non-empty host; "" otherwise.
 func ValidWebURL(raw string) string {
