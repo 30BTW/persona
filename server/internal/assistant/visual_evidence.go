@@ -290,11 +290,6 @@ func (ve *visualEvidence) ToTodoView() *todoVisualEvidence {
 	return out
 }
 
-// validateVisualImagePathSyntax applies the shared visual-evidence path policy.
-func validateVisualImagePathSyntax(raw string) (string, error) {
-	return visualevidence.ValidateImagePathSyntax(raw)
-}
-
 // validateVisualEvidence validates and normalizes visual_evidence on task_review(needs_user).
 // Security-sensitive fields (URL schemes, img_key format, path traversal, closed enums) fail fast
 // with actionable errors; excess items beyond card budgets are capped cleanly and long strings are

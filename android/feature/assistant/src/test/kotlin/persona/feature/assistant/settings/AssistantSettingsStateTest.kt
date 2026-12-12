@@ -91,6 +91,7 @@ class AssistantSettingsStateTest {
                 promptContextDedup = update.promptContextDedup ?: config.promptContextDedup,
                 promptWorkerSlim = update.promptWorkerSlim ?: config.promptWorkerSlim,
                 scheduleConclusionRelay = update.scheduleConclusionRelay ?: config.scheduleConclusionRelay,
+                scheduleLauncherFallback = update.scheduleLauncherFallback ?: config.scheduleLauncherFallback,
                 interjectBackground = update.interjectBackground ?: config.interjectBackground,
             )
             return updateAnswer?.invoke(update) ?: config
@@ -994,7 +995,8 @@ class AssistantSettingsStateTest {
     @Test fun promptSlimWritesOnlyItsFieldConfirmsEchoAndRollsBackOnRefusal() = runTest {
         val api = FakeApi().apply {
             config = config.copy(manager = "assistant", orchestrationPolicy = OrchestrationPolicy.Guided,
-                promptRuntimeSlim = false, promptContextDedup = false, promptWorkerSlim = true, scheduleConclusionRelay = false)
+                promptRuntimeSlim = false, promptContextDedup = false, promptWorkerSlim = true, scheduleConclusionRelay = false,
+                scheduleLauncherFallback = false)
         }
         val state = AssistantSettingsState(api, Zone())
         state.load()
@@ -1002,6 +1004,10 @@ class AssistantSettingsStateTest {
         assertTrue(state.setPromptSlim(PromptSlimSwitch.ConclusionRelay, true))
         assertEquals(listOf(AssistantConfigUpdate(scheduleConclusionRelay = true)), api.updates)
         assertEquals(true, state.state.value.config?.scheduleConclusionRelay)
+        api.updates.clear()
+        assertTrue(state.setPromptSlim(PromptSlimSwitch.LauncherFallback, true))
+        assertEquals(listOf(AssistantConfigUpdate(scheduleLauncherFallback = true)), api.updates)
+        assertEquals(true, state.state.value.config?.scheduleLauncherFallback)
         api.updates.clear()
         assertTrue(state.setPromptSlim(PromptSlimSwitch.RuntimeSlim, true))
         assertEquals(listOf(AssistantConfigUpdate(promptRuntimeSlim = true)), api.updates)
@@ -1027,7 +1033,8 @@ class AssistantSettingsStateTest {
     @Test fun promptSlimIsReadOnlyWhereAutonomousTurnedItOnAndIgnoredOnAnOlderHub() = runTest {
         val api = FakeApi().apply {
             config = config.copy(manager = "assistant", orchestrationPolicy = OrchestrationPolicy.Autonomous,
-                promptRuntimeSlim = true, promptContextDedup = true, promptWorkerSlim = true, scheduleConclusionRelay = true)
+                promptRuntimeSlim = true, promptContextDedup = true, promptWorkerSlim = true, scheduleConclusionRelay = true,
+                scheduleLauncherFallback = true)
         }
         val state = AssistantSettingsState(api, Zone())
         state.load()

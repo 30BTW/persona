@@ -189,6 +189,8 @@
   "change_prompt_context_dedup": "减少助手上下文重复（{before} → {after}）。适用于督办消息及压缩后恢复。",
   "title_schedule_conclusion_relay": "定时任务结论转达主对话",
   "change_schedule_conclusion_relay": "定时任务结论转达主对话（{before} → {after}）。下一轮起生效。",
+  "title_schedule_launcher_fallback": "定时任务失败时换启动器重跑",
+  "change_schedule_launcher_fallback": "定时任务失败时换启动器重跑（{before} → {after}）。下一轮起生效。",
   "title_supervision_triage": "在早晚报里查看例行跟进",
   "change_supervision_triage": "「在早晚报里查看例行跟进」：{before} → {after}",
   "auto_supervision_mode_all": "全部",

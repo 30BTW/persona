@@ -62,6 +62,7 @@ type scheduleHost struct {
 
 var _ schedule.Host = scheduleHost{}
 var _ schedule.ConclusionRelayHost = scheduleHost{}
+var _ schedule.LauncherFallbackHost = scheduleHost{}
 
 func (h scheduleHost) AcceptLoaded() bool { return h.s.acceptLoaded() }
 
@@ -324,6 +325,22 @@ func (h scheduleHost) ScheduleConclusionRelay(ctx context.Context) (string, *boo
 
 func (h scheduleHost) ConversationLink(ctx context.Context, machine, sid string) (string, string) {
 	return h.s.openLink(ctx, machine, sid)
+}
+
+func (h scheduleHost) ScheduleLauncherFallback(ctx context.Context) (string, *bool) {
+	v, _ := h.s.settingsLastGood(ctx) // not settings: its hello would ask the nodes on every failed run
+	return v.OrchestrationPolicy, v.ScheduleLauncherFallback
+}
+
+func (h scheduleHost) FallbackLaunchers(ctx context.Context, tier, machine string) []assistantwire.ModelBinding {
+	return h.s.schedule().FallbackLaunchers(ctx, tier, machine)
+}
+
+func (h scheduleHost) EscalateScheduleFailure(ctx context.Context, machine, session, title, text string) {
+	a := inboxPostArgs{Title: title, Summary: text, Tier: TierAction, Reason: title}
+	if _, err := h.s.postToInbox(ctx, machine, session, a, time.Now()); err != nil {
+		h.s.logf("schedule escalation: Inbox row: %v", err)
+	}
 }
 
 func (h scheduleHost) ScheduleFailureTarget(ctx context.Context, t schedule.Task) (string, bool) {

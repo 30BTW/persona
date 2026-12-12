@@ -614,6 +614,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.CopyBool(&v.ApprovalPlainExplain, in.ApprovalPlainExplain),
 			settings.CopyBool(&v.PromptWorkerSlim, in.PromptWorkerSlim),
 			settings.CopyBool(&v.ScheduleConclusionRelay, in.ScheduleConclusionRelay),
+			settings.CopyBool(&v.ScheduleLauncherFallback, in.ScheduleLauncherFallback),
 			settings.CopyBool(&v.ApprovalMirrorMain, in.ApprovalMirrorMain),
 			settings.CopyBool(&v.ApprovalInlinePreview, in.ApprovalInlinePreview),
 		)

@@ -1441,15 +1441,6 @@ func reviewSupersededReason(verdict, reason, note, decisionReason string, checks
 	return ""
 }
 
-// updateSupervisionWithCloseGuarded applies the current-todo admission and the live-work close guard in one write
-// boundary. The investigation guard must run before either durable write; the close guard runs again before commit.
-func (s *Service) updateSupervisionWithCloseGuarded(ctx context.Context, id string, guard func(Todo) bool, change func(*Supervision) bool, closing *taskReviewClose) (Supervision, bool, error) {
-	if closing == nil {
-		return s.updateSupervisionGuarded(ctx, id, guard, change)
-	}
-	return s.updateSupervisionWithCloseBody(ctx, id, guard, change, closing)
-}
-
 // reviewDoneTodo closes todo id after its review (done_by review or cancelled, with reason); false when it was done already. An
 // accepted task's outcome is recorded, as when it closes by itself or the user closes it (todo_outcome.go, #2820); a
 // cancelled one came to nothing and records none.

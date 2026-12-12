@@ -239,6 +239,8 @@
     <string name="assistant_settings_prompt_worker_slim_hint">新启动的任务收到更短的执行指引。</string>
     <string name="assistant_settings_schedule_conclusion_relay">定时任务结论转达主对话</string>
     <string name="assistant_settings_schedule_conclusion_relay_hint">每次定时任务跑完（或失败）后，把结论作为一条不唤醒的消息放进主对话。没有可报告内容的运行不转达。</string>
+    <string name="assistant_settings_schedule_launcher_fallback">定时任务失败时换启动器重跑</string>
+    <string name="assistant_settings_schedule_launcher_fallback_hint">定时任务撞到用量上限或启动不了时，按角色的备选顺序换下一个启动器重跑一次。重跑也失败或连续失败两次时，告诉主对话并放进收件箱。</string>
     <string name="assistant_settings_prompt_slim_with_autonomous">已随全托管开启</string>
     <string name="assistant_settings_prompt_slim_unconfirmed">助手未确认提示词选项的更改。请重新加载后再试。</string>
     <string name="assistant_settings_autonomous_confirm_title">开启全托管模式？</string>

@@ -239,6 +239,8 @@
     <string name="assistant_settings_prompt_worker_slim_hint">新しく開始したタスクには短い指示が届きます。</string>
     <string name="assistant_settings_schedule_conclusion_relay">定期タスクの結果を伝える</string>
     <string name="assistant_settings_schedule_conclusion_relay_hint">定期タスクの結果（失敗も含む）を、返信を始めない静かなメモとしてメインチャットに残します。報告することがない実行は伝えません。</string>
+    <string name="assistant_settings_schedule_launcher_fallback">定期タスクは別の起動方法で再実行</string>
+    <string name="assistant_settings_schedule_launcher_fallback_hint">定期タスクが使用上限に達したり起動できなかったりしたら、ロールの次の起動方法でもう一度だけ実行します。それも失敗したとき、または 2 回続けて失敗したときは、メインチャットと受信トレイでお知らせします。</string>
     <string name="assistant_settings_prompt_slim_with_autonomous">全自動で有効</string>
     <string name="assistant_settings_prompt_slim_unconfirmed">プロンプト設定の変更を確認できませんでした。再読み込みしてからもう一度お試しください。</string>
     <string name="assistant_settings_autonomous_confirm_title">全自動モードを有効にしますか？</string>

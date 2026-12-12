@@ -69,7 +69,7 @@ class OrchestrationPolicyShotsTest {
         var notice by mutableStateOf<String?>(null)
         // Saved values as a Conservative hub reports them; a hub from #29028 on reports all three on under Autonomous.
         val stored = mapOf(PromptSlimSwitch.RuntimeSlim to false, PromptSlimSwitch.ContextDedup to true, PromptSlimSwitch.WorkerSlim to false,
-            PromptSlimSwitch.ConclusionRelay to false)
+            PromptSlimSwitch.ConclusionRelay to false, PromptSlimSwitch.LauncherFallback to false)
         rule.setContent {
             val configuration = Configuration(LocalConfiguration.current).apply {
                 uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or

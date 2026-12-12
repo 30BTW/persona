@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -243,5 +245,20 @@ func TestInboxPostEveryKeepsTheWholeReply(t *testing.T) {
 	h.s.inbox.mu.Unlock()
 	if len(got) != 1 || got[0].Body != reply || strings.Contains(got[0].Summary, "**") || !strings.HasPrefix(got[0].Summary, "早报 · 周一 结论：上午一节辅导课。 今天的课 辅导课") {
 		t.Fatalf("rows: %+v", got)
+	}
+}
+
+// The launcher fallback (#30414) through the production scheduleHost: on under Full autonomy with nothing stored, and
+// an escalated failure is a "Needs you" Inbox row.
+func TestScheduleLauncherFallbackHost(t *testing.T) {
+	h, ctx := postHub(t), context.Background()
+	host := scheduleHost{s: h.Service}
+	setSettings(t, h.Service, func(v *Settings) { v.OrchestrationPolicy = settings.OrchestrationAutonomous })
+	if !autonomy.ScheduleLauncherFallbackSetting(host.ScheduleLauncherFallback(ctx)) {
+		t.Fatal("Full autonomy should turn the fallback on")
+	}
+	host.EscalateScheduleFailure(ctx, "m1", "s1", "CI needs a look", "It failed twice in a row.")
+	if items := postItems(h); len(items) != 1 || items[0].Tier != TierAction || !strings.HasPrefix(items[0].Context, "CI needs a look") {
+		t.Fatalf("rows %+v", items)
 	}
 }

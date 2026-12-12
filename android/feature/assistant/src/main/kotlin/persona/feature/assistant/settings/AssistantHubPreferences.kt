@@ -248,7 +248,8 @@ internal fun AssistantOrchestrationPolicyCard(
 
 /**
  * The three prompt slimming switches under the orchestration card, and the switches of the same form beside them
- * (scheduled conclusions in the main conversation, #30415), each a separate hub setting.
+ * (scheduled conclusions in the main conversation, #30415; a launcher fallback for scheduled runs, #30414), each a
+ * separate hub setting.
  */
 internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: Int) {
     RuntimeSlim("assistant-prompt-runtime-slim", R.string.assistant_settings_prompt_runtime_slim, R.string.assistant_settings_prompt_runtime_slim_hint),
@@ -258,6 +259,11 @@ internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: 
         "assistant-schedule-conclusion-relay",
         R.string.assistant_settings_schedule_conclusion_relay,
         R.string.assistant_settings_schedule_conclusion_relay_hint,
+    ),
+    LauncherFallback(
+        "assistant-schedule-launcher-fallback",
+        R.string.assistant_settings_schedule_launcher_fallback,
+        R.string.assistant_settings_schedule_launcher_fallback_hint,
     );
 
     /** The value the hub reported, or null on an older hub (the row is hidden). */
@@ -266,6 +272,7 @@ internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: 
         ContextDedup -> config.promptContextDedup
         WorkerSlim -> config.promptWorkerSlim
         ConclusionRelay -> config.scheduleConclusionRelay
+        LauncherFallback -> config.scheduleLauncherFallback
     }
 
     /** A sparse update that writes only this switch. */
@@ -274,6 +281,7 @@ internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: 
         ContextDedup -> AssistantConfigUpdate(promptContextDedup = on)
         WorkerSlim -> AssistantConfigUpdate(promptWorkerSlim = on)
         ConclusionRelay -> AssistantConfigUpdate(scheduleConclusionRelay = on)
+        LauncherFallback -> AssistantConfigUpdate(scheduleLauncherFallback = on)
     }
 
     fun with(config: AssistantConfig, on: Boolean?): AssistantConfig = when (this) {
@@ -281,6 +289,7 @@ internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: 
         ContextDedup -> config.copy(promptContextDedup = on)
         WorkerSlim -> config.copy(promptWorkerSlim = on)
         ConclusionRelay -> config.copy(scheduleConclusionRelay = on)
+        LauncherFallback -> config.copy(scheduleLauncherFallback = on)
     }
 }
 

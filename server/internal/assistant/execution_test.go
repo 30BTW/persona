@@ -18,32 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// testDecl is a hub with one gateway channel served over Messages (native) and Responses (an experimental bridge for
-// m-exp), run by Claude Code and Codex through two aliases, on m1 (in scope, everything ready) and m2 (out of scope).
-func testDecl() models.ExecDecl {
-	d := models.ExecDecl{Runtimes: models.MergeRuntimeCaps(models.BuiltinRuntimeCaps(), nil), Channels: map[string]proto.ChannelSupply{},
-		Machines: map[string]proto.MachineReadiness{}}
-	d.Channels["gw"] = proto.ChannelSupply{Name: "gw", Kind: proto.ChannelManaged,
-		Endpoints: []proto.WireProtocol{proto.ProtocolAnthropicMessages, proto.ProtocolOpenAIResponses},
-		Models: []proto.ChannelModel{
-			{Canonical: "m1", Efforts: []string{"low", "high"}, Edges: []proto.ChannelEdge{
-				{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeNative},
-				{Protocol: proto.ProtocolOpenAIResponses, Tier: proto.EdgeBridgedStable}}},
-			{Canonical: "m-exp", Edges: []proto.ChannelEdge{
-				{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeNative},
-				{Protocol: proto.ProtocolOpenAIResponses, Tier: proto.EdgeBridgedExperimental, Warnings: []string{"tool calls may be dropped"}}}},
-		}}
-	d.Machines["m1"] = proto.MachineReadiness{Machine: "m1", Online: true, Known: true, Runtimes: []string{"claude", "codex"},
-		Channels: []string{"gw"}}
-	d.Machines["m2"] = proto.MachineReadiness{Machine: "m2", Online: true, Known: true, Runtimes: []string{"claude"}}
-	d.Aliases = []models.ExecAlias{
-		{Name: "gw-claude", Spec: proto.ExecutionSpec{Runtime: "claude", Channel: "gw"}},
-		{Name: "gw-codex", Spec: proto.ExecutionSpec{Runtime: "codex", Channel: "gw"}},
-	}
-	d.Channels = models.RunnableRuntimes(d.Channels, d.Runtimes)
-	return d
-}
-
 func reasonCodes(v models.ExecVerdict) []proto.CombinationReasonCode {
 	var out []proto.CombinationReasonCode
 	for _, r := range v.Reasons {

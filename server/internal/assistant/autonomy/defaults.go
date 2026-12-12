@@ -61,6 +61,12 @@ func ScheduleConclusionRelaySetting(policy string, saved *bool) bool {
 	return PromptSlimSetting(policy, saved)
 }
 
+// ScheduleLauncherFallbackSetting is the effective value of assistant.schedule_launcher_fallback (#30414), off by
+// default: on when the owner turned it on, and always on under autonomous, in PromptSlimSetting's form.
+func ScheduleLauncherFallbackSetting(policy string, saved *bool) bool {
+	return PromptSlimSetting(policy, saved)
+}
+
 // PromptDirectSetting is the effective value of assistant.prompt_direct, the direct prompt profile of the main
 // conversation: only under autonomous, and there on unless the owner stored false (the saved value wins, as for the
 // autonomous defaults above). Under guided it is off whatever is stored, so guided stays byte for byte the standard

@@ -637,9 +637,14 @@ type taskRunModel struct {
 
 // taskRunSnapshot pairs the task's directory/computer with its model record under the writers' lock order. A task
 // on a tier resolves it after the locks are released: a tier with several candidates asks the computer which one can
-// start (tier_pick.go), and the tier's pick stands as the run's own choice.
-func (c *Component) taskRunSnapshot(ctx context.Context, t Task) (Task, taskRunModel, error) {
+// start (tier_pick.go), and the tier's pick stands as the run's own choice. A launcher fallback rerun passes the
+// launcher it starts on instead.
+func (c *Component) taskRunSnapshot(ctx context.Context, t Task, fallback *assistantwire.ModelBinding) (Task, taskRunModel, error) {
 	t, model, err := c.taskRecordSnapshot(ctx, t)
+	if fallback != nil {
+		// A launcher fallback rerun starts on the launcher it was given (schedule_launcher_fallback.go).
+		return t, taskRunModel{effective: *fallback, override: *fallback}, err
+	}
 	if err != nil || t.Tier == "" {
 		return t, model, err
 	}

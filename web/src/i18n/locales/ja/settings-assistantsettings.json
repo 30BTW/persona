@@ -345,6 +345,8 @@
   "prompt_context_dedup_hint": "同じタスクのフォローアップをまとめ、圧縮後の復元で「自分について」を繰り返しません。",
   "schedule_conclusion_relay": "定期タスクの結果を伝える",
   "schedule_conclusion_relay_hint": "定期タスクの結果（失敗も含む）を、返信を始めない静かなメモとしてメインチャットに残します。報告することがない実行は伝えません。",
+  "schedule_launcher_fallback": "定期タスクは別の起動方法で再実行",
+  "schedule_launcher_fallback_hint": "定期タスクが使用上限に達したり起動できなかったりしたら、ロールの次の起動方法でもう一度だけ実行します。それも失敗したとき、または 2 回続けて失敗したときは、メインチャットと受信トレイでお知らせします。",
   "prompt_worker_slim": "簡潔なタスク実行指示",
   "prompt_worker_slim_hint": "新しく開始したタスクには担当に合わせた短い指示が届きます。",
   "prompt_slim_with_autonomous": "「まとめて任せる」で有効",

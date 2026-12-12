@@ -189,6 +189,8 @@
   "change_prompt_context_dedup": "アシスタントのコンテキストの重複を減らします（{before} → {after}）。タスクのフォローアップと圧縮後の復元に適用されます。",
   "title_schedule_conclusion_relay": "定期タスクの結論をメイン会話に伝える",
   "change_schedule_conclusion_relay": "定期タスクの結論をメイン会話に伝えます（{before} → {after}）。次の実行から適用されます。",
+  "title_schedule_launcher_fallback": "定期タスクが動かないときは起動方法を切り替える",
+  "change_schedule_launcher_fallback": "定期タスクが動かないときは起動方法を切り替えます（{before} → {after}）。次の実行から適用されます。",
   "title_supervision_triage": "定期フォローアップをブリーフィングで確認",
   "change_supervision_triage": "「定期フォローアップをブリーフィングで確認」：{before} → {after}",
   "auto_supervision_mode_all": "すべて",

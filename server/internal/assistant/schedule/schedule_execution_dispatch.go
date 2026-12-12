@@ -160,7 +160,9 @@ func (c *Component) failTaskRun(ctx context.Context, t Task, run ScheduleRun, er
 			c.SettleFailureNoticeFailure(ctx, t, run, run.Error, streak)
 		}
 		c.oneOffNotStarted(ctx, t, run, err)
-		c.relayConclusion(ctx, t, run, run.MachineID, proto.Session{}, run.Error)
+		if reran, escalated := c.fallBackOrEscalate(ctx, t, run, run.MachineID, run.Error, true); !reran && !escalated {
+			c.relayConclusion(ctx, t, run, run.MachineID, proto.Session{}, run.Error)
+		}
 	}
 	return proto.Session{}, err
 }

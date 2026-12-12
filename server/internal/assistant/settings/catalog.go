@@ -31,6 +31,9 @@ const (
 	CrossSpaceBorrowKey = "assistant.cross_space_borrow_enabled"
 	// ScheduleConclusionRelayKey puts a scheduled run's conclusion into the main conversation as a quiet message (#30415).
 	ScheduleConclusionRelayKey = "assistant.schedule_conclusion_relay"
+	// ScheduleLauncherFallbackKey reruns a scheduled run once on the role's next launcher when it hits a usage limit
+	// or fails to start, and escalates repeated failures (#30414).
+	ScheduleLauncherFallbackKey = "assistant.schedule_launcher_fallback"
 )
 
 // promptSlimTierNote ends the catalog entry of each prompt-slimming switch (autonomy.PromptSlimSetting).
@@ -665,6 +668,14 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"Applies from the next run" + promptSlimTierNote,
 			Value: "true or false",
 		},
+		ScheduleLauncherFallbackKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_schedule_launcher_fallback"),
+			About: "off by default. On reruns a scheduled run that hit its usage limit or failed to start once, at once, on " +
+				"the next launcher of its role (the task's tier, else the default collaboration role) in a new conversation " +
+				"for that round only. When that rerun fails too, or a task fails twice in a row, the main conversation gets a " +
+				"quiet message that does not wake it and the Inbox a row. Applies from the next run" + promptSlimTierNote,
+			Value: "true or false",
+		},
 		"assistant.auto_supervision_messages": {
 			Title: "Automatic supervision messages",
 			About: "older on/off form of assistant.auto_supervision_mode: reads true unless the mode is off; true sets the mode " +
@@ -1090,6 +1101,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.supervision_triage":                  "title_supervision_triage",
 	PromptContextDedupKey:                           "title_prompt_context_dedup",
 	ScheduleConclusionRelayKey:                      "title_schedule_conclusion_relay",
+	ScheduleLauncherFallbackKey:                     "title_schedule_launcher_fallback",
 	"assistant.approval_plain_explain":              "title_approval_plain_explain",
 	"assistant.cross_space_borrow_enabled":          "title_cross_space_borrow",
 	PromptWorkerSlimKey:                             "title_prompt_worker_slim",

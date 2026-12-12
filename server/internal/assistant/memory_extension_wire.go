@@ -75,12 +75,6 @@ func memoryExtensionBatchOfReported(pages []wire.MemoryEntriesResult) (memoryExt
 	return b, drops
 }
 
-// memoryExtensionEntryOf maps a validated wire entry, keeping its trimmed text and normalized subject tags.
-func memoryExtensionEntryOf(w wire.MemoryEntry) (memoryExtensionEntry, bool) {
-	e, ok, _ := memoryExtensionEntryOfReported(w)
-	return e, ok
-}
-
 func memoryExtensionEntryOfReported(w wire.MemoryEntry) (memoryExtensionEntry, bool, map[string]int) {
 	where, who, when, ok, drops := memoryapp.ValidateReported(w)
 	if !ok {

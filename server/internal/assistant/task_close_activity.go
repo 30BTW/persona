@@ -203,11 +203,6 @@ func (s *Service) taskCloseSnapshotErrorExcept(t Todo, now time.Time, exempt tas
 	return s.taskCloseActivitySnapshotErrorExcept(t, now, exempt)
 }
 
-// taskCloseActivitySnapshotError is safe inside a database transaction: cache reads only, with no storage lock or I/O.
-func (s *Service) taskCloseActivitySnapshotError(t Todo, now time.Time) error {
-	return s.taskCloseActivitySnapshotErrorExcept(t, now, taskCloseExempt{})
-}
-
 func (s *Service) taskCloseActivitySnapshotErrorExcept(t Todo, now time.Time, exempt taskCloseExempt) error {
 	if t.DoneAt != nil {
 		return nil
