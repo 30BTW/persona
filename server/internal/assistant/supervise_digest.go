@@ -1656,7 +1656,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		dctx, cancel := context.WithTimeout(ctx, deliveryverify.DigestBudget())
 		report := ensureDeliveryEvidence(dctx, s, t, binding, extra, primary)
 		cancel()
-		e.DeliveryEvidence = deliveryverify.RenderSummaryPtr(report)
+		e.DeliveryEvidence = deliveryverify.RenderSummary(report, string(s.botLang(ctx)))
 	}
 	if g.Kind == sigUnjudged || g.Kind == sigOutageRecovery {
 		work, err := time.Parse(time.RFC3339Nano, g.Key)

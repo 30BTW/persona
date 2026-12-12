@@ -21,6 +21,15 @@ for the owner's native language name (`English`, `日本語`, empty for zh-Hans)
 pattern where the caller already uses it. Instruction-only language hints and fully translated templates are both
 supported; a hint alone is not evidence that user-visible injected instructions have been translated.
 
+### Supervision delivery evidence
+
+For review and done-report signals, the digest passes the current bot locale to
+`assistant/delivery_evidence.md` (#30554). The same block goes to Assistant and worker supervision.
+Localize the explanation from each check's reason when rendering the prompt. Keep the stored report in its
+original form for other readers. Empty language preserves the English text. Verifier summaries, diagnostics,
+sources and output remain quoted, single-line data. The caller goldens live in
+`server/internal/assistant/deliveryverify/testdata/`.
+
 ### Strength workout reports
 
 Strength workout reports (#14713) carry `WorkoutReport.Language` from the owner at execution time and an optional
