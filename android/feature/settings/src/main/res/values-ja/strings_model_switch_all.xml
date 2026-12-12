@@ -41,4 +41,44 @@
     <plurals name="settings_switch_all_skipped">
         <item quantity="other">%1$d 件はそのまま</item>
     </plurals>
+    <string name="settings_switch_all_directions_title">ディレクションリードのモデル固定</string>
+    <string name="settings_switch_all_directions_desc">固定すると、リードの会話と起動する Agent がこのモデルを使い、一括切り替えではスキップされます。</string>
+    <string name="settings_switch_all_directions_empty">ディレクションリードはまだありません。</string>
+    <string name="settings_switch_all_direction_follows">グローバル標準に従う</string>
+    <string name="settings_switch_all_direction_pin">固定</string>
+    <string name="settings_switch_all_direction_edit">編集</string>
+    <string name="settings_switch_all_direction_unpin">グローバル標準に戻す</string>
+    <string name="settings_switch_all_direction_save">保存</string>
+    <string name="settings_switch_all_direction_cancel">キャンセル</string>
+    <string name="settings_switch_all_direction_source">固定先のソース</string>
+    <string name="settings_switch_all_direction_launchers_only">ディレクションに固定できるのは Agent ランチャーだけです。</string>
+    <string name="settings_switch_all_direction_pin_saved">「%1$s」を %2$s に固定しました</string>
+    <string name="settings_switch_all_direction_pin_cleared">「%1$s」をグローバル標準に戻しました</string>
+    <string name="settings_switch_all_pinned_badge">固定・スキップ</string>
+    <plurals name="settings_switch_all_pinned_directions">
+        <item quantity="other">固定したディレクション %1$d 件</item>
+    </plurals>
+    <plurals name="settings_switch_all_pinned_conversations">
+        <item quantity="other">固定した会話 %1$d 件</item>
+    </plurals>
+    <string name="settings_switch_all_will_skip_both">固定したディレクション %1$d 件と会話 %2$d 件をスキップします</string>
+    <plurals name="settings_switch_all_will_skip_directions">
+        <item quantity="other">固定したディレクション %1$d 件をスキップします</item>
+    </plurals>
+    <plurals name="settings_switch_all_will_skip_conversations">
+        <item quantity="other">固定した会話 %1$d 件をスキップします</item>
+    </plurals>
+    <plurals name="settings_switch_all_pinned_skipped">
+        <item quantity="other">固定のためスキップ（%1$d）</item>
+    </plurals>
+    <string name="settings_switch_all_quota_left">残り %1$d%%</string>
+    <string name="settings_switch_all_role_main">メインの会話</string>
+    <string name="settings_switch_all_role_supervisor">監督</string>
+    <string name="settings_switch_all_picked_at">%1$sにモデルを設定</string>
+    <string name="settings_switch_all_launcher_change">次のターンでランチャーを変更</string>
+    <string name="settings_switch_all_other_engine">次のメッセージで引き継ぎ</string>
+    <string name="settings_switch_all_across_title">既定が別の種類の Agent に変わっても従う</string>
+    <string name="settings_switch_all_across_hint">既定が別の種類の Agent（Claude Code から Codex など）に変わったとき、メインの会話と既定に従う監督は次のメッセージで引き継がれます。オフのときは元の Agent のままです。</string>
+    <string name="settings_switch_all_across_needs_segments">会話のセグメントが必要ですが、このサーバーではオフになっています。オンにするまで会話は元の Agent のままです。</string>
+    <string name="settings_switch_all_across_save_failed">保存できませんでした：%1$s</string>
 </resources>

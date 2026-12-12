@@ -23,6 +23,8 @@ import persona.core.contracts.api.launcherExplicitModel
 object PersonaModelPanel {
     /** The hub keeps a Persona chat's pick (`PUT` / `DELETE …/conversations/{id}/model`). */
     const val MODEL_PICK = "assistant_model_pick"
+    /** The hub can pin a chat's pick so Switch all models never makes it follow the defaults (`PUT …/model {"pinned"}`). */
+    const val PICK_PIN = "assistant_model_pick_pin"
     /** The hub takes a model id typed by hand for a Persona chat. */
     const val TYPED_MODELS = "typed_models"
     /** The hub supports explicit cross-engine / runtime conversation switching (`…/segments` and `…/switch`). */

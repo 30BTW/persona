@@ -286,5 +286,15 @@
   "switch_all_will_skip_conversations": "Pinned conversations to skip: {count}",
   "switch_all_will_skip_both": "Pinned to skip — directions: {directions}, conversations: {conversations}",
   "switch_all_pinned_skipped": "Pinned, skipped ({count})",
-  "switch_all_pinned_badge": "Pinned, skipped"
+  "switch_all_pinned_badge": "Pinned, skipped",
+  "switch_all_quota_left": "{percent}% left",
+  "switch_all_conversations_detail": "Conversations that will follow the defaults ({count})",
+  "switch_all_role_main": "Main conversation",
+  "switch_all_role_supervisor": "Supervisor",
+  "switch_all_picked_at": "Model set {time}",
+  "switch_all_launcher_change": "New launcher next turn",
+  "switch_all_other_engine": "Hands off next message",
+  "switch_all_across_title": "Follow the defaults to another kind of agent",
+  "switch_all_across_hint": "When the defaults move to another kind of agent (Claude Code to Codex, say), the main conversation and the supervisors that follow them are handed off on their next message. Off: they stay on their agent.",
+  "switch_all_across_needs_segments": "Needs conversation segments, which are off on this server. Until they are on, conversations stay on their agent."
 }

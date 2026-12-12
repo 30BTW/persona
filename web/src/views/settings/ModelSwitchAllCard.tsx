@@ -5,8 +5,13 @@ import { useEffect, useMemo, useState } from "react";
 import { formatNumber, t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
 import { restoreModelOverrides } from "../../lib/model-config-execution";
-import { conversationPicks, deleteDirectionPin, directionPins, modelSwitchSources, pinnedCounts, putDirectionPin, switchAllModels } from "../../lib/model-switch-all";
+import {
+  conversationPicks, deleteDirectionPin, directionPins, followAcrossAgents, modelSwitchSources, pinnedCounts, putDirectionPin, setFollowAcrossAgents,
+  switchAllModels, type FollowAcrossAgents,
+} from "../../lib/model-switch-all";
+import { exactTime, relativeTime } from "../../lib/relative-time";
 import type {
+  ModelConversationPick,
   ModelConversationPicks,
   ModelDirectionLead,
   ModelDirectionPin,
@@ -17,7 +22,7 @@ import type {
   ModelSwitchSkipped,
   ModelSwitchSource,
 } from "../../lib/model-switch-all-wire";
-import { Button, toast } from "../../ui/atoms";
+import { Button, Switch, toast } from "../../ui/atoms";
 import { DisclosureSection } from "../../ui/DisclosureSection";
 import { pickerInputClass } from "./ModelBindingPickers";
 
@@ -38,6 +43,16 @@ interface PinDraft {
   name: string;
   provider: string;
   model: string;
+}
+
+/** What the list says about a source besides its name: its health when not ok, and the quota it has left. */
+export function sourceStatus(s: Pick<ModelSwitchSource, "health" | "health_note" | "quota_left_percent">): string {
+  const parts: string[] = [];
+  if (s.health !== "ok") parts.push(s.health_note || t(`settings-modelconfiguration.switch_all_health_${s.health}`));
+  if (typeof s.quota_left_percent === "number") {
+    parts.push(t("settings-modelconfiguration.switch_all_quota_left", { percent: formatNumber(Math.round(s.quota_left_percent)) }));
+  }
+  return parts.join(" · ");
 }
 
 function bindingText(b: ModelSwitchBinding): string {
@@ -69,6 +84,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const [pinDraft, setPinDraft] = useState<PinDraft | null>(null);
   const [pinBusy, setPinBusy] = useState("");
   const [pinsRead, setPinsRead] = useState(0);
+  // assistant.follow_defaults_across_agents: a setting of its own, saved at once, not part of the switch's request.
+  const [across, setAcross] = useState<FollowAcrossAgents | null>(null);
+  const [acrossBusy, setAcrossBusy] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -78,6 +96,27 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     return () => { live = false; };
   }, [manager, pinsRead]);
   const counts = pinnedCounts(pins, picks);
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    followAcrossAgents(manager).then((v) => live && setAcross(v), () => live && setAcross(null));
+    return () => { live = false; };
+  }, [open, manager]);
+
+  async function saveAcross(on: boolean) {
+    if (!across || acrossBusy) return;
+    const before = across;
+    setAcrossBusy(true); setAcross({ ...across, on });
+    try {
+      setAcross(await setFollowAcrossAgents(on, manager));
+      // The hub's preview depends on it: conversations on another kind of agent follow or keep their agent.
+      setPreview(null);
+    } catch (e) {
+      setAcross(before);
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally { setAcrossBusy(false); }
+  }
 
   useEffect(() => {
     if (!open || sources) return;
@@ -223,7 +262,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
                 <optgroup key={group} label={t(`settings-modelconfiguration.switch_all_group_${group}`)}>
                   {list.map((s) => (
                     <option key={s.provider} value={s.provider} disabled={s.health === "down"}>
-                      {s.health === "ok" ? s.name : `${s.name} (${s.health_note || t(`settings-modelconfiguration.switch_all_health_${s.health}`)})`}
+                      {sourceStatus(s) ? `${s.name} (${sourceStatus(s)})` : s.name}
                     </option>
                   ))}
                 </optgroup>
@@ -242,12 +281,18 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
           </select>
         </div>
       )}
+      {source && sourceStatus(source) && (
+        <p data-testid="switch-all-source-status" className={`mt-1 text-submeta ${source.health === "ok" ? "text-ink-3" : "text-orange"}`}>
+          {source.name}: {sourceStatus(source)}
+        </p>
+      )}
       <div className="mt-2">
         {check("includeOverrides", t("settings-modelconfiguration.switch_all_include_overrides"))}
         {check("includeTiers", t("settings-modelconfiguration.switch_all_include_tiers"))}
         {check("clearRoutines", t("settings-modelconfiguration.switch_all_clear_routines"))}
         {check("followDefaults", t("settings-modelconfiguration.switch_all_follow"), t("settings-modelconfiguration.switch_all_follow_hint"))}
       </div>
+      {across && <AcrossAgents value={across} busy={acrossBusy} onChange={(on) => void saveAcross(on)} />}
       {pins?.leads && (
         <DirectionPins leads={pins.leads} pins={pins.pins} draft={pinDraft} busy={pinBusy} sources={pinSources} pinText={pinText}
           onDraft={setPinDraft} onSave={(d) => void savePin(d)} onClear={(lead) => void clearPin(lead)} />
@@ -287,9 +332,12 @@ function PreviewList({ result }: { result: ModelSwitchAllResult }) {
         ))}
       </ul>
       {result.conversations.length > 0 && (
-        <p className="mt-1 text-submeta text-ink-2">
-          {t("settings-modelconfiguration.switch_all_conversations", { count: formatNumber(result.conversations.length) })}
-        </p>
+        <DisclosureSection lazy className="mt-1" testId="switch-all-conversations" headerTestId="switch-all-conversations-toggle" headerClassName="touch-hit flex w-full min-w-0 items-center gap-2 text-submeta text-ink-2"
+          header={t("settings-modelconfiguration.switch_all_conversations_detail", { count: formatNumber(result.conversations.length) })}>
+          <ul className="divide-y divide-line">
+            {result.conversations.map((c) => <ConversationRow key={`${c.machine_id}:${c.session_id}`} pick={c} />)}
+          </ul>
+        </DisclosureSection>
       )}
       {pinned.length > 0 && (
         <div data-testid="switch-all-pinned-skipped" className="mt-1">
@@ -316,6 +364,53 @@ function PreviewList({ result }: { result: ModelSwitchAllResult }) {
           </ul>
         </DisclosureSection>
       )}
+    </div>
+  );
+}
+
+/** One conversation that will follow the defaults: its role, the model it has now and when it was set, and what its
+ *  next turn does (another launcher of the same agent, or a handoff to another kind of agent). */
+function ConversationRow({ pick }: { pick: ModelConversationPick }) {
+  const role = pick.role === "main" || pick.role === "supervisor" ? t(`settings-modelconfiguration.switch_all_role_${pick.role}`) : "";
+  const when = relativeTime(pick.picked_at);
+  const badges = [
+    pick.other_engine && t("settings-modelconfiguration.switch_all_other_engine"),
+    !pick.other_engine && pick.launcher_change && t("settings-modelconfiguration.switch_all_launcher_change"),
+  ].filter(Boolean) as string[];
+  return (
+    <li data-testid={`switch-all-conversation-${pick.session_id}`} className="py-1.5 text-submeta">
+      <div className="flex min-w-0 items-baseline gap-2">
+        <span className="min-w-0 truncate text-ink">{pick.title}</span>
+        {role && <span className="shrink-0 text-ink-3">{role}</span>}
+      </div>
+      <span className="block break-words text-ink-3">
+        {bindingText(pick.current)}
+        {when && <> · <time dateTime={pick.picked_at} title={exactTime(pick.picked_at)}>{t("settings-modelconfiguration.switch_all_picked_at", { time: when })}</time></>}
+      </span>
+      {badges.length > 0 && (
+        <span className="mt-0.5 flex flex-wrap gap-1">
+          {badges.map((b) => <span key={b} className="rounded-control bg-surface px-1.5 text-ink-2">{b}</span>)}
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** assistant.follow_defaults_across_agents, saved at once; when conversation segments are off it cannot take effect. */
+function AcrossAgents({ value, busy, onChange }: { value: FollowAcrossAgents; busy: boolean; onChange: (on: boolean) => void }) {
+  const label = t("settings-modelconfiguration.switch_all_across_title");
+  return (
+    <div data-testid="switch-all-across" className="mt-1 flex items-start gap-3 border-t border-line pt-2">
+      <span className="min-w-0 flex-1 text-meta text-ink">
+        {label}
+        <span className="block text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_across_hint")}</span>
+        {value.on && !value.segments && (
+          <span data-testid="switch-all-across-needs-segments" className="block text-submeta text-orange">
+            {t("settings-modelconfiguration.switch_all_across_needs_segments")}
+          </span>
+        )}
+      </span>
+      <Switch on={value.on} disabled={busy} onChange={onChange} label={label} className="shrink-0" />
     </div>
   );
 }

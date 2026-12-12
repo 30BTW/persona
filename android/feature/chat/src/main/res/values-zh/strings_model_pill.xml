@@ -50,4 +50,9 @@
     <string name="chat_modelpanel_switch_unconfirmed">尚未确认切换结果。重试会使用同一请求，不会再次发起切换。%1$s</string>
     <string name="chat_modelpanel_supervision_unavailable">此连接无法接收独立的任务跟进指令。</string>
     <string name="chat_model_changed">模型已从 %1$s 切换到 %2$s</string>
+    <string name="chat_modelpanel_pin_label">切换全部模型时固定这个模型</string>
+    <string name="chat_modelpanel_pin_hint">一键切换全部模型时，即使让其他对话跟随默认，这个对话也保持当前模型。</string>
+    <string name="chat_modelpanel_pin_saved">已将「%1$s」固定到 %2$s</string>
+    <string name="chat_modelpanel_pin_cleared">已取消固定「%1$s」</string>
+    <string name="chat_modelpanel_pin_this_chat">这个对话</string>
 </resources>

@@ -1,0 +1,60 @@
+package persona.feature.settings
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import persona.core.contracts.generated.ModelDirectionLead
+import persona.core.contracts.generated.SessionID
+import persona.core.designsystem.AppFeedback
+import persona.core.designsystem.LocalAppFeedback
+import persona.core.designsystem.PersonaTheme
+
+/**
+ * Saving a direction pin closes its editor. The save must outlive the editor item: it reloads the pins and says
+ * "Pinned …" (found on a device, where the editor's own scope was cancelled before either happened).
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "en-xhdpi")
+class ModelSwitchAllPinPageTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun savingAPinReloadsTheRowAndSaysSoAfterTheEditorCloses() {
+        val hub = SwitchAllFakeHub().apply {
+            pins = mutableListOf()
+            leads = listOf(ModelDirectionLead(SessionID("lead-2"), "Docs lead"))
+            picks = emptyList()
+            framesOnPinRead = true
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        val notices = mutableListOf<String>()
+        rule.setContent {
+            CompositionLocalProvider(LocalAppFeedback provides object : AppFeedback {
+                override fun failure(error: Throwable, operation: Boolean) = false
+                override fun notice(message: String): Boolean { notices += message; return true }
+            }) {
+                PersonaTheme { ModelSwitchAllPage(model) {} }
+            }
+        }
+        val list = rule.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasTestTag("direction-pin-lead-2"))
+        rule.onNodeWithTag("direction-pin-lead-2").performClick()
+        list.performScrollToNode(hasTestTag("direction-pin-save"))
+        rule.onNodeWithTag("direction-pin-save").performClick()
+        rule.waitUntil(5_000) { notices.isNotEmpty() }
+        assertEquals(listOf("PUT lead-2 launcher.claude "), hub.pinCalls.map { it.replace("null", "") })
+        assertEquals(listOf("Pinned “Docs lead” to Claude Code"), notices)
+        list.performScrollToNode(hasTestTag("direction-unpin-lead-2"))
+        rule.onNodeWithTag("direction-unpin-lead-2").assertExists()
+    }
+}

@@ -170,6 +170,7 @@ private class RoutedAssistantManagement(
     override suspend fun mainAssistantLauncherList(machineId: String, refresh: Boolean) = api().mainAssistantLauncherList(machineId, refresh)
     override suspend fun launcherModels(machineId: String, launcher: String) = api().launcherModels(machineId, launcher)
     override suspend fun setModelPick(session: SessionKey, pick: persona.core.contracts.ModelPick) = api().setModelPick(session, pick)
+    override suspend fun setModelPickPinned(session: SessionKey, pinned: Boolean) = api().setModelPickPinned(session, pinned)
     override suspend fun clearModelPick(session: SessionKey) = api().clearModelPick(session)
     override suspend fun lastGoodModel(session: SessionKey) = api().lastGoodModel(session)
     override suspend fun restoreLastGoodModel(session: SessionKey) = api().restoreLastGoodModel(session)

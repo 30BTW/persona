@@ -53,6 +53,13 @@ interface AssistantManagement {
      */
     suspend fun setModelPick(session: SessionKey, pick: persona.core.contracts.ModelPick): persona.core.contracts.ModelPick =
         throw UnsupportedOperationException("Model pick unavailable")
+    /**
+     * Pins or unpins the conversation's pick (`PUT …/conversations/{id}/model {"pinned"}`, feature
+     * `assistant_model_pick_pin`): Switch all models then never makes it follow the defaults. Answers the pick with its
+     * pin; a conversation without a pick is refused (400).
+     */
+    suspend fun setModelPickPinned(session: SessionKey, pinned: Boolean): persona.core.contracts.ModelPick =
+        throw UnsupportedOperationException("Model pick pin unavailable")
     /** The conversation follows the default again (`DELETE …/conversations/{id}/model`): Follow default, Undo pick. */
     suspend fun clearModelPick(session: SessionKey): Unit = throw UnsupportedOperationException("Model pick unavailable")
     /** `GET /api/v1/assistant/conversations/{id}/model/last-good`: last turn that ended without an error; null when none or 404. */

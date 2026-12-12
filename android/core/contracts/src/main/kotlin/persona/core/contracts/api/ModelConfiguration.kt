@@ -49,6 +49,15 @@ interface ModelConfiguration {
                 kotlinx.coroutines.withContext(owner) { source.switchAll(request) }
             override suspend fun restoreOverrides(receipt: persona.core.contracts.generated.ModelOverrideUndoReceipt) =
                 kotlinx.coroutines.withContext(owner) { source.restoreOverrides(receipt) }
+            override suspend fun directionPins() = kotlinx.coroutines.withContext(owner) { source.directionPins() }
+            override suspend fun putDirectionPin(direction: String, pin: persona.core.contracts.generated.ModelDirectionPinRequest) =
+                kotlinx.coroutines.withContext(owner) { source.putDirectionPin(direction, pin) }
+            override suspend fun deleteDirectionPin(direction: String) =
+                kotlinx.coroutines.withContext(owner) { source.deleteDirectionPin(direction) }
+            override suspend fun conversationPicks() = kotlinx.coroutines.withContext(owner) { source.conversationPicks() }
+            override suspend fun followAcrossAgents() = kotlinx.coroutines.withContext(owner) { source.followAcrossAgents() }
+            override suspend fun setFollowAcrossAgents(on: Boolean) =
+                kotlinx.coroutines.withContext(owner) { source.setFollowAcrossAgents(on) }
         }
     }
 
@@ -103,7 +112,39 @@ interface ModelConfiguration {
     /** `POST /api/v1/model-config/overrides/restore` with a switch's receipt: 409 and 410 (expired) are outcomes. */
     suspend fun restoreOverrides(receipt: persona.core.contracts.generated.ModelOverrideUndoReceipt): ModelRestoreOutcome =
         throw ModelConfigurationUnsupported()
+
+    /**
+     * `GET /api/v1/model-config/direction-pins`: the direction pins and, from a server that lists them, every direction
+     * lead (docs/assistant/model-config.md "Direction pins"). [ModelConfigurationUnsupported] from an older hub.
+     */
+    suspend fun directionPins(): persona.core.contracts.generated.ModelDirectionPins = throw ModelConfigurationUnsupported()
+
+    /** `PUT /api/v1/model-config/direction-pins/{direction}`: pins a direction lead and the Agents it starts. */
+    suspend fun putDirectionPin(direction: String, pin: persona.core.contracts.generated.ModelDirectionPinRequest):
+        persona.core.contracts.generated.ModelDirectionPin = throw ModelConfigurationUnsupported()
+
+    /** `DELETE /api/v1/model-config/direction-pins/{direction}`: the direction follows the defaults again. */
+    suspend fun deleteDirectionPin(direction: String): Unit = throw ModelConfigurationUnsupported()
+
+    /** `GET /api/v1/model-config/conversation-picks`: the conversations with a model of their own, each saying whether it is pinned. */
+    suspend fun conversationPicks(): persona.core.contracts.generated.ModelConversationPicks = throw ModelConfigurationUnsupported()
+
+    /**
+     * `GET /api/v1/assistant` and `GET /api/v1/assistant/segments`: assistant.follow_defaults_across_agents and whether it
+     * can take effect (docs/assistant/model-config.md "Handing off to another kind of agent"). null from a hub without it.
+     */
+    suspend fun followAcrossAgents(): ModelFollowAcrossAgents? = null
+
+    /** `PUT /api/v1/assistant` with follow_defaults_across_agents; [ModelConfigurationUnsupported] when the hub did not take it. */
+    suspend fun setFollowAcrossAgents(on: Boolean): ModelFollowAcrossAgents = throw ModelConfigurationUnsupported()
 }
+
+/**
+ * assistant.follow_defaults_across_agents ([on]): a conversation that follows the defaults is handed off on its next
+ * message when they move to another kind of agent. A handoff is a conversation segment switch, so it takes effect only
+ * with conversation segments on ([segments]).
+ */
+data class ModelFollowAcrossAgents(val on: Boolean, val segments: Boolean)
 
 /** What [ModelConfiguration.switchAll] answered. */
 sealed interface ModelSwitchAllOutcome {

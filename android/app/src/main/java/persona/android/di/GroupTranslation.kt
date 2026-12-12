@@ -366,6 +366,7 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
             source.mainAssistantLauncherList(names.rawMachine(machineId), refresh)
         override suspend fun launcherModels(machineId: String, launcher: String) = source.launcherModels(names.rawMachine(machineId), launcher)
         override suspend fun setModelPick(session: SessionKey, pick: persona.core.contracts.ModelPick) = source.setModelPick(names.raw(session), pick)
+        override suspend fun setModelPickPinned(session: SessionKey, pinned: Boolean) = source.setModelPickPinned(names.raw(session), pinned)
         override suspend fun clearModelPick(session: SessionKey) = source.clearModelPick(names.raw(session))
         override suspend fun lastGoodModel(session: SessionKey) = source.lastGoodModel(names.raw(session))?.let { g ->
             g.copy(machine = g.machine.takeIf(String::isNotBlank)?.let(names::machineId).orEmpty())

@@ -1,5 +1,6 @@
 // Switch all models (docs/assistant/model-config.md "Switch all models"): preview, apply and undo through the
 // selected Manager. The hub decides every change; this file only calls it and words what it said.
+import { t } from "../i18n";
 import { api } from "./api";
 import { MANAGER_HEADER } from "./manager-choice";
 import type { ModelConfigurationBody } from "./model-config";
@@ -49,4 +50,38 @@ export function pinnedCounts(pins: ModelDirectionPins | null, picks: ModelConver
   const leads = new Set((pins?.pins ?? []).map((p) => p.direction_id));
   const conversations = (picks?.conversations ?? []).filter((c) => c.pinned && !leads.has(c.session_id)).length;
   return { directions: leads.size, conversations };
+}
+
+/**
+ * assistant.follow_defaults_across_agents (docs/assistant/model-config.md "Handing off to another kind of agent") and
+ * whether it can take effect: a handoff is a conversation segment switch, so it also needs conversation segments on.
+ */
+export interface FollowAcrossAgents {
+  on: boolean;
+  segments: boolean;
+}
+
+interface AssistantFollowAcross {
+  manager?: string;
+  follow_defaults_across_agents?: boolean;
+}
+
+async function segmentsOn(manager?: string): Promise<boolean> {
+  // An unreadable answer says nothing about segments: no warning rather than a wrong one.
+  return api<{ enabled?: boolean }>("/assistant/segments", { headers: managerHeaders(manager) }).then((r) => r.enabled !== false, () => true);
+}
+
+/** The setting as the server has it; null from a server without it (the card then shows no switch). */
+export async function followAcrossAgents(manager?: string): Promise<FollowAcrossAgents | null> {
+  const [info, segments] = await Promise.all([api<AssistantFollowAcross>("/assistant", { headers: managerHeaders(manager) }), segmentsOn(manager)]);
+  return typeof info.follow_defaults_across_agents === "boolean" ? { on: info.follow_defaults_across_agents, segments } : null;
+}
+
+/** Saves the setting; refuses an answer that did not take it (another assistant, an older server). */
+export async function setFollowAcrossAgents(on: boolean, manager?: string): Promise<FollowAcrossAgents> {
+  const saved = await api<AssistantFollowAcross>("/assistant", { method: "PUT", json: { follow_defaults_across_agents: on }, headers: managerHeaders(manager) });
+  if ((manager && saved.manager && saved.manager !== manager) || saved.follow_defaults_across_agents !== on) {
+    throw new Error(t("settings-assistantsettings.save_failed", { error: "" }));
+  }
+  return { on, segments: await segmentsOn(manager) };
 }

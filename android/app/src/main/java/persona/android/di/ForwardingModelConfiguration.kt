@@ -4,6 +4,7 @@ import persona.core.contracts.api.ModelConfiguration
 import persona.core.contracts.api.ModelConfigurationDraft
 import persona.core.contracts.api.ModelProfileSaveInput
 import persona.core.contracts.api.ModelPurpose
+import persona.core.contracts.generated.ModelDirectionPinRequest
 import persona.core.contracts.generated.ModelOverrideUndoReceipt
 import persona.core.contracts.generated.ModelSwitchAllRequest
 
@@ -29,4 +30,10 @@ internal class ForwardingModelConfiguration(private val api: () -> ModelConfigur
     override suspend fun switchSources() = api().switchSources()
     override suspend fun switchAll(request: ModelSwitchAllRequest) = api().switchAll(request)
     override suspend fun restoreOverrides(receipt: ModelOverrideUndoReceipt) = api().restoreOverrides(receipt)
+    override suspend fun directionPins() = api().directionPins()
+    override suspend fun putDirectionPin(direction: String, pin: ModelDirectionPinRequest) = api().putDirectionPin(direction, pin)
+    override suspend fun deleteDirectionPin(direction: String) = api().deleteDirectionPin(direction)
+    override suspend fun conversationPicks() = api().conversationPicks()
+    override suspend fun followAcrossAgents() = api().followAcrossAgents()
+    override suspend fun setFollowAcrossAgents(on: Boolean) = api().setFollowAcrossAgents(on)
 }

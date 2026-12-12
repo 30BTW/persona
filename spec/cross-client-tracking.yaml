@@ -1817,6 +1817,9 @@ items:
       - Keep "Make all current conversations follow the defaults" a separate, off-by-default choice.
       - Return the opaque receipt to the override restore route for Undo.
       - List a pinned direction lead (`pinned_direction`) as skipped; pins are set through `/api/v1/model-config/direction-pins`.
+      - Say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen.
+      - List the preview's conversations that will follow, folded, with their role, model, `picked_at` and whether the next turn changes launcher (`launcher_change`) or hands off to another kind of agent (`other_engine`).
+      - Offer `assistant.follow_defaults_across_agents` beside follow_defaults as a setting saved at once (`PUT /api/v1/assistant`), with a note when conversation segments are off (`GET /api/v1/assistant/segments`).
     impact: People can move every default to another model source in one reviewed step and undo it, without a conversation silently changing its model.
     rollout: The selected Manager advertises the route only with a supporting Hub. An older Hub or Manager hides the entry (404).
     clients:
@@ -1825,13 +1828,13 @@ items:
         note: Plans the defaults, overrides, scheduled tasks and presets with the override evaluator and writes them in one transaction.
       web:
         status: shipped
-        note: "The Everyday models card previews, applies and undoes; a 409 reloads the catalog for the new revision, and a failed Undo is said on its banner (#30107, #30154)."
+        note: "The Everyday models card previews, applies and undoes; a 409 reloads the catalog for the new revision, and a failed Undo is said on its banner (#30107, #30154). It says each source's health and quota, folds out the conversations that will follow, and has the cross-agent switch."
       ios:
         status: gap
         note: Generated PersonaWire contract only; no Settings entry yet.
       android:
         status: shipped
-        note: Settings › Model configuration has a Switch all models page (source, model, thinking level, options off by default, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away.
+        note: Settings › Model configuration has a Switch all models page (source, model, thinking level, options off by default, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away. Sources say their health and quota, the preview folds out the conversations that will follow, and the cross-agent switch sits under the options.
       harmony:
         status: n/a
         note: No Harmony reader uses the model catalog yet.
@@ -1864,8 +1867,8 @@ items:
         status: gap
         note: Generated PersonaWire contract only.
       android:
-        status: gap
-        note: Model panel pin switch, direction pins and pinned counts on the Switch all models page are in review.
+        status: shipped
+        note: "`android/feature/chat/.../ChatModelPill.kt` (pin switch) and `android/feature/settings/.../ModelSwitchAllPage.kt` (direction pins, pinned counts, will-skip line, pinned skips in the preview)."
       harmony:
         status: n/a
         note: No Harmony reader uses the model catalog yet.

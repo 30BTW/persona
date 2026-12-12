@@ -157,10 +157,12 @@ private fun PersonaRootContent(
     }
     val link = MainActivity.pendingPairLink.value
     // One toast slot for the window, as iOS: the newest notice replaces the one showing; the host plays its haptic.
-    LaunchedEffect(shell) { shell.feedback.notices.collect { toast.show(it) } }
+    // A sheet in its own window (settings) takes the slot while it is open, or its notices would show behind it.
+    val sheetToast = remember { mutableStateOf<persona.core.designsystem.JToastState?>(null) }
+    LaunchedEffect(shell) { shell.feedback.notices.collect { (sheetToast.value ?: toast).show(it) } }
     // The GitHub star toast owed since first setup finished (#5761): here, so leaving the checklist for the shell keeps it.
     persona.feature.settings.StarPromptWelcome(toast::show)
-    CompositionLocalProvider(LocalAppFeedback provides shell.feedback, LocalToastDock provides toastDock) {
+    CompositionLocalProvider(LocalAppFeedback provides shell.feedback, LocalToastDock provides toastDock, LocalSheetToast provides sheetToast) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 val active = session
@@ -1558,6 +1560,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                   SettingsSheetNavigator(settingsSheetStack, close = { settingsOpened = false }, outside = navigator)
               }
               JSettingsSheet(onDismiss = { settingsOpened = false }) {
+               SheetToastHost {
                 CompositionLocalProvider(LocalAssistantWaiting provides waiting) {
                   val settingsEntries = entryProvider<NavKey> {
                       entry<SettingsRoute> { ShellSettings(services.withSidebarOrganizerPages(organizerPages), settingsNavigator, shell, onClose = { settingsOpened = false }) }
@@ -1577,6 +1580,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                       if (regular) directive else directive.onePane(),
                       adaptive.windowPosture.hingeList.filter { it.isVertical }, settingsEntries) { paneMetadata(it) }
                 }
+               }
               }
           }
         }
@@ -1871,5 +1875,27 @@ internal fun HomeLinkPill(state: ConnectionState, barHeight: Int) {
             if (state != ConnectionState.Online) SideEffect { last = state }
             JLinkPill(if (state != ConnectionState.Online) state else last)
         }
+    }
+}
+
+/** Where the window's toasts show while a sheet with its own window is open; null for the main window. */
+private val LocalSheetToast = staticCompositionLocalOf<MutableState<persona.core.designsystem.JToastState?>?> { null }
+
+/**
+ * Shows the app's notices inside a sheet that draws in its own window (settings), above the sheet instead of behind
+ * it, for as long as the sheet is open. The notices still pass through the one feedback gate, so folding and the
+ * offline nudge are unchanged.
+ */
+@Composable
+private fun SheetToastHost(content: @Composable () -> Unit) {
+    val slot = LocalSheetToast.current
+    val toast = persona.core.designsystem.rememberToastState()
+    DisposableEffect(slot, toast) {
+        slot?.value = toast
+        onDispose { if (slot?.value === toast) slot.value = null }
+    }
+    Box(Modifier.fillMaxSize()) {
+        content()
+        persona.core.designsystem.JToastHost(toast, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = persona.core.designsystem.ToastTopBarClearance))
     }
 }

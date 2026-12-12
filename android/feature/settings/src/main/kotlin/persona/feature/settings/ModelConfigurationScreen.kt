@@ -98,10 +98,15 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
     var adding by remember { mutableStateOf<String?>(if (providers != null) NewProviderPreview.take() else null) }
     var executionSubpage by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     // Switch all models (docs/assistant/model-config.md): its revision is always the catalog's latest, and a conflict reloads it.
-    val switchAll = remember(model, scopedModels) {
-        ModelSwitchAllModel(scopedModels, { model.state.value.catalog?.overridesRevision }, { model.load() })
+    // It always names its assistant, the default one included: the hub relays a model write (the switch, its preview,
+    // Undo) only to the Manager a request names, as the web client does (server/internal/hub/assistant_models.go).
+    val switchAll = remember(model, models, owner) {
+        ModelSwitchAllModel(models.forManager(owner), { model.state.value.catalog?.overridesRevision }, { model.load() })
     }
     val switchAllState by switchAll.state.collectAsState()
+    // The entry says how many directions and conversations are pinned (a switch leaves them alone); read once it can show.
+    val switchAllOffered = model.state.collectAsState().value.catalog?.switchAll == true
+    LaunchedEffect(switchAll, switchAllOffered) { if (switchAllOffered) switchAll.loadPins() }
     var switchingAll by rememberSaveable(owner) { mutableStateOf(false) }
     var pendingChannel by remember(owner) { mutableStateOf<String?>(null) }
     LaunchedEffect(execution, owner) {

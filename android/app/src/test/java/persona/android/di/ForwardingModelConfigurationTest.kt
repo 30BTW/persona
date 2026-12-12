@@ -10,6 +10,7 @@ import persona.core.contracts.api.ModelConfiguration
 import persona.core.contracts.api.ModelConfigurationDraft
 import persona.core.contracts.api.ModelProfileSaveInput
 import persona.core.contracts.api.ModelPurpose
+import persona.core.contracts.generated.ModelDirectionPinRequest
 import persona.core.contracts.generated.ModelOverrideUndoReceipt
 import persona.core.contracts.generated.ModelSwitchAllRequest
 
@@ -43,6 +44,12 @@ class ForwardingModelConfigurationTest {
         "switchSources" to { switchSources() },
         "switchAll" to { switchAll(ModelSwitchAllRequest(provider = "claude", dryRun = true, expectedRevision = "r1")) },
         "restoreOverrides" to { restoreOverrides(ModelOverrideUndoReceipt("receipt")) },
+        "directionPins" to { directionPins() },
+        "putDirectionPin" to { putDirectionPin("lead", ModelDirectionPinRequest(provider = "launcher.claude")) },
+        "deleteDirectionPin" to { deleteDirectionPin("lead") },
+        "conversationPicks" to { conversationPicks() },
+        "followAcrossAgents" to { followAcrossAgents() },
+        "setFollowAcrossAgents" to { setFollowAcrossAgents(true) },
     )
 
     @Test fun everyCallReachesTheConnectionsClient() = runBlocking {

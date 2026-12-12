@@ -91,6 +91,65 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
         capture("undo-expired")
     }
 
+    /**
+     * The audit's gaps (#30020 follow-up): each source's health and quota, the cross-agent switch with segments off,
+     * and the preview's folded list of the conversations that will follow, opened, beside the pinned one it skips.
+     */
+    @Test fun sourcesAcrossAndConversations() {
+        var dark by mutableStateOf(false)
+        val hub = SwitchAllFakeHub().apply {
+            across = persona.core.contracts.api.ModelFollowAcrossAgents(on = true, segments = false)
+            switchAnswer = { request ->
+                persona.core.contracts.api.ModelSwitchAllOutcome.Done(switchResult(request.dryRun).copy(
+                    conversations = followingPicks,
+                    skipped = listOf(persona.core.contracts.generated.ModelSwitchSkipped(persona.core.contracts.generated.ModelSwitchTargetKind.Conversation,
+                        "pinned-1", "Budget review", persona.core.contracts.generated.ModelSwitchSkipCode.PinnedConversation, "Pinned")),
+                ))
+            }
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                Box(Modifier.testTag("shot").fillMaxSize().background(PersonaTheme.palette.background)) { ModelSwitchAllPage(model) {} }
+            }
+        }
+        fun capture(part: String) {
+            for (night in listOf(false, true)) {
+                dark = night
+                Snapshot.sendApplyNotifications(); rule.waitForIdle()
+                val bitmap = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
+                File(out(), "android-switch-all-$part-$lang-${if (night) "dark" else "light"}.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+            dark = false
+            Snapshot.sendApplyNotifications(); rule.waitForIdle()
+        }
+        fun scrollTo(key: String) { rule.onNode(hasScrollToKeyAction()).performScrollToKey(key); rule.waitForIdle() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-source-launcher.claude").assertTextContains(quotaText(), substring = true)
+        rule.onNodeWithTag("switch-all-source-launcher.claude").performClick()
+        capture("sources")
+        scrollTo("across-needs-segments")
+        rule.onNodeWithTag("switch-all-across").assertExists()
+        rule.onNodeWithTag("switch-all-across-needs-segments").assertExists()
+        capture("across")
+        scrollTo("actions")
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollTo("conversations")
+        rule.onNodeWithTag("switch-all-conversation-main-1").assertDoesNotExist()
+        rule.onNodeWithTag("switch-all-conversations").performClick()
+        rule.waitForIdle()
+        scrollTo("conversations")
+        rule.onNodeWithTag("switch-all-conversation-main-1").assertExists()
+        rule.onNodeWithTag("switch-all-conversation-pinned-1").assertDoesNotExist()
+        capture("conversations")
+    }
+
+    private fun quotaText() = when (lang) { "ja" -> "残り 62%"; "zh" -> "剩余 62%"; else -> "62% left" } // i18n-ignore: the shown label
+
     private fun undoLabel() = when (lang) { "ja" -> "元に戻す"; "zh" -> "撤销"; else -> "Undo" } // i18n-ignore: the shown label
 }
 

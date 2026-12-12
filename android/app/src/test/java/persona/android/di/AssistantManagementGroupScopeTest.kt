@@ -44,6 +44,8 @@ class AssistantManagementGroupScopeTest {
             calls += "$manager segments ${session.machineId}/${session.sessionId}"
             return ConversationSwitchState(enabled = true, epoch = 7, supervisionRequired = true)
         }
+        override suspend fun setModelPickPinned(session: SessionKey, pinned: Boolean) =
+            persona.core.contracts.ModelPick("codex", pinned = pinned).also { calls += "$manager pin ${session.machineId}/${session.sessionId} $pinned" }
         override suspend fun submitConversationSwitch(session: SessionKey, request: ConversationSwitchRequest) {
             calls += "$manager switch ${session.machineId}/${session.sessionId} ${request.sourceMachineId}->${request.machineId} ${request.launcher}"
         }
@@ -133,5 +135,13 @@ class AssistantManagementGroupScopeTest {
         val routed = Class.forName("persona.android.di.RoutedAssistantManagement")
         assertTrue(routed.declaredMethods.any { it.name == "conversationSwitchState" })
         assertTrue(routed.declaredMethods.any { it.name == "submitConversationSwitch" })
+    }
+
+    // A conversation pin reaches the hub with the raw machine, through the group's translation (feature assistant_model_pick_pin).
+    @Test fun pinningAPickReachesTheSourceWithTheRawMachine() = runBlocking {
+        val calls = mutableListOf<String>()
+        val work = Management(calls).inGroup(GroupNames("g0a1b2c3d")).forManager("work")
+        assertTrue(work.setModelPickPinned(SessionKey("pro~g0a1b2c3d", "c1"), true).pinned)
+        assertEquals(listOf("work pin pro/c1 true"), calls)
     }
 }

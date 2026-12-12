@@ -1312,6 +1312,8 @@ data class ModelPick(
     val effort: String? = null,
     val runtime: String? = null,
     val channel: String? = null,
+    /** Pinned (feature `assistant_model_pick_pin`): Switch all models never makes the conversation follow the defaults. */
+    val pinned: Boolean = false,
 ) {
     override fun toString(): String = buildString {
         append("ModelPick(launcher=").append(launcher)
@@ -1321,6 +1323,7 @@ data class ModelPick(
             append(", runtime=").append(runtime)
             append(", channel=").append(channel)
         }
+        if (pinned) append(", pinned=true")
         append(')')
     }
 }

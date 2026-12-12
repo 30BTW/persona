@@ -50,4 +50,9 @@
     <string name="chat_modelpanel_switch_unconfirmed">切り替え結果を確認できません。再試行では同じリクエストを使い、新たな切り替えは開始しません。%1$s</string>
     <string name="chat_modelpanel_supervision_unavailable">この接続は独立したタスクのフォローアップ指示を受け取れません。</string>
     <string name="chat_model_changed">モデルが %1$s から %2$s に変わりました</string>
+    <string name="chat_modelpanel_pin_label">すべてのモデルを切り替えるときもこのモデルを固定</string>
+    <string name="chat_modelpanel_pin_hint">一括切り替えでほかの会話を標準に従わせても、この会話はこのモデルのままです。</string>
+    <string name="chat_modelpanel_pin_saved">「%1$s」を %2$s に固定しました</string>
+    <string name="chat_modelpanel_pin_cleared">「%1$s」の固定を解除しました</string>
+    <string name="chat_modelpanel_pin_this_chat">この会話</string>
 </resources>

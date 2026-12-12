@@ -284,5 +284,15 @@
   "switch_all_will_skip_conversations": "固定した会話 {count} 件をスキップします",
   "switch_all_will_skip_both": "固定したディレクション {directions} 件と会話 {conversations} 件をスキップします",
   "switch_all_pinned_skipped": "固定のためスキップ（{count}）",
-  "switch_all_pinned_badge": "固定・スキップ"
+  "switch_all_pinned_badge": "固定・スキップ",
+  "switch_all_quota_left": "残り {percent}%",
+  "switch_all_conversations_detail": "既定に従う会話（{count} 件）",
+  "switch_all_role_main": "メインの会話",
+  "switch_all_role_supervisor": "監督",
+  "switch_all_picked_at": "{time}にモデルを設定",
+  "switch_all_launcher_change": "次のターンでランチャーを変更",
+  "switch_all_other_engine": "次のメッセージで引き継ぎ",
+  "switch_all_across_title": "既定が別の種類の Agent に変わっても従う",
+  "switch_all_across_hint": "既定が別の種類の Agent（Claude Code から Codex など）に変わったとき、メインの会話と既定に従う監督は次のメッセージで引き継がれます。オフのときは元の Agent のままです。",
+  "switch_all_across_needs_segments": "会話のセグメントが必要ですが、このサーバーではオフになっています。オンにするまで会話は元の Agent のままです。"
 }

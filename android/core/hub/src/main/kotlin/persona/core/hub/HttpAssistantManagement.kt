@@ -264,6 +264,20 @@ class HttpAssistantManagement private constructor(
         )
         return (answer["model_pick"] as? JsonObject)?.let { JsonCodec.decodeFromJsonElement<persona.core.contracts.ModelPick>(it) } ?: pick
     }
+    override suspend fun setModelPickPinned(session: SessionKey, pinned: Boolean): persona.core.contracts.ModelPick {
+        require(session.sessionId.isNotBlank())
+        val answer = request(
+            method = "PUT",
+            segments = listOf("api", "v1", "assistant", "conversations", session.sessionId, "model"),
+            body = buildJsonObject {
+                put("pinned", pinned)
+                if (session.machineId.isNotBlank()) put("machine_id", session.machineId)
+            },
+            client = modelPickHttp,
+        )
+        return (answer["model_pick"] as? JsonObject)?.let { JsonCodec.decodeFromJsonElement<persona.core.contracts.ModelPick>(it) }
+            ?: throw IllegalStateException("model_pick missing")
+    }
     override suspend fun clearModelPick(session: SessionKey) {
         require(session.sessionId.isNotBlank())
         val _ = request(

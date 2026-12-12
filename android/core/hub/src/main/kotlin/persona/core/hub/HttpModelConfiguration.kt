@@ -16,8 +16,12 @@ import okhttp3.Response
 class HttpModelConfiguration internal constructor(
     private val request: suspend (String, String, RequestBody?, Long?) -> Response,
 ) : ModelConfiguration {
+    // A configuration scoped to an assistant (forManager) names it in the header as well as the query: the hub relays a
+    // model write (Switch all models, its preview, Undo) only on the header (server/internal/hub/assistant_models.go),
+    // and the Manager checks it there too. Both carry the same id, so routing is unchanged.
     constructor(connection: OkHttpHubConnection) : this({ path, method, body, timeout ->
-        connection.request(path, method, body, readTimeoutSeconds = timeout)
+        val named = kotlinx.coroutines.currentCoroutineContext()[persona.core.contracts.api.RequestManager]?.id?.takeIf { it.isNotBlank() }
+        connection.request(path, method, body, headers = named?.let { mapOf(ManagerHeader to it) }.orEmpty(), readTimeoutSeconds = timeout)
     })
 
     override suspend fun catalog(): ModelCatalog = try {
@@ -135,6 +139,58 @@ class HttpModelConfiguration internal constructor(
         }
     }
 
+    override suspend fun directionPins(): persona.core.contracts.generated.ModelDirectionPins = try {
+        JsonCodec.decodeFromString(call(path() + "/direction-pins", "GET"))
+    } catch (failure: HubFailure) {
+        throw if (failure.status == 404) ModelConfigurationUnsupported() else failure
+    }
+
+    override suspend fun putDirectionPin(direction: String, pin: persona.core.contracts.generated.ModelDirectionPinRequest):
+        persona.core.contracts.generated.ModelDirectionPin {
+        require(direction.isNotBlank())
+        val body = JsonCodec.encodeToJsonElement(persona.core.contracts.generated.ModelDirectionPinRequest.serializer(), pin) as JsonObject
+        return JsonCodec.decodeFromString(call(pinPath(direction), "PUT", body))
+    }
+
+    override suspend fun deleteDirectionPin(direction: String) {
+        require(direction.isNotBlank())
+        val _ = call(pinPath(direction), "DELETE")
+    }
+
+    override suspend fun conversationPicks(): persona.core.contracts.generated.ModelConversationPicks = try {
+        JsonCodec.decodeFromString(call(path() + "/conversation-picks", "GET"))
+    } catch (failure: HubFailure) {
+        throw if (failure.status == 404) ModelConfigurationUnsupported() else failure
+    }
+
+    override suspend fun followAcrossAgents(): ModelFollowAcrossAgents? {
+        val info = JsonCodec.parseToJsonElement(call(ASSISTANT, "GET")) as? JsonObject ?: return null
+        val on = info.boolean(FOLLOW_ACROSS) ?: return null
+        return ModelFollowAcrossAgents(on, segmentsOn())
+    }
+
+    override suspend fun setFollowAcrossAgents(on: Boolean): ModelFollowAcrossAgents {
+        val body = JsonObject(mapOf(FOLLOW_ACROSS to JsonPrimitive(on)))
+        val saved = JsonCodec.parseToJsonElement(call(ASSISTANT, "PUT", body)) as? JsonObject
+        // Another assistant answering, or an older hub that ignores the field, did not save it.
+        val named = kotlinx.coroutines.currentCoroutineContext()[RequestManager]?.id?.takeIf { it.isNotBlank() }
+        val manager = (saved?.get("manager") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        if (saved?.boolean(FOLLOW_ACROSS) != on || (named != null && manager != null && manager != named)) throw ModelConfigurationUnsupported()
+        return ModelFollowAcrossAgents(on, segmentsOn())
+    }
+
+    /** An unreadable answer says nothing about segments: no warning rather than a wrong one. */
+    private suspend fun segmentsOn(): Boolean = try {
+        (JsonCodec.parseToJsonElement(call("$ASSISTANT/segments", "GET")) as? JsonObject)?.boolean("enabled") != false
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        true
+    }
+
+    private fun JsonObject.boolean(key: String): Boolean? =
+        (get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toBooleanStrictOrNull()
+
     /** A hub without model configuration answers 404 from its router, without the JSON error of a missing purpose. */
     private fun missing(failure: HubFailure): Exception = when {
         failure.status != 404 -> failure
@@ -153,6 +209,9 @@ class HttpModelConfiguration internal constructor(
             purpose.forEach { addPathSegment("purposes").addPathSegment(it) }
         }.build().encodedPath
 
+    private fun pinPath(direction: String) = HttpUrl.Builder().scheme("https").host("example.com")
+        .addPathSegments("api/v1/model-config/direction-pins").addPathSegment(direction).build().encodedPath
+
     private fun profilePath(vararg segments: String) = HttpUrl.Builder().scheme("https").host("example.com")
         .addPathSegments("api/v1/model-profiles").apply {
             segments.forEach { addPathSegment(it) }
@@ -169,5 +228,7 @@ class HttpModelConfiguration internal constructor(
 
     private companion object {
         val json = "application/json; charset=utf-8".toMediaType()
+        const val ASSISTANT = "/api/v1/assistant"
+        const val FOLLOW_ACROSS = "follow_defaults_across_agents"
     }
 }

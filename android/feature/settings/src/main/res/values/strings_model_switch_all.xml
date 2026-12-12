@@ -45,4 +45,49 @@
         <item quantity="one">%1$d left as it is</item>
         <item quantity="other">%1$d left as they are</item>
     </plurals>
+    <string name="settings_switch_all_directions_title">Direction leads</string>
+    <string name="settings_switch_all_directions_desc">A pinned direction keeps its model for the lead and the Agents it starts. Switch all models skips it.</string>
+    <string name="settings_switch_all_directions_empty">No direction leads yet.</string>
+    <string name="settings_switch_all_direction_follows">Follows the defaults</string>
+    <string name="settings_switch_all_direction_pin">Pin</string>
+    <string name="settings_switch_all_direction_edit">Edit</string>
+    <string name="settings_switch_all_direction_unpin">Follow the defaults</string>
+    <string name="settings_switch_all_direction_save">Save</string>
+    <string name="settings_switch_all_direction_cancel">Cancel</string>
+    <string name="settings_switch_all_direction_source">Pin to source</string>
+    <string name="settings_switch_all_direction_launchers_only">Only Agent launchers can be pinned to a direction.</string>
+    <string name="settings_switch_all_direction_pin_saved">Pinned “%1$s” to %2$s</string>
+    <string name="settings_switch_all_direction_pin_cleared">“%1$s” now follows the global defaults</string>
+    <string name="settings_switch_all_pinned_badge">Pinned, skipped</string>
+    <plurals name="settings_switch_all_pinned_directions">
+        <item quantity="one">%1$d pinned direction</item>
+        <item quantity="other">%1$d pinned directions</item>
+    </plurals>
+    <plurals name="settings_switch_all_pinned_conversations">
+        <item quantity="one">%1$d pinned conversation</item>
+        <item quantity="other">%1$d pinned conversations</item>
+    </plurals>
+    <string name="settings_switch_all_will_skip_both">Pinned to skip — directions: %1$d, conversations: %2$d</string>
+    <plurals name="settings_switch_all_will_skip_directions">
+        <item quantity="one">Will skip %1$d pinned direction</item>
+        <item quantity="other">Will skip %1$d pinned directions</item>
+    </plurals>
+    <plurals name="settings_switch_all_will_skip_conversations">
+        <item quantity="one">Will skip %1$d pinned conversation</item>
+        <item quantity="other">Will skip %1$d pinned conversations</item>
+    </plurals>
+    <plurals name="settings_switch_all_pinned_skipped">
+        <item quantity="one">Pinned, skipped (%1$d)</item>
+        <item quantity="other">Pinned, skipped (%1$d)</item>
+    </plurals>
+    <string name="settings_switch_all_quota_left">%1$d%% left</string>
+    <string name="settings_switch_all_role_main">Main conversation</string>
+    <string name="settings_switch_all_role_supervisor">Supervisor</string>
+    <string name="settings_switch_all_picked_at">Model set %1$s</string>
+    <string name="settings_switch_all_launcher_change">New launcher next turn</string>
+    <string name="settings_switch_all_other_engine">Hands off next message</string>
+    <string name="settings_switch_all_across_title">Follow the defaults to another kind of agent</string>
+    <string name="settings_switch_all_across_hint">When the defaults move to another kind of agent (Claude Code to Codex, say), the main conversation and the supervisors that follow them are handed off on their next message. Off: they stay on their agent.</string>
+    <string name="settings_switch_all_across_needs_segments">Needs conversation segments, which are off on this server. Until they are on, conversations stay on their agent.</string>
+    <string name="settings_switch_all_across_save_failed">Couldn\'t save: %1$s</string>
 </resources>
