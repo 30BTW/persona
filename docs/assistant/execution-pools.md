@@ -3,7 +3,7 @@
 An **execution pool** bundles member computers, one or more ordered `ExecutionSpec` candidates (`runtime`, `channel`,
 `model`, `effort`, optional `launcher` alias, `speed`, and `permission_mode`), and an optional concurrency cap behind
 one stable pool ID. It builds directly on [Execution spec](execution-spec.md) (`proto.ExecutionSpec`, managed
-channels, and `execDecl.judge`).
+channels, and `ExecDecl.Judge`).
 
 Server code: `server/internal/proto/execpool.go` (contract), `server/internal/execpoolhost` (seam),
 `server/internal/assistant/execpool_layer.go` (core glue), and `server/internal/modules/execution-pools`
@@ -48,7 +48,7 @@ simple default and pools are an opt-in layer on top of it.
 ## Resolution and sticky affinity
 
 `POST /api/v1/execution/pools/resolve` evaluates `(machine, candidate)` pairs across eligible machines using
-`execDecl.resolve` and `candidateHeadroomAt`, ranking viable (non-blocked) options deterministically:
+`ExecDecl.Resolve` and `CandidateHeadroomAt`, ranking viable (non-blocked) options deterministically:
 
 1. Online computers ahead of offline ones.
 2. Healthy or unknown quota headroom ahead of known exhausted (`H <= 0`) candidates.
