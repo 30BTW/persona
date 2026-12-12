@@ -440,10 +440,14 @@ test('accepted native auto remains auto and is not broadened to bypass', async (
 })
 
 test('a newer explicit asking mode wins over an in-flight auto fallback', async (t) => {
-  const f = await modePermissionFixture(t, { refuseAuto: false }, { permission_mode: 'auto' })
+  // Start already refused so the initial auto fallback settles deterministically. A repeated identical
+  // session.modes(auto) is otherwise deduplicated by the applied-mode cache, and the cache is only cleared by
+  // the fake's trailing config echo whose ordering races the set_mode completion.
+  const f = await modePermissionFixture(t, { refuseAuto: true }, { permission_mode: 'auto' })
+  const fallbackCallsBefore = f.calls().filter((call) => call.method === 'session/set_mode' && call.params?.modeId === 'accept-edits').length
   f.catalog({ models: entries, refuseAuto: true, holdFallback: true })
   const autoChange = f.n.peer.call('session.modes', { session_id: f.sessionId, permission_mode: 'auto' })
-  await until('the refused-auto fallback starts', () => f.calls().some((call) => call.method === 'session/set_mode' && call.params?.modeId === 'accept-edits'))
+  await until('the refused-auto fallback starts', () => f.calls().filter((call) => call.method === 'session/set_mode' && call.params?.modeId === 'accept-edits').length > fallbackCallsBefore)
   const planChange = f.n.peer.call('session.modes', { session_id: f.sessionId, permission_mode: 'plan' })
   const deadline = Date.now() + 250
   await until('the explicit plan is sent or the fallback can finish', () => f.calls().some((call) => call.method === 'session/set_mode' && call.params?.modeId === 'plan') || Date.now() > deadline, 500)
