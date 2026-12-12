@@ -41,10 +41,7 @@ const (
 	selfCheckMethodFileRead     = "file.read"
 )
 
-var selfCheckDefaultQuietWindow = todosV2QuietWindow{
-	startMin: 23 * 60, // 23:00 inclusive
-	endMin:   9 * 60,  // 09:00 exclusive (covers 23:00-08:59)
-}
+var selfCheckDefaultQuietWindow, _ = settings.ParseQuietHours("23:00-09:00")
 
 var selfCheckWorkerEventKinds = []string{
 	"sample",
@@ -133,7 +130,7 @@ func (s *Service) collectSelfCheckUsageThroughput(
 	out *assistantwire.SelfCheckThroughput,
 	win7dStart, win24hStart, until time.Time,
 	loc *time.Location,
-	nightWin todosV2QuietWindow,
+	nightWin settings.QuietWindow,
 ) (hasData, complete bool) {
 	if ctx.Err() != nil {
 		return false, false
@@ -169,7 +166,7 @@ func (s *Service) collectSelfCheckUsageThroughput(
 		}
 		spanStart := bounds[sp.Span]
 		in24h := !spanStart.Before(win24hStart)
-		day := !nightWin.contains(spanStart.In(loc))
+		day := !nightWin.Contains(spanStart.In(loc))
 
 		out.TotalTokens7d += tok
 		out.TotalTurns7d += turns
@@ -537,9 +534,9 @@ func peakConcurrentIntervals(intervals []workerInterval, winStart, winEnd time.T
 
 // resolveSelfCheckNightWindow resolves the local night-window specification for day/night throughput
 // classification from assistant.todos_v2_quiet_hours, falling back to 23:00-08:59 ([23:00, 09:00)) when unset or invalid.
-func resolveSelfCheckNightWindow(cfg Settings) (string, todosV2QuietWindow) {
+func resolveSelfCheckNightWindow(cfg Settings) (string, settings.QuietWindow) {
 	if qh := cfg.todosV2QuietHours(); qh != "" {
-		if win, ok := parseTodosV2QuietHours(qh); ok {
+		if win, ok := settings.ParseQuietHours(qh); ok {
 			return qh, win
 		}
 	}
@@ -548,8 +545,9 @@ func resolveSelfCheckNightWindow(cfg Settings) (string, todosV2QuietWindow) {
 
 // buildThroughputUsageBoundsForWindow delegates span boundary generation (aligned to local hours
 // and sub-hour night-window boundaries) to assistant/autopull.
-func buildThroughputUsageBoundsForWindow(win7dStart, win24hStart, until time.Time, loc *time.Location, nightWin todosV2QuietWindow) []time.Time {
-	return autopull.BuildThroughputUsageBounds(win7dStart, win24hStart, until, loc, nightWin.startMin, nightWin.endMin)
+func buildThroughputUsageBoundsForWindow(win7dStart, win24hStart, until time.Time, loc *time.Location, nightWin settings.QuietWindow) []time.Time {
+	start, end := nightWin.Minutes()
+	return autopull.BuildThroughputUsageBounds(win7dStart, win24hStart, until, loc, start, end)
 }
 
 func spanTotalTokens(sp db.UsageSpan) int64 {

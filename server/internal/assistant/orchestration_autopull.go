@@ -1151,11 +1151,11 @@ func autopullInQuietHours(cfg Settings, now time.Time) (string, bool) {
 	if qh == "" {
 		return "", false
 	}
-	win, ok := parseTodosV2QuietHours(qh)
+	win, ok := settings.ParseQuietHours(qh)
 	if !ok {
 		return "", false
 	}
-	return qh, win.contains(now.In(zoneOf(cfg.Timezone)))
+	return qh, win.Contains(now.In(zoneOf(cfg.Timezone)))
 }
 
 func (s *Service) autopullDirectionBoundRepos(ctx context.Context, dir autopullDirection) autopull.BoundRepos {

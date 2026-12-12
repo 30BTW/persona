@@ -184,6 +184,14 @@ var goTypes = map[string]any{
 	"AssistantGateRulesParams":        wire.AssistantGateRulesParams{},
 	"AssistantGateRulesResult":        wire.AssistantGateRulesResult{},
 
+	"ActivityReadParams":      wire.ActivityReadParams{},
+	"ActivityReadResult":      wire.ActivityReadResult{},
+	"AppointmentQuery":        wire.AppointmentQuery{},
+	"AppointmentAvailability": wire.AppointmentAvailability{},
+	"AppointmentBookParams":   wire.AppointmentBookParams{},
+	"AppointmentBooking":      wire.AppointmentBooking{},
+	"AppointmentOccurrence":   wire.AppointmentOccurrence{},
+
 	"StylePlace":          assistantwire.TonePlace{},
 	"StyleResolution":     assistantwire.ToneResolution{},
 	"StyleCurrentQuery":   assistantwire.ToneCurrentQuery{},
@@ -381,6 +389,9 @@ var assistantCalls = []string{assistantwire.MethodAssistantConversations, assist
 var styleCalls = []string{assistantwire.MethodStyleResolve, assistantwire.MethodStyleCurrent, assistantwire.MethodStylePropose,
 	assistantwire.MethodStyleProposal}
 
+var appointmentCalls = []string{assistantwire.MethodAppointmentsAvailability, assistantwire.MethodAppointmentsBook,
+	assistantwire.MethodAppointmentsCancel, assistantwire.MethodAppointmentsFinish}
+
 // The to-do events the hub tells the extensions granted todos.read (todos.schema.json).
 var todoCalls = []string{"event." + assistantwire.EventTodoChanged, "event." + assistantwire.EventTodoDecision}
 
@@ -442,6 +453,7 @@ func TestPluginSchemasListTheServersCalls(t *testing.T) {
 	want = append(want, routineCalls...)
 	want = append(want, modelChannelCalls...)
 	want = append(want, styleCalls...)
+	want = append(want, appointmentCalls...)
 	for _, name := range want {
 		if _, ok := wire.Calls[name]; !ok {
 			t.Errorf("%s: the server has it, schema/extension does not list it (x-methods / x-events)", name)
@@ -449,7 +461,7 @@ func TestPluginSchemasListTheServersCalls(t *testing.T) {
 	}
 	for name := range wire.Calls {
 		if (strings.HasPrefix(name, serve.Namespace+".") || strings.HasPrefix(name, channel.Namespace+".") ||
-			strings.HasPrefix(name, "kb.") || strings.HasPrefix(name, "event.kb.") || strings.HasPrefix(name, "event.todo.") || strings.HasPrefix(name, "event.leader.") || strings.HasPrefix(name, "sent.") || strings.HasPrefix(name, "model.") || strings.HasPrefix(name, "model_channel.") || strings.HasPrefix(name, "transcription.") || strings.HasPrefix(name, "assistant.") || strings.HasPrefix(name, "storage.") || strings.HasPrefix(name, "device.relay.") || strings.HasPrefix(name, ext.RepositoryNamespace+".") || strings.HasPrefix(name, ext.OffloadNamespace+".") || strings.HasPrefix(name, ext.CloudNamespace+".") || strings.HasPrefix(name, ext.CodeIntelNamespace+".") || strings.HasPrefix(name, "routine_facts.") || strings.HasPrefix(name, "style.")) &&
+			strings.HasPrefix(name, "kb.") || strings.HasPrefix(name, "event.kb.") || strings.HasPrefix(name, "event.todo.") || strings.HasPrefix(name, "event.leader.") || strings.HasPrefix(name, "sent.") || strings.HasPrefix(name, "model.") || strings.HasPrefix(name, "model_channel.") || strings.HasPrefix(name, "transcription.") || strings.HasPrefix(name, "assistant.") || strings.HasPrefix(name, "storage.") || strings.HasPrefix(name, "device.relay.") || strings.HasPrefix(name, ext.RepositoryNamespace+".") || strings.HasPrefix(name, ext.OffloadNamespace+".") || strings.HasPrefix(name, ext.CloudNamespace+".") || strings.HasPrefix(name, ext.CodeIntelNamespace+".") || strings.HasPrefix(name, "routine_facts.") || strings.HasPrefix(name, "style.") || strings.HasPrefix(name, "appointments.")) &&
 			!slices.Contains(want, name) {
 			t.Errorf("%s: schema/extension lists it, the server has no such call", name)
 		}

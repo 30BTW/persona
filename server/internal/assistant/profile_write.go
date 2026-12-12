@@ -451,7 +451,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		todosV2QuietHours = strings.TrimSpace(*qh)
 		if todosV2QuietHours != "" {
-			if _, ok := parseTodosV2QuietHours(todosV2QuietHours); !ok {
+			if _, ok := settings.ParseQuietHours(todosV2QuietHours); !ok {
 				apierr.Write(w, http.StatusBadRequest, errors.New("todos_v2_quiet_hours must be empty or HH:MM-HH:MM (24-hour range with distinct start and end)"))
 				return
 			}

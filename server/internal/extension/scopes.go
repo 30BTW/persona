@@ -67,12 +67,14 @@ const (
 	ScopeConversationsQuietWrite = extwire.ScopeConversationsQuietWrite
 	ScopeStyleRead               = extwire.ScopeStyleRead
 	ScopeStyleWrite              = extwire.ScopeStyleWrite
+	ScopeAppointmentsRead        = extwire.ScopeAppointmentsRead
+	ScopeAppointmentsManage      = extwire.ScopeAppointmentsManage
 )
 
 // HubScopes are the scopes, in the order the install screen lists them.
 var HubScopes = []string{ScopeKBRead, ScopeKBWrite, ScopeKBPutSpeakerTurns, ScopeKBReadRecordingAudio, ScopeKBRegenerateRecap, ScopeKBImportStatus, ScopeSentRead, ScopeInboxRead, ScopeInboxWrite, ScopeAgentsRead, ScopeAgentsAttention, ScopeAgentsControl,
 	ScopeAgentsArchiveIdle, ScopeAgentsPermissionMode, ScopeMachinesRead, ScopeMachinesPair, ScopeLaunchersRead, ScopeBrowserRun, ScopeNotify, ScopePushGrading, ScopeAssistantAsk, ScopeSpaces, ScopeAssistantRead, ScopeAssistantMemoryRead, ScopeAssistantEntriesRead, ScopeAssistantEntriesWrite,
-	ScopeStyleRead, ScopeStyleWrite, ScopeTodosRead, ScopeTodosWrite, ScopeTasksSchedule, ScopeDecisionsRaise, ScopeBotsFeishuIdentity, ScopeBotsFeishuHandoff, ScopeLeadersRead, ScopeLeadersWrite, ScopeAssistantDispatchPolicy, ScopeAssistantStartDefaults, ScopeDispatchGuard, ScopeModels,
+	ScopeStyleRead, ScopeStyleWrite, ScopeAppointmentsRead, ScopeAppointmentsManage, ScopeTodosRead, ScopeTodosWrite, ScopeTasksSchedule, ScopeDecisionsRaise, ScopeBotsFeishuIdentity, ScopeBotsFeishuHandoff, ScopeLeadersRead, ScopeLeadersWrite, ScopeAssistantDispatchPolicy, ScopeAssistantStartDefaults, ScopeDispatchGuard, ScopeModels,
 	ScopeTranscription, ScopeMarketRefreshOwn, ScopeAssistantEvents, ScopeConversationsQuietWrite, ScopeLarkMessagesRead, ScopeHealthArchiveRead,
 	ScopeActivityOwnerActivity, ScopeActivityOwnerWords, ScopeActivityAgentConclusions, ScopeActivityOwnerAgentWords, ScopeActivityChatDays, ScopeActivityProjectActivity, ScopeActivityMeetingMinutes}
 
@@ -101,7 +103,7 @@ var HubScopes = []string{ScopeKBRead, ScopeKBWrite, ScopeKBPutSpeakerTurns, Scop
 // which every scope has (the built-in voice program reads its card that way); style.current, which reads every card and
 // binding, needs style.read granted by name.
 func InEveryScope(s string) bool {
-	if strings.HasPrefix(s, ScopeDeviceRelayPrefix) || strings.HasPrefix(s, ScopeActivityReadPrefix) {
+	if s == ScopeAppointmentsRead || s == ScopeAppointmentsManage || strings.HasPrefix(s, ScopeDeviceRelayPrefix) || strings.HasPrefix(s, ScopeActivityReadPrefix) {
 		return false
 	}
 	return s != ScopeKBImportStatus && s != ScopeKBPutSpeakerTurns && s != ScopeKBReadRecordingAudio && s != ScopeKBRegenerateRecap && s != ScopeAgentsArchiveIdle && s != ScopeAgentsPermissionMode && s != ScopePushGrading && s != ScopeAssistantStartDefaults && s != ScopeDecisionsRaise && s != ScopeDispatchGuard && s != ScopeMachinesPair && s != ScopeLaunchersRead && s != ScopeBrowserRun && s != ScopeMarketRefreshOwn && s != ScopeSpaces && s != ScopeTasksSchedule && s != ScopeLarkMessagesRead && s != ScopeBotsFeishuHandoff && s != ScopeHealthArchiveRead && s != ScopeAssistantEntriesWrite && s != ScopeConversationsQuietWrite && s != ScopeStyleWrite
@@ -167,6 +169,8 @@ var scopeTitles = map[string]string{
 	ScopeHealthArchiveRead:       "scope_health_archive_read",
 	ScopeStyleRead:               "scope_style_read",
 	ScopeStyleWrite:              "scope_style_write",
+	ScopeAppointmentsRead:        "scope_appointments_read",
+	ScopeAppointmentsManage:      "scope_appointments_manage",
 }
 
 // ScopeTitle is how the install screen says scope s; ok false for what is not a scope.

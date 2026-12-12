@@ -22,7 +22,7 @@ func TestStreamContractsDoNotActivateRuntime(t *testing.T) {
 	// assistant_session_places advertises the bounded batch coordinate lookup. style_cards advertises the tone-card
 	// calls (style.resolve, style.current, style.propose, style.proposal).
 	// Other runtime capabilities remain contract-only.
-	if !reflect.DeepEqual(extension.HubCapabilities(), []string{extension.HubInboxGroup, extension.HubInboxGroupState, extension.HubToolImages, extension.HubToolViews, extension.HubReleaseEntities, extension.HubMemoryApplicability, extension.HubMemoryApplicabilityReincluded, extension.HubAssistantSessionPlaces, extension.HubStyleCards}) {
+	if !reflect.DeepEqual(extension.HubCapabilities(), []string{extension.HubInboxGroup, extension.HubInboxGroupState, extension.HubToolImages, extension.HubToolViews, extension.HubReleaseEntities, extension.HubMemoryApplicability, extension.HubMemoryApplicabilityReincluded, extension.HubAssistantSessionPlaces, extension.HubStyleCards, extension.HubAppointments}) {
 		t.Fatalf("hub capabilities changed without an intentional runtime rollout: %v", extension.HubCapabilities())
 	}
 	for _, dir := range []string{"", "invalid"} {

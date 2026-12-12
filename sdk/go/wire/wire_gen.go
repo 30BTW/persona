@@ -2036,10 +2036,11 @@ const (
 	HubCapabilityMemoryApplicabilityReincluded = "memory_applicability_reincluded"
 	HubCapabilityAssistantSessionPlaces        = "assistant_session_places"
 	HubCapabilityStyleCards                    = "style_cards"
+	HubCapabilityAppointments                  = "appointments"
 )
 
 // HubCapabilities are the values of HubCapability, in order.
-var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards"}
+var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments"}
 
 // InitializeParams: what the hub sends first. The extension is under extension; hubs before the rename (#1844) send
 // it as plugin, newer hubs send both.
@@ -13057,6 +13058,97 @@ type StyleProposalStatus struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// AppointmentRef: the program's reference, private to this installation.
+type AppointmentRef string
+
+// String returns the ID as it is on the wire.
+func (v AppointmentRef) String() string { return string(v) }
+
+// AppointmentBinding: opaque host-issued booking handle, not a to-do ID.
+type AppointmentBinding string
+
+// String returns the ID as it is on the wire.
+func (v AppointmentBinding) String() string { return string(v) }
+
+// AppointmentApprovalID: the owner's confirmation card for this exact request.
+type AppointmentApprovalID string
+
+// String returns the ID as it is on the wire.
+func (v AppointmentApprovalID) String() string { return string(v) }
+
+// AppointmentState is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type AppointmentState string
+
+const (
+	AppointmentStateAbsent    AppointmentState = "absent"
+	AppointmentStatePending   AppointmentState = "pending"
+	AppointmentStateBooked    AppointmentState = "booked"
+	AppointmentStateDone      AppointmentState = "done"
+	AppointmentStateCancelled AppointmentState = "cancelled"
+)
+
+// AppointmentStates are the values of AppointmentState, in order.
+var AppointmentStates = []AppointmentState{AppointmentStateAbsent, AppointmentStatePending, AppointmentStateBooked, AppointmentStateDone, AppointmentStateCancelled}
+
+// Valid reports whether v is one of AppointmentStates.
+func (v AppointmentState) Valid() bool {
+	switch v {
+	case AppointmentStateAbsent, AppointmentStatePending, AppointmentStateBooked, AppointmentStateDone, AppointmentStateCancelled:
+		return true
+	}
+	return false
+}
+
+type AppointmentQuery struct {
+	ExternalRef AppointmentRef `json:"external_ref"`
+}
+
+// AppointmentQuietHours: local minutes after midnight, start inclusive, end exclusive. Start greater than end spans
+// midnight.
+type AppointmentQuietHours struct {
+	StartMinute int `json:"start_minute"`
+	EndMinute   int `json:"end_minute"`
+}
+
+// AppointmentAvailability: effective local quiet hours, other open timed to-do instants in the next seven days and
+// this reference's current booking. No titles, accounts or to-do identifiers.
+type AppointmentAvailability struct {
+	Timezone   string                 `json:"timezone"`
+	QuietHours *AppointmentQuietHours `json:"quiet_hours,omitempty"`
+	Conflicts  []time.Time            `json:"conflicts"`
+	Booking    AppointmentBooking     `json:"booking"`
+}
+
+// AppointmentBookParams: supply title on creation only. To move, send binding and expected_due_at from the current
+// booking instead. Repeat the same request with approval_id to redeem the owner's decision. A pending response has
+// not changed any to-do.
+type AppointmentBookParams struct {
+	ExternalRef   AppointmentRef        `json:"external_ref"`
+	DueAt         time.Time             `json:"due_at"`
+	Title         string                `json:"title,omitempty"`
+	Binding       AppointmentBinding    `json:"binding,omitempty"`
+	ExpectedDueAt time.Time             `json:"expected_due_at,omitzero"`
+	ApprovalID    AppointmentApprovalID `json:"approval_id,omitempty"`
+}
+
+// AppointmentOccurrence: cancel or finish only this occurrence. Refresh availability after a conflict; moving the
+// real to-do invalidates a stale request.
+type AppointmentOccurrence struct {
+	ExternalRef   AppointmentRef     `json:"external_ref"`
+	Binding       AppointmentBinding `json:"binding"`
+	ExpectedDueAt time.Time          `json:"expected_due_at"`
+}
+
+// AppointmentBooking: book returns pending with approval_id until approved. booked carries binding and due_at. A
+// deleted or no longer timed personal to-do is cancelled.
+type AppointmentBooking struct {
+	State      AppointmentState      `json:"state"`
+	ApprovalID AppointmentApprovalID `json:"approval_id,omitempty"`
+	Binding    AppointmentBinding    `json:"binding,omitempty"`
+	DueAt      time.Time             `json:"due_at,omitzero"`
+}
+
 // requiredJSONComponent preserves required fields only inside stream payloads.
 type requiredJSONComponent Component
 
@@ -14507,6 +14599,12 @@ var newDef = map[string]func() any{
 	"StyleProposal":                   func() any { return new(StyleProposal) },
 	"StyleProposalQuery":              func() any { return new(StyleProposalQuery) },
 	"StyleProposalStatus":             func() any { return new(StyleProposalStatus) },
+	"AppointmentQuery":                func() any { return new(AppointmentQuery) },
+	"AppointmentQuietHours":           func() any { return new(AppointmentQuietHours) },
+	"AppointmentAvailability":         func() any { return new(AppointmentAvailability) },
+	"AppointmentBookParams":           func() any { return new(AppointmentBookParams) },
+	"AppointmentOccurrence":           func() any { return new(AppointmentOccurrence) },
+	"AppointmentBooking":              func() any { return new(AppointmentBooking) },
 }
 
 // Call is one call or event of an extension point's protocol (the schemas' x-methods and x-events): who
@@ -14667,4 +14765,8 @@ var Calls = map[string]Call{
 	"style.current":                    {Name: "style.current", From: "program", Params: "StyleCurrentQuery", Result: "StyleSet"},
 	"style.propose":                    {Name: "style.propose", From: "program", Params: "StyleProposal", Result: "StyleProposalStatus"},
 	"style.proposal":                   {Name: "style.proposal", From: "program", Params: "StyleProposalQuery", Result: "StyleProposalStatus"},
+	"appointments.availability":        {Name: "appointments.availability", From: "program", Params: "AppointmentQuery", Result: "AppointmentAvailability"},
+	"appointments.book":                {Name: "appointments.book", From: "program", Params: "AppointmentBookParams", Result: "AppointmentBooking"},
+	"appointments.cancel":              {Name: "appointments.cancel", From: "program", Params: "AppointmentOccurrence", Result: "AppointmentBooking"},
+	"appointments.finish":              {Name: "appointments.finish", From: "program", Params: "AppointmentOccurrence", Result: "AppointmentBooking"},
 }

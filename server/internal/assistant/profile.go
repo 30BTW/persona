@@ -837,7 +837,7 @@ func (v Settings) todosV2QuietHours() string {
 	if raw == "" {
 		return ""
 	}
-	if _, ok := parseTodosV2QuietHours(raw); !ok {
+	if _, ok := settings.ParseQuietHours(raw); !ok {
 		return ""
 	}
 	return raw

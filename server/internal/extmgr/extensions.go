@@ -1501,6 +1501,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			return ps.storageCall(ctx, p, method, params)
 		}
 		switch method {
+		case assistantwire.MethodAppointmentsAvailability, assistantwire.MethodAppointmentsBook,
+			assistantwire.MethodAppointmentsCancel, assistantwire.MethodAppointmentsFinish:
+			return ps.appointmentCall(ctx, p, method, params)
 		case kbImportCheckpoint, kbSentMarkers:
 			return ps.kbProviderCall(ctx, p, hp, settingsEpoch, method, params)
 		case "kb.list", "kb.get", "kb.day", "kb.search", "kb.update", "kb.owner", "kb.recent", "kb.put_recording", "kb.put_doc",

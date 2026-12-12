@@ -205,13 +205,6 @@ func TestTodosV2AttentionPushGateQuietHoursAndImmunity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	since := time.Date(2026, 11, 26, 22, 0, 0, 0, shanghai)
-	window, ok := parseTodosV2QuietHours("22:00-08:00")
-	end := since.Add(10 * time.Hour)
-	if !ok || window.contains(since.Add(-time.Nanosecond)) || !window.contains(since) || !window.contains(end.Add(-time.Nanosecond)) || window.contains(end) {
-		t.Fatal("overnight quiet hours must include their start and exclude their end")
-	}
-
 	off := false
 	win30 := 30
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {

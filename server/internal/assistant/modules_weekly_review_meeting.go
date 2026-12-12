@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/appointments"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -17,8 +19,9 @@ import (
 
 // QuietHours are Settings › To-dos' quiet hours (todosV2QuietHours), as todo_v2_attention_gate.go reads them.
 func (p weeklyReviewPort) QuietHours(ctx context.Context) (start, end int, ok bool) {
-	w, ok := parseTodosV2QuietHours(p.s.settings(ctx).todosV2QuietHours())
-	return w.startMin, w.endMin, ok
+	window, ok := settings.ParseQuietHours(p.s.settings(ctx).todosV2QuietHours())
+	start, end = window.Minutes()
+	return start, end, ok
 }
 
 // BookMeeting moves the open to-do id to at, or makes a new personal to-do due at; either way the apps are told
@@ -36,9 +39,7 @@ func (p weeklyReviewPort) BookMeeting(ctx context.Context, id wireids.TodoID, ti
 			return id, nil
 		}
 	}
-	now := time.Now().UTC()
-	t, err := p.s.insertTodo(ctx, db.TodoRow{ID: "todo_" + randomHex(8), Title: title, Notes: notes, CreatedAt: now,
-		UpdatedAt: now, DueAt: &due, ItemType: db.ItemTypePersonal, After: []string{}})
+	t, err := p.s.insertTodo(ctx, appointments.PersonalTodo(title, notes, due))
 	if err != nil {
 		return "", err
 	}

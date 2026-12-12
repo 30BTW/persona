@@ -143,7 +143,7 @@ func TestRegistrySnapshotKeepsProcessState(t *testing.T) {
 // push.grading, assistant.start_defaults, decisions.raise, dispatch.guard and market.refresh_own); the install screen still lists each.
 func TestEveryScopeLeavesOutThePermissionMode(t *testing.T) {
 	every := EveryScope()
-	excluded := []string{ScopeKBImportStatus, ScopeKBPutSpeakerTurns, ScopeKBReadRecordingAudio, ScopeKBRegenerateRecap, ScopeAgentsArchiveIdle, ScopeAgentsPermissionMode, ScopePushGrading, ScopeAssistantStartDefaults, ScopeDecisionsRaise, ScopeDispatchGuard, ScopeMachinesPair, ScopeLaunchersRead, ScopeBrowserRun, ScopeMarketRefreshOwn, ScopeSpaces, ScopeTasksSchedule, ScopeLarkMessagesRead, ScopeBotsFeishuHandoff, ScopeHealthArchiveRead, ScopeAssistantEntriesWrite, ScopeConversationsQuietWrite, ScopeStyleWrite,
+	excluded := []string{ScopeKBImportStatus, ScopeKBPutSpeakerTurns, ScopeKBReadRecordingAudio, ScopeKBRegenerateRecap, ScopeAgentsArchiveIdle, ScopeAgentsPermissionMode, ScopePushGrading, ScopeAssistantStartDefaults, ScopeDecisionsRaise, ScopeDispatchGuard, ScopeMachinesPair, ScopeLaunchersRead, ScopeBrowserRun, ScopeMarketRefreshOwn, ScopeSpaces, ScopeTasksSchedule, ScopeLarkMessagesRead, ScopeBotsFeishuHandoff, ScopeHealthArchiveRead, ScopeAssistantEntriesWrite, ScopeConversationsQuietWrite, ScopeStyleWrite, ScopeAppointmentsRead, ScopeAppointmentsManage,
 		ScopeActivityOwnerActivity, ScopeActivityOwnerWords, ScopeActivityAgentConclusions, ScopeActivityOwnerAgentWords, ScopeActivityChatDays, ScopeActivityProjectActivity, ScopeActivityMeetingMinutes}
 	for _, named := range excluded {
 		if slices.Contains(every, named) || !slices.Contains(HubScopes, named) || InEveryScope(named) {

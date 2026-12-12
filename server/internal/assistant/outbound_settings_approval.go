@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/appointments"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -45,9 +46,8 @@ func outboundSettingsCard(ix proto.Interaction) bool {
 		ix.MachineID == "" && ix.SessionID == "" && ownerSettingsCardID(ix.ID)
 }
 
-// ownerSettingsCardID: id is an outward-message settings card's or a tone card proposal's, which only the owner answers.
 func ownerSettingsCardID(id string) bool {
-	return strings.HasPrefix(id, outboundSettingsCardPrefix) || strings.HasPrefix(id, toneProposalCardPrefix)
+	return strings.HasPrefix(id, outboundSettingsCardPrefix) || strings.HasPrefix(id, toneProposalCardPrefix) || strings.HasPrefix(id, appointments.CardPrefix)
 }
 
 func (p outboundSettingsProposal) standingChange(before StandingAuthorizations, now time.Time) (StandingAuthorizations, error) {
@@ -220,7 +220,7 @@ func (s *Service) ownerSettingsCard(ctx context.Context, prefix, summary string,
 		}
 	}
 	s.fleet.mu.Unlock()
-	if active >= 64 || prefix == toneProposalCardPrefix && active >= 8 { // an extension's tone proposals never crowd out settings
+	if active >= 64 || prefix != outboundSettingsCardPrefix && active >= 8 {
 		return ix, errOwnerCardsBusy
 	}
 	ix = s.ownCard(ctx, proto.Interaction{ID: prefix + rand.Text(),
@@ -266,7 +266,7 @@ func (s *Service) resolveOutboundSettingsCard(ctx context.Context, id string, r 
 		return err
 	}
 	var change *db.ApprovedSetting
-	if answer.UserAllowed() && !strings.HasPrefix(id, toneProposalCardPrefix) {
+	if answer.UserAllowed() && strings.HasPrefix(id, outboundSettingsCardPrefix) {
 		var proposal outboundSettingsProposal
 		if err := json.Unmarshal(ix.ToolInput, &proposal); err != nil {
 			return err

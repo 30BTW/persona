@@ -151,6 +151,11 @@
 
 ## Answers on the owner's behalf
 
+- An extension grant permits a booking request, not a time of the extension's choosing. Tie the owner's answer to the
+  exact proposal and installation. Recheck the personal to-do under its database lock: even after approval, an owner
+  edit can win the race with a move, finish or cancellation. Keep the old reference when deleting the to-do so a
+  delayed retry cannot recreate it (`TestOwnedAppointments`, `TestConcurrentAppointmentCreationAndStaleWriters`).
+
 - A route an extension's token shares with the apps inherits the apps' authority unless the decision is checked against the
   answerer (#19438). `POST /api/v1/interactions/{id}/resolve` cleared `answered_by` for every caller, so an extension's allow
   counted as the owner's own (`Resolution.UserAllowed`) on cards the assistant itself may not allow. When a card class is the

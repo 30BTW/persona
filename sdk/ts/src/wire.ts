@@ -1992,8 +1992,8 @@ export interface SettingsCheckResult {
 export type HubRole = "center" | "member" | (string & {});
 export const HUB_ROLES = ["center", "member"] as const;
 
-export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | (string & {});
-export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards"] as const;
+export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | (string & {});
+export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments"] as const;
 
 /**
  * What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer
@@ -13537,6 +13537,108 @@ export interface StyleProposalStatus {
   reason?: string;
 }
 
+/**
+ * The program's reference, private to this installation.
+ */
+export type AppointmentRef = string & { readonly __brand: "AppointmentRef" };
+/** A AppointmentRef from its raw string. */
+export function appointmentRef(raw: string): AppointmentRef {
+  return raw as AppointmentRef;
+}
+
+/**
+ * Opaque host-issued booking handle, not a to-do ID.
+ */
+export type AppointmentBinding = string & { readonly __brand: "AppointmentBinding" };
+/** A AppointmentBinding from its raw string. */
+export function appointmentBinding(raw: string): AppointmentBinding {
+  return raw as AppointmentBinding;
+}
+
+/**
+ * The owner's confirmation card for this exact request.
+ */
+export type AppointmentApprovalID = string & { readonly __brand: "AppointmentApprovalID" };
+/** A AppointmentApprovalID from its raw string. */
+export function appointmentApprovalID(raw: string): AppointmentApprovalID {
+  return raw as AppointmentApprovalID;
+}
+
+export type AppointmentState = "absent" | "pending" | "booked" | "done" | "cancelled";
+export const APPOINTMENT_STATES: readonly AppointmentState[] = ["absent", "pending", "booked", "done", "cancelled"];
+
+/** A AppointmentState this app does not know, kept as it came. */
+export interface UnknownAppointmentState {
+  unknown: string;
+}
+
+/** A raw AppointmentState: one this app knows, or UnknownAppointmentState with the raw value. */
+export function parseAppointmentState(raw: string): AppointmentState | UnknownAppointmentState {
+  const known = APPOINTMENT_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownAppointmentState = { unknown: raw };
+  return unknown;
+}
+
+export interface AppointmentQuery {
+  external_ref: AppointmentRef;
+}
+
+/**
+ * Local minutes after midnight, start inclusive, end exclusive. Start greater than end spans midnight.
+ */
+export interface AppointmentQuietHours {
+  start_minute: number;
+  end_minute: number;
+}
+
+/**
+ * Effective local quiet hours, other open timed to-do instants in the next seven days and this reference's current
+ * booking. No titles, accounts or to-do identifiers.
+ */
+export interface AppointmentAvailability {
+  timezone: string;
+  quiet_hours?: AppointmentQuietHours;
+  conflicts: string[];
+  booking: AppointmentBooking;
+}
+
+/**
+ * Supply title on creation only. To move, send binding and expected_due_at from the current booking instead. Repeat
+ * the same request with approval_id to redeem the owner's decision. A pending response has not changed any to-do.
+ */
+export interface AppointmentBookParams {
+  external_ref: AppointmentRef;
+  due_at: string;
+  title?: string;
+  binding?: AppointmentBinding;
+  expected_due_at?: string;
+  approval_id?: AppointmentApprovalID;
+}
+
+/**
+ * Cancel or finish only this occurrence. Refresh availability after a conflict; moving the real to-do invalidates a
+ * stale request.
+ */
+export interface AppointmentOccurrence {
+  external_ref: AppointmentRef;
+  binding: AppointmentBinding;
+  expected_due_at: string;
+}
+
+/**
+ * book returns pending with approval_id until approved. booked carries binding and due_at. A deleted or no longer
+ * timed personal to-do is cancelled.
+ */
+export interface AppointmentBooking {
+  state: AppointmentState;
+  approval_id?: AppointmentApprovalID;
+  binding?: AppointmentBinding;
+  due_at?: string;
+}
+
 /** One call or event of an extension point's protocol: who sends it, and the definitions its params and
  * its answer hold to (no result: any JSON; an event has no answer). */
 export interface Call {
@@ -13696,4 +13798,8 @@ export const CALLS: Record<string, Call> = {
   "style.current": { from: "program", params: "StyleCurrentQuery", result: "StyleSet" },
   "style.propose": { from: "program", params: "StyleProposal", result: "StyleProposalStatus" },
   "style.proposal": { from: "program", params: "StyleProposalQuery", result: "StyleProposalStatus" },
+  "appointments.availability": { from: "program", params: "AppointmentQuery", result: "AppointmentAvailability" },
+  "appointments.book": { from: "program", params: "AppointmentBookParams", result: "AppointmentBooking" },
+  "appointments.cancel": { from: "program", params: "AppointmentOccurrence", result: "AppointmentBooking" },
+  "appointments.finish": { from: "program", params: "AppointmentOccurrence", result: "AppointmentBooking" },
 };

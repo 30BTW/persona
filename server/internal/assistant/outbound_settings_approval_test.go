@@ -10,11 +10,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/appointments/appointmenttest"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+func TestOwnedAppointments(t *testing.T) {
+	database := taskRecoveryDatabase(t)
+	service, _ := newTaskServiceOn(t, database)
+	appointmenttest.Run(t, database, service.fleetHandler(service), appointmentHost{service}.request)
+}
 
 func TestOutboundOwnerApprovalCardShowsScopeAndDoesNotSelfApprove(t *testing.T) {
 	database := taskRecoveryDatabase(t)

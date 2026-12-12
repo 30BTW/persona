@@ -39,12 +39,13 @@ type TodoImage struct {
 }
 
 type TodoRow struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	Notes     string     `json:"notes"`
-	DoneAt    *time.Time `json:"done_at"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	Appointment *TodoAppointment `json:"-"`
+	ID          string           `json:"id"`
+	Title       string           `json:"title"`
+	Notes       string           `json:"notes"`
+	DoneAt      *time.Time       `json:"done_at"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
 	// Origin is the assistant conversation that opened it as a task, PlanID the plan it came from (#930); empty
 	// for a todo made by hand.
 	Origin string `json:"origin"`
@@ -469,7 +470,20 @@ func (d *DB) CreateTodo(ctx context.Context, t TodoRow) error {
 
 // CreateTodoTx inserts a new todo and its images in a caller's transaction.
 func CreateTodoTx(ctx context.Context, tx pgx.Tx, t TodoRow) error {
-	return createTodo(ctx, tx, t)
+	if err := createTodo(ctx, tx, t); err != nil || t.Appointment == nil {
+		return err
+	}
+	appointment := t.Appointment
+	tag, err := tx.Exec(ctx, `INSERT INTO todo_appointments (installation, installed_at, external_ref, binding, approval_id, todo_id)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+		appointment.Owner.StorageID, appointment.Owner.InstalledAt, appointment.Ref, appointment.Binding, appointment.Approval, t.ID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrAppointmentChanged
+	}
+	return checkAppointmentCaller(ctx, appointment.Owner)
 }
 
 func createTodo(ctx context.Context, executor interface {
@@ -731,6 +745,9 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	}
 	cur, err := LockTodoTx(ctx, tx, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAppointment(ctx, cur); err != nil {
 		return nil, err
 	}
 	if cur.Kind == KindConcern && cur.DoneAt == nil && e.Done != nil && *e.Done {
@@ -1138,6 +1155,15 @@ func CloseMergedTodoTx(ctx context.Context, tx pgx.Tx, source, target string, at
 // their target_ref, and prior settlements for waiting dependents become invalid.
 func (d *DB) DeleteTodo(ctx context.Context, id string) error {
 	return d.Transaction(ctx, func(tx pgx.Tx) error {
+		if _, guarded := ctx.Value(appointmentGuardKey{}).(TodoAppointment); guarded {
+			row, err := LockTodoTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if err := checkAppointment(ctx, row); err != nil {
+				return err
+			}
+		}
 		var deleted bool
 		err := tx.QueryRow(ctx, `WITH removed AS (DELETE FROM todos WHERE id = $1 RETURNING id, require_accepted_after),
 			remembered AS (INSERT INTO deleted_request_gates (id) SELECT id FROM removed WHERE require_accepted_after ON CONFLICT DO NOTHING)

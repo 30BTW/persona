@@ -773,6 +773,9 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		return nil
 	}
 	switch method {
+	case assistantwire.MethodAppointmentsAvailability, assistantwire.MethodAppointmentsBook,
+		assistantwire.MethodAppointmentsCancel, assistantwire.MethodAppointmentsFinish:
+		return appointmentHost{s}.request(ctx, method, params)
 	case assistantwire.MethodChangelogSummary:
 		return handleBusRequest(ctx, assistantwire.ChangelogSummaryMethod, decode, s.summarizeChangelog)
 	case assistantwire.MethodSettingsCopyTarget:
