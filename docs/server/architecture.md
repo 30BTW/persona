@@ -1324,16 +1324,17 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
   reason; a file that is not listed fails, and so does a line whose file no longer does what it permits.
 - **Its layer.** Package `seam` carries the `rules_test.go` hook, so it exports no field or variable and takes no
   `any` ("Domain model", "Typed seams"). Its parent, package `kernel`, the feature-module host, declares no layer yet
-  (it is in `server/internal/archguard/testdata/domain_layers/undeclared.txt`): its `LoadOptions` fields, `New`'s
-  `logf func(string, ...any)` and the `modapi.Host.Logf` it implements would break those rules.
+  (it is in `server/internal/archguard/testdata/domain_layers/undeclared.txt`): `LoadedModule`'s exported fields
+  (`ID`, `Feature`), `New`'s `logf func(string, ...any)` and the `modapi.Host.Logf` it implements would break
+  those rules.
 
 ### Lists that stay package variables
 
 A wire list that is a plain variable in a contract package takes a domain's entries from an `init()` in that domain's
 file. The append comes after the literal, which stays first and unchanged:
 
-- **`assistantwire.Routes`**: `func init() { Routes = append(Routes, …) }` in `assistantwire/<domain>.go`. Seven files do
-  this today, among them `agents.go`, `board.go` and `urgent_call.go`. Package `assistant` reads the list after they
+- **`assistantwire.Routes`**: `func init() { Routes = append(Routes, …) }` in `assistantwire/<domain>.go`. Many domain
+  files do this, among them `agents.go`, `board.go` and `urgent_call.go`. Package `assistant` reads the list after they
   have run (`server/internal/assistant/hub.go`), and `TestRoutesAreTheWireOnes` keeps it equal to what the assistant
   serves.
 - **`proto.Features`**: `func init() { Features = append(Features, FeatureX) }` in `proto/features_<domain>.go`, beside
@@ -1434,7 +1435,8 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   component's `Host` (`knowledgeHost` in `knowledge_wire.go`) holds the `*Service` in a field `s` and as its
   `platform.Base`, and its other methods call `h.s`. It does not embed `*Service`, which would make the compiler write
   it a wrapper for each of the Service's thousands of methods: about 13,700 symbols per adapter (#23973). Only
-  `closedTasksHost` (`tasks_close.go`) still embeds it, as part of the task cluster, which is left as it is (#19908).
+  `borrowHost` (`conversations.go`), the `spaceborrow` host for a private space's one-time read-only borrow (#29609),
+  still embeds it.
   The platform's testkit, `platform/platformtest`, is `MemStore` and `FakeBase` (with the calls, events, pushes and
   log lines it recorded), so a component's tests need no fake of the root package. The root keeps
   `type Store = platform.Store` in `aliases_platform.go`, whose alias list only shrinks: nothing new goes there, and a
