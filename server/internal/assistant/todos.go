@@ -374,6 +374,7 @@ func (s *Service) loadTodoInventory(ctx context.Context) (bool, error) {
 	ok := b.loaded
 	b.mu.Unlock()
 	if ok {
+		s.reconcileDeploymentPolicy(ctx)
 		s.armRecoveredTodoChanged()
 	}
 	return ok, err

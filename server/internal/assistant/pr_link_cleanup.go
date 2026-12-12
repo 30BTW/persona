@@ -173,23 +173,13 @@ func (s *Service) pruneTaskStagePRs(ctx context.Context, id string, excluded map
 		}
 	}
 	cur.EarlierPRStatus = facts
-	stages := maps.Clone(b.stages)
-	stages[id] = cur
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, reportStagesKey, stages); err != nil {
-			b.mu.Unlock()
-			return err
-		}
+	cur.pruneDeployments()
+	if err := s.keepTodoStageLocked(ctx, id, cur); err != nil {
+		b.mu.Unlock()
+		return err
 	}
-	b.stages = stages
 	b.mu.Unlock()
-
-	s.todos.mu.Lock()
-	if t := s.todos.todos[id]; t != nil {
-		t.Stage, t.PRURL, t.PRs = cur.Stage, cur.PR, cur.PRs
-		t.PRStatus, t.OtherPRs, t.Delivery = cur.PRStatus, cur.otherPRFacts(), cur.Delivery
-	}
-	s.todos.mu.Unlock()
+	s.publishRuntimeStage(id, cur)
 	s.deploy.mu.Lock()
 	delete(s.deploy.seen, id)
 	s.deploy.mu.Unlock()

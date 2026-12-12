@@ -324,11 +324,14 @@ func TestPRMergedWakeIdempotentAcrossSweepsAndRestart(t *testing.T) {
 		t.Fatalf("initial merge wake failed: %q", f1.notices())
 	}
 
-	// Repeated sweep on the same service must not re-emit.
+	setDeliveryGate(t, s1, deliveryGateLive)
+	s1.watchDeploy(ctx, task.ID, deployWatch{PR: prURL, State: deployOut, Since: now, Merged: true})
+	s1.writeTaskDelivery(ctx, task.ID, s1.heldDelivery(ctx, task.ID, deployResult{State: deployOut}, true), true)
+	setDeliveryGate(t, s1, deliveryGateMerged)
 	s1.sweepPRStatuses(ctx, now.Add(2*deployRecheck))
 	sendPendingPRConflicts(t, s1)
-	if len(f1.notices()) != 1 {
-		t.Fatalf("repeated sweep emitted duplicate wake: %q", f1.notices())
+	if got := todoNow(s1, task.ID); len(f1.notices()) != 1 || got.DoneAt != nil || got.Delivery == nil || got.Delivery.Gate != "" {
+		t.Fatalf("policy change or replay closed the task or duplicated a wake: %q", f1.notices())
 	}
 
 	// Restart service sharing the same persisted store and reloaded open task -> still 0 new wakes.

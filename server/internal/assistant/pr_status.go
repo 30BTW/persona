@@ -14,8 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
@@ -608,12 +606,8 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		}
 		return err
 	}
-	bound, roleErr := s.todoRepositoryBindings(ctx, current.ID)
-	excluded := nonDeliveryPRKeys(bound)
-	if roleErr == nil {
-		excluded, roleErr = s.prExclusions(ctx, current.ID, bound)
-	}
-	if excluded[normalizePRKey(status.URL)] || roleErr != nil && isExternalParkPR {
+	in, roleErr := s.runtimeInputs(ctx, current.ID)
+	if in.excluded[normalizePRKey(status.URL)] || roleErr != nil && isExternalParkPR {
 		if isExternalParkPR {
 			return s.applyExternalParkOnlyPRStatus(ctx, current, held, status)
 		}
@@ -631,13 +625,6 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		return nil
 	}
 	t = current
-	checksReason := ""
-	var completionMode assistantwire.CompletionMode
-	if t.hasTaskRuntime() {
-		checksReason = i18n.T(s.lang(ctx), "assistant-reports.pr_checks_pending")
-		brief, _ := s.committedBriefOfTodo(t.ID)
-		completionMode = brief.CompletionModeNow
-	}
 	claim := s.newPRStatusClaim(t, status, held)
 	// The stage's PRs are checked under the stage lock first (below): an observation of a PR an Agent reply replaced
 	// while the request was in flight changes nothing, neither the facts nor the supervision.
@@ -662,10 +649,19 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		return nil // an older response must not replace newer facts or resolve a wait
 	}
 	if previous != nil && previous.CheckedAt.Equal(status.CheckedAt) && status.sameRuntimeFacts(*previous) {
+		var err error
+		changed := roleErr == nil && cur.hasTaskRuntime() && cur.refreshRuntimeFromProviders(status.CheckedAt, in, "")
+		if changed {
+			err = s.keepTodoStageLocked(ctx, t.ID, cur)
+		}
 		b.mu.Unlock()
+		if changed && err == nil {
+			s.publishRuntimeStage(t.ID, cur)
+			s.todosChanged(ctx)
+		}
 		b.stageWriting.Unlock()
-		if s.store() == nil {
-			return nil
+		if err != nil || s.store() == nil {
+			return err
 		}
 		return s.completePRStatusClaim(ctx, claim.key()) // preserve the observation's original transition evidence
 	}
@@ -702,12 +698,12 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 	}
 	if roleErr == nil {
 		cur.noteMergeTrainObservation(status, previous, time.Now().UTC())
-		if t.hasTaskRuntime() && (previous == nil || !status.sameRuntimeFacts(*previous) ||
-			previous.CheckedAt.Before(cur.RuntimeAt) && !status.CheckedAt.Before(cur.RuntimeAt) || len(excluded) > 0) {
-			projected := t
-			projected.PRURL, projected.PRs, projected.PRStatus, projected.OtherPRs = cur.PR, cur.PRs, cur.PRStatus, cur.otherPRFacts()
-			deliveryPending := len(prerequisiteMergedPRsExcept(projected, bound, excluded)) == 0
-			cur.refreshRuntimeFromProviders(status.CheckedAt, checksReason, completionMode, deliveryPending, excluded)
+		if cur.hasTaskRuntime() {
+			var changedPR string
+			if previous == nil || !status.sameRuntimeFacts(*previous) {
+				changedPR = status.URL
+			}
+			cur.refreshRuntimeFromProviders(status.CheckedAt, in, changedPR)
 		}
 	}
 	if err := s.keepTodoStageWithClaimLocked(ctx, t.ID, cur, &claim); err != nil {

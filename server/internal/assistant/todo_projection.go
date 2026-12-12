@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/boardview"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
@@ -105,13 +106,15 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		row := &list[i]
 		p.tasks[i].listed = row.hasChildren || workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0) ||
 			!checklist && !row.isConcern() && !isAskTodo(row.ID)
+		var mode assistantwire.CompletionMode
 		if brief := b.briefs[b.links[f.ID].Brief]; brief != nil {
 			contract := brief.contract()
-			f.WorkModeNow, f.CompletionModeNow = contract.WorkMode, contract.CompletionMode
+			f.WorkModeNow, mode = contract.WorkMode, contract.CompletionMode
 			if len(brief.rec.DoneWhen) > 0 {
 				p.tasks[i].listed = true
 			}
 		}
+		f.RequiresDeployment = taskapp.EffectiveDeliveryGate(deliveryGateOf(cfg), mode) == deliveryGateLive
 	}
 	b.mu.Unlock()
 	manager := s.taskManagerID()
@@ -884,7 +887,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 	f := projection.Facts{ID: t.ID, Title: t.Title, DoneAt: t.DoneAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		Origin: t.Origin, PlanID: t.PlanID, StartError: t.StartError, DoneBy: t.DoneBy, ReopenedAt: t.ReopenedAt,
 		CancelledAt: t.CancelledAt, CancelledReason: t.CancelledReason, Quiet: t.Quiet, PRURL: t.PRURL, WaitingKind: t.WaitingKind,
-		Phase: t.Phase, WaitState: t.WaitState, RuntimeAt: t.runtimeAt, ObservedWait: t.runtimeObservedWait,
+		Phase: t.Phase, WaitState: t.WaitState, RuntimeAt: t.runtimeAt, ObservedDeploymentWait: t.observedDeploymentWait(),
 		DueAt: t.DueAt, DueDate: t.DueDate, Priority: t.Priority, OwnerRequested: t.OwnerRequested, OwnerPriorityOverride: t.OwnerPriorityOverride, Project: t.Project, Kind: t.Kind, SeenAt: t.SeenAt,
 		PartOf: t.PartOf, After: slices.Clone(t.After), ExternalRun: cloneExternalRun(t.ExternalRun), Loc: loc, WaitingOn: t.WaitingOn}
 	f.RepoGate = repoGateProjection(t.RepoGate)

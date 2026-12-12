@@ -88,10 +88,10 @@ type Facts struct {
 	Phase     assistantwire.TaskPhase      `json:"phase,omitempty"`
 	WaitState *assistantwire.TaskWaitState `json:"wait_state,omitempty"`
 	// The current task contract and the provenance of the runtime wait come from the brief and stage ledgers.
-	WorkModeNow       assistantwire.WorkMode       `json:"-"`
-	CompletionModeNow assistantwire.CompletionMode `json:"-"`
-	RuntimeAt         time.Time                    `json:"-"`
-	ObservedWait      bool                         `json:"-"`
+	WorkModeNow            assistantwire.WorkMode `json:"-"`
+	RequiresDeployment     bool                   `json:"-"`
+	RuntimeAt              time.Time              `json:"-"`
+	ObservedDeploymentWait bool                   `json:"-"`
 	// RepoGate is the wait on a delivery PR. BlockerWaits also includes live prerequisites without a stored edge.
 	// ActiveBlockers keeps the individual persisted edges for shared-blocker grouping.
 	RepoGate          *assistantwire.TodoWait           `json:"-"`

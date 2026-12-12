@@ -662,7 +662,13 @@ func (s *Service) updateSettingsSave(ctx context.Context, fn func(*Settings) err
 func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settings) error, save settingsWriter, check func(Settings) error) (Settings, error) {
 	b := &s.prefs
 	b.change.Lock()
-	defer b.change.Unlock()
+	gateChanged := false
+	defer func() {
+		b.change.Unlock()
+		if gateChanged {
+			s.reconcileDeploymentPolicy(ctx)
+		}
+	}()
 	record, ok := s.savedProfile(ctx, true)
 	if !ok {
 		return Settings{}, errAssistantSettingsUnread
@@ -679,7 +685,7 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 			v.WaitUntil != nil && *v.WaitUntil, v.MachineID, v.Main, v.mainRouteMachine(),
 			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
 	}
-	before := mcpSettings(v)
+	before, floor := mcpSettings(v), deliveryGateOf(v)
 	if err := fn(&v); err != nil {
 		return Settings{}, err
 	}
@@ -704,6 +710,7 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 	b.cached, b.at = &record, time.Now()
 	b.gen++
 	b.mu.Unlock()
+	gateChanged = floor != deliveryGateOf(v)
 	if before.Changed(mcpSettings(v)) {
 		s.mcpChanges.Notify()
 	}

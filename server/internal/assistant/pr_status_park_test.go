@@ -404,7 +404,7 @@ func TestRuntimeProviderWaitSkipsHistoricalReference(t *testing.T) {
 			WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: reference},
 		},
 	}
-	stage.refreshRuntimeFromProviders(now, "checks pending", assistantwire.CompletionModeLanded, false, map[string]bool{reference: true})
+	stage.refreshRuntimeFromProviders(now, runtimeInputs{gate: func() string { return deliveryGateMerged }, excluded: map[string]bool{reference: true}}, source)
 	if stage.Phase != assistantwire.TaskPhaseReviewing || stage.WaitState != nil || stage.Delivery.State != deliveryMerged {
 		t.Fatalf("a reference was treated as pending delivery: phase=%s wait=%+v delivery=%+v", stage.Phase, stage.WaitState, stage.Delivery)
 	}

@@ -19,6 +19,7 @@ import (
 // deployed and — not a big feature — accepted by the supervising assistant, still with no card to the owner.
 func TestMergedNotDeployedIsHeldUntilTheHubHasIt(t *testing.T) {
 	s, f, posts, hub, forge := deployService(t)
+	setDeliveryGate(t, s, deliveryGateLive)
 	todo := startedTask(t, s, f)
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, deployedReply, 0)
@@ -75,6 +76,7 @@ func TestMergedNotDeployedIsHeldUntilTheHubHasIt(t *testing.T) {
 
 func TestDeployWatchKeepsConfirmedMergeAcrossBuildsDuringForgeOutage(t *testing.T) {
 	s, _, _, hub, forge := deployService(t)
+	setDeliveryGate(t, s, deliveryGateLive)
 	ctx := t.Context()
 	now := time.Now()
 	const pr = "https://github.com/o/r/pull/9"
@@ -178,6 +180,10 @@ func TestJudgedLiveIsGated(t *testing.T) {
 	s, _, _, hub, _ := deployService(t)
 	ctx := context.Background()
 	todo := Todo{ID: "todo_g", PRURL: "https://github.com/o/r/pull/9"}
+	if d := s.gateDelivery(ctx, todo, TodoDelivery{State: deliveryLive}, "", false); d.State != deliveryMerged || d.Gate != "" || d.Unblock == unblockOther {
+		t.Fatalf("the default floor must check the build without requiring deployment: %+v", d)
+	}
+	setDeliveryGate(t, s, deliveryGateLive)
 	if d := s.gateDelivery(ctx, todo, TodoDelivery{State: deliveryLive}, "", false); d.State != deliveryMerged || d.Unblock != unblockOther {
 		t.Fatalf("not deployed: %+v", d)
 	}

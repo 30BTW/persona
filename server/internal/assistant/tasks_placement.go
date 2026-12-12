@@ -709,8 +709,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	} else {
 		rules = append(rules, prompts.RenderTaskFiles(language))
 	}
-	contract, _ := s.briefOfTodo(t.TodoID)
-	if t.Brief != nil {
+	contract, committed := s.committedBriefOfTodo(t.TodoID)
+	if !committed && t.Brief != nil {
 		contract = *t.Brief
 	}
 	delivery := !t.Readonly && s.deliveryGateForMode(ctx, contract.CompletionModeNow) == deliveryGateLive

@@ -344,6 +344,9 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (TaskBr
 		if ev.WorkMode != "" {
 			s.restage(ctx, id, nil)
 		}
+		if ev.CompletionMode != "" && o.Delivery != nil && o.Delivery.State == deliveryMerged {
+			s.reconcileTaskDeployment(ctx, id)
+		}
 		// A task with no ledger gets none here: a ledger moves its notices into supervision messages (#4101).
 		if o.Supervision == nil {
 			continue

@@ -149,17 +149,14 @@ func parkedWaitKind(pk *Parked) assistantwire.TodoWaitKind {
 	}
 }
 
-// runtimeWait reads the structured wait of an open task. A leftover provider deploy wait from before the
-// completion mode was honored has already met a landed contract once its delivery is merged.
+// runtimeWait reads the structured wait of an open task.
 func (r *reading) runtimeWait() *assistantwire.TaskWaitState {
 	f, w := r.f, r.f.WaitState
 	if f.Phase != assistantwire.TaskPhaseWaiting || w == nil || !w.WaitingOn.Valid() ||
 		acceptanceStands(f) || reviewState(f) == reviewPending || reviewState(f) == reviewUserCheck {
 		return nil
 	}
-	if f.ObservedWait && f.CompletionModeNow == assistantwire.CompletionModeLanded &&
-		w.WaitingOn == assistantwire.WaitExternal && w.Target.Kind == assistantwire.WaitTargetPR &&
-		f.Delivery != nil && f.Delivery.State == deliveryMerged {
+	if f.ObservedDeploymentWait && !f.RequiresDeployment {
 		return nil
 	}
 	return w

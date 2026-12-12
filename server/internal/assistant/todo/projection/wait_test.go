@@ -114,10 +114,10 @@ func TestProjectionRuntimeWaitOnActivePrerequisite(t *testing.T) {
 	}
 }
 
-func TestProjectionKeepsExplicitPRWaitWithLandedMode(t *testing.T) {
+func TestProjectionKeepsExplicitPRWaitWithoutDeploymentRequirement(t *testing.T) {
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	f := Facts{
-		Phase: assistantwire.TaskPhaseWaiting, CompletionModeNow: assistantwire.CompletionModeLanded,
+		Phase: assistantwire.TaskPhaseWaiting,
 		WaitState: &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal,
 			Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: "https://github.com/example/app/pull/12"}},
 		Delivery: &Delivery{State: deliveryMerged},
@@ -125,11 +125,11 @@ func TestProjectionKeepsExplicitPRWaitWithLandedMode(t *testing.T) {
 	if w := Wait(f, now); w == nil {
 		t.Fatal("an explicit external wait was discarded")
 	}
-	f.ObservedWait = true
+	f.ObservedDeploymentWait = true
 	if w := Wait(f, now); w != nil {
 		t.Fatalf("a stale provider deploy wait held a merged landed task: %+v", w)
 	}
-	f.CompletionModeNow = assistantwire.CompletionModeVerified
+	f.RequiresDeployment = true
 	if w := Wait(f, now); w == nil {
 		t.Fatal("deployment verification still holds the task")
 	}

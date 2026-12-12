@@ -3,7 +3,6 @@ package taskapp
 import (
 	"errors"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -150,110 +149,126 @@ func RuntimeStageForPhase(phase wire.TaskPhase) string {
 	}
 }
 
-// SelectRuntimePR chooses the highest-priority delivery PR (open > unread/nil > merged > closed)
-// across the primary PR and earlier PRs. Returns ("", false, false) when an unread PR remains pending or none exist.
-func SelectRuntimePR(
-	primaryURL, primaryState string,
-	primaryPresent, primaryExcluded bool,
-	earlierURLs []string,
-	excludedEarlier func(url string) bool,
-	earlierState func(url string) string,
-) (selectedURL string, isPrimary, ok bool) {
-	if primaryPresent && !primaryExcluded && primaryState == "open" {
-		return primaryURL, true, true
+type RuntimeFacts struct {
+	requiresDeployment bool
+	missingTargetPR    bool
+	prs                []runtimePR
+}
+
+type runtimePR struct {
+	url, state, checks  string
+	needsWork           bool
+	deploy, hub, reason string
+}
+
+func NewRuntimeFacts(effectiveGate string, missingTargetPR bool) RuntimeFacts {
+	return RuntimeFacts{requiresDeployment: effectiveGate == DeliveryGateLive, missingTargetPR: missingTargetPR}
+}
+
+func (facts *RuntimeFacts) Observe(url, state, checks string, needsWork bool, deploy, hub, reason string, merged bool) {
+	if state == "" && (merged || deploy == "out") {
+		state = "merged"
 	}
-	var mergedURL, closedURL string
-	hasMerged, mergedPrimary := false, false
-	hasClosed, closedPrimary := false, false
-	unread := primaryURL != "" && !primaryPresent && !primaryExcluded
-	if primaryPresent && !primaryExcluded {
-		switch primaryState {
-		case "merged":
-			mergedURL, hasMerged, mergedPrimary = primaryURL, true, true
+	facts.prs = append(facts.prs, runtimePR{url, state, checks, needsWork, deploy, hub, reason})
+}
+
+func (facts RuntimeFacts) deploymentHold() (string, string) {
+	if !facts.requiresDeployment {
+		return "", ""
+	}
+	var target, reason string
+	for _, pr := range facts.prs {
+		if (pr.deploy == "out" || pr.deploy == "not_in") && (target == "" || pr.url < target) {
+			target, reason = pr.url, pr.reason
+		}
+	}
+	return target, reason
+}
+
+func (facts RuntimeFacts) ResolveRuntimeDelivery() (state, gate, unblock string) {
+	if len(facts.prs) == 0 {
+		return "", "", ""
+	}
+	if facts.missingTargetPR {
+		return "pr", "", ""
+	}
+	live := true
+	for _, pr := range facts.prs {
+		if pr.state != "merged" {
+			return "pr", "", ""
+		}
+		live = live && pr.deploy == "in" && pr.hub == facts.prs[0].hub
+	}
+	if live {
+		return "live", "", ""
+	}
+	if target, reason := facts.deploymentHold(); target != "" {
+		return "merged", reason, "other"
+	}
+	return "merged", "", "agent"
+}
+
+func (facts RuntimeFacts) ResolveProviderRuntimeTransition(checksReason string) (wire.TaskPhase, *wire.TaskWaitState) {
+	var checks string
+	open, unread := false, facts.missingTargetPR
+	for _, pr := range facts.prs {
+		switch pr.state {
 		case "closed":
-			closedURL, hasClosed, closedPrimary = primaryURL, true, true
-		default:
-			unread = true
-		}
-	}
-	for _, u := range slices.Backward(earlierURLs) {
-		if u == primaryURL || (excludedEarlier != nil && excludedEarlier(u)) {
-			continue
-		}
-		switch earlierState(u) {
+			return wire.TaskPhaseWorking, nil
 		case "open":
-			return u, false, true
+			if pr.needsWork {
+				return wire.TaskPhaseWorking, nil
+			}
+			open = true
+			if pr.checks == "pending" && (checks == "" || pr.url < checks) {
+				checks = pr.url
+			}
 		case "merged":
-			if !hasMerged {
-				mergedURL, hasMerged = u, true
-			}
-		case "closed":
-			if !hasClosed {
-				closedURL, hasClosed = u, true
-			}
 		default:
+			if pr.deploy == "unmerged" {
+				return wire.TaskPhaseWorking, nil
+			}
 			unread = true
 		}
 	}
-	if unread {
-		return "", false, false
+	if checks != "" {
+		return wire.TaskPhaseWaiting, providerWait(checks, checksReason)
 	}
-	if hasMerged {
-		return mergedURL, mergedPrimary, true
+	if open {
+		return wire.TaskPhaseReviewing, nil
 	}
-	if hasClosed {
-		return closedURL, closedPrimary, true
+	if unread || len(facts.prs) == 0 {
+		return "", nil
 	}
-	return "", false, false
+	if target, reason := facts.deploymentHold(); target != "" {
+		return wire.TaskPhaseWaiting, providerWait(target, reason)
+	}
+	return wire.TaskPhaseReviewing, nil
 }
 
-// ResolveRuntimeDelivery computes the canonical TodoDelivery (state, gate, unblock) from the active PR and deploy watch.
-func ResolveRuntimeDelivery(
-	mode wire.CompletionMode,
-	deployPresent bool, deployState string, deployMerged bool, deployGate string,
-	prPresent bool, prState string,
-) (state, gate, unblock string) {
-	state = "pr"
-	switch {
-	case deployPresent && deployState == "in":
-		state = "live"
-	case deployPresent && (deployState == "out" || deployState == "not_in" && deployMerged):
-		state, unblock = "merged", "agent"
-		if mode != wire.CompletionModeLanded {
-			gate, unblock = deployGate, "other"
-		}
-	case prPresent && prState == "merged":
-		state, unblock = "merged", "agent"
-	}
-	return state, gate, unblock
+func providerWait(url, reason string) *wire.TaskWaitState {
+	return &wire.TaskWaitState{WaitingOn: wire.WaitExternal, Target: wire.TaskWaitTarget{Kind: wire.WaitTargetPR, Ref: url}, Reason: reason}
 }
 
-// ResolveProviderRuntimeTransition decides the next TaskPhase and optional observed PR wait from provider observations.
-// Returns ok=false when no usable observation is available.
-func ResolveProviderRuntimeTransition(
-	mode wire.CompletionMode, checksReason string,
-	prPresent bool, prURL, prState string, prNeedsWork bool, prChecks string,
-	deployPresent bool, deployState string, deployMerged bool, deployPR, deployGate string,
-) (phase wire.TaskPhase, waitURL, waitReason string, ok bool) {
-	switch {
-	case prPresent && (prState == "closed" || prState == "open" && prNeedsWork):
-		return wire.TaskPhaseWorking, "", "", true
-	case prPresent && prState == "open" && prChecks == "pending":
-		return wire.TaskPhaseWaiting, prURL, checksReason, true
-	case deployPresent && deployState == "in":
-		return wire.TaskPhaseReviewing, "", "", true
-	case deployPresent && (deployState == "out" || deployState == "not_in" && deployMerged):
-		if mode != wire.CompletionModeLanded {
-			return wire.TaskPhaseWaiting, deployPR, deployGate, true
-		}
-		return wire.TaskPhaseReviewing, "", "", true
-	case deployPresent && deployState == "unmerged" && !prPresent:
-		return wire.TaskPhaseWorking, "", "", true
-	case !prPresent:
-		return "", "", "", false
-	default:
-		return wire.TaskPhaseReviewing, "", "", true
+func (facts RuntimeFacts) CanResolveWait(wait *wire.TaskWaitState, observed, excluded bool, changedPR string) bool {
+	if wait == nil {
+		return true
 	}
+	if wait.WaitingOn != wire.WaitExternal || wait.Target.Kind != wire.WaitTargetPR {
+		return false
+	}
+	if excluded {
+		return observed
+	}
+	if !observed && !repository.SamePR(changedPR, wait.Target.Ref) {
+		return false
+	}
+	for _, pr := range facts.prs {
+		if repository.SamePR(pr.url, wait.Target.Ref) {
+			return observed || pr.state == "merged" || pr.state == "closed" || pr.state == "open" && pr.needsWork
+		}
+	}
+	return false
 }
 
 // WaitReportedInTurn checks whether a persisted waiting state belongs to the current turn's transcript items.

@@ -392,15 +392,16 @@ type todoStage struct {
 	ReadonlyAt time.Time `json:"readonly_at,omitzero"`
 	// ReadonlyOrigin marks that this to-do ever started read-only. Unlike Readonly, a writable successor does not
 	// clear it, so later replanning cannot forget the owner-approval history.
-	ReadonlyOrigin bool          `json:"readonly_origin,omitempty"`
-	Change         bool          `json:"change,omitempty"`
-	PR             string        `json:"pr,omitempty"`
-	PRs            []string      `json:"prs,omitempty"`       // the PRs named before PR, newest last, at most stagePRsKept (#6507)
-	Delivery       *TodoDelivery `json:"delivery,omitempty"`  // delivery.go
-	Deploy         *deployWatch  `json:"deploy,omitempty"`    // deploy_check.go: held until the running hub has the work
-	Verified       bool          `json:"verified,omitempty"`  // explicit acceptance outranks delivery and reply keywords
-	Check          *TodoCheck    `json:"check,omitempty"`     // task_check.go
-	PRStatus       *TodoPRStatus `json:"pr_status,omitempty"` // Observed forge facts, not a task state.
+	ReadonlyOrigin bool                   `json:"readonly_origin,omitempty"`
+	Change         bool                   `json:"change,omitempty"`
+	PR             string                 `json:"pr,omitempty"`
+	PRs            []string               `json:"prs,omitempty"`      // the PRs named before PR, newest last, at most stagePRsKept (#6507)
+	Delivery       *TodoDelivery          `json:"delivery,omitempty"` // delivery.go
+	Deploy         *deployWatch           `json:"deploy,omitempty"`   // deploy_check.go: held until the running hub has the work
+	Deployments    map[string]deployWatch `json:"deployments,omitempty"`
+	Verified       bool                   `json:"verified,omitempty"`  // explicit acceptance outranks delivery and reply keywords
+	Check          *TodoCheck             `json:"check,omitempty"`     // task_check.go
+	PRStatus       *TodoPRStatus          `json:"pr_status,omitempty"` // Observed forge facts, not a task state.
 	// EarlierPRStatus: the same facts for the PRs in PRs, by URL (#7935): work that spans several PRs waits for merge
 	// while any of them is open, not only the last one named.
 	EarlierPRStatus map[string]TodoPRStatus      `json:"prs_status,omitempty"`
@@ -428,7 +429,7 @@ const reportStagesKey = db.TodoStagesKey
 // empty: st keeps nothing (its row can go).
 func (st todoStage) empty() bool {
 	return st.Stage == "" && st.Kind == "" && !st.Readonly && !st.ReadonlyOrigin && !st.Change && st.PR == "" && len(st.PRs) == 0 && st.Delivery == nil &&
-		st.Deploy == nil && !st.Verified && st.Check == nil && st.PRStatus == nil && len(st.EarlierPRStatus) == 0 && st.CreationRun == nil && !st.hasTaskRuntime()
+		st.Deploy == nil && len(st.Deployments) == 0 && !st.Verified && st.Check == nil && st.PRStatus == nil && len(st.EarlierPRStatus) == 0 && st.CreationRun == nil && !st.hasTaskRuntime()
 }
 
 // stagePRsKept bounds a task's earlier PRs (todoStage.PRs).
@@ -500,21 +501,13 @@ func (s *Service) forgetTaskPR(ctx context.Context, id, pr, replacement string) 
 		b.mu.Unlock()
 		return nil
 	}
-	stages := maps.Clone(b.stages)
-	stages[id] = cur
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, reportStagesKey, stages); err != nil {
-			b.mu.Unlock()
-			return fmt.Errorf("task %s: remove non-PR: %w", id, err)
-		}
+	cur.pruneDeployments()
+	if err := s.keepTodoStageLocked(ctx, id, cur); err != nil {
+		b.mu.Unlock()
+		return fmt.Errorf("task %s: remove non-PR: %w", id, err)
 	}
-	b.stages = stages
 	b.mu.Unlock()
-	s.todos.mu.Lock()
-	if t := s.todos.todos[id]; t != nil {
-		t.Stage, t.PRURL, t.PRs, t.Delivery, t.PRStatus = cur.Stage, cur.PR, cur.PRs, cur.Delivery, cur.PRStatus
-	}
-	s.todos.mu.Unlock()
+	s.publishRuntimeStage(id, cur)
 	s.deploy.mu.Lock()
 	delete(s.deploy.seen, id)
 	s.deploy.mu.Unlock()
@@ -628,13 +621,10 @@ func (s *Service) writeTaskStage(ctx context.Context, id, stage, pr, kind string
 			}
 		}
 	}
-	var completionMode assistantwire.CompletionMode
-	var excluded map[string]bool
+	var in runtimeInputs
 	var roleErr error
 	if pr != "" {
-		excluded, roleErr = s.stagePRExclusions(ctx, id)
-		brief, _ := s.committedBriefOfTodo(id)
-		completionMode = brief.CompletionModeNow
+		in, roleErr = s.runtimeInputs(ctx, id)
 	}
 	b := &s.reports
 	b.stageWriting.Lock()
@@ -694,15 +684,9 @@ func (s *Service) writeTaskStage(ctx context.Context, id, stage, pr, kind string
 	if stageIndex(stage) > stageIndex(cur.Stage) {
 		cur.Stage, changed = stage, true
 	}
-	if cur.bindPR(pr) {
-		changed = true
-		if cur.hasTaskRuntime() {
-			if roleErr != nil {
-				s.logf("task %s: deferred runtime delivery refresh while PR roles are unavailable: %v", id, roleErr)
-			} else {
-				cur.refreshRuntimeDelivery(time.Now(), completionMode, excluded)
-			}
-		}
+	changed = cur.bindPR(pr) || changed
+	if pr != "" && cur.hasTaskRuntime() && roleErr == nil {
+		changed = cur.refreshRuntimeFromProviders(time.Now(), in, "") || changed
 	}
 	if changed {
 		if err := s.keepTodoStageLocked(ctx, id, cur); err != nil {
@@ -759,9 +743,7 @@ func (st *todoStage) bindPR(pr string) bool {
 	}
 	st.PR, st.Kind = pr, "code"
 	st.pruneMergeTrain()
-	if st.hasTaskRuntime() && st.Deploy != nil && st.Deploy.PR != pr {
-		st.Deploy = nil
-	}
+	st.pruneDeployments()
 	return true
 }
 
