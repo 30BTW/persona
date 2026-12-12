@@ -361,15 +361,15 @@ Persona Core is a product on its own: a hub built without any module starts, ser
 
 For a legacy module moving to the public extension protocol, call `builtinext.RegisterStandard` once from its
 build-tagged file in `server/internal/modules/all`. Keep the program itself on the Go standard library and `sdk/go`
-only. Start with `builtinext.StandardExtension{}` and call `WithProgram` with the subcommand, usage summary and
-program entry point. Pass `WithPackage` the `manifest.json` bytes (including configuration schema and UI contributions)
-and embedded translations keyed by language tag, or `nil` for no translations. The host replaces only the process
+only. Pass a `builtinext.StandardExtension` literal with `Subcommand`, `Summary` and `Run` for the program entry
+point. Set `Manifest` to the `manifest.json` bytes (including configuration schema and UI contributions) and
+optionally set `Locales` to embedded translation files keyed by language tag. The host replaces only the process
 launch command with `personad <subcommand>`; the package command takes no extra arguments. No per-extension host
 code is needed. New features go directly to the marketplace.
 
-Pass `WithModule` the switch ID, or omit it for an unconditional build. A switched-off module leaves even a
-marketplace successor dormant at startup. `EnabledByDefault` applies only before the owner has made a choice.
-Official handoff is enabled by default; pass `AllowBuiltinHandoff(false)` to opt out. A verified official package with the same
+Set `Module` to the switch ID, or omit it for an unconditional build. A switched-off module leaves even a
+marketplace successor dormant at startup. `EnabledByDefault` defaults to false and applies only before the owner
+has made a choice. Official handoff is allowed unless `DisableBuiltinHandoff` is true. A verified official package with the same
 ID can take over the installation and roll back without changing its settings, storage key or installation time.
 
 Some modules are not code the manager runs but a built-in extension's program: `volc` is `personad volc` and `voice`

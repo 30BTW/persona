@@ -14,15 +14,12 @@ func TestStandardExtensions(t *testing.T) {
 	t.Cleanup(func() { standards, programs = previous, commands })
 	var version string
 	run := func(_ context.Context, build string) error { version = build; return nil }
-	fixed := StandardExtension{}.WithProgram("fixed", "", run)
-	sample := fixed.WithModule("optional").WithProgram("sample", "Run sample", run)
-	if enabled, handoff := sample.Defaults(); enabled || !handoff {
-		t.Fatal("new standard programs start disabled with official handoff available")
-	}
+	fixed := StandardExtension{Subcommand: "fixed", Run: run}
+	sample := StandardExtension{Module: "optional", Subcommand: "sample", Summary: "Run sample", Run: run}
 	RegisterStandard(sample)
 	RegisterStandard(fixed)
 	off := moduleswitch.Off("optional")
-	if got := StandardExtensions(off); len(got) != 1 || got[0].Subcommand() != "fixed" || ProgramOff(off, "fixed") {
+	if got := StandardExtensions(off); len(got) != 1 || got[0].Subcommand != "fixed" || ProgramOff(off, "fixed") {
 		t.Fatalf("wrong active programs: %+v", got)
 	}
 	if len(StandardExtensions(moduleswitch.Set{})) != 2 || !ProgramOff(off, "sample") || !strings.Contains(ProgramUsage("personad"), "Run sample") {
@@ -32,7 +29,7 @@ func TestStandardExtensions(t *testing.T) {
 	if !ok || program(t.Context(), "1.2.3") != nil || version != "1.2.3" {
 		t.Fatal("the registered subcommand did not run")
 	}
-	for _, invalid := range []StandardExtension{sample.WithProgram("", "", run), sample.WithProgram("missing", "", nil), sample} {
+	for _, invalid := range []StandardExtension{{Run: run}, {Subcommand: "missing"}, sample} {
 		func() {
 			defer func() {
 				if recover() == nil || len(StandardExtensions(moduleswitch.Set{})) != 2 {
