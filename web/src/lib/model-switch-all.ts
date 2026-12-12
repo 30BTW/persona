@@ -45,9 +45,12 @@ export const deleteDirectionPin = (direction: string, manager?: string) =>
 export const conversationPicks = (manager?: string) =>
   api<ModelConversationPicks>("/model-config/conversation-picks", { headers: managerHeaders(manager) });
 
-/** How many pinned directions and pinned conversations (not leads) a switch will leave alone. */
+/** How many pinned directions and pinned conversations (not leads) a switch will leave alone. The hub skips a direction
+ *  pin only while its conversation still leads (a former lead's pin is kept but not applied), so with the server's
+ *  `leads` list only current leads' pins count; an older server without `leads` counts every pin, as before. */
 export function pinnedCounts(pins: ModelDirectionPins | null, picks: ModelConversationPicks | null): { directions: number; conversations: number } {
-  const leads = new Set((pins?.pins ?? []).map((p) => p.direction_id));
+  const current = pins?.leads ? new Set(pins.leads.map((l) => l.direction_id)) : null;
+  const leads = new Set((pins?.pins ?? []).map((p) => p.direction_id).filter((id) => !current || current.has(id)));
   const conversations = (picks?.conversations ?? []).filter((c) => c.pinned && !leads.has(c.session_id)).length;
   return { directions: leads.size, conversations };
 }

@@ -317,4 +317,80 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     expect(q("direction-pins-section")).toBeNull();
     expect(q("switch-all-will-skip")).toBeNull();
   });
+
+  // The hub relays a model write only to the Manager its X-Persona-Manager header names (docs/protocol/protocol.md,
+  // #30530): the preview, the switch, its Undo and a direction pin's Pin and Follow the defaults all name this page's.
+  it("names the page's Manager in the header of every write", async () => {
+    const calls: { url: string; body?: unknown; method?: string; headers?: Headers }[] = [];
+    const listed = structuredClone(switchAll.ModelDirectionPins[0]) as { pins: { direction_id: string; provider: string }[]; leads: unknown[] };
+    await render(catalog(true), calls, {
+      other: (url, method, sent) => {
+        if (url.endsWith("/model-config/direction-pins")) return json(listed);
+        if (url.includes("/model-config/direction-pins/") && method === "PUT") {
+          const pin = { direction_id: decodeURIComponent(url.split("/").at(-1)!), ...(sent as object) } as { direction_id: string; provider: string };
+          listed.pins = [...listed.pins.filter((p) => p.direction_id !== pin.direction_id), pin];
+          return json(pin);
+        }
+        if (url.includes("/model-config/direction-pins/") && method === "DELETE") {
+          listed.pins = listed.pins.filter((p) => !url.endsWith(p.direction_id));
+          return json({ removed: true });
+        }
+        return undefined;
+      },
+    });
+    await click("switch-all-open");
+    await click("direction-pin-s-lead-2");
+    await click("direction-pin-save");
+    await click("direction-unpin-s-lead");
+    const sources = switchAll.ModelSwitchSources[0] as { sources: { provider: string }[] };
+    await pick("switch-all-source", sources.sources[0].provider);
+    await click("switch-all-preview");
+    await click("switch-all-apply");
+    await click("switch-all-undo");
+    const writes = calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${new URL(c.url, "http://hub").pathname.replace(/^.*\/model-config/, "")} ${c.headers?.get(MANAGER_HEADER)}`);
+    expect(writes).toEqual([
+      "PUT /direction-pins/s-lead-2 assistant",
+      "DELETE /direction-pins/s-lead assistant",
+      "POST /switch-all assistant",
+      "POST /switch-all assistant",
+      "POST /overrides/restore assistant",
+    ]);
+  });
+
+  // The hub replaces a whole pin on PUT, so editing one keeps the effort it was pinned with (#30528 review).
+  it("keeps a direction pin's effort when its model is edited", async () => {
+    const calls: { url: string; body?: unknown; method?: string }[] = [];
+    const listed = structuredClone(switchAll.ModelDirectionPins[0]) as { pins: { direction_id: string; provider: string; model?: string; effort?: string }[]; leads: unknown[] };
+    await render(catalog(true), calls, {
+      other: (url, method, sent) => {
+        if (url.endsWith("/model-config/direction-pins")) return json(listed);
+        if (url.includes("/model-config/direction-pins/") && method === "PUT") {
+          const pin = { direction_id: decodeURIComponent(url.split("/").at(-1)!), ...(sent as object) } as { direction_id: string; provider: string };
+          listed.pins = [...listed.pins.filter((p) => p.direction_id !== pin.direction_id), pin];
+          return json(pin);
+        }
+        return undefined;
+      },
+    });
+    await click("switch-all-open");
+    expect(q("direction-pin-status-s-lead")?.textContent).toBe("Claude Code · claude-default · high");
+    await click("direction-pin-s-lead");
+    await pick("direction-pin-model", "claude-small");
+    await click("direction-pin-save");
+    const put = calls.find((c) => c.method === "PUT" && c.url.includes("/direction-pins/s-lead"));
+    expect(put?.body).toEqual({ provider: "launcher.claude", model: "claude-small", effort: "high" });
+    expect(toasts).toContain("Pinned “Release lead” to Claude Code · claude-small · high");
+    expect(q("direction-pin-status-s-lead")?.textContent).toBe("Claude Code · claude-small · high");
+  });
+
+  // A former lead's pin is kept but not applied (the hub skips only current leads), so it is not counted (#30528 review).
+  it("counts only current leads' pins as directions a switch skips", async () => {
+    const listed = structuredClone(switchAll.ModelDirectionPins[0]) as { pins: { direction_id: string; provider: string }[]; leads: unknown[] };
+    listed.pins.push({ direction_id: "s-former-lead", provider: "launcher.claude" });
+    await render(catalog(true), [], { other: (url) => (url.endsWith("/model-config/direction-pins") ? json(listed) : undefined) });
+    expect(q("switch-all-pinned-count")?.textContent).toBe("Pinned directions: 1");
+    await click("switch-all-open");
+    expect(q("switch-all-will-skip")?.textContent).toBe("Pinned directions to skip: 1");
+    expect(q("direction-pin-row-s-former-lead")).toBeNull();
+  });
 });

@@ -43,6 +43,8 @@ interface PinDraft {
   name: string;
   provider: string;
   model: string;
+  /** The pin's effort, kept as it is: the hub replaces the whole pin on save and this editor has no effort control. */
+  effort: string;
 }
 
 /** What the list says about a source besides its name: its health when not ok, and the quota it has left. */
@@ -195,7 +197,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   async function savePin(draft: PinDraft) {
     setPinBusy(draft.direction);
     try {
-      const pin = await putDirectionPin(draft.direction, { provider: draft.provider, model: draft.model || undefined }, manager);
+      const pin = await putDirectionPin(draft.direction, { provider: draft.provider, model: draft.model || undefined, effort: draft.effort || undefined }, manager);
       toast(t("settings-modelconfiguration.switch_all_direction_pin_saved", { name: draft.name, target: pinText(pin) }), "ok");
       setPinDraft(null); setPreview(null); setPinsRead((n) => n + 1);
     } catch (e) {
@@ -496,7 +498,7 @@ function DirectionPins({ leads, pins, draft, busy, sources, pinText, onDraft, on
                       </Button>
                     )}
                     <Button tone="quiet" size="sm" testId={`direction-pin-${lead.direction_id}`} disabled={busy !== ""}
-                      onClick={() => onDraft({ direction: lead.direction_id, name: lead.title, provider: pin?.provider ?? sources[0]?.provider ?? "", model: pin?.model ?? "" })}>
+                      onClick={() => onDraft({ direction: lead.direction_id, name: lead.title, provider: pin?.provider ?? sources[0]?.provider ?? "", model: pin?.model ?? "", effort: pin?.effort ?? "" })}>
                       {t(pin ? "settings-modelconfiguration.switch_all_direction_edit" : "settings-modelconfiguration.switch_all_direction_pin")}
                     </Button>
                   </div>

@@ -26,8 +26,11 @@ const sw = fixture("model-switch-all/commands.json");
 const ASK2 = "b2e4d6f8-0000-4000-8000-000000000002";
 
 let pins;
+let lastPut;
 async function routes(ctx) {
   pins = structuredClone(sw.ModelDirectionPins[0]);
+  // A former lead keeps its pin, but the hub skips only current leads: the counts leave it out.
+  pins.pins.push({ direction_id: "s-former-lead", provider: "launcher.claude", model: "claude-default" });
   const picks = structuredClone(sw.ModelConversationPicks[0]);
   picks.conversations = picks.conversations.map((c, i) => (i === 0 ? { ...c, pinned: true } : c));
   const pinnedChat = picks.conversations[0];
@@ -41,7 +44,8 @@ async function routes(ctx) {
       pins.pins = pins.pins.filter((p) => p.direction_id !== id);
       return r.fulfill({ json: { removed: true } });
     }
-    const pin = { direction_id: id, ...r.request().postDataJSON() };
+    lastPut = r.request().postDataJSON();
+    const pin = { direction_id: id, ...lastPut };
     pins.pins = [...pins.pins.filter((p) => p.direction_id !== id), pin];
     return r.fulfill({ json: pin });
   });
@@ -77,6 +81,7 @@ for (const [theme, lang, w] of runs) {
     const card = page.getByTestId("model-effective-overview");
     await page.getByTestId("switch-all-pinned-count").waitFor({ timeout: 8000 });
     check((await text(page, "switch-all-pinned-count")).length > 0, `${tag}: the entry says how many are pinned`);
+    if (lang === "en") check((await text(page, "switch-all-pinned-count")) === "Pinned directions: 1 · Pinned conversations: 1", `${tag}: a former lead's pin is not counted`);
     await crop(page, card, join(out, `web-pins-1-entry-${tag}.png`));
     await entry.click();
     await page.getByTestId("direction-pins-section").waitFor({ timeout: 8000 });
@@ -97,6 +102,13 @@ for (const [theme, lang, w] of runs) {
     await page.getByTestId(`direction-unpin-${unpinned.direction_id}`).click();
     await page.waitForFunction((id) => !document.querySelector(`[data-testid="direction-unpin-${id}"]`), unpinned.direction_id, { timeout: 8000 });
     check(!pins.pins.some((p) => p.direction_id === unpinned.direction_id), `${tag}: Follow the defaults removes the pin`);
+
+    // Editing a pin keeps its effort: the hub replaces the whole pin on PUT.
+    const pinned = pins.pins.find((p) => p.effort && pins.leads.some((l) => l.direction_id === p.direction_id));
+    await page.getByTestId(`direction-pin-${pinned.direction_id}`).click();
+    await page.getByTestId("direction-pin-save").click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="direction-pin-save"]'), null, { timeout: 8000 });
+    check(lastPut?.effort === pinned.effort, `${tag}: editing a pin keeps its effort`);
     await page.waitForTimeout(250);
     await page.screenshot({ path: join(out, `web-pins-5-cleared-toast-${tag}.png`) });
 
