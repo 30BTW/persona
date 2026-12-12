@@ -102,7 +102,7 @@ A device runs persona-node (`server/cmd/persona-node`), the node and the command
 - The node writes the hook and MCP configs of the sessions it starts with its own path at every connection, so after a switch they run persona-node, and after a rollback personad again.
 - `node.info` says which program runs the node and from which file (`program`, `executable`, [protocol.md](../protocol/protocol.md) "Node handshake"); Redeploy sends the device's file persona-node of the build it should run (the hub's own, or the release's, [node-update.md](node-update.md) "Node packages"), else personad to that same file, which persona-node replaces again later. `node-update-check` prints `program` too, which is how scripts tell the two apart. `persona-link node install --node-bin <persona-node>` (and `persona-link install --node-bin`) puts the device's program in beside a personad the computer may have (unless it runs a hub or a manager, where it is refused).
 - The office skill the node gives its sessions runs `office` with whichever program is there (personad, else persona-node).
-- Windows has no persona-node build yet: its node runs personad.
+- Windows builds and publishes persona-node too, but its node service still runs `personad.exe`.
 
 **On the hub side**: active-mode computers are kind `link` in hub.json; passive-mode ones are kind `service` (the hub side implemented in #435; paste the link in admin **Computers › Add Computer › Hub connects**).
 
@@ -955,7 +955,8 @@ Two things to know about a node without systemd:
     staged and swapped there, next to a backup of the old one.
 
   As on any other computer, only personad is updated: persona-link, herdr and the Agents' CLIs keep their versions. herdr's server runs in a
-  session of its own and keeps its panes when the node restarts. Windows nodes still can't be updated by the hub ([windows.md](windows.md)).
+  session of its own and keeps its panes when the node restarts. Windows nodes are updated through the hub too: the node swaps its file
+  and exits with the restart code, and the scheduled-task supervisor starts the new program at once ([windows.md](windows.md), "Updates through the hub").
 - A container on the hub's own machine may not reach the hub at the hub's LAN address or public name (a NAS's policy routing sends the
   replies elsewhere; a default bridge network has no IPv6). Its bridge's gateway does reach it: pair with the link's `url` host replaced by the
   gateway address, and add `https://<gateway>:<TLS port>` with `persona-link address add` so it stays first ([lessons/server.md](../lessons/server.md)
