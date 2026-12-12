@@ -196,11 +196,20 @@ func buildDraft(entry string, in assistantwire.LaunchDraftInput) (out outcome.Of
 
 	var capLevel opt.Option[launch.Capability]
 	rawCap := strings.TrimSpace(in.Capability)
+	explicitCapability := rawCap != ""
 	if rawCap == "" {
 		rawCap = strings.TrimSpace(in.LegacyPermissionMode)
 	}
 	if rawCap != "" {
-		c, cf := outcome.Unpack(parseCapabilityString(rawCap))
+		var c launch.Capability
+		var cf launch.Fail
+		if explicitCapability && strings.EqualFold(rawCap, "plan") {
+			// The explicit plan capability is the workspace-plus-plan posture; a legacy permission_mode=plan with no
+			// capability keeps ParseCapability's historical readonly meaning.
+			c, cf = outcome.Unpack(launch.ParseCapability("workspace"))
+		} else {
+			c, cf = outcome.Unpack(parseCapabilityString(rawCap))
+		}
 		if cf != nil {
 			return out.Err(cf)
 		}

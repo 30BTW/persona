@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/node/readonlyguard"
 )
 
 func TestClaudePowerShellPreferencesPreserveUserPolicy(t *testing.T) {
@@ -50,10 +52,7 @@ func TestClaudePowerShellGeneratedHooksPreserveLegacyBash(t *testing.T) {
 		s := hookSettingsForOS("windows", "personad.exe", dir, assistant)
 		hooks := s["hooks"].(map[string]any)
 		pre := hooks["PreToolUse"].([]any)
-		want := []string{"AskUserQuestion"}
-		if assistant {
-			want = append(want, "Bash")
-		}
+		want := []string{"AskUserQuestion", "Bash", readonlyguard.ToolMatcher}
 		if len(pre) != len(want) {
 			t.Fatalf("assistant=%v: wrong PreToolUse lifecycle: %v", assistant, pre)
 		}

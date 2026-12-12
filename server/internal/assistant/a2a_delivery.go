@@ -809,15 +809,19 @@ func (s *Service) a2aLaunch(ctx context.Context, st a2aStore, t *a2aTask) error 
 		if launchCopy.Resolved != nil {
 			resolved = *launchCopy.Resolved
 		} else {
+			ceiling, ceilingSource := launchCopy.CallerCeiling, launchCopy.CallerCeilingSource
+			if ceiling == "" {
+				ceiling, ceilingSource = s.callerCapabilityCeiling(ctx, from.Machine, from.Session)
+			}
 			resolved, _, err = s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 				Draft: assistantwire.LaunchDraftInput{
 					Machine: mid, Workdir: launchCopy.CWD, Branch: launchCopy.Branch, Preset: launchCopy.Tier,
 					Runtime: launchCopy.Runtime, Channel: launchCopy.Channel, Launcher: launchCopy.Launcher, Model: launchCopy.Model,
 					Effort: launchCopy.Effort, Speed: launchCopy.Speed, Capability: launchCopy.Capability, LegacyPermissionMode: permMode,
 				},
-				DraftFn: launchadapt.DraftFromA2ASend, Target: &dev,
-				IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true,
-				Caller: assistantwire.LaunchCallerInput{Ceiling: "full", ParentMachine: from.Machine, ParentSession: from.Session, Outbound: "allowed"},
+				DraftFn: launchadapt.DraftFromA2ASend, EntryPoint: "a2a_send", Target: &dev,
+				IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true, FailClosedReadonly: true,
+				Caller: assistantwire.LaunchCallerInput{Ceiling: ceiling, CeilingSource: ceilingSource, ParentMachine: from.Machine, ParentSession: from.Session, Outbound: "allowed"},
 			})
 		}
 		var started proto.Session

@@ -62,6 +62,7 @@ type LaunchPresetInput struct {
 // LaunchCallerInput carries the caller's authority boundary into launchadapt.Facts.
 type LaunchCallerInput struct {
 	Ceiling        string `json:"ceiling"`
+	CeilingSource  string `json:"ceiling_source,omitempty"`
 	ParentMachine  string `json:"parent_machine,omitempty"`
 	ParentSession  string `json:"parent_session,omitempty"`
 	Outbound       string `json:"outbound,omitempty"`
@@ -336,6 +337,14 @@ func (r ResolvedLaunchWire) ApplyToParams(params map[string]any, modeSupported b
 			params["permission_mode"] = r.LegacyMode
 		}
 	}
+	// The legacy permission mode does not express the capability: a readonly Claude task may deliberately start in
+	// bypassPermissions while the hub still holds a readonly ceiling. This independent boolean reaches the node's
+	// pre-execution hook and is never inferred from the mode (Y1).
+	if r.Capability == "readonly" {
+		params["enforce_readonly"] = true
+	} else {
+		delete(params, "enforce_readonly")
+	}
 	if r.Workdir != "" {
 		if _, set := params["cwd"]; !set {
 			params["cwd"] = r.Workdir
@@ -393,11 +402,13 @@ type LaunchSwapNoteInput struct {
 
 // LaunchFailureContext provides caller context for formatting a launch.Fail into a wire/RPC error.
 type LaunchFailureContext struct {
-	Lang              string   `json:"lang,omitempty"`
-	Asked             string   `json:"asked,omitempty"`
-	RawModel          string   `json:"raw_model,omitempty"`
-	AgentLabel        string   `json:"agent_label,omitempty"`
-	ReadonlyLaunchers []string `json:"readonly_launchers,omitempty"`
+	Lang                string   `json:"lang,omitempty"`
+	Asked               string   `json:"asked,omitempty"`
+	RawModel            string   `json:"raw_model,omitempty"`
+	AgentLabel          string   `json:"agent_label,omitempty"`
+	ReadonlyLaunchers   []string `json:"readonly_launchers,omitempty"`
+	CallerCeilingSource string   `json:"caller_ceiling_source,omitempty"`
+	EntryPoint          string   `json:"entry_point,omitempty"`
 }
 
 // LaunchPairCatalogInput carries one machine's hydrated (runtime, channel) supply into launchadapt.

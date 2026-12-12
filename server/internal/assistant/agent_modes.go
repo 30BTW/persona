@@ -235,13 +235,8 @@ func (s *Service) isReadonlyTaskSession(ctx context.Context, machine, sid string
 		return false, err
 	}
 	for _, plan := range plans {
-		if plan.State != planStarted {
-			continue
-		}
-		for _, task := range plan.Tasks {
-			if task.TodoID == todo.ID && task.Readonly {
-				return true, nil
-			}
+		if plan.State == planStarted && slices.ContainsFunc(plan.Tasks, func(t PlanTask) bool { return t.TodoID == todo.ID && t.Readonly }) {
+			return true, nil
 		}
 	}
 	return false, nil

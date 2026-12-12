@@ -16,11 +16,16 @@ import (
 
 // EchoTask is Echo for a plan task's persisted resolved-launch snapshot and settled permission mode.
 func EchoTask(resolved *assistantwire.ResolvedLaunchWire, permission string) string {
-	capability := ""
+	capability, mode := "", permission
 	if resolved != nil {
 		capability = resolved.Capability
+		// The resolved snapshot is what the launch will apply. In particular, capability=plan forces plan even when
+		// the task's pre-settlement permission field still holds the configured writable default.
+		if resolved.LegacyMode == "plan" {
+			mode = resolved.LegacyMode
+		}
 	}
-	return Echo(capability, permission)
+	return Echo(capability, mode)
 }
 
 // Echo renders the canonical capability level and the concrete node permission mode a dispatch receipt reports
@@ -28,6 +33,7 @@ func EchoTask(resolved *assistantwire.ResolvedLaunchWire, permission string) str
 // entry's input. Empty values are omitted; when neither is known it returns "". The returned text is a compact
 // suffix meant to be appended to an existing English receipt line, e.g. " [capability=readonly, permission_mode=plan]".
 func Echo(capability, deliveredMode string) string {
+	capability = DisplayCapability(capability, deliveredMode)
 	parts := make([]string, 0, 2)
 	if c := strings.TrimSpace(capability); c != "" {
 		parts = append(parts, "capability="+c)

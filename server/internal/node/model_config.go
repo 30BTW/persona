@@ -51,7 +51,8 @@ type modelExecution struct {
 	Ultracode       *bool  `json:"-"` // explicit TUI start request; never a default or execution fingerprint
 	// PlanThen: the permission mode a start in plan mode goes on in once its plan is approved (planthen.go); never
 	// part of a fingerprint.
-	PlanThen string `json:"-"`
+	PlanThen        string `json:"-"`
+	EnforceReadonly bool   `json:"-"` // hub-resolved readonly capability; enforced in PreToolUse regardless of mode
 	// Runtime preserves an external request's raw value for admission only. Ordinary conversations always use the CLI.
 	Runtime string `json:"-"`
 	// StartupContext belongs to the current external send only and is cleared before recording a process model.

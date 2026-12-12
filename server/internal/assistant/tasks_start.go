@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -255,7 +256,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			if prevTodo, ok := s.todoNow(task.Continues); ok {
 				resolvedLauncher := cmp.Or(task.Launcher, preview.Launcher)
 				providerSwitch := s.isProviderSwitchContinuation(ctx, prevTodo, task.Machine, resolvedLauncher) || task.HandoffOperationID != ""
-				if providerSwitch && task.Permission == "plan" {
+				if providerSwitch && dispatchcap.ReadonlyIntent(task.Readonly, task.Permission, task.Capability) {
 					task.Readonly = true
 				}
 				if err := s.checkContinuationBlockers(ctx, prevTodo, task.Machine, task.Permission, task.Readonly, providerSwitch, task.ReadonlyOwnerApproved); err != nil {

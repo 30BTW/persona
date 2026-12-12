@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -406,7 +407,7 @@ func (s *Service) prepareContinuationHandoff(ctx context.Context, task *PlanTask
 	// An older waiting plan may omit a permission. Bind it to the predecessor before
 	// the launcher's defaults can fill it, and keep an explicitly read-only plan read-only.
 	task.Permission = cmp.Or(task.Permission, pred.permission(), "default")
-	task.Readonly = task.Readonly || task.Permission == "plan"
+	task.Readonly = task.Readonly || dispatchcap.ReadonlyIntent(false, task.Permission, task.Capability)
 	task.preservePermission = true
 	if refresh && task.HandoffID != "" {
 		// A retried refresh reuses the artifact built against the same predecessor.

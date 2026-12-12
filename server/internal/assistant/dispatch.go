@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -24,13 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Cross-machine dispatch (docs/plans/plan-agent-dispatch.md): an agent on one computer hands a subtask to a new agent
-// on another connected computer (dispatch_start) and reads its state and final reply back (dispatch_read). The
-// manager starts the session as it starts any agent, so the hub stays the only path between computers. Off unless
-// manager.json agents.dispatch.enabled is true; while off the tools are not listed and their calls are refused.
-
-// dispatchToolNames are the agents' dispatch tools (prompts/mcp/dispatch). Like agentToolNames they act for the
-// agent calling them: the node names its session (node.callerTools).
+// Cross-machine dispatch (dispatch_start / dispatch_read); off unless agents.dispatch.enabled is true.
 var dispatchToolNames = []string{"dispatch_start", "dispatch_read"}
 
 func isDispatchTool(name string) bool { return slices.Contains(dispatchToolNames, name) }
@@ -209,14 +204,16 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 		Speed: strings.TrimSpace(a.Speed), Capability: strings.TrimSpace(a.Capability),
 		Tier: strings.TrimSpace(a.Tier), Branch: strings.TrimSpace(a.Worktree.Branch), Title: clip(oneLine(a.Prompt), 100),
 	}
+	callerCeiling, callerCeilingSource := s.callerCapabilityCeiling(ctx, machine, session)
+	launch.CallerCeiling, launch.CallerCeilingSource = callerCeiling, callerCeilingSource
 	var resolved assistantwire.ResolvedLaunchWire
 	var refused error
 	if !s.dispatchRetry(sctx, source, a.MessageID) {
 		var rerr error
 		resolved, _, rerr = s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 			Draft:   assistantwire.LaunchDraftInput{Machine: am.ID, Workdir: a.Cwd, Branch: launch.Branch, Preset: launch.Tier, Runtime: launch.Runtime, Channel: launch.Channel, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Speed: launch.Speed, Capability: launch.Capability},
-			DraftFn: launchadapt.DraftFromDispatchStart, Target: &am, RequireCompatibleEffort: true,
-			Caller:                 assistantwire.LaunchCallerInput{Ceiling: "full", ParentMachine: machine, ParentSession: session, Outbound: "allowed"},
+			DraftFn: launchadapt.DraftFromDispatchStart, EntryPoint: "dispatch_start", Target: &am, RequireCompatibleEffort: true,
+			Caller:                 assistantwire.LaunchCallerInput{Ceiling: callerCeiling, CeilingSource: callerCeilingSource, ParentMachine: machine, ParentSession: session, Outbound: "allowed"},
 			IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true, FailClosedReadonly: true,
 		})
 		if rerr != nil {
@@ -264,7 +261,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 		resolved = *launch.Resolved
 	}
 	s.models().ApplyResolvedToParams(sctx, resolved, params)
-	if resolved.Capability != "readonly" && resolved.Sources.Capability != "explicit" {
+	if resolved.Capability != "readonly" && resolved.Sources.Capability != "explicit" && dispatchcap.Covers(callerCeiling, "full") {
 		delete(params, "permission_mode")
 		dispatchAllowAll(sctx, s, am, cmp.Or(resolved.LegacyLauncher, a.Launcher), params)
 	}
@@ -294,7 +291,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if rn := models.FormatLaunchNotices(resolved, s.lang(sctx)); rn != "" {
 		note += " " + rn
 	}
-	s.setPlanThen(ctx, am.ID, params)
+	s.setPlanThen(ctx, am.ID, params, resolved.Capability)
 	decision := newPlacement(am.ID, "report")
 	if tracker != nil {
 		decision.TaskID = tracker.task.ID

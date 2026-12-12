@@ -1454,9 +1454,17 @@ every way the Agent was started (the unified dispatch and supervision design, se
 
 1. **The session's level decides first** (`server/internal/assistant/capability`, `capabilityDecide` in
    `nodeInteraction`). A read-only task is `readonly`; an Agent a party dispatched runs at its permission mode's level
-   (`plan`, `default`, `acceptEdits`, `auto`: `workspace`; `bypassPermissions`: `full`). A report, a read, a web read and a
-   strictly read-only command (`server/internal/assistant/readonlycmd`) run without a card; at `readonly` a write or leaving plan mode is refused with the reason.
-   Neither becomes a card. A session no party started (the owner's own) has no resolved level and keeps its cards.
+   (`plan`, `default`, `acceptEdits`, `auto`: `workspace`; `bypassPermissions`: `full`). Explicit `capability=plan` is
+   the distinct workspace-plus-initial-plan posture: `ExitPlanMode` may be submitted and approval continues at
+   workspace authority, while a legacy `permission_mode=plan` without that capability remains the readonly spelling.
+   A report, a read, a web read and a strictly read-only command (`server/internal/readonlycmd`) run without
+   a card; at `readonly` a write or leaving plan mode is refused with the reason. The resolved readonly capability is
+   also carried to the Node independently of the permission mode, and Claude's `PreToolUse` hook refuses unsafe Bash
+   and mutating built-ins before execution even when the CLI would raise no permission request. Runtimes without a
+   proven pre-execution or sandbox enforcement mechanism fail closed for a dispatch readonly start. Neither becomes a
+   card. A session no party started (the owner's own) has no resolved level and keeps its cards.
+   Caller ceilings for `a2a_send`, `agent_start` and `task_plan` come from the same Custody-first function; an
+   over-ceiling refusal names the record or live evidence that set it.
    Standing authorizations answer next.
 2. **The owner's own card goes to the owner**: direction and goals, what only the owner knows, acting in the owner's
    name, spending, what cannot be undone, the owner's own action, and an owner proposal. Stopping or closing an agent

@@ -131,7 +131,7 @@ func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {
 	}
 	launcher, execution := n.resumeLauncher(st, id, sendOpts{})
 	execution.Model = firstNonEmpty(execution.Model, m.model)
-	execution.Source, execution.ConfigDir, execution.PlanThen = st.ModelSource, profile, st.PlanThen
+	execution.Source, execution.ConfigDir, execution.PlanThen, execution.EnforceReadonly = st.ModelSource, profile, st.PlanThen, st.DispatchReadonly
 	mode, effort := n.currentModes(id, m)
 	return claudeTakeoverSource{path: path, file: file, desktop: indexed || m.surface == transcript.SurfaceDesktop || isDesktopLauncher(launcher),
 		resume: resumed{cwd: cwd, launcher: launcher, mode: mode, effort: effort, tab: m.title, execution: execution}}, nil

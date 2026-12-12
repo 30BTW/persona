@@ -235,6 +235,16 @@ func DenyResolution(lang i18n.Lang, kind string, r *proto.Resolution) string {
 	return Deny(lang, kind, actor, note)
 }
 
+// ReadonlyPolicyText is the child-facing instruction for a capability denial. The plan-exit and write cases differ:
+// a plan denial must not tell the Agent to keep planning when it was refused for a write. Both are localized with the
+// receipt prefix and label, so no English-only prompt is appended after a localized "Feedback:" label.
+func ReadonlyPolicyText(lang i18n.Lang, reason string) string {
+	if reason == "readonly_plan_exit" {
+		return i18n.T(lang, "agent-receipts.readonly_plan_exit_feedback")
+	}
+	return i18n.T(lang, "agent-receipts.readonly_write_feedback")
+}
+
 // PolicyDenyResolution builds the pre-card capability-policy denial for kind (KindPlan or KindPermission): the card
 // is refused before it is created, carries the policy instruction as the feedback/message, and stamps the
 // policy-attributed receipt the node hook renders verbatim. Keeping the proto.Resolution construction here keeps

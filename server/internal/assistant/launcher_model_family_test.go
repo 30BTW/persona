@@ -13,13 +13,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A bare family name ("gemini", "gpt", "claude") is never a model ID: whichever start path carries it (agent_start,
-// task_plan's task start, a tier or one of its candidates, a2a_send's tier, an owner hand-off), the node is sent the
-// launcher's model of that family, or no model at all for the launcher's own default, never the bare name, and it is
-// refused before anything runs where neither holds. These are the regressions behind "Unknown model ID: gemini".
+// Bare family names ("gemini", "gpt", "claude") resolve to a model ID on the launcher or fail before start.
 
 func familyModelFixture(t *testing.T, agyModels []proto.AgentModel) (*Service, *fakeHub) {
 	t.Helper()
@@ -179,7 +177,8 @@ func TestDispatchStartHoldsAFamilyNameFromModelConfiguration(t *testing.T) {
 	h.mu.Unlock()
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.agy", Model: "gemini"})
 	dispatch := `{"machine":"box","cwd":"/code/app","prompt":"Review the change.","message_id":"d-family"}`
-	if res := startedCall(ctx, s, parent, "dispatch_start", dispatch); res.IsError {
+	dCtx := devicewire.WithSourcePermission(ctx, testSourcePermission(parent.Ref.Session, "dispatch_start", json.RawMessage(dispatch), "bypass"))
+	if res := startedCall(dCtx, s, parent, "dispatch_start", dispatch); res.IsError {
 		t.Fatalf("dispatch_start: %s", resultText(res))
 	}
 	starts := startsOf(h.fakeHub)

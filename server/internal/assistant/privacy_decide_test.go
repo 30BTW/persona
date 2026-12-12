@@ -154,7 +154,6 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 	if err != nil || strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
 		t.Fatalf("space supervisor owner_step bypassed Start: %s %v", res, err)
 	}
-	// 3. Space lead whose attested ceiling is prompting (workspace) cannot auto-start a bypassPermissions plan.
 	bypassArgs := planArgsWithOverrides(t, map[string]any{
 		"title": "Deploy service", "cwd": "/code/space-bypass", "readonly": false, "permission": "bypassPermissions",
 	})

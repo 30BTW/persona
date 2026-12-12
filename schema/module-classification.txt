@@ -321,7 +321,6 @@ go server/internal/assistant/prwait core
 go server/internal/assistant/pushgrade core
 go server/internal/assistant/questionreads core
 go server/internal/assistant/readiness core
-go server/internal/assistant/readonlycmd core
 go server/internal/assistant/reconcile core
 go server/internal/assistant/reconcile/integration core
 go server/internal/assistant/relaypriority core
@@ -580,6 +579,7 @@ go server/internal/node/larkgateport core
 go server/internal/node/machdiag core
 go server/internal/node/managedworkspace core
 go server/internal/node/nodekit core
+go server/internal/node/readonlyguard core
 go server/internal/node/screenport core
 go server/internal/node/transcripttail core
 go server/internal/nodeclient core
@@ -612,6 +612,7 @@ go server/internal/proxyproto core
 go server/internal/publicpage core
 go server/internal/pushcrypto core
 go server/internal/quota core
+go server/internal/readonlycmd core
 go server/internal/recordingcli core
 go server/internal/recordingwire core
 go server/internal/recordinghost core

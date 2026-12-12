@@ -1,0 +1,3 @@
+{
+  "write_denied": "This dispatch is read-only. Persona refused that tool call before it ran because it could not be proven to be a read-only operation. Use reading, search and reporting tools only; do not write files, redirect output, change configuration or run mutating commands."
+}

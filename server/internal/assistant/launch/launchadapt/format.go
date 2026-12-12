@@ -105,8 +105,11 @@ func (v *invalidPartVisitor) VisitInvalid(c fail.Code, p fail.Part) {
 		v.code, v.part = c.Wire(), p.Wire()
 	}
 }
-func (v *invalidPartVisitor) VisitRefused(fail.Code)  {}
-func (v *invalidPartVisitor) VisitMissing(fail.Code)  {}
+
+func (v *invalidPartVisitor) VisitRefused(fail.Code) {}
+
+func (v *invalidPartVisitor) VisitMissing(fail.Code) {}
+
 func (v *invalidPartVisitor) VisitConflict(fail.Code) {}
 
 func clipFailureInput(s string) string {
@@ -257,6 +260,11 @@ func FormatFailureWithContext(f launch.Fail, c assistantwire.LaunchFailureContex
 		return nil
 	}
 	err, d := FormatFailureForModel(f, c.Lang, c.RawModel), InspectFailure(f)
+	if d.Code == assistantwire.LaunchFailCapabilityExceeded && c.CallerCeilingSource != "" {
+		if source := CeilingSourceText(c.Lang, c.CallerCeilingSource).Text; source != "" {
+			err = fmt.Errorf("%w %s", err, i18n.T(i18n.Lang(c.Lang), "assistant-execution.refusal_caller_ceiling_source", i18n.Args{"source": source}))
+		}
+	}
 	switch {
 	case d.Code == assistantwire.LaunchFailRuntimeUnavailable && d.BlockReason == "readonly_unsupported":
 		ro := formatReadonlyFailure(d, c)
@@ -270,6 +278,31 @@ func FormatFailureWithContext(f launch.Fail, c assistantwire.LaunchFailureContex
 		return &rpc.Error{Code: proto.CodeLauncherOutOfScope, Message: err.Error()}
 	}
 	return err
+}
+
+// CeilingSourceText names where a caller's dispatch ceiling came from, in the caller's language. Unknown sources
+// return empty text rather than inventing an authority. The result is the wire formatted-text contract, not a raw
+// adapter getter.
+func CeilingSourceText(langCode, source string) assistantwire.LaunchFormattedText {
+	lang := i18n.Lang(langCode)
+	text := ""
+	switch source {
+	case "custody":
+		text = i18n.T(lang, "assistant-execution.ceiling_source_custody", nil)
+	case "task_plan":
+		text = i18n.T(lang, "assistant-execution.ceiling_source_task_plan", nil)
+	case "source_permission":
+		text = i18n.T(lang, "assistant-execution.ceiling_source_source_permission", nil)
+	case "legacy_dispatch":
+		text = i18n.T(lang, "assistant-execution.ceiling_source_legacy_dispatch", nil)
+	case "session_mode":
+		text = i18n.T(lang, "assistant-execution.ceiling_source_session_mode", nil)
+	case "assistant_default":
+		text = i18n.T(lang, "assistant-execution.ceiling_source_assistant_default", nil)
+	case "unverified":
+		text = i18n.T(lang, "assistant-execution.ceiling_source_unverified", nil)
+	}
+	return assistantwire.LaunchFormattedText{Text: text}
 }
 
 // FormatSwapNote renders a localized launcher swap notice (desktop default, missing default, or pre-formatted text).
@@ -308,9 +341,15 @@ func formatReadonlyFailure(d assistantwire.LaunchFailureDetail, c assistantwire.
 			}
 		}
 	}
-	launchers := strings.Join(alts, ", ")
 	launcher := cmp.Or(strings.TrimSpace(c.Asked), d.Runtime)
-	msg := i18n.T(i18n.Lang(c.Lang), "assistant-tasks.readonly_launcher_unsupported", i18n.Args{
+	key := "assistant-tasks.readonly_launcher_unsupported"
+	if c.EntryPoint != "" && c.EntryPoint != "task_plan" {
+		key = "assistant-tasks.readonly_launcher_unsupported_dispatch"
+	}
+	slices.Sort(alts)
+	alts = slices.Compact(alts)
+	launchers := strings.Join(alts, ", ")
+	msg := i18n.T(i18n.Lang(c.Lang), key, i18n.Args{
 		"machine": cmp.Or(string(d.Machine), "—"), "launcher": launcher,
 		"agent": cmp.Or(c.AgentLabel, d.Runtime), "launchers": cmp.Or(launchers, "—"),
 	})

@@ -146,7 +146,7 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		}
 	}
 	delete(params, "launcher_default_effort")
-	s.setPlanThen(ctx, p.MachineID, params)
+	s.setPlanThen(ctx, p.MachineID, params, "")
 	// A session in Claude's desktop app has no tab: its manager names it from its first message with the model once the
 	// start has ended, off the start's path (agentnaming/desktop_start_naming.go).
 	if name, _ := params["tab_name"].(string); strings.TrimSpace(name) == "" && p.NameFrom != "" && !inDesktopApp {

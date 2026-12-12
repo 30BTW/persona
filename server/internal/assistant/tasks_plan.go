@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
+	"github.com/nwverse/persona/server/internal/assistant/capability/capabilityadapt"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
@@ -29,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // queuedPlanReceipt describes a task whose start was not initiated. Exact blocker IDs are resolved to titles from the
@@ -500,7 +502,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 							t.Resolved = nil
 						}
 					}
-					if t.Permission == "plan" {
+					if dispatchcap.ReadonlyIntent(t.Readonly, t.Permission, t.Capability) {
 						t.Readonly = true
 					}
 					if t.Permission != "" || t.Readonly {
@@ -532,7 +534,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 					if t.Permission == "" {
 						t.Permission = configuredMode
 					}
-				case fit.AllowAllOver(t.Permission) && s.planCallerCapabilityCeiling(ctx, machine, sessionID) >= planCapFull:
+				case fit.AllowAllOver(t.Permission) && s.planCallerCapabilityCeiling(ctx, machine, sessionID) >= dispatchcap.PlanCeilingRank("full"):
 					t.Permission = "bypassPermissions"
 				}
 			}
@@ -1236,67 +1238,53 @@ func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID
 	return false
 }
 
-const (
-	planCapReadonly  = 0
-	planCapWorkspace = 1
-	planCapFull      = 2
-)
-
-// planCallerCapabilityCeiling returns the caller's attested or session capability ceiling: readonly (0),
-// workspace (1), or full (2). When neither a live SourcePermission proof nor a session permission mode is present,
-// the caller is treated as unrestricted (preserving existing manager-internal behavior).
-func (s *Service) planCallerCapabilityCeiling(ctx context.Context, machine, sessionID string) int {
+func (s *Service) callerCapabilityCeiling(ctx context.Context, machine, sessionID string, assistantEntry ...bool) (string, string) {
+	if sessionID == "" {
+		return "full", "assistant_default"
+	}
+	machine = s.canonical(machine)
+	if resolved, ok := s.resolvedLaunchFor(ctx, machine, sessionID); ok {
+		if level := capabilityadapt.ResolvedLevel(resolved.Capability, resolved.LegacyMode).Level; level != "" {
+			return level, "custody"
+		}
+	}
+	if readonly, err := s.isReadonlyTaskSession(ctx, machine, sessionID); err != nil {
+		return "readonly", "unverified"
+	} else if readonly {
+		return "readonly", "task_plan"
+	}
 	if proof := devicewire.SourcePermissionFrom(ctx); proof.Valid() && proof.Session == sessionID {
-		switch proof.Class {
-		case "bypass":
-			return planCapFull
-		case "prompting":
-			return planCapWorkspace
-		default:
-			return planCapReadonly
+		if level := map[string]string{"bypass": "full", "prompting": "workspace"}[proof.Class]; level != "" {
+			return level, "source_permission"
 		}
 	}
 	home := machine
 	if home == "" {
 		home = s.directionMachine(ctx, s.settings(ctx), sessionID)
 	}
+	c, ok := proto.Session{}, false
 	if home != "" {
-		c, ok := s.nodeSession(home, sessionID)
+		c, ok = s.nodeSession(home, sessionID)
 		if !ok && !s.isMain(ctx, sessionID) {
 			c, ok = s.session(ctx, home, sessionID)
 		}
-		if ok && c.PermissionMode != "" {
-			switch c.PermissionMode {
-			case "bypassPermissions":
-				return planCapFull
-			case "default", "acceptEdits", "auto":
-				return planCapWorkspace
-			case "plan":
-				return planCapReadonly
-			}
-		}
 	}
-	return planCapFull
+	trusted := (len(assistantEntry) > 0 && assistantEntry[0] && !s.dispatchedAgent(ctx, machine, sessionID)) || s.isMain(ctx, sessionID) || s.isLeader(ctx, sessionID) || ok && c.Assistant
+	return dispatchcap.TrustedSessionCeiling(trusted, c.PermissionMode)
 }
 
-// planCapabilityCovers says whether the caller's attested or session capability level covers every task in tasks:
-// readonly (0) covers only read-only/plan tasks, workspace (1) covers writable tasks without bypassPermissions, and
-// full (2) covers everything.
+func (s *Service) planCallerCapabilityCeiling(ctx context.Context, machine, sessionID string) int {
+	level, _ := s.callerCapabilityCeiling(ctx, machine, sessionID, true)
+	return dispatchcap.PlanCeilingRank(level)
+}
+
 func (s *Service) planCapabilityCovers(ctx context.Context, machine, sessionID string, tasks []PlanTask) bool {
 	ceiling := s.planCallerCapabilityCeiling(ctx, machine, sessionID)
 	for _, t := range tasks {
 		if t.Skipped {
 			continue
 		}
-		need := planCapWorkspace
-		switch {
-		case t.Readonly && (t.CallerPermission == nil || *t.CallerPermission != "bypassPermissions"):
-			need = planCapReadonly
-		case t.Permission == "bypassPermissions":
-			need = planCapFull
-		case t.Permission == "plan":
-			need = planCapReadonly
-		}
+		need := dispatchcap.PlanCeilingRank(dispatchcap.RequiredTaskCeiling(t.Readonly, t.Permission, t.Capability, t.CallerPermission != nil && *t.CallerPermission == "bypassPermissions"))
 		if need > ceiling {
 			return false
 		}

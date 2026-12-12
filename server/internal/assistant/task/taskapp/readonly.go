@@ -6,14 +6,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// IsReadonlyTask recognizes persisted read-only work and both launch permission spellings.
+// IsReadonlyTask recognizes persisted read-only work and both launch permission spellings. capability=plan is the
+// workspace-plus-initial-plan posture, not readonly; dispatchcap owns that distinction for every entry.
 func IsReadonlyTask(readonly bool, permission, capability string) bool {
-	return readonly || strings.TrimSpace(permission) == "plan" || strings.TrimSpace(capability) == "readonly"
+	return dispatchcap.ReadonlyIntent(readonly, permission, capability)
 }
 
 // ReadonlyPermission preserves an explicitly requested plan sandbox in Instructions only mode.

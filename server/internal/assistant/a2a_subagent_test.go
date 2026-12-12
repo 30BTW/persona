@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -87,7 +88,7 @@ func TestA2ADefaultSubagentFlowWithoutPostgres(t *testing.T) {
 	// 3. Permission policy: every proto.PermissionModes member is explicitly ranked; "auto" is never
 	// treated as "plan", unknown modes fail closed, and prompting attestation caps at "default".
 	for _, m := range proto.PermissionModes {
-		rank, ok := a2aPermissionRank(m)
+		rank, ok := dispatchcap.PermissionModeRank(m)
 		if !ok {
 			t.Fatalf("proto.PermissionModes entry %q missing from a2aPermissionRank", m)
 		}
@@ -95,7 +96,7 @@ func TestA2ADefaultSubagentFlowWithoutPostgres(t *testing.T) {
 			t.Fatalf("mode %q rank=%d, only plan may have rank 0", m, rank)
 		}
 	}
-	if _, ok := a2aPermissionRank("unknown_mode"); ok {
+	if _, ok := dispatchcap.PermissionModeRank("unknown_mode"); ok {
 		t.Fatal("unknown permission mode must fail closed")
 	}
 	// Prompting attestation allows "default" but rejects "acceptEdits", "auto", and "bypassPermissions".

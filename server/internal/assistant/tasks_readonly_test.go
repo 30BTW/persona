@@ -40,7 +40,7 @@ func TestReadonlyTaskPlanLaunchPermissions(t *testing.T) {
 				}
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				if len(f.starts) != 1 || f.starts[0]["permission_mode"] != "bypassPermissions" {
+				if len(f.starts) != 1 || f.starts[0]["permission_mode"] != "bypassPermissions" || f.starts[0]["enforce_readonly"] != true {
 					t.Fatalf("read-only launch = %v", f.starts)
 				}
 				prompt, _ := f.starts[0]["prompt"].(string)
@@ -291,6 +291,7 @@ func TestReadonlyTaskExitPlanModeDoesNotAskUser(t *testing.T) {
 		t.Run(fmt.Sprintf("reuse=%v", reuse), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, f := readonlyTaskService(t)
+				f.hello.Locale = "en"
 				task := readonlyTestTask("")
 				if reuse {
 					todo, err := s.createTodo(context.Background(), "Inspect", "", "readonly-chat", "")
@@ -482,6 +483,7 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 				}
 				s, f := newTaskServiceOn(t, store)
 				f.ownModels = true
+				f.hello.Locale = "en"
 				setSettings(t, s, func(v *Settings) { v.Main = "reuse-chat" })
 				e := &todoEnv{t: t, s: s, f: f}
 				todo, err := s.createTodo(ctx, "Inspect and then fix", "", "reuse-chat", "")
@@ -536,9 +538,8 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 					t.Fatalf("historical plan was lost: %v", err)
 				}
 				if backend == "restart" {
-					s, _ = newTaskServiceOn(t, store)
-					// newTaskServiceOn installs fresh fixture settings; restore the
-					// reviewer that was configured before this simulated restart.
+					s, f = newTaskServiceOn(t, store)
+					f.hello.Locale = "en"
 					setSettings(t, s, func(v *Settings) { v.Main = "reuse-chat" })
 				}
 				callCtx, cancel := context.WithCancel(ctx)
@@ -580,7 +581,6 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 				if string(got) != string(want) {
 					t.Fatalf("writable user approval was lost: %+v", r)
 				}
-				// A subsequent read-only takeover keeps its own completion behavior without a card.
 				e.s = s
 				e.must("DELETE", "/api/v1/todos/"+todo.ID+"/agents/"+agent.MachineID+"/"+agent.SessionID, "")
 				task.Readonly = true
@@ -599,9 +599,8 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 					return false
 				})
 				if backend == "restart" {
-					s, _ = newTaskServiceOn(t, store)
-					// newTaskServiceOn installs fresh fixture settings; restore the
-					// reviewer that was configured before this simulated restart.
+					s, f = newTaskServiceOn(t, store)
+					f.hello.Locale = "en"
 					setSettings(t, s, func(v *Settings) { v.Main = "reuse-chat" })
 				}
 				denyCtx, stop := context.WithTimeout(ctx, time.Second)
@@ -866,7 +865,6 @@ func TestReadonlyAgyTaskStartsOnCompanion(t *testing.T) {
 				if strings.Count(prompt, prompts.RenderReadonlyTaskConstraint("")) != 1 {
 					t.Fatalf("read-only agy prompt missing single read-only constraint: %q", prompt)
 				}
-				// A companion that went away fails the task (no pane in its place); otherwise it runs.
 				if todo := onlyTodo(s); tc.away != (todo.StartError != "" && todo.DoneAt != nil) {
 					t.Fatalf("to-do = %+v (companion away: %v)", todo, tc.away)
 				}

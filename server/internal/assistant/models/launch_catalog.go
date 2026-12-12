@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/launch"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -143,7 +144,33 @@ func FormatLaunchFailure(f launch.Fail, lang i18n.Lang, reqArgs ...string) error
 	return formatLaunchFailure(f, lang, asked, rawModel, nil)
 }
 
-func formatLaunchFailure(f launch.Fail, lang i18n.Lang, asked, rawModel string, decl *ExecDecl) error {
+// planCapableLauncherNames lists this computer's Claude Code and Codex launchers in a stable order for the
+// plan-unsupported refusal. Desktop/app-only entries are excluded because their plan phase is not controllable here.
+func planCapableLauncherNames(list []proto.Launcher) string {
+	var names []string
+	for _, l := range list {
+		agent := cmp.Or(l.Agent, "claude")
+		if (agent != "claude" && agent != "codex") || l.Source == "claude_desktop" || l.Source == "codex_app" {
+			continue
+		}
+		names = append(names, l.Name)
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	if len(names) > 6 {
+		names = names[:6]
+	}
+	return cmp.Or(strings.Join(names, ", "), "—")
+}
+
+func formatLaunchFailure(f launch.Fail, lang i18n.Lang, asked, rawModel string, decl *ExecDecl, hints ...string) error {
+	ceilingSource, entryPoint := "", ""
+	if len(hints) > 0 {
+		ceilingSource = hints[0]
+	}
+	if len(hints) > 1 {
+		entryPoint = hints[1]
+	}
 	d := launchadapt.InspectFailure(f)
 	var launchers []string
 	if decl != nil && d.BlockReason == "readonly_unsupported" && d.Runtime == "codex" {
@@ -159,6 +186,7 @@ func formatLaunchFailure(f launch.Fail, lang i18n.Lang, asked, rawModel string, 
 	}
 	err := launchadapt.FormatFailureWithContext(f, assistantwire.LaunchFailureContext{
 		Lang: string(lang), Asked: asked, RawModel: rawModel, AgentLabel: KindName(d.Runtime), ReadonlyLaunchers: launchers,
+		CallerCeilingSource: ceilingSource, EntryPoint: entryPoint,
 	})
 	if d.Code == assistantwire.LaunchFailMachineUnavailable && d.BlockReason == "offline" {
 		return fmt.Errorf("%w: %s", apierr.ErrOffline, err.Error())
@@ -179,6 +207,9 @@ func (c *Component) PreflightTaskDraft(ctx context.Context, req LaunchResolveReq
 		return nil // a fixed task is checked by the caller after resolving its target
 	}
 	req.DraftFn, req.TaskDispatch = launchadapt.DraftFromTaskPlan, true
+	if req.EntryPoint == "" {
+		req.EntryPoint = "task_plan"
+	}
 	wire, _, err := c.ResolveLaunch(ctx, req)
 	if err != nil && req.Draft.Preset != "" {
 		_, pickErr := c.PickTierCandidate(ctx, req.Draft.Preset, TierFacts{
@@ -220,12 +251,14 @@ func IsEffortRefusal(err error) bool {
 }
 
 type LaunchResolveReq struct {
-	Draft          assistantwire.LaunchDraftInput
-	DraftFn        func(assistantwire.LaunchDraftInput) kitoutcome.Of[launch.LaunchDraft, launch.Fail]
-	Space          string
-	DirectionID    string // the direction lead the start is for, whose pin it follows (direction_pins.go)
-	SpaceDefaults  *assistantwire.LaunchDefaultsInput
-	Caller         assistantwire.LaunchCallerInput
+	Draft         assistantwire.LaunchDraftInput
+	DraftFn       func(assistantwire.LaunchDraftInput) kitoutcome.Of[launch.LaunchDraft, launch.Fail]
+	Space         string
+	DirectionID   string // the direction lead the start is for, whose pin it follows (direction_pins.go)
+	SpaceDefaults *assistantwire.LaunchDefaultsInput
+	Caller        assistantwire.LaunchCallerInput
+	// EntryPoint names the dispatch tool for entry-specific refusal wording ("a2a_send", "agent_start", "task_plan").
+	EntryPoint     string
 	Keep           *TierKeep
 	TaskDispatch   bool `json:"-"`
 	DescribePreset bool
@@ -902,7 +935,17 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 		}
 	}
 	if rf != nil {
-		return assistantwire.ResolvedLaunchWire{}, pick, formatLaunchFailure(rf, lang, draftIn.Launcher, draftIn.Model, &d)
+		return assistantwire.ResolvedLaunchWire{}, pick, formatLaunchFailure(rf, lang, draftIn.Launcher, draftIn.Model, &d, caller.CeilingSource, req.EntryPoint)
+	}
+	if dispatchcap.IsPlanCapability(draftIn.Capability) && !dispatchcap.PlanRuntimeSupported(wire.Runtime) {
+		launchers := planCapableLauncherNames(list)
+		return assistantwire.ResolvedLaunchWire{}, pick, &assistantwire.LaunchRefusalError{
+			Code: assistantwire.LaunchFailRuntimeUnavailable,
+			Message: i18n.T(lang, "assistant-tasks.plan_launcher_unsupported", i18n.Args{
+				"launcher": cmp.Or(wire.LegacyLauncher, wire.Runtime), "machine": targetName,
+				"agent": KindName(wire.Runtime), "launchers": launchers,
+			}),
+		}
 	}
 	if pick != nil && (effortAdjusted || len(rejected) > 0 || allowTierEffortFallback && !pick.Bypass && wire.Effort == "none" && wire.WireEffort == "") {
 		pick.Tier.Effort = wire.Effort
@@ -1075,6 +1118,7 @@ func (c *Component) FitTaskLaunch(ctx context.Context, req LaunchResolveReq, pri
 	req.Draft.Workdir = cmp.Or(req.Draft.Workdir, str("cwd"))
 	req.Draft.Host = cmp.Or(req.Draft.Host, str("host"))
 	req.DraftFn, req.TaskDispatch, req.FailClosedReadonly = launchadapt.DraftFromTaskPlan, true, true
+	req.EntryPoint = cmp.Or(req.EntryPoint, "task_plan")
 	req.Caller = assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"}
 	req.RequireLauncher = req.Draft.Pool != "" || params["require_launcher"] == true
 	repick := priorDefault != "" && c.collaborationRolesEnabled(ctx)

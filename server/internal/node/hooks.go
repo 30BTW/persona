@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/readonlyguard"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -706,6 +707,9 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 	if !req.ReportOnly && !req.Resume {
 		n.liveTurnHook(in) // a prompt or a Stop ends the live text of the turn before (livereply.go)
 	}
+	if decision, blocked := n.dispatchReadonlyDecision(ctx, in); blocked {
+		return decision, nil
+	}
 	if n.peer == nil {
 		return nil, nil
 	}
@@ -1153,6 +1157,18 @@ func paneKindOK(n *Node, pane string) bool {
 		return n.hostEnabled(proto.EngineRex)
 	}
 	return true
+}
+
+func (n *Node) dispatchReadonlyDecision(ctx context.Context, in hookInput) (any, bool) {
+	if in.HookEventName != "PreToolUse" || in.SessionID == "" {
+		return nil, false
+	}
+	st, ok := n.state.get(in.SessionID)
+	if !ok || !st.DispatchReadonly || !readonlyguard.ShouldDeny(in.ToolName, in.ToolInput, cmp.Or(in.Cwd, st.Cwd)) {
+		return nil, false
+	}
+	n.logf("refused %s for readonly dispatch %s before execution", in.ToolName, short(in.SessionID))
+	return preToolDecision("deny", i18n.T(i18n.From(ctx), "node-dispatch-readonly.write_denied", nil)), true
 }
 
 // hookEventParams is hook.event's params for what a hook saw.

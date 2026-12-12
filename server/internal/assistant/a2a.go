@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -136,12 +139,16 @@ type a2aLaunch struct {
 	Tier           string                            `json:"tier,omitempty"` // the Agent preset the caller named; a retry by message_id names it too
 	Resolved       *assistantwire.ResolvedLaunchWire `json:"resolved,omitempty"`
 	PermissionMode string                            `json:"permission_mode,omitempty"`
-	Pending        bool                              `json:"pending"`
-	Dispatch       bool                              `json:"dispatch,omitempty"`
-	Subagent       bool                              `json:"subagent,omitempty"`
-	Branch         string                            `json:"branch,omitempty"`
-	Title          string                            `json:"title,omitempty"`
-	PromptHash     string                            `json:"prompt_hash,omitempty"`
+	// CallerCeiling/Source capture the authority resolved in the originating request, including its live source
+	// permission, before asynchronous delivery runs without that request context.
+	CallerCeiling       string `json:"caller_ceiling,omitempty"`
+	CallerCeilingSource string `json:"caller_ceiling_source,omitempty"`
+	Pending             bool   `json:"pending"`
+	Dispatch            bool   `json:"dispatch,omitempty"`
+	Subagent            bool   `json:"subagent,omitempty"`
+	Branch              string `json:"branch,omitempty"`
+	Title               string `json:"title,omitempty"`
+	PromptHash          string `json:"prompt_hash,omitempty"`
 }
 
 type a2aTask struct {
@@ -447,6 +454,9 @@ func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A
 			}
 			launch.PermissionMode = mode
 		}
+		if launch.CallerCeiling == "" {
+			launch.CallerCeiling, launch.CallerCeilingSource = s.callerCapabilityCeiling(ctx, c.Ref.Machine, c.Ref.Session)
+		}
 		to.Session = newStartSessionID()
 		s.dispatch.admit.Lock()
 		defer s.dispatch.admit.Unlock()
@@ -539,7 +549,15 @@ func a2aPermissionRank(mode string) (int, bool) { return relaypriority.Permissio
 
 func (s *Service) a2aLaunchPermissionMode(ctx context.Context, caller a2aRef, requested string) (string, error) {
 	proof := devicewire.SourcePermissionFrom(ctx)
-	return relaypriority.ResolveLaunchPermissionMode(requested, proof.Valid(), proof.Session, caller.Session, proof.Class, errA2AInvalid)
+	mode, err := relaypriority.ResolveLaunchPermissionMode(requested, proof.Valid(), proof.Session, caller.Session, proof.Class, errA2AInvalid)
+	if err != nil || mode == "plan" {
+		return mode, err
+	}
+	if ceiling, source := s.callerCapabilityCeiling(ctx, caller.Machine, caller.Session); !dispatchcap.Covers(ceiling, dispatchcap.ModeRequiredCeiling(mode)) {
+		why := launchadapt.CeilingSourceText(string(s.lang(ctx)), source).Text
+		return "", fmt.Errorf("%w: %s", errA2AInvalid, i18n.T(s.lang(ctx), "assistant-execution.refusal_mode_exceeds_ceiling", i18n.Args{"requested": requested, "ceiling": ceiling, "source": why}))
+	}
+	return mode, nil
 }
 
 func a2aCheckRetry(t *a2aTask, err error, to a2aRef, contextID, text string, wake bool, launch *a2aLaunch, sendOpts ...a2aSendOpts) (*a2aTask, error) {

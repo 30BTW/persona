@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,8 +46,10 @@ func presetsA2AFixture(t *testing.T) (*Service, *a2aTestHub, *memA2AStore, a2aCa
 	return s, h, st, parent
 }
 
-// presetsCall is the Agent's call of an Agent tool (A2A or dispatch).
 func presetsCall(ctx context.Context, s *Service, parent a2aCaller, tool, args string) proto.ToolResult {
+	if tool == "dispatch_start" {
+		ctx = devicewire.WithSourcePermission(ctx, testSourcePermission(parent.Ref.Session, tool, json.RawMessage(args), "bypass"))
+	}
 	return s.mcpCall(ctx, parent.Ref.Machine, parent.Ref.Session, tool, json.RawMessage(args), false)
 }
 

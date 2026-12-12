@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/readonlyguard"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
@@ -48,27 +49,15 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 	}
 	notify := map[string]any{"hooks": []any{hook(10)}}
 	postQuestion := map[string]any{"matcher": "AskUserQuestion", "hooks": notify["hooks"]}
-	pre := []any{blocking("AskUserQuestion")}
-	if assistant {
-		pre = append(pre, blocking("Bash"))
-	}
-
+	// Route every Bash call and mutating built-ins through PreToolUse for readonly pre-execution enforcement (Y1).
+	pre := []any{blocking("AskUserQuestion"), blocking("Bash"), blocking(readonlyguard.ToolMatcher)}
 	if goos == "darwin" {
-		// An Agent's own Cua Driver never operates System Settings or a permission prompt (cua_gate.go, #4349), and its
-		// own `op` calls never ask 1Password for a per-process approval nobody may be able to answer (op_gate.go,
-		// #17679): its MCP tools, and Bash commands running cua-driver or op. Decided at once, so a short timeout. The
-		// assistant's Bash hook above takes its commands to the gates too; an Agent's goes to the node only when the
-		// command mentions one of the gate's words (nodeclient.GateWordsFlag), so other Bash commands cost a process
-		// start and nothing else.
 		quick := func(matcher, command string) map[string]any {
 			h := hook(60)
 			h["command"] = command
 			return map[string]any{"matcher": matcher, "hooks": []any{h}}
 		}
 		pre = append(pre, quick(cuaMCPMatcher, cmd))
-		if !assistant {
-			pre = append(pre, quick("Bash", cmd+" "+nodeclient.GateWordsFlag+" cua-driver,op"))
-		}
 	}
 	settings := map[string]any{"hooks": map[string]any{
 		"PreToolUse":        pre,

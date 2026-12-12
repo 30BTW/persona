@@ -63,7 +63,6 @@ func TestGoldenTabName(t *testing.T) {
 	}
 }
 
-// agents.start_params: what a new Agent runs on is Model Settings › Agents (with what the app picked over it), its tab gets
 // a local placeholder without asking the model; a resume keeps what it runs on; a refusal is the app's to see.
 func TestAgentStartParams(t *testing.T) {
 	f := newFakeHub()
@@ -89,8 +88,6 @@ func TestAgentStartParams(t *testing.T) {
 		t.Fatalf("resume: %v (tab names asked %d)", p, len(f.tabAsked))
 	}
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.other-l"})
-	// A configuration that cannot run: Agents on a direct API connection that speaks Responses (a Messages one starts
-	// Claude on its gateway, #2455).
 	s2 := newTestService(t, newFakeHub())
 	if err := s2.models().PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api",
 		API: "responses", BaseURL: "https://api.example.com", Model: "m"}}}); err != nil {
@@ -103,7 +100,6 @@ func TestAgentStartParams(t *testing.T) {
 		t.Fatalf("not the app's to see: %v", err)
 	}
 
-	// agents.resume_params: Model Settings › Agents' launcher and model only; none when it cannot say.
 	p, _ = s.AgentResumeParams(ctx, AgentResumeParams{MachineID: "box", SessionID: "gone-1", Params: map[string]any{}})
 	if p["launcher"] != "other-l" || p["text"] != nil {
 		t.Fatalf("resume params: %v", p)
@@ -167,7 +163,6 @@ func TestAgentStartParamsKeepsPinWhenLauncherDefaultChanges(t *testing.T) {
 	check(map[string]any{"launcher": "cx", "model": pin}, pin, pin)
 	binding.Model = pin
 	setModel(t, s, "agent.new", binding)
-	// The model agent.new names is explicit for the start (models_apply.go), so a gateway node keeps it.
 	check(nil, pin, pin)
 	launcher.Model = "gpt-6.2-astra"
 	putLaunchers(t, s, launcher)
@@ -289,18 +284,18 @@ func TestSetPlanThen(t *testing.T) {
 	s := newTestService(t, newFakeHub())
 	ctx := context.Background()
 	plan := map[string]any{"permission_mode": "plan"}
-	s.setPlanThen(ctx, "box", plan)
+	s.setPlanThen(ctx, "box", plan, "")
 	if then, _ := plan["plan_then"].(string); then != s.taskPermission(ctx, "box", nil) || then == "" || then == "plan" {
 		t.Fatalf("plan_then = %q, want the writable default %q", then, s.taskPermission(ctx, "box", nil))
 	}
 	own := map[string]any{"permission_mode": "plan", "plan_then": "acceptEdits"}
-	s.setPlanThen(ctx, "box", own)
+	s.setPlanThen(ctx, "box", own, "")
 	if own["plan_then"] != "acceptEdits" {
 		t.Fatalf("a start's own plan_then was replaced: %v", own["plan_then"])
 	}
 	for _, mode := range []string{"", "default", "bypassPermissions"} {
 		p := map[string]any{"permission_mode": mode}
-		s.setPlanThen(ctx, "box", p)
+		s.setPlanThen(ctx, "box", p, "")
 		if _, set := p["plan_then"]; set {
 			t.Fatalf("mode %q got a plan_then", mode)
 		}
