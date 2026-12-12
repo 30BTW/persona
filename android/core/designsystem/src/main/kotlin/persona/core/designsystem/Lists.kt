@@ -23,6 +23,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -279,7 +282,13 @@ fun JGroupItem(
                 Modifier.fillMaxWidth().clip(shape).background(if (grouped && palette.dark) palette.surfaceOpaque else palette.surface)
                     .then(if (separate) Modifier.border(1.dp, Brush.verticalGradient(listOf(palette.strokeTop, palette.strokeBottom)), shape) else Modifier)
                     .drawBehind {
-                        if (!separate && position.first) drawLine(palette.strokeTop.copy(alpha = 0.6f), Offset(radius.toPx(), 0f), Offset(size.width - radius.toPx(), 0f), 1.dp.toPx())
+                        if (!separate && position.first) {
+                            // The top highlight runs round the corners and fades down them, as a separate card's edge does. A
+                            // straight line stopped where the corners begin and read as a stray divider over the card.
+                            val r = radius.toPx()
+                            val edge = Brush.verticalGradient(listOf(palette.strokeTop.copy(alpha = 0.6f), Color.Transparent), endY = r)
+                            clipRect(bottom = r) { drawOutline(shape.createOutline(size, layoutDirection, this), edge, style = Stroke(1.dp.toPx())) }
+                        }
                         if (!separate && !position.first && showTopDivider) drawLine(palette.line, Offset((dividerInset ?: 16.dp).toPx(), 0f), Offset(size.width - 16.dp.toPx(), 0f), 1.dp.toPx())
                     },
                 content = content,

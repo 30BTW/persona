@@ -90,6 +90,16 @@ export function resolvedPurposeRowSummary(
   return summary || modelSummary(p, providers);
 }
 
+/** The origin line under a resolved row, left out when it only repeats the provider the row's summary starts with: the
+ *  plain Claude launcher's own default is named "Claude Code default", which is also its provider's name. */
+export function resolvedOriginLine(p?: ModelPurpose, providers?: ModelProvider[]): string | undefined {
+  const er = p?.effective_resolved;
+  const origin = er?.origin_label?.trim();
+  if (!origin) return undefined;
+  const prov = resolvedProviderDisplay(er, providers) || providerName(p?.effective?.provider, providers);
+  return origin === prov?.trim() ? undefined : origin;
+}
+
 export function resolvedEffortFallback(
   inheritedEffort: string | undefined,
   resolved?: ResolvedBinding,
@@ -822,7 +832,7 @@ export function effectiveOverviewItems(
     slot,
     purpose,
     resolvedText: purpose ? resolvedPurposeRowSummary(purpose, providers, effortLabel) : "",
-    originLabel: purpose?.effective_resolved?.origin_label || undefined,
+    originLabel: resolvedOriginLine(purpose, providers),
     pinned: purpose ? hasChildOverride(purpose) : false,
   });
 

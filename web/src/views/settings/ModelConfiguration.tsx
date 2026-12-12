@@ -9,7 +9,7 @@ import {
   effectiveOverviewItems, followedCategory, followTargetInfo, formatResetResolved,
   hasInheritanceLayout, INHERITANCE_ROOT_ORDER, inheritanceParentName, inheritanceRootName,
   modelInheritanceConfiguration, primaryInheritanceStatus, purposeGroups, purposeResetScope,
-  resetModelOverrides, resolvedPurposeRowSummary, restoreModelOverrides,
+  resetModelOverrides, resolvedOriginLine, resolvedPurposeRowSummary, restoreModelOverrides,
   withPurposeAfter, withUsesAfterCategories,
 } from "../../lib/model-config-execution";
 import type { ModelInheritanceRoot, ModelOverrideScope, ModelOverrideUndoReceipt } from "../../lib/model-inheritance-wire";
@@ -382,7 +382,7 @@ function ModelConfigurationForManager({
               const purpose = data.purposes.find((p) => p.id === rootId);
               const title = inheritanceRootName(rootId);
               const resolvedText = purpose ? resolvedPurposeRowSummary(purpose, data.providers, effortTitle) : "";
-              const originLabel = purpose?.effective_resolved?.origin_label || undefined;
+              const originLabel = resolvedOriginLine(purpose, data.providers);
               const slotTestId = rootId === "assistant" ? "overview-slot-assistant" : rootId === "agent.new" ? "overview-slot-coding" : "overview-slot-background";
               const body = (
                 <>

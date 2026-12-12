@@ -535,4 +535,29 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
     // Server count counts assistant.main once (total = 11, assistant = 5).
     expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("11 configured");
   });
+
+  it("leaves out an origin line that only repeats the row's provider", async () => {
+    const catalog = cloneCatalog(true);
+    const claude = { provider: "launcher.claude", provider_name: "Claude Code default", model: "claude-opus-5-5", model_name: "Opus 5.5" };
+    catalog.purposes = catalog.purposes.map((p) => {
+      if (p.id === "assistant") return { ...p, effective_resolved: { ...claude, origin_kind: "native_default", origin_label: "Claude Code default" } };
+      if (p.id === "agent.new") {
+        return { ...p, effective_resolved: { ...claude, origin_kind: "local_cli", origin_label: "Claude Code local config (~/.claude/settings.json)" } };
+      }
+      return p;
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/model-config")) return json(catalog);
+      return json({ error: "not found" }, 404);
+    }));
+
+    await renderPage(null, false);
+
+    const assistant = host.querySelector<HTMLElement>('[data-primary-purpose="assistant"]')!;
+    expect(assistant.textContent?.split("Claude Code default").length).toBe(2);
+    expect(assistant.textContent).toContain("Claude Code default · Opus 5.5 (claude-opus-5-5)");
+    const coding = host.querySelector<HTMLElement>('[data-primary-purpose="agent.new"]')!;
+    expect(coding.textContent).toContain("Claude Code local config (~/.claude/settings.json)");
+  });
 });
