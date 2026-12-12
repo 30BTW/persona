@@ -1,5 +1,7 @@
 package persona.spacepro
 
+import androidx.compose.ui.semantics.SemanticsConfiguration
+import androidx.compose.ui.semantics.SemanticsProperties
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,9 +32,11 @@ import persona.spacepro.state.SpatialWorkspaceSnapshot
 import persona.spacepro.state.SubwindowMode
 import persona.spacepro.state.SubwindowTab
 import persona.spacepro.state.WorkspaceMode
+import persona.spacepro.ui.QuickSwitchEntry
 import persona.spacepro.ui.QuickSwitchTarget
 import persona.spacepro.ui.RemoteScreenZoom
 import persona.spacepro.ui.SpatialQuickSwitcherModel
+import persona.spacepro.ui.quickSwitchResult
 import kotlin.random.Random
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -208,6 +212,23 @@ class SpaceProWave2BShortcutsAndWorkspaceTest {
         // Workbench lookup works
         val wbMatches = SpatialQuickSwitcherModel.filterEntries(entries, "inbox")
         assertTrue(wbMatches.any { it.target == QuickSwitchTarget.Workbench(HubWebDestination.Inbox) })
+    }
+
+    @Test
+    fun quickSwitchSelectionFollowsTheHighlightAndKeepsOneCompleteLabelPerResult() {
+        val inbox = QuickSwitchEntry("inbox", "Inbox", "Unread", QuickSwitchTarget.Workbench(HubWebDestination.Inbox), badgeCount = 3)
+        val todos = QuickSwitchEntry("todos", "To-dos", "", QuickSwitchTarget.Workbench(HubWebDestination.Todos))
+        val entries = listOf(inbox, todos)
+        fun semantics(highlight: Int) = entries.mapIndexed { index, entry ->
+            SemanticsConfiguration().apply { quickSwitchResult(entry, "Workspace", index == highlight) }
+        }
+
+        val initial = semantics(0)
+        assertEquals(listOf(true, false), initial.map { it[SemanticsProperties.Selected] })
+        assertEquals(listOf("Inbox Unread 3 Workspace"), initial[0][SemanticsProperties.ContentDescription])
+        assertEquals(listOf("To-dos Workspace"), initial[1][SemanticsProperties.ContentDescription])
+        val next = semantics(SpatialQuickSwitcherModel.stepHighlight(0, 1, entries.size))
+        assertEquals(listOf(false, true), next.map { it[SemanticsProperties.Selected] })
     }
 
     @Test

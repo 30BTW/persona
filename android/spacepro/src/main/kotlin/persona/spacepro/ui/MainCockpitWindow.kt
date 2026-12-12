@@ -3,6 +3,7 @@ package persona.spacepro.ui
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -51,7 +52,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,6 +153,15 @@ private fun CockpitContent(
         state.settingsOpen ||
         state.activeWebDestination != null
 
+    // Keep the cockpit mounted, but exclude every spatial root until the switcher finishes fading out.
+    val switcher = remember { MutableTransitionState(false) }
+    switcher.targetState = state.quickSwitcherOpen
+    val cockpitSemantics = if (switcher.currentState || !switcher.isIdle) {
+        Modifier.clearAndSetSemantics { hideFromAccessibility() }
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -205,7 +217,7 @@ private fun CockpitContent(
                 true
             },
     ) {
-        Row(modifier = Modifier.fillMaxSize()) {
+        Row(modifier = cockpitSemantics.fillMaxSize()) {
             AnimatedVisibility(
                 visible = state.workspaceMode != WorkspaceMode.Unpaired && !state.sidebarCollapsed,
                 enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
@@ -403,7 +415,7 @@ private fun CockpitContent(
                 onClick = {
                     controller.selectPrimaryDestination(PrimaryDestination.Assistant)
                 },
-                modifier = Modifier.semantics(mergeDescendants = true) {
+                modifier = cockpitSemantics.semantics(mergeDescendants = true) {
                     contentDescription = assistantTabLabel
                     role = Role.Tab
                 },
@@ -415,7 +427,7 @@ private fun CockpitContent(
                     )
                 },
                 badge = if (state.assistantNeedsYouCount > 0) {
-                    { NumberBadge(number = state.assistantNeedsYouCount) }
+                    { NumberBadge(number = state.assistantNeedsYouCount, modifier = cockpitSemantics) }
                 } else null,
                 supportContent = { Text(text = assistantTabLabel, style = spatialMetaStyle()) },
             )
@@ -424,7 +436,7 @@ private fun CockpitContent(
                 onClick = {
                     controller.selectPrimaryDestination(PrimaryDestination.Agents)
                 },
-                modifier = Modifier.semantics(mergeDescendants = true) {
+                modifier = cockpitSemantics.semantics(mergeDescendants = true) {
                     contentDescription = agentsTabLabel
                     role = Role.Tab
                 },
@@ -436,7 +448,7 @@ private fun CockpitContent(
                     )
                 },
                 badge = if (state.agentNeedsYouCount > 0) {
-                    { NumberBadge(number = state.agentNeedsYouCount) }
+                    { NumberBadge(number = state.agentNeedsYouCount, modifier = cockpitSemantics) }
                 } else null,
                 supportContent = { Text(text = agentsTabLabel, style = spatialMetaStyle()) },
             )
@@ -447,19 +459,22 @@ private fun CockpitContent(
                 followViewpoints = setOf(ViewPoint.Front, ViewPoint.Right),
                 placement = SubwindowPlacement.Right,
             ) {
-                CockpitDetail(state, controller, state.subwindowMode, photoActions, onClose = controller::closeSubwindow)
+                Box(modifier = cockpitSemantics) {
+                    CockpitDetail(state, controller, state.subwindowMode, photoActions, onClose = controller::closeSubwindow)
+                }
             }
         }
 
         // Canonical Persona visionOS / PICO OS 6 bottom "Needs You" ornament (hidden when count == 0).
         VisionNeedsYouOrnament(
+            modifier = cockpitSemantics,
             waitingCount = state.needsYouCount,
             followPoints = followPoints,
             onGo = controller::reviewNextNeedsYou,
         )
 
         AnimatedVisibility(
-            visible = state.quickSwitcherOpen,
+            visibleState = switcher,
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
         ) {
@@ -1088,6 +1103,7 @@ internal fun NoticeStrip(notice: String, onDismiss: () -> Unit) {
  */
 @Composable
 private fun VisionNeedsYouOrnament(
+    modifier: Modifier,
     waitingCount: Int,
     followPoints: Set<ViewPoint>,
     onGo: () -> Unit,
@@ -1113,6 +1129,7 @@ private fun VisionNeedsYouOrnament(
 
     Toolbar(followViewpoints = followPoints) {
         AnimatedVisibility(
+            modifier = modifier,
             visible = visible,
             enter = SpatialMotion.OrnamentEnter,
             exit = SpatialMotion.OrnamentExit,

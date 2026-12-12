@@ -3,7 +3,8 @@ package persona.spacepro.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,15 +35,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -244,6 +254,8 @@ fun SpatialQuickSwitcherOverlay(
     var highlightedIndex by remember { mutableIntStateOf(0) }
     val queryFocusRequester = remember { FocusRequester() }
 
+    val switcherTitle = stringResource(R.string.spacepro_quick_switcher_open)
+    val searchLabel = stringResource(R.string.spacepro_quick_switcher_placeholder)
     val mainChatTitle = stringResource(R.string.spacepro_main_chat)
     val restoreTitle = stringResource(R.string.spacepro_quick_switcher_restore_workspace)
     val restoreSubtitle = stringResource(R.string.spacepro_quick_switcher_restore_desc)
@@ -312,11 +324,14 @@ fun SpatialQuickSwitcherOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = if (palette.isDark) 0.50f else 0.24f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
+            .semantics {
+                paneTitle = switcherTitle
+                isTraversalGroup = true
+            }
+            .focusProperties { onExit = { cancelFocusChange() } }
+            .focusGroup()
+            // Only the visible Close button should advertise a dismissal action.
+            .pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.nativeKeyEvent.keyCode) {
@@ -352,11 +367,8 @@ fun SpatialQuickSwitcherOverlay(
                     rim = palette.subtleBorder,
                     radius = SpatialTokens.CardRadius,
                 )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
+                // Consume taps on padding before they reach the backdrop.
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
         ) {
@@ -378,7 +390,8 @@ fun SpatialQuickSwitcherOverlay(
                 ) {
                     if (query.isEmpty()) {
                         Text(
-                            text = stringResource(R.string.spacepro_quick_switcher_placeholder),
+                            text = searchLabel,
+                            modifier = Modifier.clearAndSetSemantics { },
                             style = spatialBodyStyle(),
                             color = palette.secondaryInk,
                             maxLines = 1,
@@ -398,6 +411,7 @@ fun SpatialQuickSwitcherOverlay(
                         keyboardActions = KeyboardActions(onGo = { activateHighlighted() }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .semantics { contentDescription = searchLabel }
                             .focusRequester(queryFocusRequester),
                     )
                 }
@@ -452,6 +466,18 @@ fun SpatialQuickSwitcherOverlay(
     }
 }
 
+// PICO can expose a clipped row before its text children. Supply the whole label once,
+// keeping the button's click action available even on the highlighted result.
+internal fun SemanticsPropertyReceiver.quickSwitchResult(entry: QuickSwitchEntry, kind: String, highlighted: Boolean) {
+    selected = highlighted
+    contentDescription = listOfNotNull(
+        entry.title,
+        entry.subtitle.takeIf(String::isNotBlank),
+        entry.badgeCount.takeIf { it > 0 }?.toString(),
+        kind,
+    ).joinToString(" ")
+}
+
 @Composable
 private fun QuickSwitchRow(
     entry: QuickSwitchEntry,
@@ -473,6 +499,7 @@ private fun QuickSwitchRow(
         is QuickSwitchTarget.Workbench -> R.string.spacepro_quick_switcher_kind_workbench
         is QuickSwitchTarget.RemoteScreen -> R.string.spacepro_quick_switcher_kind_screen
     }
+    val kind = stringResource(kindRes)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -482,6 +509,7 @@ private fun QuickSwitchRow(
             .spatialControlFocus()
             .spatialHoverEffect()
             .clickable(role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { quickSwitchResult(entry, kind, selected) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -514,7 +542,7 @@ private fun QuickSwitchRow(
             CountPill(count = entry.badgeCount, accent = palette.needsYouText)
         }
         Text(
-            text = stringResource(kindRes),
+            text = kind,
             style = spatialMetaStyle(),
             color = PicoTheme.colorScheme.labelTertiary,
             maxLines = 1,
