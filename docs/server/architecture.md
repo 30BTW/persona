@@ -2348,6 +2348,24 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `questionReadRoutes`, the one-line forwarder `New` calls. The root's `TestQuestionReadsRoutes` runs the routes on a
   whole `Service` with the fleet's fake store and reads the bounds of one `POST` through `hooks.go`; the routes' own
   test is the component's, on a `platformtest.FakeBase`.
+- **The missing reply recovery** is `assistant/missingreply` (#7891): when an Assistant conversation's turn settles
+  with no written answer to the owner's last message (only tool output, or a placeholder such as "No response
+  requested."), it asks the conversation once to answer again (`assistant/answer_again.md`) and, when that cannot be
+  done, leaves a notice in the conversation's feed; the owner's last vouched app input, kept per conversation under the
+  `assistant.reply_input/` settings, lets overlapping completions, a newer input and a replacement manager agree on
+  that one attempt, and lets a manager that comes up after a restart look again. `missing_reply.go` and
+  `missing_reply_input.go` moved with the codemod (`server/scripts/assistant_extract/missingreply.map` has the replay
+  command and the hand edits). It holds no state, so the root makes it at each use through `s.missingReply()` and the
+  `Service` gains no field; `relay_drain.go`'s `ownerTurnMax`, the bound on how old an input the recheck looks at, is
+  handed to `Recheck`. The root keeps `missing_reply.go` for its side: `firstReplySendID`, the ledger key of a first
+  message, which the record of the owner's sends uses (`secret_handoff.go`, `start.go`); the accessor; the `Host`
+  over `platform.Base` and `platform.SessionLookup` (beyond them, the settled-turn timer, the feed's once-only write,
+  the card that holds a turn, the history read, the relay queue's length, a message's params, and the one claim of the
+  in-memory record of the owner's sends it makes); and one-line forwarders for `spawned.go`, `start.go` and
+  `fleet_sessions.go`. `card_wake.go` calls `missingreply.Stopped` itself. The root's `missing_reply_test.go` runs the
+  recovery on a whole `Service` and runs one conversation's recheck through `hooks.go`; the exchange, the final reply's
+  check, the durable claim and a recovery left alone while a card holds the turn or the relay queue holds a message
+  are the component's own tests, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

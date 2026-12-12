@@ -419,6 +419,13 @@ var movedClusters = []struct {
 	// does not read.
 	{"assistant", "assistant/questionreads", nil, []string{"questionReadsPerPost", "questionReadMaxLen",
 		"questionReadStore", "errNoQuestionReads", "validQuestionReads"}},
+	// The missing reply recovery (#7891): an Assistant conversation whose turn settled with no written answer is asked
+	// once to answer again, or gets a notice; a component on platform.Base. The root keeps the file's name,
+	// missing_reply.go, for its side (the ledger key of a first message, the accessor, the Host adapter and the
+	// forwarders under the old names), so the row has no prefix. It lists the set's own top-level names that left;
+	// the rest were Service methods, which the check does not read.
+	{"assistant", "assistant/missingreply", nil, []string{"replyInputPrefix", "replyInput", "replyInputStore",
+		"missingReplyExchange", "missingFinalReply", "missingReplyStopped"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

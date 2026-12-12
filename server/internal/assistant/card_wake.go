@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/missingreply"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -343,7 +344,7 @@ func (s *Service) cardWakeFollowupCopy(ctx context.Context, lang i18n.Lang, mach
 }
 
 func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess proto.Session) {
-	if missingReplyStopped(sess) || sess.Status == proto.StatusWorking || sess.Starting ||
+	if missingreply.Stopped(sess) || sess.Status == proto.StatusWorking || sess.Starting ||
 		sess.TurnError != "" && sess.TurnErrorKind != proto.TurnErrorNoOutput || backgroundRunning(sess) || len(sess.Queued) > 0 {
 		return
 	}
