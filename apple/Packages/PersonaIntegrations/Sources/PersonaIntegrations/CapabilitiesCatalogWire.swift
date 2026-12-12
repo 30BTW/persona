@@ -414,6 +414,250 @@ public nonisolated struct CapabilityAvailability: Codable, Hashable, Sendable {
     }
 }
 
+/// CapabilityEffectiveStatus: a closed set of values.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum CapabilityEffectiveStatus: Codable, Hashable, Sendable {
+    case ready
+    case disabled
+    case restartRequired
+    case permissionRequired
+    case setupRequired
+    case deviceOffline
+    case unavailable
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [CapabilityEffectiveStatus] = [.ready, .disabled, .restartRequired, .permissionRequired, .setupRequired, .deviceOffline, .unavailable]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "ready": self = .ready
+        case "disabled": self = .disabled
+        case "restart_required": self = .restartRequired
+        case "permission_required": self = .permissionRequired
+        case "setup_required": self = .setupRequired
+        case "device_offline": self = .deviceOffline
+        case "unavailable": self = .unavailable
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .ready: "ready"
+        case .disabled: "disabled"
+        case .restartRequired: "restart_required"
+        case .permissionRequired: "permission_required"
+        case .setupRequired: "setup_required"
+        case .deviceOffline: "device_offline"
+        case .unavailable: "unavailable"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// CapabilityReasonCode: a closed set of values.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum CapabilityReasonCode: Codable, Hashable, Sendable {
+    case disabled
+    case restartRequired
+    case moduleLoadFailed
+    case noPermission
+    case notConfigured
+    case signedOut
+    case deviceOffline
+    case missingDependency
+    case notConnected
+    case runtimeError
+    case readFailed
+    case ownerUnverified
+    case rateLimited
+    case incompatible
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [CapabilityReasonCode] = [.disabled, .restartRequired, .moduleLoadFailed, .noPermission, .notConfigured, .signedOut, .deviceOffline, .missingDependency, .notConnected, .runtimeError, .readFailed, .ownerUnverified, .rateLimited, .incompatible]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "disabled": self = .disabled
+        case "restart_required": self = .restartRequired
+        case "module_load_failed": self = .moduleLoadFailed
+        case "no_permission": self = .noPermission
+        case "not_configured": self = .notConfigured
+        case "signed_out": self = .signedOut
+        case "device_offline": self = .deviceOffline
+        case "missing_dependency": self = .missingDependency
+        case "not_connected": self = .notConnected
+        case "runtime_error": self = .runtimeError
+        case "read_failed": self = .readFailed
+        case "owner_unverified": self = .ownerUnverified
+        case "rate_limited": self = .rateLimited
+        case "incompatible": self = .incompatible
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .disabled: "disabled"
+        case .restartRequired: "restart_required"
+        case .moduleLoadFailed: "module_load_failed"
+        case .noPermission: "no_permission"
+        case .notConfigured: "not_configured"
+        case .signedOut: "signed_out"
+        case .deviceOffline: "device_offline"
+        case .missingDependency: "missing_dependency"
+        case .notConnected: "not_connected"
+        case .runtimeError: "runtime_error"
+        case .readFailed: "read_failed"
+        case .ownerUnverified: "owner_unverified"
+        case .rateLimited: "rate_limited"
+        case .incompatible: "incompatible"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// CapabilityReasonText: a label (free text, not a closed set).
+/// It encodes as the bare string.
+public nonisolated struct CapabilityReasonText: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// CapabilityNextAction: a closed set of values.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum CapabilityNextAction: Codable, Hashable, Sendable {
+    case none
+    case enable
+    case restart
+    case grantPermission
+    case configure
+    case connectDevice
+    case install
+    case inspectError
+    case retryLater
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [CapabilityNextAction] = [.none, .enable, .restart, .grantPermission, .configure, .connectDevice, .install, .inspectError, .retryLater]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "none": self = .none
+        case "enable": self = .enable
+        case "restart": self = .restart
+        case "grant_permission": self = .grantPermission
+        case "configure": self = .configure
+        case "connect_device": self = .connectDevice
+        case "install": self = .install
+        case "inspect_error": self = .inspectError
+        case "retry_later": self = .retryLater
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .none: "none"
+        case .enable: "enable"
+        case .restart: "restart"
+        case .grantPermission: "grant_permission"
+        case .configure: "configure"
+        case .connectDevice: "connect_device"
+        case .install: "install"
+        case .inspectError: "inspect_error"
+        case .retryLater: "retry_later"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// Current executability on the selected manager. A suggested action never grants access or changes settings.
+public nonisolated struct CapabilityEffectiveState: Codable, Hashable, Sendable {
+    public var usable: Bool
+    public var state: CapabilityEffectiveStatus
+    /// Primary blocker, omitted when ready.
+    public var reasonCode: CapabilityReasonCode?
+    /// Explanation in the requested language, omitted when ready.
+    public var reason: CapabilityReasonText?
+    public var nextAction: CapabilityNextAction
+
+    public init(usable: Bool = false, state: CapabilityEffectiveStatus = .unknown(""), reasonCode: CapabilityReasonCode? = nil, reason: CapabilityReasonText? = nil, nextAction: CapabilityNextAction = .unknown("")) {
+        self.usable = usable
+        self.state = state
+        self.reasonCode = reasonCode
+        self.reason = reason
+        self.nextAction = nextAction
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case usable
+        case state
+        case reasonCode = "reason_code"
+        case reason
+        case nextAction = "next_action"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.usable = try c.decode(Bool.self, forKey: .usable)
+        self.state = try c.decode(CapabilityEffectiveStatus.self, forKey: .state)
+        self.reasonCode = try c.decodeIfPresent(CapabilityReasonCode.self, forKey: .reasonCode)
+        self.reason = try c.decodeIfPresent(CapabilityReasonText.self, forKey: .reason)
+        self.nextAction = try c.decode(CapabilityNextAction.self, forKey: .nextAction)
+    }
+}
+
 /// CapabilityModuleID: an ID.
 /// It encodes as the bare string.
 public nonisolated struct CapabilityModuleID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
@@ -620,9 +864,11 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
     public var availability: CapabilityAvailability
     public var relationshipIssue: CapabilityRelationshipIssue?
     public var moduleLifecycle: CapabilityModuleLifecycle?
+    /// Absent on older managers.
+    public var effective: CapabilityEffectiveState?
     public var contributions: [CapabilityContribution]?
 
-    public init(ref: CapabilityRef = CapabilityRef(), name: String = "", description: String? = nil, origin: CapabilityOrigin = .unknown(""), categories: [IntegrationCategoryID] = [], tier: CapabilityTier = .unknown(""), availability: CapabilityAvailability = CapabilityAvailability(), relationshipIssue: CapabilityRelationshipIssue? = nil, moduleLifecycle: CapabilityModuleLifecycle? = nil, contributions: [CapabilityContribution]? = nil) {
+    public init(ref: CapabilityRef = CapabilityRef(), name: String = "", description: String? = nil, origin: CapabilityOrigin = .unknown(""), categories: [IntegrationCategoryID] = [], tier: CapabilityTier = .unknown(""), availability: CapabilityAvailability = CapabilityAvailability(), relationshipIssue: CapabilityRelationshipIssue? = nil, moduleLifecycle: CapabilityModuleLifecycle? = nil, effective: CapabilityEffectiveState? = nil, contributions: [CapabilityContribution]? = nil) {
         self.ref = ref
         self.name = name
         self.description = description
@@ -632,6 +878,7 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
         self.availability = availability
         self.relationshipIssue = relationshipIssue
         self.moduleLifecycle = moduleLifecycle
+        self.effective = effective
         self.contributions = contributions
     }
 
@@ -645,6 +892,7 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
         case availability
         case relationshipIssue = "relationship_issue"
         case moduleLifecycle = "module_lifecycle"
+        case effective
         case contributions
     }
 
@@ -659,6 +907,7 @@ public nonisolated struct CapabilityCatalogItem: Codable, Hashable, Sendable {
         self.availability = try c.decode(CapabilityAvailability.self, forKey: .availability)
         self.relationshipIssue = try c.decodeIfPresent(CapabilityRelationshipIssue.self, forKey: .relationshipIssue)
         self.moduleLifecycle = try c.decodeIfPresent(CapabilityModuleLifecycle.self, forKey: .moduleLifecycle)
+        self.effective = try c.decodeIfPresent(CapabilityEffectiveState.self, forKey: .effective)
         self.contributions = try c.decodeIfPresent([CapabilityContribution].self, forKey: .contributions)
     }
 }

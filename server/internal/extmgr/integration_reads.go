@@ -32,7 +32,7 @@ func (h *Manager) IntegrationExtensions(ctx context.Context) ([]assistantwire.In
 	snapshots := h.extensions.reg.Snapshots()
 	var out []assistantwire.IntegrationExtensionRead
 	for _, p := range snapshots {
-		out = append(out, h.integrationExtension(ctx, p))
+		out = append(out, integrationExtension(p, h.extensions.summaryView(ctx, p)))
 	}
 	return out, nil
 }
@@ -46,7 +46,9 @@ func (h *Manager) CapabilityExtensions(ctx context.Context) ([]assistantwire.Int
 	snapshots, dormant := h.extensions.reg.CatalogSnapshots()
 	out := make([]assistantwire.IntegrationExtensionRead, 0, len(snapshots)+len(dormant))
 	for _, p := range snapshots {
-		item := h.integrationExtension(ctx, p)
+		view := h.extensions.summaryView(ctx, p)
+		item := integrationExtension(p, view)
+		item.Blocker = h.extensions.capabilityBlocker(p, view.NodeStatus)
 		item.Categories = p.Full.CatalogCategories()
 		item.Provider = h.integrationModuleProvider(ctx, p)
 		out = append(out, item)
@@ -67,8 +69,20 @@ func (h *Manager) CapabilityExtensions(ctx context.Context) ([]assistantwire.Int
 	return out, nil
 }
 
-func (h *Manager) integrationExtension(ctx context.Context, p *extension.Extension) assistantwire.IntegrationExtensionRead {
-	v := h.extensions.summaryView(ctx, p)
+func (ps *extensions) capabilityBlocker(p *extension.Extension, nodes *ExtensionNodeStatusView) assistantwire.CapabilityReasonCode {
+	if p.Record.Source == extension.SourceInstalled && !p.Record.Granted.Covers(p.Full.Permissions) {
+		return assistantwire.CapabilityReasonCodeNoPermission
+	}
+	if auth, known := ps.cachedAuthView(p); known && (auth.State == authSignedOut || auth.State == authExpired) {
+		return assistantwire.CapabilityReasonCodeSignedOut
+	}
+	if nodes != nil && nodes.Offline == nodes.Total {
+		return assistantwire.CapabilityReasonCodeDeviceOffline
+	}
+	return ""
+}
+
+func integrationExtension(p *extension.Extension, v ExtensionView) assistantwire.IntegrationExtensionRead {
 	origin := assistantwire.IntegrationOriginInstalledExtension
 	switch p.Record.Source {
 	case extension.SourceBuiltin:
@@ -183,8 +197,9 @@ func (h *Manager) integrationConnectors(ctx context.Context, catalog bool) ([]as
 	var out []assistantwire.IntegrationConnectorRead
 	for _, c := range h.connectors.All() {
 		manifest := c.Manifest()
+		status := connector.StatusOf(ctx, c)
 		v := assistantwire.IntegrationConnectorRead{ID: assistantwire.IntegrationResourceID(c.ID()), Name: connector.DisplayName(ctx, c),
-			Availability: connectorIntegrationState(connector.StatusOf(ctx, c)), Builtin: !manifest.Proxy,
+			Availability: connectorIntegrationState(status), Builtin: !manifest.Proxy,
 			StoresData: len(connector.Capabilities(c)) == 0 ||
 				manifest.Has(connector.CapArchive) || manifest.Has(connector.CapInbox) || manifest.InboxSwitch}
 		if owner := h.extensions.ownerOf(c); owner != nil {
@@ -202,6 +217,18 @@ func (h *Manager) integrationConnectors(ctx context.Context, catalog bool) ([]as
 		}
 		if catalog {
 			identifyIntegrationConnector(c, &v)
+			switch {
+			case status.State == connector.StateNoPermission:
+				v.Blocker = assistantwire.CapabilityReasonCodeNoPermission
+			case status.Reason == connector.ReasonOffline:
+				v.Blocker = assistantwire.CapabilityReasonCodeDeviceOffline
+			case status.Reason == connector.ReasonSignedOut:
+				v.Blocker = assistantwire.CapabilityReasonCodeSignedOut
+			case status.Reason == connector.ReasonMissingDependency:
+				v.Blocker = assistantwire.CapabilityReasonCodeMissingDependency
+			case status.Reason == connector.ReasonMissingMachine || status.Reason == connector.ReasonBadConfiguration:
+				v.Blocker = assistantwire.CapabilityReasonCodeNotConfigured
+			}
 		}
 		out = append(out, v)
 	}

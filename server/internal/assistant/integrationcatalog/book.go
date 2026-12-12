@@ -64,6 +64,8 @@ type integrationNode struct {
 	storesData          bool
 	serviceHasChannel   bool
 	module              assistantwire.CapabilityModuleID
+	officialProvider    bool
+	blocker             assistantwire.CapabilityReasonCode
 	catalogOnly         bool
 }
 
@@ -240,6 +242,7 @@ func (b *Book) addExtension(v assistantwire.IntegrationExtensionRead) {
 	n := b.add(key, v.Name, v.Origin, v.Availability)
 	n.readOnly = v.ReadOnly
 	n.module, n.catalogOnly = v.Provider.Module, v.Dormant
+	n.officialProvider, n.blocker = v.Provider.Official, v.Blocker
 	if v.ReadOnly && n.item.Availability.State == assistantwire.IntegrationStateAvailable {
 		n.item.Availability = integrationReadOnly()
 	}
@@ -335,6 +338,7 @@ func (b *Book) addConnector(v assistantwire.IntegrationConnectorRead) {
 	}
 	n := b.add(key, v.Name, origin, v.Availability, capability)
 	n.storesData, n.module = v.StoresData, v.Module
+	n.blocker = v.Blocker
 	n.externalSources = true
 	if v.OwnerExtension != "" || !v.Builtin {
 		b.attachExtension(n, key, v.OwnerExtension)

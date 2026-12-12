@@ -136,6 +136,13 @@ func TestExtensionViewStatusFollowsNodeProgram(t *testing.T) {
 		if view.Status != host.StateStopped || view.NodeStatus == nil || view.NodeStatus.Stopped != 1 {
 			t.Fatalf("all stopped: %+v", view)
 		}
+		if row := capabilityExtensionAt(t, h, "example-helper"); row.Blocker != "" {
+			t.Fatalf("idle is not offline: %+v", row)
+		}
+		h.NodeEvent("box", "plugin.node.state", json.RawMessage(`{"id":"example-helper","version":"1.0.0","state":"offline"}`))
+		if row := capabilityExtensionAt(t, h, "example-helper"); row.Blocker != "device_offline" || row.Availability != integrationAvailable() {
+			t.Fatalf("missing node fact or changed legacy availability: %+v", row)
+		}
 	})
 
 	// Only abnormal machines left: the extension itself is in error.

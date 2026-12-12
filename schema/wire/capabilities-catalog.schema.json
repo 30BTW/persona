@@ -68,6 +68,34 @@
         "reason": { "$ref": "#/$defs/CapabilityAvailabilityReason" }
       }
     },
+    "CapabilityEffectiveStatus": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["ready", "disabled", "restart_required", "permission_required", "setup_required", "device_offline", "unavailable"]
+    },
+    "CapabilityReasonCode": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["disabled", "restart_required", "module_load_failed", "no_permission", "not_configured", "signed_out", "device_offline", "missing_dependency", "not_connected", "runtime_error", "read_failed", "owner_unverified", "rate_limited", "incompatible"]
+    },
+    "CapabilityReasonText": { "type": "string", "x-text": "CapabilityReasonText" },
+    "CapabilityNextAction": {
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["none", "enable", "restart", "grant_permission", "configure", "connect_device", "install", "inspect_error", "retry_later"]
+    },
+    "CapabilityEffectiveState": {
+      "type": "object",
+      "description": "Current executability on the selected manager. A suggested action never grants access or changes settings.",
+      "required": ["usable", "state", "next_action"],
+      "properties": {
+        "usable": { "type": "boolean" },
+        "state": { "$ref": "#/$defs/CapabilityEffectiveStatus" },
+        "reason_code": { "$ref": "#/$defs/CapabilityReasonCode", "description": "Primary blocker, omitted when ready." },
+        "reason": { "$ref": "#/$defs/CapabilityReasonText", "description": "Explanation in the requested language, omitted when ready." },
+        "next_action": { "$ref": "#/$defs/CapabilityNextAction" }
+      }
+    },
     "CapabilityModuleID": { "type": "string", "x-id": "CapabilityModuleID" },
     "CapabilityLifecycleReason": { "type": "string", "x-text": "CapabilityLifecycleReason" },
     "CapabilityModuleLifecycle": {
@@ -113,6 +141,7 @@
         "availability": { "$ref": "#/$defs/CapabilityAvailability" },
         "relationship_issue": { "$ref": "#/$defs/CapabilityRelationshipIssue" },
         "module_lifecycle": { "$ref": "#/$defs/CapabilityModuleLifecycle" },
+        "effective": { "$ref": "#/$defs/CapabilityEffectiveState", "description": "Absent on older managers." },
         "contributions": { "type": "array", "items": { "$ref": "#/$defs/CapabilityContribution" } }
       }
     },

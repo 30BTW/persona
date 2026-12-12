@@ -171,6 +171,109 @@ type CapabilityAvailability struct {
 	Reason CapabilityAvailabilityReason `json:"reason,omitempty"`
 }
 
+// CapabilityEffectiveStatus is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type CapabilityEffectiveStatus string
+
+const (
+	CapabilityEffectiveStatusReady              CapabilityEffectiveStatus = "ready"
+	CapabilityEffectiveStatusDisabled           CapabilityEffectiveStatus = "disabled"
+	CapabilityEffectiveStatusRestartRequired    CapabilityEffectiveStatus = "restart_required"
+	CapabilityEffectiveStatusPermissionRequired CapabilityEffectiveStatus = "permission_required"
+	CapabilityEffectiveStatusSetupRequired      CapabilityEffectiveStatus = "setup_required"
+	CapabilityEffectiveStatusDeviceOffline      CapabilityEffectiveStatus = "device_offline"
+	CapabilityEffectiveStatusUnavailable        CapabilityEffectiveStatus = "unavailable"
+)
+
+// CapabilityEffectiveStatuses are the values of CapabilityEffectiveStatus, in order.
+var CapabilityEffectiveStatuses = []CapabilityEffectiveStatus{CapabilityEffectiveStatusReady, CapabilityEffectiveStatusDisabled, CapabilityEffectiveStatusRestartRequired, CapabilityEffectiveStatusPermissionRequired, CapabilityEffectiveStatusSetupRequired, CapabilityEffectiveStatusDeviceOffline, CapabilityEffectiveStatusUnavailable}
+
+// Valid reports whether v is one of CapabilityEffectiveStatuses.
+func (v CapabilityEffectiveStatus) Valid() bool {
+	switch v {
+	case CapabilityEffectiveStatusReady, CapabilityEffectiveStatusDisabled, CapabilityEffectiveStatusRestartRequired, CapabilityEffectiveStatusPermissionRequired, CapabilityEffectiveStatusSetupRequired, CapabilityEffectiveStatusDeviceOffline, CapabilityEffectiveStatusUnavailable:
+		return true
+	}
+	return false
+}
+
+// CapabilityReasonCode is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type CapabilityReasonCode string
+
+const (
+	CapabilityReasonCodeDisabled          CapabilityReasonCode = "disabled"
+	CapabilityReasonCodeRestartRequired   CapabilityReasonCode = "restart_required"
+	CapabilityReasonCodeModuleLoadFailed  CapabilityReasonCode = "module_load_failed"
+	CapabilityReasonCodeNoPermission      CapabilityReasonCode = "no_permission"
+	CapabilityReasonCodeNotConfigured     CapabilityReasonCode = "not_configured"
+	CapabilityReasonCodeSignedOut         CapabilityReasonCode = "signed_out"
+	CapabilityReasonCodeDeviceOffline     CapabilityReasonCode = "device_offline"
+	CapabilityReasonCodeMissingDependency CapabilityReasonCode = "missing_dependency"
+	CapabilityReasonCodeNotConnected      CapabilityReasonCode = "not_connected"
+	CapabilityReasonCodeRuntimeError      CapabilityReasonCode = "runtime_error"
+	CapabilityReasonCodeReadFailed        CapabilityReasonCode = "read_failed"
+	CapabilityReasonCodeOwnerUnverified   CapabilityReasonCode = "owner_unverified"
+	CapabilityReasonCodeRateLimited       CapabilityReasonCode = "rate_limited"
+	CapabilityReasonCodeIncompatible      CapabilityReasonCode = "incompatible"
+)
+
+// CapabilityReasonCodes are the values of CapabilityReasonCode, in order.
+var CapabilityReasonCodes = []CapabilityReasonCode{CapabilityReasonCodeDisabled, CapabilityReasonCodeRestartRequired, CapabilityReasonCodeModuleLoadFailed, CapabilityReasonCodeNoPermission, CapabilityReasonCodeNotConfigured, CapabilityReasonCodeSignedOut, CapabilityReasonCodeDeviceOffline, CapabilityReasonCodeMissingDependency, CapabilityReasonCodeNotConnected, CapabilityReasonCodeRuntimeError, CapabilityReasonCodeReadFailed, CapabilityReasonCodeOwnerUnverified, CapabilityReasonCodeRateLimited, CapabilityReasonCodeIncompatible}
+
+// Valid reports whether v is one of CapabilityReasonCodes.
+func (v CapabilityReasonCode) Valid() bool {
+	switch v {
+	case CapabilityReasonCodeDisabled, CapabilityReasonCodeRestartRequired, CapabilityReasonCodeModuleLoadFailed, CapabilityReasonCodeNoPermission, CapabilityReasonCodeNotConfigured, CapabilityReasonCodeSignedOut, CapabilityReasonCodeDeviceOffline, CapabilityReasonCodeMissingDependency, CapabilityReasonCodeNotConnected, CapabilityReasonCodeRuntimeError, CapabilityReasonCodeReadFailed, CapabilityReasonCodeOwnerUnverified, CapabilityReasonCodeRateLimited, CapabilityReasonCodeIncompatible:
+		return true
+	}
+	return false
+}
+
+// CapabilityReasonText is a label.
+// It is free text, not a closed set of values.
+type CapabilityReasonText string
+
+// CapabilityNextAction is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type CapabilityNextAction string
+
+const (
+	CapabilityNextActionNone            CapabilityNextAction = "none"
+	CapabilityNextActionEnable          CapabilityNextAction = "enable"
+	CapabilityNextActionRestart         CapabilityNextAction = "restart"
+	CapabilityNextActionGrantPermission CapabilityNextAction = "grant_permission"
+	CapabilityNextActionConfigure       CapabilityNextAction = "configure"
+	CapabilityNextActionConnectDevice   CapabilityNextAction = "connect_device"
+	CapabilityNextActionInstall         CapabilityNextAction = "install"
+	CapabilityNextActionInspectError    CapabilityNextAction = "inspect_error"
+	CapabilityNextActionRetryLater      CapabilityNextAction = "retry_later"
+)
+
+// CapabilityNextActions are the values of CapabilityNextAction, in order.
+var CapabilityNextActions = []CapabilityNextAction{CapabilityNextActionNone, CapabilityNextActionEnable, CapabilityNextActionRestart, CapabilityNextActionGrantPermission, CapabilityNextActionConfigure, CapabilityNextActionConnectDevice, CapabilityNextActionInstall, CapabilityNextActionInspectError, CapabilityNextActionRetryLater}
+
+// Valid reports whether v is one of CapabilityNextActions.
+func (v CapabilityNextAction) Valid() bool {
+	switch v {
+	case CapabilityNextActionNone, CapabilityNextActionEnable, CapabilityNextActionRestart, CapabilityNextActionGrantPermission, CapabilityNextActionConfigure, CapabilityNextActionConnectDevice, CapabilityNextActionInstall, CapabilityNextActionInspectError, CapabilityNextActionRetryLater:
+		return true
+	}
+	return false
+}
+
+// CapabilityEffectiveState: current executability on the selected manager. A suggested action never grants access or
+// changes settings.
+type CapabilityEffectiveState struct {
+	Usable bool                      `json:"usable"`
+	State  CapabilityEffectiveStatus `json:"state"`
+	// Primary blocker, omitted when ready.
+	ReasonCode CapabilityReasonCode `json:"reason_code,omitempty"`
+	// Explanation in the requested language, omitted when ready.
+	Reason     CapabilityReasonText `json:"reason,omitempty"`
+	NextAction CapabilityNextAction `json:"next_action"`
+}
+
 // CapabilityModuleID is an ID.
 type CapabilityModuleID string
 
@@ -249,7 +352,9 @@ type CapabilityCatalogItem struct {
 	Availability      CapabilityAvailability      `json:"availability"`
 	RelationshipIssue CapabilityRelationshipIssue `json:"relationship_issue,omitempty"`
 	ModuleLifecycle   *CapabilityModuleLifecycle  `json:"module_lifecycle,omitempty"`
-	Contributions     []CapabilityContribution    `json:"contributions,omitempty"`
+	// Absent on older managers.
+	Effective     *CapabilityEffectiveState `json:"effective,omitempty"`
+	Contributions []CapabilityContribution  `json:"contributions,omitempty"`
 }
 
 type CapabilityCatalog struct {
@@ -322,6 +427,7 @@ var capabilitiesCatalogDefs = map[string]func() any{
 	"IntegrationCategoryMeta":   func() any { return new(IntegrationCategoryMeta) },
 	"CapabilityRef":             func() any { return new(CapabilityRef) },
 	"CapabilityAvailability":    func() any { return new(CapabilityAvailability) },
+	"CapabilityEffectiveState":  func() any { return new(CapabilityEffectiveState) },
 	"CapabilityModuleLifecycle": func() any { return new(CapabilityModuleLifecycle) },
 	"CapabilityContribution":    func() any { return new(CapabilityContribution) },
 	"CapabilityCatalogItem":     func() any { return new(CapabilityCatalogItem) },

@@ -261,6 +261,63 @@ func TestCapabilityCatalogRegistryFailure(t *testing.T) {
 	}
 }
 
+func TestCapabilityCatalogExtensionFacts(t *testing.T) {
+	manager, _ := extensionTestHub(t)
+	manifest := &extension.Manifest{Permissions: extension.Permissions{Hub: []string{extension.ScopeInboxRead}}}
+	installed := &extension.Extension{Record: extension.Record{Source: extension.SourceInstalled, Enabled: true}, Full: manifest}
+	_, offline, _ := nodeStatus([]ExtensionNodeView{{State: "offline"}})
+	if got := manager.extensions.capabilityBlocker(installed, &offline); got != "no_permission" || len(installed.Record.Granted.Hub) != 0 {
+		t.Fatalf("a missing grant must be reported, not granted: %q", got)
+	}
+	installed.Record.Granted = manifest.Permissions
+	if got := manager.extensions.capabilityBlocker(installed, &offline); got != "device_offline" {
+		t.Fatalf("all nodes offline: %q", got)
+	}
+	_, mixed, _ := nodeStatus([]ExtensionNodeView{{State: "offline"}, {State: "running"}})
+	for _, nodes := range []*ExtensionNodeStatusView{nil, &mixed} {
+		if got := manager.extensions.capabilityBlocker(installed, nodes); got != "" {
+			t.Fatalf("no node requirement or a running node: %q", got)
+		}
+	}
+}
+
+func TestCapabilityCatalogConnectorFacts(t *testing.T) {
+	manager, _ := extensionTestHub(t)
+	source := &toggleStatusConnector{}
+	if err := manager.addConnector(source); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		status connector.Status
+		want   assistantwire.CapabilityReasonCode
+	}{
+		{connector.Status{State: connector.StateNotSignedIn, Reason: connector.ReasonOffline}, "device_offline"},
+		{connector.Status{State: connector.StateNotSignedIn, Reason: connector.ReasonSignedOut}, "signed_out"},
+		{connector.Status{State: connector.StateNotSignedIn, Reason: connector.ReasonMissingDependency}, "missing_dependency"},
+		{connector.Status{State: connector.StateNotConfigured, Reason: connector.ReasonMissingMachine}, "not_configured"},
+		{connector.Status{State: connector.StateNoPermission}, "no_permission"},
+		{connector.Status{State: connector.StateStarting}, ""},
+	} {
+		source.setStatus(test.status)
+		rows, err := manager.CapabilityConnectors(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, row := range rows {
+			if row.ID == "sample" {
+				found = true
+				if row.Blocker != test.want || row.Availability != connectorIntegrationState(test.status) {
+					t.Fatalf("status %+v: got %+v, want blocker %q and unchanged availability", test.status, row, test.want)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing registered connector")
+		}
+	}
+}
+
 type identifiedCatalogConnector struct{ toolConnector }
 
 func (identifiedCatalogConnector) ExtensionIdentity() (connector.ExtensionIdentity, bool) {

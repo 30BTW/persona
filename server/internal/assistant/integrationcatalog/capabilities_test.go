@@ -37,6 +37,117 @@ func capabilityDetail(t *testing.T, catalog *Capabilities, kind assistantwire.In
 	return catalog.Detail(root, []string{"advanced"}, nil)
 }
 
+func assertEffective(t *testing.T, item assistantwire.CapabilityCatalogItem, state assistantwire.CapabilityEffectiveStatus, code assistantwire.CapabilityReasonCode, action assistantwire.CapabilityNextAction) {
+	t.Helper()
+	got := item.Effective
+	ready := state == assistantwire.CapabilityEffectiveStatusReady
+	if got == nil || got.Usable != ready || got.State != state || got.ReasonCode != code || got.NextAction != action ||
+		(got.Reason == "") != ready || !got.State.Valid() || !got.NextAction.Valid() || !ready && !got.ReasonCode.Valid() {
+		t.Fatalf("%+v effective = %+v, want %s / %s / %s", item.Ref, got, state, code, action)
+	}
+}
+
+func TestCapabilityEffectiveModuleAdmission(t *testing.T) {
+	cold := manifestFor(t, "recording")
+	hot := cold
+	hot.HotReload = true
+	for _, test := range []struct {
+		name   string
+		module ModuleState
+		state  assistantwire.CapabilityEffectiveStatus
+		code   assistantwire.CapabilityReasonCode
+		action assistantwire.CapabilityNextAction
+	}{
+		{"loaded", NewModuleState(cold, true, true, false, false), "ready", "", "none"},
+		{"off", NewModuleState(cold, false, false, true, false), "disabled", "disabled", "enable"},
+		{"pending enable", NewModuleState(cold, true, false, true, false), "restart_required", "restart_required", "restart"},
+		{"pending disable still running", NewModuleState(cold, false, true, false, false), "ready", "", "none"},
+		{"hot off", NewModuleState(hot, false, false, true, false), "disabled", "disabled", "enable"},
+		{"hot on", NewModuleState(hot, true, true, false, false), "ready", "", "none"},
+		{"rejected", NewModuleState(cold, true, false, false, true), "unavailable", "module_load_failed", "inspect_error"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			catalog := NewCapabilities("assistant", Input{}, []ModuleState{test.module}, nil, i18n.En)
+			item := capabilityDetail(t, catalog, builtinModuleKind, "recording").Item
+			assertEffective(t, item, test.state, test.code, test.action)
+			if test.module.manifest.HotReload && item.ModuleLifecycle.RestartRequired {
+				t.Fatal("a live switch requires a restart")
+			}
+		})
+	}
+}
+
+func TestCapabilityEffectiveOwnerAvailability(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		input   assistantwire.IntegrationAvailability
+		blocker assistantwire.CapabilityReasonCode
+		state   assistantwire.CapabilityEffectiveStatus
+		code    assistantwire.CapabilityReasonCode
+		action  assistantwire.CapabilityNextAction
+	}{
+		{"read-only settings", integrationReadOnly(), "", "ready", "", "none"},
+		{"disabled before permissions", assistantwire.IntegrationAvailability{State: "disabled"}, "no_permission", "disabled", "disabled", "enable"},
+		{"grant missing", integrationAvailable(), "no_permission", "permission_required", "no_permission", "grant_permission"},
+		{"permission before setup", assistantwire.IntegrationAvailability{State: "needs_setup", Reason: "no_permission"}, "", "permission_required", "no_permission", "grant_permission"},
+		{"setup", assistantwire.IntegrationAvailability{State: "needs_setup"}, "", "setup_required", "not_configured", "configure"},
+		{"signed out", integrationUnavailable("signed_out"), "", "setup_required", "signed_out", "configure"},
+		{"runtime failure", integrationUnavailable("runtime_error"), "", "unavailable", "runtime_error", "inspect_error"},
+		{"all nodes offline", integrationAvailable(), "device_offline", "device_offline", "device_offline", "connect_device"},
+		{"disconnected service", integrationUnavailable("not_connected"), "", "unavailable", "not_connected", "inspect_error"},
+		{"missing program", integrationUnavailable("not_connected"), "missing_dependency", "unavailable", "missing_dependency", "install"},
+		{"read failed", integrationUnavailable("read_failed"), "", "unavailable", "read_failed", "inspect_error"},
+		{"incompatible", integrationUnavailable("incompatible"), "", "unavailable", "incompatible", "inspect_error"},
+		{"rate limited", integrationUnavailable("rate_limited"), "", "unavailable", "rate_limited", "retry_later"},
+		{"unknown state", assistantwire.IntegrationAvailability{State: "future"}, "", "unavailable", "read_failed", "inspect_error"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := Input{extensions: Read([]assistantwire.IntegrationExtensionRead{{ID: "example", Availability: test.input, Blocker: test.blocker}}, nil)}
+			catalog := NewCapabilities("assistant", input, nil, nil, i18n.En)
+			item := catalog.Catalog().Items[0]
+			assertEffective(t, item, test.state, test.code, test.action)
+			if item.Availability != capabilityAvailability(test.input) {
+				t.Fatalf("changed legacy availability: %+v", item.Availability)
+			}
+		})
+	}
+}
+
+func TestCapabilityEffectiveOfficialProvider(t *testing.T) {
+	provider := assistantwire.IntegrationExtensionRead{ID: "official", Origin: assistantwire.IntegrationOriginInstalledExtension,
+		Availability: integrationAvailable(), Provider: assistantwire.IntegrationModuleProvider{Module: "imessage", Official: true, Loaded: true}}
+	module := manifestFor(t, "imessage")
+	project := func(modules ...ModuleState) assistantwire.CapabilityCatalogItem {
+		input := Input{extensions: Read([]assistantwire.IntegrationExtensionRead{provider}, nil)}
+		return capabilityDetail(t, NewCapabilities("assistant", input, modules, nil, i18n.En), "extension", provider.ID).Item
+	}
+	assertEffective(t, project(), "ready", "", "none")
+	assertEffective(t, project(NewModuleState(module, true, false, false, true)), "ready", "", "none")
+	provider.Availability = integrationUnavailable("runtime_error")
+	assertEffective(t, project(NewModuleState(module, true, true, false, false)), "unavailable", "runtime_error", "inspect_error")
+	provider.Provider.Loaded = false
+	provider.Availability = integrationAvailable()
+	assertEffective(t, project(NewModuleState(module, true, true, false, false)), "disabled", "disabled", "enable")
+}
+
+func TestCapabilityEffectiveRegisteredConnection(t *testing.T) {
+	input := Input{
+		extensions: Read([]assistantwire.IntegrationExtensionRead{
+			{ID: "owner", Availability: integrationAvailable(), Contributions: map[string][]string{"connectors": {"source"}}},
+			{ID: "other", Availability: integrationAvailable(), Contributions: map[string][]string{"connectors": {"source"}}},
+		}, nil),
+		connectors: Read([]assistantwire.IntegrationConnectorRead{
+			{ID: "source", OwnerExtension: "owner", Availability: integrationUnavailable("not_connected"), Blocker: "device_offline"},
+		}, nil),
+	}
+	catalog := NewCapabilities("assistant", input, nil, nil, i18n.En)
+	assertEffective(t, capabilityDetail(t, catalog, "connector", "source").Item, "device_offline", "device_offline", "connect_device")
+	assertEffective(t, capabilityDetail(t, catalog, "extension", "other").Item, "ready", "", "none")
+	input.extensions.values[0].Contributions["mcp_tools"] = []string{"search"}
+	catalog = NewCapabilities("assistant", input, nil, nil, i18n.En)
+	assertEffective(t, capabilityDetail(t, catalog, "extension", "owner").Item, "ready", "", "none")
+}
+
 func TestCapabilityCatalogProjectHosts(t *testing.T) {
 	ext := func(id assistantwire.IntegrationResourceID, module assistantwire.CapabilityModuleID) assistantwire.IntegrationExtensionRead {
 		return assistantwire.IntegrationExtensionRead{ID: id, Origin: assistantwire.IntegrationOriginBuiltinExtension,
@@ -260,6 +371,7 @@ func TestCapabilityCatalogReadFailurePreservesOwnershipBoundary(t *testing.T) {
 		t.Fatal("failed extension read must not fabricate a root or a catalog count")
 	}
 	detail := capabilityDetail(t, c, "connector", "imessage")
+	assertEffective(t, detail.Item, "unavailable", "read_failed", "inspect_error")
 	want := assistantwire.CapabilityAvailability{State: assistantwire.CapabilityStateUnavailable, Reason: assistantwire.CapabilityAvailabilityReasonReadFailed}
 	if detail.Item.Availability != want || detail.Item.RelationshipIssue != assistantwire.CapabilityRelationshipIssueOwnerUnavailable ||
 		detail.Item.ModuleLifecycle != nil || len(detail.Sections) == 0 || detail.Sections[0].Edit != assistantwire.CapabilitySectionEditReadOnly {

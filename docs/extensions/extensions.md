@@ -2436,6 +2436,15 @@ assistant's refusals and unavailable responses.
   cold switch is pending. A compiled module that is off keeps its canonical address and can be enabled through
   the existing Modules settings API. An approved package retains the extension's identity and domain settings
   permissions. A dormant address shows its module switch while its extension settings are held.
+- `effective` answers whether the selected assistant can use the capability now. A ready item has `usable: true`,
+  `state: ready` and `next_action: none`. Other items include one `reason_code`, a localized `reason` and a suggested
+  `next_action`. Reading the catalog never enables anything, grants access or changes settings. Older assistants omit
+  `effective`; the hub's `hello.features` cannot establish an individual assistant's permissions or device status.
+  A saved cold switch that has not loaded yet needs a restart. A still-running capability remains usable until a
+  pending disable takes effect. An approved extension can supply a missing or rejected built-in module, but its own
+  permissions, setup and runtime still apply. Read-only settings alone do not prevent use. A sole registered connection
+  can block its provider; an optional connection or subscription does not disable unrelated functions. Only a reported
+  offline dependency or an all-offline set of required computers calls for connecting a device.
 - `contributions` describes declarations and reports names only in detail. The detail's section references
   identify the settings that own connection, routing and configuration. All writes go through those settings.
 - A collection read that cannot produce complete catalog counts answers 503. A detail can still open when an

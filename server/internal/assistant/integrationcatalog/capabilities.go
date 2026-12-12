@@ -90,10 +90,12 @@ func NewCapabilities(manager assistantwire.IntegrationManagerID, input Input, mo
 		}
 	}
 	for key, item := range c.items {
+		node := book.nodes[key]
 		if len(item.Categories) == 0 {
-			item.Categories = resourceCategories(book.nodes[key])
-			c.items[key] = item
+			item.Categories = resourceCategories(node)
 		}
+		item.Effective = effectiveState(lang, primaryBlocker(item, node))
+		c.items[key] = item
 	}
 	return c
 }

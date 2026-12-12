@@ -312,6 +312,198 @@ data class CapabilityAvailability(
 )
 
 /**
+ * CapabilityEffectiveStatus: a closed set of values. A value this app does not know decodes to Unknown with the raw
+ * value, and encodes back as it came.
+ */
+@Serializable(with = CapabilityEffectiveStatusSerializer::class)
+sealed interface CapabilityEffectiveStatus {
+    val raw: String
+
+    data object Ready : CapabilityEffectiveStatus { override val raw: String = "ready" }
+    data object Disabled : CapabilityEffectiveStatus { override val raw: String = "disabled" }
+    data object RestartRequired : CapabilityEffectiveStatus { override val raw: String = "restart_required" }
+    data object PermissionRequired : CapabilityEffectiveStatus { override val raw: String = "permission_required" }
+    data object SetupRequired : CapabilityEffectiveStatus { override val raw: String = "setup_required" }
+    data object DeviceOffline : CapabilityEffectiveStatus { override val raw: String = "device_offline" }
+    data object Unavailable : CapabilityEffectiveStatus { override val raw: String = "unavailable" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : CapabilityEffectiveStatus
+
+    companion object {
+        val ALL: List<CapabilityEffectiveStatus> = listOf(CapabilityEffectiveStatus.Ready, CapabilityEffectiveStatus.Disabled, CapabilityEffectiveStatus.RestartRequired, CapabilityEffectiveStatus.PermissionRequired, CapabilityEffectiveStatus.SetupRequired, CapabilityEffectiveStatus.DeviceOffline, CapabilityEffectiveStatus.Unavailable)
+
+        fun of(raw: String): CapabilityEffectiveStatus = when (raw) {
+            "ready" -> CapabilityEffectiveStatus.Ready
+            "disabled" -> CapabilityEffectiveStatus.Disabled
+            "restart_required" -> CapabilityEffectiveStatus.RestartRequired
+            "permission_required" -> CapabilityEffectiveStatus.PermissionRequired
+            "setup_required" -> CapabilityEffectiveStatus.SetupRequired
+            "device_offline" -> CapabilityEffectiveStatus.DeviceOffline
+            "unavailable" -> CapabilityEffectiveStatus.Unavailable
+            else -> CapabilityEffectiveStatus.Unknown(raw)
+        }
+    }
+}
+
+object CapabilityEffectiveStatusSerializer : KSerializer<CapabilityEffectiveStatus> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.CapabilityEffectiveStatus", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): CapabilityEffectiveStatus {
+        val raw = decoder.decodeString()
+        val value = CapabilityEffectiveStatus.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: CapabilityEffectiveStatus) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * CapabilityReasonCode: a closed set of values. A value this app does not know decodes to Unknown with the raw value,
+ * and encodes back as it came.
+ */
+@Serializable(with = CapabilityReasonCodeSerializer::class)
+sealed interface CapabilityReasonCode {
+    val raw: String
+
+    data object Disabled : CapabilityReasonCode { override val raw: String = "disabled" }
+    data object RestartRequired : CapabilityReasonCode { override val raw: String = "restart_required" }
+    data object ModuleLoadFailed : CapabilityReasonCode { override val raw: String = "module_load_failed" }
+    data object NoPermission : CapabilityReasonCode { override val raw: String = "no_permission" }
+    data object NotConfigured : CapabilityReasonCode { override val raw: String = "not_configured" }
+    data object SignedOut : CapabilityReasonCode { override val raw: String = "signed_out" }
+    data object DeviceOffline : CapabilityReasonCode { override val raw: String = "device_offline" }
+    data object MissingDependency : CapabilityReasonCode { override val raw: String = "missing_dependency" }
+    data object NotConnected : CapabilityReasonCode { override val raw: String = "not_connected" }
+    data object RuntimeError : CapabilityReasonCode { override val raw: String = "runtime_error" }
+    data object ReadFailed : CapabilityReasonCode { override val raw: String = "read_failed" }
+    data object OwnerUnverified : CapabilityReasonCode { override val raw: String = "owner_unverified" }
+    data object RateLimited : CapabilityReasonCode { override val raw: String = "rate_limited" }
+    data object Incompatible : CapabilityReasonCode { override val raw: String = "incompatible" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : CapabilityReasonCode
+
+    companion object {
+        val ALL: List<CapabilityReasonCode> = listOf(CapabilityReasonCode.Disabled, CapabilityReasonCode.RestartRequired, CapabilityReasonCode.ModuleLoadFailed, CapabilityReasonCode.NoPermission, CapabilityReasonCode.NotConfigured, CapabilityReasonCode.SignedOut, CapabilityReasonCode.DeviceOffline, CapabilityReasonCode.MissingDependency, CapabilityReasonCode.NotConnected, CapabilityReasonCode.RuntimeError, CapabilityReasonCode.ReadFailed, CapabilityReasonCode.OwnerUnverified, CapabilityReasonCode.RateLimited, CapabilityReasonCode.Incompatible)
+
+        fun of(raw: String): CapabilityReasonCode = when (raw) {
+            "disabled" -> CapabilityReasonCode.Disabled
+            "restart_required" -> CapabilityReasonCode.RestartRequired
+            "module_load_failed" -> CapabilityReasonCode.ModuleLoadFailed
+            "no_permission" -> CapabilityReasonCode.NoPermission
+            "not_configured" -> CapabilityReasonCode.NotConfigured
+            "signed_out" -> CapabilityReasonCode.SignedOut
+            "device_offline" -> CapabilityReasonCode.DeviceOffline
+            "missing_dependency" -> CapabilityReasonCode.MissingDependency
+            "not_connected" -> CapabilityReasonCode.NotConnected
+            "runtime_error" -> CapabilityReasonCode.RuntimeError
+            "read_failed" -> CapabilityReasonCode.ReadFailed
+            "owner_unverified" -> CapabilityReasonCode.OwnerUnverified
+            "rate_limited" -> CapabilityReasonCode.RateLimited
+            "incompatible" -> CapabilityReasonCode.Incompatible
+            else -> CapabilityReasonCode.Unknown(raw)
+        }
+    }
+}
+
+object CapabilityReasonCodeSerializer : KSerializer<CapabilityReasonCode> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.CapabilityReasonCode", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): CapabilityReasonCode {
+        val raw = decoder.decodeString()
+        val value = CapabilityReasonCode.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: CapabilityReasonCode) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * CapabilityReasonText: a label (free text, not a closed set). It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class CapabilityReasonText(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * CapabilityNextAction: a closed set of values. A value this app does not know decodes to Unknown with the raw value,
+ * and encodes back as it came.
+ */
+@Serializable(with = CapabilityNextActionSerializer::class)
+sealed interface CapabilityNextAction {
+    val raw: String
+
+    data object None : CapabilityNextAction { override val raw: String = "none" }
+    data object Enable : CapabilityNextAction { override val raw: String = "enable" }
+    data object Restart : CapabilityNextAction { override val raw: String = "restart" }
+    data object GrantPermission : CapabilityNextAction { override val raw: String = "grant_permission" }
+    data object Configure : CapabilityNextAction { override val raw: String = "configure" }
+    data object ConnectDevice : CapabilityNextAction { override val raw: String = "connect_device" }
+    data object Install : CapabilityNextAction { override val raw: String = "install" }
+    data object InspectError : CapabilityNextAction { override val raw: String = "inspect_error" }
+    data object RetryLater : CapabilityNextAction { override val raw: String = "retry_later" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : CapabilityNextAction
+
+    companion object {
+        val ALL: List<CapabilityNextAction> = listOf(CapabilityNextAction.None, CapabilityNextAction.Enable, CapabilityNextAction.Restart, CapabilityNextAction.GrantPermission, CapabilityNextAction.Configure, CapabilityNextAction.ConnectDevice, CapabilityNextAction.Install, CapabilityNextAction.InspectError, CapabilityNextAction.RetryLater)
+
+        fun of(raw: String): CapabilityNextAction = when (raw) {
+            "none" -> CapabilityNextAction.None
+            "enable" -> CapabilityNextAction.Enable
+            "restart" -> CapabilityNextAction.Restart
+            "grant_permission" -> CapabilityNextAction.GrantPermission
+            "configure" -> CapabilityNextAction.Configure
+            "connect_device" -> CapabilityNextAction.ConnectDevice
+            "install" -> CapabilityNextAction.Install
+            "inspect_error" -> CapabilityNextAction.InspectError
+            "retry_later" -> CapabilityNextAction.RetryLater
+            else -> CapabilityNextAction.Unknown(raw)
+        }
+    }
+}
+
+object CapabilityNextActionSerializer : KSerializer<CapabilityNextAction> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.CapabilityNextAction", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): CapabilityNextAction {
+        val raw = decoder.decodeString()
+        val value = CapabilityNextAction.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: CapabilityNextAction) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * Current executability on the selected manager. A suggested action never grants access or changes settings.
+ */
+@Serializable
+data class CapabilityEffectiveState(
+    val usable: Boolean,
+    val state: CapabilityEffectiveStatus,
+    /**
+     * Primary blocker, omitted when ready.
+     */
+    @SerialName("reason_code") val reasonCode: CapabilityReasonCode? = null,
+    /**
+     * Explanation in the requested language, omitted when ready.
+     */
+    val reason: CapabilityReasonText? = null,
+    @SerialName("next_action") val nextAction: CapabilityNextAction,
+)
+
+/**
  * CapabilityModuleID: an ID. It encodes as the bare string.
  */
 @Serializable
@@ -444,6 +636,10 @@ data class CapabilityCatalogItem(
     val availability: CapabilityAvailability,
     @SerialName("relationship_issue") val relationshipIssue: CapabilityRelationshipIssue? = null,
     @SerialName("module_lifecycle") val moduleLifecycle: CapabilityModuleLifecycle? = null,
+    /**
+     * Absent on older managers.
+     */
+    val effective: CapabilityEffectiveState? = null,
     val contributions: List<CapabilityContribution>? = null,
 )
 

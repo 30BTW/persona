@@ -16,6 +16,7 @@ type IntegrationExtensionRead struct {
 	Name              string
 	Origin            IntegrationOrigin
 	Availability      IntegrationAvailability
+	Blocker           CapabilityReasonCode
 	Contributions     map[string][]string
 	ChannelConnectors []string
 	ReadOnly          bool
@@ -29,6 +30,7 @@ type IntegrationConnectorRead struct {
 	ID             IntegrationResourceID
 	Name           string
 	Availability   IntegrationAvailability
+	Blocker        CapabilityReasonCode
 	OwnerExtension IntegrationResourceID // the extension that registered this connector, if one did
 	Builtin        bool                  // the host owns this registration
 	StoresData     bool

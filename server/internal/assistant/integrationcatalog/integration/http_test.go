@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,8 +15,11 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 const (
@@ -605,5 +609,104 @@ func TestCapabilityCatalogHTTPAndLegacyProjection(t *testing.T) {
 	}
 	if got := integrationGET(t, s, "", http.StatusOK, nil); got != prior {
 		t.Fatalf("capability reads changed the legacy response: %s", got)
+	}
+}
+
+type catalogModule modapi.Info
+
+func (module catalogModule) Info() modapi.Info   { return modapi.Info(module) }
+func (catalogModule) Register(modapi.Host) error { return nil }
+
+func TestCapabilityEffectiveHTTP(t *testing.T) {
+	store := &platformtest.MemStore{}
+	saved := assistant.ModuleSwitch{Disabled: []string{"live"}, Enabled: []string{"cold", "hosted"}}
+	if err := store.PutSetting(t.Context(), "modules", saved); err != nil {
+		t.Fatal(err)
+	}
+	service := assistant.New(assistant.Options{ID: "selected", Store: func() assistant.Store { return store },
+		ModulesOff: []string{"live", "cold", "hosted"}, Modules: []modapi.Module{
+			catalogModule{ID: "live", API: modapi.API, Origin: modapi.OriginBuiltin, Feature: "module.live", HotReload: true},
+			catalogModule{ID: "cold", API: modapi.API, Origin: modapi.OriginBuiltin, Feature: "module.cold"},
+			catalogModule{ID: "hosted", API: modapi.API, Origin: modapi.OriginBuiltin, Feature: "module.hosted",
+				HostTarget: &modapi.HostTarget{Kind: modapi.HostTargetExtension, ID: "builtin"}},
+		}})
+	service.SetExtensions(&integrationFixture{input: providerReads{
+		extensions: []assistantwire.IntegrationExtensionRead{
+			{ID: "official", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: integrationAvailable(),
+				Provider: assistantwire.IntegrationModuleProvider{Module: "hosted", Official: true, Loaded: true}},
+			{ID: "paused", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: assistantwire.IntegrationAvailability{State: "disabled"}},
+			{ID: "permission", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: integrationAvailable(), Blocker: "no_permission"},
+			{ID: "nodes", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: integrationAvailable(), Blocker: "device_offline"},
+			{ID: "failure", Origin: assistantwire.IntegrationOriginInstalledExtension, Availability: integrationUnavailable("runtime_error")},
+		},
+		connectors: []assistantwire.IntegrationConnectorRead{
+			{ID: "alias", OwnerExtension: "official", Availability: integrationAvailable()},
+			{ID: "computer", Builtin: true, Availability: integrationUnavailable("not_connected"), Blocker: "device_offline"},
+			{ID: "scopes", Builtin: true, Availability: assistantwire.IntegrationAvailability{State: "needs_setup", Reason: "no_permission"}},
+		},
+		services: []assistantwire.IntegrationServiceRead{
+			{ID: "account", Availability: assistantwire.IntegrationAvailability{State: "needs_setup", Reason: "not_configured"}},
+			{ID: "disconnected", Availability: integrationUnavailable("not_connected")},
+		},
+	}})
+	get := func(path string) []byte {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, assistantwire.CapabilitiesCatalogPath+path+"?manager=selected&lang=ja", nil)
+		request.Header.Set("Accept-Language", "en")
+		response := httptest.NewRecorder()
+		service.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("GET %s: %d %s", path, response.Code, response.Body)
+		}
+		return response.Body.Bytes()
+	}
+	writes, raw := store.PutsAndRaw("modules")
+	var catalog assistantwire.CapabilityCatalog
+	if err := json.Unmarshal(get(""), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		path   string
+		state  assistantwire.CapabilityEffectiveStatus
+		code   assistantwire.CapabilityReasonCode
+		action assistantwire.CapabilityNextAction
+	}{
+		{"/builtin_module/live", "disabled", "disabled", "enable"},
+		{"/builtin_module/cold", "restart_required", "restart_required", "restart"},
+		{"/connector/alias", "ready", "", "none"},
+		{"/extension/paused", "disabled", "disabled", "enable"},
+		{"/extension/permission", "permission_required", "no_permission", "grant_permission"},
+		{"/extension/nodes", "device_offline", "device_offline", "connect_device"},
+		{"/extension/failure", "unavailable", "runtime_error", "inspect_error"},
+		{"/connector/computer", "device_offline", "device_offline", "connect_device"},
+		{"/connector/scopes", "permission_required", "no_permission", "grant_permission"},
+		{"/service/account", "setup_required", "not_configured", "configure"},
+		{"/service/disconnected", "unavailable", "not_connected", "inspect_error"},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			var detail assistantwire.CapabilityDetail
+			if err := json.Unmarshal(get(test.path), &detail); err != nil {
+				t.Fatal(err)
+			}
+			item := detail.Item
+			want := assistantwire.CapabilityEffectiveState{Usable: test.state == "ready", State: test.state, ReasonCode: test.code, NextAction: test.action}
+			if test.code != "" {
+				want.Reason = assistantwire.CapabilityReasonText(i18n.T(i18n.Ja, "extension-catalog."+string(test.code)))
+			}
+			if item.Ref.Manager != "selected" || item.Effective == nil || *item.Effective != want {
+				t.Fatalf("detail %+v: got %+v, want %+v", item.Ref, item.Effective, want)
+			}
+			if test.path == "/connector/alias" && (item.Ref.ID != "official" || item.ModuleLifecycle == nil || !item.ModuleLifecycle.Loaded) {
+				t.Fatalf("alias lost official provider: %+v", item)
+			}
+			if !slices.ContainsFunc(catalog.Items, func(row assistantwire.CapabilityCatalogItem) bool {
+				return row.Ref == item.Ref && row.Availability == item.Availability && row.Effective != nil && *row.Effective == want
+			}) {
+				t.Fatalf("catalog does not match detail for %+v", item.Ref)
+			}
+		})
+	}
+	if after, current := store.PutsAndRaw("modules"); after != writes || !bytes.Equal(current, raw) {
+		t.Fatal("capability reads wrote settings or changed saved module choices")
 	}
 }

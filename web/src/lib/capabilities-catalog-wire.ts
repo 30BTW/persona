@@ -140,6 +140,78 @@ export interface CapabilityAvailability {
   reason?: CapabilityAvailabilityReason;
 }
 
+export type CapabilityEffectiveStatus = "ready" | "disabled" | "restart_required" | "permission_required" | "setup_required" | "device_offline" | "unavailable";
+export const CAPABILITY_EFFECTIVE_STATUSES: readonly CapabilityEffectiveStatus[] = ["ready", "disabled", "restart_required", "permission_required", "setup_required", "device_offline", "unavailable"];
+
+/** A CapabilityEffectiveStatus this app does not know, kept as it came. */
+export interface UnknownCapabilityEffectiveStatus {
+  unknown: string;
+}
+
+/** A raw CapabilityEffectiveStatus: one this app knows, or UnknownCapabilityEffectiveStatus with the raw value. */
+export function parseCapabilityEffectiveStatus(raw: string): CapabilityEffectiveStatus | UnknownCapabilityEffectiveStatus {
+  const known = CAPABILITY_EFFECTIVE_STATUSES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCapabilityEffectiveStatus = { unknown: raw };
+  return unknown;
+}
+
+export type CapabilityReasonCode = "disabled" | "restart_required" | "module_load_failed" | "no_permission" | "not_configured" | "signed_out" | "device_offline" | "missing_dependency" | "not_connected" | "runtime_error" | "read_failed" | "owner_unverified" | "rate_limited" | "incompatible";
+export const CAPABILITY_REASON_CODES: readonly CapabilityReasonCode[] = ["disabled", "restart_required", "module_load_failed", "no_permission", "not_configured", "signed_out", "device_offline", "missing_dependency", "not_connected", "runtime_error", "read_failed", "owner_unverified", "rate_limited", "incompatible"];
+
+/** A CapabilityReasonCode this app does not know, kept as it came. */
+export interface UnknownCapabilityReasonCode {
+  unknown: string;
+}
+
+/** A raw CapabilityReasonCode: one this app knows, or UnknownCapabilityReasonCode with the raw value. */
+export function parseCapabilityReasonCode(raw: string): CapabilityReasonCode | UnknownCapabilityReasonCode {
+  const known = CAPABILITY_REASON_CODES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCapabilityReasonCode = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * A label: CapabilityReasonText. Free text, not a closed set.
+ */
+export type CapabilityReasonText = string;
+
+export type CapabilityNextAction = "none" | "enable" | "restart" | "grant_permission" | "configure" | "connect_device" | "install" | "inspect_error" | "retry_later";
+export const CAPABILITY_NEXT_ACTIONS: readonly CapabilityNextAction[] = ["none", "enable", "restart", "grant_permission", "configure", "connect_device", "install", "inspect_error", "retry_later"];
+
+/** A CapabilityNextAction this app does not know, kept as it came. */
+export interface UnknownCapabilityNextAction {
+  unknown: string;
+}
+
+/** A raw CapabilityNextAction: one this app knows, or UnknownCapabilityNextAction with the raw value. */
+export function parseCapabilityNextAction(raw: string): CapabilityNextAction | UnknownCapabilityNextAction {
+  const known = CAPABILITY_NEXT_ACTIONS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCapabilityNextAction = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Current executability on the selected manager. A suggested action never grants access or changes settings.
+ */
+export interface CapabilityEffectiveState {
+  usable: boolean;
+  state: CapabilityEffectiveStatus;
+  /** Primary blocker, omitted when ready. */
+  reason_code?: CapabilityReasonCode;
+  /** Explanation in the requested language, omitted when ready. */
+  reason?: CapabilityReasonText;
+  next_action: CapabilityNextAction;
+}
+
 /**
  * An ID: CapabilityModuleID.
  */
@@ -223,6 +295,8 @@ export interface CapabilityCatalogItem {
   availability: CapabilityAvailability;
   relationship_issue?: CapabilityRelationshipIssue;
   module_lifecycle?: CapabilityModuleLifecycle;
+  /** Absent on older managers. */
+  effective?: CapabilityEffectiveState;
   contributions?: CapabilityContribution[];
 }
 
