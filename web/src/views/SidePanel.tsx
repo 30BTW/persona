@@ -351,6 +351,7 @@ export function SidePanelView({
       ref={asideRef}
       id={asideId}
       data-side-panel=""
+      data-panel-kind={panel.kind}
       data-panel-expanded={expanded || undefined}
       aria-label={panelLabel(panel)}
       inert={leaving || undefined}
@@ -506,8 +507,10 @@ function SidePanelBody({
   const activeWidthGenRef = useRef(widthGen);
   const depsRef = useRef(deps);
   const roomRef = useRef(room);
+  const narrowRef = useRef(narrow);
   const canGoBackRef = useRef(canGoBack);
   const readScopeTokenRef = useRef(readOuterScopeToken);
+  const extensionConversationRef = useRef(panel?.kind === "extension-conversation" ? panel.conversation : undefined);
 
   const capturedEpoch = scopeEpoch;
   const capturedScopeToken = outerScopeToken;
@@ -576,10 +579,14 @@ function SidePanelBody({
   useLayoutEffect(() => {
     depsRef.current = deps;
     roomRef.current = room;
+    narrowRef.current = narrow;
     canGoBackRef.current = canGoBack;
     activeWidthGenRef.current = widthGen;
     readScopeTokenRef.current = readOuterScopeToken;
     handleBackRef.current = handleBack;
+    if (panel) {
+      extensionConversationRef.current = panel.kind === "extension-conversation" ? panel.conversation : undefined;
+    }
   });
 
   useLayoutEffect(() => {
@@ -627,7 +634,11 @@ function SidePanelBody({
         || (activeEpochRef.current !== 0 && activeEpochRef.current !== openedEpoch)
       ) return;
       const cur = depsRef.current;
-      const opener = cur?.getOpener ? cur.getOpener() : panelOpener();
+      const convTarget = extensionConversationRef.current?.getReturnTarget();
+      extensionConversationRef.current = undefined;
+      const opener = cur?.getOpener
+        ? cur.getOpener()
+        : (convTarget?.opener?.isConnected ? convTarget.opener : null) ?? panelOpener();
       const phone = cur?.isPhone !== undefined
         ? (typeof cur.isPhone === "function" ? cur.isPhone() : cur.isPhone)
         : mediaMatches(PHONE);
@@ -638,6 +649,9 @@ function SidePanelBody({
           : () => activeComposer()?.focus();
       if (cur?.restoreFocus) cur.restoreFocus(el, opener, fallback);
       else returnFocus(el, opener, fallback);
+      if (narrowRef.current && convTarget?.scroll?.element.isConnected) {
+        convTarget.scroll.element.scrollTop = convTarget.scroll.top;
+      }
     };
   }, [open, scopeEpoch]);
 

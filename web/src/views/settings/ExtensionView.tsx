@@ -18,7 +18,7 @@ import {
   actUI, fieldValues, httpOnlyUI, isUnsupported, numberProblem, pushPage, refreshDelay, renderUI, submitValues, uiPlaces, UI_VERSION,
   type ExtensionSettingsIntent, type UIAction, type UIContext, type UIFilter, type UIItem, type UIMore, type UIPage, type UIPlace, type UIPush, type UISearch, type UITabs, type UIView,
 } from "../../lib/extension-ui";
-import { pageOutcome } from "../../lib/extension-conversation";
+import { captureReturnTarget, pageOutcome } from "../../lib/extension-conversation";
 import { takeOverlayEntry, withoutOverlayState } from "../../lib/back-close";
 import { navigate } from "../../lib/router";
 import { isResumed } from "../../lib/reconnect";
@@ -851,6 +851,7 @@ export function LegacyExtensionUI({
       inFlightRef.current = false;
       setLoading(false);
     }
+    const returnTarget = captureReturnTarget();
     busyReqRef.current = mine;
     setBusy(action.id);
     const actionOwner = viewManager ?? defaultManager();
@@ -868,7 +869,7 @@ export function LegacyExtensionUI({
       if (r.view && latest) show(r.view, viewManager, !!r.conversation || !!(extra && "q" in extra), expectedKey, expectedId, expectedVisit, expectedTarget);
       if (r.items && latest) patchItems(r.items);
       if (r.toast) toast(r.toast, "ok");
-      if (r.conversation) openConversation?.(r.conversation);
+      if (r.conversation) openConversation?.(r.conversation, returnTarget);
       if (r.url) openLink(r.url, undefined, linkManager);
       if (r.track) navigate(r.track);
       if (r.source) onOpenSource?.();
