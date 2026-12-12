@@ -1,6 +1,10 @@
 // The line about the hub over the Agents list (#2897): which one, in what order, what closing it remembers.
 import { describe, expect, it } from "vitest";
-import { dismissedHubNotices, dismissHubNotice, hubNotice, hubNoticeCandidates, hubNoticeKey, hubNoticeText, hubNoticeTitle, type HubUpdateStatus } from "./hub-update";
+import {
+  dismissedHubNotices, dismissHubNotice, hubNotice, hubNoticeCandidates, hubNoticeKey, hubNoticeText, hubNoticeTitle,
+  isAutoUpdatePausedForClients, mergeRedactedHubUpdate, sortAffectedClients, upgradeRiskOf, type HubUpdateStatus,
+} from "./hub-update";
+import { hubUpgradeAttemptID, hubUpgradeCandidateID, hubUpgradeEpoch } from "./hub-upgrade-wire";
 
 const hub = (o: Partial<HubUpdateStatus> = {}): HubUpdateStatus => ({
   version: "v1", build: 1, channel: "release", can_update: true, state: "idle", busy: [], auto: false, auto_notice: false, confirmed: true, ...o,
@@ -115,5 +119,98 @@ describe("hub notice", () => {
     expect(dismissHubNotice("build:3", store)).toEqual(["build:2", "build:4", "build:5", "build:6", "build:7", "build:8", "build:9", "build:3"]);
     kept.set("persona.hubNotice.dismissed", "not json");
     expect(dismissedHubNotices(store)).toEqual([]);
+  });
+
+  it("emits client_compat_paused when auto-update pauses for client compatibility, even when can_update is false", () => {
+    const EPOCH = hubUpgradeEpoch("1".repeat(32));
+    const CANDIDATE = hubUpgradeCandidateID("2".repeat(32));
+    const paused = hub({
+      auto: true,
+      can_update: false,
+      latest: newer,
+      upgrade: {
+        epoch: EPOCH,
+        revision: 2,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 2,
+        previously_incompatible_count: 1,
+      },
+    });
+    expect(isAutoUpdatePausedForClients(paused)).toBe(true);
+    const notice = hubNotice(paused)!;
+    expect(notice).toEqual({
+      kind: "client_compat_paused",
+      version: "v2",
+      build: 2,
+      count: 2,
+      candidateId: CANDIDATE,
+    });
+    expect(hubNoticeKey(notice)).toBe(`compatPaused:${CANDIDATE}:2`);
+    expect(hubNoticeText(notice)).toBe("自动更新已暂停 · 2 台设备需更新 App");
+    expect(hubNoticeTitle(notice)).toBe("新版本 v2 的自动更新已暂停：2 台设备需更新 App 才能继续使用 · 打开设置 › Persona 服务器");
+    expect(hubNotice(paused, [hubNoticeKey(notice)!])).toBeNull();
+  });
+
+  it("preserves authorized confirm_client_compat and affected_clients across matching redacted pushes and drops them when risk/counts change", () => {
+    const EPOCH = hubUpgradeEpoch("1".repeat(32));
+    const CANDIDATE = hubUpgradeCandidateID("2".repeat(32));
+    const base = hub({
+      latest: newer,
+      confirm_client_compat: "tok-abc",
+      upgrade: {
+        epoch: EPOCH,
+        revision: 1,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 1,
+        previously_incompatible_count: 0,
+        affected_clients: [{ name: "iPhone", platform: "ios", online: true, previously_incompatible: false, collapsed: false }],
+      },
+    });
+    const sameRedacted = hub({
+      latest: newer,
+      upgrade: {
+        epoch: EPOCH,
+        revision: 2,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 1,
+        previously_incompatible_count: 0,
+      },
+    });
+    const kept = mergeRedactedHubUpdate(base, sameRedacted);
+    expect(kept.confirm_client_compat).toBe("tok-abc");
+    expect(kept.upgrade?.affected_clients).toEqual([{ name: "iPhone", platform: "ios", online: true, previously_incompatible: false, collapsed: false }]);
+
+    const changedCount = mergeRedactedHubUpdate(base, {
+      ...sameRedacted,
+      upgrade: { ...sameRedacted.upgrade!, newly_incompatible_count: 2 },
+    });
+    expect(changedCount.confirm_client_compat).toBeUndefined();
+    expect(changedCount.upgrade?.affected_clients).toBeUndefined();
+  });
+
+  it("orders affected clients online-first and separates collapsed long-offline devices, while decoding N-1 risks tolerantly", () => {
+    const EPOCH = hubUpgradeEpoch("1".repeat(32));
+    const ATTEMPT = hubUpgradeAttemptID("3".repeat(32));
+    expect(upgradeRiskOf(undefined)).toBeNull();
+    expect(upgradeRiskOf({ epoch: EPOCH, revision: 1 })).toBeNull();
+    expect(upgradeRiskOf({
+      epoch: EPOCH,
+      revision: 1,
+      checks: [{ category: "db", severity: "blocking", code: "database_incompatible", next_step: "check_backup" }],
+    })).toBe("hard_block");
+    expect(upgradeRiskOf({ epoch: EPOCH, revision: 1, risk: "client_compat_warning" })).toBe("client_compat_warning");
+    expect(upgradeRiskOf({ epoch: EPOCH, revision: 1, attempt: { id: ATTEMPT, phase: "recovery_blocked" } })).toBe("hard_block");
+
+    const { primary, collapsed } = sortAffectedClients([
+      { name: "Old iPad", platform: "ipados", online: false, previously_incompatible: false, collapsed: true, last_seen: "2026-11-01T00:00:00Z" },
+      { name: "Recent Mac", platform: "macos", online: false, previously_incompatible: false, collapsed: false, last_seen: "2026-12-10T10:00:00Z" },
+      { name: "Live Phone", platform: "ios", online: true, previously_incompatible: false, collapsed: false, last_seen: "2026-12-12T10:00:00Z" },
+      { name: "Already Old Watch", platform: "watchos", online: false, previously_incompatible: true, collapsed: false, last_seen: "2026-12-12T09:00:00Z" },
+    ]);
+    expect(primary.map((c) => c.name)).toEqual(["Live Phone", "Recent Mac", "Already Old Watch"]);
+    expect(collapsed.map((c) => c.name)).toEqual(["Old iPad"]);
   });
 });

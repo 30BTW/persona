@@ -13,7 +13,7 @@ import { brotliCompress, constants, gzip as gzipCompress } from "node:zlib";
 import { startupMatcher } from "./i18n/startup-keys";
 import { MODULE_SWITCH_KEY } from "./core/module-switch";
 import { MODULE_HUB_KEY_PREFIX } from "./core/module-hub-storage";
-import { CLIENT_FEATURES, CLIENT_HEADERS, CLIENT_PLATFORM, CLIENT_VERSION, DEV_MODE_KEY, MANAGER_CHOICE_KEY, MANAGER_HEADER, READ_TIMEOUT_MS } from "./lib/early-contract";
+import { CLIENT_FEATURES, CLIENT_HEADERS, CLIENT_PLATFORM, CLIENT_PROTOCOL, CLIENT_PROTOCOL_HEADER, CLIENT_VERSION, DEV_MODE_KEY, MANAGER_CHOICE_KEY, MANAGER_HEADER, MIN_HUB_PROTOCOL, MIN_HUB_PROTOCOL_HEADER, READ_TIMEOUT_MS } from "./lib/early-contract";
 
 /** The languages under `dir` (src/i18n/locales): code → the language subtags its _meta.json matches. Build time only. */
 export function localeDirs(dir: string): Record<string, string[]> {
@@ -86,6 +86,8 @@ export function earlyAssistantScript(): string {
         "Accept-Language": lang,
         ${clients},
         ${JSON.stringify(CLIENT_HEADERS[0] + "-Instance")}: instance,
+        ${JSON.stringify(CLIENT_PROTOCOL_HEADER)}: ${JSON.stringify(String(CLIENT_PROTOCOL))},
+        ${JSON.stringify(MIN_HUB_PROTOCOL_HEADER)}: ${JSON.stringify(String(MIN_HUB_PROTOCOL))},
         "X-Persona-Features": ${JSON.stringify(CLIENT_FEATURES.join(","))}
       };
       if (manager) headers[${JSON.stringify(MANAGER_HEADER)}] = manager;

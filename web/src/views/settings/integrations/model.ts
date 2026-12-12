@@ -11,6 +11,7 @@ import {
 } from "../../../lib/configuration/contract";
 import { fieldErrorPath, type ExtensionField, type ExtensionSecret } from "../../../lib/extensions";
 import type { DecodedCapabilityKind as IntegrationResourceKind } from "../../../lib/capabilities-catalog";
+import { currentRoster, managerOf, onRoster } from "../../../lib/managers";
 import { getState, subscribe } from "../../../lib/store";
 import type { AssistantInfo } from "../../../lib/types";
 import type { ResourceConfiguration } from "./resourceConfiguration";
@@ -176,24 +177,35 @@ export function isChannelSettingsMoved(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === "settings_moved";
 }
 
+type ManagerRoutingSupport = "supported" | "unsupported" | "unconfirmed";
+
 /**
  * Builds a ConfigurationDocument for a channel's `thread_mode` and `thread_idle_hours` settings.
- * The editor revision includes the owner's effective routing support. Writes use the channel's server revision.
+ * Editability is governed by Manager capability/confirmation, channel support, resource read-only state,
+ * session write permission, and available revision—never by legacy Labs flags.
  */
-function channelRoutingDocument(d: ChannelDetail, effective: boolean | undefined): ConfigurationDocument {
+function channelRoutingDocument(
+  d: ChannelDetail,
+  managerSupport: ManagerRoutingSupport,
+  readOnlySession = false,
+): ConfigurationDocument {
   // The server advertises both settings with thread_mode. It omits a zero (default) idle timeout.
   const supported = supportsThreadRouting(d);
   const editable = !d.read_only && d.source !== "market";
-  const readOnly = !supported || !editable || effective !== true;
-  const disabledReason = !supported || effective === false ? t("settings-integrations.routing_hub_unsupported")
-    : effective === undefined ? t("settings-integrations.routing_unconfirmed") : undefined;
+  const hasUsableRevision = d.revision === undefined || typeof d.revision === "string";
+  const readOnly = !supported || !editable || readOnlySession || !hasUsableRevision || managerSupport !== "supported";
+  const disabledReason = !supported || managerSupport === "unsupported"
+    ? t("settings-integrations.routing_hub_unsupported")
+    : managerSupport === "unconfirmed"
+      ? t("settings-integrations.routing_unconfirmed")
+      : undefined;
   const mode: ChannelThreadMode = normalizeThreadMode(d.thread_mode);
   const idleHours = typeof d.thread_idle_hours === "number" && Number.isFinite(d.thread_idle_hours)
     ? Math.max(0, Math.trunc(d.thread_idle_hours))
     : 0;
   const showIdleHours = mode !== "channel_default";
   const channelRevision = channelServerRevision(d) ?? `legacy:${supported ? "v2" : "ro"}:${mode}:${idleHours}:${editable ? "rw" : "ro"}`;
-  const revision = JSON.stringify([channelRevision, effective]);
+  const revision = JSON.stringify([channelRevision, managerSupport, readOnlySession]);
   return {
     schema_version: CONFIGURATION_VERSION,
     id: `channel-routing-${d.id}`,
@@ -294,18 +306,29 @@ export function channelRoutingSource(resource: ResourceConfiguration<ChannelDeta
   confirm: (signal?: AbortSignal) => Promise<void>;
 } {
   const { client } = resource;
-  type RoutingProfile = Pick<AssistantInfo, "manager" | "integrations_v2">;
+  type RoutingProfile = Pick<AssistantInfo, "manager">;
   let checked: RoutingProfile | undefined;
   let profileChanged: (() => void) | undefined;
   const shownOwnerProfile = () => {
     const { assistant, assistantError } = getState();
     return assistant?.manager === client.managerId && !assistantError ? assistant : undefined;
   };
-  const effective = () => (shownOwnerProfile() ?? checked)?.integrations_v2;
+  const managerSupport = (): ManagerRoutingSupport => {
+    const rosterManager = managerOf(currentRoster(), client.managerId);
+    if (rosterManager && (!rosterManager.online || rosterManager.needs_update === true)) return "unsupported";
+    const owner = shownOwnerProfile() ?? checked;
+    if (!owner || owner.manager !== client.managerId) return "unconfirmed";
+    return "supported";
+  };
+  const routingState = () => ({
+    support: managerSupport(),
+    readOnlySession: getState().readOnlySession,
+  });
   const read = () => {
     const remote = resource.snapshot().remote;
     if (!remote) throw new ConfigurationError("configuration_unavailable");
-    return channelRoutingDocument(remote, effective());
+    const { support, readOnlySession } = routingState();
+    return channelRoutingDocument(remote, support, readOnlySession);
   };
   return {
     key: client.key,
@@ -320,22 +343,24 @@ export function channelRoutingSource(resource: ResourceConfiguration<ChannelDeta
       }
     },
     subscribe(listener) {
-      let previous = effective();
+      let previous = routingState();
       profileChanged = () => {
-        const next = effective();
-        if (next === previous) return;
+        const next = routingState();
+        if (next.support === previous.support && next.readOnlySession === previous.readOnlySession) return;
         previous = next;
         listener();
       };
       const stopResource = resource.subscribeRemote(listener);
       const stopProfile = subscribe(profileChanged);
-      return () => { stopResource(); stopProfile(); profileChanged = undefined; };
+      const stopRoster = onRoster(profileChanged);
+      return () => { stopResource(); stopProfile(); stopRoster(); profileChanged = undefined; };
     },
     read: async () => read(),
     update: async (update) => {
       const remoteAtStart = resource.snapshot().remote;
       if (!remoteAtStart) throw new ConfigurationError("configuration_unavailable");
-      const doc = channelRoutingDocument(remoteAtStart, effective());
+      const { support, readOnlySession } = routingState();
+      const doc = channelRoutingDocument(remoteAtStart, support, readOnlySession);
       const refused = checkUpdate(doc, update);
       if (refused) throw refused;
       const expectedRevision = channelServerRevision(remoteAtStart);
@@ -352,7 +377,8 @@ export function channelRoutingSource(resource: ResourceConfiguration<ChannelDeta
       }
       try {
         const next = await saveChannelFields(resource, "routing", body, (remote) => {
-          const latest = channelRoutingDocument(remote, effective());
+          const latestState = routingState();
+          const latest = channelRoutingDocument(remote, latestState.support, latestState.readOnlySession);
           for (const [id, value] of Object.entries(body)) {
             if (latest.values[id] !== doc.values[id] && latest.values[id] !== value) throw new ConfigurationError("configuration_conflict");
           }
@@ -361,7 +387,8 @@ export function channelRoutingSource(resource: ResourceConfiguration<ChannelDeta
         }, expectedRevision);
         if (!next) throw new ConfigurationError("configuration_unavailable");
         forgetChannels();
-        return channelRoutingDocument(next, effective());
+        const afterState = routingState();
+        return channelRoutingDocument(next, afterState.support, afterState.readOnlySession);
       } catch (e) {
         if (isChannelSettingsMoved(e)) {
           throw new ConfigurationError("configuration_conflict", e instanceof Error ? e.message : "");

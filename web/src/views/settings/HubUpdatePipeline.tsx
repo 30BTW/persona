@@ -268,8 +268,8 @@ function BusyItemRow({ item: b }: { item: BusyItem }) {
   );
 }
 
-export function HubUpdatePipeline({ s, run, onNow, onCancel }: {
-  s: HubUpdateStatus; run: PipelineRun; onNow: () => void; onCancel: () => Promise<void>;
+export function HubUpdatePipeline({ s, run, onNow, nowDisabled, onCancel }: {
+  s: HubUpdateStatus; run: PipelineRun; onNow: () => void; nowDisabled?: boolean; onCancel: () => Promise<void>;
 }) {
   const progress = activeProgress(s);
   const title = s.cancelling ? t(s.state === "backing_up" && !isEarlyPreflight(progress) ? "settings-hubsettings.stop_after_backup" : "settings-hubsettings.cancelling")
@@ -307,7 +307,7 @@ export function HubUpdatePipeline({ s, run, onNow, onCancel }: {
               {s.busy.map(b => <BusyItemRow key={`${b.machine_id}/${b.session_id ?? b.title}`} item={b} />)}
             </ul>
             <div className="mt-2 flex justify-end">
-              <Button tone="quiet" disabled={s.cancelling} onClick={onNow} className="text-red enabled:hover:text-red pointer-coarse:min-h-11">{t("settings-hubsettings.update_now_ellipsis")}</Button>
+              <Button tone="quiet" disabled={s.cancelling || nowDisabled} onClick={onNow} className="text-red enabled:hover:text-red pointer-coarse:min-h-11">{t("settings-hubsettings.update_now_ellipsis")}</Button>
             </div>
           </>
         )}

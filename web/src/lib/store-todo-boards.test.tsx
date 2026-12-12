@@ -329,3 +329,38 @@ it.each([
   expect(reads).not.toContainEqual({ layout: true, board: undefined });
   expect(reads).not.toContainEqual({ layout: false, board: current.id });
 });
+
+it("keeps To-dos layout, board, fold preference, and revision check working when /assistant omits retired todos_v2", async () => {
+  const active = row("decoupled");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/assistant")) {
+      return Response.json({
+        manager: "assistant",
+        settings_revision: "rev-1",
+        todo_contract: contract,
+        todos_v2_fold_children: false,
+        conversations: [],
+      });
+    }
+    if (url.includes("/todos")) {
+      return combined("rev-1", [active], board([active]), undefined, { settings_revision: "rev-1", todo_contract: contract });
+    }
+    return Response.json({});
+  }));
+
+  const snapshots: Array<{ layout: boolean | null; boardId: string | undefined; foldChildren: boolean }> = [];
+  function Probe() {
+    const read = useTodoRead({ ...scope("assistant"), several: false });
+    snapshots.push({
+      layout: read.layout,
+      boardId: read.board?.status_groups.find((g) => g.key === "todo")?.entries[0]?.todo_id,
+      foldChildren: read.foldChildren,
+    });
+    return null;
+  }
+
+  await refreshAssistant();
+  await refreshTodos();
+  await act(async () => root.render(<Probe />));
+  expect(snapshots.at(-1)).toEqual({ layout: true, boardId: active.id, foldChildren: false });
+});

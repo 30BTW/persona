@@ -28,8 +28,6 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
 }) {
   const current = useShownManager();
   const manager = named ?? current;
-  const assistant = useStore((s) => s.assistant);
-  const todosV2 = assistant?.todos_v2 === true && sameManager(assistant.manager ?? manager, manager);
   const allTodos = useStore((s) => s.todos);
   const directionTree = useDirectionTree();
   const showFiledSessions = useDirectionSessionsOn();
@@ -40,7 +38,7 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
   const title = direction?.name || direction?.title || (treeNode ? directionTitle(treeNode) : "") || filedDetail?.name || t("external-sources.untitled");
   const hasKnownTitle = Boolean(direction || treeNode || filedDetail?.name);
 
-  const projectedTasks = todosV2 && sameManager(current, manager) ? treeNode?.tasks : undefined;
+  const projectedTasks = sameManager(current, manager) ? treeNode?.tasks : undefined;
   const legacyTasks = useMemo(() => {
     if (projectedTasks) return [];
     const now = Date.now();
@@ -55,7 +53,7 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
   }, [projectedTasks, allTodos, id, manager]);
 
   const activeTasks = projectedTasks ?? legacyTasks;
-  const visibleTasks = todosV2 ? activeTasks : activeTasks.slice(0, 5);
+  const visibleTasks = activeTasks;
   const needsYouCount = projectedTasks
     ? treeNode?.counts.needs_you ?? 0
     : legacyTasks.filter((td) => td.view?.section === "needs_you" || Boolean(openAsk(td))).length;

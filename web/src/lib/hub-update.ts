@@ -3,13 +3,14 @@
 // skills (GET /api/v1/skills). Pure helpers here; the page is views/settings/HubSettings.tsx.
 import { t } from "../i18n";
 import { MANAGER_HEADER } from "./manager-choice";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { isWebDevVersion } from "./hub-notice-text";
-import type { HubUpgradeStatus } from "./hub-upgrade-wire";
+import type { HubUpgradeClient, HubUpgradeRisk, HubUpgradeStatus } from "./hub-upgrade-wire";
 
 export type {
   HubUpgradeAffected, HubUpgradeAttempt, HubUpgradeAttemptID, HubUpgradeCandidateID, HubUpgradeCategory,
-  HubUpgradeCheck, HubUpgradeCode, HubUpgradeEpoch, HubUpgradeNextStep, HubUpgradePhase, HubUpgradeSeverity, HubUpgradeStatus,
+  HubUpgradeCheck, HubUpgradeClient, HubUpgradeCode, HubUpgradeEpoch, HubUpgradeNextStep, HubUpgradePhase,
+  HubUpgradeRisk, HubUpgradeSeverity, HubUpgradeStatus,
 } from "./hub-upgrade-wire";
 
 export interface BusyItem {
@@ -38,6 +39,8 @@ export interface HubDevelopmentProgress {
 export interface HubUpdateStatus {
   /** Present when the hub has a controlled update result, attempt, or a revision that clears them. */
   upgrade?: HubUpgradeStatus;
+  /** One-time confirmation token for a known client_compat_warning candidate (full-access HTTP only). */
+  confirm_client_compat?: string;
   /** The hub process (#19084): when it started and how many errors it logged in the last `errors_hours` hours. Absent from an older hub. */
   process?: { started_at: string; errors: number; errors_hours: number };
   can_cancel?: boolean;
@@ -119,10 +122,22 @@ export function mergeRedactedHubUpdate(previous: HubUpdateStatus | undefined, up
   const sameCandidate = sameSource && previousLatest && latest && previousLatest.version === latest.version &&
     previousLatest.build === latest.build && previousLatest.commit === latest.commit && previousLatest.backup_id === latest.backup_id &&
     previous.upgrade?.candidate_id === update.upgrade?.candidate_id;
+  const sameClientWarning = Boolean(
+    sameCandidate
+    && previous.upgrade?.risk === "client_compat_warning"
+    && update.upgrade?.risk === "client_compat_warning"
+    && previous.upgrade.newly_incompatible_count === update.upgrade.newly_incompatible_count
+    && previous.upgrade.previously_incompatible_count === update.upgrade.previously_incompatible_count,
+  );
+  const mergedUpgrade = sameClientWarning && update.upgrade
+    ? { ...update.upgrade, affected_clients: update.upgrade.affected_clients ?? previous.upgrade?.affected_clients }
+    : update.upgrade;
   const previousDevelopment = previous.development;
   const development = update.development;
   return {
     ...update,
+    upgrade: mergedUpgrade,
+    confirm_client_compat: update.confirm_client_compat ?? (sameClientWarning ? previous.confirm_client_compat : undefined),
     latest: sameCandidate ? { ...latest, notes: previousLatest.notes } : latest,
     update_url: sameSource ? previous.update_url : undefined,
     update_url_from: sameSource ? previous.update_url_from : undefined,
@@ -133,6 +148,55 @@ export function mergeRedactedHubUpdate(previous: HubUpdateStatus | undefined, up
       backup_default_directory: previousDevelopment.backup_default_directory,
     } : development,
   };
+}
+
+/** Normalized two-tier risk decision from the server's upgrade snapshot (N-1 tolerant when `risk` is absent). */
+export function upgradeRiskOf(upgrade?: HubUpgradeStatus): HubUpgradeRisk | null {
+  if (!upgrade) return null;
+  if (upgrade.attempt?.phase === "recovery_blocked") return "hard_block";
+  if (upgrade.risk === "hard_block" || upgrade.risk === "client_compat_warning") return upgrade.risk;
+  if ((upgrade.checks ?? []).some((check) => check.severity === "blocking")) return "hard_block";
+  return null;
+}
+
+export function isHardBlockedUpgrade(upgrade?: HubUpgradeStatus): boolean {
+  return upgradeRiskOf(upgrade) === "hard_block";
+}
+
+export function isClientCompatWarning(upgrade?: HubUpgradeStatus): boolean {
+  return upgradeRiskOf(upgrade) === "client_compat_warning";
+}
+
+/** Whether automatic Hub updates are paused specifically because connected or observed apps would lose compatibility. */
+export function isAutoUpdatePausedForClients(s: HubUpdateStatus | null | undefined): boolean {
+  return Boolean(s && s.auto && s.channel !== "docker" && s.latest?.newer && !s.latest.bad && isClientCompatWarning(s.upgrade));
+}
+
+/** Extracts the full HubUpdateStatus body from an HTTP 409 preflight/recovery conflict response. */
+export function extractConflictUpdateStatus(error: unknown): HubUpdateStatus | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || !error.isJson) return null;
+  const body = error.body;
+  if (typeof body.state !== "string" || typeof body.version !== "string") return null;
+  return body as unknown as HubUpdateStatus;
+}
+
+/** Orders affected clients with online devices first, then recent offline, then long-offline collapsed rows. */
+export function sortAffectedClients(clients: readonly HubUpgradeClient[] | undefined): {
+  primary: HubUpgradeClient[];
+  collapsed: HubUpgradeClient[];
+} {
+  if (!clients?.length) return { primary: [], collapsed: [] };
+  const byTime = (a: HubUpgradeClient, b: HubUpgradeClient) => {
+    if (a.online !== b.online) return a.online ? -1 : 1;
+    if (a.previously_incompatible !== b.previously_incompatible) return a.previously_incompatible ? 1 : -1;
+    const at = a.last_seen ? Date.parse(a.last_seen) : 0;
+    const bt = b.last_seen ? Date.parse(b.last_seen) : 0;
+    if (Number.isFinite(at) && Number.isFinite(bt) && at !== bt) return bt - at;
+    return (a.name || a.platform || "").localeCompare(b.name || b.platform || "");
+  };
+  const primary = clients.filter((c) => !c.collapsed).sort(byTime);
+  const collapsed = clients.filter((c) => c.collapsed).sort(byTime);
+  return { primary, collapsed };
 }
 
 export interface HubUpdateRecord {
@@ -155,9 +219,24 @@ export interface Skill {
   source: string; // user | builtin | plugin
 }
 
+export interface StartHubUpdateOptions {
+  /** Don't wait for the assistant and agents to be idle. Never bypasses compatibility confirmation. */
+  now?: boolean;
+  target?: string;
+  /** One-time confirmation token returned by GET /hub/update or 409 POST /hub/update. */
+  confirmClientCompat?: string;
+}
+
 export const hubUpdate = (options?: { signal?: AbortSignal; dedupe?: boolean }) => api<HubUpdateStatus>("/hub/update", options);
 /** `now`: don't wait for the assistant and the agents to be idle. */
-export const startHubUpdate = (now: boolean) => api<HubUpdateStatus>("/hub/update", { method: "POST", json: now ? { now: true } : {} });
+export const startHubUpdate = (nowOrOptions: boolean | StartHubUpdateOptions = false) => {
+  const opts = typeof nowOrOptions === "boolean" ? { now: nowOrOptions } : nowOrOptions;
+  const body: Record<string, unknown> = {};
+  if (opts.now) body.now = true;
+  if (opts.target) body.target = opts.target;
+  if (opts.confirmClientCompat) body.confirm_client_compat = opts.confirmClientCompat;
+  return api<HubUpdateStatus>("/hub/update", { method: "POST", json: body });
+};
 export const setHubUpdateSettings = (s: {
   auto?: boolean;
   auto_notice_seen?: boolean;
@@ -245,6 +324,7 @@ export function workingUpdateTitle(s: HubUpdateStatus): string | undefined {
 export type HubNotice =
   | { kind: "updating"; what: string }
   | { kind: "rolled_back"; why: string; build: number }
+  | { kind: "client_compat_paused"; version: string; build: number; count: number; candidateId?: string }
   | { kind: "auto_on" }
   | { kind: "available"; version: string; build: number }
   | { kind: "new_image"; version: string };
@@ -262,6 +342,8 @@ export function hubNoticeKey(n: HubNotice, now: Date = new Date()): string | nul
   switch (n.kind) {
     case "rolled_back":
       return `rolledBack:${n.build}`;
+    case "client_compat_paused":
+      return `compatPaused:${n.candidateId || n.build}:${n.count}`;
     case "available":
       return isWebDevVersion(n.version) ? `webdev-day:${localCalendarDay(now)}` : `build:${n.build}`;
     case "new_image":
@@ -282,6 +364,10 @@ export function hubNoticeCandidates(s: HubUpdateStatus | null | undefined): HubN
   const l = s.latest;
   if (l?.newer) {
     if (s.channel === "docker") out.push({ kind: "new_image", version: l.version });
+    else if (isAutoUpdatePausedForClients(s)) {
+      const count = s.upgrade?.newly_incompatible_count ?? s.upgrade?.affected_clients?.length ?? 0;
+      out.push({ kind: "client_compat_paused", version: l.version, build: l.build, count, candidateId: s.upgrade?.candidate_id });
+    }
     // held: auto-update will not install it by itself either
     else if (s.can_update && (!s.auto || l.held) && !l.bad) out.push({ kind: "available", version: l.version, build: l.build });
   }

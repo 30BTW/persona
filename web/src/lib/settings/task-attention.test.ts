@@ -98,7 +98,7 @@ it("saves attention preferences without expected_todos_v2, updates store, and re
     todos_v2_quiet_hours: "",
     todos_v2_digest_window_minutes: 0,
   });
-  expect(getTodosV2State(manager)).toEqual({ enabled: true, prefs: saved });
+  expect(getTodosV2State(manager)).toEqual({ prefs: saved });
   expect(patchAssistant).toHaveBeenCalledWith(saved);
   expect(refreshTodos).toHaveBeenCalledTimes(1);
 });
@@ -178,4 +178,46 @@ it("refreshes the named Manager on conflict, preserves the error, and never repl
   });
   expect(patchAssistant).toHaveBeenCalledWith(getTodosV2State(manager)?.prefs);
   expect(refreshTodos).toHaveBeenCalledOnce();
+});
+
+it("reads and saves all six attention preferences when the server omits the retired todos_v2 flag", async () => {
+  const manager = "personal";
+  chooseManager(manager);
+  const request = vi.mocked(api);
+  request.mockResolvedValueOnce({
+    manager,
+    settings_revision: "rev-42",
+    todos_v2_auto_seen: "subtasks",
+    todos_v2_pending_review_sla_hours: 12,
+    todos_v2_can_wait_sla_hours: 24,
+    todos_v2_fold_children: false,
+    todos_v2_quiet_hours: "23:00-07:00",
+    todos_v2_digest_window_minutes: 30,
+  });
+
+  const read = await readTaskAttentionSettings(manager);
+  expect(getTodosV2State(manager)?.revision).toBe("rev-42");
+  expect(read.prefs).toEqual({
+    todos_v2_auto_seen: "subtasks",
+    todos_v2_pending_review_sla_hours: 12,
+    todos_v2_can_wait_sla_hours: 24,
+    todos_v2_fold_children: false,
+    todos_v2_quiet_hours: "23:00-07:00",
+    todos_v2_digest_window_minutes: 30,
+  });
+
+  request.mockResolvedValueOnce({
+    manager,
+    settings_revision: "rev-43",
+    ...read.prefs,
+    todos_v2_digest_window_minutes: 60,
+  });
+  const saved = await saveTodosV2AttentionPrefs(manager, { todos_v2_digest_window_minutes: 60 });
+  expect(request).toHaveBeenLastCalledWith("/assistant", {
+    method: "PUT",
+    headers: { [MANAGER_HEADER]: manager },
+    json: { todos_v2_digest_window_minutes: 60 },
+  });
+  expect(saved.todos_v2_digest_window_minutes).toBe(60);
+  expect(getTodosV2State(manager)).toEqual({ prefs: saved, revision: "rev-43" });
 });

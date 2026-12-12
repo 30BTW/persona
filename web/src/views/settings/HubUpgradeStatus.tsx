@@ -1,19 +1,25 @@
 // Controlled Hub upgrade checks and attempt progress (tracking issue #19841).
 // Consumes the optional `status.upgrade` snapshot from the frozen `lib/hub-update.ts` contract.
 // Renders nothing when absent or empty so older Hubs and normal updates keep zero extra chrome.
+import { useState } from "react";
 import { formatNumber, t } from "../../i18n";
-import type {
-  HubUpgradeAffected,
-  HubUpgradeAttempt,
-  HubUpgradeCategory,
-  HubUpgradeCheck,
-  HubUpgradeCode,
-  HubUpgradeNextStep,
-  HubUpgradePhase,
-  HubUpgradeSeverity,
-  HubUpgradeStatus,
+import { ago } from "../../lib/format";
+import {
+  isClientCompatWarning,
+  isHardBlockedUpgrade,
+  sortAffectedClients,
+  type HubUpgradeAffected,
+  type HubUpgradeAttempt,
+  type HubUpgradeCategory,
+  type HubUpgradeCheck,
+  type HubUpgradeClient,
+  type HubUpgradeCode,
+  type HubUpgradeNextStep,
+  type HubUpgradePhase,
+  type HubUpgradeSeverity,
+  type HubUpgradeStatus,
 } from "../../lib/hub-update";
-import { cx, Spinner } from "../../ui/atoms";
+import { Button, cx, Dialog, Spinner } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { Pill } from "./SettingsParts";
 
@@ -172,9 +178,16 @@ function categoryRank(category: string): number {
   return index >= 0 ? index : CATEGORY_ORDER.length;
 }
 
-/** Whether the optional controlled upgrade snapshot has any finding or attempt to display. */
+/** Whether the optional controlled upgrade snapshot has any finding, risk, device detail or attempt to display. */
 export function hasHubUpgradeDisplay(upgrade?: HubUpgradeStatus): boolean {
-  return Boolean(upgrade && (upgrade.attempt || (upgrade.checks && upgrade.checks.length > 0)));
+  return Boolean(
+    upgrade && (
+      upgrade.attempt
+      || upgrade.risk
+      || (upgrade.checks && upgrade.checks.length > 0)
+      || (upgrade.affected_clients && upgrade.affected_clients.length > 0)
+    ),
+  );
 }
 
 /** Whether the Hub is fenced in recovery_blocked and cannot automatically roll back or apply updates. */
@@ -187,7 +200,8 @@ export function blockingUpgradeChecks(upgrade?: HubUpgradeStatus): HubUpgradeChe
   return (upgrade?.checks ?? []).filter((check) => check.severity === "blocking");
 }
 
-/** Localized explanation when the Update / Apply backup action is gated by the controlled upgrade state. */
+/** Localized explanation when the Update / Apply backup action is gated by the controlled upgrade state.
+ *  A client_compat_warning never disables manual updates; it triggers explicit confirmation instead. */
 export function hubUpgradeGateReason(
   upgrade?: HubUpgradeStatus,
   options?: { backupRestore?: boolean },
@@ -200,9 +214,13 @@ export function hubUpgradeGateReason(
     return t("settings-hubsettings.upgrade_gate_in_progress");
   }
   if (!options?.backupRestore) {
+    if (isClientCompatWarning(upgrade)) return undefined;
     const blocking = blockingUpgradeChecks(upgrade).length;
     if (blocking > 0) {
       return t("settings-hubsettings.upgrade_gate_blocking", { count: blocking });
+    }
+    if (isHardBlockedUpgrade(upgrade)) {
+      return t("settings-hubsettings.upgrade_gate_hard_block");
     }
   }
   return undefined;
@@ -454,10 +472,288 @@ function UpgradeChecksList({ groups }: { groups: readonly UpgradeCheckGroup[] })
   );
 }
 
+function platformDisplay(raw?: string): { label: string; icon: IconName } {
+  const key = (raw ?? "").trim().toLowerCase();
+  switch (key) {
+    case "ios":
+    case "ios-app":
+    case "ipados":
+      return { label: key === "ipados" ? "iPadOS" : "iOS", icon: "phone" };
+    case "macos":
+    case "mac":
+      return { label: "macOS", icon: "monitor" };
+    case "android":
+      return { label: "Android", icon: "phone" };
+    case "harmony":
+    case "harmonyos":
+      return { label: "HarmonyOS", icon: "phone" };
+    case "watchos":
+    case "watch":
+      return { label: "watchOS", icon: "watch" };
+    case "visionos":
+      return { label: "visionOS", icon: "monitor" };
+    case "web":
+      return { label: "Web", icon: "web" };
+    default:
+      return { label: raw?.trim() || t("settings-hubsettings.upgrade_client_unknown_platform"), icon: "phone" };
+  }
+}
+
+function clientVersionText(client: HubUpgradeClient): string {
+  const version = client.version?.trim();
+  const build = client.build?.trim();
+  if (version && build && !version.includes(build)) return `${version} (${build})`;
+  return version || (build ? `#${build}` : t("settings-hubsettings.unknown"));
+}
+
+function clientStatusText(client: HubUpgradeClient): string {
+  if (client.online) return t("settings-hubsettings.upgrade_client_online");
+  const seen = client.last_seen?.trim();
+  if (seen && !Number.isNaN(Date.parse(seen))) {
+    return t("settings-hubsettings.upgrade_client_offline_seen", { ago: ago(seen) });
+  }
+  return t("settings-hubsettings.upgrade_client_offline");
+}
+
+function AffectedClientRow({ client }: { client: HubUpgradeClient }) {
+  const platform = platformDisplay(client.platform);
+  const name = client.name?.trim() || platform.label;
+  const showPlatform = Boolean(client.name?.trim() && platform.label);
+  const version = clientVersionText(client);
+  const statusText = clientStatusText(client);
+  return (
+    <li
+      data-affected-client=""
+      data-client-online={client.online ? "true" : "false"}
+      data-client-collapsed={client.collapsed ? "true" : "false"}
+      className="flex flex-col gap-1.5 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span
+          aria-hidden="true"
+          className={cx(
+            "grid size-7 shrink-0 place-items-center rounded-control",
+            client.online ? "bg-green-tint text-green" : "bg-surface text-ink-3 shadow-hairline",
+          )}
+        >
+          <Icon name={platform.icon} size={14} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <span className="min-w-0 truncate text-label font-medium text-ink">{name}</span>
+            {showPlatform && <span className="shrink-0 text-submeta text-ink-3">· {platform.label}</span>}
+            {client.previously_incompatible && (
+              <Pill size="sm">{t("settings-hubsettings.upgrade_client_previously_incompatible")}</Pill>
+            )}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-submeta text-ink-2">
+            <span className="font-mono tabular-nums">{version}</span>
+          </div>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 pl-9 sm:pl-0">
+        <span
+          aria-hidden="true"
+          className={cx("size-1.5 shrink-0 rounded-full", client.online ? "bg-green" : "bg-ink-3/60")}
+        />
+        <span className={cx("text-submeta whitespace-nowrap", client.online ? "font-medium text-green" : "text-ink-3")}>
+          {statusText}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+/** Displays affected apps with online devices first and long-offline entries collapsed by default. */
+export function AffectedClientsList({
+  clients,
+  newlyCount,
+  previouslyCount,
+}: {
+  clients?: readonly HubUpgradeClient[];
+  newlyCount?: number;
+  previouslyCount?: number;
+}) {
+  const [showCollapsed, setShowCollapsed] = useState(false);
+  const { primary, collapsed } = sortAffectedClients(clients);
+  if (primary.length === 0 && collapsed.length === 0) {
+    const total = (newlyCount ?? 0) + (previouslyCount ?? 0);
+    if (total <= 0) return null;
+    return (
+      <p data-affected-clients-summary="" className="rounded-control bg-inset px-3 py-2 text-label leading-relaxed text-ink-2 shadow-hairline">
+        {t("settings-hubsettings.upgrade_clients_summary_count", { count: total })}
+      </p>
+    );
+  }
+  return (
+    <div data-affected-clients="" className="space-y-2">
+      {primary.length > 0 && (
+        <ul role="list" className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
+          {primary.map((client, index) => (
+            <AffectedClientRow key={`${client.name ?? ""}:${client.platform ?? ""}:${client.version ?? ""}:${index}`} client={client} />
+          ))}
+        </ul>
+      )}
+      {collapsed.length > 0 && (
+        <div data-affected-clients-collapsed="" className="space-y-1.5">
+          <button
+            type="button"
+            aria-expanded={showCollapsed}
+            onClick={() => setShowCollapsed((open) => !open)}
+            className="flex min-h-8 w-full items-center justify-between gap-2 rounded-control bg-inset px-3 py-1.5 text-left text-submeta font-medium text-ink-2 shadow-hairline transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none pointer-coarse:min-h-11"
+          >
+            <span className="min-w-0 break-words">
+              {t(showCollapsed ? "settings-hubsettings.upgrade_clients_hide_older" : "settings-hubsettings.upgrade_clients_show_older", {
+                count: collapsed.length,
+              })}
+            </span>
+            <Icon
+              name="chevron"
+              size={12}
+              className={cx("shrink-0 text-ink-3 transition-transform duration-150 motion-reduce:transition-none", showCollapsed && "rotate-180")}
+            />
+          </button>
+          {showCollapsed && (
+            <ul role="list" className="divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
+              {collapsed.map((client, index) => (
+                <AffectedClientRow key={`collapsed:${client.name ?? ""}:${client.platform ?? ""}:${client.version ?? ""}:${index}`} client={client} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ClientCompatWarningCard({ upgrade, autoPaused }: { upgrade: HubUpgradeStatus; autoPaused?: boolean }) {
+  const hasClients = Boolean(upgrade.affected_clients?.length);
+  const totalCount = (upgrade.newly_incompatible_count ?? 0) + (upgrade.previously_incompatible_count ?? 0);
+  return (
+    <div
+      role="status"
+      data-upgrade-client-warning=""
+      className="space-y-2.5 rounded-control bg-orange-tint px-3 py-2.5 text-ink"
+    >
+      <div className="flex items-start gap-2.5">
+        <Icon name="warning" size={15} className="mt-0.5 shrink-0 text-orange" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="min-w-0 text-meta font-semibold leading-snug break-words text-ink">
+              {t(autoPaused ? "settings-hubsettings.upgrade_auto_paused_title" : "settings-hubsettings.upgrade_client_warning_title")}
+            </span>
+            <Pill tone="orange" size="sm">
+              {t(autoPaused ? "settings-hubsettings.upgrade_auto_paused_badge" : "settings-hubsettings.upgrade_severity_warning")}
+            </Pill>
+          </div>
+          <p className="text-label leading-relaxed break-words text-ink-2">
+            {t(autoPaused ? "settings-hubsettings.upgrade_auto_paused_body" : "settings-hubsettings.upgrade_client_warning_body")}
+          </p>
+        </div>
+      </div>
+      {(hasClients || totalCount > 0) && (
+        <AffectedClientsList
+          clients={upgrade.affected_clients}
+          newlyCount={upgrade.newly_incompatible_count}
+          previouslyCount={upgrade.previously_incompatible_count}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Explicit confirmation dialog for client_compat_warning upgrades (never used for hard_block). */
+export function ClientCompatConfirmDialog({
+  open,
+  upgrade,
+  canConfirm,
+  loadingDetails,
+  starting,
+  notice,
+  onClose,
+  onRefresh,
+  onConfirm,
+}: {
+  open: boolean;
+  upgrade?: HubUpgradeStatus;
+  canConfirm: boolean;
+  loadingDetails?: boolean;
+  starting?: boolean;
+  notice?: string;
+  onClose: () => void;
+  onRefresh: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t("settings-hubsettings.upgrade_confirm_clients_title")}
+      width={480}
+      footer={
+        <>
+          <Button tone="secondary" className="whitespace-nowrap pointer-coarse:min-h-11" disabled={starting} onClick={onClose}>
+            {t("settings-hubsettings.upgrade_confirm_update_apps_first")}
+          </Button>
+          <Button
+            tone="danger"
+            className="whitespace-nowrap pointer-coarse:min-h-11"
+            busy={starting}
+            disabled={starting || loadingDetails || !canConfirm}
+            onClick={onConfirm}
+          >
+            {t("settings-hubsettings.upgrade_confirm_proceed")}
+          </Button>
+        </>
+      }
+    >
+      <div data-upgrade-client-confirm="" className="space-y-3">
+        <div className="flex items-start gap-2.5 rounded-control bg-orange-tint px-3 py-2.5">
+          <Icon name="warning" size={15} className="mt-0.5 shrink-0 text-orange" />
+          <p className="min-w-0 flex-1 text-label leading-relaxed break-words text-ink-2">
+            {t("settings-hubsettings.upgrade_confirm_clients_lead")}
+          </p>
+        </div>
+        {notice && (
+          <p role="alert" data-upgrade-confirm-notice="" className="rounded-control bg-danger-wash px-3 py-2 text-label leading-snug break-words text-ink">
+            {notice}
+          </p>
+        )}
+        {loadingDetails ? (
+          <div role="status" className="flex items-center gap-2 rounded-control bg-inset px-3 py-3 text-label text-ink-2 shadow-hairline">
+            <Spinner />
+            <span>{t("settings-hubsettings.upgrade_confirm_loading_details")}</span>
+          </div>
+        ) : (
+          <AffectedClientsList
+            clients={upgrade?.affected_clients}
+            newlyCount={upgrade?.newly_incompatible_count}
+            previouslyCount={upgrade?.previously_incompatible_count}
+          />
+        )}
+        {!loadingDetails && !canConfirm && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-inset px-3 py-2 shadow-hairline">
+            <span className="min-w-0 flex-1 text-submeta leading-snug text-ink-2">
+              {t("settings-hubsettings.upgrade_confirm_token_missing")}
+            </span>
+            <Button tone="quiet" size="sm" icon="retry" className="whitespace-nowrap pointer-coarse:min-h-11" onClick={onRefresh}>
+              {t("settings-hubsettings.retry")}
+            </Button>
+          </div>
+        )}
+        <p className="text-label leading-relaxed break-words text-ink-3">
+          {t("settings-hubsettings.upgrade_confirm_clients_consequence")}
+        </p>
+      </div>
+    </Dialog>
+  );
+}
+
 /** Controlled upgrade status section inside Settings › Hub › Update. Returns null when there is nothing to show. */
-export function HubUpgradeStatusPanel({ upgrade }: { upgrade?: HubUpgradeStatus }) {
+export function HubUpgradeStatusPanel({ upgrade, autoPaused }: { upgrade?: HubUpgradeStatus; autoPaused?: boolean }) {
   if (!hasHubUpgradeDisplay(upgrade)) return null;
   const groups = groupUpgradeChecks(upgrade?.checks);
+  const showClientWarning = !upgrade?.attempt && isClientCompatWarning(upgrade);
   return (
     <section
       aria-label={t("settings-hubsettings.upgrade_status_region")}
@@ -465,6 +761,7 @@ export function HubUpgradeStatusPanel({ upgrade }: { upgrade?: HubUpgradeStatus 
       className="space-y-3 px-4 py-3"
     >
       {upgrade?.attempt && <UpgradeAttemptCard attempt={upgrade.attempt} />}
+      {showClientWarning && upgrade && <ClientCompatWarningCard upgrade={upgrade} autoPaused={autoPaused} />}
       {groups.length > 0 && <UpgradeChecksList groups={groups} />}
     </section>
   );

@@ -1,7 +1,7 @@
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { navigate } from "../../lib/router";
-import { dismissHubNotice, hubNoticeKey, hubNoticeText, hubNoticeTitle, setHubUpdateSettings, startHubUpdate, type HubNotice, type HubUpdateStatus } from "../../lib/hub-update";
+import { dismissHubNotice, extractConflictUpdateStatus, hubNoticeKey, hubNoticeText, hubNoticeTitle, setHubUpdateSettings, startHubUpdate, type HubNotice, type HubUpdateStatus } from "../../lib/hub-update";
 import { Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
@@ -11,18 +11,24 @@ export default function HubNoticeView({ notice, onNavigate, onStatus, onDismiss 
   onStatus: (status: HubUpdateStatus) => void;
   onDismiss: (dismissed: string[]) => void;
 }) {
-  async function update(request: Promise<HubUpdateStatus>) {
-    try {
-      onStatus(await request);
-    } catch (error) {
-      toast(errorText(error), "error");
-    }
-  }
   function open() {
     navigate("/settings?tab=hub");
     onNavigate?.();
   }
-  const warn = notice.kind === "rolled_back";
+  async function update(request: Promise<HubUpdateStatus>) {
+    try {
+      onStatus(await request);
+    } catch (error) {
+      const conflict = extractConflictUpdateStatus(error);
+      if (conflict) {
+        onStatus(conflict);
+        open();
+        return;
+      }
+      toast(errorText(error), "error");
+    }
+  }
+  const warn = notice.kind === "rolled_back" || notice.kind === "client_compat_paused";
   const key = hubNoticeKey(notice);
   const title = hubNoticeTitle(notice);
   const action = "inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-control px-1.5 text-label font-medium text-accent-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-2";
@@ -50,6 +56,9 @@ export default function HubNoticeView({ notice, onNavigate, onStatus, onDismiss 
           <button type="button" data-testid="hub-notice-auto-off" onClick={() => void update(setHubUpdateSettings({ auto: false }))} className={action}>{t("lib-hub-update.notice_turn_off")}</button>
           <button type="button" data-testid="hub-notice-seen" onClick={() => void update(setHubUpdateSettings({ auto_notice_seen: true }))} className={action}>{t("lib-hub-update.notice_got_it")}</button>
         </>
+      )}
+      {notice.kind === "client_compat_paused" && (
+        <button type="button" data-testid="hub-notice-review" onClick={open} className={action}>{t("lib-hub-update.notice_review")}</button>
       )}
       {notice.kind === "available" && (
         <button type="button" data-testid="hub-notice-update" onClick={() => void update(startHubUpdate(false))} className={action}>{t("lib-hub-update.notice_update")}</button>

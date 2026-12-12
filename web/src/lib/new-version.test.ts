@@ -2,7 +2,11 @@
 // An open page picks up a new web build (#4331): the shell's entry script tells the build; the page reloads by itself
 // only when nothing would be lost, else it says so once and reloads at the next quiet moment.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECK_GAP_MS, hasDraft, hasOverlay, holdReload, isNewBuild, KEEP_SHELL_MESSAGE, mayReload, newVersionChecker, PREPARE_MAX_MS, prepareShell, QUIET_MS, reloadHeld, runningEntry, shellEntry, shellFingerprint, type Calm } from "./new-version";
+import {
+  appTooOldCoordinator, CHECK_GAP_MS, hasDraft, hasOverlay, hasVerifiedSavedDraft, holdReload, isNewBuild,
+  KEEP_SHELL_MESSAGE, mayReload, newVersionChecker, PREPARE_MAX_MS, prepareShell, QUIET_MS, reloadHeld,
+  runningEntry, shellEntry, shellFingerprint, type Calm,
+} from "./new-version";
 import { KEEP_SHELL_MESSAGE as WORKER_KEEP_SHELL_MESSAGE } from "./sw-shell";
 
 const shell = (entry: string, css = "styles-CCCC.css") =>
@@ -301,5 +305,85 @@ describe("holding the reload", () => {
     expect(reloadHeld()).toBe("a");
     a();
     expect(reloadHeld()).toBeUndefined();
+  });
+});
+
+describe("old-tab app_too_old draft protection", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  function fakeStorage(entries: Record<string, string>) {
+    const map = new Map(Object.entries(entries));
+    return {
+      get length() { return map.size; },
+      key: (i: number) => [...map.keys()][i] ?? null,
+      getItem: (k: string) => map.get(k) ?? null,
+    };
+  }
+
+  it("promises a saved draft only when every non-empty editable field is verified in persistent draft storage", () => {
+    document.body.innerHTML = '<textarea id="composer">unsent reply</textarea>';
+    expect(hasVerifiedSavedDraft(document, null)).toBe(false);
+    expect(hasVerifiedSavedDraft(document, fakeStorage({ "other.key": "unsent reply" }))).toBe(false);
+    expect(hasVerifiedSavedDraft(document, fakeStorage({ "persona.draft:assistant": "different text" }))).toBe(false);
+    expect(hasVerifiedSavedDraft(document, fakeStorage({ "persona.draft:assistant": "unsent reply" }))).toBe(true);
+
+    // A second unpersisted text field prevents claiming all unsent text is saved.
+    document.body.innerHTML = '<textarea id="composer">unsent reply</textarea><input type="text" value="unsaved note">';
+    expect(hasVerifiedSavedDraft(document, fakeStorage({ "persona.draft:assistant": "unsent reply" }))).toBe(false);
+    expect(hasVerifiedSavedDraft(document, fakeStorage({
+      "persona.draft:assistant": "unsent reply",
+      "draft:notes": "unsaved note",
+    }))).toBe(true);
+  });
+
+  it("reuses mayReload() so active editors, drafts, overlays, and holds are never force-reloaded", () => {
+    const log: string[] = [];
+    let calm: Calm = { hidden: false, draft: true, overlay: false, quietMs: 0 };
+    let saved = true;
+    let reloadNow: (() => void) | undefined;
+    const coord = appTooOldCoordinator({
+      calm: () => calm,
+      draftSaved: () => saved,
+      reload: () => log.push("reload"),
+      notify: (reload, info) => {
+        reloadNow = reload;
+        log.push(`notify:saved=${info.draftSaved}:held=${info.held ?? ""}`);
+      },
+    });
+
+    coord.trigger();
+    coord.tick();
+    expect(log).toEqual(["notify:saved=true:held="]);
+
+    // Clearing the draft while still active still waits for quietMs >= QUIET_MS.
+    calm = { ...calm, draft: false, quietMs: QUIET_MS - 1 };
+    coord.tick();
+    expect(log).toEqual(["notify:saved=true:held="]);
+
+    // Once quiet and clear, reloads automatically once.
+    calm = { ...calm, quietMs: QUIET_MS };
+    coord.tick();
+    coord.tick();
+    expect(log).toEqual(["notify:saved=true:held=", "reload"]);
+
+    // Explicit click on a held/unverified draft reloads immediately when the user chooses.
+    const log2: string[] = [];
+    saved = false;
+    calm = { hidden: false, draft: true, overlay: false, quietMs: 0, held: "Recording in progress" };
+    const coord2 = appTooOldCoordinator({
+      calm: () => calm,
+      draftSaved: () => saved,
+      reload: () => log2.push("reload"),
+      notify: (reload, info) => {
+        reloadNow = reload;
+        log2.push(`notify:saved=${info.draftSaved}:held=${info.held ?? ""}`);
+      },
+    });
+    coord2.trigger();
+    expect(log2).toEqual(["notify:saved=false:held=Recording in progress"]);
+    reloadNow?.();
+    expect(log2).toEqual(["notify:saved=false:held=Recording in progress", "reload"]);
   });
 });

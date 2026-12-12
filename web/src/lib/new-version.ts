@@ -15,6 +15,8 @@
 // the page never reloads by itself; the toast says why (the holder's words) and the reload comes once the last hold goes
 // and the page is quiet.
 import { BASE } from "./base";
+import { clientCompatRefusal, onClientCompatRefusal, type ClientCompatRefusal } from "./api";
+import { reloadClearingShell } from "./chunk-recovery";
 import { onHello } from "./store";
 
 /** How long the page has to be left alone before it reloads by itself. */
@@ -82,12 +84,51 @@ const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-mod
 /** Whether `doc` has a draft: a text field with something in it (an empty one with the focus, such as the composer
  *  a chat focuses by itself, is none; typing keeps the page from being quiet anyway). */
 export function hasDraft(doc: Document): boolean {
+  return editableDraftValues(doc).length > 0;
+}
+
+function editableDraftValues(doc: Document): string[] {
+  const values: string[] = [];
   for (const el of doc.querySelectorAll<HTMLElement>(EDITABLE)) {
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-      if (!el.disabled && !el.readOnly && el.value.trim() !== "") return true;
-    } else if ((el.textContent ?? "").trim() !== "") return true;
+      if (!el.disabled && !el.readOnly && el.value.trim() !== "") values.push(el.value.trim());
+    } else {
+      const text = (el.textContent ?? "").trim();
+      if (text !== "") values.push(text);
+    }
   }
-  return false;
+  return values;
+}
+
+/** True only when the page has unsent text AND every non-empty editable field's text is verified in persistent draft storage. */
+export function hasVerifiedSavedDraft(
+  doc: Document,
+  storage?: Pick<Storage, "length" | "key" | "getItem"> | null,
+): boolean {
+  const values = editableDraftValues(doc);
+  if (values.length === 0) return false;
+  let store = storage;
+  if (store === undefined) {
+    try {
+      store = typeof localStorage === "undefined" ? null : localStorage;
+    } catch {
+      store = null;
+    }
+  }
+  if (!store) return false;
+  const saved: string[] = [];
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (!key || !/(?:^|[.:])draft:/.test(key)) continue;
+      const val = store.getItem(key)?.trim();
+      if (val) saved.push(val);
+    }
+  } catch {
+    return false;
+  }
+  if (saved.length === 0) return false;
+  return values.every((value) => saved.some((stored) => stored === value || stored.includes(value)));
 }
 
 export function hasOverlay(doc: Document): boolean {
@@ -274,4 +315,82 @@ export function startNewVersion(notify: (reloadNow: () => void, held?: string) =
   const checker = begin(notify);
   // a hub that came back (a restart, a deploy) is asked at once
   if (checker) onHello(() => void checker.check(true));
+}
+
+export interface AppTooOldDeps {
+  calm: () => Calm;
+  draftSaved: () => boolean;
+  reload: () => void;
+  notify: (reloadNow: () => void, info: { draftSaved: boolean; held?: string }) => void;
+}
+
+/** Coordinates an open tab after the Hub rejects it with app_too_old: reuses mayReload() so active editors,
+ *  drafts, open dialogs, and live holds are never force-reloaded, and promises saved drafts only when verified. */
+export function appTooOldCoordinator(deps: AppTooOldDeps) {
+  let active = false;
+  let told = false;
+  let gone = false;
+  const reloadNow = () => {
+    if (gone) return;
+    gone = true;
+    deps.reload();
+  };
+  const tick = () => {
+    if (!active || gone) return;
+    const calm = deps.calm();
+    if (mayReload(calm)) {
+      reloadNow();
+      return;
+    }
+    if (!told) {
+      told = true;
+      deps.notify(reloadNow, { draftSaved: calm.draft && deps.draftSaved(), held: calm.held });
+    }
+  };
+  const trigger = () => {
+    if (active || gone) return;
+    active = true;
+    tick();
+  };
+  return { trigger, tick, active: () => active };
+}
+
+/** Watches runtime compatibility refusals (WS or HTTP 409 app_too_old / hub_too_old) in both dev and prod builds. */
+export function startCompatGuard(handlers: {
+  onAppTooOld: (reloadNow: () => void, info: { draftSaved: boolean; held?: string }) => void;
+  onHubTooOld?: (reloadNow: () => void, refusal: ClientCompatRefusal) => void;
+}): () => void {
+  if (typeof document === "undefined") return () => {};
+  quietMs();
+  const reload = () => reloadClearingShell();
+  const coordinator = appTooOldCoordinator({
+    calm: pageCalm,
+    draftSaved: () => hasVerifiedSavedDraft(document),
+    reload,
+    notify: handlers.onAppTooOld,
+  });
+  let toldHubTooOld = false;
+  const handle = (refusal: ClientCompatRefusal) => {
+    if (refusal.code === "app_too_old") {
+      coordinator.trigger();
+    } else if (refusal.code === "hub_too_old" && !toldHubTooOld) {
+      toldHubTooOld = true;
+      handlers.onHubTooOld?.(reload, refusal);
+    }
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === "hidden") coordinator.tick();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  const interval = setInterval(() => {
+    if (coordinator.active()) coordinator.tick();
+  }, WAIT_TICK_MS);
+  const off = onClientCompatRefusal(handle);
+  const current = clientCompatRefusal();
+  if (current) handle(current);
+  return () => {
+    off();
+    document.removeEventListener("visibilitychange", onVisibility);
+    clearInterval(interval);
+  };
 }

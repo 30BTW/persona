@@ -68,11 +68,18 @@ export interface EventCursor {
 
 export const NO_CURSOR: EventCursor = { stream: "", seq: 0 };
 
-/** The WebSocket's query: where to resume from once a hello gave a stream, plus capability features (auth travels in Sec-WebSocket-Protocol). */
-export function wsQuery(c: EventCursor, features: string[] = []): string {
+export interface WsCompatQuery {
+  clientProtocol?: number;
+  minHubProtocol?: number;
+}
+
+/** The WebSocket's query: where to resume from once a hello gave a stream, plus capability features and protocol admission values (auth travels in Sec-WebSocket-Protocol). */
+export function wsQuery(c: EventCursor, features: string[] = [], compat?: WsCompatQuery): string {
   const parts: string[] = [];
   if (c.stream) parts.push(`event_stream=${encodeURIComponent(c.stream)}`, `event_seq=${c.seq}`);
   if (features.length) parts.push(`features=${features.map(encodeURIComponent).join(",")}`);
+  if (compat?.clientProtocol && compat.clientProtocol > 0) parts.push(`client_protocol=${compat.clientProtocol}`);
+  if (compat?.minHubProtocol && compat.minHubProtocol > 0) parts.push(`min_hub_protocol=${compat.minHubProtocol}`);
   return parts.join("&");
 }
 

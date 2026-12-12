@@ -6,7 +6,7 @@ import { conversationDeleted, conversationKeyDeleted, onConversationDeleted } fr
 // those that fails comes here (keepFailed), so its words stay in the chat and not in the box, as in the apps (#1122).
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
-import { api, ApiError, credentialOwner, errorText, getToken, sessionPath } from "./api";
+import { api, ApiError, credentialOwner, errorText, getToken, isWriteBlockedByCompat, sessionPath } from "./api";
 import { pickedLauncher, pickedModel, conversationKey } from "./assistant-chat";
 import { showLauncherNote, startConversation } from "./assistant-start";
 import { removeStoredValue, storedValue, storeValue } from "./compatibility";
@@ -681,7 +681,7 @@ export function startOutboxRechecks(): () => void {
     timer = setTimeout(() => {
       const includeChecked = scanAll;
       scanAll = false;
-      if (!getToken() || navigator.onLine === false) return;
+      if (!getToken() || navigator.onLine === false || isWriteBlockedByCompat()) return;
       const owner = credentialOwner();
       for (const [key, entries] of Object.entries(getState().outbox)) {
         const split = key.indexOf("/");
@@ -749,6 +749,7 @@ export function waitsForCompaction(e: Pick<OutboxEntry, "state" | "code" | "inDo
 
 /** Sends again every message of this conversation that waits for its compaction (waitsForCompaction). */
 export function retryCompactionWaiters(mid: string, sid: string): void {
+  if (isWriteBlockedByCompat()) return;
   for (const e of list(outboxKey(mid, sid))) if (waitsForCompaction(e)) void retryOutbox(mid, sid, e.id);
 }
 

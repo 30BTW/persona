@@ -61,6 +61,13 @@ describe("event cursor", () => {
     // The session list comes as deltas, not the whole list every half second.
     expect(wsQuery({ stream: "s1", seq: 42 }, ["sessions_delta"])).toBe("event_stream=s1&event_seq=42&features=sessions_delta");
     expect(wsQuery(NO_CURSOR, [])).toBe("");
+    // Browser WebSocket handshakes declare protocol compatibility via query params alongside features.
+    expect(wsQuery(NO_CURSOR, ["sessions_delta"], { clientProtocol: 1, minHubProtocol: 1 })).toBe(
+      "features=sessions_delta&client_protocol=1&min_hub_protocol=1",
+    );
+    expect(wsQuery({ stream: "s1", seq: 42 }, ["sessions_delta"], { clientProtocol: 1, minHubProtocol: 1 })).toBe(
+      "event_stream=s1&event_seq=42&features=sessions_delta&client_protocol=1&min_hub_protocol=1",
+    );
   });
 
   it("follows numbered broadcasts, ignores the rest and older numbers", () => {

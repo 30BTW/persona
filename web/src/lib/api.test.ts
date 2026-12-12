@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../i18n";
-import { api, apiBlob, ApiError, CLIENT_FEATURES, errorText, isTransient } from "./api";
+import {
+  api, apiBlob, ApiError, CLIENT_FEATURES, CLIENT_PROTOCOL, clientCompatRefusal, errorText, isTransient,
+  isWriteBlockedByCompat, MIN_HUB_PROTOCOL, resetClientCompatRefusal,
+} from "./api";
 import { isOfflineError } from "./feedback";
 import { sessionLoadError } from "./session-link";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  resetClientCompatRefusal();
+  vi.unstubAllGlobals();
+});
 
 describe("readable hub errors", () => {
   it("keeps the original CLI failure identifier visible with its readable reason", () => {
@@ -109,6 +115,57 @@ describe("readable hub errors", () => {
     expect(new Headers(fetch.mock.calls[0][1].headers).get("X-Persona-Features")).toContain("tool_views");
     await api("/sessions/m/s/messages", { token: "test-token", headers: { "X-Persona-Features": "agent_message_hold" } });
     expect(new Headers(fetch.mock.calls[1][1].headers).get("X-Persona-Features")).toBe("agent_message_hold");
+    expect(new Headers(fetch.mock.calls[0][1].headers).get("X-Persona-Client-Protocol")).toBe(String(CLIENT_PROTOCOL));
+    expect(new Headers(fetch.mock.calls[0][1].headers).get("X-Persona-Min-Hub-Protocol")).toBe(String(MIN_HUB_PROTOCOL));
+    expect(CLIENT_PROTOCOL).toBe(1);
+    expect(MIN_HUB_PROTOCOL).toBe(1);
+  });
+
+  it("latches HTTP 409 app_too_old, stops subsequent non-GET business writes, and preserves recovery and auth escape routes", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: "app_too_old",
+        error: "Hub updated. Reload this page to continue.",
+        hub_protocol: 2,
+        min_client_protocol: 2,
+      }), { status: 409 }))
+      .mockImplementation(() => Promise.resolve(new Response("{}", { status: 200 })));
+    vi.stubGlobal("fetch", fetcher);
+
+    const refusalErr = await api("/todos", { method: "POST", json: { title: "hello" }, token: "test-token" }).catch((e: unknown) => e);
+    expect(refusalErr).toBeInstanceOf(ApiError);
+    expect((refusalErr as ApiError).code).toBe("app_too_old");
+    expect(errorText(refusalErr)).toBe(t("app.hub_updated_refresh"));
+    expect(isWriteBlockedByCompat()).toBe(true);
+    expect(clientCompatRefusal()).toMatchObject({ code: "app_too_old", message: "Hub updated. Reload this page to continue." });
+
+    // New business writes fail locally without touching the network.
+    const blocked = await api("/sessions/m/s/messages", { method: "POST", json: { text: "draft" }, token: "test-token" }).catch((e: unknown) => e);
+    expect(blocked).toBeInstanceOf(ApiError);
+    expect((blocked as ApiError).status).toBe(409);
+    expect((blocked as ApiError).code).toBe("app_too_old");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    // Escape-hatch recovery and auth routes remain reachable while writes are blocked.
+    await api("/hub/recovery/bundles/abc/inspect", { method: "POST", json: {}, token: "test-token" });
+    await api("/hub/recovery/bundles/abc/verify", { method: "POST", json: {}, token: "test-token" });
+    await api("/hub/update/backups/snap-1/apply", { method: "POST", json: {}, token: "test-token" });
+    await api("/auth/tokens", { method: "POST", json: {}, token: "test-token" });
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+
+  it("latches HTTP 409 hub_too_old with a readable message without blocking unrelated writes as app_too_old", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: "hub_too_old",
+      error: "This Persona server is older than this page requires.",
+      hub_protocol: 1,
+    }), { status: 409 })));
+    const err = await api("/assistant", { token: "test-token" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).code).toBe("hub_too_old");
+    expect(errorText(err)).toBe("This Persona server is older than this page requires.");
+    expect(clientCompatRefusal()).toMatchObject({ code: "hub_too_old", message: "This Persona server is older than this page requires." });
+    expect(isWriteBlockedByCompat()).toBe(false);
   });
 
   it("adds an explicit query without changing the route used for routing and reports", async () => {

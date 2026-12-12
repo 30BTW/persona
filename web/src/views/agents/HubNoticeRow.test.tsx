@@ -55,4 +55,11 @@ describe("the hub line", () => {
     const autoHtml = draw({ kind: "auto_on" });
     for (const b of autoHtml.match(/<button [^>]*data-testid="hub-notice-(auto-off|seen)"[^>]*>/g)!) expect(b).toContain("whitespace-nowrap");
   });
+  it("shows a single-line Review button and dismiss button when auto-update is paused for incompatible clients", () => {
+    const html = draw({ kind: "client_compat_paused", version: "v2", build: 2, count: 2, candidateId: "c1" });
+    expect(ids(html)).toEqual(["hub-notice-review", "hub-notice-dismiss"]);
+    expect(html).toContain("自动更新已暂停 · 2 台设备需更新 App");
+    expect(html).toContain("flex-nowrap");
+    expect(html.match(/<button [^>]*data-testid="hub-notice-review"[^>]*>/)?.[0]).toContain("whitespace-nowrap");
+  });
 });

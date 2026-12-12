@@ -130,4 +130,28 @@ describe("Direction detail", () => {
     const summary = host.querySelector('[data-testid="direction-detail-todos-summary"]')!;
     expect([...summary.querySelectorAll("li")].map((row) => row.textContent)).toEqual([active.title]);
   });
+
+  it("renders all projected direction tasks when the assistant profile omits todos_v2", async () => {
+    const tasks = Array.from({ length: 6 }, (_, index) => ({
+      id: `projected-no-flag-${index}`,
+      title: `Projected task ${index + 1}`,
+      state: "planned",
+    }));
+    const read = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((path, init) => {
+      if (path === DIRECTION_TREE_PATH) {
+        return Promise.resolve({ directions: [{ id: "dir_core", name: "Core Platform", counts: { needs_you: 0 }, tasks }] });
+      }
+      return read(path, init);
+    });
+    seed({ todos: [], assistant: { machine_id: "m1", main: "main", conversations: [] } });
+
+    await act(async () => root.render(<DirectionDetail id="dir_core" />));
+    await flush();
+
+    const summary = host.querySelector('[data-testid="direction-detail-todos-summary"]')!;
+    expect([...summary.querySelectorAll("li > button > span:first-child")].map((row) => row.textContent)).toEqual(
+      tasks.map((task) => task.title),
+    );
+  });
 });

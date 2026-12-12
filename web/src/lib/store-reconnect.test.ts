@@ -1,7 +1,8 @@
 // The socket's side of #1574: a drop is invisible inside the grace, a restart retries at once, and a resumed hello
 // refetches nothing while an ordinary one refreshes everything as before.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appSocketReady, syncConversationFeatures, applyMachine, checkSocket, connect, disconnect, getState, onAppSocket, onHello, onPrivateUIStream, onHubEvent, reconnectNow, refresh, refreshAssistant, refreshTodos, reset } from "./store";
+import { appSocketReady, syncConversationFeatures, applyMachine, checkSocket, connect, disconnect, getState, onAppSocket, onHello, onPrivateUIStream, onHubEvent, reconnectNow, refresh, refreshAssistant, refreshTodos, reset, send } from "./store";
+import { clientCompatRefusal, isWriteBlockedByCompat } from "./api";
 import { offlineNow } from "./feedback";
 import { liveEntry, resetLive } from "./live";
 import { messageFeedback } from "./message-send";
@@ -207,12 +208,12 @@ describe("reconnecting", () => {
   });
   it("first connect sends no resume point; reconnects resume from the last broadcast seen", () => {
     const s = online();
-    expect(s.url).toBe("ws://hub/api/v1/ws?features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors"); // the session list comes as deltas; status lines are pushed
+    expect(s.url).toBe("ws://hub/api/v1/ws?features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors&client_protocol=1&min_hub_protocol=1"); // the session list comes as deltas; status lines are pushed
     s.push({ type: "todos", event_seq: 6 });
     s.push({ type: "items", machine_id: "m", session_id: "x", items: [] });
     s.drop();
     vi.advanceTimersByTime(600);
-    expect(last().url).toBe("ws://hub/api/v1/ws?event_stream=s1&event_seq=6&features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors");
+    expect(last().url).toBe("ws://hub/api/v1/ws?event_stream=s1&event_seq=6&features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors&client_protocol=1&min_hub_protocol=1");
   });
 
   it("an ordinary drop stays invisible for 8 s, then shows as before", () => {
@@ -1042,4 +1043,92 @@ it("recovers live conversation features after hello and ignores older rosters or
   disconnect();
   syncConversationFeatures(getState().features, live);
   expect(getState().features).toEqual(["assistant_model_pick"]);
+});
+
+describe("protocol reporting, runtime admission, and N-1 decoding", () => {
+  it("declares client_protocol and min_hub_protocol on the WebSocket URL and in client_hello", () => {
+    connect();
+    const s = last();
+    expect(s.url).toContain("client_protocol=1");
+    expect(s.url).toContain("min_hub_protocol=1");
+
+    s.open();
+    const frames = s.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+    const hello = frames.find((f) => f.type === "client_hello");
+    expect(hello).toMatchObject({
+      type: "client_hello",
+      client_protocol: 1,
+      min_hub_protocol: 1,
+    });
+  });
+
+  it("tolerates an N-1 protocol-1 Hub hello omitting min_client_protocol and records newer hello fields", () => {
+    const s = online();
+    expect(getState().hubProtocol).toBe(0);
+    expect(getState().minClientProtocol).toBe(0);
+    expect(getState().compatIssue).toBeNull();
+    expect(isWriteBlockedByCompat()).toBe(false);
+
+    s.push({ type: "hello", server_version: "v2", protocol: 1, min_client_protocol: 1, min_app_build: 100 });
+    expect(getState().hubProtocol).toBe(1);
+    expect(getState().minClientProtocol).toBe(1);
+    expect(getState().minAppBuild).toBe(100);
+    expect(getState().compatIssue).toBeNull();
+  });
+
+  it("latches app_too_old on 6-field rejection hello + error + close 1008, skips refreshOnHello, stops reconnects, and blocks sends", () => {
+    connect();
+    const s = last();
+    s.open();
+    fetcher.mockClear();
+
+    // Server sends 6-field rejection hello, error frame, then closes with 1008 app_too_old.
+    s.push({
+      type: "hello",
+      server_version: "v3.0.0",
+      protocol: 2,
+      min_client_protocol: 2,
+      min_app_build: 500,
+    });
+    expect(appSocketReady()).toBe(false);
+    expect(getState().compatIssue).toMatchObject({ code: "app_too_old" });
+    expect(getState().hubProtocol).toBe(2);
+    expect(getState().minClientProtocol).toBe(2);
+    expect(getState().minAppBuild).toBe(500);
+    expect(isWriteBlockedByCompat()).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+
+    s.push({ type: "error", code: "app_too_old", error: "Hub requires protocol 2" });
+    expect(clientCompatRefusal()).toMatchObject({ code: "app_too_old", message: "Hub requires protocol 2" });
+
+    // Outgoing WS writes are dropped while blocked by app_too_old.
+    const sentBefore = s.sent.length;
+    send({ type: "subscribe", session_id: "s1" });
+    expect(s.sent.length).toBe(sentBefore);
+
+    // Close 1008 with reason app_too_old does NOT schedule reconnects or credential probes.
+    s.readyState = 3;
+    (s.onclose as ((ev: { code: number; reason?: string }) => void) | null)?.({ code: 1008, reason: "app_too_old" });
+    const countAfterClose = FakeSocket.all.length;
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all.length).toBe(countAfterClose);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("handles hub_too_old error frame and close 1008 without reconnecting", () => {
+    connect();
+    const s = last();
+    s.open();
+    fetcher.mockClear();
+
+    s.push({ type: "error", code: "hub_too_old", error: "Server protocol is too old" });
+    expect(getState().compatIssue).toMatchObject({ code: "hub_too_old", message: "Server protocol is too old" });
+    expect(clientCompatRefusal()).toMatchObject({ code: "hub_too_old", message: "Server protocol is too old" });
+
+    s.readyState = 3;
+    (s.onclose as ((ev: { code: number; reason?: string }) => void) | null)?.({ code: 1008, reason: "hub_too_old" });
+    const countAfterClose = FakeSocket.all.length;
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all.length).toBe(countAfterClose);
+  });
 });

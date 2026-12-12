@@ -15,7 +15,6 @@ import type {
 
 export type AssistantAttentionSettings = {
   manager?: string;
-  todos_v2?: boolean;
 } & TodosV2AttentionPrefs & TodoReadMetadata;
 
 export const TODOS_V2_AUTO_SEEN_OPTIONS: readonly TodosV2AutoSeen[] = ["off", "subtasks", "all_autonomous"];
@@ -83,7 +82,6 @@ export function resolveTodosV2AttentionPrefs(raw?: TodosV2AttentionPrefs | null)
 }
 
 export interface TodosV2ManagerSnapshot {
-  enabled: boolean;
   prefs: ResolvedTodosV2AttentionPrefs;
   revision?: string;
 }
@@ -98,8 +96,7 @@ onCredentialChange(() => {
 });
 
 function sameSnapshot(a: TodosV2ManagerSnapshot, b: TodosV2ManagerSnapshot): boolean {
-  return a.enabled === b.enabled
-    && a.revision === b.revision
+  return a.revision === b.revision
     && a.prefs.todos_v2_auto_seen === b.prefs.todos_v2_auto_seen
     && a.prefs.todos_v2_pending_review_sla_hours === b.prefs.todos_v2_pending_review_sla_hours
     && a.prefs.todos_v2_can_wait_sla_hours === b.prefs.todos_v2_can_wait_sla_hours
@@ -108,12 +105,11 @@ function sameSnapshot(a: TodosV2ManagerSnapshot, b: TodosV2ManagerSnapshot): boo
     && a.prefs.todos_v2_digest_window_minutes === b.prefs.todos_v2_digest_window_minutes;
 }
 
-/** The Labs switch and the attention form both receive snapshots of the same Manager settings. */
+/** Caches the Manager's six task attention preferences and settings revision. */
 export function recordTodosV2State(manager: string, state: AssistantAttentionSettings, mergePrev = false): TodosV2ManagerSnapshot {
   const prev = stateByManager.get(manager);
   const next: TodosV2ManagerSnapshot = {
     ...(state.settings_revision && { revision: state.settings_revision }),
-    enabled: typeof state.todos_v2 === "boolean" ? state.todos_v2 : prev?.enabled ?? false,
     prefs: resolveTodosV2AttentionPrefs(mergePrev && prev ? { ...prev.prefs, ...state } : state),
   };
   if (prev && sameSnapshot(prev, next)) return prev;

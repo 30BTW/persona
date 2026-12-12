@@ -3,6 +3,12 @@
  *  only to requests matching a connection that declared them (docs/protocol/protocol.md "MCP elicitation"). */
 export const CLIENT_PLATFORM = "web";
 export const CLIENT_VERSION = "1";
+/** Client compatibility contract declared on HTTP headers, WebSocket query params and client_hello.
+ *  MIN_HUB_PROTOCOL stays 1 so N-1 protocol-1 Hubs remain supported. */
+export const CLIENT_PROTOCOL = 1;
+export const MIN_HUB_PROTOCOL = 1;
+export const CLIENT_PROTOCOL_HEADER = "X-Persona-Client-Protocol";
+export const MIN_HUB_PROTOCOL_HEADER = "X-Persona-Min-Hub-Protocol";
 export const CLIENT_HEADERS = ["X-Persona-Client", "X-Jarvis-Client"] as const;
 export const UI_PLACEMENTS_FEATURE = "ui_placements_v1";
 

@@ -119,6 +119,8 @@ export function ConnectionPill({ deps }: { deps?: ConnectionPillDeps } = {}) {
 function DefaultStoreConnectionPill({ deps }: { deps?: ConnectionPillDeps }) {
   const conn = useStore((s) => s.conn);
   const link = useStore((s) => s.link);
+  const compatIssue = useStore((s) => s.compatIssue);
+  if (compatIssue) return null;
   return <ConnectionPillBody conn={conn} link={link} deps={deps} />;
 }
 

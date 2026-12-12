@@ -1306,11 +1306,13 @@ describe("Composite extension (connector + channel + sectioned config + lifecycl
   });
 
   it.each([
-    ["assistant", true, "routing_unconfirmed"],
-    ["work", false, "routing_hub_unsupported"],
+    ["assistant", undefined, "routing_unconfirmed"],
+    ["work", undefined, null],
+    ["work", false, null],
     ["work", true, null],
-  ] as const)("uses the profile confirmed for the channel owner (%s, enabled=%s)", async (manager, enabled, reason) => {
+  ] as const)("uses owner confirmation and channel capability without requiring integrations_v2 (%s, flag=%s)", async (manager, legacyFlag, reason) => {
     currentChannels.larkx_chat.thread_mode = "per_group_and_topic";
+    currentChannels.larkx_chat.revision = "rev-channel-7";
     const fetchNow = fetch;
     let respond!: (value: Response) => void;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1325,12 +1327,20 @@ describe("Composite extension (connector + channel + sectioned config + lifecycl
     const idle = routing.querySelector<HTMLInputElement>("input")!;
     expect([mode.matches(":disabled"), idle.disabled]).toEqual([true, true]);
     expect(routing.textContent).toContain(t("settings-integrations.routing_unconfirmed"));
-    await act(async () => respond(Response.json({ manager, integrations_v2: enabled })));
+    const profilePayload = legacyFlag === undefined ? { manager } : { manager, integrations_v2: legacyFlag };
+    await act(async () => respond(Response.json(profilePayload)));
     expect([mode.matches(":disabled"), idle.disabled]).toEqual([!!reason, !!reason]);
     if (reason) {
       expect(routing.textContent).toContain(t(`settings-integrations.${reason}`));
       await act(async () => mode.click());
       expect(requests.some(r => r.url.endsWith("/channels/larkx_chat") && r.method === "PUT")).toBe(false);
+    } else {
+      // Editing and saving succeeds even when /assistant omits the retired integrations_v2 field, sending expected_revision.
+      const radios = [...routing.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+      await act(async () => radios[2]!.click());
+      await flush();
+      const put = requests.filter(r => r.url.endsWith("/channels/larkx_chat") && r.method === "PUT").pop();
+      expect(put?.body).toEqual({ thread_mode: "per_topic", expected_revision: "rev-channel-7" });
     }
   });
 });

@@ -700,4 +700,198 @@ describe("Settings › Hub controlled upgrade status UI", () => {
       });
     }
   });
+
+  it("shows affected devices (online first, long-offline collapsed), opens confirmation dialog, and sends confirm_client_compat", async () => {
+    const compatStatus = baseStatus({
+      auto: true,
+      confirm_client_compat: "tok-confirm-1",
+      upgrade: {
+        epoch: EPOCH,
+        revision: 4,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 2,
+        previously_incompatible_count: 1,
+        affected_clients: [
+          {
+            name: "Archive iPad",
+            platform: "ipados",
+            version: "1.1.0",
+            build: "110",
+            online: false,
+            previously_incompatible: false,
+            collapsed: true,
+            last_seen: "2026-10-01T00:00:00Z",
+          },
+          {
+            name: "Studio Mac",
+            platform: "macos",
+            version: "1.2.0",
+            build: "120",
+            online: false,
+            previously_incompatible: false,
+            collapsed: false,
+            last_seen: "2026-12-11T10:00:00Z",
+          },
+          {
+            name: "Pocket iPhone",
+            platform: "ios",
+            version: "1.2.0",
+            build: "120",
+            online: true,
+            previously_incompatible: false,
+            collapsed: false,
+            last_seen: "2026-12-12T10:00:00Z",
+          },
+        ],
+      },
+    });
+
+    await mount(compatStatus);
+
+    const warningCard = updateCard().querySelector("[data-upgrade-client-warning]")!;
+    expect(warningCard).not.toBeNull();
+    expect(warningCard.textContent).toContain("Automatic updates are paused");
+
+    // Primary devices appear online-first; collapsed long-offline device is folded by default.
+    const primaryNames = [...warningCard.querySelectorAll('[data-affected-client][data-client-collapsed="false"] .truncate.font-medium')].map((el) => el.textContent);
+    expect(primaryNames).toEqual(["Pocket iPhone", "Studio Mac"]);
+    expect(warningCard.querySelector('[data-affected-client][data-client-collapsed="true"]')).toBeNull();
+
+    const toggle = warningCard.querySelector<HTMLButtonElement>("[data-affected-clients-collapsed] button")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(warningCard.querySelector('[data-affected-client][data-client-collapsed="true"]')?.textContent).toContain("Archive iPad");
+
+    // Manual update stays enabled and opens the confirmation dialog instead of posting directly.
+    const updateBtn = button("Update Persona server")!;
+    expect(updateBtn.disabled).toBe(false);
+    await act(async () => updateBtn.click());
+    expect(updateApi.mock.calls.filter(([path, opts]) => path === "/hub/update" && opts?.method === "POST")).toHaveLength(0);
+
+    const dialog = document.querySelector("[data-upgrade-client-confirm]")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.closest('[role="dialog"]')?.textContent).toContain("Update apps first");
+    expect(dialog.closest('[role="dialog"]')?.textContent).toContain("Upgrade server anyway");
+
+    // Clicking "Update apps first" closes the dialog without upgrading.
+    const dialogRoot = dialog.closest('[role="dialog"]')!;
+    const cancelBtn = [...dialogRoot.querySelectorAll("button")].find((b) => b.textContent === "Update apps first")!;
+    await act(async () => cancelBtn.click());
+    expect(document.querySelector("[data-upgrade-client-confirm]")).toBeNull();
+
+    // Opening again and confirming sends POST /hub/update with confirm_client_compat.
+    await act(async () => updateBtn.click());
+    const confirmRoot = document.querySelector("[data-upgrade-client-confirm]")!.closest('[role="dialog"]')!;
+    const confirmBtn = [...confirmRoot.querySelectorAll("button")].find((b) => b.textContent === "Upgrade server anyway")!;
+    await act(async () => confirmBtn.click());
+    expect(updateApi).toHaveBeenCalledWith("/hub/update", {
+      method: "POST",
+      json: { confirm_client_compat: "tok-confirm-1" },
+    });
+  });
+
+  it("refreshes authorized details when a redacted push lacks confirm_client_compat and handles 409 re-challenge", async () => {
+    const redactedWarning = baseStatus({
+      upgrade: {
+        epoch: EPOCH,
+        revision: 2,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 1,
+      },
+    });
+    const authorizedWarning = baseStatus({
+      confirm_client_compat: "tok-fresh-1",
+      upgrade: {
+        epoch: EPOCH,
+        revision: 2,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 1,
+        affected_clients: [{ name: "Pocket iPhone", platform: "ios", version: "1.2.0", online: true, previously_incompatible: false, collapsed: false }],
+      },
+    });
+    const refreshedConflict = baseStatus({
+      confirm_client_compat: "tok-fresh-2",
+      upgrade: {
+        epoch: EPOCH,
+        revision: 3,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 2,
+        affected_clients: [
+          { name: "Pocket iPhone", platform: "ios", version: "1.2.0", online: true, previously_incompatible: false, collapsed: false },
+          { name: "Travel Android", platform: "android", version: "1.1.0", online: true, previously_incompatible: false, collapsed: false },
+        ],
+      },
+    });
+
+    let gets = 0;
+    onGetUpdate = () => {
+      gets++;
+      return gets === 1 ? redactedWarning : authorizedWarning;
+    };
+    await mount(redactedWarning);
+
+    // Opening confirmation auto-fetches authorized details with the confirmation token.
+    await act(async () => button("Update Persona server")!.click());
+    expect(gets).toBe(2);
+    expect(document.querySelector("[data-upgrade-client-confirm]")?.textContent).toContain("Pocket iPhone");
+
+    // Simulate a 409 because a second device connected before confirmation.
+    updateApi.mockImplementationOnce(async () => {
+      throw new ApiError(409, "Client compatibility confirmation required", refreshedConflict as unknown as Record<string, unknown>, true);
+    });
+    const confirmRoot = document.querySelector("[data-upgrade-client-confirm]")!.closest('[role="dialog"]')!;
+    const confirmBtn = [...confirmRoot.querySelectorAll("button")].find((b) => b.textContent === "Upgrade server anyway")!;
+    await act(async () => confirmBtn.click());
+
+    const dialog = document.querySelector("[data-upgrade-client-confirm]")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector("[data-upgrade-confirm-notice]")).not.toBeNull();
+    expect(dialog.textContent).toContain("Travel Android");
+
+    // Confirming again sends the refreshed token from the 409 response.
+    const nextConfirmBtn = [...dialog.closest('[role="dialog"]')!.querySelectorAll("button")].find((b) => b.textContent === "Upgrade server anyway")!;
+    await act(async () => nextConfirmBtn.click());
+    expect(updateApi).toHaveBeenLastCalledWith("/hub/update", {
+      method: "POST",
+      json: { confirm_client_compat: "tok-fresh-2" },
+    });
+  });
+
+  it("never offers confirmation skip on hard_block and disables both Update and Update now", async () => {
+    await mount(baseStatus({
+      state: "waiting_idle",
+      busy: [{ machine_id: "m1", machine: "Mac", title: "Running agent" }],
+      upgrade: {
+        epoch: EPOCH,
+        revision: 5,
+        candidate_id: CANDIDATE,
+        risk: "hard_block",
+        checks: [{ category: "db", severity: "blocking", code: "database_incompatible", next_step: "check_backup" }],
+      },
+    }));
+
+    expect(updateCard().querySelector("[data-upgrade-client-warning]")).toBeNull();
+    expect(document.querySelector("[data-upgrade-client-confirm]")).toBeNull();
+    expect(button("Update now…")?.disabled).toBe(true);
+    expect(host.textContent).not.toContain("Upgrade server anyway");
+  });
+
+  it("shows an honest pre-build compatibility hint for web-dev discovered updates before checks exist", async () => {
+    await mount(baseStatus({
+      source: "web-dev",
+      state: "available",
+      development: { configured: true, branch: "main", current_commit: "a".repeat(40) },
+      latest: { version: "web-dev-new", build: 202612120001, newer: true, bad: false, commit: "b".repeat(40) },
+      upgrade: undefined,
+    }));
+
+    expect(updateCard().querySelector("[data-webdev-compat-hint]")?.textContent).toBe(
+      "Compatibility will be checked after building.",
+    );
+  });
 });
