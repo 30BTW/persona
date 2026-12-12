@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -71,7 +72,8 @@ class TaskEditorPushTest {
     }
 
     private fun scrollToPush() {
-        rule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Push When Done"))
+        // Scroll by key because the New Routine bottom bar covers the bottom of the list.
+        rule.onAllNodes(hasScrollAction())[0].performScrollToKey("push-header")
         rule.waitForIdle()
     }
 
@@ -128,6 +130,7 @@ class TaskEditorPushTest {
         rule.onNodeWithText("Pushes only when a run decides", substring = true).assertExists()
 
         // Explicitly picking Every Run sticks across repeat switches and posts explicit push = "".
+        scrollToPush()
         rule.onNodeWithText("Every Run").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Pushes the answer to your phone after every run.").assertExists()
