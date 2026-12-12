@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 func (c *shellCheck) fileCommand(command string, args []shellWord, state *shellState) {
@@ -35,7 +33,7 @@ func fileCommandOptions(command string) (short, valuedShort string, long, valued
 	case "tee":
 		return "ai", "", []string{"--append", "--ignore-interrupts"}, nil
 	case "touch":
-		return "amc", "dt", []string{"--no-create"}, []string{"--date"}
+		return "amc", "dtr", []string{"--no-create"}, []string{"--date", "--reference"}
 	case "mkdir":
 		return "pv", "m", []string{"--parents", "--verbose"}, []string{"--mode"}
 	case "rm":
@@ -211,57 +209,276 @@ func (c *shellCheck) transfer(command string, args, paths []shellWord, state *sh
 	}
 }
 
-// Restrict scripts to printing, deleting or quitting on addressed lines, and substitution using a common
-// delimiter (/|#@:,) without e/w flags. Sed's read/write/execute language is distinct from the outer shell AST.
-var sedAddressPrefix = lazyre.New(`^(?:[0-9$]+(?:,[0-9$]+)?[ \t]*)`)
-
+// Restrict scripts to printing, deleting, quitting, line-number printing (=), transliteration (y),
+// substitution using a common delimiter (/|#@:,) without e/w flags, and semicolon-chained or {}-grouped
+// combinations of them. Sed's read/write/execute language is distinct from the outer shell AST.
 func isInertSedScript(script string) bool {
 	if strings.ContainsAny(script, "\r\n") {
 		return false
 	}
-	s := script
-	if loc := sedAddressPrefix.FindStringIndex(s); loc != nil {
-		s = s[loc[1]:]
+	p := sedParser{s: script}
+	return p.parseList(false, 0) && p.pos == len(p.s)
+}
+
+const (
+	sedSafeDelims = "/|#@:,"
+	maxSedDepth   = 8
+)
+
+type sedParser struct {
+	s   string
+	pos int
+}
+
+func (p *sedParser) skipBlanks() {
+	for p.pos < len(p.s) && (p.s[p.pos] == ' ' || p.s[p.pos] == '\t') {
+		p.pos++
 	}
-	if s == "p" || s == "q" || s == "d" {
-		return true
+}
+
+func (p *sedParser) skipBlankAndSemicolons() {
+	for p.pos < len(p.s) && (p.s[p.pos] == ' ' || p.s[p.pos] == '\t' || p.s[p.pos] == ';') {
+		p.pos++
 	}
-	if len(s) < 4 || s[0] != 's' {
+}
+
+func (p *sedParser) parseList(inGroup bool, depth int) bool {
+	if depth > maxSedDepth {
 		return false
 	}
-	delim := s[1]
-	if strings.IndexByte("/|#@:,", delim) < 0 {
-		return false
-	}
-	i := 2
-	for range 2 {
-		closed := false
-		for i < len(s) {
-			if s[i] == '\\' {
-				if i+1 >= len(s) {
-					return false
-				}
-				i += 2
-				continue
+	cmdCount := 0
+	for {
+		p.skipBlankAndSemicolons()
+		if p.pos >= len(p.s) {
+			return !inGroup && cmdCount > 0
+		}
+		if p.s[p.pos] == '}' {
+			if !inGroup {
+				return false
 			}
-			if s[i] == delim {
-				i++
-				closed = true
+			p.pos++
+			return cmdCount > 0
+		}
+		if !p.parseCommand(depth) {
+			return false
+		}
+		cmdCount++
+		p.skipBlanks()
+		if p.pos >= len(p.s) {
+			return !inGroup
+		}
+		switch p.s[p.pos] {
+		case ';':
+			p.pos++
+		case '}':
+			if !inGroup {
+				return false
+			}
+			p.pos++
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func (p *sedParser) parseCommand(depth int) bool {
+	hasAddr, ok := p.parseAddress(false)
+	if !ok {
+		return false
+	}
+	if hasAddr {
+		p.skipBlanks()
+		if p.pos < len(p.s) && p.s[p.pos] == ',' {
+			p.pos++
+			p.skipBlanks()
+			second, secondOK := p.parseAddress(true)
+			if !secondOK || !second {
+				return false
+			}
+		}
+		p.skipBlanks()
+		if p.pos < len(p.s) && p.s[p.pos] == '!' {
+			p.pos++
+			p.skipBlanks()
+		}
+	}
+	if p.pos >= len(p.s) {
+		return false
+	}
+	switch p.s[p.pos] {
+	case 'p', 'q', 'd', '=':
+		p.pos++
+		return true
+	case 's':
+		p.pos++
+		if p.pos >= len(p.s) || strings.IndexByte(sedSafeDelims, p.s[p.pos]) < 0 {
+			return false
+		}
+		delim := p.s[p.pos]
+		p.pos++
+		if !p.skipRegex(delim) || !p.skipEscapedUntil(delim) {
+			return false
+		}
+		for p.pos < len(p.s) {
+			c := p.s[p.pos]
+			if c != 'g' && c != 'i' && c != 'I' && c != 'm' && c != 'M' && c != 'p' && (c < '0' || c > '9') {
 				break
 			}
-			i++
+			p.pos++
 		}
-		if !closed {
+		return true
+	case 'y':
+		p.pos++
+		if p.pos >= len(p.s) || strings.IndexByte(sedSafeDelims, p.s[p.pos]) < 0 {
 			return false
 		}
+		delim := p.s[p.pos]
+		p.pos++
+		return p.skipEscapedUntil(delim) && p.skipEscapedUntil(delim)
+	case '{':
+		p.pos++
+		return p.parseList(true, depth+1)
+	default:
+		return false
 	}
-	for ; i < len(s); i++ {
-		c := s[i]
-		if c != 'g' && c != 'i' && c != 'I' && c != 'm' && c != 'M' && c != 'p' && (c < '0' || c > '9') {
-			return false
+}
+
+func (p *sedParser) parseDigits() bool {
+	start := p.pos
+	for p.pos < len(p.s) && p.s[p.pos] >= '0' && p.s[p.pos] <= '9' {
+		p.pos++
+	}
+	return p.pos > start
+}
+
+func (p *sedParser) parseAddress(allowRelative bool) (hasAddr, ok bool) {
+	if p.pos >= len(p.s) {
+		return false, true
+	}
+	c := p.s[p.pos]
+	switch {
+	case c == '$':
+		p.pos++
+		return true, true
+	case allowRelative && (c == '+' || c == '~'):
+		p.pos++
+		if !p.parseDigits() {
+			return false, false
 		}
+		return true, true
+	case c >= '0' && c <= '9':
+		p.parseDigits()
+		if !allowRelative && p.pos < len(p.s) && p.s[p.pos] == '~' {
+			p.pos++
+			if !p.parseDigits() {
+				return false, false
+			}
+		}
+		return true, true
+	case c == '/':
+		p.pos++
+		if !p.skipRegex('/') {
+			return false, false
+		}
+		for p.pos < len(p.s) && (p.s[p.pos] == 'I' || p.s[p.pos] == 'M') {
+			p.pos++
+		}
+		return true, true
+	case c == '\\':
+		if p.pos+1 >= len(p.s) || strings.IndexByte(sedSafeDelims, p.s[p.pos+1]) < 0 {
+			return false, false
+		}
+		delim := p.s[p.pos+1]
+		p.pos += 2
+		if !p.skipRegex(delim) {
+			return false, false
+		}
+		for p.pos < len(p.s) && (p.s[p.pos] == 'I' || p.s[p.pos] == 'M') {
+			p.pos++
+		}
+		return true, true
+	default:
+		return false, true
 	}
-	return true
+}
+
+func (p *sedParser) skipRegex(delim byte) bool {
+	for p.pos < len(p.s) {
+		if p.s[p.pos] == '\\' {
+			if p.pos+1 >= len(p.s) {
+				return false
+			}
+			p.pos += 2
+			continue
+		}
+		if p.s[p.pos] == '[' {
+			if !p.skipBracketExpr() {
+				return false
+			}
+			continue
+		}
+		if p.s[p.pos] == delim {
+			p.pos++
+			return true
+		}
+		p.pos++
+	}
+	return false
+}
+
+func (p *sedParser) skipBracketExpr() bool {
+	// POSIX bracket expression: backslash is literal inside [...], so [\] closes at ].
+	p.pos++ // consume '['
+	if p.pos < len(p.s) && p.s[p.pos] == '^' {
+		p.pos++
+	}
+	if p.pos < len(p.s) && p.s[p.pos] == ']' {
+		p.pos++
+	}
+	for p.pos < len(p.s) {
+		if p.s[p.pos] == '[' && p.pos+1 < len(p.s) {
+			switch p.s[p.pos+1] {
+			case ':':
+				p.pos += 2
+				start := p.pos
+				for p.pos < len(p.s) && p.s[p.pos] >= 'a' && p.s[p.pos] <= 'z' {
+					p.pos++
+				}
+				if p.pos == start || p.pos+1 >= len(p.s) || p.s[p.pos] != ':' || p.s[p.pos+1] != ']' {
+					return false
+				}
+				p.pos += 2
+				continue
+			case '.', '=':
+				return false
+			}
+		}
+		if p.s[p.pos] == ']' {
+			p.pos++
+			return true
+		}
+		p.pos++
+	}
+	return false
+}
+
+func (p *sedParser) skipEscapedUntil(delim byte) bool {
+	for p.pos < len(p.s) {
+		if p.s[p.pos] == '\\' {
+			if p.pos+1 >= len(p.s) {
+				return false
+			}
+			p.pos += 2
+			continue
+		}
+		if p.s[p.pos] == delim {
+			p.pos++
+			return true
+		}
+		p.pos++
+	}
+	return false
 }
 
 func (c *shellCheck) sed(args []shellWord, state *shellState) {
