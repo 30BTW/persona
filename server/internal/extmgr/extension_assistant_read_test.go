@@ -8,12 +8,118 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+func TestActivityReadScopeMatrix(t *testing.T) {
+	hub := newTestManager(t)
+	ctx := context.Background()
+	day := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	var calls int
+	var reader string
+	hub.opts.Assistant = func(_ context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+		calls++
+		var envelope assistantwire.AssistantExtensionRead
+		if method != assistantwire.MethodAssistantExtensionRead || json.Unmarshal(raw, &envelope) != nil || envelope.Extension != reader || envelope.Method != assistantwire.MethodActivityRead {
+			t.Fatalf("wrong authenticated envelope %s %s", method, raw)
+		}
+		return nil, &rpc.Error{Code: extension.CodeUnknownMethod, Message: "old assistant"}
+	}
+	for index, granted := range wire.ActivityReadParamsSelectors {
+		reader = fmt.Sprintf("example-reader-%d", index)
+		scope := extension.ScopeActivityReadPrefix + string(granted)
+		spec := kbExtensionSpec(t, hub, reader, extension.Permissions{Hub: []string{scope}})
+		for _, requested := range wire.ActivityReadParamsSelectors {
+			params, err := json.Marshal(wire.ActivityReadParams{Selector: requested, From: day, To: day.AddDate(0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, want := calls, extension.CodePermissionDenied
+			if requested == granted {
+				want = extension.CodeUnknownMethod
+				before++
+			}
+			_, err = spec.Handle(ctx, assistantwire.MethodActivityRead, params)
+			var coded *rpc.Error
+			if !errors.As(err, &coded) || coded.Code != want || calls != before {
+				t.Fatalf("%s requested %s: %v, calls %d want %d", scope, requested, err, calls, before)
+			}
+		}
+	}
+	for index, grant := range []extension.Permissions{{HubAPI: true}, {Hub: []string{extension.ScopeKBRead, extension.ScopeAssistantRead, extension.ScopeAgentsRead}}} {
+		spec := kbExtensionSpec(t, hub, fmt.Sprintf("example-broad-%d", index), grant)
+		_, err := spec.Handle(ctx, assistantwire.MethodActivityRead, json.RawMessage(`{"selector":"owner_words","from":"2026-11-01T00:00:00Z","to":"2026-11-02T00:00:00Z"}`))
+		var coded *rpc.Error
+		if !errors.As(err, &coded) || coded.Code != extension.CodePermissionDenied {
+			t.Fatalf("broad grant: %v", err)
+		}
+	}
+}
+
+func TestActivityReadPreservesEmptyAndCodedErrors(t *testing.T) {
+	hub := newTestManager(t)
+	spec := kbExtensionSpec(t, hub, "example-activity", extension.Permissions{Hub: []string{extension.ScopeActivityChatDays}})
+	params := json.RawMessage(`{"selector":"chat_days","from":"2026-11-01T00:00:00Z","to":"2026-11-02T00:00:00Z"}`)
+	empty := json.RawMessage(`{"selector":"chat_days","days":[],"truncated":false}`)
+	for _, code := range []string{"", assistantwire.CodeKBDisabled, assistantwire.CodeKBUnavailable} {
+		hub.opts.Assistant = func(_ context.Context, _ string, raw json.RawMessage) (json.RawMessage, error) {
+			var envelope assistantwire.AssistantExtensionRead
+			if json.Unmarshal(raw, &envelope) != nil || string(envelope.Params) != string(params) {
+				t.Fatalf("activity selector or window changed: %s", raw)
+			}
+			if code != "" {
+				return nil, &rpc.Error{Code: code, Message: "no archive"}
+			}
+			return empty, nil
+		}
+		out, err := spec.Handle(t.Context(), assistantwire.MethodActivityRead, params)
+		if code == "" {
+			raw, ok := out.(json.RawMessage)
+			if err != nil || !ok || string(raw) != string(empty) {
+				t.Fatalf("empty archive: %s, %v", raw, err)
+			}
+			continue
+		}
+		var coded *rpc.Error
+		if !errors.As(err, &coded) || coded.Code != code {
+			t.Fatalf("want %s, got %v", code, err)
+		}
+	}
+}
+
+func TestActivityReadRetiredRuntime(t *testing.T) {
+	hub := newTestManager(t)
+	const id = "example-activity"
+	spec := kbExtensionSpec(t, hub, id, extension.Permissions{Hub: []string{extension.ScopeActivityOwnerWords}})
+	var calls int
+	hub.opts.Assistant = func(_ context.Context, _ string, _ json.RawMessage) (json.RawMessage, error) {
+		calls++
+		hub.extensions.reg.Get(id).Record.UpdatedAt = time.Now()
+		return json.RawMessage(`{"selector":"owner_words","words":[],"truncated":false}`), nil
+	}
+	const bounds = `,"from":"2026-11-01T00:00:00Z","to":"2026-11-02T00:00:00Z"}`
+	for _, body := range []string{`{"selector":"raw"`, `{"selector":"owner_words","query":"*"`, `{"selector":"owner_words","extension":"other"`} {
+		_, err := spec.Handle(context.Background(), assistantwire.MethodActivityRead, json.RawMessage(body+bounds))
+		var coded *rpc.Error
+		if !errors.As(err, &coded) || coded.Code != bus.CodeInvalidParams {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+	for range 2 {
+		out, err := spec.Handle(context.Background(), assistantwire.MethodActivityRead, json.RawMessage(`{"selector":"owner_words"`+bounds))
+		var coded *rpc.Error
+		if out != nil || !errors.As(err, &coded) || coded.Code != extension.CodePermissionDenied || calls != 1 {
+			t.Fatalf("retired during or before read: %v %v, calls %d", out, err, calls)
+		}
+	}
+}
 
 // assistant.conversations / assistant.messages (extension_assistant_read.go, #1288): only with assistant.read as
 // granted (or the legacy full grant, as for kb.read), forwarded to the manager in assistant.extension_read, which names

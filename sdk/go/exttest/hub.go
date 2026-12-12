@@ -253,6 +253,14 @@ func refuses(m *wire.Manifest, method string, params json.RawMessage) error {
 	}
 	c := ext.Contribution(params)
 	switch ns, rest, _ := strings.Cut(method, "."); ns {
+	case "activity":
+		var request wire.ActivityReadParams
+		if rest != "read" || json.Unmarshal(params, &request) != nil || !request.Selector.Valid() {
+			return &ext.Error{Code: "invalid_params", Message: "invalid activity request"}
+		}
+		if scope := "activity.read:" + string(request.Selector); !slices.Contains(perms.Hub, scope) {
+			return denied(scope)
+		}
 	case "kb":
 		scope := "kb.read"
 		namedOnly := false

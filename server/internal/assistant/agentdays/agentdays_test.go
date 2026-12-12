@@ -217,15 +217,15 @@ func TestLinesReadsTheAgentsConversations(t *testing.T) {
 		web = append(web, turnEnd(seq, ts.Add(11*time.Minute)))
 	}
 	h.HandleCalls(func(_ context.Context, machine, method string, params any) (any, error) {
-		p := params.(map[string]any)
-		session, _ := p["session_id"].(string)
+		request := params.(pageRequest)
+		session := request.SessionID
 		h.mu.Lock()
-		h.asked = append(h.asked, fmt.Sprint(machine, "/", session, " before ", p["before_seq"]))
+		h.asked = append(h.asked, fmt.Sprint(machine, "/", session, " before ", request.BeforeSeq))
 		h.mu.Unlock()
 		if method != assistantwire.DeviceSessionItems || machine != "mac" || session != "web" {
 			return nil, errors.New("not served")
 		}
-		before, _ := p["before_seq"].(int)
+		before := request.BeforeSeq
 		end := len(web)
 		if before > 0 {
 			end = before - 1
@@ -242,7 +242,7 @@ func TestLinesReadsTheAgentsConversations(t *testing.T) {
 	// asked, nor is the studio, which cannot be reached.
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if strings.Join(h.asked, "; ") != "mac/web before <nil>; mac/web before 71; mac/web before 51" {
+	if strings.Join(h.asked, "; ") != "mac/web before 0; mac/web before 71; mac/web before 51" {
 		t.Fatalf("asked %v", h.asked)
 	}
 }

@@ -266,6 +266,10 @@ func (h *Hub) ModelComplete(ctx context.Context, p wire.ModelCompleteParams) (wi
 	return callHub[wire.ModelCompleteResult](ctx, h, "model.complete", p)
 }
 
+func (h *Hub) ActivityRead(ctx context.Context, params wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+	return callHub[wire.ActivityReadResult](ctx, h, "activity.read", params)
+}
+
 // The user's conversations with the assistant (docs/extensions/extensions.md "Assistant conversations"): the
 // permission assistant.read, read-only, only the assistant's own space and only words. Telling the main conversation
 // something is a call of its own, AssistantEvent below.

@@ -1017,6 +1017,43 @@ The schema is `schema/extension/device_relay.schema.json`; the Go SDK exposes `e
 
 Code: `extmgr/extension_transcription.go`, `assistant/exttranscribe/extension_transcribe.go`, `assistantwire/transcription_rpc.go`.
 
+### Bounded activity reads
+
+An extension that needs one kind of activity, such as hourly counts, can request it without access to whole
+conversations. Declare only the corresponding rows in `permissions.hub`. Each requires its own consent. Neither
+`hub_api` nor `assistant.read`, `agents.read` or `kb.read` grants any of them. There is no HTTP route.
+
+Call `activity.read` with `selector`, `from` and `to` only. For example, with `activity.read:owner_activity`:
+
+```json
+{"selector":"owner_activity","from":"2026-11-01T00:00:00-04:00","to":"2026-11-02T00:00:00-05:00"}
+```
+
+The start is inclusive and the end exclusive. Use RFC 3339 instants, calculated in the owner's time zone. The window
+can cover one local day (23 or 25 hours across daylight saving), or up to 28 local days for `owner_activity`.
+The result carries the same selector, `truncated`, and only the named array. The Go SDK exposes `Hub.ActivityRead`
+with `wire.ActivityReadParams` and `wire.ActivityReadResult` (`schema/extension/activity.schema.json`).
+
+| Explicit grant | Result array | What it contains |
+|---|---|---|
+| `activity.read:owner_activity` | `hours` | Counts of owner messages with a recorded reply wait in visible Persona conversations. Repeated local hours share one count. No text. |
+| `activity.read:owner_words` | `words` | Up to 200 owner-authored messages from visible Persona conversations. |
+| `activity.read:agent_conclusions` | `conclusions` | Up to 150 completed turns from reachable Agents, at most the latest four per Agent. |
+| `activity.read:owner_agent_words` | `agent_words` | The latest 200 verified app sends to Agents. A transcript line is not proof of authorship. |
+| `activity.read:chat_days` | `days` | Up to 200 chat or email day excerpts from the knowledge base. |
+| `activity.read:project_activity` | `projects` | Up to 100 dated timeline entries from live projects. |
+| `activity.read:meeting_minutes` | `meetings` | Up to 10 meetings that started in the window: title, start time, points, decisions and actions only. |
+
+The host excludes Health and sensitive sources even for owner-trusted extensions. It never returns raw events,
+recording audio or transcripts. An archive entry known only to the minute must fit entirely in the window, including
+both occurrences of a repeated minute. Responses are at most 128 KiB of JSON, or 24 KiB for `chat_days` and
+`agent_conclusions`. Check `truncated` before treating the returned set as complete.
+
+An available source with no matches returns an empty array. `kb_disabled` means the owner switched off the knowledge
+base; retrying cannot enable it. `kb_unavailable`, `activity_unavailable` and `assistant_offline` mean a source could
+not be read. A missing grant or retired runtime gets `permission_denied`. Invalid windows, unknown selectors and
+extra parameters get `invalid_params`. Do not fall back to broader reads on older hosts.
+
 ### Assistant conversations (#1288)
 
 An extension that learns from what the user tells the assistant (how they judge, what they prefer, how they work) reads those

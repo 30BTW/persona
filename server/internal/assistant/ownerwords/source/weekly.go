@@ -57,7 +57,7 @@ func OwnerWords(rows []db.SearchHitRow, title func(machine, session string) (str
 	for _, r := range rows {
 		name, ok := title(r.MachineID, r.SessionID)
 		text := strings.TrimSpace(r.Body)
-		if !ok || NotOwnerWords(text) {
+		if !ok || r.Role != "user" || NotOwnerWords(text) || prompts.DeliveredSource(text) != nil {
 			continue
 		}
 		out = append(out, modapi.WeeklyReviewWords{At: r.TS, Conversation: name, Text: textfmt.Clip(text, WordsMax)})
@@ -78,7 +78,7 @@ func OwnerAgentWords(events []db.WorkEvent, from, to time.Time, agent func(machi
 			continue
 		}
 		text := OwnerInputText(e.Detail)
-		if text == "" {
+		if NotOwnerWords(text) || prompts.DeliveredSource(text) != nil {
 			continue
 		}
 		title, dir, ok := agent(e.MachineID, e.SessionID)

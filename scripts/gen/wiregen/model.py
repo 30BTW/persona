@@ -421,7 +421,7 @@ def load_calls(defs: dict[str, Def], schema_dir: Path, schema_files: list[str]) 
                 if unknown or spec.get("from") not in ("hub", "program") or (event and "result" in spec):
                     raise SchemaError(f"{f}: {key} {name}: from (hub | program), params, result (calls only), description")
                 for ref in (spec.get("params"), spec.get("result")):
-                    if ref is not None and (ref not in defs or defs[ref].kind not in ("struct", "any")):
+                    if ref is not None and (ref not in defs or defs[ref].kind not in ("struct", "union", "any")):
                         raise SchemaError(f"{f}: {key} {name}: {ref!r} is not an object definition")
                 calls[name] = Call(name, spec["from"], spec["params"], spec.get("result", ""), event)
     return list(calls.values())

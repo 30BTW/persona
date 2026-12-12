@@ -13,6 +13,7 @@ package agentdays
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"sort"
@@ -71,19 +72,27 @@ type agent struct {
 
 // Lines are the turns the Agents ended in [from, to), at most limit, oldest first.
 func (r *Reader) Lines(ctx context.Context, from, to time.Time, limit int) []modapi.WeeklyReviewAgentLine {
+	lines, _, _ := r.Read(ctx, from, to, limit, nil)
+	return lines
+}
+
+func (r *Reader) Read(ctx context.Context, from, to time.Time, limit int, visible func(context.Context, proto.Session) bool) ([]modapi.WeeklyReviewAgentLine, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	var sessions []struct {
 		machine string
 		c       proto.Session
 	}
-	for _, d := range r.host.DeviceList(ctx) {
+	devices := r.host.DeviceList(ctx)
+	unreachable := 0
+	for _, d := range devices {
 		if !d.Reachable {
+			unreachable++
 			r.host.Logf("assistant: weekly review: %s cannot be reached: its Agents' day is not read", d.ID)
 			continue
 		}
 		for _, c := range r.host.AgentSessions(d.ID, from) {
-			if c.Space == "" && identity.SpaceAt(c.Cwd) == "" {
+			if c.Space == "" && identity.SpaceAt(c.Cwd) == "" && (visible == nil || visible(ctx, c)) {
 				sessions = append(sessions, struct {
 					machine string
 					c       proto.Session
@@ -91,10 +100,14 @@ func (r *Reader) Lines(ctx context.Context, from, to time.Time, limit int) []mod
 			}
 		}
 	}
+	if unreachable > 0 && unreachable == len(devices) {
+		return nil, false, errors.New("no reachable Agent computers")
+	}
 	var (
 		mu     sync.Mutex
 		agents []agent
 		budget atomic.Int64
+		failed atomic.Bool
 		wg     sync.WaitGroup
 	)
 	budget.Store(pageBudget)
@@ -107,6 +120,7 @@ func (r *Reader) Lines(ctx context.Context, from, to time.Time, limit int) []mod
 				s := sessions[i]
 				items, err := r.read(ctx, s.machine, s.c.SessionID, from, &budget)
 				if err != nil {
+					failed.Store(true)
 					r.host.Logf("assistant: weekly review: read an Agent's day on %s: %v", s.machine, err)
 				}
 				turns := turnsOf(items, from, to, s.c.Status != proto.StatusWorking)
@@ -124,7 +138,23 @@ func (r *Reader) Lines(ctx context.Context, from, to time.Time, limit int) []mod
 	}
 	close(work)
 	wg.Wait()
-	return pick(agents, limit)
+	lines := pick(agents, limit)
+	total := 0
+	for _, session := range agents {
+		total += len(session.turns)
+	}
+	err := ctx.Err()
+	if failed.Load() && err == nil {
+		err = errors.New("could not read an Agent session")
+	}
+	return lines, unreachable > 0 || len(lines) < total || budget.Load() < 0, err
+}
+
+type pageRequest struct {
+	SessionID  string `json:"session_id"`
+	Limit      int    `json:"limit"`
+	LazyImages bool   `json:"lazy_images"`
+	BeforeSeq  int    `json:"before_seq,omitempty"`
 }
 
 // read is a session's items from its latest page back to the first page that reaches before from, oldest first.
@@ -135,10 +165,7 @@ func (r *Reader) read(ctx context.Context, machine, session string, from time.Ti
 		if ctx.Err() != nil || budget.Add(-1) < 0 {
 			break
 		}
-		params := map[string]any{"session_id": session, "limit": pageSize, "lazy_images": true}
-		if before > 0 {
-			params["before_seq"] = before
-		}
+		params := pageRequest{SessionID: session, Limit: pageSize, LazyImages: true, BeforeSeq: before}
 		var page struct {
 			Items   []proto.Item `json:"items"`
 			HasMore bool         `json:"has_more"`

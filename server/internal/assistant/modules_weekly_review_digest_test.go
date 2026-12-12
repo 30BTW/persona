@@ -2,12 +2,15 @@ package assistant
 
 import (
 	"context"
-	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/availability"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -108,6 +111,12 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 	if one, _ := port.OwnerWords(ctx, day, day.AddDate(0, 0, 2), 1); len(one) != 1 {
 		t.Fatalf("limit 1: %+v", one)
 	}
+	params, _ := json.Marshal(wire.ActivityReadParams{Selector: wire.ActivityReadParamsOwnerWords, From: day, To: day.AddDate(0, 0, 1)})
+	raw, err := port.s.extensionRead(ctx, assistantwire.AssistantExtensionRead{Extension: "example", Method: assistantwire.MethodActivityRead, Params: params})
+	var result wire.ActivityReadResult
+	if err != nil || json.Unmarshal(raw, &result) != nil || len(result.Words) != 1 || result.Words[0].Text != words[0].Text {
+		t.Fatalf("activity projection: %s %v", raw, err)
+	}
 
 	// What the owner told their Agents: the Health space, the assistant's own conversations (marked or known by their
 	// directory) and other days are left out, and a blank message is not one (#22076).
@@ -132,18 +141,6 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 	}
 	if meetings, err := port.Meetings(ctx, day, day.AddDate(0, 0, 1), 10); err != nil || len(meetings) != 0 {
 		t.Fatalf("meetings without a knowledge base: %+v %v", meetings, err)
-	}
-}
-
-func TestWeeklyReviewDates(t *testing.T) {
-	shanghai, _ := time.LoadLocation("Asia/Shanghai")
-	from := time.Date(2026, 11, 28, 0, 0, 0, 0, shanghai)
-	got := weeklyReviewDates(from, time.Date(2026, 12, 4, 17, 0, 0, 0, shanghai), shanghai)
-	if len(got) != 7 || got[0] != "2026-11-28" || got[6] != "2026-12-04" {
-		t.Fatalf("a week: %v", got)
-	}
-	if got := weeklyReviewDates(from, from.AddDate(0, 0, 1), shanghai); !slices.Equal(got, []string{"2026-11-28"}) {
-		t.Fatalf("one day: %v", got)
 	}
 }
 

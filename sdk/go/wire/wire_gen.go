@@ -1624,6 +1624,245 @@ const (
 // ShortcutParamKinds are the values of ShortcutParamKind, in order.
 var ShortcutParamKinds = []string{"text", "number", "toggle", "choice"}
 
+// ActivityReadParams: A nonempty [from, to) interval in RFC 3339 instants. At most one local calendar day (28 for
+// owner_activity) in the owner's time zone. Archive entries with only a wall-clock minute are included only when the
+// whole minute is in bounds. One struct for every variant: selector says which fields mean something.
+type ActivityReadParams struct {
+	Selector ActivityReadParamsSelector `json:"selector"`
+	From     time.Time                  `json:"from,omitzero"`
+	To       time.Time                  `json:"to,omitzero"`
+}
+
+// ActivityReadParamsSelector is which variant a ActivityReadParams is. A selector this side does not know keeps its
+// raw string and is not Valid.
+type ActivityReadParamsSelector string
+
+// ActivityReadParams selectors.
+const (
+	ActivityReadParamsOwnerActivity    ActivityReadParamsSelector = "owner_activity"
+	ActivityReadParamsOwnerWords       ActivityReadParamsSelector = "owner_words"
+	ActivityReadParamsAgentConclusions ActivityReadParamsSelector = "agent_conclusions"
+	ActivityReadParamsOwnerAgentWords  ActivityReadParamsSelector = "owner_agent_words"
+	ActivityReadParamsChatDays         ActivityReadParamsSelector = "chat_days"
+	ActivityReadParamsProjectActivity  ActivityReadParamsSelector = "project_activity"
+	ActivityReadParamsMeetingMinutes   ActivityReadParamsSelector = "meeting_minutes"
+)
+
+// ActivityReadParamsSelectors are the selectors of ActivityReadParams, in order.
+var ActivityReadParamsSelectors = []ActivityReadParamsSelector{ActivityReadParamsOwnerActivity, ActivityReadParamsOwnerWords, ActivityReadParamsAgentConclusions, ActivityReadParamsOwnerAgentWords, ActivityReadParamsChatDays, ActivityReadParamsProjectActivity, ActivityReadParamsMeetingMinutes}
+
+// Valid reports whether v is one of ActivityReadParamsSelectors.
+func (v ActivityReadParamsSelector) Valid() bool {
+	switch v {
+	case ActivityReadParamsOwnerActivity, ActivityReadParamsOwnerWords, ActivityReadParamsAgentConclusions, ActivityReadParamsOwnerAgentWords, ActivityReadParamsChatDays, ActivityReadParamsProjectActivity, ActivityReadParamsMeetingMinutes:
+		return true
+	}
+	return false
+}
+
+func (v ActivityReadParams) MarshalJSON() ([]byte, error) {
+	type plain ActivityReadParams
+	switch v.Selector {
+	case "owner_activity", "owner_words", "agent_conclusions", "owner_agent_words", "chat_days", "project_activity", "meeting_minutes":
+		return json.Marshal(struct {
+			plain
+			From time.Time `json:"from"`
+			To   time.Time `json:"to"`
+		}{
+			plain: plain(v),
+			From:  v.From,
+			To:    v.To,
+		})
+	default:
+		return json.Marshal(plain(v))
+	}
+}
+
+// ActivityReadResult: only the requested projection. Truncated means data was omitted to meet limits. At most 128 KiB
+// encoded (24 KiB for chat_days and agent_conclusions); at most four conclusions per Agent. Repeated local hours
+// share one count. One struct for every variant: selector says which fields mean something.
+type ActivityReadResult struct {
+	Selector    ActivityReadResultSelector `json:"selector"`
+	Truncated   bool                       `json:"truncated,omitempty"`
+	Hours       []ActivityHour             `json:"hours,omitempty"`
+	Words       []ActivityOwnerWord        `json:"words,omitempty"`
+	Conclusions []ActivityConclusion       `json:"conclusions,omitempty"`
+	AgentWords  []ActivityAgentWord        `json:"agent_words,omitempty"`
+	Days        []ActivityChatDay          `json:"days,omitempty"`
+	Projects    []ActivityProjectLine      `json:"projects,omitempty"`
+	Meetings    []ActivityMinutes          `json:"meetings,omitempty"`
+}
+
+// ActivityReadResultSelector is which variant a ActivityReadResult is. A selector this side does not know keeps its
+// raw string and is not Valid.
+type ActivityReadResultSelector string
+
+// ActivityReadResult selectors.
+const (
+	ActivityReadResultOwnerActivity    ActivityReadResultSelector = "owner_activity"
+	ActivityReadResultOwnerWords       ActivityReadResultSelector = "owner_words"
+	ActivityReadResultAgentConclusions ActivityReadResultSelector = "agent_conclusions"
+	ActivityReadResultOwnerAgentWords  ActivityReadResultSelector = "owner_agent_words"
+	ActivityReadResultChatDays         ActivityReadResultSelector = "chat_days"
+	ActivityReadResultProjectActivity  ActivityReadResultSelector = "project_activity"
+	ActivityReadResultMeetingMinutes   ActivityReadResultSelector = "meeting_minutes"
+)
+
+// ActivityReadResultSelectors are the selectors of ActivityReadResult, in order.
+var ActivityReadResultSelectors = []ActivityReadResultSelector{ActivityReadResultOwnerActivity, ActivityReadResultOwnerWords, ActivityReadResultAgentConclusions, ActivityReadResultOwnerAgentWords, ActivityReadResultChatDays, ActivityReadResultProjectActivity, ActivityReadResultMeetingMinutes}
+
+// Valid reports whether v is one of ActivityReadResultSelectors.
+func (v ActivityReadResultSelector) Valid() bool {
+	switch v {
+	case ActivityReadResultOwnerActivity, ActivityReadResultOwnerWords, ActivityReadResultAgentConclusions, ActivityReadResultOwnerAgentWords, ActivityReadResultChatDays, ActivityReadResultProjectActivity, ActivityReadResultMeetingMinutes:
+		return true
+	}
+	return false
+}
+
+func (v ActivityReadResult) MarshalJSON() ([]byte, error) {
+	type plain ActivityReadResult
+	switch v.Selector {
+	case "owner_activity":
+		return json.Marshal(struct {
+			plain
+			Truncated bool           `json:"truncated"`
+			Hours     []ActivityHour `json:"hours"`
+		}{
+			plain:     plain(v),
+			Truncated: v.Truncated,
+			Hours:     v.Hours,
+		})
+	case "owner_words":
+		return json.Marshal(struct {
+			plain
+			Truncated bool                `json:"truncated"`
+			Words     []ActivityOwnerWord `json:"words"`
+		}{
+			plain:     plain(v),
+			Truncated: v.Truncated,
+			Words:     v.Words,
+		})
+	case "agent_conclusions":
+		return json.Marshal(struct {
+			plain
+			Truncated   bool                 `json:"truncated"`
+			Conclusions []ActivityConclusion `json:"conclusions"`
+		}{
+			plain:       plain(v),
+			Truncated:   v.Truncated,
+			Conclusions: v.Conclusions,
+		})
+	case "owner_agent_words":
+		return json.Marshal(struct {
+			plain
+			Truncated  bool                `json:"truncated"`
+			AgentWords []ActivityAgentWord `json:"agent_words"`
+		}{
+			plain:      plain(v),
+			Truncated:  v.Truncated,
+			AgentWords: v.AgentWords,
+		})
+	case "chat_days":
+		return json.Marshal(struct {
+			plain
+			Truncated bool              `json:"truncated"`
+			Days      []ActivityChatDay `json:"days"`
+		}{
+			plain:     plain(v),
+			Truncated: v.Truncated,
+			Days:      v.Days,
+		})
+	case "project_activity":
+		return json.Marshal(struct {
+			plain
+			Truncated bool                  `json:"truncated"`
+			Projects  []ActivityProjectLine `json:"projects"`
+		}{
+			plain:     plain(v),
+			Truncated: v.Truncated,
+			Projects:  v.Projects,
+		})
+	case "meeting_minutes":
+		return json.Marshal(struct {
+			plain
+			Truncated bool              `json:"truncated"`
+			Meetings  []ActivityMinutes `json:"meetings"`
+		}{
+			plain:     plain(v),
+			Truncated: v.Truncated,
+			Meetings:  v.Meetings,
+		})
+	default:
+		return json.Marshal(plain(v))
+	}
+}
+
+type ActivityHour struct {
+	Date  string `json:"date"`
+	Hour  int    `json:"hour"`
+	Count int    `json:"count"`
+}
+
+type ActivityOwnerWord struct {
+	At           time.Time `json:"at"`
+	Conversation string    `json:"conversation"`
+	Text         string    `json:"text"`
+}
+
+type ActivityConclusion struct {
+	At    time.Time `json:"at"`
+	Agent string    `json:"agent"`
+	Line  string    `json:"line"`
+}
+
+type ActivityAgentWord struct {
+	At    time.Time `json:"at"`
+	Agent string    `json:"agent"`
+	Text  string    `json:"text"`
+}
+
+// ActivityChatKind is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type ActivityChatKind string
+
+const (
+	ActivityChatKindChat ActivityChatKind = "chat"
+	ActivityChatKindMail ActivityChatKind = "mail"
+)
+
+// ActivityChatKinds are the values of ActivityChatKind, in order.
+var ActivityChatKinds = []ActivityChatKind{ActivityChatKindChat, ActivityChatKindMail}
+
+// Valid reports whether v is one of ActivityChatKinds.
+func (v ActivityChatKind) Valid() bool {
+	switch v {
+	case ActivityChatKindChat, ActivityChatKindMail:
+		return true
+	}
+	return false
+}
+
+type ActivityChatDay struct {
+	Date  string           `json:"date"`
+	Chat  string           `json:"chat"`
+	Kind  ActivityChatKind `json:"kind"`
+	Lines []string         `json:"lines"`
+}
+
+type ActivityProjectLine struct {
+	Project string `json:"project"`
+	Line    string `json:"line"`
+}
+
+type ActivityMinutes struct {
+	At        time.Time `json:"at"`
+	Title     string    `json:"title"`
+	Points    []string  `json:"points,omitempty"`
+	Decisions []string  `json:"decisions,omitempty"`
+	Actions   []string  `json:"actions,omitempty"`
+}
+
 // Frame: one line: a request {id, method, params}, an answer {id, result} or {id, error}, or an event {event,
 // params}.
 type Frame struct {
@@ -13598,6 +13837,15 @@ var newDef = map[string]func() any{
 	"EventsItem":                      func() any { return new(EventsItem) },
 	"ShortcutItem":                    func() any { return new(ShortcutItem) },
 	"ShortcutParam":                   func() any { return new(ShortcutParam) },
+	"ActivityReadParams":              func() any { return new(ActivityReadParams) },
+	"ActivityReadResult":              func() any { return new(ActivityReadResult) },
+	"ActivityHour":                    func() any { return new(ActivityHour) },
+	"ActivityOwnerWord":               func() any { return new(ActivityOwnerWord) },
+	"ActivityConclusion":              func() any { return new(ActivityConclusion) },
+	"ActivityAgentWord":               func() any { return new(ActivityAgentWord) },
+	"ActivityChatDay":                 func() any { return new(ActivityChatDay) },
+	"ActivityProjectLine":             func() any { return new(ActivityProjectLine) },
+	"ActivityMinutes":                 func() any { return new(ActivityMinutes) },
 	"Frame":                           func() any { return new(Frame) },
 	"RPCError":                        func() any { return new(RPCError) },
 	"AuthStatus":                      func() any { return new(AuthStatus) },
@@ -14271,6 +14519,7 @@ type Call struct {
 
 // Calls are the calls and events the schemas describe, by name as on the wire.
 var Calls = map[string]Call{
+	"activity.read":                    {Name: "activity.read", From: "program", Params: "ActivityReadParams", Result: "ActivityReadResult"},
 	"connector.status":                 {Name: "connector.status", From: "hub", Params: "ConnectorParams", Result: "ConnectorStatus"},
 	"connector.manifest":               {Name: "connector.manifest", From: "hub", Params: "ConnectorParams", Result: "ConnectorManifest"},
 	"connector.catalog.list":           {Name: "connector.catalog.list", From: "hub", Params: "ConnectorParams", Result: "ConnectorCatalog"},

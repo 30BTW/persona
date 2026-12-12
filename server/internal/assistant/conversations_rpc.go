@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/activityread"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -64,6 +66,16 @@ func (s *Service) conversationsRequest(ctx context.Context, method string, param
 
 func (s *Service) extensionRead(ctx context.Context, p assistantwire.AssistantExtensionRead) (json.RawMessage, error) {
 	switch p.Method {
+	case assistantwire.MethodActivityRead:
+		var request wire.ActivityReadParams
+		if p.Extension == "" || strictParams(p.Method, p.Params, &request) != nil {
+			return nil, conversationsInvalid(p.Method, "invalid activity request")
+		}
+		result, err := activityread.Read(s.withExtensionReader(ctx, p.Extension), ownerWordsHost{s, s}, request)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.Marshal(result)
 	case assistantwire.MethodAssistantConversations, assistantwire.MethodAssistantMessages, assistantwire.MethodAssistantSessionPlaces, assistantwire.MethodAssistantMemory:
 	default:
 		return nil, conversationsInvalid(assistantwire.MethodAssistantExtensionRead, "method must be an assistant read")
@@ -107,6 +119,11 @@ func conversationsInvalid(method, message string) error {
 
 // ownConversations lists the assistant's non-guest conversations the reader's grant and category visibility allow.
 func (s *Service) ownConversations(ctx context.Context, archived bool) ([]proto.Session, string, error) {
+	return conversationReader{service: s}.list(ctx, archived)
+}
+
+func (reader conversationReader) list(ctx context.Context, archived bool) ([]proto.Session, string, error) {
+	s := reader.service
 	here := s.settings(ctx)
 	if here.MachineID == "" {
 		return nil, "", nil
@@ -120,7 +137,7 @@ func (s *Service) ownConversations(ctx context.Context, archived bool) ([]proto.
 		for _, c := range list {
 			mid := cmp.Or(c.MachineID, machine)
 			if !c.Assistant || c.IsAssistantSubagent() || c.IsDeleted() || c.Archived && !archived || s.isGuest(ctx, mid, c.SessionID) ||
-				s.extensionHidesConversation(ctx, c) {
+				reader.hides(ctx, c) {
 				continue
 			}
 			c.MachineID = mid

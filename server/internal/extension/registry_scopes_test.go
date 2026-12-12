@@ -9,8 +9,32 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+func TestActivityScopesRequireSeparateConsent(t *testing.T) {
+	legacy := &Manifest{ID: "example", Version: "1.0.0", Permissions: Permissions{HubAPI: true}}
+	installed := &Extension{Manifest: legacy, Full: legacy, Record: Record{Granted: legacy.Permissions, GrantedDigest: Digest(legacy)}}
+	for _, selector := range wire.ActivityReadParamsSelectors {
+		scope := ScopeActivityReadPrefix + string(selector)
+		next := &Manifest{ID: "example", Version: "1.1.0", Permissions: Permissions{Hub: []string{scope}}}
+		if !MorePermissions(installed, next) {
+			t.Errorf("legacy grant carried %s on upgrade", scope)
+		}
+		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+			title, ok := ScopeTitleIn(lang, scope)
+			if !ok || title == "" || strings.Contains(title, "extension-permissions.") {
+				t.Fatalf("%s: missing title for %s", lang, scope)
+			}
+			for _, lines := range [][]PermissionLine{ExplainIn(lang, next), AddedIn(lang, legacy, next)} {
+				if !slices.ContainsFunc(lines, func(line PermissionLine) bool { return line.Key == "hub" && strings.Contains(line.Detail, title) }) {
+					t.Errorf("%s: %s missing from consent", lang, scope)
+				}
+			}
+		}
+	}
+}
 
 func TestRegistryScopeAndSubscriberSnapshots(t *testing.T) {
 	r := NewRegistry(t.TempDir(), nil, nil, 1)
@@ -119,7 +143,8 @@ func TestRegistrySnapshotKeepsProcessState(t *testing.T) {
 // push.grading, assistant.start_defaults, decisions.raise, dispatch.guard and market.refresh_own); the install screen still lists each.
 func TestEveryScopeLeavesOutThePermissionMode(t *testing.T) {
 	every := EveryScope()
-	excluded := []string{ScopeKBImportStatus, ScopeKBPutSpeakerTurns, ScopeKBReadRecordingAudio, ScopeKBRegenerateRecap, ScopeAgentsArchiveIdle, ScopeAgentsPermissionMode, ScopePushGrading, ScopeAssistantStartDefaults, ScopeDecisionsRaise, ScopeDispatchGuard, ScopeMachinesPair, ScopeLaunchersRead, ScopeBrowserRun, ScopeMarketRefreshOwn, ScopeSpaces, ScopeTasksSchedule, ScopeLarkMessagesRead, ScopeBotsFeishuHandoff, ScopeHealthArchiveRead, ScopeAssistantEntriesWrite, ScopeConversationsQuietWrite, ScopeStyleWrite}
+	excluded := []string{ScopeKBImportStatus, ScopeKBPutSpeakerTurns, ScopeKBReadRecordingAudio, ScopeKBRegenerateRecap, ScopeAgentsArchiveIdle, ScopeAgentsPermissionMode, ScopePushGrading, ScopeAssistantStartDefaults, ScopeDecisionsRaise, ScopeDispatchGuard, ScopeMachinesPair, ScopeLaunchersRead, ScopeBrowserRun, ScopeMarketRefreshOwn, ScopeSpaces, ScopeTasksSchedule, ScopeLarkMessagesRead, ScopeBotsFeishuHandoff, ScopeHealthArchiveRead, ScopeAssistantEntriesWrite, ScopeConversationsQuietWrite, ScopeStyleWrite,
+		ScopeActivityOwnerActivity, ScopeActivityOwnerWords, ScopeActivityAgentConclusions, ScopeActivityOwnerAgentWords, ScopeActivityChatDays, ScopeActivityProjectActivity, ScopeActivityMeetingMinutes}
 	for _, named := range excluded {
 		if slices.Contains(every, named) || !slices.Contains(HubScopes, named) || InEveryScope(named) {
 			t.Fatalf("every scope has %s: %v", named, every)
