@@ -562,7 +562,7 @@ Each computer keeps one workspace for the user's own shells, apart from the Agen
 
 A pane terminal is a full shell on that computer, stricter than an Agent-session terminal:
 
-- Requires authenticated device token, no new unauthenticated path. Hub `allowed()` has no `GET/POST /machines/{mid}/panes` in `answer` (watch) allowlist or extension-token `routeScopes` (`route_scopes.txt`: `-`, full credentials only).
+- Requires authenticated device token, no new unauthenticated path. Hub `allowed()` has no `GET/POST /machines/{mid}/panes` in `answer` (watch) allowlist or extension-token `extwire.RouteScopes` (`route_scopes.txt`: `-`, full credentials only).
 - WebSocket `terminal_subscribe` with `pane:` **rejects every non-`full` role, even View Only** (Agent-session terminals remain viewable to `answer`, requiring `full` only for control); `panes.new` and the home space's `panes.home` also `full`-only.
 - HTTP can't bypass it: `GET …/sessions/{mid}/{sid}/screen` (extensions with `agents.read` can read Agent screens) requires `full` for a `pane:` sid (`paneAddressFullOnly`).
 - Control, `attach_busy`, `taken`, 75-second lease and restoration to computer size all unchanged from section 11.

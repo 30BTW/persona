@@ -27,7 +27,7 @@
 
 `npm test` 跑单元测试。没有依赖、不用构建：Node 22.19+。
 
-监听模式的 echo 示例在 #773 后优先读取 `PERSONA_DAEMON_TOKEN`，兼容 `PERSONA_DAEMON_TOKEN`；新名显式空值不会退回旧 token。线上子协议仍为 `persona-runtime.v1`，不因变量名或私有包名迁移而改变。
+监听模式的 echo 示例在 #773 后使用 `PERSONA_DAEMON_TOKEN`，当前只读该变量：缺失或显式空值都直接报错退出，不读取旧 token 名。线上子协议仍为 `persona-runtime.v1`，不因变量名或私有包名迁移而改变。
 
 ## Windows endpoint discovery
 
