@@ -102,7 +102,7 @@ func (ps *extensions) loadSandboxes(ctx context.Context) {
 		sb.settings.On = map[string]bool{}
 	}
 	for _, p := range ps.reg.List() {
-		if sandboxApplies(p) {
+		if p.Record.Source == extension.SourceInstalled && sandboxApplies(p) {
 			if _, ok := sb.settings.On[p.Record.StorageKey()]; !ok {
 				sb.settings.On[p.Record.StorageKey()] = false
 				ps.logf("extension %s: installed before sandboxes, keeps running without one (personad extension sandbox %s on)", p.Record.ID, p.Record.ID)
@@ -115,9 +115,8 @@ func (ps *extensions) loadSandboxes(ctx context.Context) {
 	}
 }
 
-// sandboxApplies: the hub runs p's program from a package it installed (not built in, not hub.json's, not elsewhere).
 func sandboxApplies(p *extension.Extension) bool {
-	return p != nil && p.Record.Source == extension.SourceInstalled && p.Record.Remote == nil && p.Manifest.Runtime != nil
+	return p != nil && p.Record.UsesPublicRuntime() && p.Record.Remote == nil && p.Manifest.Runtime != nil
 }
 
 // sandboxOf is whether p runs in a sandbox, and why.
@@ -143,7 +142,7 @@ func (ps *extensions) sandboxOf(ctx context.Context, p *extension.Extension) san
 		return sandboxState{}
 	}
 	st := sandboxState{applies: true}
-	st.Trusted = ps.fromTrustedMarket(ctx, p)
+	st.Trusted = p.Record.Source == extension.SourceBuiltin || ps.fromTrustedMarket(ctx, p)
 	st.Default = !st.Trusted && !ps.sandboxes.noDefault
 	ps.sandboxes.mu.Lock()
 	on, chosen := ps.sandboxes.settings.On[p.Record.StorageKey()]

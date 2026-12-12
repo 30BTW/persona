@@ -45,7 +45,9 @@ func AddProgram(module, name, summary string, run Program) {
 		panic("builtinext: program " + name + " provided twice")
 	}
 	programs[name] = program{run, summary, module}
-	moduleswitch.Provided("builtinext.AddProgram", module, func(s moduleswitch.Set) bool { return !ProgramOff(s, name) })
+	if module != "" {
+		moduleswitch.Provided("builtinext.AddProgram", module, func(s moduleswitch.Set) bool { return !ProgramOff(s, name) })
+	}
 }
 
 // ProgramOff reports whether name is a module's program and s has that module switched off: the extension host

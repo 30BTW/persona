@@ -132,6 +132,19 @@ func localPort(t *testing.T) string {
 	return port
 }
 
+func TestBuiltinProgramSandbox(t *testing.T) {
+	plan := Plan{Self: "/private/bin/personad", Command: "/private/bin/personad", Args: []string{"fixture"},
+		Data: "/extensions/data/fixture", Run: "/extensions/run/fixture", ProxySocket: "/extensions/run/fixture/proxy.sock"}
+	_, args, _ := Linux("bwrap", plan)
+	if slices.Contains(args, "") || !slices.Equal(args[len(args)-2:], []string{SelfPath, "fixture"}) || !strings.Contains(strings.Join(args, " "), "--chdir "+plan.Data) {
+		t.Fatalf("compiled program must use the already mounted binary: %q", args)
+	}
+	_, args, _ = Darwin(plan)
+	if !strings.Contains(args[1], `(literal "/private/bin/personad")`) || strings.Contains(args[1], `(subpath "")`) {
+		t.Fatalf("compiled program must not expose a package directory: %s", args[1])
+	}
+}
+
 func TestLinuxCommandLine(t *testing.T) {
 	plan := Plan{ID: "notes", Command: "/x/pkg/bin/notes", Args: []string{"serve"}, Pkg: "/x/pkg", Data: "/x/data", Run: "/x/run",
 		ProxySocket: "/x/run/proxy.sock", Self: "/usr/local/bin/personad", MemoryMB: 512, CPUPercent: 50,

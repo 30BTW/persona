@@ -19,8 +19,15 @@ func (h *Manager) builtinMarketUpgrade(rec extension.MarketRecord, entry *extens
 	}
 	m := entry.Parsed
 	old := h.extensions.reg.SnapshotExact(m.ID)
-	if old == nil || old.Full == nil || !builtinHandoffShape(old.Record.ID, m) ||
+	if old == nil || old.Full == nil ||
 		!(h.extensions.reg.CanHandoffBuiltin(m.ID) || old.Record.VerifiedBuiltinPredecessor()) {
+		return false
+	}
+	if m.ID != imessagewire.ID && old.Full.Runtime.SpeaksRPC() && !old.Full.Runtime.HTTP {
+		if !m.Runtime.SpeaksRPC() {
+			return false
+		}
+	} else if !builtinHandoffShape(old.Record.ID, m) {
 		return false
 	}
 	// Resolve from the installed manifest so a verified successor can still be

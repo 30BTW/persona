@@ -31,7 +31,7 @@ func needsTriageModelSetup(l i18n.Lang) string {
 // no triage model either. Untrusted sources, private markets, wrong-shape imessage manifests, and any other inbox
 // connector without a fallback still require the model.
 func (h *Manager) needsTriageModel(rec extension.Record, m *extension.Manifest) bool {
-	if rec.Source == extension.SourceBuiltin {
+	if rec.Source == extension.SourceBuiltin && !rec.UsesPublicRuntime() {
 		return false
 	}
 	_, needs := extension.InboxConnectors(m)
@@ -77,7 +77,7 @@ func (h *Manager) extensionsNeedingTriage() []string {
 	}
 	var names []string
 	for _, p := range h.extensions.reg.Snapshots() {
-		if !p.Record.Enabled || p.Record.Source != extension.SourceInstalled {
+		if !p.Record.Enabled || !p.Record.UsesPublicRuntime() {
 			continue
 		}
 		if h.needsTriageModel(p.Record, p.Manifest) {

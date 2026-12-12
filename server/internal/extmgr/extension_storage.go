@@ -26,7 +26,7 @@ type businessStorage interface {
 }
 
 func (ps *extensions) storageScope(p *extension.Extension, run string) (storage.Scope, error) {
-	if p == nil || p.Record.Source != extension.SourceInstalled || p.Record.Granted.Storage == nil || run == "" {
+	if p == nil || !p.Record.UsesPublicRuntime() || p.Record.Granted.Storage == nil || run == "" {
 		return storage.Scope{}, storage.ErrDenied
 	}
 	return storage.Scope{Plugin: p.Record.StorageKey(), PublicID: p.Record.ID, InstalledAt: p.Record.InstalledAt, UpdatedAt: p.Record.UpdatedAt, Run: run, Granted: p.Record.Granted.Storage}, nil

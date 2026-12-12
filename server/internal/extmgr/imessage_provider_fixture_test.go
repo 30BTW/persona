@@ -164,6 +164,16 @@ func imessageMarketHub(t *testing.T) (h *Manager, phone string) {
 	return h, deviceToken("dev_phone", roleFull)
 }
 
+func restartWithIMessageMarket(t *testing.T, h *Manager) *extension.Registry {
+	t.Helper()
+	if err := h.store.PutSetting(t.Context(), officialMarketKey, map[string]string{"spec": extension.Official.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	registry := restartExtensions(h)
+	seedIMessageOfficialMarket(h)
+	return registry
+}
+
 // seedIMessageOfficialMarket puts the fixture's official market spec into h's in-memory market state as already read,
 // so h.marketSpec(imessageTestMarket) returns the pinned official spec without a network or a store read.
 func seedIMessageOfficialMarket(h *Manager) {

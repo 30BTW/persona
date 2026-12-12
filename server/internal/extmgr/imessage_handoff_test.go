@@ -854,8 +854,7 @@ func TestIMessageProviderModuleFlagFollowsRegistry(t *testing.T) {
 	if err := h.store.(extension.Store).PutExtension(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	reg := restartExtensions(h)
-	seedIMessageOfficialMarket(h)
+	reg := restartWithIMessageMarket(t, h)
 	h.applyIMessage()
 
 	flag := func() *extwire.ModuleProvider {

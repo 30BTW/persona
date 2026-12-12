@@ -288,8 +288,7 @@ func TestIMessageOfficialEnableAndNeedTriageOnAllBuilds(t *testing.T) {
 	if err := h.store.(extension.Store).PutExtension(t.Context(), officialIMessageRow(imessageTestMarket, true, `{"machines":["mac"]}`)); err != nil {
 		t.Fatal(err)
 	}
-	restartExtensions(h)
-	seedIMessageOfficialMarket(h)
+	restartWithIMessageMarket(t, h)
 	withTriageModel(t, h, false)
 
 	if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
@@ -338,8 +337,7 @@ func TestIMessageOfficialEnableAndNeedTriageOnAllBuilds(t *testing.T) {
 	if err := h.store.(extension.Store).PutExtension(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
-	restartExtensions(h)
-	seedIMessageOfficialMarket(h)
+	restartWithIMessageMarket(t, h)
 	withTriageModel(t, h, false)
 	if got := pluginsNeedTriageNames(t, h); len(got) != 0 {
 		t.Fatalf("retired-key official imessage must not appear in plugins.need_triage, got %v", got)

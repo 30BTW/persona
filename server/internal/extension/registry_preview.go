@@ -548,7 +548,7 @@ func (r *Registry) conflicts(m *Manifest) error {
 }
 
 func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) error {
-	if r.moduleHolds[m.ID].builtin != nil {
+	if hold := r.moduleHolds[m.ID]; hold.off || hold.builtin != nil {
 		return ErrIdentity
 	}
 	owners := make(map[string]*Manifest, len(r.extensions)+len(candidates))

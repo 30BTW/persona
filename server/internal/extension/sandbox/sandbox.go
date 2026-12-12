@@ -301,7 +301,11 @@ func Linux(bwrap string, plan Plan) (string, []string, []string) {
 		launch = append(launch, "--development-limits")
 		launch = append(launch, plan.Development.args()...)
 	}
-	launch = append(launch, "--", plan.Command)
+	command := plan.Command
+	if command == plan.Self && !plan.Strict {
+		command = SelfPath
+	}
+	launch = append(launch, "--", command)
 	args := append(linuxSetup(plan), append([]string{"--"}, launch...)...)
 	args = append(args, plan.Args...)
 	proxy := "http://127.0.0.1:" + strconv.Itoa(ProxyPort)
@@ -358,8 +362,13 @@ func linuxSetup(plan Plan) []string {
 	for _, d := range systemDirs {
 		args = append(args, "--ro-bind-try", d, d)
 	}
-	args = append(args, "--ro-bind", "/proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
-		"--ro-bind", plan.Pkg, plan.Pkg,
+	args = append(args, "--ro-bind", "/proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run")
+	workDir := plan.Data
+	if plan.Pkg != "" {
+		args = append(args, "--ro-bind", plan.Pkg, plan.Pkg)
+		workDir = plan.Pkg
+	}
+	args = append(args,
 		"--bind", plan.Data, plan.Data,
 		"--bind", plan.Run, plan.Run,
 		"--ro-bind", plan.Self, SelfPath,
@@ -373,7 +382,7 @@ func linuxSetup(plan Plan) []string {
 		// The sandbox's own root (the directories made for the mounts) read-only too: only its data, run and /tmp take
 		// writes.
 		"--remount-ro", "/",
-		"--chdir", plan.Pkg)
+		"--chdir", workDir)
 	return args
 }
 
@@ -439,6 +448,10 @@ func Darwin(plan Plan) (string, []string, []string) {
 		}
 		linkRule = "(allow file-read* " + strings.Join(lits, " ") + ")"
 	}
+	programRead := `(literal ` + q(real(plan.Command)) + `)`
+	if plan.Pkg != "" {
+		programRead = `(subpath ` + q(real(plan.Pkg)) + `)`
+	}
 	profile := strings.Join([]string{
 		"(version 1)",
 		"(allow default)",
@@ -448,7 +461,7 @@ func Darwin(plan Plan) (string, []string, []string) {
 		"(deny file-write*)",
 		`(allow file-write* (subpath ` + q(real(plan.Data)) + `) (subpath ` + q(real(plan.Run)) + `) (subpath "/dev"))`,
 		`(deny file-read* (subpath ` + q(real(home)) + `))`,
-		`(allow file-read* (subpath ` + q(real(plan.Pkg)) + `) (subpath ` + q(real(plan.Data)) + `) (subpath ` + q(real(plan.Run)) + `))`,
+		`(allow file-read* ` + programRead + ` (subpath ` + q(real(plan.Data)) + `) (subpath ` + q(real(plan.Run)) + `))`,
 		toolsRule(plan.Tools, real),
 		linkRule,
 	}, "\n")
