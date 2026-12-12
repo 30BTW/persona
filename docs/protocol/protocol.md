@@ -1340,6 +1340,10 @@ within the existing permissions. Dispatched tasks and Agent answers use the sour
 The [model inheritance catalog](../assistant/model-config.md#model-inheritance-catalog) (#29753) adds optional
 layout metadata and reset previews to `GET /api/v1/model-config?view=inheritance`. The Hub forwards the requested
 view to the selected Assistant Manager. Purpose details also include the read-only `inheritance` field.
+For override reset, restore (Undo) and Switch all models (including a preview), send a full device credential
+and name the Manager in the `X-Persona-Manager` header. If you also send `?manager=`, use the same ID.
+The Hub returns `400` for a query alone or a conflicting ID, before forwarding the request.
+
 The Hub announces `model_override_writes` to the Manager and relays reset and restore to Managers that announce
 `model_override_writes_v1`. The selected Manager exposes the negotiated write contract as `override_writes` in
 its inheritance catalog. See [Reset and undo model overrides](../assistant/model-config.md#reset-and-undo-model-overrides).

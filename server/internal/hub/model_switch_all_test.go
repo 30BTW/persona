@@ -28,20 +28,24 @@ func TestModelSwitchAllRelaysToTheExplicitCapableManager(t *testing.T) {
 		t.Cleanup(func() { _, _ = store.RevokeDeviceToken(context.Background(), credential.ID) })
 	}
 	for _, tc := range []struct {
-		name, token, manager string
-		want                 int
+		name, token, manager, query string
+		want                        int
 	}{
-		{"full", phone, target, http.StatusOK},
-		{"watch", watch, target, http.StatusForbidden},
-		{"missing", phone, "", http.StatusBadRequest},
-		{"old-manager", phone, assistantwire.AssistantID, http.StatusNotFound},
+		{"full", phone, target, "", http.StatusOK},
+		{"watch", watch, target, "", http.StatusForbidden},
+		{"missing", phone, "", "", http.StatusBadRequest},
+		{"query-only", phone, "", "?manager=" + target, http.StatusBadRequest},
+		{"mismatch", phone, target, "?manager=" + assistantwire.AssistantID, http.StatusBadRequest},
+		{"old-manager", phone, assistantwire.AssistantID, "", http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+assistantwire.ModelSwitchAllPath, strings.NewReader(`{}`))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+assistantwire.ModelSwitchAllPath+tc.query, strings.NewReader(`{}`))
 			requireNoError(t, err)
 			req.Header.Set("Authorization", "Bearer "+tc.token)
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set(ManagerHeader, tc.manager)
+			if tc.manager != "" {
+				req.Header.Set(ManagerHeader, tc.manager)
+			}
 			resp, err := srv.Client().Do(req)
 			requireNoError(t, err)
 			defer resp.Body.Close()
