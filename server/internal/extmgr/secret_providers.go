@@ -112,7 +112,7 @@ func (h *Manager) ResolveSecret(ctx context.Context, reference string, purpose w
 // resolveSecret is ResolveSecret; quiet: the caller still holds an earlier value and uses it if this fails, so the
 // provider must not ask the user (SecretsResolveParams.Quiet).
 func (h *Manager) resolveSecret(ctx context.Context, reference string, purpose wire.SecretPurpose, approvedBy string, quiet bool) (string, error) {
-	if h.extensions == nil || !h.ready(ctx) {
+	if !h.startedNow() || h.extensions == nil {
 		return "", secretErr("provider_off", i18n.Args{"provider": schemeOf(reference)})
 	}
 	return h.extensions.resolveSecret(ctx, reference, purpose, approvedBy, quiet)
@@ -120,7 +120,7 @@ func (h *Manager) resolveSecret(ctx context.Context, reference string, purpose w
 
 // DescribeSecret is reference in words (cards, settings), from its provider. Errors are *SecretError.
 func (h *Manager) DescribeSecret(ctx context.Context, reference string) (SecretDescription, error) {
-	if h.extensions == nil || !h.ready(ctx) {
+	if !h.startedNow() || h.extensions == nil {
 		return SecretDescription{}, secretErr("provider_off", i18n.Args{"provider": schemeOf(reference)})
 	}
 	return h.extensions.describeSecret(ctx, reference)
@@ -129,7 +129,7 @@ func (h *Manager) DescribeSecret(ctx context.Context, reference string) (SecretD
 // SecretProviderOf is the enabled provider of reference's scheme; false for no such provider or text that is not a
 // reference.
 func (h *Manager) SecretProviderOf(reference string) (extension.SecretProvider, bool) {
-	if h.extensions == nil {
+	if !h.startedNow() || h.extensions == nil {
 		return extension.SecretProvider{}, false
 	}
 	scheme, ok := extension.ReferenceScheme(reference)

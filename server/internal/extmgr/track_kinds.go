@@ -45,5 +45,8 @@ func (h *Manager) domainTrackKinds() []domainTrackKind {
 // DomainTrackKindsJSON is the small in-process seam used by the assistant: each kind with the extension that
 // contributes it.
 func (h *Manager) DomainTrackKindsJSON(context.Context) (json.RawMessage, error) {
+	if !h.startedNow() {
+		return nil, errAssistantOffline
+	}
 	return json.Marshal(h.domainTrackKinds())
 }

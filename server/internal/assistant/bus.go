@@ -226,7 +226,7 @@ func NewBusHub(o BusOptions) *BusHub {
 					}
 					return // the computers' (devices.go), in the order they came
 				}
-				if o.Extensions != nil && o.Extensions.Event(event, params) {
+				if ext := b.opts.Extensions; ext != nil && ext.Event(event, params) {
 					return // the extensions' (extensions.go)
 				}
 				b.queueEventFrom(conn, event, params)

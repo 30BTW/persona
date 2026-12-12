@@ -49,9 +49,13 @@ type offeredTool struct {
 // tool, a connector or the assistant's own tool already takes wins: the extension's tool is dropped and the case
 // logged once while it lasts.
 func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
+	if !h.startedNow() {
+		return nil
+	}
+	defer h.containPanic()
 	var out []offeredTool
 	ps := h.extensions
-	if ps == nil || ps.reg == nil || !h.ready(ctx) {
+	if ps == nil || ps.reg == nil {
 		return out
 	}
 	spec := map[string]struct {
@@ -260,9 +264,8 @@ func (h *Manager) assistantToolsKey(ctx context.Context) string {
 // watches, while an unrelated config save or a repeated registry event leaves them alone.
 //
 // During Run's startup this is reached from startConnectors -> attachExtensions -> syncAgentSkillsEverywhere BEFORE
-// Run closes h.started (serve.go). Computing the key calls offeredTools, whose h.ready waits on that same channel;
-// notifying inline would deadlock Run, because Run itself is the goroutine that closes h.started. The first
-// notification is therefore deferred until h.started is closed; every later registry event (once Run is past startup)
+// Run closes h.started (serve.go). The first notification is deferred until the offered set is available;
+// every later registry event (once Run is past startup)
 // notifies inline. The key dedup makes a deferred and an inline notification race harmless.
 func (h *Manager) notifyAssistantTools(ctx context.Context) {
 	if h.opts.MCPToolsChanged == nil {
@@ -271,7 +274,7 @@ func (h *Manager) notifyAssistantTools(ctx context.Context) {
 	select {
 	case <-h.started:
 	default:
-		go h.notifyAssistantToolsAfterStarted(ctx)
+		go h.runLoop(ctx, h.notifyAssistantToolsAfterStarted)
 		return
 	}
 	h.notifyAssistantToolsNow()
@@ -281,9 +284,7 @@ func (h *Manager) notifyAssistantTools(ctx context.Context) {
 // The startup context ends when the manager stops; a stop before h.started closes drops the notification (the next
 // startup computes the key fresh).
 func (h *Manager) notifyAssistantToolsAfterStarted(ctx context.Context) {
-	select {
-	case <-h.started:
-	case <-ctx.Done():
+	if !h.ready(ctx) {
 		return
 	}
 	h.notifyAssistantToolsNow()

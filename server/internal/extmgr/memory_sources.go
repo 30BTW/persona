@@ -80,11 +80,11 @@ var errMemoryNotStarted = errors.New("the extensions have not started")
 // contribution whose program does not run, or whose read fails, says why and is logged; before startup there is one
 // read, failed with errMemoryNotStarted.
 func (h *Manager) MemorySourceReads(ctx context.Context, b MemoryReadBounds) []MemorySourceRead {
-	if h.extensions == nil {
-		return nil
-	}
 	if !h.startedNow() {
 		return []MemorySourceRead{{Err: errMemoryNotStarted}}
+	}
+	if h.extensions == nil {
+		return nil
 	}
 	ps := h.extensions
 	var out []MemorySourceRead

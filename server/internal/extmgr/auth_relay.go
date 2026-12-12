@@ -24,13 +24,13 @@ const authRelayTimeout = 60 * time.Second
 
 // AuthRelays says whether an extension would be asked to complete link (one names its host and path).
 func (h *Manager) AuthRelays(link string) bool {
-	return h.extensions != nil && len(h.extensions.reg.AuthRelayers(link)) > 0
+	return h.startedNow() && h.extensions != nil && len(h.extensions.reg.AuthRelayers(link)) > 0
 }
 
 // CompleteAuth hands link to the extensions whose auth_relay contributions name it, in turn, until one takes it;
 // false when none does (none names it, none runs, each said not_handled).
 func (h *Manager) CompleteAuth(ctx context.Context, link string) (wire.AuthRelayResult, bool) {
-	if h.extensions == nil || !h.ready(ctx) {
+	if !h.startedNow() || h.extensions == nil {
 		return wire.AuthRelayResult{}, false
 	}
 	return h.extensions.completeAuth(ctx, link)

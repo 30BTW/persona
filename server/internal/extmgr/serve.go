@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -55,6 +56,10 @@ func AnswerLocalAssistant(ctx context.Context, answer rpc.Handler, method string
 
 // Run starts the extensions, connectors and bots and runs their loops until ctx ends; then it stops the programs.
 func (h *Manager) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer h.shutdown()
+	defer cancel()
+	defer close(h.stopped)
 	h.ctx = ctx
 	if ms, ok := h.store.(mailStore); ok && mailport.Factory(h.modules()) != nil {
 		var err error
@@ -69,11 +74,11 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.startConnectorGate(ctx) // the connectors' registry, with the gate's rules: connector_gate and the user's own
 	h.migrateWeChatState(ctx) // into the channels' state before the assistant and the WeChat program read it
 	h.startBots(ctx)
-	go h.agentsLoop(ctx)
-	go h.orcaBotsLoop(ctx) // the computers' Orca bots as Agents → Bots sources (orcabots.go)
-	go h.inboxLoop(ctx)
-	go h.noLockLoop(ctx)
-	go h.extensionLeaseLoop(ctx)
+	go h.runLoop(ctx, h.agentsLoop)
+	go h.runLoop(ctx, h.orcaBotsLoop) // the computers' Orca bots as Agents → Bots sources (orcabots.go)
+	go h.runLoop(ctx, h.inboxLoop)
+	go h.runLoop(ctx, h.noLockLoop)
+	go h.runLoop(ctx, h.extensionLeaseLoop)
 	h.extensions = newExtensionsWith(h.cfg.dir, h.cfg.extensionConfigs(h.logf), h.logf, h)
 	h.extensions.stats.redact = h.redactOwnSecrets
 	h.startTokenRecord(ctx) // before any extension starts with a token (extension_scopes.go)
@@ -81,35 +86,42 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.startExtensions(ctx)
 	h.startSpacesMigration(ctx) // existing users only; an installed/disabled choice wins
 	h.startSubscriptions(ctx)   // after the connectors it pulls from
-	go h.extensionUpgradeLoop(ctx)
-	go h.extensionMetricsLoop(ctx, metricsFlushCheckEvery)
+	go h.runLoop(ctx, h.extensionUpgradeLoop)
+	go h.runLoop(ctx, func(ctx context.Context) { h.extensionMetricsLoop(ctx, metricsFlushCheckEvery) })
 	// The schedule loop is tracked with its dispatches so shutdown joins their fenced finishes
 	// before Run returns and the outer manager releases its store/lease (#13402 review).
 	if h.schedules != nil {
 		h.schedules.runWG.Add(1)
 		go func() {
 			defer h.schedules.runWG.Done()
-			h.scheduleLoop(ctx) // arm/pause extension jobs with the registry (#13402); waits for h.started itself
+			h.runLoop(ctx, h.scheduleLoop) // arm/pause extension jobs with the registry (#13402); waits for h.started itself
 		}()
 	} else {
-		go h.scheduleLoop(ctx)
+		go h.runLoop(ctx, h.scheduleLoop)
 	}
-	go h.pageLoop(ctx)
-	go h.sentLedgerLoop(ctx)
-	go h.larkSyncLoop(ctx)     // the Lark user sync's daily runs (larksync_host.go)
-	_ = h.larkMeeting()        // register the Lark meeting minutes handler synchronously before loops run
-	go h.larkMeetingStart(ctx) // the Lark meeting service (larkmeeting_host.go)
+	go h.runLoop(ctx, h.pageLoop)
+	go h.runLoop(ctx, h.sentLedgerLoop)
+	go h.runLoop(ctx, h.larkSyncLoop)     // the Lark user sync's daily runs (larksync_host.go)
+	_ = h.larkMeeting()                   // register the Lark meeting minutes handler synchronously before loops run
+	go h.runLoop(ctx, h.larkMeetingStart) // the Lark meeting service (larkmeeting_host.go)
 	h.apiMux = http.NewServeMux()
 	h.registerRoutes(h.apiMux)
+	h.publishReady()
+	h.sendReport()
+	go h.runLoop(ctx, func(context.Context) { h.inboxManagerConnected() })
+	<-ctx.Done()
+	return nil
+}
+
+func (h *Manager) publishReady() {
 	h.moduleUpdates.Lock()
-	// Reconcile choices published while the extension host was starting.
+	defer h.moduleUpdates.Unlock()
 	h.syncCacheMonitor()
 	h.syncGitHubConnector()
 	close(h.started)
-	h.moduleUpdates.Unlock()
-	h.sendReport()
-	go h.inboxManagerConnected() // the assistant is here: its inbox gets a full round now, as when it connected to the hub
-	<-ctx.Done()
+}
+
+func (h *Manager) shutdown() {
 	// Stop the scheduler admitting new claims at once; the canceled ctx also ends in-flight
 	// schedule.run calls. The loop and every dispatch are joined below after the programs are
 	// stopped, so each run's fenced finish (which releases the lease and writes the record on a
@@ -130,7 +142,6 @@ func (h *Manager) Run(ctx context.Context) error {
 		h.schedules.waitRuns() // join the schedule loop and all dispatched runs through their fenced finishes
 	}
 	h.pageStopDelivery()
-	return nil
 }
 
 // stopExtensions stops every program (the manager is going: its children go with it). Each stopped run's token is
@@ -149,7 +160,10 @@ func (h *Manager) stopExtensions() {
 	ps.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, hp := range procs {
-		wg.Go(hp.stop)
+		wg.Go(func() {
+			defer h.containPanic()
+			hp.stop()
+		})
 	}
 	wg.Wait()
 	h.extTokens.flush()
@@ -158,11 +172,40 @@ func (h *Manager) stopExtensions() {
 // Started is closed once Run has started everything.
 func (h *Manager) Started() <-chan struct{} { return h.started }
 
+func (h *Manager) Available() bool { return h.startedNow() }
+
+func (h *Manager) runLoop(ctx context.Context, loop func(context.Context)) {
+	defer h.containPanic()
+	loop(ctx)
+}
+
+func (h *Manager) containPanic() {
+	if failure := recover(); failure != nil {
+		h.logf("extension host call panicked (%T)\n%s", failure, debug.Stack())
+	}
+}
+
+func (h *Manager) startedNow() bool {
+	select {
+	case <-h.started:
+		select {
+		case <-h.stopped:
+			return false
+		default:
+			return true
+		}
+	default:
+		return false
+	}
+}
+
 // ready waits for Run to have started everything (a call that comes in first, right as the manager starts).
 func (h *Manager) ready(ctx context.Context) bool {
 	select {
 	case <-h.started:
-		return true
+		return h.startedNow()
+	case <-h.stopped:
+		return false
 	case <-ctx.Done():
 		return false
 	}
@@ -399,6 +442,7 @@ func (c *closeNotify) Close() error {
 
 // Hello takes manager.hello's answer (and manager.updated's): the owner, the mesh role, the user's language.
 func (h *Manager) Hello(res json.RawMessage) {
+	defer h.containPanic()
 	var hl assistantwire.Hello
 	if json.Unmarshal(res, &hl) != nil {
 		return
@@ -409,14 +453,15 @@ func (h *Manager) Hello(res json.RawMessage) {
 		before = old.Assistant.Machines
 	}
 	h.hello.Store(&hl)
-	if !slices.Equal(before, hl.Assistant.Machines) && h.extensions != nil {
+	if !slices.Equal(before, hl.Assistant.Machines) && h.startedNow() && h.extensions != nil {
 		// A computer just confirmed gets the skills for its Agents (agent_skills.go); the others' sets did not change.
-		go h.syncAgentSkillsEverywhere(h.extensions.runtimeContext(nil))
+		go h.runLoop(h.extensions.runtimeContext(nil), h.syncAgentSkillsEverywhere)
 	}
 	h.isMemberNow.Store(hl.Assistant.Standby)
-	if was != hl.Assistant.Standby && h.extensions != nil {
-		go h.extensions.roleChanged(h.extensions.runtimeContext(nil)) // a member's center runs what runs once (mesh_group.go)
+	if was != hl.Assistant.Standby && h.startedNow() && h.extensions != nil {
+		go h.runLoop(h.extensions.runtimeContext(nil), h.extensions.roleChanged) // a member's center runs what runs once (mesh_group.go)
 		go func() {
+			defer h.containPanic()
 			h.restartBot() // the center's Feishu bot answers for the group
 			h.sendReport()
 		}()
@@ -428,10 +473,16 @@ func (h *Manager) Hello(res json.RawMessage) {
 // minute of the extensions not started): what the manager kept while the hub was away goes after it (the hub takes an
 // extension's live update only once it knows the extension, internal/assistant outbox.go).
 func (h *Manager) BusUp() {
+	defer h.containPanic()
 	h.pageBusReset()
 	h.webBundleUses.cancel("")
 	select {
 	case <-h.started:
+		if !h.startedNow() {
+			return
+		}
+	case <-h.stopped:
+		return
 	case <-time.After(time.Minute):
 		return
 	}
@@ -444,7 +495,9 @@ func (h *Manager) BusUp() {
 // Request takes the hub's extensions.* calls (handled false: not one).
 // The central dispatch guard reads the string constants. Each case binds the
 // descriptor built from that constant to its typed handler.
-func (h *Manager) Request(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
+func (h *Manager) Request(ctx context.Context, method string, params json.RawMessage) (result any, handled bool, failure error) {
+	handled, failure = true, errAssistantOffline
+	defer h.containPanic()
 	switch method {
 	case extwire.MethodUIStream:
 		if len(params) > 128<<10 {
@@ -547,6 +600,7 @@ func (h *Manager) requestHubCall(ctx context.Context, c extwire.HubCall) (extwir
 
 // Event takes the hub's extensions.* events (handled false: not one).
 func (h *Manager) Event(name string, params json.RawMessage) bool {
+	defer h.containPanic()
 	if name == string(extwire.EventWebBundleGrantRevoked) {
 		var grant extwire.WebBundleGrantID
 		if json.Unmarshal(params, &grant) == nil && grant != "" {
@@ -557,7 +611,10 @@ func (h *Manager) Event(name string, params json.RawMessage) bool {
 	if name == extwire.EventUIConnectionGone {
 		var who extwire.UIPrincipal
 		if json.Unmarshal(params, &who) == nil {
-			go h.pageDisconnect(who)
+			go func() {
+				defer h.containPanic()
+				h.pageDisconnect(who)
+			}()
 		}
 		return true
 	}
@@ -569,7 +626,7 @@ func (h *Manager) Event(name string, params json.RawMessage) bool {
 		return false
 	}
 	var e extwire.Emit
-	if json.Unmarshal(params, &e) == nil && h.extensions != nil {
+	if json.Unmarshal(params, &e) == nil && h.startedNow() && h.extensions != nil {
 		var p map[string]any
 		_ = json.Unmarshal(e.Params, &p)
 		h.extensions.emit(e.Event, p)
@@ -690,7 +747,7 @@ func (h *Manager) hubCall(ctx context.Context, method string, params json.RawMes
 
 // AppCall answers the assistant's app.calls that are this code's (handled false: the hub's): the inbox's sources,
 // the channels' transport, the connectors' snapshots, the extensions' parts of its directory.
-func (h *Manager) AppCall(ctx context.Context, p assistantwire.AppCall) (json.RawMessage, bool, error) {
+func (h *Manager) AppCall(ctx context.Context, p assistantwire.AppCall) (result json.RawMessage, handled bool, failure error) {
 	switch p.AppID {
 	case assistantwire.AppInbox, assistantwire.AppFeishu, assistantwire.AppChannels, assistantwire.AppConnectors, assistantwire.AppPlugins:
 	case assistantwire.AppInteractions:
@@ -700,9 +757,11 @@ func (h *Manager) AppCall(ctx context.Context, p assistantwire.AppCall) (json.Ra
 	default:
 		return nil, false, nil
 	}
-	if !h.ready(ctx) {
+	if !h.startedNow() {
 		return nil, true, errAssistantOffline
 	}
+	handled, failure = true, errAssistantOffline
+	defer h.containPanic()
 	ctx = withActor(ctx, actorAssistant) // what changes here is the assistant's doing (the audit's actor)
 	if p.AppID == assistantwire.AppInbox {
 		return h.inboxAppCall(ctx, p)
@@ -817,9 +876,7 @@ func (h *Manager) report() extwire.Report {
 
 // Own is the manager's own part of a node's new connection: the extensions' agent filters (agent_filters.go).
 func (h *Manager) Own(ctx context.Context, machine string) map[string]json.RawMessage {
-	select {
-	case <-h.started:
-	default:
+	if !h.startedNow() {
 		return nil // the filters go to every node once the extensions are loaded (attachExtensions)
 	}
 	b, err := json.Marshal(h.agentFilters())
@@ -832,9 +889,9 @@ func (h *Manager) Own(ctx context.Context, machine string) map[string]json.RawMe
 // NodeConnected: machine's node is configured and listed: the extensions' work on it starts (the hub's
 // machineConnected did this).
 func (h *Manager) NodeConnected(machine string) {
-	select {
-	case <-h.started:
-	case <-time.After(2 * time.Minute):
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if !h.ready(ctx) {
 		return
 	}
 	m := h.machineByID(machine)
@@ -857,9 +914,10 @@ var errNoAppMethod = errors.New("no such method")
 // switched-on read mcp_tools are appended here too: the agents list gets the tools marked agents from an
 // official/dev package, the assistant-only list every other offered read tool (assistant_tools.go).
 func (h *Manager) AgentTools(ctx context.Context, assistant bool) (agents, assistantOnly []proto.Tool) {
-	if !h.ready(ctx) {
+	if !h.startedNow() {
 		return nil, nil
 	}
+	defer h.containPanic()
 	var extAgentTools, extAssistantTools []proto.Tool
 	for _, t := range h.offeredTools(ctx) {
 		def := h.toolDef(ctx, t)
@@ -897,10 +955,16 @@ func (h *Manager) AgentTools(ctx context.Context, assistant bool) (agents, assis
 
 // CallTool runs a node's MCP call when it is one of these (handled false: none of them). A card it asks belongs to
 // machine's conversation session; ctx ending (the node's caller went away) withdraws it.
-func (h *Manager) CallTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) (proto.ToolResult, bool) {
-	if !h.ready(ctx) {
+func (h *Manager) CallTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) (result proto.ToolResult, handled bool) {
+	if !h.startedNow() {
 		return proto.ToolResult{}, false
 	}
+	defer func() {
+		if failure := recover(); failure != nil {
+			h.logf("extension tool panicked (%T)\n%s", failure, debug.Stack())
+			result, handled = proto.TextResult(errAssistantOffline.Error(), true), true
+		}
+	}()
 	if assistant && h.memoryWithheld(name) { // memory_sources.go
 		return memoryWithheldResult(name), true
 	}
@@ -953,19 +1017,19 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 
 // ConnectorTool says whether name is a registered connector's tool (not Cua's or ego's).
 func (h *Manager) ConnectorTool(name string) bool {
-	return h.connectors != nil && h.connectors.Offers(name)
+	return h.startedNow() && h.connectors != nil && h.connectors.Offers(name)
 }
 
 // InboxVisibilityPreflight reports the provider's explicit visibility-enforcement declaration without running the tool.
 // The assistant uses it for both the provider preflight and the independent post-result filtering boundary.
 func (h *Manager) InboxVisibilityPreflight(name string) bool {
-	return h.connectors != nil && h.connectors.InboxVisibilityPreflight(name)
+	return h.startedNow() && h.connectors != nil && h.connectors.InboxVisibilityPreflight(name)
 }
 
 // InboxVisibilitySource resolves any registered connector tool to its source id. The assistant uses this positive
 // registry lookup rather than recognizing one vendor's tool names: an older arbitrary source must fail closed too.
 func (h *Manager) InboxVisibilitySource(name string) (string, bool) {
-	if h.connectors == nil || !h.connectors.Offers(name) {
+	if !h.startedNow() || h.connectors == nil || !h.connectors.Offers(name) {
 		return "", false
 	}
 	c := h.connectors.Owner(name)
@@ -979,14 +1043,15 @@ func (h *Manager) InboxVisibilitySource(name string) (string, bool) {
 // connector; its Actions are writes. Subscription dry runs only read, while save/run can change or notify. Computer,
 // browser and iPhone control are actions for this policy even when an individual invocation only observes.
 func (h *Manager) ToolAccess(name string) (known, readOnly bool) {
-	if h.connectors != nil && h.connectors.Offers(name) {
+	defer h.containPanic()
+	if h.startedNow() && h.connectors != nil && h.connectors.Offers(name) {
 		return true, h.connectors.ReadOnly(name)
 	}
 	if t, ok := h.offered(context.Background(), name, true); ok {
 		return true, t.item.Access == wire.MCPToolAccessRead
 	}
 	switch {
-	case name == larkImageTool:
+	case name == larkImageTool && h.startedNow():
 		hp, _ := h.larkImageSource()
 		return hp != nil, hp != nil
 	case isComputerTool(name), isBrowserTool(name), isIPhoneTool(name):
@@ -1004,7 +1069,7 @@ func (h *Manager) ToolAccess(name string) (known, readOnly bool) {
 
 // AssistantSummary is the text a gated command's card shows, as its extension names what the ids are; false: none.
 func (h *Manager) AssistantSummary(ctx context.Context, tool, summary string) (string, bool) {
-	if !h.ready(ctx) || h.extensions == nil {
+	if !h.startedNow() || h.extensions == nil {
 		return summary, false
 	}
 	return h.extensions.assistantSummary(ctx, tool, summary)
@@ -1013,7 +1078,7 @@ func (h *Manager) AssistantSummary(ctx context.Context, tool, summary string) (s
 // AssistantLark is what the assistant's machine gets for its skills' commands: lark-cli's settings and rules and the
 // extensions' command gates (only that machine may be given it: the caller checks).
 func (h *Manager) AssistantLark(ctx context.Context) (proto.AssistantLark, error) {
-	if !h.ready(ctx) {
+	if !h.startedNow() {
 		return proto.AssistantLark{}, errAssistantOffline
 	}
 	return h.assistantLark(ctx)

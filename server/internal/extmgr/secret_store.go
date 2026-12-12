@@ -46,7 +46,7 @@ func secretStoreError(err error) error {
 func (h *Manager) StoreSecret(ctx context.Context, expected extension.SecretProvider, in wire.SecretStoreParams, approvedBy string) (wire.SecretStoreResult, error) {
 	var out wire.SecretStoreResult
 	fail := &SecretError{Code: "failed", err: errors.New("secret storage failed; no secret values are included in this error")}
-	if h.extensions == nil || !h.ready(ctx) || in.Target.Validate() != nil || len(in.Sealed) > wire.SecretStoreSealedMost {
+	if !h.startedNow() || h.extensions == nil || in.Target.Validate() != nil || len(in.Sealed) > wire.SecretStoreSealedMost {
 		return out, fail
 	}
 	ps := h.extensions
