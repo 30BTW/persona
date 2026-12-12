@@ -1,8 +1,9 @@
 // Lazy-loaded Cross-Scope Copy Diff Confirmation Dialog (#28869 Phase 12-5).
 // Loaded on demand only when the user chooses a target in "Copy to…" so the initial chunk budget stays untouched.
-import { useState } from "react";
+import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../i18n";
+import { DisclosureButton } from "../../../ui/Disclosure";
 import { Icon } from "../../../ui/icons";
 import { entryVariantLabelFor } from "./EntryPresentationControls";
 import { MAX_ATOMIC_PATCH_OPS, type CopyDiffItem, type CopyScopeDiffPlan } from "./scope-diff";
@@ -78,6 +79,7 @@ function describeDiffItem(item: CopyDiffItem): string {
 
 export function CopyDiffDialog({ plan, busy, onConfirm, onCancel }: CopyDiffDialogProps) {
   const [showDetails, setShowDetails] = useState(false);
+  const detailsId = useId();
 
   if (typeof document === "undefined") return null;
 
@@ -213,7 +215,7 @@ export function CopyDiffDialog({ plan, busy, onConfirm, onCancel }: CopyDiffDial
           )}
 
           {showDetails && detailGroups.length > 0 && (
-            <div className="uil-copy-details" data-testid="uil-copy-diff-details">
+            <div id={detailsId} className="uil-copy-details" data-testid="uil-copy-diff-details">
               {detailGroups.map((group) => (
                 <div key={group.id} className="uil-copy-detail-group" data-diff-group={group.id}>
                   <div className="uil-copy-detail-head">{group.title}</div>
@@ -241,15 +243,12 @@ export function CopyDiffDialog({ plan, busy, onConfirm, onCancel }: CopyDiffDial
 
         <div className="uil-copy-dialog-footer">
           {totalDetails > 0 ? (
-            <button
-              type="button"
-              className="uil-subtle-btn"
-              data-testid="uil-copy-diff-toggle"
-              aria-expanded={showDetails}
-              onClick={() => setShowDetails((v) => !v)}
-            >
-              <span>{t(showDetails ? "settings-ui-layout.copy_diff_hide_details" : "settings-ui-layout.copy_diff_view_details")}</span>
-            </button>
+            <DisclosureButton
+              open={showDetails}
+              onToggle={() => setShowDetails((v) => !v)}
+              testId="uil-copy-diff-toggle"
+              controls={detailsId}
+            />
           ) : (
             <span />
           )}
