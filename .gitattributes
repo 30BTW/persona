@@ -39,6 +39,7 @@ apple/Packages/PersonaWire/Sources/PersonaWire/TodoViewWire.swift linguist-gener
 apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/CapabilitiesCatalogWire.swift linguist-generated=true
 android/core/contracts/src/main/kotlin/persona/core/contracts/generated/CountsWire.kt linguist-generated=true
 android/core/contracts/src/main/kotlin/persona/core/contracts/generated/ExtensionWire.kt linguist-generated=true
+android/core/contracts/src/main/kotlin/persona/core/contracts/generated/HubUpgradeWire.kt linguist-generated=true
 android/core/contracts/src/main/kotlin/persona/core/contracts/generated/TodoViewWire.kt linguist-generated=true
 server/internal/assistantwire/counts_gen.go linguist-generated=true
 server/internal/assistantwire/capabilities_catalog_gen.go linguist-generated=true

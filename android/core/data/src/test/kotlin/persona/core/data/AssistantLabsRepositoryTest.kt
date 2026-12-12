@@ -121,7 +121,6 @@ class AssistantLabsRepositoryTest {
         bgScope.advanceUntilIdle()
 
         repo.refresh()
-        assertEquals(false, repo.assistant.value.todosV2)
         assertTrue(repo.assistant.value.tasksKernelEnabled)
         assertEquals(true, repo.assistant.value.timelineHighlights)
         assertNull(repo.assistant.value.agentsHighlights)
@@ -131,13 +130,11 @@ class AssistantLabsRepositoryTest {
             "assistant",
             AssistantConfig(
                 manager = "assistant",
-                todosV2 = true,
                 tasksKernel = false,
                 timelineHighlights = false,
                 agentsHighlights = true,
             ),
         )
-        assertEquals(true, repo.assistant.value.todosV2)
         assertEquals(false, repo.assistant.value.tasksKernel)
         assertEquals(false, repo.assistant.value.timelineHighlights)
         assertEquals(true, repo.assistant.value.agentsHighlights)
@@ -147,20 +144,17 @@ class AssistantLabsRepositoryTest {
             "work",
             AssistantConfig(
                 manager = "work",
-                todosV2 = false,
                 timelineHighlights = true,
                 agentsHighlights = false,
             ),
         )
         assertEquals("assistant", repo.assistant.value.managerId)
-        assertEquals(true, repo.assistant.value.todosV2)
         assertEquals(true, repo.assistant.value.agentsHighlights)
 
         AssistantManagerChoice.choose("hub", "work", "assistant")
         bgScope.advanceUntilIdle()
         repo.refresh()
         assertEquals("work", repo.assistant.value.managerId)
-        assertEquals(false, repo.assistant.value.todosV2)
         assertNull(repo.assistant.value.timelineHighlights)
         assertNull(repo.assistant.value.agentsHighlights)
     }

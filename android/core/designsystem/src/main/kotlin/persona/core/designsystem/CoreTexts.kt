@@ -463,6 +463,7 @@ private fun resourceOf(key: CoreText.Key): Int = when (key) {
     CoreText.Key.HubTooOld -> R.string.designsystem_core_hub_too_old
     CoreText.Key.HubUpdating -> R.string.designsystem_core_hub_updating
     CoreText.Key.HubAutoOn -> R.string.designsystem_core_hub_auto_on
+    CoreText.Key.HubAutoPaused -> R.string.designsystem_core_hub_auto_paused
     CoreText.Key.HubAvailable -> R.string.designsystem_core_hub_available
     CoreText.Key.HubNewImage -> R.string.designsystem_core_hub_new_image
     CoreText.Key.NotMeasured -> R.string.designsystem_core_not_measured

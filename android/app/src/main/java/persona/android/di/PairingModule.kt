@@ -149,7 +149,7 @@ class WiredPairingService @Inject constructor(application: Application, private 
             val addresses = HubPairingClient.addresses(parsed)
             // A link's `url` behind a proxy with a public CA's certificate (#2622): that origin alone is checked like any site.
             val proxied = setOfNotNull(HubPairingClient.systemTrustedOrigin(parsed))
-            networking = HubPairingClient(parsed.hub, parsed.fp, addresses, app.clientVersion(), parsed.access, systemOrigins = proxied)
+            networking = HubPairingClient(parsed.hub, parsed.fp, addresses, app.clientVersion(), parsed.access, systemOrigins = proxied, appBuild = app.clientBuild())
             var replacedPrevious = false
             val result = networking.pair(
                 parsed.token,
@@ -235,3 +235,4 @@ class WiredPairingService @Inject constructor(application: Application, private 
 }
 
 private fun Application.clientVersion() = packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+private fun Application.clientBuild() = packageManager.getPackageInfo(packageName, 0).longVersionCode

@@ -489,10 +489,11 @@
     </plurals>
     <string name="designsystem_core_hub_restarting">Restarting, disconnecting for a moment</string>
     <string name="designsystem_core_hub_confirming">Confirming the new version</string>
-    <string name="designsystem_core_hub_app_too_old">This app is too old for this hub. Update it from TestFlight</string>
+    <string name="designsystem_core_hub_app_too_old">This app is too old for this hub. Update the Android app.</string>
     <string name="designsystem_core_hub_too_old">The hub is too old; some features won’t work</string>
     <string name="designsystem_core_hub_updating">Hub updating: %1$s</string>
     <string name="designsystem_core_hub_auto_on">The hub updates itself when idle</string>
+    <string name="designsystem_core_hub_auto_paused">Auto-update paused for hub %1$s: some apps need an update</string>
     <string name="designsystem_core_hub_available">Hub version %1$s is available</string>
     <string name="designsystem_core_hub_new_image">A new hub image %1$s is available</string>
     <string name="designsystem_core_not_measured">Not measured</string>

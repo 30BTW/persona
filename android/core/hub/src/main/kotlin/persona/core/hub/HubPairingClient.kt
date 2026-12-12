@@ -43,6 +43,7 @@ class HubPairingClient private constructor(
     /** Tests: where system trust comes from. */
     systemTrust: () -> javax.net.ssl.X509TrustManager = ::systemTrustManager,
     dns: Dns = Dns.SYSTEM,
+    appBuild: Long = 0L,
 ) : AutoCloseable {
     /**
      * Pairing uses temporary credentials before a live connection exists. [access] is the Cloudflare Access service token
@@ -51,8 +52,8 @@ class HubPairingClient private constructor(
      */
     constructor(expectedHubId: String?, fingerprint: String?, addresses: List<String>, version: String, access: HubAccess? = null,
         systemOrigins: Set<String> = emptySet(), systemTrust: () -> javax.net.ssl.X509TrustManager = ::systemTrustManager,
-        dns: Dns = Dns.SYSTEM) :
-        this(expectedHubId, fingerprint, addresses, version, connection = null, systemOrigins, systemTrust, dns) {
+        dns: Dns = Dns.SYSTEM, appBuild: Long = 0L) :
+        this(expectedHubId, fingerprint, addresses, version, connection = null, systemOrigins, systemTrust, dns, appBuild) {
         if (access != null) http.access = { url -> access.takeIf { endpoints.any { it.url.toHttpUrl().sameOrigin(url) } } }
     }
 
@@ -66,7 +67,7 @@ class HubPairingClient private constructor(
         dns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> = resolved.computeIfAbsent(hostname, dns::lookup)
         },
-        systemTrust = systemTrust, systemOrigins = systemOrigins)
+        systemTrust = systemTrust, systemOrigins = systemOrigins, appBuild = appBuild)
     private val selector = HubRouteSelector(http)
     private var endpoints = addresses.distinctBy(::endpointKey).map(::endpoint)
     private var pairedAddress: String = endpoints.first().url
@@ -166,7 +167,16 @@ class HubPairingClient private constructor(
     suspend fun checkUpdate(token: String): AppUpdate? = (lookupUpdate(token) as? AppUpdateLookup.Published)?.update
 
     suspend fun lookupUpdate(token: String): AppUpdateLookup {
-        val metadata = try { json("/api/v1/app/android/latest", token) }
+        val metadata = try {
+            if (connection != null) {
+                connection.recoveryRequest("/api/v1/app/android/latest").use { response ->
+                    if (response.code == 204) throw HubFailure.from(response)
+                    JsonCodec.parseToJsonElement(response.body!!.string()).jsonObject
+                }
+            } else {
+                json("/api/v1/app/android/latest", token)
+            }
+        }
         catch (error: HubFailure) { if (error.status == 404 || error.status == 204) return AppUpdateLookup.NotPublished else throw error }
         val checksum = metadata.text("sha256")?.takeIf { it.matches(Regex("[A-Fa-f0-9]{64}")) }
             ?: throw HubFailure(HubError.Protocol)
@@ -180,7 +190,7 @@ class HubPairingClient private constructor(
     }
 
     suspend fun download(token: String, update: AppUpdate, destination: OutputStream) = withContext(Dispatchers.IO) {
-        val route = probe()
+        val route = if (connection != null) connection.recoveryRoute() else probe()
         val base = route.endpoint.baseUrl()
         // Same origin and path prefix as the hub (hubResolve), never another host.
         val target = requireNotNull(base.hubResolve(update.downloadUrl)) { "Invalid APK origin" }
@@ -188,7 +198,7 @@ class HubPairingClient private constructor(
         val checksum = update.sha256?.takeIf { it.matches(Regex("[A-Fa-f0-9]{64}")) }
             ?: throw HubFailure(HubError.Protocol)
         val digest = MessageDigest.getInstance("SHA-256")
-        val response = if (connection != null) connection.request(
+        val response = if (connection != null) connection.recoveryRequest(
             path + (target.encodedQuery?.let { "?$it" } ?: ""), buffered = false, expectedRoute = route,
         ) else http.client.newCall(authorized(target, token).build()).awaitResponse(buffered = false)
         response.use { response ->

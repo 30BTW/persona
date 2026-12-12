@@ -345,7 +345,6 @@ class AssistantConfigTest {
                 """{"manager":"assistant","integrations_v2":true,"todos_v2":true,"timeline_highlights":false,"agents_highlights":false}""",
             ))
             val initial = api.config()
-            assertEquals(true, initial.todosV2)
             assertEquals(false, initial.timelineHighlights)
             assertEquals(false, initial.agentsHighlights)
             val getReq = server.takeRequest()

@@ -243,6 +243,8 @@ class HubHttpClient(
     healthKeepAliveMillis: Long = HEALTH_KEEP_ALIVE_MILLIS,
     /** Keep-alive for main API connections; shorter than the hub's 120 s IdleTimeout so Android closes idle sockets first. */
     keepAliveMillis: Long = MAIN_KEEP_ALIVE_MILLIS,
+    /** Installed Android versionCode sent in `X-Persona-App-Build` when positive (PR 04 runtime admission). */
+    val appBuild: Long = 0L,
 ) : AutoCloseable {
     val client: OkHttpClient
     internal val mainConnectionPool = ConnectionPool(MAIN_MAX_IDLE_CONNECTIONS, keepAliveMillis, TimeUnit.MILLISECONDS)
@@ -321,6 +323,15 @@ class HubHttpClient(
                 // The language the app shows, so the hub answers in it (docs/protocol/i18n.md); also on WebSocket upgrades.
                 val builder = request.newBuilder().header("Accept-Language", persona.core.contracts.ClientLanguage.tag)
                 ProtocolCompatibility.clientHeaders.forEach { builder.header(it, clientHeaderValue) }
+                if (request.header(persona.core.contracts.api.HubCompat.ClientProtocolHeader) == null) {
+                    builder.header(persona.core.contracts.api.HubCompat.ClientProtocolHeader, persona.core.contracts.api.HubCompat.ClientProtocol.toString())
+                }
+                if (request.header(persona.core.contracts.api.HubCompat.MinHubProtocolHeader) == null) {
+                    builder.header(persona.core.contracts.api.HubCompat.MinHubProtocolHeader, persona.core.contracts.api.HubCompat.MinHubProtocol.toString())
+                }
+                if (appBuild > 0 && request.header(persona.core.contracts.api.HubCompat.AppBuildHeader) == null) {
+                    builder.header(persona.core.contracts.api.HubCompat.AppBuildHeader, appBuild.toString())
+                }
                 ProtocolCompatibility.operationHeaders.firstNotNullOfOrNull { request.header(it) }?.let { id ->
                     ProtocolCompatibility.operationHeaders.forEach { builder.header(it, id) }
                 }

@@ -340,7 +340,6 @@ class ModelConfigurationScreenTest {
                         demo = false,
                         apiAvailable = true,
                         uiState = LabsUiState(config = AssistantConfig(
-                            todosV2 = true,
                             timelineHighlights = false,
                             agentsHighlights = false,
                             collaborationRoles = if (supported) false else null,

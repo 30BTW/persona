@@ -182,6 +182,24 @@
     <string name="settings_hub_update_cannot">このハブは自動では更新されません。</string>
     <string name="settings_hub_update_warning_bad">このバージョンは前回インストール後に起動できず、ロールバックしました。自動更新では再インストールしません。</string>
     <string name="settings_hub_update_warning_held">自動更新ではこのバージョンをインストールしません：%1$s。問題がなければ手動で更新できます。</string>
+    <string name="settings_hub_update_auto_paused_compat">古いアプリが切断されるため、自動更新を一時停止しました。先にアプリを更新するか、確認のうえ手動で更新してください。</string>
+    <string name="settings_hub_update_hard_blocked">安全チェックにより、このアップデートはインストールできません。</string>
+    <string name="settings_hub_update_client_online">オンライン</string>
+    <string name="settings_hub_update_client_offline_seen">オフライン · %1$s</string>
+    <plurals name="settings_hub_update_affected_count">
+        <item quantity="other">%1$d台の端末でアプリの更新が必要です</item>
+    </plurals>
+    <plurals name="settings_hub_update_show_long_offline">
+        <item quantity="other">長期間オフラインの端末%1$d台を表示</item>
+    </plurals>
+    <plurals name="settings_hub_update_hide_long_offline">
+        <item quantity="other">長期間オフラインの端末%1$d台を隠す</item>
+    </plurals>
+    <string name="settings_hub_update_compat_confirm_title">アップグレード前にアプリの更新が必要です</string>
+    <string name="settings_hub_update_compat_confirm_body">新しいハブはこのアプリに対応しません。先にアプリを更新することをおすすめします。</string>
+    <string name="settings_hub_update_compat_confirm_footer">このままハブをアップグレードすると、これらの端末はアプリを更新するまで再接続できません。</string>
+    <string name="settings_hub_update_compat_update_apps_first">先にアプリを更新</string>
+    <string name="settings_hub_update_compat_upgrade_anyway">それでも更新</string>
     <string name="settings_hub_update_docker_plain">Dockerで動かしているハブは新しいイメージで更新します。新しいイメージがあれば、composeファイルのあるディレクトリで次を実行します</string>
     <string name="settings_hub_update_docker_env">ハブのマシンで、composeファイルの隣にある.envのPERSONA_IMAGEを次に変更します：</string>
     <string name="settings_hub_update_docker_then">続けてそのディレクトリで実行します：</string>

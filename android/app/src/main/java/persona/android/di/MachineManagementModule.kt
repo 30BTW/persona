@@ -439,6 +439,7 @@ object MachineManagementModule {
         override suspend fun status() = api().status()
         override suspend fun check() = api().check()
         override suspend fun start(now: Boolean) = api().start(now)
+        override suspend fun start(now: Boolean, confirmClientCompat: String?) = api().start(now, confirmClientCompat)
         override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?) = api().settings(auto, noticeSeen)
         override suspend fun history() = api().history()
     }

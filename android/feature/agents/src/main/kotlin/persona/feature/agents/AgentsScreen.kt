@@ -573,17 +573,7 @@ internal fun AgentsScreen(
             }
             val currentNotice = hubNotice
             if (currentNotice != null && page.settings.query.isEmpty() && page.preferences.range != AgentRange.History) {
-                item("hub-notice") {
-                    HubNoticeRow(
-                        notice = currentNotice,
-                        onClick = { navigator.navigate(SettingsPageRoute(SettingsPage.HubUpdate)) },
-                        onAutoOff = { model.setAutoUpdate(false) },
-                        onNoticeSeen = model::noticeSeen,
-                        onUpdate = model::startHubUpdate,
-                        onDismiss = model::dismissHubNotice,
-                        modifier = Modifier.padding(bottom = Tokens.Space.xs),
-                    )
-                }
+                item("hub-notice") { AgentsHubNoticeItem(currentNotice, model, navigator) }
             }
             // The star card waits while a session needs the user or a card waits, so it never pushes a waiting one down (#5761).
             if (starPrompt != null && starState != null && page.loaded && waitingRows.isEmpty() && pending.isEmpty() && page.settings.query.isEmpty() &&

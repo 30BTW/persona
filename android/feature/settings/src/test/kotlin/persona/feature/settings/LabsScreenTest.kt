@@ -75,7 +75,6 @@ class LabsScreenTest {
         override suspend fun applyAssistantConfig(owner: String, config: AssistantConfig) {
             if (mutable.value.managerId == owner) {
                 mutable.value = mutable.value.copy(
-                    todosV2 = config.todosV2,
                     timelineHighlights = config.timelineHighlights,
                     agentsHighlights = config.agentsHighlights,
                     collaborationRoles = config.collaborationRoles,
@@ -207,7 +206,6 @@ class LabsScreenTest {
         val repo = FakeAssistantRepo(
             AssistantSnapshot(
                 managerId = "assistant",
-                todosV2 = true,
                 timelineHighlights = false,
                 agentsHighlights = false,
             ),
@@ -216,7 +214,6 @@ class LabsScreenTest {
             mutableMapOf(
                 "assistant" to AssistantConfig(
                     manager = "assistant",
-                    todosV2 = true,
                     timelineHighlights = false,
                     agentsHighlights = false,
                 ),
@@ -390,8 +387,8 @@ class LabsScreenTest {
     @Test fun switchingAssistantReloadsLabsForSelectedAssistant() {
         val management = FakeAssistantManagement(
             mutableMapOf(
-                "assistant" to AssistantConfig(manager = "assistant", todosV2 = true, timelineHighlights = false, agentsHighlights = false),
-                "work" to AssistantConfig(manager = "work", todosV2 = false, timelineHighlights = true, agentsHighlights = true),
+                "assistant" to AssistantConfig(manager = "assistant", timelineHighlights = false, agentsHighlights = false),
+                "work" to AssistantConfig(manager = "work", timelineHighlights = true, agentsHighlights = true),
             ),
         )
         var current by mutableStateOf(currentAssistantOf("assistant", "Persona"))

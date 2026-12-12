@@ -49,16 +49,66 @@ class HubUpdateContractTest {
                 assertTrue(update.canUpdate && update.latest?.held?.isNotEmpty() == true)
             }
             assertEquals(update, JsonCodec.decodeFromJsonElement(HubUpdateStatus.serializer(), wire))
-            assertEquals(update, JsonCodec.decodeFromJsonElement(HubUpdateStatus.serializer(), JsonObject(wire - "upgrade")))
+            assertEquals(update.copy(upgrade = null), JsonCodec.decodeFromJsonElement(HubUpdateStatus.serializer(), JsonObject(wire - "upgrade")))
         }
     }
 
     @Test fun helloDecodesUpdateCompatFields() {
-        val event = ServerEvent.decode("""{"type":"hello","features":["x"],"channel":"release","build":202611021500,"protocol":1,"min_app_build":95}""")
+        val event = ServerEvent.decode("""{"type":"hello","features":["x"],"channel":"release","build":202611021500,"protocol":1,"min_client_protocol":2,"min_app_build":95}""")
         val hello = event as Hello
         assertEquals("release", (hello.channel).zhAny())
         assertEquals(202611021500L, hello.build)
         assertEquals(1, hello.protocol)
+        assertEquals(2, hello.minClientProtocol)
         assertEquals(95, hello.minAppBuild)
+    }
+
+    @Test fun legacyN1HelloAndUpdateStatusDecodeWithoutNewFields() {
+        val legacyHello = ServerEvent.decode("""{"type":"hello","features":["x"],"channel":"release","build":100,"protocol":1}""") as Hello
+        assertEquals(1, legacyHello.protocol)
+        assertNull(legacyHello.minClientProtocol)
+        assertNull(legacyHello.minAppBuild)
+        assertEquals(persona.core.contracts.api.HubCompat.Ok, persona.core.contracts.api.HubCompat.of(legacyHello, appBuild = 10))
+
+        val legacyStatus = JsonCodec.decodeFromString<HubUpdateStatus>(
+            """{"version":"0.16.0","build":160,"channel":"release","can_update":true,"state":"available","latest":{"version":"0.17.0","build":170,"newer":true}}""",
+        )
+        assertNull(legacyStatus.upgrade)
+        assertNull(legacyStatus.confirmClientCompat)
+        assertFalse(legacyStatus.isHardBlocked)
+        assertFalse(legacyStatus.isClientCompatWarning)
+    }
+
+    @Test fun authorizedUpgradeStatusDecodesTwoTierRiskAffectedClientsAndConfirmationToken() {
+        val raw = """{
+            "version":"0.17.0","build":170,"channel":"release","can_update":true,"state":"available","auto":true,
+            "latest":{"version":"0.18.0","build":180,"newer":true},
+            "confirm_client_compat":"token-123",
+            "upgrade":{
+                "epoch":"11111111111111111111111111111111","revision":3,
+                "candidate_id":"22222222222222222222222222222222",
+                "risk":"client_compat_warning",
+                "newly_incompatible_count":2,
+                "previously_incompatible_count":1,
+                "affected_clients":[
+                    {"name":"My Phone","platform":"android","version":"0.16.0","build":"160","online":true,"previously_incompatible":false,"collapsed":false},
+                    {"name":"Old Tablet","platform":"ios","version":"0.15.0","build":"150","online":false,"last_seen":"2026-10-01T00:00:00Z","previously_incompatible":true,"collapsed":true}
+                ],
+                "checks":[{"category":"client","severity":"warning","code":"client_incompatible","affected":["active_clients","offline_clients"],"next_step":"update_client"}]
+            }
+        }"""
+        val status = JsonCodec.decodeFromString<HubUpdateStatus>(raw)
+        assertEquals("token-123", status.confirmClientCompat)
+        assertTrue(status.isClientCompatWarning)
+        assertTrue(status.isAutoPausedForClientCompat)
+        assertFalse(status.isHardBlocked)
+        val upgrade = status.upgrade!!
+        assertEquals(2, upgrade.newlyIncompatibleCount)
+        assertEquals(1, upgrade.previouslyIncompatibleCount)
+        val clients = upgrade.affectedClients.orEmpty()
+        assertEquals(2, clients.size)
+        assertTrue(clients[0].online)
+        assertTrue(clients[1].collapsed)
+        assertTrue(clients[1].previouslyIncompatible)
     }
 }

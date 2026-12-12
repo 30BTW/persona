@@ -125,6 +125,7 @@ class GroupStacks @Inject constructor(application: Application, private val runt
         }
         val view = object : HubConnection {
             override val state = group.state
+            override val compatibility get() = group.compatibility
             override val resumed get() = connection.resumed
             override val lastHello get() = connection.lastHello
             override val currentHello get() = connection.currentHello

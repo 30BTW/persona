@@ -4,10 +4,12 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalResources
+import persona.core.contracts.api.HubUpdateConflictException
 import persona.core.contracts.api.HubUpdateRecord
 import persona.core.contracts.api.HubUpdateStatus
 import persona.core.contracts.api.HubUpdates
 import persona.core.contracts.api.HubUpdatesUnsupported
+import persona.core.contracts.generated.HubUpgradeClient
 import persona.core.contracts.parseTime
 import persona.core.designsystem.JLoadable
 import persona.core.designsystem.failureReasonText
@@ -16,6 +18,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.time.Instant
+
+internal data class HubUpdateCompatConfirm(
+    val now: Boolean,
+    val token: String,
+    val status: HubUpdateStatus,
+)
+
+internal data class PartitionedAffectedClients(
+    val primary: List<HubUpgradeClient>,
+    val longOffline: List<HubUpgradeClient>,
+)
 
 internal data class HubUpdateState(
     val status: HubUpdateStatus? = null,
@@ -31,6 +44,8 @@ internal data class HubUpdateState(
     val error: SettingsUiText? = null,
     /** The last action that failed, for a notice over the groups. */
     val actionError: SettingsUiText? = null,
+    /** Pending client-compatibility confirmation from a 409 conflict on `POST /api/v1/hub/update`. */
+    val compatConfirm: HubUpdateCompatConfirm? = null,
 )
 
 /**
@@ -93,7 +108,52 @@ internal class HubUpdateModel(private val api: HubUpdates) {
     }
 
     /** Starts the update; [now] is the confirmation's "Update now" (it does not wait for idle). */
-    suspend fun update(now: Boolean) = send(R.string.settings_hub_update_start_failed) { api.start(now) }
+    suspend fun update(now: Boolean, confirmClientCompat: String? = null) {
+        if (state.value.sending) return
+        mutable.update { it.copy(sending = true, actionError = null) }
+        try {
+            val updated = if (confirmClientCompat.isNullOrBlank()) api.start(now) else api.start(now, confirmClientCompat)
+            mutable.update { it.copy(compatConfirm = null) }
+            receive(updated)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (conflict: HubUpdateConflictException) {
+            val status = conflict.status
+            apply(status)
+            val token = status.confirmClientCompat?.takeIf { it.isNotBlank() }
+            if (!status.isHardBlocked && status.isClientCompatWarning && token != null) {
+                mutable.update {
+                    it.copy(
+                        compatConfirm = HubUpdateCompatConfirm(now = now, token = token, status = status),
+                        actionError = null,
+                    )
+                }
+            } else {
+                mutable.update {
+                    it.copy(
+                        compatConfirm = null,
+                        actionError = if (status.isHardBlocked) null
+                            else SettingsUiText.Res(R.string.settings_hub_update_start_failed, listOf(failureReasonText(conflict))),
+                    )
+                }
+            }
+        } catch (error: Exception) {
+            mutable.update {
+                it.copy(actionError = SettingsUiText.Res(R.string.settings_hub_update_start_failed, listOf(failureReasonText(error))))
+            }
+        } finally {
+            mutable.update { it.copy(sending = false) }
+        }
+    }
+
+    fun dismissCompatConfirm() {
+        mutable.update { it.copy(compatConfirm = null) }
+    }
+
+    suspend fun confirmCompatUpdate() {
+        val pending = state.value.compatConfirm ?: return
+        update(now = pending.now, confirmClientCompat = pending.token)
+    }
 
     suspend fun setAuto(on: Boolean) = send(R.string.settings_hub_update_save_failed) { api.settings(auto = on) }
 
@@ -124,6 +184,7 @@ internal fun HubUpdateState.loadable(error: String?): JLoadable<HubUpdateStatus>
 /** What the "Update" group shows (the web's `updateView`). */
 internal sealed interface HubUpdateView {
     data object Docker : HubUpdateView
+    data class HardBlocked(val reason: String) : HubUpdateView
     data class Cannot(val why: String) : HubUpdateView
     data class Newer(val working: Boolean) : HubUpdateView
     data object Working : HubUpdateView
@@ -179,6 +240,9 @@ internal object HubUpdateText {
 
     fun view(s: HubUpdateStatus, resources: Resources): HubUpdateView = when {
         s.channel == "docker" -> HubUpdateView.Docker
+        s.isHardBlocked -> HubUpdateView.HardBlocked(
+            s.error?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.settings_hub_update_hard_blocked),
+        )
         !s.canUpdate -> HubUpdateView.Cannot(s.whyNot?.takeIf { it.isNotBlank() }
             ?.let { resources.getString(R.string.settings_hub_update_cannot_why, it) }
             ?: resources.getString(R.string.settings_hub_update_cannot))
@@ -191,8 +255,50 @@ internal object HubUpdateText {
     fun latestWarning(s: HubUpdateStatus, resources: Resources): String? {
         val l = s.latest?.takeIf { it.newer } ?: return null
         if (l.bad) return resources.getString(R.string.settings_hub_update_warning_bad)
+        if (s.isAutoPausedForClientCompat) return resources.getString(R.string.settings_hub_update_auto_paused_compat)
         if (!l.held.isNullOrBlank() && s.auto) return resources.getString(R.string.settings_hub_update_warning_held, l.held)
         return null
+    }
+
+    /** Orders online devices before recent offline ones, and isolates long-offline (`collapsed`) devices for default folding. */
+    fun partitionAffectedClients(clients: List<HubUpgradeClient>): PartitionedAffectedClients {
+        val (longOffline, activeOrRecent) = clients.partition { it.collapsed }
+        val primary = activeOrRecent.sortedByDescending { it.online }
+        return PartitionedAffectedClients(primary = primary, longOffline = longOffline)
+    }
+
+    fun clientPlatformLabel(platform: String): String = when (platform.trim().lowercase()) {
+        "ios" -> "iOS"
+        "macos", "mac" -> "macOS"
+        "android" -> "Android"
+        "harmony", "harmonyos" -> "HarmonyOS"
+        "web" -> "Web"
+        "watchos" -> "watchOS"
+        "visionos" -> "visionOS"
+        else -> platform.trim()
+    }
+
+    fun clientTitle(client: HubUpgradeClient, resources: Resources): String {
+        val name = client.name.orEmpty().trim()
+        val platform = clientPlatformLabel(client.platform.orEmpty())
+        return when {
+            name.isNotEmpty() && platform.isNotEmpty() -> "$name · $platform"
+            name.isNotEmpty() -> name
+            platform.isNotEmpty() -> platform
+            else -> resources.getString(R.string.settings_hub_update_unknown)
+        }
+    }
+
+    fun clientVersionLabel(client: HubUpgradeClient, resources: Resources): String =
+        client.version.orEmpty().trim()
+            .ifEmpty { client.build.orEmpty().trim() }
+            .ifEmpty { resources.getString(R.string.settings_hub_update_unknown) }
+
+    fun clientStatusLine(client: HubUpgradeClient, resources: Resources, now: Instant = Instant.now()): String = when {
+        client.online -> resources.getString(R.string.settings_hub_update_client_online)
+        else -> parseTime(client.lastSeen)?.let { seen ->
+            resources.getString(R.string.settings_hub_update_client_offline_seen, ChannelText.ago(resources, seen, now))
+        } ?: resources.getString(R.string.settings_hub_update_offline)
     }
 
     /** A Docker hub's lines: what to say and what to copy. */

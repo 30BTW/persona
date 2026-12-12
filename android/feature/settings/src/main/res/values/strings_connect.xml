@@ -187,6 +187,27 @@
     <string name="settings_hub_update_cannot">This hub doesn\'t update itself.</string>
     <string name="settings_hub_update_warning_bad">Last time this version failed to start and was rolled back. Auto-update won\'t install it again.</string>
     <string name="settings_hub_update_warning_held">Auto-update won\'t install this version: %1$s. If you\'re sure it\'s fine, update by hand.</string>
+    <string name="settings_hub_update_auto_paused_compat">Auto-update is paused because upgrading the hub will disconnect older apps. Update those apps first, or review and update manually.</string>
+    <string name="settings_hub_update_hard_blocked">This update is blocked by safety checks and cannot be installed.</string>
+    <string name="settings_hub_update_client_online">Online</string>
+    <string name="settings_hub_update_client_offline_seen">Offline · %1$s</string>
+    <plurals name="settings_hub_update_affected_count">
+        <item quantity="one">%1$d device needs an app update</item>
+        <item quantity="other">%1$d devices need an app update</item>
+    </plurals>
+    <plurals name="settings_hub_update_show_long_offline">
+        <item quantity="one">Show %1$d long-offline device</item>
+        <item quantity="other">Show %1$d long-offline devices</item>
+    </plurals>
+    <plurals name="settings_hub_update_hide_long_offline">
+        <item quantity="one">Hide %1$d long-offline device</item>
+        <item quantity="other">Hide %1$d long-offline devices</item>
+    </plurals>
+    <string name="settings_hub_update_compat_confirm_title">Apps need an update first</string>
+    <string name="settings_hub_update_compat_confirm_body">The new hub version won\'t support these apps. Update your apps first, before upgrading the hub.</string>
+    <string name="settings_hub_update_compat_confirm_footer">If you upgrade the hub now, these devices must update their app before they can reconnect.</string>
+    <string name="settings_hub_update_compat_update_apps_first">Update apps first</string>
+    <string name="settings_hub_update_compat_upgrade_anyway">Upgrade anyway</string>
     <string name="settings_hub_update_docker_plain">A Docker hub updates with a new image. When there is one, run this in the folder with the compose file</string>
     <string name="settings_hub_update_docker_env">On the hub machine, set PERSONA_IMAGE in the .env next to the compose file to:</string>
     <string name="settings_hub_update_docker_then">Then run this in that folder:</string>

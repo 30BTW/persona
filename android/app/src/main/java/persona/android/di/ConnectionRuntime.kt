@@ -117,6 +117,8 @@ class ConnectionRuntime @Inject constructor(application: Application) : HubConne
     override val lastHello: Hello? get() = selected.value?.hello?.value
     private val mutableCurrentHello = MutableStateFlow<SocketHello?>(null)
     override val currentHello: StateFlow<SocketHello?> = mutableCurrentHello.asStateFlow()
+    private val mutableCompatibility = MutableStateFlow(HubCompat.Ok)
+    override val compatibility: StateFlow<HubCompat> = mutableCompatibility.asStateFlow()
     override val latestCountsViews get() = selected.value?.connectionOrNull?.latestCountsViews.orEmpty()
     private var started = false
     @Volatile private var startup: Job? = null
@@ -165,11 +167,13 @@ class ConnectionRuntime @Inject constructor(application: Application) : HubConne
                 if (group == null) {
                     mutableDiagnostics.value = ConnectionDiagnostics()
                     mutableCurrentHello.value = null
+                    mutableCompatibility.value = HubCompat.Ok
                     mutableState.value = if (lastRevoked) ConnectionState.Revoked else ConnectionState.WaitingForNetwork
                     return@collectLatest
                 }
                 launch { group.diagnostics.collect { mutableDiagnostics.value = it } }
                 launch { group.currentHello.collect { mutableCurrentHello.value = it } }
+                launch { group.compatibility.collect { mutableCompatibility.value = it } }
                 group.state.collect { mutableState.value = it }
             }
         }

@@ -266,11 +266,14 @@
     <string name="agents_hub_notice_turn_off">Turn off</string>
     <string name="agents_hub_notice_got_it">Got it</string>
     <string name="agents_hub_notice_update">Update</string>
+    <string name="agents_hub_notice_update_app">Update app</string>
+    <string name="agents_hub_notice_review">Review</string>
     <string name="agents_hub_notice_dismiss">Don\'t show again</string>
-    <string name="agents_hub_notice_app_too_old">This app is too old for this hub. Update it from TestFlight.</string>
+    <string name="agents_hub_notice_app_too_old">This app is too old for this hub. Update the Android app.</string>
     <string name="agents_hub_notice_hub_too_old">The hub is out of date; some features won\'t work</string>
     <string name="agents_hub_notice_updating">Hub updating: %1$s</string>
     <string name="agents_hub_notice_auto_on">The hub updates itself when idle</string>
+    <string name="agents_hub_notice_auto_paused">Auto-update paused for hub %1$s: some apps need an update</string>
     <string name="agents_hub_notice_available">Hub %1$s is available</string>
     <string name="agents_hub_notice_new_image">New hub image %1$s</string>
     <string name="agents_dialog_delete">Delete</string>

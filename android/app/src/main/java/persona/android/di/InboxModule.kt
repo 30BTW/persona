@@ -98,6 +98,7 @@ class InboxDataOwner @Inject constructor(
             val groupConnection = object : HubConnection, OpenWindowReconciliationOwner {
                 override val openWindowReconciliation get() = data.openWindowReconciliation
                 override val state = stack.group.state
+                override val compatibility get() = stack.group.compatibility
                 override val resumed get() = socket.resumed
                 override val lastHello get() = socket.lastHello
                 override val currentHello get() = socket.currentHello

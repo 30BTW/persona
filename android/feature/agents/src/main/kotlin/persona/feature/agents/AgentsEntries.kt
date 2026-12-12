@@ -192,9 +192,12 @@ fun AgentsListHost(
         val operations = LocalAgentsOperations.current
         val tasksStore = dependencies.tasks() ?: wiring.tasks
         val assistant = persona.core.designsystem.currentAssistant()
+        val appBuild = remember(context) {
+            runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(1L)
+        }
         val model = viewModel(viewModelStoreOwner = owner, key = "agents:${wiring.scope}:${operations?.operations?.scope.orEmpty()}") {
             AgentsViewModel(dependencies.sessions(), dependencies.interactions(), dependencies.connection(), dependencies.sender(), dependencies.preferences(), operations, wiring.mainSender,
-                wiring.scope.ifEmpty { operations?.operations?.scope.orEmpty() }, renamer, tasksStore, hubUpdates = dependencies.hubUpdates(), machineManagement = dependencies.machines(),
+                wiring.scope.ifEmpty { operations?.operations?.scope.orEmpty() }, renamer, tasksStore, hubUpdates = dependencies.hubUpdates(), appBuild = appBuild, machineManagement = dependencies.machines(),
                 hubGroups = dependencies.groups(), listContext = kotlinx.coroutines.Dispatchers.Default, archiveService = wiring.archives,
                 listAdapter = dependencies.listAdapter(), visibleChat = dependencies.visibleChat(), heldChat = dependencies.heldChat(),
                 finishedChat = dependencies.finishedChat())

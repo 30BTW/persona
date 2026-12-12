@@ -39,7 +39,7 @@ class TasksKernelContractsTest {
         assertEquals(JsonNull, reset["tasks_kernel"])
         assertEquals(JsonPrimitive(false), reset["expected_tasks_kernel"])
         assertEquals(FieldUpdate.Clear, JsonCodec.decodeFromString<AssistantConfigUpdate>(reset.toString()).tasksKernel)
-        assertFalse("tasks_kernel" in JsonCodec.encodeToJsonElement(AssistantConfigUpdate(todosV2 = false)).jsonObject)
+        assertFalse("tasks_kernel" in JsonCodec.encodeToJsonElement(AssistantConfigUpdate(timelineHighlights = false)).jsonObject)
     }
 
     @Test fun onlyTheSelectedOnlineManagerAdvertisesAccess() {

@@ -366,21 +366,26 @@ class AssistantSetupTest {
         assertFalse("prompt_runtime_slim" in empty || "prompt_context_dedup" in empty || "prompt_worker_slim" in empty)
     }
 
-    @Test fun assistantConfigIgnoresRetiredIntegrationsFlag() {
-        val withFlag = JsonCodec.decodeFromString<AssistantConfig>(
-            """{"manager":"work","timezone":"UTC","integrations_v2":true}""",
+    @Test fun assistantConfigIgnoresRetiredIntegrationsAndTodosV2FlagsWhileKeepingAttentionPrefs() {
+        val withFlags = JsonCodec.decodeFromString<AssistantConfig>(
+            """{"manager":"work","timezone":"UTC","integrations_v2":true,"todos_v2":true,"todos_v2_auto_seen":"subtasks","todos_v2_pending_review_sla_hours":12,"todos_v2_can_wait_sla_hours":72,"todos_v2_fold_children":false,"todos_v2_quiet_hours":"23:00-07:00","todos_v2_digest_window_minutes":30}""",
         )
-        val withoutFlag = JsonCodec.decodeFromString<AssistantConfig>("""{"manager":"work","timezone":"UTC"}""")
-        assertEquals(AssistantConfig(manager = "work", timezone = "UTC"), withFlag)
-        assertEquals(withFlag, withoutFlag)
+        val withoutFlags = JsonCodec.decodeFromString<AssistantConfig>(
+            """{"manager":"work","timezone":"UTC","todos_v2_auto_seen":"subtasks","todos_v2_pending_review_sla_hours":12,"todos_v2_can_wait_sla_hours":72,"todos_v2_fold_children":false,"todos_v2_quiet_hours":"23:00-07:00","todos_v2_digest_window_minutes":30}""",
+        )
+        assertEquals(withFlags, withoutFlags)
+        assertEquals("subtasks", withoutFlags.todosV2AutoSeen)
+        assertEquals(12, withoutFlags.todosV2PendingReviewSlaHours)
+        assertEquals(72, withoutFlags.todosV2CanWaitSlaHours)
+        assertEquals(false, withoutFlags.todosV2FoldChildren)
+        assertEquals("23:00-07:00", withoutFlags.todosV2QuietHours)
+        assertEquals(30, withoutFlags.todosV2DigestWindowMinutes)
     }
 
     @Test fun labsFlagsAndExpectedCasFieldsDecodeStrictlyAndSerializeSparsely() {
         val olderHub = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { })
-        assertNull(olderHub.todosV2)
         assertNull(olderHub.timelineHighlights)
         assertNull(olderHub.agentsHighlights)
-        assertFalse(olderHub.todosV2Enabled)
         assertFalse(olderHub.timelineHighlightsEnabled)
         assertFalse(olderHub.agentsHighlightsEnabled)
 
@@ -390,28 +395,17 @@ class AssistantSetupTest {
             put("timeline_highlights", buildJsonObject { })
             put("agents_highlights", JsonNull)
         })
-        assertNull(malformed.todosV2)
         assertNull(malformed.timelineHighlights)
         assertNull(malformed.agentsHighlights)
 
         val modern = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
-            put("todos_v2", false)
             put("timeline_highlights", true)
             put("agents_highlights", false)
         })
-        assertEquals(false, modern.todosV2)
         assertEquals(true, modern.timelineHighlights)
         assertEquals(false, modern.agentsHighlights)
-        assertFalse(modern.todosV2Enabled)
         assertTrue(modern.timelineHighlightsEnabled)
         assertFalse(modern.agentsHighlightsEnabled)
-
-        val todosCas = JsonCodec.encodeToJsonElement(
-            AssistantConfigUpdate(todosV2 = false, expectedTodosV2 = true),
-        ).jsonObject
-        assertEquals(setOf("todos_v2", "expected_todos_v2"), todosCas.keys)
-        assertEquals(false, todosCas.getValue("todos_v2").jsonPrimitive.boolean)
-        assertEquals(true, todosCas.getValue("expected_todos_v2").jsonPrimitive.boolean)
 
         val timelineCas = JsonCodec.encodeToJsonElement(
             AssistantConfigUpdate(timelineHighlights = true, expectedTimelineHighlights = false),
@@ -431,11 +425,9 @@ class AssistantSetupTest {
         assertTrue(empty.isEmpty())
 
         val snapshot = AssistantSnapshot(
-            todosV2 = true,
             timelineHighlights = false,
             agentsHighlights = true,
         )
-        assertTrue(snapshot.todosV2Enabled)
         assertFalse(snapshot.timelineHighlightsEnabled)
         assertTrue(snapshot.agentsHighlightsEnabled)
 

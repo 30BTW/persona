@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import persona.core.contracts.generated.HubUpgradePhase
+import persona.core.contracts.generated.HubUpgradeRisk
+import persona.core.contracts.generated.HubUpgradeStatus
 
 /**
  * Settings › Hub version (docs/operations/hub-update.md "In the app"): the selected hub's version and channel, checking for and installing a
@@ -26,6 +29,12 @@ interface HubUpdates {
     /** `POST /api/v1/hub/update`: [now] skips waiting for the assistant and the agents to be idle. */
     suspend fun start(now: Boolean): HubUpdateStatus
 
+    /**
+     * `POST /api/v1/hub/update` with an optional scoped [confirmClientCompat] token returned by a prior 409 conflict
+     * when the candidate would disconnect incompatible apps.
+     */
+    suspend fun start(now: Boolean, confirmClientCompat: String?): HubUpdateStatus = start(now)
+
     /** `PUT /api/v1/hub/update/settings` with only the values given. */
     suspend fun settings(auto: Boolean? = null, noticeSeen: Boolean? = null): HubUpdateStatus
 
@@ -35,6 +44,10 @@ interface HubUpdates {
 
 /** The hub has no `/api/v1/hub/update` (404): it predates updates in the app. */
 class HubUpdatesUnsupported : CoreTextException(CoreText.of(Key.HubUpdatesUnsupported))
+
+/** HTTP 409 from `POST /api/v1/hub/update` carrying an updated [HubUpdateStatus] (client warning or hard block). */
+class HubUpdateConflictException(val status: HubUpdateStatus) :
+    CoreTextException(CoreText.plain(status.error?.takeIf { it.isNotBlank() } ?: "Hub update conflict"))
 
 /** GET /api/v1/hub/update and the `hub_update` event's `update`. */
 @Serializable
@@ -63,9 +76,26 @@ data class HubUpdateStatus(
     val development: HubUpdateDevelopment? = null,
     /** Latest backup snapshot summary created by the hub. */
     val backup: HubUpdateBackupSummary? = null,
+    /** Controlled upgrade preflight risk, affected client list (authorized HTTP only), checks, and install attempt. */
+    val upgrade: HubUpgradeStatus? = null,
+    /** Scoped in-memory confirmation token for `client_compat_warning`; absent in broadcasts and hard blocks. */
+    @SerialName("confirm_client_compat") val confirmClientCompat: String? = null,
 ) {
     /** Doing something the page shows progress for (no buttons meanwhile). */
     val working: Boolean get() = state in WorkingStates
+
+    /** A hard block or recovery lock forbids installation and can never be confirmed away. */
+    val isHardBlocked: Boolean
+        get() = upgrade?.risk == HubUpgradeRisk.HardBlock ||
+            upgrade?.attempt?.phase == HubUpgradePhase.RecoveryBlocked
+
+    /** Candidate would disconnect incompatible apps: pauses auto-update and requires explicit manual confirmation. */
+    val isClientCompatWarning: Boolean
+        get() = !isHardBlocked && upgrade?.risk == HubUpgradeRisk.ClientCompatWarning
+
+    /** Auto-update is enabled but paused because this candidate would disconnect incompatible apps. */
+    val isAutoPausedForClientCompat: Boolean
+        get() = auto && isClientCompatWarning && latest?.newer == true && !working
 }
 
 private val WorkingStates = setOf(

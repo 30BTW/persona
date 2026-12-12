@@ -88,6 +88,48 @@ class HttpHubUpdatesTest {
         assertEquals("正在更新", (failure.message).zhAny())
     }
 
+    @Test fun startSendsConfirmClientCompatAndDecodesStructured409Conflicts() = withHub { server, api ->
+        val warning409 = """{
+            "version":"0.17.0","build":170,"channel":"release","can_update":true,"state":"available","auto":false,
+            "latest":{"version":"0.18.0","build":180,"newer":true},
+            "confirm_client_compat":"confirm-token-abc",
+            "upgrade":{
+                "epoch":"11111111111111111111111111111111","revision":2,
+                "candidate_id":"22222222222222222222222222222222",
+                "risk":"client_compat_warning",
+                "newly_incompatible_count":1,
+                "affected_clients":[{"name":"Pixel","platform":"android","version":"0.16.0","online":true,"previously_incompatible":false,"collapsed":false}]
+            }
+        }"""
+        server.enqueue(MockResponse().setResponseCode(409).setBody(warning409))
+        val conflict = assertThrows(persona.core.contracts.api.HubUpdateConflictException::class.java) {
+            runBlocking { api.start(now = false) }
+        }
+        assertTrue(conflict.status.isClientCompatWarning)
+        assertEquals("confirm-token-abc", conflict.status.confirmClientCompat)
+        assertEquals("Pixel", conflict.status.upgrade?.affectedClients?.single()?.name)
+        assertEquals("POST /api/v1/hub/update {}", server.takeRequest().let { "${it.method} ${it.path} ${it.body.readUtf8()}" })
+
+        server.enqueue(MockResponse().setBody(waiting))
+        api.start(now = true, confirmClientCompat = "confirm-token-abc")
+        assertEquals(
+            """POST /api/v1/hub/update {"now":true,"confirm_client_compat":"confirm-token-abc"}""",
+            server.takeRequest().let { "${it.method} ${it.path} ${it.body.readUtf8()}" },
+        )
+
+        val hardBlock409 = """{
+            "version":"0.17.0","build":170,"channel":"release","can_update":false,"state":"available",
+            "error":"Database migration check failed",
+            "upgrade":{"epoch":"11111111111111111111111111111111","revision":3,"risk":"hard_block"}
+        }"""
+        server.enqueue(MockResponse().setResponseCode(409).setBody(hardBlock409))
+        val blocked = assertThrows(persona.core.contracts.api.HubUpdateConflictException::class.java) {
+            runBlocking { api.start(now = false, confirmClientCompat = "confirm-token-abc") }
+        }
+        assertTrue(blocked.status.isHardBlocked)
+        assertNull(blocked.status.confirmClientCompat)
+    }
+
     @Test fun readsTheHistory() = withHub { server, api ->
         server.enqueue(MockResponse().setBody("""{"history":[
             {"from_version":"1.41.0","to_version":"1.42.0","to_build":420,"started":"2026-11-03T10:00:00Z","ended":"2026-11-03T10:02:00Z","result":"updated","auto":true},

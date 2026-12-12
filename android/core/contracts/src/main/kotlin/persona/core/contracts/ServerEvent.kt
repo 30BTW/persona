@@ -68,6 +68,7 @@ data class Hello(
     val channel: String? = null,
     val build: Long? = null,
     val protocol: Int? = null,
+    @SerialName("min_client_protocol") val minClientProtocol: Int? = null,
     @SerialName("min_app_build") val minAppBuild: Int? = null,
     /** Dedicated hub-owned receipt protocol version; an extension's feature string cannot establish trust. */
     @SerialName("message_send_state") val messageSendState: Int? = null,

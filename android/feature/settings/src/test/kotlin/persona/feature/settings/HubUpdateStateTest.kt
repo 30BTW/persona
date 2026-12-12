@@ -8,6 +8,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.HubUpgradeClient
+import persona.core.contracts.generated.HubUpgradeEpoch
+import persona.core.contracts.generated.HubUpgradeRisk
+import persona.core.contracts.generated.HubUpgradeStatus
 import persona.core.designsystem.JLoadable
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
@@ -27,6 +31,11 @@ class HubUpdateStateTest {
         override suspend fun status(): HubUpdateStatus { calls += "status"; fail?.let { throw it }; return status }
         override suspend fun check(): HubUpdateStatus { calls += "check"; fail?.let { throw it }; return next ?: status }
         override suspend fun start(now: Boolean): HubUpdateStatus { calls += "start now=$now"; fail?.let { throw it }; return next ?: status }
+        override suspend fun start(now: Boolean, confirmClientCompat: String?): HubUpdateStatus {
+            calls += "start now=$now confirm=$confirmClientCompat"
+            fail?.let { throw it }
+            return next ?: status
+        }
         override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?): HubUpdateStatus {
             calls += "settings auto=$auto seen=$noticeSeen"; fail?.let { throw it }; return next ?: status
         }
@@ -250,5 +259,79 @@ class HubUpdateStateTest {
         val state = model.state.value
         assertEquals(newer, state.status)
         assertEquals(JLoadable.Loaded(newer, failure = "读不到 Hub 的版本：数据库没连上"), state.loadable(state.error?.resolve(res)))
+    }
+
+    @Test fun manualUpdate409OpensCompatConfirmationAndResendsTokenOnConfirm() = runBlocking {
+        val clients = listOf(
+            HubUpgradeClient(name = "Old Tablet", platform = "ios", version = "0.15.0", online = false, collapsed = true),
+            HubUpgradeClient(name = "Home Mac", platform = "macos", version = "0.16.0", online = false, lastSeen = "2026-12-12T00:00:00Z", collapsed = false),
+            HubUpgradeClient(name = "My Phone", platform = "android", version = "0.16.0", online = true, collapsed = false),
+        )
+        val conflictStatus = newer.copy(
+            auto = true,
+            confirmClientCompat = "scoped-token-99",
+            upgrade = HubUpgradeStatus(
+                epoch = HubUpgradeEpoch("11111111111111111111111111111111"),
+                revision = 2,
+                risk = HubUpgradeRisk.ClientCompatWarning,
+                newlyIncompatibleCount = 2,
+                previouslyIncompatibleCount = 1,
+                affectedClients = clients,
+            ),
+        )
+        val api = FakeUpdates(newer)
+        val model = HubUpdateModel(api)
+        model.load()
+
+        api.fail = HubUpdateConflictException(conflictStatus)
+        model.update(now = false)
+        assertNull(model.state.value.actionError)
+        assertEquals("scoped-token-99", model.state.value.compatConfirm?.token)
+        assertEquals(conflictStatus, model.state.value.status)
+
+        // User chooses "Update apps first" -> closes dialog without starting update.
+        model.dismissCompatConfirm()
+        assertNull(model.state.value.compatConfirm)
+
+        // User triggers again and confirms "Upgrade anyway" -> sends confirm_client_compat token.
+        model.update(now = false)
+        assertNotNull(model.state.value.compatConfirm)
+        api.fail = null
+        api.next = newer.copy(state = "downloading", confirmClientCompat = null)
+        model.confirmCompatUpdate()
+        assertNull(model.state.value.compatConfirm)
+        assertEquals("downloading", model.state.value.status?.state)
+        assertEquals(
+            listOf("status", "start now=false", "start now=false", "start now=false confirm=scoped-token-99"),
+            api.calls,
+        )
+
+        // Affected clients are partitioned with online first and long-offline collapsed separately.
+        val partitioned = HubUpdateText.partitionAffectedClients(clients)
+        assertEquals(listOf("My Phone", "Home Mac"), partitioned.primary.map { it.name })
+        assertEquals(listOf("Old Tablet"), partitioned.longOffline.map { it.name })
+        assertEquals("My Phone · Android", HubUpdateText.clientTitle(partitioned.primary[0], res))
+        assertEquals("在线", HubUpdateText.clientStatusLine(partitioned.primary[0], res))
+        assertTrue(HubUpdateText.latestWarning(conflictStatus, res)!!.contains("自动更新已暂停"))
+    }
+
+    @Test fun hardBlockCannotBeConfirmedOrSkipped() = runBlocking {
+        val blockedStatus = newer.copy(
+            canUpdate = false,
+            error = "数据库迁移校验未通过",
+            confirmClientCompat = null,
+            upgrade = HubUpgradeStatus(
+                epoch = HubUpgradeEpoch("11111111111111111111111111111111"),
+                revision = 3,
+                risk = HubUpgradeRisk.HardBlock,
+            ),
+        )
+        val api = FakeUpdates(newer)
+        val model = HubUpdateModel(api)
+        model.load()
+        api.fail = HubUpdateConflictException(blockedStatus)
+        model.update(now = false)
+        assertNull(model.state.value.compatConfirm)
+        assertEquals(HubUpdateView.HardBlocked("数据库迁移校验未通过"), HubUpdateText.view(model.state.value.status!!, res))
     }
 }

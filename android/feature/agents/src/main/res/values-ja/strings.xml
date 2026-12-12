@@ -246,11 +246,14 @@
     <string name="agents_hub_notice_turn_off">オフにする</string>
     <string name="agents_hub_notice_got_it">了解</string>
     <string name="agents_hub_notice_update">更新</string>
+    <string name="agents_hub_notice_update_app">アプリを更新</string>
+    <string name="agents_hub_notice_review">確認</string>
     <string name="agents_hub_notice_dismiss">今後表示しない</string>
-    <string name="agents_hub_notice_app_too_old">このアプリはこのハブには古すぎます。TestFlightで更新してください</string>
+    <string name="agents_hub_notice_app_too_old">このアプリはこのハブには古すぎます。Android アプリを更新してください</string>
     <string name="agents_hub_notice_hub_too_old">ハブのバージョンが古く、一部の機能が使えません</string>
     <string name="agents_hub_notice_updating">ハブを更新中：%1$s</string>
     <string name="agents_hub_notice_auto_on">ハブはアイドル時に自動で更新されます</string>
+    <string name="agents_hub_notice_auto_paused">ハブ %1$s の自動更新を一時停止しました：一部端末でアプリの更新が必要です</string>
     <string name="agents_hub_notice_available">ハブの新しいバージョン%1$sがあります</string>
     <string name="agents_hub_notice_new_image">ハブの新しいイメージ%1$sがあります</string>
     <string name="agents_dialog_delete">削除</string>

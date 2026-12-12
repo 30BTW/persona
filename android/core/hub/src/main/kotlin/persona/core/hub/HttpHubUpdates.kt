@@ -1,6 +1,7 @@
 package persona.core.hub
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.HubUpdateConflictException
 import persona.core.contracts.api.HubUpdateRecord
 import persona.core.contracts.api.HubUpdateStatus
 import persona.core.contracts.api.HubUpdates
@@ -33,8 +34,33 @@ class HttpHubUpdates internal constructor(
     // OkHttp sends no POST without a body: an empty object.
     override suspend fun check() = read(call("$Base/check", "POST", JsonObject(emptyMap())), HubUpdateStatus.serializer())
 
-    override suspend fun start(now: Boolean) =
-        read(call(Base, "POST", buildJsonObject { if (now) put("now", true) }), HubUpdateStatus.serializer())
+    override suspend fun start(now: Boolean): HubUpdateStatus = start(now, confirmClientCompat = null)
+
+    override suspend fun start(now: Boolean, confirmClientCompat: String?): HubUpdateStatus = try {
+        read(
+            call(
+                Base,
+                "POST",
+                buildJsonObject {
+                    if (now) put("now", true)
+                    confirmClientCompat?.takeIf { it.isNotBlank() }?.let { put("confirm_client_compat", it) }
+                },
+            ),
+            HubUpdateStatus.serializer(),
+        )
+    } catch (failure: HubFailure) {
+        if (failure.status == 409) {
+            decodeConflictStatus(failure.body)?.let { throw HubUpdateConflictException(it) }
+        }
+        throw failure
+    }
+
+    private fun decodeConflictStatus(raw: String?): HubUpdateStatus? {
+        if (raw.isNullOrBlank()) return null
+        val obj = runCatching { JsonCodec.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+        if ("upgrade" !in obj && "confirm_client_compat" !in obj && "can_update" !in obj) return null
+        return runCatching { JsonCodec.decodeFromJsonElement(HubUpdateStatus.serializer(), obj) }.getOrNull()
+    }
 
     override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?) = read(call("$Base/settings", "PUT", buildJsonObject {
         auto?.let { put("auto", it) }

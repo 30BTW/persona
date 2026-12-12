@@ -262,7 +262,6 @@ class PushGradingSettingsUiTest {
         val updates = mutableListOf<AssistantConfigUpdate>()
         var cfg = AssistantConfig(
             manager = "assistant",
-            todosV2 = true,
             todosV2AutoSeen = TodosV2AutoSeen.ALL_AUTONOMOUS,
             todosV2PendingReviewSlaHours = 24,
             todosV2CanWaitSlaHours = 48,
@@ -331,7 +330,6 @@ class PushGradingSettingsUiTest {
         override suspend fun applyAssistantConfig(owner: String, config: AssistantConfig) {
             if (mutable.value.managerId == owner) {
                 mutable.value = mutable.value.copy(
-                    todosV2 = config.todosV2,
                     timelineHighlights = config.timelineHighlights,
                     agentsHighlights = config.agentsHighlights,
                 )
@@ -438,10 +436,9 @@ class PushGradingSettingsUiTest {
     }
 
     @Test fun notificationsTaskPrefsSheetShowsErrorInsteadOfDefaultsWhenConfigLoadFailsAndRecoversOnRetry() {
-        val repo = FakeAssistantRepoForPrefs(AssistantSnapshot(managerId = "assistant", todosV2 = true))
+        val repo = FakeAssistantRepoForPrefs(AssistantSnapshot(managerId = "assistant"))
         val savedConfig = AssistantConfig(
             manager = "assistant",
-            todosV2 = false,
             todosV2AutoSeen = TodosV2AutoSeen.OFF,
             todosV2PendingReviewSlaHours = 12,
             todosV2CanWaitSlaHours = 72,
@@ -499,7 +496,6 @@ class PushGradingSettingsUiTest {
         val gate = CompletableDeferred<AssistantConfig>()
         val savedConfig = AssistantConfig(
             manager = "assistant",
-            todosV2 = false,
             todosV2AutoSeen = TodosV2AutoSeen.OFF,
             todosV2PendingReviewSlaHours = 12,
             todosV2CanWaitSlaHours = 72,

@@ -70,14 +70,18 @@ data class HubConnectionConfig(
      * "Connecting to hub through SSH"), in the order tried. Opened through [OkHttpHubConnection]'s `ways`.
      */
     val tunnels: List<HubTunnel> = emptyList(),
-)
+) {
+    /** Installed Android versionCode extracted from [build] when numeric and positive. */
+    val appBuild: Long? get() = (build as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
+}
 
 /** Call onReady to restore subscriptions and reconcile pending interactions after hello. */
 class OkHttpHubConnection(
     private val config: HubConnectionConfig,
     initialNetwork: HubNetwork,
     val http: HubHttpClient = HubHttpClient(config.hubId, config.fingerprint, config.version,
-        pins = config.members.mapNotNullTo(LinkedHashSet()) { it.fingerprint }, systemOrigins = config.systemOrigins),
+        pins = config.members.mapNotNullTo(LinkedHashSet()) { it.fingerprint }, systemOrigins = config.systemOrigins,
+        appBuild = config.appBuild ?: 0L),
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onReady: suspend (OkHttpHubConnection) -> Unit = {},
     // Android callers should inject SystemClock.elapsedRealtime, which includes deep sleep.
@@ -127,9 +131,13 @@ class OkHttpHubConnection(
         (config.endpoints + endpoints.value + members.flatMap { it.endpoints } + memberEndpoints.value.values.flatten()).map { it.url }.distinct()
     /** The hub a selected route belongs to; kept after the route is cleared, so a failure is charged to it. */
     @Volatile private var routeOwner: Pair<HubRoute, Owner>? = null
+    /** Last verified route/owner retained across incompatibility disconnects for recovery endpoints (APK download). */
+    @Volatile private var recoveryTarget: Pair<HubRoute, Owner>? = null
     @Volatile private var attemptOwner: Owner? = null
     private val _state = MutableStateFlow(ConnectionState.Connecting)
     override val state = _state.asStateFlow()
+    private val _compatibility = MutableStateFlow(HubCompat.Ok)
+    override val compatibility = _compatibility.asStateFlow()
     private val _currentHello = MutableStateFlow<SocketHello?>(null)
     override val currentHello = _currentHello.asStateFlow()
     private val _serverFeatures = MutableStateFlow<Set<String>>(emptySet())
@@ -499,6 +507,7 @@ class OkHttpHubConnection(
             runner?.cancel()
             toCancel = socket
             socket = null
+            if (promotion == null) _compatibility.value = HubCompat.Ok
             clearRoute()
             runner = scope.launch {
                 dialLock.withLock { connectLoop(promotion?.takeIf { it.preferred != null }) }
@@ -509,15 +518,16 @@ class OkHttpHubConnection(
     }
 
     fun updateNetwork(value: HubNetwork) {
-        synchronized(lock) {
+        val skipReconnect = synchronized(lock) {
             if (network == value) return
             network = value
             _networkAvailable.value = value.available
+            _compatibility.value == HubCompat.AppTooOld
         }
         // A tunnel's connection was made on the network before: it is made again on this one.
         closeTunnels(forget = false)
         http.evictConnections()
-        reconnect()
+        if (!skipReconnect) reconnect()
     }
 
     /**
@@ -742,10 +752,65 @@ class OkHttpHubConnection(
         return response
     }
 
+    /**
+     * Recovery-only route for endpoints whitelisted during incompatibility disconnects (APK metadata/download).
+     * Reuses the active or last verified route, or verifies one via `/api/v1/health` without resuming business WS.
+     */
+    internal suspend fun recoveryRoute(): HubRoute {
+        synchronized(lock) {
+            if (revoked) throw _failure.value ?: HubFailure(HubError.PairingExpired, retryable = false)
+            if (closed) throw HubFailure(HubError.NoNetwork, retryable = false)
+            _route.value?.let { return it }
+            recoveryTarget?.first?.let { return it }
+        }
+        val attemptNetwork = network
+        if (!attemptNetwork.available) throw HubFailure(HubError.NoNetwork)
+        val routes = directRoutes()
+        if (routes.candidates.isEmpty() && usableTunnels().isEmpty() && permissionMissing()) {
+            throw HubFailure(HubError.LocalNetworkPermission, retryable = false)
+        }
+        val selected = selectRoute(routes, attemptNetwork, preferred = null)
+        val owner = ownerFor(selected.endpoint)
+        synchronized(lock) {
+            if (closed || revoked) throw HubFailure(HubError.NoNetwork, retryable = false)
+            recoveryTarget = selected to owner
+        }
+        return selected
+    }
+
+    /** Recovery-only HTTP call (e.g. `/api/v1/app/android/latest`, `/api/v1/app/android/apk`) that works after WS rejection. */
+    internal suspend fun recoveryRequest(
+        path: String,
+        method: String = "GET",
+        body: RequestBody? = null,
+        headers: Map<String, String> = emptyMap(),
+        buffered: Boolean = true,
+        expectedRoute: HubRoute? = null,
+    ): Response {
+        val selected = recoveryRoute()
+        if (expectedRoute != null && selected.endpoint.url != expectedRoute.endpoint.url) {
+            throw HubFailure(HubError.NoNetwork)
+        }
+        val owner = synchronized(lock) {
+            routeOwner?.takeIf { it.first === selected }?.second
+                ?: recoveryTarget?.takeIf { it.first.endpoint.url == selected.endpoint.url }?.second
+                ?: ownerFor(selected.endpoint)
+        }
+        require(path.startsWith("/api/") && !path.contains('#')) { "Expected an API path" }
+        val base = selected.endpoint.baseUrl()
+        val url = base.hubUrl(path)
+        require(base.hubPath(url)?.startsWith("/api/") == true) { "Expected an API path" }
+        val request = Request.Builder().url(url).apply {
+            headers.forEach { (name, value) -> header(name, value) }
+        }.header("Authorization", "Bearer ${owner.token}").method(method, body).build()
+        return checkedResponse(http.client.newCall(request).awaitResponse(buffered), owner, sharingFence = null)
+    }
+
     private fun recordRequestFailure(error: HubFailure, owner: Owner) {
         // recordFailure owns revocation: it cancels the socket, clears the route and diagnostics. In a group only
         // the hub that refused is dropped, and the connection moves on to the others.
         if (error.kind == HubError.PairingExpired && recordFailure(error, owner)) reconnect()
+        else if (error.kind == HubError.Incompatible && HubCompat.fromErrorCode(error.code) != null) recordTerminal(error)
     }
 
     /** Requests made while the first route is still being chosen (right after pairing, after a network change) wait for it. */
@@ -790,6 +855,7 @@ class OkHttpHubConnection(
                     if (tunnel == null && routes != directRoutes()) return@synchronized false
                     val owner = ownerFor(selected.endpoint)
                     routeOwner = selected to owner
+                    recoveryTarget = selected to owner
                     attemptOwner = owner
                     _tunnel.value = tunnel
                     // A candidate discovered by racing must verify hello before API requests can use it.
@@ -964,7 +1030,17 @@ class OkHttpHubConnection(
                     // 1001 "going away": the hub is stopping (a deploy) and the next one takes over within seconds.
                     if (code == 1001) markRestart()
                     webSocket.close(code, null)
-                    state.messages.trySend(Signal.Failed(HubFailure(HubError.Transport, "WebSocket closed ($code): $reason")))
+                    val compatReason = reason.takeIf { HubCompat.fromErrorCode(it) != null }
+                    if (code == 1008 && (compatReason != null || _compatibility.value != HubCompat.Ok)) {
+                        val effectiveCode = compatReason
+                            ?: if (_compatibility.value == HubCompat.HubTooOld) HubCompat.CodeHubTooOld else HubCompat.CodeAppTooOld
+                        HubCompat.fromErrorCode(effectiveCode)?.let { _compatibility.value = it }
+                        state.messages.trySend(Signal.Failed(
+                            HubFailure(HubError.Incompatible, "WebSocket closed ($code): $reason", code = effectiveCode, retryable = false),
+                        ))
+                    } else {
+                        state.messages.trySend(Signal.Failed(HubFailure(HubError.Transport, "WebSocket closed ($code): $reason")))
+                    }
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { recordSocketDrop(state) }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -1185,8 +1261,9 @@ class OkHttpHubConnection(
         if (raw != null && phoneMessageHandler?.invoke(raw) == true) return
         // Decoded from the tree parsed above: frames (a backlog of items is large) are read from text once.
         val event = raw?.let(ServerEvent::decode) ?: return
+        var incompatibleHelloCode: String? = null
         when (event) {
-            is Hello -> applySocketHello(state, raw, event)
+            is Hello -> incompatibleHelloCode = applySocketHello(state, raw, event)
             is ClientHelloAck -> if ("client_hello" in state.features && "heartbeat" in state.features &&
                 event.heartbeat.interval > 0 && event.heartbeat.pongTimeout > 0) {
                 _heartbeat.value = event.heartbeat
@@ -1232,20 +1309,57 @@ class OkHttpHubConnection(
             is ErrorEvent -> when (event.code) {
                 SocketSnapshot.HelloTooLarge -> throw HubFailure(HubError.Protocol, code = event.code, retryable = false)
                 SocketSnapshot.FrameUnavailable -> recoverUnavailableFrameSocket(state)
+                HubCompat.CodeAppTooOld, HubCompat.CodeHubTooOld -> {
+                    val code = event.code!!
+                    HubCompat.fromErrorCode(code)?.let { _compatibility.value = it }
+                    deliverSocketEvent(state, signal, previousSeq, event)
+                    throw HubFailure(
+                        HubError.Incompatible,
+                        event.error.takeIf { it.isNotBlank() } ?: code,
+                        code = code,
+                        retryable = false,
+                    )
+                }
             }
             else -> Unit
         }
         deliverSocketEvent(state, signal, previousSeq,
             if (event is MessageSendStateEvent) event.copy(socketGeneration = state.socketNumber) else event)
+        incompatibleHelloCode?.let { code ->
+            throw HubFailure(HubError.Incompatible, code = code, retryable = false)
+        }
     }
 
-    /** Applies a hello: identity/feature checks, resume/replay state, advertised endpoints and the sync job. */
-    private suspend fun applySocketHello(state: SocketRunState, raw: JsonObject, event: Hello) {
-        val ws = state.ws ?: return
-        if (state.owner.hubId != null && event.hubId != state.owner.hubId) {
+    /**
+     * Applies a hello: identity/feature checks, resume/replay state, advertised endpoints and the sync job.
+     * Returns an incompatibility error code when this hello immediately ends the connection after delivery.
+     */
+    private suspend fun applySocketHello(state: SocketRunState, raw: JsonObject, event: Hello): String? {
+        val ws = state.ws ?: return null
+        val helloCompat = HubCompat.of(event, config.appBuild ?: 0L, connected = true)
+        val diagnosticRejection = event.hubId == null && event.clientId == null && event.features.isEmpty() &&
+            (helloCompat != HubCompat.Ok || (event.minClientProtocol ?: 0) > 0 || (event.minAppBuild ?: 0) > 0)
+        if (!diagnosticRejection && state.owner.hubId != null && event.hubId != state.owner.hubId) {
             throw HubFailure(HubError.HubMismatch, retryable = false)
         }
         lastHello = event
+        if (diagnosticRejection) {
+            if (helloCompat != HubCompat.Ok) _compatibility.value = helloCompat
+            state.receivedHello = true
+            state.helloDeadline?.cancel()
+            val fallbackCode = if (helloCompat == HubCompat.HubTooOld) HubCompat.CodeHubTooOld else HubCompat.CodeAppTooOld
+            state.helloDeadline = state.scope.launch {
+                delay(2_000)
+                state.messages.send(Signal.Failed(HubFailure(HubError.Incompatible, code = fallbackCode, retryable = false)))
+            }
+            return null
+        }
+        _compatibility.value = helloCompat
+        if (helloCompat == HubCompat.AppTooOld) {
+            state.receivedHello = true
+            state.helloDeadline?.cancel()
+            return HubCompat.CodeAppTooOld
+        }
         event.mesh?.hubs?.firstOrNull { it.center == true }?.hubId?.let { learnedCenter ->
             centerHubId = learnedCenter
         }
@@ -1300,6 +1414,7 @@ class OkHttpHubConnection(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { state.messages.send(Signal.Failed(HubFailure.from(error))) }
         }
+        return null
     }
 
     /** Queues one decoded event for the outgoing subscriber channel, choosing/awaiting its backlog budget. */
@@ -1538,7 +1653,11 @@ class OkHttpHubConnection(
         }
     }
 
-    private fun authorized(url: HttpUrl, owner: Owner) = Request.Builder().url(url).header("Authorization", "Bearer ${owner.token}")
+    private fun authorized(url: HttpUrl, owner: Owner) = Request.Builder().url(url)
+        .header("Authorization", "Bearer ${owner.token}")
+        .header(HubCompat.ClientProtocolHeader, HubCompat.ClientProtocol.toString())
+        .header(HubCompat.MinHubProtocolHeader, HubCompat.MinHubProtocol.toString())
+        .apply { config.appBuild?.let { header(HubCompat.AppBuildHeader, it.toString()) } }
 
     private fun permissionMissing() = network.homeWifi && !network.localNetworkPermissionGranted
 
@@ -1688,8 +1807,17 @@ class OkHttpHubConnection(
                     runner?.cancel()
                     toCancel = socket
                     socket = null
+                    recoveryTarget = null
                     clearRoute()
                     publishState(ConnectionState.Revoked)
+                }
+                HubError.Incompatible -> {
+                    HubCompat.fromErrorCode(error.code)?.let { _compatibility.value = it }
+                    runner?.cancel()
+                    toCancel = socket
+                    socket = null
+                    clearRoute()
+                    setState(if (network.available) ConnectionState.Connecting else ConnectionState.WaitingForNetwork)
                 }
                 HubError.CertificateMismatch, HubError.HubMismatch -> publishState(ConnectionState.CertificateMismatch)
                 HubError.LocalNetworkPermission -> publishState(ConnectionState.NeedsLocalNetworkPermission)
@@ -1796,6 +1924,7 @@ class OkHttpHubConnection(
             runner?.cancel()
             toCancel = socket
             socket = null
+            recoveryTarget = null
             clearRoute()
             scope.cancel()
         }

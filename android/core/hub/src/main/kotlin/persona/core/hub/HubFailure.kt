@@ -98,7 +98,8 @@ class HubFailure(
                 // (#4692). A 403 without a code (an old hub) still ends the pairing.
                 response.code == 403 && code != null -> HubError.Server
                 response.code == 401 || response.code == 403 -> HubError.PairingExpired
-                code == "incompatible" -> HubError.Incompatible
+                code == "incompatible" || code == persona.core.contracts.api.HubCompat.CodeAppTooOld ||
+                    code == persona.core.contracts.api.HubCompat.CodeHubTooOld -> HubError.Incompatible
                 response.code == 429 -> HubError.RateLimited
                 else -> HubError.Server
             }

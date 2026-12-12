@@ -207,7 +207,6 @@ class PushGradingStateTest {
         val updates = mutableListOf<AssistantConfigUpdate>()
         var current = AssistantConfig(
             manager = "mgr_2",
-            todosV2 = true,
             todosV2AutoSeen = TodosV2AutoSeen.ALL_AUTONOMOUS,
             todosV2PendingReviewSlaHours = 24,
             todosV2CanWaitSlaHours = 48,
@@ -282,7 +281,6 @@ class PushGradingStateTest {
         var configCalls = 0
         val saved = AssistantConfig(
             manager = "assistant",
-            todosV2 = true,
             todosV2AutoSeen = TodosV2AutoSeen.OFF,
             todosV2PendingReviewSlaHours = 12,
             todosV2CanWaitSlaHours = 72,
@@ -328,7 +326,6 @@ class PushGradingStateTest {
         var writeCalls = 0
         val saved = AssistantConfig(
             manager = "assistant",
-            todosV2 = true,
             todosV2AutoSeen = TodosV2AutoSeen.SUBTASKS,
             todosV2PendingReviewSlaHours = 48,
             todosV2CanWaitSlaHours = 0,
@@ -395,13 +392,11 @@ class PushGradingStateTest {
         val pushApi = FakePushGradingApi().apply { workspacePrefsGate = gate }
         val older = AssistantConfig(
             manager = "assistant",
-            todosV2 = true,
             todosV2AutoSeen = TodosV2AutoSeen.ALL_AUTONOMOUS,
             todosV2PendingReviewSlaHours = 24,
         )
         val newer = AssistantConfig(
             manager = "assistant",
-            todosV2 = true,
             todosV2AutoSeen = TodosV2AutoSeen.OFF,
             todosV2PendingReviewSlaHours = 12,
             todosV2CanWaitSlaHours = 72,
