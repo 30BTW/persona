@@ -1317,7 +1317,7 @@ within the existing permissions. Dispatched tasks and Agent answers use the sour
   and an Antigravity conversation whose runtime declares `caps.assistant`, use a new conversation with a source record.
   The node's response includes optional `cwd`, `permission_mode`, `effort` and `config_dir` alongside `launcher` and
   `model`, preserving the source's execution settings. The manager links a new Codex or Antigravity id through
-  `assistant.aside_link`. See `server/internal/assistant/aside.go` and `server/internal/node/assistant_aside.go`.
+  `assistant.aside_link`. See `server/internal/assistant/aside/aside.go` and `server/internal/node/assistant_aside.go`.
 - **Authority.** `server/internal/assistant/aside_policy.go` resolves the manager-recorded source for tool discovery
   and execution, including the source's tool visibility restrictions. Its origin is re-attested on sends. Discovery's
   `tool_set: aside` identifies a side whose new id may not yet be registered; it no longer selects a read-only tool

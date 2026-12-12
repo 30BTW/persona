@@ -336,7 +336,8 @@ func TestFoldSessionsWithoutWalk(t *testing.T) {
 			foldRow("main", proto.StateIdle, nil),
 			foldRow("side", proto.StateWorking, func(s *proto.Session) { s.SetParentAgentID("main"); s.Archived = true }),
 		}},
-		// An assistant row may be a side (an assistant side chat, aside.go), so the walk runs, but never under an Agent.
+		// An assistant row may be a side (an assistant side chat, assistant/aside), so the walk runs, but never under an
+		// Agent.
 		{name: "an assistant row naming an Agent side parent", may: true, list: []proto.Session{
 			foldRow("main", proto.StateIdle, nil),
 			foldRow("side", proto.StateWorking, func(s *proto.Session) { s.SetParentAgentID("main"); s.Assistant = true }),

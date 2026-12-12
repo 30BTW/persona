@@ -10,12 +10,6 @@ import (
 	"testing"
 )
 
-func TestAsideTitleSkipsQuotedContext(t *testing.T) {
-	if got := asideTitle("> [Example chat](/s/box/chat?at=reply)\n>\n> A selected passage.\n\nWhy was this chosen?"); got != "Why was this chosen?" {
-		t.Fatalf("title came from the quote: %q", got)
-	}
-}
-
 func TestAsidePromotionOwnerOnlyAndNodeFailure(t *testing.T) {
 	s, f := asideService(t)
 	calls := 0

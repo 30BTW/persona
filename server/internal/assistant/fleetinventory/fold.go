@@ -535,8 +535,8 @@ func sideSeat(s *proto.Session) bool {
 }
 
 // sidePair: a row folds as a side under a row of its own kind only. An Agent's side chat folds under the Agent session
-// (#7944, #19005), an assistant side chat (aside.go, whose node names its conversation as its parent_agent_id) under
-// that assistant conversation; an Agent never folds under an assistant conversation, nor the other way round.
+// (#7944, #19005), an assistant side chat (assistant/aside, whose node names its conversation as its parent_agent_id)
+// under that assistant conversation; an Agent never folds under an assistant conversation, nor the other way round.
 func sidePair(child, parent bool) bool { return child == parent }
 
 // tabSeat: s can be of a tab's team as far as the row alone tells (tabLeads): a session, not the assistant's, in a

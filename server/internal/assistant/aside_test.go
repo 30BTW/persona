@@ -5,12 +5,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/aside"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,8 +45,8 @@ func TestAsideInheritsToolsAndCaller(t *testing.T) {
 	if !slices.Equal(side, main) || !slices.Contains(side, "agent_start") || !slices.Contains(side, "interaction_answer") {
 		t.Fatalf("side tools differ from source: side=%v source=%v", side, main)
 	}
-	if parent, aside, err := s.asideAuthority(ctx, "server", "side1", OriginAside); err != nil || !aside || parent != "main1" {
-		t.Fatalf("source authority = %q %v %v", parent, aside, err)
+	if parent, isSide, err := s.asideAuthority(ctx, "server", "side1", OriginAside); err != nil || !isSide || parent != "main1" {
+		t.Fatalf("source authority = %q %v %v", parent, isSide, err)
 	}
 	// Both entry points may use ordinary mutable tools. Agent dispatch attribution is tested separately.
 	for _, entry := range []string{"Tool", "MCP"} {
@@ -95,8 +95,8 @@ func TestAsideOriginAndSupervision(t *testing.T) {
 	if s.liveSideSupervisor(ctx, "side1") {
 		t.Fatal("a side chat can supervise")
 	}
-	if parent, aside, known, _ := s.asideParent(ctx, "server", "side1"); parent != "main1" || !aside || !known {
-		t.Fatalf("side chat parent = %q, %v, %v", parent, aside, known)
+	if parent, side, known, _ := s.asideParent(ctx, "server", "side1"); parent != "main1" || !side || !known {
+		t.Fatalf("side chat parent = %q, %v, %v", parent, side, known)
 	}
 }
 
@@ -122,37 +122,29 @@ func TestAsideNotReachableFromConversations(t *testing.T) {
 	}
 }
 
-func asideRefusalCode(err error) (int, string) {
-	var ae *asideError
-	if errors.As(err, &ae) {
-		return ae.status, ae.code
-	}
-	return 0, ""
-}
-
 // Opening a side chat: refused before anything when the question is empty, the conversation cannot have one or the
 // node is too old (never a plain branch); else the origin is noted before the node copies the conversation, and the
 // question goes in as the copy's first message behind the side chat's note.
 func TestOpenAside(t *testing.T) {
 	s, f := asideService(t)
 	ctx := t.Context()
-	if status, code := asideRefusalCode(func() error {
-		_, err := s.openAside(ctx, "server", "main1", asideRequest{Text: "  "}, "en")
+	if status, code := aside.SideChatRefusal(func() error {
+		_, err := s.asides().OpenSideChat(ctx, "server", "main1", aside.SideQuestion{Text: "  "}, "en")
 		return err
 	}()); status != http.StatusBadRequest || code != "aside_text_required" {
 		t.Fatalf("empty question: %d %s", status, code)
 	}
 	for _, id := range []string{"side1", "inbox1", "nope"} {
-		_, err := s.openAside(ctx, "server", id, asideRequest{Text: "hi"}, "en")
-		if status, code := asideRefusalCode(err); status != http.StatusConflict || code != "aside_unsupported" {
+		_, err := s.asides().OpenSideChat(ctx, "server", id, aside.SideQuestion{Text: "hi"}, "en")
+		if status, code := aside.SideChatRefusal(err); status != http.StatusConflict || code != "aside_unsupported" {
 			t.Fatalf("%s: %d %s (%v)", id, status, code, err)
 		}
 	}
 	// No node announcement (an old node): refused, never a plain branch.
-	if _, err := s.openAside(ctx, "server", "main1", asideRequest{Text: "hi"}, "en"); func() string { _, c := asideRefusalCode(err); return c }() != "aside_unsupported" {
+	if _, err := s.asides().OpenSideChat(ctx, "server", "main1", aside.SideQuestion{Text: "hi"}, "en"); func() string { _, c := aside.SideChatRefusal(err); return c }() != "aside_unsupported" {
 		t.Fatalf("an old node: %v", err)
 	}
-	s.asideAnnounced = func(string) bool { return true }
+	s.asides().AnnounceSideChats(func(string) bool { return true })
 
 	var asked map[string]any
 	notedFirst := false
@@ -162,15 +154,15 @@ func TestOpenAside(t *testing.T) {
 		notedFirst = s.isAside(context.Background(), id)
 		return map[string]any{"session_id": id, "mid_turn": true, "agent": "claude", "parent": "main1"}, nil
 	})
-	res, err := s.openAside(ctx, "server", "main1", asideRequest{Text: "What did the release Agent say?", ClientMsgID: "c1"}, "en")
+	res, err := s.asides().OpenSideChat(ctx, "server", "main1", aside.SideQuestion{Text: "What did the release Agent say?", ClientMsgID: "c1"}, "en")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if asked["session_id"] != "main1" || res.SessionID == "" || res.SessionID != asked["new_session_id"] || !notedFirst {
 		t.Fatalf("asked %v, result %+v, origin noted first %v", asked, res, notedFirst)
 	}
-	if parent, aside, _, _ := s.asideParent(ctx, "server", res.SessionID); !aside || parent != "main1" {
-		t.Fatalf("side %s: parent %q aside %v", res.SessionID, parent, aside)
+	if parent, side, _, _ := s.asideParent(ctx, "server", res.SessionID); !side || parent != "main1" {
+		t.Fatalf("side %s: parent %q aside %v", res.SessionID, parent, side)
 	}
 	f.mu.Lock()
 	var first map[string]any
@@ -190,7 +182,7 @@ func TestOpenAside(t *testing.T) {
 		t.Fatalf("a side chat was given supervision instructions: %q", instr)
 	}
 	// Space conversations (including Health) may open read-only side chats.
-	if res, err := s.openAside(ctx, "server", "health1", asideRequest{Text: "Summarize sleep trend"}, "en"); err != nil || res.SessionID == "" {
+	if res, err := s.asides().OpenSideChat(ctx, "server", "health1", aside.SideQuestion{Text: "Summarize sleep trend"}, "en"); err != nil || res.SessionID == "" {
 		t.Fatalf("space openAside: %+v %v", res, err)
 	}
 }

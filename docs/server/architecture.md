@@ -2392,6 +2392,25 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `computer.elicit` paths call; and `mcpWaitParams` and `pushMCPInteraction`, the package's `Params` and
   `PushInteraction` under the names their callers use. The root's `mcp_wait_test.go` drives the calls through a whole
   `Service` and reads the reporter through `hooks.go`; the reporter's own tests are the package's, on a fake `Notify`.
+- **The side chats** are `assistant/aside` (#7891): `POST /api/v1/assistant/conversations/{id}/aside`, which opens
+  a read-only side chat beside an assistant conversation (`docs/assistant/assistant.md` "Side chats"): it refuses
+  before anything is noted (no question, one too long, a conversation that cannot have one, a node that does not
+  announce side chats), notes the side's origin before the node copies the conversation, and sends the owner's
+  question as the copy's first message, or, when the node makes no copy, starts a new conversation told the record;
+  and `POST .../aside/promote`, which turns an idle side question into an ordinary conversation. `aside.go` and
+  `aside_promote.go` moved with the codemod (`server/scripts/assistant_extract/aside.map` has the replay command and
+  the hand edits), and the root keeps no file for them. The side chats' authority stays in the root's
+  `aside_policy.go` (the source a side acts for, its tools and its supervision), and so does the origin book's write
+  of a promotion (`promotedAsideOrigin`). Its one state is the tests' stand-in for the nodes' announcement: the
+  `Service` holds the component in the field that held it, made on first use through `s.asides()`
+  (`aside_policy.go`, with its `Host` over `platform.Base` and `platform.Routes`: the request's language, a side's
+  parent, the conversation's computer read with the settings at each call, whether it is a guest's, the background
+  supervisor or a meeting's room, the origin book's note and read and a promotion's write, the physical devices'
+  announcement, and a conversation's start). The root keeps `DeviceAssistantAside` as a forwarder for
+  `logical_calls.go`; `OriginAside` is `conversationhistory`'s, which `origins.go` forwards. The root's side chat
+  tests stay in the root: they open side chats on a whole `Service`, with its origin book, its tools and its relays,
+  through `hooks.go`; the routes, the refusals, a copy, a new conversation and the promotion are the component's own
+  tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

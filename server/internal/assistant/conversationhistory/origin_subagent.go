@@ -102,6 +102,10 @@ const (
 	OriginTask      = "task"
 	OriginSpawned   = "spawned"
 	OriginLarkAgent = "lark_agent"
+	// OriginAside is a side chat opened beside another assistant conversation (internal/assistant/aside,
+	// docs/assistant/assistant.md "Side chats"), noted as it opens and never guessed; origin_ref is that conversation's
+	// public id.
+	OriginAside = "aside"
 )
 
 // Title markers used to identify which conversations the hub opened.

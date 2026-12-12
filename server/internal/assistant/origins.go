@@ -42,9 +42,9 @@ const (
 	OriginExtension = "extension"
 	// OriginWeeklyReview is a weekly review meeting's call conversation (#19127); origin_ref is the review's id.
 	OriginWeeklyReview = "weekly_review"
-	// OriginAside is a side chat opened beside another assistant conversation (aside.go,
+	// OriginAside is a side chat opened beside another assistant conversation (internal/assistant/aside,
 	// docs/assistant/assistant.md "Side chats"); origin_ref is that conversation's public id.
-	OriginAside = "aside"
+	OriginAside = conversationhistory.OriginAside
 	// OriginSubagent marks an internal runtime trajectory that is hidden from conversation lists.
 	OriginSubagent = "subagent"
 )

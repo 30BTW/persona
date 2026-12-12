@@ -26,7 +26,8 @@
 # views_wire.go and service.go's calls stay as they are: sessionreview_wire.go keeps the forwarders
 # sessionReviewRecords, sessionReviewTick, sessionReviewTurnEnded, sessionReviewRoutes, sessionReviewPossible,
 # sessionReviewResolve and sessionReviewAction, the alias sessionReview, the constants sessionReviewTool and
-# sessionReviewRunning, and newSessionReviewUUID (aside.go). The root's tests keep the forwarders and the alias where
+# sessionReviewRunning, and newSessionReviewUUID (aside.go's; it went when the side chats moved into
+# internal/assistant/aside, which calls codereview.NewUUID). The root's tests keep the forwarders and the alias where
 # they used them, and take the hooks through s.sessionReviewComp().
 #
 # What stays in the root, and why (sessionreview_wire.go): sessionReviewInteractions, which keeps the review cards the

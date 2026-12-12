@@ -441,6 +441,15 @@ var movedClusters = []struct {
 	// as forwarders.
 	{"assistant", "assistant/mcpwaitreport", nil, []string{"mcpWaitEntry", "mcpWaitReporter", "mcpWaitContextKey",
 		"mcpWaitFrom", "withMCPWaitReporter", "pushMCPWait"}},
+	// The side chats (#7891): POST .../conversations/{id}/aside and .../aside/promote, the opening, its refusals and
+	// the side's title, a component whose accessor and Host adapter are in aside_policy.go, beside the side chats'
+	// authority, which stays (so the prefixes are aside.go itself and aside_promote, neither of which aside_policy.go
+	// matches; the root's tests keep their names, which the check does not read). The row lists the set's own top-level
+	// names that left (of them the package exports only DeviceAssistantAsideLink); the root keeps DeviceAssistantAside
+	// as a forwarder, and the rest were Service methods, which the check does not read.
+	{"assistant", "assistant/aside", []string{"aside.go", "aside_promote"}, []string{"DeviceAssistantAsideLink",
+		"asideTextCap", "asideTitleCap", "asideRequest", "asideResult", "asideNodeResult", "asideError", "asideRefused",
+		"asideTitle"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

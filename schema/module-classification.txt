@@ -116,6 +116,7 @@ go server/internal/assistant/agentcomm core
 go server/internal/assistant/aisearch core
 go server/internal/assistant/archiveread core
 go server/internal/assistant/archiverecovery core
+go server/internal/assistant/aside core
 go server/internal/assistant/asidepolicy core
 go server/internal/assistant/asktimeout core
 go server/internal/assistant/askround core

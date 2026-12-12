@@ -42,9 +42,6 @@ const (
 	sessionReviewRunning = sessionreview.Running // a review whose reviewer has not finished
 )
 
-// newSessionReviewUUID is a new session id of the form a reviewer's takes (aside.go's side chat).
-func newSessionReviewUUID() string { return codereview.NewUUID() }
-
 // sessionReviewRecords reads the review book (supervise_autoreview.go).
 func (s *Service) sessionReviewRecords(ctx context.Context) ([]sessionReview, error) {
 	return s.sessionReviewComp().Records(ctx)

@@ -86,6 +86,9 @@ var componentHooks = []struct {
 	// the root's MCP wait tests: a push on a call's reporter, whether a context has one and whether a call is still
 	// live (#7891)
 	{"internal/assistant/mcpwaitreport/hooks.go", 3},
+	// the root's side chat tests: the question and the answer, the opening, a refusal's status and code, and the
+	// nodes' announcement (#7891)
+	{"internal/assistant/aside/hooks.go", 5},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

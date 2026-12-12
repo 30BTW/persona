@@ -1,4 +1,4 @@
-package assistant
+package aside
 
 import (
 	"context"
@@ -11,16 +11,20 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Side chats of assistant conversations (docs/assistant/assistant.md "Side chats"): the owner asks a question beside an
 // assistant conversation (the main chat, a direction's lead, an ordinary chat) without interrupting it or adding to it.
 // The side knows the conversation (a copy or a record) and inherits its execution permissions. The prompt asks it to
-// read and answer by default; explicitly requested actions use the source's authority (aside_policy.go).
+// read and answer by default; explicitly requested actions use the source's authority (the root's aside_policy.go).
 //
 // POST /api/v1/assistant/conversations/{id}/aside {text, lang?, client_msg_id?, machine_id?} → {session_id, send_error?}
 //
@@ -81,10 +85,11 @@ func asideRefused(status int, code, key string) error {
 	return &asideError{status: status, code: code, err: i18n.Err("assistant-aside." + key)}
 }
 
-func (s *Service) asideRoutes() {
-	s.asidePromoteRoute()
-	s.handle("POST /api/v1/assistant/conversations/{id}/aside", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+// Routes serves the side chats' two routes: the opening above, and the promotion of a side question.
+func (c *Component) Routes() {
+	c.asidePromoteRoute()
+	c.host.Handle("POST /api/v1/assistant/conversations/{id}/aside", func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("only a full device can open a side chat"))
 			return
 		}
@@ -93,11 +98,11 @@ func (s *Service) asideRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		lang := s.appLang(r.Context(), in.Lang)
+		lang := c.host.AppLang(r.Context(), in.Lang)
 		ctx := i18n.With(r.Context(), lang)
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // a copy, then a process to start for its first message
 		defer cancel()
-		res, err := s.openAside(ctx, in.MachineID, r.PathValue("id"), in, lang)
+		res, err := c.openAside(ctx, in.MachineID, r.PathValue("id"), in, lang)
 		var ae *asideError
 		switch {
 		case errors.As(err, &ae):
@@ -111,7 +116,7 @@ func (s *Service) asideRoutes() {
 }
 
 // openAside opens a side chat of conversation id (its public id) with the question in.Text.
-func (s *Service) openAside(ctx context.Context, machine, id string, in asideRequest, lang i18n.Lang) (asideResult, error) {
+func (s *Component) openAside(ctx context.Context, machine, id string, in asideRequest, lang i18n.Lang) (asideResult, error) {
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return asideResult{}, asideRefused(http.StatusBadRequest, "aside_text_required", "text_required")
@@ -121,7 +126,7 @@ func (s *Service) openAside(ctx context.Context, machine, id string, in asideReq
 	}
 	id = strings.TrimSpace(id)
 	if machine == "" {
-		machine = s.directionMachine(ctx, s.settings(ctx), id)
+		machine = s.host.DirectionMachine(ctx, id)
 	}
 	if err := s.asideEligible(ctx, machine, id); err != nil {
 		return asideResult{}, err
@@ -130,15 +135,15 @@ func (s *Service) openAside(ctx context.Context, machine, id string, in asideReq
 		return asideResult{}, asideRefused(http.StatusConflict, "aside_unsupported", "node_outdated")
 	}
 	parentTitle, parentSpace := "", ""
-	if c, ok := s.session(ctx, machine, id); ok {
+	if c, ok := s.host.Session(ctx, machine, id); ok {
 		parentTitle = strings.TrimSpace(c.Title)
 		parentSpace = spaceOf(c)
 	}
-	sideID := newSessionReviewUUID()
+	sideID := codereview.NewUUID()
 	// Noted first: should the response be lost, the copy still has a recorded source.
-	s.originSet(ctx, machine, sideID, OriginAside, id, "")
+	s.host.OriginSet(ctx, machine, sideID, conversationhistory.OriginAside, id, "")
 	var made asideNodeResult
-	err := s.call(ctx, machine, DeviceAssistantAside, map[string]any{"session_id": id, "new_session_id": sideID, "title": asideTitle(text)}, &made)
+	err := s.host.Call(ctx, machine, DeviceAssistantAside, map[string]any{"session_id": id, "new_session_id": sideID, "title": asideTitle(text)}, &made)
 	if err != nil {
 		var re *rpc.Error
 		if errors.As(err, &re) && re.Code == "aside_unsupported" {
@@ -149,7 +154,7 @@ func (s *Service) openAside(ctx context.Context, machine, id string, in asideReq
 	note := prompts.AssistantAside{SourceID: id, Language: string(lang), Parent: parentTitle, Message: text}
 	if made.SessionID != "" {
 		if made.SessionID != sideID { // a node that picked its own id: noted as well before the first message
-			s.originSet(ctx, machine, made.SessionID, OriginAside, id, "")
+			s.host.OriginSet(ctx, machine, made.SessionID, conversationhistory.OriginAside, id, "")
 		}
 		note.Forked, note.MidTurn = true, made.MidTurn
 		res := asideResult{SessionID: made.SessionID}
@@ -157,68 +162,60 @@ func (s *Service) openAside(ctx context.Context, machine, id string, in asideReq
 		if in.ClientMsgID != "" {
 			params["client_msg_id"] = in.ClientMsgID
 		}
-		if err := s.call(ctx, machine, DeviceAssistantSend, params, nil); err != nil {
+		if err := s.host.Call(ctx, machine, assistantwire.DeviceAssistantSend, params, nil); err != nil {
 			res.SendError = i18n.Localize(err, lang)
 		}
 		return res, nil
 	}
 	// No copy (a Codex conversation): a new conversation on what it runs on, told the record.
 	note.Record = made.Record
-	sess, err := s.Start(ctx, StartParams{MachineID: machine, Space: parentSpace, Cwd: made.Cwd, Launcher: made.Launcher, Model: made.Model,
+	sess, err := s.host.Start(ctx, assistantwire.StartParams{MachineID: machine, Space: parentSpace, Cwd: made.Cwd, Launcher: made.Launcher, Model: made.Model,
 		PermissionMode: made.PermissionMode, Effort: made.Effort, ConfigDir: made.ConfigDir,
-		Text: prompts.RenderAssistantAside(note), Origin: OriginAside, OriginRef: id, ClientMsgID: in.ClientMsgID})
+		Text: prompts.RenderAssistantAside(note), Origin: conversationhistory.OriginAside, OriginRef: id, ClientMsgID: in.ClientMsgID})
 	if err != nil {
 		return asideResult{}, err
 	}
-	parent := firstNonEmpty(made.Parent, id)
-	if err := s.call(ctx, sess.MachineID, DeviceAssistantAsideLink, map[string]any{"session_id": sess.SessionID, "side_of": parent}, nil); err != nil {
-		s.logf("assistant: link side chat %s to %s: %v", short(sess.SessionID), short(parent), err)
+	parent := textfmt.FirstNonEmpty(made.Parent, id)
+	if err := s.host.Call(ctx, sess.MachineID, DeviceAssistantAsideLink, map[string]any{"session_id": sess.SessionID, "side_of": parent}, nil); err != nil {
+		s.host.Logf("assistant: link side chat %s to %s: %v", textfmt.Short(sess.SessionID), textfmt.Short(parent), err)
 	}
 	return asideResult{SessionID: sess.SessionID}, nil
 }
 
-// asideNodeReady: machine's node makes assistant side chats (nodeproto.AssistantAside).
-func (s *Service) asideNodeReady(machine string) bool {
-	if s.asideAnnounced != nil {
-		return s.asideAnnounced(machine)
+// asideNodeReady: machine's node makes assistant side chats (nodeproto.AssistantAside, which the Host asks).
+func (c *Component) asideNodeReady(machine string) bool {
+	if c.asideAnnounced != nil {
+		return c.asideAnnounced(machine)
 	}
-	nodes, ok := s.physicalDevices().(nodeAnnouncer)
-	return ok && nodes.NodeAnnounced(machine, nodeproto.AssistantAside)
+	return c.host.NodeAnnounced(machine)
 }
 
 // asideEligible refuses a side chat of a conversation that cannot have one: not an assistant conversation of this
 // manager's, archived, a guest's, an Inbox handling chat, the background supervisor, a scheduled task's own
 // conversation, a meeting's room, or a side chat itself.
-func (s *Service) asideEligible(ctx context.Context, machine, id string) error {
+func (s *Component) asideEligible(ctx context.Context, machine, id string) error {
 	unsupported := asideRefused(http.StatusConflict, "aside_unsupported", "unsupported")
 	if id == "" || machine == "" {
 		return unsupported
 	}
-	c, ok := s.session(ctx, machine, id)
+	c, ok := s.host.Session(ctx, machine, id)
 	if !ok || !c.Assistant || c.IsDeleted() || c.Archived {
 		return unsupported
 	}
-	if s.isBackground(ctx, id) || s.isRoom(id) {
+	if s.host.IsBackground(ctx, id) || s.host.IsRoom(id) {
 		return unsupported
 	}
-	if _, guest, err := s.guestOf(ctx, machine, id); err != nil {
+	if _, guest, err := s.host.GuestOf(ctx, machine, id); err != nil {
 		return err
 	} else if guest {
 		return unsupported
 	}
-	b := &s.origins
-	b.mu.Lock()
-	if !s.originsLocked(ctx) {
-		b.mu.Unlock()
+	origin, ok := s.host.OriginOf(ctx, id)
+	if !ok {
 		return errors.New("the conversations' origins could not be read")
 	}
-	origin := ""
-	if o := b.m[id]; o != nil {
-		origin = o.Origin
-	}
-	b.mu.Unlock()
 	switch origin {
-	case OriginInbox, OriginAside, OriginTask:
+	case conversationhistory.OriginInbox, conversationhistory.OriginAside, conversationhistory.OriginTask:
 		return unsupported
 	}
 	return nil
