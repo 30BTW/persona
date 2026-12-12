@@ -520,3 +520,24 @@ test('SettingsV2View, SettingsPage, Index, and LabsSettingsPage obey design syst
   assert.doesNotMatch(appearanceSrc, /resolveSettingsV2Enabled/);
   assert.doesNotMatch(appearanceSrc, /loadSettingsV2State/);
 });
+
+test('pairing help follows the connected device settings rows in each locale', () => {
+  const context = defaultPairedContext();
+  const target = resolveSettingsV2CategoryDestination('devices', context);
+  assert.equal(target.kind, 'category');
+  const rows = settingsV2EntriesInCategory(target.category, context);
+  const pairing = rows.find(row => row.id === 'phone_pairing');
+  assert.ok(pairing, 'the pairing page must be reachable without using search');
+  assert.ok(rows.some(row => row.id === 'devices'), 'browser approval has a separate signed-in devices row');
+  const steps = ['settings', resolveSettingsLabelKey(target.page),
+    resolveSettingsLabelKey(pairing.routePage || pairing.id), 'net_pair_qr_header'];
+  for (const locale of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
+    const catalog = loadMergedLocaleCatalog(locale);
+    const labels = steps.map(key => catalog.get(key));
+    assert.ok(labels.every(Boolean), locale);
+    const path = labels.join(' › ');
+    for (const key of ['welcome_action_hint', 'phone_pair_scan_info']) {
+      assert.ok(catalog.get(key)?.includes(path), `${locale} ${key} should point to ${path}`);
+    }
+  }
+});
