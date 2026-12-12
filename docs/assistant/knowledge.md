@@ -1101,13 +1101,20 @@ chat's progress, each Agent's last words, to-do conclusions) and chat summaries,
 
 - **Persona (main chat and other chats)**: CLAUDE.md describes the layout and requires "keep context flowing"; MCP tools `kb_search` (full text) / `kb_list` (sorted list) /
   `kb_get` (profile + last 7 days' messages) / `kb_update` (create projects, edit profiles, tag, link, add timeline entries; manual tags lock and are not overwritten by compression);
-  live snapshots include the 6 most important projects and 8 chats that have not ended ("Chat state and finished projects"). These four tools belong to the assistant (parameter defaults, limits and model-facing copy in `assistant/tools_apps.go`),
+  live snapshots include the 6 most important projects and 8 chats that have not ended ("Chat state and finished projects"). These four tools belong to the assistant (parameter defaults and limits in `assistant/knowledge/kb_get_fit.go` and `kb_get_render.go`, model-facing copy in `prompts/mcp/kb/kb_get.md`),
   and since 2026-11-04 so does the knowledge base, so they call the engine directly (formerly bus calls to hub `kb.search` / `kb.list` / `kb.get` / `kb.update`).
 - **What `kb_get` hands the model** (#7316, `assistant/knowledge/kb_get_fit.go`): a project's people (every member of each group chat linked to it, thousands for a large one)
   are folded to 20, ranked as the detail's links are (importance, relevance, last seen), with a line giving the total and the meta.json that has them all. Any result
   past 20,000 estimated tokens (a CJK character as 1.25, an ASCII one as half) is cut at a line's end (inside the line when it began over 2,000 bytes back), with a
   line saying how much was left out and where the files are: Claude Code refuses an MCP tool's output past 25,000 tokens. Only the tool's text changes; the
   files, `kb.get` and the apps' detail pages are as before.
+- **Recording clock windows and the hour index**: `kb_get(kind="recordings")` accepts optional `from` and `to` clock values in the recording's local zone
+  (`HH:MM` or `HH:MM:SS`, `from` inclusive and `to` exclusive). Invalid values, a reversed interval, or `from`/`to` on another kind return an English error.
+  A window selects from the complete retained transcript before `section="messages"` and `limit`/`offset` line pagination; `max_bytes` and the token ceiling
+  still bound the answer, and an explicit `recent_chars` keeps its usual prefix cap. When automatic clipping or output fitting omits transcript lines, no
+  window was supplied, and the caller did not choose explicit pagination, the result ends with a compact directory of active hours: clock span, line and
+  character counts, speaker shares where a speaker timeline exists, segment ranges for numbered all-day transcripts, and bookmark hints. Fully shown and
+  short transcripts, windowed reads, and explicit pagination get no index, so their output stays unchanged.
 - **Main chat**: hub settings `assistant.main` stores its session id (set by `POST /api/v1/assistant/conversations` with `main: true`,
   cleared by `PUT /api/v1/assistant {"main":"-"}`). When requesting a snapshot per message, node passes the session id to `assistant.context`; main-chat snapshots start with "This is the main chat".
 - **AI twin**: Agent prompts end with this chat's profile and its first 3 projects (`<persona-context>`), requiring new conclusions to be written back to the project timeline through `kb_update`.

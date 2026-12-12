@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -121,7 +120,7 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 				fmt.Fprintf(&b, "- %s · %s [%s 相关%d] %s %s%s", x.ID, x.Name, orDash(x.Importance), x.Relevance,
 					strings.Join(x.Tags, ","), x.Extra, prefix(" — ", x.OneLine))
 			}
-			writeProjectReview(&b, lang, x.ProjectMode, x.Freshness, x.Sources, true)
+			knowledge.WriteProjectReview(&b, lang, x.ProjectMode, x.Freshness, x.Sources, true)
 			b.WriteByte('\n')
 		}
 		return b.String(), nil
@@ -130,40 +129,23 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 			Kind        string `json:"kind"`
 			ID          string `json:"id"`
 			Section     string `json:"section"`
+			From        string `json:"from"`
+			To          string `json:"to"`
 			RecentChars *int   `json:"recent_chars"`
 			Limit       int    `json:"limit"`
 			MaxBytes    int    `json:"max_bytes"`
 			Offset      int    `json:"offset"`
 		}
 		_ = json.Unmarshal(args, &a)
-		section, recentChars, err := knowledge.KBGetRecentChars(a.Section, a.RecentChars)
-		if err != nil {
-			return "", err
-		}
-		allowEntity := meetingtools.KBEntityAllow(ctx, e, a.Kind, isOutwardReader(ctx), knowledge.DocSensitive)
-		id, hint := e.ResolveEntityID(a.Kind, a.ID, allowEntity)
-		if allowEntity != nil && !allowEntity(id) {
-			return "", fmt.Errorf("%s/%s: %w", a.Kind, a.ID, kb.ErrNotFound)
-		}
-		d, err := e.Get(a.Kind, id, recentChars)
-		if err != nil {
-			if hint != "" {
-				return "", fmt.Errorf("%s/%s: %w (%s)", a.Kind, a.ID, err, hint)
-			}
-			return "", fmt.Errorf("%s/%s: %w", a.Kind, a.ID, err)
-		}
-		var review strings.Builder
-		writeProjectReview(&review, s.lang(ctx), d.ProjectMode, d.Freshness, d.Sources, false)
-		render := knowledge.RenderKBGetBounded
-		if isOutwardReader(ctx) {
-			render = knowledge.RenderKBGetOutward
-		}
-		return render(
-			e, a.Kind, d, section, a.Limit, a.MaxBytes, a.Offset, s.location(ctx), s.lang(ctx), review.String(),
+		outward := isOutwardReader(ctx)
+		allowEntity := meetingtools.KBEntityAllow(ctx, e, a.Kind, outward, knowledge.DocSensitive)
+		return knowledge.RenderKBGetTool(
+			e, a.Kind, a.ID, a.Section, a.From, a.To, a.RecentChars,
+			a.Limit, a.MaxBytes, a.Offset, outward, allowEntity, s.location(ctx), s.lang(ctx),
 			func(id string, m *kb.Minutes) string { return s.minutesActionLines(ctx, id, m) },
 			func(id string, rc *kb.DayRecap) string { return s.recapActionLines(ctx, id, rc) },
 			func(kind, id string) string { return s.recordingsAt(ctx, e, kind, id) },
-		), nil
+		)
 	case "kb_update":
 		if e.Store.ReadOnly() {
 			return "", kb.ErrReadOnly
@@ -211,53 +193,6 @@ func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage)
 		return out, nil
 	}
 	return "", fmt.Errorf("unknown tool %s", name)
-}
-
-// writeProjectReview gives tools the same review state as the wire. The list
-// shows the timeline positions and counts, while detail includes each input revision.
-func writeProjectReview(b *strings.Builder, lang i18n.Lang, mode string, freshness *kbwire.ProjectFreshness, sources []kbwire.ProjectSource, compact bool) {
-	if mode == "" && freshness == nil && len(sources) == 0 {
-		return
-	}
-	if compact {
-		summary := &kbwire.ProjectFreshness{}
-		if freshness != nil {
-			summary.NeedsReview, summary.TimelineEnd = freshness.NeedsReview, freshness.TimelineEnd
-			summary.TimelineHash = freshness.TimelineHash
-			summary.Fields = make(map[string]kbwire.ProjectFieldFreshness, len(freshness.Fields))
-			for name, field := range freshness.Fields {
-				if field.Cutoff != nil {
-					cutoff := *field.Cutoff
-					cutoff.Sources = nil
-					field.Cutoff = &cutoff
-				}
-				summary.Fields[name] = field
-			}
-			freshness = summary
-		}
-		var linked []kbwire.ProjectSource
-		for _, source := range sources {
-			if source.URL != "" || source.DeliveryState != "" {
-				source.Refs = nil
-				linked = append(linked, source)
-			}
-		}
-		sources = linked
-		if mode == "" && freshness == nil && len(sources) == 0 {
-			return
-		}
-		b.WriteString(" · ")
-	}
-	if freshness != nil && freshness.NeedsReview {
-		b.WriteString(i18n.T(lang, "assistant-kb_tools.needs_review"))
-		b.WriteByte(' ')
-	}
-	raw, _ := json.Marshal(struct {
-		Mode      string                   `json:"project_mode,omitempty"`
-		Freshness *kbwire.ProjectFreshness `json:"freshness,omitempty"`
-		Sources   []kbwire.ProjectSource   `json:"sources,omitempty"`
-	}{mode, freshness, sources})
-	b.Write(raw)
 }
 
 func orDash(s string) string {

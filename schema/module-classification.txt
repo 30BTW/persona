@@ -233,6 +233,7 @@ go server/internal/assistant/keptwatch/integration core
 go server/internal/assistant/kernel core
 go server/internal/assistant/kernel/seam core
 go server/internal/assistant/knowledge core
+go server/internal/assistant/knowledge/recordingview core
 go server/internal/assistant/larkagentmodel core
 go server/internal/assistant/larkfamily core
 go server/internal/assistant/launch core

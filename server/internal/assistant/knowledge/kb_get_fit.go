@@ -138,8 +138,14 @@ func replaceTopKey(obj []byte, key string, value []byte) ([]byte, bool) {
 // or a meta.json edited into one line, must not take the budget with it), with the line saying how much was left out
 // and that the rest is in the files at path.
 func FitKBGet(out, path string) string {
+	fitted, _ := fitKBGetInfo(out, path)
+	return fitted
+}
+
+// fitKBGetInfo also reports whether the token ceiling cut the suffix off out.
+func fitKBGetInfo(out, path string) (string, bool) {
 	if EstTokens(out) <= GetMaxTokens {
-		return out
+		return out, false
 	}
 	budget := 4 * (GetMaxTokens - GetCutReserve - EstTokens(path))
 	end := 0
@@ -156,7 +162,7 @@ func FitKBGet(out, path string) string {
 	if kept != "" && !strings.HasSuffix(kept, "\n") {
 		kept += "\n"
 	}
-	return kept + prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: EstTokens(rest), Path: path}) + "\n"
+	return kept + prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: EstTokens(rest), Path: path}) + "\n", true
 }
 
 func kbGetCountLines(s string) int {
@@ -210,12 +216,28 @@ func kbGetSnapTail(s string, maxBytes int) int {
 // an explicit pagination offset pointer and filesystem path for middle content. When offset > 0, it
 // returns a bounded page starting at offset with next-offset pagination metadata.
 func FitKBGetBounded(out, path string, maxBytes, offset int) string {
+	fitted, _ := fitKBGetBoundedInfo(out, path, maxBytes, offset)
+	return fitted
+}
+
+// kbGetFitInfo describes what automatic fitting removed from the original text. omittedStart/omittedEnd are the
+// middle byte range taken out by head+tail fitting; prefixCut means a prefix-preserving byte or token cut removed the
+// suffix instead.
+type kbGetFitInfo struct {
+	cut          bool
+	prefixCut    bool
+	omittedStart int
+	omittedEnd   int
+}
+
+func fitKBGetBoundedInfo(out, path string, maxBytes, offset int) (string, kbGetFitInfo) {
+	return fitKBGetAtLimit(out, path, effectiveKBGetMaxBytes(maxBytes), offset)
+}
+
+// fitKBGetAtLimit takes a normalized byte budget. A recording index can reserve
+// part of the caller's budget, leaving less than MinKBGetMaxBytes for the body.
+func fitKBGetAtLimit(out, path string, limit, offset int) (string, kbGetFitInfo) {
 	out = strings.ToValidUTF8(out, "")
-	limit := maxBytes
-	if limit <= 0 {
-		limit = DefaultKBGetMaxBytes
-	}
-	limit = min(max(limit, MinKBGetMaxBytes), MaxKBGetMaxBytes)
 	if offset < 0 {
 		offset = 0
 	}
@@ -223,9 +245,9 @@ func FitKBGetBounded(out, path string, maxBytes, offset int) string {
 	if offset > 0 {
 		if offset >= len(out) {
 			if path == "" {
-				return fmt.Sprintf("[kb_get offset=%d is past end of %d total bytes]\n", offset, len(out))
+				return fmt.Sprintf("[kb_get offset=%d is past end of %d total bytes]\n", offset, len(out)), kbGetFitInfo{}
 			}
-			return fmt.Sprintf("[kb_get offset=%d is past end of %d total bytes; full entry at %s]\n", offset, len(out), path)
+			return fmt.Sprintf("[kb_get offset=%d is past end of %d total bytes; full entry at %s]\n", offset, len(out), path), kbGetFitInfo{}
 		}
 		start := offset
 		for start < len(out) && !utf8.RuneStart(out[start]) {
@@ -256,11 +278,11 @@ func FitKBGetBounded(out, path string, maxBytes, offset int) string {
 		if len(res) > limit {
 			res = textfmt.ClipBytes(res, limit)
 		}
-		return FitKBGet(res, path)
+		return FitKBGet(res, path), kbGetFitInfo{}
 	}
 
 	if len(out) <= limit && EstTokens(out) <= GetMaxTokens {
-		return out
+		return out, kbGetFitInfo{}
 	}
 
 	totalBytes := len(out)
@@ -272,7 +294,8 @@ func FitKBGetBounded(out, path string, maxBytes, offset int) string {
 	probeMarker := fmt.Sprintf("\n[kb_get omitted %d bytes (%d lines) of %d total bytes; pass offset=%d%s]\n",
 		totalBytes, totalLines, totalBytes, totalBytes, readSuffix)
 	if limit <= len(probeMarker)+64 {
-		return FitKBGet(textfmt.ClipBytes(out, limit), path)
+		fitted, _ := fitKBGetInfo(textfmt.ClipBytes(out, limit), path)
+		return fitted, kbGetFitInfo{cut: true, prefixCut: true}
 	}
 	avail := limit - len(probeMarker)
 	headBudget := avail * 55 / 100
@@ -281,11 +304,16 @@ func FitKBGetBounded(out, path string, maxBytes, offset int) string {
 	headEnd := kbGetSnapHead(out, headBudget)
 	tailStart := kbGetSnapTail(out, tailBudget)
 	if tailStart <= headEnd {
-		return FitKBGet(out, path)
+		fitted, tokenCut := fitKBGetInfo(out, path)
+		if !tokenCut {
+			return fitted, kbGetFitInfo{}
+		}
+		return fitted, kbGetFitInfo{cut: true, prefixCut: true}
 	}
 	head := out[:headEnd]
 	middle := out[headEnd:tailStart]
 	tail := out[tailStart:]
+	info := kbGetFitInfo{cut: true, omittedStart: headEnd, omittedEnd: tailStart}
 
 	marker := fmt.Sprintf("[kb_get omitted %d bytes (%d lines) of %d total bytes; pass offset=%d%s]\n",
 		len(middle), kbGetCountLines(middle), totalBytes, headEnd, readSuffix)
@@ -301,10 +329,16 @@ func FitKBGetBounded(out, path string, maxBytes, offset int) string {
 				cut++
 			}
 			res = head + marker + tail[cut:]
+			info.omittedEnd = tailStart + cut
 		}
 		if len(res) > limit {
 			res = textfmt.ClipBytes(res, limit)
+			info.prefixCut = true
 		}
 	}
-	return FitKBGet(res, path)
+	fitted, tokenCut := fitKBGetInfo(res, path)
+	if tokenCut {
+		info.prefixCut = true
+	}
+	return fitted, info
 }
