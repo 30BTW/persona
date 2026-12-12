@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // Settings › Labs "topics inside topics": off by default, kept in this browser only, updates checked.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
 import { parseDocument, type ConfigurationDocument } from "./configuration/contract";
-import { KB_TOPIC_TREE_KEY, kbTopicTree } from "./labs-kb-topic-tree-store";
+import { KB_TOPIC_TREE_KEY, kbTopicTree, subscribeKbTopicTree } from "./labs-kb-topic-tree-store";
 import { kbTopicTreeLabsSource } from "./labs-kb-topic-tree";
 
 const source = kbTopicTreeLabsSource();
@@ -33,5 +35,30 @@ describe("the topic tree lab", () => {
     const off = (await source.update({ schema_version: 1, id: on.id, revision: on.revision, reset: ["topic_tree"] })) as ConfigurationDocument;
     expect(off.values).toEqual({ topic_tree: false });
     expect(localStorage.getItem(KB_TOPIC_TREE_KEY)).toBeNull();
+  });
+
+  it("tells a knowledge view in this tab, and the form itself, when it turns on or off", async () => {
+    const view = vi.fn();
+    const form = vi.fn();
+    const offView = subscribeKbTopicTree(view);
+    const offForm = source.subscribe!(form);
+    const doc = await read();
+    await source.update({ schema_version: 1, id: doc.id, revision: doc.revision, changes: { topic_tree: true } });
+    expect(view).toHaveBeenCalled();
+    expect(form).toHaveBeenCalled();
+    offView();
+    offForm();
+    view.mockClear();
+    form.mockClear();
+    await source.update({ schema_version: 1, id: doc.id, revision: String(true), reset: ["topic_tree"] });
+    expect(view).not.toHaveBeenCalled();
+    expect(form).not.toHaveBeenCalled();
+  });
+
+  it("keeps the knowledge views' store out of Settings' code", () => {
+    // A module both import becomes a chunk of its own, and its name rides on the first screen's preload map
+    // (FIRST_SCREEN_BUDGET): the Labs source reads and writes the key itself.
+    const code = readFileSync(join(__dirname, "labs-kb-topic-tree.ts"), "utf8");
+    expect(code).not.toMatch(/from\s+["']\.\/labs-kb-topic-tree-store["']/);
   });
 });

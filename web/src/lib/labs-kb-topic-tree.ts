@@ -1,13 +1,47 @@
 // Adapt the topic tree Labs setting to the Labs form: topics under their parent topics on the knowledge map, subtopics
-// at any depth on a topic page (docs/web/web.md "Labs"). Local to this browser (localStorage,
-// lib/labs-kb-topic-tree-store.ts), off by default, as the sidebar's keep-place lab is: the knowledge base's files hold
-// the parents, so nothing about the tree needs the hub to remember the choice.
+// at any depth on a topic page (docs/web/web.md "Labs"). Local to this browser (localStorage), off by default, as the
+// sidebar's keep-place lab is: the knowledge base's files hold the parents, so nothing about the tree needs the hub to
+// remember the choice.
+//
+// Only Settings writes the switch, and it reads and writes the key here rather than through the knowledge views' store
+// (lib/labs-kb-topic-tree-store.ts, the same key): a module both import is a chunk of its own, whose name the first
+// screen's preload map carries (FIRST_SCREEN_BUDGET). A write sends a storage event, which the views and this form
+// hear as they hear another tab's change, as lib/sidebar-usage-settings.ts does.
 import { t } from "../i18n";
 import { checkUpdate, CONFIGURATION_VERSION, ConfigurationError, type ConfigurationDocument, type ConfigurationSource, type ConfigurationUpdate } from "./configuration/contract";
-import { kbTopicTree, subscribeKbTopicTree, writeKbTopicTree } from "./labs-kb-topic-tree-store";
 
 export const KB_TOPIC_TREE_ID = "kb-topic-tree";
 const FIELD = "topic_tree";
+const KEY = "persona.labs.kb_topic_tree";
+
+function kbTopicTree(): boolean {
+  try {
+    return localStorage.getItem(KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeKbTopicTree(on: boolean): boolean {
+  const raw = on ? "1" : null;
+  try {
+    if (raw === null) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, raw);
+    if (localStorage.getItem(KEY) !== raw) return false;
+  } catch {
+    return false;
+  }
+  dispatchEvent(new StorageEvent("storage", { key: KEY }));
+  return true;
+}
+
+function subscribeKbTopicTree(l: () => void): () => void {
+  const storage = (e: StorageEvent) => {
+    if (e.key === null || e.key === KEY) l();
+  };
+  addEventListener("storage", storage);
+  return () => removeEventListener("storage", storage);
+}
 
 function document_(): ConfigurationDocument {
   return {
