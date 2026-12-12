@@ -238,10 +238,10 @@ func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg) 
 
 // askTodoDecided: decision row was just written by hand on its to-do (the apps' form). When the to-do came from a
 // question, is open and was not answered yet, the call is claimed now; it goes to the conversation that asked, and the
-// to-do closes, in the background (the send may wait on the node: the request that wrote the decision does not).
+// to-do closes in the background. One its asker closed with nothing told yet still hears it (#18759).
 func (s *Service) askTodoDecided(ctx context.Context, row db.TodoDecisionRow) {
 	t, ok := s.todoNow(row.TodoID)
-	if !ok || t.DoneAt != nil && !isAskTodo(row.TodoID) { // a question's to-do closed first still hears the owner's decision
+	if a, asked := s.askTodoOf(ctx, row.TodoID); !ok || t.DoneAt != nil && !(asked && !a.AskerClosedAt.IsZero() && a.AnsweredAt.IsZero() && a.DroppedAt.IsZero()) {
 		return
 	}
 	s.relayAskDecision(ctx, row, t.Title)
