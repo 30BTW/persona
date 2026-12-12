@@ -71,8 +71,8 @@ It shares the hub's data folder (mounted at both of the hub container's paths) a
 
 Every run first builds the amd64 image and runs a smoke test with compose (health check, pairing, tailcat key, web app, owner and permissions of `hub.json`); only if that passes is it pushed.
 
-The repo is private, so images on ghcr are private by default too: on the NAS, first run `docker login ghcr.io` (username is the GitHub account, password a Personal Access Token with
-`read:packages`; if the NAS's Docker config isn't in the default location, use `docker --config <dir> login`). You can also make it public in the repo's
+The GHCR package may be private: if it requires authentication, on the NAS first run `docker login ghcr.io` (username is the GitHub account, password a Personal Access Token with
+`read:packages`; if the NAS's Docker config isn't in the default location, use `docker --config <dir> login`). You can also make the package public in the repository's
 Packages settings. Postgres uses `postgres:18-alpine` from Docker Hub: on networks that can't reach Docker Hub (common in mainland China), set
 `PERSONA_POSTGRES_IMAGE` in `.env` to the same image on a registry mirror or local registry (e.g. `<registry>/library/postgres:18-alpine`).
 
