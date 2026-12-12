@@ -22,7 +22,7 @@ import { isAssistantDir } from '../../runtime-sdk/lib/identity.js'
 import { OpencodeAcpClient, opencodeCliMajorOf, privateAcpArgs } from './acp.js'
 import { createAssistantWorkers } from './assistant-workers.js'
 import { isMemoryWritePath } from './memory-write.js'
-import { createSupervisionStore, policyEnvironment, supportsSystemPrompt } from './supervision.js'
+import { createSupervisionStore, policyEnvironment, policyFingerprint, supportsSystemPrompt } from './supervision.js'
 import { defaultDbPath, openReadOnly } from './db.js'
 import {
   acpPermissionCard,
@@ -182,8 +182,18 @@ export function createOpencodeCompanion(options = {}) {
   const acpOptions = { bin, args: options.args, cwd: home, env: acpEnv, log, cliMajor: options.cliMajor || (() => opencodeCliMajorOf(bin, acpEnv)) }
   const policyStore = options.policyStore || createSupervisionStore({ home, bin, env: acpOptions.env, directory: options.policyDir })
   let supervisionReady = null
+  let nativesError = null
   const sharedAcp = options.acp || new OpencodeAcpClient(acpOptions)
-  const accepts = (client, worker, id) => {
+  // ACP speaks native session ids; Persona keeps a conversation's first one after a policy rotation (rotateNative).
+  const nativeOwner = new Map()
+  const ownerOf = (native) => nativeOwner.get(native) ?? native
+  function bindNative(s, native) {
+    if (s.native && s.native !== s.id) nativeOwner.delete(s.native)
+    s.native = native
+    if (native !== s.id) nativeOwner.set(native, s.id)
+  }
+  const accepts = (client, worker, native) => {
+    const id = ownerOf(native)
     const session = live.get(id)
     return session && !closedSessions.has(id) && (worker
       ? !worker.retiring && worker.session === session && session.worker === worker
@@ -294,6 +304,8 @@ export function createOpencodeCompanion(options = {}) {
     modelSwitch: true,
     // No hello is sent until the pinned binary/config/ACP startup probe settles.
     get supervisionPolicy() { return Boolean(supervisionReady) },
+    // The node resends the full context with the input that moves a conversation to a new native session.
+    get supervisionPolicyRotates() { return supervisionReady?.channel === 'rotate' },
     requires: ['prefer_running'],
     socketPath: options.socketPath,
     connect: options.connect,
@@ -389,15 +401,25 @@ export function createOpencodeCompanion(options = {}) {
     }
   }
 
+  // 2.x keeps the policy a native session was created with in its system prompt; a change after that reaches the
+  // model only as a user-role notice. On the rotate channel a different policy therefore moves the conversation to a
+  // new native session (ensureLoaded), and the node, told by caps.supervision_policy_rotates, sends that first message
+  // with the full context and the compaction recovery. The node decides the same way: the text it sends differs from
+  // the text the conversation runs on (server/internal/node/assistant_runtime.go runtimePolicyRotates).
+  function rotationNeeded(s, text) {
+    return supervisionReady?.channel === 'rotate' && s.assistant && text !== undefined && policyFingerprint(text) !== s.snapshot
+  }
+
   async function synchronizePolicy(s, text, interruptVersion) {
-    if (text === undefined || text === s.policy) {
+    const rotate = rotationNeeded(s, text)
+    if (!rotate && (text === undefined || text === s.policy)) {
       try { await policyStore.check(s.policyRecord) } catch { throw new RpcError('OpenCode follow-up instructions are unavailable. Nothing was sent.', SUPERVISION_ERROR_CODE) }
       if (text === '') await policyStore.removeForSession(s.id)
       return null
     }
     if (s.running || s.queued || s.asks.size || s.admitting > 1 || s.worker?.leases || s.policyFlight) throw new RpcError('Wait for this conversation to finish before changing its follow-up instructions', 'busy')
     s.policyFlight = true
-    const previous = { text: s.policy, record: s.policyRecord, worker: s.worker, loadedGeneration: s.loadedGeneration }
+    const previous = { text: s.policy, record: s.policyRecord, worker: s.worker, loadedGeneration: s.loadedGeneration, native: s.native, snapshot: s.snapshot }
     let next, oldFileRemoved = false
     const cancelled = () => stopped || closedSessions.has(s.id) || interruptVersion !== s.interruptVersion
     const rollback = async () => {
@@ -411,6 +433,14 @@ export function createOpencodeCompanion(options = {}) {
         s.policy = previous.text
         s.policyRecord = previous.record
         s.loadedGeneration = s.worker === previous.worker ? previous.loadedGeneration : 0
+        s.rotating = false
+        if (s.native !== previous.native) {
+          // The new native session never received a prompt; the conversation stays on the one it ran on.
+          await policyStore.setNative(s.id, previous.native, previous.snapshot)
+          bindNative(s, previous.native)
+          s.snapshot = previous.snapshot
+          s.loadedGeneration = 0
+        }
         if (oldFileRemoved && previous.text) {
           s.policyRecord = await policyStore.create(previous.text)
           await policyStore.bind(s.policyRecord, s.id)
@@ -425,6 +455,7 @@ export function createOpencodeCompanion(options = {}) {
       if (s.worker) await assistantWorkers.discard(s.worker)
       s.policy = text
       s.policyRecord = next
+      s.rotating = rotate
       if (cancelled()) throw new Error('Input cancelled')
       const worker = await assistantWorkers.acquire(s)
       try { await ensureLoaded(s, worker.acp) } finally { assistantWorkers.release(worker) }
@@ -432,6 +463,7 @@ export function createOpencodeCompanion(options = {}) {
       // Keep the role-change lock until the admitting caller either queues its
       // first input synchronously or restores the old role after interruption.
       return {
+        rotated: s.native !== previous.native,
         async retireOldFile() {
           await policyStore.remove(previous.record); oldFileRemoved = true
           await policyStore.removeForSession(s.id, next)
@@ -673,6 +705,49 @@ export function createOpencodeCompanion(options = {}) {
     }
   }
 
+  // A conversation that moved to new native sessions (rotateNative) reads as one transcript: each native session's
+  // items follow the previous one's, their seq numbers shifted past it. `segments` maps a seq back to its session.
+  async function readChainItems(id, clientMsgIdFor) {
+    const chain = policyStore.chainOf(id)
+    if (chain.length === 1) return readDbItems(id, clientMsgIdFor)
+    let merged = null, offset = 0, users = 0
+    for (const native of chain) {
+      const ordinalBase = users
+      const data = await readDbItems(native, clientMsgIdFor && ((ordinal, text) => clientMsgIdFor(ordinal + ordinalBase, text)))
+      if (!data) {
+        if (native === id) return null
+        continue
+      }
+      const items = data.items.map((it) => {
+        const seq = (Number(it.seq) || 0) + offset
+        const index = String(it.id ?? '').split('#')[1] ?? '0'
+        return { ...it, seq, id: `${seq}#${index}` }
+      })
+      if (!merged) {
+        merged = { ...data, items, segments: [{ native, offset, toSeq: data.toSeq }], messages: data.messages ? [...data.messages] : undefined }
+      } else {
+        merged.items.push(...items)
+        merged.segments.push({ native, offset, toSeq: data.toSeq })
+        if (merged.messages && data.messages) merged.messages.push(...data.messages)
+        if (data.partsByMessage && merged.partsByMessage) for (const [key, value] of data.partsByMessage) merged.partsByMessage.set(key, value)
+        if (data.lastText) merged.lastText = data.lastText
+        if (data.model) merged.model = data.model
+        if (data.hasAssistant) { merged.hasAssistant = true; merged.tokens = data.tokens }
+        merged.userCount = (merged.userCount ?? 0) + (data.userCount ?? 0)
+      }
+      offset += data.toSeq
+      users += data.userCount ?? 0
+      merged.toSeq = offset
+      merged.history = `opencode:${id}:${native}${data.history.slice(`opencode:${native}`.length)}`
+    }
+    return merged
+  }
+
+  function segmentOf(data, seq) {
+    const segment = data?.segments?.findLast((part) => seq > part.offset)
+    return segment ? { native: segment.native, seq: seq - segment.offset } : null
+  }
+
   // ---- live session state ----
 
   function createLiveState(id, cwd, { assistant = false, title = '', model = '', mode = 'default', effort = '', startedByPersona = false } = {}) {
@@ -695,6 +770,9 @@ export function createOpencodeCompanion(options = {}) {
       policy: '',
       policyRecord: null,
       policyFlight: false,
+      native: id,
+      snapshot: policyStore.snapshotOf(id),
+      rotating: false,
       admitting: 0,
       running: false,
       queued: 0,
@@ -721,6 +799,7 @@ export function createOpencodeCompanion(options = {}) {
       hasAssistant: false,
       activeTurnDone: null,
     }
+    bindNative(s, policyStore.nativeOf(id))
     live.set(id, s)
     return s
   }
@@ -779,7 +858,7 @@ export function createOpencodeCompanion(options = {}) {
   }
 
   function onAcpUpdate(params) {
-    const id = params?.sessionId
+    const id = ownerOf(params?.sessionId)
     const upd = params?.update
     if (!id || !upd) return
     const s = live.get(id)
@@ -929,8 +1008,9 @@ export function createOpencodeCompanion(options = {}) {
       seenIds.add(id)
       rows.push(liveRow(s))
     }
+    const absorbed = policyStore.absorbed()
     for (const r of await dbRows()) {
-      if (seenIds.has(r.id) || closedSessions.has(r.id)) continue
+      if (seenIds.has(r.id) || closedSessions.has(r.id) || absorbed.has(r.id)) continue
       seenIds.add(r.id)
       const directory = r.directory || ''
       const model = parseSessionModelJson(r.model)
@@ -1031,8 +1111,9 @@ export function createOpencodeCompanion(options = {}) {
         // companion can know is the ACP sessions it drives in memory. The disk catalog is not proven complete.
         complete = false
       } else {
+        const absorbed = policyStore.absorbed()
         for (const r of historyDbRows(d)) {
-          if (!r?.id || seenIds.has(r.id)) continue
+          if (!r?.id || seenIds.has(r.id) || absorbed.has(r.id)) continue
           seenIds.add(r.id)
           rows.push(historyRowFromDb(r))
         }
@@ -1060,7 +1141,7 @@ export function createOpencodeCompanion(options = {}) {
 
   async function sessionContent(id) {
     const s = live.get(id)
-    const dbData = await readDbItems(id, clientMsgIdLookup(s))
+    const dbData = await readChainItems(id, clientMsgIdLookup(s))
     if (s && (s.running || !dbData || dbData.items.length < s.liveItems.length)) {
       const placeholderItems = s.liveItems.map((it) => (
         it.image ? { ...it, image: { mime: it.image.mime, data: '', lazy: true } } : it
@@ -1120,10 +1201,11 @@ export function createOpencodeCompanion(options = {}) {
       const img = v1ImageOf(rawParts, idx)
       if (img) return img
     } else if (c.dbData?.meta?._schema === 'v2' && Number.isSafeInteger(seq) && seq >= 1) {
-      const [r] = await queryRows('select id, seq, type, data from session_message where session_id = ? and seq = ?', params.session_id, seq)
+      const at = segmentOf(c.dbData, seq) ?? { native: params.session_id, seq }
+      const [r] = await queryRows('select id, seq, type, data from session_message where session_id = ? and seq = ?', at.native, at.seq)
       if (r) {
         const msg = fromRow(r)
-        const img = imageOf(msg, idx) || await loadBlobImage(queryRows, { sessionId: params.session_id, msg, seq, idx })
+        const img = imageOf(msg, idx) || await loadBlobImage(queryRows, { sessionId: at.native, msg, seq: at.seq, idx })
         if (img) return img
       }
     }
@@ -1222,7 +1304,7 @@ export function createOpencodeCompanion(options = {}) {
   }
 
   async function handlePermissionRequest(params) {
-    const id = params?.sessionId
+    const id = ownerOf(params?.sessionId)
     const s = live.get(id)
     if (!s || closedSessions.has(id)) return { outcome: { outcome: 'cancelled' } }
     const options = Array.isArray(params?.options) ? params.options : []
@@ -1315,13 +1397,29 @@ export function createOpencodeCompanion(options = {}) {
     if (stopped || closedSessions.has(id)) throw new RpcError('opencode 会话已关闭', 'closed')
   }
 
+  // A new native session for a conversation whose policy changed on the rotate channel. Its system prompt carries the
+  // new policy (none after a demotion); the earlier native sessions stay on disk and are read as one transcript.
+  async function rotateNative(s, acp) {
+    const created = await acp.newSession({ cwd: s.cwd, mcpServers: [s.mcpRoute.acpServer] })
+    const native = typeof created?.sessionId === 'string' ? created.sessionId.trim() : ''
+    if (!native || native === s.native || live.has(native) || nativeOwner.has(native)) throw new RpcError('OpenCode did not start a new session. Nothing was sent.', SUPERVISION_ERROR_CODE)
+    assertSessionOpen(s.id)
+    const snapshot = policyFingerprint(s.policy)
+    await policyStore.setNative(s.id, native, snapshot)
+    bindNative(s, native)
+    s.snapshot = snapshot
+    s.rotating = false
+    s.history = `opencode:${s.id}:${native}`
+    return created
+  }
+
   async function ensureLoaded(s, acp, { isCancelled } = {}) {
     if (acp === sharedAcp) cancelAcpIdleStop()
     const initialized = await acp.ensureStarted()
     assertSessionOpen(s.id)
     if (isCancelled?.()) return
     verifyWorkerPolicy(s, initialized)
-    if (s.loadedGeneration === acp.generation && acp.loadedSessions.has(s.id)) return
+    if (!s.rotating && s.loadedGeneration === acp.generation && acp.loadedSessions.has(s.native)) return
     const desiredMode = s.mode
     if (!s.mcpRoute) {
       const route = s.assistant
@@ -1339,15 +1437,15 @@ export function createOpencodeCompanion(options = {}) {
       if (isCancelled?.()) return
     }
     const desired = { model: s.model, effort: s.effort, permission_mode: desiredMode }
-    const res = await (s.assistant ? acp.resumeSession({
-      sessionId: s.id, cwd: s.cwd, mcpServers: [s.mcpRoute.acpServer], ...nativePolicy(s),
+    const res = s.rotating ? await rotateNative(s, acp) : await (s.assistant ? acp.resumeSession({
+      sessionId: s.native, cwd: s.cwd, mcpServers: [s.mcpRoute.acpServer], ...nativePolicy(s),
     }) : acp.loadSession({
-      sessionId: s.id, cwd: s.cwd, mcpServers: [s.mcpRoute.acpServer],
+      sessionId: s.native, cwd: s.cwd, mcpServers: [s.mcpRoute.acpServer],
     }))
     if (stopped || closedSessions.has(s.id)) {
       s.mcpRoute?.release()
       s.mcpRoute = null
-      if (!stopped && !s.assistant) void acp.closeSession(s.id).catch(() => {}).finally(() => { if (!stopped) scheduleAcpIdleStop() })
+      if (!stopped && !s.assistant) void acp.closeSession(s.native).catch(() => {}).finally(() => { if (!stopped) scheduleAcpIdleStop() })
       throw new RpcError('opencode 会话已关闭', 'closed')
     }
     if (isCancelled?.()) return
@@ -1380,7 +1478,7 @@ export function createOpencodeCompanion(options = {}) {
     if (desiredMode === 'plan') {
       let modeRes
       try {
-        modeRes = await acp.setConfigOption(s.id, 'mode', 'plan')
+        modeRes = await acp.setConfigOption(s.native, 'mode', 'plan')
       } catch (err) {
         assertSessionOpen(s.id)
         throw new RpcError(`opencode 无法恢复只读模式（plan）：${err.message}`, 'readonly_unsupported')
@@ -1407,7 +1505,7 @@ export function createOpencodeCompanion(options = {}) {
       if (forceMode || targetNative !== prevNative || permission_mode === 'plan') {
         let res
         try {
-          res = await acp.setConfigOption(s.id, 'mode', targetNative)
+          res = await acp.setConfigOption(s.native, 'mode', targetNative)
         } catch (err) {
           assertSessionOpen(s.id)
           if (permission_mode === 'plan') {
@@ -1433,7 +1531,7 @@ export function createOpencodeCompanion(options = {}) {
       if (resolved && (forceModel || resolved.id !== s.model)) {
         let res
         try {
-          res = await acp.setConfigOption(s.id, 'model', resolved.id)
+          res = await acp.setConfigOption(s.native, 'model', resolved.id)
         } catch (err) {
           assertSessionOpen(s.id)
           throw new RpcError(`opencode 切换模型失败（${resolved.id}）：${err.message}`, 'opencode')
@@ -1455,7 +1553,7 @@ export function createOpencodeCompanion(options = {}) {
         const configId = s.effortConfigId || 'variant'
         let res
         try {
-          res = await acp.setConfigOption(s.id, configId, normalizedEffort)
+          res = await acp.setConfigOption(s.native, configId, normalizedEffort)
         } catch (err) {
           assertSessionOpen(s.id)
           throw new RpcError(`opencode 切换思考深度失败（${normalizedEffort}）：${err.message}`, 'opencode')
@@ -1517,7 +1615,9 @@ export function createOpencodeCompanion(options = {}) {
         ? snippet(visibleUserText(params.prompt))
         : ''
       // Leave model empty until ACP reports its actual currentValue or setConfigOption succeeds.
-      if (live.has(sessionId) || closedSessions.has(sessionId)) throw new Error('ACP returned an already-owned session')
+      if (live.has(sessionId) || closedSessions.has(sessionId) || nativeOwner.has(sessionId)) throw new Error('ACP returned an already-owned session')
+      // The rotate channel compares later policies with the one this session was created with, across restarts.
+      if (isAsst && supervisionReady?.channel === 'rotate') await policyStore.setNative(sessionId, sessionId, policyFingerprint(initialPolicy))
       const s = createLiveState(sessionId, cwd, {
         assistant: isAsst,
         title: initialTitle,
@@ -1594,7 +1694,13 @@ export function createOpencodeCompanion(options = {}) {
     if (closedSessions.has(id)) throw new RpcError('opencode 会话已关闭', 'closed')
     let s = live.get(id)
     if (s) return s
-    const dbData = await readDbItems(id)
+    if (nativesError && assistantEnabled) {
+      // Without the native-session map a rotated conversation would resume the session it left, and its old policy.
+      const meta = await readDbSessionMeta(id)
+      if (meta && isAssistantDir(meta.directory || home, home)) throw new RpcError('OpenCode could not read which session this conversation runs on. Nothing was sent.', SUPERVISION_ERROR_CODE)
+    }
+    if (nativeOwner.has(id) || policyStore.absorbed().has(id)) throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
+    const dbData = await readChainItems(id)
     if (!dbData) throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
     const cwd = dbData.meta.directory || home
     s = createLiveState(id, cwd, {
@@ -1625,7 +1731,7 @@ export function createOpencodeCompanion(options = {}) {
 
     const isAsst = assistantEnabled && (params.assistant === true || s.assistant)
     if (isAsst && !s.assistant && (s.running || s.queued || s.asks.size || s.admitting)) throw new RpcError('Wait for the Agent turn to finish before changing its role', 'busy')
-    if (isAsst && !s.assistant && sharedAcp.loadedSessions.has(s.id)) {
+    if (isAsst && !s.assistant && sharedAcp.loadedSessions.has(s.native)) {
       throw new RpcError('Start a new assistant conversation instead of sharing an Agent execution process', 'busy')
     }
     s.assistant = isAsst
@@ -1774,7 +1880,7 @@ export function createOpencodeCompanion(options = {}) {
               mimeType: img.mime || img.media_type || 'image/png',
             })
           }
-          const res = await acp.prompt(id, promptBlocks, 0, s.abort?.signal)
+          const res = await acp.prompt(s.native, promptBlocks, 0, s.abort?.signal)
           flushLiveText(s)
           if (res?.stopReason === 'cancelled' && !stopped && !closedSessions.has(id)) {
             appendLiveItem(s, { role: 'system', kind: 'notice', text: '已中断' })
@@ -1811,7 +1917,8 @@ export function createOpencodeCompanion(options = {}) {
       s.activeTurnDone = turnDone
       enqueued = true
       transition?.accept()
-      return wasBusy ? { queued: true } : {}
+      // context_reset: this input starts a new native session (rotateNative); the node resends the full context.
+      return { ...(wasBusy ? { queued: true } : {}), ...(transition?.rotated ? { context_reset: true } : {}) }
     } catch (error) {
       try { await transition?.rollback() } catch {
         throw new RpcError('OpenCode could not restore its follow-up instructions. Nothing was sent.', SUPERVISION_ERROR_CODE, { delivered: 'none' })
@@ -1836,7 +1943,7 @@ export function createOpencodeCompanion(options = {}) {
     for (const ac of s.asks) ac.abort()
     s.asks.clear()
     const acp = s.worker?.acp || (!s.assistant ? sharedAcp : null)
-    acp?.cancel(id)
+    acp?.cancel(s.native)
     if (!s.running && s.queued === 0) return { settled: true }
     let timer
     const settled = await Promise.race([
@@ -1891,12 +1998,13 @@ export function createOpencodeCompanion(options = {}) {
       s.interruptVersion++
       if (s.assistant) {
         const worker = s.worker
-        worker?.acp.cancel(id)
+        worker?.acp.cancel(s.native)
         if (worker) await assistantWorkers.discard(worker)
       } else {
-        sharedAcp.cancel(id)
-        await sharedAcp.closeSession(id)
+        sharedAcp.cancel(s.native)
+        await sharedAcp.closeSession(s.native)
       }
+      if (s.native !== s.id) nativeOwner.delete(s.native)
       s.mcpRoute?.release()
       s.mcpRoute = null
       await policyStore.remove(s.policyRecord)
@@ -1913,6 +2021,11 @@ export function createOpencodeCompanion(options = {}) {
 
   async function startCompanion() {
     stopped = false
+    nativesError = null
+    try { await policyStore.loadNatives?.() } catch (err) {
+      nativesError = err
+      log(`persona: opencode native session map unreadable: ${err.message}`)
+    }
     // A supplied ACP object cannot establish that the configured binary is the
     // same executable. Tests and custom embedders must supply their own probe.
     supervisionReady = assistantEnabled && (!options.acp || options.policyStore) ? await policyStore.probe() : null

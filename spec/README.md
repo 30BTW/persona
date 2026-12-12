@@ -58,6 +58,7 @@ spec/
     tool-names/       tool names, subjects and arguments in words, checked by Android (iOS later)
     chat-search/      what search in chat and the assistant's chat index find of each item, checked by web (Go and Android later)
     screen-link/      the live screen's session wire, checked by the node (Go) and the iPhone (PersonaScreenKit)
+    runtime-policy-rotation/ when a rotating runtime starts a new native session for a changed policy and the node resends the full context, checked by the node (Go) and the OpenCode companion
     file-types/       a .ts file's type from its bytes, TypeScript or an MPEG transport stream, checked by the node and the hub (Go)
     screen-udp/       the live screen's video over UDP: sealing, packets, Reed-Solomon blocks, checked by the node (Go) and the iPhone
     token-count/      how a count of model tokens reads (K / M / B / T) in every language, checked by the hub, the web and iOS

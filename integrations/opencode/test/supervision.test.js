@@ -3,21 +3,29 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createSupervisionStore, policyEnvironment, supportsSystemPrompt } from '../lib/supervision.js'
+import { createSupervisionStore, effectiveConfig, policyEnvironment, policyVersion, supportsSystemPrompt } from '../lib/supervision.js'
 
 async function fixture(t, options = {}) {
   const home = await mkdtemp(join(tmpdir(), 'opencode-policy-'))
   const root = join(home, 'policy')
   const calls = []
-  let version = '1.19.6', configured = true, acpVersion = version, promptCapability
+  let version = '1.19.6', configured = true, acpVersion = version, promptCapability, extraSources = []
   const env = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: ['existing-policy.md'], mcp: { unrelated: { type: 'local', command: ['fake'] } } }) }
   const store = createSupervisionStore({ home, directory: root, bin: 'fake-opencode', env,
     run: async (_, args, opts) => {
       calls.push({ args, env: opts.env })
       if (args[0] === '--version') return { stdout: version }
-      assert.deepEqual(args, ['debug', 'config'])
       const config = JSON.parse(opts.env.OPENCODE_CONFIG_CONTENT)
-      return { stdout: JSON.stringify({ ...config, ...(!configured ? { instructions: [] } : {}) }) }
+      const resolved = { ...config, ...(!configured ? { instructions: [] } : {}) }
+      if (!version.startsWith('opencode v')) {
+        assert.deepEqual(args, ['debug', 'config'])
+        return { stdout: JSON.stringify(resolved) }
+      }
+      // 2.x lists its sources, read by a private server rather than the shared background service.
+      assert.deepEqual(args, ['debug', 'config', '--standalone'])
+      const { mcp, ...rest } = resolved
+      const info = { ...rest, ...(mcp ? { mcp: { servers: mcp } } : {}) }
+      return { stdout: JSON.stringify([{ type: 'directory', path: join(home, 'config', 'opencode') }, ...extraSources, { type: 'document', info }]) }
     },
     acpFactory: () => ({
       ensureStarted: async () => ({ capabilities: { sessionCapabilities: { systemPrompt: promptCapability } }, agentInfo: { version: acpVersion } }),
@@ -28,6 +36,7 @@ async function fixture(t, options = {}) {
   return { home, root, store, calls, env,
     setVersion(value) { version = value }, setAcpVersion(value) { acpVersion = value },
     setConfigured(value) { configured = value }, setPromptCapability(value) { promptCapability = value },
+    setExtraSources(value) { extraSources = value },
   }
 }
 
@@ -184,4 +193,61 @@ test('closing after runtime recovery deletes only that native session; startup r
   assert.equal(await readFile(b.file, 'utf8'), 'policy B')
   await recovered.removeForSession('native-b')
   await assert.rejects(readFile(b.file), { code: 'ENOENT' })
+})
+
+test('engine versions parse from both CLI formats; anything else is no version', () => {
+  for (const [output, expected] of [['1.19.6', '1.19.6'], ['1.19.6\n', '1.19.6'], ['opencode v2.5.1\n', '2.5.1'], ['  opencode v2.5.1  ', '2.5.1']]) assert.equal(policyVersion(output), expected)
+  for (const output of ['', undefined, 'v2.5.1', 'opencode 2.5.1', 'opencode v2.5', 'opencode v2.5.1-beta.1', 'opencode v2.5.1 extra', 'other v2.5.1', '1.19.6.1', 'opencode v2.5.1\nopencode v9.9.9', '0.0.0-dev-202611170722']) {
+    assert.equal(policyVersion(output), '', JSON.stringify(output))
+  }
+})
+
+test('OpenCode 2.x passes only with a listed version, its source list and a matching ACP version', async (t) => {
+  const f = await fixture(t)
+  for (const unlisted of ['opencode v2.5.2', 'opencode v2.5.1-beta', 'opencode 2.5.1', 'garbage']) {
+    f.setVersion(unlisted)
+    f.calls.length = 0
+    assert.equal(await f.store.probe(), null, unlisted)
+    assert.equal(f.calls.length, 1, `${unlisted} starts no self-check or ACP process`)
+  }
+  f.setVersion('opencode v2.5.1'); f.setAcpVersion('opencode v2.5.1')
+  assert.equal(await f.store.probe(), null, 'ACP reports the bare number')
+  f.setAcpVersion('2.5.2')
+  assert.equal(await f.store.probe(), null)
+  f.setAcpVersion('2.5.1'); f.setConfigured(false)
+  assert.equal(await f.store.probe(), null)
+  f.setConfigured(true)
+  assert.deepEqual(await f.store.probe(), { version: '2.5.1', channel: 'rotate' })
+  assert.ok(f.calls.some((call) => call.args?.join(' ') === 'debug config --standalone'))
+  assert.deepEqual(await readdir(f.root), [])
+})
+
+test('a 2.x source list fails closed on a missing, duplicated or overridden private configuration', async (t) => {
+  const route = { remoteConfig: { type: 'remote', url: 'http://127.0.0.1:12345/private' } }
+  const own = { type: 'document', info: { instructions: ['policy.md'], mcp: { persona: route.remoteConfig } } }
+  assert.deepEqual(effectiveConfig([{ type: 'directory', path: '/cfg' }, own], route), own.info)
+  assert.deepEqual(effectiveConfig({ instructions: ['policy.md'] }, route), { instructions: ['policy.md'] }, '1.x output is already resolved')
+  const refused = (output) => assert.throws(() => effectiveConfig(output, route), (error) => error.code === 'assistant_supervision_runtime')
+  refused([])
+  refused([{ type: 'document', path: '/cfg/opencode.json', info: { instructions: ['policy.md'] } }])
+  refused([own, { type: 'document', info: { instructions: [] } }])
+  refused([own, { type: 'document', path: '/cfg/opencode.json', info: { mcp: { persona: { type: 'remote', url: 'http://elsewhere/' } } } }])
+  refused([own, null])
+  assert.deepEqual(effectiveConfig([{ type: 'document', path: '/cfg/opencode.json', info: { mcp: { persona: route.remoteConfig, other: {} } } }, own], route), own.info)
+  // The shape 2.x prints after migrating `mcp.<name>`.
+  const migrated = { type: 'document', info: { instructions: ['policy.md'], mcp: { servers: { persona: { ...route.remoteConfig, disabled: false } } } } }
+  assert.deepEqual(effectiveConfig([migrated], route), migrated.info)
+  refused([migrated, { type: 'document', path: '/cfg/opencode.json', info: { mcp: { servers: { persona: { type: 'remote', url: 'http://elsewhere/' } } } } }])
+
+  const f = await fixture(t)
+  f.setVersion('opencode v2.5.1'); f.setAcpVersion('2.5.1')
+  assert.deepEqual(await f.store.probe(), { version: '2.5.1', channel: 'rotate' })
+  const record = await f.store.create('policy A')
+  const env = await f.store.verify(record, route)
+  assert.deepEqual(JSON.parse(env.OPENCODE_CONFIG_CONTENT).instructions, ['existing-policy.md', record.file])
+  f.setExtraSources([{ type: 'document', path: join(f.home, 'config', 'opencode', 'opencode.json'), info: { mcp: { persona: { type: 'remote', url: 'http://elsewhere/' } } } }])
+  await assert.rejects(f.store.verify(record, route), (error) => error.code === 'assistant_supervision_runtime')
+  f.setExtraSources([])
+  f.setConfigured(false)
+  await assert.rejects(f.store.verify(record, route), (error) => error.code === 'assistant_supervision_runtime')
 })

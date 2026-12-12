@@ -1738,6 +1738,40 @@ test('supervision_policy and assistant_environment are explicit assistant-only c
   assert.equal(noSend.hello.caps.assistant_environment, undefined)
 })
 
+test('session.send passes on context_reset and queued, and nothing else the driver returns', async (t) => {
+  const node = await startFakeNode(t)
+  const answers = [{ context_reset: true }, { queued: true, context_reset: true }, { context_reset: 'yes', secret: 1 }, undefined]
+  const rt = createRuntime(minimal({ start: async () => ({ session: { session_id: 's1', status: 'idle' } }), send: async () => answers.shift() }),
+    { runtime: 'reset-like', socketPath: node.path, retryMs: 20, assistant: true })
+  t.after(() => rt.stop())
+  rt.start()
+  await node.ready
+  const send = () => node.peer.call('session.send', { session_id: 's1', text: 'x' })
+  assert.deepEqual(await send(), { ok: true, context_reset: true })
+  assert.deepEqual(await send(), { ok: true, queued: true, context_reset: true })
+  assert.deepEqual(await send(), { ok: true })
+  assert.deepEqual(await send(), { ok: true })
+})
+
+test('supervision_policy_rotates is advertised only beside supervision_policy', async (t) => {
+  const send = async () => {}
+  const start = async () => ({ session: { session_id: 's1', status: 'idle' } })
+  const hello = async (options) => {
+    const node = await startFakeNode(t)
+    const rt = createRuntime(minimal({ start, send }), { runtime: 'rotating', socketPath: node.path, retryMs: 20, ...options })
+    t.after(() => rt.stop())
+    rt.start()
+    await node.ready
+    return node.hello.caps
+  }
+  const rotating = await hello({ assistant: true, supervisionPolicy: true, supervisionPolicyRotates: true })
+  assert.equal(rotating.supervision_policy, true)
+  assert.equal(rotating.supervision_policy_rotates, true)
+  assert.equal((await hello({ assistant: true, supervisionPolicy: true })).supervision_policy_rotates, undefined, 'absent unless opted in')
+  assert.equal((await hello({ assistant: true, supervisionPolicyRotates: true })).supervision_policy_rotates, undefined, 'never without a policy channel')
+  assert.equal((await hello({ assistant: false, supervisionPolicy: true, supervisionPolicyRotates: true })).supervision_policy_rotates, undefined)
+})
+
 test('remote_agent is an explicit assistant-only capability that excludes a local environment and listening', async (t) => {
   const remote = await startFakeNode(t)
   const rt = createRuntime(

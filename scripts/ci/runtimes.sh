@@ -19,4 +19,4 @@ if [ "${#package_failures[@]}" -gt 0 ]; then
     "${#package_failures[@]}" "${package_failures[*]}" >&2
   exit 1
 fi
-ci_run 'Pinned OpenCode MCP isolation contract (fake model)' 300 node scripts/ci/opencode-contract.mjs
+ci_run 'Pinned OpenCode MCP isolation and policy contracts (fake model)' 600 node scripts/ci/opencode-contract.mjs

@@ -511,7 +511,11 @@ func TestDistBudget(t *testing.T) {
 	// (454,923 B -> 455,784 B, +857 B over the 454,927 B ceiling, Go 1.27.1).
 	// Combining managed profiles with assistant environment refresh and cross-workspace quota reads
 	// adds 907 B over the profile build (459,638 B -> 460,545 B, Go 1.27.1).
-	const budget = 460_545
+	// Letting main chats and direction leaders run on OpenCode 2.x with task follow-up (#30545: the 2.x probe, the
+	// rotate channel with its persisted native-session chain and merged transcripts in `opencode/lib/{supervision,
+	// companion}.js`, and the supervision_policy_rotates cap and context_reset passthrough in runtime-sdk) adds
+	// 2,553 B packed (460,545 B -> 463,098 B, measured by the releasecheck job on PR #30546 head 321ab734d4).
+	const budget = 463_098
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
