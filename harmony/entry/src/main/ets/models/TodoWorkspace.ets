@@ -1139,7 +1139,7 @@ export class TodoWorkspace {
       } else if (['status', 'due', 'project', 'direction', 'thread', 'hub'].includes(savedGroup)) {
         this.groupBy = savedGroup;
       } else {
-        this.groupBy = client.todosV2 === true ? 'hub' : 'status';
+        this.groupBy = 'hub';
       }
       this.hubUnfolded = Wire.strings(saved, 'hubUnfolded').filter((key: string) => TODO_LIST_SECTIONS.includes(key as TodoListSection) && ['someday', TODO_LIST_SECTIONS[1], 'done'].includes(key));
       const due=Wire.text(saved,'due'),order=Wire.text(saved,'order');
@@ -1487,7 +1487,7 @@ export class TodoWorkspace {
   setGroupBy(value: string): void {
     const normalized = normalizeTodoGroupKey(value);
     if (this.usesPersonalTodos() && normalized !== 'status' && normalized !== 'due') return;
-    const hubAllowed = normalized === 'hub' && !!this.hubCounts && this.ownerClient?.todosV2 !== false;
+    const hubAllowed = normalized === 'hub' && !!this.hubCounts;
     const dueAllowed = normalized === 'due' && !!this.boardDue;
     if (!['status', 'project', 'direction', 'thread'].includes(normalized) && !hubAllowed && !dueAllowed) return;
     this.groupBy = normalized;
@@ -1499,7 +1499,7 @@ export class TodoWorkspace {
 
   effectiveGroup(): string {
     const normalized = normalizeTodoGroupKey(this.groupBy);
-    if (normalized === 'hub' && (!this.hubCounts || this.ownerClient?.todosV2 === false)) return 'status';
+    if (normalized === 'hub' && !this.hubCounts) return 'status';
     if (normalized === 'due' && !this.boardDue) return 'status';
     if (!['status', 'due', 'project', 'direction', 'thread', 'hub'].includes(normalized)) return 'status';
     return normalized;

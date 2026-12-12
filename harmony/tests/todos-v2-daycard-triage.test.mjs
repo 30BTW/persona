@@ -274,22 +274,23 @@ test('Capabilities, hub default with todosV2=true, opt-out fallback, and directi
   assert.equal(normalizeTodoGroupKey('directions'), 'direction');
   assert.equal(normalizeTodoGroupKey('direction'), 'direction');
 
-  // todosV2=true defaults effectiveGroup() to 'hub' when saved view has no group
+  // Default effectiveGroup() is 'hub' when hubCounts is present, regardless of retired todos_v2 boolean
   const dirTodos = [
     makeTodoRaw('t-dir', { effective_direction_id: 'dir-core', effective_direction_name: 'Core Platform' }),
     makeTodoRaw('t-none', {})
   ];
-  const modern = makeWorkspaceHarness({ todos: dirTodos, todosV2: true });
+  const modern = makeWorkspaceHarness({ todos: dirTodos });
   const ws = createTodoWorkspace();
   await ws.open(modern.client);
   assert.equal(ws.effectiveGroup(), 'hub');
 
-  // Opt-out (todosV2=false) reverts 'hub' immediately to 'status'
-  modern.state.todosV2 = false;
+  // When hubCounts is absent (e.g. N-1 older Hub without counts), 'hub' falls back to 'status'
+  const savedCounts = ws.hubCounts;
+  ws.hubCounts = null;
   assert.equal(ws.effectiveGroup(), 'status');
 
   // Grouping by 'direction' (including restored legacy 'directions') buckets by effective_direction_id / uncategorized
-  modern.state.todosV2 = true;
+  ws.hubCounts = savedCounts;
   ws.setGroupBy('directions');
   assert.equal(ws.effectiveGroup(), 'direction');
   const sections = ws.sections();

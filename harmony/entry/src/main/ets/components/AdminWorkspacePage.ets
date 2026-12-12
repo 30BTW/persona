@@ -1,5 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
+import { hubUpgradePlatformLabel } from '../core/HubCompat';
+import type { HubUpgradeAffectedClient, HubUpgradeCheckSummary, HubUpgradeDecisionView } from '../core/HubCompat';
 import {
   buildMemoryCardPatch,
   filterMemoryCards
@@ -459,10 +461,199 @@ export struct AdminWorkspacePage {
   }
 
   private confirmHubApply(now: boolean): void {
+    const decision = this.workspace.hubUpgradeDecision();
+    if (decision.hardBlocked) return;
+    if (decision.requiresClientConfirmation) {
+      this.workspace.openClientCompatConfirm(now);
+      return;
+    }
     const path = '/api/v1/hub/update', snapshot = this.workspace.capture(path);
     const detail = now ? 'admin_hub_update_now_note' : 'admin_hub_update_note';
     this.confirmWrite(now ? 'admin_hub_update_now' : 'admin_hub_update', this.model.profile.name + ' · ' + Wire.text(this.workspace.hubUpdate, 'version'),
       path, snapshot, () => { this.workspace.applyHubUpdate(snapshot, now).then((ok: boolean) => { if (ok && this.workspace.admits(snapshot)) this.workspace.refresh().catch(() => undefined); }).catch(() => undefined); }, detail);
+  }
+
+  private proceedConfirmedHubUpdate(): void {
+    const path = '/api/v1/hub/update';
+    const snapshot = this.workspace.capture(path);
+    this.workspace.confirmClientCompatUpdate(snapshot).then((ok: boolean) => {
+      if (ok && this.workspace.admits(snapshot)) {
+        Haptics.success();
+        this.workspace.refresh().catch(() => undefined);
+      }
+    }).catch(() => undefined);
+  }
+
+  private hubUpgradeCheckLabel(check: HubUpgradeCheckSummary): string {
+    const key = 'hub_upgrade_check_' + check.code;
+    const translated = tr(key);
+    return translated !== key ? translated : tr('hub_upgrade_check_check_required');
+  }
+
+  private affectedClientTitle(client: HubUpgradeAffectedClient): string {
+    const platform = hubUpgradePlatformLabel(client.platform);
+    if (client.name && platform) return client.name + ' · ' + platform;
+    return client.name || platform || tr('unknown');
+  }
+
+  private affectedClientSubtitle(client: HubUpgradeAffectedClient): string {
+    const parts: string[] = [];
+    if (client.version) parts.push(client.version);
+    if (client.build && client.build !== client.version) parts.push('#' + client.build);
+    if (!client.online && client.lastSeen) {
+      parts.push(tr('hub_upgrade_device_last_seen').replace('{time}', client.lastSeen));
+    }
+    if (client.previouslyIncompatible) {
+      parts.push(tr('hub_upgrade_device_previous'));
+    }
+    return parts.join(' · ');
+  }
+
+  @Builder private affectedClientRow(client: HubUpgradeAffectedClient, index: number, prefix: string) {
+    Row({ space: Tokens.spaceS }) {
+      Column({ space: Tokens.spaceXxs }) {
+        Text(this.affectedClientTitle(client))
+          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('bodyUi'))
+          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.ink)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.affectedClientSubtitle(client)) {
+          Text(this.affectedClientSubtitle(client))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontFeature(Tokens.tabularNumerals)
+            .fontColor(Colors.secondary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      PersonaStatusPill({
+        tone: client.online ? 'working' : 'neutral',
+        label: tr(client.online ? 'hub_upgrade_device_online' : 'hub_upgrade_device_offline')
+      })
+    }
+    .width('100%')
+    .padding(Tokens.spaceS)
+    .backgroundColor(Colors.surface)
+    .borderRadius(Tokens.radiusControl)
+    .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: Colors.hairlineGlass, radius: Tokens.radiusControl })
+    .alignItems(VerticalAlign.Center)
+    .id(prefix + '.device.' + String(index))
+  }
+
+  @Builder private affectedClientsSection(decision: HubUpgradeDecisionView, prefix: string) {
+    Column({ space: Tokens.spaceS }) {
+      if (decision.newlyIncompatibleCount > 0 || decision.previouslyIncompatibleCount > 0) {
+        Text(tr('hub_upgrade_affected_counts')
+          .replace('{newly}', String(decision.newlyIncompatibleCount))
+          .replace('{previous}', String(decision.previouslyIncompatibleCount)))
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontFeature(Tokens.tabularNumerals)
+          .fontColor(Colors.secondary)
+          .width('100%')
+          .id(prefix + '.counts')
+      }
+      ForEach(decision.visibleClients, (client: HubUpgradeAffectedClient, index: number) => {
+        this.affectedClientRow(client, index, prefix + '.visible')
+      }, (client: HubUpgradeAffectedClient, index: number) => 'v:' + client.name + ':' + client.platform + ':' + client.version + ':' + String(index))
+      if (decision.collapsedClients.length > 0) {
+        Button(
+          tr(this.workspace.showCollapsedClients ? 'hub_upgrade_collapsed_hide' : 'hub_upgrade_collapsed_show')
+            .replace('{count}', String(decision.collapsedClients.length)),
+          { buttonStyle: ButtonStyleMode.TEXTUAL }
+        )
+          .constraintSize({ minHeight: Tokens.controlBar })
+          .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .fontColor(Colors.link)
+          .maxLines(1)
+          .onClick(() => { Haptics.tap(); this.workspace.toggleCollapsedClients(); })
+          .id(prefix + '.collapsed_toggle')
+        if (this.workspace.showCollapsedClients) {
+          ForEach(decision.collapsedClients, (client: HubUpgradeAffectedClient, index: number) => {
+            this.affectedClientRow(client, index, prefix + '.collapsed')
+          }, (client: HubUpgradeAffectedClient, index: number) => 'c:' + client.name + ':' + client.platform + ':' + client.version + ':' + String(index))
+        }
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder private hubCompatConfirmSheet() {
+    Column({ space: Tokens.section }) {
+      PersonaSheetHeader({
+        title: tr('hub_upgrade_confirm_title'),
+        closeIdentity: 'admin.hub_update.compat_confirm.close',
+        showDivider: true,
+        onClose: () => { this.workspace.dismissClientCompatConfirm(); }
+      })
+      Scroll() {
+        Column({ space: Tokens.gap }) {
+          Text(tr('hub_upgrade_confirm_body'))
+            .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyUi'))
+            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .lineHeight(Tokens.typeLineHeightVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor(Colors.ink)
+            .width('100%')
+          this.affectedClientsSection(this.workspace.hubUpgradeDecision(), 'admin.hub_update.compat_confirm')
+          Text(tr('hub_upgrade_confirm_consequence'))
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor(Colors.secondary)
+            .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.spaceM })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      Row({ space: Tokens.gap }) {
+        Button(tr('hub_upgrade_update_apps_first'), { type: ButtonType.Capsule })
+          .layoutWeight(1)
+          .constraintSize({ minHeight: Tokens.touch })
+          .backgroundColor(Colors.action)
+          .fontColor(Colors.onAction)
+          .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .maxLines(1)
+          .onClick(() => { Haptics.tap(); this.workspace.dismissClientCompatConfirm(); })
+          .id('admin.hub_update.compat_confirm.update_apps_first')
+        if (!this.workspace.hubUpgradeDecision().hardBlocked && this.workspace.hubUpgradeDecision().requiresClientConfirmation) {
+          Button(tr('hub_upgrade_proceed_anyway'), { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .constraintSize({ minHeight: Tokens.touch })
+            .backgroundColor(Colors.dangerWash)
+            .fontColor(Colors.danger)
+            .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('label'))
+            .maxFontScale(Tokens.typeMaxScale('label'))
+            .maxLines(1)
+            .enabled(this.writeAllowed() && !this.workspace.hubUpdateWorking())
+            .onClick(() => { Haptics.tap(); this.proceedConfirmedHubUpdate(); })
+            .id('admin.hub_update.compat_confirm.proceed')
+        }
+      }
+      .width('100%')
+      .padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.spaceL })
+    }
+    .width('100%')
+    .height('100%')
+    .id('admin.hub_update.compat_confirm_sheet')
   }
 
   private confirmHubSetting(key: 'auto' | 'auto_update_nodes', enabled: boolean): void {
@@ -1862,6 +2053,102 @@ export struct AdminWorkspacePage {
             .maxFontScale(Tokens.typeMaxScale('secondary'))
             .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
             .fontColor(Colors.danger).width('100%')
+          if (this.workspace.hubUpgradeDecision().autoPausedForClientCompat) {
+            Column({ space: Tokens.spaceXs }) {
+              Row({ space: Tokens.spaceS }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle_fill'))
+                  .fontSize('15vp')
+                  .fontColor([Colors.working])
+                  .accessibilityLevel('no')
+                Text(tr('hub_upgrade_auto_paused_title'))
+                  .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('label'))
+                  .maxFontScale(Tokens.typeMaxScale('label'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.ink)
+                  .layoutWeight(1)
+              }.width('100%').alignItems(VerticalAlign.Center)
+              Text(tr('hub_upgrade_auto_paused_body'))
+                .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('secondary'))
+                .maxFontScale(Tokens.typeMaxScale('secondary'))
+                .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.ink)
+                .width('100%')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(Tokens.spaceM)
+            .backgroundColor(Colors.workingWash)
+            .borderRadius(Tokens.radiusCard)
+            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: Colors.working, radius: Tokens.radiusCard })
+            .id('admin.hub_update.auto_paused')
+          }
+          if (this.workspace.hubUpgradeDecision().hardBlocked) {
+            Column({ space: Tokens.spaceXs }) {
+              Row({ space: Tokens.spaceS }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle_fill'))
+                  .fontSize('15vp')
+                  .fontColor([Colors.danger])
+                  .accessibilityLevel('no')
+                Text(tr(this.workspace.hubUpgradeDecision().recoveryBlocked ? 'hub_upgrade_recovery_blocked_title' : 'hub_upgrade_hard_block_title'))
+                  .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('label'))
+                  .maxFontScale(Tokens.typeMaxScale('label'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.danger)
+                  .layoutWeight(1)
+              }.width('100%').alignItems(VerticalAlign.Center)
+              Text(this.workspace.hubUpgradeDecision().errorMessage || tr('hub_upgrade_hard_block_body'))
+                .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('secondary'))
+                .maxFontScale(Tokens.typeMaxScale('secondary'))
+                .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.ink)
+                .width('100%')
+              ForEach(this.workspace.hubUpgradeDecision().checks, (check: HubUpgradeCheckSummary, index: number) => {
+                Text('· ' + this.hubUpgradeCheckLabel(check))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+                  .width('100%')
+                  .id('admin.hub_update.hard_block.check.' + String(index))
+              }, (check: HubUpgradeCheckSummary, index: number) => check.category + ':' + check.code + ':' + String(index))
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(Tokens.spaceM)
+            .backgroundColor(Colors.dangerWash)
+            .borderRadius(Tokens.radiusCard)
+            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: Colors.danger, radius: Tokens.radiusCard })
+            .id('admin.hub_update.hard_block')
+          } else if (this.workspace.hubUpgradeDecision().risk === 'client_compat_warning') {
+            Column({ space: Tokens.spaceS }) {
+              Text(tr('hub_upgrade_client_warning_title'))
+                .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('label'))
+                .maxFontScale(Tokens.typeMaxScale('label'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.ink)
+                .width('100%')
+              Text(tr('hub_upgrade_client_warning_body'))
+                .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('secondary'))
+                .maxFontScale(Tokens.typeMaxScale('secondary'))
+                .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.secondary)
+                .width('100%')
+              this.affectedClientsSection(this.workspace.hubUpgradeDecision(), 'admin.hub_update.client_compat')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(Tokens.spaceM)
+            .backgroundColor(Colors.workingWash)
+            .borderRadius(Tokens.radiusCard)
+            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: Colors.working, radius: Tokens.radiusCard })
+            .id('admin.hub_update.client_compat')
+          }
           if (this.workspace.hubBusyLabels().length) Text(tr('admin_hub_busy') + ': ' + this.workspace.hubBusyLabels().join(', '))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))
@@ -1872,13 +2159,13 @@ export struct AdminWorkspacePage {
             Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('admin_hub_check')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('admin_hub_check', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('admin_hub_check')).bindTips(tr('admin_hub_check')).enabled(this.writeAllowed() && !this.workspace.hubUpdateWorking())
               .onClick(() => { Haptics.tap(); this.confirmHubCheck(); }).id('admin.hub_update.check')
           }.width('100%')
-          if (Wire.bool(this.workspace.hubUpdate, 'can_update') && Wire.bool(Wire.object(this.workspace.hubUpdate, 'latest'), 'newer') && !this.workspace.hubUpdateWorking()) {
+          if (this.workspace.hubUpgradeDecision().canUpdate && Wire.bool(Wire.object(this.workspace.hubUpdate, 'latest'), 'newer') && !this.workspace.hubUpdateWorking()) {
             Row({ space: Tokens.gap }) {
               Button({ type: ButtonType.Circle }) { SymbolGlyph($r('sys.symbol.ellipsis_circle')).fontSize(Tokens.symbolFont).fontColor([Colors.link]) }
                 .attributeModifier(ButtonStyles.icon).accessibilityText(tr('admin_hub_update')).enabled(this.writeAllowed())
                 .bindMenu(this.hubUpdateMenu).id('admin.hub_update.options')
             }.width('100%')
-          } else if (!Wire.bool(this.workspace.hubUpdate, 'can_update')) Text(Wire.text(this.workspace.hubUpdate, 'why_not', tr('admin_hub_cannot_update')))
+          } else if (!this.workspace.hubUpgradeDecision().canUpdate && !this.workspace.hubUpgradeDecision().hardBlocked) Text(Wire.text(this.workspace.hubUpdate, 'why_not', tr('admin_hub_cannot_update')))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))
             .maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -2056,6 +2343,14 @@ export struct AdminWorkspacePage {
           dragBar: true,
           backgroundColor: Colors.sheetBackground,
           onDisappear: () => { this.codexDirsSheetOpen = false; }
+        })
+      Column() {}.width(0).height(0)
+        .bindSheet($$this.workspace.clientCompatConfirmOpen, this.hubCompatConfirmSheet(), {
+          height: SheetSize.LARGE,
+          showClose: false,
+          dragBar: true,
+          backgroundColor: Colors.sheetBackground,
+          onDisappear: () => { this.workspace.dismissClientCompatConfirm(); }
         })
     }.width('100%').height('100%')
   }

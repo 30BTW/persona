@@ -480,7 +480,7 @@ export struct TodoWorkspacePage {
       }
     }
   }
-  @Monitor('workspace.items', 'workspace.search', 'workspace.statusFilter', 'workspace.groupBy', 'workspace.directions', 'model.todosV2', 'workspace.dueFilter','workspace.order','clock',
+  @Monitor('workspace.items', 'workspace.search', 'workspace.statusFilter', 'workspace.groupBy', 'workspace.directions', 'workspace.dueFilter','workspace.order','clock',
     'workspace.hubCounts', 'workspace.hubChoice','workspace.seenPreview', 'workspace.boardDue', 'workspace.heldDeleteKeys',
     'workspace.projects', 'workspace.sessions', 'workspace.machines', 'workspace.scopeFilter') rowsChanged(): void { this.syncRowBindings(); }
 
@@ -705,7 +705,7 @@ export struct TodoWorkspacePage {
   private dueMode(): boolean { return this.workspace.effectiveGroup() === 'due'; }
   private groupKeys(): string[] {
     const keys: string[] = [];
-    if (this.workspace.hubCounts && this.model.todosV2 !== false) keys.push('hub');
+    if (this.workspace.hubCounts) keys.push('hub');
     keys.push('status');
     if (this.workspace.hasDueBuckets()) keys.push('due');
     if (!this.workspace.usesPersonalTodos()) keys.push('direction', 'project', 'thread');

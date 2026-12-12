@@ -2923,26 +2923,26 @@ test('ClientModel saves scoped preferences independently of legacy workspace gro
   model.queueRefresh = () => {};
 
   await model.refreshAssistantSettings();
-  assert.equal(model.todosV2, true);
   assert.equal(calls.at(-1).extraHeaders['X-Persona-Manager'], 'work');
 
   const patch = { todos_v2_auto_seen: 'subtasks', todos_v2_pending_review_sla_hours: 12 };
   assert.equal(await model.saveTodosV2AttentionPrefs(patch), true);
   assert.deepEqual(calls.at(-1).body, patch);
   assert.equal(calls.at(-1).extraHeaders['X-Persona-Manager'], 'work');
-  assistantDoc = { ...assistantDoc, todos_v2: false };
+  // Preferences remain readable and writable even when the Hub omits or disables the retired todos_v2 boolean.
+  const withoutFlag = { ...assistantDoc };
+  delete withoutFlag.todos_v2;
+  assistantDoc = withoutFlag;
   await model.refreshAssistantSettings();
   assert.equal(await model.saveTodosV2AttentionPrefs({ todos_v2_fold_children: true }), true);
   assert.deepEqual(calls.at(-1).body, { todos_v2_fold_children: true });
-  assert.equal(model.todosV2, false);
   assert.equal(model.todosV2Prefs.todos_v2_auto_seen, 'subtasks');
   assert.equal(model.todosV2Prefs.todos_v2_pending_review_sla_hours, 12);
   assert.equal(await model.markLabsSeen(['timeline_highlights']), true);
   assert.deepEqual(model.labsSeen, ['timeline_highlights']);
 
-  // Live WS assistant_settings & assistant_labs_seen updates
-  model.event(JSON.stringify({ type: 'assistant_settings', manager: 'work', settings: { manager: 'work', todos_v2: true, todos_v2_fold_children: false } }));
-  assert.equal(model.todosV2, true);
+  // Live WS assistant_settings & assistant_labs_seen updates without todos_v2 boolean
+  model.event(JSON.stringify({ type: 'assistant_settings', manager: 'work', settings: { manager: 'work', todos_v2_fold_children: false } }));
   assert.equal(model.todosV2Prefs.todos_v2_fold_children, false);
   model.event(JSON.stringify({ type: 'assistant_labs_seen', manager: 'work', labs_seen: ['timeline_highlights', 'other'] }));
   assert.deepEqual(model.labsSeen, ['timeline_highlights', 'other']);

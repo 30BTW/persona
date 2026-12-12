@@ -67,7 +67,7 @@ import { ChatDraftStore, ChatDraft, ChatOutboxEntry, DraftForwardImage, draftFor
 import { clearImagePreviews } from '../platform/NativePreview';
 import { forwardPrefix, forwardOrigin, forwardGroups } from '../core/ChatForwardWire';
 import { chatTrace, parseReplyTokenUsage, SnapshotIndexCache } from '../core/ChatDiagnostics';
-import { evaluateHubCompat } from '../core/HubCompat';
+import { evaluateHubCompat, hubCompatFromErrorCode, hubCompatFromWsClose } from '../core/HubCompat';
 import type { HubCompatState } from '../core/HubCompat';
 import type { HealthSnapshotBacking } from '../platform/NativeHealthSync';
 import { replyTranslationStore, ReplyTranslationOwner } from './ReplyTranslationStore';
@@ -635,7 +635,6 @@ export class ClientModel {
   @Trace nextSuggestionsSaving: boolean = false;
   @Trace nextSuggestionsError: string = '';
   private nextSuggestionsRevision: number = 0;
-  @Trace todosV2: boolean = true;
   @Trace todosV2Prefs: ClientTodosV2AttentionPrefs = defaultClientTodosV2Prefs();
   @Trace labsSeen: string[] | null = null;
   @Trace todosV2Saving: boolean = false;
@@ -981,6 +980,7 @@ export class ClientModel {
   private helloFeatures: string[] = [];
   @Trace hubCompat: HubCompatState = 'ok';
   @Trace hubCompatNoticeDismissed: boolean = false;
+  @Trace hubCompatDetail: string = '';
   private cachedDeviceId: string = '';
   @Trace section: number = 0;
   @Trace sessions: ResourceRow[] = [];
@@ -1935,6 +1935,7 @@ export class ClientModel {
   private stopReconnect(): void { if (this.reconnectTimer !== -1) clearTimeout(this.reconnectTimer); this.reconnectTimer = -1; this.stopCenterRecheck(); }
   private scheduleReconnect(): void {
     if (this.error === 'cloudflare_access_required' || this.error === 'cloudflare_access_rejected') return;
+    if (this.hubCompat === 'appTooOld') return;
     if (!this.foreground || this.demo || this.reconnectPaused || this.pairingRequired || !this.profile.id || this.cleanupProfiles.has(this.profile.id) || this.reconnectTimer !== -1 || this.pairingProfiles.size > 0) return;
     const generation = this.generation, scope = this.scope(), delay = Math.min(30000, 1000 * Math.pow(2, Math.min(5, this.reconnectAttempt++)));
     this.reconnectTimer = setTimeout(() => { this.reconnectTimer = -1;
@@ -1967,6 +1968,7 @@ export class ClientModel {
       }
     }
     if ((shouldReconnect || networkChanged) && !this.reconnectPaused && !this.pairingRequired &&
+      this.hubCompat !== 'appTooOld' &&
       this.error !== 'cloudflare_access_required' && this.error !== 'cloudflare_access_rejected' &&
       !this.cleanupProfiles.has(this.profile.id) && this.pairingProfiles.size === 0) {
       this.reconnectAttempt = 0;
@@ -1994,8 +1996,29 @@ export class ClientModel {
     }
     for (const view of this.views.values()) view.trimMemory(level);
   }
+  private applyHubCompatRejection(compat: HubCompatState, detail: string = ''): void {
+    if (compat === 'ok') return;
+    this.hubCompat = compat;
+    if (compat === 'appTooOld') this.hubCompatNoticeDismissed = false;
+    if (detail) this.hubCompatDetail = detail;
+    this.error = compat === 'appTooOld' ? 'hub_compat_app_too_old' : 'hub_compat_hub_too_old';
+    this.reconnectPaused = true;
+    this.stopReconnect();
+    this.stopCenterRecheck();
+  }
   private connectionFailure(error: Error): void {
     const code = error instanceof HttpFailure ? error.code : error.message;
+    const compat = hubCompatFromErrorCode(code);
+    if (compat) {
+      this.applyHubCompatRejection(compat, error instanceof HttpFailure ? error.userMessage : '');
+      return;
+    }
+    if (this.hubCompat === 'appTooOld') {
+      this.error = 'hub_compat_app_too_old';
+      this.reconnectPaused = true;
+      this.stopReconnect();
+      return;
+    }
     if (['frame_too_large', 'message_too_large', 'response_too_large'].includes(code)) {
       this.error = 'hub_sync_too_large';
     } else if (['hub_identity_mismatch', 'hub_pin_mismatch', 'tls_pin_mismatch'].includes(code)) {
@@ -2241,8 +2264,16 @@ export class ClientModel {
   }
   dismissHubCompatNotice(): void { this.hubCompatNoticeDismissed = true; }
   showHubCompatBanner(): boolean {
-    return !this.demo && this.connected &&
+    return !this.demo && !!this.profile.id &&
       (this.hubCompat === 'appTooOld' || (this.hubCompat === 'hubTooOld' && !this.hubCompatNoticeDismissed));
+  }
+  async recheckHubCompatibility(): Promise<void> {
+    if (this.retired || this.demo || !this.profile.id) return;
+    this.hubCompat = 'ok';
+    this.hubCompatDetail = '';
+    this.hubCompatNoticeDismissed = false;
+    this.reconnectPaused = false;
+    await this.selectProfile(this.profile, true);
   }
   replyTranslationTarget(): string {
     return clientLocale(this.language === 'default' ? i18n.getSystemLanguage() : this.language);
@@ -2333,6 +2364,17 @@ export class ClientModel {
     if (!this.connected && this.reconnectPaused && this.error &&
       !(error instanceof HttpFailure && (error.resultUnknown || error.resultPending))) return;
     if (error instanceof HttpFailure) {
+      if (error.status === 409) {
+        const compat = hubCompatFromErrorCode(error.code);
+        if (compat) {
+          this.applyHubCompatRejection(compat, error.userMessage);
+          if (compat === 'appTooOld') {
+            this.connected = false;
+            this.repository?.close();
+          }
+          return;
+        }
+      }
       if (['secret_handoff_elsewhere', 'secret_run_env_elsewhere', 'secret_run_card_only', 'secret_handoff_card_only', 'outbound_card_only'].includes(error.code)) {
         this.error = error.userMessage || error.code; return;
       }
@@ -2515,13 +2557,13 @@ export class ClientModel {
     this.resetCollaborationRoles();
     this.clearPendingDecisions();
     this.unresolvedWrites = []; this.operationState = '';
-    if (!keep) { this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.navEditSequence++; this.todayTokens = 0; this.questionReadsBook.reset(); this.questionReadsRevision++; this.rosterDefaultId = ''; this.mainId = ''; this.mainMachineId = ''; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.publishedImageLimits = {}; this.managers = []; this.pushGradingEnabled = undefined; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; if (!this.detached) replyTranslationStore.resetAll(); }
+    if (!keep) { this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.navEditSequence++; this.todayTokens = 0; this.questionReadsBook.reset(); this.questionReadsRevision++; this.rosterDefaultId = ''; this.mainId = ''; this.mainMachineId = ''; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.publishedImageLimits = {}; this.managers = []; this.pushGradingEnabled = undefined; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; this.hubCompatDetail = ''; if (!this.detached) replyTranslationStore.resetAll(); }
     void this.loadBotmuxDisplayMode();
     if (!keep && previousHub !== this.activeHubKey()) { this.countsViews = {}; this.countsRevision++; }
     this.demo = false; this.demoRepository = undefined;
     this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
     if (!keep) {
-      this.todosV2 = true; this.todosV2Prefs = defaultClientTodosV2Prefs();
+      this.todosV2Prefs = defaultClientTodosV2Prefs();
       this.labsSeen = null; this.todosV2Saving = false; this.todosV2Error = '';
       this.timelineHighlights = false; this.timelineHighlightsSupported = false; this.timelineHighlightsSaving = false; this.timelineHighlightsConflict = false; this.timelineHighlightsError = ''; this.timelineHighlightsEventConversation = ''; this.timelineHighlightsRevision++;
       this.tasksKernel = false; this.tasksKernelSupported = false; this.tasksKernelSaving = false; this.tasksKernelConflict = false; this.tasksKernelError = '';
@@ -2659,6 +2701,11 @@ export class ClientModel {
     if (!current()) return;
     const routeKey = canonicalUrlKey(activeAddress);
     const dialFailure = (error: Error): void => {
+      const compatCode = error instanceof HttpFailure ? hubCompatFromErrorCode(error.code) : hubCompatFromErrorCode(error.message);
+      if (compatCode || this.hubCompat === 'appTooOld') {
+        this.connectionFailure(error);
+        return;
+      }
       if (automaticRoute && current()) {
         this.routePreferences.defer(transport, routeKey);
         if (this.routeCandidates(profile).some((route: MeshRouteCandidate): boolean =>
@@ -2716,6 +2763,7 @@ export class ClientModel {
     confirm: (() => boolean) | undefined, dialFailure: (cause: Error) => void): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       let confirmed = !confirm, closed = false, onlineSince = 0, readyPublished = false, timer = -1;
+      let socketRejectedCompat: HubCompatState | undefined = undefined;
       const cancel = (): void => {
         closed = true;
         finish(false);
@@ -2734,18 +2782,39 @@ export class ClientModel {
         if (!owns()) return;
         const traceKey = this.transcriptKey || this.target();
         chatTrace.noteLink(traceKey, 'failed', false, false, cause.message);
-        if (!confirmed) dialFailure(cause);
-        else {
+        const causeCode = cause instanceof HttpFailure ? cause.code : cause.message;
+        const closeCompat = hubCompatFromErrorCode(causeCode) ||
+          (typeof transport.getCloseCode === 'function' ? hubCompatFromWsClose(transport.getCloseCode(), transport.getCloseReason()) : undefined);
+        const rejectedCompat = closeCompat || socketRejectedCompat;
+        if (closeCompat) {
+          this.applyHubCompatRejection(closeCompat, cause instanceof HttpFailure ? cause.userMessage : '');
+        }
+        if (!confirmed) {
+          if (rejectedCompat) {
+            this.connected = false;
+            this.helloGeneration = -1;
+            this.applyHubCompatRejection(rejectedCompat);
+            this.publishConnectionState();
+            chatTrace.noteLinkShown(traceKey, 'failed');
+          } else {
+            dialFailure(cause);
+          }
+        } else {
           this.connected = false;
           this.placementReads.disconnect();
           this.privatePlacementReads.disconnect();
-          this.helloGeneration = -1; this.hubCompat = 'ok';
+          this.helloGeneration = -1;
+          if (!rejectedCompat && this.hubCompat !== 'appTooOld') this.hubCompat = 'ok';
           this.stopCenterRecheck();
           // Keep backing off across short-lived sockets.
           if (onlineSince && Date.now() - onlineSince >= 30000) this.reconnectAttempt = 0;
           this.transcript?.clearLive(); this.transcript?.pauseAutoRetry();
           this.clearPendingDecisions(); this.releaseTerminal();
-          this.connectionFailure(cause);
+          if (rejectedCompat) {
+            this.applyHubCompatRejection(rejectedCompat);
+          } else {
+            this.connectionFailure(cause);
+          }
           this.publishConnectionState();
           chatTrace.noteLinkShown(traceKey, 'failed');
         }
@@ -2769,8 +2838,29 @@ export class ClientModel {
       }
       transport.connect((payload: string): void => {
         if (closed || !owns()) return;
+        const parsedFrame = Wire.parse(payload);
+        const frameType = Wire.text(parsedFrame, 'type');
+        const frameErrorCompat = frameType === 'error' ? hubCompatFromErrorCode(Wire.text(parsedFrame, 'code')) : undefined;
+        let frameHelloCompat: HubCompatState | undefined = undefined;
+        if (frameType === 'hello') {
+          const evaluated = evaluateHubCompat({
+            protocol: Wire.has(parsedFrame, 'protocol') ? Wire.number(parsedFrame, 'protocol', 0) : undefined,
+            min_client_protocol: Wire.has(parsedFrame, 'min_client_protocol') ? Wire.number(parsedFrame, 'min_client_protocol', 0) : undefined,
+            min_app_build: Wire.has(parsedFrame, 'min_app_build') ? Wire.number(parsedFrame, 'min_app_build', 0) : undefined
+          }, this.appBuildNumber());
+          if ((!Wire.text(parsedFrame, 'hub_id') && evaluated !== 'ok') || evaluated === 'appTooOld') {
+            frameHelloCompat = evaluated;
+          }
+        }
+        if (frameErrorCompat) socketRejectedCompat = frameErrorCompat;
+        else if (frameHelloCompat) socketRejectedCompat = frameHelloCompat;
         if (!confirmed) {
-          if (!resolveHelloHubIdentity(payload, hubId).valid) return;
+          if (!resolveHelloHubIdentity(payload, hubId).valid) {
+            if (frameHelloCompat || frameErrorCompat) {
+              this.event(payload);
+            }
+            return;
+          }
           if (!confirm?.()) { cancel(); return; }
           confirmed = true;
           ready();
@@ -2960,7 +3050,7 @@ export class ClientModel {
       this.clearDelegatedState();
       this.messages = []; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.detail = ''; this.reply = ''; this.mainId = ''; this.mainMachineId = ''; this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.todayTokens = 0; this.todayTokensRefreshing = false; this.todayTokensEpoch++; this.questionReadsBook.reset(); this.questionReadsRevision++;
       this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
-      this.todosV2 = true; this.todosV2Prefs = defaultClientTodosV2Prefs(); this.labsSeen = null; this.todosV2Saving = false; this.todosV2Error = ''; this.timelineHighlights = false; this.timelineHighlightsSupported = false; this.timelineHighlightsSaving = false; this.timelineHighlightsConflict = false; this.timelineHighlightsError = ''; this.timelineHighlightsEventConversation = ''; this.timelineHighlightsRevision++; this.tasksKernel = false; this.tasksKernelSupported = false; this.tasksKernelSaving = false; this.tasksKernelConflict = false; this.tasksKernelError = ''; this.assistantSettingsRevision++; this.assistantLabsRevision++; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; if (!this.detached) replyTranslationStore.resetAll();
+      this.todosV2Prefs = defaultClientTodosV2Prefs(); this.labsSeen = null; this.todosV2Saving = false; this.todosV2Error = ''; this.timelineHighlights = false; this.timelineHighlightsSupported = false; this.timelineHighlightsSaving = false; this.timelineHighlightsConflict = false; this.timelineHighlightsError = ''; this.timelineHighlightsEventConversation = ''; this.timelineHighlightsRevision++; this.tasksKernel = false; this.tasksKernelSupported = false; this.tasksKernelSaving = false; this.tasksKernelConflict = false; this.tasksKernelError = ''; this.assistantSettingsRevision++; this.assistantLabsRevision++; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; this.hubCompatDetail = ''; if (!this.detached) replyTranslationStore.resetAll();
       this.namingAgentKeys = [];
       this.launchDisplayModels.clear();
       this.launchDisplayRevision++;
@@ -3059,6 +3149,15 @@ export class ClientModel {
         this.helloGeneration = -1;
         const hubId = Wire.text(data, 'hub_id');
         if (hubId && hubId !== this.profile.hubId) { this.repository?.close(); this.error = 'identity_changed'; return; }
+        const helloCompat = evaluateHubCompat({
+          protocol: Wire.has(data, 'protocol') ? Wire.number(data, 'protocol', 0) : undefined,
+          min_client_protocol: Wire.has(data, 'min_client_protocol') ? Wire.number(data, 'min_client_protocol', 0) : undefined,
+          min_app_build: Wire.has(data, 'min_app_build') ? Wire.number(data, 'min_app_build', 0) : undefined
+        }, this.appBuildNumber());
+        if (!hubId && helloCompat !== 'ok') {
+          this.applyHubCompatRejection(helloCompat);
+          return;
+        }
         if (hubId && hubId === this.profile.hubId) {
           this.helloHub = hubId; this.helloScope = this.scope(); this.helloGeneration = this.generation;
           this.helloVersion = Wire.text(data, 'server_version'); this.helloFeatures = Wire.strings(data, 'features');
@@ -3109,11 +3208,18 @@ export class ClientModel {
         } else if (hubKey) {
           this.applyCountsRosterReconcile(hubKey);
         }
-        this.connected = true; this.error = '';
-        this.hubCompat = evaluateHubCompat({
+        const compat = evaluateHubCompat({
           protocol: Wire.has(data, 'protocol') ? Wire.number(data, 'protocol', 0) : undefined,
+          min_client_protocol: Wire.has(data, 'min_client_protocol') ? Wire.number(data, 'min_client_protocol', 0) : undefined,
           min_app_build: Wire.has(data, 'min_app_build') ? Wire.number(data, 'min_app_build', 0) : undefined
         }, this.appBuildNumber());
+        if (compat === 'appTooOld') {
+          this.applyHubCompatRejection('appTooOld');
+          return;
+        }
+        this.connected = true; this.error = '';
+        this.hubCompat = compat;
+        if (compat === 'ok') this.hubCompatDetail = '';
         conversationTopicsStore.reconnect(this);
         if (this.features.length > 0 && this.profile.id) {
           const published = extractPublishedModules(this.features);
@@ -3167,6 +3273,12 @@ export class ClientModel {
           this.applyNavigationConfig(data, true);
         } else if (this.repository && !this.demo && !this.navPendingUpload && !this.navigationSaving) {
           this.refreshNavigation(this.repository, this.generation, this.scope()).catch(() => {});
+        }
+      }
+      else if (type === 'error' && !historyError) {
+        const compat = hubCompatFromErrorCode(Wire.text(data, 'code'));
+        if (compat) {
+          this.applyHubCompatRejection(compat, Wire.text(data, 'error'));
         }
       }
       else if (transcriptFrame) { this.transcript?.receive(data); } else if (type === 'terminal') {
@@ -4431,9 +4543,6 @@ export class ClientModel {
       this.acceptCollaborationRolesFlag(collaborationRolesFlag(assistant, fullSnapshot, previous),
         Wire.text(assistant, 'manager') || this.collaborationRolesManagerId);
     }
-    if (fullSnapshot || Wire.has(assistant, 'todos_v2')) {
-      this.todosV2 = assistant['todos_v2'] !== false;
-    }
     if (fullSnapshot || Wire.has(assistant, 'timeline_highlights') || tlSupported) {
       this.timelineHighlightsSupported = tlSupported;
       this.timelineHighlights = nextTimelineHighlights;
@@ -4466,7 +4575,6 @@ export class ClientModel {
     if (nextSeen !== null) this.labsSeen = nextSeen;
     const parent = this.directoryParent;
     if (confirmedEdit && parent && parent.scope() === this.scope() && parent.profile.hubId === this.profile.hubId) {
-      parent.todosV2 = this.todosV2;
       parent.todosV2Prefs = this.todosV2Prefs;
       parent.timelineHighlightsSupported = this.timelineHighlightsSupported;
       parent.timelineHighlights = this.timelineHighlights;
@@ -7547,7 +7655,6 @@ export class ClientModel {
     this.todos = roster.todos; this.knowledge = roster.knowledge; this.inbox = roster.inbox;
     this.indexDirectoryArchive();
     this.indexKnowledgeArchive(this.knowledge, this.knowledgeKind);
-    this.todosV2 = true;
     this.timelineHighlightsSupported = true;
     this.timelineHighlights = demo.timelineHighlightsEnabled();
     this.tasksKernelSupported = true;
@@ -7587,14 +7694,14 @@ export class ClientModel {
     this.conversationTrays.clear(); this.conversationTrayRevision++; this.optimisticArchivedSessions.clear();
     this.publishedImageLimits = {};
     this.namingAgentKeys = [];
-    this.demo = true; this.pairingRequired = false; this.connected = true; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; if (!this.detached) replyTranslationStore.resetAll(); this.profile = new HubProfile('demo', tr('local_demo')); this.profile.hubId = 'demo'; this.profile.manager = 'demo';
+    this.demo = true; this.pairingRequired = false; this.connected = true; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; this.hubCompatDetail = ''; if (!this.detached) replyTranslationStore.resetAll(); this.profile = new HubProfile('demo', tr('local_demo')); this.profile.hubId = 'demo'; this.profile.manager = 'demo';
     this.resetCollaborationRoles();
     this.features = []; this.rememberedHubModules = null; this.sidebarConfig = ''; this.navigationSyncStatus = 'localOnly'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.todayTokens = 0; this.todayTokensRefreshing = false; this.todayTokensEpoch++; this.questionReadsBook.reset(); this.questionReadsRevision++;
     this.countsViews = {}; this.countsRevision++; this.pushGradingEnabled = undefined;
     this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = true; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.showBotmux = true; this.showBotmuxSupported = false; this.botmuxOwnerUnionId = undefined; this.turnChangesShown = null; this.turnChangesConfigured = false; this.turnChangesCanWrite = false; this.turnChangesUnsupported = false; this.turnChangesSaving = false; this.turnChangesError = ''; this.turnChangesPendingWrite = undefined; this.turnChangesRevision++; this.conversationOrder = []; this.savedConversationOrder = []; this.conversationArrange.resetPending(); this.initialSessionsListHydrated = false; this.initialHydratedKey = ''; this.refreshStartedWithSessionsList = false; this.helloHydrationKey = ''; this.helloHydrationPromise = undefined;
     void this.loadBotmuxDisplayMode();
     this.nextSuggestionsValue = true; this.nextSuggestionsLoaded = true; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
-    this.todosV2 = true; this.todosV2Prefs = defaultClientTodosV2Prefs();
+    this.todosV2Prefs = defaultClientTodosV2Prefs();
     this.timelineHighlights = false; this.timelineHighlightsSupported = true;
     this.timelineHighlightsSaving = false; this.timelineHighlightsConflict = false; this.timelineHighlightsError = '';
     this.timelineHighlightsEventConversation = ''; this.timelineHighlightsRevision++;
@@ -7639,7 +7746,7 @@ export class ClientModel {
     for (const view of this.views.values()) view.suspendBackgroundTransport();
   }
   activateForeground(): void { this.foreground = true; this.scheduleCenterRecheck(); if (!this.detached) { nativeLiveView.setForeground(true); replyTranslationStore.resumeAll(); } this.feedbackChanged(); for (const view of this.views.values()) view.activateForeground(); }
-  async foregrounded(): Promise<void> { if (this.retired) return; this.activateForeground(); await this.retryCleanup(); if (this.retired || !this.foreground) return; if (this.profile.id && !this.demo && !this.connected) await this.selectProfile(this.profile, true); await this.flushNotification(); }
+  async foregrounded(): Promise<void> { if (this.retired) return; this.activateForeground(); await this.retryCleanup(); if (this.retired || !this.foreground) return; if (this.profile.id && !this.demo && !this.connected && this.hubCompat !== 'appTooOld') await this.selectProfile(this.profile, true); await this.flushNotification(); }
   async shutdown(): Promise<void> { await this.background(); this.retireViews(); if (!this.detached) { await this.local.close(); await this.archiveStore.close(); await this.localAiBridge.release(); } }
 
   /** Normalizes a candidate Hub alternate URL matching `HubTransport.normalizeBaseUrl()` and `EndpointConfig` (`https://`-only). */

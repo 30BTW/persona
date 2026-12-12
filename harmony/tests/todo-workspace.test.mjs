@@ -598,7 +598,7 @@ test('Hub opt-in files by the authenticated snapshot, ranks distinct rows and us
   ];
   const counts = countsFor({ needs_you: 2, can_wait: 1, working: 1, just_finished: 1, todo: 1 }, 1);
   const { workspace, state } = await opened({ features: ['todo_view'], request: () => ({ todos, counts }) });
-  assert.equal(workspace.effectiveGroup(), 'status', 'released iOS opens the existing list');
+  assert.equal(workspace.effectiveGroup(), 'hub', 'graduated to-dos open Hub view when counts are present');
   workspace.setGroupBy('hub');
   let sections = workspace.sections();
   assert.deepEqual(sections.map(s => s.key), ['needs_you','can_wait','working','todo','just_finished']);

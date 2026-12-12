@@ -1,5 +1,11 @@
 import type { HubAccess } from '../core/HubAccess';
-import { CLIENT_PROTOCOL, MIN_HUB_PROTOCOL } from '../core/HubCompat';
+import {
+  CLIENT_PROTOCOL,
+  MIN_HUB_PROTOCOL,
+  evaluateHubCompat,
+  hubCompatFromErrorCode,
+  hubCompatHeaders
+} from '../core/HubCompat';
 import { MAX_VIA_CANDIDATES, canonicalUrlKey, isAllowedAltAddress, isLanAltUrl, normalizeViaHttpsUrl } from '../core/MeshPairing';
 import { SocketReceiveBuffer } from '../core/SocketReceiveBuffer';
 import { TransportBackpressureQueue } from '../core/TransportBackpressure';
@@ -474,6 +480,14 @@ export class HubTransport {
     const version = /^[A-Za-z0-9._+-]{1,64}$/.test(info.versionName) ? info.versionName : String(info.versionCode);
     return { platform: 'harmony', version: version, build: String(info.versionCode), os: os };
   }
+  private appBuildNumber(): number {
+    try {
+      const parsed = Number(this.clientMetadata().build);
+      return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
   private clientHeaders(): Record<string, string> {
     const metadata = this.clientMetadata(), identity = metadata.platform + '/' + metadata.version;
     const headers: Record<string, string> = {
@@ -482,6 +496,10 @@ export class HubTransport {
       'Accept-Language': clientLocale(i18n.getSystemLanguage()),
       'X-Persona-Elicitation': '1'
     };
+    const compatHeaders = hubCompatHeaders(metadata.build, CLIENT_PROTOCOL, MIN_HUB_PROTOCOL);
+    for (const key of Object.keys(compatHeaders)) {
+      headers[key] = compatHeaders[key];
+    }
     headers[legacyClientHeader] = identity; return headers;
   }
 
@@ -1064,7 +1082,15 @@ export class HubTransport {
             const text = utf8String(message, true);
             const event = JSON.parse(text) as Record<string, Object>;
             if (this.streamPath === '/api/v1/ws' && event['type'] === 'hello' && this.hubId && event['hub_id'] !== this.hubId) {
-              this.failSocket(new Error('hub_identity_mismatch')); return;
+              const missingHubId = !event['hub_id'];
+              const diagnosticCompat = missingHubId ? evaluateHubCompat({
+                protocol: typeof event['protocol'] === 'number' ? (event['protocol'] as number) : undefined,
+                min_client_protocol: typeof event['min_client_protocol'] === 'number' ? (event['min_client_protocol'] as number) : undefined,
+                min_app_build: typeof event['min_app_build'] === 'number' ? (event['min_app_build'] as number) : undefined
+              }, this.appBuildNumber()) : 'ok';
+              if (!missingHubId || diagnosticCompat === 'ok') {
+                this.failSocket(new Error('hub_identity_mismatch')); return;
+              }
             }
             this.messageCallback?.(text);
           }
@@ -1091,9 +1117,12 @@ export class HubTransport {
         this.closeCode = code;
         this.closeReason = reason;
       }
+      const closeError = this.closeCode === 1008 && hubCompatFromErrorCode(this.closeReason)
+        ? new Error(this.closeReason)
+        : new Error('server_closed');
       this.closing = true;
       this.withTimeout(this.enqueueFrame(8, payload), 500, 'close_timeout').catch(() => undefined)
-        .finally(() => this.failSocket(new Error('server_closed')));
+        .finally(() => this.failSocket(closeError));
     }
   }
 

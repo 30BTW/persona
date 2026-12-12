@@ -1,5 +1,11 @@
 import { util } from '@kit.ArkTS';
 import {
+  buildHubUpdateApplyPayload,
+  parseHubUpdateConflictView,
+  parseHubUpgradeDecision
+} from '../core/HubCompat';
+import type { HubUpgradeDecisionView } from '../core/HubCompat';
+import {
   buildMemoryCardPatch,
   buildMemoryDreamingPayload,
   parseMemoryCardsResponse,
@@ -128,6 +134,9 @@ export class AdminWorkspace {
   @Trace healthRecords: Record<string, Object>[] = [];
   @Trace healthResult: Record<string, Object> = {};
   @Trace hubUpdate: Record<string, Object> = {};
+  @Trace clientCompatConfirmOpen: boolean = false;
+  @Trace clientCompatConfirmNow: boolean = false;
+  @Trace showCollapsedClients: boolean = false;
   @Trace updateHistory: Record<string, Object>[] = [];
   @Trace updateHistoryUnsupported: boolean = false;
   @Trace installCode: Record<string, Object> = {};
@@ -176,6 +185,7 @@ export class AdminWorkspace {
       this.dreamingWriteRevision++; this.memoryDreamingManager = ''; this.memoryDreamingError = '';
       this.managers = []; this.launchers = []; this.launchersSync = []; this.launcherDetail = {}; this.launcherQuota = {};
       this.presets = []; this.importer = {}; this.healthRecords = []; this.healthResult = {}; this.hubUpdate = {};
+      this.clientCompatConfirmOpen = false; this.clientCompatConfirmNow = false; this.showCollapsedClients = false;
       this.updateHistory = []; this.updateHistoryUnsupported = false; this.machineData = {}; this.engineError = '';
       this.machineRows = this.buildMachineRows(model, row); this.managerMachineRows = []; this.managerMachineManager = '';
       this.launcherEditor = false; this.launcherNew = false; this.launcherSecretDraft = ''; this.importBusy = false;
@@ -202,6 +212,7 @@ export class AdminWorkspace {
   hide(): void {
     if (!this.visible) return;
     this.visible = false; this.revision++; this.resetBusy(); this.importBusy = false; this.memoryDreamingSaving = false; this.dreamingWriteRevision++;
+    this.clientCompatConfirmOpen = false; this.clientCompatConfirmNow = false; this.showCollapsedClients = false;
     this.launcherSecretDraft = ''; this.launcherSecretRevision++; this.root = undefined; this.machineOwner = undefined; this.draftRevision++; this.memoryDraftRevision++;
   }
 
@@ -607,6 +618,9 @@ export class AdminWorkspace {
   private async refreshHubUpdate(snapshot: AdminSnapshot): Promise<void> {
     const result = await this.read(snapshot, '/api/v1/hub/update'); if (!result || !this.admits(snapshot)) return;
     this.hubUpdate = result;
+    if (parseHubUpgradeDecision(result).risk !== 'client_compat_warning') {
+      this.clientCompatConfirmOpen = false;
+    }
     const history = await this.read(snapshot, '/api/v1/hub/update/history');
     if (history && this.admits(snapshot)) this.updateHistory = Wire.rows(history, 'history');
     else if (this.admits(snapshot) && this.error === 'unsupported') {
@@ -614,8 +628,39 @@ export class AdminWorkspace {
     }
   }
 
+  hubUpgradeDecision(): HubUpgradeDecisionView {
+    return parseHubUpgradeDecision(this.hubUpdate);
+  }
+
+  toggleCollapsedClients(): void {
+    this.showCollapsedClients = !this.showCollapsedClients;
+  }
+
+  openClientCompatConfirm(now: boolean): boolean {
+    const decision = this.hubUpgradeDecision();
+    if (decision.hardBlocked || !decision.requiresClientConfirmation) return false;
+    this.clientCompatConfirmNow = now;
+    this.clientCompatConfirmOpen = true;
+    return true;
+  }
+
+  dismissClientCompatConfirm(): void {
+    this.clientCompatConfirmOpen = false;
+  }
+
   hubUpdateWorking(): boolean {
-    return ['checking', 'downloading', 'waiting_idle', 'restarting', 'confirming'].includes(Wire.text(this.hubUpdate, 'state'));
+    return [
+      'checking',
+      'downloading',
+      'waiting_idle',
+      'restarting',
+      'confirming',
+      'resolving',
+      'building',
+      'backing_up',
+      'applying_backup',
+      'installing'
+    ].includes(Wire.text(this.hubUpdate, 'state'));
   }
 
   hubBusyLabels(): string[] {
@@ -1209,11 +1254,77 @@ export class AdminWorkspace {
     return true;
   }
 
-  async applyHubUpdate(snapshot: AdminSnapshot, now: boolean): Promise<boolean> {
-    const result = await this.write(snapshot, '/api/v1/hub/update', 'POST', Wire.payload(['now'], [now]), true);
-    if (!result) return false;
-    if (this.admits(snapshot)) this.hubUpdate = result;
-    return true;
+  async applyHubUpdate(snapshot: AdminSnapshot, now: boolean, confirmClientCompat: string = ''): Promise<boolean> {
+    const currentDecision = this.hubUpgradeDecision();
+    if (currentDecision.hardBlocked) {
+      if (this.admits(snapshot)) {
+        this.clientCompatConfirmOpen = false;
+        this.error = currentDecision.errorMessage ? '' : 'hub_upgrade_hard_block_title';
+        this.writeState = 'failed';
+      }
+      return false;
+    }
+    const path = '/api/v1/hub/update';
+    const client = this.root;
+    if (!client || !this.admits(snapshot, path)) return false;
+    if (client.operationBlocked(path)) { this.writeState = 'pending'; this.error = 'pending'; return false; }
+    this.readEpoch++;
+    const busyOwner = ++this.busySequence; this.savingOwner = busyOwner;
+    this.saving = true; this.writeState = 'saving'; this.error = ''; this.refreshFailed = false;
+    const clientGeneration = client.connectionGeneration(), clientScope = client.scope();
+    const body = buildHubUpdateApplyPayload(now, confirmClientCompat);
+    try {
+      const result = await client.repo().call(path, 'POST', body, operationId(), (): boolean => this.admits(snapshot, path) &&
+        client.owns(clientGeneration, clientScope), true);
+      this.readEpoch++;
+      if (this.savingOwner === busyOwner || (this.writeState === 'result_unknown' && this.visible && snapshot.page === this.page &&
+        snapshot.revision === this.revision && snapshot.selection === this.selectionKey())) {
+        this.writeState = 'done'; this.error = '';
+      }
+      if (this.admits(snapshot)) {
+        this.hubUpdate = result;
+        this.clientCompatConfirmOpen = false;
+      }
+      return true;
+    } catch (failure) {
+      if (this.admits(snapshot)) {
+        const conflictView = failure instanceof HttpFailure && failure.status === 409
+          ? parseHubUpdateConflictView(failure.rawBody)
+          : undefined;
+        if (conflictView) {
+          this.hubUpdate = conflictView;
+          const nextDecision = parseHubUpgradeDecision(conflictView);
+          if (nextDecision.requiresClientConfirmation) {
+            this.clientCompatConfirmNow = now;
+            this.clientCompatConfirmOpen = true;
+            this.error = '';
+            this.writeState = '';
+          } else if (nextDecision.hardBlocked) {
+            this.clientCompatConfirmOpen = false;
+            this.error = nextDecision.errorMessage ? '' : 'hub_upgrade_hard_block_title';
+            this.writeState = 'failed';
+          } else {
+            this.clientCompatConfirmOpen = false;
+            this.error = 'request_updated';
+            this.writeState = 'failed';
+          }
+        } else {
+          this.error = errorCode(failure as Error);
+          this.writeState = ['pending', 'result_unknown'].includes(this.error) ? this.error : 'failed';
+          this.unsupported = this.error === 'unsupported';
+        }
+      }
+      return false;
+    } finally { if (this.savingOwner === busyOwner) this.saving = false; }
+  }
+
+  async confirmClientCompatUpdate(snapshot: AdminSnapshot): Promise<boolean> {
+    const decision = this.hubUpgradeDecision();
+    if (decision.hardBlocked || !decision.requiresClientConfirmation) {
+      this.clientCompatConfirmOpen = false;
+      return false;
+    }
+    return this.applyHubUpdate(snapshot, this.clientCompatConfirmNow, decision.confirmToken);
   }
 
   async setHubUpdateSetting(snapshot: AdminSnapshot, key: 'auto' | 'auto_update_nodes', enabled: boolean): Promise<boolean> {

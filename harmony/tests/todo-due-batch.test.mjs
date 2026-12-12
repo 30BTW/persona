@@ -765,7 +765,7 @@ test('TodoWorkspacePage wires due group order, overdue danger tint, undated foot
   // Group selector order: hub (optional), status, due (optional), direction, project, thread
   assert.match(
     page,
-    /groupKeys\(\): string\[\] \{[\s\S]*if \(this\.workspace\.hubCounts && this\.model\.todosV2 !== false\) keys\.push\('hub'\);[\s\S]*keys\.push\('status'\);[\s\S]*if \(this\.workspace\.hasDueBuckets\(\)\) keys\.push\('due'\);[\s\S]*keys\.push\('direction', 'project', 'thread'\);/
+    /groupKeys\(\): string\[\] \{[\s\S]*if \(this\.workspace\.hubCounts\) keys\.push\('hub'\);[\s\S]*keys\.push\('status'\);[\s\S]*if \(this\.workspace\.hasDueBuckets\(\)\) keys\.push\('due'\);[\s\S]*keys\.push\('direction', 'project', 'thread'\);/
   );
 
   // Overdue header title + count tinted with Colors.danger
