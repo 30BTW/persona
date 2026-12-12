@@ -1479,15 +1479,20 @@ A daily routine with facts also groups irreversible task decisions that have wai
 ## Confirmed handoffs between active to-dos
 
 The supervisor of a stopped to-do can ask an Agent on another open supervised to-do to check a candidate. Use
-`agent_send` with `handoff` naming both to-dos, the full candidate commit, the requested check and a deadline. This
-uses the existing Agent session. A node acknowledgement, including acceptance into its queue, records the wait on
-the originating to-do. A refused send or one with an unknown outcome leaves its state unchanged.
+`agent_send` with `handoff` naming both to-dos, the evidence gate, the requested check and a deadline. A code stage
+names the full candidate commit in `head`; a research, proposal, docs, review or configuration stage names a
+verifiable `artifact_ref` (a PR, issue or document URL, or an artifact path). At least one of `head` and
+`artifact_ref` is required. The optional `stage`, `summary`, `deliverables` and `open_risks` fields carry the
+structured contract, which is persisted with the accepted handoff and injected into the receiving Agent's message as
+a `<todo-handoff>` block beside the caller's unchanged text. This uses the existing Agent session. A node
+acknowledgement, including acceptance into its queue, records the wait on the originating to-do. A refused send or one
+with an unknown outcome leaves its state unchanged.
 
 The originating to-do shows the receiving task, requested check and deadline in Waiting. The receiving Agent gets a
-receipt ID in the message. It uses `report_to_supervisor` with `handoff_receipt`, the head it checked and its evidence.
-A receipt from the bound Agent must match the active handoff ID, originating to-do, commit and check. Only that
-originating to-do returns to its supervisor for review. The result and the return to review are stored together.
-The supervision sweep recovers a result that has yet to be delivered after a restart.
+receipt ID in the message. It uses `report_to_supervisor` with `handoff_receipt`, the `head` or `artifact_ref` it
+checked and its evidence. A receipt from the bound Agent must match the active handoff ID, originating to-do, the same
+evidence and the check. Only that originating to-do returns to its supervisor for review. The result and the return to
+review are stored together. The supervision sweep recovers a result that has yet to be delivered after a restart.
 
 A failed check, a cancelled receiving to-do or a missed deadline returns the originating to-do to its supervisor
 with the reason. A receiving Agent stopping by itself leaves the wait in place. New work and later reviews of the
@@ -3229,9 +3234,11 @@ When a coding Agent cannot continue a to-do on its current provider or launcher 
 
 - **Inputs and auditability (no model call)**: assembled deterministically from the to-do brief (with exact `brief_revision`), the initial task prompt (preserved from to-do notes or the predecessor's opening user turn under a dedicated high rune budget, with explicit truncation notices and recovery hints if capped), effective recorded decisions, bounded predecessor transcript (`session.items`, anchored to `source_ranges`), and a scoped Git workspace snapshot (`git.review` against `HEAD`, labeled with `diff_ref`). Unreadable or truncated sources are labeled explicitly in `missing_sources`. Regeneration creates a new handoff record with `supersedes_id` pointing to the prior artifact while preserving earlier artifacts for audit.
 - **Structured handoff (#26447)**: a change of model or role on the same launcher uses the same artifact and approval checks. New artifacts preserve source and target model and role as optional `source_model`, `source_tier`, `target_model`, and `target_tier`. The budget is at most 16,000 estimated tokens and uses the smallest known destination model or launcher window when it is lower. It reserves space for the replacement task prompt and context. `budget` reports `limit_tokens`, `reserved_tokens`, `kept_tokens`, and the observed `omitted_items` count. The summary keeps the initial request, recent turns including interrupted output, and recent command exit codes and output tails of up to 2,000 characters. It filters reasoning blocks and encoded payloads from the summary.
+- **Anti-decay same-profile refresh**: `task_plan` with `continues` and `continues_why` builds the same artifact even when the machine, launcher, Agent, model and role are unchanged. Its strategy is `same_profile_refresh`, and the summary carries the continuation reason plus the predecessor evidence, decisions, workspace diff and missing sources. The replacement prompt already carries the current criteria, so the snapshot does not repeat them; out-of-bounds areas are not in that prompt and stay in the handoff. This is not a provider switch: the existing unresolved-approval, readonly-role, permission and workspace-quiescence gates still decide whether it may start. A continuation with no predecessor builds no handoff.
 - **Source lookup**: new artifacts have up to 20 `source_ranges`, including the scanned transcript range and references to omitted items. Omitted ranges have `omitted: true` and inclusive `from_seq` and `to_seq` bounds. A recorded `history` binds those offsets to the source generation. Read the bounds through `GET /api/v1/sessions/{mid}/{sid}/items?from_seq={from_seq}&through_seq={to_seq}` and verify the returned generation when present. An earlier page outside the scan has an unknown item count. The receiver can use the machine and session references to inspect the live history when authorized.
 - **Commit before stopping**: the owner command and plan continuation commit the snapshot before asking the
-  predecessor to stop. They recheck the predecessor, brief and permissions before the stop. The shared task launch
+  predecessor to stop. They recheck the predecessor and brief before the stop, and the permission ceiling when the
+  target is a provider switch; a same-profile refresh keeps the plan's existing permission gates. The shared task launch
   uses the saved snapshot and its identity for the first launch. A failed snapshot write leaves the predecessor running.
 - **Prompt order and delivery tracking**: the exact persisted `summary` text precedes the replacement Agent's task prompt as a context block. A capable fresh thread can import the block as a native history item and leave its identifier in the first prompt. An unsupported import retains the inline summary. An unconfirmed import or launch remains `unknown` for reconciliation and is never automatically replayed. A confirmed launch records `accepted`, `target_session`, and `delivered_at`. A definite startup refusal records `rejected` and preserves recoverable task state.
 - **Idempotency and concurrency**: `(todo_id, operation_id)` is unique and combined with the per-to-do single-flight start claim so retrying the same operation or racing two requests cannot start two active workers or inject context twice.

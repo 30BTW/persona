@@ -15,10 +15,11 @@ import (
 
 // A handoff keeps the exact context a continuation carries and the outcome of its launch.
 const (
-	handoffStrategyFreshFull        = "fresh_full_summary"
-	handoffStrategyOriginalRerun    = "rerun_original_request"
-	handoffGeneratorDeterministicV1 = "deterministic_v1"
-	handoffGeneratorDeterministicV2 = "deterministic_v2"
+	handoffStrategyFreshFull          = "fresh_full_summary"
+	handoffStrategyOriginalRerun      = "rerun_original_request"
+	handoffStrategySameProfileRefresh = "same_profile_refresh"
+	handoffGeneratorDeterministicV1   = "deterministic_v1"
+	handoffGeneratorDeterministicV2   = "deterministic_v2"
 
 	handoffDeliveryPending  = "pending"
 	handoffDeliveryAccepted = "accepted"

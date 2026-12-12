@@ -222,7 +222,7 @@ func (s *Service) executeOwnerTodoHandoff(ctx context.Context, todoID string, re
 	if task.Brief != nil {
 		task.DoneWhen = task.Brief.Criteria
 	}
-	snapshot := s.continuationSnapshot(ctx, todo, plan.pred, *task, plan.targetLauncher, plan.targetAgent)
+	snapshot := s.continuationSnapshot(ctx, todo, plan.pred, *task, plan.targetLauncher, plan.targetAgent, task.HandoffOperationID, false)
 	if req.Preview {
 		return &snapshot, http.StatusOK, "", nil
 	}
@@ -340,7 +340,7 @@ func continuationBlockerCode(err error, fallback string) string {
 	return fallback
 }
 
-func (s *Service) continuationSnapshot(ctx context.Context, todo Todo, pred todoPredecessorInfo, task PlanTask, launcher, agent string) TodoContextHandoff {
+func (s *Service) continuationSnapshot(ctx context.Context, todo Todo, pred todoPredecessorInfo, task PlanTask, launcher, agent, operationID string, refresh bool) TodoContextHandoff {
 	var supersedes assistantwire.TodoHandoffID
 	if prev := s.latestTodoContextHandoff(ctx, todo.ID); prev != nil {
 		supersedes = prev.ID
@@ -358,10 +358,10 @@ func (s *Service) continuationSnapshot(ctx context.Context, todo Todo, pred todo
 		}
 	}
 	return s.buildTodoContextHandoff(ctx, todoHandoffBuildInput{
-		todo: todo, source: pred, brief: task.Brief, operationID: task.HandoffOperationID, supersedesID: supersedes,
+		todo: todo, source: pred, brief: task.Brief, operationID: operationID, supersedesID: supersedes,
 		targetMachine: task.Machine, targetLauncher: launcher, targetAgent: agent, targetCwd: taskRunDir(task),
 		targetModel: targetModel, targetTier: targetTier, prompt: task.Prompt, context: targetContext,
-		rerun: task.freshRerun,
+		continuesWhy: task.ContinuesWhy, rerun: task.freshRerun, refresh: refresh,
 	})
 }
 
@@ -389,18 +389,32 @@ func (s *Service) prepareContinuationHandoff(ctx context.Context, task *PlanTask
 		model = cmp.Or(resolved.EffectiveModel(), model)
 		tier = cmp.Or(resolved.Preset, tier)
 	}
-	if task.HandoffOperationID == "" {
-		if !s.classifyContinuationSwitch(ctx, pred, task.Machine, launcher, agent, model, tier).any() {
-			return nil, nil
+	opID, refresh := task.HandoffOperationID, false
+	if opID == "" {
+		if s.classifyContinuationSwitch(ctx, pred, task.Machine, launcher, agent, model, tier).any() {
+			task.HandoffOperationID = "op_" + randomHex(12)
+			opID = task.HandoffOperationID
+		} else {
+			// Same machine, launcher, Agent, model and role: a clean session still loses the predecessor's
+			// decisions, diff and gaps, so an explicit continuation refreshes its context instead of silently
+			// dropping the handoff. It is not a provider switch: the existing approval, readonly-role and
+			// permission gates are unchanged.
+			refresh = true
+			opID = "op_" + randomHex(12)
 		}
-		task.HandoffOperationID = "op_" + randomHex(12)
 	}
 	// An older waiting plan may omit a permission. Bind it to the predecessor before
 	// the launcher's defaults can fill it, and keep an explicitly read-only plan read-only.
 	task.Permission = cmp.Or(task.Permission, pred.permission(), "default")
 	task.Readonly = task.Readonly || task.Permission == "plan"
 	task.preservePermission = true
-	snapshot := s.continuationSnapshot(ctx, todo, pred, *task, launcher, agent)
+	if refresh && task.HandoffID != "" {
+		// A retried refresh reuses the artifact built against the same predecessor.
+		if saved, err := s.getTodoContextHandoff(ctx, task.HandoffID); err == nil && saved != nil && saved.TodoID.String() == todo.ID {
+			return saved, nil
+		}
+	}
+	snapshot := s.continuationSnapshot(ctx, todo, pred, *task, launcher, agent, opID, refresh)
 	saved, _, err := s.persistTodoContextHandoff(ctx, snapshot)
 	if err != nil {
 		return nil, err
@@ -465,6 +479,12 @@ func (s *Service) recheckContinuationSnapshot(ctx context.Context, task *PlanTas
 	// The predecessor can change modes while the transcript and workspace are read.
 	if live, ok := s.session(ctx, snapshot.SourceMachine.String(), snapshot.SourceSession.String()); ok && live.PermissionMode != "" {
 		pred.session, pred.hasSess = live, true
+	}
+	if snapshot.Strategy == handoffStrategySameProfileRefresh {
+		// A same-profile refresh only carries context from the predecessor to a clean session. It is not a provider
+		// switch, so the plan's own gates (explicit permission for escalation, owner Start for a writable
+		// continuation, readonly roles and unresolved approvals checked before the plan start) stay in force.
+		return todo, nil
 	}
 	return todo, s.checkContinuationPermission(ctx, todo, pred, task.Machine, task.Permission, task.Readonly, task.ReadonlyOwnerApproved || ownerStarts(ctx))
 }

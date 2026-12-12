@@ -270,7 +270,8 @@ func (s *Service) checkContinuationScope(t *PlanTask) error {
 		return nil
 	}
 	current, ok := s.briefOfTodo(t.Continues)
-	if t.freshRerun && !ok && t.Brief == nil {
+	if !ok && t.Brief == nil {
+		// A legacy direct caller with neither a saved brief nor one in the task has no scope revision to compare.
 		return nil
 	}
 	if !ok || t.Brief == nil || current.ID != t.Brief.ID || !current.scopeRevision().Equal(t.Brief.scopeRevision()) {

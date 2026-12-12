@@ -907,8 +907,14 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 		}
 		if handoff != nil {
-			wire, _ := json.Marshal(taskHandoffReceipt{TodoID: handoff.origin, ID: handoff.ID, Head: handoff.Head, Check: handoff.Target.Check})
-			text = prompts.RenderTodoHandoff(prompts.TodoHandoff{Text: text, ReceiptJSON: string(wire), Until: handoff.until.Format(time.RFC3339)})
+			wire, _ := json.Marshal(taskHandoffReceipt{
+				TodoID: handoff.origin, ID: handoff.ID, Head: handoff.Head, ArtifactRef: handoff.ArtifactRef, Check: handoff.Target.Check,
+			})
+			text = prompts.RenderTodoHandoff(prompts.TodoHandoff{
+				Text: text, ReceiptJSON: string(wire), Until: handoff.until.Format(time.RFC3339),
+				Stage: handoff.Stage, ArtifactRef: handoff.ArtifactRef, Summary: handoff.Summary,
+				Deliverables: handoff.Deliverables, OpenRisks: handoff.OpenRisks,
+			})
 		}
 		// The user's attachments, copied to the agent's computer when it is another one: the text ends with them, the
 		// pictures in the <attached_images> block a picture sent straight to the agent ends with (#2437).

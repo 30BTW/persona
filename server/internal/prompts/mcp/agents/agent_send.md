@@ -14,15 +14,13 @@
   },
   "additionalProperties": false
 }
-```{{else}}Send the request; busy Agents may queue it. Resume stopped Agents with resume and resume_why; owner/exit stops need owner Resume. Give task unless it has your open task. For new work with part_of or after, use task_plan or todo_create. Full contexts compact first. Unused branches start on first send. /exit or /quit stops and keeps the tab. Only the owner closes other chats' Agents.
+```{{else}}Send the request; busy Agents may queue it. Give task for new work with done_when unless it has your open task; for part_of or after use task_plan. Omit task for replies; same-feature follow-ups use this Agent. Failed sends create no task.
 
-For dialog_open, retry with dismiss_notice only when Enter alone closes the notice. For permissions and pickers, tell the user or use interaction_answer.
+dialog_open: retry with dismiss_notice only when Enter alone closes it; permissions/pickers: tell the user or use interaction_answer.
 
-Give task for new work, with done_when in text. Your task keeps its title and updates criteria; a changed scope restarts user_check. Other titles or owners are refused. Failed sends create no task. Omit task for replies; blank fields are omitted. Same-feature follow-ups use this Agent, not a new task.
+Resume stopped Agents with resume and resume_why (owner/exit stops need the owner). For `handoff`, give a commit `head` or an `artifact_ref` for a non-code stage, optionally with `stage`, `summary`, `deliverables`, `open_risks`; at least one of the two is required and the receiver confirms it. A node ack starts the result wait. Give `todo_id` with resume to return a stopped Agent to its own to-do.
 
-Use `handoff` for your stopped to-do. A node ack starts its result wait. Resume a stopped Agent onto its own to-do with `todo_id` (never `task`); a done to-do reopens after owner confirmation.
-
-`wait_seconds` observes up to 50s after dispatch, inline JSON: `completed` (this input's `reply`), `question` (pending `interaction_id`), `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, known input/session ids. It never answers questions, accepts tasks, resends or cancels. `task_review` supervision applies. Older nodes time out, never an unrelated reply.{{template "shared/mcp_language" .}}
+`wait_seconds` only observes one dispatch up to 50s; it never answers, resends or cancels. Details: persona-work references.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -73,12 +71,17 @@ Use `handoff` for your stopped to-do. A node ack starts its result wait. Resume 
     },
     "handoff": {
       "type": "object",
-      "required": ["todo_id", "receiving_todo_id", "head", "check", "until"],
+      "required": ["todo_id", "receiving_todo_id", "check", "until"],
       "additionalProperties": false,
       "properties": {
         "todo_id": { "type": "string" },
         "receiving_todo_id": { "type": "string" },
         "head": { "type": "string", "description": "Full candidate commit ID" },
+        "artifact_ref": { "type": "string", "description": "http(s) URL or path to the verified artifact; use for non-code stages instead of head" },
+        "stage": { "type": "string", "description": "research, proposal, docs, review, configuration, ..." },
+        "summary": { "type": "string", "description": "what the gate covers, briefly" },
+        "deliverables": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
+        "open_risks": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
         "check": { "type": "string" },
         "until": { "type": "string", "description": "Duration or RFC 3339 deadline" }
       }

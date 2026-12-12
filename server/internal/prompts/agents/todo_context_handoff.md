@@ -16,6 +16,9 @@ You are continuing existing to-do {{ctx .TodoID}} ({{ctx .TodoTitle}}) {{if .Bud
 {{- if .BriefRevision}}
 - Brief revision: {{ctx .BriefRevision}}
 {{- end}}
+{{- if .ContinuationReason}}
+- Continuation reason: {{ctx .ContinuationReason}}
+{{- end}}
 Verify the actual workspace before editing: when this deterministic summary conflicts with the workspace, the workspace wins. Do not assume unrecorded approvals were granted.
 {{- if .KnownFailure}}
 

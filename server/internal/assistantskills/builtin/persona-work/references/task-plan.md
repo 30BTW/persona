@@ -59,11 +59,17 @@ When the matter is unclear, call `task_plan` with the proposed tasks and `previe
 
 - Use separate tasks for independent deliverables. For overlap or scope changes with a live Agent, use `task_scope`, then `agent_send` (this restarts `user_check`).
 - `distinct_from` (new tasks only) explains each conflicting open to-do (`todo_id` plus a nonblank `reason`, kept in the brief). It needs separate scope or independent validation; "not deployed yet" or new requirements do not count.
-- `continues` takes the original to-do id and needs `continues_why` (one-line replacement reason). It reuses the to-do and brief, stops prior Agents and reopens a closed to-do. After a scope change pass the exact `task_scope` `scope_revision`. Use `task_retry` for failed starts.
+- `continues` takes the original to-do id and needs `continues_why` (one-line replacement reason). It reuses the to-do and brief, stops prior Agents and reopens a closed to-do. After a scope change pass the exact `task_scope` `scope_revision`. Use `task_retry` for failed starts. Every continuation with a predecessor gets a `TodoContextHandoff` automatically; a same-machine, same-role, same-model replacement is still an anti-decay refresh, not a no-op, so do not skip `continues` just because the configuration is unchanged.
 - Use `todo_id` for an open or failed-start task this conversation opened or supervises and that has no live Agent. It must equal `continues` when both are set. Pass `todo_id` with a saved backend or container `operation_id`. Preserve the existing task relationship after a scope or ownership refusal.
 {{if .PersonalTodos}}- For an owner-requested handoff from the personal checklist, call `personal_todo_delegate(id)` and check the returned `task_id` before planning on it. The checklist item keeps its own completion status.
 {{end}}- `part_of` names the parent request. For a legacy personal item, set it to the original to-do ID and leave that item open for owner review. `after` lists prerequisite pieces of the request.
 - `inbox_item`: an Inbox id, or `none` to skip. Omitted, a strong match is inferred outside continuations. It never files or replies.
+
+## Handoff primitives
+
+- **Stage-gated handoff** (`agent_send.handoff`) parks the origin at one verifiable gate. A code stage gives the commit `head`; a research, proposal, docs, review or configuration stage gives an `artifact_ref` (PR, issue, document URL or artifact path). Add `check`, `until`, and optionally `stage`, `summary`, `deliverables` and `open_risks`. The receiver confirms the same evidence and its result returns the origin to review. Use it for an independent review or acceptance of one bounded result.
+- **Anti-decay continuation** (`task_plan` with `continues` and `continues_why`) stops the predecessor and starts a clean session on the same to-do with an injected `TodoContextHandoff` carrying decisions, transcript evidence, the workspace diff and missing sources, even when machine, launcher, Agent, model and role are unchanged. Use it for context decay, a stall, a usage limit, or an engine or role change, not for a parallel part of the work.
+- **One-way transfer** (`agent_transfer`, or a downstream task with `after`) moves supervision or ownership permanently and has no return gate. Use it when the work leaves this supervisor or starts an independent downstream stage; its result does not flow back to the origin.
 
 ## Workspaces
 

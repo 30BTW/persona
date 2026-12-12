@@ -35,9 +35,11 @@ type todoHandoffBuildInput struct {
 	targetCwd      string
 	prompt         string
 	context        string
+	continuesWhy   string
 	operationID    string
 	supersedesID   assistantwire.TodoHandoffID
 	rerun          bool
+	refresh        bool
 }
 
 func handoffBriefRevision(brief *TaskBrief) string {
@@ -80,10 +82,21 @@ func (s *Service) buildTodoContextHandoff(ctx context.Context, in todoHandoffBui
 		h.SourceRanges, h.MissingSources = []HandoffSourceRange{}, []HandoffGap{}
 		return h
 	}
+	if in.refresh {
+		h.Strategy = handoffStrategySameProfileRefresh
+	}
 	data := todohandoff.NewPrompt(h, in.todo.Title, in.source.session.TurnError)
+	data.ContinuationReason = clip(oneLine(in.continuesWhy), 300)
 	goal := in.todo.Title
 	if brief := in.brief; brief != nil {
-		goal, data.Criteria, data.OutOfBounds = brief.Goal, brief.Criteria, brief.OutOfBounds
+		goal = brief.Goal
+		data.OutOfBounds = brief.OutOfBounds
+		if !in.refresh {
+			// A same-profile refresh keeps the same to-do and brief, and the target task prompt already carries
+			// the current criteria, so repeating them here would duplicate the contract. Bounds are not in that
+			// prompt, so they stay in the handoff.
+			data.Criteria = brief.Criteria
+		}
 		if brief.Request != nil {
 			data.Request = strings.TrimSpace(brief.Request.Text)
 		}
