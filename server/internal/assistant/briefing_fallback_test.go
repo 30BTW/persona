@@ -369,8 +369,9 @@ func TestBriefFallbackFeishuRetryUsesStableCardAndFailedTurn(t *testing.T) {
 }
 
 // briefRetryRun drives one first failed turn and one automatic retry on a fake node. With succeedRetry, the retry has a
-// normal model answer; otherwise it fails too. The fake Feishu and notification captures prove what the owner would get.
-func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefFallbackPosts, proto.Session, []schedule.ScheduleRun) {
+// normal model answer; otherwise it fails too. The fake Feishu and notification captures prove what the owner would get;
+// the last two results are the occurrence's first run and its retry.
+func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefFallbackPosts, proto.Session, *schedule.ScheduleRun, *schedule.ScheduleRun) {
 	t.Helper()
 	needsBriefingModule(t)
 	f := newFakeHub().withMachine()
@@ -388,7 +389,7 @@ func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefF
 	turnSent := make(chan int, 2)
 	watching := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
 	sends := 0
-	f.onAssistantSend = func(f *fakeHub, _ map[string]any) {
+	f.onAssistantSend = func(f *fakeHub, p map[string]any) {
 		for i := range f.sessions["server"] {
 			if f.sessions["server"][i].SessionID == "s1" {
 				f.sessions["server"][i].Status, f.sessions["server"][i].State = proto.StatusWorking, proto.StateWorking
@@ -396,6 +397,10 @@ func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefF
 			}
 		}
 		sends++
+		// The node keeps the text as the hub sent it: its source block carries the run's ID, which settles the turn.
+		text, _ := p["text"].(string)
+		f.items = []proto.Item{{ID: fmt.Sprintf("u%d", sends), Role: "user", Kind: proto.KindText, Text: text},
+			{ID: fmt.Sprintf("a%d", sends), Role: "assistant", Kind: proto.KindText, Text: "API Error: 529 quota unavailable"}}
 		turnSent <- sends
 	}
 	if f.nodes == nil {
@@ -440,11 +445,10 @@ func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefF
 			case <-time.After(5 * time.Second):
 				return
 			}
-			if step == 2 && succeedRetry {
-				f.setItems(proto.Item{ID: "u2", Role: "user", Kind: proto.KindText, Text: "⏰ Morning briefing"},
-					proto.Item{ID: "a2", Role: "assistant", Kind: proto.KindText, Text: briefSummary})
-			}
 			f.mu.Lock()
+			if step == 2 && succeedRetry { // the retry's prompt as sent, its answer and the turn's end
+				f.items = []proto.Item{f.items[0], {ID: "a2", Role: "assistant", Kind: proto.KindText, Text: briefSummary}, {ID: "e2", Role: "assistant", Kind: "turn_duration"}}
+			}
 			for i := range f.sessions["server"] {
 				if f.sessions["server"][i].SessionID == "s1" {
 					f.sessions["server"][i].Status, f.sessions["server"][i].State = proto.StatusIdle, proto.StateIdle
@@ -481,32 +485,25 @@ func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefF
 		}
 		return false
 	})
-	sc := s.schedule().LoadSchedule(context.Background())
-	sc.Mu.Lock()
-	runs := append([]schedule.ScheduleRun(nil), sc.Runs...)
-	sc.Mu.Unlock()
-	return s, f, capture, sess, runs
+	var first, retry *schedule.ScheduleRun
+	for _, r := range waitRuns(t, s, 2) {
+		if r.RefID == "morning" && r.Retried {
+			retry = &r
+		} else if r.RefID == "morning" {
+			first = &r
+		}
+	}
+	return s, f, capture, sess, first, retry
 }
 
 func TestBriefingFailureFallbackIsNotRepeatedByAutomaticRetry(t *testing.T) {
 	needsLarkLayer(t)
-	_, f, capture, _, runs := briefRetryRun(t, false)
+	_, f, capture, _, first, retry := briefRetryRun(t, false)
 	if got := len(capture.list()); got != 1 {
 		t.Fatalf("failed first turn plus failed retry posted %d fallbacks, want one", got)
 	}
 	if got := len(f.pushed()); got != 1 {
 		t.Fatalf("failed first turn plus failed retry pushed %d notifications, want one: %+v", got, f.pushed())
-	}
-	var first, retry *schedule.ScheduleRun
-	for i := range runs {
-		if runs[i].RefID != "morning" {
-			continue
-		}
-		if runs[i].Retried {
-			retry = &runs[i]
-		} else {
-			first = &runs[i]
-		}
 	}
 	if first == nil || retry == nil || first.Status != schedule.RunFailed || retry.Status != schedule.RunFailed || !retry.Due.Equal(first.Due) {
 		t.Fatalf("retry did not preserve the scheduled occurrence: first %+v, retry %+v", first, retry)
@@ -523,7 +520,7 @@ func TestBriefingFailureFallbackIsNotRepeatedByAutomaticRetry(t *testing.T) {
 
 func TestBriefingRetrySuccessSendsNormalCardWithoutRetractingFallback(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, capture, sess, runs := briefRetryRun(t, true)
+	s, f, capture, sess, first, retry := briefRetryRun(t, true)
 	if got := len(f.pushed()); got != 1 {
 		t.Fatalf("the one fallback notification was duplicated or retracted: %+v", f.pushed())
 	}
@@ -535,17 +532,6 @@ func TestBriefingRetrySuccessSendsNormalCardWithoutRetractingFallback(t *testing
 	header := i18n.T(i18n.ZhHans, "assistant-briefing.fallback_header")
 	if !strings.Contains(cards[0], header) || strings.Contains(cards[1], header) || !strings.Contains(cards[1], briefSummary) {
 		t.Fatalf("successful retry did not send the ordinary card: %q", cards)
-	}
-	var first, retry *schedule.ScheduleRun
-	for i := range runs {
-		if runs[i].RefID != "morning" {
-			continue
-		}
-		if runs[i].Retried {
-			retry = &runs[i]
-		} else {
-			first = &runs[i]
-		}
 	}
 	if first == nil || retry == nil || first.Status != schedule.RunFailed || retry.Status != schedule.RunOK || !retry.Due.Equal(first.Due) {
 		t.Fatalf("successful retry lost its occurrence identity: first %+v, retry %+v", first, retry)

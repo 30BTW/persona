@@ -109,22 +109,28 @@ func TestMessageSourcesScheduledPaths(t *testing.T) {
 			s := newStorelessService(t, f)
 			task := schedule.Task{ID: "scheduled-source", Title: "Inspection", Prompt: "Read the result.", Repeat: repeat, EveryMinutes: 30, Time: "09:00", At: time.Now(), Enabled: true}
 			setTasks(s, task)
-			if _, err := runNow(t, s, task.ID); err != nil {
-				t.Fatal(err)
+			ids := map[string]bool{} // each send also carries an ID of its own: the run it records
+			for i := range 3 {
+				if i == 2 { // A follow-up addressed to an existing conversation uses the same source.
+					task.SessionID, task.MachineID = "receiver", "server"
+					setTasks(s, task)
+				}
+				if _, err := runNow(t, s, task.ID); err != nil {
+					t.Fatal(err)
+				}
+				want := schedule.TaskMessageSource(task)
+				sent, _ := f.lastSend(t)["message_source"].(map[string]any)
+				want.ScheduleRunID, _ = sent["schedule_run_id"].(string)
+				assertSentSource(t, f, want)
+				ids[want.ScheduleRunID] = true
 			}
-			assertSentSource(t, f, schedule.TaskMessageSource(task))
-			if _, err := runNow(t, s, task.ID); err != nil {
-				t.Fatal(err)
+			n := len(ids)
+			for _, r := range waitRuns(t, s, 3) {
+				delete(ids, r.ID)
 			}
-			assertSentSource(t, f, schedule.TaskMessageSource(task))
-			// A follow-up addressed to an existing conversation uses the same source.
-			task.SessionID, task.MachineID = "receiver", "server"
-			setTasks(s, task)
-			if _, err := runNow(t, s, task.ID); err != nil {
-				t.Fatal(err)
+			if n != 3 || len(ids) > 0 {
+				t.Fatalf("want three different run IDs, each a recorded run's: %d different, %v not recorded", n, ids)
 			}
-			assertSentSource(t, f, schedule.TaskMessageSource(task))
-			waitRuns(t, s, 3)
 		})
 	}
 }

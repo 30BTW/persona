@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -178,11 +179,16 @@ func TestARunInProgressDoesNotShowTheLastRunsFailure(t *testing.T) {
 				t.Errorf("list_followups pairs this run with the earlier failure: %s", desc)
 			}
 
-			// Recorded (sent): the views show this run, with its own outcome.
+			// Recorded (sent): the snapshot shows this run with its receipt; the apps get it as in progress (its phase and
+			// start, no outcome until one is confirmed, #30279), and nothing of the 11-15 run.
 			after, _ := snapshotShown(t, h, loc, begin)
 			checkRecorded(t, after, begin)
-			recorded, _ := appShown(t, h, "GET /api/v1/assistant/tasks once recorded")
-			checkRecorded(t, recorded, begin)
+			recorded, fields := appShown(t, h, "GET /api/v1/assistant/tasks once recorded")
+			phase, _ := fields["last_phase"].(string)
+			at, _ := fields["last_phase_at"].(string)
+			if phaseAt, err := time.Parse(time.RFC3339Nano, at); err != nil || phaseAt.Before(begin) || !assistantwire.ScheduleRunPhase(phase).Unresolved() || recorded != (lastRunShown{view: recorded.view}) {
+				t.Errorf("once recorded, the apps get this run in progress and nothing of the 11-15 run: %v", fields)
+			}
 		})
 	}
 }
