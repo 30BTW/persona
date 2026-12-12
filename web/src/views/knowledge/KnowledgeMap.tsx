@@ -4,16 +4,17 @@
 // (trackpad, Safari gestures, two fingers), drag or scroll to pan; a tap selects, a double tap or the round toggle opens
 // and closes, and the node opened or closed stays where it is on screen. A zoom only resizes the drawing: the layout and
 // the nodes are kept until the map or its folding changes.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, enc, errorText, isAbort } from "../../lib/api";
 import { BASE } from "../../lib/base";
 import { type KBDetail, type KBDetailResponse, type KBEntry, type KBList } from "../../lib/kb";
 import { pointDay, pointSources, pointWarns, POINT_KINDS, pointKindLabel } from "../../lib/kb-points";
-import { buildProjectMap, buildTopicMap, layout, links, moved, pointsUnder, walk, type Box, type Layout, type MapNode, type Placed, type SummaryItem, type TopicData } from "../../lib/kb-map";
-import { buildTreeMap, canMove, nodeId, type Verdict } from "../../lib/kb-tree";
+import { buildProjectMap, buildTopicMap, buildTopicTreeMap, layout, links, moved, pointsUnder, walk, type Box, type Layout, type MapNode, type Placed, type SummaryItem, type TopicData } from "../../lib/kb-map";
+import { buildTreeMap, canMove, nodeId, SUGGESTED_DEPTH, type Verdict } from "../../lib/kb-tree";
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
+import { kbTopicTree, subscribeKbTopicTree } from "../../lib/labs-kb-topic-tree-store";
 import { Button, cx, IconButton, Menu, PageLoading } from "../../ui/atoms";
 import { type MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
@@ -118,8 +119,8 @@ type View = "topics" | "projects" | "tree";
 type Load = { root: MapNode; failed: number; empty: boolean; off: boolean } | { error: string } | null;
 
 /** Every entry of a kind with its detail (a failed detail still gives the entry; `failed` counts them). */
-async function entries(kind: string, signal: AbortSignal): Promise<{ list: KBEntry[]; details: Map<string, KBDetail>; failed: number }> {
-  const list = (await api<KBList>(`/kb/${kind}`, { signal })).items ?? [];
+async function entries(kind: string, signal: AbortSignal, query = ""): Promise<{ list: KBEntry[]; details: Map<string, KBDetail>; failed: number }> {
+  const list = (await api<KBList>(`/kb/${kind}${query}`, { signal })).items ?? [];
   const got = await Promise.allSettled(list.map((e) => api<KBDetailResponse>(`/kb/${kind}/${enc(e.id)}`, { signal })));
   const details = new Map<string, KBDetail>();
   let failed = 0;
@@ -130,6 +131,9 @@ async function entries(kind: string, signal: AbortSignal): Promise<{ list: KBEnt
 /** A view's map: read from scratch when the view or `reload` changes (Loading, then the map or the error), and quietly on
  *  `refresh()`: what is drawn stays while it reads, and a drawn map stays when that read fails. */
 function useMapData(view: View, reload: number): [Load, () => void] {
+  // The topic tree (Labs, browser-local): on, the list is asked for the groups above its topics too
+  // (GET /kb/topics?groups=1) and drawn as a tree; off, the same read and flat map as before.
+  const tree = useSyncExternalStore(subscribeKbTopicTree, kbTopicTree, kbTopicTree);
   const [state, setState] = useState<Record<View, Load>>({ topics: null, projects: null, tree: null });
   const [refreshes, setRefreshes] = useState(0);
   const started = useRef("");
@@ -143,7 +147,7 @@ function useMapData(view: View, reload: number): [Load, () => void] {
       try {
         if (view === "topics") {
           const [{ list, details, failed }, setting] = await Promise.all([
-            entries("topics", ac.signal),
+            entries("topics", ac.signal, tree ? "?groups=1" : ""),
             // Only to say why the map is empty: a failed read is not the map's error.
             api<{ kb_topics?: boolean }>("/assistant", { signal: ac.signal }).catch((e): { kb_topics?: boolean } => {
               if (isAbort(e)) throw e;
@@ -151,7 +155,7 @@ function useMapData(view: View, reload: number): [Load, () => void] {
             }),
           ]);
           const data: TopicData[] = list.map((entry) => ({ entry, detail: details.get(entry.id) }));
-          setState((s) => ({ ...s, topics: { root: buildTopicMap(data), failed, empty: list.length === 0, off: setting.kb_topics === false } }));
+          setState((s) => ({ ...s, topics: { root: tree ? buildTopicTreeMap(data) : buildTopicMap(data), failed, empty: list.length === 0, off: setting.kb_topics === false } }));
         } else {
           const { list, details, failed } = await entries("projects", ac.signal);
           setState((s) => ({ ...s, projects: { root: buildProjectMap(list, details), failed, empty: list.length === 0, off: false } }));
@@ -163,7 +167,7 @@ function useMapData(view: View, reload: number): [Load, () => void] {
       }
     })();
     return () => ac.abort();
-  }, [view, reload, refreshes]);
+  }, [view, reload, refreshes, tree]);
   const refresh = useCallback(() => setRefreshes((x) => x + 1), []);
   return [state[view], refresh];
 }
@@ -944,10 +948,13 @@ function KindCounts({ points }: { points: MapNode[] }) {
 function TopicsRootPanel({ root, failed, onOpen }: { root: MapNode; failed: number; onOpen: (n: MapNode) => void }) {
   const points = pointsUnder(root);
   const sources = new Set(points.flatMap((p) => (p.point!.sources ?? []).map((s) => `${s.kind}/${s.id}`)));
+  // The topic tree has topics below the top level too: count every topic, not the branches.
+  let topics = 0;
+  walk(root, (n) => { if (n.open?.kind === "topics") topics++; });
   return (
     <div className="p-5">
       <h2 className="text-[18px] font-semibold text-ink">{t("knowledge-knowledgemap.topics_title")}</h2>
-      <Kpis items={[[root.kids.length, t("knowledge-knowledgemap.kpi_topics")], [points.length, t("knowledge-knowledgemap.kpi_points")], [sources.size, t("knowledge-knowledgemap.kpi_sources")]]} />
+      <Kpis items={[[topics, t("knowledge-knowledgemap.kpi_topics")], [points.length, t("knowledge-knowledgemap.kpi_points")], [sources.size, t("knowledge-knowledgemap.kpi_sources")]]} />
       <Callout title={t("knowledge-knowledgemap.topics_about_title")}>{t("knowledge-knowledgemap.topics_about")}</Callout>
       {failed > 0 && <p className="mb-3 text-[12px] text-orange">{t("knowledge-knowledgemap.failed", { count: failed })}</p>}
       <KindCounts points={points} />
@@ -967,6 +974,7 @@ function TopicPanel({ node, crumbs, onOpen }: { node: MapNode; crumbs: string[];
     <div className="p-5">
       <h2 className="text-[18px] font-semibold leading-snug text-ink">{node.title}</h2>
       <div className="mt-0.5 text-[12px] text-ink-3">{crumbs.join(" › ") || t("knowledge-knowledgemap.topic")}</div>
+      {node.deep && <p className="mt-1.5 text-label text-attention">{t("knowledge-knowledgemap.deep_hint", { levels: node.deep.levels, suggested: SUGGESTED_DEPTH })}</p>}
       {node.body && <div className="mt-3"><Callout title={t("knowledge-knowledgemap.topic_about")}>{node.body}</Callout></div>}
       <KindCounts points={points} />
       {node.open && <OpenButton open={node.open} />}

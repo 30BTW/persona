@@ -2847,6 +2847,19 @@ uniform timeline rail immediately and stops all background model calls with zero
 Older hubs that omit boolean `timeline_highlights` degrade to a read-only row with an update hint. Graduation or
 removal is tracked in #18813.
 
+**Topics inside topics** (`web/src/lib/labs-kb-topic-tree.ts`) is a browser-local trial, off by default: the choice
+lives in this browser's storage (`persona.labs.kb_topic_tree`, `web/src/lib/labs.ts`), as the sidebar's keep-place lab
+does, and another browser or device keeps its own. On, the knowledge map's Topics view reads the topic list with
+`?groups=1`, which adds the groups above the listed topics (a group is a topic with no points of its own; the plain
+list, which every other client reads, still holds only topics with points), and draws each topic under the topic named
+by its row's string `parent`, at any depth, with stable node ids (`buildTopicTreeMap` in `web/src/lib/kb-map.ts`); a
+missing parent or one that would close a cycle leaves the topic at the top, as in the project tree. A topic page draws
+its subtopics at every level instead of folding the third and deeper into the second. Past three levels, of topics or
+of subtopics, the map's panel and the topic page show the same light hint as the project tree (`SUGGESTED_DEPTH`);
+nothing is refused. Off, the map reads and draws what it did before and the topic page is unchanged; the topics, their
+parents and their points are kept. The mock hub's `MOCK_KB_TOPIC_TREE=1` (`scripts/mock/kb_topic_tree_mock.py`) has
+fictional nested topics, and `MOCK_KB_TOPICS_DIR=<topics dir>` reads a knowledge base's `topics/` directory instead.
+
 **Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
 It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
 explicit manager with `PUT /api/v1/assistant` and checks `expected_collaboration_roles` to avoid overwriting another

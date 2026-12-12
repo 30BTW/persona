@@ -12,6 +12,7 @@ import { ASSISTANT_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID, unseen
 import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
 import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
+import { KB_TOPIC_TREE_ID, kbTopicTreeLabsSource } from "../../lib/labs-kb-topic-tree";
 import { collaborationRolesLabsSource } from "../../lib/labs-collaboration-roles";
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
@@ -42,6 +43,7 @@ export interface LabsModule {
 const terminal = terminalLabsSource();
 const terminalLocalOutput = terminalLocalOutputLabsSource();
 const keepPlace = sidebarKeepPlaceLabsSource();
+const kbTopicTree = kbTopicTreeLabsSource();
 const codeProjects = codeProjectsLabsSource();
 const verifyDrawer = verifyDrawerLabsSource();
 const todoDetail = todoDetailLayoutLabsSource();
@@ -143,6 +145,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       {card(TERMINAL_LABS_ID, terminal, TERMINAL_LABS_FIELD)}
       {card(TERMINAL_LOCAL_OUTPUT_LABS_ID, terminalLocalOutput, TERMINAL_LOCAL_OUTPUT_FIELD)}
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} tocTitle={labTocTitle} /></div>
+      <div key={KB_TOPIC_TREE_ID} className="mb-6"><ConfigurationForm source={kbTopicTree} tocTitle={labTocTitle} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} tocTitle={labTocTitle} /></div>
       <div key={`${SIDEBAR_DERIVED_NAV_ID}:${manager}`} className="mb-6"><ConfigurationForm source={sidebarDerivedNavLabsSource(manager)} tocTitle={labTocTitle} /></div>
       <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} tocTitle={labTocTitle} /></div>

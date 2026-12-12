@@ -59,5 +59,6 @@
   "by_hierarchy": "By hierarchy",
   "by_tag": "By tag",
   "drop_top": "Drop here: top level",
-  "close": "Close"
+  "close": "Close",
+  "deep_hint": "{levels} levels deep. That works, but {suggested} levels or fewer are easier to read."
 }

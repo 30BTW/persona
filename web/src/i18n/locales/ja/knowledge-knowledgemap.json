@@ -56,5 +56,6 @@
   "by_hierarchy": "階層別",
   "by_tag": "タグ別",
   "drop_top": "ここにドロップ：最上位",
-  "close": "閉じる"
+  "close": "閉じる",
+  "deep_hint": "{levels} 階層です。このままでも使えますが、{suggested} 階層以内のほうが見やすくなります。"
 }

@@ -8,7 +8,7 @@
 import { t } from "../i18n";
 import { type KBDetail, type KBEntry } from "./kb";
 import { groupPoints, type PointGroup, type TopicPoint } from "./kb-points";
-import { type MilestoneState, type TreeEntry } from "./kb-tree";
+import { childrenOf, SUGGESTED_DEPTH, treeOf, type MilestoneState, type TreeEntry } from "./kb-tree";
 
 export type MapKind = "root" | "branch" | "group" | "project" | "section" | "text" | "link" | "day" | "topic" | "point" | "pnode";
 export type MapTone = "accent" | "green" | "orange";
@@ -59,6 +59,9 @@ export interface MapNode {
   icon?: SectionIcon;
   /** a topic: the entries its points name, to show sources by name */
   links?: KBEntry[];
+  /** the topic tree (Labs, kb_topic_tree): how deep a topic sits among topics, or a subtopic inside its topic, when
+   *  that is past SUGGESTED_DEPTH; the panel says so, the hub does not refuse it */
+  deep?: { levels: number };
 }
 
 export interface PersonaLine {
@@ -247,7 +250,8 @@ const LOOSE_SHOWN = 3;
 const OPEN_TOPICS = 6;
 
 export interface TopicData {
-  entry: KBEntry;
+  /** a topic row of `GET /kb/topics`; with the topic tree on, `parent` is the slug of the topic it sits under */
+  entry: KBEntry & { parent?: string };
   detail?: KBDetail;
 }
 
@@ -303,6 +307,78 @@ export function buildTopicMap(topics: TopicData[]): MapNode {
     weight[side] += topicSize(x) + 3;
   });
   return node(t("lib-kb-map.topics_root"), "root", "accent", tops, { view: "topics", meta: t("lib-kb-map.topics_root_sub") });
+}
+
+/** The topic tree as a map (Labs, kb_topic_tree): topics under the topics they belong to (a group is a topic with no
+ * points of its own, only topics under it), at any depth, and in each topic its subtopics at any depth, then its
+ * points. A parent the list does not show, or one that would close a cycle, leaves the topic at the top (lib/kb-tree.ts
+ * treeOf, the project tree's rule). Ids are stable ("t:<slug>", "t:<slug>/<subtopic>/…"), counts include everything
+ * below. At first the top level opens onto the topics directly under it, every topic below that closed, as many as
+ * OPEN_BUDGET allows; past SUGGESTED_DEPTH a node only carries a hint. */
+export function buildTopicTreeMap(topics: TopicData[]): MapNode {
+  const tones: MapTone[] = ["accent", "green", "orange"];
+  const rows: TreeEntry[] = topics.map((x) => ({ ...x.entry, extra: undefined, parent: typeof x.entry.parent === "string" ? x.entry.parent : undefined }));
+  const { parents } = treeOf(rows);
+  const by = new Map(topics.map((x) => [x.entry.id, x]));
+  const own = (id: string) => topicSize(by.get(id)!);
+  const total = new Map<string, number>();
+  const sized = (id: string, seen = new Set<string>()): number => {
+    if (total.has(id)) return total.get(id)!;
+    let n = own(id);
+    for (const k of kids.get(id) ?? []) if (!seen.has(k)) n += sized(k, new Set([...seen, id]));
+    total.set(id, n);
+    return n;
+  };
+  const order = [...topics].map((x) => x.entry.id);
+  const kids = childrenOf(parents, order);
+  for (const id of order) sized(id);
+  const bySize = (a: string, b: string) => total.get(b)! - total.get(a)! || by.get(a)!.entry.name.localeCompare(by.get(b)!.entry.name);
+  for (const [p, ks] of kids) kids.set(p, [...ks].sort(bySize));
+  const deep = (levels: number) => (levels > SUGGESTED_DEPTH ? { deep: { levels } } : {});
+  const pointNode = (p: TopicPoint, tone: MapTone, links: KBEntry[], at: string): MapNode =>
+    ({ id: `${at}#${p.id}`, title: p.text, kind: "point", tone, kids: [], point: p, wrap: true, links });
+  // A subtopic and what is under it; `levels` is its depth inside the topic (1 for a subtopic directly under it).
+  const sub = (g: PointGroup, slug: string, tone: MapTone, links: KBEntry[], levels: number): MapNode => {
+    const at = `t:${slug}/${g.path.join("/")}`;
+    const subs = g.groups.map((x) => sub(x, slug, tone, links, levels + 1));
+    return { id: at, title: g.path[g.path.length - 1], kind: "topic", tone, isTopic: true, collapsed: true, meta: String(groupSize(g)),
+      kids: withLoose(subs, g.points.map((p) => pointNode(p, tone, links, at)), g.path[g.path.length - 1], tone, at), ...deep(levels) };
+  };
+  const topic = (id: string, depth: number, tone: MapTone, seen: Set<string>): MapNode => {
+    const x = by.get(id)!;
+    const g = groupPoints(x.detail?.points);
+    const links = x.detail?.links ?? [];
+    const next = new Set([...seen, id]);
+    const under = (kids.get(id) ?? []).filter((k) => !seen.has(k)).map((k) => topic(k, depth + 1, tone, next));
+    const subs = g.groups.map((s) => sub(s, id, tone, links, 1));
+    return {
+      id: `t:${id}`, title: x.entry.name, kind: depth === 1 ? "branch" : "topic", tone, isTopic: true, collapsed: true,
+      kids: withLoose([...under, ...subs], g.points.map((p) => pointNode(p, tone, links, `t:${id}`)), x.entry.name, tone, `t:${id}`),
+      meta: String(total.get(id)), body: x.entry.one_line, open: { kind: "topics", id }, depth, ...(depth === 1 && { icon: "light" as const }), ...deep(depth),
+    };
+  };
+  const tops = order.filter((id) => !parents.has(id)).sort(bySize);
+  const branches = tops.map((id, i) => topic(id, 1, tones[i % tones.length], new Set()));
+  let left = OPEN_BUDGET, opened = 0;
+  for (const n of branches) {
+    if (opened === OPEN_TOPICS || rowsHeight(n.kids) > left) continue;
+    n.collapsed = false;
+    opened++;
+    left -= rowsHeight(n.kids);
+  }
+  const weight = { R: 0, L: 0 };
+  branches.forEach((n, i) => {
+    const side = weight.R <= weight.L ? "R" : "L";
+    n.side = side;
+    weight[side] += total.get(tops[i])! + 3;
+  });
+  return { id: "t:", title: t("lib-kb-map.topics_root"), kind: "root", tone: "accent", kids: branches, view: "topics", meta: t("lib-kb-map.topics_root_sub_tree") };
+}
+
+/** Beside subtopics (or topics under it), a handful of loose points stay; more go under one closed "Other". */
+function withLoose(subs: MapNode[], points: MapNode[], name: string, tone: MapTone, at: string): MapNode[] {
+  if (!subs.length || points.length <= LOOSE_SHOWN) return [...subs, ...points];
+  return [...subs, { id: `${at}/~other`, title: t("lib-kb-map.other"), kind: "topic", tone, kids: points, meta: String(points.length), isTopic: true, collapsed: true, body: t("lib-kb-map.other_body", { topic: name }) }];
 }
 
 /** Every point under a node, its subtopics included. */

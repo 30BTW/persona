@@ -11,5 +11,7 @@
   "point_pitfall": "Pitfall",
   "point_fact": "Fact",
   "point_question": "Open question",
-  "point_plain": "Point"
+  "point_plain": "Point",
+  "deep_hint": "{levels} levels deep. That works, but {suggested} levels or fewer are easier to read.",
+  "deep_crumb": "In {path}"
 }

@@ -56,5 +56,6 @@
   "by_hierarchy": "按层级",
   "by_tag": "按标签",
   "drop_top": "拖放至此：顶层",
-  "close": "关闭"
+  "close": "关闭",
+  "deep_hint": "这里已有 {levels} 层。支持多层，但建议控制在 {suggested} 层以内以方便浏览。"
 }
