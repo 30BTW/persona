@@ -331,8 +331,11 @@ const (
 	// ReviewCallMaxSeconds is how long the phone lets a review call last (the owner's choice, 2026-12-02): Persona
 	// wraps up and hangs up then.
 	ReviewCallMaxSeconds = 600
+	ReviewBusy           = 15 * time.Minute
+	ReviewReuse          = 14 * 24 * time.Hour
 	// ReviewMatterPrefix starts a review call's matter; the review's id follows.
-	ReviewMatterPrefix = "review:"
+	ReviewMatterPrefix      = "review:"
+	appointmentMatterPrefix = "appointment:"
 )
 
 // reviewOfCall is the weekly review a review meeting's call is about ("" for any other call).
@@ -340,7 +343,8 @@ func reviewOfCall(c db.UrgentCall) assistantwire.WeeklyReviewID {
 	if c.Why != WhyReview {
 		return ""
 	}
-	return assistantwire.WeeklyReviewID(strings.TrimPrefix(c.Matter, ReviewMatterPrefix))
+	matter := strings.TrimPrefix(c.Matter, appointmentMatterPrefix)
+	return assistantwire.WeeklyReviewID(strings.TrimPrefix(matter, ReviewMatterPrefix))
 }
 
 // urgentListDays and urgentListMax bound GET /api/v1/assistant/calls: the calls a conversation shows as record rows.

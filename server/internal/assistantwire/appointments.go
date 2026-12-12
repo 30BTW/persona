@@ -12,6 +12,8 @@ const (
 	MethodAppointmentsBook         = "appointments.book"
 	MethodAppointmentsCancel       = "appointments.cancel"
 	MethodAppointmentsFinish       = "appointments.finish"
+	MethodAppointmentsRing         = "appointments.ring"
+	MethodAppointmentsStatus       = "appointments.status"
 )
 
 type AppointmentInstallation struct {

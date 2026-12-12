@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -100,40 +101,6 @@ func TestNotifyCategoriesAlertCategory(t *testing.T) {
 	}
 	if p, off, code := h.alertCategory(mgr, "other-ext", "digest"); p != "P1" || off || code != "" {
 		t.Fatalf("other extension's own category: priority=%q off=%v code=%q", p, off, code)
-	}
-}
-
-// TestNotifyCategoriesValidate checks the category id shape in notifyRequest.validate.
-func TestNotifyCategoriesValidate(t *testing.T) {
-	for _, tc := range []struct {
-		category string
-		wantErr  bool
-	}{
-		{"", false},
-		{"a", false},
-		{"reminders", false},
-		{"water-reminders", false},
-		{"a_b-c", false},
-		{strings.Repeat("a", 32), false}, // first char + 31 more
-		{strings.Repeat("a", 33), true},  // 33 chars
-		{"Reminders", true},              // uppercase
-		{"-reminders", true},             // leading dash
-		{"_reminders", true},             // leading underscore
-		{"reminders!", true},
-		{"reminders x", true},
-		{"类别", true},
-	} {
-		var r notifyRequest
-		r.Title = "t"
-		r.Category = tc.category
-		err := r.validate()
-		if tc.wantErr {
-			if err == nil || !strings.Contains(err.Error(), "category is not a category id") {
-				t.Fatalf("category %q: err=%v, want category id error", tc.category, err)
-			}
-		} else if err != nil {
-			t.Fatalf("category %q: unexpected err %v", tc.category, err)
-		}
 	}
 }
 
@@ -312,8 +279,8 @@ func TestNotifyCategoriesAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, ok := out.(map[string]any)
-	if !ok || res["sent"] != true {
+	res, ok := out.(wire.NotifyResult)
+	if !ok || !res.Sent {
 		t.Fatalf("script notify: %#v", out)
 	}
 	sm := next()

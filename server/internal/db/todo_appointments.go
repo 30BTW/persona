@@ -69,3 +69,11 @@ func checkAppointment(ctx context.Context, row *TodoRow) error {
 	}
 	return checkAppointmentCaller(ctx, expected.Owner)
 }
+
+func LockAppointmentTx(ctx context.Context, tx pgx.Tx, expected TodoAppointment) error {
+	row, err := LockTodoTx(ctx, tx, expected.TodoID)
+	if err != nil {
+		return err
+	}
+	return checkAppointment(WithAppointmentGuard(ctx, expected), row)
+}

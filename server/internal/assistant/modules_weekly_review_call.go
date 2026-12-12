@@ -20,16 +20,6 @@ import (
 // rings once, never again on its own, and the module, not this manager, tells the owner when nobody answered. The
 // phone walks the review page by page; what the owner asks goes to the call's own conversation, which holds the review.
 
-// A review meeting's call is an urgent call whose why is urgentcall.WhyReview: the urgent calls' component
-// (internal/assistant/urgentcall) reads its review and how long the call may last.
-const (
-	// reviewCallBusy is how long a call that rang still counts as on while it says ringing or answered: one older than
-	// this is a call no phone reported the end of.
-	reviewCallBusy = 15 * time.Minute
-	// reviewCallReuse is how far back a call about the same review is looked for, so its conversation is used again.
-	reviewCallReuse = 14 * 24 * time.Hour
-)
-
 // CallMeeting rings the owner's iPhone for the review meeting now (modapi.WeeklyReviewPort).
 func (p weeklyReviewPort) CallMeeting(ctx context.Context, c modapi.WeeklyReviewCall) (modapi.WeeklyReviewCallResult, error) {
 	return p.s.callReviewMeeting(ctx, c, time.Now())
@@ -91,55 +81,57 @@ func (s *Service) callReviewMeeting(ctx context.Context, c modapi.WeeklyReviewCa
 	if err != nil {
 		return modapi.WeeklyReviewCallResult{}, err
 	}
-	matter := urgentcall.ReviewMatterPrefix + string(c.Review)
+	row := urgentcall.NewReviewCall(c.Review, c.Title, c.Topic, now)
 	if set.Quiet.InQuiet(now.In(s.location(ctx))) {
 		s.workEvent("", "", urgentcall.SkippedEvent, map[string]any{"reason": urgentcall.SkipQuiet, "why": urgentcall.WhyReview})
 		return modapi.WeeklyReviewCallResult{Quiet: true}, nil
 	}
-	calls, err := st.UrgentCallsSince(ctx, now.Add(-reviewCallReuse))
+	calls, err := st.UrgentCallsSince(ctx, now.Add(-urgentcall.ReviewReuse))
 	if err != nil {
 		return modapi.WeeklyReviewCallResult{}, err
 	}
-	var machine, conversation string
 	for _, x := range calls {
-		if (x.State == urgentcall.CallRinging || x.State == urgentcall.CallAnswered) && x.RangAt != nil && now.Sub(*x.RangAt) < reviewCallBusy {
+		if (x.State == urgentcall.CallRinging || x.State == urgentcall.CallAnswered) && x.RangAt != nil && now.Sub(*x.RangAt) < urgentcall.ReviewBusy {
 			s.workEvent(x.MachineID, x.Conversation, urgentcall.SkippedEvent, map[string]any{"reason": "busy", "why": urgentcall.WhyReview})
 			return modapi.WeeklyReviewCallResult{}, nil
 		}
-		if x.Matter == matter && x.Conversation != "" {
-			machine, conversation = x.MachineID, x.Conversation // oldest first: the latest wins
+		if x.Matter == row.Matter && x.Conversation != "" {
+			row.MachineID, row.Conversation = x.MachineID, x.Conversation
 		}
 	}
-	if conversation == "" {
-		machine, conversation = s.startReviewConversation(ctx, c, now)
+	if row.Conversation == "" {
+		row.MachineID, row.Conversation = s.startReviewConversation(ctx, c.Review, c.Topic, c.Brief, now)
 	}
-	row := db.UrgentCall{ID: "call_" + randomHex(8), MachineID: machine, Conversation: conversation, Matter: matter,
-		Title: clipRunesTo(strings.Join(strings.Fields(c.Title), " "), urgentcall.TitleMax), Body: c.Topic, Why: urgentcall.WhyReview,
-		State: urgentcall.CallRinging, Attempt: 1, CreatedAt: now}
-	res, err := s.urgentcall().RingNew(ctx, st, &row, now)
-	if err != nil {
+	if err := st.InsertUrgentCall(ctx, row); err != nil {
 		return modapi.WeeklyReviewCallResult{}, err
 	}
+	res := s.urgentcall().RingAccepted(ctx, st, &row)
 	if res.Devices == 0 {
 		return modapi.WeeklyReviewCallResult{}, nil // no iPhone took it: RingNew left the row failed
 	}
 	return modapi.WeeklyReviewCallResult{ID: assistantwire.UrgentCallID(row.ID)}, nil
 }
 
+func (host appointmentHost) Calls() *urgentcall.Component { return host.service.urgentcall() }
+
+func (host appointmentHost) StartConversation(ctx context.Context, review assistantwire.WeeklyReviewID, topic, brief string, now time.Time) (string, string) {
+	return host.service.startReviewConversation(ctx, review, topic, brief, now)
+}
+
 // startReviewConversation starts the review meeting's conversation: its first message is the review (the module's
 // brief, marked as the review's, not the owner's words), and it is named for the meeting. It rings without one when the
 // conversation cannot start (the assistant's computer is offline): the call still walks the review, and the phone says
 // it cannot look anything up.
-func (s *Service) startReviewConversation(ctx context.Context, c modapi.WeeklyReviewCall, now time.Time) (string, string) {
-	if strings.TrimSpace(c.Brief) == "" {
+func (s *Service) startReviewConversation(ctx context.Context, review assistantwire.WeeklyReviewID, topic, brief string, now time.Time) (string, string) {
+	if strings.TrimSpace(brief) == "" {
 		return "", ""
 	}
-	sess, err := s.startConversation(ctx, startParams{Text: c.Brief, Origin: OriginWeeklyReview, OriginRef: string(c.Review),
-		Source: &proto.MessageSource{Kind: proto.SourceWeeklyReview, Title: c.Topic}})
+	sess, err := s.startConversation(ctx, startParams{Text: brief, Origin: OriginWeeklyReview, OriginRef: string(review),
+		Source: &proto.MessageSource{Kind: proto.SourceWeeklyReview, Title: topic}})
 	if err != nil {
-		s.logf("assistant: the review meeting's conversation for %s: %v", c.Review, err)
+		s.logf("assistant: the review meeting's conversation for %s: %v", review, err)
 		return "", ""
 	}
-	s.titleFixed(sess.MachineID, sess.SessionID, now, titleReview, c.Topic)
+	s.titleFixed(sess.MachineID, sess.SessionID, now, titleReview, topic)
 	return sess.MachineID, sess.SessionID
 }

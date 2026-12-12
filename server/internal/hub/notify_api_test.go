@@ -12,66 +12,76 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-func TestNotifyRequestValidate(t *testing.T) {
-	long := strings.Repeat("长", notifyTitleMost+1)
-	for _, tc := range []struct {
-		name, body, err, level string
-	}{
-		{"default level", `{"title":"t"}`, "", levelActive},
-		{"time-sensitive", `{"body":"b","level":"time-sensitive"}`, "", levelTimeSensitive},
-		{"empty", `{"title":"  ","body":""}`, "title or body is required", ""},
-		{"critical refused", `{"title":"t","level":"critical"}`, "level must be", ""},
-		{"passive refused", `{"title":"t","level":"passive"}`, "level must be", ""},
-		{"session without machine", `{"title":"t","session_id":"s"}`, "go together", ""},
-		{"title too long", `{"title":"` + long + `"}`, "too long", ""},
-		{"id too long", `{"title":"t","id":"` + strings.Repeat("x", notifyIDMost+1) + `"}`, "too long", ""},
-		{"ui too long", `{"title":"t","ui":"` + strings.Repeat("u", notifyUIMost+1) + `"}`, "ui is too long", ""},
-		{"state too long", `{"title":"t","state":"` + strings.Repeat("s", notifyStateMost+1) + `"}`, "state is too long", ""},
-		{"actions max 3", `{"title":"t","actions":[{"id":"1","title":"a"},{"id":"2","title":"b"},{"id":"3","title":"c"},{"id":"4","title":"d"}]}`, "cannot have more than 3", ""},
-		{"action id required", `{"title":"t","actions":[{"id":"","title":"a"}]}`, "action id is required", ""},
-		{"action id too long", `{"title":"t","actions":[{"id":"` + strings.Repeat("i", notifyActionIDMost+1) + `","title":"a"}]}`, "action id is too long", ""},
-		{"action id duplicate", `{"title":"t","actions":[{"id":"dup","title":"a"},{"id":"dup","title":"b"}]}`, "action ids must be unique", ""},
-		{"action title required", `{"title":"t","actions":[{"id":"1","title":"  "}]}`, "action title is required", ""},
-		{"action title too long", `{"title":"t","actions":[{"id":"1","title":"` + strings.Repeat("字", notifyActionTitleMost+1) + `"}]}`, "action title is too long", ""},
-		{"action role bad", `{"title":"t","actions":[{"id":"1","title":"a","role":"unknown"}]}`, "role must be normal or destructive", ""},
-		{"action placeholder too long", `{"title":"t","actions":[{"id":"1","title":"a","input":{"placeholder":"` + strings.Repeat("p", notifyActionInputPlaceholderMost+1) + `"}}]}`, "placeholder is too long", ""},
-		{"valid actions", `{"title":"t","actions":[{"id":"raise","title":"预算加 ¥10"},{"id":"note","title":"回复","input":{"placeholder":"说点什么"}},{"id":"stop","title":"停用","role":"destructive","foreground":true}],"ui":"usage","state":"range=1d"}`, "", levelActive},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var r notifyRequest
-			if err := json.Unmarshal([]byte(tc.body), &r); err != nil {
-				t.Fatal(err)
-			}
-			err := r.validate()
-			if tc.err == "" {
-				if err != nil || r.Level != tc.level {
-					t.Fatalf("err %v level %q", err, r.Level)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.err) {
-				t.Fatalf("err %v, want %q", err, tc.err)
-			}
-		})
-	}
-}
-
-func TestNotifyRouteValidation(t *testing.T) {
-	for _, route := range []string{"", "/", "/reports/build?tab=all#latest", "/caf%C3%A9", "/" + strings.Repeat("a", 255)} {
-		if err := (&notifyRequest{Title: "Alert", Route: route}).validate(); err != nil {
-			t.Errorf("rejects %q: %v", route, err)
+func TestNotifyOccurrencePostgres(t *testing.T) {
+	h := newTestHub(t)
+	h.store = testDB(t)
+	disablePushGradingForTest(t, h.push)
+	h.push.now = func() time.Time { return time.Date(2026, 12, 9, 23, 30, 0, 0, time.UTC) }
+	phone := &client{role: roleFull, device: "phone", out: make(chan []byte, 12), meta: clientMeta{features: map[string]bool{"ws_notify": true}}}
+	addTestClient(h, phone)
+	defer removeTestClient(h, phone)
+	api := http.NewServeMux()
+	h.notifyRoutes(api)
+	owner := principal{Role: roleExtension, Manager: assistantwire.AssistantID, Extension: "cat-ext", notifyInstallation: randomToken()}
+	post := func(body string, want int) wire.NotifyResult {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		ctx := context.WithValue(t.Context(), principalKey{}, owner)
+		api.ServeHTTP(recorder, httptest.NewRequestWithContext(ctx, "POST", "/api/v1/notify", strings.NewReader(body)))
+		if recorder.Code != want {
+			t.Fatalf("%s: %d %s", body, recorder.Code, recorder.Body)
 		}
+		var result wire.NotifyResult
+		requireNoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+		return result
 	}
-	for _, route := range []string{
-		"reports", "//example.com", "https://example.com", "http://example.com", "javascript:alert(1)",
-		"/a//b", "/a..b", "/a/../b", "/a b", "/a\tb", "/a\u00a0b", "/a\x7fb", `/\example.com`,
-		"/%2fexample.com", "/%5cexample.com", "/%2e%2e/b", "/a%09b", "/a%20b", "/a%zz", "/" + strings.Repeat("a", 256),
-	} {
-		if err := (&notifyRequest{Title: "Alert", Route: route}).validate(); err == nil {
-			t.Errorf("accepts %q", route)
-		}
+	const body = `{"title":"Ready","id":"current","occurrence_key":"ready:2026-W53","destination":{"review":"2026-W53"}}`
+	for _, field := range []string{`"link":"/reviews/2026-W53"`, `"destination":"https://example.com"`, `"destination":{"url":"/other"}`,
+		`"destination":{"review":"2026-W53","link":"/other"}`, `"destination":{"review":"2026-W53"},"route":"/other"`, `"occurrence_key":"../path"`} {
+		post(`{"title":"Alert",`+field+`}`, 400)
+	}
+	for _, week := range []string{"../other", "2026-W53/..", "2026-W53%2F", "2026-W53?next=/", "2025-W53", "2026-W00", "0000-W01", "2026-w01"} {
+		post(strings.ReplaceAll(body, "2026-W53", week), 400)
+	}
+	installation := owner.notifyInstallation
+	owner.notifyInstallation = ""
+	post(body, 403)
+	owner.notifyInstallation = installation
+	requireNoError(t, h.push.setPrefs("phone", NotifyPrefs{Input: true, Quiet: QuietHours{Enabled: true, Start: "22:00", End: "07:00", TZ: "UTC"}}))
+	if !post(body, 200).Sent || !post(body, 200).Duplicate || len(phone.out) != 1 {
+		t.Fatalf("expected one accepted event, got %d", len(phone.out))
+	}
+	var message struct {
+		Link  string `json:"link"`
+		Quiet bool   `json:"quiet"`
+		ID    string `json:"id"`
+	}
+	requireNoError(t, json.Unmarshal(<-phone.out, &message))
+	id, _ := extensionNotifyIDs(owner.Manager, owner.Extension, "current")
+	if message.Link != "/reviews/2026-W53" || !message.Quiet || message.ID != id {
+		t.Fatalf("projected alert: %+v", message)
+	}
+	h.store = testDB(t)
+	if !post(body, 200).Duplicate {
+		t.Fatal("lost acceptance after reconnect")
+	}
+	owner.notifyInstallation = randomToken()
+	if !post(body, 200).Sent || !post(strings.Replace(body, "ready:", "time:", 1), 200).Sent || len(phone.out) != 2 {
+		t.Fatal("a different installation or occurrence was deduplicated by collapse ID")
+	}
+	requireNoError(t, h.push.setPrefs("phone", NotifyPrefs{Input: false}))
+	if got := post(strings.Replace(body, "ready:", "remind:", 1), 200); got.Reason != "filtered" {
+		t.Fatalf("preference bypass: %+v", got)
+	}
+	h.keepExtReport(owner.Manager, catReport(cat("reminders", "P2", false)))
+	muted := strings.Replace(body, `"id":`, `"category":"reminders","id":`, 1)
+	muted = strings.Replace(muted, "ready:", "missed:", 1)
+	if got := post(muted, 200); got.Reason != "muted" || len(phone.out) != 2 {
+		t.Fatalf("category mute bypass: %+v", got)
 	}
 }
 
@@ -102,7 +112,7 @@ func TestNotifyRoutePayloadAndBudget(t *testing.T) {
 		requireEqual(t, event["route"], route, "WebSocket route")
 	}
 	p := principal{Role: roleExtension, Extension: "reports"}
-	in := notifyRequest{Title: "Report ready", Body: strings.Repeat("x", 970) + strings.Repeat("&", 30), State: strings.Repeat("x", 2000)}
+	in := notifyRequest{Title: "Report ready", Body: strings.Repeat("x", 970) + strings.Repeat("&", 30), State: extwire.NotifyActionState(strings.Repeat("x", 2000))}
 	requireEqual(t, post(p, in), http.StatusOK, "payload without route fits")
 	in.Route = "/" + strings.Repeat("a", 255)
 	requireEqual(t, post(p, in), http.StatusBadRequest, "route counts toward payload budget")
@@ -188,7 +198,7 @@ func TestNotifyPayloadMutableContent(t *testing.T) {
 		extID   string
 		actions []wire.NotifyAction
 		silent  bool
-		session string
+		session wireids.SessionID
 		mutable bool
 	}{
 		{name: "ordinary alert"},
@@ -486,13 +496,13 @@ func TestNodeScriptNotify(t *testing.T) {
 	<-c.out // client_hello_ack
 	h.mutes = &Pins{Spaces: []string{}, Sessions: []string{"box1/muted"}}
 	m := &Machine{hub: h, cfg: MachineConfig{ID: "box1", Name: "Studio"}}
-	call := func(params string) (map[string]any, error) {
+	call := func(params string) (wire.NotifyResult, error) {
 		t.Helper()
 		out, err := m.onRequest(context.Background(), "notify", json.RawMessage(params))
 		if err != nil {
-			return nil, err
+			return wire.NotifyResult{}, err
 		}
-		return out.(map[string]any), nil
+		return out.(wire.NotifyResult), nil
 	}
 	next := func() map[string]any {
 		t.Helper()
@@ -507,7 +517,7 @@ func TestNodeScriptNotify(t *testing.T) {
 	}
 
 	out, err := call(`{"title":"⚠️ Tests failed","body":"3 failed","level":"time-sensitive","silent":true,"session_id":"s1","actions":[{"id":"x","title":"x"}],"ui":"u"}`)
-	if err != nil || out["sent"] != true {
+	if err != nil || !out.Sent {
 		t.Fatalf("send: %v %v", out, err)
 	}
 	msg := next()
@@ -520,14 +530,14 @@ func TestNodeScriptNotify(t *testing.T) {
 	}
 
 	// Without a session: the machine's name still says where it came from.
-	if out, err = call(`{"title":"Build done"}`); err != nil || out["sent"] != true {
+	if out, err = call(`{"title":"Build done"}`); err != nil || !out.Sent {
 		t.Fatalf("send: %v %v", out, err)
 	}
 	if msg = next(); msg == nil || msg["machine_id"] != "" || msg["session_id"] != "" || msg["subtitle"] != "Studio" {
 		t.Fatalf("ws notify without a session: %v", msg)
 	}
 
-	if out, err = call(`{"title":"t","session_id":"muted"}`); err != nil || out["sent"] != false || out["reason"] != "muted" {
+	if out, err = call(`{"title":"t","session_id":"muted"}`); err != nil || out.Sent || out.Reason != "muted" {
 		t.Fatalf("muted: %v %v", out, err)
 	}
 	if msg = next(); msg != nil {
@@ -542,17 +552,17 @@ func TestNodeScriptNotify(t *testing.T) {
 	if err := h.push.setPrefs(c.device, NotifyPrefs{Input: false}); err != nil {
 		t.Fatal(err)
 	}
-	if out, err = call(`{"title":"Build finished"}`); err != nil || out["sent"] != false || out["reason"] != "filtered" {
+	if out, err = call(`{"title":"Build finished"}`); err != nil || out.Sent || out.Reason != "filtered" {
 		t.Fatalf("all recipients filtered: %v %v", out, err)
 	}
 	if msg = next(); msg != nil {
 		t.Fatalf("filtered notification sent: %v", msg)
 	}
 	removeTestClient(h, c)
-	if out, err = call(`{"title":"Build finished"}`); err != nil || out["sent"] != false || out["reason"] != "no_device" {
+	if out, err = call(`{"title":"Build finished"}`); err != nil || out.Sent || out.Reason != "no_device" {
 		t.Fatalf("no recipient: %v %v", out, err)
 	}
-	if out, err = call(`{"title":"Build finished","session_id":"muted"}`); err != nil || out["reason"] != "muted" {
+	if out, err = call(`{"title":"Build finished","session_id":"muted"}`); err != nil || out.Reason != "muted" {
 		t.Fatalf("muted session with no recipient: %v %v", out, err)
 	}
 }
@@ -593,7 +603,7 @@ func TestNodeScriptNotifyCutsToFit(t *testing.T) {
 		in := notifyRequest{Title: strings.Repeat("标", notifyTitleMost), Body: body, Level: levelActive} // as validate leaves it
 		params, _ := json.Marshal(in)
 		out, err := m.onRequest(context.Background(), "notify", params)
-		if err != nil || out.(map[string]any)["sent"] != true {
+		if err != nil || !out.(wire.NotifyResult).Sent {
 			t.Fatalf("body of %d bytes: %v %v", len(body), out, err)
 		}
 		cut := fitBody(in, "Studio")
@@ -619,24 +629,24 @@ func TestNodeScriptNotifyUnderDefaultPushGrading(t *testing.T) {
 	h.onClientMessage(context.Background(), c, []byte(`{"type":"client_hello","features":["ws_notify"]}`))
 	<-c.out
 	m := &Machine{hub: h, cfg: MachineConfig{ID: "box1", Name: "Studio"}}
-	call := func(params string) map[string]any {
+	call := func(params string) wire.NotifyResult {
 		t.Helper()
 		out, err := m.onRequest(context.Background(), "notify", json.RawMessage(params))
 		if err != nil {
 			t.Fatalf("scriptNotify(%s): %v", params, err)
 		}
-		return out.(map[string]any)
+		return out.(wire.NotifyResult)
 	}
 	// Plain notify omits push_level -> hub defaults to P1 and holds under default-on push grading.
-	if out := call(`{"title":"Build done","level":"active"}`); out["sent"] != false || out["held"] != true || out["reason"] != interceptReasonP1 {
+	if out := call(`{"title":"Build done","level":"active"}`); out.Sent || !out.Held || out.Reason != interceptReasonP1 {
 		t.Fatalf("plain notify under grading = %v, want held/%s", out, interceptReasonP1)
 	}
 	// --error defaults push_level to P0 on the node -> delivers immediately under default-on push grading.
-	if out := call(`{"title":"⚠️ Deploy failed","body":"exit 1","level":"time-sensitive","push_level":"P0"}`); out["sent"] != true {
+	if out := call(`{"title":"⚠️ Deploy failed","body":"exit 1","level":"time-sensitive","push_level":"P0"}`); !out.Sent {
 		t.Fatalf("P0 error notify under grading = %v, want sent=true", out)
 	}
 	// Explicit P1 override stays held even when level is time-sensitive.
-	if out := call(`{"title":"⚠️ Minor error","level":"time-sensitive","push_level":"P1"}`); out["sent"] != false || out["held"] != true || out["reason"] != interceptReasonP1 {
+	if out := call(`{"title":"⚠️ Minor error","level":"time-sensitive","push_level":"P1"}`); out.Sent || !out.Held || out.Reason != interceptReasonP1 {
 		t.Fatalf("explicit P1 notify under grading = %v, want held/%s", out, interceptReasonP1)
 	}
 }

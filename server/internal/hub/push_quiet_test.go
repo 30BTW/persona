@@ -193,7 +193,7 @@ func TestPushGradingGatesWebSocketAndWebPush(t *testing.T) {
 		{assistantwire.LevelP2, interceptReasonP2},
 	} {
 		out, err := h.deliverNotify(notifyRequest{Title: "Held " + tc.level, Body: "b", Level: levelActive, PushLevel: tc.level}, "box", "", "manager-a")
-		if err != nil || out["sent"] != false || out["held"] != true || out["reason"] != tc.reason {
+		if err != nil || out.Sent || !out.Held || out.Reason != tc.reason {
 			t.Fatalf("deliverNotify %s = %+v, %v", tc.level, out, err)
 		}
 		if msg, ok := readWS(); ok {
@@ -202,7 +202,7 @@ func TestPushGradingGatesWebSocketAndWebPush(t *testing.T) {
 		f.none(t)
 	}
 	p0Out, err := h.deliverNotify(notifyRequest{Title: "Urgent", Body: "act now", ID: "k1", Level: levelActive, PushLevel: assistantwire.LevelP0}, "box", "", "manager-a")
-	if err != nil || p0Out["sent"] != true {
+	if err != nil || !p0Out.Sent {
 		t.Fatalf("deliverNotify P0 = %+v, %v", p0Out, err)
 	}
 	if msg, ok := readWS(); !ok || msg["type"] != "notify" || msg["title"] != "Urgent" {
@@ -214,7 +214,7 @@ func TestPushGradingGatesWebSocketAndWebPush(t *testing.T) {
 
 	// 12h dedup: repeated P1 under same relatedKey skips WS + Web Push.
 	dupOut, err := h.deliverNotify(notifyRequest{Title: "Urgent repeat", Body: "later", ID: "k1", Level: levelActive, PushLevel: assistantwire.LevelP1}, "box", "", "manager-a")
-	if err != nil || dupOut["sent"] != false || dupOut["held"] != true || dupOut["reason"] != interceptReasonDedup {
+	if err != nil || dupOut.Sent || !dupOut.Held || dupOut.Reason != interceptReasonDedup {
 		t.Fatalf("dedup deliverNotify = %+v, %v", dupOut, err)
 	}
 	if msg, ok := readWS(); ok {

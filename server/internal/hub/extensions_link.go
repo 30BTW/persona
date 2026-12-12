@@ -1026,6 +1026,7 @@ func (h *Hub) authorizeExtension(ctx context.Context, tok string, r *http.Reques
 			Manager: id, extHash: query.Hash, extAt: asked}
 		if a.OK {
 			p.extAuthConn, p.extOwner = c, a.Owner
+			p.notifyInstallation = a.NotifyInstallation
 		}
 		return p, true, a.OK, a.Scope, true
 	}

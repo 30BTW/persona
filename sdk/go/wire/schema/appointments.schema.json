@@ -2,13 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "appointments.schema.json",
   "title": "Owner-approved personal appointments",
-  "description": "Only the host identifies the installation and the underlying personal to-do. appointments.read and appointments.manage are separate, explicit grants. A reference names one booking for its lifetime, including after deletion.",
+  "description": "Only the host identifies the installation and the underlying personal to-do. appointments.read, appointments.manage and appointments.call are separate, explicit grants. A reference names one booking for its lifetime, including after deletion.",
   "x-side": "plugin",
   "x-methods": {
     "appointments.availability": {"from": "program", "params": "AppointmentQuery", "result": "AppointmentAvailability"},
     "appointments.book": {"from": "program", "params": "AppointmentBookParams", "result": "AppointmentBooking"},
     "appointments.cancel": {"from": "program", "params": "AppointmentOccurrence", "result": "AppointmentBooking"},
-    "appointments.finish": {"from": "program", "params": "AppointmentOccurrence", "result": "AppointmentBooking"}
+    "appointments.finish": {"from": "program", "params": "AppointmentOccurrence", "result": "AppointmentBooking"},
+    "appointments.ring": {"from": "program", "params": "AppointmentRingParams", "result": "AppointmentRingResult"},
+    "appointments.status": {"from": "program", "params": "AppointmentStatusParams", "result": "AppointmentCallStatus"}
   },
   "$defs": {
     "AppointmentRef": {"type": "string", "x-id": "AppointmentRef", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "The program's reference, private to this installation."},
@@ -50,12 +52,49 @@
       }
     },
     "AppointmentOccurrence": {
-      "description": "Cancel or finish only this occurrence. Refresh availability after a conflict; moving the real to-do invalidates a stale request.",
+      "description": "Act only on this occurrence. Refresh availability after a conflict; moving the real to-do invalidates a stale request.",
       "type": "object", "additionalProperties": false, "required": ["external_ref", "binding", "expected_due_at"],
       "properties": {
         "external_ref": {"$ref": "#/$defs/AppointmentRef"},
         "binding": {"$ref": "#/$defs/AppointmentBinding"},
         "expected_due_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "AppointmentCallReceipt": {"type": "string", "x-id": "AppointmentCallReceipt", "minLength": 1, "maxLength": 128, "description": "Opaque receipt for an admitted call, not an urgent call ID."},
+    "AppointmentRingMode": {"type": "string", "x-enum": "closed", "enum": ["automatic", "manual"]},
+    "AppointmentRingOutcome": {"type": "string", "x-enum": "closed", "enum": ["pending", "accepted", "quiet", "busy", "no_device"]},
+    "AppointmentCallState": {"type": "string", "x-enum": "closed", "enum": ["ringing", "answered", "missed", "ended"]},
+    "AppointmentRingParams": {
+      "description": "For review calls use the ISO week as the appointment reference. Automatic admission is once in [due, due + 10 minutes). Manual requests require a fresh owner decision: repeat with the returned approval_id. The optional conversation brief is never attributed to the owner.",
+      "type": "object", "additionalProperties": false, "required": ["occurrence", "mode"],
+      "properties": {
+        "occurrence": {"$ref": "#/$defs/AppointmentOccurrence"},
+        "mode": {"$ref": "#/$defs/AppointmentRingMode"},
+        "approval_id": {"$ref": "#/$defs/AppointmentApprovalID"},
+        "brief": {"type": "string", "maxLength": 16000}
+      }
+    },
+    "AppointmentRingResult": {
+      "description": "Host acceptance is not proof of physical delivery. Pending carries an approval_id; accepted and no_device carry a receipt.",
+      "type": "object", "additionalProperties": false, "required": ["outcome"],
+      "properties": {
+        "outcome": {"$ref": "#/$defs/AppointmentRingOutcome"},
+        "approval_id": {"$ref": "#/$defs/AppointmentApprovalID"},
+        "receipt": {"$ref": "#/$defs/AppointmentCallReceipt"}
+      }
+    },
+    "AppointmentStatusParams": {
+      "type": "object", "additionalProperties": false, "required": ["occurrence", "receipt"],
+      "properties": {
+        "occurrence": {"$ref": "#/$defs/AppointmentOccurrence"},
+        "receipt": {"$ref": "#/$defs/AppointmentCallReceipt"}
+      }
+    },
+    "AppointmentCallStatus": {
+      "type": "object", "additionalProperties": false, "required": ["found"],
+      "properties": {
+        "found": {"type": "boolean"},
+        "state": {"$ref": "#/$defs/AppointmentCallState"}
       }
     },
     "AppointmentBooking": {

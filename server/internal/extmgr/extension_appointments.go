@@ -13,9 +13,16 @@ import (
 )
 
 func (ps *extensions) appointmentCall(ctx context.Context, run *extension.Extension, method string, params json.RawMessage) (json.RawMessage, error) {
-	scope := extension.ScopeAppointmentsManage
-	if method == assistantwire.MethodAppointmentsAvailability {
+	var scope string
+	switch method {
+	case assistantwire.MethodAppointmentsAvailability:
 		scope = extension.ScopeAppointmentsRead
+	case assistantwire.MethodAppointmentsBook, assistantwire.MethodAppointmentsCancel, assistantwire.MethodAppointmentsFinish:
+		scope = extension.ScopeAppointmentsManage
+	case assistantwire.MethodAppointmentsRing, assistantwire.MethodAppointmentsStatus:
+		scope = extension.ScopeAppointmentsCall
+	default:
+		return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "unknown appointment operation"}
 	}
 	record := run.Record
 	current := func() bool {

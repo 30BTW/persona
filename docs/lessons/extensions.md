@@ -149,6 +149,13 @@
 - Guest traffic gets its own bounded list; never share a ring with the owner's entries (#16848). A teammate's question, its refusal and its rate-limit note live in the guest's own book and its own short memory, counted and capped on their own, so a busy group cannot push the owner's dedup, thread bindings or pending cards out of their ring. The guest's reply and its chain of thought are posted through their own calls, never through the owner's progress card.
 - Call `pass()` before anything a stranger can slow down (#16848). The owner's messages and a guest's message share one intake, so the guest path releases the next message before it reads settings, parses content, checks the mention or starts a conversation. Anything that waits on the network or the store happens after that, or one slow stranger stalls the owner's chat.
 
+## Delivery after an ambiguous reply
+
+An alert replacement ID is not a receipt. Record installation-scoped acceptance before dispatch, and commit an
+appointment call with its receipt after locking the current personal to-do and rechecking the runtime (#30447).
+Replay the stored outcome, not the side effect. A lost reply cannot distinguish a disconnected phone from one that
+already rang. Do not infer ownership of an old call without a receipt from a matching title or week alone.
+
 ## Answers on the owner's behalf
 
 - An extension grant permits a booking request, not a time of the extension's choosing. Tie the owner's answer to the

@@ -316,11 +316,33 @@ func skipReasonText(reason string) string {
 // RingNew keeps c and rings it: the row first (so the phone can read it as soon as it rings), then call.ring. A ring
 // no phone took leaves the row failed, so it is not counted; the caller pushes the matter instead.
 func (s *Component) RingNew(ctx context.Context, st CallStore, c *db.UrgentCall, now time.Time) (assistantwire.CallRingResult, error) {
-	timeout := now.Add(urgentRingTimeout)
-	c.RangAt, c.NextAt, c.Step = &now, &timeout, StepRingTimeout
+	prepareRing(c, now)
 	if err := st.InsertUrgentCall(ctx, *c); err != nil {
 		return assistantwire.CallRingResult{}, err
 	}
+	return s.RingAccepted(ctx, st, c), nil
+}
+
+func prepareRing(c *db.UrgentCall, now time.Time) {
+	timeout := now.Add(urgentRingTimeout)
+	c.RangAt, c.NextAt, c.Step = &now, &timeout, StepRingTimeout
+}
+
+func NewReviewCall(review assistantwire.WeeklyReviewID, title, topic string, now time.Time) db.UrgentCall {
+	call := db.UrgentCall{ID: "call_" + randomHex(8), Matter: ReviewMatterPrefix + string(review),
+		Title: textfmt.Cut(strings.Join(strings.Fields(title), " "), TitleMax), Body: topic, Why: WhyReview,
+		State: CallRinging, Attempt: 1, CreatedAt: now}
+	prepareRing(&call, now)
+	return call
+}
+
+func NewAppointmentCall(review assistantwire.WeeklyReviewID, title string, now time.Time) db.UrgentCall {
+	call := NewReviewCall(review, title, title, now)
+	call.Matter = appointmentMatterPrefix + call.Matter
+	return call
+}
+
+func (s *Component) RingAccepted(ctx context.Context, st CallStore, c *db.UrgentCall) assistantwire.CallRingResult {
 	res := s.ring(ctx, *c)
 	s.host.NorthStarNoted()
 	if res.Devices == 0 {
@@ -329,11 +351,11 @@ func (s *Component) RingNew(ctx context.Context, st CallStore, c *db.UrgentCall,
 			c.Version++
 		}
 		s.host.WorkEvent(c.MachineID, c.Conversation, SkippedEvent, map[string]any{"reason": skipNoPhone, "call": c.ID, "test": c.Why == WhyTest})
-		return res, nil
+		return res
 	}
 	s.host.WorkEvent(c.MachineID, c.Conversation, CallEvent, map[string]any{"call": c.ID, "why": c.Why, "rule": c.RuleID, "test": c.Why == WhyTest})
 	s.wakeUrgent()
-	return res, nil
+	return res
 }
 
 // ring has the hub ring the owner's phones once for c, and the computers unless the owner turned that off. A ring that

@@ -1992,8 +1992,8 @@ export interface SettingsCheckResult {
 export type HubRole = "center" | "member" | (string & {});
 export const HUB_ROLES = ["center", "member"] as const;
 
-export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | (string & {});
-export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort"] as const;
+export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | "appointment_calls" | (string & {});
+export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls"] as const;
 
 /**
  * What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer
@@ -2333,6 +2333,32 @@ export interface ShortcutRunParams {
 export interface ShortcutResult {
   text?: string;
   view?: View;
+}
+
+/**
+ * One durable acceptance per installation and key. Independent of notification replacement IDs.
+ */
+export type NotifyOccurrenceKey = string & { readonly __brand: "NotifyOccurrenceKey" };
+/** A NotifyOccurrenceKey from its raw string. */
+export function notifyOccurrenceKey(raw: string): NotifyOccurrenceKey {
+  return raw as NotifyOccurrenceKey;
+}
+
+/**
+ * A review identified by its ISO week, never an application URL or path. N-1 projection retires with #30273.
+ */
+export interface NotifyDestination {
+  review: string;
+}
+
+/**
+ * Delivery selection for one notification. A duplicate was already accepted; its physical delivery is not known.
+ */
+export interface NotifyResult {
+  sent: boolean;
+  held?: boolean;
+  reason?: string;
+  duplicate?: boolean;
 }
 
 /**
@@ -13673,13 +13699,108 @@ export interface AppointmentBookParams {
 }
 
 /**
- * Cancel or finish only this occurrence. Refresh availability after a conflict; moving the real to-do invalidates a
- * stale request.
+ * Act only on this occurrence. Refresh availability after a conflict; moving the real to-do invalidates a stale
+ * request.
  */
 export interface AppointmentOccurrence {
   external_ref: AppointmentRef;
   binding: AppointmentBinding;
   expected_due_at: string;
+}
+
+/**
+ * Opaque receipt for an admitted call, not an urgent call ID.
+ */
+export type AppointmentCallReceipt = string & { readonly __brand: "AppointmentCallReceipt" };
+/** A AppointmentCallReceipt from its raw string. */
+export function appointmentCallReceipt(raw: string): AppointmentCallReceipt {
+  return raw as AppointmentCallReceipt;
+}
+
+export type AppointmentRingMode = "automatic" | "manual";
+export const APPOINTMENT_RING_MODES: readonly AppointmentRingMode[] = ["automatic", "manual"];
+
+/** A AppointmentRingMode this app does not know, kept as it came. */
+export interface UnknownAppointmentRingMode {
+  unknown: string;
+}
+
+/** A raw AppointmentRingMode: one this app knows, or UnknownAppointmentRingMode with the raw value. */
+export function parseAppointmentRingMode(raw: string): AppointmentRingMode | UnknownAppointmentRingMode {
+  const known = APPOINTMENT_RING_MODES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownAppointmentRingMode = { unknown: raw };
+  return unknown;
+}
+
+export type AppointmentRingOutcome = "pending" | "accepted" | "quiet" | "busy" | "no_device";
+export const APPOINTMENT_RING_OUTCOMES: readonly AppointmentRingOutcome[] = ["pending", "accepted", "quiet", "busy", "no_device"];
+
+/** A AppointmentRingOutcome this app does not know, kept as it came. */
+export interface UnknownAppointmentRingOutcome {
+  unknown: string;
+}
+
+/** A raw AppointmentRingOutcome: one this app knows, or UnknownAppointmentRingOutcome with the raw value. */
+export function parseAppointmentRingOutcome(raw: string): AppointmentRingOutcome | UnknownAppointmentRingOutcome {
+  const known = APPOINTMENT_RING_OUTCOMES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownAppointmentRingOutcome = { unknown: raw };
+  return unknown;
+}
+
+export type AppointmentCallState = "ringing" | "answered" | "missed" | "ended";
+export const APPOINTMENT_CALL_STATES: readonly AppointmentCallState[] = ["ringing", "answered", "missed", "ended"];
+
+/** A AppointmentCallState this app does not know, kept as it came. */
+export interface UnknownAppointmentCallState {
+  unknown: string;
+}
+
+/** A raw AppointmentCallState: one this app knows, or UnknownAppointmentCallState with the raw value. */
+export function parseAppointmentCallState(raw: string): AppointmentCallState | UnknownAppointmentCallState {
+  const known = APPOINTMENT_CALL_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownAppointmentCallState = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * For review calls use the ISO week as the appointment reference. Automatic admission is once in [due, due + 10
+ * minutes). Manual requests require a fresh owner decision: repeat with the returned approval_id. The optional
+ * conversation brief is never attributed to the owner.
+ */
+export interface AppointmentRingParams {
+  occurrence: AppointmentOccurrence;
+  mode: AppointmentRingMode;
+  approval_id?: AppointmentApprovalID;
+  brief?: string;
+}
+
+/**
+ * Host acceptance is not proof of physical delivery. Pending carries an approval_id; accepted and no_device carry a
+ * receipt.
+ */
+export interface AppointmentRingResult {
+  outcome: AppointmentRingOutcome;
+  approval_id?: AppointmentApprovalID;
+  receipt?: AppointmentCallReceipt;
+}
+
+export interface AppointmentStatusParams {
+  occurrence: AppointmentOccurrence;
+  receipt: AppointmentCallReceipt;
+}
+
+export interface AppointmentCallStatus {
+  found: boolean;
+  state?: AppointmentCallState;
 }
 
 /**
@@ -13856,4 +13977,6 @@ export const CALLS: Record<string, Call> = {
   "appointments.book": { from: "program", params: "AppointmentBookParams", result: "AppointmentBooking" },
   "appointments.cancel": { from: "program", params: "AppointmentOccurrence", result: "AppointmentBooking" },
   "appointments.finish": { from: "program", params: "AppointmentOccurrence", result: "AppointmentBooking" },
+  "appointments.ring": { from: "program", params: "AppointmentRingParams", result: "AppointmentRingResult" },
+  "appointments.status": { from: "program", params: "AppointmentStatusParams", result: "AppointmentCallStatus" },
 };

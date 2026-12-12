@@ -192,6 +192,11 @@ var goTypes = map[string]any{
 	"AppointmentBooking":      wire.AppointmentBooking{},
 	"AppointmentOccurrence":   wire.AppointmentOccurrence{},
 
+	"AppointmentRingParams":   wire.AppointmentRingParams{},
+	"AppointmentRingResult":   wire.AppointmentRingResult{},
+	"AppointmentStatusParams": wire.AppointmentStatusParams{},
+	"AppointmentCallStatus":   wire.AppointmentCallStatus{},
+
 	"StylePlace":          assistantwire.TonePlace{},
 	"StyleResolution":     assistantwire.ToneResolution{},
 	"StyleCurrentQuery":   assistantwire.ToneCurrentQuery{},
@@ -390,7 +395,8 @@ var styleCalls = []string{assistantwire.MethodStyleResolve, assistantwire.Method
 	assistantwire.MethodStyleProposal}
 
 var appointmentCalls = []string{assistantwire.MethodAppointmentsAvailability, assistantwire.MethodAppointmentsBook,
-	assistantwire.MethodAppointmentsCancel, assistantwire.MethodAppointmentsFinish}
+	assistantwire.MethodAppointmentsCancel, assistantwire.MethodAppointmentsFinish,
+	assistantwire.MethodAppointmentsRing, assistantwire.MethodAppointmentsStatus}
 
 // The to-do events the hub tells the extensions granted todos.read (todos.schema.json).
 var todoCalls = []string{"event." + assistantwire.EventTodoChanged, "event." + assistantwire.EventTodoDecision}

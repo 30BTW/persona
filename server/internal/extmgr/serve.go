@@ -656,6 +656,9 @@ func (h *Manager) authorize(a extwire.Authorize) extwire.Authorized {
 		}
 	}
 	out.OK, out.Scope = e.opens(pattern, a.Path)
+	if out.OK && out.Scope == extwire.ScopeNotify {
+		out.NotifyInstallation = e.notifyInstallation
+	}
 	// Ledger grants are checked live, even for a credential issued before revocation.
 	if out.Scope == extwire.ScopeAssistantEntriesRead {
 		allowed, _ := h.EntriesReadAccess(e.extension)

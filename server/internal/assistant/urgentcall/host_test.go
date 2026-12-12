@@ -59,6 +59,22 @@ func (fakeHost) TrackRedacts(context.Context, string) bool { return false }
 
 func (fakeHost) WorkEvent(string, string, string, map[string]any) {}
 
+func TestAppointmentReviewCompatibility(t *testing.T) {
+	const review assistantwire.WeeklyReviewID = "2026-W49"
+	now := time.Now()
+	legacy := NewReviewCall(review, "Meeting", "Review", now)
+	booked := NewAppointmentCall(review, "Meeting", now)
+	if legacy.Matter == booked.Matter || booked.Attempt != 1 || booked.Step != StepRingTimeout {
+		t.Fatalf("not an independent one-shot meeting: %+v", booked)
+	}
+	for _, call := range []db.UrgentCall{legacy, booked} {
+		view := urgentCallView(call)
+		if view["kind"] != assistantwire.UrgentCallKindReview || view["review"] != review || view["max_seconds"] != 600 {
+			t.Fatalf("incompatible review call: %+v", view)
+		}
+	}
+}
+
 // New builds the component on a fake Host alone, so the component's tests compile and run without the assistant's root
 // package, which is what a component is for (docs/server/architecture.md "The assistant root package"); its routes are
 // the six the apps call.

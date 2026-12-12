@@ -577,7 +577,7 @@ func TestPushGradingLayerCombinesSafelyWithOwnerControls(t *testing.T) {
 		extA := extGradingPrincipal(assistantwire.AssistantID, "ext-a")
 		putVersionedLayer(t, h, extA, `{"version":1,"actions":{"P1":"silence"}}`)
 		res, err := h.deliverNotify(notifyRequest{Title: "Ping", Body: "hello", Level: levelActive, PushLevel: assistantwire.LevelP1}, "", "noisy-bot", assistantwire.AssistantID)
-		if err != nil || res["sent"] != false || res["held"] != true || res["reason"] != interceptReasonP2 {
+		if err != nil || res.Sent || !res.Held || res.Reason != interceptReasonP2 {
 			t.Fatalf("deliverNotify = %+v, err=%v; want held %s", res, err, interceptReasonP2)
 		}
 	})

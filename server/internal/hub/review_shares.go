@@ -30,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/publicpage"
 	"github.com/nwverse/persona/server/internal/shareproof"
@@ -1953,10 +1954,10 @@ func (h *Hub) deliverAndMarkReviewDigest(ctx context.Context, store reviewShareS
 	notifyReq := notifyRequest{
 		Title:     title,
 		Body:      body,
-		ID:        notifyID,
+		ID:        extwire.NotifyCollapseID(notifyID),
 		Level:     levelActive,
 		PushLevel: assistantwire.LevelP1,
-		link:      reviewLink,
+		Link:      reviewLink,
 	}
 	notifyReq.Body = fitBody(notifyReq, "")
 	res, err := h.deliverNotify(notifyReq, "", "", "")
@@ -1971,8 +1972,7 @@ func (h *Hub) deliverAndMarkReviewDigest(ctx context.Context, store reviewShareS
 	if err := store.MarkReviewCommentsDigested(ctx, commentIDs, now); err != nil {
 		return "", false, err
 	}
-	notified, _ := res["sent"].(bool)
-	return notifyReq.Body, notified, nil
+	return notifyReq.Body, res.Sent, nil
 }
 
 func resolveDigestSectionForComment(c db.ReviewComment, byComment map[string]string) string {

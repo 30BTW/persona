@@ -107,6 +107,8 @@
   "scope_style_read": "Read your tone cards and which one applies where (read-only)",
   "scope_appointments_read": "See quiet hours, busy times for the next seven days and this extension’s appointments",
   "scope_appointments_manage": "Ask to book or move personal to-dos, and cancel or complete only those appointments",
+  "scope_appointments_call": "Call you once at an agreed appointment time and see whether you answered. Calling again needs your approval.",
+  "appointment_call": "Allow {extension} to call you now about this appointment?\n{title}",
   "appointment_create": "Allow {extension} to schedule a personal to-do for {time}? It can later cancel it or mark it done.\n{title}",
   "appointment_move": "Allow {extension} to move this personal to-do from {before} to {time}?\n{title}",
   "scope_style_write": "Propose changes to your tone cards and where they apply (each change waits for you to allow it)",

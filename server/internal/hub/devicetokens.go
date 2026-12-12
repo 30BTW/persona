@@ -96,8 +96,9 @@ type principal struct {
 	extHash string
 	extAt   time.Time
 	// extAuthConn binds the verdict (or its legacy snapshot) to the connection that validated the route and token.
-	extAuthConn *busConn
-	extOwner    extwire.OwnerVerdict
+	extAuthConn        *busConn
+	extOwner           extwire.OwnerVerdict
+	notifyInstallation string
 	// extOpens, extScope: an extension's token opens the request's route (the manager said), else the scope it lacks.
 	extOpens bool
 	extScope string

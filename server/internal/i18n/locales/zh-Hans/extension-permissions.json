@@ -107,6 +107,8 @@
   "scope_style_read": "读取你的语气卡片以及各处用哪张（只读）",
   "scope_appointments_read": "查看免打扰时段、未来七天的忙碌时间和此扩展的预约",
   "scope_appointments_manage": "请求创建个人定时待办或改期，只能取消或完成自己预约的待办",
+  "scope_appointments_call": "在约定时间给你打一次电话，并查看你是否接听。再次拨打需要你确认。",
+  "appointment_call": "允许 {extension} 现在就这项预约给你打电话吗？\n{title}",
   "appointment_create": "允许 {extension} 在 {time} 安排一项个人待办吗？之后它可以取消这项待办或标记为已完成。\n{title}",
   "appointment_move": "允许 {extension} 把这项个人待办从 {before} 改到 {time} 吗？\n{title}",
   "scope_style_write": "提议修改你的语气卡片及其适用场合（每次修改都要你同意才生效）",

@@ -8,7 +8,7 @@ import (
 )
 
 func TestAppointmentScopesAreRPCOnly(t *testing.T) {
-	for _, scope := range []string{ScopeAppointmentsRead, ScopeAppointmentsManage} {
+	for _, scope := range []string{ScopeAppointmentsRead, ScopeAppointmentsManage, ScopeAppointmentsCall} {
 		if !slices.Contains(HubScopes, scope) || InEveryScope(scope) || (Permissions{HubAPI: true}).coversScopeConsent(scope) {
 			t.Fatalf("%s must be granted by name", scope)
 		}

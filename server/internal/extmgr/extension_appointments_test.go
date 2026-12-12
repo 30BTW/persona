@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -31,6 +32,7 @@ func TestAppointmentsRequireLiveNamedGrant(t *testing.T) {
 	todos := spec("sample-todos", extension.Permissions{Hub: []string{extension.ScopeTodosWrite, extension.ScopeTodosRead}})
 	reader := spec("sample-reader", extension.Permissions{Hub: []string{extension.ScopeAppointmentsRead}})
 	writer := spec("sample-writer", extension.Permissions{Hub: []string{extension.ScopeAppointmentsManage}})
+	caller := spec("sample-caller", extension.Permissions{Hub: []string{extension.ScopeAppointmentsCall}})
 	var callers []assistantwire.AppointmentInstallation
 	var forwarded context.Context
 	manager.opts.Assistant = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
@@ -74,4 +76,43 @@ func TestAppointmentsRequireLiveNamedGrant(t *testing.T) {
 	check(writer.Handle, "appointments.book", "")
 	manager.extensions.reg.GetExact("sample-reader").Record.Granted.Hub = nil
 	check(reader.Handle, "appointments.availability", "")
+	for _, method := range []string{"appointments.ring", "appointments.status"} {
+		for _, other := range []host.Spec{full, todos, writer, reader} {
+			check(other.Handle, method, "")
+		}
+		check(caller.Handle, method, "sample-caller")
+	}
+	entry := manager.extensions.reg.GetExact("sample-caller")
+	entry.Record.Enabled = false
+	if _, ok := assistantwire.AppointmentCaller(forwarded); ok {
+		t.Fatal("in-flight call retained a disabled runtime")
+	}
+	check(caller.Handle, "appointments.ring", "")
+	check(caller.Handle, "appointments.status", "")
+	entry.Record.Enabled, entry.Record.UpdatedAt = true, time.Now()
+	check(caller.Handle, "appointments.ring", "")
+	check(caller.Handle, "appointments.status", "")
+}
+
+func TestNotifyInstallationFollowsGrantNotBearer(t *testing.T) {
+	manager := newTestManager(t)
+	kbExtensionSpec(t, manager, "reminders", extension.Permissions{Hub: []string{extension.ScopeNotify}})
+	run := manager.extensions.reg.GetExact("reminders")
+	run.Record.Source, run.Record.InstalledAt = extension.SourceInstalled, time.Now()
+	var token startToken
+	issue := func(all bool) extwire.Authorized {
+		raw := token.renew(manager.extensions, run, all)
+		return manager.authorize(extwire.Authorize{Hash: hashToken(raw), Pattern: "POST /api/v1/notify", Path: "/api/v1/notify", Method: "POST"})
+	}
+	first := issue(false)
+	if !first.OK || first.NotifyInstallation == "" || issue(false).NotifyInstallation != first.NotifyInstallation {
+		t.Fatal("explicit notify grant lost its installation on token rotation")
+	}
+	run.Record.InstalledAt = run.Record.InstalledAt.Add(time.Hour)
+	if next := issue(false); !next.OK || next.NotifyInstallation == "" || next.NotifyInstallation == first.NotifyInstallation {
+		t.Fatal("reinstallation reused an old notification namespace")
+	}
+	if legacy := issue(true); !legacy.OK || legacy.NotifyInstallation != "" {
+		t.Fatal("a legacy blanket token gained occurrence or destination authority")
+	}
 }

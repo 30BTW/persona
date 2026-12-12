@@ -2038,10 +2038,11 @@ const (
 	HubCapabilityStyleCards                    = "style_cards"
 	HubCapabilityAppointments                  = "appointments"
 	HubCapabilityModelCandidateEffort          = "model_candidate_effort"
+	HubCapabilityAppointmentCalls              = "appointment_calls"
 )
 
 // HubCapabilities are the values of HubCapability, in order.
-var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort"}
+var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls"}
 
 // InitializeParams: what the hub sends first. The extension is under extension; hubs before the rename (#1844) send
 // it as plugin, newer hubs send both.
@@ -2331,6 +2332,27 @@ type ShortcutRunParams struct {
 type ShortcutResult struct {
 	Text string `json:"text,omitempty"`
 	View *View  `json:"view,omitempty"`
+}
+
+// NotifyOccurrenceKey: one durable acceptance per installation and key. Independent of notification replacement IDs.
+type NotifyOccurrenceKey string
+
+// String returns the ID as it is on the wire.
+func (v NotifyOccurrenceKey) String() string { return string(v) }
+
+// NotifyDestination: A review identified by its ISO week, never an application URL or path. N-1 projection retires
+// with #30273.
+type NotifyDestination struct {
+	Review string `json:"review"`
+}
+
+// NotifyResult: delivery selection for one notification. A duplicate was already accepted; its physical delivery is
+// not known.
+type NotifyResult struct {
+	Sent      bool   `json:"sent"`
+	Held      bool   `json:"held,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Duplicate bool   `json:"duplicate,omitempty"`
 }
 
 // NotifyAction: A button on an extension's notification (POST /api/v1/notify actions, at most 3). A tap runs
@@ -13184,12 +13206,114 @@ type AppointmentBookParams struct {
 	ApprovalID    AppointmentApprovalID `json:"approval_id,omitempty"`
 }
 
-// AppointmentOccurrence: cancel or finish only this occurrence. Refresh availability after a conflict; moving the
-// real to-do invalidates a stale request.
+// AppointmentOccurrence: act only on this occurrence. Refresh availability after a conflict; moving the real to-do
+// invalidates a stale request.
 type AppointmentOccurrence struct {
 	ExternalRef   AppointmentRef     `json:"external_ref"`
 	Binding       AppointmentBinding `json:"binding"`
 	ExpectedDueAt time.Time          `json:"expected_due_at"`
+}
+
+// AppointmentCallReceipt: opaque receipt for an admitted call, not an urgent call ID.
+type AppointmentCallReceipt string
+
+// String returns the ID as it is on the wire.
+func (v AppointmentCallReceipt) String() string { return string(v) }
+
+// AppointmentRingMode is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type AppointmentRingMode string
+
+const (
+	AppointmentRingModeAutomatic AppointmentRingMode = "automatic"
+	AppointmentRingModeManual    AppointmentRingMode = "manual"
+)
+
+// AppointmentRingModes are the values of AppointmentRingMode, in order.
+var AppointmentRingModes = []AppointmentRingMode{AppointmentRingModeAutomatic, AppointmentRingModeManual}
+
+// Valid reports whether v is one of AppointmentRingModes.
+func (v AppointmentRingMode) Valid() bool {
+	switch v {
+	case AppointmentRingModeAutomatic, AppointmentRingModeManual:
+		return true
+	}
+	return false
+}
+
+// AppointmentRingOutcome is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type AppointmentRingOutcome string
+
+const (
+	AppointmentRingOutcomePending  AppointmentRingOutcome = "pending"
+	AppointmentRingOutcomeAccepted AppointmentRingOutcome = "accepted"
+	AppointmentRingOutcomeQuiet    AppointmentRingOutcome = "quiet"
+	AppointmentRingOutcomeBusy     AppointmentRingOutcome = "busy"
+	AppointmentRingOutcomeNoDevice AppointmentRingOutcome = "no_device"
+)
+
+// AppointmentRingOutcomes are the values of AppointmentRingOutcome, in order.
+var AppointmentRingOutcomes = []AppointmentRingOutcome{AppointmentRingOutcomePending, AppointmentRingOutcomeAccepted, AppointmentRingOutcomeQuiet, AppointmentRingOutcomeBusy, AppointmentRingOutcomeNoDevice}
+
+// Valid reports whether v is one of AppointmentRingOutcomes.
+func (v AppointmentRingOutcome) Valid() bool {
+	switch v {
+	case AppointmentRingOutcomePending, AppointmentRingOutcomeAccepted, AppointmentRingOutcomeQuiet, AppointmentRingOutcomeBusy, AppointmentRingOutcomeNoDevice:
+		return true
+	}
+	return false
+}
+
+// AppointmentCallState is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type AppointmentCallState string
+
+const (
+	AppointmentCallStateRinging  AppointmentCallState = "ringing"
+	AppointmentCallStateAnswered AppointmentCallState = "answered"
+	AppointmentCallStateMissed   AppointmentCallState = "missed"
+	AppointmentCallStateEnded    AppointmentCallState = "ended"
+)
+
+// AppointmentCallStates are the values of AppointmentCallState, in order.
+var AppointmentCallStates = []AppointmentCallState{AppointmentCallStateRinging, AppointmentCallStateAnswered, AppointmentCallStateMissed, AppointmentCallStateEnded}
+
+// Valid reports whether v is one of AppointmentCallStates.
+func (v AppointmentCallState) Valid() bool {
+	switch v {
+	case AppointmentCallStateRinging, AppointmentCallStateAnswered, AppointmentCallStateMissed, AppointmentCallStateEnded:
+		return true
+	}
+	return false
+}
+
+// AppointmentRingParams: for review calls use the ISO week as the appointment reference. Automatic admission is once
+// in [due, due + 10 minutes). Manual requests require a fresh owner decision: repeat with the returned approval_id.
+// The optional conversation brief is never attributed to the owner.
+type AppointmentRingParams struct {
+	Occurrence AppointmentOccurrence `json:"occurrence"`
+	Mode       AppointmentRingMode   `json:"mode"`
+	ApprovalID AppointmentApprovalID `json:"approval_id,omitempty"`
+	Brief      string                `json:"brief,omitempty"`
+}
+
+// AppointmentRingResult: host acceptance is not proof of physical delivery. Pending carries an approval_id; accepted
+// and no_device carry a receipt.
+type AppointmentRingResult struct {
+	Outcome    AppointmentRingOutcome `json:"outcome"`
+	ApprovalID AppointmentApprovalID  `json:"approval_id,omitempty"`
+	Receipt    AppointmentCallReceipt `json:"receipt,omitempty"`
+}
+
+type AppointmentStatusParams struct {
+	Occurrence AppointmentOccurrence  `json:"occurrence"`
+	Receipt    AppointmentCallReceipt `json:"receipt"`
+}
+
+type AppointmentCallStatus struct {
+	Found bool                 `json:"found"`
+	State AppointmentCallState `json:"state,omitempty"`
 }
 
 // AppointmentBooking: book returns pending with approval_id until approved. booked carries binding and due_at. A
@@ -14027,6 +14151,8 @@ var newDef = map[string]func() any{
 	"ShortcutRequest":                 func() any { return new(ShortcutRequest) },
 	"ShortcutRunParams":               func() any { return new(ShortcutRunParams) },
 	"ShortcutResult":                  func() any { return new(ShortcutResult) },
+	"NotifyDestination":               func() any { return new(NotifyDestination) },
+	"NotifyResult":                    func() any { return new(NotifyResult) },
 	"NotifyAction":                    func() any { return new(NotifyAction) },
 	"NotifyActionInput":               func() any { return new(NotifyActionInput) },
 	"ErrorFrame":                      func() any { return new(ErrorFrame) },
@@ -14657,6 +14783,10 @@ var newDef = map[string]func() any{
 	"AppointmentAvailability":         func() any { return new(AppointmentAvailability) },
 	"AppointmentBookParams":           func() any { return new(AppointmentBookParams) },
 	"AppointmentOccurrence":           func() any { return new(AppointmentOccurrence) },
+	"AppointmentRingParams":           func() any { return new(AppointmentRingParams) },
+	"AppointmentRingResult":           func() any { return new(AppointmentRingResult) },
+	"AppointmentStatusParams":         func() any { return new(AppointmentStatusParams) },
+	"AppointmentCallStatus":           func() any { return new(AppointmentCallStatus) },
 	"AppointmentBooking":              func() any { return new(AppointmentBooking) },
 }
 
@@ -14822,4 +14952,6 @@ var Calls = map[string]Call{
 	"appointments.book":                {Name: "appointments.book", From: "program", Params: "AppointmentBookParams", Result: "AppointmentBooking"},
 	"appointments.cancel":              {Name: "appointments.cancel", From: "program", Params: "AppointmentOccurrence", Result: "AppointmentBooking"},
 	"appointments.finish":              {Name: "appointments.finish", From: "program", Params: "AppointmentOccurrence", Result: "AppointmentBooking"},
+	"appointments.ring":                {Name: "appointments.ring", From: "program", Params: "AppointmentRingParams", Result: "AppointmentRingResult"},
+	"appointments.status":              {Name: "appointments.status", From: "program", Params: "AppointmentStatusParams", Result: "AppointmentCallStatus"},
 }

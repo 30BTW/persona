@@ -2592,7 +2592,8 @@ object ExtensionHubCapability {
     const val STYLE_CARDS = "style_cards"
     const val APPOINTMENTS = "appointments"
     const val MODEL_CANDIDATE_EFFORT = "model_candidate_effort"
-    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort")
+    const val APPOINTMENT_CALLS = "appointment_calls"
+    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls")
 }
 
 /**
@@ -2986,6 +2987,35 @@ data class ExtensionShortcutRunParams(
 data class ExtensionShortcutResult(
     val text: String? = null,
     val view: ExtensionView? = null,
+)
+
+/**
+ * One durable acceptance per installation and key. Independent of notification replacement IDs. It encodes as the
+ * bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionNotifyOccurrenceKey(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A review identified by its ISO week, never an application URL or path. N-1 projection retires with #30273.
+ */
+@Serializable
+data class ExtensionNotifyDestination(
+    val review: String = "",
+)
+
+/**
+ * Delivery selection for one notification. A duplicate was already accepted; its physical delivery is not known.
+ */
+@Serializable
+data class ExtensionNotifyResult(
+    val sent: Boolean = false,
+    val held: Boolean? = null,
+    val reason: String? = null,
+    val duplicate: Boolean? = null,
 )
 
 /**

@@ -107,6 +107,8 @@
   "scope_style_read": "トーンカードと、どこでどれを使うかを読み取り（読み取り専用）",
   "scope_appointments_read": "通知を控える時間帯、今後7日間の予定がある時間、この拡張機能の予約を確認",
   "scope_appointments_manage": "個人のToDoの予約や日時変更をリクエストし、自分が予約したToDoだけをキャンセルまたは完了",
+  "scope_appointments_call": "予約した時間に一度だけ電話をかけ、応答したかどうかを確認します。再度かけるには承認が必要です。",
+  "appointment_call": "この予約について、{extension} が今すぐ電話をかけてもよろしいですか？\n{title}",
   "appointment_create": "{extension} が {time} に個人のToDoを追加することを許可しますか？ この拡張機能は後でそのToDoをキャンセルまたは完了できます。\n{title}",
   "appointment_move": "{extension} がこの個人のToDoを {before} から {time} に変更することを許可しますか？\n{title}",
   "scope_style_write": "トーンカードと適用先の変更を提案（変更はあなたが許可するまで反映されない）",
