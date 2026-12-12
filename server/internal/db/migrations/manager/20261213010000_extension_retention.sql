@@ -6,6 +6,7 @@ CREATE TABLE extension_retained_settings (
     installed_at timestamptz NOT NULL,
     provider text NOT NULL,
     version text NOT NULL,
+    -- opaque: an extension's saved settings, shaped by its own manifest's configuration schema; kept as last saved for a reinstall.
     config jsonb NOT NULL
 );
 
