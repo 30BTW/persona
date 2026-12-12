@@ -250,6 +250,7 @@ go server/internal/assistant/machineresources core
 go server/internal/assistant/maincompact core
 go server/internal/assistant/managedworkspace core
 go server/internal/assistant/mcpdedup core
+go server/internal/assistant/mcpwaitreport core
 go server/internal/assistant/meetingtools core
 go server/internal/assistant/memoryapp core
 go server/internal/assistant/memorydream core

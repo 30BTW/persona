@@ -187,33 +187,6 @@ func TestMCPWaitInteractionKindOverride(t *testing.T) {
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
 }
 
-func TestMCPWaitParamsPreserveFunctionalMachine(t *testing.T) {
-	const callID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	r := &mcpWaitReporter{machine: "origin", callID: callID}
-	ctx := withMCPWaitReporter(context.Background(), r)
-	for _, tc := range []struct {
-		name     string
-		params   map[string]any
-		machine  string
-		wantCall bool
-	}{
-		{name: "matching machine", params: map[string]any{"machine_id": "origin"}, machine: "origin", wantCall: true},
-		{name: "different machine", params: map[string]any{"machine_id": "target"}, machine: "target", wantCall: false},
-		{name: "phone call without machine", params: map[string]any{}, machine: "origin", wantCall: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mcpWaitParams(ctx, tc.params)
-			if got := tc.params["machine_id"]; got != tc.machine {
-				t.Fatalf("machine_id = %v, want %q", got, tc.machine)
-			}
-			gotCall, present := tc.params["call_id"]
-			if present != tc.wantCall || present && gotCall != callID {
-				t.Fatalf("call_id = %v, present %v; want present %v", gotCall, present, tc.wantCall)
-			}
-		})
-	}
-}
-
 func TestMCPWaitNodeRequestRequiresOptIn(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	params := json.RawMessage(`{"name":"unknown","args":{},"wait_updates":true,"call_id":"10000000-0000-4000-8000-000000000004"}`)
@@ -221,9 +194,7 @@ func TestMCPWaitNodeRequestRequiresOptIn(t *testing.T) {
 		t.Fatalf("NodeRequest handled = %v, err = %v", handled, err)
 	}
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000004", proto.MCPWaitComputer)
-	ft.s.mcpWaitMu.Lock()
-	_, stillLive := ft.s.mcpWaits["10000000-0000-4000-8000-000000000004"]
-	ft.s.mcpWaitMu.Unlock()
+	stillLive := ft.s.mcpWaits.HasCall("10000000-0000-4000-8000-000000000004")
 	if stillLive {
 		t.Fatal("the live call registration survived its tool result")
 	}
@@ -261,7 +232,7 @@ func TestMCPWaitNodeRequestRejectsInvalidAndDuplicateIDs(t *testing.T) {
 func TestMCPWaitComputerElicitRequiresLiveCall(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	ft.s.SetExtensions(&mcpWaitElicitExtension{answer: func(ctx context.Context) (map[string]any, error) {
-		if mcpWaitFrom(ctx) != nil {
+		if ft.s.mcpWaits.HasReporter(ctx) {
 			t.Error("an elicitation without a live registered call received a reporter")
 		}
 		return map[string]any{"action": "cancel"}, nil
@@ -289,10 +260,10 @@ func TestMCPWaitComputerElicitUsesRegisteredOrigin(t *testing.T) {
 	outer := ft.s.mcpWaitContext(context.Background(), "mac", callID, true)
 	defer ft.s.endMCPWait(outer)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
-	resumeOuter := pushMCPWait(outer, proto.MCPWaitApproval)
+	resumeOuter := ft.s.mcpWaits.PushWait(outer, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitApproval)
 	ft.s.SetExtensions(&mcpWaitElicitExtension{answer: func(ctx context.Context) (map[string]any, error) {
-		resume := pushMCPWait(ctx, proto.MCPWaitAnswer)
+		resume := ft.s.mcpWaits.PushWait(ctx, proto.MCPWaitAnswer)
 		resume()
 		return map[string]any{"action": "cancel"}, nil
 	}})
@@ -312,9 +283,9 @@ func TestMCPWaitRestoreOutOfOrder(t *testing.T) {
 	ctx := ft.s.mcpWaitContext(context.Background(), "mac", callID, true)
 	defer ft.s.endMCPWait(ctx)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
-	resumeApproval := pushMCPWait(ctx, proto.MCPWaitApproval)
+	resumeApproval := ft.s.mcpWaits.PushWait(ctx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitApproval)
-	resumeAnswer := pushMCPWait(ctx, proto.MCPWaitAnswer)
+	resumeAnswer := ft.s.mcpWaits.PushWait(ctx, proto.MCPWaitAnswer)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitAnswer)
 
 	resumeApproval() // the permission closed; only the newer question is still open
@@ -326,9 +297,9 @@ func TestMCPWaitRestoreOutOfOrder(t *testing.T) {
 	sameKindCtx := ft.s.mcpWaitContext(context.Background(), "mac", sameKindID, true)
 	defer ft.s.endMCPWait(sameKindCtx)
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitComputer)
-	first := pushMCPWait(sameKindCtx, proto.MCPWaitApproval)
+	first := ft.s.mcpWaits.PushWait(sameKindCtx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitApproval)
-	second := pushMCPWait(sameKindCtx, proto.MCPWaitApproval)
+	second := ft.s.mcpWaits.PushWait(sameKindCtx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitApproval)
 	first()
 	nextMCPWaitEvent(t, events, sameKindID, proto.MCPWaitApproval)
@@ -343,12 +314,10 @@ func TestMCPWaitEndBlocksHeldElicitReporter(t *testing.T) {
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitComputer)
 	held := ft.s.mcpWaitElicitContext(context.Background(), callID)
 	ft.s.endMCPWait(outer)
-	resume := pushMCPWait(held, proto.MCPWaitApproval)
+	resume := ft.s.mcpWaits.PushWait(held, proto.MCPWaitApproval)
 	resume()
 	assertNoMCPWaitEvent(t, events, "a held elicitation reporter published after its outer call returned")
-	ft.s.mcpWaitMu.Lock()
-	_, live := ft.s.mcpWaits[callID]
-	ft.s.mcpWaitMu.Unlock()
+	live := ft.s.mcpWaits.HasCall(callID)
 	if live {
 		t.Fatal("the completed call stayed registered")
 	}
@@ -360,15 +329,15 @@ func TestMCPWaitNestedWaitRestoresPreviousKind(t *testing.T) {
 	ctx := ft.s.mcpWaitContext(context.Background(), "mac", id, true)
 	defer ft.s.endMCPWait(ctx)
 	nextMCPWaitEvent(t, events, id, proto.MCPWaitComputer)
-	resumeApproval := pushMCPWait(ctx, proto.MCPWaitApproval)
+	resumeApproval := ft.s.mcpWaits.PushWait(ctx, proto.MCPWaitApproval)
 	nextMCPWaitEvent(t, events, id, proto.MCPWaitApproval)
-	resumeAnswer := pushMCPWait(ctx, proto.MCPWaitAnswer)
+	resumeAnswer := ft.s.mcpWaits.PushWait(ctx, proto.MCPWaitAnswer)
 	nextMCPWaitEvent(t, events, id, proto.MCPWaitAnswer)
 	resumeAnswer()
 	nextMCPWaitEvent(t, events, id, proto.MCPWaitApproval)
 	resumeApproval()
 	nextMCPWaitEvent(t, events, id, proto.MCPWaitComputer)
-	if mcpWaitFrom(ft.s.mcpWaitContext(context.Background(), "mac", "10000000-0000-4000-8000-000000000005", false)) != nil {
+	if ft.s.mcpWaits.HasReporter(ft.s.mcpWaitContext(context.Background(), "mac", "10000000-0000-4000-8000-000000000005", false)) {
 		t.Fatal("a call without wait_updates must not publish live state")
 	}
 }

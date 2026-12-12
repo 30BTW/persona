@@ -2379,6 +2379,19 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `ServeSocket` on a whole `Service` with the root's fake contributions and shorten the stop's wait through `hooks.go`;
   the codes, the role, the two sessions, a job's stream and the limits are the component's own tests, on a fake `Host`
   whose jobs are fake contributions' sockets.
+- **The MCP wait reporter** is `assistant/mcpwaitreport` (#7891), a library beside `internal/mcpwait`: for an
+  `mcp.call` that asked for wait updates (`docs/protocol/protocol.md`), a reporter per live call sends its computer
+  `mcp.wait` events through the devices' `Notify`, the newest card still open over the call's remote execution, and
+  the registry of the live calls lets a nested `computer.elicit` join its call's reporter. `mcp_wait.go` moved with the
+  codemod (`server/scripts/assistant_extract/mcpwaitreport.map` has the replay command, which runs after the commit
+  that held the registry in a type of its own, and the hand edits). The registry is `Calls`, a zero-value type the
+  `Service` holds in the one field that replaced its lock and map, with no `Host`. The root keeps `mcp_wait.go` for
+  its side: the type assertion on `s.physicalDevices()` for `Notify` (only the physical devices have it, and
+  `TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices` reads the root), whose `Notify` it hands to
+  `Calls.Open`; `mcpWaitContext`, `mcpWaitElicitContext` and `endMCPWait`, the `Service` methods the `mcp.call` and
+  `computer.elicit` paths call; and `mcpWaitParams` and `pushMCPInteraction`, the package's `Params` and
+  `PushInteraction` under the names their callers use. The root's `mcp_wait_test.go` drives the calls through a whole
+  `Service` and reads the reporter through `hooks.go`; the reporter's own tests are the package's, on a fake `Notify`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

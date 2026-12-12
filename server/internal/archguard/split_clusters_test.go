@@ -433,6 +433,14 @@ var movedClusters = []struct {
 	// package keeps unexported; the handler was a Service method, which the check does not read.
 	{"assistant", "assistant/dictationsocket", []string{"dictation_socket"}, []string{"dictationFrameLimit",
 		"dictationAudioLimit", "dictationStopWait", "dictationMessage", "dictationCode", "dictationWrite"}},
+	// The MCP wait reporter (#7891): the per-call reporter of an mcp.call that asked for wait updates and the registry
+	// of the live calls, a library with no Host. The root keeps the file's name, mcp_wait.go, for its side (the
+	// devices' Notify, the Service's methods mcpWaitContext, mcpWaitElicitContext and endMCPWait, and the forwarders
+	// under the old names), so the row has no prefix. It lists the set's own top-level names that left, which the
+	// package keeps unexported; the rest were Service methods, which the check does not read, or names the root keeps
+	// as forwarders.
+	{"assistant", "assistant/mcpwaitreport", nil, []string{"mcpWaitEntry", "mcpWaitReporter", "mcpWaitContextKey",
+		"mcpWaitFrom", "withMCPWaitReporter", "pushMCPWait"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
