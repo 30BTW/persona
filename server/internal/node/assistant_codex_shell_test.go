@@ -130,16 +130,15 @@ func TestCodexAssistantCommandResolvedExecutable(t *testing.T) {
 	args := []string{"-c", `mcp_servers.persona.command="path with spaces"`, "-c", `features.memories=false`}
 	for _, name := range []string{"codex", "custom-codex"} {
 		t.Run(name, func(t *testing.T) {
-			exe := writeExecutable(t, filepath.Join(dir, name), `#!/bin/sh
-printf '%s\n' "$@"
-`)
+			exe := writeExecutable(t, filepath.Join(dir, name), "#!/bin/sh\nprintf '%s\\0' persona-args \"$@\"\n")
 			withCodexLaunchers(t, map[string][]string{name: {exe}})
 			cmd := (&Node{}).codexAssistantCommand(shell, name, args)
 			out, err := cmd.Output()
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+			_, printed, _ := strings.Cut(string(out), "persona-args\x00") // the shell's rc files may print first (Ubuntu's sudo hint); the node's readers skip that too
+			got := strings.Split(strings.TrimSuffix(printed, "\x00"), "\x00")
 			if want := append([]string{"app-server"}, args...); !reflect.DeepEqual(got, want) {
 				t.Fatalf("executable received %q, want %q", got, want)
 			}
