@@ -145,7 +145,7 @@ separately (`backup.DiscoverDevelopment`, the same rules as the helper's invento
 runs on every failure path, including cancellation; a Hub process that dies mid-snapshot
 may leave a staging directory. The next preflight removes it under the backup lock. Snapshot JSON, SQL dumps and file history keep their existing privacy rules.
 
-The host needs Git, Python 3.11+, Node matching `web/package.json`, Go matching `server/go.mod`,
+The host needs Git with cone-mode sparse checkout, Python 3.11+, Node matching `web/package.json`, Go matching `server/go.mod`,
 and compatible `pg_dump`/`pg_restore` tools with access to every included database. The Hub runs the helper with `python3` when it is 3.11 or later, otherwise with the newest
 `python3.14` to `python3.11` on its `PATH`, and says so when there is none; a build tool that is
 not on the service's `PATH` is named in the failure. Their libpq
@@ -203,6 +203,17 @@ The helper resolves the full commit of `refs/heads/main`; a missing `main` branc
 Settings shows `main` and the installed/target commits. A detached private checkout fetches that
 exact object even if the remote advances while building. There are no repository/branch overrides
 or default-branch mappings.
+
+The Hub keeps Git objects in `update/development/repo-cache.git`, separate from the Node's mirrors.
+Each build fetches the pinned commit with up to 1,024 levels of history and checks out the Web and
+server inputs in a new detached worktree. The build holds the cache lock while it uses that worktree
+so a concurrent repair cannot remove its Git objects. The installer discards the build directory after
+staging. The next build prunes its Git registration and rebuilds an unusable cache once. Checking for
+updates still fetches only commit metadata and never waits for the build lock.
+
+The private Web build runs its usual prebuild privacy check against an index of the checked-out
+inputs, captured before dependency installation. Repository hooks, CI and release scans still check
+their original scope, including tracked files outside a sparse checkout.
 
 For Web development only, **Update version** combines the latest `main` candidate and retained
 program backup versions in one selector. **Current commit** and **Latest commit** remain two rows,

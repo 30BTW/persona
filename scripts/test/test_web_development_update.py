@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import signal
 from pathlib import Path
 import subprocess
@@ -42,17 +43,27 @@ class DevelopmentFixtures(unittest.TestCase):
         path.chmod(0o755)
         return str(path)
 
-    def git(self, *args):
-        return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True, stderr=subprocess.DEVNULL).strip()
+    def git(self, *args, cwd=None):
+        return subprocess.check_output(["git", "-C", str(cwd or self.repo), *args], text=True, stderr=subprocess.DEVNULL).strip()
 
-    def test_project_main_and_fixed_compile_candidate(self):
+    def build_fixture(self):
         self.repo = self.root / "remote"
         self.repo.mkdir()
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.com")
-        for relative, content in {"server/build-tags.txt":"public", "web/package.json":"{}",
-                                  "server/internal/upgrade/hub-preflight.json": "not a compiled declaration"}.items():
+        self.inputs = {
+            "server/build-tags.txt": "public", "web/package.json": "{}", "config.example.json": "{}",
+            "server/internal/upgrade/hub-preflight.json": "not a compiled declaration",
+            "scripts/privacy_check.py": (ROOT / "scripts/privacy_check.py").read_text(),
+            "sdk/go/go.mod": "module example.com/fixture", "browser-extension/runtime-files.json": "[]",
+            "spec/desktop-bridge.d.ts": "export {}", "spec/fixtures/example.json": "{}",
+            "schema/configuration/example.json": "{}", "schema/extension/view.schema.json": "{}",
+            "integrations/runtime-sdk/index.js": "export {}", "integrations/claude-code-plugin/plugin.json": "{}",
+        }
+        self.omitted = {f"{name}/unused": name for name in ("apple", "android", "harmony", "native", "docs")}
+        self.omitted["sdk/examples/sample/go.mod"] = "module example.com/sample"
+        for relative, content in (self.inputs | self.omitted).items():
             file = self.repo / relative
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(content)
@@ -64,21 +75,14 @@ class DevelopmentFixtures(unittest.TestCase):
         repository = patch.object(webdev, "REPOSITORY", self.repo.as_uri())
         repository.start()
         self.addCleanup(repository.stop)
-        resolve_work = self.root/"resolve"
-        resolve_work.mkdir()
-        selected = webdev.resolve({"work": str(resolve_work)})
-        self.assertEqual(selected["branch"], "main")
-        self.assertEqual(selected["updated_at"], self.git("show", "-s", "--format=%cI", selected["commit"]))
-        (self.repo / "newer").write_text("remote advanced after checking")
-        self.git("add", ".")
-        self.git("commit", "-m", "Second fixture")
-        trace = self.root / "compile.jsonl"
-        os.environ["FIXTURE_TRACE"] = str(trace)
+        self.trace = self.root / "compile.jsonl"
+        os.environ["FIXTURE_TRACE"] = str(self.trace)
         self.addCleanup(os.environ.pop, "FIXTURE_TRACE", None)
         fixture = '''import json, os, pathlib, subprocess, sys
 args = sys.argv[1:]
 with open(os.environ['FIXTURE_TRACE'], 'a') as log: log.write(json.dumps([pathlib.Path(sys.argv[0]).name, args])+'\\n')
 if pathlib.Path(sys.argv[0]).name == 'npm' and args == ['run', 'build:development'] and pathlib.Path.cwd().name == 'web':
+    subprocess.check_call([sys.executable, '../scripts/privacy_check.py'])
     pathlib.Path('dist').mkdir(); pathlib.Path('dist/index.html').write_text('fixture web')
 if pathlib.Path(sys.argv[0]).name == 'go' and args[0] == 'build':
     output = pathlib.Path(args[args.index('-o')+1])
@@ -94,6 +98,17 @@ if args == ['tool', 'dist', 'list']:
 '''
         self.tool("go", fixture)
         self.tool("npm", fixture)
+
+    def test_project_main_and_fixed_compile_candidate(self):
+        self.build_fixture()
+        resolve_work = self.root/"resolve"
+        resolve_work.mkdir()
+        selected = webdev.resolve({"work": str(resolve_work)})
+        self.assertEqual(selected["branch"], "main")
+        self.assertEqual(selected["updated_at"], self.git("show", "-s", "--format=%cI", selected["commit"]))
+        (self.repo / "newer").write_text("remote advanced after checking")
+        self.git("add", ".")
+        self.git("commit", "-m", "Second fixture")
         work = self.root / "build"
         work.mkdir()
         events = []
@@ -129,11 +144,73 @@ if args == ['tool', 'dist', 'list']:
                 self.assertEqual(entry["size"], len(archive))
                 self.assertEqual(entry["sha256"], hashlib.sha256(archive).hexdigest())
                 self.assertEqual(entry["binary_sha256"], hashlib.sha256(gzip.decompress(archive)).hexdigest())
-        commands = [json.loads(line) for line in trace.read_text().splitlines()]
+        commands = [json.loads(line) for line in self.trace.read_text().splitlines()]
         self.assertFalse(any("test" in args or "vet" in args for _, args in commands))
         self.git("branch", "-m", "other")
         with self.assertRaisesRegex(ValueError, "project main branch"):
             webdev.resolve({"work": str(resolve_work)})
+
+    def build_head(self, name):
+        work = self.root / name
+        work.mkdir()
+        commit = self.git("rev-parse", "HEAD")
+        built = webdev.build({"platforms": [], "work": str(work), "candidate": {"commit": commit},
+                              "version": "web-dev-fixture", "build": 202611130001, "platform": "linux-amd64"})
+        expected = self.git("rev-list", f"--max-count={webdev.HISTORY_LIMIT}", commit).splitlines()
+        self.assertEqual(built["ancestors"], expected)
+        self.assertEqual((work / "persona-hub-linux-amd64").read_text().strip(), commit)
+        return work / "source"
+
+    @patch.object(webdev, "HISTORY_LIMIT", 2)
+    def test_build_reuses_sparse_cache_and_advances_history(self):
+        self.build_fixture()
+        self.git("config", "uploadpack.allowFilter", "true")
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        first = self.build_head("build-first")
+        cache = self.root / "repo-cache.git"
+        self.assertEqual(self.git("rev-parse", "--is-bare-repository", cwd=cache), "true")
+        self.assertEqual(self.git("config", "core.sparseCheckout", cwd=first), "true")
+        for path, content in self.inputs.items():
+            self.assertEqual((first / path).read_text(), content)
+        objects = self.git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)", cwd=cache).splitlines()
+        for path in self.omitted:
+            self.assertFalse((first / path).exists())
+            self.assertNotIn(self.git("rev-parse", "HEAD:" + path), objects)
+        (first / "web/node_modules").mkdir()
+        (first / "server/build-tags.txt").write_text("dirty")
+        (self.repo / "web/package.json").write_text('{"version":"2"}')
+        self.git("commit", "-am", "Advance main")
+        packets = self.root / "fetch.trace"
+        with patch.dict(os.environ, GIT_TRACE_PACKET=str(packets)):
+            second = self.build_head("build-second")
+        self.assertEqual((second / "web/package.json").read_text(), '{"version":"2"}')
+        self.assertEqual((second / "server/build-tags.txt").read_text(), "public")
+        self.assertFalse((second / "web/node_modules").exists())
+        trace = packets.read_text()
+        self.assertIn("have " + self.git("rev-parse", "HEAD^"), trace)
+        self.assertNotIn("want " + self.git("rev-parse", "HEAD:server/build-tags.txt"), trace)
+
+    def test_sparse_build_checks_privacy_of_materialized_inputs(self):
+        self.build_fixture()
+        config = self.root / "config"
+        (config / "persona").mkdir(parents=True)
+        (config / "persona/private-words.txt").write_text("fixtureprivateword\n")
+        (self.repo / "web/package.json").write_text('{"name":"fixtureprivateword"}')
+        self.git("commit", "-am", "Add a private build input")
+        with patch.dict(os.environ, XDG_CONFIG_HOME=str(config)), self.assertRaises(subprocess.CalledProcessError) as failed:
+            self.build_head("build-private")
+        self.assertEqual(failed.exception.cmd, ["npm", "run", "build:development"])
+
+    def test_build_replaces_invalid_and_broken_cache(self):
+        self.build_fixture()
+        cache = self.root / "repo-cache.git"
+        self.git("init", str(cache))
+        source = self.build_head("build-invalid")
+        self.assertEqual(self.git("rev-parse", "--is-bare-repository", cwd=cache), "true")
+        shutil.rmtree(source.parent)
+        (cache / "shallow").write_text("corrupt\n")
+        self.build_head("build-recovered")
+        self.assertEqual(self.git("rev-parse", "--is-bare-repository", cwd=cache), "true")
 
     def history_fixture(self):
         runtime = self.root / "runtime"
@@ -478,7 +555,8 @@ pathlib.Path({str(resumed)!r}).touch()
             "runtime-packages/bridge/assets", "cache/thumb", "logs/old", "run/pid", "hub.log.1",
             "finished-terminal-tails/example.txt",
             "node-attach.sock", "runtime.pipe", "runtime.pipe.tmp-fixture", "shell.lock", "resident.run", "backups/old.tar", "releases/dist",
-            "update/development/old", "future-feature/large-file", "unknown.json", "docker/unrelated/state",
+            "update/development/repo-cache.git/objects/pack/fixture.pack", "update/development/repo-cache.lock",
+            "future-feature/large-file", "unknown.json", "docker/unrelated/state",
             "controlled-upgrade/attempt.json", "managers/assistant/controlled-upgrade/attempt.json",
             "assistant-m-added-feature/unrelated", "tracks-m-abcdex/unrelated",
             "extensions/cache/packages/cached", "extensions/run/worker/state", "data/.search/index",

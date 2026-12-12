@@ -44,6 +44,8 @@ GO_TARGET = re.compile(
 # Automatic adoption must prove ancestry within this bounded history window.
 # Older/divergent installations can still explicitly choose a manual update.
 HISTORY_LIMIT = 1024
+BUILD_PATHS = ("web", "browser-extension", "server", "sdk/go", "integrations", "scripts",
+               "schema/extension", "schema/configuration", "spec/fixtures")
 PROGRESS_INTERVAL = 0.75
 
 
@@ -470,27 +472,60 @@ def binary_name(program, platform):
     return program + "-" + platform + suffix
 
 
+def checkout_candidate(cache, source, commit):
+    git = ["git", "--git-dir", str(cache)]
+    run([*git, "config", "remote.origin.url", REPOSITORY])
+    run([*git, "fetch", f"--depth={HISTORY_LIMIT}", "--filter=blob:none", "--no-tags",
+         "origin", f"+{commit}:refs/heads/candidate"])
+    run([*git, "worktree", "prune", "--expire=now"])
+    run([*git, "worktree", "add", "--detach", "--no-checkout", str(source), commit])
+    run(["git", "sparse-checkout", "set", "--cone", *BUILD_PATHS], source)
+    run(["git", "checkout", "--detach", commit], source)
+    return run(["git", "rev-list", f"--max-count={HISTORY_LIMIT}", commit], source, output=True).splitlines()
+
+
+def prepare_source(root, commit):
+    cache, source = root.parent / "repo-cache.git", root / "source"
+    if cache.is_symlink() or cache.is_file():
+        cache.unlink()
+    if cache.exists():
+        try:
+            if run(["git", "--git-dir", str(cache), "rev-parse", "--is-bare-repository"], output=True).strip() == "true":
+                return checkout_candidate(cache, source, commit)
+        except subprocess.CalledProcessError:
+            if source.exists():
+                shutil.rmtree(source)
+        shutil.rmtree(cache)
+    run(["git", "init", "--quiet", "--bare", str(cache)])
+    return checkout_candidate(cache, source, commit)
+
+
 def build(request, progress=None):
     progress = progress or Progress("building")
     progress.step("fetch")
-    selected = request["candidate"]
-    if not re.fullmatch(r"[a-f0-9]{40}", selected["commit"]):
+    commit = request["candidate"]["commit"]
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("development build requires a full commit")
     root = Path(request["work"])
+    with (root.parent / "repo-cache.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ancestors = prepare_source(root, commit)
+        artifacts = build_artifacts(request, progress)
+    return {"ancestors": ancestors, "artifacts": str(artifacts)}
+
+
+def build_artifacts(request, progress):
+    root, selected = Path(request["work"]), request["candidate"]
     source, artifacts = root / "source", root / "artifacts"
-    source.mkdir()
     artifacts.mkdir()
-    run(["git", "init", "--quiet", str(source)])
-    run(["git", "-C", str(source), "remote", "add", "origin", REPOSITORY])
-    # Fetch the captured object, never a moving branch head; detached checkout only.
-    run(["git", "-C", str(source), "fetch", f"--depth={HISTORY_LIMIT}", "--filter=blob:none", "--no-tags", "origin", selected["commit"]])
-    run(["git", "-C", str(source), "checkout", "--detach", selected["commit"]])
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", CGO_ENABLED="0")
+    privacy_env = dict(env, GIT_INDEX_FILE=str(root / "build-inputs.index"))
+    run(["git", "add", "--force", "."], source, privacy_env)
     web, server = source / "web", source / "server"
     progress.step("npm_install")
     run(["npm", "ci", "--no-audit", "--no-fund"], web, env)
     progress.step("web_build")
-    run(["npm", "run", "build:development"], web, env)
+    run(["npm", "run", "build:development"], web, privacy_env)
     shutil.copytree(web / "dist", server / "internal/hub/webdist", dirs_exist_ok=True)
     progress.step("runtime_packages")
     run(["go", "run", "./internal/webasset/precompress", "internal/hub/webdist"], server, env)
@@ -560,8 +595,7 @@ def build(request, progress=None):
     for field in ("protocol", "min_client_protocol", "min_app_build", "hub_preflight"):
         manifest[field] = declaration[field]
     write_json(artifacts / "manifest.json", manifest)
-    ancestors = run(["git", "rev-list", f"--max-count={HISTORY_LIMIT}", selected["commit"]], source, output=True).splitlines()
-    return {"ancestors": ancestors, "artifacts": str(artifacts)}
+    return artifacts
 
 
 def native_digest(path):
