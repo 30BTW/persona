@@ -223,9 +223,27 @@ Repositories reads the providers beside the list.
   for the hub to ask the extension. With `provider_state` `off` or `missing` the row carries an **Unavailable** pill
   and a note, its links still open, and adding a new one is turned off.
 
-## Not done
+## Mobile
 
-The iPhone and Android apps have no repository screens yet, as for GitHub's and GitLab's repositories; the Assistant
-and Agents can still add a provider's repositories and links with their tools whichever device you talk from. When the
-apps get those screens, they read the same providers route and fields (`provider_name`, `provider_state`, `link_kinds`)
-and follow the web's rules above.
+The iPhone and Android apps now have **Settings › Repositories** screens that read the same `GET …/repositories/providers`
+route as the web: each source's `state` and the saved `provider_name` on a repository row or preview (a 404 or a
+failure falls back to the built-in GitHub and GitLab providers), with preview and add / edit / delete. On iPhone the
+providers' `state` drives the **Available** / **Unavailable** chip on each source row and the "(Unavailable)" suffix
+in the provider picker; the model decodes `link_kinds` but the settings page does not use them. Android decodes the
+same `state` in its provider contract but its settings screen never reads it; its repository row badge falls back to
+the saved `provider_name`.
+
+Android's to-do detail has a native **Repositories & Links** section (`TodoRepositoryBindings`): its read-only cards
+label each link with the source's own `link_kinds` words, falling back to the built-in PR / Issue labels, and a
+repository whose `provider_state` is `off` or `missing` shows that state only as a status tag on its card. The edit
+sheet's link rows use the built-in `PR #N` / `Issue #N` labels instead of `link_kinds`. The Assistant
+and Agents can still add a provider's repositories and links with their tools whichever device you talk from.
+
+What remains not native yet: the Android Settings › Repositories screen decodes each source's `state` but never uses
+it, so an `off` source in the provider chips is neither marked nor disabled. The Android editor does not draw the
+saved source name — the card name is the matched catalog name, then the saved repository path, then the repository id
+— and it does not disable adding a link when `provider_state` is `off` or `missing`; the add button is gated only on a
+non-empty input and no save in flight. The iPhone app has no to-do repository-binding editor either (it only shows the
+PR link and the waits on pull requests that the hub returns), and the web's **Ask assistant to connect** / **Ask
+assistant to add a source** drafts are not part of either mobile screen. When these land, they read the same providers
+route and fields and follow the web's rules above.
