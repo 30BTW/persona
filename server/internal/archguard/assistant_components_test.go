@@ -81,6 +81,8 @@ var componentHooks = []struct {
 	{"internal/assistant/questionreads/hooks.go", 2},
 	// the root's missing reply test after a restart: the recheck of one conversation, run at once (#7891)
 	{"internal/assistant/missingreply/hooks.go", 1},
+	// the root's dictation stop test: the stop's wait it shortens (#7891)
+	{"internal/assistant/dictationsocket/hooks.go", 1},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

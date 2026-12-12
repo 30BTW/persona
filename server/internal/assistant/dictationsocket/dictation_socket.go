@@ -1,4 +1,4 @@
-package assistant
+package dictationsocket
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/transcribejob"
 )
@@ -38,8 +39,10 @@ func dictationWrite(ctx context.Context, c *websocket.Conn, msg dictationMessage
 	}
 	return c.Write(ctx, websocket.MessageText, raw)
 }
-func (s *Service) dictationSocket(w http.ResponseWriter, r *http.Request) {
-	if !fullRole(r) {
+
+// Serve serves assistantwire.DictationSocket: one dictation session, from its start frame to its last text.
+func (s *Component) Serve(w http.ResponseWriter, r *http.Request) {
+	if !requestrole.Full(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -101,20 +104,20 @@ func (s *Service) dictationSocket(w http.ResponseWriter, r *http.Request) {
 	fail := func(code string) {
 		_ = dictationWrite(ctx, c, dictationMessage{Type: "error", Code: dictationCode(code)})
 	}
-	ref, _, err := s.dictationTarget(ctx)
+	ref, err := s.host.DictationTarget(ctx)
 	if err != nil {
 		fail(extwire.TEUpstreamUnavailable)
 		return
 	}
 	readyCtx, readyCancel := context.WithTimeout(ctx, 10*time.Second)
-	jc, err := s.dialJob(readyCtx, ref)
+	jc, err := s.host.DialJob(readyCtx, ref)
 	if err != nil {
 		readyCancel()
 		fail(extwire.TEUpstreamUnavailable)
 		return
 	}
 	defer func() { cancel(); jc.Close() }()
-	err = jc.Send(readyCtx, extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: extwire.TranscriptionLive, Language: start.Lang, Glossary: meetingGlossaryOf(s.settings(ctx))})
+	err = jc.Send(readyCtx, extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: extwire.TranscriptionLive, Language: start.Lang, Glossary: s.host.MeetingGlossary(ctx)})
 	if err == nil {
 		_, err = jc.AwaitReady(readyCtx)
 	}

@@ -37,7 +37,7 @@
 #
 # What stays in the root, and why: the tests that run the transcription through a whole Service (the meeting
 # fixture's settings and the fake contribution of recording_fixture_hub_test.go); they reach the times and the jobs
-# through hooks.go. The debt: the two forwarders, until bus.go, dictation_socket.go and recording_host.go call
+# through hooks.go. The debt: the two forwarders, until bus.go, sockets.go and recording_host.go call
 # s.extTranscribe() themselves, and the comments that still name the moved files: bus.go's dispatch (an open PR) and
 # service.go's two field comments.
 

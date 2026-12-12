@@ -2206,8 +2206,8 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   (`exttranscribe_wire.go`, with its `Host` over `platform.Base`). The `Host` asks in its own words: the jobs, the
   contributions, and the contribution a job dials now (the meetings' choice's reference, so `Settings` stays out of
   it). The info probe's timeout is handed to `New` from `meeting_transcription_settings.go`, and the strict params
-  decode is a copy of `conversations_rpc.go`'s in `shared.go`. `bus.go`, `dictation_socket.go` and
-  `recording_host.go` compile unchanged through one-line forwarders in the wire file; archguard's bus guard reads the
+  decode is a copy of `conversations_rpc.go`'s in `shared.go`. `bus.go`, `recording_host.go` and the dictation
+  socket's `Host` (`sockets.go`) call it through one-line forwarders in the wire file; archguard's bus guard reads the
   component's `Request` as one more function `BusHub.request` hands the method to. The root's integration tests run
   the jobs through a whole `Service` on a fake contribution and reach a job's times and the jobs held through
   `hooks.go`; the calls' validation and the log's label are the component's own tests, on a `platformtest.FakeBase`.
@@ -2366,6 +2366,19 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   recovery on a whole `Service` and runs one conversation's recheck through `hooks.go`; the exchange, the final reply's
   check, the durable claim and a recovery left alone while a card holds the turn or the relay queue holds a message
   are the component's own tests, on a `platformtest.FakeBase`.
+- **The dictation socket** is `assistant/dictationsocket` (#7891): `GET /api/v1/assistant/dictation`
+  (`assistantwire.DictationSocket`), the WebSocket an app streams its microphone over for dictation, on a live job of
+  the transcription contribution dictation uses, with its frames, the frame and audio limits, the stop's wait for the
+  job's last text and the two sessions at a time. `dictation_socket.go` moved with the codemod
+  (`server/scripts/assistant_extract/dictationsocket.map` has the replay command and the hand edits), and the root keeps
+  no file for it. Its one state is the sessions' counter: the `Service` holds the component in the field that held the
+  counter, made on first use through `s.dictationSocket()` and kept, so the limit holds across requests (`sockets.go`,
+  whose route table calls the component's `Serve`, with no forwarder left). Its `Host` embeds nothing: the reference of
+  the contribution dictation uses (not the choice beside it), a job dialled on it, and the meetings' glossary the job
+  starts with, so `Settings` stays out of it; the role is `requestrole.Full`. The root's dictation tests drive
+  `ServeSocket` on a whole `Service` with the root's fake contributions and shorten the stop's wait through `hooks.go`;
+  the codes, the role, the two sessions, a job's stream and the limits are the component's own tests, on a fake `Host`
+  whose jobs are fake contributions' sockets.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

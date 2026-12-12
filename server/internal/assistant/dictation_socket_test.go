@@ -93,12 +93,12 @@ func TestDictationSocket(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var m dictationMessage
-		if json.Unmarshal(raw, &m) != nil || m.Type != want {
+		var m map[string]any
+		if json.Unmarshal(raw, &m) != nil || m["type"] != want {
 			t.Fatalf("got %s, want %s", raw, want)
 		}
 	}
-	write(dictationMessage{Type: "start", Lang: "zh-CN"})
+	write(map[string]string{"type": "start", "lang": "zh-CN"})
 	read("ready")
 	if err := c.Write(ctx, websocket.MessageBinary, make([]byte, 3200)); err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestDictationSocket(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].start.Language != "zh-CN" || len(jobs[0].start.Glossary) != 1 || jobs[0].start.Glossary[0] != "Example" {
 		t.Fatalf("start: %+v", jobs)
 	}
-	write(dictationMessage{Type: "stop"})
+	write(map[string]string{"type": "stop"})
 	read("done")
 	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
 		t.Fatalf("close status: %v", err)
@@ -181,8 +181,8 @@ func TestDictationUpstreamErrorAndDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m dictationMessage
-	if json.Unmarshal(raw, &m) != nil || m.Type != "error" || m.Code != extwire.TEUpstreamBusy {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil || m["type"] != "error" || m["code"] != extwire.TEUpstreamBusy {
 		t.Fatalf("error: %s", raw)
 	}
 	c.CloseNow()
@@ -314,8 +314,8 @@ func TestDictationCancelWhileStarting(t *testing.T) {
 }
 
 func TestDictationStopTimeout(t *testing.T) {
-	shorten(t, &dictationStopWait, 600*time.Millisecond, 3*time.Second) // a fifth; the bound below keeps the same 2 s of slack
 	s := newTestService(t, newFakeHub().withMachine())
+	shorten(t, s.dictationSocket().StopWait(), 600*time.Millisecond, 3*time.Second) // a fifth; the bound below keeps the same 2 s of slack
 	f := newFakeTranscriber(t)
 	s.trans = f
 	gate := make(chan struct{})
@@ -343,7 +343,7 @@ func TestDictationStopTimeout(t *testing.T) {
 	if _, _, err := c.Read(ctx); err == nil {
 		t.Fatal("expected closed connection")
 	}
-	if elapsed := time.Since(start); elapsed > dictationStopWait+2*time.Second {
+	if elapsed := time.Since(start); elapsed > *s.dictationSocket().StopWait()+2*time.Second {
 		t.Fatalf("stop took %v", elapsed)
 	}
 }

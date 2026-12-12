@@ -326,9 +326,9 @@ var movedClusters = []struct {
 	{"assistant", "assistant/ownconfig", []string{"ownconfig"}, nil},
 	// The transcription for extensions (#7891, #8485): an extension's own audio on the chosen contribution's replay,
 	// its jobs, and the job dial the meetings and dictation use too. exttranscribe_wire.go (the Host, the aliases of the
-	// Service's two fields' types, and the forwarders bus.go, dictation_socket.go and recording_host.go call) matches no
-	// prefix; the root's integration tests keep their file's name. The prefixes are the moved files' whole names rather
-	// than "meeting_transcribe", which names no cluster of its own.
+	// Service's two fields' types, and the forwarders bus.go, sockets.go and recording_host.go call) matches no prefix;
+	// the root's integration tests keep their file's name. The prefixes are the moved files' whole names rather than
+	// "meeting_transcribe", which names no cluster of its own.
 	{"assistant", "assistant/exttranscribe", []string{"extension_transcribe", "meeting_transcribe_ext",
 		"meeting_transcribe_job"}, nil},
 	// The workout uploads (#7891): the phone's report of a finished workout, its checks, the report task in the Health
@@ -426,6 +426,13 @@ var movedClusters = []struct {
 	// the rest were Service methods, which the check does not read.
 	{"assistant", "assistant/missingreply", nil, []string{"replyInputPrefix", "replyInput", "replyInputStore",
 		"missingReplyExchange", "missingFinalReply", "missingReplyStopped"}},
+	// The dictation socket (#7891): GET /api/v1/assistant/dictation, the WebSocket an app dictates over, with its frames,
+	// limits, stop's wait and two sessions at a time, a component whose accessor and Host adapter are in sockets.go,
+	// beside the route table that serves it. The root's dictation_socket_test.go keeps its name (the check does not
+	// read tests), and dictation_settings.go matches no prefix. The row lists the set's own top-level names, which the
+	// package keeps unexported; the handler was a Service method, which the check does not read.
+	{"assistant", "assistant/dictationsocket", []string{"dictation_socket"}, []string{"dictationFrameLimit",
+		"dictationAudioLimit", "dictationStopWait", "dictationMessage", "dictationCode", "dictationWrite"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

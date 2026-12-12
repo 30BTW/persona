@@ -10,8 +10,8 @@ import (
 )
 
 // The transcription for extensions' side of the root package (internal/assistant/exttranscribe): the component and
-// its Host, the types of the Service's two fields it uses, and the root's names for what bus.go,
-// dictation_socket.go and recording_host.go call.
+// its Host, the types of the Service's two fields it uses, and the root's names for what bus.go, sockets.go (the
+// dictation socket's Host) and recording_host.go call.
 
 // The Service's extTr and trans keep their names and their types (service.go, extensions.go): the extensions' jobs
 // running now, and the transcription contributions.
@@ -51,8 +51,8 @@ func (s *Service) transcriptionRequest(ctx context.Context, method string, param
 	return s.extTranscribe().Request(ctx, method, params)
 }
 
-// dialJob opens a job of transcription contribution ref (dictation_socket.go, and the recording module through
-// recording_host.go).
+// dialJob opens a job of transcription contribution ref (the dictation socket through its Host in sockets.go, and the
+// recording module through recording_host.go).
 func (s *Service) dialJob(ctx context.Context, ref string) (*transcribejob.Conn, error) {
 	return s.extTranscribe().DialJob(ctx, ref)
 }
