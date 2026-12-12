@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
 func TestRefreshInstructions(t *testing.T) {
@@ -49,6 +51,42 @@ func TestRefreshInstructions(t *testing.T) {
 		t.Fatalf("conversation prepare: %v, wrote %d directories", err, len(f.prepared)-before)
 	}
 	refresh(true, "v2")
+}
+
+type settingsSkillDevices struct {
+	Devices
+	announced bool
+}
+
+func (devices settingsSkillDevices) NodeAnnounced(machine, capability string) bool {
+	return devices.announced && machine == "server" && capability == nodeproto.AssistantSettingsSkillDefault
+}
+
+func TestRefreshInstructionsSettingsSkillCapability(t *testing.T) {
+	hub := healthHub()
+	hub.devices[0].Online = true
+	service := newTestService(t, hub)
+	setSettings(t, service, func(settings *Settings) { settings.MachineID = "server" })
+	devices := &settingsSkillDevices{Devices: newFleetDevs()}
+	service.devs = devices
+	for _, announced := range []bool{false, true, false} {
+		devices.announced = announced
+		hub.prepared = nil
+		service.refreshInstructions(t.Context())
+		if len(hub.prepared) != 2 {
+			t.Fatalf("announced=%t: prepared %d directories, want main and health", announced, len(hub.prepared))
+		}
+		for _, params := range hub.prepared {
+			flag, present := params["settings_v2"]
+			if announced && present || !announced && flag != true {
+				t.Errorf("announced=%t, dir=%s: settings_v2=%v, present=%t", announced, params["dir"], flag, present)
+			}
+		}
+		service.refreshInstructions(t.Context())
+		if len(hub.prepared) != 2 {
+			t.Fatalf("announced=%t: unchanged refresh repeated assistant.prepare", announced)
+		}
+	}
 }
 
 // The assistant's own space asks for the extensions' instructions with the digest of the hub's own part, so their data
@@ -147,7 +185,7 @@ func newSkillsNode(f *fakeHub, digest string) *skillsNode {
 }
 
 // A plugin upgrade refreshes skills in both directories even if their instructions stay the same.
-// The Node keeps receiving Settings v2 even when the stored Labs preference is off.
+// Older Nodes keep receiving Settings v2 even when the stored Labs preference is off.
 func TestRefreshInstructionsSkillChanged(t *testing.T) {
 	f := healthHub()
 	f.devices[0].Online = true

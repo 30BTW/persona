@@ -191,6 +191,17 @@ func TestAssistantPrepareSettingsSkill(t *testing.T) {
 	}
 	check := func(cwd string, want bool) {
 		t.Helper()
+		out, err := n.handle(t.Context(), "skills.list", mustJSON(map[string]any{"cwd": cwd}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		skills := out.(map[string]any)["skills"].([]assistantskills.Skill)
+		listed := slices.ContainsFunc(skills, func(skill assistantskills.Skill) bool {
+			return skill.Name == "persona-settings" && skill.Source == "builtin"
+		})
+		if listed != want {
+			t.Fatalf("skills.list for %s: built-in persona-settings listed=%t, want %t", cwd, listed, want)
+		}
 		for _, root := range []string{".claude", ".agents"} {
 			at := filepath.Join(cwd, root, "skills", "persona-settings")
 			if !want {

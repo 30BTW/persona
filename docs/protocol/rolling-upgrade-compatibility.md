@@ -103,7 +103,7 @@ waiting for the profile. iOS still decodes the optional field for mixed-version 
 | Write `settings_v2: false` | The Manager checks type, target, and role as before. An authorized patch with explicit `false` is rejected in full with HTTP 409 and `code: "settings_v2_graduated"` in the standard API error body. |
 | Send `"settings_v2"` in `labs_seen` | Older clients can send it alongside other Labs IDs. The Manager accepts it as an ordinary receipt ID. |
 | Roll back the Manager binary | The old binary reads its original saved Labs preference. A GA Manager keeps the stored false, unset, and true states for rollback. |
-| Prepare a Node | The GA Manager still sends `settings_v2: true` in `assistant.prepare` for older Nodes. A Node advertising `assistant_settings_skill_default` in `node.info` selects the built-in `persona-settings` skill when the field is omitted, `null` or `true`. Explicit `false` disables only the built-in for that workspace. |
+| Prepare a Node | The Manager omits `settings_v2` from `assistant.prepare` only when the Node advertises `assistant_settings_skill_default` in `node.info`. Otherwise it sends `settings_v2: true`. Nodes with this capability select the built-in `persona-settings` skill when the field is omitted, `null` or `true`. Explicit `false` disables only the built-in for that workspace. |
 
 This optional capability describes the default, not proof of installation. User and extension skills still take
 precedence, and the second runtime gets a link only when the managed copy is present. Without the capability, a
