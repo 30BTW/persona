@@ -3,6 +3,7 @@ package projection
 import (
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -49,6 +50,13 @@ func WorkflowRunning(w proto.Workflow) bool {
 		return false
 	}
 	return w.Running || w.Status == proto.WorkflowRunning
+}
+
+// DefersStuckWatch leaves a passive shell wait alone until a parked task is overdue.
+// The ordinary stall and timeout clocks still distinguish a waiting shell from active work.
+func DefersStuckWatch(c proto.Session, now time.Time, parkOverdue bool) bool {
+	return c.State == proto.StateNeedsYou || c.PendingInteractions > 0 || AliveBackgroundWork(c, now) ||
+		!parkOverdue && dispatchguard.WaitingOnShell(c)
 }
 
 // AliveBackgroundWork reports whether c has live background work (running workflows, running subagents,

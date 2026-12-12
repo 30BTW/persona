@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestQueuedReceiptNamesBlockersAndDoesNotClaimStart(t *testing.T) {
@@ -59,5 +61,33 @@ func TestPromptTodoIDsUniqueAndBounded(t *testing.T) {
 	}
 	if got := PromptTodoIDs("no task id"); len(got) != 0 {
 		t.Fatalf("unexpected ids: %#v", got)
+	}
+}
+
+func TestExecutingWithBackgroundWait(t *testing.T) {
+	wait := proto.Session{Status: proto.StatusIdle, BackgroundWaiting: true,
+		Background: []proto.BackgroundTask{{Kind: proto.BackgroundTaskKindShell}}}
+	projected := wait
+	projected.State, projected.BackgroundWorking = proto.StateWorking, true
+	if Executing(wait) || Executing(projected) {
+		t.Fatal("passive shell wait blocked parking")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*proto.Session)
+	}{
+		{"active shell", func(c *proto.Session) { c.BackgroundWaiting = false }},
+		{"queued input", func(c *proto.Session) { c.Queued = []string{"next"} }},
+		{"starting", func(c *proto.Session) { c.Starting = true }},
+		{"running turn", func(c *proto.Session) { c.Status = proto.StatusWorking }},
+		{"subagent", func(c *proto.Session) { c.Subagents = []proto.Subagent{{Running: true}} }},
+		{"workflow", func(c *proto.Session) { c.Workflows = []proto.Workflow{{Running: true}} }},
+		{"monitor", func(c *proto.Session) { c.Background = []proto.BackgroundTask{{Kind: proto.BackgroundTaskKindMonitor}} }},
+	} {
+		c := wait
+		tc.edit(&c)
+		if !Executing(c) {
+			t.Errorf("%s did not block parking", tc.name)
+		}
 	}
 }

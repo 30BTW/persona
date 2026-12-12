@@ -269,7 +269,8 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 	if t.ReopenedAt != nil {
 		clock = stuckLater(clock, *t.ReopenedAt)
 	}
-	switch v.state(t) {
+	state := v.state(t)
+	switch state {
 	case "", reviewRework:
 	case reviewParked:
 		p := v.parked()
@@ -287,14 +288,13 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 	if v.Progress != nil {
 		clock = stuckLater(clock, v.Progress.At)
 	}
-	active := activeTodoAgents(t)
-	for _, a := range active {
+	for _, a := range activeTodoAgents(t) {
 		clock = stuckLater(clock, a.LinkedAt)
 	}
 	working := false
 	for _, c := range agents {
-		if c.State == proto.StateNeedsYou || c.PendingInteractions > 0 || taskprojection.AliveBackgroundWork(c, now) || usageLimitWaiting(c, now) {
-			return stuckCase{}, false // waits for an answer (needs_you), for a usage-limit reset, or has live background work
+		if taskprojection.DefersStuckWatch(c, now, state == reviewParked) || usageLimitWaiting(c, now) {
+			return stuckCase{}, false
 		}
 		clock = stuckLater(clock, taskprojection.LastSessionProgress(c))
 		working = working || c.State == proto.StateWorking
