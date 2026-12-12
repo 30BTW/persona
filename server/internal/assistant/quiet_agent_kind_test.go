@@ -155,8 +155,8 @@ func quietKindNodeCalls(path, launcher string) map[string]int {
 		}
 		return calls
 	}
-	calls := map[string]int{"*/devices.list": 2, "server/session.get": 1, "box/launchers.list": 1,
-		"box/session.start": 1, "box/sessions.list": 1}
+	calls := map[string]int{"*/devices.list": 4, "server/session.get": 2, "box/launchers.list": 1,
+		"box/session.start": 1, "box/sessions.list": 1} // #29912 reads the caller's Space and host and the target first
 	if path == "adopted" {
 		// #5732 first reconciles the lost start by its task creation id, then the existing exact-id / heuristic adoption
 		// reads the list once more. The actual Agent kind assertions above remain unchanged.

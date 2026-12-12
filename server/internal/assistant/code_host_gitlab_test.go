@@ -17,13 +17,13 @@ func TestAcceptedReadsGitLabMergeRequests(t *testing.T) {
 		name, pr, state string
 		configured      bool
 		refuse, note    string
-		read            string // what GitLab was asked, "" nothing
-		token           string
+		read, token     string // what GitLab was asked, "" nothing, with which token
+		asks            int    // the gate's read, and an accepted review's delivery evidence reads it again (#29963)
 	}{
-		{name: "open on gitlab.com", pr: "https://gitlab.com/team/app/-/merge_requests/3", state: "open", refuse: "not merged", read: "https://gitlab.com team/app!3"},
-		{name: "merged on gitlab.com", pr: "https://gitlab.com/team/app/-/merge_requests/3", state: "merged", read: "https://gitlab.com team/app!3"},
-		{name: "closed on a named instance", pr: selfHosted, state: "closed", configured: true, refuse: "not merged", read: "https://gitlab.example.test team/app!7", token: "read-api-token"},
-		{name: "merged on a named instance", pr: selfHosted, state: "merged", configured: true, read: "https://gitlab.example.test team/app!7", token: "read-api-token"},
+		{name: "open on gitlab.com", pr: "https://gitlab.com/team/app/-/merge_requests/3", state: "open", refuse: "not merged", read: "https://gitlab.com team/app!3", asks: 1},
+		{name: "merged on gitlab.com", pr: "https://gitlab.com/team/app/-/merge_requests/3", state: "merged", read: "https://gitlab.com team/app!3", asks: 2},
+		{name: "closed on a named instance", pr: selfHosted, state: "closed", configured: true, refuse: "not merged", read: "https://gitlab.example.test team/app!7", token: "read-api-token", asks: 1},
+		{name: "merged on a named instance", pr: selfHosted, state: "merged", configured: true, read: "https://gitlab.example.test team/app!7", token: "read-api-token", asks: 2},
 		{name: "an instance not named", pr: selfHosted, state: "open", note: "gitlab.example.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -43,8 +43,8 @@ func TestAcceptedReadsGitLabMergeRequests(t *testing.T) {
 			} else if tc.note != "" && !strings.Contains(res, tc.note) {
 				t.Fatalf("reply %q has no note about %s", res, tc.note)
 			}
-			if tc.read == "" && len(gl.asked) != 0 || tc.read != "" && (len(gl.asked) != 1 || gl.asked[0] != tc.read || gl.tokens[0] != tc.token) {
-				t.Fatalf("GitLab asked %q with %q, want %q with %q", gl.asked, gl.tokens, tc.read, tc.token)
+			if len(gl.asked) != tc.asks || tc.asks > 0 && (gl.asked[0] != tc.read || gl.asked[tc.asks-1] != tc.read || gl.tokens[0] != tc.token || gl.tokens[tc.asks-1] != tc.token) {
+				t.Fatalf("GitLab asked %q with %q, want %d× %q with %q", gl.asked, gl.tokens, tc.asks, tc.read, tc.token)
 			}
 		})
 	}
