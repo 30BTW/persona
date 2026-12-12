@@ -56,7 +56,7 @@ but can enter the computer's network through a proxy), or you don't want the com
 
 ## Install the node service
 
-Where to get a pairing link: preferably from **Machines › Add Computer** on the signed-in web app (iOS and Android entry points are in progress). It provides a full copyable command or link for the selected OS;
+Where to get a pairing link: from **Machines › Add Computer** in the signed-in web app or the iPhone and Android apps. It provides a full copyable command or link for the selected OS;
 after the computer connects, confirm **This is my computer** on the same screen ("[Connecting a computer](#connecting-a-computer-mac-example)" below). The admin interface and command-line steps on the hub machine are in that section's "Advanced" subsection.
 
 **Linux** (one command, the "node" role in `scripts/deploy/install.sh`):
@@ -661,7 +661,7 @@ for Windows see [windows.md](windows.md). Instructions for people who don't use 
 
 1. Install Persona Link on the Mac: `./scripts/app/mac-link.sh install` ([persona-link-install.md](persona-link-install.md)). It builds persona-node and Persona Screen, copies the helpers to `/Applications`, and registers both launchd services. Existing node installations are left untouched.
 2. In the signed-in web app, open **Machines › Add Computer**, select Mac and enter a name (Chinese is allowed; the hub generates the id from the name). The hub adds `kind: link`, **pending confirmation**, and provides its pairing link
-   (`POST /api/v1/auth/pair-codes` with `add`, [protocol.md](../protocol/protocol.md), "Computer pairing codes"). iOS and Android entry points are in progress.
+   (`POST /api/v1/auth/pair-codes` with `add`, [protocol.md](../protocol/protocol.md), "Computer pairing codes").
 3. Send the link to this Mac (**Copy pairing link** or **Share…**) and open it there: it opens the menu bar App's pairing window with the link filled in. Or paste it into **Pair / Change connection…**, or use `~/.persona/bin/persona-link pair -` with the link on stdin.
 4. Once it connects, the same web screen asks "A computer wants to join: <name>. Is it yours?"; tap **This is my computer** (`POST /api/v1/machines/{id}/confirm`).
    Before confirmation it receives no Persona-managed keys, isn't considered for assistant-machine selection, and doesn't appear in the computer list for creating Agents; unconfirmed computers are removed after 24 hours ([protocol.md](../protocol/protocol.md), "Computer trust").
