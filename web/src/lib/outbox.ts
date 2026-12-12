@@ -187,11 +187,16 @@ function dialogOpenText(dialog: unknown): string {
 export const conversationSwitching = (e: unknown): boolean =>
   e instanceof ApiError && e.status === 409 && e.body.reason === "switching" && e.body.delivered === "none";
 
+/** Only the message outbox interprets a lost 409 body: it could have said op_id_reused, not that the draft was refused. */
+function unknownMessageDelivery(e: ApiError): boolean {
+  return e.body.delivered === "unknown" || (e.status === 409 && e.bodyReadFailed);
+}
+
 /** Why it didn't go, in words. */
 export function failureText(e: unknown): string {
   if (e instanceof ApiError && e.code === "input_draft") return t("lib-outbox.input_draft");
   if (e instanceof ApiError && e.code === "dialog_open") return dialogOpenText(e.body.dialog);
-  if (e instanceof ApiError && e.body.delivered === "unknown") return inDoubtReason(e.code, e.body.relay_reason) ?? t("lib-outbox.delivery_unknown");
+  if (e instanceof ApiError && unknownMessageDelivery(e)) return inDoubtReason(e.code, e.body.relay_reason) ?? t("lib-outbox.delivery_unknown");
   if (conversationSwitching(e)) return t("lib-outbox.conversation_switching");
   return errorText(e);
 }
@@ -274,7 +279,7 @@ function failureDetails(err: unknown): FailureDetails {
 /** A failed entry's fields for the error its send ended with. */
 function failedWith(err: unknown): FailureDetails & Pick<OutboxEntry, "state" | "clearable" | "newId" | "inDoubt" | "relay"> {
   // A retry whose ID is already reserved must check that operation before another send can use a fresh ID.
-  const inDoubt = err instanceof ApiError && (err.body.delivered === "unknown" || err.code === "op_id_reused");
+  const inDoubt = err instanceof ApiError && (unknownMessageDelivery(err) || err.code === "op_id_reused");
   const relay = err instanceof ApiError && typeof err.body.relay_reason === "string" ? err.body.relay_reason : undefined;
   return {
     ...failureDetails(err),

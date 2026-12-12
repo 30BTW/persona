@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -169,6 +170,10 @@ func (s *Service) deletedConversation(ctx context.Context, machine, id string) (
 	return deletedConversation{}, false, nil
 }
 
+func (s *Service) conversationDeletedError(ctx context.Context) error {
+	return &rpc.Error{Code: "conversation_deleted", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.deleted")}
+}
+
 func (s *Service) conversationAvailable(ctx context.Context, machine, id string) error {
 	if err := webbundlereview.CheckSessions(id); err != nil || id == "" {
 		return err
@@ -178,7 +183,7 @@ func (s *Service) conversationAvailable(ctx context.Context, machine, id string)
 		return err
 	}
 	if deleted {
-		return &rpc.Error{Code: "conversation_deleted", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.deleted")}
+		return s.conversationDeletedError(ctx)
 	}
 	return nil
 }
@@ -372,7 +377,10 @@ func (s *Service) finishDeletedConversation(ctx context.Context, machine, id str
 		return err
 	}
 	// A deleted conversation takes its user-defined tags and direction filing with it; a missing record is fine.
-	if err := s.dropConversationTags(ctx, id); err != nil {
+	if err := s.tagEditor().Drop(ctx, id); err != nil {
+		if errors.Is(err, convtags.ErrGroupsChanged) {
+			return &rpc.Error{Code: "cleanup_conflict", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.tags_changed")}
+		}
 		return err
 	}
 	if err := s.dropDirectionSession(ctx, machine, id); err != nil {

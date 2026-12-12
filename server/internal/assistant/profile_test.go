@@ -252,9 +252,7 @@ func TestRecordingDaysKeepsLastGoodOnReadFailure(t *testing.T) {
 	st := &memStore{}
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 	expire := func() {
-		s.prefs.mu.Lock()
-		s.prefs.at = time.Now().Add(-settingsFresh - time.Second)
-		s.prefs.mu.Unlock()
+		s.prefs.profile.Expire()
 	}
 	days := func(n int) *int { return &n }
 

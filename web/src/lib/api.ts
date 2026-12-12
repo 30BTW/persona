@@ -207,7 +207,9 @@ export class ApiError extends Error {
   requestId?: string;
   /** The seconds the answer's Retry-After asks to wait before asking again (a busy model, #20110); none without one. */
   retryAfter?: number;
-  constructor(status: number, message: string, body: Record<string, unknown>, isJson = true, requestId?: string, readonly requestPath?: string, retryAfter?: number) {
+  constructor(status: number, message: string, body: Record<string, unknown>, isJson = true, requestId?: string, readonly requestPath?: string, retryAfter?: number,
+    /** The status arrived but reading the body failed; distinct from a successfully read empty body. */
+    readonly bodyReadFailed = false) {
     super(message);
     this.status = status;
     this.body = body;
@@ -576,7 +578,7 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
           }
           throw new ApiError(res.status || 401, t("lib-api.hub_no_response"), {}, false);
         }
-        const text = await bodyText(res);
+        const { text, readFailed } = await bodyText(res);
         let data: Record<string, unknown> = {};
         let isJson = false;
         try {
@@ -593,7 +595,7 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
           }
           const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
           noteCompat409(res.status, data);
-          throw new ApiError(res.status, msg, data, isJson, res.headers?.get("X-Request-Id") ?? undefined, path, retryAfterOf(res.headers));
+          throw new ApiError(res.status, msg, data, isJson, res.headers?.get("X-Request-Id") ?? undefined, path, retryAfterOf(res.headers), readFailed);
         }
         return { data: compatibleEnvelope(data), rawText: text, isJson, headers: res.headers, status: res.status };
       } catch (e) {
@@ -643,7 +645,7 @@ async function request<T>(path: string, init: ApiOptions, binary = false): Promi
     onResponse?.(res.headers, res.status);
     return (await (readBlob ? readBlob(res, init.signal) : res.blob().catch((e: unknown) => { throw isAbort(e) ? e : unreachable(e); }))) as T;
   }
-  const text = await bodyText(res);
+  const { text, readFailed } = await bodyText(res);
   let data: Record<string, unknown> = {};
   let isJson = false;
   try {
@@ -660,7 +662,7 @@ async function request<T>(path: string, init: ApiOptions, binary = false): Promi
       && (isAuthContextCurrent?.() ?? true)) onUnauthorized();
     const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
     noteCompat409(res.status, data);
-    throw new ApiError(res.status, msg, data, isJson, res.headers?.get("X-Request-Id") ?? undefined, path, retryAfterOf(res.headers));
+    throw new ApiError(res.status, msg, data, isJson, res.headers?.get("X-Request-Id") ?? undefined, path, retryAfterOf(res.headers), readFailed);
   }
   onResponse?.(res.headers, res.status);
   return compatibleEnvelope(data) as T;
@@ -755,11 +757,12 @@ function unreachable(e: unknown): unknown {
   return e instanceof TypeError && !(e instanceof HubUnreachableError) ? new HubUnreachableError(e) : e;
 }
 
-/** The answer's body, a connection that drops partway through it counting as never reached (the hub logged its 200). */
-async function bodyText(res: Response): Promise<string> {
+/** Keep a received 4xx status even if its body was lost, without mistaking it for an empty reply. */
+async function bodyText(res: Response): Promise<{ text: string; readFailed: boolean }> {
   try {
-    return await res.text();
+    return { text: await res.text(), readFailed: false };
   } catch (e) {
+    if (res.status >= 400 && res.status < 500 && !isAbort(e)) return { text: "", readFailed: true };
     throw isAbort(e) ? e : unreachable(e);
   }
 }

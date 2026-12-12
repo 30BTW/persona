@@ -1330,9 +1330,7 @@ func TestStartDefaultsCandidateNameCanonicalizationRoundTrips(t *testing.T) {
 		if err := s.store().PutSetting(ctx, settingsKey, json.RawMessage(raw)); err != nil {
 			t.Fatal(err)
 		}
-		s.prefs.mu.Lock()
-		s.prefs.at = time.Time{}
-		s.prefs.mu.Unlock()
+		s.prefs.profile.Expire()
 		v, ok := s.savedSettings(ctx)
 		if !ok || v.Notes == nil || *v.Notes != "preserve me" || v.StartDefaults == nil {
 			t.Fatalf("legacy settings did not survive: %+v", v)

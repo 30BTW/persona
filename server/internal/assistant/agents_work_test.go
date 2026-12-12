@@ -1249,9 +1249,7 @@ func TestModelRouteStandaloneCustomAnswerRefusedWithoutSend(t *testing.T) {
 func TestModelRouteCustomAnswerRefusedWhenSupervisionOff(t *testing.T) {
 	s, f, _, ix := brokenModelCardFixture(t, true)
 	f.settings = &Settings{Main: "main-conv", AutoSupervisionMode: supervisionModeOff}
-	s.prefs.mu.Lock()
-	s.prefs.cached = new(storedSettings{}.With(Settings{Main: "main-conv", AutoSupervisionMode: supervisionModeOff}))
-	s.prefs.mu.Unlock()
+	s.prefs.profile.Replace(new(storedSettings{}.With(Settings{Main: "main-conv", AutoSupervisionMode: supervisionModeOff})), time.Time{})
 	question := ix.Questions[0].Question
 
 	err := s.resolve(ix.ID, proto.Resolution{Answers: map[string]string{question: "Switch to Gemini 4"}})

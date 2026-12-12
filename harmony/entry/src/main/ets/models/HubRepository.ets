@@ -166,7 +166,7 @@ export class HubRepository {
       if (acknowledged && !acknowledged(result)) throw new HttpFailure(0, 'result_unknown', true);
       return result;
     }
-    const record = await this.mutations.begin(path, method, payload, op); this.changed();
+    const record = await this.mutations.begin(path, method, payload, op, extraHeaders?.['X-Persona-Manager'] || ''); this.changed();
     let pendingReceipt = false;
     try {
       if (admit && !admit()) { await this.mutations.finish(record, 'failed'); throw new HttpFailure(0, 'request_updated', false); }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -80,9 +81,7 @@ func saveSupervisionPromptFixture(t *testing.T, s *Service, key, value string) {
 	if err := s.store().PutSetting(t.Context(), settingsKey, settings); err != nil {
 		t.Fatal(err)
 	}
-	s.prefs.mu.Lock()
-	s.prefs.cached = nil
-	s.prefs.mu.Unlock()
+	s.prefs.profile.Replace(nil, time.Time{})
 }
 
 func TestLeaderAcceptancePromptOnlyReplacesVerificationDivision(t *testing.T) {

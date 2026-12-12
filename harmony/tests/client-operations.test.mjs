@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { readFileSync, existsSync } from 'node:fs';
-import { stopClientTimers, testFixture } from './support/test-resources.mjs';
+import { stopClientTimers, testFixture, waitForRequest } from './support/test-resources.mjs';
+import { registerSidebarGroupHost } from './support/sidebar-group-host.mjs';
 import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 registerHooks({
@@ -2506,6 +2507,287 @@ test('unchanged paged sessions avoid snapshot rewrites while changed chats and f
   await model.refresh();
   assert.equal(writes,4);
   assert.ok(JSON.parse(await model.local.get('snapshot:'+model.scope())).conversations.some(r=>r.title==='Renamed'));
+});
+
+test('the sidebar move button saves unavailable page slots within the navigation limit', async t => {
+  const { DEFAULT_HARMONY_SIDEBAR_KEYS: defaults, SIDEBAR_PAGES_MAX: limit } = await import('../entry/src/main/ets/core/SidebarNavigation.ts');
+  const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
+  const editorFile = '../entry/src/main/ets/components/SidebarLayoutSettings.ets';
+  const hooks = registerSidebarGroupHost();
+  let SidebarLayoutSettings, sidebarPageTitle;
+  try { ({ SidebarLayoutSettings, sidebarPageTitle } = await import(editorFile)); }
+  finally { hooks.deregister(); }
+  // Execute the row's actual button binding. ArkUI supplies the row key and index on device.
+  const props = readFileSync(new URL(editorFile, import.meta.url), 'utf8').match(/\bLayoutMoveButtons\((\{[\s\S]*?\})\)/)?.[1];
+  assert.ok(props, 'the sidebar row must mount move buttons');
+  const bindButtons = new Function('sidebarPageTitle', 'key', 'index', 'return ' + stripTypeScriptTypes(`(${props})`));
+
+  const foreign = 'p:calendar/week';
+  const first = ['home', foreign, 'agents', 'health', 'projects'];
+  const rest = defaults.filter(key => !first.includes(key));
+  const full = Array.from({ length: limit }, (_, i) => 'p:calendar/view' + i);
+  for (const [name, order, expected] of [
+    ['foreign, omitted and hidden slots', [...first, ...rest], ['projects', foreign, 'agents', 'health', 'home', ...rest]],
+    ['full saved list', full, [...full.slice(0, limit - defaults.length), 'projects', 'agents', 'home', ...defaults.slice(3)]]
+  ]) await t.test(name, async t => {
+    const pages = { order, shown: ['agents'], hidden: ['health'], more: false, assign: { [foreign]: 'u:1' },
+      groups: [{ id: 'u:1', title: 'Work' }], future_page_field: { compact: false } };
+    const model = createClient();
+    model.profile = new HubProfile('test-hub'); model.connected = true; model.features = ['navigation_sidebar_visibility_v1'];
+    const writes = [];
+    model.repository = new HubRepository({ hubId: model.profile.id, managerId: 'assistant' }, model.local, () => {}, 'assistant', {
+      async request(path, method, body) { writes.push([path, method, JSON.parse(body)]); return body; }
+    });
+    model.applyNavigationConfig({ pages, sidebar_omitted: ['agents'], start: 'kb' });
+    const editor = Object.assign(new SidebarLayoutSettings(), { model });
+    const save = t.mock.method(model, 'saveNavigationPatch'); // call through and await the button handler's fire-and-forget save
+    assert.deepEqual(editor.rows.pages.slice(0, 2), ['home', 'projects']);
+    const key = editor.rows.pages[0];
+    const buttons = bindButtons.call(editor, sidebarPageTitle, key, 0);
+    assert.equal(buttons.canMoveUp, false); assert.equal(buttons.canMoveDown, true);
+    buttons.onMove(-1);
+    assert.equal(save.mock.callCount(), 0);
+    buttons.onMove(1);
+    assert.equal(save.mock.callCount(), 1);
+    assert.equal(await save.mock.calls[0].result, true);
+    assert.deepEqual(writes, [['/api/v1/navigation', 'PUT', { pages: { ...pages, order: expected } }]]);
+    assert.deepEqual(model.sidebarPagesConfig().order, expected);
+    assert.deepEqual(model.sidebarOmitted(), ['agents']);
+  });
+});
+
+test('a roster refresh cannot undo the group reread after a refused edit', async t => {
+  const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
+  const hooks = registerSidebarGroupHost();
+  let ConversationGroupActions, SidebarGroupList, ScheduledChatOrigins;
+  try {
+    ({ ConversationGroupActions } = await import('../entry/src/main/ets/models/AllChatActions.ets'));
+    ({ SidebarGroupList } = await import('../entry/src/main/ets/components/SidebarConversationGroups.ets'));
+    ({ ScheduledChatOrigins } = await import('../entry/src/main/ets/models/AssistantRecentChats.ets'));
+  } finally { hooks.deregister(); }
+
+  for (const phase of ['early publication', 'final publication']) await t.test(phase, async () => {
+    const model = createClient(), manager = 'desk', machine = 'computer';
+    model.profile = new HubProfile('test-hub'); model.profile.manager = manager; model.connected = true;
+    model.features = ['sessions_list'];
+    const chat = (id, tags, title = id) => ({ session_id: id, machine_id: machine, tags, title });
+    const profile = (tag, rows) => ({ manager, machine_id: machine, conversation_groups_conditional: true,
+      conversation_groups: [{ tag, color: 'blue' }], conversations: rows });
+    const steady = chat('confirmed', ['plans', 'steady']);
+    const initial = profile('planning', [chat('member', ['planning', 'keep']), chat('other', ['note']), steady]);
+    const delayed = profile('planning', [{ ...chat('member', ['planning', 'keep'], 'Roster title'), unread: true },
+      chat('other', ['note']), chat('confirmed', ['stale']), chat('added', ['from roster'])]);
+    const winner = profile('plans', [chat('member', ['plans', 'keep']), steady]);
+    let current = initial, hold = false;
+    const assistant = deferred(), releaseAssistant = deferred(), machines = deferred(), releaseMachines = deferred();
+    const scoped = [], writes = [];
+    const transport = { async request(path, method, body, id, _max, _timeout, headers) {
+      if (method !== 'GET') {
+        writes.push({ path, method, body: JSON.parse(body), id, manager: headers?.['X-Persona-Manager'] });
+        throw new HttpFailure(409, 'conversation_groups_changed', false);
+      }
+      if (path === '/api/v1/assistant') {
+        if (headers?.['X-Persona-Manager']) { scoped.push(headers['X-Persona-Manager']); return JSON.stringify(current); }
+        const bytes = JSON.stringify(hold ? delayed : current);
+        if (hold) { assistant.resolve(); await releaseAssistant.promise; }
+        return bytes;
+      }
+      if (path.startsWith('/api/v1/sessions?')) return JSON.stringify({ sessions: [], total: 0, revision: 'r1' });
+      if (path === '/api/v1/machines' && hold) { machines.resolve(); await releaseMachines.promise; }
+      return '{}';
+    } };
+    const repo = new HubRepository({ hubId: model.profile.id, managerId: manager }, model.local, () => {}, manager, transport);
+    model.repository = repo;
+    await model.refresh();
+    const actions = new ConversationGroupActions(), sidebar = new SidebarGroupList(), history = new ScheduledChatOrigins([], []);
+    const bind = async () => { actions.bind(model); await new Promise(resolve => setImmediate(resolve)); };
+    const display = () => {
+      const { recent } = sidebar.project(model, model.conversations, history, actions, -1);
+      return { groups: sidebar.sections.map(s => [s.group.tag, s.rows.map(r => r.value.session)]), recent: recent.map(r => r.session) };
+    };
+    await bind();
+    assert.deepEqual(display(), { groups: [['planning', ['member']]], recent: ['confirmed', 'other'] });
+    hold = true;
+    const refresh = model.refresh();
+    try {
+      await waitForRequest(assistant.promise, refresh);
+      if (phase === 'final publication') { releaseAssistant.resolve(); await waitForRequest(machines.promise, refresh); }
+      current = winner;
+      assert.equal(await actions.ungroup(actions.actionSnapshot(), 'planning'), 'request_updated');
+      await bind();
+      const expected = { groups: [['plans', ['confirmed', 'member']]], recent: ['added', 'other'] };
+      assert.deepEqual(display(), { ...expected, recent: phase === 'final publication' ? expected.recent : ['other'] });
+      assert.deepEqual(scoped, [manager, manager]);
+      assert.equal(writes.length, 1);
+      const { id, ...write } = writes[0];
+      assert.deepEqual(write, { path: '/api/v1/assistant/conversation-groups', method: 'PUT', manager,
+        body: { conversation_groups: [], expected_conversation_groups: initial.conversation_groups } });
+      assert.equal(repo.mutations.record(id).state, 'failed');
+      releaseAssistant.resolve(); await waitForRequest(machines.promise, refresh);
+      if (phase === 'early publication') assert.deepEqual(display(), expected, 'first roster publication');
+      releaseMachines.resolve(); await refresh;
+      assert.deepEqual(display(), expected, 'final roster publication');
+      assert.deepEqual(model.conversations.map(row => row.readData()), [
+        { ...delayed.conversations[0], tags: ['plans', 'keep'] }, delayed.conversations[1], steady, delayed.conversations[3]]);
+      // A subsequent ordinary refresh is not fenced by the earlier group read.
+      hold = false; current = profile('plans', [chat('member', ['later']), chat('other', ['plans', 'note'])]);
+      await model.refresh();
+      assert.deepEqual(display(), { groups: [['plans', ['other']]], recent: ['member'] });
+    } finally { releaseAssistant.resolve(); releaseMachines.resolve(); await refresh; }
+    assert.equal(writes.length, 1, 'display recovery must never repeat the refused write');
+    assert.equal(repo.mutations.record(writes[0].id).state, 'failed');
+  });
+});
+
+// Exercise both publications of ClientModel.refresh(), the actual group actions, and their shared repository journal.
+const groupChat = (session_id, tags, fields = {}) => ({ session_id, machine_id: 'computer', title: session_id, tags, ...fields });
+const groupProfile = (conversations, names = ['A', 'B', 'C']) => ({ manager: 'desk', machine_id: 'computer',
+  conversation_groups_conditional: true, conversation_groups: names.map(tag => ({ tag, color: 'blue' })), conversations });
+const turn = () => new Promise(resolve => setImmediate(resolve));
+function heldGroupReply() {
+  const started = deferred(), release = deferred();
+  return { started: started.promise, release: release.resolve, read: async () => { started.resolve(); return release.promise; } };
+}
+async function groupRosterFixture(rows) {
+  const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
+  const hooks = registerSidebarGroupHost();
+  let api;
+  try { api = await import('../entry/src/main/ets/models/AllChatActions.ets'); } finally { hooks.deregister(); }
+  const model = createClient(); model.profile = new HubProfile('test-hub'); model.profile.manager = 'desk';
+  model.connected = true; model.features = ['sessions_list'];
+  const state = { ordinary: () => groupProfile(rows), scoped: () => groupProfile(rows), change: () => ({ ok: true, changed: true }),
+    sessions: () => ({ sessions: [], total: 0, revision: 'r1' }), machines: () => ({ machines: [] }), scopedReads: 0, writes: [] };
+  const transport = { async request(path, method, body, id, _max, _timeout, headers) {
+    const manager = headers?.['X-Persona-Manager'];
+    if (method !== 'GET') {
+      state.writes.push({ path, method, body: JSON.parse(body), id, manager }); return JSON.stringify(await state.change());
+    }
+    if (path === '/api/v1/assistant') {
+      if (manager) { assert.equal(manager, 'desk'); state.scopedReads++; return JSON.stringify(await state.scoped()); }
+      return JSON.stringify(await state.ordinary());
+    }
+    if (path.startsWith('/api/v1/sessions?')) return JSON.stringify(await state.sessions());
+    if (path === '/api/v1/machines') return JSON.stringify(await state.machines());
+    return '{}';
+  } };
+  const repo = new HubRepository({ hubId: model.profile.id, managerId: 'desk' }, model.local, () => {}, 'desk', transport);
+  model.repository = repo;
+  const actions = new api.ConversationGroupActions(), bind = async () => { actions.bind(model); await turn(); };
+  const ready = async () => { await model.refresh(); await bind(); assert.ok(actions.actionSnapshot()); };
+  const live = () => model.conversations.map(row => row.readData());
+  const cached = async () => JSON.parse(await model.local.get('snapshot:' + model.scope())).conversations.map(row => JSON.parse(row.raw));
+  return { model, state, actions, repo, live, cached, bind, ready, target: row => new api.ChatActionTarget(model, row) };
+}
+
+test('a group gesture keeps the clicked owner when two roster rows share machine and session', async () => {
+  const local = groupChat('same', ['A'], { manager: 'desk', title: 'Desk chat' });
+  const other = groupChat('same', ['A'], { manager_id: 'other', title: 'Other chat' });
+  const { model, state, actions, ready, target } = await groupRosterFixture([local, other]); await ready();
+  const clicked = target(model.conversations.find(row => row.title === other.title));
+  const result = await actions.move(actions.actionSnapshot(), clicked, 'B');
+  assert.deepEqual({ result, writes: state.writes.map(w => [w.manager, w.path]) }, { result: 'request_updated', writes: [] });
+  assert.deepEqual(model.conversations.map(row => row.readData()), [local, other]);
+  assert.equal(await actions.move(actions.actionSnapshot(), target(model.conversations[0]), 'B'), '');
+  assert.deepEqual(state.writes.map(w => [w.manager, w.path]), [['desk', '/api/v1/assistant/conversations/same/group']]);
+  assert.deepEqual(model.conversations[1].readData(), other);
+});
+
+test('a move receipt does not replace roster evidence or the offline copy with predicted tags', async t => {
+  for (const evidence of ['ordinary tag', 'later group', 'later group after scoped read']) await t.test(evidence, async () => {
+    const { model, state, actions, repo, live, cached, bind, ready, target } = await groupRosterFixture([groupChat('s', ['A'])]);
+    await ready();
+    const broad = heldGroupReply(), machines = heldGroupReply(), received = deferred();
+    const peerMoved = evidence !== 'ordinary tag';
+    const reported = groupChat('s', [peerMoved ? 'C' : 'A', 'note'], { title: 'Roster title', unread: true });
+    const winner = { ...reported, tags: [peerMoved ? 'C' : 'B', 'note'] };
+    // The ordinary response was sampled before the write, or a peer moved the chat again after the receipt.
+    state.ordinary = !peerMoved ? async () => { const sample = structuredClone(reported); await broad.read(); return groupProfile([sample]); } : broad.read;
+    state.machines = machines.read;
+    const refresh = model.refresh();
+    try {
+      await waitForRequest(broad.started, refresh);
+      if (evidence === 'later group after scoped read') {
+        state.scoped = () => groupProfile([groupChat('s', ['A', 'original'])]); assert.equal(await actions.refresh(actions.owner), true);
+      }
+      const readsBeforeWrite = state.scopedReads;
+      state.change = () => { received.resolve(); return { ok: true, changed: true }; };
+      const move = actions.move(actions.actionSnapshot(), target(model.conversations[0]), 'B');
+      await waitForRequest(received.promise, move); assert.equal(await move, '');
+      broad.release(groupProfile([reported])); await waitForRequest(machines.started, refresh);
+      const early = live(); machines.release({}); await refresh;
+      const surfaces = [early, live(), await cached()];
+      const facts = surface => surface.map(({ tags, ...fields }) => ({ ...fields, ordinary: tags.filter(tag => !['A', 'B', 'C'].includes(tag)),
+        peerGroup: peerMoved && tags.includes('C') }));
+      assert.deepEqual(surfaces.map(facts), Array.from({ length: 3 }, () => facts([reported])), 'first, final and saved roster');
+      state.scoped = () => groupProfile([winner]); await bind();
+      assert.deepEqual(live(), [winner]); assert.equal(state.scopedReads, readsBeforeWrite + 1);
+      assert.deepEqual(state.writes.map(w => [w.method, w.path, w.manager, w.body]), [['PUT', '/api/v1/assistant/conversations/s/group', 'desk',
+        { group: 'B', expected_conversation_groups: groupProfile([]).conversation_groups }]]);
+      assert.equal(repo.mutations.record(state.writes[0].id).state, 'done');
+    } finally { broad.release(groupProfile([reported])); machines.release({}); await refresh; }
+  });
+});
+
+test('a roster publication between the conflict reread and its reply is not a local membership edit', async () => {
+  const { model, state, actions, repo, live, cached, ready } = await groupRosterFixture([groupChat('s', ['A'])]); await ready();
+  const broad = heldGroupReply(), scoped = heldGroupReply(), machines = heldGroupReply();
+  const stale = groupChat('s', ['B'], { title: 'Roster title', unread: true }), winner = { ...stale, tags: ['C', 'note'] };
+  const sample = groupProfile([stale]); state.ordinary = async () => { await broad.read(); return sample; }; state.machines = machines.read;
+  const refresh = model.refresh(); let reread;
+  try {
+    await waitForRequest(broad.started, refresh);
+    state.change = () => { throw new HttpFailure(409, 'conversation_groups_changed', false); };
+    assert.equal(await actions.ungroup(actions.actionSnapshot(), 'A'), 'request_updated');
+    state.scoped = async () => { const sampled = groupProfile([groupChat('s', winner.tags)]); await scoped.read(); return sampled; };
+    reread = actions.refresh(actions.owner); await waitForRequest(scoped.started, reread);
+    broad.release(); await waitForRequest(machines.started, refresh); assert.deepEqual(live(), [stale]);
+    scoped.release(); assert.equal(await reread, true); const afterScoped = live();
+    machines.release({}); await refresh;
+    assert.deepEqual([afterScoped, live(), await cached()], [[winner], [winner], [winner]]);
+    assert.equal(state.writes.length, 1); assert.equal(repo.mutations.record(state.writes[0].id).state, 'failed');
+  } finally { broad.release(); scoped.release(); machines.release({}); await refresh; await reread; }
+});
+
+test('a scoped observation of a cold row waits for roster identity without inserting a missing chat', async () => {
+  const { model, state, actions, live, cached, ready } = await groupRosterFixture([]); await ready();
+  const broad = heldGroupReply(), machines = heldGroupReply(); state.ordinary = broad.read; state.machines = machines.read;
+  const refresh = model.refresh(), stale = groupChat('new', ['A'], { title: 'First title', unread: true });
+  try {
+    await waitForRequest(broad.started, refresh);
+    state.scoped = () => groupProfile([groupChat('new', ['C', 'note']), groupChat('absent', ['C'])]);
+    assert.equal(await actions.refresh(actions.owner), true); assert.deepEqual(live(), []);
+    broad.release(groupProfile([stale])); await waitForRequest(machines.started, refresh); const early = live();
+    machines.release({}); await refresh;
+    const expected = [{ ...stale, tags: ['C', 'note'] }]; assert.deepEqual([early, live(), await cached()], [expected, expected, expected]);
+    assert.equal(state.writes.length, 0);
+  } finally { broad.release(groupProfile([stale])); machines.release({}); await refresh; }
+});
+
+test('a rename rereads membership even when no local row predicted the rename', async () => {
+  const { state, actions, live, bind, ready } = await groupRosterFixture([groupChat('s', ['note'])]); await ready();
+  const winner = groupChat('s', ['New', 'note']);
+  state.scoped = () => groupProfile([winner], ['New', 'B', 'C']);
+  assert.equal(await actions.rename(actions.actionSnapshot(), 'A', 'New'), '');
+  await bind(); assert.deepEqual({ reads: state.scopedReads, rows: live() }, { reads: 2, rows: [winner] });
+  assert.equal(state.writes.length, 1); assert.equal(state.writes[0].path, '/api/v1/assistant/conversation-groups/rename');
+});
+
+test('a cold assistant response survives a failed session page unless a newer roster takes ownership', async t => {
+  for (const superseded of [false, true]) await t.test(superseded ? 'new roster' : 'no successor', async () => {
+    const { model, state, live } = await groupRosterFixture([]), broad = heldGroupReply(), sessions = heldGroupReply();
+    state.ordinary = broad.read; state.sessions = async () => { await sessions.read(); throw new HttpFailure(500, 'sessions_unavailable', false); };
+    const refresh = model.refresh(), late = groupChat('old', ['A']), newer = groupChat('new', ['B']);
+    try {
+      await waitForRequest(broad.started, refresh); sessions.release(); await refresh;
+      assert.ok(model.connected); assert.deepEqual(live(), []);
+      if (superseded) {
+        state.sessions = () => ({ sessions: [], total: 0, revision: 'r2' }); state.ordinary = () => groupProfile([newer]);
+        await model.refresh(); assert.deepEqual(live(), [newer]);
+      }
+      broad.release(groupProfile([late])); await turn();
+      assert.deepEqual(live(), [superseded ? newer : late]); assert.equal(state.writes.length, 0);
+    } finally { sessions.release(); broad.release(groupProfile([late])); await refresh; }
+  });
 });
 
 test('a local workspace name survives saving without changing the paired Hub name or another profile', async () => {

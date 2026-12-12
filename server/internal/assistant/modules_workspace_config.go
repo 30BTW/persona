@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
@@ -30,7 +31,7 @@ func (p workspaceConfigPort) WriteError(w http.ResponseWriter, err error) {
 		apierr.Write(w, http.StatusNotFound, err)
 	case errors.Is(err, errDirectionInvalid), errors.Is(err, modapi.ErrWorkspaceConfigInvalid):
 		apierr.Write(w, http.StatusBadRequest, err)
-	case errors.Is(err, errDirectionConflict):
+	case errors.Is(err, errDirectionConflict), errors.Is(err, settings.ErrProfileConflict):
 		apierr.Write(w, http.StatusConflict, err)
 	case errors.As(err, &notes):
 		writeDirectionNotesError(w, err)

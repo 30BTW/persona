@@ -299,7 +299,7 @@ func (s *Service) directionMachine(ctx context.Context, cfg Settings, id string)
 	if d := s.directionOf(id); d != nil && d.Outside == nil && d.MachineID != "" {
 		return d.MachineID
 	}
-	if m := s.conversationMachine(ctx, id, ""); m != "" {
+	if m := s.conversationMachineWithSettings(ctx, cfg, id); m != "" {
 		return m
 	}
 	return cfg.MachineID
@@ -683,7 +683,10 @@ func (s *Service) conversationMachine(ctx context.Context, sid, machine string) 
 	if machine != "" {
 		return machine
 	}
-	cfg := s.settings(ctx)
+	return s.conversationMachineWithSettings(ctx, s.settings(ctx), sid)
+}
+
+func (s *Service) conversationMachineWithSettings(ctx context.Context, cfg Settings, sid string) string {
 	if sid == "" {
 		return cfg.MachineID
 	}

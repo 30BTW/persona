@@ -1563,9 +1563,11 @@ export interface AssistantInfo extends TodoReadMetadata {
   conversation_order?: string[];
   /** Exact user-chosen tag filter entries (#12018); null or absent means the automatic all-in-use-tag row. */
   conversation_tag_filters?: string[] | null;
-  /** The sidebar's groups of chats (#25940), in order, each a tag and its color; the hub derives them from the filter
-   *  entries until the user sets them. Null is no group; absent is a hub without groups (lib/conversation-groups.ts). */
+  /** The sidebar's groups of chats (#25940), in order, each a tag and its color; null/absent settings derive from legacy
+   * filter entries until the user sets them, while [] is authoritative empty (lib/conversation-groups.ts). */
   conversation_groups?: ConversationGroup[] | null;
+  /** The manager atomically compares the list on replacement, move and rename; absent or false means read-only. */
+  conversation_groups_conditional?: boolean;
   /** The background supervisor's conversation (#4927, lib/background-supervisor.ts): its session id once the hub made
    *  it; absent before that and from an older hub. Read-only. */
   background_supervisor?: string;

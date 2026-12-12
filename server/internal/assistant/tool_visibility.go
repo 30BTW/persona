@@ -231,10 +231,7 @@ func (s *Service) refreshToolVisibility(ctx context.Context, current func() bool
 	before := book.current.Swap(transitioningToolVisibility)
 	err := s.invalidateNodeToolVisibility(ctx)
 	apply()
-	s.prefs.mu.Lock()
-	s.prefs.at = time.Time{}
-	s.prefs.gen++
-	s.prefs.mu.Unlock()
+	s.prefs.profile.Invalidate(nil)
 	if err == nil {
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		fresh, readErr := s.readToolVisibility(readCtx)

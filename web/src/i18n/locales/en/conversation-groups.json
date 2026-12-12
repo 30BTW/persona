@@ -32,5 +32,6 @@
   "group_count_other": "{name}: {count} chats",
   "drop_here": "Drag chats here",
   "move_failed": "Couldn't move the chat: {error}",
-  "save_failed": "Couldn't save the groups: {error}"
+  "save_failed": "Couldn't save the groups: {error}",
+  "unconfirmed": "Couldn't confirm the change. Check the groups before trying again."
 }

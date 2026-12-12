@@ -24,7 +24,7 @@ import { forwardBlocks, keyOf, targetDetail, targetTitle, type TargetBlock, type
 import { agentRowOrder } from "../../lib/agent-row-order";
 import { byUpdated, priorityOrder } from "../../lib/agent-sort";
 import { currentAgentSort } from "../../lib/agents-display";
-import { pendingTags } from "../../lib/conversation-groups";
+import { groupPreview } from "../../lib/conversation-groups";
 import { directionLabel, directionNamesNow } from "../../lib/direction-names";
 import { machineSessionOrder } from "../../lib/herdr-tree";
 import { shownManager } from "../../lib/manager-choice";
@@ -52,7 +52,8 @@ import { SearchField } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
 import { conversationTitle } from "../assistant/conversations";
 import { sidebarConversations } from "../SidebarDirections";
-import { personaChatOrder, personaTargetGroups } from "../sidebar-persona-order";
+import { personaChatOrder } from "../sidebar-persona-order";
+import { personaTargetGroups } from "./forward-persona-targets";
 import { projectSidebarConversations } from "../sidebar-placements";
 import { ForwardBar } from "./ForwardBar";
 import { ForwardGroupBar } from "./ForwardGroup";
@@ -83,7 +84,7 @@ export function sidebarOrderNow() {
   const formFactor = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches ? "compact" : "regular";
   const convPlacement = projectSidebarConversations(publicPlacementsSnapshot(), formFactor, recentCount());
   const persona = personaTargetGroups(
-    personaChatOrder({ assistant: a, conversations, pendingTags: pendingTags(), recentCount: convPlacement.recentLimit, mutes: st.mutes, alwaysOpen: true, sections: convPlacement }),
+    personaChatOrder({ assistant: a, conversations, preview: groupPreview(a), recentCount: convPlacement.recentLimit, mutes: st.mutes, alwaysOpen: true, sections: convPlacement }),
     convPlacement,
   );
   const machines = selectSidebarMachines(st);

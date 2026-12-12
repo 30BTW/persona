@@ -478,7 +478,7 @@ func (s *Service) ProfileChanged(ctx context.Context) {
 	cs.snap, cs.at = nil, time.Time{}
 	cs.mu.Unlock()
 	s.prefs.mu.Lock()
-	s.prefs.at = time.Time{}
+	s.prefs.profile.Expire()
 	language := s.toolLanguage(ctx)
 	languageChanged := s.prefs.mcpLanguage != language
 	s.prefs.mcpLanguage = language

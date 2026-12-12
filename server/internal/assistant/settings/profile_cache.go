@@ -1,0 +1,244 @@
+package settings
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/settingshape"
+)
+
+// ProfileCache coordinates reads of the scalar profile and the joint profile and membership snapshot.
+// A profile is immutable once published. A pointer identifies its pairing, not the age of a database read.
+type ProfileCache[P any] struct {
+	mu sync.Mutex
+	profileReadMark[P]
+	pending      *int64 // revision before a group write whose acknowledgement was lost
+	at, pairedAt time.Time
+	writeGen     uint64
+}
+
+type profileReadMark[P any] struct {
+	cached *P
+	gen    uint64 // saves and store changes
+	reads  uint64 // accepted reads and invalidations, including repeated expiry
+}
+
+const profileFresh = 5 * time.Second
+
+func (b *ProfileCache[P]) Snapshot() (*P, time.Time, uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cached, b.at, b.gen
+}
+
+func (b *ProfileCache[P]) Fresh(storeless bool) *P {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pending != nil || (!storeless && time.Since(b.at) >= profileFresh) {
+		return nil
+	}
+	return b.cached
+}
+
+// Replace installs an authoritative local profile, including a storeless manager's only copy.
+func (b *ProfileCache[P]) Replace(p *P, at time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.gen++
+	b.cached, b.at, b.pending, b.writeGen = p, at, nil, b.gen
+	b.pairedAt = time.Time{}
+}
+
+func (b *ProfileCache[P]) Expire() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.expireLocked()
+}
+
+func (b *ProfileCache[P]) Invalidate(before *int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.gen++
+	b.expireLocked()
+	if before != nil {
+		b.pending = before
+	}
+}
+
+func (b *ProfileCache[P]) expireLocked() {
+	b.at, b.pairedAt = time.Time{}, time.Time{}
+	b.reads++
+}
+
+// An equal scalar can retain the profile paired with the book, but cannot renew the book's lease.
+// On a collision return the winner's identity, so the book can keep an earlier admitted pair.
+func (b *ProfileCache[P]) publishRead(mark profileReadMark[P], p *P, started time.Time, paired bool) (*P, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.profileReadMark != mark {
+		return b.cached, false
+	}
+	if !reflect.DeepEqual(b.cached, p) {
+		b.cached = p
+	}
+	if paired {
+		b.pairedAt = started
+	}
+	b.at, b.pending, b.writeGen = started, nil, 0
+	b.reads++
+	return b.cached, true
+}
+
+// PairedRead lets the book verify the exact cached profile and publish a pair under its own lock.
+// A scalar publication can retain a pairing but cannot renew its lease.
+func (b *ProfileCache[P]) PairedRead(retry bool) (*P, bool, *int64, func(*P) (*P, bool)) {
+	b.mu.Lock()
+	mark, pending := b.profileReadMark, b.pending
+	fresh := !retry && time.Since(b.at) < profileFresh && time.Since(b.pairedAt) < profileFresh
+	b.mu.Unlock()
+	started := time.Now()
+	return mark.cached, fresh, pending, func(p *P) (*P, bool) { return b.publishRead(mark, p, started, true) }
+}
+
+// InstallGroup carries forward the last confirmed side row if the separate digest read failed.
+// The resulting profile is available as a fallback but is never considered fresh.
+func (b *ProfileCache[P]) InstallGroup(p *P, digest *int, err error, previous func(P) *int, withDigest func(P, *int) P) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	at := time.Now()
+	if err != nil {
+		at = time.Time{}
+		if b.cached != nil {
+			digest = previous(*b.cached)
+		}
+	}
+	*p = withDigest(*p, digest)
+	b.gen++
+	b.cached, b.at, b.pending, b.writeGen = p, at, nil, b.gen
+}
+
+// Reload checks the durable profile even when a recent read is cached.
+// A storeless manager keeps its in-memory profile as the authoritative copy.
+func (b *ProfileCache[P]) Reload(ctx context.Context, store func() platform.Store, withDigest func(P, *int) P, logf func(string, ...any)) (*P, bool) {
+	b.Expire()
+	return b.Load(ctx, store, withDigest, logf)
+}
+
+func (b *ProfileCache[P]) Load(ctx context.Context, store func() platform.Store, withDigest func(P, *int) P, logf func(string, ...any)) (*P, bool) {
+	var firstGen uint64
+	for retry := false; ; retry = true {
+		st := store()
+		b.mu.Lock()
+		if b.cached != nil && b.pending == nil && (st == nil || !retry && time.Since(b.at) < profileFresh) {
+			v := b.cached
+			b.mu.Unlock()
+			return v, true
+		}
+		mark, pending := b.profileReadMark, b.pending
+		if !retry {
+			firstGen = mark.gen
+		}
+		b.mu.Unlock()
+		if pending != nil {
+			if err := WaitForWrite(ctx, st, ProfileKey, *pending); err != nil {
+				logf("assistant: wait for profile write: %v", err)
+				return nil, false
+			}
+		}
+		var record P
+		started := time.Now()
+		digest, err := ReadProfile(ctx, st, &record)
+		if err != nil {
+			// A receipt may arrive after a newer shared-store SELECT. Always attempt the
+			// reread first. Only an outage can fall back to a fresh write confirmed since
+			// this GET began, never to an expired observation or an unconfirmed edit.
+			b.mu.Lock()
+			if ctx.Err() == nil && b.writeGen != firstGen && b.writeGen == b.gen && b.cached != nil && b.pending == nil && time.Since(b.at) < profileFresh {
+				v := b.cached
+				b.mu.Unlock()
+				return v, true
+			}
+			b.mu.Unlock()
+			logf("assistant: settings: %v", err)
+			return nil, false
+		}
+		record = withDigest(record, digest)
+		if p, accepted := b.publishRead(mark, &record, started, false); accepted {
+			return p, true
+		}
+		if ctx.Err() != nil {
+			return nil, false
+		}
+	}
+}
+
+// Update requires the manager's profile change lock. No cache lock spans I/O or application callbacks.
+// If only a side row was written, a newer read invalidates the candidate pair rather than being overwritten.
+func Update[T any](ctx context.Context, b *ProfileCache[settingshape.Preserving[T]], st platform.Store,
+	withDigest func(settingshape.Preserving[T], *int) settingshape.Preserving[T],
+	change func(*T) error, check func(T) error, sideRowOnly func(T) bool,
+	save func(context.Context, ProfileEdit, settingshape.Preserving[T]) error, unread error, logf func(string, ...any)) (T, bool, error) {
+	var zero T
+	b.mu.Lock()
+	mark, pending := b.profileReadMark, b.pending
+	b.mu.Unlock()
+	if pending != nil {
+		if err := WaitForWrite(ctx, st, ProfileKey, *pending); err != nil {
+			return zero, false, unread
+		}
+	}
+	started := time.Now()
+	var record settingshape.Preserving[T]
+	write, digest, err := ReadForEdit(ctx, st, &record)
+	if err != nil {
+		logf("assistant: settings: %v", err)
+		return zero, false, unread
+	}
+	record = withDigest(record, digest)
+	if st == nil && mark.cached != nil {
+		record = *mark.cached
+	}
+	v := record.Value()
+	if check != nil {
+		if err := check(v); err != nil {
+			return zero, false, err
+		}
+	}
+	if err := change(&v); err != nil {
+		return zero, false, err
+	}
+	record = record.With(v)
+	if st != nil {
+		if save != nil {
+			err = save(ctx, write, record)
+		} else {
+			err = write.Put(ctx, map[string]any{ProfileKey: record})
+		}
+		if err != nil {
+			return zero, false, err
+		}
+	} else if save != nil {
+		// A storeless manager can reject an invalid edit, but cannot commit its side rows.
+		return zero, false, errors.New("no database on this hub")
+	}
+	sideOnly := sideRowOnly != nil && sideRowOnly(v)
+	b.mu.Lock()
+	collided := sideOnly && mark != b.profileReadMark
+	b.gen++
+	if collided {
+		// Only the independent digest was committed. Neither the pre-edit profile nor
+		// the previous joint view is an authoritative result of this write.
+		b.expireLocked()
+	} else {
+		b.cached, b.at, b.pending, b.writeGen = &record, time.Now(), nil, b.gen
+		if sideOnly {
+			b.at = started
+		}
+	}
+	b.mu.Unlock()
+	return v, collided, nil
+}

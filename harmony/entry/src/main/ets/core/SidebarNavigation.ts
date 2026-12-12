@@ -438,36 +438,20 @@ export function preserveReorderedNavigationKeys(
   existingOrder: readonly string[],
   reorderedSubset: readonly string[]
 ): string[] {
-  const subsetSet = new Set<string>(reorderedSubset);
-  const out: string[] = [];
-  const emitted = new Set<string>();
-  let nextSub = 0;
-
-  for (const existingKey of existingOrder) {
-    if (!subsetSet.has(existingKey)) {
-      if (!emitted.has(existingKey)) {
-        out.push(existingKey);
-        emitted.add(existingKey);
-      }
-      continue;
-    }
-    while (nextSub < reorderedSubset.length && emitted.has(reorderedSubset[nextSub])) {
-      nextSub++;
-    }
-    if (nextSub < reorderedSubset.length) {
-      const candidate = reorderedSubset[nextSub++];
-      out.push(candidate);
-      emitted.add(candidate);
+  const available = Array.from(new Set(reorderedSubset)).slice(0, SIDEBAR_PAGES_MAX);
+  const subset = new Set(available);
+  const order: string[] = [];
+  let next = 0;
+  // Reserve room for all available pages when a full saved list also contains disabled pages.
+  let unavailableSlots = SIDEBAR_PAGES_MAX - available.length;
+  for (const key of new Set(existingOrder)) {
+    if (subset.has(key)) order.push(available[next++]);
+    else if (unavailableSlots > 0) {
+      order.push(key);
+      unavailableSlots--;
     }
   }
-  while (nextSub < reorderedSubset.length) {
-    const remaining = reorderedSubset[nextSub++];
-    if (!emitted.has(remaining)) {
-      out.push(remaining);
-      emitted.add(remaining);
-    }
-  }
-  return out;
+  return order.concat(available.slice(next));
 }
 
 export interface ArrangedHarmonyPages {

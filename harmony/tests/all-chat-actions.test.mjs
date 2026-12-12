@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {registerHooks,stripTypeScriptTypes} from 'node:module';
 import test from 'node:test';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 registerHooks({
   resolve(spec,ctx,next) {
-    if(spec==='./Wire'&&ctx.parentURL?.endsWith('AllChatActions.ets'))return{url:new URL('./Wire.ets',ctx.parentURL).href,shortCircuit:true};
+    // These tests have no transport. Keep the typed failure boundary without loading device libraries.
+    if (spec === '../platform/HubTransport' && ctx.parentURL?.endsWith('/models/AllChatActions.ets')) {
+      return { url: 'data:text/javascript,export class HttpFailure extends Error {}', shortCircuit: true };
+    }
+    if(spec.startsWith('.') && ctx.parentURL?.includes('/entry/src/main/ets/models/')) return resolveArkTSImport(spec,ctx.parentURL);
     return next(spec,ctx);
   },
   load(url,ctx,next) {

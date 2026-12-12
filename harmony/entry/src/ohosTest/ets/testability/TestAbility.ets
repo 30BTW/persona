@@ -16,6 +16,7 @@ import nativeCoreTests from '../test/NativeCore.test';
 import nativeXiaoYiTests, { nativeXiaoYiHubE2ETests, nativeXiaoYiPreviewHold } from '../test/NativeXiaoYi.test';
 import nativeUiSmokeTests from '../test/NativeUiSmoke.test';
 import performanceAndLeaksTests from '../test/PerformanceAndLeaks.test';
+import conversationGroupsTests from '../test/ConversationGroups.test';
 import wave30FlagshipE2ETests from '../test/Wave30FlagshipE2E.test';
 import reviewAndReclaimTests from '../test/ReviewAndReclaim.test';
 import wave35MegaE2ETests from '../test/Wave35MegaE2E.test';
@@ -90,6 +91,7 @@ export default class TestAbility extends UIAbility {
       else if (fixtureArgument('uiSmoke') === '1') nativeUiSmokeTests();
       else if (fixtureArgument('perfBench') === '1' || classArg === 'PerformanceAndLeaks' || classArg === 'PerformanceAndLeaksTest') performanceAndLeaksTests();
       else if (fixtureArgument('screenVideoCheck') === '1' || classArg === 'NativeScreenVideo' || classArg === 'NativeScreenVideoTest') nativeScreenVideoTests();
+      else if (classArg === 'ConversationGroups') conversationGroupsTests();
       else if (fixtureArgument('wave30E2E') === '1' || classArg === 'Wave30FlagshipE2ETest') wave30FlagshipE2ETests();
       else if (classArg === 'ReviewAndReclaim') reviewAndReclaimTests();
       else if (fixtureArgument('wave35E2E') === '1' || classArg === 'Wave35MegaE2ETest') wave35MegaE2ETests();

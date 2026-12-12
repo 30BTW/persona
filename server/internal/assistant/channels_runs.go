@@ -289,6 +289,18 @@ func (c *channelsBook) detachFoldedChannelRuns(folded []*channel.Run) map[string
 	return gone
 }
 
+// stop ends a detached watcher. A finished run may already have put its answer in the progress message.
+func (p *chanLive) stop() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.finished {
+		return false
+	}
+	p.finished = true
+	close(p.done)
+	return true
+}
+
 func (s *Service) followChannelRun(r *channel.Run, folded []*channel.Run, gone map[string]*chanLive) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -296,13 +308,7 @@ func (s *Service) followChannelRun(r *channel.Run, folded []*channel.Run, gone m
 	for _, o := range folded {
 		ended := true
 		if p := gone[o.ID]; p != nil {
-			p.mu.Lock()
-			ended = !p.finished // finishChannelRun may have answered it just now: then its message holds the answer
-			if ended {
-				p.finished = true
-				close(p.done)
-			}
-			p.mu.Unlock()
+			ended = p.stop()
 		}
 		if fs, ok := sink.(channelProgress); ok && ended {
 			fs.folded(ctx, o, gone[o.ID])

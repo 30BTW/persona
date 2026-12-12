@@ -32,5 +32,6 @@
   "group_count_other": "「{name}」：{count} 个对话",
   "drop_here": "把对话拖到这里",
   "move_failed": "无法移动对话：{error}",
-  "save_failed": "无法保存分组：{error}"
+  "save_failed": "无法保存分组：{error}",
+  "unconfirmed": "未能确认这次更改。请先查看分组，再决定是否重试。"
 }

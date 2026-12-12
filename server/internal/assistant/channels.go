@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
@@ -71,9 +72,10 @@ type channelsBook struct {
 	loaded           bool
 	prefs            map[string]*channelPrefs
 	// st is what the runs wait on (channels_runs.go), loaded apart from prefs.
-	st       channelsState
-	stLoaded bool
-	live     map[string]*chanLive // run id -> its live progress (not persisted)
+	st         channelsState
+	stLoaded   bool
+	settlement *channelSettlementFence // unresolved receipt transaction; neither whole-row projection is writable
+	live       map[string]*chanLive    // run id -> its live progress (not persisted)
 	// A topic tool can arrive before the node acknowledges the message that prompted it.
 	topicStarting map[string]chan struct{}
 	// answered: conversation -> when its last run was answered (no "finished" push, no mirror for it)
@@ -112,9 +114,62 @@ func (c *channelsBook) clock() time.Time {
 	return time.Now()
 }
 
+// A delivered transaction writes channels.state and any channel binding together. Until that
+// transaction ends, neither the old books nor the dispatch proposal is safe to write back.
+// Only runs that might have folded are taken out of circulation; all other live pointers stay put.
+type channelSettlementFence struct {
+	before int64               // pre-write state revision, or -1 for a legacy store
+	owners map[string]struct{} // the new run and any runs it would replace
+	dirty  bool                // an unrelated live run or ask needs saving after reconciliation
+}
+
+func (s *Service) recoverChannelSettlementLocked(ctx context.Context) bool {
+	c := &s.chans
+	f := c.settlement
+	if f == nil {
+		return true
+	}
+	st, ok := s.store().(channelAdmissionStore)
+	if !ok {
+		return false
+	}
+	if f.before >= 0 {
+		if err := settings.WaitForWrite(ctx, st, channelsStateKey, f.before); err != nil {
+			return false
+		}
+	}
+	read, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	// Read the committed owners and reply refs. After WaitForWrite, only a
+	// rolled-back first insert can leave the zero value as the durable state.
+	var stored channelsState
+	if found, err := st.Setting(read, channelsStateKey, &stored); err != nil || (!found && f.before != 0) {
+		return false
+	}
+	for _, r := range stored.Runs {
+		if _, affected := f.owners[r.ID]; affected {
+			c.st.Runs = append(c.st.Runs, r)
+			go s.watchChannelRun(r)
+		}
+	}
+	// The next admission persists the whole state. Recover reply destinations from the
+	// same committed row as their owners before allowing any of those writes.
+	newConversation := len(stored.ChannelAnchor) > len(c.st.ChannelAnchor)
+	c.st.ChannelAnchor = stored.ChannelAnchor
+	c.settlement, c.stLoaded = nil, true
+	if newConversation {
+		s.mcpChanges.Notify()
+	}
+	if f.dirty {
+		s.saveChannelStateLocked()
+	}
+	s.channelsChanged()
+	return true
+}
+
 func (s *Service) loadChannelsLocked(ctx context.Context) {
 	c := &s.chans
-	if c.loaded {
+	if !s.recoverChannelSettlementLocked(ctx) || c.loaded {
 		return
 	}
 	c.prefs = map[string]*channelPrefs{}
@@ -209,7 +264,7 @@ func (s *Service) channelPrefLocked(id string) *channelPrefs {
 // write the stored runs' fields over them. They are kept next to what was stored instead.
 func (s *Service) loadChannelStateLocked(ctx context.Context) {
 	c := &s.chans
-	if c.stLoaded {
+	if !s.recoverChannelSettlementLocked(ctx) || c.stLoaded {
 		return
 	}
 	var stored channelsState
@@ -240,6 +295,10 @@ func (s *Service) loadChannelStateLocked(ctx context.Context) {
 
 // saveChannelStateLocked writes the runs, asks and seen messages, once they were read (the same as the settings).
 func (s *Service) saveChannelStateLocked() error {
+	if pending := s.chans.settlement; pending != nil {
+		pending.dirty = true
+		return errChannelsUnread
+	}
 	st := s.store()
 	if st == nil || !s.chans.stLoaded {
 		return nil

@@ -12,13 +12,20 @@ import (
 )
 
 func TestFormerMainListAfterClear(t *testing.T) {
-	ft := tagsFleet(t)
+	ft := newFleetTest(t)
+	ft.f.hello.Assistant.MachineID = "mac"
+	ft.f.hello.Assistant.Machines = []string{"mac"}
 	s := ft.s
 	ctx := t.Context()
 	const current = "conv-current"
 	const prev = "conv-a-0001"
 	const older = "conv-b-0002"
+	row := func(id string) proto.Session {
+		return proto.Session{MachineID: "mac", SessionID: id, Cwd: "/home/u/.persona/assistant", Assistant: true, Title: "renamed", LastText: "private preview"}
+	}
+	ft.listed("mac", row(prev), row(older))
 	setSettings(t, s, func(v *Settings) {
+		v.MachineID, v.Main = "mac", prev
 		v.Former = []FormerMain{
 			{MachineID: "mac", SessionID: "removed"},
 			{MachineID: "elsewhere", SessionID: "wrong-machine"},
@@ -32,9 +39,6 @@ func TestFormerMainListAfterClear(t *testing.T) {
 		t.Fatal("clear should not inject history")
 	}
 	setSettings(t, s, func(v *Settings) { v.Main = current })
-	row := func(id string) proto.Session {
-		return proto.Session{MachineID: "mac", SessionID: id, Cwd: "/home/u/.persona/assistant", Assistant: true, Title: "renamed", LastText: "private preview"}
-	}
 	last, resumed, removed := row(prev), row(older), row("removed")
 	last.Archived = true
 	resumed.UpdatedAt = time.Now()

@@ -9,6 +9,7 @@ export class MutationRecord {
   id: string = '';
   path: string = '';
   method: string = '';
+  manager: string = ''; // The effective manager can differ from the default repository scope.
   payload: string = '';
   state: string = 'pending';
   confirmedPending: boolean = false;
@@ -54,6 +55,7 @@ export class MutationStore {
   }
   private decode(value: Record<string, Object>): MutationRecord {
     const record = new MutationRecord(); record.id = Wire.text(value, 'id'); record.path = Wire.text(value, 'path');
+    record.manager = Wire.text(value, 'manager');
     record.method = Wire.text(value, 'method'); record.payload = Wire.text(value, 'payload'); record.createdAt = Wire.text(value, 'createdAt');
     record.state = Wire.text(value, 'state', 'unknown'); record.confirmedPending = Wire.bool(value, 'confirmedPending');
     record.requiresReceipt = Wire.bool(value, 'requiresReceipt', record.state === 'pending'); return record;
@@ -91,14 +93,14 @@ export class MutationStore {
   }
   blocked(): MutationRecord[] { return this.records.filter((item: MutationRecord) => item.state === 'pending' || item.state === 'unknown'); }
   record(id: string): MutationRecord | undefined { return this.records.find((item: MutationRecord) => item.id === id); }
-  async begin(path: string, method: string, payload: string, id: string = ''): Promise<MutationRecord> {
+  async begin(path: string, method: string, payload: string, id: string = '', manager: string = ''): Promise<MutationRecord> {
     await this.load();
-    return this.transaction(() => this.admit(path, method, payload, id));
+    return this.transaction(() => this.admit(path, method, payload, id, manager));
   }
-  private async admit(path: string, method: string, payload: string, id: string): Promise<MutationRecord> {
+  private async admit(path: string, method: string, payload: string, id: string, manager: string): Promise<MutationRecord> {
     if (this.blocked().length >= 128 || this.blocked().some((item: MutationRecord) => item.path === path && item.method === method))
       throw new HttpFailure(0, 'pending_action', true);
-    const record = new MutationRecord(); record.id = id || util.generateRandomUUID(); record.path = path; record.method = method;
+    const record = new MutationRecord(); record.id = id || util.generateRandomUUID(); record.path = path; record.method = method; record.manager = manager;
     // This journal never replays a body. Draft stores own user content; photo Base64 cannot fit a readable RDB row.
     record.payload = '';
     record.createdAt = new Date().toISOString(); this.records.push(record);

@@ -322,12 +322,12 @@ func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 	hot := withKnowledge(&Service{hub: hubSpy, devs: devs})
 	var fn func() Store = func() Store { return storeSpy }
 	hot.storeFn.Store(&fn)
-	hot.prefs.cached = new(storedSettings{}.With(Settings{
+	hot.prefs.profile.Replace(new(storedSettings{}.With(Settings{
 		MachineID:     "mac",
 		Main:          "main-chat",
 		MainMachineID: "mac",
 		Leaders:       []string{"dir-1", "leader-no-rec", "main-chat"},
-	}))
+	})), time.Time{})
 	hot.titles.loaded = true
 	hot.titles.m = map[string]*convTitle{
 		"dir-1": {Title: "Stored conv title", MachineID: "mac"},
@@ -369,7 +369,7 @@ func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 
 	// When settings cache is absent (hasCfg == false) and raw node row has Assistant == false but matches m.isAssistant,
 	// mainChecked must remain false so main chat's raw first message is never leaked.
-	hot.prefs.cached = nil
+	hot.prefs.profile.Replace(nil, time.Time{})
 	hot.agentDirs = nil
 	if gotRawMain := hot.withTask(proto.Interaction{ID: "ix_raw_main", MachineID: "mac", SessionID: "raw-main", Cwd: "/home/u/.persona/assistant", SessionTitle: "Persona", Kind: proto.IxPermission, ToolName: "Bash"}); gotRawMain.SessionTitle != "Persona" {
 		t.Fatalf("withTask leaked raw assistant session title with nil cached settings: %q", gotRawMain.SessionTitle)

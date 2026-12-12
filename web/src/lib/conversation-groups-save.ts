@@ -1,98 +1,124 @@
-// The hub writes behind the sidebar's groups (#25940), loaded with the first group action: each shows at once and is put
-// back, with a toast, when the hub refuses it. Moving a chat changes only its group tags (the hub's
-// PUT .../conversations/{id}/group); the order, the colors and Ungroup write the list (PUT /assistant); a rename goes
-// to every chat carrying the name (POST .../conversation-groups/rename).
+// All three sidebar group writes compare the action's exact list. Previews are for display only; the
+// profile returned here is the fresh body that confirmed the result, never an optimistic copy or a receipt.
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
-import { api, errorText } from "./api";
-import { conversationGroups, movedTags, nextGroupColor, setPendingTags } from "./conversation-groups";
-import { getState, patchAssistant, refreshAssistant } from "./store";
+import { ApiError, enc, errorText } from "./api";
+import { conversationGroups, groupPreview, groupsSupported, nextGroupColor, previewGroupWrite, sameGroups, sameTags, type GroupTagChange } from "./conversation-groups";
+import { movedTags } from "./conversation-group-actions";
+import { captureGroupWrite, groupWriteCurrent, scopeCurrent, type GroupWriteContext } from "./conversation-groups-scope";
+import { MANAGER_HEADER } from "./manager-choice";
+import { isNetworkFailure } from "./network-failure";
+import { apiOp } from "./ops";
+import { liveAssistantProfile, refreshAssistant } from "./store";
 import type { AssistantInfo, ConversationGroup, ConversationGroupColor, Session } from "./types";
 
-const enc = encodeURIComponent;
+const submitted = new WeakSet<GroupWriteContext>();
+type Mutation = {
+  path: string;
+  method: "PUT" | "POST";
+  body: Record<string, unknown>;
+  groups: readonly ConversationGroup[];
+  /** A replacement, creation or rename must materialize the saved list, not just its filter projection. */
+  savesList?: boolean;
+  rows?: GroupTagChange[];
+  matches?: (profile: AssistantInfo) => boolean;
+};
 
-/** Draws `tags` for these chats until the hub's list has them (or the write failed), then lets the list speak again. */
-async function withPending<R>(rows: readonly { id: string; tags: string[] }[], write: () => Promise<R>): Promise<R> {
-  for (const r of rows) setPendingTags(r.id, r.tags);
+/** Delivery and retryability are different: a manager can answer that delivery is unknown without inviting a retry. */
+function unknownDelivery(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status !== 409 && error.body.delivered === "unknown";
+  return isNetworkFailure(error);
+}
+
+async function write(action: GroupWriteContext, mutation: Mutation): Promise<AssistantInfo | undefined> {
+  if (!groupWriteCurrent(action) || submitted.has(action) || groupPreview(action.profile).profile) return;
+  submitted.add(action);
+  const { scope, expected } = action;
+  const { path, method, body, groups, rows = [] } = mutation;
+  const listChanged = !sameGroups(expected, groups);
+  const changeExpected = listChanged || (mutation.savesList && !Array.isArray(action.profile.conversation_groups))
+    || rows.some(({ id, tags }) => !sameTags(action.profile.conversations.find(c => c.session_id === id)?.tags, tags));
+  const clear = previewGroupWrite(action.profile, listChanged ? groups.map(g => ({ ...g })) : undefined, rows);
   try {
-    return await write();
+    if (!groupWriteCurrent(action)) return;
+    let mayHaveCommitted = false;
+    let failure: unknown;
+    try {
+      const answer = await apiOp<{ ok?: boolean; changed?: boolean; state?: string; delivered?: string }>(path, {
+        opId: action.opId, method, json: { ...body, expected_conversation_groups: expected },
+        token: scope.token, tokenOwner: scope.owner, headers: { [MANAGER_HEADER]: scope.manager },
+        isAuthContextCurrent: () => groupWriteCurrent(action),
+      });
+      // A 202 receipt is inconclusive. Only the fresh, matching profile below can confirm it.
+      mayHaveCommitted = answer?.state === "pending" || answer?.state === "unknown" || answer?.delivered === "unknown"
+        || (answer?.ok === true && typeof answer.changed === "boolean" && (!changeExpected || answer.changed));
+    } catch (error) {
+      failure = error;
+      mayHaveCommitted = unknownDelivery(error);
+    }
+    if (!scopeCurrent(scope)) return;
+    // Even a refusal refreshes the display. Only an acknowledged write or an uncertain delivery can be confirmed.
+    let confirmed: AssistantInfo | undefined;
+    try {
+      await refreshAssistant({ reconcile: {
+        manager: scope.manager, current: () => scopeCurrent(scope),
+        accept(profile) { confirmed = profile; },
+      } });
+    } catch { /* An unavailable read cannot authorize success or Undo. */ }
+    if (!scopeCurrent(scope)) return;
+    const profile = confirmed;
+    if (mayHaveCommitted && profile && liveAssistantProfile(scope.owner) === profile && groupsSupported(profile)
+      && (!mutation.savesList || Array.isArray(profile.conversation_groups)) && sameGroups(conversationGroups(profile), groups)
+      && rows.every(({ id, tags }) => {
+        const row = profile.conversations.find(c => c.session_id === id);
+        return !!row && sameTags(row.tags, tags);
+      }) && (!mutation.matches || mutation.matches(profile))) return profile;
+    toast(failure && !mayHaveCommitted
+      ? t(path.endsWith("/group") ? "conversation-groups.move_failed" : "conversation-groups.save_failed", { error: errorText(failure) })
+      : t("conversation-groups.unconfirmed"), "error");
   } finally {
-    for (const r of rows) setPendingTags(r.id, undefined, r.tags);
+    clear();
   }
 }
 
-/** Moves a chat into `group` ("" takes it out of its group). A group that is not in the list yet is added at its end
- *  with `color`. Resolves whether the hub took it. */
-export async function moveToGroup(conv: Pick<Session, "session_id" | "tags">, group: string, color?: ConversationGroupColor): Promise<boolean> {
-  const assistant = getState().assistant;
-  const before = assistant?.conversation_groups;
-  const groups = conversationGroups(assistant);
-  const created = group !== "" && !groups.some((g) => g.tag === group);
+export function moveToGroup(action: GroupWriteContext, chat: Pick<Session, "session_id" | "tags">, group: string, color?: ConversationGroupColor) {
+  const groups = action.expected;
+  const created = !!group && !groups.some(g => g.tag === group);
   const chosen = color ?? nextGroupColor(groups);
-  if (created) patchAssistant({ conversation_groups: [...groups, { tag: group, color: chosen }] });
-  return withPending([{ id: conv.session_id, tags: movedTags(conv.tags, groups, group) }], async () => {
-    try {
-      await api(`/assistant/conversations/${enc(conv.session_id)}/group`, { method: "PUT", json: created ? { group, color: chosen } : { group } });
-      await refreshAssistant().catch(() => {});
-      return true;
-    } catch (error) {
-      if (created) patchAssistant({ conversation_groups: before });
-      await refreshAssistant().catch(() => {});
-      toast(t("conversation-groups.move_failed", { error: errorText(error) }), "error");
-      return false;
-    }
+  return write(action, {
+    path: `/assistant/conversations/${enc(chat.session_id)}/group`, method: "PUT", body: created ? { group, color: chosen } : { group },
+    savesList: created, groups: created ? [...groups, { tag: group, color: chosen }] : groups,
+    rows: [{ id: chat.session_id, tags: movedTags(chat.tags, groups, group) }],
   });
 }
 
-/** Saves the whole list: a new order, a new color, a group taken away. */
-export async function saveGroups(next: ConversationGroup[]): Promise<boolean> {
-  const before = getState().assistant?.conversation_groups;
-  patchAssistant({ conversation_groups: next });
-  try {
-    const answer = await api<AssistantInfo>("/assistant", { method: "PUT", json: { conversation_groups: next } });
-    if (answer.conversation_groups !== undefined) patchAssistant({ conversation_groups: answer.conversation_groups });
-    return true;
-  } catch (error) {
-    patchAssistant({ conversation_groups: before });
-    await refreshAssistant().catch(() => {});
-    toast(t("conversation-groups.save_failed", { error: errorText(error) }), "error");
-    return false;
-  }
+export function saveGroups(action: GroupWriteContext, next: readonly ConversationGroup[]) {
+  const groups = next.map(({ tag, color }) => ({ tag, color }));
+  return write(action, { path: "/assistant/conversation-groups", method: "PUT", body: { conversation_groups: groups }, groups, savesList: true });
 }
 
-/** Ungroup: the group goes, its chats keep the tag and return to Recent; the toast's Undo puts the group back. */
-export async function ungroup(tag: string): Promise<void> {
-  const groups = conversationGroups(getState().assistant);
-  if (!(await saveGroups(groups.filter((g) => g.tag !== tag)))) return;
-  toast(t("conversation-groups.ungrouped", { name: tag }), "info", {
-    label: t("conversation-groups.undo"),
-    run: () => {
-      const now = conversationGroups(getState().assistant);
-      const at = groups.findIndex((g) => g.tag === tag);
-      if (at < 0 || now.some((g) => g.tag === tag)) return;
-      void saveGroups([...now.slice(0, at), groups[at], ...now.slice(at)]);
-    },
+/** Undo restores exactly the pre-write list, conditional on the confirmed post-write profile and list. */
+export async function ungroup(action: GroupWriteContext, tag: string) {
+  const next = action.expected.filter(g => g.tag !== tag);
+  if (next.length === action.expected.length) return;
+  const confirmed = await saveGroups(action, next);
+  const undo = confirmed && captureGroupWrite(confirmed, next, action.scope);
+  if (undo) toast(t("conversation-groups.ungrouped", { name: tag }), "info", {
+    label: t("conversation-groups.undo"), run: () => { void saveGroups(undo, action.expected); },
   });
 }
 
-/** Renames a group on every chat carrying its name, in the list and in the All chats filter entries. */
-export async function renameGroup(from: string, to: string): Promise<boolean> {
-  const assistant = getState().assistant;
-  const before = assistant?.conversation_groups;
-  patchAssistant({ conversation_groups: conversationGroups(assistant).map((g) => (g.tag === from ? { ...g, tag: to } : g)) });
-  const rows = (assistant?.conversations ?? [])
-    .filter((c) => c.tags?.includes(from))
-    .map((c) => ({ id: c.session_id, tags: [...new Set(c.tags!.map((x) => (x === from ? to : x)))] }));
-  return withPending(rows, async () => {
-    try {
-      await api("/assistant/conversation-groups/rename", { method: "POST", json: { from, to } });
-      await refreshAssistant().catch(() => {});
-      return true;
-    } catch (error) {
-      patchAssistant({ conversation_groups: before });
-      await refreshAssistant().catch(() => {});
-      toast(t("conversation-groups.save_failed", { error: errorText(error) }), "error");
-      return false;
-    }
+/** The manager renames on all chats, in the group list and in the All chats filter entries in one operation. */
+export function renameGroup(action: GroupWriteContext, from: string, to: string) {
+  const renamed = (tags: readonly string[]) => [...new Set(tags.map(tag => tag === from ? to : tag))];
+  const filters = action.profile.conversation_tag_filters;
+  const nextFilters = filters?.includes(from) ? renamed(filters) : filters;
+  return write(action, {
+    path: "/assistant/conversation-groups/rename", method: "POST", body: { from, to },
+    savesList: true, groups: action.expected.map(g => g.tag === from ? { ...g, tag: to } : g),
+    rows: action.profile.conversations.flatMap(c => c.tags?.includes(from) ? [{ id: c.session_id, tags: renamed(c.tags) }] : []),
+    matches: profile => (nextFilters == null ? profile.conversation_tag_filters == null
+      : Array.isArray(profile.conversation_tag_filters) && sameTags(profile.conversation_tag_filters, nextFilters))
+      && !profile.conversations.some(c => c.tags?.includes(from)),
   });
 }

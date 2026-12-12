@@ -12,13 +12,20 @@ vi.hoisted(() => {
 
 import { initI18n, t } from "../i18n";
 import { CODE_PROJECTS_LABS_KEY, CODE_PROJECTS_VIEW_KEY } from "../lib/code-projects-preferences";
-import { movedTags, tagGroupFoldKey } from "../lib/conversation-groups";
+import { getToken, setPairedToken } from "../lib/api";
+import { conversationGroups, sameGroups, tagGroupFoldKey } from "../lib/conversation-groups";
+import { movedTags } from "../lib/conversation-group-actions";
+import { writeSidebarDerivedNav } from "../lib/labs";
+import { chooseManager, MANAGER_HEADER } from "../lib/manager-choice";
+import { OP_HEADER } from "../lib/ops";
 import { resetDirectionNames } from "../lib/direction-names";
-import { resetDirectionTree } from "../lib/direction-tree";
+import { resetDirectionTree, type DirectionTree } from "../lib/direction-tree";
+import { writeSidebarConversationTreeEnabled } from "../lib/sidebar-conversation-tree";
 import { getFeedState, type TaskPlan } from "../lib/feed";
 import { setRecentCount } from "../lib/sidebar-recent";
-import { getState, refresh, reset, upsertSession } from "../lib/store";
+import { getState, patchAssistant, refresh, refreshAssistant, reset, upsertSession } from "../lib/store";
 import type { AssistantInfo, Session } from "../lib/types";
+import { Toasts } from "../ui/atoms";
 import { Sidebar } from "./Sidebar";
 import { HOLD_MS } from "./assistant/hold-arrange";
 import { preloadHoldArrange } from "./assistant/hold-arrange-trigger";
@@ -43,8 +50,11 @@ let host: HTMLDivElement;
 let root: Root;
 let assistantBody: AssistantInfo;
 let plansBody: Record<string, TaskPlan>;
+let directionTree: DirectionTree | undefined;
 let writes: unknown[];
 let failPut: boolean;
+let conflictGroupWrite: boolean;
+let lostListResponse: "drop" | "unknown" | undefined;
 
 const flush = async () => {
   await act(async () => { await vi.dynamicImportSettled(); });
@@ -70,12 +80,17 @@ beforeEach(async () => {
   await initI18n("zh-Hans");
   writes = [];
   failPut = false;
+  conflictGroupWrite = false;
+  lostListResponse = undefined;
   plansBody = {};
+  directionTree = undefined;
   assistantBody = {
+    manager: "assistant",
     machine_id: "hub",
     main: "main",
     leaders: ["lead-1"],
     conversation_tag_filters: null,
+    conversation_groups_conditional: true,
     conversations: [
       conv("main", "Persona", { updated_at: "2026-12-01T10:10:00Z" }),
       conv("lead-1", "Pinned direction", { tags: ["planning"], updated_at: "2026-12-01T10:09:00Z" }),
@@ -86,6 +101,8 @@ beforeEach(async () => {
       conv("c-archived", "Old trip", { tags: ["trip"], archived: true, updated_at: "2026-12-01T10:04:00Z" }),
     ],
   };
+  const expectedMatches = (expected: AssistantInfo["conversation_groups"]) => Array.isArray(expected) && sameGroups(expected, conversationGroups(assistantBody));
+  const rejected = (error = "conversation groups changed") => Promise.resolve(Response.json({ error }, { status: 409 }));
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     const path = new URL(url, "http://hub.example.com").pathname;
     if (path === "/api/v1/assistant" && init?.method === "PUT") {
@@ -95,31 +112,57 @@ beforeEach(async () => {
       assistantBody = { ...assistantBody, ...body };
       return Promise.resolve(Response.json(assistantBody));
     }
+    // Atomic whole-list writes compare the exact effective snapshot before replacing it.
+    if (path === "/api/v1/assistant/conversation-groups" && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body ?? "{}")) as {
+        conversation_groups?: AssistantInfo["conversation_groups"];
+        expected_conversation_groups?: AssistantInfo["conversation_groups"];
+      };
+      writes.push(body);
+      if (conflictGroupWrite) {
+        conflictGroupWrite = false;
+        assistantBody = { ...assistantBody, conversation_groups: [{ tag: "remote", color: "purple" }] };
+        return Promise.resolve(new Response(JSON.stringify({ error: "conversation groups changed" }), { status: 409, headers: { "Content-Type": "application/json" } }));
+      }
+      if (failPut) return Promise.resolve(new Response(JSON.stringify({ error: "offline" }), { status: 503, headers: { "Content-Type": "application/json" } }));
+      if (!expectedMatches(body.expected_conversation_groups)) return rejected(`list changed: ${body.expected_conversation_groups?.[0]?.tag}`);
+      assistantBody = { ...assistantBody, conversation_groups: body.conversation_groups };
+      if (lostListResponse === "unknown") return Promise.resolve(Response.json({ code: "timeout", delivered: "unknown" }, { status: 504 }));
+      if (lostListResponse === "drop") return Promise.reject(new TypeError("Failed to fetch"));
+      return Promise.resolve(Response.json({ ok: true, changed: true }));
+    }
     // the hub's group routes (convtags): a move changes the chat's group tags and adds a new group at the end
     const moved = /^\/api\/v1\/assistant\/conversations\/([^/]+)\/group$/.exec(path);
     if (moved && init?.method === "PUT") {
-      const body = JSON.parse(String(init.body ?? "{}")) as { group: string; color?: string };
+      const body = JSON.parse(String(init.body ?? "{}")) as { group: string; color?: string; expected_conversation_groups?: AssistantInfo["conversation_groups"] };
       writes.push({ move: moved[1], ...body });
+      if (!expectedMatches(body.expected_conversation_groups)) return rejected();
       if (failPut) return Promise.resolve(new Response(JSON.stringify({ error: "offline" }), { status: 503, headers: { "Content-Type": "application/json" } }));
-      const groups = assistantBody.conversation_groups ?? [];
+      const groups = conversationGroups(assistantBody);
       assistantBody = {
         ...assistantBody,
-        conversation_groups: body.group && !groups.some((g) => g.tag === body.group) ? [...groups, { tag: body.group, color: body.color as "blue" }] : groups,
+        conversation_groups: body.group && !groups.some((g) => g.tag === body.group) ? [...groups, { tag: body.group, color: body.color as "blue" }] : assistantBody.conversation_groups,
         conversations: assistantBody.conversations.map((c) => (c.session_id === moved[1] ? { ...c, tags: movedTags(c.tags, groups, body.group) } : c)),
       };
       return Promise.resolve(Response.json({ ok: true, changed: true }));
     }
-    if (path === "/api/v1/assistant/conversation-groups/rename") {
-      const { from, to } = JSON.parse(String(init?.body ?? "{}")) as { from: string; to: string };
-      writes.push({ rename: { from, to } });
+    if (path === "/api/v1/assistant/conversation-groups/rename" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { from: string; to: string; expected_conversation_groups?: AssistantInfo["conversation_groups"] };
+      writes.push({ rename: body });
+      if (!expectedMatches(body.expected_conversation_groups)) return rejected();
+      const { from, to } = body;
+      const groups = conversationGroups(assistantBody);
+      if (!groups.some(g => g.tag === from)) return rejected();
+      const renamed = (tags: string[]) => [...new Set(tags.map(x => x === from ? to : x))];
       assistantBody = {
-        ...assistantBody,
-        conversation_groups: (assistantBody.conversation_groups ?? []).map((g) => (g.tag === from ? { ...g, tag: to } : g)),
-        conversations: assistantBody.conversations.map((c) => (c.tags?.includes(from) ? { ...c, tags: c.tags.map((x) => (x === from ? to : x)) } : c)),
+        ...assistantBody, conversation_groups: groups.map(g => g.tag === from ? { ...g, tag: to } : g),
+        conversation_tag_filters: assistantBody.conversation_tag_filters?.includes(from) ? renamed(assistantBody.conversation_tag_filters) : assistantBody.conversation_tag_filters,
+        conversations: assistantBody.conversations.map(c => c.tags?.includes(from) ? { ...c, tags: renamed(c.tags) } : c),
       };
       return Promise.resolve(Response.json({ ok: true, changed: true }));
     }
     if (path === "/api/v1/assistant") return Promise.resolve(Response.json(assistantBody));
+    if (directionTree && url.endsWith("/assistant/directions/tree?conversation_homes=1")) return Promise.resolve(Response.json(directionTree));
     if (path === "/api/v1/assistant/conversations/main/feed") return Promise.resolve(Response.json({ items: [], plans: plansBody, task_cards: [] }));
     if (path === "/api/v1/machines") return Promise.resolve(Response.json({ machines: [{ id: "hub", name: "Hub", online: true }] }));
     return Promise.resolve(Response.json({}));
@@ -144,14 +187,14 @@ afterEach(async () => {
   await initI18n("zh-Hans");
 });
 
-async function showSidebar(route: Parameters<typeof Sidebar>[0]["route"] = { name: "home" }) {
-  act(() => root.render(<Sidebar route={route} onSearch={() => {}} onNewAgent={() => {}} />));
+async function showSidebar(route: Parameters<typeof Sidebar>[0]["route"] = { name: "home" }, withToasts = false) {
+  await act(async () => root.render(<><Sidebar route={route} onSearch={() => {}} onNewAgent={() => {}} />{withToasts && <Toasts />}</>));
   await flush();
 }
 
-async function renderSidebar(route?: Parameters<typeof Sidebar>[0]["route"]) {
+async function renderSidebar(route?: Parameters<typeof Sidebar>[0]["route"], withToasts = false) {
   await act(() => refresh());
-  await showSidebar(route);
+  await showSidebar(route, withToasts);
 }
 
 describe("Sidebar Recent keeps the open conversation in view", () => {
@@ -453,6 +496,21 @@ describe("Sidebar collapsible pinned tag groups", () => {
     expect(headerTally()).toBe(t("sidebar.leader_needs_you", { count: 1 }));
   });
 
+  it("keeps a fold independent when a group name matches an object property", async () => {
+    assistantBody.conversation_groups = [{ tag: "constructor", color: "green" }, { tag: "trip", color: "blue" }];
+    assistantBody.conversations = [conv("main", "Persona"), conv("code", "Code", { tags: ["constructor"] }), conv("trip", "Trip", { tags: ["trip"] })];
+    await renderSidebar();
+    expect(groupLinks("constructor")).toEqual(["code"]);
+    act(() => groupToggle("constructor")!.click());
+    await flush();
+    expect(groupToggle("constructor")?.getAttribute("aria-expanded")).toBe("false");
+    expect(groupLinks("trip")).toEqual(["trip"]);
+    act(() => root.render(<Sidebar route={{ name: "persona", sid: "code" }} onSearch={() => {}} onNewAgent={() => {}} />));
+    await flush();
+    expect(groupToggle("constructor")?.getAttribute("aria-expanded")).toBe("true");
+    expect(localStorage.getItem("fold:" + tagGroupFoldKey("constructor"))).toBe("1");
+  });
+
   it("excludes folded pinned tag groups from Persona chats header tally and restores them on expand or active-chat reveal", async () => {
     assistantBody.leaders = [];
     assistantBody.conversation_tag_filters = ["planning", "trip"];
@@ -564,7 +622,9 @@ describe("Sidebar collapsible pinned tag groups", () => {
   });
 });
 
-describe("Sidebar conversation groups (#25940)", () => {
+describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)", derived => {
+  beforeEach(() => { writeSidebarDerivedNav(derived); });
+  const writeIds = () => vi.mocked(fetch).mock.calls.filter(([, init]) => ["POST", "PUT"].includes(init?.method ?? "")).map(([, init]) => new Headers(init?.headers).get(OP_HEADER));
   const row = (id: string) => host.querySelector<HTMLAnchorElement>(`a[href="/persona/${id}"]`);
   const openMenu = async (id: string) => {
     act(() => { row(id)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })); });
@@ -575,6 +635,15 @@ describe("Sidebar conversation groups (#25940)", () => {
     act(() => menuItem(label)!.click());
     await flush();
   };
+  const openCapsule = async (tag: string) => {
+    await act(async () => { groupToggle(tag)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })); });
+    await flush();
+  };
+  const editCapsule = async (tag: string) => {
+    await act(async () => { host.querySelector<HTMLButtonElement>(`button[aria-label="${t("conversation-groups.edit_named", { name: tag })}"]`)!.click(); });
+    await flush();
+  };
+  const twoGroups = () => ([{ tag: "planning", color: "blue" }, { tag: "trip", color: "green" }] as const).map(g => ({ ...g }));
   const editor = (mode: "new" | "edit") => document.querySelector<HTMLElement>(`[data-conversation-group-editor="${mode}"]`);
   const enter = async (input: HTMLInputElement, value: string) => {
     act(() => setInput(input, value));
@@ -595,24 +664,51 @@ describe("Sidebar conversation groups (#25940)", () => {
     await flush();
     expect(editor("new")!.textContent).toContain(t("conversation-groups.others_join", { count: 1, name: "planning" }));
     await enter(editor("new")!.querySelector("input")!, "reading");
-    expect(writes.at(-1)).toEqual({ move: "c-plain", group: "reading", color: "blue" });
+    expect(writes.at(-1)).toEqual({ move: "c-plain", group: "reading", color: "blue", expected_conversation_groups: [{ tag: "trip", color: "green" }] });
     expect(groupLinks("reading")).toEqual(["c-plain"]);
     expect(editor("new")).toBeNull();
 
     await openMenu("c-plain");
     await choose(t("conversation-groups.move_to_group"));
     await choose("trip");
-    expect(writes.at(-1)).toEqual({ move: "c-plain", group: "trip" });
+    expect(writes.at(-1)).toEqual({ move: "c-plain", group: "trip", expected_conversation_groups: [{ tag: "trip", color: "green" }, { tag: "reading", color: "blue" }] });
     expect(groupLinks("trip")).toEqual(["c-both", "c-trip", "c-plain"]);
     expect(groupLinks("reading")).toEqual([]);
 
     await openMenu("c-plain");
     await choose(t("conversation-groups.remove_from_group"));
-    expect(writes.at(-1)).toEqual({ move: "c-plain", group: "" });
+    expect(writes.at(-1)).toEqual({ move: "c-plain", group: "", expected_conversation_groups: [{ tag: "trip", color: "green" }, { tag: "reading", color: "blue" }] });
     expect(groupLinks("trip")).toEqual(["c-both", "c-trip"]);
     // the main chat and a pinned direction have no group items
     await openMenu("lead-1");
     expect(menuItem(t("conversation-groups.new_group"))).toBeUndefined();
+  });
+
+  it("moves a conversation tree from its row menu and reserves the disclosure column only in its current group", async () => {
+    const groups = twoGroups();
+    assistantBody.conversation_groups = groups;
+    writeSidebarConversationTreeEnabled(true);
+    directionTree = { directions: [], conversations: [{
+      id: "c-both", name: "", running: true, counts: { working: 1, needs_you: 0, stuck: 0, review: 0 },
+      sessions: [{ machine_id: "hub", session_id: "worker", title: "Trip notes", state: "working", source: "leader" }],
+    }] };
+    await renderSidebar();
+    const slot = (id: string) => row(id)?.closest(".group\\/row")?.querySelector<HTMLElement>("[data-conversation-slot]");
+    expect(slot("c-both")?.dataset.conversationSlot).toBe("disclosure");
+    expect(slot("c-plan")?.dataset.conversationSlot).toBe("spacer");
+    expect(slot("c-trip")).toBeNull();
+    act(() => slot("c-both")!.click());
+    await flush();
+    expect(groupEl("planning")?.querySelector('a[href="/s/hub/worker"]')).not.toBeNull();
+
+    await openMenu("c-both");
+    await choose(t("conversation-groups.move_to_group"));
+    await choose("trip");
+    expect(writes).toEqual([{ move: "c-both", group: "trip", expected_conversation_groups: groups }]);
+    expect(groupLinks("trip")).toContain("c-both");
+    expect(slot("c-both")?.dataset.conversationSlot).toBe("disclosure");
+    expect(slot("c-trip")?.dataset.conversationSlot).toBe("spacer");
+    expect(slot("c-plan")).toBeNull();
   });
 
   it("recolors, renames and ungroups a group from its capsule", async () => {
@@ -623,10 +719,12 @@ describe("Sidebar conversation groups (#25940)", () => {
     await flush();
     act(() => editor("edit")!.querySelector<HTMLButtonElement>(`button[aria-label="${t("conversation-groups.color_pink")}"]`)!.click());
     await flush();
-    expect(writes.at(-1)).toEqual({ conversation_groups: [{ tag: "planning", color: "pink" }, { tag: "trip", color: "green" }] });
+    expect(writes.at(-1)).toEqual({ conversation_groups: [{ tag: "planning", color: "pink" }, { tag: "trip", color: "green" }], expected_conversation_groups: [{ tag: "planning", color: "blue" }, { tag: "trip", color: "green" }] });
 
     await enter(editor("edit")!.querySelector("input")!, "plans");
-    expect(writes.at(-1)).toEqual({ rename: { from: "planning", to: "plans" } });
+    expect(writes.at(-1)).toEqual({ rename: { from: "planning", to: "plans", expected_conversation_groups: [{ tag: "planning", color: "pink" }, { tag: "trip", color: "green" }] } });
+    expect(writeIds().every(Boolean)).toBe(true);
+    expect(new Set(writeIds()).size).toBe(2);
     expect(groupLinks("plans")).toEqual(["c-both", "c-plan"]);
     expect(groupEl("planning")).toBeNull();
 
@@ -634,29 +732,91 @@ describe("Sidebar conversation groups (#25940)", () => {
     act(() => { capsule.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })); });
     await flush();
     await choose(t("conversation-groups.ungroup"));
-    expect(writes.at(-1)).toEqual({ conversation_groups: [{ tag: "plans", color: "pink" }] });
+    expect(writes.at(-1)).toEqual({ conversation_groups: [{ tag: "plans", color: "pink" }], expected_conversation_groups: [{ tag: "plans", color: "pink" }, { tag: "trip", color: "green" }] });
     expect(groupEl("trip")).toBeNull();
     // its chat keeps the tag and is back among the ungrouped
     expect(allSidebarChatLinks()).toContain("c-trip");
   });
 
-  it("moves a held chat dropped on a group's capsule into that group", async () => {
+  it("reconciles a 409 with the remote whole-list snapshot instead of restoring stale optimistic state", async () => {
+    assistantBody.conversation_groups = [{ tag: "planning", color: "blue" }];
+    await renderSidebar();
+    conflictGroupWrite = true;
+    const edit = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("conversation-groups.edit_named", { name: "planning" })}"]`)!;
+    act(() => edit.click());
+    await flush();
+    act(() => editor("edit")!.querySelector<HTMLButtonElement>(`button[aria-label="${t("conversation-groups.color_pink")}"]`)!.click());
+    await flush();
+    expect(assistantBody.conversation_groups).toEqual([{ tag: "remote", color: "purple" }]);
+    expect(groupEl("remote")).not.toBeNull();
+    expect(groupEl("planning")).toBeNull();
+  });
+
+  it.each(["retry refused", "unknown", "unknown then list changed"])("only offers Undo for a confirmed ungroup: %s", async delivery => {
+    const tag = `${derived ? "B" : "A"} ${delivery}`;
+    const before = [{ tag, color: "blue" } as const];
+    assistantBody.conversation_groups = before;
+    await renderSidebar(undefined, true);
+    await openCapsule(tag);
+    vi.mocked(fetch).mockClear();
+    const refused = delivery === "retry refused";
+    lostListResponse = refused ? "drop" : "unknown";
+    await choose(t("conversation-groups.ungroup"));
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/assistant");
+    await act(async () => { await vi.waitFor(() => expect(reads()).toHaveLength(1), { timeout: 3000 }); });
+    expect(getState().assistant?.conversation_groups).toEqual([]);
+    expect(groupEl(tag)).toBeNull();
+    expect(new Headers(reads()[0][1]?.headers).get(MANAGER_HEADER)).toBe("assistant");
+    expect(new Headers(reads()[0][1]?.headers).has("If-None-Match")).toBe(false);
+    expect(writes).toEqual(Array(refused ? 2 : 1).fill({ conversation_groups: [], expected_conversation_groups: before }));
+    const ids = writeIds();
+    expect(ids[0]).toBeTruthy();
+    expect(new Set(ids).size).toBe(1);
+    const undo = [...document.querySelectorAll<HTMLButtonElement>('[aria-live="polite"] button')].find(b =>
+      b.textContent === t("conversation-groups.undo") && b.parentElement?.textContent?.includes(t("conversation-groups.ungrouped", { name: tag })));
+    if (refused) {
+      expect(undo).toBeUndefined();
+      expect(document.body.textContent).toContain(t("conversation-groups.save_failed", { error: `list changed: ${tag}` }));
+      return;
+    }
+    expect(undo).toBeDefined();
+    lostListResponse = undefined;
+    if (delivery === "unknown then list changed") {
+      assistantBody.conversation_groups = twoGroups();
+      await act(async () => { await refreshAssistant(); });
+    }
+    await act(async () => { undo!.click(); });
+    await flush();
+    if (delivery === "unknown then list changed") {
+      expect(writes).toHaveLength(1);
+      expect(getState().assistant?.conversation_groups).toEqual(twoGroups());
+    } else {
+      expect(writes[1]).toEqual({ conversation_groups: before, expected_conversation_groups: [] });
+      expect(writeIds()[1]).toBeTruthy();
+      expect(writeIds()[1]).not.toBe(ids[0]);
+      expect(groupEl(tag)).not.toBeNull();
+    }
+  });
+
+  it.each([
+    { target: "capsule", replaced: false }, { target: "row", replaced: false }, { target: "row", replaced: true },
+  ])("binds a cross-group row move on pointerdown (target: $target; profile replaced: $replaced)", async ({ target, replaced }) => {
     assistantBody.conversation_groups = [{ tag: "trip", color: "green" }];
     await renderSidebar();
     preloadHoldArrange();
     await flush();
-    const capsule = groupEl("trip")!.querySelector<HTMLButtonElement>("[data-arrange-group-head]")!;
+    const landing = () => target === "capsule" ? groupToggle("trip")! : row("c-trip")!;
     const point = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
-    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => capsule });
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: landing });
     const pointer = (target: EventTarget, type: string) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "mouse", pointerId: 1 }));
     vi.useFakeTimers();
     try {
-      act(() => {
-        pointer(row("c-plain")!, "pointerdown");
-        vi.advanceTimersByTime(HOLD_MS);
-        pointer(window, "pointermove");
-      });
-      expect(capsule.dataset.arrangeOver).toBe("into");
+      const held = row("c-plain")!;
+      act(() => { pointer(held, "pointerdown"); });
+      if (replaced) await act(async () => { await refreshAssistant(); });
+      expect(held).toBe(row("c-plain"));
+      act(() => { vi.advanceTimersByTime(HOLD_MS); pointer(window, "pointermove"); });
+      expect(landing().dataset.arrangeOver).toBe(target === "capsule" ? "into" : "before");
       await act(async () => { pointer(window, "pointerup"); await vi.runOnlyPendingTimersAsync(); });
     } finally {
       vi.useRealTimers();
@@ -664,11 +824,89 @@ describe("Sidebar conversation groups (#25940)", () => {
       else Reflect.deleteProperty(document, "elementFromPoint");
     }
     await flush();
-    expect(writes).toEqual([{ move: "c-plain", group: "trip" }]);
-    expect(groupLinks("trip")).toEqual(["c-both", "c-trip", "c-plain"]);
+    expect(writes).toEqual(replaced ? [] : [{ move: "c-plain", group: "trip", expected_conversation_groups: [{ tag: "trip", color: "green" }] }]);
+    expect(groupLinks("trip")).toEqual(replaced ? ["c-both", "c-trip"] : ["c-both", "c-trip", "c-plain"]);
+  });
+
+  it("creates the first group with an explicit [] even if the chat list has saved filters", async () => {
+    assistantBody.conversation_groups = [];
+    assistantBody.conversation_tag_filters = ["trip"];
+    await renderSidebar();
+    expect(groupEl("trip")).toBeNull();
+    await openMenu("c-plain");
+    await choose(t("conversation-groups.new_group"));
+    await enter(editor("new")!.querySelector("input")!, "first");
+    expect(writes).toEqual([{ move: "c-plain", group: "first", color: "blue", expected_conversation_groups: [] }]);
+    expect(groupLinks("first")).toEqual(["c-plain"]);
+  });
+
+  it("does not let an open row submenu borrow authority after a manager round trip", async () => {
+    assistantBody.conversation_groups = twoGroups();
+    await renderSidebar();
+    await openMenu("c-plain");
+    await choose(t("conversation-groups.move_to_group"));
+    const old = menuItem("trip")!;
+    expect(old).toBeDefined();
+    await act(async () => { chooseManager("other"); chooseManager(null); await refreshAssistant(); });
+    if (old.isConnected) await act(async () => { old.click(); });
+    await flush();
+    expect(writes).toEqual([]);
+    expect(groupLinks("trip")).not.toContain("c-plain");
+  });
+
+  it("does not recolor, rename, or create from an editor after an identical-looking profile replaced its source", async () => {
+    assistantBody.conversation_groups = twoGroups();
+    await renderSidebar();
+    await editCapsule("planning");
+    const field = editor("edit")!.querySelector("input")!;
+    act(() => setInput(field, "retired edit"));
+    // Even a replacement that reuses every field (including the list references) retires the old editor.
+    const before = getState().assistant;
+    act(() => patchAssistant({}));
+    expect(getState().assistant).not.toBe(before);
+    expect(getState().assistant).toEqual(before);
+    expect(editor("edit")).toBeNull();
+    await openMenu("c-plain");
+    await choose(t("conversation-groups.new_group"));
+    const create = editor("new")!.querySelector("input")!;
+    act(() => setInput(create, "retired creation"));
+    await act(async () => { await refreshAssistant(); });
+    expect(editor("new")).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it.each([false, true])("binds the capsule menu order to the original list (profile replaced: %s)", async replaced => {
+    assistantBody.conversation_groups = twoGroups();
+    await renderSidebar();
+    await openCapsule("trip");
+    const up = menuItem(t("conversation-groups.move_up"))!;
+    expect(up).toBeDefined();
+    if (replaced) await act(async () => { await refreshAssistant(); });
+    await act(async () => { up.click(); });
+    await flush();
+    expect(writes).toEqual(replaced ? [] : [{ conversation_groups: twoGroups().reverse(), expected_conversation_groups: twoGroups() }]);
+  });
+
+  it.each([false, true])("binds capsule reorder at dragstart (same-token pairing before drop: %s)", async repaired => {
+    assistantBody.conversation_groups = twoGroups();
+    await renderSidebar();
+    const drag = (element: Element, type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: -1 });
+      Object.defineProperty(event, "dataTransfer", { value: { setData() {} } });
+      element.dispatchEvent(event);
+    };
+    act(() => drag(groupToggle("trip")!, "dragstart"));
+    const target = groupEl("planning")!;
+    act(() => drag(target, "dragover"));
+    expect(target.querySelector('[data-group-drop-line="before"]')).not.toBeNull();
+    if (repaired) await act(async () => { setPairedToken(getToken()); await refreshAssistant(); });
+    act(() => drag(target, "drop"));
+    await flush();
+    expect(writes).toEqual(repaired ? [] : [{ conversation_groups: twoGroups().reverse(), expected_conversation_groups: twoGroups() }]);
   });
 
   it("draws an older hub's filter entries as groups without offering to change them", async () => {
+    delete assistantBody.conversation_groups_conditional;
     assistantBody.conversation_tag_filters = ["trip"];
     await renderSidebar();
     expect(groupLinks("trip")).toEqual(["c-both", "c-trip"]);

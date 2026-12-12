@@ -85,6 +85,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
+	// A full-profile echo from an older tab must not restore a group another device moved or renamed.
+	// Check presence, including JSON null, before applying any other setting or side effect.
+	if jsonHasKey(raw, "conversation_groups") && settings.Conditional(s.store()) {
+		writeSettingsSaveError(w, settings.ErrProfileConflict)
+		return
+	}
 	if in.OwnerWordsTriagePatch != nil {
 		setting, ok := s.moduleKernel(r.Context()).Setting(modapi.OwnerWordsTriageEnabledKey)
 		if !ok {
@@ -537,7 +543,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	var labsSeenChanged bool
 	var leadersReordered bool
 	var beforeTodoSettings Settings
-	var save settingsWriter
+	var save profileSave
 	if in.TodosV2DigestWindowMinutes != nil && s.store() != nil {
 		save = saveSettingsWithAttentionDigest
 	}
@@ -578,7 +584,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			v.WorkspaceRules = rules
 		}
-		*v = s.effective(ctx, *v) // saved as they are in effect, as the hub saved them
+		*v = s.profileDefaults(ctx, *v)
 		v.MachineID, v.Launcher = machine, launcher
 		if in.Launcher != "" {
 			v.Launcher = in.Launcher
@@ -1107,6 +1113,8 @@ func zoneWritten(saved Settings, zone string, picked *bool) string {
 
 func writeSettingsSaveError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, settings.ErrProfileConflict):
+		apierr.Write(w, http.StatusConflict, err)
 	case errors.Is(err, settings.ErrLabsSeenLimit), errors.Is(err, errAutoFreshSegmentPatch):
 		apierr.Write(w, http.StatusBadRequest, err)
 	case errors.Is(err, errAssistantSettingsUnread):

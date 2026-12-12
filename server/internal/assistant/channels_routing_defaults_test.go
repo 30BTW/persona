@@ -74,9 +74,7 @@ func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 		t.Fatalf("replay missed the saved group routing: starts=%d last continuation=%q", f.sent(), lastSendOnceSession(f))
 	}
 	assertIntegrationsGAProfile(t, s)
-	s.prefs.mu.Lock()
-	s.prefs.at = time.Time{}
-	s.prefs.mu.Unlock()
+	s.prefs.profile.Expire()
 	st.FailKey(settingsKey, errors.New("temporarily unavailable again"))
 	assertIntegrationsGAProfile(t, s)
 	if d := getChannelDetail(t, s, "examplechat"); d.ThreadMode != channel.ThreadModePerGroupAndTopic || len(s.textChannels(t.Context())) != 1 {

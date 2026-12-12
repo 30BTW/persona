@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -105,9 +106,7 @@ func TestExternalStoredConfigurationIsRejectedAtResolution(t *testing.T) {
 	f.mu.Lock()
 	f.hello.Assistant.Launcher = l.Name
 	f.mu.Unlock()
-	s.prefs.mu.Lock()
-	s.prefs.cached = new(storedSettings{}.With(Settings{Main: "main", MachineID: "server", Launcher: l.Name}))
-	s.prefs.mu.Unlock()
+	s.prefs.profile.Replace(new(storedSettings{}.With(Settings{Main: "main", MachineID: "server", Launcher: l.Name})), time.Time{})
 	_, err := s.models().ResolveModel(t.Context(), "assistant")
 	requireExternalError(t, err, "purpose_unsupported")
 }

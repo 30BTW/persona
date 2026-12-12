@@ -7,6 +7,10 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 
 registerHooks({
   resolve(specifier, context, next) {
+    // These tests have no transport. Keep the typed failure boundary without loading device libraries.
+    if (specifier === '../platform/HubTransport' && context.parentURL?.endsWith('/models/AllChatActions.ets')) {
+      return { url: 'data:text/javascript,export class HttpFailure extends Error {}', shortCircuit: true };
+    }
     if (specifier.startsWith('@kit.') || specifier.startsWith('@ohos.') || specifier === 'libpersona_ssh.so' || specifier === 'libpersona_core.so' || specifier === 'libpersona_core_ohos.so') {
       return { url: 'wave43d-kit:///' + encodeURIComponent(specifier), shortCircuit: true };
     }

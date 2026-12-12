@@ -81,10 +81,7 @@ func (s *Service) retireModelLedPolicy(ctx context.Context) {
 	if !moved || err != nil {
 		return
 	}
-	b.mu.Lock()
-	b.at = time.Time{} // read them again
-	b.gen++
-	b.mu.Unlock()
+	b.profile.Invalidate(nil)
 	b.modelLedRetired.Store(true)
 	s.logf("assistant: settings: orchestration_policy model_led was retired; it is guided now")
 }

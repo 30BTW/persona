@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -48,11 +50,24 @@ func (s *Service) deliverChannelAdmission(ctx context.Context, d *channelDeliver
 	read, cancel := context.WithTimeout(ctx, 10*time.Second)
 	row, err := d.store.ChannelAdmission(read, d.sequence)
 	cancel()
-	if err != nil || row.State != assistantwire.ChannelAccepted {
+	if err != nil {
 		return err
 	}
-	d.row = row
-	if d.result == nil {
+	if row.State != assistantwire.ChannelAccepted {
+		// A lost COMMIT and failed receipt read can leave the books fenced. A terminal
+		// receipt needs no dispatch, but must still restore its durable reply owner.
+		c := &s.chans
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		s.loadChannelsLocked(ctx)
+		if !c.loaded || c.settlement != nil {
+			return errChannelsUnread
+		}
+		return nil
+	}
+	// Keep an already executed run on retry, but not the old checkpoint's default tags:
+	// a group rename can advance the receipt while its node call or COMMIT is in flight.
+	if d.result == nil || row.Revision != d.row.Revision {
 		d.checkpoint = channelDeliveryCheckpoint{}
 		if len(row.Checkpoint) > 0 {
 			if err := json.Unmarshal(row.Checkpoint, &d.checkpoint); err != nil {
@@ -60,6 +75,7 @@ func (s *Service) deliverChannelAdmission(ctx context.Context, d *channelDeliver
 			}
 		}
 	}
+	d.row = row
 	c := &s.chans
 	c.mu.Lock()
 	s.loadChannelsLocked(ctx)
@@ -150,16 +166,22 @@ func (s *Service) writeChannelCheckpointLocked(ctx context.Context, d *channelDe
 	}
 	next := d.row
 	next.Generation, next.Checkpoint = generation, raw
-	if err := writeChannelAdmission(ctx, d, next, settings); err != nil {
+	if _, err := writeChannelAdmission(ctx, d, next, settings, nil); err != nil {
 		return err
 	}
 	d.checkpoint = checkpoint
 	return nil
 }
 
-func writeChannelAdmission(ctx context.Context, d *channelDelivery, next db.ChannelAdmission, settings map[string]any) error {
-	saved, err := d.store.UpdateChannelAdmission(ctx, next, settings)
+// The bool says the store acknowledged the outcome (including a refused CAS or a known rollback).
+// After a lost reply, nil error means the receipt confirms delivery, not that a tag proposal is still current.
+func writeChannelAdmission(ctx context.Context, d *channelDelivery, next db.ChannelAdmission, settings map[string]any, expected map[string]int64) (bool, error) {
+	saved, err := d.store.UpdateChannelAdmission(ctx, next, settings, expected)
+	acknowledged := err == nil
 	if err != nil {
+		if _, rollback := errors.AsType[*db.SettingsRollbackError](err); rollback {
+			return true, channelDeliveryRetry{err}
+		}
 		// Check a lost COMMIT response before applying another transition or
 		// letting the in-memory projection fall behind its committed generation.
 		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -167,16 +189,16 @@ func writeChannelAdmission(ctx context.Context, d *channelDelivery, next db.Chan
 		cancel()
 		if readErr != nil || row.Revision != next.Revision+1 || row.State != next.State ||
 			row.Generation != next.Generation || !bytes.Equal(row.Checkpoint, next.Checkpoint) {
-			return channelDeliveryRetry{err}
+			return false, channelDeliveryRetry{err}
 		}
 		saved = true
 	}
 	if !saved {
-		return errChannelAdmissionChanged
+		return true, errChannelAdmissionChanged
 	}
 	next.Revision++
 	d.row = next
-	return nil
+	return acknowledged, nil
 }
 
 // applyChannelRouteCommand commits the preference and the consumed command
@@ -192,6 +214,10 @@ func (s *Service) applyChannelRouteCommand(ctx context.Context, r *threadBinding
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	s.loadChannelsLocked(ctx)
+	if !c.loaded {
+		return channelDeliveryRetry{errChannelsUnread}
+	}
 	if !c.bindingCurrent(*r) {
 		return errChannelAdmissionChanged
 	}
@@ -221,6 +247,11 @@ func (s *Service) applyChannelRouteCommand(ctx context.Context, r *threadBinding
 func (s *Service) finishChannelAdmission(ctx context.Context, binding threadBindingRef, d *channelDelivery) error {
 	run, folded, gone, err := s.commitChannelAdmission(ctx, binding, d)
 	if err != nil {
+		// The old watchers were detached under the book lock. Stop them outside it:
+		// a progress write can hold its own lock while calling back into the book.
+		for _, p := range gone {
+			p.stop()
+		}
 		return err
 	}
 	if run != nil {
@@ -248,10 +279,10 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 		defer c.routingMu.Unlock()
 	}
 	var tagDefaults []string
-	var groups []assistantwire.ConversationGroup
 	if delivered && turn != nil && turn.Start != nil && !turn.Start.Main && len(turn.Start.DefaultTags) > 0 {
 		tagDefaults = turn.Start.DefaultTags
-		groups = s.settings(ctx).ConversationGroups
+		s.prefs.change.Lock()
+		defer s.prefs.change.Unlock()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -267,9 +298,10 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 			next.Notice = ""
 		}
 	}
-	var settings map[string]any
+	var values map[string]any
 	var prefs map[string]*channelPrefs
 	var folded []*channel.Run
+	var gone map[string]*chanLive
 	var run *channel.Run
 	var state channelsState
 	if next.State == assistantwire.ChannelDelivered && d.result.run != nil {
@@ -284,7 +316,7 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 				TopicID: assistantwire.ChannelTopicID(turn.Run.Ext["topic_id"]), Sequence: next.Seq,
 			})
 		}
-		settings = map[string]any{channelsStateKey: state}
+		values = map[string]any{channelsStateKey: state}
 		if binding.isThread() {
 			p, _ := c.refreshedThreadPrefs(binding, run.MachineID, run.SessionID)
 			prefs = c.prefsWith(binding.channel, p)
@@ -294,35 +326,57 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 			prefs = c.prefsWith(binding.channel, p)
 		}
 		if prefs != nil {
-			settings[channelsKey] = prefs
-		}
-	}
-	var tags map[string]*conversationTags
-	if run != nil && len(tagDefaults) > 0 {
-		s.tags.mu.Lock()
-		defer s.tags.mu.Unlock()
-		var err error
-		tags, err = s.stageConversationDefaultTagsLocked(ctx, run.MachineID, run.SessionID, tagDefaults, groups)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		if tags != nil {
-			settings[conversationTagsKey] = tags
+			values[channelsKey] = prefs
 		}
 	}
 	write, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err := writeChannelAdmission(write, d, next, settings)
-	cancel()
-	if err != nil {
-		if tags != nil {
-			s.tags.loaded = false
+	defer cancel()
+	save := func(expected map[string]int64, records convtags.Records) (bool, error) {
+		if records != nil {
+			values[convtags.BookKey] = records
 		}
-		return nil, nil, nil, err
+		// Keep the pre-write revision so a recovery read can wait even for a COMMIT
+		// still in flight. Every delivered run writes this row, with or without tags.
+		before := int64(-1)
+		if rs, ok := d.store.(settings.RevisionStore); ok && run != nil {
+			var err error
+			before, _, err = rs.SettingWithRevision(write, channelsStateKey, new(struct{}))
+			if err != nil {
+				return true, err // no write attempted
+			}
+		}
+		ack, err := writeChannelAdmission(write, d, next, values, expected)
+		if !ack && err != nil && run != nil {
+			// Neither the old owners nor the staged replacement can answer before storage
+			// decides. Keep unrelated live pointers; never union folded owners back in.
+			owners := map[string]struct{}{run.ID: {}}
+			for _, old := range folded {
+				owners[old.ID] = struct{}{}
+			}
+			c.settlement = &channelSettlementFence{before: before, owners: owners}
+			c.loaded, c.stLoaded = false, false
+			c.st.Runs = state.Runs[:len(state.Runs)-1] // unchanged owners, without the proposed run
+			gone = c.detachFoldedChannelRuns(folded)
+		}
+		return ack, err
 	}
-	if tags != nil {
-		s.tags.m = tags
+	var err error
+	if run != nil && len(tagDefaults) > 0 {
+		err = s.stageConversationDefaultTagsLocked(write, d.store, run, tagDefaults, save)
+		if refusal, ok := errors.AsType[*rpc.Error](err); ok && refusal.Code == "conversation_deleted" {
+			// A tombstone is permanent. Retire only the receipt; none of the proposed
+			// tags, channel binding or reply ownership may escape this path, even on retry.
+			d.result = &channelDeliveryResult{state: assistantwire.ChannelFailed, notice: refusal.Message}
+			next.State, next.Notice = d.result.state, d.result.notice
+			_, err = writeChannelAdmission(write, d, next, nil, nil)
+			return nil, nil, nil, err
+		}
+	} else {
+		_, err = save(nil, nil)
 	}
-	var gone map[string]*chanLive
+	if err != nil {
+		return nil, nil, gone, err
+	}
 	if run != nil {
 		newConversation := len(state.ChannelAnchor) > len(c.st.ChannelAnchor)
 		c.st = state

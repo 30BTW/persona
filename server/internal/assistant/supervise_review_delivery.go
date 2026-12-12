@@ -61,7 +61,7 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 }
 
 func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.CompletionMode, revision *int64) (*reviewDelivery, error) {
-	profile, ok := s.savedProfile(ctx, true)
+	profile, ok := s.prefs.profile.Reload(ctx, s.store, withProfileDigest, s.logf)
 	if !ok {
 		return nil, errors.New("delivery settings could not be read; retry the review")
 	}

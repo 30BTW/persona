@@ -3,8 +3,6 @@
 // the list's order (the hub's convtags.GroupOf; rows carry no group of their own). The list, its order and its colors
 // are the hub's `conversation_groups`; a hub without them leaves the sidebar with the filter entries as plain groups.
 import { useSyncExternalStore } from "react";
-import { activityOf, backgroundWaiting } from "./format";
-import type { FoldedCounts } from "./folded-counts";
 import type { AssistantInfo, ConversationGroup, ConversationGroupColor, Session } from "./types";
 
 /** In the order the clients show them; the hub's assistantwire.ConversationGroupColors. */
@@ -19,21 +17,29 @@ export interface ConversationTagGroup<T extends Pick<Session, "tags"> = Session>
   items: T[];
 }
 
-/** Whether the hub moves, renames and recolors groups (its answer carries `conversation_groups`, null included). */
-export function groupsSupported(assistant: Pick<AssistantInfo, "conversation_groups"> | null | undefined): boolean {
-  return assistant?.conversation_groups !== undefined;
+/** Whether the hub admits atomic group mutations. Older hubs can still expose the filter projection below, but remain read-only. */
+export function groupsSupported(assistant: Pick<AssistantInfo, "conversation_groups_conditional" | "conversation_groups"> | null | undefined): boolean {
+  return assistant?.conversation_groups_conditional === true;
 }
 
-/** The groups in effect: the hub's list, else (an older hub) the filter entries the sidebar grouped by, colored in order. */
-export function conversationGroups(assistant: Pick<AssistantInfo, "conversation_groups" | "conversation_tag_filters"> | null | undefined): ConversationGroup[] {
+/** A saved list wins, including []. Unset settings on a conditional manager must match convtags.Groups exactly:
+ * take the first 20 filter entries unchanged, in order. Older managers keep their display-only filter projection. */
+export function conversationGroups(assistant: Pick<AssistantInfo, "conversation_groups" | "conversation_tag_filters" | "conversation_groups_conditional"> | null | undefined): ConversationGroup[] {
   if (!assistant) return [];
-  if (assistant.conversation_groups !== undefined) return assistant.conversation_groups ?? [];
+  if (Array.isArray(assistant.conversation_groups)) return assistant.conversation_groups;
   const out: ConversationGroup[] = [];
+  const conditional = groupsSupported(assistant);
   for (const raw of assistant.conversation_tag_filters ?? []) {
-    const tag = raw.trim();
-    if (tag && !out.some((g) => g.tag === tag)) out.push({ tag, color: nextGroupColor(out) });
+    const tag = conditional ? raw : raw.trim();
+    if (!conditional && (!tag || out.some((g) => g.tag === tag))) continue;
+    out.push({ tag, color: nextGroupColor(out) });
+    if (conditional && out.length === GROUPS_MAX) break;
   }
   return out;
+}
+
+export function sameGroups(a: readonly ConversationGroup[], b: readonly ConversationGroup[]): boolean {
+  return a.length === b.length && a.every((g, i) => g.tag === b[i].tag && g.color === b[i].color);
 }
 
 /** The color a new group takes: the first one no group has, from blue on and gray last (the hub's nextColor). */
@@ -42,12 +48,7 @@ export function nextGroupColor(groups: readonly Pick<ConversationGroup, "color">
     const color = GROUP_COLORS[(i + 1) % GROUP_COLORS.length];
     if (!groups.some((g) => g.color === color)) return color;
   }
-  return GROUP_COLORS[((groups.length % GROUP_COLORS.length) + 1) % GROUP_COLORS.length];
-}
-
-/** The group a chat with these tags is in: the first group in list order whose tag it carries; "" for none. */
-export function groupOf(tags: readonly string[] | undefined, groups: readonly Pick<ConversationGroup, "tag">[]): string {
-  return groups.find((g) => tags?.includes(g.tag))?.tag ?? "";
+  return GROUP_COLORS[(groups.length + 1) % GROUP_COLORS.length];
 }
 
 /**
@@ -62,29 +63,10 @@ export function groupConversations<T extends Pick<Session, "tags">>(
   const out: ConversationTagGroup<T>[] = groups.map((g) => ({ tag: g.tag, color: g.color, items: [] }));
   const ungrouped: T[] = [];
   for (const conv of conversations) {
-    const tag = groupOf(conv.tags, groups);
-    const group = tag ? out.find((g) => g.tag === tag) : undefined;
-    if (group) group.items.push(conv);
-    else ungrouped.push(conv);
+    const group = out.find((g) => conv.tags?.includes(g.tag));
+    (group?.items ?? ungrouped).push(conv);
   }
   return { groups: out, ungrouped };
-}
-
-/** A chat's tags after moving it into `group` ("" takes it out): every other group tag goes, the rest stay in order,
- *  and the group comes last unless it is there already (the hub's convtags.Moved). */
-export function movedTags(tags: readonly string[] | undefined, groups: readonly Pick<ConversationGroup, "tag">[], group: string): string[] {
-  const out = (tags ?? []).filter((t) => t === group || !groups.some((g) => g.tag === t));
-  if (group && !out.includes(group)) out.push(group);
-  return out;
-}
-
-/** Moves a group to `index` in the list (a drag), or by one step (the menu's Move up / Move down). */
-export function moveGroupTo(groups: readonly ConversationGroup[], tag: string, index: number): ConversationGroup[] {
-  const from = groups.findIndex((g) => g.tag === tag);
-  if (from < 0 || index < 0 || index >= groups.length || index === from) return groups.slice();
-  const next = groups.slice();
-  next.splice(index, 0, ...next.splice(from, 1));
-  return next;
 }
 
 /** Collision-free browser-local fold key for a group (`fold:tag-group:<encoded-tag>`). */
@@ -92,50 +74,39 @@ export function tagGroupFoldKey(tag: string): string {
   return `tag-group:${encodeURIComponent(tag)}`;
 }
 
-/** Folded heading state tally for a group, matching the sidebar's priority order. */
-export function tagGroupFoldedCounts(
-  items: readonly Session[],
-  counts: ReadonlyMap<string, { needs_you: number; running?: boolean }>,
-  isUnread: (s: Session) => boolean,
-): FoldedCounts {
-  const result: FoldedCounts = { needs_you: 0, working: 0, bg_waiting: 0, unread: 0 };
-  for (const s of items) {
-    const st = activityOf(s);
-    const dc = counts.get(s.session_id);
-    if (st === "needs_you" || (dc?.needs_you ?? 0) > 0) result.needs_you++;
-    else if (backgroundWaiting(s)) result.bg_waiting++;
-    else if (st === "working" || dc?.running) result.working++;
-    else if (isUnread(s)) result.unread++;
-  }
-  return result;
+// Display only. Neither an in-flight write nor its cleanup patches the assistant body used by ETag/304 and offline caches.
+export interface GroupPreview {
+  profile?: AssistantInfo;
+  groups?: ConversationGroup[];
+  tags: ReadonlyMap<string, string[]>;
 }
-
-// Tags this page wrote and the hub has not sent back yet (lib/conversation-groups-save.ts): the sidebar draws them at
-// once, so a moved chat changes groups on the press, and drops them when the hub's list catches up or the write fails.
-let pending: ReadonlyMap<string, string[]> = new Map();
+export interface GroupTagChange { id: string; tags: string[] }
+const empty: GroupPreview = { tags: new Map() };
+let preview = empty;
 const listeners = new Set<() => void>();
-
-/** Draws `tags` for chat `id` until cleared; clearing with `only` leaves a newer write's tags alone. */
-export function setPendingTags(id: string, tags: string[] | undefined, only?: string[]) {
-  if (!tags && only && pending.get(id) !== only) return;
-  const next = new Map(pending);
-  if (tags) next.set(id, tags);
-  else next.delete(id);
-  pending = next;
+function publish(next: GroupPreview) {
+  preview = next;
   for (const fn of listeners) fn();
 }
-
 const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
 };
 
-/** The tags waiting for the hub now, read once (Forward to's order); a view follows them with usePendingTags. */
-export const pendingTags = (): ReadonlyMap<string, string[]> => pending;
+export const groupPreview = (profile: AssistantInfo | null | undefined) => preview.profile === profile ? preview : empty;
+export function useGroupPreview(profile: AssistantInfo | null | undefined) {
+  const read = () => groupPreview(profile);
+  return useSyncExternalStore(subscribe, read, read);
+}
+export function clearGroupPreview() {
+  if (preview !== empty) publish(empty);
+}
 
-/** The tags waiting for the hub, by conversation id. */
-export function usePendingTags(): ReadonlyMap<string, string[]> {
-  return useSyncExternalStore(subscribe, () => pending, () => pending);
+/** Only one group write is displayed per profile. Its cleanup must never clear a replacement operation's preview. */
+export function previewGroupWrite(profile: AssistantInfo, groups: ConversationGroup[] | undefined, rows: readonly GroupTagChange[]) {
+  const own: GroupPreview = { profile, groups, tags: new Map(rows.map(({ id, tags }) => [id, tags])) };
+  publish(own);
+  return () => { if (preview === own) publish(empty); };
 }
 
 /** The list with the waiting tags drawn in; a row the hub already agrees with keeps its object (memoized rows). */

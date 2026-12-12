@@ -429,7 +429,15 @@ func (d *DB) CompareSetting(ctx context.Context, key string, revision int64, val
 	return compareSetting(ctx, d.pool, d.settingsTable(), key, revision, raw)
 }
 
-var errSettingRevisionConflict = errors.New("setting revision conflict")
+// ErrSettingRevisionConflict is returned by an error-only write when its expected revision is stale.
+var ErrSettingRevisionConflict = errors.New("setting revision conflict")
+
+// SettingsRollbackError means a revision transaction definitely did not commit. An adapter that
+// loses the result must not mark its own transport error as a rollback.
+type SettingsRollbackError struct{ Err error }
+
+func (e *SettingsRollbackError) Error() string { return e.Err.Error() }
+func (e *SettingsRollbackError) Unwrap() error { return e.Err }
 
 // SettingWithRevision decodes a manager setting and returns its monotonic row revision (0 and false when absent).
 func (d *DB) SettingWithRevision(ctx context.Context, key string, out any) (int64, bool, error) {
@@ -481,51 +489,120 @@ func (d *DB) CompareSettingRevision(ctx context.Context, key string, expectedRev
 	return compareSettingRevisionRow(ctx, d.pool, d.settingsTable(), key, expectedRev, raw)
 }
 
-// CompareSettingsRevisions atomically writes multiple manager settings in one transaction while verifying that
-// each key with a non-negative entry in expected still has that row revision. A negative or absent expected
-// revision writes that companion key unconditionally inside the same transaction.
+// CompareSettingsRevisions checks manager settings and commits the writes together. An expected-only key is
+// locked but never written; its unchanged revision (0 if absent) is included in the result. A negative or omitted
+// expectation on a written key means an unconditional write. Nothing is returned or committed on conflict.
 func (d *DB) CompareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any) (map[string]int64, bool, error) {
+	return d.compareSettingsRevisions(ctx, expected, values, nil)
+}
+
+// after runs in the same transaction, and only if all revisions match. Its error also rolls back the settings.
+func (d *DB) compareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any, after func(pgx.Tx) error) (map[string]int64, bool, error) {
+	return d.settingsRevisionTransaction(ctx, expected, values, nil, after)
+}
+
+// Channel writers lock their receipts before their settings rows, including on cancellation.
+// Both hooks run inside the CAS transaction; a failed receipt or settings comparison rolls back both.
+func (d *DB) settingsRevisionTransaction(ctx context.Context, expected map[string]int64, values map[string]any, before, after func(pgx.Tx) error) (revs map[string]int64, saved bool, err error) {
+	// BeginTxFunc calls Commit only after the callback returns nil. Preserve the underlying cause,
+	// but never report rollback solely because that final call returned an error.
+	var committing bool
+	defer func() {
+		if err != nil && (!committing || commitRejected(err)) {
+			err = &SettingsRollbackError{Err: err}
+		}
+	}()
 	if d.sets == HubSet {
 		return nil, false, errors.New("compare settings revisions requires a manager database")
 	}
-	keys, raws, err := encodeSettings(values)
-	if err != nil {
-		return nil, false, err
+	keys := slices.Collect(maps.Keys(values))
+	var checkAbsent bool
+	for key, want := range expected {
+		if _, write := values[key]; !write {
+			if want < 0 {
+				return nil, false, fmt.Errorf("compare settings revisions: expected-only key %q has negative revision", key)
+			}
+			checkAbsent = checkAbsent || want == 0
+			keys = append(keys, key)
+		}
 	}
-	if slices.Contains(keys, ManagerWriterLeaseKey) {
-		return nil, false, ErrWriterLeaseLost
+	slices.Sort(keys)                 // one lock order for companion rows and writes, the same as PutSettings
+	raws := make([][]byte, len(keys)) // nil is a check only; JSON null is the four bytes "null"
+	for i, key := range keys {
+		if isHubKey(key) {
+			return nil, false, fmt.Errorf("compare settings revisions: %s is a hub key", key)
+		}
+		if key == ManagerWriterLeaseKey {
+			return nil, false, ErrWriterLeaseLost
+		}
+		if value, write := values[key]; write {
+			raw, err := marshalSettingJSONB(key, value)
+			if err != nil {
+				return nil, false, err
+			}
+			raws[i] = raw
+		}
 	}
-	table := d.settingsTable()
-	l := d.writerLease.Load()
-	revs := make(map[string]int64, len(keys))
-	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := d.checkWriterLeaseTx(ctx, tx, l); err != nil {
+	table, lease := d.settingsTable(), d.writerLease.Load()
+	revs = make(map[string]int64, len(keys))
+	err = pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if before != nil {
+			if err := before(tx); err != nil {
+				return err
+			}
+		}
+		if checkAbsent {
+			// PostgreSQL has no row to lock for a missing key. Only a read-only absence check needs this fence:
+			// inserts (including older binaries) take ROW EXCLUSIVE, and a checked *write* of a missing row
+			// uses the primary key instead. Acquire before even the writer lease (FOR SHARE). EXCLUSIVE also
+			// orders against row lockers that can later write; plain reads still run. Check on a fresh snapshot.
+			if _, err := tx.Exec(ctx, `LOCK TABLE `+table+` IN EXCLUSIVE MODE`); err != nil {
+				return err
+			}
+		}
+		if err := d.checkWriterLeaseTx(ctx, tx, lease); err != nil {
 			return err
 		}
 		for i, key := range keys {
 			want, check := expected[key]
-			if check && want >= 0 {
-				rev, ok, err := compareSettingRevisionRow(ctx, tx, table, key, want, raws[i])
+			var rev int64
+			switch {
+			case raws[i] == nil:
+				err := tx.QueryRow(ctx, `SELECT revision FROM `+table+` WHERE key = $1 FOR SHARE`, key).Scan(&rev)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if rev != want {
+					return ErrSettingRevisionConflict
+				}
+			case check && want >= 0:
+				var ok bool
+				var err error
+				rev, ok, err = compareSettingRevisionRow(ctx, tx, table, key, want, raws[i])
 				if err != nil {
 					return err
 				}
 				if !ok {
-					return errSettingRevisionConflict
+					return ErrSettingRevisionConflict
 				}
-				revs[key] = rev
-				continue
-			}
-			var rev int64
-			if err := tx.QueryRow(ctx, `INSERT INTO `+table+` (key, value, updated_at) VALUES ($1, $2::jsonb, now())
-				ON CONFLICT (key) DO UPDATE SET value = $2::jsonb, updated_at = now()
-				RETURNING revision`, key, raws[i]).Scan(&rev); err != nil {
-				return err
+			default:
+				if err := tx.QueryRow(ctx, `INSERT INTO `+table+` (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+					ON CONFLICT (key) DO UPDATE SET value = $2::jsonb, updated_at = now()
+					RETURNING revision`, key, raws[i]).Scan(&rev); err != nil {
+					return err
+				}
 			}
 			revs[key] = rev
 		}
+		if after != nil {
+			if err := after(tx); err != nil {
+				return err
+			}
+		}
+		committing = true
 		return nil
 	})
-	if errors.Is(err, errSettingRevisionConflict) {
+	if errors.Is(err, ErrSettingRevisionConflict) {
 		return nil, false, nil
 	}
 	if err != nil {

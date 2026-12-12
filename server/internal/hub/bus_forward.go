@@ -426,20 +426,27 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		return
 	}
 	if err != nil {
+		writeOffline := func() {
+			// Only delivery-aware forwarding distinguishes a dropped reply from non-dispatch.
+			if op, ok := w.(*clientOpWriter); send && ok {
+				op.managerNotDispatched = true
+			}
+			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
+		}
 		var coded *rpc.Error
 		switch {
 		case !send && errors.Is(r.Context().Err(), context.Canceled):
 			// Only a caller cancel can mean 499. Sends retain their separate delivery states.
 			w.WriteHeader(statusClientClosedRequest)
 		case send && (errors.Is(err, rpc.ErrNotWritten) || errors.Is(err, rpc.ErrNotSent)):
-			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
+			writeOffline()
 		case send && (errors.Is(err, errBusDropped) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
 			body := errorBody(http.StatusBadGateway, assistantwire.CodeAssistantInDoubt, errSendInDoubt)
 			body["error"] = i18n.Localize(errSendInDoubt, h.requestLang(r))
 			body["delivered"], body["retryable"] = "unknown", false
 			writeErrorBody(w, http.StatusBadGateway, body)
 		case errors.Is(err, errBusOffline):
-			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
+			writeOffline()
 		case errors.As(err, &coded):
 			writeErrCode(w, http.StatusBadGateway, coded.Code, err)
 		default:

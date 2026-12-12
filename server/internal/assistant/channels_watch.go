@@ -23,9 +23,9 @@ func (s *Service) watchChannelRun(r *channel.Run) {
 	if c.live == nil {
 		c.live = map[string]*chanLive{}
 	}
-	if c.live[r.ID] != nil {
+	if c.live[r.ID] != nil || !slices.Contains(c.st.Runs, r) {
 		c.mu.Unlock()
-		return // already watched
+		return // already watched, or ownership changed before this goroutine started
 	}
 	prog := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
 	c.live[r.ID] = prog

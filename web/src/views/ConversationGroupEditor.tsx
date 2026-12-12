@@ -4,7 +4,11 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
-import { GROUP_COLORS, groupOf, nextGroupColor } from "../lib/conversation-groups";
+import { GROUP_COLORS, nextGroupColor } from "../lib/conversation-groups";
+import { groupOf, moveGroupTo } from "../lib/conversation-group-actions";
+import { captureGroupWrite, groupWriteCurrent, scopeCurrent } from "../lib/conversation-groups-scope";
+import { moveToGroup, renameGroup, saveGroups, ungroup } from "../lib/conversation-groups-save";
+import type { GroupEditorSource } from "./use-sidebar-groups";
 import { hue } from "../lib/extension-ui-colors";
 import { composing } from "../lib/send-history";
 import type { ConversationGroup, ConversationGroupColor, Session } from "../lib/types";
@@ -34,6 +38,7 @@ export interface ConversationGroupEditorProps {
    *  and a name other chats already carry says they join too. */
   conversations?: readonly Pick<Session, "session_id" | "tags">[];
   chatId?: string;
+  pending?: boolean;
   onCreate?: (name: string, color: ConversationGroupColor) => void;
   onRename?: (name: string) => void;
   onColor?: (color: ConversationGroupColor) => void;
@@ -59,10 +64,11 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
     // a chat already in another group stays there (one group per chat): only the ungrouped ones join
     ? (p.conversations ?? []).filter((c) => c.session_id !== p.chatId && c.tags?.includes(trimmed) && !groupOf(c.tags, p.groups)).length
     : 0;
-  const canSubmit = trimmed !== "" && !error;
+  const canSubmit = !p.pending && trimmed !== "" && !error;
 
   // Enter, Create / Done, or closing an edit: a changed, valid name is saved; nothing else is.
   const finish = useCallback((save: boolean) => {
+    if (save && p.pending) return;
     if (save && canSubmit) {
       if (!editing) p.onCreate?.(trimmed, color);
       else if (trimmed !== p.group?.tag) p.onRename?.(trimmed);
@@ -120,7 +126,7 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
         const on = c === color;
         const style: CSSProperties = { background: hue(c), boxShadow: on ? `0 0 0 2px var(--surface), 0 0 0 4px ${hue(c)}` : undefined };
         return (
-          <button key={c} type="button" role="radio" aria-checked={on} aria-label={colorName(c)} title={colorName(c)}
+          <button key={c} type="button" role="radio" disabled={p.pending} aria-checked={on} aria-label={colorName(c)} title={colorName(c)}
             onClick={() => pick(c)} style={style} className="touch-hit flex size-5 shrink-0 items-center justify-center rounded-full text-white">
             {on && <Icon name="check" size={12} stroke={3} />}
           </button>
@@ -143,7 +149,7 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
     : joining > 0 ? <p className="flex gap-1 px-1 text-submeta leading-snug text-ink-2"><Icon name="info" size={12} stroke={2} className="mt-0.5 shrink-0 text-ink-3" />{t("conversation-groups.others_join", { count: joining, name: trimmed })}</p>
       : null;
   const row = (label: string, icon: "arrowUp" | "arrowDown" | "x", run: () => void, disabled = false) => (
-    <button type="button" disabled={disabled} onClick={run}
+    <button type="button" disabled={disabled || p.pending} onClick={run}
       className="flex min-h-9 w-full items-center gap-2 rounded-chip px-2 text-left text-meta text-ink transition-colors hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11">
       <Icon name={icon} size={14} className="shrink-0 text-ink-3" />
       <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -198,7 +204,34 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
   );
 }
 
-export default ConversationGroupEditor;
+// Recolor and move leave an editor open. Only their own confirmed read may supply the next CAS / operation ID.
+// While a change is outstanding there is no successor yet; never reuse the first action for different input.
+export default function ScopedGroupEditor({ source, conversations, onClose }: {
+  source: GroupEditorSource; conversations: readonly Session[]; onClose: () => void;
+}) {
+  const { chat, tag, anchor } = source;
+  const [action, setAction] = useState(source.action);
+  const [pending, setPending] = useState(false);
+  const index = action.expected.findIndex(g => g.tag === tag);
+  const available = scopeCurrent(action.scope) && (pending || groupWriteCurrent(action));
+  useLayoutEffect(() => { if (!available) onClose(); }, [available, onClose]);
+  if (!available) return null;
+  const update = async (next: ConversationGroup[]) => {
+    setPending(true);
+    const confirmed = await saveGroups(action, next);
+    const successor = confirmed && captureGroupWrite(confirmed, next, action.scope);
+    if (successor) setAction(successor);
+    else onClose();
+    setPending(false);
+  };
+  return <ConversationGroupEditor mode={chat ? "new" : "edit"} anchor={anchor} group={action.expected[index]} groups={action.expected}
+    conversations={conversations} chatId={chat?.session_id} pending={pending} onClose={onClose}
+    onCreate={(name, color) => { if (chat) void moveToGroup(action, chat, name, color); }}
+    onRename={to => { if (tag) void renameGroup(action, tag, to); }}
+    onColor={color => void update(action.expected.map(g => g.tag === tag ? { ...g, color } : g))}
+    onMove={by => { if (tag) void update(moveGroupTo(action.expected, tag, index + by)); }}
+    onUngroup={() => { if (tag) void ungroup(action, tag); }} />;
+}
 
 /** Tags in use that are not groups yet, sorted: a new group can be named after one with a click. */
 function tagsNotGrouped(conversations: readonly Pick<Session, "tags">[], groups: readonly Pick<ConversationGroup, "tag">[]): string[] {

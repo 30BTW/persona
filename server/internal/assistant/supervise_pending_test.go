@@ -549,12 +549,10 @@ func TestUnreachableLeaderWithoutUpperRetriesInCurrentProcess(t *testing.T) {
 	// sendDigest reads main at entry, then webBase before routing. Remove main between those reads so the real escalation
 	// branch has nobody above it despite passing the entry guard. Restore main only after this attempt, before its retry.
 	setMain := func(main string) {
-		s.prefs.mu.Lock()
-		v := s.prefs.cached.Value()
+		record, _, _ := s.prefs.profile.Snapshot()
+		v := record.Value()
 		v.Main = main
-		s.prefs.cached, s.prefs.at = new(s.prefs.cached.With(v)), time.Now()
-		s.prefs.gen++
-		s.prefs.mu.Unlock()
+		s.prefs.profile.Replace(new(record.With(v)), time.Now())
 	}
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		setMain("")

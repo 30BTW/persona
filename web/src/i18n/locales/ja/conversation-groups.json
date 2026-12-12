@@ -32,5 +32,6 @@
   "group_count_other": "「{name}」：{count}件のチャット",
   "drop_here": "ここにチャットをドラッグ",
   "move_failed": "チャットを移動できませんでした：{error}",
-  "save_failed": "グループを保存できませんでした：{error}"
+  "save_failed": "グループを保存できませんでした：{error}",
+  "unconfirmed": "変更を確認できませんでした。もう一度試す前にグループを確認してください。"
 }

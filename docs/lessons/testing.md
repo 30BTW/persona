@@ -1,5 +1,12 @@
 # Lessons: testing and validation
 
+- A dropped commit reply calls for two tests (#29283). Drop the reply after PostgreSQL commits, then separately hold
+  COMMIT in a deferred trigger and return the transport error while PostgreSQL still holds the rows. Reuse the same
+  warmed service for both reads, before and after releasing COMMIT. A plain SELECT in between can cache the old version
+  indefinitely even though the final database rows are correct. Verify from a separate connection that recovery does not write.
+  After a definite conflict, check the losing manager's next filtered GET as well as the winning rows: a stale list
+  supplied by the client and a revision race inside the transaction can both leave an old publication visible.
+
 - An ordinary assistant profile save can succeed without selecting a Manager, while an atomic change to the digest
   window requires one (#30273). Name the same Manager on both requests and check its stored JSON after each save.
   A successful HTTP reply alone cannot establish that unknown fields survived the upgrade and rollback.

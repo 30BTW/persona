@@ -1,15 +1,101 @@
 package convtags
 
 import (
+	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type group = assistantwire.ConversationGroup
+
+// Only the legacy tag writer's host ports are implemented. Its actual Editor and Book own all the state.
+type tagBookHost struct{ *platformtest.FakeBase }
+
+func (*tagBookHost) ValidConversationID(id string) bool { return id != "" }
+func (*tagBookHost) GroupFields(struct{}) ([]group, []string) {
+	panic("legacy writes never capture a profile")
+}
+func (*tagBookHost) WithGroupFields(struct{}, []group, []string) struct{} {
+	panic("legacy writes never change a group")
+}
+func (*tagBookHost) LegacyGroups(context.Context) []group { return nil }
+func (*tagBookHost) TagTarget(_ context.Context, _ settings.RevisionStore, _ *struct{}, machine, _ string) (string, int64, error) {
+	return machine, 0, nil
+}
+func (*tagBookHost) CompareGroupRename(context.Context, GroupStore, map[string]int64, map[string]any, string, string) (map[string]int64, bool, error) {
+	panic("legacy tag writes never rename groups")
+}
+func (*tagBookHost) InstallGroupProfile(context.Context, settings.RevisionStore, *struct{}) {
+	panic("legacy tag writes never install a profile")
+}
+func (*tagBookHost) InvalidateGroupProfile(int64) {
+	panic("legacy tag writes never invalidate a profile")
+}
+func (*tagBookHost) GroupsChanged(ctx context.Context) { panic("tag writes never emit a group change") }
+
+func TestConversationTagsRecordsStayStableAcrossWrites(t *testing.T) {
+	h := &tagBookHost{platformtest.NewBase(t)}
+	b := new(Book[struct{}])
+	writer := NewEditor[struct{}](h, new(sync.Mutex), b)
+	set := func(id, tag string) {
+		t.Helper()
+		if changed, err := writer.ReplaceTags(t.Context(), "mac", id, []string{tag}, "user", nil); err != nil || !changed {
+			t.Fatalf("write %s: changed=%v, err=%v", id, changed, err)
+		}
+	}
+	set("a", "first")
+	snapshot, ok := b.Records(t.Context(), h)
+	if !ok || len(snapshot) != 1 {
+		t.Fatal("initial snapshot not loaded")
+	}
+	set("a", "second")
+	set("b", "other")
+	if len(snapshot) != 1 || snapshot["a"] == nil || !slices.Equal(snapshot["a"].Tags, []string{"first"}) {
+		t.Fatalf("later writes mutated the earlier publication: %v", snapshot)
+	}
+	delete(snapshot, "a")
+	current, ok := b.Records(t.Context(), h)
+	if !ok || len(current) != 2 || current["a"] == nil || !slices.Equal(current["a"].Tags, []string{"second"}) {
+		t.Fatal("editing the published map mutated the book")
+	}
+}
+
+func TestConversationTagsMembershipUsesOnlyManagerAndMachine(t *testing.T) {
+	rows := []proto.Session{
+		{Manager: "local", MachineID: "alias", SessionID: "s", Tags: RowTags([]string{"old"})},
+		{Manager: "remote", MachineID: "machine", SessionID: "s", Tags: RowTags([]string{"remote-tag"})},
+		{Manager: "local", MachineID: "other", SessionID: "s", Tags: RowTags([]string{"stale"})},
+		{MachineID: "machine", SessionID: "s"},
+	}
+	same := func(a, b string) bool { return a == b || a == "alias" && b == "machine" }
+	(Membership{}).Apply(rows, "local", same)
+	if !HasTag(rows[0], "old") {
+		t.Fatal("a legacy view lost its own tags")
+	}
+	rs := Records{}
+	rs.put("machine", "s", []string{"current"}, "user")
+	(Membership{rs}).Apply(rows, "local", same)
+	if !HasTag(rows[0], "current") || !HasTag(rows[1], "remote-tag") || rows[2].Tags != nil || !HasTag(rows[3], "current") {
+		t.Fatal("same session ID crossed its manager or machine boundary")
+	}
+	(*rows[0].Tags)[0] = "edited"
+	if !HasTag(rows[3], "current") || rs["s"].Tags[0] != "current" {
+		t.Fatal("a row mutated the membership snapshot")
+	}
+	(Membership{Records{}}).Apply(rows, "local", same)
+	if rows[0].Tags != nil || !HasTag(rows[1], "remote-tag") || rows[3].Tags != nil {
+		t.Fatal("an empty book did not clear just its own rows")
+	}
+}
 
 // The write rules every path shares: trim, drop empties, de-duplicate to the first occurrence, then enforce the
 // per-tag length and per-conversation count limits.

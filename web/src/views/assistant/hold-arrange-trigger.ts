@@ -13,13 +13,13 @@ export function preloadHoldArrange() {
   if (!loaded) void load().catch(() => {});
 }
 
-/** The list's pointerdown: arms the hold on the row pressed. `rows` gives the order the list is drawn from; `onGroup`
- *  moves a chat dropped into another of the sidebar's groups (hold-arrange.ts). */
-export function holdArrangeDown(e: React.PointerEvent<HTMLElement>, rows: () => readonly Session[], onGroup?: (id: string, group: string) => void) {
+/** The list's pointerdown: arms the hold on the row pressed. `rows` gives the order the list is drawn from; `prepareGroup`
+ *  binds a cross-group drop to this press, before the list or the login can change. */
+export function holdArrangeDown(e: React.PointerEvent<HTMLElement>, rows: () => readonly Session[], prepareGroup?: (id: string) => ((group: string) => void) | undefined) {
   if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "pen") || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const row = (e.target as Element).closest<HTMLElement>("[data-arrange-row]");
   if (!row || !e.currentTarget.contains(row)) return;
   // the drag comes with the pointer over the list (preloadHoldArrange): a press before it is in stays a press
-  if (loaded) loaded.armHold(e.currentTarget, row, e.nativeEvent, rows, onGroup);
+  if (loaded) loaded.armHold(e.currentTarget, row, e.nativeEvent, rows, prepareGroup?.(row.dataset.arrangeRow!));
   else preloadHoldArrange();
 }

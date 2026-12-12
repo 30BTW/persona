@@ -172,6 +172,18 @@ func TestMainAutoRotateCarriesSummaryTasksAndGrants(t *testing.T) {
 	s, f := newQuietServiceOn(t, st)
 	now := time.Now().UTC().Truncate(time.Second)
 	row := idleRotationFixture(t, s, f, now)
+	setSettings(t, s, func(v *Settings) { v.ConversationTagFilters = []string{"planning"} })
+	checkProjection := func(step string) {
+		t.Helper()
+		var saved Settings
+		if ok, err := st.Setting(ctx, settingsKey, &saved); err != nil || !ok {
+			t.Fatalf("%s: read saved profile: present=%v err=%v", step, ok, err)
+		}
+		shown := s.settings(ctx).ConversationGroups
+		if saved.ConversationGroups != nil || len(shown) != 1 || shown[0].Tag != "planning" {
+			t.Fatalf("%s: filter-derived groups should be visible but not saved: saved=%#v shown=%v", step, saved.ConversationGroups, shown)
+		}
+	}
 	row.SetStartedAt(now.Add(-8 * 24 * time.Hour))
 	f.setSessions("server", row)
 	task, err := s.newTodo(ctx, "Review the draft", "", row.SessionID, "", true)
@@ -190,6 +202,7 @@ func TestMainAutoRotateCarriesSummaryTasksAndGrants(t *testing.T) {
 	if saved := readBack(); saved.Main != "" || saved.MainRotatedFrom == nil || saved.MainRotatedFrom.SessionID != old {
 		t.Fatal("rotation did not persist the former main")
 	}
+	checkProjection("idle rotation")
 	if _, _, err := s.newMain(ctx, true, old); rotationErrorCode(err) != "main_changed" {
 		t.Fatalf("stale manual replacement: %v", err)
 	}
@@ -197,6 +210,7 @@ func TestMainAutoRotateCarriesSummaryTasksAndGrants(t *testing.T) {
 	if err != nil || sess.SessionID == "" || sess.SessionID == old {
 		t.Fatalf("new main: %q %v", sess.SessionID, err)
 	}
+	checkProjection("start main")
 	startText, _ := f.lastSend(t)["text"].(string)
 	for _, want := range []string{"Keep the project plan", "Review the draft", "Continue reviewing"} {
 		if !strings.Contains(startText, want) {
@@ -215,6 +229,7 @@ func TestMainAutoRotateCarriesSummaryTasksAndGrants(t *testing.T) {
 	if _, err := s.clearMain(ctx, sess.SessionID); err != nil || s.view(ctx, false).MainRotatedFrom != nil || s.loadHandoff(ctx).From != "" {
 		t.Fatalf("manual clear kept automatic rotation context: %v", err)
 	}
+	checkProjection("manual clear")
 }
 
 func TestMainAutoRotateYieldsToInputDuringHistoryRead(t *testing.T) {

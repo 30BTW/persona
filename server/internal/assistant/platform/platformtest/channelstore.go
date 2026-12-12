@@ -72,7 +72,10 @@ func (store *ChannelStore) ChannelAdmission(_ context.Context, seq int64) (db.Ch
 	return row, nil
 }
 
-func (store *ChannelStore) UpdateChannelAdmission(ctx context.Context, row db.ChannelAdmission, settings map[string]any) (bool, error) {
+func (store *ChannelStore) UpdateChannelAdmission(ctx context.Context, row db.ChannelAdmission, settings map[string]any, expected map[string]int64) (bool, error) {
+	if len(expected) != 0 {
+		return false, errors.New("legacy store cannot compare settings revisions")
+	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	old := store.admissions[row.Seq]

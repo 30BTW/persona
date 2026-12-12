@@ -51,6 +51,31 @@ func TestMemStoreKeepsSettingsAsJSON(t *testing.T) {
 	}
 }
 
+func TestChannelStoreRefusesExpectedSettingsRevisions(t *testing.T) {
+	ctx := t.Context()
+	var store platformtest.ChannelStore
+	seq, err := store.InsertChannelAdmission(ctx, db.ChannelAdmission{MessageID: "first", Payload: []byte("request")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := store.ChannelAdmission(ctx, seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.State = assistantwire.ChannelDelivered
+	values := map[string]any{"test.setting": "changed"}
+	if saved, err := store.UpdateChannelAdmission(ctx, row, values, map[string]int64{"test.setting": 0}); err == nil || saved {
+		t.Fatalf("unsupported revision check: saved=%t, err=%v", saved, err)
+	}
+	got, err := store.ChannelAdmission(ctx, seq)
+	if err != nil || got.State != assistantwire.ChannelAccepted || got.Revision != row.Revision || string(got.Payload) != "request" || store.Puts() != 0 {
+		t.Fatalf("refusal changed the receipt or settings: receipt=%+v, puts=%d, err=%v", got, store.Puts(), err)
+	}
+	if saved, err := store.UpdateChannelAdmission(ctx, row, values, map[string]int64{}); err != nil || !saved {
+		t.Fatalf("update with no expected revisions: saved=%t, err=%v", saved, err)
+	}
+}
+
 func TestMemStoreHelpersForWrappingStores(t *testing.T) {
 	ctx := t.Context()
 	var m platformtest.MemStore

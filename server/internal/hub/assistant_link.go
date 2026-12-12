@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -161,6 +162,10 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			by = h.byConversation
 		case strings.Contains(pattern, "/todos/{id}"):
 			by = h.byTodo
+		}
+		if kind := clientop.GroupKind(pattern); kind != "" {
+			api.HandleFunc(pattern, h.conversationGroupWrite(kind, by))
+			continue
 		}
 		var relay http.HandlerFunc = func(w http.ResponseWriter, r *http.Request) { h.forwardOwned(w, r, by) }
 		todoKind, todoReceipt := todoReceiptRoutes[pattern]

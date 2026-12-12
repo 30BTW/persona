@@ -21,6 +21,9 @@ export const taskpool = {
 export function registerSnapshotTaskpool() {
   registerHooks({
     resolve(specifier, context, next) {
+      if (context.parentURL?.endsWith('/ClientModel.ets') && specifier === './ConversationMembership' ||
+          context.parentURL?.endsWith('/ConversationMembership.ets') && specifier === './Wire')
+        return resolveArkTSImport(specifier, context.parentURL);
       if (context.parentURL?.endsWith('/ClientModel.ets') &&
         ['../core/CollaborationRoles', '../core/CollaborationTranscript', '../core/UIPlacementReads',
           '../core/UIPlacementsLegacyCompat', '../core/ConversationPlacements', '../core/SecondaryPlacements', '../core/SavedPromptPlacements',

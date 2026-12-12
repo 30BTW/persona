@@ -102,13 +102,7 @@ func (d *DB) PutExtensionPlan(ctx context.Context, records []extension.Record) e
 }
 
 func extensionCommitResult(err error) error {
-	if err == nil {
-		return nil
-	}
-	var pgError *pgconn.PgError
-	definite := errors.As(err, &pgError) && (strings.HasPrefix(pgError.Code, "23") ||
-		strings.HasPrefix(pgError.Code, "40") && pgError.Code != "40003" || pgError.Code == "P0001" || pgError.Code == "25P02")
-	if errors.Is(err, pgx.ErrTxCommitRollback) || definite || pgconn.SafeToRetry(err) {
+	if err == nil || commitRejected(err) {
 		return err
 	}
 	return &extension.CommitUnknownError{Err: err}

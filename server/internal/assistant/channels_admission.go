@@ -15,11 +15,12 @@ import (
 )
 
 type channelAdmissionStore interface {
+	Store
 	HasChannelAdmission(context.Context, string, string) (bool, error)
 	InsertChannelAdmission(context.Context, db.ChannelAdmission, map[string]any) (int64, error)
 	PendingChannelAdmissions(context.Context) ([]db.ChannelAdmissionRef, error)
 	ChannelAdmission(context.Context, int64) (db.ChannelAdmission, error)
-	UpdateChannelAdmission(context.Context, db.ChannelAdmission, map[string]any) (bool, error)
+	UpdateChannelAdmission(context.Context, db.ChannelAdmission, map[string]any, map[string]int64) (bool, error)
 	CancelChannelAdmissions(context.Context, string, map[string]any) error
 	ChannelAdmissionNotices(context.Context) ([]db.ChannelAdmissionNotice, error)
 	ClearChannelAdmissionNotice(context.Context, int64) error

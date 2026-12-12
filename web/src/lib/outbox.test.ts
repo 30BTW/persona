@@ -50,6 +50,12 @@ import { skillContext, skillDraft, splitSkillDraft } from "./skill-mentions";
 function response(body: unknown, status = 200) {
   return { ok: status < 400, status, text: async () => JSON.stringify(body) };
 }
+function interruptedResponse(status: number) {
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"code":')); },
+    pull(controller) { controller.error(new TypeError("connection lost")); },
+  }), { status });
+}
 const outbox = () => getState().outbox as Record<string, OutboxEntry[]>;
 const entry = (patch: Partial<OutboxEntry> = {}): OutboxEntry => ({ id: "e1", text: "你好", images: [], at: 1000, state: "sent", ...patch });
 const recheckRegistrations: (() => void)[] = [];
@@ -226,6 +232,52 @@ describe("sending from another page", () => {
     expect(again.clear_draft).toBe("old");
     discardOutbox("m", "s", again.client_msg_id);
     expect(outbox()["m/s"]).toBeUndefined();
+  });
+
+  it.each(["done", "missing"] as const)("checks an interrupted 409 against the original receipt and chat draft (%s)", async (receipt) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(interruptedResponse(409));
+    vi.stubGlobal("fetch", fetcher);
+    const path = "/api/v1/sessions/m/s/messages";
+    const draft = { text: "Check this attachment.", images: [{ mime: "image/png", data: "AQ==" }] };
+    const picks = { launcher: "codex", model: "sample-model" };
+    const { id, sent } = queueToSession("m", "s", draft, picks);
+    expect(await sent).toBe(false);
+    const failed = outbox()["m/s"][0];
+    fetcher.mockResolvedValueOnce(receipt === "done"
+      ? Response.json({ id, kind: "message", target: { path }, state: "done" })
+      : Response.json({ code: "not_found", error: "no such operation" }, { status: 404 }));
+
+    expect(await retryOutbox("m", "s", id)).toBe(receipt === "done"); // Check, never an immediate second POST.
+    expect(fetcher.mock.calls.map(([url, init]) => [init?.method ?? "GET", url, new Headers(init?.headers).get("X-Persona-Op-Id")])).toEqual([
+      ["POST", path, id], ["GET", `/api/v1/ops/${id}`, null],
+    ]);
+    expect(failed).toMatchObject({ id, ...draft, ...picks, state: "failed", inDoubt: true, newId: false, error: t("lib-outbox.delivery_unknown") });
+
+    if (receipt === "missing") {
+      // A missing recent receipt permits an explicit resend, with the original operation ID and payload.
+      fetcher.mockResolvedValueOnce(Response.json({ delivered: "yes" }));
+      expect(await retryOutbox("m", "s", id)).toBe(true);
+    }
+    const attempts = fetcher.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) =>
+      [url, new Headers(init?.headers).get("X-Persona-Op-Id"), JSON.parse(String(init?.body))]);
+    const expected = [path, id, { ...draft, ...picks, client_msg_id: id }];
+    expect(attempts).toEqual(receipt === "done" ? [expected] : [expected, expected]);
+    expect(outbox()["m/s"]).toMatchObject([{ id, ...draft, ...picks, state: "sent" }]);
+  });
+
+  it.each([
+    ["complete empty 409", () => new Response(null, { status: 409 })],
+    ["interrupted 403", () => interruptedResponse(403)],
+  ] as const)("keeps a %s as a definite refusal", async (_name, refusal) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(refusal()).mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const { id, sent } = queueToSession("m", "s", { text: "Try again" });
+    expect(await sent).toBe(false);
+    expect(outbox()["m/s"][0]).toMatchObject({ id, state: "failed", newId: true, inDoubt: false });
+    expect(await retryOutbox("m", "s", id)).toBe(true);
+    const [retried] = outbox()["m/s"];
+    expect(retried.id).not.toBe(id);
+    expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Persona-Op-Id"))).toEqual([id, retried.id]);
   });
 
   it("waits a send refused while compacting and sends it again by itself (#25317)", async () => {

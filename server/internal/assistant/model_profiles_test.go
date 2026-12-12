@@ -80,8 +80,10 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 	// Repeating the same switch must preserve the rollback, cached context and preferences.
 	before, puts := profileStoreSnapshot(st.memStore)
 	cached := &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
-	s.live.snap, s.live.at, s.prefs.at = cached, time.Now(), time.Now()
-	cacheAt, prefsAt := s.live.at, s.prefs.at
+	s.live.snap, s.live.at = cached, time.Now()
+	profile, _, _ := s.prefs.profile.Snapshot()
+	cacheAt, prefsAt := s.live.at, time.Now()
+	s.prefs.profile.Replace(profile, prefsAt)
 	f.mu.Lock()
 	calls := len(f.calls)
 	f.mu.Unlock()
@@ -89,7 +91,7 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 		t.Fatalf("repeat switch: %+v %v", sw, err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
-	if s.live.snap != cached || s.live.at != cacheAt || s.prefs.at != prefsAt || f.eventTypes() != "model_profile" {
+	if _, at, _ := s.prefs.profile.Snapshot(); s.live.snap != cached || s.live.at != cacheAt || at != prefsAt || f.eventTypes() != "model_profile" {
 		t.Fatal("no-op switch invalidated caches or broadcast an event")
 	}
 	f.mu.Lock()
@@ -394,14 +396,16 @@ func TestModelProfileRollbackNoOpPreservesPreviousAndCaches(t *testing.T) {
 		t.Fatal(err)
 	}
 	cached := &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
-	s.live.snap, s.live.at, s.prefs.at = cached, time.Now(), time.Now()
-	cacheAt, prefsAt := s.live.at, s.prefs.at
+	s.live.snap, s.live.at = cached, time.Now()
+	profile, _, _ := s.prefs.profile.Snapshot()
+	cacheAt, prefsAt := s.live.at, time.Now()
+	s.prefs.profile.Replace(profile, prefsAt)
 	before, puts := profileStoreSnapshot(st.memStore)
 	if sw, err := s.models().RollbackModelProfile(ctx, models.ProfileActor{}); err != nil || len(sw.Changed) != 0 {
 		t.Fatalf("no-op rollback: %+v %v", sw, err)
 	}
 	requireProfileStoreUnchanged(t, st.memStore, before, puts)
-	if s.live.snap != cached || s.live.at != cacheAt || s.prefs.at != prefsAt || f.eventTypes() != "" || len(f.managed) != 0 {
+	if _, at, _ := s.prefs.profile.Snapshot(); s.live.snap != cached || s.live.at != cacheAt || at != prefsAt || f.eventTypes() != "" || len(f.managed) != 0 {
 		t.Fatal("no-op rollback invalidated caches or pushed an event")
 	}
 }

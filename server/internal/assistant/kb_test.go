@@ -135,9 +135,7 @@ func TestKBZoneFromTheSettings(t *testing.T) {
 	st.mu.Lock()
 	st.down = true
 	st.mu.Unlock()
-	s.prefs.mu.Lock()
-	s.prefs.at = time.Time{} // read the settings again
-	s.prefs.mu.Unlock()
+	s.prefs.profile.Expire() // read the settings again
 	if _, err := s.knowledge.Get(context.Background()); !errors.Is(err, knowledge.ErrKBNotOpen) {
 		t.Fatalf("opened without the user's zone: %v", err)
 	}

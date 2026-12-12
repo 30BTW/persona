@@ -572,9 +572,7 @@ func TestQuietTaskWhenTheMainConversationIsUnknown(t *testing.T) {
 	store.mu.Lock()
 	store.failRead = true
 	store.mu.Unlock()
-	h.prefs.mu.Lock()
-	h.prefs.cached = nil // what was read has gone stale
-	h.prefs.mu.Unlock()
+	h.prefs.profile.Replace(nil, time.Time{}) // what was read has gone stale
 	if h.quietTaskTurn(ctx, "server", "own-q") {
 		t.Fatal("the main conversation is not known: mirrored as ever")
 	}

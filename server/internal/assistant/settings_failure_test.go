@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -55,9 +54,7 @@ func newSettingsHiccup(t *testing.T) (ft *fleetTest, st *settingFailing, fail fu
 	}
 	return ft, st, func() {
 		st.setFail(settingsKey)
-		s.prefs.mu.Lock()
-		s.prefs.at = time.Time{} // past settingsFresh: the next use reads them again
-		s.prefs.mu.Unlock()
+		s.prefs.profile.Expire() // past settingsFresh: the next use reads them again
 	}
 }
 

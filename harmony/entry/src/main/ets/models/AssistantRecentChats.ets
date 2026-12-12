@@ -317,7 +317,7 @@ const stateKeys: Record<string,string> = {
 const allChatSources: string[] = ['inbox', 'task', 'lark_agent', 'spawned', 'extension', 'other'];
 
 export function assistantChatSource(row: ResourceRow, history: ScheduledChatOrigins): string {
-  const source = sidebarOrigin(row, row.data(), history);
+  const source = sidebarOrigin(row, row.readData(), history);
   return !source || allChatSources.includes(source) ? source : 'other';
 }
 
@@ -350,19 +350,25 @@ export function assistantChatTitleParts(title: string): string[] {
   return topic ? [parts[0] + ' | ' + parts[1] + ' | ', topic] : ['', title];
 }
 
-function updatedAt(row: ResourceRow): number {
-  const value = Wire.text(row.data(), 'updated_at'), stamp = Date.parse(value);
-  const fraction = value.match(/:\d{2}\.\d{3}(\d+)/);
+type ChatOrderPurpose = 'display' | 'arrange';
+
+function updatedAt(row: ResourceRow, purpose: ChatOrderPurpose): number {
+  const data = row.readData();
+  const value = Wire.text(data, 'updated_at', purpose === 'arrange' ? Wire.text(data, 'created_at') : '');
+  const stamp = Date.parse(value), fraction = value.match(/:\d{2}\.\d{3}(\d+)/);
   return Number.isFinite(stamp) ? stamp + (fraction ? Number('0.' + fraction[1]) : 0) : Number.NEGATIVE_INFINITY;
 }
 
-function newestChats(rows: ResourceRow[]): ResourceRow[] {
+function newestChats(rows: ResourceRow[], purpose: ChatOrderPurpose = 'display'): ResourceRow[] {
   const activity = new Map<ResourceRow,number>();
-  for (const row of rows) activity.set(row,updatedAt(row));
+  for (const row of rows) activity.set(row,updatedAt(row, purpose));
   return rows.sort((a: ResourceRow,b: ResourceRow) => {
-    const order = activity.get(b)! - activity.get(a)!;
+    const first = activity.get(a)!, second = activity.get(b)!;
+    if (first !== second) return second - first;
+    // With no activity timestamp, the full write order preserves the incoming roster order.
+    if (purpose === 'arrange' && !Number.isFinite(first)) return 0;
     const left = a.session || a.id, right = b.session || b.id;
-    return order || (left < right ? -1 : left > right ? 1 : 0);
+    return left < right ? -1 : left > right ? 1 : 0;
   });
 }
 
@@ -372,15 +378,20 @@ export class AllChatGroup {
   constructor(id: string, rows: ResourceRow[]) { this.id = id; this.rows = rows; }
 }
 
+export function orderedOpenConversationRows(conversations: ResourceRow[], main: string, mainMachine: string,
+  group: string, manager: string, order: readonly string[], purpose: ChatOrderPurpose = 'display'): ResourceRow[] {
+  const open = conversations.filter((row: ResourceRow) => {
+    const id = row.session || row.id;
+    const data = row.readData();
+    return id.length > 0 && (!row.group || row.group === group) && (!row.manager || row.manager === manager) &&
+      !(id === main && (!mainMachine || row.machine === mainMachine)) && !Wire.bool(data, 'archived') && !isAsideOrigin(data);
+  });
+  return sortByConversationOrder(newestChats(open, purpose), order, (row: ResourceRow): string => row.session || row.id);
+}
+
 export function allAssistantChatGroups(conversations: ResourceRow[], main: string, mainMachine: string, group: string,
   manager: string, supportsOrigin: boolean, history: ScheduledChatOrigins, order: readonly string[] = []): AllChatGroup[] {
-  const all = sortByConversationOrder(newestChats(conversations.filter((row: ResourceRow) => {
-    const id = row.session || row.id;
-    const data = row.data();
-    return id.length > 0 && (!row.group || row.group === group) && (!row.manager || row.manager === manager) &&
-      !(id === main && (!mainMachine || row.machine === mainMachine)) && !Wire.bool(data, 'archived') &&
-      !isAsideOrigin(data);
-  })), order, (row: ResourceRow): string => row.session || row.id);
+  const all = orderedOpenConversationRows(conversations, main, mainMachine, group, manager, order);
   const supported = supportsOrigin || all.some((row: ResourceRow) => typeof row.data()['origin'] === 'string');
   const mine: ResourceRow[] = [], bySource = new Map<string,ResourceRow[]>();
   for (const row of all) {

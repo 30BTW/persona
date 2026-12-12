@@ -2,16 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   conversationGroups,
   groupConversations,
-  groupOf,
   groupsSupported,
-  moveGroupTo,
-  movedTags,
   nextGroupColor,
   sameTags,
-  tagGroupFoldedCounts,
   tagGroupFoldKey,
   withPendingTags,
 } from "./conversation-groups";
+import { groupOf, moveGroupTo, movedTags, tagGroupFoldedCounts } from "./conversation-group-actions";
 import type { ConversationGroup, Session } from "./types";
 
 const chat = (session_id: string, extra: Partial<Session> = {}): Session => ({
@@ -27,13 +24,22 @@ const chat = (session_id: string, extra: Partial<Session> = {}): Session => ({
 const g = (tag: string, color: ConversationGroup["color"] = "blue"): ConversationGroup => ({ tag, color });
 
 describe("conversation groups", () => {
-  it("reads the hub's list, else an older hub's filter entries colored in order", () => {
+  it("reads the hub's effective list, including null plus legacy filters, while an explicit empty list stays empty", () => {
     expect(conversationGroups({ conversation_groups: [g("trip", "pink")], conversation_tag_filters: ["planning"] })).toEqual([g("trip", "pink")]);
-    expect(conversationGroups({ conversation_groups: null, conversation_tag_filters: ["planning"] })).toEqual([]);
+    expect(conversationGroups({ conversation_groups: null, conversation_tag_filters: ["planning"] })).toEqual([g("planning", "blue")]);
+    expect(conversationGroups({ conversation_groups: [], conversation_tag_filters: ["planning"] })).toEqual([]);
     expect(conversationGroups({ conversation_tag_filters: [" planning ", "trip", "planning", ""] })).toEqual([g("planning", "blue"), g("trip", "green")]);
     expect(conversationGroups(null)).toEqual([]);
-    expect(groupsSupported({ conversation_groups: null })).toBe(true);
+    expect(groupsSupported({ conversation_groups: null, conversation_groups_conditional: true })).toBe(true);
+    expect(groupsSupported({ conversation_groups: null })).toBe(false);
     expect(groupsSupported({})).toBe(false);
+  });
+
+  it("derives an unset conditional list from the first 20 filter entries without trimming, sorting or deduplicating", () => {
+    const filters = [" a ", "a", "a", ...Array.from({ length: 20 }, (_, i) => String(i))];
+    const effective = conversationGroups({ conversation_groups_conditional: true, conversation_tag_filters: filters });
+    expect(effective.map(g => g.tag)).toEqual(filters.slice(0, 20));
+    expect(effective.slice(0, 3).map(g => g.color)).toEqual(["blue", "green", "amber"]);
   });
 
   it("gives a new group the first color nobody has, blue first and gray last, as the hub does", () => {

@@ -49,6 +49,8 @@ func (d *DB) PutConversationDeletionPages(ctx context.Context, machine, session 
 				}
 			}
 		}
+		// The first INSERT takes the settings write lock even on conflict: an expected-absent move and a first
+		// deletion serialize here. Once the ledger exists, UPDATE waits for a move's FOR SHARE row lock.
 		if _, err := tx.Exec(ctx, `INSERT INTO settings (key,value,updated_at) VALUES ($1,'{}',now()) ON CONFLICT (key) DO NOTHING`, ConversationDeletionsKey); err != nil {
 			return err
 		}

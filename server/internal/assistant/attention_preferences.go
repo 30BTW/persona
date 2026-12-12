@@ -2,18 +2,10 @@ package assistant
 
 import (
 	"context"
-	"errors"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 )
-
-type attentionPreferenceStore interface {
-	SettingsWithAttentionDigest(ctx context.Context, key string, out any) (*int, error)
-	PutAttentionDigest(ctx context.Context, minutes int) error
-	PutSettingsWithAttentionDigest(ctx context.Context, profile map[string]any, minutes int) error
-}
-
-var errAttentionPrefsStore = errors.New("attention preferences need the assistant manager database")
 
 // The first workspace save makes the digest row authoritative. Older clients can still edit it through their
 // settings route. Until then, they read and write their existing setting.
@@ -25,36 +17,27 @@ func (v *Settings) setAttentionDigest(minutes int, workspaceSave bool) {
 	v.TodosV2DigestWindowMinutes = &minutes
 }
 
-func saveSettingsWithAttentionDigest(ctx context.Context, st Store, profile storedSettings) error {
-	digest := profile.Value().attentionDigest
-	if digest == nil {
-		return st.PutSetting(ctx, settingsKey, profile)
-	}
-	store, ok := st.(attentionPreferenceStore)
-	if !ok {
-		return errAttentionPrefsStore
-	}
-	return store.PutSettingsWithAttentionDigest(ctx, map[string]any{settingsKey: profile}, *digest)
+func saveSettingsWithAttentionDigest(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
+	return w.PutWithDigest(ctx, map[string]any{settingsKey: profile}, profile.Value().attentionDigest)
 }
 
 func (s *Service) updateAttentionDigest(ctx context.Context, minutes int, workspaceSave bool, expected *int) (Settings, error) {
-	return s.updateSettingsSaveChecked(ctx, func(v *Settings) error {
-		v.setAttentionDigest(minutes, workspaceSave)
-		return nil
-	}, func(ctx context.Context, st Store, profile storedSettings) error {
-		digest := profile.Value().attentionDigest
-		if digest == nil {
-			return st.PutSetting(ctx, settingsKey, profile)
+	sideOnly := func(v Settings) bool { return v.attentionDigest != nil }
+	edit := profileEditOptions{sideRowOnly: sideOnly, save: func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
+		v := profile.Value()
+		if sideOnly(v) {
+			// Standalone preferences change only the digest row. The legacy profile value stays intact.
+			return w.PutWithDigest(ctx, nil, v.attentionDigest)
 		}
-		store, ok := st.(attentionPreferenceStore)
-		if !ok {
-			return errAttentionPrefsStore
-		}
-		return store.PutAttentionDigest(ctx, *digest)
-	}, func(v Settings) error {
+		return w.Put(ctx, map[string]any{settingsKey: profile})
+	}, check: func(v Settings) error {
 		if expected != nil && v.todosV2DigestWindowMinutes() != *expected {
 			return approvalops.ErrStale
 		}
 		return nil
-	})
+	}}
+	return s.updateSettingsSaveChecked(ctx, func(v *Settings) error {
+		v.setAttentionDigest(minutes, workspaceSave)
+		return nil
+	}, edit)
 }

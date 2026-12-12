@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -156,9 +157,7 @@ func TestChatSaveTierAliasFailuresWriteNothing(t *testing.T) {
 		}},
 		{name: "assistant settings", key: models.ModelRecordKey("task.t1"), bind: ModelBinding{Model: "sonnet"}, setup: func(s *Service, st *settingsFaultStore) {
 			st.FailKey(settingsKey, errors.New("settings unavailable"))
-			s.prefs.mu.Lock()
-			s.prefs.cached = nil
-			s.prefs.mu.Unlock()
+			s.prefs.profile.Replace(nil, time.Time{})
 		}},
 		{name: "profiles", key: models.ModelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
 			st.FailKey(models.ModelProfilesKey, errors.New("profiles unavailable"))

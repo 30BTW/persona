@@ -305,6 +305,28 @@ describe("ConversationRowMenu (controlled & default)", () => {
     expectNoDefaultSingletons();
   });
 
+  it("keeps a group submenu item's original handler when the same row receives another menu source", () => {
+    const s = makeSession();
+    const first = vi.fn(), second = vi.fn();
+    let items: MenuItem[] = [];
+    const render = (onGroup: typeof first) => act(() => root.render(<ConversationRowMenu s={s} main={false} anchor={anchor}
+      groups={[{ tag: "trip", color: "blue" }]} onGroup={onGroup} onClose={() => {}}
+      deps={{ items: [], renderView: view => { items = view.items; return null; } }} />));
+    const move = () => {
+      const children = items.find(i => i.key === "group-move")!.children;
+      if (!Array.isArray(children)) throw new Error("Expected group choices");
+      return children.find(i => i.key === "group:trip")!.onSelect;
+    };
+    render(first);
+    const oldChoice = move();
+    render(second);
+    act(() => { oldChoice(); });
+    expect(first).toHaveBeenCalledWith({ kind: "move", tag: "trip" });
+    expect(second).not.toHaveBeenCalled();
+    act(() => { move()(); });
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
   it("enforces fail-closed canDelete downgrades and deleting source-switch invalidation", () => {
     const s = makeSession();
     const canDeleteBox = createExternalBox(true);

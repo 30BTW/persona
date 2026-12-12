@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -140,9 +141,14 @@ func TestChannelReceiveDefaultsIgnoreFirstMainConversation(t *testing.T) {
 
 func requireChannelTags(t *testing.T, s *Service, id string, want ...string) {
 	t.Helper()
-	var records map[string]conversationTags
-	if _, err := s.store().Setting(t.Context(), conversationTagsKey, &records); err != nil || !slices.Equal(records[id].Tags, want) {
-		t.Fatalf("stored tags for %s = %v, want %v, err = %v", id, records[id].Tags, want, err)
+	var records convtags.Records
+	_, err := s.store().Setting(t.Context(), convtags.BookKey, &records)
+	var got []string
+	if rec := records[id]; rec != nil {
+		got = rec.Tags
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("stored tags for %s = %v, want %v, err = %v", id, got, want, err)
 	}
 }
 
@@ -456,8 +462,7 @@ func TestChannelReceiveSameThreadKeyInOtherChannelDoesNotWait(t *testing.T) {
 }
 
 type admissionClaimStore struct {
-	Store
-	channelAdmissionStore
+	*memStore
 	once     sync.Once
 	observed chan bool
 	release  chan struct{}
@@ -472,12 +477,11 @@ func (st *admissionClaimStore) InsertChannelAdmission(ctx context.Context, row d
 			<-st.release
 		})
 	}
-	return st.channelAdmissionStore.InsertChannelAdmission(ctx, row, settings)
+	return st.memStore.InsertChannelAdmission(ctx, row, settings)
 }
 
 func TestChannelReceiveClaimReservesBeforePersistence(t *testing.T) {
-	memory := &memStore{}
-	st := &admissionClaimStore{Store: memory, channelAdmissionStore: memory, observed: make(chan bool, 1), release: make(chan struct{})}
+	st := &admissionClaimStore{memStore: &memStore{}, observed: make(chan bool, 1), release: make(chan struct{})}
 	s, _, h := admissionChannelService(t, true, st)
 	st.s = s
 	var claimRelease, startRelease sync.Once

@@ -140,6 +140,7 @@ import { extractSideRequest } from '../core/SideRequest';
 import type { SideRequestExtraction } from '../core/SideRequest';
 import { OwnSendsBook, filterWithdrawnItems, restorableTextForOwnSend, withdrawnClientMsgIds, withdrawnClientMsgIdSet } from '../core/WithdrawnMessages';
 import type { WithdrawnPendingRef } from '../core/WithdrawnMessages';
+import { RosterMembershipRead } from './ConversationMembership';
 import { Wire, ResourceRow, ChatMessage, Decision, HubProfile, HeldAgentMessage, ImageLimits } from './Wire';
 import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
@@ -993,6 +994,7 @@ export class ClientModel {
   @Trace conversationTrayRevision: number = 0;
   private optimisticArchivedSessions: Map<string, OptimisticArchiveState> = new Map();
   private optimisticArchiveEpoch: number = 0;
+  rosterMembershipRead?: RosterMembershipRead;
   @Trace conversations: ResourceRow[] = [];
   @Trace namingAgentKeys: string[] = [];
   @Trace machines: ResourceRow[] = [];
@@ -3419,7 +3421,12 @@ export class ClientModel {
     if (this.demo && this.demoRepository) { this.refreshDemo(); if (this.isChat() && this.chatVisible) await this.loadChat(this.selected); return; }
     if (!this.connected || !this.repository) return;
     const generation = this.generation, scope = this.scope(), repo = this.repository, owner = this.heldOwner(), heldRevision = owner.heldRevision(scope);
-    const transport = repo.transport;
+    const transport = repo.transport, membership = new RosterMembershipRead();
+    this.rosterMembershipRead = membership;
+    let directoryDone = false, assistantDone = false;
+    const retireRead = (): void => {
+      if (directoryDone && assistantDone && this.rosterMembershipRead === membership) this.rosterMembershipRead = undefined;
+    };
     this.busy = true;
     try {
       const startGeneration = this.generation, startScope = this.scope();
@@ -3430,11 +3437,12 @@ export class ClientModel {
       this.refreshStartedWithSessionsList = paged;
       const sessionsPromise = repo.sessions(paged);
       const assistantPromise = repo.call('/api/v1/assistant').then((snapshot: Record<string, Object>): Record<string, Object> => {
-        if (this.owns(startGeneration, startScope) && this.repository === repo && (paged || !this.sessionsReady || this.conversations.length === 0)) {
-          this.landAssistantSnapshot(snapshot, true, this.assistantSettingsReadRev === startAssistantRev);
+        if (this.rosterMembershipRead === membership && this.owns(startGeneration, startScope) && this.connected && this.repository === repo && repo.transport === transport &&
+            (paged || !this.sessionsReady || this.conversations.length === 0)) {
+          this.landAssistantSnapshot(snapshot, true, this.assistantSettingsReadRev === startAssistantRev, membership);
         }
         return snapshot;
-      });
+      }).finally(() => { assistantDone = true; retireRead(); });
       const fetched = await Promise.all([sessionsPromise, assistantPromise]);
       const sessions = fetched[0], assistant = fetched[1];
       const machines = await repo.machines();
@@ -3445,7 +3453,7 @@ export class ClientModel {
         try { managers = await repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string,Object>) => { rosterDefault = Wire.text(roster,'default'); }); managersReadOk = true; }
         catch (error) { if (!(error instanceof HttpFailure) || ![404,501].includes(error.status)) throw error as Error; }
       }
-      if (!this.owns(generation, scope)) return;
+      if (!this.owns(generation, scope) || this.repository !== repo) return;
       if (heldRevision !== owner.heldRevision(scope)) { this.queueRefresh(); return; }
       const liveSessions = this.applyOptimisticArchiveState(sessions.filter((row: ResourceRow) => !Wire.bool(row.data(), 'deleted')));
       liveSessions.forEach((row: ResourceRow) => row.group = this.profile.id); machines.forEach((row: ResourceRow) => row.group = this.profile.id);
@@ -3492,7 +3500,7 @@ export class ClientModel {
         else { this.selected.raw = JSON.stringify(Wire.payload(['read_only'], [true])); this.selected.state = 'unknown'; this.clearPendingDecisions(); }
         this.reconcileMessageCopies();
       }
-      this.landAssistantSnapshot(assistant, false, this.assistantSettingsReadRev === startAssistantRev);
+      this.landAssistantSnapshot(assistant, false, this.assistantSettingsReadRev === startAssistantRev, membership);
       this.reconcileOptimisticArchiveSnapshot(startArchiveEpoch, liveSessions, this.conversations);
       this.indexDirectoryArchive();
       if (this.selected.kind === 'conversation') {
@@ -3525,7 +3533,10 @@ export class ClientModel {
       this.refreshNavigation(repo, generation, scope).catch(() => {});
       this.refreshTodayTokens(repo, generation, scope).catch(() => {});
     } catch (error) { if (this.owns(generation, scope)) this.failure(error as Error); }
-    finally { if (this.owns(generation, scope)) { this.busy = false; this.publishDirectory(); this.syncSideViews(); } }
+    finally {
+      directoryDone = true; retireRead();
+      if (this.owns(generation, scope)) { this.busy = false; this.publishDirectory(); this.syncSideViews(); }
+    }
   }
   private syncViewsAgentsDisplay(profileId: string, supported: boolean, enabled: boolean, keepSeenSupported: boolean = this.keepSeenUnreadSupported, keepSeen: boolean = this.keepSeenUnread): void {
     for (const view of this.views.values()) {
@@ -3907,7 +3918,7 @@ export class ClientModel {
       if (this.owns(generation, scope) && rev === this.agentsDisplayRevision) this.hideAgentIntroducedUnreadSaving = false;
     }
   }
-  private landAssistantSnapshot(assistant: Record<string, Object>, immediate: boolean, applySettings: boolean = true): void {
+  private landAssistantSnapshot(assistant: Record<string, Object>, immediate: boolean, applySettings: boolean, membership: RosterMembershipRead): void {
     if (applySettings) {
       this.acceptSidebarConfig(assistant);
       this.acceptAssistantSettings(assistant, false, true);
@@ -3921,10 +3932,11 @@ export class ClientModel {
         const row = ResourceRow.from(data, 'conversation'); row.manager = this.profile.manager;
         if (!row.machine) row.machine = Wire.text(assistant, 'machine_id');
         if (!row.session) row.session = row.id;
-        return row;
+        return membership.apply(this.profile.id, this.profile.manager || this.rosterDefaultId, row);
       });
     if (immediate && conversations.length === 0 && this.conversations.length > 0) return;
     this.conversations = ResourceRow.reconcile(this.conversations, this.applyOptimisticArchiveState(conversations));
+    membership.publishedRows(this.conversations);
   }
   private async hydrateSessionListAfterHello(generation: number, scope: string): Promise<void> {
     if (!this.owns(generation, scope)) return;
@@ -7369,7 +7381,11 @@ export class ClientModel {
         if (!this.owns(generation, scope)) return;
         const state = Wire.text(result, 'state');
         if (['done', 'failed', 'unknown', 'pending'].includes(state)) {
-          if (repo.mutations?.blocked().some((item: MutationRecord) => item.id === record.id)) await repo.mutations?.finish(record, state);
+          const journal = repo.mutations;
+          // A concurrent authoritative refresh may acknowledge this exact row while the write waits its turn.
+          if (journal && journal.record(record.id) === record) {
+            await journal.finish(record, state, () => this.owns(generation, scope) && journal.blocked().includes(record));
+          }
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry) => item.id === record.id);
           if (entry) { if (state === 'done') await this.completeLocalDelivery(entry, scope); else await new ChatDraftStore(this.local).settle(scope, entry.id, state); }
         }

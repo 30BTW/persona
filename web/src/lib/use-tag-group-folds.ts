@@ -1,27 +1,26 @@
 // Per-browser persisted fold state for dynamic pinned tag groups in the sidebar (`fold:tag-group:<encoded-tag>`).
 // Uses the same storage, fold-all, and active-row reveal rules as useFolded without calling hooks in a dynamic loop.
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { tagGroupFoldKey, type ConversationTagGroup } from "./conversation-groups";
 import { foldedNow } from "./fold";
-import { foldDecided, FoldMissed, missedFoldAll } from "./fold-all";
+import { FoldMissed } from "./fold-all";
 import { onFoldAll } from "./sidebar-api";
 import type { Session } from "./types";
-import { FoldScope, LocateGeneration } from "./use-folded";
+import { FoldScope, loadFold, LocateGeneration, saveFold } from "./use-folded";
 
-function readFoldStorage(key: string): string | null {
-  try {
-    return localStorage.getItem(`fold:${key}`);
-  } catch {
-    return null;
-  }
+interface Fold {
+  stored: string | null;
+  active: boolean;
+  opened: boolean;
+  empty: boolean;
 }
 
-function writeFoldStorage(key: string, value: "0" | "1"): void {
-  try {
-    localStorage.setItem(`fold:${key}`, value);
-  } catch {
-    // Storage unavailable: fold still updates in memory for this session.
-  }
+function isClosed(fold: Fold) {
+  return !fold.opened && foldedNow(fold.stored, fold.empty);
+}
+
+function choose(tag: string, fold: Fold, folded: boolean): Fold {
+  return { ...fold, stored: saveFold(tagGroupFoldKey(tag), folded), opened: false };
 }
 
 export function useTagGroupFolds<T extends Pick<Session, "session_id" | "tags">>(
@@ -33,120 +32,49 @@ export function useTagGroupFolds<T extends Pick<Session, "session_id" | "tags">>
   const region = useContext(FoldMissed);
   const ctxLocateGen = useContext(LocateGeneration);
   const locateGen = explicitLocateGen ?? ctxLocateGen;
-  const [stored, setStored] = useState<Record<string, string | null>>({});
-  const [opened, setOpened] = useState<Record<string, boolean>>({});
-  const [held, setHeld] = useState<Record<string, boolean>>({});
-  const [seenLocate, setSeenLocate] = useState(locateGen);
-  const locating = seenLocate !== locateGen;
-  if (locating) setSeenLocate(locateGen);
+  const [folds, setFolds] = useState(() => new Map<string, Fold>());
+  const [seen, setSeen] = useState(locateGen);
+  if (locateGen !== seen) setSeen(locateGen);
 
-  // Synchronize newly seen tags, removed tags, and active-row holds during render so revealed rows lay out on the same frame.
-  let nextStored: Record<string, string | null> | null = null;
-  let nextOpened: Record<string, boolean> | null = null;
-  let nextHeld: Record<string, boolean> | null = null;
-
-  const currentTags = new Set(groups.map((g) => g.tag));
-  for (const tag of Object.keys(stored)) {
-    if (!currentTags.has(tag)) {
-      nextStored ??= { ...stored };
-      delete nextStored[tag];
+  // Names come from users. A Map keeps every name distinct, including "constructor".
+  // Reveal during render so the active row is present for the layout that locates it.
+  const next = new Map<string, Fold>();
+  let changed = false;
+  for (const { tag, items } of groups) {
+    if (next.has(tag)) continue;
+    const prev = folds.get(tag);
+    const active = items.some(c => activeKey === `j:${c.session_id}`);
+    const empty = items.length === 0;
+    const opened = !!prev?.opened || (active && (!prev?.active || locateGen !== seen));
+    if (prev && prev.active === active && prev.opened === opened && prev.empty === empty) {
+      next.set(tag, prev);
+    } else {
+      const stored = prev ? prev.stored : loadFold(tagGroupFoldKey(tag), within, region.since);
+      next.set(tag, { stored, active, opened, empty });
+      changed = true;
     }
   }
-  for (const tag of Object.keys(held)) {
-    if (!currentTags.has(tag)) {
-      nextHeld ??= { ...held };
-      delete nextHeld[tag];
-    }
-  }
-  for (const tag of Object.keys(opened)) {
-    if (!currentTags.has(tag)) {
-      nextOpened ??= { ...opened };
-      delete nextOpened[tag];
-    }
-  }
+  if (changed || next.size !== folds.size) setFolds(next);
 
-  for (const group of groups) {
-    const tag = group.tag;
-    const key = tagGroupFoldKey(tag);
-    const hasActive = group.items.some((c) => activeKey === `j:${c.session_id}`);
-    if (!Object.hasOwn(stored, tag)) {
-      const missed = missedFoldAll(key, within, region.since);
-      let value: string | null;
-      if (missed !== undefined) {
-        const next: "0" | "1" = missed ? "1" : "0";
-        writeFoldStorage(key, next);
-        value = next;
-      } else {
-        value = readFoldStorage(key);
-      }
-      nextStored ??= { ...stored };
-      nextStored[tag] = value;
-      nextHeld ??= { ...held };
-      nextHeld[tag] = hasActive;
-      if (hasActive) {
-        nextOpened ??= { ...opened };
-        nextOpened[tag] = true;
-      }
-    } else if (Boolean(held[tag]) !== hasActive) {
-      nextHeld ??= { ...held };
-      nextHeld[tag] = hasActive;
-      if (hasActive) {
-        nextOpened ??= { ...opened };
-        nextOpened[tag] = true;
-      }
-    } else if (locating && hasActive && !opened[tag]) {
-      nextOpened ??= { ...opened };
-      nextOpened[tag] = true;
-    }
-  }
-  if (nextStored) setStored(nextStored);
-  if (nextHeld) setHeld(nextHeld);
-  if (nextOpened) setOpened(nextOpened);
-
-  const tagsSignature = groups.map((g) => g.tag).join("\u0000");
-  useEffect(() => {
-    if (!tagsSignature) return;
-    const tags = tagsSignature.split("\u0000");
-    return onFoldAll((folded) => {
-      const next: "0" | "1" = folded ? "1" : "0";
-      setStored((prev) => {
-        const updated = { ...prev };
-        for (const tag of tags) {
-          const key = tagGroupFoldKey(tag);
-          writeFoldStorage(key, next);
-          foldDecided(key);
-          updated[tag] = next;
-        }
-        return updated;
-      });
-      setOpened({});
-    }, within);
-  }, [tagsSignature, within]);
-
-  const effectiveStored = nextStored ?? stored;
-  const effectiveOpened = nextOpened ?? opened;
-  const emptyByTag = useMemo(() => new Map(groups.map((g) => [g.tag, g.items.length === 0])), [groups]);
-
-  const isFolded = useCallback((tag: string): boolean => {
-    if (effectiveOpened[tag]) return false;
-    const initial = emptyByTag.get(tag) ?? false;
-    return foldedNow(effectiveStored[tag] ?? null, initial);
-  }, [effectiveOpened, effectiveStored, emptyByTag]);
-
-  const toggle = useCallback((tag: string): void => {
-    const key = tagGroupFoldKey(tag);
-    const currentlyFolded = isFolded(tag);
-    const next: "0" | "1" = currentlyFolded ? "0" : "1";
-    writeFoldStorage(key, next);
-    foldDecided(key);
-    setStored((prev) => ({ ...prev, [tag]: next }));
-    setOpened((prev) => {
-      if (!prev[tag]) return prev;
-      const copy = { ...prev };
-      delete copy[tag];
-      return copy;
+  useEffect(() => onFoldAll(folded => {
+    setFolds(prev => {
+      const updated = new Map(prev);
+      for (const [tag, fold] of prev) updated.set(tag, choose(tag, fold, folded));
+      return updated;
     });
-  }, [isFolded]);
+  }, within), [within]);
+
+  const isFolded = useCallback((tag: string) => {
+    const fold = folds.get(tag);
+    return !!fold && isClosed(fold);
+  }, [folds]);
+
+  const toggle = useCallback((tag: string) => {
+    setFolds(prev => {
+      const fold = prev.get(tag);
+      return fold ? new Map(prev).set(tag, choose(tag, fold, !isClosed(fold))) : prev;
+    });
+  }, []);
 
   return { isFolded, toggle };
 }

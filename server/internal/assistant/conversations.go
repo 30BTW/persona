@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/spaceborrow"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
@@ -178,20 +179,15 @@ func (s *Service) setArchived(ctx context.Context, machine, id string, on bool, 
 			v.Leaders = slices.DeleteFunc(slices.Clone(before), func(l string) bool { return l == id })
 		}
 		return nil
-	}, func(ctx context.Context, st Store, profile storedSettings) error {
+	}, func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
 		if ended {
-			batch, ok := st.(interface {
-				PutSettings(context.Context, map[string]any) error
-			})
-			if !ok {
-				return errors.New("archiving a direction needs atomic settings storage")
-			}
-			s.directionRolesChanged(ctx, before, profile.Value().Leaders)
-			if err := batch.PutSettings(ctx, map[string]any{settingsKey: profile, archivedKey: next}); err != nil {
+			if err := w.Put(ctx, map[string]any{settingsKey: profile, archivedKey: next}); err != nil {
 				return err
 			}
+			s.directionRolesChanged(ctx, before, profile.Value().Leaders)
 		} else if changed {
-			if err := st.PutSetting(ctx, archivedKey, next); err != nil {
+			// The admission decision used Main and Leaders. Check that row without rewriting it.
+			if err := w.Put(ctx, map[string]any{archivedKey: next}); err != nil {
 				return err
 			}
 		}
@@ -255,7 +251,9 @@ func (s *Service) archiveRoutes() {
 			machine := s.directionMachine(r.Context(), s.settings(r.Context()), id)
 			if _, err := s.setArchived(r.Context(), machine, id, op.on, titleByUser); err != nil {
 				status := http.StatusInternalServerError
-				if errors.Is(err, errArchiveMain) || errors.Is(err, errArchiveBackground) {
+				if errors.Is(err, settings.ErrProfileConflict) {
+					status = http.StatusConflict
+				} else if errors.Is(err, errArchiveMain) || errors.Is(err, errArchiveBackground) {
 					status = http.StatusBadRequest
 				}
 				apierr.Write(w, status, err)

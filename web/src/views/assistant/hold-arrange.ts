@@ -20,7 +20,7 @@ export const HOLD_MS = 300;
 const SLOP = 5;
 
 /** What a row dropped into another group does: the sidebar moves the chat (lib/conversation-groups-save.ts). */
-export type GroupDrop = (id: string, group: string) => void;
+export type GroupDrop = (group: string) => void;
 
 const TARGET = "[data-arrange-row], [data-arrange-group-head]";
 const groupAround = (el: HTMLElement) => el.closest<HTMLElement>("[data-arrange-group]")?.dataset.arrangeGroup;
@@ -28,6 +28,7 @@ const groupAround = (el: HTMLElement) => el.closest<HTMLElement>("[data-arrange-
 export function armHold(list: HTMLElement, row: HTMLElement, down: PointerEvent, rows: () => readonly Session[], onGroup?: GroupDrop) {
   const id = row.dataset.arrangeRow;
   if (!id) return;
+  const from = groupAround(row) ?? "";
   let lifted = false;
   let cancelled = false;
   let over: HTMLElement | null = null;
@@ -78,21 +79,22 @@ export function armHold(list: HTMLElement, row: HTMLElement, down: PointerEvent,
     const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(TARGET);
     const head = target?.dataset.arrangeGroupHead;
     // a capsule is a target only for a group it is not in already, and only when the sidebar moves chats between groups
-    const usable = target && target !== row && list.contains(target) && (head === undefined || (onGroup && head !== groupAround(row)));
+    const usable = target && target !== row && list.contains(target) && (head === undefined || (onGroup && head !== from));
     mark(usable ? target : null);
   }
   function up(e: PointerEvent) {
     if (e.pointerId !== down.pointerId) return;
     const landed = lifted && !cancelled && over && list.contains(over) ? over : null;
     const to = landed?.dataset.arrangeRow;
-    const from = groupAround(row);
-    const into = landed ? (landed.dataset.arrangeGroupHead ?? groupAround(landed)) : undefined;
+    const into = landed ? (landed.dataset.arrangeGroupHead ?? groupAround(landed) ?? "") : undefined;
     if (lifted) swallowClick();
     end();
     // A sidebar update can move the source out of its group or make it temporary while the pointer is held.
     const held = id!;
     if (!landed || !row.isConnected || !list.contains(row) || row.dataset.arrangeRow !== held) return;
-    if (onGroup && into !== undefined && into !== (from ?? "")) onGroup(held, into);
+    if ((groupAround(row) ?? "") !== from) return;
+    // Crossing groups is one conditional operation, never a second unconditional chat-order write.
+    if (into !== undefined && into !== from) return onGroup?.(into);
     if (to && to !== held) void moveConversation(rows(), held, to);
   }
   function cancel(e: PointerEvent) {

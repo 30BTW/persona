@@ -47,9 +47,7 @@ func TestSwitchAllFollowsAcrossAgentsOnlyWithSegments(t *testing.T) {
 	if err := d.PutSetting(ctx, settingsKey, map[string]bool{"follow_defaults_across_agents": true}); err != nil {
 		t.Fatal(err)
 	}
-	s.prefs.mu.Lock()
-	s.prefs.cached = nil
-	s.prefs.mu.Unlock()
+	s.prefs.profile.Replace(nil, time.Time{})
 	if !host.FollowAcrossAgents(ctx) {
 		t.Fatal("does not follow across agents with the setting and segments on")
 	}

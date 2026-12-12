@@ -975,7 +975,7 @@ func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Ses
 		s.models().KeepStartPick(ctx, &sess, carried.Launcher, carried.Model, carried.Effort, carried.Runtime, carried.Channel, false)
 	}
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		*v = s.effective(ctx, *v)
+		*v = s.profileDefaults(ctx, *v)
 		if externalCarried && v.Main != "" && v.Main != sess.SessionID {
 			return i18n.Err("external-adapter.scope_required")
 		}
@@ -1200,7 +1200,7 @@ func (s *Service) closeMain(ctx context.Context, machine string, c proto.Session
 // (unarchiveOnSend). The caller holds s.main.mu.
 func (s *Service) putAwayMain(ctx context.Context, machine, old string, now time.Time) error {
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		*v = s.effective(ctx, *v)
+		*v = s.profileDefaults(ctx, *v)
 		markMainAway(v, machine, old, now)
 		v.MainRotatedFrom = nil
 		return nil
@@ -1371,7 +1371,7 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 			if app.Start.Main {
 				s.main.mu.Lock()
 				_, _ = s.updateSettings(cctx, func(v *Settings) error {
-					*v = s.effective(cctx, *v)
+					*v = s.profileDefaults(cctx, *v)
 					v.Main, v.MainMachineID = sess.SessionID, sess.MachineID
 					return nil
 				})

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
@@ -56,8 +57,11 @@ func (c Component) RunReclaim(ctx context.Context, wake *ReclaimWake, first time
 }
 
 func (c Component) retentionSetting(ctx context.Context, now time.Time) (taskworkspace.RetentionSetting, error) {
+	return readRetentionSetting(ctx, c.host.Store(), now)
+}
+
+func readRetentionSetting(ctx context.Context, st platform.Store, now time.Time) (taskworkspace.RetentionSetting, error) {
 	var saved taskworkspace.RetentionSetting
-	st := c.host.Store()
 	if st == nil {
 		return saved, errors.New("workspace cleanup needs the Manager store")
 	}
@@ -101,30 +105,18 @@ func (c Component) Retention(ctx context.Context) taskworkspace.Retention {
 	return c.effectiveRetention(ctx, saved)
 }
 
-func (c Component) SaveRetention(ctx context.Context, value taskworkspace.Retention, now time.Time, profileKey string, profile any, digest *int) error {
-	saved, err := c.retentionSetting(ctx, time.Time{})
+// RetentionEdit prepares the retention row on the same store as the profile that will commit it.
+// Unlike a reclaim pass it never writes the activation time separately.
+func (c Component) RetentionEdit(ctx context.Context, st platform.Store, value taskworkspace.Retention, now time.Time) (taskworkspace.RetentionSetting, error) {
+	saved, err := readRetentionSetting(ctx, st, time.Time{})
 	if err != nil {
-		return err
+		return saved, err
 	}
 	if _, enabled := c.effectiveRetention(ctx, saved).Grace(); saved.Since.IsZero() || !enabled {
 		saved.Since = now.UTC()
 	}
 	saved.Override = value
-	values := map[string]any{profileKey: profile, taskworkspace.RetentionSettingKey: saved}
-	if digest != nil {
-		if st, ok := c.host.Store().(interface {
-			PutSettingsWithAttentionDigest(context.Context, map[string]any, int) error
-		}); ok {
-			return st.PutSettingsWithAttentionDigest(ctx, values, *digest)
-		}
-		return errors.New("workspace cleanup cannot save the attention digest")
-	}
-	if st, ok := c.host.Store().(interface {
-		PutSettings(context.Context, map[string]any) error
-	}); ok {
-		return st.PutSettings(ctx, values)
-	}
-	return errors.New("workspace cleanup needs atomic settings writes")
+	return saved, nil
 }
 
 // ReclaimClosed is the only automatic sweep. Path-only worktrees have no

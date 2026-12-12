@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 )
 
 // A slot switch behind the hub edge: this hub's start made a receipt unknown while the slot it took over from was still
 // running the request. A retry here waits for that slot's outcome, and answers it once written, instead of answering
-// unknown at once; a receipt recovered longer ago than clientOpLateFinish is unknown, as after any restart.
+// unknown at once; a receipt recovered longer ago than clientop.LateFinish is unknown, as after any restart.
 func TestClientOpRetryWaitsForTheSlotSwitchedAwayFrom(t *testing.T) {
 	const id = "00000000-0000-4000-8000-0000000000b1"
 	const body = "{\"ok\":true}\n"
@@ -71,7 +72,7 @@ func TestClientOpRetryWaitsForTheSlotSwitchedAwayFrom(t *testing.T) {
 	}
 
 	// Recovered long ago: unknown at once, and never run again.
-	long := time.Now().Add(-clientOpLateFinish - time.Second)
+	long := time.Now().Add(-clientop.LateFinish - time.Second)
 	store.mu.Lock()
 	receipt = store.ops[id]
 	receipt.State, receipt.Result, receipt.RecoveredAt = "unknown", nil, &long
@@ -81,25 +82,5 @@ func TestClientOpRetryWaitsForTheSlotSwitchedAwayFrom(t *testing.T) {
 	w := request()
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"unknown"`) || runs != 1 || time.Since(start) > time.Second {
 		t.Fatalf("long recovered = %d %q in %s, runs %d", w.Code, w.Body.String(), time.Since(start), runs)
-	}
-}
-
-func TestClientOpMayStillFinish(t *testing.T) {
-	now := time.Now()
-	recent, old := now.Add(-time.Second), now.Add(-clientOpLateFinish-time.Second)
-	for _, tc := range []struct {
-		name    string
-		receipt db.ClientOp
-		want    bool
-	}{
-		{"recovered recently", db.ClientOp{State: "unknown", RecoveredAt: &recent}, true},
-		{"recovered long ago", db.ClientOp{State: "unknown", RecoveredAt: &old}, false},
-		{"unknown by its executor", db.ClientOp{State: "unknown"}, false},
-		{"unknown with a result", db.ClientOp{State: "unknown", Result: json.RawMessage(`{}`), RecoveredAt: &recent}, false},
-		{"done", db.ClientOp{State: "done", RecoveredAt: &recent}, false},
-	} {
-		if got := clientOpMayStillFinish(&tc.receipt, now); got != tc.want {
-			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
 	}
 }

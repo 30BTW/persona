@@ -734,8 +734,10 @@ export function useStore<T>(select: (s: State) => T): T {
 }
 
 /** A restored display snapshot cannot authorize an assistant-scoped feature read. */
-export function liveAssistantProfile(): AssistantInfo | null {
-  return restoredAssistant ? null : state.assistant;
+export function liveAssistantProfile(owner?: string): AssistantInfo | null {
+  if (restoredAssistant) return null;
+  if (owner !== undefined && owner !== shownProfileOwner) return null;
+  return state.assistant;
 }
 
 // The page's Offline (lib/shell.ts unreachable) as one flag, followed from every change of the state whatever is drawn:
@@ -2566,7 +2568,10 @@ export function acceptLabsSeen(manager: string, ids: string[]) {
   set({ labsSeen: seen });
 }
 
-function showAssistant(assistant: AssistantInfo | null, fetched = false, read?: KeptAssistant) {
+let shownProfileOwner: string | undefined;
+function showAssistant(assistant: AssistantInfo | null, fetched = false, read?: KeptAssistant, owner?: string) {
+  // Cached views are display-only until this page receives a profile for the current credential.
+  shownProfileOwner = owner;
   if (shownAssistantRead && shownAssistantRead !== read) shownAssistantRead.view = state.assistant ?? undefined;
   if (read) read.view = undefined;
   shownAssistantRead = read;
@@ -2590,28 +2595,33 @@ function replaceDefaultAssistant() {
   void refreshAssistant().catch(() => {});
 }
 
-/** Reads the page's assistant again; true when its answer is the one in place now (not one a later answer, or another
- *  manager's page, made old meanwhile). */
-export async function refreshAssistant(opts?: { coalesce?: boolean }): Promise<boolean> {
+type AssistantReconciliation = { manager: string; current: () => boolean; accept: (profile: AssistantInfo) => void };
+
+/** Reads the page's assistant again; true when its answer is the one in place now. After a mutation, reconcile asks
+ * its named manager for a fresh body, never an early answer or a 304 preserving a locally patched view. */
+export async function refreshAssistant(opts?: { coalesce?: boolean; reconcile?: AssistantReconciliation }): Promise<boolean> {
   const from = pageOf();
+  const reconcile = opts?.reconcile;
+  if (reconcile && (!reconcile.current() || shownManager() !== reconcile.manager)) return false;
   if (!state.assistant) {
     const kept = currentAssistantSnapshot(from);
     restoredAssistant = kept ? { page: from, manager: kept.manager } : null;
     if (kept) showAssistant(kept.assistant);
   }
-  const coalesce = opts?.coalesce === true;
+  const coalesce = !reconcile && opts?.coalesce === true;
   return !from && !managerHeaderFor("/assistant")
-    ? trackDefaultAssistantRead(accept => readAssistant(from, coalesce, accept))
-    : readAssistant(from, coalesce);
+    ? trackDefaultAssistantRead(accept => readAssistant(from, coalesce, reconcile, accept))
+    : readAssistant(from, coalesce, reconcile);
 }
 
-async function readAssistant(from: string, coalesce: boolean, acceptDictation?: (info: AssistantInfo) => void): Promise<boolean> {
+async function readAssistant(from: string, coalesce: boolean, reconcile?: AssistantReconciliation, acceptDictation?: (info: AssistantInfo) => void): Promise<boolean> {
   const owner = credentialOwner();
   const sidebarBefore = sidebarRevision;
   const route = managerHeaderFor("/assistant") ?? "";
-  const routedManager = () => route || (defaultKnown() ? defaultManager() : "");
+  const named = reconcile?.manager || route;
+  const routedManager = () => named || (defaultKnown() ? defaultManager() : "");
   const requested = routedManager();
-  const cachedRead = keptAssistants.get(route);
+  const cachedRead = reconcile ? undefined : keptAssistants.get(route);
   const kept = cachedRead?.owner === owner && (!requested || cachedRead.manager === requested) ? cachedRead : undefined;
   const token = getToken();
   let status = 200;
@@ -2623,7 +2633,8 @@ async function readAssistant(from: string, coalesce: boolean, acceptDictation?: 
     token,
     tokenOwner: owner,
     skipManagerSelection: true,
-    headers: { ...(route && { [MANAGER_HEADER]: route }), ...(validator && { "If-None-Match": validator }) },
+    isAuthContextCurrent: reconcile?.current,
+    headers: { ...(named && { [MANAGER_HEADER]: named }), ...(validator && { "If-None-Match": validator }) },
     onResponse: (headers, code) => {
       status = code;
       etag = headers?.get("ETag");
@@ -2632,7 +2643,7 @@ async function readAssistant(from: string, coalesce: boolean, acceptDictation?: 
   // Only the first cold-start read can take the early answer, before the socket opens and while the page can
   // show only an older localStorage snapshot. It gets its read number now, so this relies on the post-hello
   // read in afterStartupRead to pick up changes since the early request.
-  const early = takeEarlyAssistant({ owner, token, page: from, route });
+  const early = !reconcile && takeEarlyAssistant({ owner, token, page: from, route });
   const asked = assistantAsked.ask(() => {
     if (!early) return read(coalesce, kept?.etag);
     return early.then((answer) => {
@@ -2640,7 +2651,8 @@ async function readAssistant(from: string, coalesce: boolean, acceptDictation?: 
       return answer.body;
     }, () => read(coalesce, kept?.etag));
   });
-  const fresh = (apply = true) => from === pageOf() && route === (managerHeaderFor("/assistant") ?? "") && asked.fresh(apply);
+  const fresh = (apply = true) => (!reconcile || (reconcile.current() && shownManager() === reconcile.manager))
+    && from === pageOf() && route === (managerHeaderFor("/assistant") ?? "") && asked.fresh(apply);
   try {
     let a = await asked.answer;
     if (status === 304 && !kept) {
@@ -2652,10 +2664,11 @@ async function readAssistant(from: string, coalesce: boolean, acceptDictation?: 
       if (!kept) throw new ApiError(304, "HTTP 304", {}, false);
       a = kept.body;
     }
+    if (reconcile && (status !== 200 || !Array.isArray(a?.conversations))) return false;
     const routed = routedManager();
     const manager = a.manager || (status === 304 && kept?.manager) || routed;
     if (routed && manager !== routed) {
-      if (!route) replaceDefaultAssistant();
+      if (!named) replaceDefaultAssistant();
       return false;
     }
     const accepted = status === 304 ? kept : etag && manager && status === 200 ? { owner, manager, etag, body: a } : undefined;
@@ -2681,7 +2694,8 @@ async function readAssistant(from: string, coalesce: boolean, acceptDictation?: 
     for (const c of assistant.conversations) noteConversation(c.session_id, route || undefined);
     if (assistant.main) noteConversation(assistant.main, route || undefined);
     acceptDictation?.(assistant);
-    showAssistant(assistant, true, accepted);
+    showAssistant(assistant, true, accepted, owner);
+    reconcile?.accept(assistant);
     return true;
   } catch (err) {
     if (fresh()) {
@@ -2940,6 +2954,7 @@ export function reset() {
   resetPushedTodos();
   assistantAsked.forget();
   clearAssistantReads();
+  shownProfileOwner = undefined;
   assistantByManager.clear();
   labsSeenByManager.clear();
   restoredAssistant = null;

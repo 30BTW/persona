@@ -105,9 +105,7 @@ func TestReclaimClosureIsFencedAcrossNodeCall(t *testing.T) {
 		return receipt, nil
 	})
 	ready := prepareReclaimFixture(t, c)
-	if err := c.SaveRetention(ctx, "immediate", now.Add(-time.Minute), "profile", nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	setReclaimRetention(t, c, st, "immediate", now.Add(-time.Minute))
 	setReclaimClosed(t, st, true, now)
 	reopenDuringInspection = true
 	c.ReclaimClosed(ctx, now.Add(time.Second))
@@ -120,9 +118,7 @@ func TestReclaimClosureIsFencedAcrossNodeCall(t *testing.T) {
 		t.Fatalf("timed out reclaim: %+v %v", pending, err)
 	}
 	receipt.ReclaimAttempt = pending.ReclaimClaim.Attempt
-	if err := c.SaveRetention(ctx, "off", now.Add(time.Second), "profile", nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	setReclaimRetention(t, c, st, "off", now.Add(time.Second))
 	c.ReclaimClosed(ctx, now.Add(time.Second))
 	kept, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
 	if err != nil || kept.State != "ready" || kept.ReclaimClaim != nil || kept.ReclaimError == nil || kept.ReclaimError.Code != "reclaim_cancelled" {
@@ -148,9 +144,7 @@ func TestReclaimRequiresNodeCapability(t *testing.T) {
 		return taskworkspace.Capabilities{Capability: taskworkspace.Capability}, nil
 	})
 	now := time.Now().UTC()
-	if err := c.SaveRetention(ctx, "immediate", now.Add(-time.Minute), "profile", nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	setReclaimRetention(t, c, st, "immediate", now.Add(-time.Minute))
 	setReclaimClosed(t, st, true, now)
 	c.ReclaimClosed(ctx, now.Add(time.Second))
 	kept, err := st.TaskWorkspace(ctx, testTodoID, ready.OperationID)
@@ -166,6 +160,17 @@ func prepareReclaimFixture(t *testing.T, c Component) *taskworkspace.Record {
 		t.Fatalf("prepare: %+v %v", ready, err)
 	}
 	return ready
+}
+
+func setReclaimRetention(t *testing.T, c Component, st *repositorystore.Store, value taskworkspace.Retention, now time.Time) {
+	t.Helper()
+	saved, err := c.RetentionEdit(t.Context(), st, value, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSetting(t.Context(), taskworkspace.RetentionSettingKey, saved); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func setReclaimClosed(t *testing.T, st *repositorystore.Store, done bool, at time.Time) {

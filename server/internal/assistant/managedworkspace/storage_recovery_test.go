@@ -38,9 +38,7 @@ func TestStorageReclaimRecoveryKeepsTheConfirmedSelection(t *testing.T) {
 	})
 	ready := prepareReclaimFixture(t, c)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	if err := c.SaveRetention(ctx, taskworkspace.RetentionImmediate, now.Add(-time.Minute), "profile", nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	setReclaimRetention(t, c, st, taskworkspace.RetentionImmediate, now.Add(-time.Minute))
 	setReclaimClosed(t, st, true, now)
 	task, err := st.WorkspaceStorageTask(ctx, testTodoID, ready.OperationID)
 	record, _, closedAt, reopenEpoch, _ := task.Snapshot()

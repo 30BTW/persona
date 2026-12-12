@@ -12,29 +12,42 @@ type ConversationGroup struct {
 // show them. A group without one takes the first one no other group has, starting from the second (convtags).
 var ConversationGroupColors = []string{"gray", "blue", "green", "amber", "orange", "pink", "purple", "teal"}
 
-// The routes that change conversation groups (#25940); the order and the colors are written with PUT /api/v1/assistant.
+// The routes that change conversation groups (#25940).
 const (
+	RouteConversationGroups      = "PUT /api/v1/assistant/conversation-groups"
 	RouteConversationGroup       = "PUT /api/v1/assistant/conversations/{id}/group"
 	RouteConversationGroupRename = "POST /api/v1/assistant/conversation-groups/rename"
 )
 
-func init() { Routes = append(Routes, RouteConversationGroup, RouteConversationGroupRename) }
+func init() {
+	Routes = append(Routes, RouteConversationGroup, RouteConversationGroupRename, RouteConversationGroups)
+}
 
 // ConversationGroupMove is RouteConversationGroup's body: the group the chat goes into ("" takes it out of its group)
-// and, for a group that does not exist yet, its color ("" takes the next free one).
+// and, for a group that does not exist yet, its color ("" takes the next free one). The expected list must be explicit:
+// [] is an empty snapshot; an absent, misspelled or null field is not a snapshot.
 type ConversationGroupMove struct {
-	Group string `json:"group"`
-	Color string `json:"color,omitempty"`
+	Group                      string              `json:"group"`
+	Color                      string              `json:"color,omitempty"`
+	ExpectedConversationGroups []ConversationGroup `json:"expected_conversation_groups,case:strict"`
 }
 
-// ConversationGroupRename is RouteConversationGroupRename's body.
+// ConversationGroupsUpdate replaces the ordered group list only when
+// ExpectedConversationGroups matches the effective list in order, including colors.
+// Both lists are required. An empty array matches or saves an empty list.
+type ConversationGroupsUpdate struct {
+	ConversationGroups         []ConversationGroup `json:"conversation_groups,case:strict"`
+	ExpectedConversationGroups []ConversationGroup `json:"expected_conversation_groups,case:strict"`
+}
+
+// ConversationGroupRename is RouteConversationGroupRename's body. It requires the same explicit snapshot as a move.
 type ConversationGroupRename struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From                       string              `json:"from"`
+	To                         string              `json:"to"`
+	ExpectedConversationGroups []ConversationGroup `json:"expected_conversation_groups,case:strict"`
 }
 
-// ConversationGroupAnswer is what RouteConversationGroup and RouteConversationGroupRename answer: whether anything
-// changed (moving a chat into the group it is in changes nothing).
+// ConversationGroupAnswer reports whether a group mutation changed the list or a chat.
 type ConversationGroupAnswer struct {
 	OK      bool `json:"ok"`
 	Changed bool `json:"changed"`
