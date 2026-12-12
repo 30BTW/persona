@@ -31,12 +31,16 @@ func TestExtensionKBRecordingEnhancementScopes(t *testing.T) {
 		return assistantwire.KBReadRecordingAudioResult{ID: recordingID, Format: "pcm_s16le", SampleRate: 16000,
 			Channels: 1, Held: [][2]float64{{0, 1}}}, nil
 	})
+	a.on(assistantwire.MethodKBExtensionAckRecordingAudio, func(raw json.RawMessage) (any, error) {
+		return assistantwire.KBAckRecordingAudioResult{ID: recordingID}, nil
+	})
 	a.on(assistantwire.MethodKBExtensionRegenerateRecap, func(raw json.RawMessage) (any, error) {
 		return assistantwire.KBRegenerateRecapResult{ID: recordingID, State: "pending"}, nil
 	})
 
 	speaker := kbExtensionSpec(t, h, "example-speaker", extension.Permissions{Hub: []string{extension.ScopeKBPutSpeakerTurns}})
 	audio := kbExtensionSpec(t, h, "example-audio", extension.Permissions{Hub: []string{extension.ScopeKBReadRecordingAudio}})
+	ack := kbExtensionSpec(t, h, "example-ack", extension.Permissions{Hub: []string{extension.ScopeKBAckRecordingAudio}})
 	recap := kbExtensionSpec(t, h, "example-recap", extension.Permissions{Hub: []string{extension.ScopeKBRegenerateRecap}})
 	read := kbExtensionSpec(t, h, "example-kb-read", extension.Permissions{Hub: []string{extension.ScopeKBRead}})
 	write := kbExtensionSpec(t, h, "example-kb-write", extension.Permissions{Hub: []string{extension.ScopeKBWrite}})
@@ -62,6 +66,7 @@ func TestExtensionKBRecordingEnhancementScopes(t *testing.T) {
 	methodScopes := map[string]string{
 		assistantwire.MethodKBPutSpeakerTurns:    extension.ScopeKBPutSpeakerTurns,
 		assistantwire.MethodKBReadRecordingAudio: extension.ScopeKBReadRecordingAudio,
+		assistantwire.MethodKBAckRecordingAudio:  extension.ScopeKBAckRecordingAudio,
 		assistantwire.MethodKBRegenerateRecap:    extension.ScopeKBRegenerateRecap,
 	}
 	for method, scope := range methodScopes {
@@ -72,6 +77,8 @@ func TestExtensionKBRecordingEnhancementScopes(t *testing.T) {
 			denied(spec.spec, method, scope)
 		}
 	}
+	denied(audio, assistantwire.MethodKBAckRecordingAudio, extension.ScopeKBAckRecordingAudio)
+	denied(ack, assistantwire.MethodKBReadRecordingAudio, extension.ScopeKBReadRecordingAudio)
 	denied(audio, assistantwire.MethodKBPutSpeakerTurns, extension.ScopeKBPutSpeakerTurns)
 	denied(audio, assistantwire.MethodKBRegenerateRecap, extension.ScopeKBRegenerateRecap)
 	denied(speaker, assistantwire.MethodKBReadRecordingAudio, extension.ScopeKBReadRecordingAudio)
@@ -83,6 +90,12 @@ func TestExtensionKBRecordingEnhancementScopes(t *testing.T) {
 	}
 	if out, err := call(audio, assistantwire.MethodKBReadRecordingAudio, params); err != nil || !strings.Contains(out, `"sample_rate":16000`) {
 		t.Fatalf("granted audio read: %s %v", out, err)
+	}
+	if _, err := call(ack, assistantwire.MethodKBAckRecordingAudio, params); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.got(assistantwire.MethodKBExtensionAckRecordingAudio); len(got) != 1 || !strings.Contains(string(got[0]), `"extension":"example-ack"`) {
+		t.Fatalf("unattributed acknowledgement: %s", got)
 	}
 	if out, err := call(recap, assistantwire.MethodKBRegenerateRecap, params); err != nil || !strings.Contains(out, `"state":"pending"`) {
 		t.Fatalf("granted recap regeneration: %s %v", out, err)
@@ -101,13 +114,13 @@ func TestExtensionKBRecordingEnhancementScopes(t *testing.T) {
 	}
 
 	// The enveloped manager methods stay off the public allowlist even for a legacy full grant.
-	for _, method := range []string{assistantwire.MethodKBExtensionPutSpeakerTurns, assistantwire.MethodKBExtensionRegenerateRecap} {
+	for _, method := range []string{assistantwire.MethodKBExtensionPutSpeakerTurns, assistantwire.MethodKBExtensionAckRecordingAudio, assistantwire.MethodKBExtensionRegenerateRecap} {
 		if _, err := call(full, method, `{}`); err == nil || !strings.Contains(err.Error(), "unknown method") {
 			t.Fatalf("%s must not be public: %v", method, err)
 		}
 	}
 
-	for _, scope := range []string{extension.ScopeKBPutSpeakerTurns, extension.ScopeKBReadRecordingAudio, extension.ScopeKBRegenerateRecap} {
+	for _, scope := range []string{extension.ScopeKBPutSpeakerTurns, extension.ScopeKBReadRecordingAudio, extension.ScopeKBAckRecordingAudio, extension.ScopeKBRegenerateRecap} {
 		if extension.InEveryScope(scope) {
 			t.Fatalf("%s must require a name in every-scope grants", scope)
 		}

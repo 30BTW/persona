@@ -14,7 +14,9 @@ const (
 	// MethodKBExtensionPutSpeakerTurns is the manager-attributed form. Not on the extension allowlist.
 	MethodKBExtensionPutSpeakerTurns = "kb.extension_put_speaker_turns"
 	// MethodKBReadRecordingAudio reads bounded held PCM audio and its spans. It is on the extension allowlist.
-	MethodKBReadRecordingAudio = "kb.read_recording_audio"
+	MethodKBReadRecordingAudio         = "kb.read_recording_audio"
+	MethodKBAckRecordingAudio          = "kb.ack_recording_audio"
+	MethodKBExtensionAckRecordingAudio = "kb.extension_ack_recording_audio"
 	// MethodKBRegenerateRecap asks for a recording's minutes or day recap again. It is on the extension allowlist.
 	MethodKBRegenerateRecap = "kb.regenerate_recap"
 	// MethodKBExtensionRegenerateRecap is the manager-attributed form. Not on the extension allowlist.
@@ -79,6 +81,16 @@ type KBReadRecordingAudioResult struct {
 	NextFromSeconds *float64         `json:"next_from_seconds,omitempty"`
 }
 
+// KBAckRecordingAudioParams echoes the complete held snapshot in seconds.
+type KBAckRecordingAudioParams struct {
+	ID   recordingwire.ID `json:"id"`
+	Held [][]float64      `json:"held"`
+}
+
+type KBAckRecordingAudioResult struct {
+	ID recordingwire.ID `json:"id"`
+}
+
 // KBRegenerateRecapParams names the recording whose minutes (a meeting) or day recap (an all-day recording) should be
 // made again.
 type KBRegenerateRecapParams struct {
@@ -92,9 +104,11 @@ type KBRegenerateRecapResult struct {
 }
 
 var (
-	KBPutSpeakerTurnsMethod          = buswire.Method[KBPutSpeakerTurnsParams, KBPutSpeakerTurnsResult]{Name: MethodKBPutSpeakerTurns}
-	KBExtensionPutSpeakerTurnsMethod = buswire.Method[KBExtensionUpdate, KBPutSpeakerTurnsResult]{Name: MethodKBExtensionPutSpeakerTurns}
-	KBReadRecordingAudioMethod       = buswire.Method[KBReadRecordingAudioParams, KBReadRecordingAudioResult]{Name: MethodKBReadRecordingAudio}
-	KBRegenerateRecapMethod          = buswire.Method[KBRegenerateRecapParams, KBRegenerateRecapResult]{Name: MethodKBRegenerateRecap}
-	KBExtensionRegenerateRecapMethod = buswire.Method[KBExtensionUpdate, KBRegenerateRecapResult]{Name: MethodKBExtensionRegenerateRecap}
+	KBPutSpeakerTurnsMethod            = buswire.Method[KBPutSpeakerTurnsParams, KBPutSpeakerTurnsResult]{Name: MethodKBPutSpeakerTurns}
+	KBExtensionPutSpeakerTurnsMethod   = buswire.Method[KBExtensionUpdate, KBPutSpeakerTurnsResult]{Name: MethodKBExtensionPutSpeakerTurns}
+	KBReadRecordingAudioMethod         = buswire.Method[KBReadRecordingAudioParams, KBReadRecordingAudioResult]{Name: MethodKBReadRecordingAudio}
+	KBAckRecordingAudioMethod          = buswire.Method[KBAckRecordingAudioParams, KBAckRecordingAudioResult]{Name: MethodKBAckRecordingAudio}
+	KBExtensionAckRecordingAudioMethod = buswire.Method[KBExtensionUpdate, KBAckRecordingAudioResult]{Name: MethodKBExtensionAckRecordingAudio}
+	KBRegenerateRecapMethod            = buswire.Method[KBRegenerateRecapParams, KBRegenerateRecapResult]{Name: MethodKBRegenerateRecap}
+	KBExtensionRegenerateRecapMethod   = buswire.Method[KBExtensionUpdate, KBRegenerateRecapResult]{Name: MethodKBExtensionRegenerateRecap}
 )

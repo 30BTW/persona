@@ -136,3 +136,20 @@ func TestAudioPutAndSeekOverflowReturnAudioFull(t *testing.T) {
 		t.Fatalf("feed.Audio after Seek(1e20) = %v, want ErrAudioFull", err)
 	}
 }
+
+func TestDayAudioPut(t *testing.T) {
+	h := newHubFixture(t)
+	h.upload(meetingRec, 1, map[string]any{"kind": "day", "day": "2026-11-11", "tz": "UTC"})
+	route := "/api/v1/recordings/" + meetingRec + "/audio?from_sample="
+	t.Setenv("PERSONA_DAY_AUDIO_STAGING", "")
+	wantCode(t, h.do("PUT", route+"0", "", "abcd", http.StatusConflict), codeNotHub)
+	t.Setenv("PERSONA_DAY_AUDIO_STAGING", "1")
+	for _, bad := range []string{"", "-1", "1.5", "0&at=0", "0&from_sample=1"} {
+		wantCode(t, h.do("PUT", route+bad, "", "abcd", http.StatusBadRequest), codeBadAudio)
+	}
+	wantCode(t, h.do("PUT", route+"1382399999", "", "abcd", http.StatusRequestEntityTooLarge), codeAudioFull)
+	got := h.do("PUT", route+"1382399998", "", "abcd", http.StatusOK)
+	if got["held"] == nil || got["gaps"] != nil {
+		t.Fatalf("day response: %v", got)
+	}
+}

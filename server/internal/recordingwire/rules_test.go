@@ -30,6 +30,8 @@ func TestIsMeetingAudioPath(t *testing.T) {
 		{"recordings/0f8fad5b-d9cb-469f-a165-70867728950e/attachments/audio/0.pcm", true},
 		{"recordings/0f8fad5b-d9cb-469f-a165-70867728950e/attachments/audio/index.json", true},
 		{"recordings/sample-meeting/attachments/audio/nested/chunk.pcm", true},
+		{"recordings/sample-day/attachments/audio/1382399998.pcm", true},
+		{"recordings/sample-day/attachments/audio/day.until", true},
 		{"./recordings/sample-meeting/attachments/audio/0.pcm", true},
 		{"/recordings/sample-meeting/attachments/audio/0.pcm", true},
 		{"recordings/../recordings/sample-meeting/attachments/audio/0.pcm", true},

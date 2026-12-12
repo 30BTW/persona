@@ -527,7 +527,7 @@ func (p *phoneSocket) keepAlive(heard *atomic.Int64, ping time.Duration, helpers
 // audioPut is PUT /api/v1/recordings/{id}/audio?at=: audio the hub lacks, uploaded after the meeting (PCM16 16 kHz
 // mono, at most maxAudioBody) → the gaps still left. Refusals in the contract's order: 403, 503, 413 too_large, 410,
 // 404, 400 (at missing or not 0 or more, a body that is not whole samples), 403 kb_read_only, 409 not_hub, 409
-// transcript_expired, 409 transcription_final; 413 audio_full past the 12 hours a recording may hold.
+// transcript_expired, 409 transcription_final; 413 audio_full past the 24 hours a recording may hold.
 func (s *Recordings) audioPut(w http.ResponseWriter, r *http.Request) {
 	if !meetingCaller(w, r) {
 		return
@@ -545,7 +545,26 @@ func (s *Recordings) audioPut(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	at, ok := audioAt(r.URL.Query().Get("at"))
+	query := r.URL.Query()
+	if rec.Kind == recordingwire.RecordingDay {
+		if !s.meetingWritable(r.Context(), e) {
+			apierr.WriteCode(w, http.StatusForbidden, assistantwire.CodeKBReadOnly, i18n.Err("assistant-kb_routes.read_only"))
+			return
+		}
+		from, err := strconv.ParseUint(query.Get("from_sample"), 10, 63)
+		if err != nil || len(query["from_sample"]) != 1 || query.Has("at") {
+			writeMeetingError(w, recordingwire.ErrBadAudio)
+			return
+		}
+		held, err := writersOf(e).PutDayAudio(id, int64(from), raw)
+		if err != nil {
+			writeMeetingError(w, err)
+			return
+		}
+		apierr.WriteJSON(w, map[string]any{"held": held})
+		return
+	}
+	at, ok := audioAt(query.Get("at"))
 	if !ok || len(raw)%2 != 0 {
 		apierr.WriteCode(w, http.StatusBadRequest, codeBadAudio, i18n.Err("assistant-meeting.bad_audio"))
 		return

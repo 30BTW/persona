@@ -8468,6 +8468,18 @@ type KBPutSpeakerTurnsResult struct {
 	Changed bool `json:"changed"`
 }
 
+// KBAckRecordingAudioParams: permanently close and delete all staged audio for a day recording. Requires the named
+// kb.ack_recording_audio grant. Echo the complete held snapshot from the last read after consuming it. If spans
+// changed, read again before acknowledging.
+type KBAckRecordingAudioParams struct {
+	ID   KBRecordingID `json:"id"`
+	Held [][]float64   `json:"held"`
+}
+
+type KBAckRecordingAudioResult struct {
+	ID KBRecordingID `json:"id"`
+}
+
 // KBReadRecordingAudioParams: kb.read_recording_audio (permission kb.read_recording_audio, granted by name only):
 // read the audio the hub holds for one recording. The id is a recording UUID; there is no path, chunk name or host
 // file parameter. from_seconds is a recording-time offset (default 0), rounded to the nearest PCM sample. max_bytes
@@ -14499,6 +14511,8 @@ var newDef = map[string]func() any{
 	"KBUpdateResult":                  func() any { return new(KBUpdateResult) },
 	"KBPutSpeakerTurnsParams":         func() any { return new(KBPutSpeakerTurnsParams) },
 	"KBPutSpeakerTurnsResult":         func() any { return new(KBPutSpeakerTurnsResult) },
+	"KBAckRecordingAudioParams":       func() any { return new(KBAckRecordingAudioParams) },
+	"KBAckRecordingAudioResult":       func() any { return new(KBAckRecordingAudioResult) },
 	"KBReadRecordingAudioParams":      func() any { return new(KBReadRecordingAudioParams) },
 	"KBReadRecordingAudioResult":      func() any { return new(KBReadRecordingAudioResult) },
 	"KBRegenerateRecapParams":         func() any { return new(KBRegenerateRecapParams) },
@@ -14866,6 +14880,7 @@ var Calls = map[string]Call{
 	"kb.put_recording":                 {Name: "kb.put_recording", From: "program", Params: "KBPutRecordingParams", Result: "KBPutRecordingResult"},
 	"kb.put_doc":                       {Name: "kb.put_doc", From: "program", Params: "KBPutDocParams", Result: "KBPutDocResult"},
 	"kb.put_speaker_turns":             {Name: "kb.put_speaker_turns", From: "program", Params: "KBPutSpeakerTurnsParams", Result: "KBPutSpeakerTurnsResult"},
+	"kb.ack_recording_audio":           {Name: "kb.ack_recording_audio", From: "program", Params: "KBAckRecordingAudioParams", Result: "KBAckRecordingAudioResult"},
 	"kb.read_recording_audio":          {Name: "kb.read_recording_audio", From: "program", Params: "KBReadRecordingAudioParams", Result: "KBReadRecordingAudioResult"},
 	"kb.regenerate_recap":              {Name: "kb.regenerate_recap", From: "program", Params: "KBRegenerateRecapParams", Result: "KBRegenerateRecapResult"},
 	"event.kb.changed":                 {Name: "event.kb.changed", From: "hub", Params: "KBChangedEvent", Result: "", Event: true},

@@ -20,7 +20,7 @@ reads it, and the user gets one push.
 Decided for the first version (#4741); each changes only with a new decision there.
 
 1. **Transcription stays on the phone**, offline (`SpeechAnalyzer` / `SpeechTranscriber`, as recordings do today).
-   The hub receives text only, never audio.
+   The phone sends only text to the hub. Optional staging requires a separate uploader.
 2. **Raw audio lives only on the user's devices**: on the phone it is deleted 3 days after the day's final recap; on
    every device it is gone at most 7 days after the day (or `recording_audio_days`, when shorter). The watch keeps only
    audio the phone has not acknowledged yet ("Retention and privacy").
@@ -609,3 +609,28 @@ the user either way.
 - The recap on the watch (the minutes relay can carry a short version later), and a "today" timeline on the phone.
 - Hub transcription of the day's audio.
 - Searching the knowledge base by date, and project timeline updates from the recap.
+
+## Optional temporary audio for day recordings
+
+Operators can set `PERSONA_DAY_AUDIO_STAGING=1` on the assistant manager and restart it.
+Every other value disables new uploads. Unset the variable and restart to disable staging.
+The standard phone upload, transcript and recap work unchanged. Enabling staging neither
+starts audio capture nor authorizes an extension.
+
+After creating a day recording, a fully authenticated uploader can send
+`PUT /api/v1/recordings/{id}/audio?from_sample=0`. Send a nonempty binary body of at most
+10 MiB of mono 16 kHz `pcm_s16le`. Count samples from the recording start, including pauses.
+The interval must fit within [0, 1382400000). A request crossing the limit fails in full.
+The hub stores missing samples only, in any order, and returns the current union of
+half-open intervals as `held` in seconds. Keep the same origin for retries. The meeting
+socket and the meeting gap uploader do not stage day audio.
+
+The first accepted upload starts one 36-hour window per recording. Further uploads never
+extend it. A consumer reads through `kb.read_recording_audio` and, after consuming all
+intervals, closes the recording's audio with `kb.ack_recording_audio` and the last complete
+`held` list. A changed list requires a fresh read. Acknowledgement deletes all PCM and its
+index immediately. At expiry reads stop and the next writable retention pass removes the
+files, even with the recording module disabled. A closed marker rejects delayed retries
+across restarts. Recaps have no role in this lifecycle. Recording deletion and trimming
+still remove the attachments. The entire `attachments/audio/` subtree uses the same
+backup exclusion as temporary meeting audio.

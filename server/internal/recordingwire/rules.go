@@ -48,10 +48,10 @@ const (
 	KindRecording = "recordings"
 	KindMeeting   = "meetings"
 	KindEvent     = "events"
-	// DirAudio is the subdirectory under DirAttachments holding a hub-mode
-	// meeting's ephemeral audio (recordings/<id>/attachments/audio/); backups
-	// omit it so audio never outlives post-minutes deletion.
-	DirAudio = "audio"
+	// DirAudio is the subdirectory under DirAttachments holding temporary
+	// meeting and day audio. Backups omit the entire subtree.
+	DirAudio             = "audio"
+	DayAudioDeadlineFile = "day.until"
 	// The day recap's files next to a day recording's meta.json.
 	RecapFile      = "recap.json"
 	RecapMarkdown  = "recap.md"
@@ -61,7 +61,7 @@ const (
 )
 
 // IsMeetingAudioPath reports whether kbRelPath (slash-separated, relative to a
-// knowledge-base root) is a recording's ephemeral hub-transcribed audio
+// knowledge-base root) is a recording's ephemeral meeting or day audio
 // directory or a path inside it: recordings/<id>/attachments/audio[/...].
 func IsMeetingAudioPath(kbRelPath string) bool {
 	clean := path.Clean(strings.TrimPrefix(kbRelPath, "/"))

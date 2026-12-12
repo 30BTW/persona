@@ -85,6 +85,9 @@ func (c *Component) bus(k seam.Kernel) {
 	k.Bus(seam.NewRawBusMethod(assistantwire.MethodKBPutSpeakerTurns, deref(c.kbBarePutSpeakerTurns)))
 	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBReadRecordingAudioMethod,
 		strict(assistantwire.MethodKBReadRecordingAudio, deref(c.kbReadRecordingAudioRPC))))
+	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBExtensionAckRecordingAudioMethod,
+		strict(assistantwire.MethodKBAckRecordingAudio, deref(c.kbExtensionAckRecordingAudioRPC))))
+	k.Bus(seam.NewRawBusMethod(assistantwire.MethodKBAckRecordingAudio, deref(c.kbBareAckRecordingAudio)))
 	k.Bus(seam.NewTypedRawBusMethod(assistantwire.KBExtensionRegenerateRecapMethod,
 		strict(assistantwire.MethodKBRegenerateRecap, deref(c.kbExtensionRegenerateRecapRPC))))
 	k.Bus(seam.NewRawBusMethod(assistantwire.MethodKBRegenerateRecap, deref(c.kbBareRegenerateRecap)))

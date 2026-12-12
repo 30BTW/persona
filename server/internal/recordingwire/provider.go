@@ -35,7 +35,7 @@ type WritersInCore interface {
 	SummarizeRecordings(ctx context.Context, max int) int
 }
 
-// EnhancementProvider is the optional write/read side behind the three explicitly scoped extension RPCs. *writers.Writers
+// EnhancementProvider is the optional write/read side behind the explicitly scoped extension RPCs. *writers.Writers
 // implements it; NoProvider and other module-off providers do not, so the assistant answers recording_unavailable
 // instead of silently doing nothing. The methods take an already validated recording id and own all path handling.
 type EnhancementProvider interface {
@@ -45,6 +45,8 @@ type EnhancementProvider interface {
 	AudioHeld(rawID string) ([][2]float64, error)
 	// AudioRead reads at most len(p) bytes of contiguous held PCM from fromSeconds.
 	AudioRead(rawID string, fromSeconds float64, p []byte) (int, error)
+	// AckRecordingAudio closes a day recording only if the consumer saw every held span.
+	AckRecordingAudio(rawID string, held [][2]float64) error
 	// AskMinutes asks the existing asynchronous minutes/day-recap round to regenerate the recording's text.
 	AskMinutes(rawID string) error
 }

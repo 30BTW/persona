@@ -7,6 +7,8 @@ const (
 	// ScopeKBPutSpeakerTurns lets an extension import a generic speaker timeline into a recording. It opens no HTTP
 	// route and never changes speaker names, the roster or biometric identity data.
 	ScopeKBPutSpeakerTurns = "kb.put_speaker_turns"
+	// ScopeKBAckRecordingAudio allows closing and deleting staged day audio.
+	ScopeKBAckRecordingAudio = "kb.ack_recording_audio"
 	// ScopeKBReadRecordingAudio lets an extension read bounded chunks of a recording's stored PCM audio and its held
 	// spans. It opens no HTTP route and grants no access to other files or paths.
 	ScopeKBReadRecordingAudio = "kb.read_recording_audio"

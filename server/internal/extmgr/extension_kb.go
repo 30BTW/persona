@@ -25,6 +25,8 @@ func (ps *extensions) extensionKBCall(ctx context.Context, id, method string, pa
 		scope = extension.ScopeKBPutSpeakerTurns
 	case assistantwire.MethodKBReadRecordingAudio:
 		scope = extension.ScopeKBReadRecordingAudio
+	case assistantwire.MethodKBAckRecordingAudio:
+		scope = extension.ScopeKBAckRecordingAudio
 	case assistantwire.MethodKBRegenerateRecap:
 		scope = extension.ScopeKBRegenerateRecap
 	default:
@@ -57,7 +59,7 @@ func (ps *extensions) extensionKBCall(ctx context.Context, id, method string, pa
 	case assistantwire.MethodKBReadRecordingAudio:
 		out, err = callExtensionKBRead(readCtx, call, assistantwire.KBReadRecordingAudioMethod, params)
 	case assistantwire.MethodKBUpdate, assistantwire.MethodKBPutRecording, assistantwire.MethodKBPutDoc,
-		assistantwire.MethodKBPutSpeakerTurns, assistantwire.MethodKBRegenerateRecap: // the write is the extension's: say whose (#6100)
+		assistantwire.MethodKBPutSpeakerTurns, assistantwire.MethodKBAckRecordingAudio, assistantwire.MethodKBRegenerateRecap: // the write is the extension's: say whose (#6100)
 		storageID, identityErr := ps.assistantStorageID(ctx, ps.reg.SnapshotExact(id))
 		if identityErr != nil {
 			return nil, identityErr
@@ -70,6 +72,8 @@ func (ps *extensions) extensionKBCall(ctx context.Context, id, method string, pa
 			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionPutDocMethod, envelope)
 		case assistantwire.MethodKBPutSpeakerTurns:
 			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionPutSpeakerTurnsMethod, envelope)
+		case assistantwire.MethodKBAckRecordingAudio:
+			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionAckRecordingAudioMethod, envelope)
 		case assistantwire.MethodKBRegenerateRecap:
 			out, err = callAssistantRaw(ctx, call, assistantwire.KBExtensionRegenerateRecapMethod, envelope)
 		default:

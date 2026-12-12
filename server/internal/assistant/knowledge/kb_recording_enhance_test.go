@@ -19,11 +19,13 @@ const enhancementRecordingID = "55555555-5555-4555-8555-555555555555"
 
 type fakeRecordingEnhancements struct {
 	recordingwire.NoProvider
-	held     [][2]float64
-	heldErr  error
-	audio    []byte
-	readErr  error
-	readFrom float64
+	held        [][2]float64
+	heldErr     error
+	ackID       string
+	clearOnRead bool
+	audio       []byte
+	readErr     error
+	readFrom    float64
 
 	importID      string
 	importReq     recordingwire.SpeakerTurnsImportRequest
@@ -45,6 +47,10 @@ func (f *fakeRecordingEnhancements) AudioHeld(string) ([][2]float64, error) {
 
 func (f *fakeRecordingEnhancements) AudioRead(_ string, from float64, p []byte) (int, error) {
 	f.readFrom = from
+	if f.clearOnRead {
+		f.held = nil
+		return 0, io.EOF
+	}
 	if f.readErr != nil {
 		return 0, f.readErr
 	}
@@ -106,7 +112,7 @@ func TestKBReadRecordingAudioRPCValidationAndErrors(t *testing.T) {
 	}
 	for _, params := range []string{
 		`{"id":"` + enhancementRecordingID + `","from_seconds":-1}`,
-		`{"id":"` + enhancementRecordingID + `","from_seconds":43201}`,
+		`{"id":"` + enhancementRecordingID + `","from_seconds":86401}`,
 		`{"id":"` + enhancementRecordingID + `","max_bytes":1}`,
 		`{"id":"` + enhancementRecordingID + `","max_bytes":3}`,
 		`{"id":"` + enhancementRecordingID + `","max_bytes":4194306}`,
@@ -281,5 +287,44 @@ func TestKBRecordingEnhancementErrorsDoNotLeakPaths(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "/data/") || strings.Contains(err.Error(), "0.pcm") {
 		t.Fatalf("the raw filesystem error leaked to the extension: %v", err)
+	}
+}
+
+func (f *fakeRecordingEnhancements) AckRecordingAudio(id string, held [][2]float64) error {
+	f.ackID = id
+	f.held = nil
+	return nil
+}
+
+func TestDayAudioRPC(t *testing.T) {
+	c, f := newEnhancementComponent(t)
+	f.held = [][2]float64{{86399, 86400}}
+	f.audio = []byte{1, 2}
+	read := assistantwire.MethodKBReadRecordingAudio
+	params := `{"id":"` + enhancementRecordingID + `","from_seconds":86399}`
+	if _, code := callEnhancementRPC(t, c, read, params); code != "" || f.readFrom != 86399 {
+		t.Fatalf("last hour: %q %v", code, f.readFrom)
+	}
+	ack := assistantwire.MethodKBExtensionAckRecordingAudio
+	body := `{"id":"` + enhancementRecordingID + `","held":[[86399,86400]]}`
+	if _, code := callEnhancementRPC(t, c, assistantwire.MethodKBAckRecordingAudio, body); code != "invalid_params" {
+		t.Fatal(code)
+	}
+	env := `{"extension":"example","params":` + body + `}`
+	for _, bad := range []string{body, strings.Replace(env, "86400", "86401", 1), strings.Replace(env, "86399,86400", "86399", 1), strings.Replace(env, "example", "", 1)} {
+		if _, code := callEnhancementRPC(t, c, ack, bad); code != "invalid_params" || f.ackID != "" {
+			t.Fatalf("bad acknowledgement: %s %q", bad, code)
+		}
+	}
+	if _, code := callEnhancementRPC(t, c, ack, env); code != "" || f.ackID != enhancementRecordingID {
+		t.Fatalf("ack: %s %s", code, f.ackID)
+	}
+	if _, code := callEnhancementRPC(t, c, read, params); code != assistantwire.CodeKBAudioNotFound {
+		t.Fatal(code)
+	}
+	f.held = [][2]float64{{86399, 86400}}
+	f.clearOnRead = true
+	if _, code := callEnhancementRPC(t, c, read, params); code != assistantwire.CodeKBAudioNotFound {
+		t.Fatal(code)
 	}
 }

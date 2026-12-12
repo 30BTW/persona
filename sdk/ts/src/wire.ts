@@ -8804,6 +8804,20 @@ export interface KBPutSpeakerTurnsResult {
 }
 
 /**
+ * Permanently close and delete all staged audio for a day recording. Requires the named kb.ack_recording_audio grant.
+ * Echo the complete held snapshot from the last read after consuming it. If spans changed, read again before
+ * acknowledging.
+ */
+export interface KBAckRecordingAudioParams {
+  id: KBRecordingID;
+  held: (number[])[];
+}
+
+export interface KBAckRecordingAudioResult {
+  id: KBRecordingID;
+}
+
+/**
  * kb.read_recording_audio (permission kb.read_recording_audio, granted by name only): read the audio the hub holds
  * for one recording. The id is a recording UUID; there is no path, chunk name or host file parameter. from_seconds is
  * a recording-time offset (default 0), rounded to the nearest PCM sample. max_bytes is the even PCM byte budget
@@ -13891,6 +13905,7 @@ export const CALLS: Record<string, Call> = {
   "kb.put_recording": { from: "program", params: "KBPutRecordingParams", result: "KBPutRecordingResult" },
   "kb.put_doc": { from: "program", params: "KBPutDocParams", result: "KBPutDocResult" },
   "kb.put_speaker_turns": { from: "program", params: "KBPutSpeakerTurnsParams", result: "KBPutSpeakerTurnsResult" },
+  "kb.ack_recording_audio": { from: "program", params: "KBAckRecordingAudioParams", result: "KBAckRecordingAudioResult" },
   "kb.read_recording_audio": { from: "program", params: "KBReadRecordingAudioParams", result: "KBReadRecordingAudioResult" },
   "kb.regenerate_recap": { from: "program", params: "KBRegenerateRecapParams", result: "KBRegenerateRecapResult" },
   "event.kb.changed": { from: "hub", params: "KBChangedEvent", event: true },

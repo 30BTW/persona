@@ -17,7 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// The three recording enhancement RPCs are deliberately separate from kb.read and kb.write. The extension manager
+// The recording enhancement RPCs are deliberately separate from kb.read and kb.write. The extension manager
 // has already checked their same-named scopes; these handlers validate the values again and reach the recording
 // module only through recordingwire.EnhancementProvider, so the knowledge base never opens a recording path itself.
 
@@ -140,11 +140,21 @@ func (c *Component) kbReadRecordingAudioRPC(ctx context.Context, p assistantwire
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		return nil, c.kbRecordingEnhancementError(method, readErr)
 	}
+	// An acknowledgement or expiry may have completed between listing and reading.
+	if n == 0 && errors.Is(readErr, io.EOF) {
+		held, err = provider.AudioHeld(id)
+		if err != nil {
+			return nil, c.kbRecordingEnhancementError(method, err)
+		}
+		if len(held) == 0 {
+			return nil, &rpc.Error{Code: assistantwire.CodeKBAudioNotFound, Message: method + ": no audio is stored for this recording"}
+		}
+	}
 	if n < 0 || n > len(buf) || n%2 != 0 {
 		return nil, &rpc.Error{Code: assistantwire.CodeKBAudioNotFound,
 			Message: method + ": the stored audio could not be read as whole samples"}
 	}
-	cursor := from + float64(n/2)/recordingwire.AudioRate
+	cursor := float64(fromSample+int64(n/2)) / recordingwire.AudioRate
 	return &assistantwire.KBReadRecordingAudioResult{
 		ID:              recordingwire.ID(id),
 		Format:          "pcm_s16le",
@@ -173,6 +183,51 @@ func nextHeldAudioPosition(held [][2]float64, cursor float64) *float64 {
 		return &next
 	}
 	return nil
+}
+
+// kbExtensionAckRecordingAudioRPC closes only the day audio snapshot the consumer acknowledged.
+func (c *Component) kbExtensionAckRecordingAudioRPC(ctx context.Context, env assistantwire.KBExtensionUpdate) (*assistantwire.KBAckRecordingAudioResult, error) {
+	const method = assistantwire.MethodKBAckRecordingAudio
+	if strings.TrimSpace(env.Extension) == "" {
+		return nil, kbInvalidParams(method, "extension is required")
+	}
+	var p assistantwire.KBAckRecordingAudioParams
+	if err := DecodeParams(method, env.Params, &p); err != nil {
+		return nil, err
+	}
+	id, err := recordingID(method, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(p.Held) == 0 {
+		return nil, kbInvalidParams(method, "held is required")
+	}
+	held := make([][2]float64, len(p.Held))
+	for i, sp := range p.Held {
+		if len(sp) != 2 || sp[0] < 0 || sp[1] <= sp[0] || sp[1] > recordingwire.MaxAudioSeconds || i > 0 && sp[0] <= held[i-1][1] {
+			return nil, kbInvalidParams(method, "held must match the complete list of stored spans")
+		}
+		held[i] = [2]float64{sp[0], sp[1]}
+	}
+	if c.ReadOnly(ctx) {
+		return nil, kbError(kb.ErrReadOnly)
+	}
+	e, err := c.Get(ctx)
+	if err != nil {
+		return nil, c.kbRecordingEnhancementError(method, err)
+	}
+	provider, err := enhancementProvider(e, method)
+	if err != nil {
+		return nil, err
+	}
+	if err := provider.AckRecordingAudio(id, held); err != nil {
+		return nil, c.kbRecordingEnhancementError(method, err)
+	}
+	return &assistantwire.KBAckRecordingAudioResult{ID: recordingwire.ID(id)}, nil
+}
+
+func (c *Component) kbBareAckRecordingAudio(context.Context, json.RawMessage) (*assistantwire.KBAckRecordingAudioResult, error) {
+	return nil, kbInvalidParams(assistantwire.MethodKBAckRecordingAudio, "only an extension manager may acknowledge audio")
 }
 
 // kbExtensionRegenerateRecapRPC is kb.regenerate_recap inside the manager's authenticated envelope. AskMinutes takes
@@ -227,7 +282,11 @@ func (c *Component) kbRecordingEnhancementError(method string, err error) error 
 	switch {
 	case errors.Is(err, recordingwire.ErrRecordingDeleted):
 		code = assistantwire.CodeKBDeleted
-	case errors.Is(err, recordingwire.ErrNotMeeting):
+	case errors.Is(err, recordingwire.ErrNoDayAudio):
+		code = assistantwire.CodeKBAudioNotFound
+	case errors.Is(err, recordingwire.ErrAudioChanged):
+		return kbInvalidParams(method, err.Error())
+	case errors.Is(err, recordingwire.ErrNotMeeting), errors.Is(err, recordingwire.ErrNotDayAudio):
 		code = assistantwire.CodeKBUnsupportedRecording
 	case errors.Is(err, recordingwire.ErrOpIDReused):
 		code = assistantwire.CodeKBRunReused

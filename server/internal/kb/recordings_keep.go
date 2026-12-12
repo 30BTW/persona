@@ -123,6 +123,11 @@ func (e *Engine) pruneRecordings(now time.Time) int {
 	defer st.recMu.Unlock()
 	var gone []string
 	for _, r := range st.Recordings() {
+		if r.Kind == recordingwire.RecordingDay && !r.Trimmed() {
+			if err := st.expireDayAudio(r.ID, now); err != nil {
+				e.logf("recording %s: expire day audio: %v", r.ID, err)
+			}
+		}
 		if !textExpires || !r.StartedAt.Before(cut) {
 			// Within recording_days only a trimmed one has anything to do: the files an interrupted trim left (a crash
 			// after its meta.json, a failed removal) go even once recording_days made longer lets it back in the window.

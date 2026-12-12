@@ -653,7 +653,7 @@ func (w *AudioWriter) Close() error {
 // AudioHeld are the spans of recording rawID's audio the hub holds, in seconds (none once it is gone):
 // ErrRecordingDeleted after a delete, ErrNotFound with no upload of it.
 func (e *engine) AudioHeld(rawID string) ([][2]float64, error) {
-	id, rec, err := e.audioReader(rawID)
+	id, rec, day, err := e.audioReader(rawID)
 	if err != nil {
 		return nil, err
 	}
@@ -662,7 +662,7 @@ func (e *engine) AudioHeld(rawID string) ([][2]float64, error) {
 	defer rec.mu.Unlock()
 	st.recFilesMu.RLock()
 	defer st.recFilesMu.RUnlock()
-	if rec.gone() != nil {
+	if rec.gone() != nil || day && !e.dayAudioActiveLocked(id) {
 		return nil, nil
 	}
 	if err := rec.loadLocked(st, id); err != nil {
@@ -672,19 +672,20 @@ func (e *engine) AudioHeld(rawID string) ([][2]float64, error) {
 }
 
 // audioReader is the recording rawID names for reading its audio: ErrRecordingDeleted, ErrNotFound.
-func (e *engine) audioReader(rawID string) (string, *audioRec, error) {
+func (e *engine) audioReader(rawID string) (string, *audioRec, bool, error) {
 	id, ok := RecordingID(rawID)
 	if !ok {
-		return "", nil, ErrNotFound
+		return "", nil, false, ErrNotFound
 	}
 	st := e.Store
 	if gone := st.tombstoned(id); gone {
-		return "", nil, ErrRecordingDeleted
+		return "", nil, false, ErrRecordingDeleted
 	}
-	if _, ok := st.Recording(id); !ok {
-		return "", nil, ErrNotFound
+	r, ok := st.Recording(id)
+	if !ok {
+		return "", nil, false, ErrNotFound
 	}
-	return id, st.audioRec(id), nil
+	return id, st.audioRec(id), r.Kind == RecordingDay, nil
 }
 
 // AudioPut stores a gap upload's audio (PUT …/audio?at=) from recording second at, only what is not held, and
@@ -727,7 +728,7 @@ func (e *engine) AudioRead(rawID string, from float64, p []byte) (int, error) {
 	if !ok {
 		return 0, ErrBadAudio
 	}
-	id, rec, err := e.audioReader(rawID)
+	id, rec, day, err := e.audioReader(rawID)
 	if err != nil {
 		return 0, err
 	}
@@ -736,7 +737,7 @@ func (e *engine) AudioRead(rawID string, from float64, p []byte) (int, error) {
 	defer rec.mu.Unlock()
 	st.recFilesMu.RLock()
 	defer st.recFilesMu.RUnlock()
-	if rec.gone() != nil {
+	if rec.gone() != nil || day && !e.dayAudioActiveLocked(id) {
 		return 0, io.EOF
 	}
 	if err := rec.loadLocked(st, id); err != nil {
@@ -780,6 +781,9 @@ func (e *engine) AudioDelete(rawID string) error {
 // dropAudio removes recording id's audio directory (writes from then on refused with why) and notes it in
 // meeting.json. The caller holds none of the store's locks.
 func (e *engine) dropAudio(id string, why error) error {
+	if r, ok := e.Store.Recording(id); ok && r.Kind == RecordingDay {
+		return ErrNotHub
+	}
 	st := e.Store
 	if st.ReadOnly() {
 		return ErrReadOnly
@@ -900,6 +904,9 @@ func (s *store) audioDue(r *Recording) bool {
 func (e *engine) sweepTranscriptions() {
 	st := e.Store
 	for _, r := range st.Recordings() {
+		if r.Kind == RecordingDay {
+			continue
+		}
 		_, statErr := os.Stat(st.audioPath(string(r.ID)))
 		hasAudio := statErr == nil
 		if t := hubTranscription(r); r.Trimmed() || !hasAudio && (t == nil || t.Done() && !t.AudioGoneAt.IsZero()) {

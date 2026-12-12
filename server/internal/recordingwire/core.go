@@ -98,6 +98,10 @@ type Writer interface {
 	// Locks().Files or its read side.
 	WriteFile(path string, data []byte) error
 	WriteDurable(path string, data []byte) error
+	// Day audio has a fixed deadline from the first upload. Zero means never staged.
+	// Hold the recording files lock and serialize uploads by recording.
+	DayAudioDeadlineLocked(id ID) (time.Time, error)
+	CloseDayAudioLocked(id ID) error
 	// CommitRecording writes upload r with its segments segs (meta.json, segments.json, transcript.md) under the undo
 	// journal, so that a reader sees the old upload or the new one and a crash between leaves either; the caller holds
 	// Locks().Recordings. It takes Locks().Files and Locks().Meta itself.
