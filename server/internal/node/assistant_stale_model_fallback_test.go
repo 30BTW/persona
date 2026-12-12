@@ -231,8 +231,7 @@ func assertCachedCatalogCrossEngineResumeUsesDefault(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	f := cliTest(t)
 	probedLaunchers(t, map[string]string{codexKindLauncher: "codex"})
-	fp := f.n.executionFingerprint("claude", modelExecution{})
-	cacheKey := f.n.home + "\x00claude\x00claude\x00" + fp
+	cacheKey := f.n.home + "\x00claude\x00claude\x00" + f.n.catalogFingerprint("claude")
 	launcherModelsCache.Lock()
 	launcherModelsCache.at[cacheKey] = time.Now()
 	launcherModelsCache.got[cacheKey] = proto.LauncherModels{
