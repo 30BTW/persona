@@ -2,9 +2,10 @@ import { t } from "../../i18n";
 import { Pill, Row, Switch } from "./SettingsParts";
 
 /** The three prompt-slimming switches the hub keeps as their own settings (assistant.prompt_runtime_slim,
- *  assistant.prompt_context_dedup, assistant.prompt_worker_slim). The hub reports each one's effective value: under
- *  Autonomous it is on (the tier turns them on without rewriting what you saved, #29028), otherwise what you saved. */
-export const PROMPT_SLIM_FIELDS = ["prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim"] as const;
+ *  assistant.prompt_context_dedup, assistant.prompt_worker_slim), and the switches of the same form beside them
+ *  (assistant.schedule_conclusion_relay, #30415). The hub reports each one's effective value: under Autonomous it is on
+ *  (the tier turns them on without rewriting what you saved, #29028), otherwise what you saved. */
+export const PROMPT_SLIM_FIELDS = ["prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim", "schedule_conclusion_relay"] as const;
 export type PromptSlimField = (typeof PROMPT_SLIM_FIELDS)[number];
 export type PromptSlimInfo = Partial<Record<PromptSlimField, boolean>> & { orchestration_policy?: string };
 
@@ -12,6 +13,7 @@ const ANCHORS: Record<PromptSlimField, string> = {
   prompt_runtime_slim: "prompt-runtime-slim",
   prompt_context_dedup: "prompt-context-dedup",
   prompt_worker_slim: "prompt-worker-slim",
+  schedule_conclusion_relay: "schedule-conclusion-relay",
 };
 
 /** The switches the hub reported in a reply, so a tier change can take the effective values it now applies. */

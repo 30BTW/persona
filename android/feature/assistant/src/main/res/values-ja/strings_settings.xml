@@ -227,7 +227,7 @@
     <string name="assistant_settings_orchestration_policy_autonomous">全自動</string>
     <string name="assistant_settings_orchestration_policy_desc_guided">既定モード。段階的な手順と標準の承認確認を維持します。</string>
     <string name="assistant_settings_orchestration_policy_desc_model_led_legacy">このハブは「バランス」のままですが、新しいバージョンでは廃止されています。「保守」か「全自動」を選んでください。</string>
-    <string name="assistant_settings_orchestration_policy_desc_autonomous">全自動（オプトイン）。物理パスワード・認証フォーム・ログイン確認を除き自動で進行し、下の 3 つのプロンプト設定もオンにし、メイン会話と方向リードには直通プロンプトを使います（Persona に頼めばオフにできます）。いつでもワンタップで引き下げ可能です。</string>
+    <string name="assistant_settings_orchestration_policy_desc_autonomous">全自動（オプトイン）。物理パスワード・認証フォーム・ログイン確認を除き自動で進行し、下の設定もすべてオンにし、メイン会話と方向リードには直通プロンプトを使います（Persona に頼めばオフにできます）。いつでもワンタップで引き下げ可能です。</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">タスク編成スタイルの設定を確認できませんでした。再読み込みして再試行してください。</string>
     <string name="assistant_settings_orchestration_policy_model_led_retired">「バランス」は廃止され、その機能は「全自動」に統合されました。このハブは「バランス」だったため、「保守」に切り替わっています。もっと Persona に任せたい場合は「全自動」をオンにしてください。</string>
     <string name="assistant_settings_orchestration_policy_notice_dismiss">OK</string>
@@ -237,9 +237,11 @@
     <string name="assistant_settings_prompt_context_dedup_hint">同じタスクのフォローアップをまとめ、圧縮後の復元で「自分について」を繰り返しません。</string>
     <string name="assistant_settings_prompt_worker_slim">簡潔なタスク実行指示</string>
     <string name="assistant_settings_prompt_worker_slim_hint">新しく開始したタスクには短い指示が届きます。</string>
+    <string name="assistant_settings_schedule_conclusion_relay">定期タスクの結果を伝える</string>
+    <string name="assistant_settings_schedule_conclusion_relay_hint">定期タスクの結果（失敗も含む）を、返信を始めない静かなメモとしてメインチャットに残します。報告することがない実行は伝えません。</string>
     <string name="assistant_settings_prompt_slim_with_autonomous">全自動で有効</string>
     <string name="assistant_settings_prompt_slim_unconfirmed">プロンプト設定の変更を確認できませんでした。再読み込みしてからもう一度お試しください。</string>
     <string name="assistant_settings_autonomous_confirm_title">全自動モードを有効にしますか？</string>
-    <string name="assistant_settings_autonomous_confirm_body">物理パスワード、認証フォーム、ログイン確認を除き、タスクと判定を自動で実行します。3 つのプロンプト設定も同時にオンになります。\n\n全自動モードは設定画面から本人が確認した場合のみ有効化でき、AI やツールが自ら昇格することはありません。いつでもワンタップで「保守」へ戻せます。</string>
+    <string name="assistant_settings_autonomous_confirm_body">物理パスワード、認証フォーム、ログイン確認を除き、タスクと判定を自動で実行します。下の設定も同時にオンになります。\n\n全自動モードは設定画面から本人が確認した場合のみ有効化でき、AI やツールが自ら昇格することはありません。いつでもワンタップで「保守」へ戻せます。</string>
     <string name="assistant_settings_autonomous_confirm_action">全自動を有効化</string>
 </resources>

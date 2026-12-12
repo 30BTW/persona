@@ -586,7 +586,8 @@ describe("Settings v2 AutomationPage", () => {
   it("switches orchestration policy between the two tiers with explicit autonomous confirmation and one-click downgrade", async () => {
     const puts: Record<string, unknown>[] = [];
     let currentPolicy = "guided";
-    const stored: Record<string, boolean> = { prompt_runtime_slim: false, prompt_context_dedup: false, prompt_worker_slim: true };
+    const stored: Record<string, boolean> = { prompt_runtime_slim: false, prompt_context_dedup: false, prompt_worker_slim: true,
+      schedule_conclusion_relay: false };
     installApiMock((_url, body) => {
       puts.push(body);
       if (typeof body.orchestration_policy === "string") currentPolicy = body.orchestration_policy;
@@ -633,7 +634,7 @@ describe("Settings v2 AutomationPage", () => {
     expect(host.querySelector('[data-testid="orchestration-policy-autonomous"]')?.getAttribute("aria-checked")).toBe("true");
 
     // Under Autonomous the three prompt options read on, are disabled, say why, and never write.
-    for (const field of ["prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim"]) {
+    for (const field of ["prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim", "schedule_conclusion_relay"]) {
       expect(slim(field)?.getAttribute("aria-checked")).toBe("true");
       expect(slim(field)?.disabled).toBe(true);
       expect(host.querySelector(`[data-prompt-slim="${field}"]`)?.textContent).toContain("On with Full autonomy");
@@ -649,11 +650,15 @@ describe("Settings v2 AutomationPage", () => {
     expect(host.querySelector('[data-testid="orchestration-policy-guided"]')?.getAttribute("aria-checked")).toBe("true");
 
     // Back under Default each option shows what is stored and toggles alone.
-    expect(["prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim"].map((f) => slim(f)?.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
+    expect(["prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim", "schedule_conclusion_relay"].map((f) => slim(f)?.getAttribute("aria-checked"))).toEqual(["false", "false", "true", "false"]);
     await act(async () => slim("prompt_context_dedup")!.click());
     await flush();
     expect(puts.at(-1)).toEqual({ prompt_context_dedup: true });
     expect(slim("prompt_context_dedup")?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => slim("schedule_conclusion_relay")!.click());
+    await flush();
+    expect(puts.at(-1)).toEqual({ schedule_conclusion_relay: true });
+    expect(slim("schedule_conclusion_relay")?.getAttribute("aria-checked")).toBe("true");
     expect(host.textContent).not.toContain("On with Full autonomy");
   });
 

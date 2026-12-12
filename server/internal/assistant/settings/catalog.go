@@ -29,6 +29,8 @@ const (
 	// CrossSpaceBorrowKey lets the main conversation read a private space (spaceborrow.Key). Its on or off value shows on
 	// the approval card, and under Autonomous the card still waits for the owner (autonomy's settings gate).
 	CrossSpaceBorrowKey = "assistant.cross_space_borrow_enabled"
+	// ScheduleConclusionRelayKey puts a scheduled run's conclusion into the main conversation as a quiet message (#30415).
+	ScheduleConclusionRelayKey = "assistant.schedule_conclusion_relay"
 )
 
 // promptSlimTierNote ends the catalog entry of each prompt-slimming switch (autonomy.PromptSlimSetting).
@@ -655,6 +657,14 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				promptSlimTierNote,
 			Value: "true or false",
 		},
+		ScheduleConclusionRelayKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_schedule_conclusion_relay"),
+			About: "off by default. On puts each scheduled run's conclusion (the task title, the answer up to a length cap " +
+				"and a link to its conversation) into the main conversation as a quiet message that does not wake it, unless " +
+				"the run ended with schedule_run_quiet or ran in the main conversation itself; a failed run is relayed too. " +
+				"Applies from the next run" + promptSlimTierNote,
+			Value: "true or false",
+		},
 		"assistant.auto_supervision_messages": {
 			Title: "Automatic supervision messages",
 			About: "older on/off form of assistant.auto_supervision_mode: reads true unless the mode is off; true sets the mode " +
@@ -1079,6 +1089,7 @@ var CardTitleKeys = map[string]string{
 	DiscoveredOptInKey:                              "title_execution_discovered_opt_in",
 	"assistant.supervision_triage":                  "title_supervision_triage",
 	PromptContextDedupKey:                           "title_prompt_context_dedup",
+	ScheduleConclusionRelayKey:                      "title_schedule_conclusion_relay",
 	"assistant.approval_plain_explain":              "title_approval_plain_explain",
 	"assistant.cross_space_borrow_enabled":          "title_cross_space_borrow",
 	PromptWorkerSlimKey:                             "title_prompt_worker_slim",

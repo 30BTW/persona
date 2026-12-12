@@ -61,9 +61,15 @@ type hubL4 struct {
 	pushes     []assistantwire.Notification
 	// runRetry is the Service's runRetry, which a test sets on it.
 	runRetry time.Duration
+	// conclusionRelay is assistant.schedule_conclusion_relay in effect; kept are the notices kept for a conversation.
+	conclusionRelay bool
+	kept            []keptL4
 	// bases are the platform bases of the Services made on the hub, each told what the hub says now.
 	bases []*platformtest.FakeBase
 }
+
+// keptL4 is one notice the root's keepNoticeLater kept for conversation to (relay_later.go, wake: false).
+type keptL4 struct{ to, src, title, text string }
 
 // newFakeHubL4 is the root's newFakeHub: no machine, nothing pushed.
 func newFakeHubL4() *hubL4 { return &hubL4{sessions: map[string][]proto.Session{}} }
@@ -262,6 +268,28 @@ func (h *hostL4) KeepWorkoutReceipt(ctx context.Context, t Task) error {
 // (scheduleFailureTarget); no owner is present (ownersPresent of an empty relay); transient-error triage is on (its
 // default); no session has work recorded or a transient turn error. Each is fixed: a test moved here later that saves
 // or sets what the root method reads must give this host the root's logic for it.
+
+// ScheduleConclusionRelay is the root's guided tier with assistant.schedule_conclusion_relay stored on when a test turns
+// it on, else unset.
+func (h *hostL4) ScheduleConclusionRelay(context.Context) (string, *bool) {
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if !h.f.conclusionRelay {
+		return "", nil
+	}
+	return "", new(true)
+}
+
+// ConversationLink is the root's openLink: the hub here has no web address, so there is none.
+func (h *hostL4) ConversationLink(context.Context, string, string) (string, string) { return "", "" }
+
+// KeepNoticeLater is the root's keepNoticeLater: the notice is kept for conversation to, which never refuses here.
+func (h *hostL4) KeepNoticeLater(to, src, title, text string) (int, bool) {
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	h.f.kept = append(h.f.kept, keptL4{to: to, src: src, title: title, text: text})
+	return len(h.f.kept), true
+}
 
 // ExitRedact is the root's exitRedact (the exit policy of the conversation's track); no track is set.
 func (h *hostL4) ExitRedact(context.Context, string, string, string) bool { return false }

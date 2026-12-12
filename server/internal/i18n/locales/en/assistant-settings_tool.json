@@ -187,6 +187,8 @@
   "change_conversation_topics_auto": "Organize conversation topics automatically ({before} → {after})",
   "title_prompt_context_dedup": "Reduce repeated Assistant context",
   "change_prompt_context_dedup": "Reduce repeated Assistant context ({before} → {after}). Applies to follow-up messages and recovery after compaction.",
+  "title_schedule_conclusion_relay": "Tell the main conversation what scheduled runs found",
+  "change_schedule_conclusion_relay": "Tell the main conversation what scheduled runs found ({before} → {after}). Applies from the next run.",
   "title_supervision_triage": "Review routine follow-ups in briefings",
   "change_supervision_triage": "“Review routine follow-ups in briefings”: {before} → {after}",
   "auto_supervision_mode_all": "All",

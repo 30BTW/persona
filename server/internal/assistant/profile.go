@@ -491,6 +491,8 @@ type Settings struct {
 	// PromptContextDedup enables grouped supervision entries and omits the About Me notes from compaction recovery.
 	// autonomous turns it on whatever is saved, without rewriting it (promptContextDedupOn).
 	PromptContextDedup *bool `json:"prompt_context_dedup,omitempty"`
+	// ScheduleConclusionRelay relays scheduled runs' conclusions into the main conversation (#30415); on under autonomous.
+	ScheduleConclusionRelay *bool `json:"schedule_conclusion_relay,omitempty"`
 	// SupervisionBatchMinutes independently batches routine supervision per final recipient, anchored at its first
 	// routine signal. Nil or 0 preserves the legacy shared gather and spacing. Immediate signals bypass the batch.
 	SupervisionBatchMinutes *int `json:"supervision_batch_minutes,omitempty"`
@@ -1472,6 +1474,8 @@ type assistantView struct {
 	AutoSupervisionMode string `json:"auto_supervision_mode"`
 	SupervisionTriage   bool   `json:"supervision_triage"`
 	PromptContextDedup  bool   `json:"prompt_context_dedup"`
+	// ScheduleConclusionRelay is in effect (autonomy.ScheduleConclusionRelaySetting).
+	ScheduleConclusionRelay bool `json:"schedule_conclusion_relay"`
 }
 
 // view is GET /api/v1/assistant; withArchived lists archived conversations too (flagged `archived`). It lists the
@@ -1621,6 +1625,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AutoSupervisionMode:            supervisionModeOf(v),
 		SupervisionTriage:              v.supervisionTriageOn(),
 		PromptContextDedup:             v.promptContextDedupOn(),
+		ScheduleConclusionRelay:        autonomy.ScheduleConclusionRelaySetting(v.OrchestrationPolicy, v.ScheduleConclusionRelay),
 		NextSuggestions:                v.NextSuggestions != nil && *v.NextSuggestions}
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)

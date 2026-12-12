@@ -38,10 +38,6 @@ func visibilityOtherMCPName(name string) string {
 	return "mcp__other__" + name
 }
 
-func visibilityNearMCPName(name string) string {
-	return "mcp__" + compat.MCPServer + "_extra__" + name
-}
-
 func putVisibility(t *testing.T, s *Service, body string, want int) {
 	t.Helper()
 	w := serveAs(s, roleFull, http.MethodPut, assistantwire.ToolVisibilityRoute, body)

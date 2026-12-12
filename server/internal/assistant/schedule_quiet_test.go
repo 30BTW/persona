@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -280,22 +281,29 @@ func toolDescription(t *testing.T, s *Service, tool string) string {
 }
 
 // The run's watcher records a quiet run as quiet once its turn ends; a run that did not call the tool, or failed,
-// is recorded as before.
+// is recorded as before. With assistant.schedule_conclusion_relay in effect (#30415: stored on, or autonomous) the main
+// conversation keeps the conclusion of every run but a quiet one, through the production scheduleHost.
 func TestScheduleRunQuietWatcherRecordsTheRun(t *testing.T) {
 	for _, c := range []struct {
-		name      string
-		quiet     bool
-		turnError string
-		want      string
+		name, policy    string
+		quiet           bool
+		turnError, want string
+		relayOn         bool
+		kept            int // messages the main conversation keeps for the run
 	}{
-		{"quiet", true, "", "quiet"},
-		{"normal", false, "", "ok"},
-		{"failed after the call", true, "authentication failed", schedule.RunFailed}, // not transient: no in-conversation recovery
+		{"quiet", "", true, "", "quiet", true, 0},
+		{"normal", "", false, "", "ok", false, 0},
+		{"normal, relayed", "", false, "", "ok", true, 1},
+		{"normal, autonomous", settings.OrchestrationAutonomous, false, "", "ok", false, 1},
+		{"failed after the call", "", true, "authentication failed", schedule.RunFailed, true, 1}, // not transient; only its failure notice
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFakeHub().withMachine()
 				s := New(Options{Hub: f, Logf: testLogf(t)})
+				setSettings(t, s, func(v *Settings) {
+					v.Main, v.OrchestrationPolicy, v.ScheduleConclusionRelay = "main-1", c.policy, map[bool]*bool{true: new(true)}[c.relayOn]
+				})
 				s.schedule().SetTurnPoll(time.Second)
 				s.runRetry = time.Minute
 				x := newQuietFixture(t, s, f, nil)
@@ -338,6 +346,9 @@ func TestScheduleRunQuietWatcherRecordsTheRun(t *testing.T) {
 				}
 				if status != c.want || got.Quiet && got.Summary != "CI on main passed" {
 					t.Fatalf("recorded %s (%+v), want %s", status, got, c.want)
+				}
+				if kept := s.relays.st.Later["main-1"]; len(kept) != c.kept || c.kept > 0 && !strings.Contains(kept[0].Text, "task=rt_ci") {
+					t.Fatalf("the main conversation kept %+v, want %d", kept, c.kept)
 				}
 			})
 		})

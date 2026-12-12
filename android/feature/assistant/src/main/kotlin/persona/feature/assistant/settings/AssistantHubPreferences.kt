@@ -246,17 +246,26 @@ internal fun AssistantOrchestrationPolicyCard(
     }
 }
 
-/** The three prompt slimming switches under the orchestration card, each a separate hub setting. */
+/**
+ * The three prompt slimming switches under the orchestration card, and the switches of the same form beside them
+ * (scheduled conclusions in the main conversation, #30415), each a separate hub setting.
+ */
 internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: Int) {
     RuntimeSlim("assistant-prompt-runtime-slim", R.string.assistant_settings_prompt_runtime_slim, R.string.assistant_settings_prompt_runtime_slim_hint),
     ContextDedup("assistant-prompt-context-dedup", R.string.assistant_settings_prompt_context_dedup, R.string.assistant_settings_prompt_context_dedup_hint),
-    WorkerSlim("assistant-prompt-worker-slim", R.string.assistant_settings_prompt_worker_slim, R.string.assistant_settings_prompt_worker_slim_hint);
+    WorkerSlim("assistant-prompt-worker-slim", R.string.assistant_settings_prompt_worker_slim, R.string.assistant_settings_prompt_worker_slim_hint),
+    ConclusionRelay(
+        "assistant-schedule-conclusion-relay",
+        R.string.assistant_settings_schedule_conclusion_relay,
+        R.string.assistant_settings_schedule_conclusion_relay_hint,
+    );
 
     /** The value the hub reported, or null on an older hub (the row is hidden). */
     fun value(config: AssistantConfig): Boolean? = when (this) {
         RuntimeSlim -> config.promptRuntimeSlim
         ContextDedup -> config.promptContextDedup
         WorkerSlim -> config.promptWorkerSlim
+        ConclusionRelay -> config.scheduleConclusionRelay
     }
 
     /** A sparse update that writes only this switch. */
@@ -264,12 +273,14 @@ internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: 
         RuntimeSlim -> AssistantConfigUpdate(promptRuntimeSlim = on)
         ContextDedup -> AssistantConfigUpdate(promptContextDedup = on)
         WorkerSlim -> AssistantConfigUpdate(promptWorkerSlim = on)
+        ConclusionRelay -> AssistantConfigUpdate(scheduleConclusionRelay = on)
     }
 
     fun with(config: AssistantConfig, on: Boolean?): AssistantConfig = when (this) {
         RuntimeSlim -> config.copy(promptRuntimeSlim = on)
         ContextDedup -> config.copy(promptContextDedup = on)
         WorkerSlim -> config.copy(promptWorkerSlim = on)
+        ConclusionRelay -> config.copy(scheduleConclusionRelay = on)
     }
 }
 

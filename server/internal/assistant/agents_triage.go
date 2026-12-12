@@ -257,20 +257,6 @@ func (s *Service) triageRead(ctx context.Context, machine string, c proto.Sessio
 	return ask, reply
 }
 
-// lastTurnRead also retains the exact items, so a later asynchronous step cannot mistake a newer turn for this one.
-func (s *Service) lastTurnRead(ctx context.Context, machine, sid string) (ask, answer string, items []proto.Item, err error) {
-	var res struct {
-		Items []proto.Item `json:"items"`
-	}
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": 1, "lazy_images": true}, &res); err != nil {
-		return "", "", nil, err
-	}
-	ask, answer = turnread.Exchange(res.Items)
-	return ask, answer, res.Items, nil
-}
-
 func first[T any](s []T, n int) []T {
 	if len(s) > n {
 		return s[:n]

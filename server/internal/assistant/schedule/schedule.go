@@ -3905,6 +3905,8 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		c.FinishScheduledTodo(ctx, t, run)
 		if verifiedQuiet {
 			c.RecordQuietRun(run, quiet, m.ID, failedSession)
+		} else {
+			c.relayConclusion(ctx, t, run, m.ID, failedSession, "")
 		}
 		if failureNoticeTracked(t, run) {
 			// NeedsYou and a session that can no longer be read are not completed successes.
@@ -3999,6 +4001,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	}
 	run.Status, run.Error = RunFailed, text
 	c.FinishScheduledTodo(ctx, t, run)
+	c.relayConclusion(ctx, t, run, m.ID, failedSession, text)
 	switch {
 	case t.PageID != "":
 		c.host.PageStatusChanged(t.PageID)

@@ -852,13 +852,6 @@ func a2aMust(t *testing.T, err error) {
 	}
 }
 
-func a2aSendArgs(machine, session, messageID, text string) []byte {
-	raw, _ := json.Marshal(map[string]any{
-		"machine_id": machine, "session_id": session, "message_id": messageID, "text": text,
-	})
-	return raw
-}
-
 func TestA2AColdHopCheckVerifiesLocalTerminalTurns(t *testing.T) {
 	const deliveryID = proto.A2ADeliveryPrefix + "cold-1-2"
 	longText := "Please continue with the next step and send the result back when it is ready."

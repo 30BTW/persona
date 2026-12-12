@@ -527,12 +527,6 @@ func (v *Supervision) stalledReworkRounds() int {
 	})
 }
 
-// reworkBlocked checks whether a rework of kind is blocked by either the overall safety valve
-// (maxTotalReworkRounds) or the strict stalled/low-ROI circuit breaker (maxReworkRounds).
-func (v *Supervision) reworkBlocked(kind string) (blocked, safetyCap bool, count int) {
-	return v.reworkBlockedForPolicy(kind, false)
-}
-
 func (v *Supervision) reworkBlockedForPolicy(kind string, modelLed bool) (blocked, safetyCap bool, count int) {
 	return v.reworkBlockedWithLimit(kind, modelLed, maxReworkRounds)
 }
