@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/authrelay"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -492,6 +494,36 @@ func sameTurn(c proto.Session, turnAt time.Time) bool {
 	d := c.UpdatedAt.Sub(turnAt)
 	return d > -2*time.Second && d < 2*time.Second
 }
+
+// authRelay is the triage's auth relay (internal/assistant/authrelay), which actOn asks before a link goes on a card.
+// It holds no state of its own, so each use makes it on the Service, a Service a test builds as a literal too.
+func (s *Service) authRelay() *authrelay.Component { return authrelay.New(authRelayHost{s, s}) }
+
+// authRelayHost is the auth relay's Host: the Service it forwards to, held in a field (platform_host.go says why).
+type authRelayHost struct {
+	platform.Base
+	s *Service
+}
+
+var _ authrelay.Host = authRelayHost{}
+
+// AuthRelayer makes the type assertion on the extensions that the relay made in the root: nil when they relay nothing.
+func (h authRelayHost) AuthRelayer() authrelay.Relayer {
+	ar, _ := h.s.ext.(authrelay.Relayer)
+	return ar
+}
+
+func (h authRelayHost) Devs() Devices { return h.s.devs }
+
+func (h authRelayHost) SendToSession(ctx context.Context, machine, sid, text string) error {
+	return h.s.sendToSession(ctx, machine, sid, text)
+}
+
+func (h authRelayHost) WorkEvent(machine, session, kind string, detail map[string]any) {
+	h.s.workEvent(machine, session, kind, detail)
+}
+
+func (h authRelayHost) SameTurn(c proto.Session, turnAt time.Time) bool { return sameTurn(c, turnAt) }
 
 func workRetiredForTurn(w proto.WorkState, turnAt time.Time) bool {
 	return !w.RetiredAt.IsZero() && (w.RetiredTurnAt.IsZero() || turnAt.Before(w.RetiredTurnAt.Add(2*time.Second)))

@@ -1,4 +1,4 @@
-package assistant
+package authrelay
 
 import (
 	"context"
@@ -8,9 +8,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/answerlang"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // The auth relay (docs/operations/auth-relay.md): before an authorization link goes on a card, the extension whose auth_relay
@@ -19,8 +23,9 @@ import (
 // not do it. Where the link came from is checked here first: one of the user's own computers, a session known there,
 // and a command of that session's last turn that printed the link as it is. The link is never logged.
 
-// authRelayer is what the triage asks of the extensions (extmgr.Manager); without it there is no relay.
-type authRelayer interface {
+// Relayer is what the triage asks of the extensions (extmgr.Manager); without it (the Host's AuthRelayer is nil) there
+// is no relay.
+type Relayer interface {
 	// AuthRelays: an extension would be asked to complete link (one names its host and path).
 	AuthRelays(link string) bool
 	// CompleteAuth hands link to it; false when none takes it.
@@ -28,7 +33,7 @@ type authRelayer interface {
 }
 
 // The manager's extensions are one (main.go hands them over as ExtensionTools).
-var _ authRelayer = (*extmgr.Manager)(nil)
+var _ Relayer = (*extmgr.Manager)(nil)
 
 // authRelayWait bounds the checks and the extension's try (extmgr bounds the try at a minute).
 const authRelayWait = 75 * time.Second
@@ -43,29 +48,29 @@ const (
 // memberKind is the kind the devices give a computer only a member hub has (devices/paths.go).
 const memberKind = "hub"
 
-// relayAuth asks the extensions to complete w's link for c. done: authorized and the agent told (w says so, no card).
+// Relay asks the extensions to complete w's link for c. done: authorized and the agent told (w says so, no card).
 // why is the line the card adds when it was tried and left to the user ("" when nothing was tried).
-func (s *Service) relayAuth(ctx context.Context, machine string, c proto.Session, w *proto.WorkState) (done bool, why string) {
-	ar, ok := s.ext.(authRelayer)
-	if !ok || w.Link == nil {
+func (s *Component) Relay(ctx context.Context, machine string, c proto.Session, w *proto.WorkState) (done bool, why string) {
+	ar := s.host.AuthRelayer()
+	if ar == nil || w.Link == nil {
 		return false, ""
 	}
 	link := strings.TrimSpace(w.Link.URL)
 	if !ar.AuthRelays(link) {
 		return false, "" // no extension completes this one: the card as before
 	}
-	l := s.lang(ctx)
+	l := s.host.Lang(ctx)
 	cctx, cancel := context.WithTimeout(ctx, authRelayWait)
 	defer cancel()
 	if reason := s.authRelaySource(cctx, machine, c.SessionID, link); reason != "" {
-		s.workEvent(machine, c.SessionID, "auth_relay", map[string]any{"status": wire.AuthRelayStatusManual, "reason": reason})
+		s.host.WorkEvent(machine, c.SessionID, "auth_relay", map[string]any{"status": wire.AuthRelayStatusManual, "reason": reason})
 		return false, relayWhy(l, wire.AuthRelayStatusManual, reason)
 	}
 	res, ok := ar.CompleteAuth(cctx, link)
 	if !ok {
 		return false, ""
 	}
-	s.workEvent(machine, c.SessionID, "auth_relay", map[string]any{"status": res.Status, "reason": res.Reason}) // never the link
+	s.host.WorkEvent(machine, c.SessionID, "auth_relay", map[string]any{"status": res.Status, "reason": res.Reason}) // never the link
 	if res.Status != wire.AuthRelayStatusDone {
 		return false, relayWhy(l, res.Status, res.Reason)
 	}
@@ -75,16 +80,17 @@ func (s *Service) relayAuth(ctx context.Context, machine string, c proto.Session
 			app = workT(l, "relay_app_unknown")
 		}
 		w.On, w.Link, w.Questions = proto.WaitExternal, nil, nil
-		w.Line = clip(oneLine(workT(l, "relayed_line", i18n.Args{"app": app})), 60)
+		w.Line = textfmt.Clip(textfmt.OneLine(workT(l, "relayed_line", i18n.Args{"app": app})), 60)
 		w.Wait = w.Line
 	}
-	if now, ok := s.session(ctx, machine, c.SessionID); ok && (!sameTurn(now, c.UpdatedAt) || now.Status == proto.StatusWorking) {
+	if now, ok := s.host.Session(ctx, machine, c.SessionID); ok && (!s.host.SameTurn(now, c.UpdatedAt) || now.Status == proto.StatusWorking) {
 		authorized() // it went on while the page was being authorized: nothing to tell it
 		return true, ""
 	}
-	if err := s.sendToSession(ctx, machine, c.SessionID, renderAuthRelayed(res.App, answerLanguage(s.hello(ctx).Locale))); err != nil {
+	relayed := prompts.AgentAuthRelayed{Language: answerlang.Of(s.host.Hello(ctx).Locale), App: res.App}
+	if err := s.host.SendToSession(ctx, machine, c.SessionID, prompts.RenderAgentAuthRelayed(relayed)); err != nil {
 		// Authorized, but it did not hear so: the card, whose "Authorized, go on" tells it.
-		s.logf("auth relay %s/%s: authorized, the agent was not told: %v", machine, short(c.SessionID), err)
+		s.host.Logf("auth relay %s/%s: authorized, the agent was not told: %v", machine, textfmt.Short(c.SessionID), err)
 		return false, workT(l, "relay_why_done")
 	}
 	authorized()
@@ -93,22 +99,22 @@ func (s *Service) relayAuth(ctx context.Context, machine string, c proto.Session
 
 // authRelaySource is why link may not be handed to an extension for machine's session sid ("" when it may): only
 // the user's own computers, a session known there, and a link one of its own commands printed in its last turn.
-func (s *Service) authRelaySource(ctx context.Context, machine, sid, link string) string {
-	if !s.ownComputer(ctx, machine) {
+func (c *Component) authRelaySource(ctx context.Context, machine, sid, link string) string {
+	if !c.ownComputer(ctx, machine) {
 		return relayNotOwnMachine
 	}
-	if _, ok := s.session(ctx, machine, sid); !ok {
+	if _, ok := c.host.Session(ctx, machine, sid); !ok {
 		return relayUnknownSession
 	}
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "turns": 1}, &res); err != nil {
+	if err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": sid, "turns": 1}, &res); err != nil {
 		return relayNotInSession
 	}
 	full := func(id string) (string, bool) {
 		var it proto.Item
-		err := s.call(ctx, machine, "session.item", map[string]any{"session_id": sid, "item_id": id}, &it)
+		err := c.host.Call(ctx, machine, "session.item", map[string]any{"session_id": sid, "item_id": id}, &it)
 		return it.Text, err == nil && it.ID == id
 	}
 	if !commandPrinted(res.Items, link, full) {
@@ -118,17 +124,17 @@ func (s *Service) authRelaySource(ctx context.Context, machine, sid, link string
 }
 
 // ownComputer: machine is one of the user's computers this manager connects itself, not one a member hub brought.
-func (s *Service) ownComputer(ctx context.Context, machine string) bool {
-	if s.devs != nil {
-		id := s.devs.Canonical(machine)
-		for _, d := range s.devs.List() {
+func (c *Component) ownComputer(ctx context.Context, machine string) bool {
+	if devs := c.host.Devs(); devs != nil {
+		id := devs.Canonical(machine)
+		for _, d := range devs.List() {
 			if d.ID == id {
 				return d.Kind != memberKind
 			}
 		}
 		return false
 	}
-	d, ok := s.device(ctx, machine)
+	d, ok := c.host.Device(ctx, machine)
 	return ok && d.Kind != memberKind
 }
 
@@ -207,4 +213,10 @@ func relayWhy(l i18n.Lang, status, reason string) string {
 		return workT(l, "relay_why_failed")
 	}
 	return "" // not one it completes at all (another computer's, another kind of page): nothing to explain
+}
+
+// workT is one of the triage's texts in l: the root's agents_work.go keeps them under this key prefix and has the same
+// one-line helper.
+func workT(l i18n.Lang, name string, args ...i18n.Args) string {
+	return i18n.T(l, "assistant-agents_work."+name, args...)
 }

@@ -89,6 +89,8 @@ var componentHooks = []struct {
 	// the root's side chat tests: the question and the answer, the opening, a refusal's status and code, and the
 	// nodes' announcement (#7891)
 	{"internal/assistant/aside/hooks.go", 5},
+	// the root's member hub computer test: the kind it gives that computer (#7891)
+	{"internal/assistant/authrelay/hooks.go", 1},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

@@ -244,8 +244,8 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 	why := ""
 	if w.Link != nil {
 		var done bool
-		if done, why = s.relayAuth(ctx, machine, c, w); done {
-			return // authorized with the user's account, and the agent told (agents_auth_relay.go)
+		if done, why = s.authRelay().Relay(ctx, machine, c, w); done {
+			return // authorized with the user's account, and the agent told (internal/assistant/authrelay)
 		}
 	}
 	if w.By == workByModel {

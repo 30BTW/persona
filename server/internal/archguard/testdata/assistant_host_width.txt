@@ -56,6 +56,7 @@ northstar             6    # embeds platform.Base, platform.Routes
 notifylog             6    # embeds platform.Base, platform.Routes
 ownerstyle            6    # embeds platform.Base, platform.Routes
 segmentrotate         6    # embeds nothing
+authrelay             5    # embeds platform.Base
 inboxtranslate        5    # embeds platform.Base, platform.Routes
 task/taskapp          5    # embeds platform.Base
 commandgate           4    # embeds nothing

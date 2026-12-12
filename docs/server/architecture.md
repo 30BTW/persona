@@ -2411,6 +2411,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   tests stay in the root: they open side chats on a whole `Service`, with its origin book, its tools and its relays,
   through `hooks.go`; the routes, the refusals, a copy, a new conversation and the promotion are the component's own
   tests, on a fake `Host`.
+- **The auth relay** is `assistant/authrelay` (#7891, `docs/operations/auth-relay.md`): before an authorization link
+  an Agent stopped at goes on a card, the extension whose `auth_relay` contribution names it is asked to complete it
+  with the account it is signed in with, once the link's source checks out (one of the user's own computers, a session
+  known there, and a command of that session's last turn that printed the link as it is). `agents_auth_relay.go`
+  moved with the codemod (`server/scripts/assistant_extract/authrelay.map` has the replay command and the hand edits),
+  and the root keeps no file for it. It holds no state, so the root makes it at each use through `s.authRelay()` and
+  the `Service` gains no field; the accessor and the `Host` adapter are in `agents_work.go`, beside the triage's texts
+  and its turn rule. Its `Host` is `platform.Base` and methods for the extensions as its `Relayer` (the adapter
+  makes the type assertion on the `Service`'s extensions, so no root type is in the `Host`), the manager's devices
+  (nil without a fleet, when the relay asks the `Base`'s `Device`), a send to a session, a work event, and the
+  triage's rule for a session still on the turn that ended (`agents_work.go`'s, not copied). `agents_work_act.go`
+  calls the component's `Relay` itself, with no forwarder left. The root's `agents_auth_relay_test.go` triages a
+  stopped turn on a whole `Service` and reads a member hub's computer's kind through `hooks.go`, and
+  `TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices` reads the package too; the printed link's check, the
+  link's source, what the card says and the notice are the component's own tests, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

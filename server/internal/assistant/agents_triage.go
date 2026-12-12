@@ -285,7 +285,3 @@ func renderDelegatedAnswer(items []agentAnswerItem, reason string, language stri
 	}
 	return prompts.RenderAgentAnswer(a)
 }
-
-func renderAuthRelayed(app string, language string) string {
-	return prompts.RenderAgentAuthRelayed(prompts.AgentAuthRelayed{Language: language, App: app})
-}

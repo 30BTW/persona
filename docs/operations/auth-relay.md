@@ -20,7 +20,7 @@ Off unless the user installs such an extension, grants it the `auth_relay` permi
 ## Flow
 
 1. An Agent's turn stops; the triage ([agent-work.md](../assistant/agent-work.md)) decides it is `blocked · user` and gives an authorization link (`link`).
-2. Where cards are switched on and the session is not muted, the manager asks the extensions whether one names the link (`assistant/agents_auth_relay.go`, `extmgr/auth_relay.go`): `https`, no user info or port, one of an enabled `auth_relay` contribution's hosts and paths. None does: nothing more happens.
+2. Where cards are switched on and the session is not muted, the manager asks the extensions whether one names the link (`assistant/authrelay/agents_auth_relay.go`, `extmgr/auth_relay.go`): `https`, no user info or port, one of an enabled `auth_relay` contribution's hosts and paths. None does: nothing more happens.
 3. Where the link came from; if any check fails, nothing more happens (the reason is logged):
    - the machine is one of the user's own computers that this manager connects, not one a member hub brought (`not_own_machine`, no extra line on the card);
    - the session is known there (`unknown_session`, no extra line);
