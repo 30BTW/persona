@@ -156,3 +156,15 @@ test('talk mode suppresses a resting dictation choice even when a chooser is alr
   p.openAttachmentChooser({ source: 4 });
   assert.ok(!p.chooserItems.some(choice => choice.key === dictation));
 });
+
+test('composer choices forward both typed resources and plain labels to accessibility', () => {
+  for (const title of ['Camera', { id: 17, type: 10003, params: ['app.string.camera'] }]) {
+    const calls = [];
+    new ComposerChoice({}, 'camera', title).applyNormalAttribute({
+      accessibilityGroup: value => calls.push(['group', value]),
+      accessibilityText: value => calls.push(['label', value])
+    });
+    assert.deepEqual(calls, [['group', true], ['label', title]]);
+    assert.equal(calls[1][1], title);
+  }
+});

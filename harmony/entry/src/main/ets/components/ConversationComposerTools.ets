@@ -18,7 +18,9 @@ export class ComposerChoice implements AttributeModifier<ListItemAttribute> {
   }
   applyNormalAttribute(node: ListItemAttribute): void {
     node.accessibilityGroup(true);
-    node.accessibilityText(this.title);
+    // API 26 resolves the string and Resource accessibility overloads separately.
+    if (typeof this.title === 'string') node.accessibilityText(this.title);
+    else node.accessibilityText(this.title);
   }
 }
 
@@ -100,14 +102,14 @@ export function composerAttachmentChoices(session: ComposerOverlaySession, surfa
 
 @ComponentV2
 export struct ComposerAttachmentLauncher {
-  @Require @Param size: number;
+  @Require @Param actionSize: number;
   @Require @Param label: string;
-  @Param enabled: boolean = true;
+  @Param launcherEnabled: boolean = true;
   @Param bindLongPress: boolean = false;
   @Param attachmentShown: boolean = false;
   @Param actionsShown: boolean = false;
-  @Param attachmentOptions?: MenuOptions;
-  @Param actionsOptions?: ContextMenuOptions;
+  @Param attachmentOptions: MenuOptions | undefined = undefined;
+  @Param actionsOptions: ContextMenuOptions | undefined = undefined;
   @Event onOpen: (event: ClickEvent) => void = () => {};
   @Event onLongPress: () => void = () => {};
   @BuilderParam glyph: () => void;
@@ -116,17 +118,17 @@ export struct ComposerAttachmentLauncher {
   build() {
     if (this.bindLongPress) {
       Button({ type: ButtonType.Circle }) { this.glyph() }
-        .attributeModifier(ButtonStyles.quiet).width(this.size).height(this.size).padding(0)
-        .responseRegion(ButtonStyles.touchRegion(this.size)).accessibilityText(this.label)
-        .enabled(this.enabled).onClick(this.onOpen).id('chat.attach')
+        .attributeModifier(ButtonStyles.quiet).width(this.actionSize).height(this.actionSize).padding(0)
+        .responseRegion(ButtonStyles.touchRegion(this.actionSize)).accessibilityText(this.label)
+        .enabled(this.launcherEnabled).onClick(this.onOpen).id('chat.attach')
         .bindMenu(this.attachmentShown, this.menu, this.attachmentOptions)
         .parallelGesture(LongPressGesture().onAction(() => this.onLongPress()))
         .bindContextMenu(this.actionsShown, this.menu, this.actionsOptions)
     } else {
       Button({ type: ButtonType.Circle }) { this.glyph() }
-        .attributeModifier(ButtonStyles.quiet).width(this.size).height(this.size).padding(0)
-        .responseRegion(ButtonStyles.touchRegion(this.size)).accessibilityText(this.label)
-        .enabled(this.enabled).onClick(this.onOpen).id('chat.attach')
+        .attributeModifier(ButtonStyles.quiet).width(this.actionSize).height(this.actionSize).padding(0)
+        .responseRegion(ButtonStyles.touchRegion(this.actionSize)).accessibilityText(this.label)
+        .enabled(this.launcherEnabled).onClick(this.onOpen).id('chat.attach')
         .bindMenu(this.attachmentShown, this.menu, this.attachmentOptions)
     }
   }
@@ -135,7 +137,7 @@ export struct ComposerAttachmentLauncher {
 @ComponentV2
 export struct ComposerPinnedTools {
   @Require @Param ordered: string[];
-  @Require @Param size: number;
+  @Require @Param actionSize: number;
   @Require @Param ink: ResourceColor;
   @Param modelAvailable: boolean = false;
   @Param expandAvailable: boolean = false;
@@ -168,8 +170,8 @@ export struct ComposerPinnedTools {
   @Builder shortcut(id: string, label: string, symbol: Resource) {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph(symbol).fontSize(Tokens.symbolFont).fontColor([this.ink])
-    }.attributeModifier(ButtonStyles.quiet).width(this.size).height(this.size).padding(0)
-      .responseRegion(ButtonStyles.touchRegion(this.size))
+    }.attributeModifier(ButtonStyles.quiet).width(this.actionSize).height(this.actionSize).padding(0)
+      .responseRegion(ButtonStyles.touchRegion(this.actionSize))
       .enabled(id === 'core/composer.attach-local' ? this.attachmentsEnabled : this.referencesEnabled)
       .accessibilityText(tr(label)).bindTips(tr(label)).id('chat.composer.tool.' + id)
       .onClick((event: ClickEvent) => this.onPick(id, event))
@@ -204,7 +206,7 @@ export struct ComposerAttachmentChoiceList {
   @Require @Param choices: ComposerChoice[];
   @Require @Param widthVp: number;
   @Require @Param heightVp: number;
-  @Event enabled: (choice: ComposerChoice) => boolean = () => false;
+  @Event isChoiceEnabled: (choice: ComposerChoice) => boolean = () => false;
   @Event choose: (choice: ComposerChoice) => void = () => {};
   @Event onHeight: (choice: ComposerChoice, index: number, height: number) => void = () => {};
   @Local private environment: NativeEnvironment = nativeEnvironment;
@@ -222,7 +224,7 @@ export struct ComposerAttachmentChoiceList {
               .fontColor(Colors.ink).layoutWeight(1)
           }.constraintSize({ minHeight: Tokens.input }).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.gap, bottom: Tokens.gap }).width('100%')
             .onAreaChange((_old: Area, area: Area) => this.onHeight(choice, index, Number(area.height)))
-        }.enabled(this.enabled(choice)).onClick(() => this.choose(choice)).attributeModifier(choice)
+        }.enabled(this.isChoiceEnabled(choice)).onClick(() => this.choose(choice)).attributeModifier(choice)
           .id(composerChoiceID(choice))
       }, (choice: ComposerChoice) => choice.session.id + ':' + choice.key)
     }.width(this.widthVp).height(this.heightVp).scrollBar(BarState.Auto)
@@ -233,14 +235,14 @@ export struct ComposerAttachmentChoiceList {
 @ComponentV2
 export struct ComposerAttachmentChoicesMenu {
   @Require @Param choices: ComposerChoice[];
-  @Event enabled: (choice: ComposerChoice) => boolean = () => false;
+  @Event isChoiceEnabled: (choice: ComposerChoice) => boolean = () => false;
   @Event choose: (choice: ComposerChoice) => void = () => {};
 
   build() {
     Menu() {
       ForEach(this.choices, (choice: ComposerChoice) => {
         MenuItem({ content: choice.title, symbolStartIcon: choice.symbol ? new SymbolGlyphModifier(choice.symbol) : undefined })
-          .constraintSize({ minHeight: Tokens.touch }).enabled(this.enabled(choice)).onClick(() => this.choose(choice))
+          .constraintSize({ minHeight: Tokens.touch }).enabled(this.isChoiceEnabled(choice)).onClick(() => this.choose(choice))
           .id(composerChoiceID(choice))
       }, (choice: ComposerChoice) => choice.session.id + ':' + choice.key)
     }

@@ -46,7 +46,7 @@ export function ReplyTranslationMenuOptions(entry: ReplyTranslationEntry, readin
 export struct ConversationMessageFooter {
   @Require @Param messageID: string;
   @Require @Param actions: MessageActionChoice[];
-  @Param translation?: ReplyTranslationEntry;
+  @Param translation: ReplyTranslationEntry | undefined = undefined;
   @Param readingTranslation: boolean = false;
   @Param usageLabel: string = '';
   @Event onActivate: (id: string) => void = () => {};

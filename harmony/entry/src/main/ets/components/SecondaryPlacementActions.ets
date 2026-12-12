@@ -33,7 +33,8 @@ export struct SecondaryPinned {
             .constraintSize({ minHeight: Tokens.touch })
             .fontColor(item.danger ? Colors.danger : Colors.link)
             .enabled(item.enabled)
-            .onClick((event: ClickEvent) => { event.stopPropagation(); if (item.enabled) this.run(item); })
+            .onTouch((event: TouchEvent) => { event.stopPropagation(); })
+            .onClick(() => { if (item.enabled) this.run(item); })
         }, (item: SecondaryAction) => secondaryActionKey(item))
       }
     }

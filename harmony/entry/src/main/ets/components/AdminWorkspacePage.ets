@@ -575,7 +575,7 @@ export struct AdminWorkspacePage {
           .minFontScale(Tokens.typeMinScale('label'))
           .maxFontScale(Tokens.typeMaxScale('label'))
           .fontColor(Colors.link)
-          .maxLines(1)
+          .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
           .onClick(() => { Haptics.tap(); this.workspace.toggleCollapsedClients(); })
           .id(prefix + '.collapsed_toggle')
         if (this.workspace.showCollapsedClients) {
@@ -630,7 +630,7 @@ export struct AdminWorkspacePage {
           .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('label'))
           .maxFontScale(Tokens.typeMaxScale('label'))
-          .maxLines(1)
+          .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
           .onClick(() => { Haptics.tap(); this.workspace.dismissClientCompatConfirm(); })
           .id('admin.hub_update.compat_confirm.update_apps_first')
         if (!this.workspace.hubUpgradeDecision().hardBlocked && this.workspace.hubUpgradeDecision().requiresClientConfirmation) {
@@ -642,7 +642,7 @@ export struct AdminWorkspacePage {
             .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
-            .maxLines(1)
+            .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
             .enabled(this.writeAllowed() && !this.workspace.hubUpdateWorking())
             .onClick(() => { Haptics.tap(); this.proceedConfirmedHubUpdate(); })
             .id('admin.hub_update.compat_confirm.proceed')

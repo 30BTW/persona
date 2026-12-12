@@ -3688,7 +3688,7 @@ export struct AgentListPage {
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
             .fontColor(Colors.link)
-            .maxLines(1)
+            .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
             .onClick(() => { Haptics.tap(); this.showAppTooOldGuidance(); })
             .id('agents.hub_compat.guide')
         }

@@ -1261,10 +1261,14 @@ export class ClientModel {
     this.sidebarVisibilityError = '';
     this.navEditSequence++;
     try {
-      const response = await repo.call('/api/v1/navigation', 'PATCH', { op: omitted ? 'omit_page' : 'restore_page', page });
+      const edit: Record<string, Object> = {};
+      edit['op'] = omitted ? 'omit_page' : 'restore_page';
+      edit['page'] = page;
+      const response = await repo.call('/api/v1/navigation', 'PATCH', edit);
       if (!current()) return false;
       if (!Array.isArray(response['sidebar_omitted'])) throw new Error('sidebar_omitted');
-      const change: Record<string, Object> = { sidebar_omitted: response['sidebar_omitted'] };
+      const change: Record<string, Object> = {};
+      change['sidebar_omitted'] = response['sidebar_omitted'];
       const unchanged = (model: ClientModel): boolean => JSON.stringify(model.sidebarOmitted()) === JSON.stringify(previous);
       if (unchanged(this)) this.applyNavigationConfig(change);
       const parent = this.directoryParent;

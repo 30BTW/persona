@@ -21,9 +21,9 @@ import { LayoutMoveButtons } from './LayoutMoveButtons';
 
 type LayoutSection = ConversationPlacementSection | SecondaryPlacementSection | 'prompts';
 const secondaryGroups: SecondaryPlacementGroup[] = ['inbox', 'tasks', 'agents', 'terminal', 'files'];
-const groupLabels: Record<SecondaryPlacementGroup, string> = {
-  inbox: 'inbox', tasks: 'conversation_layout_tasks', agents: 'agents', terminal: 'terminal', files: 'files',
-};
+function groupLabel(group: SecondaryPlacementGroup): string {
+  return group === 'tasks' ? 'conversation_layout_tasks' : group;
+}
 
 @ComponentV2
 export struct ConversationLayoutSettings {
@@ -337,7 +337,7 @@ export struct ConversationLayoutSettings {
     Column({ space: Tokens.gap }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: Tokens.gap }) {
-          this.sectionHeading(groupLabels[group])
+          this.sectionHeading(groupLabel(group))
           Blank().layoutWeight(1)
           SymbolGlyph(this.expandedGroup === group ? Symbols.up : Symbols.down)
             .fontSize(Tokens.symbolFont).fontColor([Colors.secondary]).accessibilityLevel('no')
@@ -345,7 +345,7 @@ export struct ConversationLayoutSettings {
       }
       .attributeModifier(ButtonStyles.secondary)
       .width('100%').constraintSize({ minHeight: Tokens.touch })
-      .accessibilityText(tr(groupLabels[group]))
+      .accessibilityText(tr(groupLabel(group)))
       .accessibilityDescription(tr(this.expandedGroup === group ? 'agent_collapse' : 'agent_expand'))
       .onClick(() => { this.expandedGroup = this.expandedGroup === group ? undefined : group; })
       .id('settings.conversation-layout.group.' + group)
@@ -358,7 +358,7 @@ export struct ConversationLayoutSettings {
         Button(tr('conversation_layout_restore_group'))
           .attributeModifier(ButtonStyles.quiet)
           .enabled(this.canResetGroup(group))
-          .accessibilityText(tr(groupLabels[group]) + ' · ' + tr('conversation_layout_restore_group'))
+          .accessibilityText(tr(groupLabel(group)) + ' · ' + tr('conversation_layout_restore_group'))
           .onClick(() => {
             if (this.editorKey() === key && this.canResetGroup(group)) void this.model.resetSecondaryPlacements(this.formFactor, group);
           })

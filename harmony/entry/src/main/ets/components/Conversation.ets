@@ -1912,7 +1912,7 @@ export struct Conversation {
       SessionActionsChooserList({ model: this.model, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, widthVp: this.chooserLayout().width, maxHeightVp: this.chooserLayout().maximumHeight, onDismiss: (): void => { if (this.chooser.session) this.closeChooser(this.chooser.session); } })
     } else ComposerAttachmentChoiceList({
       choices: this.chooserItems, widthVp: this.chooserLayout().width, heightVp: this.chooserLayout().maximumHeight,
-      enabled: (choice: ComposerChoice) => this.itemEnabled(choice), choose: (choice: ComposerChoice) => this.chooseItem(choice),
+      isChoiceEnabled: (choice: ComposerChoice) => this.itemEnabled(choice), choose: (choice: ComposerChoice) => this.chooseItem(choice),
       onHeight: (choice: ComposerChoice, index: number, height: number) => this.recordChooserHeight(choice, index, height)
     })
   }
@@ -1920,7 +1920,7 @@ export struct Conversation {
     if (this.chooser.session?.kind === 'actions') {
       SessionActionsMenu({ model: this.model, reviewMenu: this.sessionReviewMenu, actionItems: this.actionItems, actionsRequest: this.actionsRequest })
     } else ComposerAttachmentChoicesMenu({ choices: this.chooserItems,
-      enabled: (choice: ComposerChoice) => this.itemEnabled(choice), choose: (choice: ComposerChoice) => this.chooseItem(choice) })
+      isChoiceEnabled: (choice: ComposerChoice) => this.itemEnabled(choice), choose: (choice: ComposerChoice) => this.chooseItem(choice) })
   }
   @Builder attachmentContent() {
     Column() {
@@ -6303,9 +6303,9 @@ export struct Conversation {
   }
   @Builder composerAttachmentLauncher() {
     ComposerAttachmentLauncher({
-      size: this.composerActionSize(),
+      actionSize: this.composerActionSize(),
       label: tr(this.composerPinned('core/composer.open-attachments') ? 'attach' : 'more'),
-      enabled: !this.sending && !this.attachments.busy && !this.model.draftLoading,
+      launcherEnabled: !this.sending && !this.attachments.busy && !this.model.draftLoading,
       bindLongPress: this.showContextMenu || !this.model.demo,
       attachmentShown: this.nativeChooser('attachments'), actionsShown: this.nativeChooser('actions'),
       attachmentOptions: this.attachmentMenuOptions(), actionsOptions: this.actionContextMenuOptions(),
@@ -6347,7 +6347,7 @@ export struct Conversation {
   }
   @Builder orderedComposerToolRow() {
     ComposerPinnedTools({
-      ordered: this.orderedComposerTools, size: this.composerActionSize(), ink: this.toolInk(), showExtraTools: !this.model.demo,
+      ordered: this.orderedComposerTools, actionSize: this.composerActionSize(), ink: this.toolInk(), showExtraTools: !this.model.demo,
       modelAvailable: this.composerModelAvailable(), expandAvailable: this.offersDraftEditor(), dictationAvailable: this.canShowDictation(),
       attachmentsEnabled: this.composerAvailable() && !this.sending && !this.attachments.busy && !this.model.draftLoading,
       referencesEnabled: this.composerAvailable() && this.model.connected && !this.sending && !this.model.draftLoading,
