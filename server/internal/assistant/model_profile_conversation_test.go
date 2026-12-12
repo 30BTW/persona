@@ -34,7 +34,7 @@ func TestConversationNewTier(t *testing.T) {
 		}
 	}
 	r := h.openConversation(`{"text":"Review this","tier":" review "}`)
-	if r.IsError || !strings.Contains(r.Content[0].Text, "cx · test-codex · high") {
+	if r.IsError || !strings.Contains(r.Content[0].Text, "cx · test-codex · high · fast") || strings.Count(r.Content[0].Text, "fast") != 1 {
 		t.Fatalf("start: %+v", r)
 	}
 	match := startedConvRe.FindStringSubmatch(r.Content[0].Text)
@@ -42,7 +42,7 @@ func TestConversationNewTier(t *testing.T) {
 		t.Fatalf("missing session ID in %q", r.Content[0].Text)
 	}
 	sent := h.f.lastSend(t)
-	if sent["launcher"] != codex.Launcher || sent["model"] != codex.Model || sent["effort"] != codex.Effort || sent["permission_mode"] == proto.ModePlan || sent["service_tier"] != nil {
+	if sent["launcher"] != codex.Launcher || sent["model"] != codex.Model || sent["effort"] != codex.Effort || sent["permission_mode"] == proto.ModePlan || sent["service_tier"] != "priority" {
 		t.Fatalf("first turn: %+v", sent)
 	}
 	// A new manager reads the pick from storage.

@@ -15,6 +15,7 @@
   "supervision_reviewer_required": "Choose a Claude Code or Codex supervisor before starting this task.",
   "started_on": "Running on {run}.",
   "pick_save_failed": "The model pick could not be saved for future turns: {error}",
+  "speed_not_applied": "The preset’s {speed} speed was not applied: only a new Codex conversation can start at a faster speed.",
   "pin_requested": "After its first turn, Persona will ask you to approve pinning this chat.",
   "pin_save_failed": "The request to pin this chat could not be saved.",
   "main_chat": "Main chat",

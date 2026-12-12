@@ -15,6 +15,7 @@
   "supervision_reviewer_required": "このタスクを始める前に、Claude Code または Codex の監督チャットを選んでください。",
   "started_on": "実行構成は {run} です。",
   "pick_save_failed": "次のターンで使うモデル設定を保存できませんでした：{error}",
+  "speed_not_applied": "プリセットの {speed} 速度は適用されていません。より速い速度で始められるのは、新しい Codex の会話だけです。",
   "pin_requested": "最初のターンが終わると、この会話を固定するかどうかを Persona が確認します。",
   "pin_save_failed": "この会話の固定リクエストを保存できませんでした。",
   "main_chat": "メインチャット",
