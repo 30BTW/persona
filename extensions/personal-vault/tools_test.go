@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/personal-vault/internal/store"
 	"github.com/nwverse/persona-extensions/extensions/personal-vault/internal/vault"
@@ -43,7 +45,7 @@ func TestVaultToolManifest(test *testing.T) {
 	points := spec.Contributes
 	prefix := strings.ReplaceAll(spec.ID, "-", "") + "_"
 	allowed := map[string][]string{
-		prefix + "lookup": {"catalog", "query", "record_id", "profile_id", "recipe", "fields"},
+		prefix + "lookup": {"catalog", "query", "expiring_within_days", "record_id", "profile_id", "recipe", "fields"},
 		prepareTool:       {"record_id", "template_id", "title", "fields"},
 		commitTool:        {"draft_id", "expected_version"},
 	}
@@ -74,7 +76,13 @@ func TestVaultToolManifest(test *testing.T) {
 
 func lookupHost(test *testing.T, dir, key string) *exttest.Host {
 	test.Helper()
-	return exttest.StartWith(test, manifest, exttest.Serve(test, program()), func(init *wire.InitializeParams) {
+	var run exttest.Run
+	if binary := os.Getenv("PERSONAL_VAULT_BIN"); binary != "" {
+		run = exttest.Program(test, binary)
+	} else {
+		run = exttest.Serve(test, program())
+	}
+	return exttest.StartWith(test, manifest, run, func(init *wire.InitializeParams) {
 		init.Extension.DataDir = dir
 		init.Secrets = map[string]string{"vault_key": key}
 	})
@@ -223,6 +231,144 @@ func TestLookupBlocksSecretsAndReverseProbes(test *testing.T) {
 	}
 }
 
+func TestLookupExpiryAlerts(test *testing.T) {
+	dir := test.TempDir()
+	owner, version := seedLookup(test, dir, testVaultKey)
+	host := lookupHost(test, dir, testVaultKey)
+	const request = `{"expiring_within_days":45}`
+	if got := lookupCall(test, host, request, ""); got != "[]" {
+		test.Fatalf("expected an empty list, got %q", got)
+	}
+	now := time.Now()
+	date := func(days int) string { return now.AddDate(0, 0, days).Format(time.DateOnly) }
+	for _, entry := range []struct {
+		id, kind string
+		days     int
+	}{
+		{"past", "Passport", -2}, {"soon", "Permit", 10}, {"edge", "Card", 45}, {"outside", "Visa", 46},
+		{"private-date", "Hidden", 4}, {"private-kind", "Classified", 5}, {"copy", "ID DOC-8765", 6},
+	} {
+		var err error
+		version, err = owner.Save(vault.ActorOwnerUI, version, vault.Change{Record: &vault.Record{
+			ID: entry.id, SubjectID: "self", TemplateID: "document", Title: "Private DOC-8765",
+			Fields: map[string]string{"doc_type": entry.kind, "expiry_date": date(entry.days), "doc_number": "DOC-8765", "holder_name": "Private holder"},
+		}})
+		if err != nil {
+			test.Fatal(err)
+		}
+	}
+	for _, change := range []vault.SensitivityChange{
+		{RecordID: "private-date", FieldKey: "expiry_date", Level: vault.L3},
+		{RecordID: "private-kind", FieldKey: "doc_type", Level: vault.L3},
+		{RecordID: "copy", FieldKey: "doc_number", Level: vault.L1, ConfirmedChatDisclosure: true},
+	} {
+		var err error
+		version, err = owner.SetSensitivity(vault.ActorOwnerUI, version, change)
+		if err != nil {
+			test.Fatal(err)
+		}
+	}
+	before := ciphertext(test, dir)
+	text := lookupCall(test, host, request, "")
+	for _, secret := range []string{"doc_number", "8765", "Private", "Classified", "private-date", "outside"} {
+		if strings.Contains(text, secret) {
+			test.Fatal("expiry lookup exposed a secret or an excluded document")
+		}
+	}
+	var alerts []vault.ExpiryAlert
+	if err := json.Unmarshal([]byte(text), &alerts); err != nil || len(alerts) != 5 {
+		test.Fatalf("expected five document alerts: %v", err)
+	}
+	for index, want := range []struct {
+		id, kind, status string
+		days             int
+	}{
+		{"past", "Passport", "expired", -2}, {"private-kind", "", "expiring_soon", 5},
+		{"copy", "", "expiring_soon", 6}, {"soon", "Permit", "expiring_soon", 10}, {"edge", "Card", "upcoming", 45},
+	} {
+		got := alerts[index]
+		if got.RecordID != want.id || got.TemplateID != "document" || got.DocType != want.kind || got.Status != want.status || got.DaysLeft != want.days || got.ExpiryDate != date(want.days) {
+			test.Errorf("incorrect alert for %s", want.id)
+		}
+	}
+	for _, days := range []int{1, 365} {
+		lookupCall(test, host, fmt.Sprintf(`{"expiring_within_days":%d}`, days), "")
+	}
+	for _, value := range []string{`null`, `true`, `"30"`, `0`, `-1`, `366`, `1.5`, `[]`, `{}`} {
+		lookupCall(test, host, `{"expiring_within_days":`+value+`}`, "invalid_params")
+	}
+	for _, other := range []string{`"catalog":true`, `"query":"work"`, `"record_id":"past"`, `"profile_id":"work"`, `"recipe":"phone_only"`, `"fields":["doc_number"]`, `"expiring_within_days":1`} {
+		lookupCall(test, host, `{"expiring_within_days":30,`+other+`}`, "invalid_params")
+	}
+	if !bytes.Equal(before, ciphertext(test, dir)) {
+		test.Fatal("expiry lookup changed the vault")
+	}
+}
+
+func TestLookupExtendedTemplatePolicy(test *testing.T) {
+	dir := test.TempDir()
+	owner, version := seedLookup(test, dir, testVaultKey)
+	for _, record := range []vault.Record{
+		{ID: "card", TemplateID: "bank_card", Fields: map[string]string{"account_alias": "Travel", "bank": "Pine Bank", "branch": "South", "holder_name": "Private", "card_number": "400000001234"}},
+		{ID: "id", TemplateID: "document", Fields: map[string]string{"doc_type": "Passport", "doc_number": "DOC-8765"}},
+		{ID: "health", TemplateID: "emergency_health", Fields: map[string]string{"blood_type": "AB-", "allergies": "Peanuts", "medical_notes": "Classified", "emergency_contact_name": "Private", "emergency_relation": "Parent", "emergency_contact_phone": "00022224444"}},
+	} {
+		record.SubjectID, record.Title = "self", record.TemplateID
+		var err error
+		version, err = owner.Save(vault.ActorOwnerUI, version, vault.Change{Record: &record})
+		if err != nil {
+			test.Fatal(err)
+		}
+	}
+	slots := map[string]vault.Binding{}
+	for _, field := range []string{"account_alias", "bank", "branch", "holder_name", "card_number"} {
+		slots[field] = vault.Binding{RecordID: "card", FieldKey: field}
+	}
+	version, err := owner.Save(vault.ActorOwnerUI, version, vault.Change{Profile: &vault.Profile{ID: "pay", Title: "Travel", Slots: slots}})
+	if err != nil {
+		test.Fatal(err)
+	}
+	host := lookupHost(test, dir, testVaultKey)
+	match := lookupCall(test, host, `{"query":"Travel"}`, "")
+	if !strings.Contains(match, `"profile_id":"pay"`) || !strings.Contains(match, `"record_id":"card"`) || strings.Contains(match, "1234") {
+		test.Fatal("expected masked card and profile hits")
+	}
+	miss := lookupCall(test, host, `{"query":"absent"}`, "")
+	for _, probe := range []string{"1234", "****1234", "400000001234", "8765", "DOC-8765", "Peanuts", "Classified", "AB-"} {
+		if lookupCall(test, host, fmt.Sprintf(`{"query":%q}`, probe), "") != miss {
+			test.Error("secret probe distinguishable from a miss")
+		}
+	}
+	for _, target := range []string{`"record_id":"card"`, `"profile_id":"pay"`} {
+		if lookupCall(test, host, `{`+target+`,"fields":["account_alias"]}`, "") != "Travel" {
+			test.Fatal("missing L1 alias")
+		}
+		for _, pick := range []string{`"fields":["card_number"]`, `"recipe":"bank_xfer"`, `"recipe":"bank_transfer"`} {
+			if strings.Contains(lookupCall(test, host, `{`+target+`,`+pick+`}`, "forbidden"), "1234") {
+				test.Fatal("L3 refusal exposed the card suffix")
+			}
+		}
+	}
+	lookupCall(test, host, `{"record_id":"id","fields":["doc_number"]}`, "forbidden")
+	for _, field := range []string{"blood_type", "allergies", "medical_notes"} {
+		lookupCall(test, host, fmt.Sprintf(`{"record_id":"health","fields":[%q]}`, field), "forbidden")
+	}
+	const bank = `{"profile_id":"pay","fields":["bank"]}`
+	for _, args := range []string{bank, `{"record_id":"health","recipe":"emerg_card"}`, `{"record_id":"health","recipe":"emergency_card"}`} {
+		text := lookupCall(test, host, args, "")
+		assertRedacted(test, text)
+		if !strings.Contains(text, "L2") || strings.Contains(text, "Pine Bank") || strings.Contains(text, "Private") || strings.Contains(text, "Parent") {
+			test.Fatal("unsafe L2 summary")
+		}
+	}
+	if _, err := owner.SetSensitivity(vault.ActorOwnerUI, version, vault.SensitivityChange{RecordID: "card", FieldKey: "bank", Level: vault.L1, ConfirmedChatDisclosure: true}); err != nil {
+		test.Fatal(err)
+	}
+	if lookupCall(test, host, bank, "") != "Pine Bank" {
+		test.Fatal("profile did not follow the owner's confirmed L1 override")
+	}
+}
+
 func TestLookupRejectsInjectionAndWrites(test *testing.T) {
 	dir, key := test.TempDir(), strings.Repeat("ab", 32)
 	seedLookup(test, dir, key)
@@ -293,7 +439,7 @@ func TestLookupFailsClosed(test *testing.T) {
 	}
 	checkLocked := func(host *exttest.Host, secret string) {
 		test.Helper()
-		for _, args := range []string{search, project} {
+		for _, args := range []string{search, project, `{"expiring_within_days":30}`} {
 			got := lookupCall(test, host, args, "not_ready")
 			if !strings.Contains(got, "个人资料库") || strings.Contains(got, dir) || strings.Contains(got, key) || strings.Contains(got, "Sample") || secret != "" && strings.Contains(got, secret) {
 				test.Fatalf("unsafe or unclear error: %q", got)
@@ -329,10 +475,121 @@ func TestLookupCatalogHasOnlyStaticDefinitions(test *testing.T) {
 		}
 	}
 	for _, recipe := range vault.Recipes() {
-		if !strings.Contains(got, recipe.ID) {
+		if !strings.Contains(got, recipe.ID) || !strings.Contains(got, recipe.CanonicalID()) {
 			test.Errorf("missing recipe %s", recipe.ID)
 		}
 	}
+}
+
+func assertToolLocked(test *testing.T, host *exttest.Host, method, name, args string) {
+	test.Helper()
+	params := map[string]any{"contribution": name, "args": json.RawMessage(args)}
+	if method == "do" {
+		params["request_id"] = "mt_locked"
+	}
+	var result json.RawMessage
+	var refusal *ext.Error
+	err := host.Call("mcp_tools."+method, params, &result)
+	if !errors.As(err, &refusal) || refusal.Code != "not_ready" || string(refusal.Data) != `{"reason":"locked"}` || result != nil {
+		test.Fatalf("%s %s: expected only a locked refusal, got %v", method, name, err)
+	}
+	assertRedacted(test, refusal.Message)
+	for _, part := range []string{"已锁定", "主导航「个人资料库」", "输入主密码解锁"} {
+		if !strings.Contains(refusal.Message, part) {
+			test.Fatalf("missing unlock guidance: %q", refusal.Message)
+		}
+	}
+}
+
+func TestToolPassphraseLifecycle(test *testing.T) {
+	const (
+		passphrase = "test-only-vault-passphrase"
+		create     = `{"template_id":"custom","title":"Travel","fields":{"category":"Trips","label_1":"Guest","value_1":"Synthetic Person"}}`
+		expiry     = `{"expiring_within_days":30}`
+	)
+	dir := test.TempDir()
+	var public, private, number, pending string
+	var sealed []byte
+	checkLocked := func(test *testing.T, host *exttest.Host) {
+		test.Helper()
+		for _, args := range []string{`{"catalog":true}`, `{"query":"Travel"}`, expiry, public, private, number, `{"profile_id":"work","recipe":"delivery_full"}`} {
+			assertToolLocked(test, host, "call", "personalvault_lookup", args)
+		}
+		assertLockedDrafts(test, host, pending)
+		if !bytes.Equal(sealed, ciphertext(test, dir)) {
+			test.Fatal("locked tools modified the vault")
+		}
+	}
+	checkReads := func(test *testing.T, host *exttest.Host) {
+		test.Helper()
+		if lookupCall(test, host, public, "") != "Trips" {
+			test.Fatal("missing L1 category")
+		}
+		masked := lookupCall(test, host, private, "")
+		assertRedacted(test, masked)
+		if !strings.Contains(masked, "L2") {
+			test.Fatal("missing L2 summary")
+		}
+		alerts := lookupCall(test, host, expiry, "")
+		if !strings.Contains(alerts, `"doc_type":"Passport"`) || !strings.Contains(alerts, `"status":"expiring_soon"`) || strings.Contains(alerts, "doc_number") || strings.Contains(alerts, "8765") {
+			test.Fatal("missing or unsafe expiry alert")
+		}
+		lookupCall(test, host, number, "forbidden")
+	}
+	test.Run("passwordless creation and manual lock", func(test *testing.T) {
+		host := lookupHost(test, dir, testVaultKey)
+		args, id := prepare(test, host, create, 0)
+		draftRPC(test, host, "describe", commitTool, args, "", "")
+		draftRPC(test, host, "do", commitTool, args, "mt_create", "")
+		public = fmt.Sprintf(`{"record_id":%q,"fields":["category"]}`, id)
+		private = fmt.Sprintf(`{"record_id":%q,"fields":["value_1"]}`, id)
+		page := &uiHarness{t: test, host: host, locale: "zh-Hans", viewer: testDeviceID}
+		page.render()
+		page.act("nav:record_new:document", nil)
+		_, detail := page.act("save_record", map[string]string{
+			"subject_id": "subj_self", "title": "Travel ID", "f_doc_type": "Passport", "f_doc_number": "DOC-8765",
+			"f_expiry_date": time.Now().AddDate(0, 0, 10).Format(time.DateOnly),
+		})
+		var state pageState
+		if err := json.Unmarshal([]byte(detail.State), &state); err != nil || state.ID == "" {
+			test.Fatal("document did not open after saving")
+		}
+		number = fmt.Sprintf(`{"record_id":%q,"fields":["doc_number"]}`, state.ID)
+		checkReads(test, host)
+		page.act("back:home", nil)
+		page.act("nav:security", nil)
+		_, enabled := page.act("enable_passphrase", map[string]string{
+			"new_passphrase": passphrase, "confirm_passphrase": passphrase, "ack_rotate": "true",
+		})
+		assertValidView(test, enabled, passphrase)
+		pending, _ = prepare(test, host, createArgs, 3)
+		draftRPC(test, host, "describe", commitTool, pending, "", "")
+		sealed = ciphertext(test, dir)
+		page.act("lock_now", nil)
+		checkLocked(test, host)
+		page.act("unlock", map[string]string{"passphrase": passphrase})
+		draftRPC(test, host, "do", commitTool, pending, "mt_stale", "invalid_params")
+		checkReads(test, host)
+	})
+	if test.Failed() {
+		return
+	}
+	test.Run("restart with old key and unlock on page", func(test *testing.T) {
+		host := lookupHost(test, dir, testVaultKey)
+		checkLocked(test, host)
+		page := &uiHarness{t: test, host: host, locale: "zh-Hans", viewer: testDeviceID}
+		if findAction(page.render(), "unlock") == nil {
+			test.Fatal("missing owner unlock action")
+		}
+		page.act("unlock", map[string]string{"passphrase": "wrong-passphrase"})
+		checkLocked(test, host)
+		_, home := page.act("unlock", map[string]string{"passphrase": passphrase})
+		assertValidView(test, home, passphrase, "DOC-8765", "Synthetic Person")
+		checkReads(test, host)
+		if !bytes.Equal(sealed, ciphertext(test, dir)) {
+			test.Fatal("restarting or unlocking changed the vault")
+		}
+	})
 }
 
 func TestAssistantLookupSkill(test *testing.T) {
