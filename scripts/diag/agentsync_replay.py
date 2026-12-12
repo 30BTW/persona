@@ -3,6 +3,7 @@
 (server/scripts/pushrec, docs/operations/testing.md "Push replay"): before the working-agent gap (a pull per transcript change, merged
 over the 300 ms plan) and after (a working agent's chat at most every AgentSync.workingGap, at once when not working).
 Prints counts only; the recording stays on the machine it was made on.
+A backwards timestamp stops the replay before any statistics are printed.
 
     python3 scripts/diag/agentsync_replay.py ~/push.jsonl
 """
@@ -72,10 +73,14 @@ def parse_record(line, number):
 def replay_events(path):
     """Yield transcript changes and transitions that could release a held pull."""
     rev, working = {}, {}
+    previous_time = None
     # Decode inside the row parser so a bad byte is reported at its physical line.
     with open(path, "rb") as recording:
         for number, line in enumerate(recording, 1):
             t, m = parse_record(line, number)
+            if previous_time is not None and t < previous_time:
+                raise SystemExit(f"invalid push recording at line {number}: timestamp moved backwards")
+            previous_time = t
             kind = m.get("type")
             if kind not in ("sessions", "revs"):
                 continue

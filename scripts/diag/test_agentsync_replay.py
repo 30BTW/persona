@@ -77,6 +77,18 @@ class AgentSyncReplayTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, "no transcript changes in the recording\n")
 
+    def test_backwards_timestamp_reports_the_recording_line_without_statistics(self):
+        result = self.replay((0, {"a": 1}), (2000, {"a": 2}), (1000, {"a": 3}))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "invalid push recording at line 3: timestamp moved backwards\n")
+
+    def test_separate_records_can_share_a_timestamp(self):
+        result = self.replay((0, {"a": 1}), (1000, {"a": 2}), (1000, {"a": 3}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 transcript changes", result.stdout)
+        self.assertIn("pulls 1 before, 1 after", result.stdout)
+
     def test_working_pacing_uses_state_and_accepts_legacy_status(self):
         for fields, working, after in (({"status": "idle", "state": "working"}, 3, 60),
                                        ({"status": "working", "state": "idle"}, 0, 90),
