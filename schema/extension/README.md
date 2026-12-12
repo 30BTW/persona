@@ -99,9 +99,9 @@ The View semantics both extensions and the assistant check (charts, tables, fiel
 Stage 1 of #5956 defined the contracts for **server-only TSX execution, native client rendering and WebSocket
 deltas**. Later stages add the immutable keyed-tree core, process page bridge and manager-owned lifecycle below.
 Runtime activation still requires independent sandbox, resource-isolation and egress verification. Existing
-process extensions and HTTP render/action/invalidation behavior remain compatible. The hub's UI version (9 since
-#9337) does not turn the stream on; generated client models and transport forwarding do not alone enable client or
-source-runtime support.
+process extensions and HTTP render/action/invalidation behavior remain compatible. The hub's UI version does not
+turn the stream on; generated client models and transport forwarding do not alone enable client or source-runtime
+support.
 
 ### Negotiation and messages
 
