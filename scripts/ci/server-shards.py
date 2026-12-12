@@ -2,6 +2,8 @@
 import argparse
 import concurrent.futures
 import collections
+import contextlib
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -69,6 +71,56 @@ def listing_timeout_seconds():
 # environment on every call so an override (and a test patch) takes effect without reloading the module.
 WARM_TIMEOUT_SECONDS = warm_timeout_seconds()
 LISTING_TIMEOUT_SECONDS = listing_timeout_seconds()
+
+# Lane-log phase markers are deliberately plain key=value lines so a memory sample can be aligned to the second:
+#   server-shards: phase=list-hub event=start utc=2026-12-08T12:00:00Z
+#   server-shards: phase=list-hub event=end utc=2026-12-08T12:01:00Z status=ok elapsed_s=60.123
+PHASE_UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def phase_event(phase, event, **fields):
+    timestamp = datetime.now(timezone.utc).strftime(PHASE_UTC_FORMAT)
+    suffix = "".join(f" {key}={value}" for key, value in fields.items())
+    print(f"server-shards: phase={phase} event={event} utc={timestamp}{suffix}", flush=True)
+
+
+@contextlib.contextmanager
+def phase_span(phase):
+    """Print start/end markers for one phase. The yielded dict lets a caller set status (for example timeout) while
+    an exception is still reported as error and re-raised."""
+    started = time.monotonic()
+    outcome = {"status": "ok"}
+    phase_event(phase, "start")
+    try:
+        yield outcome
+    except BaseException:
+        outcome["status"] = "error"
+        raise
+    finally:
+        phase_event(phase, "end", status=outcome["status"], elapsed_s=f"{time.monotonic() - started:.3f}")
+
+
+def listing_phase(package, group=None):
+    """Stable phase names used by the memory analysis: assistant groups are numbered 0..5, hub and voice have their
+    own names, and any other giant package gets a sanitized basename."""
+    if package == go_partitions.ASSISTANT_PACKAGE:
+        label = getattr(group, "label", group)
+        return f"list-assistant-group-{label}" if label is not None else "list-assistant"
+    if package == "./internal/hub":
+        return "list-hub"
+    if package == "./internal/modules/voice":
+        return "list-voice"
+    stem = package.rstrip("/").rsplit("/", 1)[-1] or "package"
+    return "list-" + re.sub(r"[^A-Za-z0-9_.-]+", "_", stem)
+
+
+def listing_order(packages):
+    """Assistant groups first, then hub and voice, then any other partitioned package. Listings run strictly one at
+    a time in this order so their compiler peaks cannot add together (the old ThreadPoolExecutor did exactly that
+    to assistant, hub and voice)."""
+    priority = {go_partitions.ASSISTANT_PACKAGE: 0, "./internal/hub": 1, "./internal/modules/voice": 2}
+    return sorted(packages, key=lambda package: priority.get(package, 3))
+
 
 # Timeout diagnostics keep only the last lines of a phase's output (the package being compiled or listed is usually
 # the last thing printed) and cap the total so a noisy build cannot flood the lane log. Output is redacted first:
@@ -344,10 +396,24 @@ def server_test_env(database_file):
     return [sys.executable, str(ROOT / "scripts/test/server_test_env.py"), "--database-file", database_file, "--"]
 
 
+def list_test_names(package, database_file, race=False, tags=()):
+    """List the test names of one package/build-tag configuration through server_test_env.py. The caller loops over
+    tag groups and uses these names for exact baseline subtraction and partitioning."""
+    flags = ("-race",) if race else ()
+    prefix = server_test_env(database_file)
+
+    def run_listing(command, cwd, env):
+        return capture_grouped(command, timeout=listing_timeout_seconds(), cwd=cwd, env=env,
+                               label=f"list tests of {package}")
+
+    return go_partitions.list_names(ROOT / "server", package, prefix=prefix, flags=flags,
+                                    extra_tags=tags, run_listing=run_listing)
+
+
 def list_patterns(package, database_file, race=False):
-    """List one partitioned package's tests through server_test_env.py so GOCACHE is warmed with the matching build
-    action ID before the shard fans out its partition workers. The listing runs through capture_grouped so a timeout
-    reaps the wrapper and its go/compile tree instead of killing only the direct child."""
+    """List one ordinary (non-tag-group) partitioned package's tests through server_test_env.py so GOCACHE is warmed
+    with the matching build action ID before the shard fans out its partition workers. The listing runs through
+    capture_grouped so a timeout reaps the wrapper and its go/compile tree instead of killing only the direct child."""
     flags = ("-race",) if race else ()
     prefix = server_test_env(database_file)
 
@@ -364,8 +430,8 @@ def warm_packages(packages, shard, database_file, race=False, timeout=None):
     cold-GOCACHE runs do not duplicate dependency builds or thrash parallel compilers across concurrent rest batches.
 
     Only the non-partitioned ("rest") packages belong here: the partitioned giant packages are compiled by the
-    concurrent list_patterns calls in run_main with the same wrapper and flags, so warming them here too compiled each
-    giant test binary twice in the same phase and could exhaust the warm budget before the shard's test segment.
+    serial listing calls in run_main with the same wrapper and flags, so warming them here too compiled each giant
+    test binary twice in the same phase and could exhaust the warm budget before the shard's test segment.
 
     The command runs in its own process group with combined output captured to a temporary file; on timeout
     run_grouped reaps the whole group (the wrapper forwards termination to its own go group, and this outer reap is
@@ -375,7 +441,9 @@ def warm_packages(packages, shard, database_file, race=False, timeout=None):
     """
     if timeout is None:
         timeout = warm_timeout_seconds()
-    workers = {"node": 1, "managers": 3, "other": 4, AFFECTED: 3}[shard]
+    # The managers warmup was measured at 5.5-6.9 GiB with three concurrent package compiles; two keeps the rest
+    # phase below the giant-package peak. This does not change the test-runner -p in go_test().
+    workers = {"node": 1, "managers": 2, "other": 4, AFFECTED: 3}[shard]
     race_flags = ["-race"] if race else []
     command = server_test_env(database_file) + [
         "go", "test", *race_flags, "-p", str(workers), "-list", "^$", *packages]
@@ -415,6 +483,22 @@ def rest_batches(packages):
     return [packages[i::REST_BATCHES] for i in range(REST_BATCHES)]
 
 
+def partition_commands(prefix, package, entry):
+    """The exact -run commands for one partitioned package. Ordinary packages have a list of patterns; tag-grouped
+    packages (assistant) have TagGroupPartitions, whose tags are merged with the caller's GOFLAGS -tags per group."""
+    entry = list(entry)
+    commands = []
+    if entry and all(isinstance(item, str) for item in entry):
+        for pattern in entry:
+            commands.append(prefix + ["-run", pattern, package])
+        return commands
+    for group in entry:
+        tag_flags = go_partitions.merge_tag_flags((), group.tags) if group.tags else []
+        for pattern in group.patterns:
+            commands.append(prefix + tag_flags + ["-run", pattern, package])
+    return commands
+
+
 # Outer ci_run bounds for scripts/ci/affected.sh, whose package set varies with the diff instead of being a fixed
 # shard. A small closure gets 900 s (still above the old fixed 600 s bound); a run that lists a partitioned giant,
 # warms a large rest set or runs the repository guard tests gets 1800 s, the managers shard's
@@ -447,8 +531,8 @@ def commands(packages, shard, database_file, partitions=None, race=False):
     """The go test processes a shard runs at once: one or more batches for its other packages, and one more per
     partition of each partitioned package it has (go_partitions: internal/node in the node shard, internal/assistant
     and internal/hub in the managers shard, internal/devices, internal/extmgr and internal/db in the other shard; the
-    same split as the release build). partitions maps such a package to its -run patterns. Each process keeps -p and
-    -timeout."""
+    same split as the release build). partitions maps such a package to its -run patterns or to tag-group partitions.
+    Each process keeps -p and -timeout; a tag-group process also gets its merged -tags value."""
     prefix = go_test(shard, database_file, race=race)
     rest, parts = go_partitions.split(packages)
     if not parts:
@@ -457,10 +541,13 @@ def commands(packages, shard, database_file, partitions=None, race=False):
     for package in parts:
         if not partitions.get(package):
             raise ValueError(f"{package} needs its partitions")
-    return [prefix + batch for batch in rest_batches(rest)] + [
-        prefix + ["-run", pattern, package]
-        for package in parts for pattern in partitions[package]
-    ]
+    runs = [prefix + batch for batch in rest_batches(rest)]
+    for package in parts:
+        package_runs = partition_commands(prefix, package, partitions[package])
+        if not package_runs:
+            raise ValueError(f"{package} produced no runnable partitions; refusing to skip its tests")
+        runs.extend(package_runs)
+    return runs
 
 
 class Results:
@@ -661,22 +748,47 @@ def run_main():
     if not packages and args.shard != AFFECTED:
         parser.error(f"No packages in server shard {args.shard}")
     rest, listed = go_partitions.split(packages)
+    assistant_groups = None
+    if go_partitions.ASSISTANT_PACKAGE in listed:
+        try:
+            assistant_groups = go_partitions.assistant_tag_group_specs()
+        except (OSError, ValueError) as error:
+            print(f"Server shard {args.shard}: invalid assistant shard-group configuration: {error}; "
+                  "refusing to fall back to a full-package compile.", file=sys.stderr, flush=True)
+            return 2
     if len(rest) >= REST_BATCH_MIN:
-        # Warm only the non-partitioned packages. The partitioned giants are compiled by the concurrent listings
-        # below with the same wrapper and flags; warming them here too was a second, contention-heavy compile of the
-        # same test binaries that the old 600s warm budget could not cover for the managers shard.
-        warm_status = warm_packages(rest, args.shard, args.database_file, race=args.race)
-        if warm_status == GROUP_TIMEOUT_EXIT:
-            print(f"Server shard {args.shard}: package warming timed out and its process group was reaped; "
-                  "stopping before the shard workers.", file=sys.stderr, flush=True)
-            return GROUP_TIMEOUT_EXIT
+        # Warm only the non-partitioned packages. The partitioned giants are compiled one group at a time by the
+        # listings below with the same wrapper and flags; warming them here too was a second, contention-heavy
+        # compile of the same test binaries that the old 600s warm budget could not cover for the managers shard.
+        with phase_span("warm") as phase:
+            warm_status = warm_packages(rest, args.shard, args.database_file, race=args.race)
+            if warm_status == GROUP_TIMEOUT_EXIT:
+                phase["status"] = "timeout"
+                print(f"Server shard {args.shard}: package warming timed out and its process group was reaped; "
+                      "stopping before the shard workers.", file=sys.stderr, flush=True)
+                return GROUP_TIMEOUT_EXIT
+    else:
+        phase_event("warm", "skip", packages=len(rest))
     try:
-        # Listing compiles each partitioned package's tests; after a change most of them compile from scratch, so they
-        # are listed at once rather than one after another (an affected run reaching five of them: 161 s in turn, 113 s
-        # at once, on a busy CI machine).
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(listed), 1)) as pool:
-            patterns = list(pool.map(lambda package: list_patterns(package, args.database_file, race=args.race), listed))
-        partitions = dict(zip(listed, patterns))
+        # Listing compiles each partitioned package's tests. Keep these compilations strictly serial and order
+        # assistant's groups before hub/voice: running them concurrently added assistant's 7-9 GiB peak to hub and
+        # voice compiles. Wall time is higher, but the compile peak is bounded by one group at a time.
+        partitions = {}
+        for package in listing_order(listed):
+            if package == go_partitions.ASSISTANT_PACKAGE:
+                listings = []
+                for label, tags in assistant_groups:
+                    with phase_span(listing_phase(package, label)):
+                        test_names = list_test_names(package, args.database_file, race=args.race, tags=tags)
+                    listings.append((label, tags, test_names))
+                groups = go_partitions.partition_tag_listings(package, listings, race=args.race)
+                for group in groups:
+                    print(f"server-shards: {package} group={group.label} tags={','.join(group.tags)} "
+                          f"tests={len(group.test_names)} partitions={len(group.patterns)}", flush=True)
+                partitions[package] = groups
+            else:
+                with phase_span(listing_phase(package)):
+                    partitions[package] = list_patterns(package, args.database_file, race=args.race)
     except subprocess.TimeoutExpired as error:
         # capture_grouped already reaped the timed-out listing's whole group; fail the shard instead of tracing back.
         package = _listing_package(error.cmd)
@@ -694,12 +806,19 @@ def run_main():
         print(f"Server shard {args.shard}: could not list the tests of a partitioned package "
               f"(go test -list exit {error.returncode}); its build errors are printed above.", flush=True)
         return error.returncode or 1
+    except ValueError as error:
+        # Missing/duplicate clusters, a baseline mismatch or an impossible partition budget: fail closed. Never
+        # catch this and continue with a default full-package listing.
+        print(f"Server shard {args.shard}: refusing an unsafe tag-group partition: {error}",
+              file=sys.stderr, flush=True)
+        return 2
     if args.shard == AFFECTED:
         runs = affected_commands(packages, args.database_file, partitions, args.guards, race=args.race)
     else:
         runs = commands(packages, args.shard, args.database_file, partitions, race=args.race)
     results = Results()
-    status = run_commands(runs, results, max_procs=args.max_procs)
+    with phase_span("run-tests"):
+        status = run_commands(runs, results, max_procs=args.max_procs)
     print("\n".join(results.report(args.shard, len(packages), len(runs), status)))
     return status
 
