@@ -362,7 +362,7 @@ an admin scope and a custom app of the same enterprise, none of which a user's s
 `sender_id` stays unnamed.
 
 The sender-name backfill runs in rounds, one after each sync run until it is done. A round has its own budget
-(`larkSyncNamesBudget`, 90 seconds, apart from the run's) and starts only after the run's messages are committed, so it
+(`namesBudget`, 90 seconds, apart from the run's) and starts only after the run's messages are committed, so it
 never holds up message sync. Every lookup is paced at five requests a second, so a backlog of external senders (one
 `contact/v3` call each) and a few large groups (up to 500 member pages each) can need more than one round. When the
 budget runs out, the round stops and saves how far it got in the `sender_names:progress` cursor: each large group's

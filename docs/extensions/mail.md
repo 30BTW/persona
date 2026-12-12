@@ -1,7 +1,7 @@
 # Mail
 
 `server/internal/modules/mail` (a feature module: `persona_without_mail` builds the manager without it; `docs/architecture/core-and-modules.md` "Provider seams"): lets both Claude and the App send and receive the user's email. It uses standard IMAP + SMTP with no third-party relay service.
-Gmail uses "Sign In with Google" (OAuth2 + XOAUTH2) and additionally supports searching with Gmail search syntax (`X-GM-RAW`). Credentials are encrypted and stored in the hub's `dataDir` (default `~/.persona`).
+Gmail uses "Sign In with Google" (OAuth2 + XOAUTH2) and additionally supports searching with Gmail search syntax (`X-GM-RAW`). Credentials are encrypted with the manager's `secret.key` (AES-GCM) and stored in the Postgres `mail_accounts` table; only the key stays on disk, in the manager's own directory, and a legacy `mail_accounts.json` found in the data directory is imported once and renamed. See "Credential storage" below.
 
 ## Capabilities
 

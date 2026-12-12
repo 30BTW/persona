@@ -71,7 +71,7 @@ owner turns everything on in one place and the switch can never disagree with Re
 
 - The details show it as the choice is: on while `meeting_transcription_extension` is `volc/volc` (`volcDetail`, asking the assistant
   over `meeting.transcription_choice`).
-- Saving the settings takes it out before they are stored (`volcConfigWrite`). When it differs from the choice: on makes `volc/volc`
+- Saving the settings takes it out before they are stored (`volcConfigDraft`). When it differs from the choice: on makes `volc/volc`
   the choice (pinned to the installation, as `PUT /api/v1/assistant` does) and new meetings default to **On the hub**
   (`meeting_transcription_default: hub`); off returns a choice of `volc/volc` to the built-in one (`""`) and new meetings to the phone,
   and leaves any other choice alone. A save that changes only the switch stores nothing and restarts nothing.
