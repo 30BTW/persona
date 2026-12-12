@@ -18,7 +18,9 @@ vi.hoisted(() => {
 });
 import { t } from "../i18n";
 import { filterAgentList, resetAgentListFilters } from "../lib/agent-list-filters";
-import { connect, getState, patchAssistant, refresh, reset, upsertSession } from "../lib/store";
+import { connect, getState, refresh, refreshTodos, reset, upsertSession } from "../lib/store";
+import type { TodoBoardProjection } from "../lib/todo-board-wire";
+import { todoID } from "../lib/ids-wire";
 import type { Todo } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
 import { Icon, type IconName } from "../ui/icons";
@@ -135,17 +137,24 @@ afterEach(() => {
 });
 
 describe("按待办 before the todos have loaded", () => {
-  it("loads the v2 sidebar chunk only when the Lab and By to-do are both active", async () => {
-    vi.stubGlobal("fetch", hub(() => json({ todos: [todo] })));
+  // Since #30569 the hub's board picks the v2 layout, not the todos_v2 Lab flag (a hub may stop sending the flag).
+  it("loads the v2 sidebar chunk only when GET /todos carries a board and By to-do is active", async () => {
+    let board: TodoBoardProjection | undefined;
+    vi.stubGlobal("fetch", hub(() => json({ todos: [todo], board })));
     await refresh();
-    Object.assign(getState(), { assistant: { machine_id: "mac", conversations: [], todos_v2: false } });
+    Object.assign(getState(), { assistant: { machine_id: "mac", conversations: [] } });
     await render();
     expect(await checked()).toBe("按待办");
     expect(v2TreeLoaded).not.toHaveBeenCalled();
 
     await choose("按机器");
     expect(await checked()).toBe("按机器");
-    await act(async () => patchAssistant({ todos_v2: true }));
+    board = {
+      status_groups: [], direction_groups: [],
+      sidebar_tree: [{ todo_id: todoID("td1"), section: "in_progress", item_type: "task", folded_count: 0, needs_you_count: 0, active_count: 1 }],
+      counts: { can_wait: 0, todo: 0, cancelled: 0, needs_you: 0, in_progress: 1, pending_review: 0, waiting: 0, someday: 0, done: 0, open_total: 1 },
+    };
+    await act(async () => refreshTodos());
     await flush();
     expect(v2TreeLoaded).not.toHaveBeenCalled();
 
