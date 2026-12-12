@@ -38,7 +38,7 @@ from wiregen.ts import gen_ts, ts_calls  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_DIR = ROOT / "schema" / "extension"
-SCHEMA_FILES = ["manifest.schema.json", "protocol.schema.json", "view.schema.json", "messaging.schema.json", "workspace.schema.json",
+SCHEMA_FILES = ["manifest.schema.json", "protocol.schema.json", "view.schema.json", "messaging.schema.json", "workspace.schema.json", "workspace_data.schema.json",
                 "connector.schema.json", "channel.schema.json", "kb.schema.json", "todos.schema.json", "leaders.schema.json", "models.schema.json", "model_channel.schema.json", "assistant.schema.json", "assistant_data.schema.json", "machines.schema.json", "browser.schema.json", "device_relay.schema.json", "storage.schema.json", "stream.schema.json", "transcription.schema.json", "repository.schema.json", "memory.schema.json", "offload.schema.json", "cloud.schema.json", "code_intelligence.schema.json", "routine.schema.json", "schedule.schema.json", "inbox_scope.schema.json", "mcp_tools.schema.json", "style.schema.json"]
 
 GO_OUT = ROOT / "sdk/go/wire/wire_gen.go"
@@ -80,7 +80,7 @@ def outputs(defs: dict[str, Def]) -> dict[Path, str]:
     # Apple stream reduction validates original JSON before projecting permissive legacy native models.
     # Keep validation constraints generated from the same schemas as the wire types.
     schema_docs = {f: json.loads((SCHEMA_DIR / f).read_text())
-                   for f in ("stream.schema.json", "view.schema.json", "protocol.schema.json")}
+                   for f in ("stream.schema.json", "view.schema.json", "protocol.schema.json", "workspace.schema.json")}
     schema_json = json.dumps(schema_docs, ensure_ascii=True, separators=(",", ":"))
     swift_schemas = '\npublic nonisolated enum ExtensionWireSchemas {\n    public static let json = ###"' + schema_json + '"###\n}\n'
     out = {GO_OUT: gofmt(gen_go(defs, calls)), SWIFT_OUT: gen_swift(apps) + swift_schemas, KOTLIN_OUT: gen_kotlin(apps)}

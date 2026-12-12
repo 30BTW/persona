@@ -15,12 +15,13 @@ import (
 )
 
 const (
-	ItemsMost  = 300
-	StringMost = 2000
-	StateMost  = 16 << 10
-	SeriesMost = 4
-	PointsMost = 120
-	StatsMost  = 6
+	ItemsMost             = 300
+	StringMost            = 2000
+	StateMost             = 16 << 10
+	WorkspaceEnvelopeMost = 32 << 10
+	SeriesMost            = 4
+	PointsMost            = 120
+	StatsMost             = 6
 	// The code a view carries (code texts and diff lines, UI version 4) is at most CodeMost bytes, and a diff at most
 	// DiffLinesMost lines: an extension pages the rest (code's load, diff's collapsed and load).
 	CodeMost      = 4 << 20

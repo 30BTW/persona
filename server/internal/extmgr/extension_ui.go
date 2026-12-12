@@ -246,7 +246,8 @@ type uiRequest struct {
 		Platform string `json:"platform,omitempty"`
 		Size     string `json:"size,omitempty"`
 		// UIVersion is the UI version the app draws: 1 (the first eight items) when it says nothing.
-		UIVersion int `json:"ui_version,omitempty"`
+		UIVersion                 int      `json:"ui_version,omitempty"`
+		ConversationPresentations []string `json:"conversation_presentations,omitempty"`
 		// Unsupported lists component types this client cannot render even within UIVersion (e.g. ["scene"]).
 		Unsupported []string `json:"unsupported,omitempty"`
 		// Assistant is the name the app shows for the assistant (its "Ask {name}…"), sent only to the manager's own
@@ -299,6 +300,12 @@ func (h *Manager) uiParams(item extension.UIItem, slot extension.UISlot, in uiRe
 	c := in.Context
 	out := extension.UIParams{Contribution: item.ID, State: in.State, Placement: item.Placement, Size: slot.Size,
 		UIVersion: min(max(c.UIVersion, 1), extension.UIVersion)}
+	for _, name := range c.ConversationPresentations {
+		presentation := wire.WorkspacePresentation(name)
+		if presentation.Valid() && !slices.Contains(out.ConversationPresentations, presentation) {
+			out.ConversationPresentations = append(out.ConversationPresentations, presentation)
+		}
+	}
 	if c.Size == extension.SizeCompact || c.Size == extension.SizeFull {
 		out.Size = c.Size
 	}
@@ -517,8 +524,9 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 			res.View = &v
 			return res, nil
 		}
-		if err := json.Unmarshal(out, &res); err != nil {
-			return res, err
+		res, err = h.decodeUIActionResult(id, item.ID, out)
+		if err != nil {
+			return extension.ActionResult{}, err
 		}
 		if res.View != nil {
 			if err := fit(res.View); err != nil {
@@ -539,6 +547,9 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		}
 		if params.UIVersion < 3 {
 			res.Push, res.Pop = nil, false // an older app knows neither: it draws the view it got, or draws again
+		}
+		if len(params.ConversationPresentations) == 0 {
+			res.Conversation = nil
 		}
 		if err := checkOpenURL(id, p.Manifest, item, in.Context.Item, res.OpenURL); err != nil {
 			return extension.ActionResult{}, err

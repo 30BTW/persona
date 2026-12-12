@@ -50,6 +50,9 @@ type Manifest struct {
 	Node             *NodeRuntime `json:"node,omitempty"`
 	ActivationEvents []string     `json:"activation_events,omitempty"`
 	Contributes      *Contributes `json:"contributes,omitempty"`
+	// Extension-local scopes for conversation intents. IDs must be unique; UI and quick prompt references must belong to
+	// this installation.
+	ConversationScopes []ConversationScope `json:"conversation_scopes,omitempty"`
 	// Contributions ("<point>/<id>") that start switched off: at install, and at an upgrade the ones the version before
 	// did not have (docs "Contribution switches"). Not a connector or a channel bound to one (their switch is the
 	// connector's). Hubs before it refuse the manifest.
@@ -1874,17 +1877,20 @@ type UIParams struct {
 	Values       map[string]string `json:"values,omitempty"`
 	// ui.action only, to an extension granted assistant.entries.write: a one-use token, good for 30 seconds, that lets
 	// the write this action makes (assistant.entries.write / withdraw) be stored as the owner's own.
-	OwnerUIToken   string         `json:"owner_ui_token,omitempty"`
-	Placement      string         `json:"placement"`
-	Size           string         `json:"size"`
-	UIVersion      int            `json:"ui_version"`
-	TZ             string         `json:"tz,omitempty"`
-	Locale         string         `json:"locale,omitempty"`
-	Platform       string         `json:"platform,omitempty"`
-	ViewerDeviceID ViewerDeviceID `json:"viewer_device_id,omitempty"`
-	Machine        *UIMachine     `json:"machine,omitempty"`
-	Launcher       *UILauncher    `json:"launcher,omitempty"`
-	Item           *UIInboxItem   `json:"item,omitempty"`
+	OwnerUIToken string `json:"owner_ui_token,omitempty"`
+	Placement    string `json:"placement"`
+	Size         string `json:"size"`
+	UIVersion    int    `json:"ui_version"`
+	// Recognized host presentations for scoped conversation intents, independent of ui_version. If absent, keep the
+	// existing workflow.
+	ConversationPresentations []WorkspacePresentation `json:"conversation_presentations,omitempty"`
+	TZ                        string                  `json:"tz,omitempty"`
+	Locale                    string                  `json:"locale,omitempty"`
+	Platform                  string                  `json:"platform,omitempty"`
+	ViewerDeviceID            ViewerDeviceID          `json:"viewer_device_id,omitempty"`
+	Machine                   *UIMachine              `json:"machine,omitempty"`
+	Launcher                  *UILauncher             `json:"launcher,omitempty"`
+	Item                      *UIInboxItem            `json:"item,omitempty"`
 }
 
 // UIImageParams: ui.image's parameters (UI version 6): the hub asks the extension for a picture it drew as a ref, for
@@ -1957,6 +1963,9 @@ type UIContext struct {
 	Locale    string `json:"locale,omitempty"`
 	Platform  string `json:"platform,omitempty"`
 	UIVersion int    `json:"ui_version,omitempty"`
+	// Explicit opt-in to scoped conversations. The host ignores unknown presentation names. No known value means
+	// unsupported.
+	ConversationPresentations []string `json:"conversation_presentations,omitempty"`
 	// Component types this client cannot draw even within ui_version (such as ["scene"] while rendering v12 "map"). The
 	// hub downgrades each listed type in place.
 	Unsupported []string `json:"unsupported,omitempty"`
@@ -4155,12 +4164,13 @@ func (v Stat) MarshalJSON() ([]byte, error) {
 	return json.Marshal(fields)
 }
 
-// ActionResult: what ui.action answers: a new view, a short message, an https link to open, a page to push or to pop
-// (UI version 3), or nothing (draw again).
+// ActionResult: what ui.action answers: a view, a short message, navigation, a scoped conversation intent or nothing
+// (draw again).
 type ActionResult struct {
-	View    *View  `json:"view,omitempty"`
-	Toast   string `json:"toast,omitempty"`
-	OpenURL string `json:"open_url,omitempty"`
+	View         *View               `json:"view,omitempty"`
+	Toast        string              `json:"toast,omitempty"`
+	Conversation *ConversationIntent `json:"conversation,omitempty"`
+	OpenURL      string              `json:"open_url,omitempty"`
 	// Then open this page on top (after a submit: list, detail, edit).
 	Push *Push `json:"push,omitempty"`
 	// Then go back a page; the page below is drawn again.
@@ -5218,18 +5228,6 @@ type WorkspaceContextRef string
 // String returns the ID as it is on the wire.
 func (v WorkspaceContextRef) String() string { return string(v) }
 
-// WorkspaceRequestID: host-issued idempotency key. Retry only the same approved change with the same key.
-type WorkspaceRequestID string
-
-// String returns the ID as it is on the wire.
-func (v WorkspaceRequestID) String() string { return string(v) }
-
-// WorkspaceEntryID: an entry within the target object only, never a path or an object selector.
-type WorkspaceEntryID string
-
-// String returns the ID as it is on the wire.
-func (v WorkspaceEntryID) String() string { return string(v) }
-
 // WorkspaceOperation is a closed set of values.
 // A value this side does not know keeps its raw string and is not Valid.
 type WorkspaceOperation string
@@ -5290,8 +5288,20 @@ type ConversationIntent struct {
 	ObjectRef    WorkspaceObjectRef    `json:"object_ref"`
 	ContextRef   WorkspaceContextRef   `json:"context_ref,omitempty"`
 	PromptID     WorkspacePromptID     `json:"prompt_id,omitempty"`
-	Presentation WorkspacePresentation `json:"presentation"`
+	Presentation WorkspacePresentation `json:"presentation,omitempty"`
 }
+
+// WorkspaceRequestID: host-issued idempotency key. Retry only the same approved change with the same key.
+type WorkspaceRequestID string
+
+// String returns the ID as it is on the wire.
+func (v WorkspaceRequestID) String() string { return string(v) }
+
+// WorkspaceEntryID: an entry within the target object only, never a path or an object selector.
+type WorkspaceEntryID string
+
+// String returns the ID as it is on the wire.
+func (v WorkspaceEntryID) String() string { return string(v) }
 
 // WorkspaceSourceLabel is a label.
 // It is free text, not a closed set of values.
@@ -10488,11 +10498,12 @@ type UIStreamClientEnvelope struct {
 // view/items updates through snapshots/deltas. Manager validates push ownership and credential-free HTTPS (or its own
 // permitted native URL).
 type UIStreamActionResult struct {
-	Toast   string             `json:"toast,omitempty"`
-	OpenURL string             `json:"open_url,omitempty"`
-	Push    *UIStreamPush      `json:"push,omitempty"`
-	Pop     bool               `json:"pop,omitempty"`
-	Lines   *UIStreamFileLines `json:"lines,omitempty"`
+	Toast        string              `json:"toast,omitempty"`
+	Conversation *ConversationIntent `json:"conversation,omitempty"`
+	OpenURL      string              `json:"open_url,omitempty"`
+	Push         *UIStreamPush       `json:"push,omitempty"`
+	Pop          bool                `json:"pop,omitempty"`
+	Lines        *UIStreamFileLines  `json:"lines,omitempty"`
 }
 
 // UIStreamPush: extension-owned native Push only: no assistant page or arbitrary target. State is additionally

@@ -4,8 +4,10 @@ import snapshotTrace from "../../../schema/extension/examples/UIStreamSnapshot.k
 import deltaTrace from "../../../schema/extension/examples/UIStreamDelta.operations.json?raw";
 import expectedTrace from "../../../schema/extension/examples/UIStreamSnapshot.after-operations.json?raw";
 import emptyNative from "../../../schema/extension/examples/UIStreamSnapshot.required-empty.json?raw";
+import conversationReceipt from "../../../schema/extension/examples/UIStreamServerEnvelope.conversation.json?raw";
+import forbiddenSend from "../../../schema/extension/examples/invalid/UIStreamServerEnvelope.conversation-send.json?raw";
 import {
-  ExtensionUIStreamPages, ExtensionUIStreamSession, reduceUIStream, streamPageKey, STREAM_LIMITS,
+  decodeStreamEnvelope, ExtensionUIStreamPages, ExtensionUIStreamSession, reduceUIStream, streamPageKey, STREAM_LIMITS,
   type StreamPageOptions,
 } from "./extension-ui-stream";
 import type { ButtonComponent, Component, UIStreamDelta, UIStreamRequest, UIStreamSnapshot } from "./extension-wire";
@@ -68,6 +70,10 @@ describe("native stream atomic reducer", () => {
     const current = start();
     expect(reduceUIStream(current, "snapshot", input)).toMatchObject({ snapshot: current, recover: true });
     expect(reduceUIStream(current, "delta", input)).toMatchObject({ snapshot: current, recover: true });
+  });
+  it("resolves the shared workspace schema when decoding a conversation receipt", () => {
+    expect(decodeStreamEnvelope(conversationReceipt)).toEqual(JSON.parse(conversationReceipt));
+    expect(() => decodeStreamEnvelope(forbiddenSend)).toThrow();
   });
   it("consumes the shared snapshot → operations → expected trace without changing fixtures", () => {
     const before = reduceUIStream(null, "snapshot", snapshotTrace);

@@ -65,6 +65,11 @@ data class ExtensionManifest(
     @SerialName("activation_events") val activationEvents: List<String>? = null,
     val contributes: ExtensionContributes? = null,
     /**
+     * Extension-local scopes for conversation intents. IDs must be unique; UI and quick prompt references must belong
+     * to this installation.
+     */
+    @SerialName("conversation_scopes") val conversationScopes: List<ExtensionConversationScope>? = null,
+    /**
      * Contributions ("<point>/<id>") that start switched off: at install, and at an upgrade the ones the version
      * before did not have (docs "Contribution switches"). Not a connector or a channel bound to one (their switch is
      * the connector's). Hubs before it refuse the manifest.
@@ -2704,6 +2709,11 @@ data class ExtensionUIParams(
     val placement: String = "",
     val size: String = "",
     @SerialName("ui_version") val uiVersion: Int = 0,
+    /**
+     * Recognized host presentations for scoped conversation intents, independent of ui_version. If absent, keep the
+     * existing workflow.
+     */
+    @SerialName("conversation_presentations") val conversationPresentations: List<ExtensionWorkspacePresentation>? = null,
     val tz: String? = null,
     val locale: String? = null,
     val platform: String? = null,
@@ -2802,6 +2812,11 @@ data class ExtensionUIContext(
     val locale: String? = null,
     val platform: String? = null,
     @SerialName("ui_version") val uiVersion: Int? = null,
+    /**
+     * Explicit opt-in to scoped conversations. The host ignores unknown presentation names. No known value means
+     * unsupported.
+     */
+    @SerialName("conversation_presentations") val conversationPresentations: List<String>? = null,
     /**
      * Component types this client cannot draw even within ui_version (such as ["scene"] while rendering v12 "map").
      * The hub downgrades each listed type in place.
@@ -5876,13 +5891,13 @@ data class ExtensionStat(
 )
 
 /**
- * What ui.action answers: a new view, a short message, an https link to open, a page to push or to pop (UI version
- * 3), or nothing (draw again).
+ * What ui.action answers: a view, a short message, navigation, a scoped conversation intent or nothing (draw again).
  */
 @Serializable
 data class ExtensionActionResult(
     val view: ExtensionView? = null,
     val toast: String? = null,
+    val conversation: ExtensionConversationIntent? = null,
     @SerialName("open_url") val openUrl: String? = null,
     /**
      * Then open this page on top (after a submit: list, detail, edit).
@@ -7374,6 +7389,160 @@ data class ExtensionMessagingError(
 )
 
 /**
+ * ConversationScopeID: an ID. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionConversationScopeID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * WorkspaceUIID: an ID. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionWorkspaceUIID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * WorkspacePromptID: an ID. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionWorkspacePromptID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A stable opaque lookup key within the installation and scope. Never encode private content, names or credentials.
+ * Possession is not authorization. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionWorkspaceObjectRef(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * An expiring, immutable focus for one interaction on this object. Never a conversation key, instruction or
+ * credential. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionWorkspaceContextRef(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * WorkspaceOperation: a closed set of values. A value this app does not know decodes to Unknown with the raw value,
+ * and encodes back as it came.
+ */
+@Serializable(with = ExtensionWorkspaceOperationSerializer::class)
+sealed interface ExtensionWorkspaceOperation {
+    val raw: String
+
+    data object Read : ExtensionWorkspaceOperation { override val raw: String = "read" }
+    data object ProposeUpdate : ExtensionWorkspaceOperation { override val raw: String = "propose_update" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionWorkspaceOperation
+
+    companion object {
+        val ALL: List<ExtensionWorkspaceOperation> = listOf(ExtensionWorkspaceOperation.Read, ExtensionWorkspaceOperation.ProposeUpdate)
+
+        fun of(raw: String): ExtensionWorkspaceOperation = when (raw) {
+            "read" -> ExtensionWorkspaceOperation.Read
+            "propose_update" -> ExtensionWorkspaceOperation.ProposeUpdate
+            else -> ExtensionWorkspaceOperation.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionWorkspaceOperationSerializer : KSerializer<ExtensionWorkspaceOperation> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionWorkspaceOperation", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionWorkspaceOperation {
+        val raw = decoder.decodeString()
+        val value = ExtensionWorkspaceOperation.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionWorkspaceOperation) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * WorkspacePresentation: a closed set of values. A value this app does not know decodes to Unknown with the raw
+ * value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionWorkspacePresentationSerializer::class)
+sealed interface ExtensionWorkspacePresentation {
+    val raw: String
+
+    data object Adaptive : ExtensionWorkspacePresentation { override val raw: String = "adaptive" }
+    data object Panel : ExtensionWorkspacePresentation { override val raw: String = "panel" }
+    data object Sheet : ExtensionWorkspacePresentation { override val raw: String = "sheet" }
+    data object Page : ExtensionWorkspacePresentation { override val raw: String = "page" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionWorkspacePresentation
+
+    companion object {
+        val ALL: List<ExtensionWorkspacePresentation> = listOf(ExtensionWorkspacePresentation.Adaptive, ExtensionWorkspacePresentation.Panel, ExtensionWorkspacePresentation.Sheet, ExtensionWorkspacePresentation.Page)
+
+        fun of(raw: String): ExtensionWorkspacePresentation = when (raw) {
+            "adaptive" -> ExtensionWorkspacePresentation.Adaptive
+            "panel" -> ExtensionWorkspacePresentation.Panel
+            "sheet" -> ExtensionWorkspacePresentation.Sheet
+            "page" -> ExtensionWorkspacePresentation.Page
+            else -> ExtensionWorkspacePresentation.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionWorkspacePresentationSerializer : KSerializer<ExtensionWorkspacePresentation> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionWorkspacePresentation", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionWorkspacePresentation {
+        val raw = decoder.decodeString()
+        val value = ExtensionWorkspacePresentation.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionWorkspacePresentation) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * An extension-local object type, its enabled UI contributions, optional quick prompts and maximum capabilities. The
+ * host may permit less.
+ */
+@Serializable
+data class ExtensionConversationScope(
+    val id: ExtensionConversationScopeID = ExtensionConversationScopeID(""),
+    val ui: List<ExtensionWorkspaceUIID> = emptyList(),
+    val prompts: List<ExtensionWorkspacePromptID>? = null,
+    val operations: List<ExtensionWorkspaceOperation> = emptyList(),
+)
+
+/**
+ * Ask the host to open an object. The host chooses presentation. A quick prompt suggests an editable draft, never a
+ * send.
+ */
+@Serializable
+data class ExtensionConversationIntent(
+    val scope: ExtensionConversationScopeID = ExtensionConversationScopeID(""),
+    @SerialName("object_ref") val objectRef: ExtensionWorkspaceObjectRef = ExtensionWorkspaceObjectRef(""),
+    @SerialName("context_ref") val contextRef: ExtensionWorkspaceContextRef? = null,
+    @SerialName("prompt_id") val promptId: ExtensionWorkspacePromptID? = null,
+    val presentation: ExtensionWorkspacePresentation? = null,
+)
+
+/**
  * Bounded JSON scalar, not executable content. Strings at most 4096 code points; finite numbers in the JSON-safe
  * range.
  */
@@ -8340,6 +8509,7 @@ object ExtensionUIStreamClientEnvelopeSerializer : KSerializer<ExtensionUIStream
 @Serializable(with = ExtensionUIStreamActionResultSerializer::class)
 data class ExtensionUIStreamActionResult(
     val toast: String? = null,
+    val conversation: ExtensionConversationIntent? = null,
     @SerialName("open_url") val openUrl: String? = null,
     val push: ExtensionUIStreamPush? = null,
     val pop: Boolean? = null,
@@ -8349,6 +8519,7 @@ data class ExtensionUIStreamActionResult(
 @Serializable
 private data class ExtensionUIStreamActionResultKnown(
     val toast: String? = null,
+    val conversation: ExtensionConversationIntent? = null,
     @SerialName("open_url") val openUrl: String? = null,
     val push: ExtensionUIStreamPush? = null,
     val pop: Boolean? = null,
@@ -8357,7 +8528,7 @@ private data class ExtensionUIStreamActionResultKnown(
 
 object ExtensionUIStreamActionResultSerializer : KSerializer<ExtensionUIStreamActionResult> {
     private val known = ExtensionUIStreamActionResultKnown.serializer()
-    private val keys = setOf<String>("toast", "open_url", "push", "pop", "lines")
+    private val keys = setOf<String>("toast", "conversation", "open_url", "push", "pop", "lines")
     override val descriptor: SerialDescriptor = known.descriptor
 
     override fun deserialize(decoder: Decoder): ExtensionUIStreamActionResult {
@@ -8367,6 +8538,7 @@ object ExtensionUIStreamActionResultSerializer : KSerializer<ExtensionUIStreamAc
         val fields = input.json.decodeFromJsonElement(known, obj)
         return ExtensionUIStreamActionResult(
             toast = fields.toast,
+            conversation = fields.conversation,
             openUrl = fields.openUrl,
             push = fields.push,
             pop = fields.pop,
@@ -8378,6 +8550,7 @@ object ExtensionUIStreamActionResultSerializer : KSerializer<ExtensionUIStreamAc
         val output = encoder as? JsonEncoder ?: throw SerializationException("ExtensionUIStreamActionResult needs JSON")
         val fields = ExtensionUIStreamActionResultKnown(
             toast = value.toast,
+            conversation = value.conversation,
             openUrl = value.openUrl,
             push = value.push,
             pop = value.pop,

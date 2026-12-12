@@ -219,6 +219,9 @@ func (h *Manager) pageLegacy(ctx context.Context, p *extension.Extension, hp *hu
 	if params.UIVersion < 5 {
 		delete(result, "lines")
 	}
+	if len(params.ConversationPresentations) == 0 {
+		delete(result, "conversation")
+	}
 	result["view"] = fitted
 	rawResult, _ := json.Marshal(result)
 	if in.nativeResult != nil {

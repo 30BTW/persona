@@ -105,9 +105,10 @@ func pageCall(t *testing.T, h *Manager, who extwire.UIPrincipal, request wire.UI
 	}
 	return h.uiStream(t.Context(), extwire.UIStreamCall{Who: who, Envelope: raw})
 }
-func pageOpenTest(t *testing.T, h *Manager, who extwire.UIPrincipal) *uistream.Tree {
+func pageOpenTest(t *testing.T, h *Manager, who extwire.UIPrincipal, presentations ...string) *uistream.Tree {
 	t.Helper()
 	req := wire.UIStreamRequest{Request: "open", Protocol: 1, RequestID: "open-" + randomHex(8), Extension: "example-page", Contribution: "home", Context: &wire.UIContext{UIVersion: 6, Platform: "web", Stream: &wire.UIStreamCapability{Protocol: 1, Components: []string{"text", "button", "row", "code"}}}}
+	req.Context.ConversationPresentations = presentations
 	raw, err := pageCall(t, h, who, req)
 	if err != nil {
 		t.Fatal(err)

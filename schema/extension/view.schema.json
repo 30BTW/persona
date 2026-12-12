@@ -1440,11 +1440,16 @@
       "required": ["label", "value"]
     },
     "ActionResult": {
-      "description": "What ui.action answers: a new view, a short message, an https link to open, a page to push or to pop (UI version 3), or nothing (draw again).",
+      "description": "What ui.action answers: a view, a short message, navigation, a scoped conversation intent or nothing (draw again).",
       "type": "object",
+      "not": {
+        "required": ["conversation"],
+        "anyOf": [{"required": ["open_url"]}, {"required": ["push"]}, {"required": ["pop"]}]
+      },
       "properties": {
         "view": {"$ref": "#/$defs/View"},
         "toast": {"type": "string"},
+        "conversation": {"$ref": "workspace.schema.json#/$defs/ConversationIntent"},
         "open_url": {"type": "string"},
         "push": {"$ref": "#/$defs/Push", "x-since": 3, "description": "Then open this page on top (after a submit: list, detail, edit)."},
         "pop": {"type": "boolean", "x-since": 3, "description": "Then go back a page; the page below is drawn again."},

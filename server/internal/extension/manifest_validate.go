@@ -48,6 +48,14 @@ func (m *Manifest) Validate() error {
 	if err := m.Clients.check(wire.Platforms); err != nil {
 		bad("clients: %v", err)
 	}
+	for index, declaration := range m.ConversationScopes {
+		if _, err := m.conversationScope(declaration); err != nil {
+			bad("conversation_scopes[%d]: %v", index, err)
+		}
+		if slices.ContainsFunc(m.ConversationScopes[:index], func(earlier wire.ConversationScope) bool { return earlier.ID == declaration.ID }) {
+			bad("conversation_scopes: %q twice", declaration.ID)
+		}
+	}
 	if m.Engines.Persona != "" {
 		if _, err := ParseRange(m.Engines.Persona); err != nil {
 			bad("engines.persona: %v", err)

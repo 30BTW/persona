@@ -33,6 +33,11 @@ export interface Manifest {
   activation_events?: ActivationEvent[];
   contributes?: Contributes;
   /**
+   * Extension-local scopes for conversation intents. IDs must be unique; UI and quick prompt references must belong
+   * to this installation.
+   */
+  conversation_scopes?: ConversationScope[];
+  /**
    * Contributions ("<point>/<id>") that start switched off: at install, and at an upgrade the ones the version before
    * did not have (docs "Contribution switches"). Not a connector or a channel bound to one (their switch is the
    * connector's). Hubs before it refuse the manifest.
@@ -1907,6 +1912,11 @@ export interface UIParams {
   placement: Placement;
   size: Size;
   ui_version: number;
+  /**
+   * Recognized host presentations for scoped conversation intents, independent of ui_version. If absent, keep the
+   * existing workflow.
+   */
+  conversation_presentations?: WorkspacePresentation[];
   tz?: string;
   locale?: string;
   platform?: Platform;
@@ -1995,6 +2005,11 @@ export interface UIContext {
   locale?: string;
   platform?: Platform;
   ui_version?: number;
+  /**
+   * Explicit opt-in to scoped conversations. The host ignores unknown presentation names. No known value means
+   * unsupported.
+   */
+  conversation_presentations?: string[];
   /**
    * Component types this client cannot draw even within ui_version (such as ["scene"] while rendering v12 "map"). The
    * hub downgrades each listed type in place.
@@ -4200,12 +4215,12 @@ export interface Stat {
 }
 
 /**
- * What ui.action answers: a new view, a short message, an https link to open, a page to push or to pop (UI version
- * 3), or nothing (draw again).
+ * What ui.action answers: a view, a short message, navigation, a scoped conversation intent or nothing (draw again).
  */
 export interface ActionResult {
   view?: View;
   toast?: string;
+  conversation?: ConversationIntent;
   open_url?: string;
   /** Then open this page on top (after a submit: list, detail, edit). */
   push?: Push;
@@ -5272,6 +5287,112 @@ export interface MessagingError {
 }
 
 /**
+ * An ID: ConversationScopeID.
+ */
+export type ConversationScopeID = string & { readonly __brand: "ConversationScopeID" };
+/** A ConversationScopeID from its raw string. */
+export function conversationScopeID(raw: string): ConversationScopeID {
+  return raw as ConversationScopeID;
+}
+
+/**
+ * An ID: WorkspaceUIID.
+ */
+export type WorkspaceUIID = string & { readonly __brand: "WorkspaceUIID" };
+/** A WorkspaceUIID from its raw string. */
+export function workspaceUIID(raw: string): WorkspaceUIID {
+  return raw as WorkspaceUIID;
+}
+
+/**
+ * An ID: WorkspacePromptID.
+ */
+export type WorkspacePromptID = string & { readonly __brand: "WorkspacePromptID" };
+/** A WorkspacePromptID from its raw string. */
+export function workspacePromptID(raw: string): WorkspacePromptID {
+  return raw as WorkspacePromptID;
+}
+
+/**
+ * A stable opaque lookup key within the installation and scope. Never encode private content, names or credentials.
+ * Possession is not authorization.
+ */
+export type WorkspaceObjectRef = string & { readonly __brand: "WorkspaceObjectRef" };
+/** A WorkspaceObjectRef from its raw string. */
+export function workspaceObjectRef(raw: string): WorkspaceObjectRef {
+  return raw as WorkspaceObjectRef;
+}
+
+/**
+ * An expiring, immutable focus for one interaction on this object. Never a conversation key, instruction or
+ * credential.
+ */
+export type WorkspaceContextRef = string & { readonly __brand: "WorkspaceContextRef" };
+/** A WorkspaceContextRef from its raw string. */
+export function workspaceContextRef(raw: string): WorkspaceContextRef {
+  return raw as WorkspaceContextRef;
+}
+
+export type WorkspaceOperation = "read" | "propose_update";
+export const WORKSPACE_OPERATIONS: readonly WorkspaceOperation[] = ["read", "propose_update"];
+
+/** A WorkspaceOperation this app does not know, kept as it came. */
+export interface UnknownWorkspaceOperation {
+  unknown: string;
+}
+
+/** A raw WorkspaceOperation: one this app knows, or UnknownWorkspaceOperation with the raw value. */
+export function parseWorkspaceOperation(raw: string): WorkspaceOperation | UnknownWorkspaceOperation {
+  const known = WORKSPACE_OPERATIONS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownWorkspaceOperation = { unknown: raw };
+  return unknown;
+}
+
+export type WorkspacePresentation = "adaptive" | "panel" | "sheet" | "page";
+export const WORKSPACE_PRESENTATIONS: readonly WorkspacePresentation[] = ["adaptive", "panel", "sheet", "page"];
+
+/** A WorkspacePresentation this app does not know, kept as it came. */
+export interface UnknownWorkspacePresentation {
+  unknown: string;
+}
+
+/** A raw WorkspacePresentation: one this app knows, or UnknownWorkspacePresentation with the raw value. */
+export function parseWorkspacePresentation(raw: string): WorkspacePresentation | UnknownWorkspacePresentation {
+  const known = WORKSPACE_PRESENTATIONS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownWorkspacePresentation = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * An extension-local object type, its enabled UI contributions, optional quick prompts and maximum capabilities. The
+ * host may permit less.
+ */
+export interface ConversationScope {
+  id: ConversationScopeID;
+  ui: WorkspaceUIID[];
+  prompts?: WorkspacePromptID[];
+  operations: WorkspaceOperation[];
+}
+
+/**
+ * Ask the host to open an object. The host chooses presentation. A quick prompt suggests an editable draft, never a
+ * send.
+ */
+export interface ConversationIntent {
+  scope: ConversationScopeID;
+  object_ref: WorkspaceObjectRef;
+  context_ref?: WorkspaceContextRef;
+  prompt_id?: WorkspacePromptID;
+  presentation?: WorkspacePresentation;
+}
+
+/**
  * Bounded JSON scalar, not executable content. Strings at most 4096 code points; finite numbers in the JSON-safe
  * range.
  */
@@ -5493,6 +5614,7 @@ export type UIStreamClientEnvelope = {
  */
 export interface UIStreamActionResult {
   toast?: string;
+  conversation?: ConversationIntent;
   open_url?: string;
   push?: UIStreamPush;
   pop?: boolean;

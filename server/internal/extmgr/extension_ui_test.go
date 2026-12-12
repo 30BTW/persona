@@ -45,6 +45,10 @@ func serveUIExtensionForTest() {
 		var c extension.UIParams
 		_ = json.Unmarshal(params, &c)
 		switch {
+		case method == "action" && p.Action == "discuss":
+			return map[string]any{"toast": fmt.Sprint(c.ConversationPresentations), "conversation": json.RawMessage(c.State)}, nil
+		case method == "action" && p.Action == "navigate":
+			return json.RawMessage(c.State), nil
 		case method == "action" && p.Action == "where":
 			return map[string]any{"toast": fmt.Sprintf("%s/%s %s", c.Contribution, c.Platform, c.State)}, nil
 		case method == "action" && p.Action == "save":

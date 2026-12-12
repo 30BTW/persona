@@ -196,6 +196,10 @@
         "placement": {"$ref": "view.schema.json#/$defs/Placement"},
         "size": {"$ref": "view.schema.json#/$defs/Size"},
         "ui_version": {"type": "integer"},
+        "conversation_presentations": {
+          "description": "Recognized host presentations for scoped conversation intents, independent of ui_version. If absent, keep the existing workflow.",
+          "type": "array", "uniqueItems": true, "items": {"$ref": "workspace.schema.json#/$defs/WorkspacePresentation"}
+        },
         "tz": {"type": "string"},
         "locale": {"type": "string"},
         "platform": {"$ref": "view.schema.json#/$defs/Platform"},
@@ -289,6 +293,10 @@
         "locale": {"type": "string"},
         "platform": {"$ref": "view.schema.json#/$defs/Platform"},
         "ui_version": {"type": "integer"},
+        "conversation_presentations": {
+          "description": "Explicit opt-in to scoped conversations. The host ignores unknown presentation names. No known value means unsupported.",
+          "type": "array", "maxItems": 16, "items": {"type": "string", "maxLength": 64}
+        },
         "unsupported": {
           "type": "array",
           "maxItems": 32,

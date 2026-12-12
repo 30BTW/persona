@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- A new UI action result needs more than generated types. Both SDK dispatchers decide whether an empty action
+  should render again before applying legacy navigation. Test an intent-only response there, and check the original
+  JSON on both HTTP and native receipts before a typed decoder can discard forbidden fields (#30425).
+
 - A module switch that removes a connector must join its workers even if the connector preference already canceled
   them (#28871). The registry keeps those workers joinable after cancellation. Apply the saved switch and token source
   before starting a new connector, and leave an extension holding the same id in place.

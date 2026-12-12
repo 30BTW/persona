@@ -3,6 +3,7 @@
 import streamSchema from "../../../schema/extension/stream.schema.json?raw";
 import viewSchema from "../../../schema/extension/view.schema.json?raw";
 import protocolSchema from "../../../schema/extension/protocol.schema.json?raw";
+import workspaceSchema from "../../../schema/extension/workspace.schema.json?raw";
 import type {
   Action, Component, Section, Tile, UIContext, UIStreamDelta, UIStreamEvent,
   UIStreamEventRequest, UIStreamOperation, UIStreamRequest, UIStreamSnapshot, UIStreamValue, View,
@@ -46,7 +47,7 @@ export function decodeStreamEnvelope(input: unknown) {
 // extension JavaScript. Discriminator dispatch avoids scanning all native variants for every item.
 type Schema = Record<string, unknown>;
 const defs = new Map<string, Schema>();
-for (const source of [streamSchema, viewSchema, protocolSchema]) {
+for (const source of [streamSchema, viewSchema, protocolSchema, workspaceSchema]) {
   const parsed = JSON.parse(source) as { $defs: Record<string, Schema> };
   for (const [name, schema] of Object.entries(parsed.$defs)) defs.set(name, schema);
 }

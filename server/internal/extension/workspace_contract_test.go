@@ -86,6 +86,63 @@ func TestWorkspaceScope(t *testing.T) {
 	}
 }
 
+func TestManifestConversationScopes(t *testing.T) {
+	raw := string(readExample(t, "../../../schema/extension/examples/Manifest.checklist.json"))
+	manifest, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packaged, err := Parse(workspaceJSON(t, manifest))
+	if err != nil || len(packaged.ConversationScopes) != 1 || packaged.ConversationScopes[0].ID != "checklist" {
+		t.Fatalf("packaged declaration: %v", err)
+	}
+	prefix, _, _ := strings.Cut(raw, `"conversation_scopes":`)
+	for _, replacement := range []string{
+		`null`, `[]`,
+		`[{"id":"checklist","ui":["lists"],"operations":["read"]},{"id":"checklist","ui":["lists"],"operations":["propose_update"]}]`,
+		`[{"id":"checklist","ui":["foreign"],"operations":["read"]}]`,
+		`[{"id":"checklist","ui":["lists"],"prompts":["foreign"],"operations":["read"]}]`,
+		`[{"id":"checklist","ui":["lists"],"prompts":[],"operations":["read"]}]`,
+		`[{"id":"checklist","ui":["lists"],"operations":["write"]}]`,
+		`[{"id":"checklist","ui":["lists"],"operations":["read"],"tools":[]}]`,
+		`[{"id":"other","id":"checklist","ui":["lists"],"operations":["read"]}]`,
+	} {
+		if _, err := Parse([]byte(prefix + `"conversation_scopes":` + replacement + `}`)); err == nil {
+			t.Errorf("accepted %s", replacement)
+		}
+	}
+}
+
+func TestWorkspaceActionRequiresEffectiveDeclaration(t *testing.T) {
+	manifest, err := Parse(readExample(t, "../../../schema/extension/examples/Manifest.checklist.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := &Extension{Record: Record{Enabled: true}, Manifest: manifest}
+	const minimal = `{"scope":"checklist","object_ref":"obj_7f2a"}`
+	raw := []byte(`{"conversation":` + minimal + `}`)
+	if intent, err := installed.ParseConversationAction("lists", raw); err != nil || intent.Presentation != "" {
+		t.Fatalf("host chooses presentation: %+v, %v", intent, err)
+	}
+	for _, invalid := range []string{
+		`{"conversation":` + minimal + `,"conversation":` + minimal + `}`,
+		`{"Conversation":` + minimal + `}`,
+		`{"conversation":` + minimal + `,"Open_URL":"https://example.com/"}`,
+		`{"conversation":` + minimal + `,"pop":false}`,
+		`{"conversation":` + minimal + `,"Push":{}}`,
+	} {
+		if _, err := installed.ParseConversationAction("lists", []byte(invalid)); err == nil {
+			t.Errorf("accepted ambiguous result: %s", invalid)
+		}
+	}
+	for _, disabled := range []string{"ui/lists", "prompts/review-list"} {
+		installed.Manifest = manifest.Without([]string{disabled})
+		if _, err := installed.ParseConversationAction("lists", raw); err == nil {
+			t.Errorf("accepted disabled %s", disabled)
+		}
+	}
+}
+
 func TestWorkspaceIntent(t *testing.T) {
 	scope := checklistScope(t)
 	for _, presentation := range []string{"adaptive", "sheet", "panel", "page"} {

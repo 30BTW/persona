@@ -9,17 +9,36 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/uistream"
 )
 
+func (h *Manager) decodeUIActionResult(id, origin string, raw json.RawMessage) (extension.ActionResult, error) {
+	var result struct {
+		wire.ActionResult
+		Conversation json.RawMessage `json:"conversation"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return extension.ActionResult{}, err
+	}
+	if result.Conversation != nil {
+		installed := h.extensions.reg.Snapshot(id)
+		intent, err := installed.ParseConversationAction(wire.WorkspaceUIID(origin), raw)
+		if err != nil {
+			return extension.ActionResult{}, err
+		}
+		result.ActionResult.Conversation = &intent
+	}
+	return result.ActionResult, nil
+}
+
 // pageResult checks the presentation-only schema and the existing native gates.
 // Keep original bytes: optional false/empty properties are not DTO serialization.
-func pageResult(s *pageSession, raw json.RawMessage) (json.RawMessage, error) {
+func (h *Manager) pageResult(s *pageSession, raw json.RawMessage) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	} // older process bridges had no presentation result
 	if err := uistream.ValidateActionResult(raw); err != nil {
 		return nil, err
 	}
-	var result extension.ActionResult
-	if err := json.Unmarshal(raw, &result); err != nil {
+	result, err := h.decodeUIActionResult(s.extension, s.params.Contribution, raw)
+	if err != nil {
 		return nil, err
 	}
 	if err := checkPushes(s.manifest, s.item, nil, result.Push); err != nil {
@@ -36,6 +55,12 @@ func pageResult(s *pageSession, raw json.RawMessage) (json.RawMessage, error) {
 	}
 	if err := wire.CheckLines(result.Lines); err != nil {
 		return nil, err
+	}
+	if result.Conversation != nil && len(s.params.ConversationPresentations) == 0 {
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &fields)
+		delete(fields, "conversation")
+		return json.Marshal(fields)
 	}
 	return append(json.RawMessage(nil), raw...), nil
 }

@@ -34,15 +34,24 @@ from them instead of being written once per platform:
 | `offload.schema.json` | The `disk_offload` extension point's calls (#14576; the item is `DiskOffloadItem` in `manifest.schema.json`): the manager asks a provider's program `offload.inventory` (what it holds of a computer, drawn beside the disk usage map), `offload.run` (offload paths or restore items, after the user confirmed; `needs_install` names the tool to install), `offload.job` and the optional `offload.cancel`; and the manager routes' answers the apps read (`OffloadProviders`, `OffloadRunRequest`, `OffloadStarted`, `OffloadError`); see `docs/server/machine-usage-map.md` |
 | `cloud.schema.json` | The `cloud_hosts` extension point's calls (the item is `CloudHostItem`, with `CloudCustomAction` and `CloudSafety`, in `manifest.schema.json`): the manager asks a provider's program `cloud.instances` (every instance of its accounts), `cloud.instance` (one instance now), `cloud.action` (a standard or declared custom action, after the hub's safety gate passed; `request_id` makes a retry idempotent) and the optional `cloud.snapshots`, and re-checks every answer (`CloudInstance`, `CloudActionResult`, `CloudErrorCode`); and the manager routes' answers the apps read (`CloudProviders`, `CloudHosts`, `CloudBindings`, `CloudMachine`, `CloudBindRequest`, `CloudActionRequest`, `CloudActionOutcome`, `CloudRecovery`, `CloudSnapshots`, `CloudAudit`, `CloudError`); see `docs/design/machine-cloud-ops.md` |
 | `code_intelligence.schema.json` | The `code_intelligence` extension point's calls (the item is `CodeIntelligenceItem`, with `CodeIntelCapability`, in `manifest.schema.json`): the manager asks a provider's program `code_intel.status` (whether it works on a computer), `code_intel.definition`, `code_intel.implementation`, `code_intel.references`, `code_intel.hover` and `code_intel.symbols` about a computer's file (1-based line, 1-based code point column, the viewer's revision), and bounds every answer (`CodeIntelLocationsResult`, `CodeIntelHoverResult`, `CodeIntelSymbolsResult`, `CodeIntelErrorCode`); and the manager routes' answers the apps read (`CodeIntelState`, `CodeIntelQuery`, `CodeIntelFileQuery`, `CodeIntelError`); see `docs/extensions/extensions.md` ("Code intelligence for the file viewer") |
-| `workspace.schema.json` | Scoped Workspace Collaboration: object types, opening preferences, bounded reference material and proposed changes. Standalone plugin-side definitions, not a manifest contribution or a callable method. |
+| `workspace.schema.json` | Shared conversation scopes, object references and opening intents for HTTP and stream actions. |
+| `workspace_data.schema.json` | Plugin-side reference material and proposed changes. These contracts are not callable methods. |
 | `examples/` | Examples: `<definition>.<name>.json` must hold to the schema; those under `examples/invalid/` must not. The plugin-side schemas' are in `examples/plugin/` (and `examples/plugin/invalid/`) |
 
 ## Scoped Workspace Collaboration
 
 For extension authors and host implementers: a person can choose one object to discuss without giving an ordinary
-Assistant chat access to the extension's data. These definitions do not add a session, tool, action result or permission.
-The `checklist` examples in `examples/plugin/` follow one object from a quick prompt to a proposed revision.
+Assistant chat access to the extension's data. The `checklist` examples in `examples/` and `examples/plugin/` follow
+one object from a declaration and quick prompt to a proposed revision.
 
+- Declare up to 16 `conversation_scopes` with distinct IDs at the manifest root. Older strict manifest readers
+  cannot install packages using this new field. Existing manifests need no changes.
+- Send `context.conversation_presentations` on HTTP requests or stream open. The host passes recognized names
+  (`adaptive`, `panel`, `sheet`, `page`) to `UIParams.conversation_presentations`. No recognized value means
+  no opt-in: keep the existing page workflow. Never infer support from `ui_version` or stream support.
+- Return `conversation` in an `ActionResult` or `UIStreamActionResult`, never alongside `open_url`, `push` or
+  `pop`. Only `scope` and `object_ref` are required. Omit `presentation` to leave layout entirely to the host.
+  A prompt ID is not prompt text. There is no session target, permission change, tool list or automatic send.
 - Validate `ConversationScope` against the **effective** manifest of the originating installation. Only its listed
   UI contributions can return a `ConversationIntent`; only its listed, enabled `quick` prompts can suggest a draft.
   The host picks the layout. Opening never sends. An `obj_` key is stable within a scope; a `ctx_` key identifies an
