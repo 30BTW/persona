@@ -5282,7 +5282,7 @@ func parkEvidenceArgs(kind string) map[string]any {
 		e["target"], e["url"], e["wake"] = "upstream check run 42", "https://example.org/checks/42", "The bound check run completes"
 	case "date":
 		a["waiting_on"], a["until"] = "date", time.Now().UTC().Add(72*time.Hour).Format(time.RFC3339Nano)
-		e["target"], e["wake"] = "the announced application window", "The recorded opening date arrives"
+		e["target"], e["url"], e["wake"] = "the announced application window", "https://example.org/announcements/applications", "The recorded opening date arrives"
 	}
 	return a
 }

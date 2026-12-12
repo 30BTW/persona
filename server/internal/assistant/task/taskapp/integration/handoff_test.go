@@ -773,7 +773,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 		t.Helper()
 		raw, _ := json.Marshal(map[string]any{
 			"todo_id": todoID, "verdict": "parked", "waiting_on": "date", "until": parkUntil, "reason": reason,
-			"evidence": map[string]any{"kind": "date", "next_actor": "external", "target": "external vendor", "wake": "Vendor maintenance window opens"},
+			"evidence": map[string]any{"kind": "date", "next_actor": "external", "target": "external vendor", "url": "https://example.org/vendor/maintenance", "wake": "Vendor maintenance window opens"},
 		})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: supervisor, Name: "task_review", Arguments: raw}); res.IsError {
 			t.Fatalf("task_review(parked) for %s failed: %+v", todoID, res.Content)
@@ -891,7 +891,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	_ = request[map[string]any](t, defSvc, "GET", "/api/v1/inbox", "full", nil, 200)
 	parkDefArgs, _ := json.Marshal(map[string]any{
 		"todo_id": "t_prog_def", "verdict": "parked", "waiting_on": "date", "until": parkUntil, "reason": "Blocked at cap",
-		"evidence": map[string]any{"kind": "date", "next_actor": "external", "target": "external vendor", "wake": "Vendor maintenance window opens"},
+		"evidence": map[string]any{"kind": "date", "next_actor": "external", "target": "external vendor", "url": "https://example.org/vendor/maintenance", "wake": "Vendor maintenance window opens"},
 	})
 	if res := defSvc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: "chat-def", Name: "task_review", Arguments: parkDefArgs}); res.IsError {
 		t.Fatalf("park t_prog_def failed: %+v", res.Content)

@@ -836,18 +836,24 @@ func TestScheduledTodoDelayedHistoryReplayPreservesNewerAssessment(t *testing.T)
 	}
 }
 
-// replyAfterEachSend makes f (its mu held) answer each assistant send in a new idle session with reply. The scheduled
-// run's watcher starts after the send: it first reads the prompt it sent, then the reply, whose id stays put across reads.
+// replyAfterEachSend makes f answer each assistant send in a new idle session with reply. The run's watcher first reads the
+// prompt it sent (text and source, as a node keeps them), then that prompt, the reply (its id stays put) and the turn's end.
 func replyAfterEachSend(f *fakeHub, reply string) {
-	sends, reads := 0, 0
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sends, reads, prompt := 0, 0, proto.Item{ID: "prompt0", Kind: proto.KindText, Role: "user"}
 	f.page = func(int) []proto.Item {
 		if reads++; reads > 1 {
-			return []proto.Item{{ID: strconv.Itoa(sends), Kind: proto.KindText, Role: "assistant", Text: reply}}
+			return []proto.Item{prompt, {ID: strconv.Itoa(sends), Kind: proto.KindText, Role: "assistant", Text: reply}, {ID: "end" + strconv.Itoa(sends), Kind: "turn_duration"}}
 		}
-		return []proto.Item{{ID: "prompt" + strconv.Itoa(sends), Kind: proto.KindText, Role: "user"}}
+		return []proto.Item{prompt}
 	}
 	f.onAssistantSend = func(f *fakeHub, args map[string]any) {
 		sends, reads = sends+1, 0
+		text, _ := args["text"].(string)
+		source, _ := args["message_source"].(map[string]any)
+		kind, _ := source["kind"].(string) // without its schedule_run_id the run is matched by its run key, as for older nodes
+		prompt = proto.Item{ID: "prompt" + strconv.Itoa(sends), Kind: proto.KindText, Role: "user", Text: text, Source: &proto.MessageSource{Kind: kind}}
 		sid, _ := args["session_id"].(string)
 		if sid == "" {
 			sid, _ = args["new_session_id"].(string)
@@ -863,9 +869,7 @@ func replyAfterEachSend(f *fakeHub, reply string) {
 func TestScheduledTodoFailedAttemptsDoNotCountAsNoProgress(t *testing.T) {
 	s, f, todo := scheduledTodoFixture(t)
 	s.runRetry = time.Millisecond
-	f.mu.Lock()
 	replyAfterEachSend(f, "API Error: 503 upstream attempt budget is exhausted")
-	f.mu.Unlock()
 	if _, err := withConsentApproved(t, s, func() (string, error) {
 		return runJSON(t, s, "conv1", "schedule_followup", map[string]any{
 			"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID,
@@ -1027,10 +1031,7 @@ func TestScheduledTodoQuietNoProgressRegression(t *testing.T) {
 	}
 	tasks, _ := scheduleState(s)
 	id := tasks[0].ID
-	reason := "All six execution slots are busy; no backfill work was started."
-	f.mu.Lock()
-	replyAfterEachSend(f, reason)
-	f.mu.Unlock()
+	replyAfterEachSend(f, "All six execution slots are busy; no backfill work was started.")
 	// The first run sets the baseline; the two after it see no progress.
 	for n, want := range []struct {
 		state string
@@ -1049,8 +1050,7 @@ func TestScheduledTodoQuietNoProgressRegression(t *testing.T) {
 		})
 		_, runs := scheduleState(s)
 		p := scheduleJSON(t, runs[n])["todo_progress"].(map[string]any)
-		got, _ := p["no_progress"].(float64)
-		if got != want.count {
+		if got, _ := p["no_progress"].(float64); got != want.count {
 			t.Fatalf("no-progress count lost: %+v", p)
 		}
 		// The reason is what the hub saw, never the run's own summary (#11587).
