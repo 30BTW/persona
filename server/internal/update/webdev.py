@@ -488,7 +488,11 @@ def checkout_candidate(cache, source, commit):
          "origin", f"+{commit}:refs/heads/candidate"])
     run([*git, "worktree", "prune", "--expire=now"])
     run([*git, "worktree", "add", "--detach", "--no-checkout", str(source), commit])
-    run(["git", "sparse-checkout", "set", "--cone", *BUILD_PATHS], source)
+    # Older Git needs init for cone mode and leaves the cache's core.bare in the shared
+    # config when it enables per-worktree settings. Override it only for this checkout.
+    run(["git", "--work-tree=.", "sparse-checkout", "init", "--cone"], source)
+    run(["git", "config", "--worktree", "core.bare", "false"], source)
+    run(["git", "sparse-checkout", "set", *BUILD_PATHS], source)
     run(["git", "checkout", "--detach", commit], source)
     return run(["git", "rev-list", f"--max-count={HISTORY_LIMIT}", commit], source, output=True).splitlines()
 

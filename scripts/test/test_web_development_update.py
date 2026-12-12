@@ -119,7 +119,7 @@ if args == ['tool', 'dist', 'list']:
         work = self.root / "build"
         work.mkdir()
         events = []
-        with patch.object(webdev, "HISTORY_LIMIT", 1):
+        with patch.object(webdev, "HISTORY_LIMIT", 1), patch.object(sys, "platform", "linux"):
             built = webdev.build({"platforms":["linux-amd64", "linux-riscv64", "darwin-arm64"],
                                   "manager_platforms":["windows-amd64"], "work":str(work), "candidate":selected,
                                   "version":"web-dev-fixture", "build":202611130001, "platform":"linux-amd64"},
@@ -181,7 +181,9 @@ if args == ['tool', 'dist', 'list']:
         first = self.build_head("build-first")
         cache = self.root / "repo-cache.git"
         self.assertEqual(self.git("rev-parse", "--is-bare-repository", cwd=cache), "true")
+        self.assertEqual(self.git("rev-parse", "--is-inside-work-tree", cwd=first), "true")
         self.assertEqual(self.git("config", "core.sparseCheckout", cwd=first), "true")
+        self.assertEqual(self.git("config", "core.sparseCheckoutCone", cwd=first), "true")
         for path, content in self.inputs.items():
             self.assertEqual((first / path).read_text(), content)
         objects = self.git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)", cwd=cache).splitlines()
