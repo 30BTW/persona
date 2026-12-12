@@ -14,6 +14,7 @@ vi.mock("../../lib/api", async (orig) => ({
   api: (path: string) => {
     if (path === "/managers") return Promise.resolve({ default: "assistant", managers: [{ id: "assistant", name: "Persona", online: true }] });
     if (path === "/connectors/sent/chat-rules") return Promise.resolve({ rules: [], most: 500 });
+    if (path === "/connectors/sent/auto-allow-rules") return Promise.resolve({ rules: [] });
     return new Promise((resolve, reject) => calls.push({ path, resolve, reject }));
   },
 }));

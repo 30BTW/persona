@@ -129,7 +129,9 @@ func (h *Manager) chatRuleRoutes(api *http.ServeMux) {
 		}
 		out := make([]chatRuleView, 0, len(rules))
 		for _, u := range slices.Backward(rules) {
-			out = append(out, viewOfChatRule(u))
+			if !u.AutoAllow() { // auto-allow rules have their own list (auto_allow_routes.go)
+				out = append(out, viewOfChatRule(u))
+			}
 		}
 		writeJSON(w, map[string]any{"rules": out, "most": chatRulesMost})
 	})

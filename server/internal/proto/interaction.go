@@ -386,6 +386,10 @@ type Interaction struct {
 	// cards: the extensions' tools, persona_settings…), so the apps offer only Allow and Deny. Absent (an older manager,
 	// and Agents sessions' cards, whose agent keeps it itself) the apps keep their own rule.
 	AlwaysHonored *bool `json:"always_honored,omitempty"`
+	// AutoAllowOptions are the "always allow" choices the manager offers on a connector write's card (#30587,
+	// docs/protocol/protocol.md "Auto-allow rules"): which scopes and durations an answer with Resolution.AlwaysAllow may
+	// pick. Absent: the card offers none, and an AlwaysAllow in the answer is ignored.
+	AutoAllowOptions []AutoAllowOption `json:"auto_allow_options,omitempty"`
 	// ToolTitle is the tool's name for people in the user's language ("iPhone control" for iphone_do), set by the
 	// manager on its own tools' cards and on a node's card for one of Persona's own MCP tools ("Report to supervisor ·
 	// Done", #4966); the apps name the tool with it, else with ToolName as before.
@@ -530,7 +534,11 @@ type Resolution struct {
 	// Absent on resolutions from older managers; newer nodes fall back to their legacy composition.
 	ReceiptMessage string `json:"receipt_message,omitempty"`
 	Always         bool   `json:"always,omitempty"`
-	Message        string `json:"message,omitempty"`
+	// AlwaysAllow is the owner's pick of one of the card's AutoAllowOptions on an Allow (#30587): the manager allows
+	// this write and makes the auto-allow rule (or, for an extension that keeps its own lease, runs the write with
+	// always_allow). Only the owner's own answer on a device carries it.
+	AlwaysAllow *AutoAllowChoice `json:"always_allow,omitempty"`
+	Message     string           `json:"message,omitempty"`
 	// EditedText is the replacement body text on a plain Allow of an editable_text card, and nothing else in the
 	// answer: no route, target, recipients, tool or other arguments can be changed from the card.
 	EditedText string `json:"edited_text,omitempty"`

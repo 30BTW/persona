@@ -179,6 +179,46 @@ def _recall(h, m, p, body):
     h.send_json({"ok": True, "item": dict(row, recalled_at=_recalled[row["id"]], can_recall=False)})
 
 
+# The owner's auto-allow rules (#30587, docs/protocol/protocol.md "Auto-allow rules"): two made-up rules, revoked one by
+# one or all at once; GET /mock/sent?mode=… puts them back.
+AUTO_ALLOW_PATH = "/api/v1/connectors/sent/auto-allow-rules"
+
+
+def _auto_allow_rules():
+    now = datetime.now(timezone.utc)
+    return [
+        {"id": "cr_0001", "connector": "example", "action": "example_update", "scope": "conversation", "duration": "conversation",
+         "conversation": "conv_demo", "at": _iso(now - timedelta(minutes=12)), "active": True, "summary": "Update the demo board"},
+        {"id": "cr_0002", "connector": "example", "action": "example_update", "scope": "tool_target", "duration": "7d",
+         "target": "account_id=acc_demo", "at": _iso(now - timedelta(hours=3)), "expires_at": _iso(now + timedelta(days=7)),
+         "active": True, "summary": "Update the demo board"},
+    ]
+
+
+_auto = {"rules": None}
+
+
+def _auto_allow(h, method, p):
+    if _auto["rules"] is None:
+        _auto["rules"] = _auto_allow_rules()
+    if method == "GET" and p == AUTO_ALLOW_PATH:
+        h.send_json({"rules": _auto["rules"]})
+    elif method == "DELETE" and p == AUTO_ALLOW_PATH:
+        n, _auto["rules"] = len(_auto["rules"]), []
+        h.send_json({"ok": True, "revoked": n})
+    elif method == "DELETE" and p.startswith(AUTO_ALLOW_PATH + "/"):
+        rid = p[len(AUTO_ALLOW_PATH) + 1:]
+        left = [r for r in _auto["rules"] if r["id"] != rid]
+        if len(left) == len(_auto["rules"]):
+            h.send_json({"error": "no such rule", "code": "not_found"}, 404)
+        else:
+            _auto["rules"] = left
+            h.send_json({"ok": True})
+    else:
+        return False
+    return True
+
+
 def route(h, method, p, q, body=b""):
     """GET /api/v1/connectors/sent?before=&limit=&connector= (q: the parsed query). True when it answered; False for any
     other request, and for this one when MOCK_SENT is not set. GET /mock/sent?mode=<one of MODES> switches the running
@@ -191,9 +231,12 @@ def route(h, method, p, q, body=b""):
             if want is not None:
                 _now["mode"] = want
                 _recalled.clear()
+                _auto["rules"] = None
             h.send_json({"mode": mode()})
         return True
     m = mode()
+    if m and p.startswith(AUTO_ALLOW_PATH):
+        return _auto_allow(h, method, p)
     if m and method == "POST" and p.startswith("/api/v1/connectors/sent/") and p.endswith("/recall"):
         _recall(h, m, p, body)
         return True

@@ -98,5 +98,19 @@
   "recall_unavailable": "连接器已关闭、未登录或处于离线状态。请启用或登录后重试。",
   "recall_no_database": "当前 Persona 服务器未启用数据库，无法撤回消息。",
   "recall_unknown": "无法确认该消息是否已被撤回，请重试以检查状态。",
-  "recall_refused": "未能撤回消息：{detail}"
+  "recall_refused": "未能撤回消息：{detail}",
+  "auto_rules_title": "自动允许规则",
+  "auto_rules_footer": "你选择了「一直允许」的审批。撤销后，下一次请求会重新询问。",
+  "auto_rules_empty": "没有自动允许规则。",
+  "auto_rules_error": "无法读取自动允许规则。",
+  "auto_rules_revoke": "撤销",
+  "auto_rules_revoke_all": "全部撤销",
+  "auto_rules_revoke_all_confirm": "撤销所有自动允许规则？这些操作之后都会重新询问。",
+  "auto_rules_revoke_error": "撤销失败，请重试。",
+  "auto_rule_scope_conversation": "仅限一个会话",
+  "auto_rule_scope_target": "对 {target}，所有会话",
+  "auto_rule_expired": "已过期",
+  "auto_rule_until_revoked": "直到撤销",
+  "auto_rule_while_conversation": "会话期间有效",
+  "auto_rule_until": "有效至 {when}"
 }

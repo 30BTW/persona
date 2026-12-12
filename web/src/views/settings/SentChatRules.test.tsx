@@ -47,6 +47,7 @@ beforeEach(async () => {
     const path = url.split("/api/v1")[1];
     if (path === "/managers") return Promise.resolve(Response.json(servedRoster));
     if (!path.startsWith(ledger)) return Promise.resolve(Response.json({ conversations: [] }));
+    if (path === `${ledger}/auto-allow-rules`) return Promise.resolve(Response.json({ rules: [] }));
     return new Promise<Response>(resolve => {
       calls.push({ path, init, answer: (body, status = 200) => resolve(Response.json(body, { status })) });
     });

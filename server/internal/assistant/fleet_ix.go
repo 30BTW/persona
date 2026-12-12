@@ -1511,7 +1511,7 @@ func validateSenderSelection(ix proto.Interaction, r proto.Resolution) error {
 		}
 		return nil
 	}
-	if r.Always || r.Remembered {
+	if r.Always || r.AlwaysAllow != nil || r.Remembered {
 		return errInvalidSenderSelection
 	}
 	key := r.SelectedSender

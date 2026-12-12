@@ -241,5 +241,15 @@
   "edit_reason_tone": "语气不对",
   "edit_reason_fact_error": "事实有误",
   "edit_reason_overstepped": "越权承诺",
-  "edit_reason_other": "其他"
+  "edit_reason_other": "其他",
+  "auto_allow": "一直允许…",
+  "auto_allow_menu": "以后不再询问",
+  "auto_allow_conversation": "本会话一直允许",
+  "auto_allow_target_day": "对此账号一直允许 24 小时",
+  "auto_allow_target_week": "对此账号一直允许 7 天",
+  "auto_allow_target_forever": "对此账号一直允许，直到撤销",
+  "auto_allow_conversation_detail": "仅在本会话中，{tool} 不再询问。",
+  "auto_allow_target_detail": "在所有会话中，对 {target} 的 {tool} 不再询问。",
+  "auto_allow_target_delegated_detail": "在所有会话中，对此账号的 {tool} 不再询问；扩展仍会逐次检查每个请求。",
+  "auto_allow_footer": "付款、密码和删除仍会每次询问。可随时在 设置 › 以你名义发出的记录 中撤销。"
 }

@@ -98,5 +98,19 @@
   "recall_unavailable": "コネクタがオフ、未サインイン、またはオフラインです。オンにするかサインインしてから再試行してください。",
   "recall_no_database": "この Persona サーバーはデータベースなしで動作しているため、メッセージを取り消せません。",
   "recall_unknown": "メッセージが削除されたかどうか分かりません。もう一度試して確認してください。",
-  "recall_refused": "メッセージは取り消されませんでした：{detail}"
+  "recall_refused": "メッセージは取り消されませんでした：{detail}",
+  "auto_rules_title": "自動許可ルール",
+  "auto_rules_footer": "「常に許可」を選んだ承認です。取り消すと、次のリクエストで再び確認します。",
+  "auto_rules_empty": "自動許可ルールはありません。",
+  "auto_rules_error": "自動許可ルールを読み込めませんでした。",
+  "auto_rules_revoke": "取り消す",
+  "auto_rules_revoke_all": "すべて取り消す",
+  "auto_rules_revoke_all_confirm": "すべての自動許可ルールを取り消しますか？これらの操作は再び確認されます。",
+  "auto_rules_revoke_error": "取り消せませんでした。もう一度お試しください。",
+  "auto_rule_scope_conversation": "1 つの会話のみ",
+  "auto_rule_scope_target": "{target} に対して、すべての会話で",
+  "auto_rule_expired": "期限切れ",
+  "auto_rule_until_revoked": "取り消すまで",
+  "auto_rule_while_conversation": "会話が続く間",
+  "auto_rule_until": "{when} まで"
 }

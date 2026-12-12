@@ -11020,6 +11020,21 @@ if os.environ.get("MOCK_ASSISTANT_CARDS") == "run":
              "summary": "性能 · %s：（无） → %s — 备用：主账号没额度时代替" % (_name, _to),
              "always_honored": False})
 
+# MOCK_AUTO_ALLOW=1 (#30587): Persona's main conversation asks to run an extension's write, and the card offers the hub's
+# "always allow" choices (auto_allow_options, docs/protocol/protocol.md "Auto-allow rules").
+if os.environ.get("MOCK_AUTO_ALLOW") == "1":
+    INTERACTIONS.append(
+        {"id": "ix_auto_allow", "machine_id": "server", "session_id": ASK1, "session_title": "Persona",
+         "kind": "permission", "created_at": ago(minutes=1), "expires_at": later(minutes=14),
+         "tool_name": "example_update", "tool_input": {"account_id": "acc_demo", "item": "Weekly plan", "status": "done"},
+         "summary": "Mark \"Weekly plan\" as done on the demo board (account acc_demo)",
+         "decision_class": "outward", "outward_write": True, "always_honored": False,
+         "auto_allow_options": [
+             {"scope": "conversation", "duration": "conversation"},
+             {"scope": "tool_target", "duration": "24h", "target": "account_id=acc_demo"},
+             {"scope": "tool_target", "duration": "7d", "target": "account_id=acc_demo"},
+             {"scope": "tool_target", "duration": "forever", "target": "account_id=acc_demo"}]})
+
 if os.environ.get("MOCK_IPHONE_ASK") == "1":  # an iphone_do step the node says needs approval (docs/extensions/iphone.md)
     INTERACTIONS.append(
         {"id": "ix_iphone_do", "machine_id": "server", "session_id": ASK1, "session_title": "Persona",

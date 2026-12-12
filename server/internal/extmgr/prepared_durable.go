@@ -26,6 +26,8 @@ type extConnectorDurableMeta struct {
 	ThroughSummary      string `json:"through_summary,omitempty"`
 	ExpectedMoveSummary string `json:"expected_move_summary,omitempty"`
 	CardSummary         string `json:"card_summary,omitempty"`
+	// AutoAllowOptions are the "always allow" choices the card offered (auto_allow.go), checked again on a replay.
+	AutoAllowOptions []proto.AutoAllowOption `json:"auto_allow_options,omitempty"`
 	// The original call's connector context and owner mark (connector_call_origin.go), restored for actions.do.
 	connectorCallOriginMeta
 }
@@ -92,6 +94,7 @@ func buildConnectorDurable(
 		ThroughSummary:          prep.ThroughSummary(),
 		ExpectedMoveSummary:     moveSummary,
 		CardSummary:             cardSummary,
+		AutoAllowOptions:        ix.AutoAllowOptions,
 		connectorCallOriginMeta: origin.meta(),
 	})
 	if err != nil {
@@ -252,18 +255,33 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 		}
 	}
 
-	res, applyErr := h.connectors.ApplyApproved(
-		applyCtx,
-		meta.ConnectorID,
-		d.ToolName(),
-		d.CanonicalArgs(),
-		connector.LetThrough{Kind: connector.ThroughCard, Summary: meta.ThroughSummary},
+	pick, picked := autoAllowPick(r, meta.AutoAllowOptions)
+	picked = picked && !meta.PrivacyReview && !d.Private()
+	var (
+		res      proto.ToolResult
+		applyErr error
+		handled  bool
 	)
+	if picked {
+		res, handled, applyErr = h.applyDelegatedPick(applyCtx, meta.ConnectorID, d.ToolName(), d.CanonicalArgs(), pick)
+	}
+	if !handled {
+		res, applyErr = h.connectors.ApplyApproved(
+			applyCtx,
+			meta.ConnectorID,
+			d.ToolName(),
+			d.CanonicalArgs(),
+			connector.LetThrough{Kind: connector.ThroughCard, Summary: meta.ThroughSummary},
+		)
+	}
 	if applyErr != nil {
 		if errors.Is(applyErr, connector.ErrPrecheckFailed) || errors.Is(applyErr, connector.ErrAlreadyApplied) {
 			return "", fmt.Errorf("%w: %v", approval.ErrNotApplied, applyErr)
 		}
 		return "", applyErr
+	}
+	if picked {
+		h.grantAutoAllow(applyCtx, meta.ConnectorID, d.ToolName(), d.CanonicalArgs(), d.InteractionID(), cmpOr(meta.CardSummary, meta.ThroughSummary), pick)
 	}
 	if meta.CanFollow && r.Always && r.AnsweredBy == "" && !r.Remembered && !r.Late && !meta.PrivacyReview && !d.Private() {
 		if freshRule, ok := h.clubFollowCardRule(applyCtx, by, d.ToolName(), d.CanonicalArgs()); ok {

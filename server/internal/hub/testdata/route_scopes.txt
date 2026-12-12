@@ -94,6 +94,8 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/auth/tokens/{id}
 -                    DELETE /api/v1/bots/feishu/owner
 -                    DELETE /api/v1/channels/{id}/binding
+-                    DELETE /api/v1/connectors/sent/auto-allow-rules
+-                    DELETE /api/v1/connectors/sent/auto-allow-rules/{id}
 -                    DELETE /api/v1/connectors/sent/chat-rules/{id}
 -                    DELETE /api/v1/connectors/{id}/archive
 -                    DELETE /api/v1/connectors/{id}/data
@@ -345,6 +347,7 @@ decisions.raise      GET /api/v1/bots/feishu/todo-confirmations/{id}
 -                    GET /api/v1/connectors
 -                    GET /api/v1/connectors/github/auth
 -                    GET /api/v1/connectors/sent
+-                    GET /api/v1/connectors/sent/auto-allow-rules
 -                    GET /api/v1/connectors/sent/chat-rules
 -                    GET /api/v1/connectors/{id}/media
 -                    GET /api/v1/connectors/{id}/thread
@@ -897,6 +900,7 @@ decisions.raise      POST /api/v1/bots/feishu/todo-confirmations
 -                    POST /api/v1/collab/groups/{id}/runs/{run}/pause
 -                    POST /api/v1/collab/groups/{id}/runs/{run}/stop
 -                    POST /api/v1/collab/groups/{id}/takeover
+-                    POST /api/v1/connectors/sent/auto-allow-rules
 -                    POST /api/v1/connectors/sent/chat-rules
 -                    POST /api/v1/connectors/sent/{id}/recall
 -                    POST /api/v1/connectors/{id}/login

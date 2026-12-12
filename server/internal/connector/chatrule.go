@@ -189,6 +189,14 @@ type UserRule struct {
 	UsedCount int       `json:"used_count,omitempty"` // how many writes this rule has already let through
 	Row       int64     `json:"row,omitempty"`        // the ledger row it was made from (the ledger is pruned, the row may be gone)
 	Summary   string    `json:"summary,omitempty"`    // that row's one line
+	// Scope, Conversation and Duration are an auto-allow rule's (autoallow.go, #30587): Scope is AutoAllowConversation
+	// or AutoAllowToolTarget ("" for a per-chat rule), Conversation the assistant conversation a conversation rule
+	// holds in, Duration what the owner picked (AutoAllowWhileConversation, AutoAllowDay, AutoAllowWeek, AutoAllowForever).
+	Scope        string `json:"scope,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+	Duration     string `json:"duration,omitempty"`
+	// Interaction is the approval card an auto-allow rule was made from, when it was ("" otherwise).
+	Interaction string `json:"interaction_id,omitempty"`
 }
 
 // Expired reports whether u has a non-zero ExpiresAt that is at or before now.
@@ -209,6 +217,9 @@ func (u UserRule) Active(now time.Time) bool {
 // Chat is the chat the rule is for: a Lark conversation's id, "owner/name#number" for GitHub, or
 // "session:<session_key>" / "account:<account_id>" for club; "" for a rule that is not one-chat shaped.
 func (u UserRule) Chat() string {
+	if u.AutoAllow() {
+		return u.autoAllowChat()
+	}
 	id, _ := chatOf(u.Rule)
 	_, chat, _ := strings.Cut(id, ":")
 	return chat
@@ -218,6 +229,12 @@ func (u UserRule) Chat() string {
 // "github:<owner/name>#<number>", "club:session:<session_key>" or "club:account:<account_id>"; "" for a rule that is
 // not one-chat shaped (Validate says why). Two rules of one chat are one rule: adding the chat again changes nothing.
 func (u UserRule) ID() string {
+	if u.AutoAllow() {
+		if u.validateAutoAllow() != nil {
+			return ""
+		}
+		return u.autoAllowID()
+	}
 	id, _ := chatOf(u.Rule)
 	return id
 }
@@ -229,7 +246,13 @@ func (u UserRule) Validate() error {
 	if u.Rule.Decision != Allow {
 		return fmt.Errorf("a rule of the user's only allows, not %q", u.Rule.Decision)
 	}
-	if _, ok := chatOf(u.Rule); !ok {
+	if u.AutoAllow() {
+		if err := u.validateAutoAllow(); err != nil {
+			return err
+		}
+	} else if u.Conversation != "" || u.Duration != "" {
+		return errors.New("only an auto-allow rule names a conversation or a duration")
+	} else if _, ok := chatOf(u.Rule); !ok {
 		return errors.New("a rule of the user's allows writes into one chat and nothing wider: a Lark conversation's " +
 			"messages, one GitHub issue's or pull request's comments, or one club session or account")
 	}
@@ -555,6 +578,8 @@ func userRuleSetWithUses(list []UserRule, prev map[string]*userRuleUse) ([]Rule,
 			r := u.Rule
 			r.fromUser = true
 			r.ruleID = id
+			r.scope = u.Scope
+			r.conversation = u.Conversation
 			r.Match = maps.Clone(r.Match)
 			if n, whole := wholeNumber(r.Match["number"]); whole && r.Connector == githubConnector {
 				// The gate compares a Match with the arguments as JSON gave them (reflect.DeepEqual), where a number is a

@@ -36,6 +36,10 @@ type Rule struct {
 	fromUser bool
 	ruleID   string
 	use      *userRuleUse
+	// scope and conversation are an auto-allow rule's (autoallow.go): such a rule matches only an owner caller, and a
+	// conversation one only in its conversation (matchAutoAllow).
+	scope        string
+	conversation string
 }
 
 // Lark is the connector id whose rules are the assistant's Feishu writes (an extension's gated command, lark-cli). Those run on
@@ -74,7 +78,7 @@ func LarkRules(rules []Rule, larkGate []proto.LarkRule) []proto.LarkRule {
 	var out []proto.LarkRule
 	now := userRuleNow()
 	for _, r := range rules {
-		if r.Connector != Lark {
+		if r.Connector != Lark || r.scope != "" {
 			continue
 		}
 		if r.Decision == Allow && !r.use.available(now) {
@@ -93,7 +97,7 @@ func GateRules(rules []Rule, id string) []proto.LarkRule {
 	var out []proto.LarkRule
 	now := userRuleNow()
 	for _, r := range rules {
-		if r.Connector != id {
+		if r.Connector != id || r.scope != "" {
 			continue
 		}
 		if r.Decision == Allow && !r.use.available(now) {
@@ -128,7 +132,7 @@ func larkRule(r Rule) (proto.LarkRule, bool) {
 // Match reads a name whatever its capitals, so a field spelled in other capitals cannot slip past it (matchFieldsAny);
 // an Allow reads the exact names.
 func Decide(rules []Rule, m Manifest, id, name string, args json.RawMessage) string {
-	d, _, _ := decide(rules, m, id, name, args, false)
+	d, _, _ := decide(rules, m, id, name, args, false, gateCall{})
 	return d
 }
 
@@ -136,7 +140,7 @@ func Decide(rules []Rule, m Manifest, id, name string, args json.RawMessage) str
 // ConfirmAlways turned an Allow into one; Deny because args give a field more than once). When consume is true, a
 // matching Allow rule with a turn limit atomically consumes one turn; if it is already exhausted or expired, decide
 // continues to the remaining rules.
-func decide(rules []Rule, m Manifest, id, name string, args json.RawMessage, consume bool) (string, *Rule, int) {
+func decide(rules []Rule, m Manifest, id, name string, args json.RawMessage, consume bool, call gateCall) (string, *Rule, int) {
 	if _, repeated := repeatedField(args); repeated {
 		return Deny, nil, 0
 	}
@@ -144,7 +148,11 @@ func decide(rules []Rule, m Manifest, id, name string, args json.RawMessage, con
 	_ = json.Unmarshal(args, &fields)
 	now := userRuleNow()
 	for _, r := range rules {
-		if !matchRule(r, id, name, fields) {
+		if r.scope != "" {
+			if !matchAutoAllow(r, call, id, name, args, fields) {
+				continue
+			}
+		} else if !matchRule(r, id, name, fields) {
 			continue
 		}
 		if r.Decision == Allow && !r.use.available(now) {
@@ -420,7 +428,9 @@ type gatePlan struct {
 func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPolicy, pol gatePolicy, c Connector, a Actions, name string, args json.RawMessage, onUsed func(ctx context.Context, id string, used int)) gatePlan {
 	each := confirmsEach(ctx)
 	privacy := outboundPrivacy(ctx)
-	d, rule, used := decide(rules, c.Manifest(), c.ID(), name, args, !each && privacy == nil)
+	cc, _ := CallContextOf(ctx)
+	call := gateCall{conversation: cc.ConversationID, owner: OwnerCallerOf(ctx)}
+	d, rule, used := decide(rules, c.Manifest(), c.ID(), name, args, !each && privacy == nil, call)
 	if d == Allow && each {
 		d = Confirm
 	}
@@ -430,7 +440,7 @@ func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPol
 		} else {
 			privacy = nil
 			if rule != nil && rule.use != nil {
-				d, rule, used = decide(rules, c.Manifest(), c.ID(), name, args, true)
+				d, rule, used = decide(rules, c.Manifest(), c.ID(), name, args, true, call)
 			}
 		}
 	}
@@ -447,6 +457,9 @@ func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPol
 		res := proto.ErrorResult(proto.ToolErrorDeclined, text, 0)
 		return gatePlan{result: &res}
 	case Allow:
+		if rule != nil && rule.scope != "" && pol.autoAllowed != nil {
+			pol.autoAllowed(ctx, rule.ruleID, c.ID(), name)
+		}
 		return gatePlan{through: LetThrough{Kind: ThroughRule, Rule: rule, UserRule: rule != nil && rule.fromUser}}
 	case Confirm:
 		var batch *batchOwner // the batch whose first card this is (write_policy_gate.go)
@@ -517,6 +530,8 @@ func prepareGate(ctx context.Context, rules []Rule, autoConfirm []AutoConfirmPol
 type gatePolicy struct {
 	ledger  LedgerGuard
 	batches *batchGrants
+	// autoAllowed is told of a write an auto-allow rule let through (Registry.SetAutoAllowed); nil tells nobody.
+	autoAllowed func(ctx context.Context, ruleID, connector, action string)
 }
 
 // prepareCardFor evaluates guarded auto-confirm and otherwise describes the action for an approval card.

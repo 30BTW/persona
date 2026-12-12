@@ -241,5 +241,15 @@
   "edit_reason_tone": "口調が違う",
   "edit_reason_fact_error": "事実が違う",
   "edit_reason_overstepped": "踏み込みすぎ",
-  "edit_reason_other": "その他"
+  "edit_reason_other": "その他",
+  "auto_allow": "常に許可…",
+  "auto_allow_menu": "今後は確認しない",
+  "auto_allow_conversation": "この会話では常に許可",
+  "auto_allow_target_day": "このアカウントに 24 時間許可",
+  "auto_allow_target_week": "このアカウントに 7 日間許可",
+  "auto_allow_target_forever": "このアカウントに取り消すまで許可",
+  "auto_allow_conversation_detail": "この会話の中だけ、{tool} を確認せずに実行します。",
+  "auto_allow_target_detail": "すべての会話で、{target} への {tool} を確認せずに実行します。",
+  "auto_allow_target_delegated_detail": "すべての会話で、このアカウントへの {tool} を確認せずに実行します。拡張機能はリクエストごとに確認を続けます。",
+  "auto_allow_footer": "支払い、パスワード、削除は毎回確認します。設定 › あなたの名前で送信した記録 からいつでも取り消せます。"
 }

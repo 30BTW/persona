@@ -6,14 +6,15 @@ import { useApprovalReview } from "./ApprovalReview";
 import { offersHandBack } from "../../lib/card-actions";
 import { approvalAction, approvalCommand, isDangerousConfirmImpact, sentenceCaseActions } from "../../lib/approval-action";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
+import { autoAllowChoice, autoAllowDetail, autoAllowLabel } from "../../lib/auto-allow";
 import { gatedCommandRiskLabel } from "../../lib/inbox";
 import { lazyPage } from "../../lib/lazy-page";
 import { ownerApprovalAttempt, replyOwnerApproval } from "../../lib/owner-approval";
 import { stripPermissionProtocol, type PermissionContext } from "../../lib/permission-context";
 import { draftSha256 } from "../../lib/sha256";
 import { cardToolName } from "../../lib/turns";
-import type { Interaction } from "../../lib/types";
-import { Button, cx, Kbd, SECRET_INPUT, toast } from "../../ui/atoms";
+import type { AutoAllowOption, Interaction } from "../../lib/types";
+import { Button, cx, Kbd, Menu, SECRET_INPUT, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Disclosure } from "../../ui/Disclosure";
 import { ErrorDetailsText } from "../../ui/ErrorNotice";
@@ -48,6 +49,8 @@ type SourceLink = { sourceLabel?: string; sourceHref?: string; onOpenSource?: ()
 function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix: Interaction } & SourceLink) {
   const [busy, setBusy] = useState<"allow" | "always" | "deny" | "deny-inline" | "dismiss" | null>(null);
   const [replyBusy, setReplyBusy] = useState(false);
+  const [autoMenu, setAutoMenu] = useState<HTMLElement | null>(null);
+  const autoPick = useRef<AutoAllowOption | null>(null);
   const [ackHardBlocks, setAckHardBlocks] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const fieldInputs = useRef(new Map<string, HTMLInputElement>());
@@ -167,6 +170,15 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     const body = allowResolution();
     if (body) void goAllow({ ...body, always: true }, "always");
   };
+  // An auto-allow choice (#30587): the hub offered it (auto_allow_options) and checks the pick against the card again.
+  const allowAuto = (option: AutoAllowOption) => {
+    setAutoMenu(null);
+    if (anyBusy || sending.current || !canAllow || editable.changed || sender.hasOptions || hasHardBlocks || ix.fields?.length) return;
+    autoPick.current = option;
+    if (review.request("auto")) return;
+    const body = allowResolution();
+    if (body) void goAllow({ ...body, always_allow: autoAllowChoice(option) }, "always");
+  };
   const confirm = () => {
     if (!confirming || anyBusy || sending.current || !canAllow) return;
     const choice = review.choice;
@@ -180,6 +192,10 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     if (!body) return;
     if (choice === "always") {
       void goAllow({ ...body, always: true }, "always");
+      return;
+    }
+    if (choice === "auto") {
+      if (autoPick.current) void goAllow({ ...body, always_allow: autoAllowChoice(autoPick.current) }, "always");
       return;
     }
     void goAllow(body, "allow");
@@ -204,6 +220,10 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
   if (gated?.local_files) subtitleParts.push(t("chat-interactions.gated_local_files"));
   const dangerousConfirm = isDangerousConfirmImpact(review.impact);
   const canOfferAlways = !dangerousConfirm && !hasHardBlocks && !ix.fields?.length && !sender.hasOptions && offersAlways(ix) && !editable.changed;
+  // The hub's own choices: offered also for outward actions, since each one is scoped, expires or is revocable, and
+  // money, credentials and deletions never get any (server-side).
+  const autoOptions = ix.auto_allow_options ?? [];
+  const canOfferAuto = autoOptions.length > 0 && !hasHardBlocks && !ix.fields?.length && !sender.hasOptions && !editable.changed;
   const dotTone = impactLine === "local_read" || impactLine === "local_change" && !review.impact ? "needs" : "warm";
   return (
     <Card
@@ -248,6 +268,12 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
               {canOfferAlways && (
                 <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} onClick={allowAlways} className="rounded-control">
                   {t("chat-interactions.always_allow")}
+                </Button>
+              )}
+              {canOfferAuto && (
+                <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} aria-haspopup="menu" aria-expanded={autoMenu !== null}
+                  onClick={(event) => setAutoMenu(autoMenu ? null : event.currentTarget)} className="rounded-control">
+                  {t("chat-interactions.auto_allow")}
                 </Button>
               )}
               {replyPhrase && (
@@ -297,6 +323,16 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       {editable.editor}
       {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={closeQuestion} editor={question} /></Suspense>}
       {canOfferAlways && alwaysScope(ix) && <p className="mt-2 text-label leading-relaxed text-ink-3">{alwaysScope(ix)}</p>}
+      {canOfferAuto && <p className="mt-2 text-label leading-relaxed text-ink-3">{t("chat-interactions.auto_allow_footer")}</p>}
+      {canOfferAuto && autoMenu && (
+        <Menu anchor={autoMenu} onClose={() => setAutoMenu(null)} align="right" side="top" width={300} header={t("chat-interactions.auto_allow_menu")}
+          items={autoOptions.map((option) => ({
+            key: `${option.scope}:${option.duration}`,
+            label: autoAllowLabel(option),
+            detail: autoAllowDetail(option, cardToolName(ix)),
+            onSelect: () => allowAuto(option),
+          }))} />
+      )}
     </Card>
   );
 }

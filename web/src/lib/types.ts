@@ -1349,6 +1349,9 @@ export interface Interaction {
   /** Whether answering "Always allow" is kept, as the manager says (#3590): false hides the choice, true offers it;
    *  absent (an older hub, an Agents session's card) the card's own rule (offersAlways). */
   always_honored?: boolean;
+  /** The "always allow" choices the manager offers on a connector write's card (#30587): answering Allow with one of
+   *  them as `always_allow` keeps an auto-allow rule. Absent or empty: the card offers none. */
+  auto_allow_options?: AutoAllowOption[];
   /** The tool by its name for people, from the manager: its own tools ("iPhone control" for iphone_do) and Persona's
    *  MCP tools on a node's card ("Report to supervisor · Done", #4966); absent on other cards. */
   tool_title?: string;
@@ -1724,3 +1727,13 @@ export interface UndeliveredMessage {
 /** Why a logical conversation's input has not gone in (proto.UndeliveredReason). receipt_expired is `failed`: it may
  *  have gone in, so the owner looks and picks Retry (sent once more, last in the queue) or Ignore; the rest wait. */
 export type UndeliveredReason = "awaiting_receipt" | "behind_unconfirmed" | "switch_pending" | "queued" | "receipt_expired";
+
+/** One "always allow" choice of a connector write's card (Interaction.auto_allow_options, #30587). */
+export interface AutoAllowOption {
+  scope: "conversation" | "tool_target";
+  duration: "conversation" | "24h" | "7d" | "forever";
+  /** What a tool_target rule pins, "<argument>=<value>"; absent when the extension decides (delegated). */
+  target?: string;
+  /** The extension keeps the lease itself and checks every later call. */
+  delegated?: boolean;
+}

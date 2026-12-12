@@ -7,6 +7,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { sentOwner, subscribeSentOwner } from "../../lib/sent-chat-rules";
 import { SentChatRules } from "./SentChatRules";
+import { AutoAllowRules } from "./AutoAllowRules";
 import { formatNumber, t } from "../../i18n";
 import { ago } from "../../lib/format";
 import { conversationRoute } from "../../lib/inbox";
@@ -257,6 +258,7 @@ function OwnedSentSettings({ owner, client, name }: { owner: string; client: Sco
         {action => <SentDetail item={open} name={open ? nameOf(open.connector) : ""} onClose={() => setOpen(null)} action={action}
           recall={open && <SentRecall key={open.id} item={open} recall={recall} />} />}
       </SentChatRules>
+      <AutoAllowRules client={client} ownerCurrent={current} />
     </>
   );
 }

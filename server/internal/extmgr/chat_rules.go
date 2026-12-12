@@ -453,6 +453,11 @@ func (h *Manager) chatRules(ctx context.Context) ([]connector.UserRule, error) {
 // chatRuleKey names a rule to a client: opaque and safe in a path (a GitHub rule's chat has a "/" and a "#"), the same for
 // the same chat. The rule's own ID is what the store goes by.
 func chatRuleKey(u connector.UserRule) string {
-	sum := sha256.Sum256([]byte(u.ID()))
-	return "cr_" + hex.EncodeToString(sum[:8])
+	return "cr_" + autoRuleKey(u.ID())
+}
+
+// autoRuleKey is the opaque part of chatRuleKey for a rule's ID.
+func autoRuleKey(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:8])
 }

@@ -75,6 +75,7 @@ func (h *Manager) newConnectors(rules []connector.Rule) *connector.Registry {
 	}
 	r.SetSent(h.recordSent)
 	r.SetUserRuleUsed(h.recordUserRuleUsed)
+	r.SetAutoAllowed(h.recordAutoAllowed)
 	r.SetLedgerGuard(h.ledgerGuard)
 	return r
 }
@@ -121,6 +122,10 @@ func sentRow(s connector.Sent, trace *sentTrace) db.SentAsUser {
 		through["rule"] = s.Through.Rule
 		if s.Through.UserRule { // one the user made from this page, not one that is written in manager.json
 			through["user_rule"] = true
+			if id := s.Through.Rule.UserRuleID(); strings.HasPrefix(id, "auto:") {
+				// An auto-allow rule (#30587): the row names it by the id the API gives, never as a tap on a card.
+				through["approval_rule_id"] = "cr_" + autoRuleKey(id)
+			}
 		}
 	case connector.ThroughCard:
 		if trace != nil && trace.card != "" {

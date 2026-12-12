@@ -249,5 +249,15 @@
   "edit_reason_tone": "Tone",
   "edit_reason_fact_error": "Fact error",
   "edit_reason_overstepped": "Overstepped",
-  "edit_reason_other": "Other"
+  "edit_reason_other": "Other",
+  "auto_allow": "Always allow…",
+  "auto_allow_menu": "Stop asking about this",
+  "auto_allow_conversation": "In this conversation",
+  "auto_allow_target_day": "For this account, 24 hours",
+  "auto_allow_target_week": "For this account, 7 days",
+  "auto_allow_target_forever": "For this account, until revoked",
+  "auto_allow_conversation_detail": "{tool} runs without asking, in this conversation only.",
+  "auto_allow_target_detail": "{tool} for {target} runs without asking, in every conversation.",
+  "auto_allow_target_delegated_detail": "{tool} for this account runs without asking, in every conversation. The extension still checks each request.",
+  "auto_allow_footer": "Payments, passwords and deletions are always asked. Revoke any time in Settings › Records sent as you."
 }

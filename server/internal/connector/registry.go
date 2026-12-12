@@ -38,6 +38,8 @@ type Registry struct {
 	uses  map[string]*userRuleUse
 	// ruleUsed is notified when a bounded user rule consumes a turn.
 	ruleUsed func(ctx context.Context, id string, used int)
+	// autoAllowed is notified when an auto-allow rule lets a write through without a card (SetAutoAllowed).
+	autoAllowed func(ctx context.Context, ruleID, connector, action string)
 	// autoConfirm are the hub-side guarded conditional auto-confirm policies (manager.json connector_auto_confirm).
 	autoConfirm []AutoConfirmPolicy
 	off         map[string]bool // switched off by the user (SetEnabled)
@@ -94,6 +96,20 @@ func (r *Registry) SetUserRuleUsed(f func(ctx context.Context, id string, used i
 	r.mu.Lock()
 	r.ruleUsed = f
 	r.mu.Unlock()
+}
+
+// SetAutoAllowed registers f, told of every write an auto-allow rule (autoallow.go) lets through without a card, with
+// the rule's id, before the write runs: the manager records it in the audit (approval_rule_id).
+func (r *Registry) SetAutoAllowed(f func(ctx context.Context, ruleID, connector, action string)) {
+	r.mu.Lock()
+	r.autoAllowed = f
+	r.mu.Unlock()
+}
+
+func (r *Registry) autoAllowedHook() func(ctx context.Context, ruleID, connector, action string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.autoAllowed
 }
 
 func (r *Registry) userRuleUsed() func(ctx context.Context, id string, used int) {
@@ -621,7 +637,7 @@ func (p *PreparedAction) Apply(ctx context.Context, cardID string) (proto.ToolRe
 		res := proto.TextResult("unknown tool "+p.action, true)
 		return res, fmt.Errorf("%w: unknown tool %s", ErrPrecheckFailed, p.action)
 	}
-	if d, rule, _ := decide(p.r.gateRules(), c.Manifest(), c.ID(), p.action, p.input, false); d == Deny {
+	if d, rule, _ := decide(p.r.gateRules(), c.Manifest(), c.ID(), p.action, p.input, false, gateCall{}); d == Deny {
 		p.Discard()
 		text := "The hub's rules (connector_gate) do not allow " + p.action + "."
 		if rule == nil {
@@ -679,7 +695,7 @@ func (r *Registry) ApplyApproved(ctx context.Context, connectorID, action string
 		res := proto.TextResult("unknown tool "+action, true)
 		return res, fmt.Errorf("%w: unknown tool %s", ErrPrecheckFailed, action)
 	}
-	if d, rule, _ := decide(r.gateRules(), c.Manifest(), c.ID(), action, args, false); d == Deny {
+	if d, rule, _ := decide(r.gateRules(), c.Manifest(), c.ID(), action, args, false, gateCall{}); d == Deny {
 		text := "The hub's rules (connector_gate) do not allow " + action + "."
 		if rule == nil {
 			field, _ := repeatedField(args)
@@ -737,7 +753,7 @@ func (r *Registry) PrepareCall(ctx context.Context, name string, args json.RawMe
 		res := proto.TextResult("unknown tool "+name, true)
 		return nil, &res
 	}
-	plan := prepareGate(ctx, r.gateRules(), r.autoConfirmPolicies(), gatePolicy{ledger: r.ledger(), batches: &r.batches}, c, a, name, args, r.userRuleUsed())
+	plan := prepareGate(ctx, r.gateRules(), r.autoConfirmPolicies(), gatePolicy{ledger: r.ledger(), batches: &r.batches, autoAllowed: r.autoAllowedHook()}, c, a, name, args, r.userRuleUsed())
 	if plan.result != nil {
 		return nil, plan.result
 	}

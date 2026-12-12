@@ -98,5 +98,19 @@
   "recall_unavailable": "The connector is off, signed out or offline. Turn it on or sign in, then try again.",
   "recall_no_database": "This Persona server runs without a database, so it can't recall messages.",
   "recall_unknown": "It isn't known whether the message was removed. Try again to check.",
-  "recall_refused": "The message was not recalled: {detail}"
+  "recall_refused": "The message was not recalled: {detail}",
+  "auto_rules_title": "Auto-allow rules",
+  "auto_rules_footer": "Approvals you chose to always allow. Revoking one asks again at the next request.",
+  "auto_rules_empty": "No auto-allow rules.",
+  "auto_rules_error": "Couldn't read the auto-allow rules.",
+  "auto_rules_revoke": "Revoke",
+  "auto_rules_revoke_all": "Revoke all",
+  "auto_rules_revoke_all_confirm": "Revoke every auto-allow rule? Each of these actions will ask again.",
+  "auto_rules_revoke_error": "Couldn't revoke. Try again.",
+  "auto_rule_scope_conversation": "In one conversation",
+  "auto_rule_scope_target": "For {target}, in every conversation",
+  "auto_rule_expired": "Expired",
+  "auto_rule_until_revoked": "Until revoked",
+  "auto_rule_while_conversation": "While the conversation lasts",
+  "auto_rule_until": "Until {when}"
 }
