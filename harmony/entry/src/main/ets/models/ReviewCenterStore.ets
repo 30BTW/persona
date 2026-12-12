@@ -593,10 +593,8 @@ export class ReviewCenterStore {
     const cleanId = id.trim();
     const model = this.resolveModel(explicit);
     if (!cleanId || !model || model.demo) return [];
-    const generation = model.connectionGeneration();
-    const scope = model.scope();
-    const epoch = this.scopeEpoch;
-    const admit = (): boolean => this.isScopeCurrent(model, generation, scope, epoch);
+    const visit = this.captureDetailVisit(cleanId, model), version = this.detailMutationVersion;
+    const admit = (): boolean => visit() && version === this.detailMutationVersion;
     try {
       const repo = model.repo();
       const raw = await this.requestJson(repo, reviewShareInvitesPath(cleanId), 'GET', {}, admit);
@@ -611,7 +609,7 @@ export class ReviewCenterStore {
       }
       return invites;
     } catch (_) {
-      return this.detail && this.detail.review.id === cleanId ? this.detail.invites : [];
+      return admit() && this.detail ? this.detail.invites : [];
     }
   }
 
@@ -1003,7 +1001,8 @@ export class ReviewCenterStore {
     const generation = model.connectionGeneration();
     const scope = model.scope();
     const epoch = this.scopeEpoch;
-    const admit = (): boolean => this.isScopeCurrent(model, generation, scope, epoch);
+    const inOriginalView = this.captureDetailVisit(cleanId, model);
+    if (!inOriginalView() || this.detail?.review.status === 'revoked' || this.detail?.review.status === 'expired') return undefined;
 
     this.detailMutationVersion++;
     this.mutating = true;
@@ -1015,18 +1014,21 @@ export class ReviewCenterStore {
         bypass_passcode: bypassPasscode,
         expires_in_hours: expiresInHours > 0 ? expiresInHours : undefined
       });
-      const raw = await this.requestJson(repo, reviewShareInvitesPath(cleanId), 'POST', payload, admit);
-      if (!admit()) return undefined;
-      const invite = parseReviewInviteSummary(asRecord(raw['invite']));
-      if (invite.id && this.detail && this.detail.review.id === cleanId) {
-        const nextInvites = [invite].concat(
-          this.detail.invites.filter((item: ReviewInviteSummary) => item.id !== invite.id)
-        );
-        this.detail = withBundleInvites(this.detail, nextInvites);
+      const raw = await this.requestJson(repo, reviewShareInvitesPath(cleanId), 'POST', payload, inOriginalView);
+      // The submitting editor can settle its draft while hidden. Only the original visit owns its list.
+      if (!this.isScopeCurrent(model, generation, scope, epoch)) return undefined;
+      const receipt = asRecord(raw['invite']), invite = parseReviewInviteSummary(receipt);
+      if (!invite.id || receipt['id'] !== invite.id || receipt['snapshot_id'] !== cleanId ||
+          receipt['reviewer_label'] !== label || receipt['bypass_passcode'] !== bypassPasscode ||
+          receipt['status'] !== 'active') throw new HttpFailure(0, 'review_receipt_unknown');
+      if (inOriginalView() && this.detail) {
+        this.detailMutationVersion++;
+        const existing = this.detail.invites.find((item: ReviewInviteSummary) => item.id === invite.id);
+        if (!existing) this.detail = withBundleInvites(this.detail, [invite].concat(this.detail.invites.slice()));
       }
-      return invite.id ? invite : undefined;
+      return invite;
     } catch (error) {
-      if (this.isScopeCurrent(model, generation, scope, epoch)) {
+      if (inOriginalView()) {
         this.mutationError = classifyReviewError(error as Object);
       }
       return undefined;

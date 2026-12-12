@@ -80,6 +80,14 @@ export struct ReviewCenterPage {
   private replyRevision: number = 0;
   private noteRevision: number = 0;
   private passcodeRevision: number = 0;
+  private inviteRevision: number = 0;
+
+  private editInvite(label: string, bypass: boolean): void {
+    if (this.inviteLabelDraft === label && this.inviteBypassPasscode === bypass) return;
+    this.inviteRevision++;
+    this.inviteLabelDraft = label;
+    this.inviteBypassPasscode = bypass;
+  }
 
   private editPasscode(text: string): void {
     if (this.passcodeDraft !== text) { this.passcodeRevision++; this.passcodeDraft = text; }
@@ -124,6 +132,7 @@ export struct ReviewCenterPage {
     this.replyRevision++;
     this.noteRevision++;
     this.passcodeRevision++;
+    this.inviteRevision++;
     this.snapshotOwner = this.model;
     this.snapshotScope = this.model.scope();
     this.snapshotPairing = this.model.pairingRevision();
@@ -404,21 +413,28 @@ export struct ReviewCenterPage {
     } finally { releaseWrite(); }
   }
 
+  private inviteButtonForVisit(snapshotId: string): () => void {
+    const visit = this.store.captureDetailVisit(snapshotId, this.model), lease = this.releaseStore;
+    return (): void => {
+      if (this.releaseStore === lease && visit()) void this.submitCreateInvite(snapshotId);
+    };
+  }
+
   private async submitCreateInvite(snapshotId: string): Promise<void> {
-    const label = this.inviteLabelDraft.trim();
-    if (!label || this.store.mutating) return;
-    const created = await this.store.createInvite(
-      snapshotId,
-      label,
-      this.inviteBypassPasscode,
-      168,
-      this.model
-    );
-    if (!this.alive) return;
-    if (created) {
-      this.inviteLabelDraft = '';
-      Haptics.success();
-    }
+    const model = this.model, label = this.inviteLabelDraft.trim(), revision = this.inviteRevision;
+    if (!label || this.store.mutating || !this.hasEditor(snapshotId)) return;
+    const visit = this.store.captureDetailVisit(snapshotId, model);
+    if (!visit()) return;
+    const releaseWrite = this.store.attach(model);
+    try {
+      const created = await this.store.createInvite(snapshotId, label, this.inviteBypassPasscode, 168, model);
+      // Hiding a page ends its visit but keeps the draft. A confirmed invite must not become sendable again.
+      if (created && this.alive && this.model === model && this.sameEditorOwner() &&
+          this.snapshotOnShow === snapshotId && this.inviteRevision === revision) {
+        this.editInvite('', this.inviteBypassPasscode);
+        if (this.hasEditor(snapshotId) && visit()) Haptics.success();
+      }
+    } finally { releaseWrite(); }
   }
 
   private async submitPasscodeUpdate(snapshotId: string): Promise<void> {
@@ -866,14 +882,14 @@ export struct ReviewCenterPage {
           .borderRadius(Tokens.radiusControl)
           .constraintSize({ minHeight: Tokens.touch })
           .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-          .onChange((val: string) => { this.inviteLabelDraft = val; })
+          .onChange((val: string) => { this.editInvite(val, this.inviteBypassPasscode); })
           .id('review_center.invite.label')
 
         Row({ space: Tokens.spaceS }) {
           Checkbox({ name: 'review_invite_bypass' })
             .select(this.inviteBypassPasscode)
             .selectedColor(Colors.action)
-            .onChange((checked: boolean) => { this.inviteBypassPasscode = checked; })
+            .onChange((checked: boolean) => { this.editInvite(this.inviteLabelDraft, checked); })
           Text(tr('review_share_invite_bypass'))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))
@@ -884,7 +900,7 @@ export struct ReviewCenterPage {
         .width('100%')
         .constraintSize({ minHeight: Tokens.controlBar })
         .accessibilityText(tr('review_share_invite_bypass'))
-        .onClick(() => { this.inviteBypassPasscode = !this.inviteBypassPasscode; })
+        .onClick(() => { this.editInvite(this.inviteLabelDraft, !this.inviteBypassPasscode); })
         .id('review_center.invite.bypass')
 
         Button(tr('review_share_invite_create'), { type: ButtonType.Capsule })
@@ -894,7 +910,7 @@ export struct ReviewCenterPage {
           .width('100%')
           .accessibilityText(tr('review_share_invite_create'))
           .enabled(!!this.inviteLabelDraft.trim() && !this.store.mutating && this.store.detail!.review.status !== 'revoked' && this.store.detail!.review.status !== 'expired')
-          .onClick(() => { void this.submitCreateInvite(snapshotId); })
+          .onClick(this.inviteButtonForVisit(snapshotId))
           .id('review_center.invite.create')
       }
       .width('100%')
