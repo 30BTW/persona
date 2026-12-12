@@ -1,8 +1,11 @@
 package assistantwire
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/buswire"
 )
 
@@ -158,6 +161,12 @@ type ModelMessage struct {
 	Parts   []ModelContentPart `json:"parts,omitempty"`
 }
 
+// ModelEffort shares the closed effort vocabulary with the extension SDK.
+type ModelEffort = wire.ModelEffort
+
+// ModelCandidate is the same entry the extension SDK sends.
+type ModelCandidate = wire.ModelCandidate
+
 // ModelCompleteParams is model.complete's params.
 type ModelCompleteParams struct {
 	System   string         `json:"system,omitempty"`
@@ -174,14 +183,62 @@ type ModelCompleteParams struct {
 	// json_schema moves to the next. Each runs on a provider the user configured that offers it; the user can switch
 	// the list off or replace it in Settings › Model configuration. Empty: the purpose's model, as before.
 	Models []string `json:"models,omitempty"`
+	// Candidates replaces Models when a caller wants to set effort per model.
+	Candidates []ModelCandidate `json:"candidates,omitempty"`
+}
+
+// UnmarshalJSON distinguishes a missing list from a present null. Keep the legacy
+// empty models list equivalent to no list, including on the manager's own calls.
+func (p *ModelCompleteParams) UnmarshalJSON(raw []byte) error {
+	type params ModelCompleteParams
+	var in struct {
+		params
+		Models     json.RawMessage `json:"models"`
+		Candidates json.RawMessage `json:"candidates"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return err
+	}
+	switch {
+	case in.Models != nil && in.Candidates != nil:
+		return fmt.Errorf("models and candidates are mutually exclusive")
+	case in.Models != nil:
+		if err := json.Unmarshal(in.Models, &in.params.Models); err != nil {
+			return fmt.Errorf("models: %w", err)
+		}
+	case in.Candidates != nil:
+		var entries []json.RawMessage
+		if err := json.Unmarshal(in.Candidates, &entries); err != nil {
+			return fmt.Errorf("candidates: %w", err)
+		}
+		if len(entries) == 0 || len(entries) > ModelCandidatesMost {
+			return fmt.Errorf("candidates must have 1 to %d entries", ModelCandidatesMost)
+		}
+		in.params.Candidates = make([]ModelCandidate, len(entries))
+		for i, entry := range entries {
+			// Check before decoding. Null and empty efforts would otherwise
+			// both become indistinguishable from an omitted effort.
+			if err := wire.ValidateJSON("ModelCandidate", entry); err != nil {
+				return fmt.Errorf("candidates[%d]: %w", i, err)
+			}
+			if err := json.Unmarshal(entry, &in.params.Candidates[i]); err != nil {
+				return fmt.Errorf("candidates[%d]: %w", i, err)
+			}
+		}
+	}
+	*p = ModelCompleteParams(in.params)
+	return nil
 }
 
 // ModelAttempt is one candidate that did not answer: its model, the error code it failed with (one of model.complete's;
 // a reply with no text is model_failed), what happened, how long it took and what it spent.
 type ModelAttempt struct {
-	Model   string `json:"model"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Model   string      `json:"model"`
+	Effort  ModelEffort `json:"effort,omitempty"`
+	Code    string      `json:"code"`
+	Message string      `json:"message"`
 	// Until is model_paused's: when its connection lets go (RFC 3339).
 	Until   string     `json:"until,omitempty"`
 	Seconds float64    `json:"seconds"`
@@ -218,8 +275,10 @@ type ModelCompleteResult struct {
 	// StopReason is end_turn, or max_tokens when the answer was cut off.
 	StopReason string     `json:"stop_reason"`
 	Usage      ModelUsage `json:"usage"`
-	// Candidate is the entry of the params' models that answered; empty without models.
+	// Candidate is the model selected from the effective list.
 	Candidate string `json:"candidate,omitempty"`
+	// Effort is the effective level only when the answering entry requested one.
+	Effort ModelEffort `json:"effort,omitempty"`
 	// Attempts are the candidates that failed before it, in order.
 	Attempts []ModelAttempt `json:"attempts,omitempty"`
 }

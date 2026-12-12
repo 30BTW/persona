@@ -265,6 +265,9 @@ type Request struct {
 	// as text can leak cut-off monologue fragments into the answer. It wins over Config.ReasoningEffort for this
 	// request only; protocols and models that cannot express "off" keep ApplyReasoningEffort's compatibility rules.
 	DisableThinking bool
+	// OnEffort observes the logical level sent on each HTTP attempt, including
+	// compatibility retries. An empty level means no effort was encoded.
+	OnEffort func(string)
 	// Schema, when set, is the JSON Schema the answer must match, sent as the protocol's strict structured output where
 	// it has one (Responses, Chat Completions; schema.go). Elsewhere the answer follows the prompt alone.
 	Schema *Schema
@@ -530,9 +533,10 @@ func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key
 	}
 	bodyMap := map[string]any{"model": c.cfg.Model, "max_tokens": r.MaxTokens, "system": r.System, "messages": turns, "stream": true}
 	effort := messagesEffortForRequest(c.cfg, r)
+	var effective string
 	droppedEffort := OmitMessagesEffort(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine, effort)
 	if !droppedEffort {
-		ApplyReasoningEffort(bodyMap, "messages", c.cfg.Model, effort)
+		effective = encodeReasoningEffort(bodyMap, "messages", c.cfg.Model, effort)
 	}
 	for {
 		body, _ := json.Marshal(bodyMap)
@@ -550,6 +554,7 @@ func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key
 		}
 		req.Header.Set("anthropic-version", "2023-06-01")
 		c.setGatewayHeaders(ctx, req, r)
+		r.reportEffort(effective)
 		resp, err := hc.Do(req)
 		if err != nil {
 			return reply, breakdown, false, fmt.Errorf("ai: %w", err)
@@ -566,6 +571,7 @@ func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key
 				if rejected, fieldOnly := MessagesRejectsEffort(raw); rejected {
 					RememberMessagesEffortRejection(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine, effort, fieldOnly)
 					droppedEffort = true
+					effective = ""
 					delete(bodyMap, "thinking")
 					delete(bodyMap, "output_config")
 					logf("ai: messages: gateway rejected thinking/output_config; retrying once without it")
@@ -977,41 +983,54 @@ func DisabledThinking() map[string]any { return map[string]any{"type": "disabled
 // ApplyReasoningEffort keeps connection probes and runtime calls on the same wire format.
 // False means this protocol cannot express the requested effort; Chat and Responses validate model-specific levels upstream.
 func ApplyReasoningEffort(body map[string]any, api, model, effort string) bool {
-	trimmed := strings.TrimSpace(effort)
-	if trimmed == "" {
-		return true
+	return strings.TrimSpace(effort) == "" || encodeReasoningEffort(body, api, model, effort) != ""
+}
+
+func (r Request) reportEffort(effort string) {
+	if r.OnEffort != nil {
+		r.OnEffort(effort)
 	}
-	normalized := strings.ToLower(trimmed)
+}
+
+// encodeReasoningEffort returns the level represented by the fields it writes.
+// Keep provider spellings and model-specific fallbacks in this encoder.
+func encodeReasoningEffort(body map[string]any, api, model, effort string) string {
+	level := strings.ToLower(strings.TrimSpace(effort))
+	if level == "" {
+		return ""
+	}
+	if ChatNoThinking(level) {
+		level = "off"
+	}
 	switch api {
-	case "chat":
-		if normalized == "off" || normalized == "none" || normalized == "disabled" {
-			normalized = "none"
+	case "chat", "responses":
+		value := level
+		if level == "off" {
+			value = "none"
 		}
-		body["reasoning_effort"] = normalized
-	case "responses":
-		if normalized == "off" || normalized == "none" || normalized == "disabled" {
-			normalized = "none"
+		if api == "chat" {
+			body["reasoning_effort"] = value
+		} else {
+			body["reasoning"] = map[string]any{"effort": value}
 		}
-		body["reasoning"] = map[string]any{"effort": normalized}
 	default:
-		switch normalized {
-		case "off", "none", "disabled":
-			switch {
-			case strings.Contains(strings.ToLower(model), "sonnet-5-5"):
-				body["thinking"] = map[string]any{"type": "between_tools"}
-				body["output_config"] = map[string]any{"effort": "low"}
-			case messagesThinkingDisabledUnsupported(model):
-				body["output_config"] = map[string]any{"effort": "low"}
-			default:
+		switch level {
+		case "off":
+			if !messagesThinkingDisabledUnsupported(model) {
 				body["thinking"] = DisabledThinking()
+				return level
 			}
+			if strings.Contains(strings.ToLower(model), "sonnet-5-5") {
+				body["thinking"] = map[string]any{"type": "between_tools"}
+			}
+			level = "low"
 		case "low", "medium", "high", "xhigh", "max":
-			body["output_config"] = map[string]any{"effort": normalized}
 		default:
-			return false
+			return ""
 		}
+		body["output_config"] = map[string]any{"effort": level}
 	}
-	return true
+	return level
 }
 
 // respond calls the Responses API. It always streams: some compatible endpoints (Codex-backed relays) reject
@@ -1028,10 +1047,10 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 	if r.BoundOutput && r.MaxTokens > 0 {
 		req["max_output_tokens"] = r.MaxTokens
 	}
-	effort := ""
+	var effort string
 	if !c.cfg.ModelNoEffort {
 		effort = ConnectionReasoningEffort(c.cfg.BaseURL, "responses", c.cfg.Model, effortForRequest(c.cfg.ReasoningEffort, r))
-		ApplyReasoningEffort(req, "responses", c.cfg.Model, effort)
+		effort = encodeReasoningEffort(req, "responses", c.cfg.Model, effort)
 	}
 	unstructured := false // the upstream refused r.Schema: the answer is asked for without it
 	if r.Schema.set() {
@@ -1050,6 +1069,7 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 		hreq.Header.Set("accept", "text/event-stream")
 		hreq.Header.Set("authorization", "Bearer "+key)
 		c.setGatewayHeaders(ctx, hreq, r)
+		r.reportEffort(effort)
 		resp, err = hc.Do(hreq)
 		if err != nil {
 			return reply, false, fmt.Errorf("ai: %w", err)

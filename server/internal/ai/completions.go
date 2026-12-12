@@ -42,10 +42,10 @@ func (c *Client) chatCompletionsWithBreakdown(ctx context.Context, hc *http.Clie
 	if c.cfg.ModelNoEffort {
 		effort = ""
 	}
-	ApplyReasoningEffort(body, "chat", c.cfg.Model, effort)
 	droppedEffort := OmitChatEffort(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine, effort)
-	if droppedEffort {
-		delete(body, "reasoning_effort")
+	var effective string
+	if !droppedEffort {
+		effective = encodeReasoningEffort(body, "chat", c.cfg.Model, effort)
 	}
 	if r.Schema.set() {
 		body["response_format"] = r.Schema.chatFormat()
@@ -63,6 +63,7 @@ func (c *Client) chatCompletionsWithBreakdown(ctx context.Context, hc *http.Clie
 		req.Header.Set("accept", "text/event-stream")
 		req.Header.Set("authorization", "Bearer "+key)
 		c.setGatewayHeaders(ctx, req, r)
+		r.reportEffort(effective)
 		resp, err := hc.Do(req)
 		if err != nil {
 			return Reply{}, outputBreakdown{}, false, fmt.Errorf("ai: %w", err)
@@ -84,6 +85,7 @@ func (c *Client) chatCompletionsWithBreakdown(ctx context.Context, hc *http.Clie
 			if !droppedEffort && effort != "" && resp.StatusCode == http.StatusBadRequest && (fieldRejected || offValueRejected) {
 				RememberChatEffortRejection(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine, offValueRejected)
 				droppedEffort = true
+				effective = ""
 				delete(body, "reasoning_effort")
 				logf("ai: chat/completions: gateway rejected reasoning_effort; retrying once without it")
 				continue

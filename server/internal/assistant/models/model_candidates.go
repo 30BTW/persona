@@ -18,9 +18,8 @@ import (
 
 // Candidate models for model.complete (#10398, docs/extensions/extensions.md "Model calls"). A call may name models
 // to try in order; one that fails, runs out of time, answers with nothing or does not match json_schema hands over
-// to the next. The extension only names models: each runs on a provider the user configured in Settings › Model
-// providers that offers it, and the user keeps the extension's lists, switches them off or replaces them with a list
-// of their own on the extension's purpose in Settings › Model configuration (candidateSetting).
+// to the next. The extension can request an effort for each model. The user chooses providers and can disable
+// or replace the list in Settings › Model configuration (candidateSetting).
 
 // Candidate modes of an extension's purpose.
 const (
@@ -81,11 +80,12 @@ func requestedKey(purpose string) string { return "model_candidates.requested." 
 
 // modelCandidate is one candidate of a call: what to call it, and the connection, or why there is none.
 type modelCandidate struct {
-	model    string // as the extension (or the user) named it
-	provider string // the provider's name, for the log line
-	id       string // the provider's id (launcher.<name>)
-	config   ai.Config
-	problem  string // not "": it cannot be called
+	model           string // as the extension (or the user) named it
+	provider        string // the provider's name, for the log line
+	id              string // the provider's id (launcher.<name>)
+	config          ai.Config
+	requestedEffort assistantwire.ModelEffort // empty on legacy lists and user-selected chains
+	problem         string                    // not "": it cannot be called
 }
 
 // candidateSettingOf is purpose's stored setting; nil for every purpose but an extension's, and for none stored.
@@ -101,15 +101,56 @@ func (c *Component) candidateSettingOf(ctx context.Context, purpose string) *Can
 	return r.Candidates
 }
 
-// modelCandidates is the chain a call on purpose tries, models being what the call sent; nil runs it on the
-// purpose's model exactly as without candidates.
-func (c *Component) modelCandidates(ctx context.Context, purpose string, models []string) []modelCandidate {
+// checkModelCandidates normalizes both request forms before provider lookup. A
+// legacy empty list still selects the purpose's model.
+func checkModelCandidates(p assistantwire.ModelCompleteParams) ([]assistantwire.ModelCandidate, error) {
+	if p.Models != nil && p.Candidates != nil {
+		return nil, invalidModelParams("models and candidates are mutually exclusive")
+	}
+	field, count := "models", len(p.Models)
+	if p.Candidates != nil {
+		field, count = "candidates", len(p.Candidates)
+		if count == 0 {
+			return nil, invalidModelParams("candidates must contain at least one entry")
+		}
+	}
+	if count > assistantwire.ModelCandidatesMost {
+		return nil, invalidModelParams("%s has at most %d entries", field, assistantwire.ModelCandidatesMost)
+	}
+	entries := p.Candidates
+	if len(p.Models) > 0 {
+		entries = make([]assistantwire.ModelCandidate, count)
+		for i, model := range p.Models {
+			entries[i].Model = model
+		}
+	}
+	for i, entry := range entries {
+		if !proto.ValidModelID(entry.Model) {
+			return nil, invalidModelParams("%s[%d] is not a model id", field, i)
+		}
+		if slices.ContainsFunc(entries[:i], func(prev assistantwire.ModelCandidate) bool { return prev.Model == entry.Model }) {
+			return nil, invalidModelParams("%s[%d] repeats %s", field, i, entry.Model)
+		}
+		if entry.Effort != "" && !entry.Effort.Valid() {
+			return nil, invalidModelParams("candidates[%d].effort is invalid", i)
+		}
+	}
+	return entries, nil
+}
+
+// modelCandidates applies the user's setting before resolving request entries.
+// A nil chain runs the purpose's model.
+func (c *Component) modelCandidates(ctx context.Context, purpose string, entries []assistantwire.ModelCandidate) []modelCandidate {
 	setting := c.candidateSettingOf(ctx, purpose)
 	mode := candidatesExtension
 	if setting != nil && setting.Mode != "" {
 		mode = setting.Mode
 	}
-	if len(models) > 0 && isExtensionPurpose(purpose) {
+	if len(entries) > 0 && isExtensionPurpose(purpose) {
+		models := make([]string, len(entries))
+		for i, entry := range entries {
+			models[i] = entry.Model
+		}
 		c.noteRequested(ctx, purpose, models) // seen in Settings whatever the mode
 	}
 	switch mode {
@@ -122,15 +163,15 @@ func (c *Component) modelCandidates(ctx context.Context, purpose string, models 
 		}
 		return chain
 	}
-	if len(models) == 0 {
+	if len(entries) == 0 {
 		return nil
 	}
 	var own assistantwire.ModelBinding
 	if b, err := c.ResolveModel(ctx, purpose); err == nil {
 		own = b
 	}
-	chain := make([]modelCandidate, 0, len(models))
-	for _, m := range models {
+	chain := make([]modelCandidate, 0, len(entries))
+	for _, m := range entries {
 		chain = append(chain, c.offeredCandidate(ctx, own, m, ""))
 	}
 	return chain
@@ -192,18 +233,24 @@ func providerLabel(l StoredLauncher) string { return cmp.Or(l.DisplayName, l.Nam
 //
 // Any other provider without a list is not tried: an extension's model never lands on a connection the user did not
 // choose for it.
-func (s *Component) offeredCandidate(ctx context.Context, own assistantwire.ModelBinding, model string, lang i18n.Lang) modelCandidate {
+func (s *Component) offeredCandidate(ctx context.Context, own assistantwire.ModelBinding, entry assistantwire.ModelCandidate, lang i18n.Lang) modelCandidate {
+	model := entry.Model
 	var problem string
 	providers := s.candidateProviders(ctx, own.Provider)
 	try := func(l StoredLauncher) (modelCandidate, bool) {
-		config, err := s.ApiConfig(ctx, assistantwire.ModelBinding{Provider: "launcher." + l.Name, Model: model})
+		config, err := s.ApiConfig(ctx, assistantwire.ModelBinding{Provider: "launcher." + l.Name, Model: model, Effort: string(entry.Effort)})
 		if err != nil || config.RunLauncher != "" || !config.Configured() {
 			if err != nil {
 				problem = providerLabel(l) + ": " + i18n.Localize(err, lang.Or(s.host.Lang(ctx)))
 			}
 			return modelCandidate{}, false
 		}
-		return modelCandidate{model: model, provider: providerLabel(l), id: "launcher." + l.Name, config: config}, true
+		if entry.Effort != "" && config.API == "responses" {
+			// Responses uses the same effort vocabulary as Chat. Apply the
+			// catalog to explicit choices without changing provider defaults.
+			config.ReasoningEffort = ai.ChatEffortForModel(l.Models, config.Model, config.ReasoningEffort)
+		}
+		return modelCandidate{model: model, provider: providerLabel(l), id: "launcher." + l.Name, config: config, requestedEffort: entry.Effort}, true
 	}
 	isOwn := func(l StoredLauncher) bool { return own.Provider != "" && "launcher."+l.Name == own.Provider }
 	for _, l := range providers {
@@ -262,6 +309,18 @@ func (c *Component) hasRunnableCandidateAfter(purpose string, rest []modelCandid
 	return false
 }
 
+// request keeps reasoning controls local to this candidate and its schema retry.
+// DisableThinking must not restore an off level filtered by the connection.
+func (c modelCandidate) request(effective *assistantwire.ModelEffort) ai.Request {
+	if c.requestedEffort == "" {
+		return ai.Request{}
+	}
+	return ai.Request{
+		DisableThinking: c.requestedEffort == "off" && c.config.ReasoningEffort != "",
+		OnEffort:        func(level string) { *effective = assistantwire.ModelEffort(level) },
+	}
+}
+
 // runCandidates makes c on each of chain in turn until one answers with something (that matches the schema, with
 // one). Each has c's timeout, the whole call at most modelCallTimeoutMost.
 func (s *Component) runCandidates(ctx context.Context, purpose, who string, c CheckedCall, chain []modelCandidate) (assistantwire.ModelCompleteResult, error) {
@@ -277,6 +336,7 @@ func (s *Component) runCandidates(ctx context.Context, purpose, who string, c Ch
 		before := usage
 		var out assistantwire.ModelCompleteResult
 		var outcome string
+		var effort assistantwire.ModelEffort
 		var err error
 		left := time.Until(deadline)
 		switch {
@@ -322,7 +382,7 @@ func (s *Component) runCandidates(ctx context.Context, purpose, who string, c Ch
 				s.purposeHealth.clearActiveFallback(candKey)
 			}
 			client := s.countedClientWithHealth(purpose, "", cand.id, cand.config, candKey, isProbe, probeToken, degraded)
-			out, outcome, err = s.attemptModel(callCtx, client, c, min(c.Timeout, left), &usage)
+			out, outcome, err = s.attemptModel(callCtx, client, c, cand.request(&effort), min(c.Timeout, left), &usage)
 			if err == nil && c.schema == nil && strings.TrimSpace(out.Text) == "" {
 				outcome = "empty"
 				err = &rpc.Error{Code: assistantwire.CodeModelFailed, Message: "model.complete: the reply was empty"}
@@ -341,12 +401,14 @@ func (s *Component) runCandidates(ctx context.Context, purpose, who string, c Ch
 				s.purposeHealth.NoteFallbackRouted(skippedPrimary, fbLabel, s.host.Logf)
 			}
 			out.Usage, out.Candidate, out.Attempts = usage, cand.model, attempts
+			out.Effort = effort
 			s.host.Logf("assistant: %s model call%s answered by candidate %s (%s) after %d failed, in %s, %d request(s), %d input + %d output tokens (cache read %d, written %d)",
 				who, labelPart(c.P.Label), cand.model, out.Model, len(attempts), time.Since(started).Round(time.Millisecond), usage.Requests,
 				usage.InputTokens, usage.OutputTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens)
 			return out, nil
 		}
 		a := attemptOf(cand.model, err)
+		a.Effort = effort
 		a.Seconds = time.Since(attemptStarted).Round(time.Millisecond).Seconds()
 		a.Usage = usageSince(before, usage)
 		attempts = append(attempts, a)
@@ -439,7 +501,7 @@ func (s *Component) purposeCandidates(ctx context.Context, purpose string, setti
 			for _, r := range list {
 				chain := requestedChainView{Models: []candidateRow{}, LastUsed: r.LastUsed}
 				for _, m := range r.Models {
-					c := s.offeredCandidate(ctx, effective, m, lang)
+					c := s.offeredCandidate(ctx, effective, assistantwire.ModelCandidate{Model: m}, lang)
 					chain.Models = append(chain.Models, candidateView(c))
 				}
 				out.Requested = append(out.Requested, chain)

@@ -1992,8 +1992,8 @@ export interface SettingsCheckResult {
 export type HubRole = "center" | "member" | (string & {});
 export const HUB_ROLES = ["center", "member"] as const;
 
-export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | (string & {});
-export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments"] as const;
+export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | (string & {});
+export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort"] as const;
 
 /**
  * What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer
@@ -9286,6 +9286,40 @@ export type ModelRole = "user" | "assistant" | (string & {});
 export const MODEL_ROLES = ["user", "assistant"] as const;
 
 /**
+ * A candidate's requested reasoning effort. off asks the provider to turn thinking off through each protocol's
+ * standard no-thinking encoding; minimal is for protocols that express it, while low through max select a level. The
+ * hub applies the model and provider catalog's compatibility rules and omits the result's effort when the requested
+ * value cannot take effect.
+ */
+export type ModelEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const MODEL_EFFORTS: readonly ModelEffort[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** A ModelEffort this app does not know, kept as it came. */
+export interface UnknownModelEffort {
+  unknown: string;
+}
+
+/** A raw ModelEffort: one this app knows, or UnknownModelEffort with the raw value. */
+export function parseModelEffort(raw: string): ModelEffort | UnknownModelEffort {
+  const known = MODEL_EFFORTS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownModelEffort = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * One candidate model of model.complete with its optional reasoning effort. The models are tried in list order, as
+ * with the legacy models field.
+ */
+export interface ModelCandidate {
+  /** A model id offered by a provider the user configured in Settings › Model providers. */
+  model: string;
+  effort?: ModelEffort;
+}
+
+/**
  * model.complete (models): one answer to a conversation that starts and ends with the user's turn, the turns
  * alternating.
  */
@@ -9313,11 +9347,19 @@ export interface ModelCompleteParams {
    * data {model}, nothing sent). One candidate that fails answers with its own error; when two or more all fail the
    * error is model_candidates_failed. timeout_seconds bounds each candidate; the whole call stops at 600 seconds. The
    * user can switch these lists off (the result then has no candidate) or replace them with a list of their own
-   * (candidate names the user's model) on the extension's purpose in Settings › Model configuration. Without models
-   * the call runs on the purpose's model, as it always did; a hub older than this field answers invalid_params
+   * (candidate names the user's model) on the extension's purpose in Settings › Model configuration. Without either
+   * list or a user override the call runs on the purpose's model; a hub older than this field answers invalid_params
    * (unknown field "models").
    */
   models?: string[];
+  /**
+   * Ordered candidate models with an optional per-candidate effort (hub capability model_candidate_effort). It is
+   * mutually exclusive with models, has 1 to 8 entries, and each model id appears at most once in the list. The same
+   * failover, timeout and user candidate-mode rules as models apply. When the purpose's candidate mode is off or
+   * custom, this request list is ignored exactly as models is. A hub without model_candidate_effort answers
+   * invalid_params (unknown field "candidates"); send models instead.
+   */
+  candidates?: ModelCandidate[];
 }
 
 /**
@@ -9341,10 +9383,16 @@ export interface ModelCompleteResult {
   model: string;
   /** end_turn, or max_tokens when the answer was cut off. */
   stop_reason: string;
-  /** What the call spent; with models, every attempt's requests together. */
+  /** What the call spent; including every candidate attempt. */
   usage: ModelUsage;
-  /** With models (or the user's own list): the candidate that answered. */
+  /** The model that answered from models, candidates or the user's own list. */
   candidate?: string;
+  /**
+   * Only for a request that used candidates and whose answering candidate named an effort: the effective reasoning
+   * level for that call after the model and provider capability rules. Omitted when that candidate named no effort or
+   * the requested value could not take effect. Never added to a legacy models response.
+   */
+  effort?: ModelEffort;
   /** The candidates that failed before it, in order. */
   attempts?: ModelAttempt[];
 }
@@ -9355,6 +9403,12 @@ export interface ModelCompleteResult {
  */
 export interface ModelAttempt {
   model: string;
+  /**
+   * Only for a request that used candidates and this failed candidate named an effort: the effective reasoning level
+   * for its attempt. Omitted when it named no effort, could not be called, or the requested value could not take
+   * effect.
+   */
+  effort?: ModelEffort;
   code: string;
   message: string;
   /** model_paused: when its connection lets go, an RFC 3339 time. */

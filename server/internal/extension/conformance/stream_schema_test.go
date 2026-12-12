@@ -21,8 +21,9 @@ func TestStreamContractsDoNotActivateRuntime(t *testing.T) {
 	// memory_applicability and memory_applicability_reincluded advertise the memory applicability wire contract.
 	// assistant_session_places advertises the bounded batch coordinate lookup. style_cards advertises the tone-card
 	// calls (style.resolve, style.current, style.propose, style.proposal).
+	// model_candidate_effort advertises per-candidate reasoning effort on model.complete.
 	// Other runtime capabilities remain contract-only.
-	if !reflect.DeepEqual(extension.HubCapabilities(), []string{extension.HubInboxGroup, extension.HubInboxGroupState, extension.HubToolImages, extension.HubToolViews, extension.HubReleaseEntities, extension.HubMemoryApplicability, extension.HubMemoryApplicabilityReincluded, extension.HubAssistantSessionPlaces, extension.HubStyleCards, extension.HubAppointments}) {
+	if !reflect.DeepEqual(extension.HubCapabilities(), []string{extension.HubInboxGroup, extension.HubInboxGroupState, extension.HubToolImages, extension.HubToolViews, extension.HubReleaseEntities, extension.HubMemoryApplicability, extension.HubMemoryApplicabilityReincluded, extension.HubAssistantSessionPlaces, extension.HubStyleCards, extension.HubAppointments, extension.HubModelCandidateEffort}) {
 		t.Fatalf("hub capabilities changed without an intentional runtime rollout: %v", extension.HubCapabilities())
 	}
 	for _, dir := range []string{"", "invalid"} {

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -127,6 +125,7 @@ func (s *Component) purposeComplete(ctx context.Context, call assistantwire.Purp
 // and how long the whole call may take.
 type CheckedCall struct {
 	P            assistantwire.ModelCompleteParams `json:"-"`
+	candidates   []assistantwire.ModelCandidate
 	system       string
 	Turns        []ai.Message `json:"-"`
 	messageParts [][]ai.ContentPart
@@ -257,23 +256,15 @@ func CheckModelCall(p assistantwire.ModelCompleteParams) (CheckedCall, error) {
 	if len(p.Label) > modelCallLabelMost {
 		return CheckedCall{}, invalidModelParams("label is at most %d bytes", modelCallLabelMost)
 	}
-	if len(p.Models) > assistantwire.ModelCandidatesMost {
-		return CheckedCall{}, invalidModelParams("models has at most %d entries", assistantwire.ModelCandidatesMost)
+	candidates, err := checkModelCandidates(p)
+	if err != nil {
+		return CheckedCall{}, err
 	}
-	for i, m := range p.Models {
-		if !proto.ValidModelID(m) {
-			return CheckedCall{}, invalidModelParams("models[%d] is not a model id", i)
-		}
-		if slices.Contains(p.Models[:i], m) {
-			return CheckedCall{}, invalidModelParams("models[%d] repeats %s", i, m)
-		}
-	}
-	c := CheckedCall{P: p, system: p.System, Turns: turns, messageParts: messageParts, hasImages: hasImages, Timeout: timeout}
+	c := CheckedCall{P: p, candidates: candidates, system: p.System, Turns: turns, messageParts: messageParts, hasImages: hasImages, Timeout: timeout}
 	if len(p.JSONSchema) > 0 && string(p.JSONSchema) != "null" {
 		if len(p.JSONSchema) > modelCallSchemaMost {
 			return CheckedCall{}, invalidModelParams("json_schema is at most %d bytes", modelCallSchemaMost)
 		}
-		var err error
 		if c.schema, err = compileSchema(p.JSONSchema); err != nil {
 			return CheckedCall{}, invalidModelParams("%v", err)
 		}
@@ -286,10 +277,10 @@ func CheckModelCall(p assistantwire.ModelCompleteParams) (CheckedCall, error) {
 
 // RunModelCall makes c on purpose's model: with a schema, a reply that does not match it is asked for once more
 // with what did not match. who names the caller in the log line, what in the error when nothing can be called.
-// With candidate models (c.p.Models, or the user's own list for an extension's purpose) it tries them in order
+// With a request list or the user's own candidates it tries them in order
 // instead (model_candidates.go).
 func (s *Component) RunModelCall(ctx context.Context, purpose, who, what string, c CheckedCall) (assistantwire.ModelCompleteResult, error) {
-	if chain := s.modelCandidates(ctx, purpose, c.P.Models); chain != nil {
+	if chain := s.modelCandidates(ctx, purpose, c.candidates); chain != nil {
 		return s.runCandidates(ctx, purpose, who, c, chain)
 	}
 	var (
@@ -318,7 +309,7 @@ func (s *Component) RunModelCall(ctx context.Context, purpose, who, what string,
 	}
 	var usage assistantwire.ModelUsage
 	started := time.Now()
-	out, outcome, err := s.attemptModel(ctx, client, c, c.Timeout, &usage)
+	out, outcome, err := s.attemptModel(ctx, client, c, ai.Request{}, c.Timeout, &usage)
 	s.host.Logf("assistant: %s model call%s on %s: %s in %s, %d request(s), %d input + %d output tokens (cache read %d, written %d)",
 		who, labelPart(c.P.Label), config.Model, outcome, time.Since(started).Round(time.Millisecond), usage.Requests,
 		usage.InputTokens, usage.OutputTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens)
@@ -327,12 +318,11 @@ func (s *Component) RunModelCall(ctx context.Context, purpose, who, what string,
 
 // attemptModel makes c once on client within timeout, adding what it spends to usage: the answer, or the coded
 // error (*rpc.Error) model.complete returns; outcome is what the log line says (done, failed, refused, invalid output).
-func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c CheckedCall, timeout time.Duration, usage *assistantwire.ModelUsage) (assistantwire.ModelCompleteResult, string, error) {
+func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c CheckedCall, req ai.Request, timeout time.Duration, usage *assistantwire.ModelUsage) (assistantwire.ModelCompleteResult, string, error) {
 	p := c.P
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	turns := c.Turns
-	maxTokens := p.MaxTokens
+	req.System, req.Messages, req.MessageParts, req.MaxTokens = c.system, c.Turns, c.messageParts, p.MaxTokens
 	add := func(u ai.Usage) {
 		usage.InputTokens += u.InputTokens
 		usage.OutputTokens += u.OutputTokens
@@ -344,7 +334,7 @@ func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c Check
 	var value any
 	var err error
 	for attempt := 0; ; attempt++ {
-		reply, err = client.Chat(cctx, ai.Request{System: c.system, Messages: turns, MessageParts: c.messageParts, MaxTokens: maxTokens})
+		reply, err = client.Chat(cctx, req)
 		if err != nil {
 			var refusal *ai.RefusalError
 			if errors.As(err, &refusal) { // the declined call still spent tokens: its usage goes back with the code
@@ -381,9 +371,9 @@ func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c Check
 				&rpc.Error{Code: assistantwire.CodeInvalidOutput, Message: "model.complete: the reply does not match json_schema: " + problem, Data: data}
 		}
 		if reply.Truncated {
-			maxTokens = truncatedRetryMaxTokens(maxTokens)
+			req.MaxTokens = truncatedRetryMaxTokens(req.MaxTokens)
 		}
-		turns = append(turns, ai.Message{Role: ai.RoleAssistant, Content: cmpOr(reply.Text, "(empty)")},
+		req.Messages = append(req.Messages, ai.Message{Role: ai.RoleAssistant, Content: cmpOr(reply.Text, "(empty)")},
 			ai.Message{Role: ai.RoleUser, Content: prompts.RenderJSONSchemaRetry(problem)})
 	}
 	out := assistantwire.ModelCompleteResult{Text: reply.Text, Model: reply.Model, StopReason: "end_turn", Usage: *usage}
