@@ -27,7 +27,7 @@ These are the cross-module traps that Agents hit most often. The topic index and
   `@StoredValue` for heavy Mac views (`docs/lessons/macos.md`).
 - App targets default to MainActor: closures the system calls on another queue are `{ @Sendable … in`, or they crash; plain data types in
   `apple/Shared` are `nonisolated`. Polling and read receipts use `.tabActiveTask` / `.onTabVisibility`, since hidden pages never get `onDisappear`.
-- On the Mac, a constantly running `TimelineView(.animation)` relayouts the window every frame; hand persistent animations to Core Animation (`MacBreathingRing`).
+- On the Mac, a constantly running `TimelineView(.animation)` relayouts the window every frame; hand persistent animations to Core Animation.
 - **Minimum compiler is Xcode 26.0 (Swift 6.2)**: wrap newer-SDK APIs in `#if compiler(>=6.4)` with the old behavior in `#else`
   (`#available` covers only runtime). Build with 26.0 when you have it; otherwise note the Xcode you used and "26.0 not verified" in the
   PR. Raising the minimum is the user's decision (`docs/lessons/ios.md`, "Minimum compatible compiler").
