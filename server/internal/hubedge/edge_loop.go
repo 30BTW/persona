@@ -64,8 +64,9 @@ type extEvent struct {
 }
 
 type edge struct {
-	o   Options
-	ctx context.Context
+	o         Options
+	ctx       context.Context
+	startFile os.FileInfo // the resident edge, independent of the slot currently serving
 
 	mu             sync.Mutex
 	active         *proc
@@ -113,6 +114,9 @@ func Run(ctx context.Context, o Options) (err error) {
 	relayCtx, cancelRelays := context.WithCancel(context.WithoutCancel(ctx))
 	e := &edge{o: o, ctx: runCtx, gate: make(chan struct{}), held: true,
 		reqs: make(chan switchReq), holds: make(chan holdReq)}
+	if !o.ExternalSlots {
+		e.startFile, _ = os.Stat(o.Binary)
+	}
 	defer func() {
 		cancel()
 		drain := time.AfterFunc(o.ReleaseWait, cancelRelays)

@@ -98,6 +98,7 @@ type Msg struct {
 	Expect        int64             `json:"expect,omitempty"` // the build Binary must say it is (0: any)
 	Phase         string            `json:"phase,omitempty"`
 	Edge          string            `json:"edge,omitempty"`          // status: the edge's own version (Version and Build are the serving slot's)
+	EdgeReplaced  bool              `json:"edge_replaced,omitempty"` // the file at the resident edge's startup path was replaced
 	RecoveryGate  bool              `json:"recovery_gate,omitempty"` // status: the resident Edge enforces the install journal
 	Controlled    bool              `json:"controlled,omitempty"`    // activation includes a stopped database backup
 	CutoverProto  int               `json:"cutover_proto,omitempty"` // status: controlled activation contract, zero for older Edges

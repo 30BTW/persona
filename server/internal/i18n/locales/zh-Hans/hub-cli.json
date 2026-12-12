@@ -23,6 +23,7 @@
   "center_online": "在线",
   "code_unreadable": "读不到互联码：{error}",
   "discovered": "局域网里发现：{id}  {name}  {addresses}",
+  "edge_replaced": "Hub 入口进程仍在运行替换前的程序。重启 Hub 服务会加载新程序，客户端会短暂断开连接。建议在空闲时重启。",
   "hub_answered": "hub 回了 {status}：{error}",
   "hub_unreachable": "无法连接本机 hub：hub 可能没在运行，或 hub.json 的 listen 写的不是本机的地址",
   "listen_invalid": "hub.json 的 listen 没有有效端口",

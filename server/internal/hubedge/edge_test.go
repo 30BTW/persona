@@ -233,6 +233,27 @@ func TestRelaySaysWhom(t *testing.T) {
 	}
 }
 
+func TestStatusTracksTheResidentEdgeFileAcrossSwitches(t *testing.T) {
+	te := startEdge(t, "v1", nil)
+	first := te.binary("v1")
+	_, err := Switch(te.control, te.binary("v2"), first, time.Minute, nil)
+	requireNoError(t, err)
+	check := func(want bool) {
+		t.Helper()
+		st, err := Status(te.control)
+		requireNoError(t, err)
+		if st.EdgeReplaced != want || st.Build != 2 {
+			t.Fatalf("status after switch = %+v, want edge replaced %t and serving build 2", st, want)
+		}
+	}
+	check(false)
+	next := filepath.Join(te.dir, "replacement")
+	requireNoError(t, os.WriteFile(next, []byte("new image"), 0700))
+	requireNoError(t, os.Rename(next, first))
+	check(true)
+	te.waitFor("v2")
+}
+
 // A switch moves the route to the new binary with no request refused or failed meanwhile.
 func TestSwitchLosesNoRequest(t *testing.T) {
 	te := startEdge(t, "v1", nil)

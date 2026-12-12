@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/hub"
 	"github.com/nwverse/persona/server/internal/hubedge"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 func TestMain(m *testing.M) {
@@ -55,9 +56,9 @@ func fakeEdge(t *testing.T, slot string, result ...hubedge.Msg) <-chan string {
 				if m.T == hubedge.MsgSwitch {
 					asked <- m.Binary
 					r = hubedge.Msg{T: hubedge.MsgDone, OK: true, Version: "v2", Build: 2}
-					if len(result) > 0 {
-						r = result[0]
-					}
+				}
+				if len(result) > 0 && result[0].T == r.T {
+					r = result[0]
 				}
 				_ = json.NewEncoder(c).Encode(r)
 			}
@@ -65,6 +66,20 @@ func fakeEdge(t *testing.T, slot string, result ...hubedge.Msg) <-chan string {
 		}
 	}()
 	return asked
+}
+
+func TestDoctorReportsOnlyAReplacedEdge(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		fakeEdge(t, "/bin/personad", hubedge.Msg{T: hubedge.MsgStatus, EdgeReplaced: replaced})
+		var out strings.Builder
+		if err := doctor(t.Context(), &out); err != nil {
+			t.Fatal(err)
+		}
+		message := i18n.T(i18n.Terminal(), "hub-cli.edge_replaced")
+		if strings.Contains(out.String(), message) != replaced {
+			t.Fatalf("edge replaced=%t, report:\n%s", replaced, out.String())
+		}
+	}
 }
 
 func TestSwitchSyncsLocalNodeOnlyAfterSuccessfulTakeover(t *testing.T) {

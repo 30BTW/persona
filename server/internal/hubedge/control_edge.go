@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -131,10 +132,15 @@ func (e *edge) controlResult(err error) Msg {
 }
 
 func (e *edge) status() Msg {
+	var replaced bool
+	if e.startFile != nil {
+		current, err := os.Stat(e.o.Binary)
+		replaced = err == nil && !os.SameFile(e.startFile, current)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	gate := e.o.AdmitStart != nil && e.o.AdmitSwitch != nil
-	st := Msg{T: MsgStatus, Proto: Proto, Edge: e.o.Version, RecoveryGate: gate, Controlled: gate,
+	st := Msg{T: MsgStatus, Proto: Proto, Edge: e.o.Version, EdgeReplaced: replaced, RecoveryGate: gate, Controlled: gate,
 		ExternalSlots: e.o.ExternalSlots, Held: e.held}
 	if gate && e.o.ClaimActivationRollback != nil && e.o.RestoreUpdate != nil {
 		st.CutoverProto = CutoverProto

@@ -23,6 +23,7 @@
   "center_online": "online",
   "code_unreadable": "Couldn’t read the link code: {error}",
   "discovered": "Found on the local network: {id}  {name}  {addresses}",
+  "edge_replaced": "The hub edge is still running the previous program. Restarting the hub service loads the replacement and briefly disconnects clients. Choose a quiet time to restart.",
   "hub_answered": "The hub answered {status}: {error}",
   "hub_unreachable": "Can’t reach the hub on this machine. It may not be running, or hub.json’s listen names an address this machine doesn’t have",
   "listen_invalid": "hub.json’s listen has no valid port",

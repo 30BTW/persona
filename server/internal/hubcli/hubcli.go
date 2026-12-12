@@ -187,7 +187,7 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 		if len(rest) != 0 {
 			return noArguments("doctor")
 		}
-		return hub.Doctor(ctx, os.Stdout)
+		return doctor(ctx, os.Stdout)
 	case "pair":
 		return pair(ctx, rest)
 	case "setup": // docs/assistant/onboarding.md 4.1
@@ -216,6 +216,16 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 		return peerToken(ctx, sub, rest, os.Stdout, hub.PeerToken)
 	}
 	return clitext.UsageError(fmt.Sprintf("unknown %scommand %q\n%s", Word, sub, helpText()))
+}
+
+func doctor(ctx context.Context, out io.Writer) error {
+	if err := hub.Doctor(ctx, out); err != nil {
+		return err
+	}
+	if st, err := hubedge.Status(hub.ControlPath()); err == nil && st.EdgeReplaced {
+		fmt.Fprintln(out, i18n.T(i18n.Terminal(), "hub-cli.edge_replaced"))
+	}
+	return nil
 }
 
 // noArguments is the usage mistake of arguments after a command that takes none.

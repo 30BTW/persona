@@ -126,6 +126,9 @@ Other points:
 - The LAN address set in `public.tls_listen` is no longer on this machine (DHCP changed it): the edge does not hold that port, the slot cannot get its socket either (`ErrNoSocket`),
   so it starts normally with TLS off, the same as when the hub listens itself (`docs/assistant/onboarding.md` 4.1).
 - The edge itself does not update automatically with the hub; it changes only on service restart (the unit changed, or `hub switch` finds the edge protocol older than the new binary, exit code 3).
+  When an update replaces the file the edge started from, `personad hub doctor` (or `persona-hub doctor`) reports
+  that the old program is still running. A service restart loads the installed file and briefly disconnects clients.
+  Switching slots alone does not trigger the notice. Older edges do not report file replacement.
   So the edge must stay very thin: forwarding, queuing, two slots, a control socket (`~/.persona/run/hub-edge.sock`, 0600).
 
 Why not two hubs serving at once (that gateway's parallel switch): the hub has many things that can only exist once at a time: machine connections, assistant processes, bots, connectors, extensions, and database migrations.

@@ -23,6 +23,7 @@
   "center_online": "オンライン",
   "code_unreadable": "連携コードを読み取れません：{error}",
   "discovered": "LAN で見つかったハブ：{id}  {name}  {addresses}",
+  "edge_replaced": "ハブの入口プロセスは置き換え前のプログラムで動いています。ハブのサービスを再起動すると新しいプログラムが読み込まれ、クライアントの接続が一時的に切れます。利用の少ない時間帯に再起動してください。",
   "hub_answered": "ハブの応答（{status}）：{error}",
   "hub_unreachable": "このマシンのハブに接続できません。ハブが実行されていないか、hub.json の listen がこのマシンにないアドレスになっている可能性があります",
   "listen_invalid": "hub.json の listen に有効なポートがありません",
