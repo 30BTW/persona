@@ -787,10 +787,10 @@ manifest declares `feature: module.recording`, which the kernel announces while 
   (meeting.json and the material of an answer), `recording_upload_rest.go` and `echo.go` (PR 5), moved from
   `internal/kb` with their bodies unchanged. They reach the store through the **storage port**, `recordingwire.Core`,
   which the knowledge base implements (`kb.RecordingCore`, `server/internal/kb/recording_core.go`) and hands to the
-  module in its hook (`recordinghost.Layer.Hook`). The port has two groups, 46 methods. `Reader` (22) is the knowledge
-  base's own read path, the functions every other reader calls, with the photo book as stored, the hub's
+  module in its hook (`recordinghost.Layer.Hook`). The port has two groups, `Reader` and `Writer`. `Reader` is the
+  knowledge base's own read path, the functions every other reader calls, with the photo book as stored, the hub's
   transcript, the tombstones, one committed file of a recording, and the three settings the upload reads (the
-  retention days, whether the hub can transcribe, whether an answer may hold earlier meetings). `Writer` (24) is the
+  retention days, whether the hub can transcribe, whether an answer may hold earlier meetings). `Writer` is the
   write primitives (`CommitRecording`, the upload's commit under the undo journal; `PutMeta`, `PutSummary`,
   `WriteFile`, `WriteDurable`,
   `RecoverRecording`, `BumpPhotosRev`, `PutPhotoBook`, `PutPhotoText`, `UpdateMeetingLocked`), the change feed, the
@@ -1005,10 +1005,11 @@ workbench, topics and pushes, about 10k lines) is moving into the `lark` module 
   chat's records under its lock for the core's cards (`owner_action_reply.go`, `reports.go`; it goes when they move).
   What the chat asks of the core is the host's chat group: where a target is and the run a message starts
   (`feishu_route.go`, which other channels use too), an interaction answered or closed, an acceptance pressed, the
-  main conversation's model, and the to-do, decision and question ledgers of a topic (`TodoOfThread`, `ThreadRoutes`,
-  `TopicDecision`, `OpenTodo`), which stay in the core. The chat's times are module timings (`turn_wait`,
-  `topic_lookup_wait`, `card_answer_wait`, `start_card_window`, `form_window`), its clock the core's per-instance knob;
-  `Layer.Wait` also waits for the chat's messages being handled and the agents and forms a press starts.
+  main conversation's model, and the to-do, decision and question ledgers of a topic (`TodoOfThread`,
+  `ThreadRouteCandidates`, `TopicDecision`, `OpenTodo`), which stay in the core. The chat's times are module
+  timings (`turn_wait`, `topic_lookup_wait`, `card_answer_wait`, `start_card_window`, `form_window`), its clock
+  the core's per-instance knob; `Layer.Wait` also waits for the chat's messages being handled and the agents and
+  forms a press starts.
 - **The agents' cards are the module's** (`server/internal/modules/lark/asks.go`, `ask_cards.go`): the card of a
   question, a permission, a plan or a terminal dialog, where it goes, the card it becomes once over, and the cards
   closed while their node is away. The core tells the chat through the interaction port, `larkhost.Asks`
