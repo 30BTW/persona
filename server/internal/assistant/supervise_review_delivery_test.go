@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,8 +25,13 @@ import (
 func TestDeliveryGateContractPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name, completion, global, title, refusal string
-		merged, live                             bool
+		merged, live, unbound                    bool
 	}{
+		{name: "draft needs a PR", completion: "draft", global: deliveryGateOff, unbound: true, refusal: "requires a delivery PR"},
+		{name: "ready needs a PR", completion: "ready", global: deliveryGateOff, unbound: true, refusal: "requires a delivery PR"},
+		{name: "landed needs a PR", completion: "landed", global: deliveryGateMerged, unbound: true, refusal: "requires a delivery PR"},
+		{name: "verified needs a PR", completion: "verified", global: deliveryGateLive, unbound: true, refusal: "requires a delivery PR"},
+		{name: "local work inherits merged", completion: "inherit", global: deliveryGateMerged, unbound: true},
 		{name: "legacy draft respects merged", completion: "draft", global: deliveryGateMerged, refusal: "not merged"},
 		{name: "legacy ready respects merged", completion: "ready", global: deliveryGateMerged, refusal: "not merged"},
 		{name: "legacy draft respects live", completion: "draft", global: deliveryGateLive, merged: true, refusal: "not live"},
@@ -50,7 +56,9 @@ func TestDeliveryGateContractPrecedence(t *testing.T) {
 			s.deploy.forge = &fakeForge{merged: tc.merged, sha: mergeSHA, contains: map[string]bool{oldHub: tc.live}}
 			s.deploy.hubBuild = (&runningHub{commit: oldHub}).build
 			s.deploy.listPaths = []string{}
-			s.setTaskStage(ctx, todo.ID, "review", "https://github.com/o/r/pull/9")
+			if !tc.unbound {
+				s.setTaskStage(ctx, todo.ID, "review", "https://github.com/o/r/pull/9")
+			}
 			setDeliveryGate(t, s, deliveryGateOff)
 			if tc.completion != "" {
 				if _, err := runJSON(t, s, "conv1", "task_scope", map[string]any{
@@ -61,7 +69,7 @@ func TestDeliveryGateContractPrecedence(t *testing.T) {
 				}
 			}
 			setDeliveryGate(t, s, tc.global)
-			_, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "", false)
+			_, err := s.qualifyDelivery(ctx, todoNow(s, todo.ID))
 			if tc.refusal == "" && err != nil {
 				t.Fatalf("delivery was refused: %v", err)
 			}
@@ -90,7 +98,7 @@ artifact: pr https://github.com/example/app/pull/45
 	f.mu.Lock()
 	before := f.itemReads
 	f.mu.Unlock()
-	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "", false); err != nil {
+	if _, err := s.qualifyDelivery(ctx, todoNow(s, todo.ID)); err != nil {
 		t.Fatalf("the recorded merged PR did not satisfy the contract: %v", err)
 	}
 	f.mu.Lock()
@@ -116,14 +124,11 @@ func TestDeliveryGateRetriesWhenCompletionModeChangesDuringVerification(t *testi
 	}
 	setMode("landed")
 	s.deploy.forge = scopeChangeForge{forge, func() { setMode("verified") }}
-	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", "", false); err == nil || !strings.Contains(err.Error(), "changed its completion mode") {
+	if _, err := s.qualifyDelivery(ctx, todoNow(s, todo.ID)); !errors.Is(err, db.ErrTodoDeliveryChanged) {
 		t.Fatalf("review used stale delivery checks: %v", err)
 	}
 }
 
-// With done_needs_delivery on, accepted closes a task only once its PR is live (#6428): an unmerged PR, a merge the
-// running hub does not contain yet and a check that fails all refuse it, and the to-do stays open; a deployed PR, the
-// switch off, a merged PR where the hub cannot be checked against, and outcome cannot are accepted.
 func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -140,7 +145,7 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 		{name: "forge error, unverifiable hub", forge: &fakeForge{err: errors.New("403")}, refuse: "交付状态暂时无法验证"},
 		{name: "the review's link names the unmerged PR", forge: &fakeForge{}, hub: oldHub, extra: map[string]any{"link": "https://github.com/o/r/pull/9"}, refuse: "not merged"},
 		{name: "deployed", forge: &fakeForge{merged: true, sha: mergeSHA, contains: map[string]bool{oldHub: true}}, hub: oldHub},
-		{name: "merged, unverifiable hub", forge: &fakeForge{merged: true, sha: mergeSHA}},
+		{name: "merged, unverifiable hub", forge: &fakeForge{merged: true, sha: mergeSHA}, refuse: "not live"},
 		{name: "switch off", forge: &fakeForge{}, hub: oldHub, off: true},
 		{name: "outcome cannot", forge: &fakeForge{}, hub: oldHub, extra: map[string]any{"outcome": "cannot", "reason": "做不了"}},
 	} {
@@ -150,6 +155,11 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 				hub = &runningHub{commit: tc.hub}
 			}
 			s, todo := deliveryReviewService(t, tc.forge, hub, tc.off)
+			if tc.extra["outcome"] == outcomeCannot {
+				if _, err := acceptReview(s, todo.ID, map[string]any{"outcome": "cannot", "reason": "No access", "user_check": true}); err == nil || !strings.Contains(err.Error(), "user_check") {
+					t.Fatalf("cannot requested Pass: %v", err)
+				}
+			}
 			res, err := acceptReview(s, todo.ID, tc.extra)
 			got := todoNow(s, todo.ID)
 			if tc.refuse == "" {
@@ -158,6 +168,12 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 				}
 				if got.DoneAt == nil {
 					t.Fatalf("not closed: %s", res)
+				}
+				if tc.extra["outcome"] == outcomeCannot {
+					review := triageLatestReview(got.Supervision)
+					if _, ready, err := s.prerequisiteSatisfied(t.Context(), got, true, true); err != nil || ready || !review.Cannot || review.VerifiedDelivery != nil || review.DeliveryVerification != nil || !acceptAskStale(&acceptAsk{AskedAt: todo.CreatedAt}, got) {
+						t.Fatalf("cannot counted as delivery: %+v, %v", review, err)
+					}
 				}
 				return
 			}
@@ -182,10 +198,10 @@ func TestAcceptedLocalDeployWithDisplayPR(t *testing.T) {
 	}{
 		{name: "local deploy", deploy: true},
 		{name: "reference issue", deploy: true, binding: issue, role: repository.LinkRoleReference},
-		{name: "no deployment evidence", refusal: "the PR is not merged"},
+		{name: "display link without ownership"},
 		{name: "stage PR", deploy: true, stagePR: true, refusal: "the PR is not merged"},
 		{name: "delivery PR", deploy: true, binding: pr, role: repository.LinkRoleDelivery, merged: true, refusal: "does not contain it yet"},
-		{name: "delivery issue", deploy: true, binding: issue, role: repository.LinkRoleDelivery, refusal: "the PR is not merged"},
+		{name: "delivery issue", deploy: true, binding: issue, role: repository.LinkRoleDelivery, refusal: "still open"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newMemRepoStore()
@@ -420,51 +436,23 @@ func TestForgetTaskPRPersistsRemoval(t *testing.T) {
 	}
 }
 
-// Default delivery_gate=merged blocks unmerged PRs (guiding park) and allows merged PRs even before hub deployment.
 func TestDefaultMergedDeliveryGate(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		forge  *fakeForge
-		hub    string
-		extra  map[string]any
-		refuse string
-	}{
-		{name: "unmerged PR refused with park guidance", forge: &fakeForge{}, hub: oldHub, refuse: "not merged"},
-		{name: "merged PR accepted even when running hub does not contain it yet",
-			forge: &fakeForge{merged: true, sha: mergeSHA, contains: map[string]bool{oldHub: false}}, hub: oldHub},
-		{name: "forge error handled gracefully", forge: &fakeForge{err: errors.New("429 rate limited")}, hub: oldHub, refuse: "交付状态暂时无法验证"},
-		{name: "outcome cannot bypasses gate", forge: &fakeForge{}, hub: oldHub, extra: map[string]any{"outcome": "cannot", "reason": "做不了"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, _, todo := newSupervisedService(t)
-			s.deploy.forge = tc.forge
-			s.deploy.hubBuild = (&runningHub{commit: tc.hub}).build
-			s.deploy.listPaths = []string{}
-			if got := s.deliveryGate(context.Background()); got != deliveryGateMerged {
-				t.Fatalf("default delivery_gate = %q, want %q", got, deliveryGateMerged)
-			}
-			s.setTaskStage(context.Background(), todo.ID, "review", "https://github.com/o/r/pull/9")
-			res, err := acceptReview(s, todo.ID, tc.extra)
-			got := todoNow(s, todo.ID)
-			if tc.refuse == "" {
-				if err != nil {
-					t.Fatalf("refused under default merged gate: %v", err)
-				}
-				if got.DoneAt == nil {
-					t.Fatalf("not closed: %s", res)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.refuse) {
-				t.Fatalf("err = %v, want substring %q (res=%s)", err, tc.refuse, res)
-			}
-			if tc.forge.err == nil && (!strings.Contains(err.Error(), "external_event") || !strings.Contains(err.Error(), "someone_else") || !strings.Contains(err.Error(), "pr_event=terminal")) {
-				t.Fatalf("missing park guidance: %v", err)
-			}
-			if got.DoneAt != nil {
-				t.Fatalf("closed prematurely: %v", got.DoneAt)
-			}
-		})
+	s, _, todo := newSupervisedService(t)
+	if got := s.deliveryGate(t.Context()); got != deliveryGateMerged {
+		t.Fatalf("default delivery_gate = %q, want %q", got, deliveryGateMerged)
+	}
+	s.setTaskStage(t.Context(), todo.ID, "review", "https://github.com/o/r/pull/21")
+	s.deploy.forge = &fakeForge{}
+	if _, err := acceptReview(s, todo.ID, nil); err == nil || !strings.Contains(err.Error(), "not merged") || !strings.Contains(err.Error(), "external_event") || !strings.Contains(err.Error(), "someone_else") || !strings.Contains(err.Error(), "pr_event=terminal") {
+		t.Fatalf("missing merge wait guidance: %v", err)
+	}
+	s.deploy.forge = &fakeForge{err: errors.New("429 rate limited")}
+	if _, err := acceptReview(s, todo.ID, nil); err == nil || !strings.Contains(err.Error(), "交付状态暂时无法验证") || todoNow(s, todo.ID).DoneAt != nil {
+		t.Fatalf("unavailable host did not block acceptance: %v", err)
+	}
+	s.deploy.forge = &fakeForge{merged: true, sha: mergeSHA}
+	if _, err := acceptReview(s, todo.ID, nil); err != nil || todoNow(s, todo.ID).DoneAt == nil {
+		t.Fatalf("merged PR required deployment: %v", err)
 	}
 }
 
@@ -551,13 +539,11 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 		}, &fakeForge{merged: false})
 		s2.setTaskStage(context.Background(), prOnlyTodo.ID, "review", "https://github.com/o/r/pull/21")
 		checks := []ReviewCheck{{Criterion: "仅提交草稿 PR 并附测试日志", Met: true, Evidence: "draft PR #21"}}
-		setDeliveryGate(t, s2, deliveryGateLive)
-		if _, err := acceptReview(s2, prOnlyTodo.ID, map[string]any{"checks": checks}); err == nil || !strings.Contains(err.Error(), "not merged") {
-			t.Fatalf("PR-only task bypassed live gate: %v", err)
-		}
-		setDeliveryGate(t, s2, deliveryGateMerged)
-		if _, err := acceptReview(s2, prOnlyTodo.ID, map[string]any{"checks": checks}); err == nil || !strings.Contains(err.Error(), "not merged") {
-			t.Fatalf("PR-only prose changed the inherited gate: %v", err)
+		for _, gate := range []string{deliveryGateLive, deliveryGateMerged} {
+			setDeliveryGate(t, s2, gate)
+			if _, err := acceptReview(s2, prOnlyTodo.ID, map[string]any{"checks": checks}); err == nil || !strings.Contains(err.Error(), "not merged") {
+				t.Fatalf("PR-only prose bypassed %s: %v", gate, err)
+			}
 		}
 		if _, err := runJSON(t, s2, "conv1", "task_scope", map[string]any{
 			"todo_id": prOnlyTodo.ID, "change": "Deliver a draft PR", "why": "The scope is a draft", "completion_mode": "draft",
@@ -566,29 +552,18 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 		}
 	})
 
-	t.Run("unconfigured GitHub linked issue is non-blocking under merged but fails closed under live", func(t *testing.T) {
+	t.Run("unconfigured GitHub linked issue fails closed under merged and live", func(t *testing.T) {
 		s, _, todo := newDeliveryGateTask(t, map[string]any{
 			"title": "Fix bug #42", "prompt": "Fix issue #42", "done_when": []string{"Issue #42 closed"},
 		}, &fakeForge{merged: true, sha: mergeSHA, issueStateErr: fmt.Errorf("%w: no gh auth", errGitHubUnconfigured)}, repository.LinkInput{URL: "https://github.com/o/r/issues/42"})
 		checks := []ReviewCheck{{Criterion: "Issue #42 closed", Met: true, Evidence: "verified"}}
-		setDeliveryGate(t, s, deliveryGateLive)
-		if res, err := acceptReview(s, todo.ID, map[string]any{"checks": checks}); err == nil ||
-			(!strings.Contains(err.Error(), "暂时无法验证") && !strings.Contains(err.Error(), "temporarily cannot be verified")) {
-			t.Fatalf("live gate did not fail closed on unconfigured GitHub issue: res=%q err=%v", res, err)
-		}
-		if got := todoNow(s, todo.ID); got.DoneAt != nil {
-			t.Fatal("task closed under live gate despite unconfigured GitHub issue check")
-		}
-		setDeliveryGate(t, s, deliveryGateMerged)
-		res, err := acceptReview(s, todo.ID, map[string]any{"checks": checks})
-		if err != nil {
-			t.Fatalf("merged gate blocked unconfigured GitHub issue: %v", err)
-		}
-		if !strings.Contains(res, "github.com") {
-			t.Fatalf("merged gate reply missing host-not-connected note: %q", res)
-		}
-		if got := todoNow(s, todo.ID); got.DoneAt == nil {
-			t.Fatal("task did not close under merged gate with unconfigured GitHub note")
+		for _, gate := range []string{deliveryGateLive, deliveryGateMerged} {
+			setDeliveryGate(t, s, gate)
+			_, err := acceptReview(s, todo.ID, map[string]any{"checks": checks})
+			if err == nil || !strings.Contains(err.Error(), "github.com") || todoNow(s, todo.ID).DoneAt != nil ||
+				(!strings.Contains(err.Error(), "暂时无法验证") && !strings.Contains(err.Error(), "temporarily cannot be verified")) {
+				t.Fatalf("%s gate needs a verified issue: %v", gate, err)
+			}
 		}
 	})
 
@@ -722,10 +697,6 @@ func TestDeliveryGateSettingsAndBackwardCompat(t *testing.T) {
 	}
 	checkGate(deliveryGateLive)
 
-	// Repository provider non-GitHub issue check does not block when host is unknown.
-	if _, ok := repository.RemoteHost("https://github.com/o/r/issues/1"); !ok {
-		t.Fatal("expected valid host")
-	}
 }
 
 // End-to-end closeout loop: default merged gate refuses early acceptance on an open PR, supervisor parks with

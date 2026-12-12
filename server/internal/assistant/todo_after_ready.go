@@ -64,15 +64,8 @@ func normalizePRKey(u string) string {
 }
 
 func nonDeliveryPRKeys(rows []repository.TaskRepository) map[string]bool {
-	keys := map[string]bool{}
-	for _, row := range rows {
-		for _, link := range row.Links {
-			if role, _ := repository.NormalizeLinkRole(link.Role); link.Kind == "pull_request" && role != repository.LinkRoleDelivery {
-				keys[normalizePRKey(link.CanonicalURL)] = true
-			}
-		}
-	}
-	return keys
+	_, _, excluded := repository.LinkedDeliveryRefs(rows, normalizePRKey)
+	return excluded
 }
 
 // prExclusions combines explicit non-delivery roles with removal receipts. Receipts and saved URLs use the same
@@ -135,31 +128,14 @@ func (s *Service) todoDeliveryPRs(ctx context.Context, t Todo) ([]string, error)
 }
 
 func deliveryPRURLsExcept(t Todo, bound []repository.TaskRepository, excluded map[string]bool) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(u string) {
-		u = strings.TrimSpace(u)
-		key := normalizePRKey(u)
-		if key == "" || excluded[key] || seen[key] {
-			return
-		}
-		seen[key] = true
-		out = append(out, u)
-	}
-	for _, row := range bound {
-		for _, link := range row.Links {
-			if link.Kind == "pull_request" {
-				add(link.CanonicalURL)
-			}
-		}
-	}
-	for _, u := range append([]string{t.PRURL}, t.PRs...) {
-		u = strings.TrimSpace(u)
-		if ciPRURL.MatchString(u) || otherReviewLink(u) {
-			add(u)
-		}
-	}
-	return out
+	links, _, _ := repository.LinkedDeliveryRefs(bound, normalizePRKey)
+	return deliveryPRURLs(t, links, excluded)
+}
+
+func deliveryPRURLs(t Todo, links []repository.TaskLink, excluded map[string]bool) []string {
+	return taskapp.DeliveryPRs(links, append([]string{t.PRURL}, t.PRs...), excluded, normalizePRKey, func(url string) bool {
+		return ciPRURL.MatchString(url) || otherReviewLink(url)
+	})
 }
 
 // todoPrerequisiteMergedPRs uses the same repository membership and PR observations as repo_gate.
@@ -273,7 +249,8 @@ func (s *Service) prerequisiteSatisfied(ctx context.Context, dep Todo, requireAc
 }
 
 func todoPrerequisiteAccepted(t Todo) bool {
-	return t.DoneAt != nil && t.DoneBy == db.DoneByReview && t.Supervision != nil && t.Supervision.state(t) == reviewAccepted
+	review := triageLatestReview(t.Supervision)
+	return t.DoneAt != nil && t.DoneBy == db.DoneByReview && t.Supervision != nil && t.Supervision.state(t) == reviewAccepted && (review == nil || !review.Cannot)
 }
 
 func (s *Service) todoAfterOutcomes(result todoReadiness) []prompts.SupervisePrerequisite {

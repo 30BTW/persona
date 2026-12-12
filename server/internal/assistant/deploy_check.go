@@ -173,7 +173,9 @@ func (s *Service) checkPRDeployment(ctx context.Context, pr string, checkMerge b
 		r = deployResult{State: deployIn, Hub: hub, Receipt: receipt}
 		if paused {
 			cacheable = false
+			r.Err = errors.New("GitHub merge verification is paused; retry after the pause")
 		} else if merged, sha, err := s.forge().PRMerge(ctx, repo, number); err != nil {
+			r.Err = err
 			cacheable = !errors.Is(err, errGitHubUnconfigured)
 		} else if merged {
 			r.Merge = sha

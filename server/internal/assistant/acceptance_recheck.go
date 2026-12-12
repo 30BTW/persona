@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -63,18 +64,19 @@ func deliveryRecheckKey(at time.Time, delivery *reviewDelivery) string {
 }
 
 func deliveryChangeReason(before, after *reviewDelivery) string {
-	if before != nil {
-		if before.RepoRevision != nil && (after.RepoRevision == nil || *before.RepoRevision != *after.RepoRevision) {
-			return "repository"
-		}
-		if before.Stage != nil && (after.Stage == nil || before.Stage.PR != after.Stage.PR || !slices.Equal(before.Stage.PRs, after.Stage.PRs)) {
-			return "links"
-		}
-		if before.CompletionMode != after.CompletionMode {
-			return "completion"
-		}
+	if before == nil || before.Stage == nil {
+		return "delivery"
 	}
-	return "delivery"
+	if (before.RepoRevision == nil) != (after.RepoRevision == nil) || before.RepoRevision != nil && *before.RepoRevision != *after.RepoRevision {
+		return "repository"
+	}
+	if before.Stage.PR != after.Stage.PR || !slices.Equal(before.Stage.PRs, after.Stage.PRs) {
+		return "links"
+	}
+	if before.CompletionMode != after.CompletionMode || !taskapp.DeliveryGateCovers(before.Gate, after.Gate) {
+		return "completion"
+	}
+	return ""
 }
 
 func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDelivery, error) {
@@ -83,7 +85,25 @@ func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDe
 	if err != nil {
 		return nil, err
 	}
-	return &reviewDelivery{CompletionMode: brief.CompletionModeNow, RepoRevision: revision, Stage: &db.TodoReviewStage{PR: t.PRURL, PRs: slices.Clone(t.PRs)}}, nil
+	return s.deliveryProof(ctx, t, brief.CompletionModeNow, revision)
+}
+
+func (s *Service) checkLocalDelivery(ctx context.Context, id string, proof *reviewDelivery) error {
+	if s.todoDB() != nil {
+		return nil
+	}
+	t, ok := s.todoNow(id)
+	if !ok {
+		return db.ErrTodoNotFound
+	}
+	current, err := s.currentRecheckDelivery(ctx, t)
+	if err != nil {
+		return err
+	}
+	if deliveryChangeReason(proof, current) != "" {
+		return db.ErrTodoDeliveryChanged
+	}
+	return nil
 }
 
 func (s *Service) requestAcceptanceRecheck(ctx context.Context, id string) error {
@@ -176,26 +196,22 @@ func (s *Service) acceptanceRecheckDigestEntry(ctx context.Context, g superviseS
 	return e, true
 }
 
-func (s *Service) confirmAcceptanceRecheck(ctx context.Context, t Todo, key string) (*db.TodoReviewGuard, error) {
+func (s *Service) confirmAcceptanceRecheck(ctx context.Context, t Todo, key string) error {
 	p := pendingDeliveryRecheck(t.Supervision)
-	if p == nil {
-		return nil, nil
-	}
 	stale := errors.New(i18n.T(s.lang(ctx), "assistant-reports.acceptance_recheck_stale", nil))
-	if key == "" || key != p.Key {
-		return nil, stale
+	if p == nil || key == "" || key != p.Key {
+		return stale
 	}
 	current, err := s.currentRecheckDelivery(ctx, t)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	review := ownerDeliveryReview(t.Supervision)
 	if deliveryRecheckKey(review.At, current) != p.Key {
 		if err := s.requestAcceptanceRecheck(ctx, t.ID); err != nil {
-			return nil, err
+			return err
 		}
-		return nil, stale
+		return stale
 	}
-	guard := p.Delivery.guard(db.TodoReviewGuard{})
-	return &guard, nil
+	return nil
 }

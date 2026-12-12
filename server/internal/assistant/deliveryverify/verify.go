@@ -716,7 +716,7 @@ func Bind(report *assistantwire.DeliveryVerification, binding string) *assistant
 func ReadGitHubReviewStatus(ctx context.Context, get func(context.Context, string, any) error, repo string, number int) (repository.ReviewStatus, error) {
 	var raw struct {
 		State          string               `json:"state"`
-		Draft          bool                 `json:"draft"`
+		Draft          *bool                `json:"draft"`
 		Merged         bool                 `json:"merged"`
 		MergeCommitSHA string               `json:"merge_commit_sha"`
 		Head           struct{ SHA string } `json:"head"`
@@ -724,7 +724,10 @@ func ReadGitHubReviewStatus(ctx context.Context, get func(context.Context, strin
 	if err := get(ctx, "/repos/"+repo+"/pulls/"+strconv.Itoa(number), &raw); err != nil {
 		return repository.ReviewStatus{}, err
 	}
-	out := repository.ReviewStatus{State: raw.State, Draft: raw.Draft, HeadSHA: raw.Head.SHA}
+	out := repository.ReviewStatus{State: raw.State, HeadSHA: raw.Head.SHA}
+	if raw.Draft != nil {
+		out.Draft, out.DraftKnown = *raw.Draft, true
+	}
 	if raw.Merged {
 		out.State, out.MergeCommit = repository.ReviewMerged, raw.MergeCommitSHA
 	}

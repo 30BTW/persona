@@ -347,10 +347,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", fmt.Errorf("task %s was not handed out from this conversation", t.ID)
 		}
 	}
-	var deliveryRecheckGuard *db.TodoReviewGuard
-	if a.Verdict == reviewAccepted && pendingDeliveryRecheck(t.Supervision) != nil {
-		deliveryRecheckGuard, err = s.confirmAcceptanceRecheck(ctx, t, a.DeliveryReviewKey)
-		if err != nil {
+	rechecking := a.Verdict == reviewAccepted && pendingDeliveryRecheck(t.Supervision) != nil
+	if rechecking {
+		if err := s.confirmAcceptanceRecheck(ctx, t, a.DeliveryReviewKey); err != nil {
 			return "", err
 		}
 		a.UserCheck = true // the supervisor rechecks delivery; the owner still owns Pass.
@@ -441,7 +440,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			returnedCriteria[i] = criterionView(t, prior)
 		}
 	}
-	checks, hasDeployArtifact, err := taskapp.PrepareReviewChecks(a.Checks, returnedCriteria, func(artifacts []assistantwire.CriterionArtifact) ([]assistantwire.CriterionArtifact, error) {
+	checks, err := taskapp.PrepareReviewChecks(a.Checks, returnedCriteria, func(artifacts []assistantwire.CriterionArtifact) ([]assistantwire.CriterionArtifact, error) {
 		return cleanCriterionArtifacts(t, artifacts)
 	})
 	if err != nil {
@@ -463,6 +462,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	if a.UserCheck && verdict != reviewAccepted {
 		return "", fmt.Errorf("user_check applies to accepted only")
+	}
+	if a.UserCheck && a.Outcome == outcomeCannot {
+		return "", errors.New("outcome cannot is terminal and cannot request user_check; report what could not be delivered without asking for Pass")
 	}
 	closesTask := verdict == reviewCancelled || verdict == reviewAccepted && !a.UserCheck
 	var exempt taskCloseExempt
@@ -494,7 +496,6 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	restartUserCheck := t.Supervision.state(t) == reviewUserCheck && !closesTask && verdict != reviewAccepted
 	conclusion := conclusionInput{Outcome: cmp.Or(a.Outcome, outcomeDone), Reason: a.Reason, Link: a.Link, Links: a.Links, Note: note, Checks: checks}
 	var ownerDelivery *ownerResultDelivery
-	deliveryNote := ""
 	var delivery *reviewDelivery
 	gapDisposition := s.acceptanceGapDisposition(doneWhen, a.DeferredScope, a.FollowUpTodoID)
 	if verdict == reviewAccepted && a.Outcome != outcomeCannot && !a.UserCheck && t.DoneAt == nil {
@@ -526,11 +527,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		if t.DoneAt == nil && !a.UserCheck {
 			if ownerDelivery, err = s.checkOwnerResultBeforeAccept(ctx, self, t, conclusion); err != nil {
+				if a.Outcome == outcomeCannot && errors.Is(err, errOwnerResultNeedsReview) {
+					return "", errors.New("the owner needs this task's result: explain what could not be delivered in the original conversation, or use needs_user if the owner must decide")
+				}
 				return "", err
 			}
 		}
-		if deliveryNote, delivery, err = s.acceptedDeliveryError(ctx, t, strings.TrimSpace(a.Link), a.Outcome, hasDeployArtifact); err != nil {
-			return "", err
+		if a.Outcome != outcomeCannot {
+			if delivery, err = s.qualifyDelivery(ctx, t); err != nil {
+				return "", err
+			}
 		}
 	}
 	if verdict == reviewAccepted && a.Outcome != outcomeCannot && !withdraw && !a.UserCheck {
@@ -538,18 +544,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", err
 		}
 	}
-	if verdict == reviewAccepted && a.UserCheck && t.DoneAt != nil {
-		if t.Supervision != nil && a.Outcome != outcomeCannot {
-			var err error
-			if modelLed {
-				err = taskapp.ModelLedReviewCriteriaError(t.Supervision.DoneWhen, note, a.Checks)
-			} else {
-				err = taskapp.CompleteReviewCriteriaError(t.Supervision.DoneWhen, a.Checks)
-			}
-			if err != nil {
-				return "", err
-			}
-		}
+	var pendingGuard *db.TodoReviewGuard
+	if a.UserCheck {
+		guard := delivery.guard(db.TodoReviewGuard{})
+		pendingGuard = &guard
+	}
+	if a.UserCheck && t.DoneAt != nil {
 		if err := s.reopenTodo(ctx, t.ID); err != nil {
 			return "", err
 		}
@@ -777,14 +777,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 		}
 		reviewEvidence := (*assistantwire.DeliveryVerification)(nil)
-		if (verdict == reviewAccepted || verdict == reviewRework) && t.Supervision != nil {
-			// An acceptance checked against the delivery it verified keeps the evidence in the review only (task_check.go).
-			reviewEvidence = reviewDeliveryEvidence(ctx, s, t, delivery == nil)
+		if (delivery != nil || verdict == reviewRework) && t.Supervision != nil {
+			reviewEvidence = reviewDeliveryEvidence(ctx, s, t, verdict == reviewRework)
 		}
 		v, ledgerChanged, err = s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
-			if deliveryRecheckGuard != nil {
+			if rechecking {
 				pending := pendingDeliveryRecheck(v)
-				if pending == nil || pending.Key != a.DeliveryReviewKey {
+				if pending == nil || pending.Key != a.DeliveryReviewKey || deliveryRecheckKey(ownerDeliveryReview(v).At, delivery) != pending.Key {
 					findingErr = db.ErrTodoDeliveryChanged
 					return false
 				}
@@ -856,13 +855,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 			r := TaskReview{Link: validWebURL(a.Link), Links: append([]visualLink(nil), a.Links...), At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, UserCheck: a.UserCheck,
 				DeferredScope: a.DeferredScope, FollowUpTodoID: a.FollowUpTodoID, WithdrewNeedsUser: withdraw}
-			r.DeliveryVerification = reviewEvidence
+			r.Cannot, r.VerifiedDelivery, r.DeliveryVerification = a.Outcome == outcomeCannot, delivery, reviewEvidence
 			if verdict == reviewAccepted && t.DoneAt == nil {
 				r.UnconfirmedOwnerInstructions = v.unconfirmedOwnerInstructions(t.Agents)
 			}
 			if r.UserCheck {
 				r.Reason, r.Link = strings.TrimSpace(a.Reason), validWebURL(a.Link)
-				r.VerifiedDelivery = delivery
 			}
 			reviewedAt = r.At
 			v.applyChecks(checks, r.At, "supervisor:"+self)
@@ -918,7 +916,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				v.Reviews = v.Reviews[len(v.Reviews)-20:]
 			}
 			return true
-		}, closing, db.TodoSupervisionGuard{Run: run, Delivery: deliveryRecheckGuard})
+		}, closing, db.TodoSupervisionGuard{Run: run, Delivery: pendingGuard})
 		if followUpInvalid {
 			return "", deferredScopeError(a.FollowUpTodoID)
 		}
@@ -929,8 +927,11 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		closing.row, err = s.commitReviewedTodo(ctx, t.ID, closing, nil, false)
 		closing.closed = closing.row != nil
 	}
+	if rechecking && errors.Is(findingErr, db.ErrTodoDeliveryChanged) {
+		err = findingErr
+	}
 	if err != nil {
-		if deliveryRecheckGuard != nil && (errors.Is(err, db.ErrTodoDeliveryChanged) || errors.Is(err, db.ErrTodoRepositoryRevision)) {
+		if rechecking && (errors.Is(err, db.ErrTodoDeliveryChanged) || errors.Is(err, db.ErrTodoRepositoryRevision)) {
 			if retryErr := s.requestAcceptanceRecheck(ctx, t.ID); retryErr != nil {
 				s.logf("task %s: refresh acceptance recheck: %v", t.ID, retryErr)
 			}
@@ -1057,7 +1058,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			s.evaluateTodoDeliveredDependents(ctx, t.ID)
 			return fmt.Sprintf("Task %s is accepted by you and remains open awaiting the owner's verification (user_check). "+
 				"Its Agent stays available. The owner's \"Pass\" completes it; change feedback returns it to ongoing work. "+
-				"They can find it in the main conversation's Pending acceptance filter (also labeled To verify). Do not direct them to Needs you, the Inbox or Overview for this acceptance. Don't ask them again. Terminal cleanup: skipped.", t.ID) + result.words() + deliveryNote + deferredScopeAdvisory, nil
+				"They can find it in the main conversation's Pending acceptance filter (also labeled To verify). Do not direct them to Needs you, the Inbox or Overview for this acceptance. Don't ask them again. Terminal cleanup: skipped.", t.ID) + result.words() + deferredScopeAdvisory, nil
 		}
 		reason, closed := closing.reason, closing.closed
 		carded := false
@@ -1109,7 +1110,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		authorized := isMain || background || t.Supervision != nil && t.Supervision.Supervisor == self ||
 			t.Supervision == nil && t.Origin == self
 		cleanup := s.finishTaskTerminal(ctx, t, acceptedHere && authorized && a.Outcome != outcomeCannot && !a.UserCheck)
-		against := terminalCleanupWords(cleanup) + result.words() + deliveryNote + deferredScopeAdvisory
+		against := terminalCleanupWords(cleanup) + result.words() + deferredScopeAdvisory
 		if gaps := result.unsettled(); len(gaps) > 0 {
 			against += " You accepted it with criteria of its brief not shown met: if one no longer applies, say so with task_scope before accepting next time."
 		}

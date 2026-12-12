@@ -83,7 +83,10 @@ func TestSupervisorReviewKeepsOwnerResultOpen(t *testing.T) {
 				t.Fatalf("refusal wrote a review or closed the task: %+v", current.Supervision)
 			}
 
-			if tc.inboxKind == KindMention {
+			if tc.outcome == outcomeCannot && strings.Contains(err.Error(), "user_check") {
+				t.Fatal("a failed delivery must not ask the owner to pass it")
+			}
+			if tc.inboxKind == KindMention || tc.outcome == outcomeCannot {
 				reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewNeedsUser, "why_owner": "priority",
 					"reason": "Is a second comparison needed?", "recommend": "Keep the result"})
 				ask, ok := s.todoAsks(ctx)[todo.ID]

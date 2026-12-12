@@ -19,6 +19,44 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestUserCheckRequiresCurrentDeliveryProof(t *testing.T) {
+	for _, change := range []string{"floor", "missing proof", "legacy policy", "reopened"} {
+		t.Run(change, func(t *testing.T) {
+			s, todo, forge := linkRoleTask(t)
+			s.setTaskStage(t.Context(), todo.ID, "review", changedDeliveryPR)
+			setDeliveryGate(t, s, deliveryGateOff)
+			if change == "reopened" {
+				if _, err := acceptReview(s, todo.ID, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := acceptReview(s, todo.ID, map[string]any{"user_check": true}); err != nil {
+				t.Fatal(err)
+			}
+			if change == "missing proof" || change == "legacy policy" {
+				if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool {
+					review := ownerDeliveryReview(v)
+					if change == "missing proof" {
+						review.VerifiedDelivery = nil
+					} else {
+						review.VerifiedDelivery.Gate = ""
+					}
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				setDeliveryGate(t, s, deliveryGateMerged)
+			}
+			rejectChangedPass(t, s, todo.ID)
+			cur := todoNow(s, todo.ID)
+			if cur.DoneAt != nil || pendingDeliveryRecheck(cur.Supervision) == nil || forge.calls != 0 {
+				t.Fatal("stale Pass did not queue a local recheck")
+			}
+		})
+	}
+}
+
 func TestChangedDeliveryPassPersistsReviewRequest(t *testing.T) {
 	store := repositorystore.New(todoTestDB(t))
 	s, _, todo := changedDeliveryFixture(t, store, store)

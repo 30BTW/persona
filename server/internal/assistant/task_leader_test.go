@@ -734,11 +734,16 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 		t.Fatalf("the ledger after a rework: %+v", v)
 	}
 	// accepted: closed by the leader's review, with no card to the user.
-	res = review("s1", map[string]any{"todo_id": w2.ID, "verdict": "accepted", "note": "测试通过", "checks": completeReviewChecks(todoNow(s, w2.ID))})
+	accept := map[string]any{"todo_id": w2.ID, "verdict": "accepted", "note": "测试通过", "checks": completeReviewChecks(todoNow(s, w2.ID))}
+	s.setTaskStage(ctx, w2.ID, "review", "https://github.com/o/r/pull/21")
+	s.deploy.forge = &fakeForge{}
+	refused("unmerged worker PR", review("s1", accept), "not merged")
+	s.deploy.forge = &fakeForge{merged: true, sha: mergeSHA}
+	res = review("s1", accept)
 	if res.IsError || !strings.Contains(res.Content[0].Text, "accepted and closed") {
 		t.Fatalf("accepted: %+v", res)
 	}
-	if cur := todoNow(s, w2.ID); cur.DoneAt == nil || cur.DoneBy != "review" || cur.Supervision.State != reviewAccepted || cur.Supervision.Supervisor != "box/s1" {
+	if cur := todoNow(s, w2.ID); cur.DoneAt == nil || cur.DoneBy != "review" || cur.Supervision.State != reviewAccepted || cur.Supervision.Supervisor != "box/s1" || triageLatestReview(cur.Supervision).VerifiedDelivery == nil {
 		t.Fatalf("an accepted worker: %+v %+v", cur, cur.Supervision)
 	}
 	// cancelled: closed, its agent is stopped.

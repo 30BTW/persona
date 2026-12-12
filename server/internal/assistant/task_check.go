@@ -142,7 +142,7 @@ func reviewDeliveryEvidence(ctx context.Context, s *Service, t Todo, keep bool) 
 	}
 	extra, reportBind := doneReportOf(t.Supervision, time.Time{})
 	cached, binding := deliveryverify.SelectReviewBinding(existing, reviewKey(t.Supervision), reportBind, t.Supervision.State == reviewPending)
-	if cached != nil {
+	if cached != nil || !keep {
 		return cached
 	}
 	return deliveryEvidence(ctx, s, t, binding, extra, "", keep)

@@ -14,8 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
-// codeHostReviewService is a supervised task with done_needs_delivery on whose delivery is pr; the Acme Code
-// provider is installed when p is not nil.
 func codeHostReviewService(t *testing.T, p *mergeRequestProvider, pr string) (*Service, Todo) {
 	t.Helper()
 	s, _, todo := newSupervisedService(t)
@@ -23,7 +21,7 @@ func codeHostReviewService(t *testing.T, p *mergeRequestProvider, pr string) (*S
 	if p != nil {
 		s.repoExt = p
 	}
-	deliveryOn(t, s)
+	setDeliveryGate(t, s, deliveryGateMerged)
 	s.setTaskStage(context.Background(), todo.ID, "review", pr)
 	if got := todoNow(s, todo.ID); got.PRURL != pr {
 		t.Fatalf("delivery not recorded: %q", got.PRURL)
@@ -31,9 +29,6 @@ func codeHostReviewService(t *testing.T, p *mergeRequestProvider, pr string) (*S
 	return s, todo
 }
 
-// #11584: a review request on another host is read by that host's code host. The provider's state holds accepted while
-// the request is open and lets it through once merged; a host no one reads, a provider that is off, cannot say its
-// state or fails, never holds it, and the reply says the delivery was not checked.
 func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -43,15 +38,16 @@ func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 		fail     error
 		pr       string
 		refuse   string
-		note     string // in the reply: "" none
+		live     bool
 	}{
 		{name: "open on a provider", provider: true, state: "open", pr: acmeMR, refuse: "not merged"},
 		{name: "closed on a provider", provider: true, state: "closed", pr: acmeMR, refuse: "not merged"},
 		{name: "merged on a provider", provider: true, state: "merged", pr: acmeMR},
-		{name: "provider without states", provider: true, pr: acmeMR, note: "code.acme.test"},
-		{name: "provider off", provider: true, state: "open", off: true, pr: acmeMR, note: "provider_off"},
-		{name: "provider fails", provider: true, state: "open", fail: &repository.ProviderError{Code: "not_signed_in", Provider: "Acme Code"}, pr: acmeMR, note: "not_signed_in"},
-		{name: "host no one reads", pr: "https://git.example.test/team/app/merge_requests/3", note: "git.example.test"},
+		{name: "merge is not deployment", provider: true, state: "merged", pr: acmeMR, live: true, refuse: "not live"},
+		{name: "provider without states", provider: true, pr: acmeMR, refuse: "code.acme.test"},
+		{name: "provider off", provider: true, state: "open", off: true, pr: acmeMR, refuse: "provider_off"},
+		{name: "provider fails", provider: true, state: "open", fail: &repository.ProviderError{Code: "not_signed_in", Provider: "Acme Code"}, pr: acmeMR, refuse: "not_signed_in"},
+		{name: "host no one reads", pr: "https://git.example.test/team/app/merge_requests/3", refuse: "git.example.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p *mergeRequestProvider
@@ -59,6 +55,9 @@ func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 				p = &mergeRequestProvider{acmeProvider: newAcmeProvider(), state: tc.state, describeErr: tc.fail}
 			}
 			s, todo := codeHostReviewService(t, p, tc.pr)
+			if tc.live {
+				setDeliveryGate(t, s, deliveryGateLive)
+			}
 			if tc.off {
 				p.set(true, repository.ProviderOff)
 			}
@@ -78,9 +77,6 @@ func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 			}
 			if got.DoneAt == nil {
 				t.Fatalf("not closed: %s", res)
-			}
-			if tc.note == "" && strings.Contains(res, tc.pr) || tc.note != "" && (!strings.Contains(res, tc.pr) || !strings.Contains(res, tc.note)) {
-				t.Fatalf("reply %q, want a note with %q", res, tc.note)
 			}
 		})
 	}
@@ -144,19 +140,18 @@ func TestAcceptedReadsNodeAdapterDelivery(t *testing.T) {
 		name         string
 		link, detail repositorywire.AdapterLinkState
 		blocked      bool
-		note         bool
 	}{
 		{name: "current detail is open", link: repositorywire.AdapterLinkMerged, detail: repositorywire.AdapterLinkOpen, blocked: true},
 		{name: "current detail is merged", link: repositorywire.AdapterLinkOpen, detail: repositorywire.AdapterLinkMerged},
 		{name: "fallback is open", link: repositorywire.AdapterLinkOpen, blocked: true},
 		{name: "fallback is merged", link: repositorywire.AdapterLinkMerged},
-		{name: "state is unavailable", note: true},
+		{name: "state is unavailable", blocked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _, todo := newLinkedDeliveryTask(t, repository.TaskLink{
 				Kind: "pull_request", CanonicalURL: adapterTaskLink, Role: repository.LinkRoleDelivery, Provenance: repository.LinkProvenanceExplicit,
 			})
-			deliveryOn(t, s)
+			setDeliveryGate(t, s, deliveryGateMerged)
 			s.deploy.forge = &fakeForge{}
 			todosTold(t, s) // Drain the fixture's pending publication before replacing its devices.
 			d := reviewAdapterDevices(s, tc.link, tc.detail)
@@ -166,11 +161,11 @@ func TestAcceptedReadsNodeAdapterDelivery(t *testing.T) {
 				"checks": []ReviewCheck{{Criterion: "The fix is merged and running.", Met: true, Evidence: "Checked the review."}},
 			})
 			if tc.blocked {
-				if err == nil || !strings.Contains(err.Error(), "not merged") || !strings.Contains(err.Error(), adapterTaskLink) {
+				if err == nil || !strings.Contains(err.Error(), adapterTaskLink) || todoNow(s, todo.ID).DoneAt != nil {
 					t.Fatalf("accept = %q, %v", reply, err)
 				}
-			} else if err != nil || todoNow(s, todo.ID).DoneAt == nil || strings.Contains(reply, adapterTaskLink) != tc.note {
-				t.Fatalf("accept = %q, %v (want unchecked note: %v)", reply, err, tc.note)
+			} else if err != nil || todoNow(s, todo.ID).DoneAt == nil {
+				t.Fatalf("accept = %q, %v", reply, err)
 			}
 			wantOps := []repositorywire.AdapterOp{repositorywire.AdapterOpRepoGet, repositorywire.AdapterOpLinkResolve}
 			if tc.detail != "" {

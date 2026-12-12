@@ -53,19 +53,17 @@ func IssueOpenError(taskID, issueURL, state string) error {
 	return fmt.Errorf("task %s is not accepted: linked issue %s is still %s, and the delivery gate keeps PR/Issue "+
 		"tasks open until linked issues are closed. Keep it open: park it with waiting_on external_event or someone_else "+
 		"until the PR merges and closes the issue (or close the issue once verified), send what is missing to its agent "+
-		"(rework / agent_send), or cancel it if the work is dropped. If nothing could be delivered at all, accept it with "+
-		"outcome cannot. If the work is delivered and only the issue was left open (a follow-up PR merged without closing "+
-		"it, or it is broader than this task), ask its maintainer to close it, or set that issue link's role to reference "+
-		"with todo_repository_links_set and accept again: a reference issue is not checked", taskID, issueURL, st)
+		"(rework / agent_send), or ask its maintainer to verify closure and retry task_review", taskID, issueURL, st)
 }
 
 // NotLiveError refuses acceptance while pr is held at a deploy state.
 func NotLiveError(taskID, pr, state string, cause error) error {
 	why := map[string]string{
-		"unmerged": "the PR is not merged",
-		"out":      "the PR is merged but the running hub does not contain it yet",
-		"not_in":   "the running hub's deployed commits do not name the PR",
-		"unknown":  "whether the PR is merged and live could not be checked",
+		"unmerged":   "the PR is not merged",
+		"out":        "the PR is merged but the running hub does not contain it yet",
+		"not_in":     "the running hub's deployed commits do not name the PR",
+		"unknown":    "whether the PR is merged and live could not be checked",
+		"unverified": "no applicable deployment target proves it contains this delivery",
 	}[state]
 	if cause != nil {
 		why += " (" + cause.Error() + ")"

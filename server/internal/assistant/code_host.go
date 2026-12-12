@@ -17,8 +17,6 @@ import (
 //   - events: none are pushed; the minute status sweep (pr_status.go) polls.
 //   - writes (comments, reviews, creating and merging requests) are connector tools behind the write gate and the
 //     node's git.pr, never a code host's.
-//
-// A host no code host can read never holds a task: the supervisor's evidence stands, and its reply says so.
 
 type codeHost = deliveryverify.PRHost
 
@@ -92,8 +90,11 @@ func (g githubHost) ReviewStatus(ctx context.Context, url string) (repository.Re
 		return out, nil
 	}
 	merged, sha, err := g.forge.PRMerge(ctx, m[1], number)
-	if err != nil || !merged {
+	if err != nil {
 		return repository.ReviewStatus{}, err
+	}
+	if !merged {
+		return repository.ReviewStatus{}, errReviewUnsupported
 	}
 	return repository.ReviewStatus{State: repository.ReviewMerged, MergeCommit: sha}, nil
 }

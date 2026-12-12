@@ -47,6 +47,9 @@ const deployedReply = "已合入 https://github.com/o/r/pull/9 并已部署到 n
 // These acceptance fixtures start with a recorded task PR. The deploy checker tests exercise the node proof separately.
 func turnWithRecordedDeployment(t *testing.T, s *Service, f *fakeHub) {
 	t.Helper()
+	if s.deploy.forge == nil {
+		s.deploy.forge = &fakeForge{merged: true, sha: mergeSHA}
+	}
 	if todo, ok := s.openTodoOfAgent("box", "s1"); ok && todo.PRURL == "" {
 		s.setTaskStage(t.Context(), todo.ID, "", "https://github.com/o/r/pull/9")
 	}

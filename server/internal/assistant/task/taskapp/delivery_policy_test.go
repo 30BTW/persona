@@ -45,6 +45,17 @@ func TestEffectiveDeliveryGate(t *testing.T) {
 	}
 }
 
+func TestDeliveryGateCovers(t *testing.T) {
+	gates := []string{DeliveryGateOff, DeliveryGateMerged, DeliveryGateLive}
+	for required, gate := range gates {
+		for checked, proof := range append(slices.Clone(gates), "", "unknown") {
+			if DeliveryGateCovers(proof, gate) != (checked < len(gates) && checked >= required) {
+				t.Errorf("proof %q against %q", proof, gate)
+			}
+		}
+	}
+}
+
 func TestValidateDeliveryMode(t *testing.T) {
 	for _, test := range []struct {
 		floor   string

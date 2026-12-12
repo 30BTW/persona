@@ -74,15 +74,11 @@ exit 1
 	s.deploy.hubBuild = func(context.Context) (string, string, error) { return "dev", "", nil }
 	s.deploy.listPaths = []string{}
 
-	res, err := acceptReview(s, todo.ID, nil)
-	if err != nil {
-		t.Fatalf("same-named program blocked review instead of using the not-connected path: %v", err)
+	if _, err := acceptReview(s, todo.ID, nil); err == nil || !strings.Contains(err.Error(), "GitHub authentication unavailable") {
+		t.Fatalf("same-named program did not block acceptance with a connection diagnostic: %v", err)
 	}
-	if !strings.Contains(res, "的交付没有核对") && !strings.Contains(res, "was not checked") {
-		t.Fatalf("missing not-connected delivery note: %q", res)
-	}
-	if got := todoNow(s, todo.ID); got.DoneAt == nil {
-		t.Fatal("not-connected delivery path did not accept the reviewed task")
+	if got := todoNow(s, todo.ID); got.DoneAt != nil || len(got.Supervision.Reviews) != 0 {
+		t.Fatal("unverified delivery changed the review ledger")
 	}
 	if transport.calls != 0 {
 		t.Fatalf("anonymous HTTP calls = %d", transport.calls)

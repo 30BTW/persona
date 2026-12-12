@@ -849,6 +849,16 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 	var askerDecide *db.TodoDecisionRow
 	if complete {
 		approvalTool = "todo_complete"
+		if t.Supervision != nil && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) {
+			brief, _ := s.committedBriefOfTodo(t.ID)
+			links, issues, excluded, _, err := s.todoLinkedDeliveryRefs(ctx, t.ID, t.PRURL)
+			if err != nil {
+				return "", err
+			}
+			if taskapp.RequiresDeliveryPR(brief.CompletionModeNow) || len(issues) > 0 || len(deliveryPRURLs(t, links, excluded)) > 0 {
+				return "", fmt.Errorf("task %s has a supervised delivery; use task_review to verify it before closing", t.ID)
+			}
+		}
 		if err := s.taskCloseActivityError(ctx, t, now); err != nil {
 			return "", s.taskCloseToolError(ctx, err, taskCloseGuideComplete)
 		}

@@ -107,12 +107,8 @@ func (s *Service) requestBlockersForIDs(ctx context.Context, task PlanTask, ids 
 }
 
 func (s *Service) requestPrerequisiteAccepted(ctx context.Context, dep Todo, parent string) bool {
-	if dep.PartOf != parent || dep.DoneAt == nil || dep.Cancelled() || dep.StartError != "" ||
-		dep.DoneBy != db.DoneByReview || dep.Supervision.state(dep) != reviewAccepted || len(dep.Supervision.Reviews) == 0 {
-		return false
-	}
-	review := dep.Supervision.Reviews[len(dep.Supervision.Reviews)-1]
-	if review.Verdict != reviewAccepted {
+	review := triageLatestReview(dep.Supervision)
+	if dep.PartOf != parent || dep.Cancelled() || dep.StartError != "" || !todoPrerequisiteAccepted(dep) || review == nil || review.Verdict != reviewAccepted {
 		return false
 	}
 	if !review.UserCheck {

@@ -546,7 +546,7 @@ func (s *Service) forgetReportedPRLinks(ctx context.Context, id string, stage to
 		kept := make([]repository.LinkInput, 0, len(row.Links))
 		changed := false
 		for _, link := range row.Links {
-			if link.Kind == "pull_request" {
+			if role, _ := repository.NormalizeLinkRole(link.Role); link.Kind == "pull_request" && role == repository.LinkRoleDelivery {
 				changed = true
 				continue
 			}

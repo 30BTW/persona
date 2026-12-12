@@ -69,7 +69,7 @@ func TestAcceptanceRejectsRepositoryLinksChangedDuringVerification(t *testing.T)
 }
 
 func TestAcceptanceRejectsPersistedDeliveryChangesDuringVerification(t *testing.T) {
-	for _, change := range []string{"legacy stage", "completion mode"} {
+	for _, change := range []string{"legacy stage", "completion mode", "floor", "floor before user check"} {
 		t.Run(change, func(t *testing.T) {
 			ctx := t.Context()
 			s, todo, forge := linkRoleTask(t)
@@ -83,7 +83,10 @@ func TestAcceptanceRejectsPersistedDeliveryChangesDuringVerification(t *testing.
 			var changed bool
 			s.deploy.forge = scopeChangeForge{forge, func() {
 				var err error
-				if change == "legacy stage" {
+				if strings.HasPrefix(change, "floor") {
+					err = st.PutSetting(ctx, settingsKey, Settings{DeliveryGate: new(deliveryGateLive)})
+					changed = err == nil
+				} else if change == "legacy stage" {
 					err = st.PutSetting(ctx, reportStagesKey, map[string]todoStage{todo.ID: {PR: foreignPR, PRs: []string{ownDeliveryPR}}})
 					changed = err == nil
 				} else {
@@ -96,7 +99,7 @@ func TestAcceptanceRejectsPersistedDeliveryChangesDuringVerification(t *testing.
 					t.Fatal(err)
 				}
 			}}
-			if _, err := acceptReview(s, todo.ID, nil); !changed || !errors.Is(err, db.ErrTodoDeliveryChanged) {
+			if _, err := acceptReview(s, todo.ID, map[string]any{"user_check": change == "floor before user check"}); !changed || !errors.Is(err, db.ErrTodoDeliveryChanged) {
 				t.Fatalf("review used stale %s: changed=%t, error=%v", change, changed, err)
 			}
 			if change == "legacy stage" {
@@ -123,13 +126,13 @@ func TestUserCheckPassRejectsChangedDeliveryLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	verify := func() {
+	verify := func(key string) {
 		t.Helper()
-		if _, err := acceptReview(s, todo.ID, map[string]any{"user_check": true}); err != nil {
+		if _, err := acceptReview(s, todo.ID, map[string]any{"user_check": true, "delivery_review_key": key}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	verify()
+	verify("")
 	setTestTodoLinkRole(t, s, todo.ID, foreignPR, repository.LinkRoleDelivery)
 	if result, err := s.acceptTry(ctx, todo.ID, ""); result.taken || !errors.Is(err, db.ErrTodoRepositoryRevision) {
 		t.Fatalf("owner Pass used stale delivery evidence: %+v, %v", result, err)
@@ -137,7 +140,7 @@ func TestUserCheckPassRejectsChangedDeliveryLinks(t *testing.T) {
 	if row, err := st.GetTodo(ctx, todo.ID); err != nil || row.DoneAt != nil {
 		t.Fatalf("stale evidence closed the task: %+v, %v", row, err)
 	}
-	verify()
+	verify(pendingDeliveryRecheck(todoNow(s, todo.ID).Supervision).Key)
 	if result, err := s.acceptTry(ctx, todo.ID, ""); err != nil || !result.taken {
 		t.Fatalf("owner Pass after a fresh review: %+v, %v", result, err)
 	}
@@ -181,8 +184,19 @@ func TestReferenceReportPRDoesNotBlockThroughStage(t *testing.T) {
 	if got := todoNow(s, todo.ID).PRURL; got != foreignPR {
 		t.Fatalf("legacy stage PR = %q, want %q", got, foreignPR)
 	}
-	if _, err := acceptReview(s, todo.ID, nil); err != nil {
+	if _, err := s.qualifyDelivery(ctx, todoNow(s, todo.ID)); err != nil {
 		t.Fatalf("a reference PR tracked by the stage blocked acceptance: %v", err)
+	}
+	st := s.store().(*repositorystore.Store)
+	set, err := st.TodoRepositories(ctx, todo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetTodoRepositoryLinks(ctx, todo.ID, set.Repositories[0].RepoID, repository.LinksInput{ExpectedRevision: &set.Revision, Links: []repository.LinkInput{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acceptReview(s, todo.ID, nil); err != nil {
+		t.Fatalf("a removed PR re-entered through the old stage: %v", err)
 	}
 	if todoNow(s, todo.ID).DoneAt == nil {
 		t.Fatal("task stayed open although its only reported PR was a reference")

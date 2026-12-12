@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ type ReviewStatus struct {
 	State          string
 	Title          string
 	Draft          bool
+	DraftKnown     bool
 	MergeCommit    string
 	TerminalAt     time.Time // when it merged or closed, if the host supplies a timestamp
 	UpdatedAt      time.Time
@@ -61,6 +63,28 @@ func CanonicalPR(raw string) string {
 	return raw
 }
 
+func PreserveDelivery(before, after []TaskRepository) error {
+	obligations := func(rows []TaskRepository) map[string]string {
+		links := make(map[string]string)
+		for _, row := range rows {
+			for _, link := range row.Links {
+				role, _ := NormalizeLinkRole(link.Role)
+				if role == LinkRoleDelivery && (link.Kind == "pull_request" || link.Kind == "issue") {
+					links[link.CanonicalURL] = link.Kind
+				}
+			}
+		}
+		return links
+	}
+	retained := obligations(after)
+	for url, kind := range obligations(before) {
+		if retained[url] != kind {
+			return fmt.Errorf("only the owner can remove or reclassify an existing delivery: %s; keep the link or ask the owner to change it", url)
+		}
+	}
+	return nil
+}
+
 // LinkedDeliveryRefs splits saved task repository links into delivery PRs, delivery issues and excluded reference PR keys.
 func LinkedDeliveryRefs(repos []TaskRepository, prKey func(string) string) (prs []TaskLink, issues []string, referencePRs map[string]bool) {
 	referencePRs = map[string]bool{}
@@ -74,9 +98,9 @@ func LinkedDeliveryRefs(repos []TaskRepository, prKey func(string) string) (prs 
 			switch l.Kind {
 			case "pull_request":
 				role, _ := NormalizeLinkRole(l.Role)
-				if role == LinkRoleReference {
+				if role != LinkRoleDelivery {
 					referencePRs[prKey(u)] = true
-				} else if role == LinkRoleDelivery {
+				} else {
 					prs = append(prs, l)
 				}
 			case "issue":

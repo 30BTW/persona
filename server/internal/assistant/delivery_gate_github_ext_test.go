@@ -120,15 +120,12 @@ func TestDeliveryGateLiveUsesStandaloneGitHubExtension(t *testing.T) {
 		}
 	})
 
-	t.Run("external repo merged PR with compare 404 accepts after merge check", func(t *testing.T) {
+	t.Run("external repo merged PR with compare 404 lacks deployment proof", func(t *testing.T) {
 		// Reproduces a plugin repository PR whose hub commit does not exist in the PR repository (404 on compare).
 		ext := &fakeGitHubExt{connected: true, get: fakePRGet(newHub, "")}
 		s, todo := newService(t, ext, newHub)
-		if res, err := acceptReview(s, todo.ID, nil); err != nil {
-			t.Fatalf("external-repo merged PR was refused: %v (%s)", err, res)
-		}
-		if got := todoNow(s, todo.ID); got.DoneAt == nil {
-			t.Fatal("external-repo merged PR task did not close")
+		if _, err := acceptReview(s, todo.ID, nil); err == nil || !strings.Contains(err.Error(), "not live") || todoNow(s, todo.ID).DoneAt != nil {
+			t.Fatalf("external-repo merged PR needs deployment proof: %v", err)
 		}
 		if !s.deploy.githubDown.IsZero() {
 			t.Fatalf("compare 404 triggered global GitHub pause: %v", s.deploy.githubDown)
@@ -168,22 +165,13 @@ func TestDeliveryGateLiveUsesStandaloneGitHubExtension(t *testing.T) {
 	})
 }
 
-// Truly unconfigured GitHub must degrade under merged gate, fail closed under live gate without arming the 10-minute
-// global circuit breaker or poisoning the deploy cache, and recover immediately once the extension connects.
 func TestDeliveryGateUnconfiguredDoesNotPauseAndRecoversImmediately(t *testing.T) {
-	t.Run("merged gate degrades cleanly with host-not-connected note", func(t *testing.T) {
+	t.Run("merged gate requires a connected host", func(t *testing.T) {
 		s, todo := newExtDeployService(t, &fakeGitHubExt{connected: false}, oldHub)
 		s.setTaskStage(t.Context(), todo.ID, "review", "https://github.com/o/r/pull/9")
 
-		res, err := acceptReview(s, todo.ID, nil)
-		if err != nil {
-			t.Fatalf("merged gate blocked unconfigured GitHub: %v", err)
-		}
-		if !strings.Contains(res, "github.com") {
-			t.Fatalf("merged gate reply missing host-not-connected note: %q", res)
-		}
-		if got := todoNow(s, todo.ID); got.DoneAt == nil {
-			t.Fatal("merged gate task did not close with host-not-connected note")
+		if _, err := acceptReview(s, todo.ID, nil); err == nil || !strings.Contains(err.Error(), "github.com") || todoNow(s, todo.ID).DoneAt != nil {
+			t.Fatalf("unconfigured GitHub should block acceptance: %v", err)
 		}
 		if !s.deploy.githubDown.IsZero() {
 			t.Fatalf("merged gate unconfigured path armed githubDown: %v", s.deploy.githubDown)

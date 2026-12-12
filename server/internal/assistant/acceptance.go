@@ -352,7 +352,7 @@ func decisionOpen(a *acceptAsk, t Todo) bool {
 func acceptAskStale(a *acceptAsk, t Todo) bool {
 	// A saved rework review supersedes verification even if its work-round write failed.
 	if !a.AskedAt.IsZero() && !decideAsk(a) && !a.Conclusion {
-		if r := triageLatestReview(t.Supervision); r != nil && r.Verdict != reviewAccepted && r.At.After(a.AskedAt) {
+		if r := triageLatestReview(t.Supervision); r != nil && (r.Verdict != reviewAccepted || r.Cannot) && r.At.After(a.AskedAt) {
 			return true
 		}
 	}

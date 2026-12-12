@@ -208,6 +208,19 @@ func CreateTodoWithRepositoriesTx(ctx context.Context, tx pgx.Tx, t db.TodoRow, 
 	return writeTodoRepositoriesTx(ctx, tx, repository.TaskSet{TodoID: t.ID, Revision: 1, Repositories: rows})
 }
 
+type supervisedLinkEdit struct{}
+
+func WithSupervisedLinkEdit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, supervisedLinkEdit{}, true)
+}
+
+func checkLinkEdit(ctx context.Context, before, after []repository.TaskRepository) error {
+	if ctx.Value(supervisedLinkEdit{}) == nil {
+		return nil
+	}
+	return repository.PreserveDelivery(before, after)
+}
+
 func (d *Store) SetTodoRepositories(ctx context.Context, id string, in repository.SetInput) (repository.TaskSet, error) {
 	var out repository.TaskSet
 	if !repository.ValidRevision(in.ExpectedRevision) || !repository.ValidRevision(in.ExpectedCatalogRevision) || in.Repositories == nil {
@@ -230,6 +243,9 @@ func (d *Store) SetTodoRepositories(ctx context.Context, id string, in repositor
 		}
 		rows, err := repository.Bind(cur.Repositories, in.Repositories, catalog)
 		if err != nil {
+			return err
+		}
+		if err := checkLinkEdit(ctx, cur.Repositories, rows); err != nil {
 			return err
 		}
 		cur.Repositories = rows
@@ -260,6 +276,9 @@ func (d *Store) SetTodoRepositoryLinks(ctx context.Context, id, repoID string, i
 					return err
 				}
 				repository.ReconcileLinkEdits(row.Links, links, in.Links)
+				if err := checkLinkEdit(ctx, []repository.TaskRepository{row}, []repository.TaskRepository{{Links: links}}); err != nil {
+					return err
+				}
 				cur.Repositories[index].Links = links
 				cur.Revision++
 				out = cur
@@ -500,6 +519,9 @@ func mergeTodoRepositoryLinksTx(ctx context.Context, tx pgx.Tx, cur repository.T
 	}
 	if reflect.DeepEqual(rows, cur.Repositories) {
 		return cur, false, nil
+	}
+	if err := checkLinkEdit(ctx, cur.Repositories, rows); err != nil {
+		return cur, false, err
 	}
 	if cur.Revision >= repository.MaxRevision {
 		return cur, false, repository.Problem("limit")

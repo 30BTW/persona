@@ -156,6 +156,9 @@ func (s *Service) toolTodoRepositoryLinksAdd(ctx context.Context, machine, self,
 		}
 		resolved = resolved || handled
 	}
+	if todo.Supervision != nil {
+		ctx = repositorystore.WithSupervisedLinkEdit(ctx)
+	}
 	if len(in.Links) == 0 && in.Role == "" && !resolved {
 		if err := s.importTodoRepositoryLinks(ctx, in.ID, in.URLs, "explicit"); err != nil {
 			return "", err

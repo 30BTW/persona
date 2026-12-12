@@ -298,7 +298,7 @@ type TodoReviewGuard struct {
 	OwnerPassAt        *time.Time
 	PriorSupervisionAt *time.Time
 	Stage              *TodoReviewStage
-	CheckCompletion    func(TaskBriefRow) error
+	CheckCompletion    func(TaskBriefRow, json.RawMessage) error
 }
 
 func (g TodoReviewGuard) checkDelivery(ctx context.Context, tx pgx.Tx, id string) error {
@@ -324,7 +324,14 @@ func (g TodoReviewGuard) checkDelivery(ctx context.Context, tx pgx.Tx, id string
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		return g.CheckCompletion(brief)
+		if _, err := tx.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('assistant', '{}'::jsonb) ON CONFLICT (key) DO NOTHING`); err != nil {
+			return err
+		}
+		var profile json.RawMessage
+		if err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'assistant' FOR SHARE`).Scan(&profile); err != nil {
+			return err
+		}
+		return g.CheckCompletion(brief, profile)
 	}
 	return nil
 }

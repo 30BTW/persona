@@ -37,6 +37,18 @@ func EffectiveDeliveryGate(floor string, mode assistantwire.CompletionMode) stri
 	return floor
 }
 
+func DeliveryGateCovers(checked, required string) bool {
+	switch checked {
+	case DeliveryGateLive:
+		return true
+	case DeliveryGateMerged:
+		return required == DeliveryGateMerged || required == DeliveryGateOff
+	case DeliveryGateOff:
+		return required == DeliveryGateOff
+	}
+	return false
+}
+
 func ValidateDeliveryMode(floor string, current, requested assistantwire.CompletionMode) error {
 	if requested == "" {
 		return nil

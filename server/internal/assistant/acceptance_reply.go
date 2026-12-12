@@ -382,6 +382,16 @@ func ownerPassPending(a *acceptAsk, t Todo) bool {
 
 // acceptTryAsDismissalLocked holds only this task's action lock across its send, not the book mutex.
 func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card string, askedAt time.Time, byDefault bool) (acceptResult, error) {
+	result, err := s.applyAcceptanceLocked(ctx, id, card, askedAt, byDefault)
+	if errors.Is(err, db.ErrTodoDeliveryChanged) || errors.Is(err, db.ErrTodoRepositoryRevision) {
+		if retryErr := s.requestAcceptanceRecheck(ctx, id); retryErr != nil {
+			return acceptResult{}, fmt.Errorf("%w: request acceptance recheck: %v", errAcceptStore, retryErr)
+		}
+	}
+	return result, err
+}
+
+func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, askedAt time.Time, byDefault bool) (acceptResult, error) {
 	if !byDefault && !askedAt.IsZero() {
 		if asked := askedAt.Format(timeKeyLayout); asked != "" {
 			if result, found, err := s.replayDecisionAnswer(ctx, id, asked, ""); found {
@@ -421,9 +431,19 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 		b.mu.Unlock()
 		return acceptResult{}, nil
 	}
-	if ownerCheck && pendingDeliveryRecheck(t.Supervision) != nil {
-		b.mu.Unlock()
-		return acceptResult{}, db.ErrTodoDeliveryChanged
+	var delivery *reviewDelivery
+	if ownerCheck && !decideAsk(a) && !a.Conclusion && t.DoneAt == nil {
+		review := ownerDeliveryReview(t.Supervision)
+		if review == nil || review.Cannot || a.Outcome == outcomeCannot || review.DeliveryRecheck != nil {
+			b.mu.Unlock()
+			return acceptResult{}, db.ErrTodoDeliveryChanged
+		}
+		delivery = review.VerifiedDelivery
+		_, tracksLinks := s.store().(todoRepositoryStore)
+		if delivery == nil || delivery.Gate == "" || delivery.Stage == nil || tracksLinks && delivery.RepoRevision == nil {
+			b.mu.Unlock()
+			return acceptResult{}, db.ErrTodoDeliveryChanged
+		}
 	}
 	if findingErr != nil && ownerCheck && !decideAsk(a) && !a.Conclusion {
 		b.mu.Unlock()
@@ -504,14 +524,14 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 			if ownerCheck {
 				closed := false
 				if t.DoneAt == nil {
-					var delivery *reviewDelivery
-					if review := triageLatestReview(t.Supervision); review != nil {
-						delivery = review.VerifiedDelivery
-					}
 					close := &taskReviewClose{reason: acceptedNote(s.botLang(ctx), &cp), accepted: true,
 						expected: delivery.guard(db.TodoReviewGuard{OwnerPassAt: &cp.AskedAt})}
-					row, err := s.commitReviewedTodo(ctx, id, close, nil, true)
-					closed = row != nil
+					err := s.checkLocalDelivery(ctx, id, delivery)
+					if err == nil {
+						var row *db.TodoRow
+						row, err = s.commitReviewedTodo(ctx, id, close, nil, true)
+						closed = row != nil
+					}
 					if err != nil {
 						s.logf("task %s: owner verification: commit reviewed todo: %v", id, err)
 						b.mu.Lock()
