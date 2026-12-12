@@ -80,9 +80,6 @@ func (manifest *Manifest) conversationScope(declaration wire.ConversationScope) 
 }
 
 func (installed *Extension) ParseConversationAction(origin wire.WorkspaceUIID, raw []byte) (wire.ConversationIntent, error) {
-	if !installed.workspaceAvailable() {
-		return wire.ConversationIntent{}, errors.New("workspace: extension unavailable")
-	}
 	var fields map[string]json.RawMessage
 	if strictJSON(raw) != nil || json.Unmarshal(raw, &fields) != nil {
 		return wire.ConversationIntent{}, errors.New("workspace: ambiguous action result")
@@ -95,8 +92,16 @@ func (installed *Extension) ParseConversationAction(origin wire.WorkspaceUIID, r
 			return wire.ConversationIntent{}, errors.New("workspace: invalid conversation field")
 		}
 	}
+	return installed.ParseConversationIntent(origin, fields["conversation"])
+}
+
+// ParseConversationIntent validates the original bytes against the effective declaration, before decoding can discard fields.
+func (installed *Extension) ParseConversationIntent(origin wire.WorkspaceUIID, raw []byte) (wire.ConversationIntent, error) {
+	if !installed.workspaceAvailable() {
+		return wire.ConversationIntent{}, errors.New("workspace: extension unavailable")
+	}
 	var intent wire.ConversationIntent
-	if err := decodeWorkspace("ConversationIntent", fields["conversation"], &intent); err != nil {
+	if err := decodeWorkspace("ConversationIntent", raw, &intent); err != nil {
 		return wire.ConversationIntent{}, err
 	}
 	for _, declaration := range installed.Manifest.ConversationScopes {

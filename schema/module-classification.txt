@@ -127,6 +127,8 @@ go server/internal/assistant/autopull core
 go server/internal/assistant/availability core
 go server/internal/assistant/behaviorevents core
 go server/internal/assistant/botmuxowner core
+go server/internal/assistant/boundthread core
+go server/internal/assistant/boundthread/boundthreadadapt core
 go server/internal/assistant/callerror core
 go server/internal/assistant/capability core
 go server/internal/assistant/capability/capabilityadapt core
