@@ -27,6 +27,7 @@ import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 
 if __name__ == "__main__":
@@ -47,6 +48,8 @@ COMPANIONS = ("persona-hub", "persona-manager")
 POLICY = {"format": 1, "hub_from_generation": 1, "manager_from_generation": 1,
           "config": [{"path": "token", "warning": True}]}
 UPDATE = "/api/v1/hub/update"
+READ_SETTINGS = "/api/v1/read-settings"
+PREVIOUS = "v0.16.0"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -56,12 +59,17 @@ class DrillError(Exception):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--scenario", choices=("all", *SCENARIOS), default="all")
+    parser.add_argument("--scenario", choices=("all", *SCENARIOS, "client-compat"), default="all",
+                        help="client-compat is opt-in: requires v0.16.0, npm ci in web/ and Chromium (CHROME_BIN); "
+                             "waits for the real 15-minute confirmation expiry and Watchdog rollback")
     parser.add_argument("--from-bin", type=Path, help="trusted predecessor personad release binary")
     parser.add_argument("--to-bin", type=Path,
                         help="trusted candidate for the selected scenario (controlled release candidate for all)")
     parser.add_argument("--keep-on-fail", action="store_true", help="keep private sandbox files after a failed run")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.scenario == "client-compat" and args.to_bin:
+        parser.error("client-compat builds its own protocol-2 candidate")
+    return args
 
 
 def emit(**record):
@@ -163,11 +171,11 @@ def command(args, log, *, cwd, env, timeout=30, capture=False):
         return raw.decode() if capture else None
 
 
-def overlay(root):
+def overlay(root, *, client=False):
     # Go overlays only the candidate's composition points. The checkout and
     # the running program's upgrade logic remain the real ones.
     overrides = {}
-    replacements = {
+    replacements = {"proto/proto.go": ("MinClientProtocol = 0", "MinClientProtocol = 2")} if client else {
         "upgrade/hub_policy.go": ("return Registry{}", "return drillRegistry()"),
         "db/migration_ledger.go": ("{BaselineGeneration, BaselineGeneration}", "{2, 2}"),
         "hub/devices_handover.go": (
@@ -186,6 +194,10 @@ def overlay(root):
         target = root / source.name
         target.write_text(raw.replace(before, after))
         overrides[str(source)] = str(target)
+    if client:
+        result = root / "client-overlay.json"
+        write_json(result, {"Replace": overrides})
+        return result
     overrides[str(ROOT / "server/internal/upgrade/cutover_drill_fixture.go")] = str(FIXTURE / "migration.go")
     target_sql = str(FIXTURE / "target.sql")
     overrides[str(ROOT / "server/internal/upgrade/cutover_drill_target.sql")] = target_sql
@@ -201,6 +213,30 @@ def overlay(root):
 
 def build_metadata(version, build, commit):
     return {"version": version, "build": int(build), "commit": commit}
+
+
+def platform_name():
+    return {"x86_64": "linux-amd64", "aarch64": "linux-arm64"}[platform.machine()]
+
+
+def release_manifest(root, run, role, build):
+    directory = root / (role + "-release")
+    directory.mkdir()
+    archive = directory / f"personad-{platform_name()}.gz"
+    binary = root / role
+    with binary.open("rb") as source, gzip.open(archive, "wb", compresslevel=1) as target:
+        shutil.copyfileobj(source, target)
+    manifest = directory / "latest.json"
+    run("manifest-" + role, [binary, "release", "manifest", "--dir", directory, "--out", manifest,
+                             "--version", build["version"], "--build", str(build["build"]),
+                             "--commit", build["commit"]], timeout=120)
+    run("verify-" + role, [binary, "release", "verify", "--dir", directory], timeout=120)
+    declaration = json.loads(run("export-" + role, [binary, "hub", "preflight", "--export"], capture=True))
+    published = read_json(manifest)
+    require(all(published.get(key) == declaration[key] for key in
+                ("protocol", "min_client_protocol", "min_app_build", "hub_preflight")), "release and candidate differ")
+    (directory / "SHA256SUMS").write_text(f"{digest(archive)}  {archive.name}\n")
+    return declaration
 
 
 def local_binary(run, binary):
@@ -243,6 +279,8 @@ def prepare(root, args, scenarios):
     env.update(caches, HOME=str(build_home), TMPDIR=str(root), GOTMPDIR=str(root), GOFLAGS="", GOWORK="off",
                CGO_ENABLED="0")
     commit = run("source-commit", ["git", "-C", ROOT, "rev-parse", "HEAD"], capture=True).strip()
+    client = "client-compat" in scenarios
+    run("runtime-packages", ["go", "generate", "./internal/runtimepkg"], timeout=120)
     supplied = {}
     for role, binary in (("from", args.from_bin), ("to", args.to_bin)):
         if binary is not None:
@@ -251,7 +289,17 @@ def prepare(root, args, scenarios):
     variants = {"old": build_metadata("v0.0.1", 200001010000, commit)}
     if "normal" in scenarios:
         variants["normal"] = build_metadata("v0.0.2", 209901010000, commit)
-    if any(scenario not in ("normal", "dev-confirm-restart") for scenario in scenarios):
+    if client:
+        previous = run("release-commit", ["git", "-C", ROOT, "rev-parse", PREVIOUS + "^{commit}"], capture=True).strip()
+        if "from" in supplied:
+            require(supplied["from"][1]["commit"] == previous, "--from-bin must be built from " + PREVIOUS)
+        variants["old"] = build_metadata(PREVIOUS, 202612010000, previous)
+        variants["bridge"] = build_metadata("v0.17.0", 209901010000, commit)
+        variants["compat"] = build_metadata("v0.18.0", 209901010002, commit)
+        client_overlay = overlay(root, client=True)
+        dev_commit = hashlib.sha1((root / "proto.go").read_bytes()).hexdigest()
+        variants["web-compat"] = build_metadata(f"web-dev-{dev_commit[:12]}-209901010001", 209901010001, dev_commit)
+    if any(scenario not in ("normal", "dev-confirm-restart", "client-compat") for scenario in scenarios):
         variants["controlled"] = build_metadata("v0.0.2", 209901010000, commit)
     if "controlled" in scenarios:
         variants["successor"] = build_metadata("v0.0.3", 209901010002, commit)
@@ -266,12 +314,41 @@ def prepare(root, args, scenarios):
             if source and kind != "successor" and (kind in ("old", "controlled") or args.scenario != "all"):
                 copy_program(source[0], root / kind)
                 variants[kind] = source[1]
+            elif client and kind == "old":
+                with tempfile.TemporaryDirectory(dir=root) as temporary:
+                    archive = Path(temporary) / "source.tar"
+                    run("archive-previous", ["git", "-C", ROOT, "archive", "--output", archive, previous,
+                                             "server", "sdk/go", "integrations"], timeout=120)
+                    run("extract-previous", ["tar", "-xf", archive], cwd=temporary, timeout=120)
+                    server = Path(temporary) / "server"
+                    run("previous-packages", ["go", "generate", "./internal/runtimepkg"], cwd=server, timeout=120)
+                    build_binary(kind, build, cwd=server)
             else:
                 extra = []
+                if kind in ("compat", "web-compat"):
+                    extra = ["-overlay", client_overlay]
                 if kind in ("controlled", "development", "successor"):
                     policy_overlay = policy_overlay or overlay(root)
                     extra = ["-overlay", policy_overlay]
                 build_binary(kind, build, extra=extra)
+    if client:
+        for program in (*COMPANIONS, "persona-node"):
+            build_binary("web-compat-" + program, variants["web-compat"], extra=("-overlay", client_overlay),
+                         program=program)
+        with timing("verify_release_contracts"):
+            for role, minimum in (("bridge", 0), ("compat", 2)):
+                declaration = release_manifest(root, run, role, variants[role])
+                check(declaration["min_client_protocol"] == minimum, f"{role}: compiled client floor {minimum}")
+        shutil.copyfile(ROOT / f"server/internal/compatprobe/testdata/wire-corpus-{PREVIOUS}.json", root / "wire.json")
+        env["PLAYWRIGHT_BROWSERS_PATH"] = host.get("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / ".cache/ms-playwright"))
+        browser = run("build-tab", ["node", "--input-type=module", "-e", (FIXTURE / "build-tab.mjs").read_text(),
+                                     root, FIXTURE], cwd=ROOT / "web", capture=True, timeout=120).strip()
+        chrome = Path(host.get("CHROME_BIN", browser))
+        require(chrome.is_file(), "install Playwright Chromium or set CHROME_BIN")
+        write_json(root / "chrome.json", str(chrome.resolve()))
+        copy_program(shutil.which("node"), root / "node")
+        shutil.copytree(ROOT / "web/node_modules/playwright-core", root / "node_modules/playwright-core")
+        shutil.copyfile(FIXTURE / "tab.mjs", root / "tab.mjs")
     if "controlled" in scenarios and not supplied:
         for role in ("old", "controlled", "successor"):
             for program in COMPANIONS:
@@ -288,7 +365,7 @@ def prepare(root, args, scenarios):
             run("extract-legacy", ["tar", "-xf", archive], cwd=source, timeout=120)
             build_binary("legacy", variants["legacy"], cwd=source / "server")
             shutil.copyfile(source / WEBDEV_HELPER, root / "legacy-webdev.py")
-    if any(scenario in ("controlled", "plain-packages") for scenario in scenarios):
+    if any(scenario in ("controlled", "plain-packages", "client-compat") for scenario in scenarios):
         run("build-ws-observer", ["go", "build", "-trimpath", "-buildvcs=false", "-o", root / "watch",
                                   FIXTURE / "watch.go"], timeout=120)
     pg_bin = Path(run("pg-config", ["pg_config", "--bindir"], capture=True).strip()).resolve()
@@ -305,6 +382,9 @@ def namespace(root, scenario):
     for path in ("/usr", "/bin", "/sbin", "/lib", "/lib64"):
         if Path(path).is_dir():
             command.extend(["--ro-bind", path, path])
+    if scenario == "client-compat":
+        chrome = Path(read_json(root / "chrome.json"))
+        command.extend(["--ro-bind", chrome.parent, "/browser"])
     return [*command, "--proc", "/proc", "--dev", "/dev", "--dir", "/run",
             "--ro-bind", root / "etc", "/etc", "--bind", root, root, "--ro-bind", HERE, "/drill",
             "--chdir", root, "--clearenv", "--setenv", "PYTHONPATH", "/drill", "/usr/bin/python3", "-B",
@@ -332,7 +412,7 @@ def execute(root, args):
 def run_sandbox(root, scenario):
     process = start(namespace(root, scenario), root / (scenario + ".log"), cwd=root,
                     env=clean_environment(os.environ), stdout=sys.stdout)
-    require(finish_command(process, 240) == 0, "isolated scenario failed")
+    require(finish_command(process, 1800 if scenario == "client-compat" else 240) == 0, "isolated scenario failed")
 
 
 def free_port():
@@ -388,15 +468,35 @@ def public_event(event, private):
             and re.search(r"(?i)postgres(?:ql)?://|(?:^|[\s\x22])/(?!/)[\w.~-]", raw) is None)
 
 
+def warning(view, names):
+    status = view.get("upgrade") or {}
+    rows = status.get("affected_clients", [])
+    require(status.get("risk") == "client_compat_warning" and status.get("newly_incompatible_count") == len(names)
+            and len(rows) == len(names) and {row["name"] for row in rows} == set(names)
+            and all(row["platform"] == "android" and row["version"] == "1.4.7" and row["build"] == "147"
+                    and not row["previously_incompatible"] for row in rows)
+            and view.get("confirm_client_compat"), "expected authorized client warning and exact device inventory")
+    return view["confirm_client_compat"]
+
+
+def rejection(frames, build):
+    return (len(frames) == 3 and frames[0] == {"type": "hello", "build": build["build"],
+            "server_version": build["version"], "protocol": 1, "min_client_protocol": 2, "min_app_build": 0}
+            and frames[1].get("type") == "error" and frames[1].get("code") == "app_too_old"
+            and frames[2] == {"close": 1008})
+
+
 class Lab:
     def __init__(self, root, directory, scenario, source, *, external_fault=False):
         self.root, self.directory, self.scenario, self.source = root, directory, scenario, source
         self.builds = read_json(root / "builds.json")
-        self.candidate = {"normal": "normal", "dev-confirm-restart": "development"}.get(scenario, "controlled")
+        self.previous = "old"
+        self.candidate = {"normal": "normal", "dev-confirm-restart": "development",
+                          "client-compat": "bridge"}.get(scenario, "controlled")
         self.controlled = self.candidate != "normal"
         self.publisher_packages = scenario in ("controlled", "pre-commit-rollback", "post-commit-restore")
         self.companions = COMPANIONS if scenario == "controlled" and (root / "old-persona-hub").is_file() else ()
-        self.platform = {"x86_64": "linux-amd64", "aarch64": "linux-arm64"}[platform.machine()]
+        self.platform = platform_name()
         self.pg_bin = Path(self.builds["pg_bin"])
         self.password, self.token = secrets.token_hex(24), secrets.token_hex(24)
         self.home = directory / "hub"
@@ -422,6 +522,8 @@ class Lab:
                     "PATH": f"{tools}:{self.pg_bin}:/usr/bin:/bin", "LC_ALL": "C",
                     "DRILL_PG_BIN": str(self.pg_bin), "DRILL_DUMPS": str(self.dumps), "GOMAXPROCS": "4"}
         self.manager_env = dict(self.env, HOME=str(self.manager), PERSONA_HOME=str(self.manager))
+        if scenario == "client-compat":
+            self.env.update(DRILL_BUILD_ROOT=str(root), DRILL_PLATFORM=self.platform)
         if scenario == "post-commit-restore":
             if external_fault:
                 self.manager_env["CUTOVER_DRILL_FAIL_DATABASE"] = "external"
@@ -459,14 +561,24 @@ class Lab:
     def dsn(self, database):
         return f"postgres://drill:{self.password}@127.0.0.1:{self.pg_port}/{database}?sslmode=disable&passfile="
 
-    def api(self, path, payload=None, *, method=None):
+    def api(self, path, payload=None, *, method=None, protocol=None, expect=None, raw=False):
         data = None if payload is None else json.dumps(payload).encode()
-        request = urllib.request.Request(self.url + path, data=data, method=method, headers={
-            "Authorization": "Bearer " + self.token, "Content-Type": "application/json", "Accept-Language": "en"})
+        headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json", "Accept-Language": "en"}
+        if self.scenario == "client-compat":
+            headers.update({"X-Persona-Client-Protocol": str(protocol or 2), "X-Persona-Min-Hub-Protocol": "1",
+                            "X-Persona-Client": "web/1"})
+            if path == "/api/v1/assistant":
+                headers["X-Persona-Manager"] = "assistant"
+        request = urllib.request.Request(self.url + path, data=data, method=method, headers=headers)
         try:
-            with HTTP.open(request, timeout=12 if payload is not None else 2) as response:
-                return json.load(response)
+            timeout = 40 if self.scenario == "client-compat" else 12
+            with HTTP.open(request, timeout=timeout if payload is not None else 2) as response:
+                require(expect is None, f"expected refusal for {path}")
+                return response.read() if raw else json.load(response)
         except urllib.error.HTTPError as error:
+            if error.code == expect:
+                with error:
+                    return json.load(error)
             with error, (self.directory / "http.log").open("ab") as log:
                 log.write(error.read() + b"\n")
             raise
@@ -504,14 +616,14 @@ class Lab:
             return any(m["id"] == "drill-node" and m["online"] and m.get("node_version") == hub["version"] for m in rows)
 
         wait("resident Node hello", node_ready)
-        check(digest(self.node_bin) == digest(self.root / ("old" if hub == self.old else self.candidate)),
+        check(digest(self.node_bin) == digest(self.root / (self.previous if hub == self.old else self.candidate)),
               "Hub, both Managers and resident Node report the expected builds")
 
     def boot(self, *, fresh=False):
-        self.old, self.new = self.identity("old"), self.identity(self.candidate)
+        self.old, self.new = self.identity(self.previous), self.identity(self.candidate)
         require(self.new["build"] > self.old["build"] and self.new["version"] != self.old["version"],
                 "candidate needs a newer build and a different version")
-        initial = self.candidate if fresh else "old"
+        initial = self.candidate if fresh else self.previous
         for path in (self.hub_bin, self.manager_bin, self.node_bin):
             copy_program(self.root / initial, path)
         for name in self.companions:
@@ -581,6 +693,14 @@ class Lab:
         build = self.identity(role) if successor else self.new
         binary = self.root / role
         version = directory / build["version"]
+        if self.scenario == "client-compat":
+            staged = self.root / (role + "-release")
+            version.mkdir()
+            for artifact in staged.iterdir():
+                os.link(artifact, version / ("manifest.json" if artifact.name == "latest.json" else artifact.name))
+                os.link(artifact, directory / "next")
+                (directory / "next").replace(directory / artifact.name)
+            return build
         version.mkdir()
         artifacts = {}
 
@@ -794,9 +914,301 @@ class Lab:
         check(True,
               "all affected writers remained stopped across the real snapshot dumps")
 
-    def events(self):
-        return [json.loads(line) for line in (self.directory / "ws.log").read_text().splitlines(keepends=True)
-                if line.endswith("\n")]
+    def events(self, label="ws"):
+        return [json.loads(line) for line in (self.directory / (label + ".log")).read_text().splitlines(keepends=True)
+                if line.endswith("\n") and line.strip()]
+
+    def client(self, label, protocol, *, device=None, cursor=None, reject=False):
+        query = {"client_protocol": protocol, "min_hub_protocol": 1}
+        if cursor:
+            query.update({key: cursor[key] for key in ("event_stream", "event_seq")})
+        endpoint = self.url.replace("http:", "ws:") + "/api/v1/ws?" + urllib.parse.urlencode(query)
+        hello = dict(self.wire["app.client_hello"], client_protocol=protocol, min_hub_protocol=1)
+        if device:
+            hello.update(platform="android", version="1.4.7", build=147, device_id=device["id"])
+        process = self.spawn(label, [self.root / "watch", endpoint, "" if reject else json.dumps(hello)],
+                             dict(self.env, CUTOVER_DRILL_TOKEN=device["token"] if device else self.token))
+        if reject:
+            require(finish_command(process, 10) == 0, "rejected socket closed")
+        else:
+            wait(label + " hello ack", lambda: any(event.get("type") == "client_hello_ack"
+                                                   for event in self.events(label)), timeout=12)
+        return process
+
+    def device(self, label):
+        device = self.api("/api/v1/auth/tokens", {"name": "Drill " + label, "kind": "phone"})
+        process = self.client(label, 1, device=device)
+        wait("persisted client observation", lambda: device["id"] in self.sql(
+            "hub", "SELECT value FROM hub_settings WHERE key = 'hub.client_apps'"))
+        return device, process
+
+    def read_write(self):
+        manual = not self.api(READ_SETTINGS)["manual"]
+        changed = self.api(READ_SETTINGS, {"manual": manual}, method="PUT")
+        require(changed == {"manual": manual, "can_write": True} == self.api(READ_SETTINGS), "core write/read")
+
+    def start_bridge(self, releases):
+        require(self.old["version"] == PREVIOUS, "incorrect N-1 binary version")
+        app = self.client("new-on-previous", 2)
+        hello = self.events("new-on-previous")[0]
+        self.read_write()
+        frozen = self.wire["app.hello"]
+        require(hello["server_version"] == PREVIOUS and hello["protocol"] == frozen["protocol"]
+                and "min_client_protocol" not in hello,
+                "N-1 hello without optional admission metadata")
+        require(finish_command(self.open_tab(hello), 60) == 0, "Web capability check on v0.16.0")
+        check(self.api(READ_SETTINGS) == self.wire["app.read_settings"]
+              and self.api(UPDATE, {"now": True}, expect=409) == self.wire["app.update_conflict"],
+              "E1: protocol 2 / minimum 1 on v0.16.0, core read/write, frozen 409 and absent feature disabled")
+        stop_process(app)
+        self.api("/api/v1/assistant", {"notes": "N-1 notes", "timezone": "UTC"}, method="PUT")
+        self.release(releases)
+        self.api(UPDATE + "/check", {})
+        self.api(UPDATE, {"now": True})
+        self.connected(self.new, self.new)
+        self.previous, self.candidate = "bridge", "compat"
+        self.old, self.new = self.new, self.identity("compat")
+        self.release(releases)
+
+    def open_tab(self, hello=None):
+        web = self.home / "web"
+        web.mkdir(exist_ok=True)
+        shutil.copyfile(self.root / "tab/tab.js", web / "tab.js")
+        (web / "index.html").write_text('<textarea></textarea><script src="/tab.js"></script>')
+        chrome = Path("/browser") / Path(read_json(self.root / "chrome.json")).name
+        process = self.spawn("browser", [self.root / "node", self.root / "tab.mjs", chrome, self.url],
+                             dict(self.env, HOME=str(self.directory), CUTOVER_DRILL_TOKEN=self.token,
+                                  DRILL_HELLO=json.dumps(hello)))
+        if hello is None:
+            wait("old Web tab on B", lambda: (self.directory / "tab-ready").exists() or process.poll() is not None)
+            require(process.poll() is None, "old Web tab failed to start")
+        return process
+
+    def automatic_pause(self):
+        observer = self.client("live", 2)
+        device, old = self.device("tablet")
+        names = [device["name"]]
+
+        def notices():
+            return int(self.sql("hub", "SELECT count(*) FROM hub_push_sent WHERE manager = ''"))
+
+        before = notices()
+        self.api(UPDATE + "/settings", {"auto": True}, method="PUT")
+        for _ in range(2):
+            view = self.api(UPDATE + "/check", {})
+            proof = warning(view, names)
+            require(view["auto"] and view["upgrade"]["affected_clients"][0]["online"], "online client auto pause")
+        wait("one client warning", lambda: notices() == before + 1, timeout=10)
+        check(self.hub_ready(self.old) and not view["latest"]["bad"] and not self.pending.exists(),
+              "E2: online device paused auto-update; one logical push across repeated checks, no bad build")
+        self.public_replay(device, proof)
+        stop_process(observer)
+        stop_process(old)
+        offline = self.api(UPDATE + "/check", {})
+        proof = warning(offline, names)
+        row = offline["upgrade"]["affected_clients"][0]
+        check(not row["online"] and row["last_seen"] and self.hub_ready(self.old) and notices() == before + 1
+              and not offline["latest"]["bad"] and not self.pending.exists(),
+              "E3: offline device retained last-seen timestamp, version 1.4.7 and build 147; no switch or repeat push")
+        self.api(UPDATE + "/settings", {"auto": False}, method="PUT")
+        require(warning(self.api(UPDATE, {"now": True}, expect=409), names) == proof, "now cannot bypass confirmation")
+        other, phone = self.device("phone")
+        names.append(other["name"])
+        next_proof = warning(self.api(UPDATE + "/check", {}), names)
+        check(proof != next_proof and warning(self.api(UPDATE, {"now": True, "confirm_client_compat": proof},
+                                                        expect=409), names) == next_proof,
+              "E5: now cannot bypass confirmation; adding a second affected device invalidated the first proof")
+        stop_process(phone)
+        return names, next_proof
+
+    def renew_confirmation(self, names):
+        refused = self.api(UPDATE, {}, expect=409)
+        proof = warning(refused, names)
+        emit(phase="confirmation_expiry", status="WAIT", seconds=901)
+        with timing("confirmation_expiry", scenario=self.scenario):
+            time.sleep(15 * 60 + 1)
+        renewed = self.api(UPDATE, {"now": True, "confirm_client_compat": proof}, expect=409)
+        fresh = warning(renewed, names)
+        check(fresh != proof and renewed["upgrade"]["candidate_id"] == refused["upgrade"]["candidate_id"]
+              and self.hub_ready(self.old) and not self.pending.exists(),
+              "E5: expired confirmation rejected with 409 for the same candidate and devices; new proof issued")
+        return fresh
+
+    def public_replay(self, device, proof):
+        def updates(label):
+            return [frame for frame in self.events(label) if frame.get("type") == "hub_update"]
+
+        def warned(label):
+            return [event for event in updates(label) if (event["update"].get("upgrade") or {}).get("risk")
+                    == "client_compat_warning"]
+
+        live = wait("live public warning", lambda: warned("live"))
+        replay = self.client("replay", 2, cursor=self.events("live")[0])
+        missed = wait("replayed public warning", lambda: warned("replay"))
+        private = [self.token, self.password, device["token"], device["id"], device["name"], "1.4.7", proof, "affected_clients",
+                   "confirm_client_compat", "credential_id"]
+        check(self.events("replay")[0]["resumed"] and live[0]["event_seq"] == missed[0]["event_seq"]
+              and all(public_event(event, private) for event in updates("live") + updates("replay"))
+              and missed[0]["update"]["upgrade"]["newly_incompatible_count"] == 1,
+              "E12: live and resumed hub_update share a cursor and count, without device details or credentials")
+        stop_process(replay)
+
+    def runtime_admission(self, tab):
+        current = self.client("admitted", 2)
+        hello = self.events("admitted")[0]
+        require(hello["min_client_protocol"] == 2 and hello["server_version"] == self.new["version"], "C WS admission")
+        self.read_write()
+
+        def changes():
+            return [event for event in self.events("admitted") if event.get("type") == "read_settings"]
+
+        delivered = wait("replayable business event", changes)
+        self.client("denied", 1, cursor=hello, reject=True)
+        check(rejection(self.events("denied"), self.new),
+              "E6: six-field diagnostic hello, app_too_old, close 1008; no subscription or queued replay")
+        query = "SELECT xmin, value, updated_at FROM hub_settings WHERE key = 'sessions.read_settings'"
+        before = self.sql("hub", query)
+        attempted = not self.api(READ_SETTINGS)["manual"]
+        for method, body in (("GET", None), ("PUT", {"manual": attempted})):
+            refused = self.api(READ_SETTINGS, body, method=method, protocol=1, expect=409)
+            require(refused["code"] == "app_too_old", "business admission refusal")
+        check(before and self.sql("hub", query) == before and self.api(READ_SETTINGS)["manual"] != attempted
+              and changes() == delivered,
+              "E7: protocol-1 GET and PUT denied; PostgreSQL xmin, value and updated_at unchanged, no business event")
+        apk = self.home / "apps/android"
+        apk.mkdir(parents=True, exist_ok=True)
+        payload = secrets.token_bytes(128)
+        checksum = hashlib.sha256(payload).hexdigest()
+        (apk / (checksum + ".apk")).write_bytes(payload)
+        write_json(apk / "latest.json", {"sha256": checksum})
+        download = self.api("/api/v1/app/android/latest", protocol=1)["download_url"]
+        check(self.api("/api/v1/auth/tokens", {"name": "Recovery", "kind": "web"}, protocol=1)["id"]
+              and self.api("/api/v1/health", protocol=1)["ok"] and self.api(UPDATE, protocol=1)["state"]
+              and self.api(download, protocol=1, raw=True) == payload, "E7: auth, diagnostics and APK bytes accessible")
+        (self.directory / "tab-resume").touch()
+        check(finish_command(tab, 60) == 0 and b"tab.js" in self.api("/", protocol=1, raw=True)
+              and before == self.sql("hub", query) and changes() == delivered,
+              "E8: new socket and writes work; Chromium tab open across B -> C stopped writes, kept draft and offered reload")
+        stop_process(current)
+
+    def verify_blocks(self, releases, names, proof):
+        def blocked(view, code):
+            status = view["upgrade"]
+            require(status["risk"] == "hard_block" and not view["can_update"] and not view.get("confirm_client_compat")
+                    and any(item["code"] == code for item in status["checks"]), "expected hard block: " + code)
+            require(self.hub_ready(self.old) and not self.pending.exists() and digest(self.hub_bin) == digest(self.root / "bridge"),
+                    "hard block left B serving")
+
+        for label, version, name, part, code in (
+                ("database generation", -2, "'upgrade:drill'", "upgrade:hub", "database_incompatible"),
+                ("oversized candidate self-check", 20990101000000, "'20990101000000_' || repeat('x', 65536) || '.sql'",
+                 "hub", "check_required")):
+            self.sql("hub", f"INSERT INTO schema_migrations(version,name,part) VALUES ({version},{name},'{part}')")
+            try:
+                self.api(UPDATE, {"now": True, "confirm_client_compat": proof})
+                wait(label, lambda: self.api(UPDATE)["state"] == "failed")
+                blocked(self.api(UPDATE), code)
+                check(self.api(UPDATE, {"confirm_client_compat": proof}, expect=409)["state"] == "failed",
+                      "E9: valid approval cannot override " + label)
+            finally:
+                self.sql("hub", f"DELETE FROM schema_migrations WHERE version={version} AND part='{part}'")
+            proof = warning(self.api(UPDATE + "/check", {}), names)
+
+        latest = releases / "latest.json"
+        manifest = read_json(latest)
+        manifest["hub_preflight"]["extensions"] = True
+        write_json(releases / "mismatch", manifest)
+        (releases / "mismatch").replace(latest)
+        blocked(self.api(UPDATE + "/check", {}), "check_required")
+        blocked(self.api(UPDATE, {"now": True, "confirm_client_compat": proof}, expect=409), "check_required")
+        check(True, "E9: candidate rejected inconsistent release declaration; previous approval cannot bypass")
+        shutil.copyfile(self.root / "compat-release/latest.json", latest)
+        current = warning(self.api(UPDATE + "/check", {}), names)
+        self.web_development(names, current)
+
+    def web_development(self, names, release_proof):
+        for tool in ("git", "go", "npm"):
+            copy_program(FIXTURE / "webdev-tool", self.directory / "tools" / tool)
+        self.api(UPDATE + "/settings", {"source": "web-dev", "auto": False}, method="PUT")
+        preview = self.api(UPDATE + "/check", {"preview": True})
+        check(preview["latest"]["notes"] == "Device compatibility will be checked after the build."
+              and not (preview.get("upgrade") or {}).get("risk") and not preview.get("confirm_client_compat"),
+              "E11: web-dev preview defers compatibility until after build")
+        self.api(UPDATE, {"target": "latest", "now": True})
+
+        def built():
+            view = self.api(UPDATE)
+            require(view["state"] != "failed", "web-dev candidate build failed")
+            return view.get("confirm_client_compat")
+
+        wait("web-dev candidate decision", built, timeout=180)
+        staged = self.api(UPDATE, {"now": True, "confirm_client_compat": release_proof}, expect=409)
+        proof = warning(staged, names)
+        check(staged["source"] == "web-dev" and staged["latest"]["commit"] == self.builds["web-compat"]["commit"]
+              and not staged["latest"].get("notes") and proof != release_proof,
+              "E5 + E11: different candidate rejected stable proof; actual web-dev export produced the same warning")
+        Path(str(self.dumps) + ".fail").touch()
+        self.api(UPDATE, {"now": True, "confirm_client_compat": proof})
+        wait("required backup failure", lambda: self.api(UPDATE)["state"] == "failed", timeout=120)
+        check(self.dumps.read_text() == "required Web backup refused" and self.hub_ready(self.old)
+              and not self.adopting.exists() and not self.pending.exists() and digest(self.hub_bin) == digest(self.root / "bridge"),
+              "E9: required pg_dump failed after valid web-dev approval; no swap or pending adoption")
+        self.api(UPDATE + "/settings", {"source": "release", "auto": False}, method="PUT")
+        warning(self.api(UPDATE + "/check", {}), names)
+
+    def profile_round_trip(self):
+        path = "/api/v1/assistant"
+        future = {"future_policy": {"steps": [None, False, 9007199254740993]}, "retired_choice": False}
+        self.sql("hub_manager", "UPDATE settings SET value = value || '" + json.dumps(future) + "'::jsonb WHERE key='assistant'")
+
+        def saved():
+            return json.loads(self.sql("hub_manager", "SELECT value FROM settings WHERE key='assistant'"))
+
+        require(saved()["notes"] == "N-1 notes" and saved()["timezone"] == "UTC", "upgrade preserved v0.16.0 profile")
+        for label, patch in (("ordinary", {}), ("atomic", {"todos_v2_digest_window_minutes": 60})):
+            self.api(path, {"notes": label, **patch}, method="PUT")
+            after = saved()
+            check(after["notes"] == label and after["timezone"] == "UTC" and future.items() <= after.items(),
+                  f"E10: {label} profile save preserved unknown nested, null, false and large integer values")
+        require(self.api(path)["todos_v2_digest_window_minutes"] == 60, "atomic digest committed")
+        stop_process(self.hub_process)
+        staged = self.hub_bin.with_suffix(".restore")
+        copy_program(self.root / "old", staged)
+        staged.replace(self.hub_bin)
+        self.start_hub()
+        previous = self.identity("old")
+        wait("N-1 on upgraded databases", lambda: self.hub_ready(previous) and self.manager_ready("assistant", previous))
+        self.read_write()
+        profile = self.api(path)
+        check(profile["notes"] == "atomic" and profile["todos_v2_digest_window_minutes"] == 60 and saved() == after,
+              "E10 round trip: A -> B -> C -> v0.16.0, same databases, full profile and digest intact, core read/write")
+
+    def watchdog(self):
+        device, phone = self.device("watchdog")
+        names = [device["name"]]
+        proof = warning(self.api(UPDATE + "/check", {}), names)
+        stop_process(phone)
+        config = self.home / "hub.json"
+        original = config.read_bytes()
+        self.api(UPDATE, {"now": True, "confirm_client_compat": proof})
+        wait("watchdog startup", lambda: "restarting into " + self.new["version"] in (self.directory / "hub.log").read_text())
+        config.write_bytes(b"{")
+        try:
+            require(self.hub_process.wait(timeout=30) != 0 and self.pending.exists()
+                    and read_json(self.pending)["to_build"] == self.new["build"] and proof not in self.pending.read_text(),
+                    "confirmed candidate failed to start with a clean pending receipt")
+        finally:
+            config.write_bytes(original)
+        wait("automatic update-watch restart", lambda: self.hub_ready(self.old), timeout=225)
+        view = self.api(UPDATE + "/check", {})
+        history = self.api(UPDATE + "/history")["history"]
+        fresh = warning(self.api(UPDATE, {"now": True, "confirm_client_compat": proof}, expect=409), names)
+        check(digest(self.hub_bin) == digest(self.root / "bridge") and not self.pending.exists()
+              and not self.pending.with_suffix(".json.watch").exists() and not self.adopting.exists()
+              and not self.attempt.exists() and view["latest"]["bad"] and fresh != proof
+              and [item["result"] for item in history if item["to_build"] == self.new["build"]] == ["rolled_back"],
+              "E12 Watchdog: genuine startup failure, automatic B restart, single rollback, old proof rejected, no pending state")
+        self.read_write()
 
     def watch(self):
         self.spawn("ws", [self.root / "watch", self.url.replace("http:", "ws:") + "/api/v1/ws"],
@@ -1144,12 +1556,31 @@ def run_case(root, scenario, variant):
         labels["variant"] = variant
     external_fault = variant == "external"
     with publish(releases) as (url, origin), Lab(root, directory, scenario, url, external_fault=external_fault) as lab:
+        if scenario == "client-compat":
+            lab.wire = read_json(root / "wire.json")
+            if variant == "watchdog":
+                lab.previous, lab.candidate = "bridge", "compat"
+                lab.env["PERSONA_HUB_EDGE"] = "0"
         with timing("start_fleet", **labels):
             lab.boot(fresh=scenario == "fresh-install")
-            if scenario not in ("dev-confirm-restart", "fresh-install"):
+            if scenario not in ("dev-confirm-restart", "fresh-install", "client-compat") or variant == "watchdog":
                 lab.release(releases)
         with timing("cutover", **labels):
-            if scenario == "normal":
+            if scenario == "client-compat":
+                if variant == "watchdog":
+                    lab.watchdog()
+                else:
+                    lab.start_bridge(releases)
+                    names, proof = lab.automatic_pause()
+                    lab.verify_blocks(releases, names, proof)
+                    proof = lab.renew_confirmation(names)
+                    tab = lab.open_tab()
+                    lab.api(UPDATE, {"now": True, "confirm_client_compat": proof})
+                    lab.connected(lab.new, lab.new)
+                    check(not lab.pending.exists(), "E4 + E12: HTTP 409, confirmed B -> C, Managers and Node reconnected")
+                    lab.runtime_admission(tab)
+                    lab.profile_round_trip()
+            elif scenario == "normal":
                 lab.normal()
             elif scenario == "fresh-install":
                 lab.fresh_install()
@@ -1200,7 +1631,8 @@ def sandbox_main():
     os.umask(0o077)
     root, scenario = Path(sys.argv[1]), sys.argv[2]
     try:
-        variants = {"post-commit-restore": ("hub", "external"), "legacy-backup": ("generation-1", "generation-2")}
+        variants = {"post-commit-restore": ("hub", "external"), "legacy-backup": ("generation-1", "generation-2"),
+                    "client-compat": ("cutover", "watchdog")}
         for variant in variants.get(scenario, ("",)):
             run_case(root, scenario, variant)
     except DrillError as failure:

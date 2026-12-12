@@ -26,6 +26,70 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
             with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 drill.parse_args([flag, "unused"])
 
+    def test_client_compat_builds_its_candidate_and_defaults_to_the_tag(self):
+        scenario = ["--scenario", "client-compat"]
+        self.assertIsNone(drill.parse_args(scenario).from_bin)
+        self.assertEqual(drill.parse_args(scenario + ["--from-bin", "previous"]).from_bin, Path("previous"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            drill.parse_args(scenario + ["--to-bin", "candidate"])
+
+    def test_client_overlay_changes_only_the_minimum(self):
+        source = drill.ROOT / "server/internal/proto/proto.go"
+        original = source.read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            replacements = drill.read_json(drill.overlay(Path(directory), client=True))["Replace"]
+            self.assertEqual(list(replacements), [str(source)])
+            candidate = Path(replacements[str(source)]).read_text()
+            self.assertIn("MinClientProtocol = 0", original)
+            self.assertEqual(candidate, original.replace("MinClientProtocol = 0", "MinClientProtocol = 2"))
+            self.assertEqual(source.read_text(), original)
+
+    def test_verified_release_must_match_compiled_candidate(self):
+        declaration = {"protocol": 1, "min_app_build": 0, "min_client_protocol": 2, "hub_preflight": {"format": 1}}
+        build = drill.build_metadata("v0.18.0", 209901010002, "a" * 40)
+
+        def run(label, command, **kwargs):
+            if label == "manifest-compat":
+                drill.write_json(command[command.index("--out") + 1], published)
+            if label == "export-compat":
+                return json.dumps(declaration)
+
+        for change in ({}, {"min_client_protocol": 0}, {"hub_preflight": {"format": 2}}):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "compat").write_bytes(b"test candidate")
+                published = {**declaration, **change}
+                if change:
+                    with self.assertRaisesRegex(drill.DrillError, "release and candidate differ"):
+                        drill.release_manifest(root, run, "compat", build)
+                else:
+                    self.assertEqual(drill.release_manifest(root, run, "compat", build), declaration)
+
+    def test_warning_requires_exact_impact_and_a_confirmation(self):
+        row = {"name": "tablet", "platform": "android", "version": "1.4.7", "build": "147",
+               "previously_incompatible": False}
+        status = {"risk": "client_compat_warning", "newly_incompatible_count": 1, "affected_clients": [row]}
+        view = {"upgrade": status, "confirm_client_compat": "proof"}
+        self.assertEqual(drill.warning(view, ["tablet"]), "proof")
+        for change in ({"risk": "hard_block"}, {"newly_incompatible_count": 2}, {"affected_clients": [row, row]},
+                       {"affected_clients": [dict(row, name="phone")]}, {"affected_clients": [dict(row, build="146")]}):
+            with self.subTest(change=change), self.assertRaises(drill.DrillError):
+                drill.warning(dict(view, upgrade={**status, **change}), ["tablet"])
+        with self.assertRaises(drill.DrillError):
+            drill.warning({"upgrade": status}, ["tablet"])
+
+    def test_refused_socket_must_not_receive_business_or_replay_data(self):
+        build = {"version": "v0.18.0", "build": 209901010002}
+        hello = {"type": "hello", "server_version": build["version"], "build": build["build"],
+                 "protocol": 1, "min_client_protocol": 2, "min_app_build": 0}
+        refusal, close = {"type": "error", "code": "app_too_old"}, {"close": 1008}
+        self.assertTrue(drill.rejection([hello, refusal, close], build))
+        for frames in ([dict(hello, event_seq=1), refusal, close], [hello, {"type": "read_settings"}, refusal, close],
+                       [hello, dict(refusal, code="unauthorized"), close], [hello, refusal, {"close": 1000}],
+                       [hello, close], [refusal, hello, close]):
+            with self.subTest(frames=frames):
+                self.assertFalse(drill.rejection(frames, build))
+
     def test_regressions_can_run_individually(self):
         for scenario in ("fresh-install", "legacy-backup", "plain-packages", "release-confirm-restart", "dev-confirm-restart"):
             with self.subTest(scenario=scenario):

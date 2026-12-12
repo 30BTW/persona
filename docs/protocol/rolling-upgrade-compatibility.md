@@ -1166,8 +1166,15 @@ tests check them. The test checks both directions:
   At the same protocol version, today's node still announces every capability the release's node announced.
 
 A field removed on purpose is listed in the test's `retiredWireFields`, with the row in this document that covers it.
-After each release, record its corpus with the commands in `server/internal/compatprobe/wire_corpus_test.go` and remove
-the previous corpus. A type added to the corpus is recorded with the next release.
+Record releases with the commands in `server/internal/compatprobe/wire_corpus_test.go`. Keep the `v0.9.1` regression
+corpus alongside `v0.16.0`. A type added to the corpus is recorded with the next release.
+
+The `v0.16.0` app entries come from the tagged Web `client_hello` in `web/src/lib/store.ts` and a Hub built from the
+same tag. Use disposable device and instance IDs, send the frame over an authenticated socket, and capture the Hub's
+hello before any replay. Remove installation IDs, addresses, mesh details and event cursors. With English selected,
+set `manual` to true through `PUT /api/v1/read-settings`, then request `POST /api/v1/hub/update` with no available
+candidate (409). Pass these four JSON values as `app.client_hello`, `app.hello`, `app.read_settings` and
+`app.update_conflict` in the object named by `PERSONA_WIRE_APP_IN`. Never include headers or credentials.
 
 ## 可重复验证
 

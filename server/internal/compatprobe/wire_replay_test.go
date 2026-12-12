@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,10 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // wireCorpusFiles are the recorded corpora, one per release (wire_corpus_test.go says how to record one).
@@ -75,6 +80,11 @@ func TestWireCorpusReplay(t *testing.T) {
 		t.Fatalf("no recorded wire corpus (%s): %v", wireCorpusFiles, err)
 	}
 	today := wireCorpus()
+	for _, release := range []string{"v0.9.1", "v0.16.0"} {
+		if !slices.Contains(files, "testdata/wire-corpus-"+release+".json") {
+			t.Fatalf("missing %s wire corpus", release)
+		}
+	}
 	for _, file := range files {
 		release := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "wire-corpus-"), ".json")
 		raw, err := os.ReadFile(file)
@@ -84,6 +94,9 @@ func TestWireCorpusReplay(t *testing.T) {
 		var recorded map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &recorded); err != nil {
 			t.Fatalf("%s: %v", file, err)
+		}
+		if release == "v0.16.0" {
+			t.Run(release+"/app", func(t *testing.T) { replayApp(t, recorded) })
 		}
 		names := make([]string, 0, len(recorded))
 		for name := range recorded {
@@ -106,6 +119,46 @@ func TestWireCorpusReplay(t *testing.T) {
 				replayWireMessage(t, release, name, value, recorded[name])
 			})
 		}
+	}
+}
+
+func replayApp(t *testing.T, frames map[string]json.RawMessage) {
+	t.Helper()
+	var client struct {
+		Type, Platform, Version string
+		Features                []string
+		Protocol                int `json:"client_protocol"`
+	}
+	var hello struct {
+		Type     string
+		Protocol int
+		Features []string
+		Version  string `json:"server_version"`
+		Minimum  int    `json:"min_client_protocol"`
+	}
+	var conflict struct{ Code, Error string }
+	decode := func(name string, value any) {
+		if err := json.Unmarshal(frames[name], value); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		delete(frames, name)
+	}
+	decode("app.client_hello", &client)
+	decode("app.hello", &hello)
+	if client.Type != "client_hello" || client.Platform != "web" || client.Version == "" || client.Protocol != 0 ||
+		hello.Type != "hello" || hello.Version != "v0.16.0" || hello.Protocol != 1 || hello.Minimum != 0 ||
+		!slices.Contains(client.Features, "managers") || !slices.Contains(hello.Features, "locale") {
+		t.Fatalf("incompatible legacy handshake: %+v / %+v", client, hello)
+	}
+	var settings proto.ReadSettingsResponse
+	decode("app.read_settings", &settings)
+	if !settings.Manual || !settings.CanWrite {
+		t.Fatalf("lost read settings from the release's PUT: %+v", settings)
+	}
+	decode("app.update_conflict", &conflict)
+	current := apierr.LocalizedBody(http.StatusConflict, "", i18n.Err("hub-selfupdate.err_no_update"), i18n.En)
+	if conflict.Code != current["code"] || conflict.Error != current["error"] {
+		t.Fatalf("update refusal changed: %+v -> %v", conflict, current)
 	}
 }
 

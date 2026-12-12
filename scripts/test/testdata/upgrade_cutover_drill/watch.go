@@ -19,6 +19,27 @@ func main() {
 		panic(err)
 	}
 	header := http.Header{"Authorization": {"Bearer " + os.Getenv("CUTOVER_DRILL_TOKEN")}, "Accept-Language": {"en"}}
+	if len(os.Args) == 3 {
+		conn, _, err := websocket.Dial(ctx, endpoint.String(), &websocket.DialOptions{HTTPHeader: header})
+		if err != nil {
+			panic(err)
+		}
+		defer conn.CloseNow()
+		conn.SetReadLimit(8 << 20)
+		if os.Args[2] != "" {
+			if err := conn.Write(ctx, websocket.MessageText, []byte(os.Args[2])); err != nil {
+				panic(err)
+			}
+		}
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				fmt.Printf(`{"close":%d}`+"\n", websocket.CloseStatus(err))
+				return
+			}
+			fmt.Println(string(data))
+		}
+	}
 	var cursor struct {
 		Stream string `json:"event_stream"`
 		Seq    int64  `json:"event_seq"`

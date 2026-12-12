@@ -26,6 +26,9 @@ def observe(boundary):
 
 command = [os.environ["DRILL_PG_BIN"] + "/pg_dump", *sys.argv[1:]]
 if not any(arg.startswith("--snapshot=") for arg in sys.argv[1:]):
+    if Path(os.environ["DRILL_DUMPS"] + ".fail").exists():
+        Path(os.environ["DRILL_DUMPS"]).write_text("required Web backup refused")
+        sys.exit(17)
     os.execv(command[0], command)
 if not observe("before") or Path(os.environ["DRILL_DUMPS"] + ".fail").exists():
     sys.exit(17)

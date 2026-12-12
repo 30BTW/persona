@@ -50,14 +50,17 @@ read (its DDL is checked as far as it can be split), and whether a new constrain
 
 1. Picks the previous stable release (`N1_PREVIOUS_TAG`, else the newest `vX.Y.Z` tag not at HEAD). Tags must be fetched.
 2. Starts a disposable Postgres (or uses `PERSONA_N1_DATABASE_URL`).
-3. This checkout migrates a fresh database (`TestN1CompatMigrate`).
-4. The previous release's tree, in a temporary worktree, gets `server/internal/db/n1_compat_test.go` and runs
+3. Replays the frozen wire corpora on this checkout. For `v0.16.0`, it also records the typed messages and node
+   handshake in the tag's worktree and compares them with the frozen entries. Live app captures are separate:
+   the type recorder cannot reproduce a Web client or a running Hub.
+4. This checkout migrates a fresh database (`TestN1CompatMigrate`).
+5. The previous release's tree, in a temporary worktree, gets `server/internal/db/n1_compat_test.go` and runs
    `TestN1CompatProbe`: `db.Open` on the migrated database must succeed (the older build keeps running on newer
    migrations) and `SettingsPrefix` must read.
 
 Not covered: the previous release's full `server/internal/db` test suite against this schema (its test runner creates its own
-database), the manager start smoke test, the hub, and any write path beyond reading settings. Those need a runner that can
-target an existing database and are the next step.
+database), the running Hub and Managers, or business writes. Use the opt-in `client-compat` scenario in
+`docs/operations/testing.md`, "Controlled upgrade cutover drill", for the live upgrade and rollback checks.
 
 ## 3. Settings shapes
 

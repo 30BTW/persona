@@ -13,7 +13,8 @@ package main
 //	(cd /tmp/persona-<tag>/server && PERSONA_WIRE_CORPUS_OUT=$out go test -count=1 -run '^TestRecordWireCorpus$' ./internal/compatprobe)
 //	rm -rf /tmp/persona-<tag>
 //
-// then remove the corpus of the release before it.
+// For a release with app captures, also set PERSONA_WIRE_APP_IN to the scrubbed JSON object from the
+// release's Web client_hello, Hub WS hello, PUT read-settings and POST hub/update (409 with no candidate).
 
 import (
 	"encoding/json"
@@ -169,6 +170,22 @@ func recordWireCorpus() ([]byte, error) {
 		return nil, err
 	}
 	entries[wireHandshakeName] = handshake
+	if path := os.Getenv("PERSONA_WIRE_APP_IN"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		var frames map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &frames); err != nil {
+			return nil, err
+		}
+		for _, name := range []string{"app.client_hello", "app.hello", "app.read_settings", "app.update_conflict"} {
+			if len(frames[name]) == 0 {
+				return nil, fmt.Errorf("missing capture: %s", name)
+			}
+			entries[name] = frames[name]
+		}
+	}
 	names := make([]string, 0, len(entries))
 	for name := range entries {
 		names = append(names, name)

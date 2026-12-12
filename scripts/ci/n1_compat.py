@@ -5,13 +5,15 @@ Blue-green cutover and rolling upgrades run the previous release (N-1) against t
 (docs/operations/n1-compatibility.md). This job:
 
 1. starts a disposable Postgres (or uses PERSONA_N1_DATABASE_URL);
-2. migrates a fresh database with this checkout's migrations (server/internal/db TestN1CompatMigrate);
-3. checks out the previous stable tag in a temporary worktree, copies server/internal/db/n1_compat_test.go in, and
+2. replays the wire corpora and checks the v0.16.0 typed frames against that tag when it is N-1;
+3. migrates a fresh database with this checkout's migrations (server/internal/db TestN1CompatMigrate);
+4. uses the previous stable tag's temporary worktree, copies server/internal/db/n1_compat_test.go in, and
    runs TestN1CompatProbe there: that release must open the database and read its settings.
 
 It does not run the previous release's full db test suite or a manager start against this schema: see the doc.
 The previous release is N1_PREVIOUS_TAG, else the newest vX.Y.Z tag that does not point at HEAD.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -68,14 +70,28 @@ def start_postgres(name):
     return "postgres://persona:n1-only@127.0.0.1:{0}/persona?sslmode=disable".format(port)
 
 
-def go_test(server_dir, pattern, env, label):
+def go_test(server_dir, pattern, env, label, package="db"):
     """Run one test, verbose, and fail unless it passed (a skip would hide a broken probe)."""
-    result = subprocess.run(["go", "test", "-count=1", "-v", "-run", pattern, "./internal/db/"],
+    result = subprocess.run(["go", "test", "-count=1", "-v", "-run", pattern, "./internal/" + package],
                             cwd=server_dir, env=env, capture_output=True, text=True, timeout=GO_TIMEOUT)
     sys.stdout.write(result.stdout[-4000:])
     if result.returncode != 0 or "--- PASS: " + pattern.strip("^$") not in result.stdout:
         sys.stderr.write(result.stderr[-4000:])
         raise Failed("{0} did not pass".format(label))
+
+
+def check_wire(previous, worktree, env):
+    probe = Path("server/internal/compatprobe")
+    frozen = ROOT / probe / "testdata" / f"wire-corpus-{previous}.json"
+    if previous == "v0.16.0":
+        recorded = worktree.parent / "wire.json"
+        shutil.copyfile(ROOT / probe / "wire_corpus_test.go", worktree / probe / "wire_corpus_test.go")
+        go_test(worktree / "server", "^TestRecordWireCorpus$", {**env, "PERSONA_WIRE_CORPUS_OUT": str(recorded)},
+                "release wire recorder", "compatprobe")
+        expected = json.loads(frozen.read_text())
+        if json.loads(recorded.read_text()) != {key: value for key, value in expected.items() if not key.startswith("app.")}:
+            raise Failed(f"{previous} wire types or handshake differ from the frozen corpus")
+    go_test(ROOT / "server", "^TestWireCorpusReplay$", env, "wire replay", "compatprobe")
 
 
 def main():
@@ -95,6 +111,7 @@ def main():
     worktree = temp / "previous"
     try:
         git("worktree", "add", "--detach", str(worktree), previous)
+        check_wire(previous, worktree, env)
         go_test(ROOT / "server", "^TestN1CompatMigrate$", {**env, "PERSONA_N1_MIGRATE_URL": url}, "HEAD migrations")
         shutil.copyfile(ROOT / PROBE, worktree / PROBE)
         go_test(worktree / "server", "^TestN1CompatProbe$", {**env, "PERSONA_N1_DATABASE_URL": url},

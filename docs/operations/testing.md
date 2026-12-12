@@ -1051,6 +1051,20 @@ live Persona home. A supplied controlled candidate must include the drill fixtur
 standalone Manager origin routing used by `plain-packages`. With `--scenario all`,
 the supplied candidate is used for the controlled scenarios and the normal candidate is built from the checkout.
 
+Client admission is opt-in, separate from `all`. Fetch `v0.16.0`, run `npm ci` in `web/`, and install Playwright
+Chromium or point `CHROME_BIN` at its executable in a dedicated browser installation. Run:
+
+```sh
+python3 scripts/test/upgrade_cutover_drill.py --scenario client-compat --from-bin "$V016_PERSONAD"
+```
+
+Omit `--from-bin` to build the previous release from the tag. The bridge uses the checkout's zero client floor;
+the candidate changes only that constant to 2 through a Go overlay. Both publish and verify their own manifests.
+The offline Web development build uses cached binaries and Web assets instead of fetching source or packages;
+the Hub's publisher, candidate export, admission and required backup still run. A Chromium tab stays open across
+the switch. The drill waits for the real 15-minute confirmation expiry and a separate Watchdog timeout. Allow
+about half an hour in addition to uncached builds. Do not pass `--to-bin` for this scenario.
+
 Record the JSON phase timings, assertions and final `PASS` in the PR's Verification section. `FAIL` exits with a
 nonzero status. Files and processes are cleaned up at exit, including on interruption and timeout. With
 `--keep-on-fail`, a failed run retains its private temporary files for diagnosis. Run the full drill explicitly
