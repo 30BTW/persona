@@ -551,7 +551,9 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "g", Kind: "group"}},
 			convs: map[string][]kb.SourceMessage{
-				"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour),
+				// 60 hourly messages ending about 11 h ago, inside the three-day window at any time of day (the cutoff is
+				// midnight UTC; recentStart(60, time.Hour) reached 84 h back and lost the oldest in the first half of a UTC day).
+				"a": historyConv("a", 60, time.Now().UTC().Add(-70*time.Hour).Truncate(time.Hour), time.Hour),
 				"g": historyConv("g", 11, recentStart(11, time.Minute), time.Minute),
 			},
 		}
