@@ -18,6 +18,9 @@
     <string name="settings_switch_all_options">ほかに</string>
     <string name="settings_switch_all_include_overrides">独自のモデルを指定した用途も切り替える</string>
     <string name="settings_switch_all_include_tiers">使用中のプロファイルの Agent プリセットも切り替える</string>
+    <string name="settings_switch_all_replace_balanced_tiers">バランスプールも置き換える</string>
+    <string name="settings_switch_all_replace_balanced_tiers_hint">既定ではオフで、既存のバランスプールを維持します。オンにすると選んだ単一モデルに置き換えます（元に戻せます）。</string>
+    <string name="settings_switch_all_replace_balanced_preview">バランスプールを置き換え中：使用中のプロファイルのバランスプールプリセットも単一モデルに置き換わります（10 分以内なら元に戻せます）。</string>
     <string name="settings_switch_all_clear_routines">独自のモデルを持つ定期タスクを既定に従わせる</string>
     <string name="settings_switch_all_follow">今のすべての会話を既定に従わせる</string>
     <string name="settings_switch_all_follow_hint">既定ではオフです。元に戻しても会話のモデルは戻りません。</string>

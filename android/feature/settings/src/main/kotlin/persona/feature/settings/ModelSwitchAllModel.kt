@@ -18,6 +18,8 @@ import persona.core.contracts.generated.ModelSwitchAllResult
 import persona.core.contracts.generated.ModelSwitchSource
 import persona.core.contracts.generated.ModelSwitchSourceGroup
 import persona.core.contracts.generated.ModelSwitchSourceTarget
+import persona.core.contracts.generated.ModelSwitchTargetKind
+import persona.core.contracts.generated.ModelSwitchTiersMode
 import persona.core.designsystem.failureReasonText
 
 /**
@@ -74,7 +76,7 @@ internal class ModelSwitchAllModel(
         mutable.update { it.copy(across = before.copy(on = on), acrossBusy = true) }
         return try {
             val saved = api.setFollowAcrossAgents(on)
-            mutable.update { it.copy(across = saved, preview = null) }
+            mutable.update { it.copy(across = saved, preview = null, previewReplacesBalanced = false) }
             null
         } catch (cancelled: CancellationException) { mutable.update { it.copy(across = before) }; throw cancelled }
         catch (error: Exception) {
@@ -94,7 +96,7 @@ internal class ModelSwitchAllModel(
         return try {
             val pin = api.putDirectionPin(draft.direction, ModelDirectionPinRequest(provider = draft.provider, model = draft.model.ifBlank { null }, effort = draft.effort.ifBlank { null }))
             loadPins()
-            mutable.update { it.copy(pinDraft = null, preview = null) }
+            mutable.update { it.copy(pinDraft = null, preview = null, previewReplacesBalanced = false) }
             ResText.of(R.string.settings_switch_all_direction_pin_saved, draft.name, pinText(pin, sourceName))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) }; null }
@@ -107,7 +109,7 @@ internal class ModelSwitchAllModel(
         mutable.update { it.copy(pinBusy = lead.directionId.raw, error = null) }
         return try {
             api.deleteDirectionPin(lead.directionId.raw)
-            mutable.update { it.copy(pinDraft = it.pinDraft?.takeUnless { d -> d.direction == lead.directionId.raw }, preview = null) }
+            mutable.update { it.copy(pinDraft = it.pinDraft?.takeUnless { d -> d.direction == lead.directionId.raw }, preview = null, previewReplacesBalanced = false) }
             loadPins()
             ResText.of(R.string.settings_switch_all_direction_pin_cleared, lead.title)
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -117,12 +119,18 @@ internal class ModelSwitchAllModel(
 
     /** A change to the choice: the preview no longer answers it. */
     fun choose(change: (ModelSwitchAllChoice) -> ModelSwitchAllChoice) =
-        mutable.update { it.copy(choice = change(it.choice), preview = null, error = null) }
+        mutable.update { it.copy(choice = change(it.choice), preview = null, previewReplacesBalanced = false, error = null) }
 
     fun pickSource(provider: String) = choose { it.copy(provider = provider, model = "", effort = "") }
     fun pickModel(model: String) = choose { it.copy(model = model, effort = "") }
     fun pickEffort(effort: String) = choose { it.copy(effort = effort) }
     fun pickMode(mode: ModelSwitchAllMode) = choose { it.copy(mode = mode) }
+    fun setIncludeTiers(on: Boolean) = choose {
+        it.copy(includeTiers = on, replaceBalancedTiers = if (on) it.replaceBalancedTiers else false)
+    }
+    fun setReplaceBalancedTiers(on: Boolean) = choose {
+        if (!it.includeTiers) it else it.copy(replaceBalancedTiers = on)
+    }
     fun toggleBalancedSource(provider: String) = choose { choice ->
         val existing = choice.balancedSources.any { it.provider == provider }
         val next = when {
@@ -146,17 +154,27 @@ internal class ModelSwitchAllModel(
         val rev = revision()
         if (now.busy != null || !now.canPreview || rev.isNullOrBlank() || (!dryRun && now.preview == null)) return false
         mutable.update { it.copy(busy = if (dryRun) ModelSwitchAllBusy.Preview else ModelSwitchAllBusy.Apply, error = null, undoError = null) }
+        val req = now.choice.request(dryRun, rev)
         return try {
-            when (val outcome = api.switchAll(now.choice.request(dryRun, rev))) {
+            when (val outcome = api.switchAll(req)) {
                 is ModelSwitchAllOutcome.Done ->
-                    if (dryRun) { mutable.update { it.copy(preview = outcome.result) }; false }
-                    else {
-                        mutable.update { it.copy(preview = null, applied = outcome.result, undone = false, busy = null) }
+                    if (dryRun) {
+                        mutable.update {
+                            it.copy(
+                                preview = outcome.result,
+                                previewReplacesBalanced = !now.isBalanced && req.tiersMode == ModelSwitchTiersMode.All,
+                            )
+                        }
+                        false
+                    } else {
+                        mutable.update {
+                            it.copy(preview = null, previewReplacesBalanced = false, applied = outcome.result, undone = false, busy = null)
+                        }
                         reload()
                         true
                     }
                 ModelSwitchAllOutcome.Conflict -> {
-                    mutable.update { it.copy(preview = null, error = ResText.of(R.string.settings_switch_all_conflict)) }
+                    mutable.update { it.copy(preview = null, previewReplacesBalanced = false, error = ResText.of(R.string.settings_switch_all_conflict)) }
                     reload()
                     false
                 }
@@ -217,6 +235,7 @@ internal data class ModelSwitchAllChoice(
     val balancedSources: List<ModelBalancedPick> = emptyList(),
     val includeOverrides: Boolean = false,
     val includeTiers: Boolean = false,
+    val replaceBalancedTiers: Boolean = false,
     val clearRoutines: Boolean = false,
     val followDefaults: Boolean = false,
 ) {
@@ -230,7 +249,11 @@ internal data class ModelSwitchAllChoice(
     } else {
         ModelSwitchAllRequest(
             provider = provider, model = model.ifBlank { null }, effort = effort.ifBlank { null },
-            includeOverrides = includeOverrides, includeTiers = includeTiers, followDefaults = followDefaults,
+            includeOverrides = includeOverrides, includeTiers = includeTiers,
+            tiersMode = if (includeTiers) {
+                if (replaceBalancedTiers) ModelSwitchTiersMode.All else ModelSwitchTiersMode.KeepBalanced
+            } else null,
+            followDefaults = followDefaults,
             clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
         )
     }
@@ -242,6 +265,8 @@ internal data class ModelSwitchAllState(
     val balancedSupported: Boolean = false,
     val choice: ModelSwitchAllChoice = ModelSwitchAllChoice(),
     val preview: ModelSwitchAllResult? = null,
+    /** True when [preview] came from a single-source request with tiers_mode=all. */
+    val previewReplacesBalanced: Boolean = false,
     val applied: ModelSwitchAllResult? = null,
     val undone: Boolean = false,
     val busy: ModelSwitchAllBusy? = null,
@@ -291,4 +316,6 @@ internal data class ModelSwitchAllState(
     val efforts: List<String> get() = source?.models?.firstOrNull { it.id == choice.model }?.efforts.orEmpty()
     val canApply: Boolean get() = busy == null && preview != null &&
         (preview.changes.isNotEmpty() || preview.conversations.isNotEmpty() || preview.willCreateProfile == true)
+    val showsReplaceBalancedPreview: Boolean get() = previewReplacesBalanced &&
+        preview?.changes.orEmpty().any { it.kind == ModelSwitchTargetKind.Preset && it.balanced != true }
 }

@@ -30,11 +30,12 @@ import { pickerInputClass } from "./ModelBindingPickers";
 interface Options {
   includeOverrides: boolean;
   includeTiers: boolean;
+  replaceBalancedTiers: boolean;
   clearRoutines: boolean;
   followDefaults: boolean;
 }
 
-const NO_OPTIONS: Options = { includeOverrides: false, includeTiers: false, clearRoutines: false, followDefaults: false };
+const NO_OPTIONS: Options = { includeOverrides: false, includeTiers: false, replaceBalancedTiers: false, clearRoutines: false, followDefaults: false };
 
 /** A pinned skip: a direction lead's own pin, or a conversation whose own model is pinned. */
 const isPinnedSkip = (s: ModelSwitchSkipped) => s.code === "pinned_direction" || s.code === "pinned_conversation";
@@ -97,6 +98,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const [effort, setEffort] = useState("");
   const [options, setOptions] = useState<Options>(NO_OPTIONS);
   const [preview, setPreview] = useState<ModelSwitchAllResult | null>(null);
+  const [previewReplacesBalanced, setPreviewReplacesBalanced] = useState(false);
   const [applied, setApplied] = useState<ModelSwitchAllResult | null>(null);
   const [busy, setBusy] = useState<"" | "preview" | "apply" | "undo">("");
   const [error, setError] = useState("");
@@ -136,6 +138,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       setAcross(await setFollowAcrossAgents(on, manager));
       // The hub's preview depends on it: conversations on another kind of agent follow or keep their agent.
       setPreview(null);
+      setPreviewReplacesBalanced(false);
     } catch (e) {
       setAcross(before);
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
@@ -158,7 +161,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
 
   const source = sources?.find((s) => s.provider === provider);
   const efforts = useMemo(() => source?.models.find((m) => m.id === model)?.efforts ?? [], [source, model]);
-  const choose = (next: () => void) => { next(); setPreview(null); setError(""); };
+  const choose = (next: () => void) => { next(); setPreview(null); setPreviewReplacesBalanced(false); setError(""); };
   const isBalanced = balancedSupported && mode === "balanced";
   const balancedLauncherCount = balancedPicks.filter((p) => {
     const s = sources?.find((x) => x.provider === p.provider);
@@ -189,7 +192,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     }
     : {
       provider, model: model || undefined, effort: effort || undefined, include_overrides: options.includeOverrides,
-      include_tiers: options.includeTiers, clear_routine_overrides: options.clearRoutines, follow_defaults: options.followDefaults,
+      include_tiers: options.includeTiers,
+      tiers_mode: options.includeTiers ? (options.replaceBalancedTiers ? "all" : "keep_balanced") : undefined,
+      clear_routine_overrides: options.clearRoutines, follow_defaults: options.followDefaults,
       dry_run: dry, expected_revision: rev,
     });
 
@@ -197,6 +202,8 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const fail = async (e: unknown) => {
     if (e instanceof ApiError && e.status === 409) {
       setPreview(null);
+      setPreviewReplacesBalanced(false);
+      setPreviewReplacesBalanced(false);
       setError(t("settings-modelconfiguration.switch_all_conflict"));
       await onChanged();
       return;
@@ -206,14 +213,18 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
 
   async function runPreview() {
     setBusy("preview"); setError(""); setApplied(null);
-    try { setPreview(await switchAllModels(request(true, revision), manager)); } catch (e) { await fail(e); } finally { setBusy(""); }
+    const req = request(true, revision);
+    try {
+      setPreview(await switchAllModels(req, manager));
+      setPreviewReplacesBalanced(!isBalanced && req.tiers_mode === "all");
+    } catch (e) { await fail(e); } finally { setBusy(""); }
   }
 
   async function runApply() {
     setBusy("apply"); setError(""); setUndoError("");
     try {
       const result = await switchAllModels(request(false, revision), manager);
-      setApplied(result); setPreview(null); setOpen(false); void onChanged();
+      setApplied(result); setPreview(null); setPreviewReplacesBalanced(false); setOpen(false); void onChanged();
     } catch (e) { await fail(e); } finally { setBusy(""); }
   }
 
@@ -252,7 +263,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     try {
       const pin = await putDirectionPin(draft.direction, { provider: draft.provider, model: draft.model || undefined, effort: draft.effort || undefined }, manager);
       toast(t("settings-modelconfiguration.switch_all_direction_pin_saved", { name: draft.name, target: pinText(pin) }), "ok");
-      setPinDraft(null); setPreview(null); setPinsRead((n) => n + 1);
+      setPinDraft(null); setPreview(null); setPreviewReplacesBalanced(false); setPinsRead((n) => n + 1);
     } catch (e) {
       toast(errorText(e), "error");
     } finally { setPinBusy(""); }
@@ -263,7 +274,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     try {
       await deleteDirectionPin(lead.direction_id, manager);
       toast(t("settings-modelconfiguration.switch_all_direction_pin_cleared", { name: lead.title }), "ok");
-      setPinDraft((d) => (d?.direction === lead.direction_id ? null : d)); setPreview(null); setPinsRead((n) => n + 1);
+      setPinDraft((d) => (d?.direction === lead.direction_id ? null : d)); setPreview(null); setPreviewReplacesBalanced(false); setPinsRead((n) => n + 1);
     } catch (e) {
       toast(errorText(e), "error");
     } finally { setPinBusy(""); }
@@ -300,7 +311,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     <section data-testid="switch-all-panel" aria-label={t("settings-modelconfiguration.switch_all_title")} className="mt-2 border-t border-line pt-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-label font-semibold text-ink">{t("settings-modelconfiguration.switch_all_title")}</h4>
-        <Button tone="quiet" size="sm" onClick={() => { setOpen(false); setPreview(null); setError(""); }}>
+        <Button tone="quiet" size="sm" onClick={() => { setOpen(false); setPreview(null); setPreviewReplacesBalanced(false); setError(""); }}>
           {t("settings-modelconfiguration.switch_all_close")}
         </Button>
       </div>
@@ -416,7 +427,30 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
               <span className="block text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_balanced_tiers_included")}</span>
             </span>
           </label>
-        ) : check("includeTiers", t("settings-modelconfiguration.switch_all_include_tiers"))}
+        ) : (
+          <>
+            <label className="flex items-start gap-2 py-1 text-meta text-ink">
+              <input type="checkbox" className="mt-1" checked={options.includeTiers} data-testid="switch-all-includeTiers"
+                onChange={(e) => choose(() => setOptions((o) => ({
+                  ...o,
+                  includeTiers: e.target.checked,
+                  replaceBalancedTiers: e.target.checked ? o.replaceBalancedTiers : false,
+                })))} />
+              <span className="min-w-0">{t("settings-modelconfiguration.switch_all_include_tiers")}</span>
+            </label>
+            <label className={`ml-6 flex items-start gap-2 py-1 text-meta ${options.includeTiers ? "text-ink" : "text-ink-3 opacity-60"}`}>
+              <input type="checkbox" className="mt-1 shrink-0"
+                checked={options.includeTiers && options.replaceBalancedTiers}
+                disabled={!options.includeTiers}
+                data-testid="switch-all-replaceBalancedTiers"
+                onChange={(e) => choose(() => setOptions((o) => ({ ...o, replaceBalancedTiers: e.target.checked })))} />
+              <span className="min-w-0">
+                {t("settings-modelconfiguration.switch_all_replace_balanced_tiers")}
+                <span className="block text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_replace_balanced_tiers_hint")}</span>
+              </span>
+            </label>
+          </>
+        )}
         {check("clearRoutines", t("settings-modelconfiguration.switch_all_clear_routines"))}
         {check("followDefaults", t("settings-modelconfiguration.switch_all_follow"), t("settings-modelconfiguration.switch_all_follow_hint"))}
       </div>
@@ -426,7 +460,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
           onDraft={setPinDraft} onSave={(d) => void savePin(d)} onClear={(lead) => void clearPin(lead)} />
       )}
       {error && <p role="alert" className="mt-2 text-meta text-red">{error}</p>}
-      {preview && <PreviewList result={preview} />}
+      {preview && <PreviewList result={preview} replacesBalanced={previewReplacesBalanced} />}
       <WillSkip directions={counts.directions} conversations={options.followDefaults ? counts.conversations : 0} />
       <div className="mt-3 flex flex-wrap justify-end gap-2">
         <Button tone="secondary" size="sm" testId="switch-all-preview" disabled={!canPreview || busy !== ""} busy={busy === "preview"} onClick={() => void runPreview()}>
@@ -441,9 +475,10 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   );
 }
 
-function PreviewList({ result }: { result: ModelSwitchAllResult }) {
+function PreviewList({ result, replacesBalanced }: { result: ModelSwitchAllResult; replacesBalanced: boolean }) {
   const pinned = result.skipped.filter(isPinnedSkip);
   const rest = result.skipped.filter((s) => !isPinnedSkip(s));
+  const showsReplaceBalanced = replacesBalanced && result.changes.some((c) => c.kind === "preset" && !c.balanced);
   return (
     <div data-testid="switch-all-preview-list" className="mt-3 rounded-control bg-inset px-3 py-2">
       <p className="mb-1 text-submeta font-medium text-ink-2">
@@ -454,6 +489,11 @@ function PreviewList({ result }: { result: ModelSwitchAllResult }) {
       {result.will_create_profile && (
         <p data-testid="switch-all-will-create-profile" className="mb-1.5 text-submeta text-ink-2">
           {t("settings-modelconfiguration.switch_all_will_create_profile", { name: result.active_profile_name || result.active_profile_id || "" })}
+        </p>
+      )}
+      {showsReplaceBalanced && (
+        <p data-testid="switch-all-replace-balanced-notice" className="mb-1.5 text-submeta text-orange">
+          {t("settings-modelconfiguration.switch_all_replace_balanced_preview")}
         </p>
       )}
       <ul className="divide-y divide-line">

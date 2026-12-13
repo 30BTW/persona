@@ -460,14 +460,17 @@ samples live in `schema/wire/model-switch-all.schema.json` and `spec/fixtures/mo
   Both also say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen,
   offer a Single source / Balanced pool mode switch when `switch-sources` advertises `balanced: true` (picking 2–3
   sources with at least two launchers or managed sources, showing the auto-created profile notice and balanced pool
-  candidates in the preview), fold out the preview's `conversations` with their role, model, pick `source` and
+  candidates in the preview), offer an off-by-default "Also replace balanced pools" sub-option (`tiers_mode: "all"`,
+  otherwise `keep_balanced`) under "Also switch the active profile's Agent presets" in single-source mode (enabled
+  only when Agent presets are checked, omitted in Balanced pool mode, and noted in the preview when preset changes
+  will replace balanced pools), fold out the preview's `conversations` with their role, model, pick `source` and
   `picked_at` ("Source · Time", falling back to time-only for older picks) and next turn ("New launcher next turn"
   for `launcher_change`, "Hands off next message" for `other_engine`; a pinned conversation stays under the pinned
   skips only), and offer `assistant.follow_defaults_across_agents` as a switch under the options. That switch is a
   setting of its own, saved at once with `PUT /api/v1/assistant` rather than sent with the switch, and drops the
   preview; when `GET /api/v1/assistant/segments` says conversation segments are off, a note says it cannot take
   effect yet ("Handing off to another kind of agent" below). A server without the setting shows no switch
-  (`web/e2e/switch-all-gaps.mjs`, `web/e2e/switch-all-balance.mjs`).
+  (`web/e2e/switch-all-gaps.mjs`, `web/e2e/switch-all-balance.mjs`, `web/e2e/switch-all-tiers-mode.mjs`).
 
 ### Direction pins
 
