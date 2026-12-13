@@ -8093,6 +8093,10 @@
       "value": "收件箱的 AI 分身、定时任务、飞书 /agent 开的对话会按来源收在这里。"
     },
     {
+      "name": "phone_all_chats_total",
+      "value": "未归档对话 · {count}"
+    },
+    {
       "name": "phone_all_chats_filter_count",
       "value": "{name}，{count} 个"
     },

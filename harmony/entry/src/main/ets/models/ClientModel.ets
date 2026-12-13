@@ -445,6 +445,7 @@ interface ComposerSessionSnapshot {
   capabilities: EffectiveSessionCapabilities;
 }
 
+interface SidebarChatTotal { owner: string; value: number; }
 interface DirectoryCopy { row: ResourceRow; key: string; assistant: boolean; }
 interface DevicePreferenceChange { appearance?: number; style?: string; alerts?: boolean; }
 interface HeldActionReceipt { scope: string; pairing: number; target: string; expected: HeldAgentMessage; deleted: boolean; }
@@ -1062,6 +1063,9 @@ export class ClientModel {
   private launchDisplayModels: Map<string, string> = new Map();
   @Trace launchDisplayRevision: number = 0;
   @Trace sidebarConfig: string = '';
+  @Trace private chatTotal: SidebarChatTotal | undefined = undefined;
+  private chatTotalSequence: number = 0;
+  private chatTotalApplied: number = 0;
   @Trace navigationSyncStatus: NavigationSyncStatus = 'unknown';
   @Trace navigationSaving: boolean = false;
   @Trace sidebarVisibilitySaving: boolean = false;
@@ -1195,6 +1199,39 @@ export class ClientModel {
       }
       return tr('delegate_error_failed');
     }
+  }
+
+  private chatTotalOwner(): string {
+    return JSON.stringify([this.generation, this.profile.id, this.profile.hubId, this.profile.manager || this.rosterDefaultId]);
+  }
+
+  allChatsTotal(): string {
+    const total = this.chatTotal;
+    return total && total.owner === this.chatTotalOwner() ? String(total.value) : '';
+  }
+
+  // Directory and settings reads overlap. A newer push wins even if it repeats the same number.
+  private beginChatTotalRead(): (snapshot: Record<string, Object>) => void {
+    const sequence = ++this.chatTotalSequence, owner = this.chatTotalOwner();
+    const repo = this.repository, transport = repo?.transport;
+    return (snapshot: Record<string, Object>): void => {
+      if (owner === this.chatTotalOwner() && this.repository === repo && repo?.transport === transport &&
+          sequence > this.chatTotalApplied) this.acceptChatTotal(snapshot, sequence, false);
+    };
+  }
+
+  private acceptChatTotal(data: Record<string, Object>, sequence: number, pushed: boolean): void {
+    const manager = Wire.text(data, 'manager');
+    if (manager && manager !== (this.profile.manager || this.rosterDefaultId)) return;
+    const value = Wire.number(Wire.object(data, 'sidebar'), 'unarchived_chat_count', -1);
+    if (!manager || !Number.isSafeInteger(value) || value < 0) {
+      if (pushed) return;
+      // Older hubs omit sidebar. Never infer a total from a partial or filtered list.
+      this.chatTotal = undefined;
+    } else {
+      this.chatTotal = { owner: this.chatTotalOwner(), value };
+    }
+    this.chatTotalApplied = sequence;
   }
 
   acceptSidebarConfig(assistant: Record<string,Object>, confirmedEdit: boolean = false): void {
@@ -3169,6 +3206,11 @@ export class ClientModel {
           this.helloVersion = Wire.text(data, 'server_version'); this.helloFeatures = Wire.strings(data, 'features');
         }
       }
+      if (type === 'assistant_settings' && Wire.has(data, 'sidebar')) {
+        this.acceptChatTotal(data, ++this.chatTotalSequence, true);
+        // A sidebar broadcast carries inventory only. Settings observers would trigger unrelated reads.
+        if (Object.keys(data).every((key: string) => ['type', 'manager', 'sidebar', 'event_seq'].includes(key))) return;
+      }
       this.workspace?.onEvent(data);
       if (type === 'tool_call') this.deviceEvent?.(payload);
       if ((type === 'urgent_call' || type === 'live_calls' ||
@@ -3436,7 +3478,9 @@ export class ClientModel {
       const paged = this.features.includes('sessions_list');
       this.refreshStartedWithSessionsList = paged;
       const sessionsPromise = repo.sessions(paged);
+      const acceptTotal = this.beginChatTotalRead();
       const assistantPromise = repo.call('/api/v1/assistant').then((snapshot: Record<string, Object>): Record<string, Object> => {
+        acceptTotal(snapshot);
         if (this.rosterMembershipRead === membership && this.owns(startGeneration, startScope) && this.connected && this.repository === repo && repo.transport === transport &&
             (paged || !this.sessionsReady || this.conversations.length === 0)) {
           this.landAssistantSnapshot(snapshot, true, this.assistantSettingsReadRev === startAssistantRev, membership);
@@ -4610,8 +4654,10 @@ export class ClientModel {
     if ((!this.connected && !this.demo) || !this.repository) return {};
     const generation = this.generation, scope = this.scope(), repo = this.repository, manager = this.profile.manager || this.rosterDefaultId || '';
     const rev = ++this.assistantSettingsReadRev;
+    const acceptTotal = this.beginChatTotalRead();
     const path = '/api/v1/assistant' + (manager ? '?manager=' + segment(manager) : '');
     const result = await repo.call(path, 'GET', {}, '', undefined, false, undefined, false, undefined, managerHeaderMap(manager));
+    acceptTotal(result);
     if (!this.owns(generation, scope) || this.repository !== repo || rev !== this.assistantSettingsReadRev) return {};
     this.acceptAssistantSettings(result, false, true);
     this.assistantSettingsRevision++;

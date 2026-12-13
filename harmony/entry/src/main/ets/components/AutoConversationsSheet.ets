@@ -417,7 +417,7 @@ export struct AutoConversationsSheet {
     Column({ space: 0 }) {
       PersonaSheetHeader({
         title: tr('flow_all_chats'),
-        subtitle: this.visibleItems.length > 0 ? String(this.visibleItems.length) : '',
+        subtitle: this.model.allChatsTotal() ? tr('phone_all_chats_total').replace('{count}', this.model.allChatsTotal()) : '',
         closeIdentity: 'auto.chats.close',
         showDivider: true,
         onClose: () => this.onClose()

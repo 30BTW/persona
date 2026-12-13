@@ -432,10 +432,7 @@ export struct PhoneAllChats {
     }
   }
   @Builder heading() {
-    Stack({alignContent:Alignment.Center}) {
-      Text(tr('flow_all_chats')).fontSize(Tokens.typeSize('navTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('navTitle')).maxFontScale(Tokens.typeMaxScale('navTitle'))
-        .fontWeight(FontWeight.Medium).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-        .textAlign(TextAlign.Center).padding({left:56,right:56})
+    Column({ space: Tokens.spaceS }) {
       Row() {
         Button({type:ButtonType.Circle}) { SymbolGlyph($r('sys.symbol.xmark')).fontSize('18vp').fontColor([Colors.ink]) }
           .width(40).height(40).padding(0).backgroundColor(Colors.surface)
@@ -489,6 +486,22 @@ export struct PhoneAllChats {
           .responseRegion(ButtonStyles.touchRegion(40)).accessibilityText(tr('phone_all_chats_display_options'))
           .bindMenu(this.displayMenu(this.options.capture('/api/v1/assistant'))).id('phone_search.display_options')
       }.width('100%').padding({left:Tokens.page,right:Tokens.page})
+      // Keep the title out of the variable-width selection and reorder controls.
+      Row({ space: Tokens.spaceS }) {
+        Text(tr('flow_all_chats'))
+          .fontSize(Tokens.typeSize('navTitle', this.isCompact))
+          .minFontScale(Tokens.typeMinScale('navTitle')).maxFontScale(Tokens.typeMaxScale('navTitle'))
+          .fontWeight(FontWeight.Medium).fontColor(Colors.ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
+        if (this.model.allChatsTotal()) {
+          Text(this.model.allChatsTotal())
+            .fontSize(Tokens.typeSize('secondary', this.isCompact))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary).maxLines(1)
+            .accessibilityText(tr('phone_all_chats_total').replace('{count}', this.model.allChatsTotal()))
+            .id('all_chats.total')
+        }
+      }.width('100%').justifyContent(FlexAlign.Center).padding({ left: 56, right: 56 })
     }.width('100%').constraintSize({minHeight:54}).margin({top:16})
   }
   @Builder filters() {

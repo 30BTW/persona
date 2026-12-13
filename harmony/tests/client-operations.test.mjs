@@ -108,6 +108,179 @@ const createTodoWorkspace = testFixture(TodoWorkspace, workspace => workspace.cl
 
 const {clientLocale,setClientLanguage}=await import('../entry/src/main/ets/core/ClientLocale.ts');
 
+function chatTotalFixture(manager = 'work') {
+  const model = createClient();
+  model.profile = new HubProfile('one');
+  model.profile.hubId = 'local';
+  model.profile.manager = manager;
+  model.rosterDefaultId = 'work';
+  model.connected = true;
+  const state = { reads: [], calls: [], refreshes: 0, events: [] };
+  model.queueRefresh = () => { state.refreshes++; };
+  model.observeEvents((_raw, type) => state.events.push(type));
+  model.repository = {
+    transport: {},
+    sessions: async () => [],
+    machines: async () => [],
+    async call(path) {
+      if (!path.startsWith('/api/v1/assistant?') && path !== '/api/v1/assistant') return {};
+      state.calls.push(path);
+      return state.reads.shift() ?? { manager: 'work' };
+    }
+  };
+  const snapshot = (count, manager = 'work') => ({ manager, sidebar: { unarchived_chat_count: count } });
+  const push = (count, manager = 'work') => model.event(JSON.stringify({ type: 'assistant_settings', ...snapshot(count, manager) }));
+  return { model, state, snapshot, push };
+}
+
+test('All Chats takes the unfiltered total from directory and settings reads, including zero and older hubs', async () => {
+  const { model, state, snapshot } = chatTotalFixture();
+  assert.equal(model.allChatsTotal(), '');
+  state.reads.push(snapshot(104));
+  await model.refresh();
+  assert.deepEqual(state.calls, ['/api/v1/assistant']);
+  assert.equal(model.conversations.length, 0);
+  assert.equal(model.allChatsTotal(), '104');
+  state.reads.push(snapshot(0));
+  await model.refreshAssistantSettings();
+  assert.equal(model.allChatsTotal(), '0');
+  state.reads.push({ manager: 'work', conversations: [{ id: 'one' }] });
+  await model.refreshAssistantSettings();
+  assert.equal(model.allChatsTotal(), '');
+  state.reads.push(snapshot(9), {});
+  await model.refreshAssistantSettings();
+  assert.equal(model.allChatsTotal(), '9');
+  await model.refreshAssistantSettings();
+  assert.equal(model.allChatsTotal(), '');
+});
+
+test('All Chats count-only messages never wake settings observers, refetch or change unrelated preferences', async () => {
+  const { model, state, snapshot, push } = chatTotalFixture();
+  const rev = model.assistantSettingsRevision, change = model.todoRead.change;
+  model.timelineHighlights = true;
+  model.event(JSON.stringify({ type: 'assistant_settings', event_seq: 51, ...snapshot(19) }));
+  assert.equal(model.allChatsTotal(), '19');
+  push(780);
+  push(0);
+  assert.equal(model.allChatsTotal(), '0');
+  assert.deepEqual(state.calls, []);
+  assert.deepEqual(state.events, []);
+  assert.equal(state.refreshes, 0);
+  assert.equal(model.assistantSettingsRevision, rev);
+  assert.equal(model.todoRead.change, change);
+  assert.equal(model.timelineHighlights, true);
+  model.event(JSON.stringify({ type: 'assistant_settings', manager: 'work', settings: { timeline_highlights: false } }));
+  assert.equal(model.timelineHighlights, false);
+  assert.equal(model.allChatsTotal(), '0');
+  assert.equal(state.refreshes, 1);
+  assert.deepEqual(state.events, ['assistant_settings']);
+  assert.deepEqual(state.calls, ['/api/v1/assistant?manager=work']);
+});
+
+test('All Chats ignores malformed or foreign pushes, and an invalid snapshot does not invent zero', async () => {
+  const { model, state, snapshot, push } = chatTotalFixture('');
+  push(12);
+  push(3, 'other');
+  push(4, '');
+  for (const bad of [-1, 2.5, false, '7', undefined, null, Number.MAX_SAFE_INTEGER + 1]) push(bad);
+  for (const sidebar of [null, 1, [], {}]) model.event(JSON.stringify({ type: 'assistant_settings', manager: 'work', sidebar }));
+  assert.equal(model.allChatsTotal(), '12');
+  assert.deepEqual(state.calls, []);
+  state.reads.push(snapshot(8, 'other'));
+  await model.refreshAssistantSettings();
+  assert.equal(model.allChatsTotal(), '12');
+  for (const bad of [-1, 0.1, true, '0', null, Number.MAX_SAFE_INTEGER + 1]) {
+    push(14);
+    state.reads.push(snapshot(bad));
+    await model.refreshAssistantSettings();
+    assert.equal(model.allChatsTotal(), '');
+  }
+  model.rosterDefaultId = '';
+  push(2);
+  assert.equal(model.allChatsTotal(), '');
+});
+
+test('All Chats protects live totals against both phases of a slow directory and late settings reads', async () => {
+  const { model, state, snapshot, push } = chatTotalFixture();
+  const sessions = deferred(), early = deferred();
+  model.repository.sessions = () => sessions.promise;
+  state.reads.push(snapshot(16));
+  const first = model.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(model.allChatsTotal(), '16');
+  push(0);
+  sessions.resolve([]);
+  await first;
+  assert.equal(model.allChatsTotal(), '0');
+  state.reads.push(early.promise);
+  const second = model.refresh();
+  push(17);
+  early.resolve(snapshot(5));
+  await second;
+  assert.equal(model.allChatsTotal(), '17');
+  const settings = deferred();
+  state.reads.push(settings.promise);
+  const last = model.refreshAssistantSettings();
+  push(17); // The same value is still a newer observation.
+  settings.resolve({ ...snapshot(8), timeline_highlights: true });
+  await last;
+  assert.equal(model.allChatsTotal(), '17');
+  assert.equal(model.timelineHighlights, true);
+});
+
+test('All Chats orders concurrent directory and settings responses by request, then accepts a fresh read', async () => {
+  const { model, state, snapshot } = chatTotalFixture();
+  const old = deferred();
+  state.reads.push(old.promise, snapshot(98));
+  const first = model.refresh();
+  await model.refreshAssistantSettings();
+  old.resolve(snapshot(7));
+  await first;
+  assert.equal(model.allChatsTotal(), '98');
+  const other = deferred();
+  state.reads.push(other.promise, snapshot(0));
+  const second = model.refreshAssistantSettings();
+  await model.refresh();
+  other.resolve(snapshot(4));
+  await second;
+  assert.equal(model.allChatsTotal(), '0');
+  state.reads.push(snapshot(11));
+  await model.refreshAssistantSettings();
+  assert.equal(model.allChatsTotal(), '11');
+});
+
+test('All Chats separates default managers, accounts, connections and replaced transports', async () => {
+  for (const swap of [
+    m => { m.profile.manager = 'second'; },
+    m => { m.profile.id = 'two'; },
+    m => { m.profile.hubId = 'remote'; },
+    m => { m.generation++; },
+    m => { m.rosterDefaultId = 'second'; }
+  ]) {
+    const { model, state, snapshot, push } = chatTotalFixture('');
+    push(30);
+    const old = deferred();
+    state.reads.push(old.promise);
+    const read = model.refreshAssistantSettings();
+    swap(model);
+    assert.equal(model.allChatsTotal(), '');
+    old.resolve(snapshot(2));
+    await read;
+    assert.equal(model.allChatsTotal(), '');
+    push(0, model.profile.manager || model.rosterDefaultId);
+    assert.equal(model.allChatsTotal(), '0');
+  }
+  const { model, state, snapshot, push } = chatTotalFixture();
+  push(66);
+  const old = deferred();
+  state.reads.push(old.promise);
+  const read = model.refresh();
+  model.repository.transport = {};
+  old.resolve(snapshot(2));
+  await read;
+  assert.equal(model.allChatsTotal(), '66');
+});
+
 function collaborationRolesFixture(initial, manager = 'work') {
   const model = createClient();
   model.profile = new HubProfile('synthetic-hub');

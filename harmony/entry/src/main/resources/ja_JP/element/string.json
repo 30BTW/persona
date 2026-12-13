@@ -8093,6 +8093,10 @@
       "value": "受信トレイのAI分身、定期タスク、Lark /agentが開いたチャットはソースごとにここにまとめられます。"
     },
     {
+      "name": "phone_all_chats_total",
+      "value": "未アーカイブのチャット · {count}"
+    },
+    {
       "name": "phone_all_chats_filter_count",
       "value": "{name}、{count}件"
     },

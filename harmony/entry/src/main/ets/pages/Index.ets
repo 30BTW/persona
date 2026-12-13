@@ -722,7 +722,7 @@ struct Index {
     Menu() {
       if (index === 0) {
         MenuItem({content:tr('main_chat')}).onClick(() => { this.stack.clear(); this.openMain(); })
-        MenuItem({content:tr('flow_all_chats')}).onClick(() => this.showAllChats(false)).id('shell.menu.chats')
+        MenuItem({ content: tr('flow_all_chats'), labelInfo: this.model.allChatsTotal() }).onClick(() => this.showAllChats(false)).id('shell.menu.chats')
         MenuItem({content:tr('inbox_history_link_label')}).onClick(() => { this.openInboxHistory(); }).id('shell.menu.notifications')
         MenuItem({content:tr('weekly_review_title')}).onClick(() => { this.openWeeklyReviewSheet(); }).id('shell.menu.weekly_review')
         if (action) NewConversationGroupItem({ actions: this.conversationGroupActions, action,
@@ -4284,6 +4284,14 @@ struct Index {
           Row({ space: 16 }) {
             SymbolGlyph(Symbols.persona).fontSize(String(this.drawerMetric(this.wide() ? 20 : 22))+'vp').fontColor([Colors.ink]).width(this.drawerMetric(24))
             Text(tr('flow_all_chats')).fontSize(Tokens.typeSize('bodyUi', false)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
+            if (this.model.allChatsTotal()) {
+              Text(this.model.allChatsTotal())
+                .fontSize(Tokens.typeSize('secondary', false))
+                .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+                .fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary).maxLines(1)
+                .accessibilityText(tr('phone_all_chats_total').replace('{count}', this.model.allChatsTotal()))
+                .id('spaces.all_chats.total')
+            }
             SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
           }
             .width('100%').constraintSize({minHeight:this.drawerMetric(44)}).padding({left:12,right:12})

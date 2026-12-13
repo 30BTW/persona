@@ -135,3 +135,28 @@ test('All Chats filters the full owned list by source, preserves scheduled runs,
   const legacy=allAssistantChatGroups([chat('own'),chat('legacy-task')],'main','computer','group','assistant',false,history);
   assert.deepEqual(legacy.map(g=>[g.id,g.rows.map(r=>r.id)]),[['all',['legacy-task','own']],['mine',['own']]]);
 });
+
+test('All Chats entry points and headings share the server total while source chips use their own rows', () => {
+  const read = name => readFileSync(new URL('../entry/src/main/' + name, import.meta.url), 'utf8');
+  const drawer = read('ets/pages/Index.ets');
+  const history = read('ets/components/PhoneAllChats.ets');
+  const sheet = read('ets/components/AutoConversationsSheet.ets');
+  assert.match(drawer, /content: tr\('flow_all_chats'\), labelInfo: this\.model\.allChatsTotal\(\)/);
+  for (const [src, id] of [[drawer, 'spaces.all_chats.total'], [history, 'all_chats.total']]) {
+    const end = src.indexOf(".id('" + id + "')");
+    assert.ok(end > 0);
+    const body = src.slice(src.lastIndexOf("Text(tr('flow_all_chats'))", end), end);
+    assert.match(body, /if \(this\.model\.allChatsTotal\(\)\) \{\s+Text\(this\.model\.allChatsTotal\(\)\)/);
+    assert.match(body, /fontColor\(Colors\.secondary\).*\s+\.accessibilityText\(tr\('phone_all_chats_total'\)/);
+  }
+  assert.match(sheet, /subtitle: this\.model\.allChatsTotal\(\) \? tr\('phone_all_chats_total'\).*: ''/);
+  assert.doesNotMatch(sheet, /subtitle: this\.visibleItems/);
+  assert.match(sheet, /this\.filterChip\(tr\('all'\), this\.partition\.all\.length/);
+  assert.match(history, /this\.filterName\(g\.id\).*String\(g\.rows\.length\)/);
+  for (const locale of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
+    const labels = JSON.parse(read('resources/' + locale + '/element/string.json')).string;
+    const total = labels.filter(item => item.name === 'phone_all_chats_total');
+    assert.equal(total.length, 1);
+    assert.equal(total[0].value.match(/\{count\}/g)?.length, 1);
+  }
+});

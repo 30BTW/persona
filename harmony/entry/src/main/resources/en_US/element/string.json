@@ -8089,6 +8089,10 @@
       "value": "Chats started by the Inbox's AI twin, scheduled tasks and Lark /agent are collected here by source."
     },
     {
+      "name": "phone_all_chats_total",
+      "value": "Unarchived chats · {count}"
+    },
+    {
       "name": "phone_all_chats_filter_count",
       "value": "{name}, {count}"
     },
