@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // Meeting transcription (docs/assistant/meeting-minutes.md "The `transcription` extension point"; the Volcengine side
@@ -85,10 +85,10 @@ func (pl *Plugin) serveTranscriptionInfo(w http.ResponseWriter, r *http.Request)
 	if !pl.transcriptionCaller(w, r) {
 		return
 	}
-	info := extwire.TranscriptionInfo{Protocol: extwire.TranscriptionProtocol,
-		Features: []string{extwire.TranscriptionLive, extwire.TranscriptionReplay, extwire.TranscriptionInterim, extwire.TranscriptionExactTimes}}
+	info := wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol,
+		Features: []string{wire.TranscriptionLive, wire.TranscriptionReplay, wire.TranscriptionInterim, wire.TranscriptionExactTimes}}
 	if speakerModel(pl.form.asrModel()) {
-		info.Features = append(info.Features, extwire.TranscriptionSpeakers)
+		info.Features = append(info.Features, wire.TranscriptionSpeakers)
 	}
 	if !pl.cred.set() {
 		info.Setup = setupKey
@@ -149,7 +149,7 @@ type sess struct {
 	closed  bool
 	failed  bool
 	tries   int
-	queue   []extwire.TranscriptionFrame
+	queue   []wire.TranscriptionFrame
 	final   *asrResult
 	byT     time.Time // a finishing session not closed by then is closed
 	byMost  time.Time // and with speakers, however long its results keep coming
@@ -267,7 +267,7 @@ type job struct {
 	sentences int
 	warnings  int
 	interim   string
-	fatal     *extwire.TranscriptionFrame
+	fatal     *wire.TranscriptionFrame
 }
 
 type ref struct {
@@ -315,7 +315,7 @@ func (j *job) run() {
 		if j.ended && len(j.sessions) == 0 && j.dialing == nil && len(j.retry) == 0 {
 			j.release()
 			j.sendUsage()
-			_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFDone})
+			_ = j.send(wire.TranscriptionFrame{Type: wire.TFDone})
 			j.logf("done after %v: %d sessions, %d sentences, %.1f s heard, %d warnings%s", since(j.began), j.n, j.sentences,
 				float64(j.usedMS)/1000, j.warnings, j.speakersNote())
 			j.c.Close(websocket.StatusNormalClosure, "")
@@ -371,7 +371,7 @@ func (j *job) read() {
 	}
 }
 
-func (j *job) send(f extwire.TranscriptionFrame) error {
+func (j *job) send(f wire.TranscriptionFrame) error {
 	b, _ := json.Marshal(f)
 	ctx, cancel := context.WithTimeout(j.ctx, 10*time.Second)
 	defer cancel()
@@ -380,57 +380,57 @@ func (j *job) send(f extwire.TranscriptionFrame) error {
 
 func (j *job) fail(code, msg string) {
 	if j.fatal == nil {
-		j.fatal = &extwire.TranscriptionFrame{Type: extwire.TFError, Code: code, Message: msg, Fatal: true}
+		j.fatal = &wire.TranscriptionFrame{Type: wire.TFError, Code: code, Message: msg, Fatal: true}
 	}
 }
 
 func (j *job) warn(code, msg string) {
 	j.warnings++
 	j.logf("warning %s: %s", code, msg)
-	_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFWarning, Code: code, Message: msg})
+	_ = j.send(wire.TranscriptionFrame{Type: wire.TFWarning, Code: code, Message: msg})
 }
 
-func (j *job) live() bool { return j.mode == extwire.TranscriptionLive }
+func (j *job) live() bool { return j.mode == wire.TranscriptionLive }
 
 // onFrame handles one text frame of the manager's.
 func (j *job) onFrame(raw []byte) {
-	var f extwire.TranscriptionFrame
+	var f wire.TranscriptionFrame
 	if err := json.Unmarshal(raw, &f); err != nil {
-		j.fail(extwire.TEBadFrame, "a text frame that is not JSON")
+		j.fail(wire.TEBadFrame, "a text frame that is not JSON")
 		return
 	}
 	switch f.Type {
-	case extwire.TFStart:
+	case wire.TFStart:
 		if j.started {
 			return
 		}
 		j.onStart(f)
-	case extwire.TFSeek:
+	case wire.TFSeek:
 		if f.At == nil || *f.At < 0 {
-			j.fail(extwire.TEBadFrame, "a seek without at")
+			j.fail(wire.TEBadFrame, "a seek without at")
 			return
 		}
 		j.onSeek(*f.At)
-	case extwire.TFFlush:
+	case wire.TFFlush:
 		j.flushes = append(j.flushes, j.ring.end())
 		j.endCurrent()
 		j.release()
-	case extwire.TFReference:
+	case wire.TFReference:
 		if f.From != nil && f.To != nil && f.Text != nil {
 			j.refs = append(j.refs, ref{from: *f.From, to: *f.To, chars: len([]rune(strings.TrimSpace(*f.Text)))})
 		}
-	case extwire.TFEnd:
+	case wire.TFEnd:
 		j.ended = true
 		j.endCurrent()
 		j.release()
 	}
 }
 
-func (j *job) onStart(f extwire.TranscriptionFrame) {
+func (j *job) onStart(f wire.TranscriptionFrame) {
 	j.started = true
-	j.mode = extwire.TranscriptionLive
-	if f.Mode == extwire.TranscriptionReplay {
-		j.mode = extwire.TranscriptionReplay
+	j.mode = wire.TranscriptionLive
+	if f.Mode == wire.TranscriptionReplay {
+		j.mode = wire.TranscriptionReplay
 	}
 	j.speed = liveSpeed
 	if !j.live() {
@@ -461,16 +461,16 @@ func (j *job) onStart(f extwire.TranscriptionFrame) {
 	j.logf("%s at %.1f, language %s, %d glossary terms (%d as hotwords), model %s%s", j.mode, at, firstNonEmpty(f.Language, "-"),
 		len(f.Glossary), len(j.hot), j.model, map[bool]string{true: ", speakers", false: ""}[j.speakers])
 	if !j.pl.cred.set() {
-		j.fail(extwire.TENoUpstream, "no Volcengine key is saved")
+		j.fail(wire.TENoUpstream, "no Volcengine key is saved")
 		return
 	}
 	if !j.live() {
 		j.ready = true
-		features := []string{extwire.TranscriptionReplay, extwire.TranscriptionExactTimes}
+		features := []string{wire.TranscriptionReplay, wire.TranscriptionExactTimes}
 		if j.speakers {
-			features = append(features, extwire.TranscriptionSpeakers)
+			features = append(features, wire.TranscriptionSpeakers)
 		}
-		_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFReady, Features: features})
+		_ = j.send(wire.TranscriptionFrame{Type: wire.TFReady, Features: features})
 		return
 	}
 	// Live: the first session is opened now, so a refused key or a model not turned on is known before ready.
@@ -496,7 +496,7 @@ func (j *job) onSeek(at float64) {
 // onAudio takes one binary frame.
 func (j *job) onAudio(pcm []byte) {
 	if !j.started || len(pcm)%2 != 0 {
-		j.fail(extwire.TEBadFrame, "audio before start, or of an odd length")
+		j.fail(wire.TEBadFrame, "audio before start, or of an odd length")
 		return
 	}
 	end := j.ring.end()
@@ -619,7 +619,7 @@ func (j *job) onDialed(d dialed) {
 		switch kindOf(d.err) {
 		case failForbidden, failNotEnabled, failVoice:
 			j.pl.board.set(serviceASR, d.err, 0, sourceUse)
-			j.fail(extwire.TEUpstreamForbidden, d.err.Error())
+			j.fail(wire.TEUpstreamForbidden, d.err.Error())
 			return
 		}
 		j.again(ss, d.err)
@@ -640,8 +640,8 @@ func (j *job) onDialed(d dialed) {
 	go j.forward(ss)
 	if !j.ready {
 		j.ready = true
-		_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFReady, Features: []string{extwire.TranscriptionLive, extwire.TranscriptionInterim,
-			extwire.TranscriptionExactTimes}})
+		_ = j.send(wire.TranscriptionFrame{Type: wire.TFReady, Features: []string{wire.TranscriptionLive, wire.TranscriptionInterim,
+			wire.TranscriptionExactTimes}})
 	}
 	j.pump()
 }
@@ -670,7 +670,7 @@ func (j *job) again(ss *sess, err error) {
 	if ss.ask.speakers {
 		at := ss.rec(ss.lastDef, true)
 		if at < j.ring.at-0.001 { // never clipped: the manager tries again from its last window, with the audio it keeps
-			j.fail(extwire.TEUpstreamFailed, fmt.Sprintf("%v; the audio from %.1f s to start again from is no longer held", err, at))
+			j.fail(wire.TEUpstreamFailed, fmt.Sprintf("%v; the audio from %.1f s to start again from is no longer held", err, at))
 			return
 		}
 		next := &sess{at: at, until: ss.until, why: "again", tries: ss.tries + 1}
@@ -691,8 +691,8 @@ func (j *job) again(ss *sess, err error) {
 	}
 	if fatal {
 		code := transcriptionCode(err)
-		if !j.ready && code == extwire.TEUpstreamFailed {
-			code = extwire.TEUpstreamUnavailable
+		if !j.ready && code == wire.TEUpstreamFailed {
+			code = wire.TEUpstreamUnavailable
 		}
 		j.fail(code, err.Error())
 		return
@@ -722,7 +722,7 @@ func (j *job) gap(ss *sess, err error) {
 	}
 	j.logf("window %.1f–%.1f: no session after %d tries (%v), a gap", from, to, ss.tries+1, err)
 	j.inOrder(&sess{at: from, until: to, why: "gap", closed: true, failed: true,
-		queue: []extwire.TranscriptionFrame{{Type: extwire.TFWindow, From: extwire.F(round3(from)), To: extwire.F(round3(to)), Kept: true}}})
+		queue: []wire.TranscriptionFrame{{Type: wire.TFWindow, From: wire.F(round3(from)), To: wire.F(round3(to)), Kept: true}}})
 	j.release()
 }
 
@@ -804,7 +804,7 @@ func (j *job) pump() {
 			at := min(j.ring.at, j.ring.from(ss.sentTo)) // a hole is held: only audio dropped from the ring is lost
 			if ss.sentTo < at {                          // fell further behind than the ring holds: that audio is lost to this session
 				if lost := min(at, stop) - ss.sentTo; lost > 0 {
-					j.warn(extwire.TWBehind, fmt.Sprintf("session %d skipped %.1f s it could not be sent in time", ss.n, lost))
+					j.warn(wire.TWBehind, fmt.Sprintf("session %d skipped %.1f s it could not be sent in time", ss.n, lost))
 				}
 				ss.moved(0, min(at, stop))
 			}
@@ -911,7 +911,7 @@ func (j *job) pump() {
 	}
 	if acked-j.lastAck >= ackEvery || (j.ended && acked > j.lastAck) {
 		j.lastAck = acked
-		_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFAck, At: extwire.F(round3(acked))})
+		_ = j.send(wire.TranscriptionFrame{Type: wire.TFAck, At: wire.F(round3(acked))})
 	}
 }
 
@@ -927,7 +927,7 @@ func (j *job) onEvent(e sessEv) {
 			}
 		} else if !ss.done && !ss.failed && ss.until >= 0 {
 			if ss.finish && j.live() {
-				j.warn(extwire.TWSessionDropped, fmt.Sprintf("session %d dropped while finishing", ss.n))
+				j.warn(wire.TWSessionDropped, fmt.Sprintf("session %d dropped while finishing", ss.n))
 			} else if ss.finish {
 				j.dropped(ss, errors.New("the session ended without its final result"))
 			} else {
@@ -978,12 +978,12 @@ func (j *job) sessionErr(ss *sess, err error) {
 	ss.s.close()
 	if ss.finish && j.live() {
 		// The service dropped a session being finished: its last sentences are lost; the phone's text fills.
-		j.warn(extwire.TWSessionDropped, fmt.Sprintf("session %d dropped while finishing: %v", ss.n, err))
+		j.warn(wire.TWSessionDropped, fmt.Sprintf("session %d dropped while finishing: %v", ss.n, err))
 		return
 	}
 	switch kindOf(err) {
 	case failForbidden, failNotEnabled, failVoice:
-		j.fail(extwire.TEUpstreamForbidden, err.Error())
+		j.fail(wire.TEUpstreamForbidden, err.Error())
 		return
 	}
 	j.dropped(ss, err)
@@ -998,7 +998,7 @@ func (j *job) dropped(ss *sess, err error) {
 	if j.cur == ss {
 		j.cur, until = nil, -1
 	}
-	j.warn(extwire.TWSessionDropped, fmt.Sprintf("session %d dropped", ss.n))
+	j.warn(wire.TWSessionDropped, fmt.Sprintf("session %d dropped", ss.n))
 	if ss.ask.speakers { // its windows end where the next session starts: every window after it starts there too
 		j.closeWindows(ss, ss.rec(ss.lastDef, true))
 	}
@@ -1022,8 +1022,8 @@ func (j *job) takeLive(ss *sess, r *asrResult, last bool) {
 			continue
 		}
 		start, end := ss.span(u.Start, u.End)
-		ss.queue = append(ss.queue, extwire.TranscriptionFrame{Type: extwire.TFSentence,
-			Start: extwire.F(round3(start)), End: extwire.F(round3(end)), Text: extwire.F(text)})
+		ss.queue = append(ss.queue, wire.TranscriptionFrame{Type: wire.TFSentence,
+			Start: wire.F(round3(start)), End: wire.F(round3(end)), Text: wire.F(text)})
 		j.interim = ""
 	}
 	if ss != j.cur || last {
@@ -1036,7 +1036,7 @@ func (j *job) takeLive(ss *sess, r *asrResult, last bool) {
 		}
 		if text := strings.TrimSpace(u.Text); text != "" && text != j.interim {
 			j.interim = text
-			_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFInterim, Start: extwire.F(round3(ss.rec(u.Start, false))), Text: extwire.F(text)})
+			_ = j.send(wire.TranscriptionFrame{Type: wire.TFInterim, Start: wire.F(round3(ss.rec(u.Start, false))), Text: wire.F(text)})
 		}
 		break
 	}
@@ -1092,8 +1092,8 @@ func (j *job) takeStream(ss *sess, r *asrResult, last bool) {
 // spans replayWindow.
 func (j *job) say(ss *sess, start, end float64, text, label string) {
 	j.quietTo(ss, start)
-	ss.queue = append(ss.queue, extwire.TranscriptionFrame{Type: extwire.TFSentence, Start: extwire.F(round3(start)), End: extwire.F(round3(end)),
-		Text: extwire.F(text), Speaker: label})
+	ss.queue = append(ss.queue, wire.TranscriptionFrame{Type: wire.TFSentence, Start: wire.F(round3(start)), End: wire.F(round3(end)),
+		Text: wire.F(text), Speaker: label})
 	j.winChars += len([]rune(text))
 	j.prevEnd = max(j.prevEnd, end)
 	j.fails, ss.tries, ss.said = 0, 0, true
@@ -1132,7 +1132,7 @@ func (j *job) window(ss *sess, to float64) {
 		return
 	}
 	kept := j.winChars == 0 && j.keep(from, to)
-	ss.queue = append(ss.queue, extwire.TranscriptionFrame{Type: extwire.TFWindow, From: extwire.F(round3(from)), To: extwire.F(round3(to)), Kept: kept})
+	ss.queue = append(ss.queue, wire.TranscriptionFrame{Type: wire.TFWindow, From: wire.F(round3(from)), To: wire.F(round3(to)), Kept: kept})
 	j.logf("window %.1f–%.1f (session %d): %d characters%s", from, to, ss.n, j.winChars, map[bool]string{true: ", kept", false: ""}[kept])
 	j.winFrom, j.winChars = to, 0
 }
@@ -1160,17 +1160,17 @@ func (j *job) takeWindow(ss *sess) {
 		}
 		chars += len([]rune(text))
 		start, end := ss.span(u.Start, u.End)
-		ss.queue = append(ss.queue, extwire.TranscriptionFrame{Type: extwire.TFSentence,
-			Start: extwire.F(round3(start)), End: extwire.F(round3(max(min(end, to), start))), Text: extwire.F(text)})
+		ss.queue = append(ss.queue, wire.TranscriptionFrame{Type: wire.TFSentence,
+			Start: wire.F(round3(start)), End: wire.F(round3(max(min(end, to), start))), Text: wire.F(text)})
 	}
 	if chars == 0 { // no utterances: the result's whole text, over the window
 		if text := strings.TrimSpace(ss.final.Result.Text); text != "" {
 			chars = len([]rune(text))
-			ss.queue = append(ss.queue, extwire.TranscriptionFrame{Type: extwire.TFSentence, Start: extwire.F(round3(from)), End: extwire.F(round3(to)), Text: extwire.F(text)})
+			ss.queue = append(ss.queue, wire.TranscriptionFrame{Type: wire.TFSentence, Start: wire.F(round3(from)), End: wire.F(round3(to)), Text: wire.F(text)})
 		}
 	}
 	kept := chars == 0 && j.keep(from, to)
-	ss.queue = append(ss.queue, extwire.TranscriptionFrame{Type: extwire.TFWindow, From: extwire.F(round3(from)), To: extwire.F(round3(to)), Kept: kept})
+	ss.queue = append(ss.queue, wire.TranscriptionFrame{Type: wire.TFWindow, From: wire.F(round3(from)), To: wire.F(round3(to)), Kept: kept})
 	j.fails = 0
 	j.logf("window %.1f–%.1f (session %d): %d characters%s", from, to, ss.n, chars, map[bool]string{true: ", kept", false: ""}[kept])
 }
@@ -1203,7 +1203,7 @@ func (j *job) release() {
 			break
 		}
 		j.flushes = j.flushes[1:]
-		_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFFlushed, At: extwire.F(round3(at))})
+		_ = j.send(wire.TranscriptionFrame{Type: wire.TFFlushed, At: wire.F(round3(at))})
 	}
 }
 
@@ -1212,8 +1212,8 @@ func (j *job) retried(at float64) bool {
 	return slices.ContainsFunc(j.retry, func(r *sess) bool { return r.at < at-0.0001 })
 }
 
-func (j *job) emit(f extwire.TranscriptionFrame) {
-	if f.Type == extwire.TFSentence {
+func (j *job) emit(f wire.TranscriptionFrame) {
+	if f.Type == wire.TFSentence {
 		j.sentences++
 	}
 	_ = j.send(f)
@@ -1267,7 +1267,7 @@ func (j *job) onTick() {
 			ss.failed = true
 			ss.s.close()
 			if j.live() {
-				j.warn(extwire.TWSessionDropped, fmt.Sprintf("session %d gave no final result in time", ss.n))
+				j.warn(wire.TWSessionDropped, fmt.Sprintf("session %d gave no final result in time", ss.n))
 			} else {
 				j.dropped(ss, errors.New("no final result in time"))
 			}
@@ -1275,7 +1275,7 @@ func (j *job) onTick() {
 	}
 	j.release()
 	if j.live() && !j.ready && j.started && now.Sub(j.began) > readyWait && j.fatal == nil {
-		j.fail(extwire.TEUpstreamUnavailable, "no session of the service started in time")
+		j.fail(wire.TEUpstreamUnavailable, "no session of the service started in time")
 	}
 	if now.Sub(j.usageAt) >= usageEvery && j.ready {
 		j.sendUsage()
@@ -1293,7 +1293,7 @@ func (j *job) sendUsage() {
 	if j.n == 0 {
 		return
 	}
-	_ = j.send(extwire.TranscriptionFrame{Type: extwire.TFUsage, Seconds: float64(ms) / 1000, Sessions: j.n})
+	_ = j.send(wire.TranscriptionFrame{Type: wire.TFUsage, Seconds: float64(ms) / 1000, Sessions: j.n})
 }
 
 func (j *job) closeAll() {

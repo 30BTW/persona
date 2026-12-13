@@ -1,8 +1,5 @@
 # Legacy builtinext package exports. Remove entries as modules migrate.
 func ProvideVoice
-func ProvideVolc
 func VoiceExtension
-func VolcSpeech
 struct Voice
 struct VoiceSources
-struct Volc

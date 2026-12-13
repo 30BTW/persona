@@ -267,7 +267,7 @@ func TestStandardBuiltinLifecycle(t *testing.T) {
 	desc := standardFixture()
 	builtinext.RegisterStandard(desc)
 	t.Setenv("STANDARD_FIXTURE_PRIVATE", "manager-only")
-	manager := newTestManager(t)
+	manager := newTestManagerWithModules(t, moduleswitch.Set{})
 	if base := os.Getenv(dbtest.Env); base != "" {
 		own, drop, err := dbtest.Own(t.Context(), base)
 		if err != nil {
@@ -310,7 +310,7 @@ func TestStandardBuiltinLifecycle(t *testing.T) {
 	check(extension.SourceBuiltin, "1.0.0:fresh", "before", "before")
 	if os.Getenv(dbtest.Env) != "" {
 		t.Run("PostgresRunFence", func(t *testing.T) {
-			replacement := newTestManager(t)
+			replacement := newTestManagerWithModules(t, moduleswitch.Set{})
 			other := storagePostgres(t)
 			replacement.store, replacement.opts.Store = other, other
 			startTestExtensions(t, replacement)

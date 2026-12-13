@@ -13,7 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 type roleHeaderCase struct {
@@ -57,11 +57,11 @@ var rejectedNonCanonicalHeaders = []struct {
 	},
 	{
 		name:   "canonical full plus non-canonical restricted",
-		header: http.Header{extwire.HeaderRole: {"full"}, "x-persona-role": {"readonly"}},
+		header: http.Header{wire.HeaderRole: {"full"}, "x-persona-role": {"readonly"}},
 	},
 	{
 		name:   "canonical full plus non-canonical duplicate full",
-		header: http.Header{extwire.HeaderRole: {"full"}, "x-persona-role": {"full"}},
+		header: http.Header{wire.HeaderRole: {"full"}, "x-persona-role": {"full"}},
 	},
 	{
 		name:   "two non-canonical duplicate full",
@@ -75,7 +75,7 @@ func volcRoleHeaders(values []string) http.Header {
 	}
 	h := http.Header{}
 	for _, v := range values {
-		h.Add(extwire.HeaderRole, v)
+		h.Add(wire.HeaderRole, v)
 	}
 	return h
 }
@@ -93,7 +93,7 @@ func volcErrorCode(t *testing.T, body []byte) string {
 
 func TestVolcRoutesRoleHeaderValidation(t *testing.T) {
 	fake(t)
-	pl := testPlugin(t, Form{}, "secret-key")
+	pl := testPlugin(t, settingsForm{}, "secret-key")
 	srv := httptest.NewServer(pl.Handler())
 	t.Cleanup(srv.Close)
 
@@ -123,7 +123,7 @@ func TestVolcRoutesRoleHeaderValidation(t *testing.T) {
 						t.Fatal(err)
 					}
 					for _, v := range tc.values {
-						req.Header.Add(extwire.HeaderRole, v)
+						req.Header.Add(wire.HeaderRole, v)
 					}
 					res, err := http.DefaultClient.Do(req)
 					if err != nil {
@@ -198,7 +198,7 @@ func TestVolcRoutesRoleHeaderValidation(t *testing.T) {
 }
 
 func TestVolcRoutesRoleHeaderAllowed(t *testing.T) {
-	pl := testPlugin(t, Form{}, "")
+	pl := testPlugin(t, settingsForm{}, "")
 	srv := httptest.NewServer(pl.Handler())
 	t.Cleanup(srv.Close)
 
@@ -220,7 +220,7 @@ func TestVolcRoutesRoleHeaderAllowed(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, v := range tc.values {
-					req.Header.Add(extwire.HeaderRole, v)
+					req.Header.Add(wire.HeaderRole, v)
 				}
 				res, err := http.DefaultClient.Do(req)
 				if err != nil {
@@ -253,7 +253,7 @@ func TestVolcRoutesRoleHeaderAllowed(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, v := range tc.values {
-				req.Header.Add(extwire.HeaderRole, v)
+				req.Header.Add(wire.HeaderRole, v)
 			}
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {

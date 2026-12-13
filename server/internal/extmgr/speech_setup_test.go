@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/extensions/volc/volctest"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modules/volc/volctest"
 )
 
 const speechSetupPath = "/api/v1/extensions/-/speech-setup"
@@ -44,7 +44,6 @@ func speechSetupIn(t *testing.T, mux http.Handler, l i18n.Lang, token string) ex
 // transcribes.
 func TestSpeechSetupMeetingsOffer(t *testing.T) {
 	h, svc, choice := volcHub(t)
-	volc := needsVolcModule(t)
 	wait := speechSetupReadyWait
 	speechSetupReadyWait = 0 // the fake assistant's readiness does not follow the choice
 	t.Cleanup(func() { speechSetupReadyWait = wait })
@@ -52,13 +51,13 @@ func TestSpeechSetupMeetingsOffer(t *testing.T) {
 	tok := h.cfg.Token
 	const post = speechSetupPath + "/meetings"
 	keyed := func() bool {
-		return h.extensions.reg.SecretsSet(context.Background(), h.extensions.reg.Get(volc.ExtensionID))[volc.SecretKey]
+		return h.extensions.reg.SecretsSet(context.Background(), h.extensions.reg.Get(volcSpeechID))["key"]
 	}
 
 	// Off, no key: the three steps and a key; calls have no running voice extension.
 	got := speechSetupIn(t, mux, i18n.En, tok)
 	o := got.Meetings.Offer
-	if got.Meetings.Ready || got.Calls.Ready || o == nil || string(o.Extension) != volc.ExtensionID || !o.AsksKey ||
+	if got.Meetings.Ready || got.Calls.Ready || o == nil || string(o.Extension) != volcSpeechID || !o.AsksKey ||
 		o.KeyTitle != i18n.T(i18n.En, "hub-volc_extension.setup_key") || o.Note == "" ||
 		len(o.Steps) != 3 || o.Steps[0].URL != volcConsoleURL || o.Steps[1].URL != volcKeysURL || o.Steps[2].URL != "" ||
 		o.Action != i18n.T(i18n.En, "hub-volc_extension.setup_action_key") || o.Name != "Volcengine Speech" {
@@ -73,7 +72,7 @@ func TestSpeechSetupMeetingsOffer(t *testing.T) {
 
 	// The button without a key, while none is saved: refused, nothing turned on.
 	if code, out := call(t, mux, "POST", post, tok, `{}`); code != http.StatusBadRequest || out["code"] != "needs_key" ||
-		h.extensions.reg.Get(volc.ExtensionID).Record.Enabled {
+		h.extensions.reg.Get(volcSpeechID).Record.Enabled {
 		t.Fatalf("no key: %d %v", code, out)
 	}
 	// A refused key: the extension is on now, the key is not saved, meetings stay where they were; the words say what
@@ -86,10 +85,10 @@ func TestSpeechSetupMeetingsOffer(t *testing.T) {
 	req.Header.Set("Accept-Language", string(i18n.En))
 	code, out := callReq(t, mux, req, tok)
 	msg, _ := out["error"].(string)
-	want := i18n.T(h.userLang(), "volc-check.why_forbidden")
+	want := i18n.T(i18n.En, "hub-extension_settings.check_failed_plain")
 	_, hasDetail := out["detail"]
 	if code != http.StatusBadRequest || out["code"] != "check_failed" || msg != want || hasDetail ||
-		strings.Contains(msg, "wrong-key") || keyed() || choice.Extension != "" || !h.extensions.reg.Get(volc.ExtensionID).Record.Enabled {
+		strings.Contains(msg, "wrong-key") || keyed() || choice.Extension != "" || !h.extensions.reg.Get(volcSpeechID).Record.Enabled {
 		t.Fatalf("refused key: HTTP %d %v, choice %+v, want error %q", code, out, choice, want)
 	}
 	// A good key: saved, and meetings transcribe with it on the hub.
@@ -101,7 +100,7 @@ func TestSpeechSetupMeetingsOffer(t *testing.T) {
 	mux.ServeHTTP(w, r)
 	var after extwire.SpeechSetup
 	if err := json.Unmarshal(w.Body.Bytes(), &after); w.Code != http.StatusOK || err != nil || strings.Contains(w.Body.String(), "test-key") ||
-		!keyed() || choice.Extension != volcRef(h.modules()) || choice.Default != "hub" || after.Meetings.Offer != nil {
+		!keyed() || choice.Extension != "volc/volc" || choice.Default != "hub" || after.Meetings.Offer != nil {
 		t.Fatalf("key: %d %s, choice %+v", w.Code, w.Body, choice)
 	}
 
@@ -111,7 +110,7 @@ func TestSpeechSetupMeetingsOffer(t *testing.T) {
 	if o == nil || o.AsksKey || len(o.Steps) != 0 || o.Action != i18n.T(i18n.En, "hub-volc_extension.setup_action_use") {
 		t.Fatalf("keyed, not used: %+v", o)
 	}
-	if code, out := call(t, mux, "POST", post, tok, `{}`); code != http.StatusOK || choice.Extension != volcRef(h.modules()) {
+	if code, out := call(t, mux, "POST", post, tok, `{}`); code != http.StatusOK || choice.Extension != "volc/volc" {
 		t.Fatalf("use: %d %v, choice %+v", code, out, choice)
 	}
 
@@ -157,7 +156,6 @@ func TestSpeechSetupWithoutAssistantAndForExtensions(t *testing.T) {
 func TestSpeechSetupCallsOffer(t *testing.T) {
 	needsVoiceModule(t)
 	h, _, _ := volcHub(t)
-	volc := needsVolcModule(t)
 	wait := speechSetupReadyWait
 	speechSetupReadyWait = 0 // whether the voice program runs here is not what this tests
 	t.Cleanup(func() { speechSetupReadyWait = wait })
@@ -171,11 +169,11 @@ func TestSpeechSetupCallsOffer(t *testing.T) {
 		o.Steps[2].Description != i18n.T(i18n.En, "hub-volc_extension.setup_step_paste_calls_description") || o.Note == "" {
 		t.Fatalf("calls, nothing set up: %+v", got.Calls)
 	}
-	if code, out := call(t, mux, "POST", post, tok, `{}`); code != http.StatusBadRequest || out["code"] != "needs_key" || enabled(volc.ExtensionID) {
+	if code, out := call(t, mux, "POST", post, tok, `{}`); code != http.StatusBadRequest || out["code"] != "needs_key" || enabled(volcSpeechID) {
 		t.Fatalf("no key: %d %v", code, out)
 	}
 	if code, out := call(t, mux, "POST", post, tok, `{"key": "test-key-0123456789"}`); code != http.StatusOK ||
-		!enabled(volc.ExtensionID) || !enabled(voiceExtensionID) {
+		!enabled(volcSpeechID) || !enabled(voiceExtensionID) {
 		t.Fatalf("key: %d %v", code, out)
 	}
 	if o := speechSetupIn(t, mux, i18n.En, tok).Calls.Offer; o != nil {

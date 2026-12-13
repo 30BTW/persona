@@ -262,7 +262,7 @@ What switched off means, by seam (each port follows `Set.On`; a build without th
 | `server/internal/extmgr/githubport` | `github` | No built-in GitHub connector: not registered, listed or polled; `/api/v1/connectors/github/auth` answers 404 |
 | `server/internal/extmgr/imessageport` | `imessage` | No Messages connector or built-in `imessage` extension; `/api/v1/imessage` answers that it is not configured. An installed official `imessage` package row is held dormant by the same switch (not listed, no connector or node program, no `module.imessage` flag); its config, `imessage.ai`, Inbox items and knowledge-base data stay |
 | `server/internal/extmgr/mailport` | `mail` | Mail is not opened: the mail routes answer 404, no `mail_*` tool or mail connector, no `mail.accounts` setting |
-| `server/internal/builtinext` (`ProvideVolc`, `ProvideVoice`) | `volc`, `voice` | The built-in extension is not registered or started; no meeting transcribes with it |
+| `server/internal/builtinext` (`RegisterStandard`, `ProvideVoice`) | `volc`, `voice` | The built-in extension is not registered or started; no meeting transcribes with it |
 | `server/internal/builtinext` (`AddProgram`) | `volc`, `voice` | The extension host starts no `personad volc` / `personad voice`, a `hub.json` entry's included (`ProgramOff`: it fails as the unknown subcommand would). The subcommand stays in the binary |
 | `server/internal/botport` | `lark` | No bot client is made: the bot cannot be bound, registered or started |
 | `server/internal/cliport` | `lark` | `lark.cli` is not read (logged at start), the extension host's lark-cli integration is off and the knowledge base's Lark import (`kb.lark_minutes`) logs that and skips its runs |
@@ -373,22 +373,14 @@ marketplace successor dormant at startup. `EnabledByDefault` defaults to false a
 has made a choice. Official handoff is allowed unless `DisableBuiltinHandoff` is true. A verified official package with the same
 ID can take over the installation and roll back without changing its settings, storage key or installation time.
 
-Some modules are not code the manager runs but a built-in extension's program: `volc` is `personad volc` and `voice`
-is `personad voice`, which the extension host (`internal/extmgr`) starts and which reach the hub only through its API. The core needs two things of
-such a module, and it declares them in `server/internal/builtinext` in its own terms, never as the module's types:
+The extension host launches `personad volc` and `personad voice` as separate programs. The composition root in
+`server/internal/modules/all` registers each under its build constraint. `volc` uses `builtinext.RegisterStandard`:
+the same manifest, translations and program run as a built-in and as an independent package. The module declaration
+keeps the default-on feature and its Settings target, not a second copy of the provider. The extension itself starts off.
+`voice` still supplies its program and settings adapter through `builtinext.AddProgram` and `builtinext.ProvideVoice`.
 
-- the program a subcommand runs (`builtinext.AddProgram`, `LookupProgram`; `personad`'s usage lists the programs the
-  build has);
-- what the extension host needs of the extension: for `volc` its ids and its form's choices (`builtinext.Volc`); for
-  `voice` its transcription contribution's id and how its settings merge, which the host reads to say what the
-  extension lacks (`builtinext.Voice`).
-
-The module's file in `server/internal/modules/all` provides them in its `init`, under the module's build constraint.
-With the module left out nothing is provided: the subcommand is unknown and the extension host registers no such
-extension, exactly as before the extension existed (`TestNoVolcWithoutItsModule`, `TestNoVoiceWithoutItsModule`). Such a module registers nothing
-with the kernel yet; its `module.json` declares no slot. `scripts/ci/server.sh build` builds and tests the binaries,
-`builtinext`, the modules, the guards, the extension host's tests of them and the manager's end-to-end meeting
-transcription tests with `persona_core_only`, `persona_without_volc` and `persona_without_voice`.
+With a module left out, its subcommand is unknown and the host registers no such built-in
+(`TestNoVolcWithoutItsModule`, `TestNoVoiceWithoutItsModule`). `scripts/ci/server.sh build` checks the reduced builds.
 
 Mail (`server/internal/modules/mail`, #13936) is the other kind: a service the extension manager runs in process
 (the `/api/v1/mail/` routes, the `mail_*` tools and the mail connector, the Inbox's mail, the `mail.accounts` setting).
@@ -570,8 +562,7 @@ platform compiles cannot hide a violation (`TestModuleGuardsSeeEveryBuild` prove
   roots listed in `testdata/module_roots.txt`, which import only a list: `internal/modules/all` (the manager's) or
   `internal/modules/all/node` (the node's, imported by `internal/nodecmd`). A core package's tests may
   import `internal/modules/all` to run as the manager does (`internal/assistant/modules_link_test.go`), and a module's
-  stand-in, `internal/modules/<id>/<id>test`, a fake of the outside service the module's program talks to (the
-  extension host's tests run `personad volc` against `volctest`); nothing else of `internal/modules`. Known violations would go into `testdata/module_imports_baseline.txt`, which only shrinks
+  stand-in, `internal/modules/<id>/<id>test`, a fake of the outside service the module's program talks to; nothing else of `internal/modules`. Known violations would go into `testdata/module_imports_baseline.txt`, which only shrinks
   (a stale line fails); it is empty.
 - **`TestModulesUseOnlyTheSPI`**: every file of a module, tests included, imports only the standard library, third-party
   packages, `modapi` and the other contract packages (pure, so nothing more comes with them), the leaf libraries, its
@@ -619,11 +610,10 @@ The daily briefing is a built-in module (#13430, decision 3; #13845). The schedu
 
 ### Volcengine speech
 
-`volc` (`server/internal/modules/volc`, #13431) is the Volcengine speech provider module, apart from voice (#13430
-section 2): the program `personad volc` and its stand-in service `volctest` (docs/extensions/volcengine-speech.md). The
-extension host keeps the extension's manifest, its meetings switch and its settings text (`internal/extmgr/volc_extension.go`),
-from what the module provides through `builtinext`; its catalog strings (`hub-volc_extension.*`, `volc-*`) stay in the
-hub's locales. `volc` is also the first id of `modapi.ExtensionModules` ("Modules from extensions" below): once the
+The [Volcengine speech extension](../extensions/volcengine-speech.md) owns its manifest, form, voices, models, status
+page and service client in `server/extensions/volc`. `server/cmd/volc` runs that same program independently. The host
+binds the standard speech provider's meeting switch to Recording settings. Only the setup offer (`hub-volc_extension.setup_*`)
+stays in the hub's catalogs. Voice remains a separate extension. `volc` is also the first id of `modapi.ExtensionModules` ("Modules from extensions" below): once the
 official market's `volc` package is installed (handed off from the built-in, or on a build without the module), that
 package decides `module.volc`, on while it is enabled with both `transcription/volc` and `speech/volc` on; until
 then the built-in module's flag stands as before.

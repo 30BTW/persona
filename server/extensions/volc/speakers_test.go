@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/modules/volc/volctest"
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/extensions/volc/volctest"
 )
 
 // speakerTimes shortens the waits of a job with speakers for a test (on top of fast).
@@ -27,20 +27,20 @@ func speakerTimes(t *testing.T) {
 }
 
 // speakerJob starts a replay job asking for speakers at at, sent at speed; the plugin and the ready frame.
-func speakerJob(t *testing.T, form Form, at, speed float64) (*manager, *Plugin, extwire.TranscriptionFrame) {
+func speakerJob(t *testing.T, form settingsForm, at, speed float64) (*manager, *Plugin, wire.TranscriptionFrame) {
 	t.Helper()
 	pl := testPlugin(t, form, "k")
 	m := dialJob(t, pl)
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "replay", Speed: speed, At: extwire.F(at), Speakers: true})
-	_, ready := m.until(extwire.TFReady)
+	m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "replay", Speed: speed, At: wire.F(at), Speakers: true})
+	_, ready := m.until(wire.TFReady)
 	return m, pl, ready
 }
 
 // finish ends the job: its frames up to done.
-func (m *manager) finish() []extwire.TranscriptionFrame {
+func (m *manager) finish() []wire.TranscriptionFrame {
 	m.t.Helper()
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFEnd})
-	got, _ := m.until(extwire.TFDone)
+	m.send(wire.TranscriptionFrame{Type: wire.TFEnd})
+	got, _ := m.until(wire.TFDone)
 	return got
 }
 
@@ -59,11 +59,11 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func windowsOf(fs []extwire.TranscriptionFrame) []extwire.TranscriptionFrame {
-	return slices.DeleteFunc(slices.Clone(fs), func(f extwire.TranscriptionFrame) bool { return f.Type != extwire.TFWindow })
+func windowsOf(fs []wire.TranscriptionFrame) []wire.TranscriptionFrame {
+	return slices.DeleteFunc(slices.Clone(fs), func(f wire.TranscriptionFrame) bool { return f.Type != wire.TFWindow })
 }
 
-func speakersOf(fs []extwire.TranscriptionFrame) []string {
+func speakersOf(fs []wire.TranscriptionFrame) []string {
 	var out []string
 	for _, f := range sentencesOf(fs) {
 		out = append(out, f.Speaker)
@@ -73,7 +73,7 @@ func speakersOf(fs []extwire.TranscriptionFrame) []string {
 
 // tiled: the windows cover from to to, each starting where the one before ended, and every sentence comes before
 // the window it starts in.
-func tiled(t *testing.T, got []extwire.TranscriptionFrame, from, to float64) {
+func tiled(t *testing.T, got []wire.TranscriptionFrame, from, to float64) {
 	t.Helper()
 	w := windowsOf(got)
 	if len(w) == 0 || !near(*w[0].From, from) || !near(*w[len(w)-1].To, to) {
@@ -85,16 +85,16 @@ func tiled(t *testing.T, got []extwire.TranscriptionFrame, from, to float64) {
 		}
 	}
 	for i, f := range got {
-		if f.Type != extwire.TFSentence {
+		if f.Type != wire.TFSentence {
 			continue
 		}
-		k := slices.IndexFunc(got[i:], func(f extwire.TranscriptionFrame) bool { return f.Type == extwire.TFWindow })
+		k := slices.IndexFunc(got[i:], func(f wire.TranscriptionFrame) bool { return f.Type == wire.TFWindow })
 		if k < 0 {
 			t.Errorf("sentence %s has no window after it", frameList(got[i:i+1]))
 			continue
 		}
 		if win := got[i+k]; *f.Start < *win.From-0.05 || *f.Start >= *win.To+0.05 {
-			t.Errorf("sentence %s goes out before window %s", frameList(got[i:i+1]), frameList([]extwire.TranscriptionFrame{win}))
+			t.Errorf("sentence %s goes out before window %s", frameList(got[i:i+1]), frameList([]wire.TranscriptionFrame{win}))
 		}
 	}
 }
@@ -104,7 +104,7 @@ func TestSpeakerJob(t *testing.T) {
 	replayWindow = 3 * time.Second // a window every 3 s of sentences
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.Voices = map[int]string{1: "0", 2: "1", 3: "0", 4: "1"} })
-	m, _, ready := speakerJob(t, Form{}, 10, 1000)
+	m, _, ready := speakerJob(t, settingsForm{}, 10, 1000)
 	if !slices.Equal(ready.Features, []string{"replay", "exact_times", "speakers"}) {
 		t.Errorf("ready %v", ready.Features)
 	}
@@ -138,7 +138,7 @@ func TestSpeakerJob(t *testing.T) {
 // Speakers need the job to ask and a 2.0 model; /info says which.
 func TestSpeakerJobNeedsTheModel(t *testing.T) {
 	speakerTimes(t)
-	info := func(form Form) []string {
+	info := func(form settingsForm) []string {
 		srv := httptest.NewServer(testPlugin(t, form, "k").Handler())
 		defer srv.Close()
 		res, err := http.Get(srv.URL + "/transcription/volc/info")
@@ -146,13 +146,13 @@ func TestSpeakerJobNeedsTheModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
-		var v extwire.TranscriptionInfo
+		var v wire.TranscriptionInfo
 		_ = json.NewDecoder(res.Body).Decode(&v)
 		return v.Features
 	}
-	old := Form{Advanced: Advanced{ASRModel: "volc.bigasr.sauc.duration"}}
-	if !slices.Contains(info(Form{}), "speakers") || slices.Contains(info(old), "speakers") {
-		t.Errorf("info: 2.0 %v, 1.0 %v", info(Form{}), info(old))
+	old := settingsForm{Advanced: advancedSettings{ASRModel: "volc.bigasr.sauc.duration"}}
+	if !slices.Contains(info(settingsForm{}), "speakers") || slices.Contains(info(old), "speakers") {
+		t.Errorf("info: 2.0 %v, 1.0 %v", info(settingsForm{}), info(old))
 	}
 	fv := fake(t)
 	m, _, ready := speakerJob(t, old, 0, 1000)
@@ -172,9 +172,9 @@ func TestSpeakerJobHole(t *testing.T) {
 	fv := fake(t)
 	// The service's 8 s without a packet, scaled to the speed: a session that waited out the hole would end.
 	fv.Set(func(s *volctest.Script) { s.Voices, s.PacketWait = map[int]string{1: "0", 2: "1"}, time.Second })
-	m, _, _ := speakerJob(t, Form{}, 0, 20)
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 20)
 	m.audio(volctest.PCM(line(1, 1.0, 0.6)))
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFSeek, At: extwire.F(60.0)})
+	m.send(wire.TranscriptionFrame{Type: wire.TFSeek, At: wire.F(60.0)})
 	m.audio(volctest.PCM(line(2, 1.0, 0.8)))
 	got := m.finish()
 	if fv.Count() != 1 || fv.Session(0).TimedOut {
@@ -202,7 +202,7 @@ func TestSpeakerJobDrop(t *testing.T) {
 		s.Voices = map[int]string{1: "0", 2: "1", 3: "0"}
 		s.DropN, s.DropAfter = 1, 12 // the first session's socket closes 2.4 s in: after sentence 1, during sentence 2
 	})
-	m, _, _ := speakerJob(t, Form{}, 0, 1000)
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 1000)
 	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.6), line(3, 1.0, 0.8)))
 	got := m.finish()
 	if want := []string{volctest.Sentence(1), volctest.Sentence(2), volctest.Sentence(3)}; !slices.Equal(texts(got), want) {
@@ -247,7 +247,7 @@ func TestSpeakerJobRefusals(t *testing.T) {
 				s.Voices = map[int]string{1: "0", 2: "1"}
 				s.RefuseRequest, s.RefuseMessage, s.RefuseOnly = test.code, test.msg, test.only
 			})
-			m, pl, _ := speakerJob(t, Form{}, 0, 1000)
+			m, pl, _ := speakerJob(t, settingsForm{}, 0, 1000)
 			m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.8)))
 			got := m.finish()
 			if !slices.Equal(texts(got), []string{volctest.Sentence(1), volctest.Sentence(2)}) {
@@ -272,7 +272,7 @@ func TestSpeakerJobDowngrades(t *testing.T) {
 	speakerTimes(t)
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.DropN, s.DropAfter = 2, 1 })
-	m, _, _ := speakerJob(t, Form{}, 0, 1000)
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 1000)
 	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.8)))
 	got := m.finish()
 	if !slices.Equal(texts(got), []string{volctest.Sentence(1), volctest.Sentence(2)}) || !slices.Equal(speakersOf(got), []string{"", ""}) {
@@ -290,9 +290,9 @@ func TestSpeakerJobKeepsLiveTextWhereItHeardNothing(t *testing.T) {
 	speakerTimes(t)
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.Voices = map[int]string{1: "0", 2: "1"} })
-	m, _, _ := speakerJob(t, Form{}, 0, 1000)
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFReference, From: extwire.F(5.0), To: extwire.F(35.0),
-		Text: extwire.F("live captions for a stretch the final pass heard nothing in")})
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 1000)
+	m.send(wire.TranscriptionFrame{Type: wire.TFReference, From: wire.F(5.0), To: wire.F(35.0),
+		Text: wire.F("live captions for a stretch the final pass heard nothing in")})
 	m.audio(volctest.PCM(line(1, 1.0, 40.0), line(2, 1.0, 1.0)))
 	got := m.finish()
 	tiled(t, got, 0, 43)
@@ -309,8 +309,8 @@ func TestSpeakerJobProbe(t *testing.T) {
 	speakerProbe = 2 * time.Second
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.Quiet = true })
-	m, _, _ := speakerJob(t, Form{}, 0, 1000)
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFReference, From: extwire.F(0.0), To: extwire.F(4.0), Text: extwire.F("what the live pass heard")})
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 1000)
+	m.send(wire.TranscriptionFrame{Type: wire.TFReference, From: wire.F(0.0), To: wire.F(4.0), Text: wire.F("what the live pass heard")})
 	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.6), line(3, 1.0, 0.8)))
 	eventually(t, "a second session", func() bool { return fv.Count() >= 2 })
 	got := m.finish()
@@ -330,14 +330,14 @@ func TestSpeakerJobRestartNotHeld(t *testing.T) {
 	speakerRing = 2 * time.Second
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.DropN, s.DropAfter = 1, 30 }) // 6 s in, long after sentence 1
-	m, _, _ := speakerJob(t, Form{}, 0, 1000)
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 1000)
 	m.audio(volctest.PCM(line(1, 1.0, 1.0)))
-	got, first := m.until(extwire.TFSentence)
+	got, first := m.until(wire.TFSentence)
 	m.audio(make([]byte, secToBytes(8)))
-	more, last := m.until(extwire.TFError)
+	more, last := m.until(wire.TFError)
 	got = append(append(got, first), more...)
-	if !last.Fatal || last.Code != extwire.TEUpstreamFailed {
-		t.Errorf("error %s", frameList([]extwire.TranscriptionFrame{last}))
+	if !last.Fatal || last.Code != wire.TEUpstreamFailed {
+		t.Errorf("error %s", frameList([]wire.TranscriptionFrame{last}))
 	}
 	if w := windowsOf(got); len(w) != 1 || !near(*w[0].To, 1) || len(sentencesOf(got)) != 1 {
 		t.Errorf("before the error: %s", frameList(got))
@@ -372,7 +372,7 @@ func TestSpeakerJobRecordedAnswers(t *testing.T) {
 			}
 			fv := fake(t)
 			fv.Set(func(s *volctest.Script) { s.Answers = fx.Answers })
-			m, _, _ := speakerJob(t, Form{}, 100, 1000)
+			m, _, _ := speakerJob(t, settingsForm{}, 100, 1000)
 			m.audio(make([]byte, secToBytes(8)))
 			got := m.finish()
 			s := sentencesOf(got)
@@ -422,7 +422,7 @@ func TestSpeakerJobStopsAnswering(t *testing.T) {
 	answerWait = 300 * time.Millisecond
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.Quiet = true }) // no answer before the last packet
-	m, _, _ := speakerJob(t, Form{}, 0, 1000)
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 1000)
 	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.8)))
 	eventually(t, "a session without speakers", func() bool {
 		return fv.Count() >= 3 && !fv.Session(fv.Count()-1).Request.Request.EnableSpeakerInfo
@@ -442,8 +442,8 @@ func TestSpeakerJobProbeAfterEnd(t *testing.T) {
 	answerWait = time.Minute
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.Quiet = true })
-	m, _, _ := speakerJob(t, Form{}, 0, 4)
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFReference, From: extwire.F(0.0), To: extwire.F(5.0), Text: extwire.F("what the live pass heard")})
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 4)
+	m.send(wire.TranscriptionFrame{Type: wire.TFReference, From: wire.F(0.0), To: wire.F(5.0), Text: wire.F("what the live pass heard")})
 	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.6), line(3, 1.0, 0.8)))
 	got := m.finish()
 	if !slices.Equal(texts(got), []string{volctest.Sentence(1), volctest.Sentence(2), volctest.Sentence(3)}) || speakersOf(got)[0] != "" {
@@ -463,7 +463,7 @@ func TestSpeakerJobStopsAnsweringAfterEnd(t *testing.T) {
 	speakerProbe = time.Hour
 	fv := fake(t)
 	fv.Set(func(s *volctest.Script) { s.Quiet = true })
-	m, _, _ := speakerJob(t, Form{}, 0, 4)
+	m, _, _ := speakerJob(t, settingsForm{}, 0, 4)
 	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 1.0, 0.6), line(3, 1.0, 0.8)))
 	got := m.finish()
 	if !slices.Equal(texts(got), []string{volctest.Sentence(1), volctest.Sentence(2), volctest.Sentence(3)}) || speakersOf(got)[0] != "" {
@@ -493,10 +493,10 @@ func TestSpeakerJobFallbackAcrossHole(t *testing.T) {
 			answerWait = time.Minute
 			fv := fake(t)
 			fv.Set(func(s *volctest.Script) { s.Quiet = true })
-			m, _, _ := speakerJob(t, Form{}, 0, tc.speed)
-			m.send(extwire.TranscriptionFrame{Type: extwire.TFReference, From: extwire.F(0.0), To: extwire.F(62.0), Text: extwire.F("what the live pass heard")})
+			m, _, _ := speakerJob(t, settingsForm{}, 0, tc.speed)
+			m.send(wire.TranscriptionFrame{Type: wire.TFReference, From: wire.F(0.0), To: wire.F(62.0), Text: wire.F("what the live pass heard")})
 			m.audio(volctest.PCM(line(1, 1.0, tc.firstTail)))
-			m.send(extwire.TranscriptionFrame{Type: extwire.TFSeek, At: extwire.F(60.1)})
+			m.send(wire.TranscriptionFrame{Type: wire.TFSeek, At: wire.F(60.1)})
 			m.audio(volctest.PCM(line(2, 1.0, 0.8)))
 			eventually(t, "a non-speaker fallback session", func() bool {
 				return fv.Count() >= 2 && !fv.Session(fv.Count()-1).Request.Request.EnableSpeakerInfo
@@ -504,8 +504,8 @@ func TestSpeakerJobFallbackAcrossHole(t *testing.T) {
 			got := m.finish()
 
 			for _, f := range got {
-				if f.Type == extwire.TFWarning && f.Code == extwire.TWBehind {
-					t.Errorf("unexpected behind warning for seek hole: %s", frameList([]extwire.TranscriptionFrame{f}))
+				if f.Type == wire.TFWarning && f.Code == wire.TWBehind {
+					t.Errorf("unexpected behind warning for seek hole: %s", frameList([]wire.TranscriptionFrame{f}))
 				}
 			}
 			s := sentencesOf(got)

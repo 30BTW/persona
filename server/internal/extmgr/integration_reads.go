@@ -156,8 +156,12 @@ func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Ex
 			return assistantwire.IntegrationModuleProvider{Module: "imessage"}
 		case row.ID == iphoneExtensionID:
 			return assistantwire.IntegrationModuleProvider{Module: "phone-extra"}
-		case isVolc(h.modules(), p):
-			return assistantwire.IntegrationModuleProvider{Module: "volc"}
+		case row.UsesPublicRuntime():
+			for _, module := range modapi.ExtensionModules() {
+				if string(module.ID) == row.ID {
+					return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(module.ID)}
+				}
+			}
 		}
 	case extension.SourceHubJSON:
 		if row.ID == h.extensions.voiceConfigID {

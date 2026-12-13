@@ -521,15 +521,19 @@ func entrySecretAddressError(p *Extension, name string) error {
 
 // SetSecret keeps one of a plugin's declared secrets, sealed. The value never goes to a log or back to anyone.
 func (r *Registry) SetSecret(ctx context.Context, id, name, value, actor string) error {
+	return r.setPlainSecret(ctx, id, name, value, actor, nil)
+}
+
+func (r *Registry) setPlainSecret(ctx context.Context, id, name, value, actor string, expected *Extension) error {
 	if strings.HasPrefix(value, refMarker) {
 		return i18n.Err("extension-status.secret_size", i18n.Args{"max": SecretMost >> 10}) // never typed: refused like an empty one
 	}
-	return r.setSecret(ctx, id, name, value, actor, map[string]any{"name": name})
+	return r.setSecret(ctx, id, name, value, actor, map[string]any{"name": name}, expected)
 }
 
 // setSecret keeps value (or a SealedReference) as secret name, checked first, audited with detail.
-func (r *Registry) setSecret(ctx context.Context, id, name, value, actor string, detail map[string]any) error {
-	checked, err := r.checkSettings(ctx, id, nil, name, value)
+func (r *Registry) setSecret(ctx context.Context, id, name, value, actor string, detail map[string]any, expected *Extension) error {
+	checked, err := r.checkSettings(ctx, id, expected, name, value)
 	if err != nil {
 		return err
 	}
@@ -794,11 +798,11 @@ type settingsChecked struct {
 	provider *Extension
 }
 
-// checkSettings has extension id check its settings as a change would leave them (SettingsCheck): config replaced
-// by next (nil: kept), or secret name set to value (name ""). Only for one that declares settings_check, and only with
-// values that pass the schema and the secret's rules first (those errors are the registry's own, later).
-func (r *Registry) checkSettings(ctx context.Context, id string, next json.RawMessage, name, value string) (*settingsChecked, error) {
+func (r *Registry) checkSettings(ctx context.Context, id string, expected *Extension, name, value string) (*settingsChecked, error) {
 	p := r.Snapshot(id)
+	if expected != nil && (p == nil || !p.sameProvider(expected) || !p.SpeechAllowed()) {
+		return nil, ErrSettingsMoved
+	}
 	if p == nil {
 		return nil, nil
 	}
@@ -806,13 +810,6 @@ func (r *Registry) checkSettings(ctx context.Context, id string, next json.RawMe
 	checked := &settingsChecked{config: now, manifest: slices.Clone(p.Record.Manifest), provider: p}
 	if !p.Manifest.SettingsCheck || r.SettingsCheck == nil {
 		return checked, nil
-	}
-	config := now
-	if next != nil {
-		if p.Schema.Check(next) != nil {
-			return nil, nil
-		}
-		config = p.Schema.Effective(next)
 	}
 	if name != "" && (r.secretSpec(p, name) != nil || value == "" || len(value) > SecretMost) {
 		return nil, nil
@@ -832,7 +829,7 @@ func (r *Registry) checkSettings(ctx context.Context, id string, next json.RawMe
 	if name != "" {
 		secrets[name] = value
 	}
-	if err := r.SettingsCheck(ctx, p, config, secrets); err != nil {
+	if err := r.SettingsCheck(ctx, p, now, secrets); err != nil {
 		return nil, err
 	}
 	return checked, nil

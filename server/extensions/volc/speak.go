@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // Reading a text aloud (the `speech` point, docs/extensions/extensions.md "Speech"): POST /speech/{cid}/speak takes the
@@ -28,13 +30,6 @@ const (
 
 // speakMost bounds one read-aloud (a variable: tests shorten it).
 var speakMost = 150 * time.Second
-
-// SpeechInfo is GET /speech/{cid}/info.
-type SpeechInfo struct {
-	Protocol int    `json:"protocol"`
-	Rate     int    `json:"rate"`
-	Setup    string `json:"setup,omitempty"`
-}
 
 // SpeechProtocol is the speech point's version.
 const SpeechProtocol = 1
@@ -53,7 +48,7 @@ func (pl *Plugin) serveSpeechInfo(w http.ResponseWriter, r *http.Request) {
 	if !pl.speechCaller(w, r) {
 		return
 	}
-	info := SpeechInfo{Protocol: SpeechProtocol, Rate: ttsRate}
+	info := wire.SpeechInfo{Protocol: SpeechProtocol, Rate: ttsRate}
 	switch {
 	case !pl.cred.set():
 		info.Setup = setupKey
@@ -72,11 +67,7 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 	if !pl.speechCaller(w, r) {
 		return
 	}
-	var req struct {
-		Text  string `json:"text"`
-		Voice string `json:"voice"`
-		Lang  string `json:"lang"`
-	}
+	var req wire.SpeechSpeakParams
 	if body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10)); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

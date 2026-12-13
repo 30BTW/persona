@@ -1,9 +1,11 @@
+//persona:layer library
 package volc
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -14,8 +16,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // The built-in Volcengine speech extension, `personad volc` (docs/extensions/volcengine-speech.md): the owner's
@@ -34,7 +34,7 @@ const (
 // advanced settings have an App ID.
 const SecretKey = "key"
 
-// The models and voices the form offers (extmgr's volcConfig), the defaults first.
+// The models and voices the form offers, the defaults first.
 var (
 	// ASRModels are the recognition models by the service's resource id: 2.0 billed by the hour, 2.0 by concurrent
 	// sessions, then 1.0 the same two ways.
@@ -44,31 +44,24 @@ var (
 		"zh_male_taocheng_uranus_bigtts", "zh_female_qingxinnvsheng_uranus_bigtts", "zh_female_shuangkuaisisi_uranus_bigtts"}
 )
 
-// EnvService names a stand-in of the service (http://host:port) the program reaches in place of Volcengine's:
-// volctest in the manager's tests, or a mock for a local run. The hub never sets it.
-const EnvService = "PERSONA_VOLC_SERVICE"
-
-// Form is the extension's settings as the hub saves them.
-type Form struct {
-	// Meetings: meetings transcribe with this extension. The manager keeps it as the assistant's choice says
-	// (extmgr volc_extension.go); the program does not read it.
-	Meetings bool `json:"meetings"`
+// settingsForm is the extension's settings as the hub saves them.
+type settingsForm struct {
 	// ReadAnswers: meeting answers are read aloud with this extension (on unless turned off).
-	ReadAnswers *bool    `json:"read_answers"`
-	Voice       string   `json:"voice"`
-	Advanced    Advanced `json:"advanced"`
+	ReadAnswers *bool            `json:"read_answers"`
+	Voice       string           `json:"voice"`
+	Advanced    advancedSettings `json:"advanced"`
 }
 
-// Advanced are the settings most owners never change.
-type Advanced struct {
+// advancedSettings are the settings most owners never change.
+type advancedSettings struct {
 	ASRModel string `json:"asr_model"`
 	VoiceID  string `json:"voice_id"` // any voice id, in place of Voice
 	AppID    string `json:"app_id"`   // the old console's App ID: the key is then its Access Token
 }
 
-func (f Form) readAnswers() bool { return f.ReadAnswers == nil || *f.ReadAnswers }
+func (f settingsForm) readAnswers() bool { return f.ReadAnswers == nil || *f.ReadAnswers }
 
-func (f Form) voice() string {
+func (f settingsForm) voice() string {
 	if v := strings.TrimSpace(f.Advanced.VoiceID); v != "" {
 		return v
 	}
@@ -78,20 +71,20 @@ func (f Form) voice() string {
 	return Voices[0]
 }
 
-func (f Form) asrModel() string {
+func (f settingsForm) asrModel() string {
 	if slices.Contains(ASRModels, f.Advanced.ASRModel) {
 		return f.Advanced.ASRModel
 	}
 	return ASRModels[0]
 }
 
-func (f Form) cred(key string) credentials {
+func (f settingsForm) cred(key string) credentials {
 	return credentials{key: strings.TrimSpace(key), appID: strings.TrimSpace(f.Advanced.AppID)}
 }
 
-// ParseForm reads the settings (absent fields at their defaults).
-func ParseForm(raw json.RawMessage) Form {
-	var f Form
+// parseForm reads the settings (absent fields at their defaults).
+func parseForm(raw json.RawMessage) settingsForm {
+	var f settingsForm
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &f)
 	}
@@ -100,9 +93,9 @@ func ParseForm(raw json.RawMessage) Form {
 
 // Plugin is one run of the extension: its settings and key (fixed for the run: the hub restarts it on a change).
 type Plugin struct {
-	form    Form
+	form    settingsForm
 	cred    credentials
-	lang    i18n.Lang
+	lang    string
 	logger  *log.Logger
 	client  *http.Client
 	asrBase string
@@ -115,12 +108,9 @@ type Plugin struct {
 	tests  atomic.Int64
 }
 
-// New is a run with form and key, speaking lang to the owner.
-func New(form Form, key string, lang i18n.Lang, logger *log.Logger) *Plugin {
-	if logger == nil {
-		logger = log.New(os.Stderr, "", 0)
-	}
-	return &Plugin{form: form, cred: form.cred(key), lang: lang.Or(i18n.Default), logger: logger, client: &http.Client{},
+// newPlugin is a run with form and key, speaking lang to the owner.
+func newPlugin(form settingsForm, key string, lang string, logger *log.Logger) *Plugin {
+	return &Plugin{form: form, cred: form.cred(key), lang: language(lang, "zh-Hans"), logger: logger, client: &http.Client{},
 		asrBase: asrBase, ttsURL: ttsURL}
 }
 
@@ -146,10 +136,10 @@ func (pl *Plugin) Handler() http.Handler {
 
 // roleHeaderValues returns all values sent for X-Persona-Role, including any non-canonical map keys.
 func roleHeaderValues(h http.Header) []string {
-	roles := h.Values(extwire.HeaderRole)
+	roles := h.Values(wire.HeaderRole)
 	var merged []string
 	for k, vals := range h {
-		if k == extwire.HeaderRole || !strings.EqualFold(k, extwire.HeaderRole) {
+		if k == wire.HeaderRole || !strings.EqualFold(k, wire.HeaderRole) {
 			continue
 		}
 		if merged == nil {
@@ -183,50 +173,33 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// requestLang is the language a request's caller reads, else the hub's.
-func (pl *Plugin) requestLang(r *http.Request) i18n.Lang {
-	if l := i18n.Resolve(r.Header.Get(extwire.HeaderLang)); l != "" {
-		return l
-	}
-	return pl.lang
-}
-
-// Run is `personad volc`: the program the hub starts, speaking the extension protocol on stdin / stdout and serving
-// its contributions on the hub's socket. version is the build's: the hub started this same executable and registered
-// the built-in under its version, which the program says back at initialize.
-func Run(ctx context.Context, version string) error {
-	if ext.Env().Socket == "" {
-		return errors.New("PERSONA_EXTENSION_SOCKET is not set: this runs under the Persona hub as its built-in Volcengine speech extension (docs/extensions/volcengine-speech.md)")
-	}
-	logger := log.New(os.Stderr, "", 0)
-	if base := strings.TrimRight(os.Getenv(EnvService), "/"); base != "" { // a stand-in of the service (tests, a mock hub)
-		asrBase = "ws" + strings.TrimPrefix(base, "http") + "/api/v3/sauc/"
-		ttsURL = base + "/api/v3/tts/unidirectional"
-		logger.Printf("the service is %s", base)
-	}
-	pl := New(Form{}, "", i18n.Default, logger)
-	ext.Main(ext.Program{
-		ID: ExtensionID, Version: version,
+func Program() ext.Program {
+	pl := newPlugin(settingsForm{}, "", "zh-Hans", log.New(io.Discard, "", 0))
+	return ext.Program{
+		ID: ExtensionID, Version: "1.0.0", Manifest: Manifest,
 		Init: func(ctx context.Context, init *ext.Init, hub *ext.Hub) (map[string]any, error) {
-			pl.form = ParseForm(init.InitializeParams.Config)
+			pl.form = parseForm(init.InitializeParams.Config)
 			pl.cred = pl.form.cred(init.InitializeParams.Secrets[SecretKey])
-			if l := i18n.Resolve(init.InitializeParams.Hub.Locale); l != "" {
-				pl.lang = l
-			}
+			pl.lang = language(init.Hub.Locale, pl.lang)
 			pl.active = init.InitializeParams.Active
 			pl.board.load(ext.Env().Data, fingerprint(pl.cred, pl.form))
-			switch {
-			case !pl.cred.set():
-				logger.Printf("no key yet: nothing transcribes or reads aloud until one is saved")
-			default:
-				logger.Printf("ready: recognition %s, voice %s, reading answers %v", pl.form.asrModel(), pl.form.voice(), pl.form.readAnswers())
-			}
 			return nil, nil
 		},
 		Namespaces: map[string]ext.Handler{"settings": pl.settings},
 		UI:         map[string]ext.Page{StatusPage: {Render: pl.renderStatus, Action: pl.statusAction}},
 		HTTP:       pl.Handler(),
-	})
+	}
+}
+
+func Run(_ context.Context, _ string) error {
+	if len(os.Args) > 1 && os.Args[1] == "manifest" {
+		_, err := os.Stdout.Write(Manifest)
+		return err
+	}
+	if ext.Env().Socket == "" {
+		return errors.New("missing extension HTTP socket")
+	}
+	ext.Main(Program())
 	return nil
 }
 
@@ -241,7 +214,7 @@ func (pl *Plugin) settings(ctx context.Context, method string, raw json.RawMessa
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkMost)
 	defer cancel()
-	return pl.checkSettings(ctx, ParseForm(p.Config), p.Secrets[SecretKey], ext.SettingsCheckClient(p)), nil
+	return pl.checkSettings(ctx, parseForm(p.Config), p.Secrets[SecretKey], ext.SettingsCheckClient(p)), nil
 }
 
 // since is how long ago t was, rounded for a log line.

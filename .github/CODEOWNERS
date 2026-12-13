@@ -55,6 +55,7 @@
 /server/ @chyroc @szupzj18
 /server/extensions/
 /server/cmd/second-opinion/
+/server/cmd/volc/
 /server/cmd/weekly-review/
 /server/internal/lark/
 /server/internal/orcart/
@@ -75,7 +76,6 @@
 /server/internal/modules/screen-share/
 /server/internal/modules/task-workspace/
 /server/internal/modules/voice/
-/server/internal/modules/volc/
 /server/internal/modules/web-publishing/
 /server/internal/node/orcahost/
 /server/scripts/transcribelive/

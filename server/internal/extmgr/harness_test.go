@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -34,6 +35,17 @@ import (
 
 // newTestManager is a Manager on a short temporary data directory with a fake hub.
 func newTestManager(t *testing.T) *Manager {
+	t.Helper()
+	off := modapi.OptInModules()
+	for _, program := range builtinext.StandardExtensions(moduleswitch.Set{}) {
+		if program.EnabledByDefault {
+			off = append(off, program.Module)
+		}
+	}
+	return newTestManagerWithModules(t, moduleswitch.Off(off...))
+}
+
+func newTestManagerWithModules(t *testing.T, modules moduleswitch.Set) *Manager {
 	t.Helper()
 	dir := shortTempDir(t)
 	cfg := &Config{Listen: ":18660", Token: "test-master-token-" + randomHex(4), PublicURL: "http://hub.example:18660", dir: dir}
@@ -53,8 +65,7 @@ func newTestManager(t *testing.T) *Manager {
 		over = true
 		logMu.Unlock()
 	})
-	// Like startup with an untouched modules setting, the fixture keeps opt-ins off.
-	h := New(Options{Dir: dir, Config: cfg, Hub: th, Logf: logf, Modules: moduleswitch.Off(modapi.OptInModules()...)})
+	h := New(Options{Dir: dir, Config: cfg, Hub: th, Logf: logf, Modules: modules})
 	h.logger = log.New(io.Discard, "", 0)
 	h.version = "test"
 	th.h = h

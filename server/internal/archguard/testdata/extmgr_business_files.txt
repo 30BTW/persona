@@ -23,4 +23,3 @@ larksync_host.go
 mail_connector.go
 voice_extension.go
 voice_standin.go
-volc_extension.go

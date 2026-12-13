@@ -138,8 +138,6 @@ internal/modules/screen-share/screenlink
 internal/modules/screen-share/vncbench
 internal/modules/voice
 internal/modules/voice/voicetest
-internal/modules/volc
-internal/modules/volc/volctest
 internal/moduleswitch
 internal/moduleswitch/switchtest
 internal/netaddr

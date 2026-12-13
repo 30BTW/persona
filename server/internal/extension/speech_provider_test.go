@@ -2,6 +2,7 @@ package extension
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -81,9 +82,22 @@ func TestSpeechProviderLiveGrant(t *testing.T) {
 	if err := registry.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.SetSecret(ctx, "reader", "token", "test-credential", "test"); err != nil {
+	offer := registry.SnapshotExact("reader")
+	if err := registry.SetSpeechCredential(ctx, offer, "test-credential", "test"); err != nil {
 		t.Fatal(err)
 	}
+	replacement := *manifest
+	replacement.SettingsCheck = true
+	registry.extensions["reader"].Full = &replacement
+	registry.extensions["reader"].Manifest = &replacement
+	registry.SettingsCheck = func(context.Context, *Extension, json.RawMessage, map[string]string) error {
+		t.Fatal("a replacement received the previous provider's pending credential")
+		return nil
+	}
+	if err := registry.SetSpeechCredential(ctx, offer, "candidate", "test"); !errors.Is(err, ErrSettingsMoved) {
+		t.Fatal("setup followed an ID across provider replacement")
+	}
+	registry.SettingsCheck = nil
 	if values, err := registry.Secrets(ctx, "reader"); err != nil || values["token"] != "test-credential" {
 		t.Fatalf("approved standard installation: %v", err)
 	}

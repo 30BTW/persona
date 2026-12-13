@@ -8,10 +8,10 @@ before.
 Who it serves: everyday owners who already pay for, or want, a Chinese-first speech service. The form shows one key, a voice and two
 switches; models, voice ids and the old console's App ID are under **Advanced**.
 
-Code: `server/internal/modules/volc` (the program), `server/internal/extmgr/volc_extension.go` (the manifest, the switch), the assistant's
-`meeting_transcription_choice.go`; the stand-in service for tests is `server/internal/modules/volc/volctest`. The program
-is the `volc` module (docs/architecture/core-and-modules.md "Volcengine speech"): a build with `persona_without_volc` or
-`persona_core_only` has neither `personad volc` nor the extension.
+Code: `server/extensions/volc` owns the manifest, translations, program and `volctest` stand-in. The host binds the
+standard speech declaration to the assistant's `meeting_transcription_choice.go`. The default-on `volc` module switch
+controls availability, not the owner's decision to enable the extension. A build with `persona_without_volc` or
+`persona_core_only` has no built-in program. It can still run a separately installed package.
 
 ## Setting it up
 
@@ -33,8 +33,14 @@ ID `volc` keeps its place. Hosts with the built-in provider can preview a signed
 the official marketplace and roll back to the built-in after the first upgrade. See
 `docs/extensions/extensions.md`, “Moving a built-in provider to the official marketplace”.
 The built-in program is `personad volc` (and `persona-manager volc`), speaking the extension protocol (RPC on stdin / stdout, the
-Go SDK's `ext.Main`) and serving HTTP on its socket. It says the build's version at `initialize`: the hub registered the built-in under
-that version and runs the same executable.
+Go SDK's `ext.Main`) and serving HTTP on its socket. The standalone program (`server/cmd/volc`) uses the same
+manifest and version. From `server`, build it with `GOWORK=off GOPROXY=off go build -o <package>/volc ./cmd/volc`,
+run `<package>/volc manifest > <package>/persona-extension.json`, and copy `extensions/volc/locales/*.json` into `<package>/l10n/`.
+
+An older installation keeps its settings and sealed key. Its network permission does not grant `speech.provide`:
+the owner must approve the new scope before the sandboxed program can receive the credential. The official handoff
+and rollback preserve that installation. Disabling it keeps the key but stops speech. Uninstalling a successor revokes
+the key and leaves the built-in switched off, even after a restart, whether the owner keeps or deletes the data.
 
 | Contribution | Id | What |
 | --- | --- | --- |
@@ -42,9 +48,9 @@ that version and runs the same executable.
 | `speech` | `volc` | Meeting answers read aloud ("Synthesis") |
 | `ui` (`extension_page`) | `status` | **Connection and Test**: each service's last outcome and **Test Connection** ("Connection test") |
 
-The manifest is written in English with its translations (`volcTranslations`: name, description, the form, the key, the page's title).
+The manifest is written in English with its translations (`locales`: name, description, the form, the key, the page's title).
 It lists the one host the program reaches, `openspeech.bytedance.com`, under its network permissions. The key is a secret shown by
-its last four characters, sealed on the hub (`plugin_secrets`) and handed to the program in `initialize` only.
+its last four characters, sealed on the hub (`plugin_secrets`) and delivered privately in `initialize` or `settings.check`.
 
 ### The form
 
@@ -62,16 +68,16 @@ its last four characters, sealed on the hub (`plugin_secrets`) and handed to the
 
 The new console's API Key goes as `X-Api-Key` to both services. With an App ID (the old console), recognition gets `X-Api-App-Key` and
 synthesis `X-Api-App-Id` (the two services name it differently), each with `X-Api-Access-Key`. Every request carries a fresh
-`X-Api-Request-Id` (recognition also `X-Api-Connect-Id`); the service's `X-Tt-Logid` goes to the log, for its support.
+`X-Api-Request-Id` (recognition also `X-Api-Connect-Id`). The service's diagnostic headers are not sent to the UI.
 
 ## One switch
 
 **Use for Meeting Transcription** is the assistant's meeting transcription choice, shown and set from the extension's settings, so the
 owner turns everything on in one place and the switch can never disagree with Recording settings:
 
-- The details show it as the choice is: on while `meeting_transcription_extension` is `volc/volc` (`volcDetail`, asking the assistant
+- The details show it as the choice is: on while `meeting_transcription_extension` is `volc/volc` (the host asks the assistant
   over `meeting.transcription_choice`).
-- Saving the settings takes it out before they are stored (`volcConfigDraft`). When it differs from the choice: on makes `volc/volc`
+- The host applies the switch separately after a successful save. When it differs from the choice: on makes `volc/volc`
   the choice (pinned to the installation, as `PUT /api/v1/assistant` does) and new meetings default to **On the hub**
   (`meeting_transcription_default: hub`); off returns a choice of `volc/volc` to the built-in one (`""`) and new meetings to the phone,
   and leaves any other choice alone. A save that changes only the switch stores nothing and restarts nothing.
@@ -98,7 +104,7 @@ steps and one button. The hub decides it (`server/internal/extmgr/speech_setup.g
   nothing in a build without it.
 - The button posts `POST /api/v1/extensions/-/speech-setup/meetings` `{key?}`, which turns the extension on when it is off, waits for
   the program to run (at most 30 s), saves the key with the same check as Settings (a refused key is not saved: `check_failed` with
-  what to do), and turns on **Use for Meeting Transcription** ("One switch"), then answers `SpeechSetup` again (after waiting at most
+  a localized message), and turns on **Use for Meeting Transcription** ("One switch"), then answers `SpeechSetup` again (after waiting at most
   5 s for the assistant to find the hub ready). Saving the key from the meeting's steps means using it for meetings, so the steps
   and the note say so instead of a second confirmation; the switch in the extension's settings turns it off again.
 - `calls.offer`, only while no voice extension can take a call and the built-in voice extension is in this build: the same steps
@@ -118,9 +124,9 @@ steps and one button. The hub decides it (`server/internal/extmgr/speech_setup.g
   that calls the silence empty audio (`45000002`) has answered. Recognition must work; synthesis too while **Read Answers Aloud** is on.
   What the run in effect already did well is not tried again: another voice tries synthesis only; the switches alone try nothing.
 - **Test Connection** on the extension's page tries the saved settings, at most once in 10 seconds, and answers in a toast.
-- A refusal says what to do next, in the owner's language (`volc-check.why_*`): the key refused (copy one again from **API Key管理**),
+- The status page explains a failure in the owner's language (`locales/messages`, `why_*`): the key refused (copy one again from **API Key管理**),
   a model not turned on (turn **<model>** on under **开通管理**, the console's own name for it), a voice not allowed, the quota used
-  up or the concurrent sessions taken (**我的资源**), no network from the hub machine. The hub takes every secret out of the words.
+  up or the concurrent sessions taken (**我的资源**), no network from the hub machine. The host replaces rejected settings checks with a generic localized error and discards provider logs.
 - The page shows each service's last outcome, from a test or from real use (a job's first session, a read-aloud), with the time to the
   first answer. Outcomes are kept in the extension's data directory (`status.json`) for the settings they were for (a fingerprint of the
   key, the App ID, the model and the voice), so the check that saved a key is on the page once the extension restarts with it.
@@ -176,9 +182,8 @@ language it was said in, as the contract wants).
   on to the phone, which says why and what to do). The service documents few of its refusals, so its words
   are read too (`classify`: "not granted" is a model not turned on, "quota" and "concurrency" busy); in recognition a refusal that
   names a speaker is about telling speakers apart, never a voice (`classifyASR`).
-- **The log**: `transcription <n>:` lines for the job (its mode, language tag, glossary and hotword counts, model, speakers), each
-  session (why, where, the service's logid), each drop, hole and window, and the end with its counts and whether it had speakers (or
-  why not). Never a sentence, a caption, a speaker id or a glossary term.
+- **Diagnostics**: only verbose tests capture job and session diagnostics. Both packaged and built-in programs discard them
+  so that a service error cannot echo credentials into logs.
 
 ### Speakers
 
@@ -219,8 +224,7 @@ with `setup: "key"` before a key and `"off"` while **Read Answers Aloud** is off
 settings' voice with the service's one-way HTTP endpoint (`https://openspeech.bytedance.com/api/v3/tts/unidirectional`, `pcm` at 24
 kHz): lines of JSON, each with a piece of base64 audio, ended by code `20000000`; streamed to the caller as they come. A text longer
 than 300 characters goes in pieces cut at sentence ends (the endpoint documents no limit; its older one takes 1024 bytes). The resource
-follows the voice: `seed-tts-2.0` for the 2.0 voices (`*_uranus_*`), `seed-tts-1.0` for any other. The log line per text has the voice,
-its length, the outcome, the bytes and the time to the first audio, never the text.
+follows the voice: `seed-tts-2.0` for the 2.0 voices (`*_uranus_*`), `seed-tts-1.0` for any other.
 
 The iPhone's use of it (a meeting answer said in this voice before the voice extension's or its own) comes with the app's part of #8712.
 
@@ -228,7 +232,7 @@ The iPhone's use of it (a meeting answer said in this voice before the voice ext
 
 #1229 is Volcengine's full-duplex realtime dialogue (Seeduplex) as an upstream of the voice extension: calls and meeting calls.
 The new console's one key covers recognition, synthesis and Seeduplex, so the voice extension takes the key saved here: while this
-extension is on with a new-console key, the manager hands it to the built-in voice extension as the `volc` upstream
+built-in or its verified official successor is enabled with the speech grant and a new-console key, the manager hands it to the built-in voice extension as the `volc` upstream
 (`PERSONA_VOICE_VOLC_CONFIG`, [voice.md](../assistant/voice.md) "5.11 Volcengine upstream"), and a call connects with nothing else set
 up. An old console's App ID gives no upstream (its Access Token is not a realtime key). Saving another key, switching this extension
 off or on, or setting an App ID restarts the voice extension with what it now has. This extension itself still does one-way speech only.
@@ -245,7 +249,7 @@ off or on, or setting an App ID restarts the voice extension with what it now ha
 
 ## Tests
 
-- `server/internal/modules/volc`: the client against `volctest`, a stand-in written from the service's documentation independently of the
+- `server/extensions/volc`: the client against `volctest`, a stand-in written from the service's documentation independently of the
   client (its own framing): live jobs (captions, sentences and their recording times, flush, end, usage, the request and its hotwords),
   a dropped session replaced without a sentence said twice or out of order, a hole, a pause, refusals (`upstream_forbidden`,
   `no_upstream`), replay windows (kept ones; a failing window as a gap in an extension's job, a service that goes down, a final pass
@@ -257,7 +261,7 @@ off or on, or setting an App ID restarts the voice extension with what it now ha
   point no longer held; and results recorded in the shape the service documents (`testdata/speakers`: only new sentences, every
   sentence again, ids as numbers and one missing).
 - `server/internal/extmgr` `TestVolcSetup`, `TestVolcMeetingsSwitch`: the hub runs the real program (the test binary as `volc`) against
-  the stand-in (`PERSONA_VOLC_SERVICE`): off until turned on, needs setup without a key, a refused key not saved, a key checked, sealed
+  the stand-in over a test-only Unix socket: off until turned on, needs setup without a key, a refused key not saved, a key checked, sealed
   and handed over, the transcription's `/info`, speech through the apps' forward, the page's title in the request's language, the switch
   and the assistant's choice.
 - `server/internal/assistant` `TestMeetingTranscriptionChoice`.
@@ -265,5 +269,7 @@ off or on, or setting an App ID restarts the voice extension with what it now ha
   extension and the choice change, in the request's language; the button's route (no key, a refused key, a key, turning it on
   for meetings); both routes refused to extension tokens; `server/internal/extwire`
   `TestSpeechSetupRoundTrip`: the fixtures.
+- `TestVolcLegacyConsentAndLifecyclePostgres` exercises approval, disable, official handoff and both uninstall choices
+  across restarts. `TestVolcBuiltinMarketHandoff` checks the signed package, stable recording pin and rollback.
 - Nothing here calls the real service. A real check (latency, errors, which contribution transcribed) is done on a device once the owner
   has saved a key.

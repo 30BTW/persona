@@ -7,7 +7,7 @@
 // it in the init of the module's file, under the module's build constraint. With the module left out of the build
 // nothing is provided: the subcommand is unknown and the extension host registers no such extension, exactly as
 // before the extension existed. Switched off in the `modules` setting (moduleswitch), the extension host gets nothing
-// either (VolcSpeech, VoiceExtension), so it registers and starts no such extension; the program stays a subcommand
+// either (StandardExtensions, VoiceExtension), so it registers and starts no such extension; the program stays a subcommand
 // of the binary, which only a build without the module removes, and nothing in the manager runs it.
 //
 // Everything is provided while the program initializes, before main runs, and only read afterwards.
@@ -77,26 +77,6 @@ func ProgramUsage(command string) string {
 	}
 	return b.String()
 }
-
-// Volc is what the extension host shows of the built-in Volcengine speech extension (internal/modules/volc,
-// docs/extensions/volcengine-speech.md): its ids and the choices of its settings form.
-type Volc struct {
-	// ExtensionID is the extension's id; TranscriptionContribution and SpeechContribution its contributions' ids.
-	ExtensionID, TranscriptionContribution, SpeechContribution string
-	// StatusPage is its page's id, SecretKey the name of its key's secret.
-	StatusPage, SecretKey string
-	// Voices and ASRModels are the form's choices, the default first.
-	Voices, ASRModels []string
-}
-
-var volc = moduleswitch.NewPort[Volc]("builtinext.ProvideVolc")
-
-// ProvideVolc provides the Volcengine speech extension under its module's id (init only).
-func ProvideVolc(module string, v Volc) { volc.Provide(module, v) }
-
-// VolcSpeech is the Volcengine speech extension, if its module is in this build and s has it on (the `modules`
-// setting the manager started with): switched off, the extension host registers no such extension.
-func VolcSpeech(s moduleswitch.Set) (Volc, bool) { return volc.Get(s) }
 
 // Voice is what the extension host needs of the built-in voice extension (internal/modules/voice, `personad voice`,
 // docs/assistant/voice.md): the id of its transcription contribution, the meeting transcription a hub without a

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // credentials are what the speech service is called with: the new console's API Key (X-Api-Key), or with appID the
@@ -100,13 +100,13 @@ func kindOf(err error) string {
 func transcriptionCode(err error) string {
 	switch kindOf(err) {
 	case failForbidden, failNotEnabled, failVoice:
-		return extwire.TEUpstreamForbidden
+		return wire.TEUpstreamForbidden
 	case failBusy:
-		return extwire.TEUpstreamBusy
+		return wire.TEUpstreamBusy
 	case failNetwork:
-		return extwire.TEUpstreamUnavailable
+		return wire.TEUpstreamUnavailable
 	}
-	return extwire.TEUpstreamFailed
+	return wire.TEUpstreamFailed
 }
 
 // classify reads what the service answered (an HTTP status, its code, its words) as a kind. The service documents

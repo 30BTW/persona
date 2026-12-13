@@ -9,6 +9,8 @@
 // every packet with the sentences that ended since. Asked for speakers (enable_speaker_info), a definite sentence
 // carries additions.speaker_id. Times are session milliseconds.
 // Synthesis answers 10 ms of silence (480 bytes at 24 kHz) per character of the text.
+//
+//persona:layer testkit
 package volctest
 
 import (
@@ -32,10 +34,6 @@ import (
 
 	"github.com/coder/websocket"
 )
-
-// EnvService names the stand-in's address for the program (volc.EnvService, which a test of the module keeps equal):
-// a core test sets it without importing the module (docs/architecture/core-and-modules.md "Guards").
-const EnvService = "PERSONA_VOLC_SERVICE"
 
 // Script is how the stand-in misbehaves; Set changes it while it runs.
 type Script struct {
@@ -127,14 +125,19 @@ type Service struct {
 
 // New starts a stand-in, closed when the test ends.
 func New(t testing.TB) *Service {
-	s := &Service{t: t}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v3/sauc/", s.serveASR)
-	mux.HandleFunc("/api/v3/tts/unidirectional", s.serveTTS)
-	srv := httptest.NewServer(mux)
+	service, handler := NewHandler(t)
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	s.URL = srv.URL
-	return s
+	service.URL = srv.URL
+	return service
+}
+
+func NewHandler(t testing.TB) (*Service, http.Handler) {
+	service := &Service{t: t}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v3/sauc/", service.serveASR)
+	mux.HandleFunc("/api/v3/tts/unidirectional", service.serveTTS)
+	return service, mux
 }
 
 // ASRBase is the recognition address (ws://…/api/v3/sauc/), endpoints after it.

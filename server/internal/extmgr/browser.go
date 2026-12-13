@@ -26,6 +26,11 @@ import (
 
 const egoExtensionID = "ego"
 
+func jsonString(value string) string {
+	raw, _ := json.Marshal(value)
+	return string(raw)
+}
+
 // egoConfigSchema is the settings form's canonical (English) schema; egoTranslations supplies zh-Hans/ja field text.
 func egoConfigSchema() json.RawMessage {
 	ct := func(key string) string { return i18n.T(i18n.En, "hub-browser.cfg_"+key) }

@@ -14,10 +14,26 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modules/volc/volctest"
+	"github.com/nwverse/persona/server/extensions/volc/volctest"
 )
+
+func TestProgramManifestAndLocales(t *testing.T) {
+	program := Program()
+	var manifest struct{ ID, Version string }
+	if err := json.Unmarshal(program.Manifest, &manifest); err != nil || manifest.ID != program.ID || manifest.Version != program.Version {
+		t.Fatalf("program and manifest disagree: %v", err)
+	}
+	for _, lang := range []string{"en", "zh-Hans", "ja"} {
+		if !json.Valid(Locales[lang]) || len(messages[lang]) != len(messages["en"]) {
+			t.Fatalf("incomplete locale %s", lang)
+		}
+		for key := range messages["en"] {
+			if message(lang, key) == "" {
+				t.Errorf("missing %s/%s", lang, key)
+			}
+		}
+	}
+}
 
 func speak(t *testing.T, pl *Plugin, body, role string) *http.Response {
 	t.Helper()
@@ -25,7 +41,7 @@ func speak(t *testing.T, pl *Plugin, body, role string) *http.Response {
 	t.Cleanup(srv.Close)
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/speech/volc/speak", strings.NewReader(body))
 	if role != "" {
-		req.Header.Set(extwire.HeaderRole, role)
+		req.Header.Set(wire.HeaderRole, role)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -48,7 +64,7 @@ func errCode(t *testing.T, res *http.Response) string {
 // settings; a refusal is an error status before any audio.
 func TestSpeak(t *testing.T) {
 	fv := fake(t)
-	pl := testPlugin(t, Form{Voice: "zh_male_m191_uranus_bigtts"}, "test-key")
+	pl := testPlugin(t, settingsForm{Voice: "zh_male_m191_uranus_bigtts"}, "test-key")
 	res := speak(t, pl, `{"text":"  会议在周五。 ","lang":"zh-CN"}`, "full") // i18n-ignore: test data
 	audio, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "audio/pcm" || res.Header.Get("X-Persona-Audio-Rate") != "24000" ||
@@ -68,16 +84,16 @@ func TestSpeak(t *testing.T) {
 
 	for _, c := range []struct {
 		name, body, role string
-		form             Form
+		form             settingsForm
 		key              string
 		status           int
 		code             string
 	}{
-		{"answer-only", `{"text":"x"}`, "answer", Form{}, "k", 403, "forbidden"},
-		{"no text", `{"text":"  "}`, "full", Form{}, "k", 400, "bad_request"},
-		{"too long", `{"text":"` + strings.Repeat("长", 1001) + `"}`, "full", Form{}, "k", 400, "bad_request"}, // i18n-ignore: test data
-		{"no key", `{"text":"x"}`, "full", Form{}, "", 503, "no_upstream"},
-		{"off", `{"text":"x"}`, "full", Form{ReadAnswers: new(bool)}, "k", 503, "off"},
+		{"answer-only", `{"text":"x"}`, "answer", settingsForm{}, "k", 403, "forbidden"},
+		{"no text", `{"text":"  "}`, "full", settingsForm{}, "k", 400, "bad_request"},
+		{"too long", `{"text":"` + strings.Repeat("长", 1001) + `"}`, "full", settingsForm{}, "k", 400, "bad_request"}, // i18n-ignore: test data
+		{"no key", `{"text":"x"}`, "full", settingsForm{}, "", 503, "no_upstream"},
+		{"off", `{"text":"x"}`, "full", settingsForm{ReadAnswers: new(bool)}, "k", 503, "off"},
 	} {
 		res := speak(t, testPlugin(t, c.form, c.key), c.body, c.role)
 		if code := errCode(t, res); res.StatusCode != c.status || code != c.code {
@@ -126,8 +142,8 @@ func TestTTSPieces(t *testing.T) {
 func TestSettingsCheck(t *testing.T) {
 	fast(t)
 	fv := fake(t)
-	pl := testPlugin(t, Form{}, "")
-	check := func(f Form, key string) wire.SettingsCheckResult {
+	pl := testPlugin(t, settingsForm{}, "")
+	check := func(f settingsForm, key string) wire.SettingsCheckResult {
 		t.Helper()
 		params, _ := json.Marshal(wire.SettingsCheckParams{Config: mustJSON(f), Secrets: map[string]string{SecretKey: key}})
 		out, err := pl.settings(context.Background(), "check", params)
@@ -136,17 +152,17 @@ func TestSettingsCheck(t *testing.T) {
 		}
 		return out.(wire.SettingsCheckResult)
 	}
-	if r := check(Form{}, ""); !r.Ok || fv.Count() != 0 {
+	if r := check(settingsForm{}, ""); !r.Ok || fv.Count() != 0 {
 		t.Errorf("no key: %+v, %d sessions", r, fv.Count())
 	}
-	if r := check(Form{}, "good-key"); !r.Ok || fv.Count() != 1 || len(fv.Syntheses()) != 1 {
+	if r := check(settingsForm{}, "good-key"); !r.Ok || fv.Count() != 1 || len(fv.Syntheses()) != 1 {
 		t.Errorf("good key: %+v, %d sessions, %d syntheses", r, fv.Count(), len(fv.Syntheses()))
 	}
 	if s := fv.Session(0); s.Packets != probeAudio+1 || !s.Last {
 		t.Errorf("the probe sent %d packets", s.Packets)
 	}
 	off := false
-	if r := check(Form{ReadAnswers: &off}, "good-key"); !r.Ok || len(fv.Syntheses()) != 1 {
+	if r := check(settingsForm{ReadAnswers: &off}, "good-key"); !r.Ok || len(fv.Syntheses()) != 1 {
 		t.Errorf("reading off: %+v, %d syntheses", r, len(fv.Syntheses()))
 	}
 
@@ -154,46 +170,46 @@ func TestSettingsCheck(t *testing.T) {
 		s.RefuseASR, s.RefuseBody = 401, `{"code":45000010,"message":"invalid api key"}`
 		s.TTSStatus, s.TTSBody = 401, `{"code":45000010,"message":"invalid api key"}`
 	})
-	r := check(Form{}, "wrong-key-123456")
-	if r.Ok || r.Error != i18n.T(i18n.ZhHans, "volc-check.why_forbidden") || strings.Contains(r.Error, "wrong-key") {
+	r := check(settingsForm{}, "wrong-key-123456")
+	if r.Ok || r.Error != message("zh-Hans", "why_forbidden") || strings.Contains(r.Error, "wrong-key") {
 		t.Errorf("refused key: %+v", r)
 	}
 
 	fv.Set(func(s *volctest.Script) {
 		s.RefuseASR, s.TTSStatus, s.RefuseRequest, s.RefuseMessage = 0, 0, 45000030, "requested resource not granted"
 	})
-	r = check(Form{}, "k")
-	if r.Ok || !strings.Contains(r.Error, i18n.T(i18n.ZhHans, "volc-check.model_asr2")) || !strings.Contains(r.Error, i18n.T(i18n.ZhHans, "volc-check.asr")) {
+	r = check(settingsForm{}, "k")
+	if r.Ok || !strings.Contains(r.Error, message("zh-Hans", "model_asr2")) || !strings.Contains(r.Error, message("zh-Hans", "asr")) {
 		t.Errorf("recognition not turned on: %+v", r)
 	}
 	fv.Set(func(s *volctest.Script) {
 		s.RefuseRequest, s.TTSLineCode, s.TTSLineMessage = 0, 45000000, "speaker permission denied"
 	})
-	r = check(Form{Voice: Voices[2]}, "k")
-	if r.Ok || r.Error != i18n.T(i18n.ZhHans, "volc-check.failed_with", i18n.Args{"service": i18n.T(i18n.ZhHans, "volc-check.tts"), "why": i18n.T(i18n.ZhHans, "volc-check.why_voice")}) {
+	r = check(settingsForm{Voice: Voices[2]}, "k")
+	if r.Ok || r.Error != message("zh-Hans", "failed_with", arguments{"service": message("zh-Hans", "tts"), "why": message("zh-Hans", "why_voice")}) {
 		t.Errorf("voice not allowed: %+v", r)
 	}
 	fv.Set(func(s *volctest.Script) { s.TTSLineCode = 0 })
 
 	// An all-silent probe the service calls empty audio still passes.
 	fv.Set(func(s *volctest.Script) { s.EmptyAudio = true })
-	if r := check(Form{}, "k"); !r.Ok {
+	if r := check(settingsForm{}, "k"); !r.Ok {
 		t.Errorf("empty audio: %+v", r)
 	}
 
 	// The run's own key, with both services known good: another voice tries synthesis only; the meetings switch
 	// (or turning reading off) tries nothing.
-	run := testPlugin(t, Form{}, "k")
+	run := testPlugin(t, settingsForm{}, "k")
 	run.board.set(serviceASR, nil, 0, sourceTest)
 	run.board.set(serviceTTS, nil, 0, sourceTest)
 	sessions, syntheses := fv.Count(), len(fv.Syntheses())
-	if r := run.checkSettings(context.Background(), Form{Voice: Voices[3]}, "k", run.client); !r.Ok || fv.Count() != sessions || len(fv.Syntheses()) != syntheses+1 {
+	if r := run.checkSettings(context.Background(), settingsForm{Voice: Voices[3]}, "k", run.client); !r.Ok || fv.Count() != sessions || len(fv.Syntheses()) != syntheses+1 {
 		t.Errorf("another voice: %+v, %d sessions, %d syntheses", r, fv.Count()-sessions, len(fv.Syntheses())-syntheses)
 	}
-	if r := run.checkSettings(context.Background(), Form{Meetings: true, ReadAnswers: &off}, "k", run.client); !r.Ok || fv.Count() != sessions || len(fv.Syntheses()) != syntheses+1 {
+	if r := run.checkSettings(context.Background(), settingsForm{ReadAnswers: &off}, "k", run.client); !r.Ok || fv.Count() != sessions || len(fv.Syntheses()) != syntheses+1 {
 		t.Errorf("the switches: %+v, %d sessions, %d syntheses", r, fv.Count()-sessions, len(fv.Syntheses())-syntheses)
 	}
-	if r := run.checkSettings(context.Background(), Form{}, "another-key", run.client); !r.Ok || fv.Count() != sessions+1 {
+	if r := run.checkSettings(context.Background(), settingsForm{}, "another-key", run.client); !r.Ok || fv.Count() != sessions+1 {
 		t.Errorf("another key: %+v, %d sessions", r, fv.Count()-sessions)
 	}
 }
@@ -225,19 +241,19 @@ func TestStatusPage(t *testing.T) {
 		}
 		return res.View, res.Toast
 	}
-	none := testPlugin(t, Form{}, "")
+	none := testPlugin(t, settingsForm{}, "")
 	v, _ := render(none, "")
-	if items := v.Sections[0].Items; items[0].Text != i18n.T(i18n.En, "volc-check.need_key") || items[2].URL != consoleURL {
+	if items := v.Sections[0].Items; items[0].Text != message("en", "need_key") || items[2].URL != consoleURL {
 		t.Errorf("without a key: %+v", items)
 	}
 
 	// The check that saves a key keeps its outcome for the run with that key.
-	old := testPlugin(t, Form{}, "")
+	old := testPlugin(t, settingsForm{}, "")
 	old.board.load(dir, fingerprint(old.cred, old.form))
-	if r := old.checkSettings(context.Background(), Form{}, "new-key", old.client); !r.Ok {
+	if r := old.checkSettings(context.Background(), settingsForm{}, "new-key", old.client); !r.Ok {
 		t.Fatalf("check %+v", r)
 	}
-	pl := testPlugin(t, Form{}, "new-key")
+	pl := testPlugin(t, settingsForm{}, "new-key")
 	pl.board.load(dir, fingerprint(pl.cred, pl.form))
 	v, _ = render(pl, "")
 	rows := v.Sections[0].Items
@@ -249,16 +265,16 @@ func TestStatusPage(t *testing.T) {
 			t.Errorf("%s says its state twice: %q and the badge %q", row.Key, row.Value, row.Badge.Text)
 		}
 	}
-	other := testPlugin(t, Form{}, "another-key")
+	other := testPlugin(t, settingsForm{}, "another-key")
 	other.board.load(dir, fingerprint(other.cred, other.form))
-	if v, _ := render(other, ""); v.Sections[0].Items[0].Value != i18n.T(i18n.En, "volc-check.untested") {
+	if v, _ := render(other, ""); v.Sections[0].Items[0].Value != message("en", "untested") {
 		t.Errorf("another key shows the old outcome: %+v", v.Sections[0].Items[0])
 	}
 
 	// Test Connection.
 	fv.Set(func(s *volctest.Script) { s.TTSStatus, s.TTSBody = 403, `{"message":"requested resource not granted"}` })
 	v, toast := render(other, "test")
-	if !strings.Contains(toast, i18n.T(i18n.En, "volc-check.model_tts2")) || v.Sections[0].Items[1].Badge.Tone != "danger" || v.Sections[0].Items[0].Badge.Tone != "positive" {
+	if !strings.Contains(toast, message("en", "model_tts2")) || v.Sections[0].Items[1].Badge.Tone != "danger" || v.Sections[0].Items[0].Badge.Tone != "positive" {
 		t.Errorf("test: %q %+v", toast, v.Sections[0].Items)
 	}
 	if !bytes.Contains(mustRead(t, dir), []byte(fingerprint(other.cred, other.form))) {
@@ -286,9 +302,9 @@ func TestCheckSettingsPreservesActiveBoardAndSpeakBodyValidation(t *testing.T) {
 	dir := t.TempDir()
 
 	// Seed a working configuration on disk for "good-key".
-	active := testPlugin(t, Form{}, "good-key")
+	active := testPlugin(t, settingsForm{}, "good-key")
 	active.board.load(dir, fingerprint(active.cred, active.form))
-	if r := active.checkSettings(context.Background(), Form{}, "good-key", active.client); !r.Ok {
+	if r := active.checkSettings(context.Background(), settingsForm{}, "good-key", active.client); !r.Ok {
 		t.Fatalf("initial checkSettings: %+v", r)
 	}
 
@@ -297,10 +313,10 @@ func TestCheckSettingsPreservesActiveBoardAndSpeakBodyValidation(t *testing.T) {
 		s.RefuseASR, s.RefuseBody = 401, `{"code":45000010,"message":"invalid api key"}`
 		s.TTSStatus, s.TTSBody = 401, `{"code":45000010,"message":"invalid api key"}`
 	})
-	if r := active.checkSettings(context.Background(), Form{}, "wrong-key", active.client); r.Ok {
+	if r := active.checkSettings(context.Background(), settingsForm{}, "wrong-key", active.client); r.Ok {
 		t.Fatalf("expected wrong-key checkSettings to fail: %+v", r)
 	}
-	reloaded := testPlugin(t, Form{}, "good-key")
+	reloaded := testPlugin(t, settingsForm{}, "good-key")
 	reloaded.board.load(dir, fingerprint(reloaded.cred, reloaded.form))
 	if asr, tts := reloaded.board.get(); asr == nil || !asr.OK || tts == nil || !tts.OK {
 		t.Fatalf("rejected key check wiped active status.json: asr=%+v tts=%+v", asr, tts)
@@ -311,10 +327,10 @@ func TestCheckSettingsPreservesActiveBoardAndSpeakBodyValidation(t *testing.T) {
 		s.RefuseASR, s.TTSStatus = 0, 0
 		s.TTSLineCode, s.TTSLineMessage = 45000000, "speaker permission denied"
 	})
-	if r := active.checkSettings(context.Background(), Form{Voice: Voices[2]}, "good-key", active.client); r.Ok {
+	if r := active.checkSettings(context.Background(), settingsForm{Voice: Voices[2]}, "good-key", active.client); r.Ok {
 		t.Fatalf("expected disallowed voice checkSettings to fail: %+v", r)
 	}
-	reloaded2 := testPlugin(t, Form{}, "good-key")
+	reloaded2 := testPlugin(t, settingsForm{}, "good-key")
 	reloaded2.board.load(dir, fingerprint(reloaded2.cred, reloaded2.form))
 	if asr, tts := reloaded2.board.get(); asr == nil || !asr.OK || tts == nil || !tts.OK {
 		t.Fatalf("rejected voice check wiped active status.json: asr=%+v tts=%+v", asr, tts)
@@ -322,7 +338,7 @@ func TestCheckSettingsPreservesActiveBoardAndSpeakBodyValidation(t *testing.T) {
 	fv.Set(func(s *volctest.Script) { s.TTSLineCode, s.TTSLineMessage = 0, "" })
 
 	// 2. An already-cancelled statusAction request must not consume the testInterval cooldown.
-	fresh := testPlugin(t, Form{}, "good-key")
+	fresh := testPlugin(t, settingsForm{}, "good-key")
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	uiReq := &ext.UIRequest{UIParams: wire.UIParams{Contribution: StatusPage, Action: "test", Locale: "en"}}

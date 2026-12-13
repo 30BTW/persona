@@ -19,8 +19,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/modules/volc/volctest"
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/extensions/volc/volctest"
 )
 
 // stallWriteConn wraps a real net.Conn so tests can deterministically block subsequent writes (simulating a half-open
@@ -540,7 +540,7 @@ func dialTrackedJob(t *testing.T, pl *Plugin) (*manager, <-chan struct{}) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.CloseNow() })
-	m := &manager{t: t, c: c, frames: make(chan extwire.TranscriptionFrame, 1024)}
+	m := &manager{t: t, c: c, frames: make(chan wire.TranscriptionFrame, 1024)}
 	go func() {
 		defer close(m.frames)
 		for {
@@ -548,7 +548,7 @@ func dialTrackedJob(t *testing.T, pl *Plugin) (*manager, <-chan struct{}) {
 			if err != nil {
 				return
 			}
-			var f extwire.TranscriptionFrame
+			var f wire.TranscriptionFrame
 			if err := json.Unmarshal(b, &f); err != nil {
 				t.Errorf("frame %s: %v", b, err)
 				return
@@ -609,16 +609,16 @@ func TestJobRunHandlesUpstreamWriteTimeout(t *testing.T) {
 		})
 		asrBase = base
 
-		m, jobDone := dialTrackedJob(t, testPlugin(t, Form{}, "k"))
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "live", At: extwire.F(0.0)})
-		m.until(extwire.TFReady)
+		m, jobDone := dialTrackedJob(t, testPlugin(t, settingsForm{}, "k"))
+		m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "live", At: wire.F(0.0)})
+		m.until(wire.TFReady)
 		m.audio(volctest.PCM(line(1, 0.6, 0.2)))
-		early, warn := m.until(extwire.TFWarning)
-		if warn.Code != extwire.TWSessionDropped {
-			t.Fatalf("warning = %+v, want %s", warn, extwire.TWSessionDropped)
+		early, warn := m.until(wire.TFWarning)
+		if warn.Code != wire.TWSessionDropped {
+			t.Fatalf("warning = %+v, want %s", warn, wire.TWSessionDropped)
 		}
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFEnd})
-		rest, _ := m.until(extwire.TFDone)
+		m.send(wire.TranscriptionFrame{Type: wire.TFEnd})
+		rest, _ := m.until(wire.TFDone)
 		got := append(append(early, warn), rest...)
 		if !slices.Equal(texts(got), []string{"recovered"}) {
 			t.Fatalf("sentences = %v, want [recovered] (%s)", texts(got), frameList(got))
@@ -662,14 +662,14 @@ func TestJobRunHandlesUpstreamWriteTimeout(t *testing.T) {
 		})
 		asrBase = base
 
-		m, jobDone := dialTrackedJob(t, testPlugin(t, Form{}, "k"))
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "live", At: extwire.F(0.0)})
-		m.until(extwire.TFReady)
+		m, jobDone := dialTrackedJob(t, testPlugin(t, settingsForm{}, "k"))
+		m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "live", At: wire.F(0.0)})
+		m.until(wire.TFReady)
 		m.audio(volctest.PCM(line(1, 0.6, 0.2)))
 
-		_, fatal := m.until(extwire.TFError)
-		if !fatal.Fatal || fatal.Code != extwire.TEUpstreamUnavailable || !strings.Contains(fatal.Message, context.DeadlineExceeded.Error()) {
-			t.Fatalf("fatal = %+v, want fatal %s mentioning deadline exceeded", fatal, extwire.TEUpstreamUnavailable)
+		_, fatal := m.until(wire.TFError)
+		if !fatal.Fatal || fatal.Code != wire.TEUpstreamUnavailable || !strings.Contains(fatal.Message, context.DeadlineExceeded.Error()) {
+			t.Fatalf("fatal = %+v, want fatal %s mentioning deadline exceeded", fatal, wire.TEUpstreamUnavailable)
 		}
 		waitClosed(t, jobDone, "job.run exit after persistent write timeouts")
 		mu.Lock()
@@ -718,21 +718,21 @@ func TestJobRunHandlesUpstreamWriteTimeout(t *testing.T) {
 		})
 		asrBase = base
 
-		m, jobDone := dialTrackedJob(t, testPlugin(t, Form{}, "k"))
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "live", At: extwire.F(0.0)})
-		m.until(extwire.TFReady)
+		m, jobDone := dialTrackedJob(t, testPlugin(t, settingsForm{}, "k"))
+		m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "live", At: wire.F(0.0)})
+		m.until(wire.TFReady)
 		m.audio(volctest.PCM(line(1, 0.2, 0)))
 		// Wait until the server has read packet #1, armed blockWrites, and sent the definite sentence.
-		_, sent := m.until(extwire.TFSentence)
+		_, sent := m.until(wire.TFSentence)
 		if sent.Text == nil || *sent.Text != "before-stall" {
 			t.Fatalf("sentence = %+v, want before-stall", sent)
 		}
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFEnd})
+		m.send(wire.TranscriptionFrame{Type: wire.TFEnd})
 
-		got, _ := m.until(extwire.TFDone)
+		got, _ := m.until(wire.TFDone)
 		var droppedWarn bool
 		for _, f := range got {
-			if f.Type == extwire.TFWarning && f.Code == extwire.TWSessionDropped {
+			if f.Type == wire.TFWarning && f.Code == wire.TWSessionDropped {
 				droppedWarn = true
 			}
 		}
@@ -786,19 +786,19 @@ func TestJobRunHandlesUpstreamWriteTimeout(t *testing.T) {
 		})
 		asrBase = base
 
-		m, jobDone := dialTrackedJob(t, testPlugin(t, Form{}, "k"))
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "live", At: extwire.F(0.0)})
-		m.until(extwire.TFReady)
+		m, jobDone := dialTrackedJob(t, testPlugin(t, settingsForm{}, "k"))
+		m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "live", At: wire.F(0.0)})
+		m.until(wire.TFReady)
 		m.audio(volctest.PCM(line(1, 0.2, 0)))
 		waitClosed(t, gotAudio, "live finish server receiving audio")
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFEnd})
-		got, _ := m.until(extwire.TFDone)
+		m.send(wire.TranscriptionFrame{Type: wire.TFEnd})
+		got, _ := m.until(wire.TFDone)
 		if !slices.Equal(texts(got), []string{"late-live-finish"}) {
 			t.Fatalf("late live-finish sentences = %v (%s)", texts(got), frameList(got))
 		}
 		usage := false
 		for _, f := range got {
-			if f.Type == extwire.TFUsage && f.Sessions == 1 && near(f.Seconds, 0.2) {
+			if f.Type == wire.TFUsage && f.Sessions == 1 && near(f.Seconds, 0.2) {
 				usage = true
 			}
 		}
@@ -859,22 +859,22 @@ func TestJobRunHandlesUpstreamWriteTimeout(t *testing.T) {
 		})
 		asrBase = base
 
-		m, jobDone := dialTrackedJob(t, testPlugin(t, Form{}, "k"))
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "replay", Speed: 1000, At: extwire.F(0.0)})
-		m.until(extwire.TFReady)
+		m, jobDone := dialTrackedJob(t, testPlugin(t, settingsForm{}, "k"))
+		m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "replay", Speed: 1000, At: wire.F(0.0)})
+		m.until(wire.TFReady)
 		m.audio(volctest.PCM(line(1, 0.2, 0)))
 		waitClosed(t, gotPacket1, "replay session 1 receiving first audio packet")
-		m.send(extwire.TranscriptionFrame{Type: extwire.TFEnd})
-		got, _ := m.until(extwire.TFDone)
+		m.send(wire.TranscriptionFrame{Type: wire.TFEnd})
+		got, _ := m.until(wire.TFDone)
 		if !slices.Equal(texts(got), []string{"replay-recovered"}) {
 			t.Fatalf("replay sentences = %v, want [replay-recovered] (%s)", texts(got), frameList(got))
 		}
 		var droppedWarn, gotWindow bool
 		for _, f := range got {
-			if f.Type == extwire.TFWarning && f.Code == extwire.TWSessionDropped {
+			if f.Type == wire.TFWarning && f.Code == wire.TWSessionDropped {
 				droppedWarn = true
 			}
-			if f.Type == extwire.TFWindow && !f.Kept {
+			if f.Type == wire.TFWindow && !f.Kept {
 				gotWindow = true
 			}
 		}
@@ -903,8 +903,8 @@ func TestPumpHandlesWriteTimeoutBeforeReaderEvent(t *testing.T) {
 		t.Cleanup(func() { asrWriteWait = oldWriteWait })
 		asrWriteWait = 40 * time.Millisecond
 		s, _, waitSrv := newSilentStallSession(t, asrAsk{})
-		j := &job{pl: testPlugin(t, Form{}, "k"), c: dialManagerSink(t), ctx: context.Background(),
-			mode: extwire.TranscriptionLive, lastAck: 0.2}
+		j := &job{pl: testPlugin(t, settingsForm{}, "k"), c: dialManagerSink(t), ctx: context.Background(),
+			mode: wire.TranscriptionLive, lastAck: 0.2}
 		ss := &sess{s: s, n: 1, at: 0, sentTo: 0.2, until: 0.2, sent: true, paceT: time.Now()}
 		j.sessions = []*sess{ss}
 
@@ -925,8 +925,8 @@ func TestPumpHandlesWriteTimeoutBeforeReaderEvent(t *testing.T) {
 		asrWriteWait = 40 * time.Millisecond
 		ask := asrAsk{speakers: true, ssd: true}
 		s, _, waitSrv := newSilentStallSession(t, ask)
-		j := &job{pl: testPlugin(t, Form{}, "k"), c: dialManagerSink(t), ctx: context.Background(),
-			mode: extwire.TranscriptionReplay, speed: 1000, speakers: true, ssd: true, lastAck: 60}
+		j := &job{pl: testPlugin(t, settingsForm{}, "k"), c: dialManagerSink(t), ctx: context.Background(),
+			mode: wire.TranscriptionReplay, speed: 1000, speakers: true, ssd: true, lastAck: 60}
 		ss := &sess{s: s, n: 1, at: 0, sentTo: 60, until: 60, svc: 4.4, paceSvc: 4.4, paceT: time.Now(),
 			pad: holePad, sent: true, lastDef: 200, ask: ask}
 		j.sessions = []*sess{ss}
@@ -952,7 +952,7 @@ func TestJobPumpCancellationStaysOutOfSessionRecovery(t *testing.T) {
 			t.Cleanup(func() { asrWriteWait = oldWriteWait })
 			asrWriteWait = 10 * time.Second
 			s, sc, waitSrv := newSilentStallSession(t, asrAsk{})
-			j := &job{pl: testPlugin(t, Form{}, "k"), c: dialManagerSink(t), mode: extwire.TranscriptionLive, speed: 1000}
+			j := &job{pl: testPlugin(t, settingsForm{}, "k"), c: dialManagerSink(t), mode: wire.TranscriptionLive, speed: 1000}
 			ss := &sess{s: s, n: 1, at: 0, until: -1, paceT: time.Now()}
 			if op == "send" {
 				j.ring = ring{at: 0, most: 4 * packetBytes}
@@ -1033,8 +1033,8 @@ func TestJobPumpKeepsNonTimeoutWriteFailureReaderLed(t *testing.T) {
 	mu.Unlock()
 	sc.failWrites.Store(true)
 
-	j := &job{pl: testPlugin(t, Form{}, "k"), c: dialManagerSink(t), ctx: context.Background(),
-		mode: extwire.TranscriptionLive, speed: 1000}
+	j := &job{pl: testPlugin(t, settingsForm{}, "k"), c: dialManagerSink(t), ctx: context.Background(),
+		mode: wire.TranscriptionLive, speed: 1000}
 	j.ring = ring{at: 0, most: 4 * packetBytes}
 	j.ring.add(bytes.Repeat([]byte{1}, packetBytes))
 	ss := &sess{s: s, n: 1, at: 0, until: -1, paceT: time.Now()}
@@ -1071,7 +1071,7 @@ func TestJobPumpKeepsNonTimeoutWriteFailureReaderLed(t *testing.T) {
 // A result can already be queued when a timed-out write fails its session. The replacement replays that audio, so the
 // late result must neither emit text nor reset the consecutive-failure count.
 func TestJobResultQueuedBeforeWriteTimeoutStaysWithRetry(t *testing.T) {
-	j := &job{mode: extwire.TranscriptionLive, fails: 2}
+	j := &job{mode: wire.TranscriptionLive, fails: 2}
 	ss := &sess{failed: true, lastDef: 100}
 	r := &asrResult{}
 	r.AudioInfo.Duration = 600
@@ -1088,7 +1088,7 @@ func TestJobResultQueuedBeforeWriteTimeoutStaysWithRetry(t *testing.T) {
 // Live finishing has no replacement session, so its already-queued text must still be handed on. It must not reset the
 // job's failure count while doing so.
 func TestJobResultQueuedBeforeLiveFinishTimeoutIsStillEmitted(t *testing.T) {
-	j := &job{mode: extwire.TranscriptionLive, fails: 2}
+	j := &job{mode: wire.TranscriptionLive, fails: 2}
 	ss := &sess{failed: true, finish: true, lastDef: 100}
 	r := &asrResult{}
 	r.AudioInfo.Duration = 600
@@ -1104,7 +1104,7 @@ func TestJobResultQueuedBeforeLiveFinishTimeoutIsStillEmitted(t *testing.T) {
 // Replay failures have replacement audio too. A late final result must not take the old window, emit its text, or clear
 // the failure count while that replacement owns the replay.
 func TestJobResultQueuedBeforeReplayWriteTimeoutStaysWithRetry(t *testing.T) {
-	j := &job{mode: extwire.TranscriptionReplay, fails: 2}
+	j := &job{mode: wire.TranscriptionReplay, fails: 2}
 	ss := &sess{failed: true, finish: true, lastDef: 100, at: 0, sentTo: 0.2, until: 0.2}
 	r := &asrResult{}
 	r.AudioInfo.Duration = 600
@@ -1178,24 +1178,24 @@ func TestSpeakerJobWriteTimeoutAcrossHole(t *testing.T) {
 	})
 	asrBase = base
 
-	m, jobDone := dialTrackedJob(t, testPlugin(t, Form{}, "k"))
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "replay", Speed: 1000, At: extwire.F(0.0), Speakers: true})
-	_, ready := m.until(extwire.TFReady)
-	if !slices.Contains(ready.Features, extwire.TranscriptionSpeakers) {
+	m, jobDone := dialTrackedJob(t, testPlugin(t, settingsForm{}, "k"))
+	m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "replay", Speed: 1000, At: wire.F(0.0), Speakers: true})
+	_, ready := m.until(wire.TFReady)
+	if !slices.Contains(ready.Features, wire.TranscriptionSpeakers) {
 		t.Fatalf("ready features = %v, want speakers", ready.Features)
 	}
 	m.audio(volctest.PCM(line(1, 1.0, 0.6)))
 	waitClosed(t, firstAudioRead, "speaker session reading audio before the hole")
-	early, sent := m.until(extwire.TFSentence)
+	early, sent := m.until(wire.TFSentence)
 	if sent.Text == nil || *sent.Text != "before-hole" || sent.Speaker != "1:0" {
 		t.Fatalf("first speaker sentence = %+v", sent)
 	}
 
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFSeek, At: extwire.F(60.0)})
+	m.send(wire.TranscriptionFrame{Type: wire.TFSeek, At: wire.F(60.0)})
 	m.audio(volctest.PCM(line(2, 1.0, 0.8)))
-	beforeWarn, warn := m.until(extwire.TFWarning)
-	if warn.Code != extwire.TWSessionDropped {
-		t.Fatalf("warning = %+v, want %s", warn, extwire.TWSessionDropped)
+	beforeWarn, warn := m.until(wire.TFWarning)
+	if warn.Code != wire.TWSessionDropped {
+		t.Fatalf("warning = %+v, want %s", warn, wire.TWSessionDropped)
 	}
 	mu.Lock()
 	c1 := bySession[1]
@@ -1204,8 +1204,8 @@ func TestSpeakerJobWriteTimeoutAcrossHole(t *testing.T) {
 	if len(padding) != packetBytes || !bytes.Equal(padding, make([]byte, packetBytes)) {
 		t.Fatalf("stalled hole write carried %d bytes of non-padding PCM", len(padding))
 	}
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFEnd})
-	rest, _ := m.until(extwire.TFDone)
+	m.send(wire.TranscriptionFrame{Type: wire.TFEnd})
+	rest, _ := m.until(wire.TFDone)
 	got := append(slices.Clone(early), sent)
 	got = append(got, beforeWarn...)
 	got = append(got, warn)
@@ -1288,17 +1288,17 @@ func TestSpeakerJobFinishWriteTimeout(t *testing.T) {
 	})
 	asrBase = base
 
-	m, jobDone := dialTrackedJob(t, testPlugin(t, Form{}, "k"))
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "replay", Speed: 1000, At: extwire.F(0.0), Speakers: true})
-	m.until(extwire.TFReady)
+	m, jobDone := dialTrackedJob(t, testPlugin(t, settingsForm{}, "k"))
+	m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: "replay", Speed: 1000, At: wire.F(0.0), Speakers: true})
+	m.until(wire.TFReady)
 	m.audio(volctest.PCM(line(1, 1.0, 0)))
 	waitClosed(t, firstAudioRead, "speaker session reading audio before finish")
-	early, sent := m.until(extwire.TFSentence)
+	early, sent := m.until(wire.TFSentence)
 	if sent.Text == nil || *sent.Text != "speaker-before-finish" || sent.Speaker != "1:3" || !near(*sent.End, 0.2) {
 		t.Fatalf("first speaker sentence = %+v", sent)
 	}
-	m.send(extwire.TranscriptionFrame{Type: extwire.TFEnd})
-	rest, _ := m.until(extwire.TFDone)
+	m.send(wire.TranscriptionFrame{Type: wire.TFEnd})
+	rest, _ := m.until(wire.TFDone)
 	got := append(slices.Clone(early), sent)
 	got = append(got, rest...)
 	if !slices.Equal(texts(got), []string{"speaker-before-finish", "speaker-after-finish"}) || !slices.Equal(speakersOf(got), []string{"1:3", "2:4"}) {

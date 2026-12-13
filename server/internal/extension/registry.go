@@ -412,6 +412,11 @@ func (r *Registry) Load(ctx context.Context) error {
 			// A pre-existing, unrelated install keeps its own slot. It has no
 			// authority to restore or expose a built-in under its identity.
 			next := r.loadInstalledRow(ctx, row)
+			if _, module := r.moduleHolds[row.ID]; module && cur.Record.standardBuiltin && !row.BuiltinPredecessor {
+				delete(r.handoffs, row.ID)
+				r.extensions[row.ID] = next
+				continue
+			}
 			r.yielded[row.ID] = cur
 			if !row.VerifiedBuiltinPredecessor() || r.keptOff[row.ID] != nil {
 				next.Problem = ErrIdentity.Error()

@@ -62,16 +62,6 @@ func TestMain(m *testing.M) {
 		serveTranscriptionExtensionForTest()
 		return
 	}
-	if run, ok := builtinext.LookupProgram("volc"); ok && len(os.Args) > 1 && os.Args[1] == "volc" { // the built-in Volcengine speech extension run by the hub (volc_extension_test.go)
-		version := "test" // newTestManager's version
-		if len(os.Args) == 3 {
-			version = os.Args[2]
-		} // packaged speech fixture
-		if err := run(context.Background(), version); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
 	if run, ok := builtinext.LookupProgram("voice"); ok && len(os.Args) > 1 && os.Args[1] == "voice" { // the built-in voice extension run by the hub (voice_extension_test.go)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

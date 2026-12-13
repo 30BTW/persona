@@ -101,7 +101,7 @@ if [ "$lane" = all ] || [ "$lane" = core-node ]; then
   # The built-in modules that run as extension programs (docs/architecture/core-and-modules.md "Provider seams"): left
   # out, the binaries build without their subcommands and the extension host registers no such extension. The modules'
   # own tests do not depend on the tags: they run in the shards.
-  if [ -d server/internal/modules/volc ] || [ -d server/internal/modules/voice ]; then
+  if [ -d server/extensions/volc ] || [ -d server/internal/modules/voice ]; then
     GOFLAGS="$TEST_GOFLAGS" ci_run 'Builds without the speech modules' 900 bash -c 'cd server && for t in persona_without_volc persona_without_voice; do go test -tags "$t" -count=1 -timeout=6m ./internal/builtinext/... ./cmd/personad/... ./cmd/persona-manager/... && go test -tags "$t" -count=1 -timeout=6m -run "Volc|Voice|Transcription|Orphan|ModulesOff" ./internal/extmgr/ && go test -tags "$t" -count=1 -timeout=6m -run "TranscriptionEndToEnd" ./internal/assistant/ || exit 1; done'
   fi
   if [ -d server/internal/modules/lark ]; then

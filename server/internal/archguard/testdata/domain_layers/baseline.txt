@@ -125,7 +125,7 @@ internal/botcard app-exported-record 26
 internal/botcard app-exported-record BotMenu #11639 #12964
 internal/botcard app-named-primitive 1
 internal/botport app-exported-record 1
-internal/builtinext app-exported-record 3
+internal/builtinext app-exported-record 2
 internal/bus app-exported-record 3
 internal/channel app-exported-record 25
 internal/channel app-named-primitive 10
@@ -241,8 +241,6 @@ internal/modules/screen-share/vncbench app-named-primitive 1
 internal/modules/voice app-exported-record 6
 internal/modules/voice app-named-primitive 4
 internal/modules/voice/voicetest app-exported-record 2
-internal/modules/volc app-exported-record 3
-internal/modules/volc/volctest app-exported-record 6
 internal/moduleswitch app-exported-record 1
 internal/netaddr app-exported-record 1
 internal/netaddr app-named-primitive 2

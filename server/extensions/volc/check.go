@@ -15,7 +15,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // The connection test (docs/extensions/volcengine-speech.md "Connection test"): one tiny recognition (0.6 s of
@@ -66,7 +65,7 @@ type board struct {
 }
 
 // fingerprint names the settings a result is for, without the key itself.
-func fingerprint(cred credentials, f Form) string {
+func fingerprint(cred credentials, f settingsForm) string {
 	h := sha256.Sum256([]byte(strings.Join([]string{cred.key, cred.appID, f.asrModel(), f.voice()}, "\x00")))
 	return hex.EncodeToString(h[:8])
 }
@@ -230,7 +229,7 @@ type probeResult struct {
 }
 
 // probe tries recognition and, with tts, synthesis, side by side.
-func probe(ctx context.Context, client *http.Client, cred credentials, f Form, tts bool) probeResult {
+func probe(ctx context.Context, client *http.Client, cred credentials, f settingsForm, tts bool) probeResult {
 	r := probeResult{tts: tts}
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -251,7 +250,7 @@ func probe(ctx context.Context, client *http.Client, cred credentials, f Form, t
 
 // checkSettings is settings.check: the settings about to be saved, tried. No key yet: nothing to try. Recognition
 // must work; synthesis too while answers are read aloud. A refusal says what to do next, in the owner's words.
-func (pl *Plugin) checkSettings(ctx context.Context, f Form, key string, client *http.Client) wire.SettingsCheckResult {
+func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string, client *http.Client) wire.SettingsCheckResult {
 	cred := f.cred(key)
 	if !cred.set() {
 		return wire.SettingsCheckResult{Ok: true}
@@ -307,52 +306,52 @@ func outcomeOf(err error, lat time.Duration) string {
 
 // failureText is what a probe's failures mean to the owner, with the next step: one sentence when the key itself was
 // refused, else one per service that failed.
-func (pl *Plugin) failureText(l i18n.Lang, f Form, r probeResult) string {
+func (pl *Plugin) failureText(l string, f settingsForm, r probeResult) string {
 	if r.asrErr != nil && kindOf(r.asrErr) == failForbidden && (!r.tts || r.ttsErr != nil && kindOf(r.ttsErr) == failForbidden) {
-		return i18n.T(l, "volc-check.why_forbidden")
+		return message(l, "why_forbidden")
 	}
 	var parts []string
 	if r.asrErr != nil {
-		parts = append(parts, i18n.T(l, "volc-check.failed_with", i18n.Args{"service": i18n.T(l, "volc-check.asr"), "why": whyText(l, serviceASR, f, r.asrErr)}))
+		parts = append(parts, message(l, "failed_with", arguments{"service": message(l, "asr"), "why": whyText(l, serviceASR, f, r.asrErr)}))
 	}
 	if r.tts && r.ttsErr != nil {
-		parts = append(parts, i18n.T(l, "volc-check.failed_with", i18n.Args{"service": i18n.T(l, "volc-check.tts"), "why": whyText(l, serviceTTS, f, r.ttsErr)}))
+		parts = append(parts, message(l, "failed_with", arguments{"service": message(l, "tts"), "why": whyText(l, serviceTTS, f, r.ttsErr)}))
 	}
 	return strings.Join(parts, " ")
 }
 
 // whyText is one service's failure with the next step.
-func whyText(l i18n.Lang, service string, f Form, err error) string {
+func whyText(l string, service string, f settingsForm, err error) string {
 	switch kindOf(err) {
 	case failForbidden:
-		return i18n.T(l, "volc-check.why_forbidden")
+		return message(l, "why_forbidden")
 	case failNotEnabled:
 		if service == serviceTTS {
-			return i18n.T(l, "volc-check.why_tts_not_enabled", i18n.Args{"model": modelName(l, service, f)})
+			return message(l, "why_tts_not_enabled", arguments{"model": modelName(l, service, f)})
 		}
-		return i18n.T(l, "volc-check.why_not_enabled", i18n.Args{"model": modelName(l, service, f)})
+		return message(l, "why_not_enabled", arguments{"model": modelName(l, service, f)})
 	case failVoice:
-		return i18n.T(l, "volc-check.why_voice")
+		return message(l, "why_voice")
 	case failBusy:
-		return i18n.T(l, "volc-check.why_busy")
+		return message(l, "why_busy")
 	case failNetwork:
-		return i18n.T(l, "volc-check.why_network")
+		return message(l, "why_network")
 	}
-	return i18n.T(l, "volc-check.why_failed")
+	return message(l, "why_failed")
 }
 
 // modelName is the model as the service's console names it, to turn it on there.
-func modelName(l i18n.Lang, service string, f Form) string {
+func modelName(l string, service string, f settingsForm) string {
 	if service == serviceTTS {
 		if ttsResource(f.voice()) == "seed-tts-2.0" {
-			return i18n.T(l, "volc-check.model_tts2")
+			return message(l, "model_tts2")
 		}
-		return i18n.T(l, "volc-check.model_tts1")
+		return message(l, "model_tts1")
 	}
 	if strings.HasPrefix(f.asrModel(), "volc.seedasr.") {
-		return i18n.T(l, "volc-check.model_asr2")
+		return message(l, "model_asr2")
 	}
-	return i18n.T(l, "volc-check.model_asr1")
+	return message(l, "model_asr1")
 }
 
 // consoleURL is the service's console (its new one), where models are turned on and keys copied.
@@ -363,15 +362,12 @@ func (pl *Plugin) renderStatus(ctx context.Context, r *ext.UIRequest) (*wire.Vie
 	return pl.statusView(pl.uiLang(r)), nil
 }
 
-func (pl *Plugin) uiLang(r *ext.UIRequest) i18n.Lang {
-	if l := i18n.Resolve(r.Locale); l != "" {
-		return l
-	}
-	return pl.lang
+func (pl *Plugin) uiLang(r *ext.UIRequest) string {
+	return language(r.Locale, pl.lang)
 }
 
-func (pl *Plugin) statusView(l i18n.Lang) *wire.View {
-	t := func(key string, args ...i18n.Args) string { return i18n.T(l, "volc-check."+key, args...) }
+func (pl *Plugin) statusView(l string) *wire.View {
+	t := func(key string, args ...arguments) string { return message(l, key, args...) }
 	v := &wire.View{}
 	if !pl.cred.set() {
 		v.Sections = []wire.Section{{Items: []wire.Component{
@@ -392,8 +388,8 @@ func (pl *Plugin) statusView(l i18n.Lang) *wire.View {
 	return v
 }
 
-func (pl *Plugin) stateRow(l i18n.Lang, key, service string, st *serviceState, on bool) wire.Component {
-	t := func(k string, args ...i18n.Args) string { return i18n.T(l, "volc-check."+k, args...) }
+func (pl *Plugin) stateRow(l string, key, service string, st *serviceState, on bool) wire.Component {
+	t := func(label string, args ...arguments) string { return message(l, label, args...) }
 	row := wire.Component{Type: "row", Key: key, Title: t(service)}
 	switch {
 	case !on:
@@ -403,7 +399,7 @@ func (pl *Plugin) stateRow(l i18n.Lang, key, service string, st *serviceState, o
 	case st.OK:
 		// The badge says it worked; the value only adds how long the check took.
 		if st.Latency > 0 {
-			row.Value = t("latency", i18n.Args{"ms": st.Latency})
+			row.Value = t("latency", arguments{"ms": st.Latency})
 		}
 		row.Badge = &wire.Badge{Text: t("ok"), Tone: "positive"}
 	default:
@@ -440,12 +436,12 @@ func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.Act
 		pl.board.set(serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
 	}
 	pl.logf("test %d: recognition %s, synthesis %s", n, outcomeOf(res.asrErr, res.asrLat), map[bool]string{true: outcomeOf(res.ttsErr, res.ttsLat), false: "not tried"}[res.tts])
-	toast := i18n.T(l, "volc-check.toast_ok")
+	toast := message(l, "toast_ok")
 	switch why := pl.failureText(l, pl.form, res); {
 	case why != "":
-		toast = i18n.T(l, "volc-check.toast_failed", i18n.Args{"why": why})
+		toast = message(l, "toast_failed", arguments{"why": why})
 	case !res.tts:
-		toast = i18n.T(l, "volc-check.toast_asr_ok")
+		toast = message(l, "toast_asr_ok")
 	}
 	return &wire.ActionResult{View: pl.statusView(l), Toast: toast}, nil
 }

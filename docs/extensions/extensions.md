@@ -6637,15 +6637,11 @@ Example manifest fragment for a local RPC program with an HTTP socket:
   for full devices and the manager-only transcription socket described under “Transcription”. The declaration adds no
   RPC for retrieving secrets or arbitrary recordings, and no new socket permission for Deno source extensions.
 
-**W1-08 handoff (#30994).** Move the existing `volc` manifest, translations and program into a default-off standard registration
-with the same extension ID, contribution IDs, `key`, settings and storage identity. Keep the existing host allowlist. Replace
-only the synthetic `meetings` property with the binding above. Preserve the recording installation pin and test upgrade,
-rollback and official handoff with saved keys. A new named permission requires explicit consent; do not substitute old
-full access or silently grant it. Once the standard registration owns the program, remove `extmgr/volc_extension.go` and
-the special cases in registration, detail, save and Assistant settings. Update setup, integration reads and the separate
-Voice upstream together: keep the existing trusted built-in or verified predecessor check, never trust an ID alone or
-share credentials with arbitrary providers. Remove `builtinext.Volc`, `ProvideVolc` and `VolcSpeech` (seven exports to four).
-The separate Voice recording experience does not move with this contract.
+**Volcengine speech (#30994).** The [Volcengine extension](volcengine-speech.md) uses this contract both as
+`personad volc` and as the standalone `volc` executable. It starts off. A legacy installation must approve
+`speech.provide` before the program can use the existing sealed `key`. Approval preserves preferences, storage identity
+and the `volc/volc` recording pin. The setup offer and the separate built-in Voice upstream recognize only the built-in
+or its verified official successor, never an unrelated provider with the same ID.
 
 ## Built-in voice extension (`personad voice`)
 
