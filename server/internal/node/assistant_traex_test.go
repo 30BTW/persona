@@ -71,7 +71,7 @@ func TestTraexAssistantStartAndResumeWire(t *testing.T) {
 				if mode.resume {
 					id = testThread
 				}
-				if err := c.start(t.Context(), id, cwd, mode.resume, perm.mode); err != nil {
+				if err := c.start(t.Context(), id, cwd, mode.resume, codexThreadOptions{mode: perm.mode}); err != nil {
 					t.Fatal(err)
 				}
 				n.noteModes(testThread, perm.mode, "low")
@@ -87,7 +87,7 @@ func TestTraexAssistantStartAndResumeWire(t *testing.T) {
 					if err := json.Unmarshal(sent[0].Params, &got); err != nil {
 						t.Fatal(err)
 					}
-					if got["approvalPolicy"] != perm.wantApproval || got["approvalsReviewer"] != perm.wantReviewer || got["model"] != "gpt-6.2-sol" {
+					if got["config"] != nil || got["approvalPolicy"] != perm.wantApproval || got["approvalsReviewer"] != perm.wantReviewer || got["model"] != "gpt-6.2-sol" {
 						t.Fatalf("%s policy/model: %+v", method, got)
 					}
 					if method == "thread/resume" && (got["threadId"] != testThread || got["excludeTurns"] != true) {

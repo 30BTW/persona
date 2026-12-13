@@ -279,12 +279,11 @@ only the prompt and the answer travel.
   - **Claude Code (`claude -p`)**: `-p --output-format json --max-turns 1 --no-session-persistence --tools '' --strict-mcp-config`,
     `--system-prompt-file` for the system prompt, `--settings` with `{"disableAllHooks":true}`, and prompt on stdin.
     Any residual Claude project entry for the temp directory is removed on exit.
-  - **Codex (`codex exec`)**: `exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -s read-only --color never --json`
-    with `-c approval_policy="never"`, `-c mcp_servers={}`, `-c web_search="disabled"`, `-c agents.max_depth=0`,
-    `-c include_apply_patch_tool=false`, and `--disable` for `shell_tool`, `unified_exec`, `apps`, `plugins`, `hooks`,
-    `multi_agent_v2`, `multi_agent`, `sleep_tool`, `view_image`, `goals`, `code_mode_host`, `browser_use`, `computer_use`,
-    `image_generation`, and `memories`. System prompt goes via `-c model_instructions_file=...`, effort via
-    `-c model_reasoning_effort=...`, and the user prompt via stdin (`-`).
+  - **Codex (`codex exec`)**: `exec --ephemeral --ignore-rules --skip-git-repo-check -s read-only --color never --json`
+    runs with an isolated `CODEX_HOME`, as does custom Web bundle review. The node preserves the launcher login and
+    provider, derives a tool-free catalog from `codex debug models --bundled`, and writes the catalog path, disabled
+    tools, approval policy, optional system instructions file and effort to the isolated `config.toml`. Native
+    `--disable` flags turn off execution, connectors, hooks and memory. The user prompt goes through stdin (`-`).
   - **Antigravity (`agy -p`)**: runs with a workspace-scoped custom agent (`.agents/agents/persona-model-run/agent.md`)
     declaring `tools: []`, `commandExecutionPolicy: off`, `mcpServers: []`, `skills: []`, `plugins: []`, `subagent: false`
     (with the system prompt as its Markdown body), paired with defense-in-depth `--settings` (`agentMode: ""`,

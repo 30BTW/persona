@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -32,7 +33,23 @@ func traexPermissionMode(origin, mode string) string {
 
 func (n *Node) traexAssistantArgs(key string) ([]string, bool) {
 	personaMCPOnly := n.hubSupportsPersonaContracts()
-	args := codexArgsForHome(n.bin, key, n.dir, !personaMCPOnly)
+	env := `{PERSONA_ASSISTANT="1",PERSONA_SESSION_ID=` + tomlString(key)
+	if n.dir != "" {
+		env += ",PERSONA_HOME=" + tomlString(n.dir)
+	}
+	args := []string{
+		"-c", "mcp_servers.persona.command=" + tomlString(n.bin),
+		"-c", `mcp_servers.persona.args=["mcp"]`,
+		"-c", "mcp_servers.persona.env=" + env + "}",
+		"-c", "mcp_servers.persona.tool_timeout_sec=" + strconv.Itoa(codexToolTimeout),
+		"-c", "mcp_servers.persona.startup_timeout_sec=30",
+		"-c", `shell_environment_policy.inherit="all"`,
+		"-c", "shell_environment_policy.ignore_default_excludes=true",
+		"--disable", "memories",
+	}
+	if !personaMCPOnly {
+		args = compat.CodexMCPAliases(args)
+	}
 	args = append(args,
 		"--disable", "apps",
 		"--enable", "tool_call_mcp_elicitation",
@@ -49,14 +66,6 @@ func (n *Node) traexAssistantCommand(shell, launcher string, args []string) *exe
 	cmd := shellCLICommand(context.Background(), shell, n.launcherForScript(launcher)+" app-server --stdio", args)
 	cmd.Env = withOpGuardEnv(env, n.dir)
 	return cmd
-}
-
-func (c *codexConn) traexMCPNames() []string {
-	names := []string{"persona"}
-	if !c.p.personaMCPOnly {
-		names = append(names, compat.MCPServer)
-	}
-	return names
 }
 
 func (c *codexConn) isTraexPersonaMCP(server string) bool {

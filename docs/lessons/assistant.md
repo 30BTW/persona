@@ -1,5 +1,10 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- Check both `hooks/list` views before moving a Codex hook (#31306). On 0.177.4 and 0.178.0-alpha.5 a thread-only
+  declaration also reports `sessionFlags` **after** start, but the directory lookup before start cannot see it to
+  attest its hash. Keep the declaration at startup and add `hooks.state` to the thread config without replacing it.
+  For the frozen field check, use `codex features list` too: 0.177.4's `app-server` alone accepts unknown overrides.
+
 - Keep pending worker reports across reconnects without changing the worker’s permissions (#30130). A missing reply
   can follow a successful write. Reuse the same report identity for the entry and the retry, and describe a queued
   report as pending until it has confirmation.

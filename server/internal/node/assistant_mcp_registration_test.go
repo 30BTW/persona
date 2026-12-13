@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/testkit"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -126,8 +127,9 @@ func TestAssistantMCPRegistrationAtStart(t *testing.T) {
 	}
 }
 
-func TestCodexAssistantMCPRegistrationAtStart(t *testing.T) {
-	n, _ := testNode(t)
+func TestAssistantCodexThreadConfig(t *testing.T) {
+	n := codexTestNode(t)
+	n.bin = "/example/path with spaces/personad"
 	for _, tc := range []struct {
 		name    string
 		persona bool
@@ -135,17 +137,42 @@ func TestCodexAssistantMCPRegistrationAtStart(t *testing.T) {
 		{name: "unknown-or-old-hub"},
 		{name: "negotiated", persona: true},
 	} {
-		for _, start := range []string{"new", "resume"} {
-			t.Run(tc.name+"/"+start, func(t *testing.T) {
+		for _, method := range []string{"thread/start", "thread/resume"} {
+			t.Run(tc.name+"/"+method, func(t *testing.T) {
 				n.hubPersonaContracts.Store(tc.persona)
-				args, started := n.codexAssistantArgs("proc-test", n.dir, "")
-				// A hub switch after this start's one decision must not split the args from the spare's recorded policy.
+				proc, conn, fake := newFakeCodex(t, n, t.TempDir())
+				proc.personaMCPOnly = n.hubSupportsPersonaContracts()
 				n.hubPersonaContracts.Store(!tc.persona)
-				joined := strings.Join(args, " ")
-				persona := strings.Contains(joined, "mcp_servers.persona.command")
-				legacy := strings.Contains(joined, "mcp_servers."+compat.MCPServer+".command")
-				if started != tc.persona || !persona || legacy != !tc.persona {
-					t.Fatalf("started=%v persona=%v legacy=%v, negotiated=%v: %s", started, persona, legacy, tc.persona, joined)
+				fake.results[method] = map[string]any{"thread": map[string]any{"id": testThread}}
+				var opts codexThreadOptions
+				if tc.persona {
+					opts = codexThreadOptions{compactLimit: 400000, compactPrompt: "Retain \"details\".\nNext steps."}
+				}
+				if err := conn.start(t.Context(), testThread, proc.cwd, method == "thread/resume", opts); err != nil {
+					t.Fatal(err)
+				}
+				var got struct{ Config map[string]any }
+				if err := json.Unmarshal(fake.sent(method)[0].Params, &got); err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]any{"shell_environment_policy.inherit": "all", "shell_environment_policy.ignore_default_excludes": true}
+				servers := []string{"persona"}
+				if !tc.persona {
+					servers = append(servers, compat.MCPServer)
+				} else {
+					want["model_auto_compact_token_limit"] = float64(opts.compactLimit)
+					want["compact_prompt"] = opts.compactPrompt
+				}
+				for _, server := range servers {
+					prefix := "mcp_servers." + server + "."
+					want[prefix+"command"] = n.bin
+					want[prefix+"args"] = []any{"mcp"}
+					want[prefix+"env"] = map[string]any{"PERSONA_ASSISTANT": "1", "PERSONA_HOME": n.dir, "PERSONA_SESSION_ID": conn.key}
+					want[prefix+"tool_timeout_sec"] = float64(86400)
+					want[prefix+"startup_timeout_sec"] = float64(30)
+				}
+				if !reflect.DeepEqual(got.Config, want) {
+					t.Fatalf("%s config = %#v, want %#v", method, got.Config, want)
 				}
 			})
 		}

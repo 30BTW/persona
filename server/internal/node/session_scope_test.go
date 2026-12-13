@@ -259,12 +259,9 @@ func TestNodeSessionScopePinsMCPEnvironment(t *testing.T) {
 			}
 		}
 	}
-	quotedHome, err := json.Marshal(n.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := strings.Join(codexArgsForHome("personad", "proc-work", n.dir, true), " ")
-	if !strings.Contains(args, "PERSONA_HOME="+string(quotedHome)) || !strings.Contains(args, `PERSONA_SESSION_ID="proc-work"`) {
-		t.Fatalf("Codex MCP environment: %s", args)
+	config := n.codexAssistantConfig("proc-work", []string{"persona"}, codexThreadOptions{})
+	env := config["mcp_servers.persona.env"].(map[string]string)
+	if env["PERSONA_HOME"] != n.dir || env["PERSONA_SESSION_ID"] != "proc-work" {
+		t.Fatalf("Codex MCP environment: %v", env)
 	}
 }

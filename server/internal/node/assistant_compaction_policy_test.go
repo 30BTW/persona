@@ -42,10 +42,8 @@ func TestAssistantCompactionDeclared(t *testing.T) {
 			if got := tt.c.idle(); got != tt.idle {
 				t.Fatalf("idle %d, want %d", got, tt.idle)
 			}
-			args := strings.Join(codexArgs("personad", "test", tt.c.codexLimit()), " ")
-			if has := strings.Contains(args, "model_auto_compact_token_limit"); has != (tt.codex > 0) ||
-				(tt.codex > 0 && !strings.Contains(args, "model_auto_compact_token_limit="+strconv.Itoa(tt.codex))) {
-				t.Fatalf("codex args %q, want limit %d", args, tt.codex)
+			if got := tt.c.codexLimit(); got != tt.codex {
+				t.Fatalf("codex limit %d, want %d", got, tt.codex)
 			}
 			p := &assistantProc{agent: "claude", compactIdleAt: tt.c.idle(), context: tt.c.idle() - 1}
 			if p.idleCompactable() {

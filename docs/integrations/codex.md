@@ -464,6 +464,35 @@ Same features as macOS, with Windows' own ways in (`codex_desktop_windows.go`, `
   Send a short message to a chat you can spare (or a new one you made in the App for this); it shows in the App and the reply on the phone. For an unloaded chat, quit and restart the App, then send to a chat you have not opened since: the App comes to the front on it and runs the message.
   For the CLI, run `codex` in a terminal outside any engine and open its thread on the phone: it is view only, its reason says Codex is running on the computer, and it shows Working while it answers.
 
+## Launch overrides
+
+For maintainers of Assistant and terminal launchers: Codex restricts explicit `-c` / `--config` overrides to a
+[frozen set of fields](https://github.com/openai/codex/pull/65357), including nested tables. The
+[app-server check](https://github.com/openai/codex/pull/67348) applies to Persona's stdio launches too.
+Use native flags and thread parameters first. Do not replace a persistent conversation's `CODEX_HOME` or write
+temporary profiles there: the launcher owns the login, provider, config layers and thread history.
+
+The remaining Persona overrides serve specific launch paths (#31306):
+
+- **Assistant write boundary:** `hooks.PreToolUse` must be visible as `sessionFlags` to `hooks/list` *before*
+  creating or resuming the thread. A file reports `user`; a thread-only declaration arrives too late. Persona
+  trusts just the observed hash via `hooks.state` and checks the loaded thread again, including after a node restart.
+- **Managed providers and attribution:** `model_provider` and `model_providers.persona-launcher` select the gateway
+  and catalog for the process, including discovery before a thread exists. The final launcher hop resolves the
+  effective provider before overriding its `http_headers` and `env_http_headers`. Values stay in the environment;
+  the terminal must not share this identity with a daemon.
+- **Direct terminals:** without a prepared thread, `developer_instructions`, `model_reasoning_effort` and
+  `service_tier` have no equivalent native flags. Networked read-only starts need `sandbox_mode`, `default_permissions`
+  and `permissions.persona_readonly_network.{extends,network.enabled}` together: `--sandbox read-only` would disable
+  networking. Linux reporting needs `mcp_servers.persona_reports.*` and `shell_environment_policy.set` on the same
+  local process so only the reporting helper inherits its token, not model commands.
+- **Pose generation:** `scripts/assets/make_persona.py` uses `notify=[]` and `model_reasoning_effort=low` on
+  `codex exec`. Neither has a dedicated flag. Unlike tool-free model runs, drawing needs the launcher's signed-in
+  image tool and writable workspace; a replacement home would need to reproduce that setup.
+
+`TestCodexLegacyOverrides` checks the node's emitted fields, and `PoseCommandTests` checks the image command.
+User-supplied launcher flags are not rewritten. TRAE CLI is a separate runtime and keeps its startup MCP contract.
+
 ## Starting from the phone
 
 Since 2026-11-02, choosing a Codex launcher in the phone's "New Chat" starts a new herdr tab on that computer running Codex, with the entered message as its first message.

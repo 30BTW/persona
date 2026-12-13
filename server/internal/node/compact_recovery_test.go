@@ -81,13 +81,9 @@ func TestCompactRecoverySummaryInstructionsReachRuntimes(t *testing.T) {
 	if got := n.assistantCompactCommand(id); got != "/compact "+instructions {
 		t.Fatalf("Claude command: %q", got)
 	}
-	args := codexCompactPromptArgs(instructions)
-	var decoded string
-	if len(args) != 2 || args[0] != "-c" {
-		t.Fatalf("args=%q", args)
-	}
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(args[1], "compact_prompt=")), &decoded); err != nil || decoded != instructions {
-		t.Fatalf("Codex compact prompt: %v %q", err, decoded)
+	config := n.codexAssistantConfig("proc-test", []string{"persona"}, codexThreadOptions{compactPrompt: n.assistantCompactInstructions(id)})
+	if config["compact_prompt"] != instructions {
+		t.Fatalf("Codex compact prompt: %q", config["compact_prompt"])
 	}
 
 	// External runtimes (e.g. Antigravity) also receive the aligned compact instructions.

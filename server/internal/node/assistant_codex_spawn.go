@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,55 +12,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// codexArgs are app-server's own flags: the persona MCP server (its session is the conversation's key until the
-// thread exists) with a timeout long enough for ask_user, nothing else; sandbox and approvals go with each thread
-// and turn.
-func codexArgs(bin, key string, windows ...int) []string {
-	return codexArgsForHome(bin, key, "", true, windows...)
-}
-
-func (n *Node) codexAssistantArgs(key, home, cwd string, windows ...int) ([]string, bool) {
-	personaMCPOnly := n.hubSupportsPersonaContracts()
-	args := codexArgsForHome(n.bin, key, home, !personaMCPOnly, windows...)
-	return append(args, "--enable", "mcp_tool_list_changed"), personaMCPOnly
-}
-
-// codexArgsForHome: windows[0] is a compact limit to pass (a managed launcher's declared one, #3066, capped for the
-// main conversation, #7314); none or 0 passes none, and Codex compacts by its config or its model's default.
-func codexArgsForHome(bin, key, home string, legacyMCP bool, windows ...int) []string {
-	q := func(s string) string { b, _ := json.Marshal(s); return string(b) } // a JSON string is a TOML basic string
-	mcpEnv := "{PERSONA_ASSISTANT=" + q("1") + ",PERSONA_SESSION_ID=" + q(key)
-	if home != "" {
-		mcpEnv += ",PERSONA_HOME=" + q(home)
-	}
-	mcpEnv += "}"
-	args := []string{
-		"-c", "mcp_servers.persona.command=" + q(bin),
-		"-c", `mcp_servers.persona.args=["mcp"]`,
-		"-c", "mcp_servers.persona.env=" + mcpEnv,
-		"-c", fmt.Sprintf("mcp_servers.persona.tool_timeout_sec=%d", codexToolTimeout),
-		"-c", "mcp_servers.persona.startup_timeout_sec=30",
-		// Commands get the process's environment like Claude's Bash does: the default excludes (*KEY*, *TOKEN*…)
-		// would strip the credentials of a gate that still puts them there (auth env, gateproxy.go), and its command
-		// would fail.
-		"-c", "shell_environment_policy.inherit=" + q("all"),
-		"-c", "shell_environment_policy.ignore_default_excludes=true",
-		// The assistant's memory is the one the app's "Memory" page shows, shared with Claude (codexMemoryPrompt); Codex's
-		// own (~/.codex/memories) is one store for every Codex on the machine, so it stays off here.
-		"--disable", "memories",
-	}
-	if len(windows) > 0 && windows[0] > 0 {
-		args = append(args, "-c", fmt.Sprintf("model_auto_compact_token_limit=%d", windows[0]))
-	}
-	if legacyMCP {
-		return compat.CodexMCPAliases(args)
+func (n *Node) codexAssistantArgs(key string, boundary bool) []string {
+	args := []string{"--disable", "memories", "--enable", "mcp_tool_list_changed"}
+	if boundary {
+		args = append(args, n.codexBoundaryArgs(key)...)
 	}
 	return args
 }
@@ -143,7 +103,7 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 		catalog, _ := n.codexCatalogFor(provider)
 		managed := managedEnv(provider)
 		prefix := launchArgv("codex", nil, provider.Args, launcherDefaultEffort(provider), provider.Model, managed, catalog)
-		// Keep the assistant's MCP and provider flags before app-server. Running
+		// Keep the assistant's process and provider flags before app-server. Running
 		// personad launch here bypasses the shell's codex wrapper and starts a TUI.
 		args = append(append(prefix[1:], args...), "app-server")
 		script = `if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"; else builtin command codex "$@"; fi`
@@ -221,24 +181,22 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	if err != nil {
 		return nil, err
 	}
-	compaction := n.assistantCompactionPolicy(launcher, cwd, "", execution)
-	args, personaMCPOnly := n.codexAssistantArgs(key, n.dir, cwd, compaction.codexLimit())
+	startup := codexThreadOptions{mode: mode}
 	var writePolicy proto.AssistantWriteBoundary
-	if agent == "codex" && procOrigin != originInbox {
-		writePolicy = n.launchWritePolicy(context.Background(), id, execution)
-		if !writePolicy.IsZero() {
-			args = append(args, n.codexBoundaryArgs(key)...)
-		}
-	}
-	if instructions := n.assistantCompactInstructions(id); instructions != "" {
-		args = append(args, codexCompactPromptArgs(instructions)...)
-	}
+	var personaMCPOnly bool
 	var cmd *exec.Cmd
 	if agent == traexAgent {
+		var args []string
 		args, personaMCPOnly = n.traexAssistantArgs(key)
 		cmd = n.traexAssistantCommand(shell, launcher, args)
 	} else {
-		cmd = n.codexAssistantCommand(shell, launcher, args)
+		personaMCPOnly = n.hubSupportsPersonaContracts()
+		startup.compactLimit = n.assistantCompactionPolicy(launcher, cwd, "", execution).codexLimit()
+		startup.compactPrompt = n.assistantCompactInstructions(id)
+		if procOrigin != originInbox {
+			writePolicy = n.launchWritePolicy(context.Background(), id, execution)
+		}
+		cmd = n.codexAssistantCommand(shell, launcher, n.codexAssistantArgs(key, !writePolicy.IsZero()))
 		if source.home != "" {
 			cmd.Env = identity.Environment(cmd.Env, "CODEX_HOME="+source.home)
 		}
@@ -306,7 +264,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 
 	ctx, cancel := context.WithTimeout(context.Background(), codexStartTimeout)
 	defer cancel()
-	if err := c.start(ctx, id, root, resume, mode); err != nil {
+	if err := c.start(ctx, id, root, resume, startup); err != nil {
 		p.stop()
 		return nil, fmt.Errorf("%s（%s app-server）没有启动起来: %w", launcher, agent, err)
 	}
@@ -404,10 +362,4 @@ func (n *Node) realDir(dir string) string {
 		return dir
 	}
 	return real
-}
-
-// Codex uses this prompt for both manual and automatic compaction; JSON strings are valid TOML basic strings.
-func codexCompactPromptArgs(instructions string) []string {
-	raw, _ := json.Marshal(instructions)
-	return []string{"-c", "compact_prompt=" + string(raw)}
 }

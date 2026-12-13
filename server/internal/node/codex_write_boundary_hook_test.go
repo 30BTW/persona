@@ -22,6 +22,8 @@ func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 		{"missing", "", proto.AssistantWriteEnforce, true},
 		{"untrusted", "untrusted", proto.AssistantWriteEnforce, true},
 		{"untrusted digest", "changed", proto.AssistantWriteEnforce, true},
+		{"user config at startup", "user-start", proto.AssistantWriteEnforce, true},
+		{"user config in thread", "user-thread", proto.AssistantWriteEnforce, true},
 		{"conflicting input rewriter", "overlap", proto.AssistantWriteEnforce, true},
 		{"trusted", "trusted", proto.AssistantWriteEnforce, false},
 	} {
@@ -45,9 +47,14 @@ func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 					meta["trustStatus"] = "untrusted"
 					if strings.Contains(string(raw), "threadId") {
 						meta["trustStatus"] = tc.trust
+						if tc.trust == "user-thread" {
+							meta["source"], meta["trustStatus"] = "user", "trusted"
+						}
 						if tc.trust == "changed" {
 							meta["trustStatus"], meta["currentHash"] = "trusted", "sha256:changed"
 						}
+					} else if tc.trust == "user-start" {
+						meta["source"] = "user"
 					}
 					var additions []any
 					if tc.trust == "overlap" {
@@ -64,7 +71,7 @@ func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 				}
 				return nil, nil, false
 			}
-			err := c.start(t.Context(), testThread, cwd, false)
+			err := c.start(t.Context(), testThread, cwd, false, codexThreadOptions{compactLimit: 400000})
 			if (err != nil) != tc.wantError {
 				t.Fatalf("start: %v", err)
 			}
@@ -77,10 +84,12 @@ func TestCodexWriteBoundaryNativeTrust(t *testing.T) {
 				}
 			case proto.AssistantWriteEnforce:
 				if tc.trust == "trusted" && (len(calls) != 2 || len(threads) != 1 ||
+					!strings.Contains(string(threads[0].Params), `"model_auto_compact_token_limit":400000`) ||
+					!strings.Contains(string(threads[0].Params), `"mcp_servers.persona.command"`) ||
 					!strings.Contains(string(threads[0].Params), `"hooks.state":{"here":{"trusted_hash":"sha256:sample"}}`)) {
 					t.Fatalf("trusted wrong startup traffic: %#v %#v", calls, threads)
 				}
-				if tc.trust == "" && len(threads) != 0 {
+				if (tc.trust == "" || tc.trust == "user-start") && len(threads) != 0 {
 					t.Fatal("started a thread without the write hook")
 				}
 			}

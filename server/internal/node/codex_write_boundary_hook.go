@@ -22,6 +22,8 @@ func (n *Node) codexBoundaryCommand(key string) string {
 	return codexHookCommandLineFor(n.dir, n.bin, nodeclient.CodexBoundaryCommand) + " " + key
 }
 
+// Codex 0.177.4 only lists this as sessionFlags before thread creation with -c.
+// Thread config arrives too late to attest its hash; config.toml reports source user.
 func (n *Node) codexBoundaryArgs(key string) []string {
 	quoted, _ := json.Marshal(n.codexBoundaryCommand(key))
 	return []string{"-c", "hooks.PreToolUse=[{matcher=" +
@@ -81,14 +83,14 @@ func (c *codexConn) boundaryHook(ctx context.Context, params map[string]any) (co
 
 // A session-only config entry trusts the exact declaration returned by the native engine. It does not write to the
 // user's config or trust other hooks.
-func (c *codexConn) trustBoundaryHook(ctx context.Context, cwd string, params map[string]any) error {
+func (c *codexConn) trustBoundaryHook(ctx context.Context, cwd string, config map[string]any) error {
 	hook, err := c.boundaryHook(ctx, map[string]any{"cwds": []string{cwd}})
 	if err != nil {
 		return err
 	}
-	params["config"] = map[string]any{"hooks.state": map[string]any{hook.Key: map[string]string{
+	config["hooks.state"] = map[string]any{hook.Key: map[string]string{
 		"trusted_hash": hook.CurrentHash,
-	}}}
+	}}
 	c.mu.Lock()
 	c.boundaryHookHash = hook.CurrentHash
 	c.mu.Unlock()
