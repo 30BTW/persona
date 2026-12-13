@@ -192,9 +192,9 @@ fun JButton(
     Row(
         modifier.heightIn(min = size.height).minimumInteractiveComponentSize().scale(scale)
             .onSizeChanged { if (style == AppStyle.Glass && !reduceMotion) widthPx[0] = it.width.toFloat() }
+            .stableAlpha(if (enabled || busy) 1f else 0.4f)
             .then(frame)
             .clickable(interaction, indication = androidx.compose.material3.ripple(), enabled = enabled && !busy, role = Role.Button, onClick = onClick)
-            .stableAlpha(if (enabled || busy) 1f else 0.4f)
             .padding(horizontal = if (kind == JButtonKind.Quiet) 8.dp.dense else size.padding),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
