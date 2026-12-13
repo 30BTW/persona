@@ -446,16 +446,26 @@ func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) (str
 	defer cancel()
 	cmd := loginShell(ctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "__PERSONA_LEGACY_PROFILE__"))
 	if out, err := cmd.Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			if value, ok := strings.CutPrefix(line, "__PERSONA_LEGACY_PROFILE__"); ok {
-				dir = value
-			}
+		if value, ok := markedLine(string(out), "__PERSONA_LEGACY_PROFILE__"); ok {
+			dir = value
 		}
 	}
 	if dir == "" {
 		return "default", nil
 	}
 	return proto.ExpandHome(dir, n.home), nil
+}
+
+// markedLine is the value after marker on the last line of out that starts with it. PowerShell's WriteLine ends lines
+// with CRLF, so the CR is not part of the value: kept, an unset variable would read as "\r", a relative path.
+func markedLine(out, marker string) (string, bool) {
+	value, found := "", false
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), marker); ok {
+			value, found = v, true
+		}
+	}
+	return value, found
 }
 
 func (n *Node) assistantConfigDir(launcher, selected string) string {
