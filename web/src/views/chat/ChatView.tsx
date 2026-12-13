@@ -5734,7 +5734,7 @@ export const Header = memo(function Header({
   const widthControl = chatWidthControl.useModule(!compactHeaderWidth && Boolean(projectedPlacements?.regular.entries.some(
     (entry) => entry.id === CONVERSATION_CHAT_WIDTH && entry.visibility !== "hidden",
   )));
-  const chatWidth = useSyncExternalStore(subscribeLook, () => widthControl?.chatWidth());
+  const chatWidth = useSyncExternalStore(subscribeLook, () => widthControl?.chatWidth(), () => undefined);
   if (widthControl && chatWidth) {
     offeredHeaderActions.push({ id: CONVERSATION_CHAT_WIDTH, ...widthControl.chatWidthAction(chatWidth) });
   }
