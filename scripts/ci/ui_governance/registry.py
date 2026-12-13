@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ratchet_base
-import ui_placement_parity as parity
+from ui_governance import parity
 from ui_governance.lexical import ID, source_without_comments
 
 
@@ -131,7 +131,7 @@ def placements(root):
     catalog = root / parity.CATALOG
     sources = {str(path.relative_to(root)): source(root, path) for path in catalog.glob("recommendation*.go")
                if parity.catalog_source(str(path.relative_to(root)))}
-    pairs = {(region, entry) for _, region, entries in parity.public_catalog(sources) for entry, _ in entries}
+    pairs = {(region, entry) for _, region, entries in parity.public_catalog(sources) for entry, *_ in entries}
     policies = defaultdict(dict)
     for line in (catalog / "testdata/public_projections.golden").read_text(encoding="utf-8").splitlines():
         scope, region, *entries = line.split()
@@ -139,9 +139,11 @@ def placements(root):
             entry, visibility = item.split("=")
             policies[region, entry][scope] = visibility
     same("public recommendation vs Go projections", set(policies), pairs)
-    for scope, expected in parity.server_scopes(sources):
-        bound = {pair for pair, policy in policies.items() if scope in policy and pair[1].startswith("core/")}
-        same(scope, bound, expected)
+    expected = {(key.region, key.entry_id, f"{key.host}:{key.form_factor}", value.default_visibility)
+                for key, value in parity.server_projection(sources).items() if value.supported}
+    projected = {(region, entry, scope, visibility) for (region, entry), policy in policies.items()
+                 if region.startswith("core/") and entry.startswith("core/") for scope, visibility in policy.items()}
+    same("scoped Core defaults vs Go projections", projected, expected)
     return policies
 
 

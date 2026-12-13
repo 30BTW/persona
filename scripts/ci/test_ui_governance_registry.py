@@ -55,6 +55,29 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate ID"):
             registry.check_domains(ROOT, domains, self.definitions)
 
+    def test_scoped_catalog_detects_a_stale_projection_without_losing_module_shortcuts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            catalog = root / registry.parity.CATALOG
+            (catalog / "testdata").mkdir(parents=True)
+            (catalog / "recommendation.go").write_text('''
+                func publicRecommendation() assistantwire.UIPlacementRecommendation {
+                    return recommendation([]assistantwire.UIPlacementBucket{
+                        {Scope: "web:regular", RegionID: "core/composer.actions", Entries: []assistantwire.UIPlacementEntry{
+                            hostedPlacement("core/composer.example", hidden, "web"),
+                            hostedPlacement("module/voice/dictation", pinned, "web"),
+                        }},
+                    })
+                }''', encoding="utf-8")
+            golden = catalog / "testdata/public_projections.golden"
+            row = "web:regular core/composer.actions core/composer.example=hidden module/voice/dictation=pinned"
+            golden.write_text(row, encoding="utf-8")
+            policies = registry.placements(root)
+            self.assertEqual(policies["core/composer.actions", "module/voice/dictation"], {"web:regular": "pinned"})
+            golden.write_text(row.replace("=hidden", "=more"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "scoped Core defaults"):
+                registry.placements(root)
+
     def test_scoped_placement_is_not_a_global_default(self):
         for change in ({"id": "core/conversation.unknown"}, {"region": "core/message.footer"},
                        {"policy": {"web:regular": "more"}}, {"policy": {"web:compact": "hidden"}},
