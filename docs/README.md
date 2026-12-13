@@ -52,6 +52,7 @@ Issue and PR numbers in lines written up to 2026-11-07 (check `git blame`) refer
 | `desktop/` | Electron desktop shell around the existing web app (`docs/desktop/desktop.md`); it does not manage Persona Link |
 | `apple/` | XcodeGen project (`apple/project.yml`): iOS, watchOS and visionOS (`Vision/`) apps, extensions, shared code in `Shared/`, tests; `apple/PersonaLink/` is Persona Link's Mac side: Persona Screen and Input, and the menu bar App in `App/` (`docs/operations/link.md`) |
 | `android/` | Kotlin + Compose: `app`, `spacepro` (PICO Space Pro), `core/*`, `feature/*`, `platform/*` (`docs/android/android.md`, `docs/android/pico-space-pro.md`) |
+| `pico/spatial-cockpit/` | Standalone PICO OS 6 Spatial Cockpit prototype with its own Gradle build, not part of `android/` (`pico/spatial-cockpit/README.md`) |
 | `web/` | Web app (Vite + React + Tailwind) served by the hub (`docs/web/web.md`) |
 | `browser-extension/` | Manifest V3 browser extension for webpage selection comments (`docs/web/browser-extension.md`) |
 | `integrations/` | Agent runtime integrations and the runtime SDK (`docs/integrations/runtimes.md`) |
