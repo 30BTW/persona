@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/owndb"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
+	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
@@ -486,7 +487,9 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	}
 	// The extensions, connectors and bots (internal/extmgr): the data directory here, its own sections in manager.json
 	// (as moveConfig read and checked them) and its own secret.key.
+	reviewer, _ := svc.moduleKernel(ctx).SecondOpinion().(*secondopinionadapt.Port)
 	ext := peers.NewExtensions(extmgr.Options{Modules: moduleswitch.Off(modulesOff...), Dir: home, ConfigFile: o.ConfigFile, Config: o.ExtConfig, SecretKey: o.SecretKey,
+		ScopedReview:         reviewer,
 		BuiltinBootstraps:    settings.BuiltinBootstraps(reviews.WeeklyBootstrap(writerLease.Epoch > 1, svc.location(ctx))),
 		BuiltinModuleAliases: settings.BuiltinModuleAliases(),
 		ModuleAliasesChanged: bh.PublishManagerStatus,

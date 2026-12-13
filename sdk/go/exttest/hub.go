@@ -220,6 +220,8 @@ func (h *hub) answerOf(f func(json.RawMessage) (any, error), method string, para
 		h.mu.Unlock()
 	}
 	switch {
+	case method == "review.run":
+		return nil, &ext.Error{Code: "review_unavailable", Message: "exttest: no reviewer here (answer it with Host.Answer)"}
 	case method == "machines.usage_snapshot":
 		return nil, &ext.Error{Code: "usage_unavailable", Message: "exttest: no local usage here (answer it with Host.Answer)"}
 	case strings.HasPrefix(method, "kb."):
@@ -256,6 +258,14 @@ func refuses(m *wire.Manifest, config json.RawMessage, method string, params jso
 	}
 	c := ext.Contribution(params)
 	switch ns, rest, _ := strings.Cut(method, "."); ns {
+	case "review":
+		var request wire.ReviewRunParams
+		if rest != "run" || len(params) > 64<<10 || wire.ValidateParams(method, params) != nil || json.Unmarshal(params, &request) != nil || len(request.Instructions) > 8192 || strings.TrimSpace(request.Instructions) == "" {
+			return &ext.Error{Code: "invalid_params", Message: "invalid review request"}
+		}
+		if !slices.Contains(perms.Hub, "review.run") {
+			return denied("review.run")
+		}
 	case "machines":
 		if rest == "usage_snapshot" {
 			var request wire.MachineUsageParams

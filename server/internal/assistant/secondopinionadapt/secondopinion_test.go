@@ -96,14 +96,14 @@ func (h *fakeHost) Location(context.Context) *time.Location {
 }
 func (h *fakeHost) Lang(context.Context) i18n.Lang { return h.lang }
 
-func (h *fakeHost) LoadPlan(_ context.Context, id assistantwire.PlanID) (assistantwire.SecondOpinionPlanInput, bool, error) {
+func (h *fakeHost) LoadPlan(_ context.Context, id assistantwire.PlanID, scope *secondopinionadapt.ReviewScope) (assistantwire.SecondOpinionPlanInput, bool, error) {
 	p, ok := h.plans[id]
-	return p, ok, nil
+	return p, ok && (scope == nil || scope.Owns("conversation")), nil
 }
 
-func (h *fakeHost) LoadDecision(_ context.Context, id wireids.TodoID) (assistantwire.SecondOpinionDecisionInput, bool, error) {
+func (h *fakeHost) LoadDecision(_ context.Context, id wireids.TodoID, scope *secondopinionadapt.ReviewScope) (assistantwire.SecondOpinionDecisionInput, bool, error) {
 	d, ok := h.decisions[id]
-	return d, ok, nil
+	return d, ok && (scope == nil || scope.AllowsDecision("conversation", func(machine, session string) bool { return machine == "local" && session == "agent" })), nil
 }
 
 func (h *fakeHost) SessionWorktree(_ context.Context, machine wireids.MachineID, session wireids.SessionID) (assistantwire.SecondOpinionSessionWorktree, bool) {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { componentPage, connect, decodeState, encodeState, ExtError, Hub, image, isWidget, open, usageMachineID, values, type Program } from "./index.ts";
 import { View } from "./components.ts";
-import { conversationScopeID, inboxScopeChannelID, inboxScopeLocalID, inboxScopeMachineID, inboxScopeSessionID, workspaceObjectRef } from "./wire.ts";
+import { conversationScopeID, inboxScopeChannelID, inboxScopeLocalID, inboxScopeMachineID, inboxScopeSessionID, reviewTicket, workspaceObjectRef } from "./wire.ts";
 
 // A hub's end of connect(): send a request, wait for its answer.
 function harness(prog: Program) {
@@ -53,6 +53,20 @@ test("machine usage sends only the selected computer and preserves truncation", 
   });
   const snapshot = await hub.machineUsageSnapshot({ machine_id: usageMachineID("here") });
   expect(snapshot.truncated).toBe(true);
+});
+
+test("review sends only the invocation ticket, instructions and token limit", async () => {
+  const request = { ticket: reviewTicket("ab".repeat(16)), instructions: "Identify risks", max_output_tokens: 1024 };
+  const hub = new Hub((line) => {
+    const frame = JSON.parse(line);
+    expect(frame.method).toBe("review.run");
+    expect(frame.params).toEqual(request);
+    hub.answer({ id: frame.id, result: { snapshot: { kind: "plan", content_hash: "sha256:" + "a".repeat(64), files: [] },
+      text: "Check rollback", truncated: false, provider: "example", model: "review", used: 1, limit: 10, resets_at: "2026-01-01T00:00:00Z" } });
+  });
+  const result = await hub.runReview(request);
+  expect(result.snapshot.kind).toBe("plan");
+  expect(result.text).toBe("Check rollback");
 });
 
 test("the protocol", async () => {

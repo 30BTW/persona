@@ -325,6 +325,10 @@ export class Hub {
     return this.call<wire.MachineUsageSnapshot>("machines.usage_snapshot", params);
   }
 
+  runReview(params: wire.ReviewRunParams): Promise<wire.ReviewRunResult> {
+    return this.call<wire.ReviewRunResult>("review.run", params);
+  }
+
   /** Sends the hub an event (connector.changed, …). */
   notify(event: string, params: unknown = {}) {
     if (!this.closed) this.write(JSON.stringify({ event, params }));

@@ -163,6 +163,7 @@ type hubExtension struct {
 	invalid          invalidations
 	modelChannel     modelChannelDebouncer
 	webBundleActions checkLimiter
+	reviewTickets    sync.Map
 
 	id     string
 	kind   string
@@ -1563,6 +1564,8 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		case assistantwire.MethodStyleResolve, assistantwire.MethodStyleCurrent, assistantwire.MethodStylePropose,
 			assistantwire.MethodStyleProposal: // style.read / style.write (extension_style.go)
 			return ps.extensionStyleCall(ctx, id, method, params)
+		case "review.run":
+			return ps.runReview(ctx, p, hp, settingsEpoch, params)
 		case "machines.usage_snapshot":
 			return ps.machineUsageSnapshot(ctx, p, hp, settingsEpoch, params)
 		case "machines.pair_link", "machines.status": // machines.pair / machines.read (extension_machines.go)

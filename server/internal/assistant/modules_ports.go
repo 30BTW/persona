@@ -346,7 +346,7 @@ func (h secondOpinionHost) PutSetting(ctx context.Context, key string, value any
 	if st := h.s.store(); st != nil {
 		return st.PutSetting(ctx, key, value)
 	}
-	return nil
+	return isolatedreview.ErrUnavailable
 }
 func (h secondOpinionHost) ResolveReviewPlan(ctx context.Context) (assistantwire.ModelBinding, ai.Config, string, error) {
 	b, err := h.s.models().ResolveModel(ctx, models.PurposeReviewPlan)
@@ -372,26 +372,8 @@ func (h secondOpinionHost) OwnerTurn(ctx context.Context, machine, session strin
 	return h.s.verifiedOwnerRequestTurn(ctx, machine, session)
 }
 
-type secondOpinionFleet struct {
-	Devices
-	trust MachineTrust
-}
-
-func (f secondOpinionFleet) PendingMachineIDs(ctx context.Context) ([]string, error) {
-	if f.trust != nil {
-		return f.trust.PendingMachineIDs(ctx)
-	}
-	if mt, ok := f.Devices.(MachineTrust); ok {
-		return mt.PendingMachineIDs(ctx)
-	}
-	return nil, isolatedreview.ErrUnavailable
-}
-
 func (h secondOpinionHost) Fleet() isolatedreview.Fleet {
-	if h.s.devs == nil {
-		return nil
-	}
-	return secondOpinionFleet{Devices: h.s.devs, trust: h.s.trustSrc}
+	return secondopinionadapt.ReviewFleet(h.s.devs, h.s.trustSrc)
 }
 func (h secondOpinionHost) Location(ctx context.Context) *time.Location { return h.s.location(ctx) }
 func (h secondOpinionHost) Lang(ctx context.Context) i18n.Lang          { return h.s.lang(ctx) }
@@ -402,17 +384,22 @@ func (h secondOpinionHost) RecordWorkEvent(ctx context.Context, e db.WorkEvent) 
 		h.s.writeWorkEvent(ctx, st, e)
 	}
 }
-func (h secondOpinionHost) LoadPlan(ctx context.Context, id assistantwire.PlanID) (assistantwire.SecondOpinionPlanInput, bool, error) {
+func (h secondOpinionHost) LoadPlan(ctx context.Context, id assistantwire.PlanID, scope *secondopinionadapt.ReviewScope) (assistantwire.SecondOpinionPlanInput, bool, error) {
 	p, err := h.s.loadPlan(ctx, string(id))
-	if err != nil {
+	if err != nil || p == nil || scope != nil && (p.State != planOpen || !scope.Owns(p.Conversation)) {
 		return assistantwire.SecondOpinionPlanInput{}, false, nil
 	}
 	return h.s.secondOpinionPlanInput(p), true, nil
 }
-func (h secondOpinionHost) LoadDecision(ctx context.Context, id wireids.TodoID) (assistantwire.SecondOpinionDecisionInput, bool, error) {
-	_ = h.s.ensureTodosLoaded(ctx)
+func (h secondOpinionHost) LoadDecision(ctx context.Context, id wireids.TodoID, scope *secondopinionadapt.ReviewScope) (assistantwire.SecondOpinionDecisionInput, bool, error) {
+	if err := h.s.ensureTodosLoaded(ctx); err != nil && scope != nil {
+		return assistantwire.SecondOpinionDecisionInput{}, false, err
+	}
 	t, ok := h.s.todoNow(string(id))
-	if !ok {
+	if !ok || scope != nil && (!taskOpen(t) || !scope.AllowsDecision(t.Origin, func(machine, session string) bool {
+		_, guest, err := h.s.guestOf(ctx, machine, session)
+		return err == nil && !guest && h.s.canonical(machine) != "" && h.s.todoHasDeliveryAgent(t, machine, session)
+	})) {
 		return assistantwire.SecondOpinionDecisionInput{}, false, nil
 	}
 	return h.s.secondOpinionDecisionInput(ctx, t), true, nil

@@ -12712,6 +12712,89 @@ type InboxScopeChannelsResult struct {
 	Channels []InboxScopeChannel `json:"channels,omitempty"`
 }
 
+// ReviewTicket: single-use authority for the source of this live read-tool invocation. Never store or forward it.
+type ReviewTicket string
+
+// String returns the ID as it is on the wire.
+func (v ReviewTicket) String() string { return string(v) }
+
+// ReviewPlanID is an ID.
+type ReviewPlanID string
+
+// String returns the ID as it is on the wire.
+func (v ReviewPlanID) String() string { return string(v) }
+
+// ReviewTodoID is an ID.
+type ReviewTodoID string
+
+// String returns the ID as it is on the wire.
+func (v ReviewTodoID) String() string { return string(v) }
+
+// ReviewSource: the host takes exactly one target and optional tracked paths from the original tool arguments, never
+// from review.run. Other tool arguments are private to the program.
+type ReviewSource struct {
+	PlanID       ReviewPlanID `json:"plan_id,omitempty"`
+	TodoID       ReviewTodoID `json:"todo_id,omitempty"`
+	ContextFiles []string     `json:"context_files,omitempty"`
+}
+
+// ReviewRunParams: requires review.run by name. One isolated, tool-free call on a host snapshot. Instructions are at
+// most 8192 UTF-8 bytes. No user messages, model choice, session, paths or quota overrides.
+type ReviewRunParams struct {
+	Ticket          ReviewTicket `json:"ticket"`
+	Instructions    string       `json:"instructions"`
+	MaxOutputTokens int          `json:"max_output_tokens"`
+}
+
+// ReviewSourceKind is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type ReviewSourceKind string
+
+const (
+	ReviewSourceKindPlan     ReviewSourceKind = "plan"
+	ReviewSourceKindDecision ReviewSourceKind = "decision"
+)
+
+// ReviewSourceKinds are the values of ReviewSourceKind, in order.
+var ReviewSourceKinds = []ReviewSourceKind{ReviewSourceKindPlan, ReviewSourceKindDecision}
+
+// Valid reports whether v is one of ReviewSourceKinds.
+func (v ReviewSourceKind) Valid() bool {
+	switch v {
+	case ReviewSourceKindPlan, ReviewSourceKindDecision:
+		return true
+	}
+	return false
+}
+
+type ReviewFileReceipt struct {
+	Path      string `json:"path"`
+	Sha256    string `json:"sha256"`
+	BytesRead int    `json:"bytes_read"`
+	Truncated bool   `json:"truncated"`
+}
+
+// ReviewSnapshot: receipt for the reviewed target and the exact bytes sent. The raw document and file contents stay
+// with the host and its configured reviewer.
+type ReviewSnapshot struct {
+	Kind        ReviewSourceKind    `json:"kind"`
+	ContentHash string              `json:"content_hash"`
+	Files       []ReviewFileReceipt `json:"files"`
+}
+
+// ReviewRunResult: advisory text for this invocation only. Usage is persisted before dispatch and resets at the
+// owner's next local midnight.
+type ReviewRunResult struct {
+	Snapshot  ReviewSnapshot `json:"snapshot"`
+	Text      string         `json:"text"`
+	Truncated bool           `json:"truncated"`
+	Provider  string         `json:"provider"`
+	Model     string         `json:"model"`
+	Used      int            `json:"used"`
+	Limit     int            `json:"limit"`
+	ResetsAt  time.Time      `json:"resets_at"`
+}
+
 // MCPToolArguments: the model's arguments for one tool call: a JSON object the tool's input_schema describes. The hub
 // forwards the bytes unread; the program decodes them against the schema it declared.
 // It stays opaque: The model's arguments, an object the tool's input_schema describes; the hub forwards them unread.
@@ -12737,6 +12820,7 @@ func (v MCPToolRequestID) String() string { return string(v) }
 type MCPToolCallParams struct {
 	Contribution MCPToolName      `json:"contribution"`
 	Args         MCPToolArguments `json:"args,omitempty"`
+	ReviewTicket ReviewTicket     `json:"review_ticket,omitempty"`
 	// The calling conversation's information categories (health, finance, relationships, emotion, legal_id); empty is
 	// general. Absent means not known (an older hub, a turn not tagged yet): take it for sensitive. Whether the phone
 	// confirms a write stays the hub's decision.
@@ -14880,6 +14964,11 @@ var newDef = map[string]func() any{
 	"InboxScopeChannelsParams":        func() any { return new(InboxScopeChannelsParams) },
 	"InboxScopeChannel":               func() any { return new(InboxScopeChannel) },
 	"InboxScopeChannelsResult":        func() any { return new(InboxScopeChannelsResult) },
+	"ReviewSource":                    func() any { return new(ReviewSource) },
+	"ReviewRunParams":                 func() any { return new(ReviewRunParams) },
+	"ReviewFileReceipt":               func() any { return new(ReviewFileReceipt) },
+	"ReviewSnapshot":                  func() any { return new(ReviewSnapshot) },
+	"ReviewRunResult":                 func() any { return new(ReviewRunResult) },
 	"MCPToolCallParams":               func() any { return new(MCPToolCallParams) },
 	"MCPToolDoParams":                 func() any { return new(MCPToolDoParams) },
 	"MCPToolCallResult":               func() any { return new(MCPToolCallResult) },
@@ -15062,6 +15151,7 @@ var Calls = map[string]Call{
 	"schedule.run":                     {Name: "schedule.run", From: "hub", Params: "ScheduleRunParams", Result: "ScheduleRunResult"},
 	"inbox_scope.list":                 {Name: "inbox_scope.list", From: "hub", Params: "InboxScopeListParams", Result: "InboxScopeListResult"},
 	"inbox_scope.channels":             {Name: "inbox_scope.channels", From: "hub", Params: "InboxScopeChannelsParams", Result: "InboxScopeChannelsResult"},
+	"review.run":                       {Name: "review.run", From: "program", Params: "ReviewRunParams", Result: "ReviewRunResult"},
 	"mcp_tools.call":                   {Name: "mcp_tools.call", From: "hub", Params: "MCPToolCallParams", Result: "MCPToolCallResult"},
 	"mcp_tools.describe":               {Name: "mcp_tools.describe", From: "hub", Params: "MCPToolCallParams", Result: "MCPToolDescribeResult"},
 	"mcp_tools.do":                     {Name: "mcp_tools.do", From: "hub", Params: "MCPToolDoParams", Result: "MCPToolCallResult"},

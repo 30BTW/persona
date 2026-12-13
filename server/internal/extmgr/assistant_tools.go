@@ -180,6 +180,10 @@ func (h *Manager) callMCPTool(ctx context.Context, by asker, t offeredTool, args
 			params.OriginDeviceID = wire.ConnectorOriginDeviceID(cc.OriginDeviceID)
 		}
 	}
+	if ticket := hp.issueReviewTicket(cctx, t.ext, by, assistant, params); ticket != "" {
+		params.ReviewTicket = ticket
+		defer hp.reviewTickets.Delete(ticket)
+	}
 	var raw json.RawMessage
 	// The host otherwise caps every Proc.Call at Spec.CallTimeout or host.DefaultCall (30s for an mcp_tools-only
 	// package, which declares no connectors and so gets no 2-minute Spec.CallTimeout). Pass the two-minute bound as a

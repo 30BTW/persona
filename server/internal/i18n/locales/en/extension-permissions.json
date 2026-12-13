@@ -87,6 +87,7 @@
   "scope_agents_permission_mode": "Change the permission mode of the chats it started itself",
   "scope_machines_read": "View your computers (connectivity and load)",
   "scope_machine_usage_read": "Read model usage and request timing for the last 7 days on the local computer you choose",
+  "scope_review_run": "Send the current plan or decision and selected files from allowed repositories to your review model once, within your daily limit, and read its reply",
   "scope_machines_pair": "Pair new computers (pending your confirmation)",
   "scope_launchers_read": "View the launcher picker's model providers (names and models only; never keys, gateway addresses, proxy or machine details)",
   "scope_browser_run": "Run scripts in an isolated tab of your paired computer's browser",

@@ -58,8 +58,8 @@ type Host interface {
 	Fleet() isolatedreview.Fleet
 	Location(ctx context.Context) *time.Location
 	Lang(ctx context.Context) i18n.Lang
-	LoadPlan(ctx context.Context, id assistantwire.PlanID) (assistantwire.SecondOpinionPlanInput, bool, error)
-	LoadDecision(ctx context.Context, id wireids.TodoID) (assistantwire.SecondOpinionDecisionInput, bool, error)
+	LoadPlan(ctx context.Context, id assistantwire.PlanID, scope *ReviewScope) (assistantwire.SecondOpinionPlanInput, bool, error)
+	LoadDecision(ctx context.Context, id wireids.TodoID, scope *ReviewScope) (assistantwire.SecondOpinionDecisionInput, bool, error)
 	SessionWorktree(ctx context.Context, machine wireids.MachineID, session wireids.SessionID) (assistantwire.SecondOpinionSessionWorktree, bool)
 	GitIdentity(ctx context.Context, machine wireids.MachineID, cwd string) (proto.RepositoryIdentity, error)
 	ReadTrackedFiles(ctx context.Context, machine wireids.MachineID, params proto.WorktreeReadTrackedParams) (proto.WorktreeReadTrackedResult, error)
@@ -279,7 +279,7 @@ func (p *Port) Review(ctx context.Context, caller modapi.SecondOpinionCaller, re
 	}
 
 	lang := reviewLanguage(cmp.Or(req.Lang, string(p.host.Lang(ctx))))
-	assembled, contentHash, directionID, planID, todoID, err := p.assembleTarget(ctx, req)
+	assembled, contentHash, directionID, planID, todoID, err := p.assembleTarget(ctx, req, nil)
 	if err != nil {
 		return modapi.SecondOpinionResponse{}, err
 	}
@@ -291,7 +291,7 @@ func (p *Port) Review(ctx context.Context, caller modapi.SecondOpinionCaller, re
 	var trackedFiles []proto.WorktreeTrackedFile
 	var receipts []modapi.SecondOpinionFileReceipt
 	if len(req.ContextFiles) > 0 {
-		trackedFiles, receipts, err = p.readAuthorizedContextFiles(ctx, caller, binding.Provider, pol, req.ContextFiles)
+		trackedFiles, receipts, err = p.readAuthorizedContextFiles(ctx, caller, binding.Provider, pol, req.ContextFiles, nil)
 		if err != nil {
 			return modapi.SecondOpinionResponse{}, err
 		}
@@ -533,7 +533,7 @@ func (p *Port) emitRequestedEvent(ctx context.Context, caller modapi.SecondOpini
 	})
 }
 
-func (p *Port) assembleTarget(ctx context.Context, req modapi.SecondOpinionRequest) (
+func (p *Port) assembleTarget(ctx context.Context, req modapi.SecondOpinionRequest, scope *ReviewScope) (
 	assembled, contentHash string,
 	directionID modapi.SecondOpinionDirectionID,
 	planID assistantwire.PlanID,
@@ -549,11 +549,11 @@ func (p *Port) assembleTarget(ctx context.Context, req modapi.SecondOpinionReque
 				HTTPStatus: http.StatusBadRequest,
 			}
 		}
-		plan, ok, loadErr := p.host.LoadPlan(ctx, req.PlanID)
+		plan, ok, loadErr := p.host.LoadPlan(ctx, req.PlanID, scope)
 		if loadErr != nil {
 			return "", "", "", "", "", loadErr
 		}
-		if !ok {
+		if !ok || scope != nil && plan.PlanID != req.PlanID {
 			return "", "", "", "", "", &modapi.SecondOpinionError{
 				Code:       modapi.SecondOpinionErrTargetNotFound,
 				Message:    "task plan not found",
@@ -581,11 +581,11 @@ func (p *Port) assembleTarget(ctx context.Context, req modapi.SecondOpinionReque
 				HTTPStatus: http.StatusBadRequest,
 			}
 		}
-		dec, ok, loadErr := p.host.LoadDecision(ctx, req.TodoID)
+		dec, ok, loadErr := p.host.LoadDecision(ctx, req.TodoID, scope)
 		if loadErr != nil {
 			return "", "", "", "", "", loadErr
 		}
-		if !ok {
+		if !ok || scope != nil && (dec.TodoID != req.TodoID || dec.AskedAt.IsZero()) {
 			return "", "", "", "", "", &modapi.SecondOpinionError{
 				Code:       modapi.SecondOpinionErrTargetNotFound,
 				Message:    "decision todo not found",
@@ -611,6 +611,7 @@ func (p *Port) readAuthorizedContextFiles(
 	provider string,
 	pol modapi.SecondOpinionPolicy,
 	paths []string,
+	scope *ReviewScope,
 ) ([]proto.WorktreeTrackedFile, []modapi.SecondOpinionFileReceipt, error) {
 	if caller.FromHTTP || caller.MachineID == "" || caller.SessionID == "" {
 		return nil, nil, &modapi.SecondOpinionError{
@@ -636,7 +637,7 @@ func (p *Port) readAuthorizedContextFiles(
 		}
 	}
 	allowed := pol.ProviderRepoAllowlist[provider]
-	if !repoAllowed(allowed, identity.Origin, identity.Root) {
+	if !repoAllowed(allowed, identity.Origin, identity.Root) || scope != nil && !scope.current() {
 		return nil, nil, &modapi.SecondOpinionError{
 			Code:       modapi.SecondOpinionErrProviderRepoNotAllowed,
 			Message:    fmt.Sprintf("repository is not allowlisted for provider %s", provider),
@@ -644,8 +645,7 @@ func (p *Port) readAuthorizedContextFiles(
 		}
 	}
 	res, err := p.host.ReadTrackedFiles(ctx, wt.MachineID, proto.WorktreeReadTrackedParams{
-		Cwd:   wt.Cwd,
-		Paths: paths,
+		Cwd: wt.Cwd, Paths: paths, MaxFileBytes: reviewFileBytes, MaxTotalBytes: reviewFilesBytes,
 	})
 	if err != nil {
 		code := modapi.SecondOpinionErrContextFileDenied
@@ -659,7 +659,7 @@ func (p *Port) readAuthorizedContextFiles(
 		}
 	}
 	// Defense in depth: verify the repository identity reported by the read RPC itself still matches the allowlist.
-	if !repoAllowed(allowed, res.Origin, res.Root) {
+	if !repoAllowed(allowed, res.Origin, res.Root) || scope != nil && (identity.Root != res.Root || identity.Origin != res.Origin || !scope.current()) {
 		return nil, nil, &modapi.SecondOpinionError{
 			Code:       modapi.SecondOpinionErrProviderRepoNotAllowed,
 			Message:    fmt.Sprintf("repository identity changed and is not allowlisted for provider %s", provider),
@@ -711,11 +711,15 @@ func (p *Port) loadQuotas(ctx context.Context, now time.Time, loc *time.Location
 	if _, err := p.host.Setting(ctx, quotaSettingKey, &raw); err != nil || raw == nil {
 		return map[string]int{}
 	}
+	return recentQuotas(raw, now, loc)
+}
+
+func recentQuotas(raw map[string]int, now time.Time, loc *time.Location) map[string]int {
 	cutoff := now.In(loc).AddDate(0, 0, -7).Format("2006-01-02")
 	clean := make(map[string]int, len(raw))
-	for k, v := range raw {
-		if _, day, ok := strings.Cut(k, "|"); ok && day >= cutoff && v > 0 {
-			clean[k] = v
+	for key, count := range raw {
+		if separator := strings.LastIndexByte(key, '|'); separator >= 0 && key[separator+1:] >= cutoff && count > 0 {
+			clean[key] = count
 		}
 	}
 	return clean

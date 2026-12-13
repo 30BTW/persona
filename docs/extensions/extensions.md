@@ -679,6 +679,7 @@ To call the hub's HTTP API, an extension lists the scopes it uses in `permission
 | `agents.permission_mode` | Change the permission mode of the chats it started itself | A chat's `modes` with `permission_mode` only, `POST /api/v1/sessions` resuming a chat with a `permission_mode`, approving a plan (`POST /api/v1/interactions/{id}/resolve` with `approve: true`, which sets the chat's mode) and answering a terminal card (`kind: "screen"`, whose keys can change it): only of a chat its extension opened (see below) |
 | `machines.read` | See your computers | `GET /api/v1/machines`, `/machines/{id}/metrics`, `/machines/{mid}/stat`, `GET /api/v1/assistant/machine-resources` (read-only per-machine resource summary including disk, current receive/transmit bytes per second, OS/arch, failing launcher names and `is_hub`, excluding space sessions from `working_agents` and omitting connection errors and session details) |
 | `machines.usage.read` | Read model usage on the selected computer | `machines.usage_snapshot` only, with a saved local computer ID (see “Local model usage”) |
+| `review.run` | Review the current plan or decision and selected files once | Named grant only. A live read-tool call can use `review.run` once (see “Scoped reviews”). No HTTP route. |
 | `launchers.read` | View the launcher picker's model providers | `GET /api/v1/launchers` only, answered with a redacted selector view: per launcher only `name`, `display_name`, `kind`, `agent`, `model`, `small_model`, `effort`, the `models` entries' `id` and `name`, `has_key`, `hidden` and `pi`; never the base URL, proxy, `no_proxy`, args, shell rc files, machine topology, versions, origins, header or env metadata, key references or quota, and no `sync` block. A launcher's detail, quota, uses and health routes, the per-machine launcher routes and every write stay full-credentials only. Granted by name only, not covered by the legacy `hub_api` or every-scope grant |
 | `browser.run` | Run scripts in an isolated tab of your paired computer's browser | No HTTP route: the `browser.machines` and `browser.run` RPCs (see "Browser sites"). The node keeps main-frame navigation and top-level document loads inside the exact HTTPS origins declared by `permissions.browser.sites`; a declared list is required by new extensions, while a legacy grant without one is warned and kept for one compatibility release |
 | `notify` | Send notifications to your devices | `POST /api/v1/notify` (see "Sending notifications") |
@@ -781,7 +782,7 @@ Scopes cover what an extension calls with its token. The owner's own answers tha
 - **Compatibility**: old extensions with `hub_api: true` still get the hub's full token (only in env vars), with an extra warning on install and upgrade, "hub_api is the legacy form"; extensions in manager.json still get the full token. On a manager other than the built-in one, both get a token of every scope instead (none of the routes open to full credentials only): that manager has no token of the hub's to hand on. Every other extension's token there opens the scopes it asked for and no more.
   An attached package ("Attaching an installed package") granted `hub_api` gets a token of every scope too, on any manager, in `initialize` only: its program is not the manager's child, so it never gets the hub's own token.
   One installed from `remote:` and granted `hub_api` gets no hub token (one granted scopes gets a token of those).
-  A token of every scope (`agents.attention` included) has every scope but `agents.archive_idle`, `agents.permission_mode`, `appointments.read`, `appointments.manage`, `appointments.call`, `assistant.entries.write`, `assistant.start_defaults`, `bots.feishu.handoff`, `browser.run`, `decisions.raise`, `device.relay:<channel>`, `dispatch.guard`, `health.archive.read`, `kb.import_status`, `kb.put_speaker_turns`, `kb.read_recording_audio`, `kb.ack_recording_audio`, `kb.regenerate_recap`, `launchers.read`, `lark.messages.read`, `machines.pair`, `machines.usage.read`, `push.grading`, `spaces`, `style.write`, `tasks.schedule` and `market.refresh_own`, which an extension gets only by naming them in `permissions.hub` (`extension.EveryScope`). A manifest that names any scope gets a token of exactly the named scopes, even with `hub_api` set (`Permissions.FullHub`), so an extension that needs one of them lists every scope it uses.
+  A token of every scope (`agents.attention` included) has every scope but `agents.archive_idle`, `agents.permission_mode`, `appointments.read`, `appointments.manage`, `appointments.call`, `assistant.entries.write`, `assistant.start_defaults`, `bots.feishu.handoff`, `browser.run`, `decisions.raise`, `device.relay:<channel>`, `dispatch.guard`, `health.archive.read`, `kb.import_status`, `kb.put_speaker_turns`, `kb.read_recording_audio`, `kb.ack_recording_audio`, `kb.regenerate_recap`, `launchers.read`, `lark.messages.read`, `machines.pair`, `machines.usage.read`, `push.grading`, `review.run`, `spaces`, `style.write`, `tasks.schedule` and `market.refresh_own`, which an extension gets only by naming them in `permissions.hub` (`extension.EveryScope`). A manifest that names any scope gets a token of exactly the named scopes, even with `hub_api` set (`Permissions.FullHub`), so an extension that needs one of them lists every scope it uses.
   The `hub_api` grant covers every scope but those named-only scopes: upgrading from `hub_api` to a new version that asks for only a few scopes needs no new consent, unless one of them is one of those named-only scopes (which `added_permissions` then lists); the reverse does.
 - The permission summary includes the scopes (normalized: sorted, deduplicated); for extensions without `hub` the summary is the same as before. An upgrade that adds scopes needs consent again, and `added_permissions` shows "Use more of the hub's features".
 
@@ -906,6 +907,32 @@ Subscription example:
 
 The hub pushes `event.kb.changed {kind,id,what}` and `event.kb.forgotten {source}`. Only subscribers that are still enabled, have that contribution on, have their program running, and were actually granted
 `kb.read` (or legacy full access) receive them; write permission alone is not enough. Notifications carry only the identifying fields above, no body text, owner handles or absolute paths, and are not persisted for redelivery; after starting / reconnecting, an extension reads the full state first.
+
+### Scoped reviews
+
+For authors of read tools that review a plan or a pending decision, `review.run` combines a snapshot and a single
+model turn. Ask for `review.run` in `permissions.hub`. Neither `models` nor legacy `hub_api` grants it. The program
+supplies the review instructions and interprets the reply. It cannot choose a session, model, connection or user message.
+
+1. Declare a read `mcp_tools` item. Its original arguments select exactly one `plan_id` or `todo_id` and optionally
+   `context_files` (see `ReviewSource` in `schema/extension/mcp_tools.schema.json`). An owner's main conversation can
+   review its open plan or its task's pending decision. A coding Agent can review a pending decision only on a task
+   it is actively linked to, on the calling computer. Guests cannot review.
+2. During `mcp_tools.call`, pass its optional `review_ticket` as `ticket` to `Hub.RunReview` (Go) or `hub.runReview`
+   (TypeScript), with `instructions` and `max_output_tokens`. With no ticket, report that review is unavailable.
+   A ticket expires on use, return, cancellation, settings change or process replacement. Never retry it or fall back
+   to `model.complete`.
+3. The host loads the named target and sends it to the owner's direct `review.plan` model without tools or chat
+   history. It reads only the selected tracked text files in the caller's worktree, after checking the repository
+   against that provider's allowlist. No entries means no files. The result contains advisory text, truncation,
+   provider and model, the target hash, file receipts and the direction's daily usage and reset time. There is no
+   separate file read. Treat the reply as sensitive: the model can quote the supplied evidence.
+
+Limits: 8 files, 64 KiB each and 192 KiB together; 8 KiB of instructions and 256 KiB for the combined input;
+512–16,384 requested output tokens (also capped by the configured model), and 128 KiB of reply text. The host charges
+the direction's daily allowance (default 10, range 1–100) before dispatch, even if the call subsequently fails. It
+resets at the owner's local midnight. `review_quota_exceeded` means wait for the next day; `review_budget_exceeded`
+means reduce the input or requested output. `permission_denied` does not reveal whether another caller's target exists.
 
 ### Model calls (#6102)
 
