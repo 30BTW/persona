@@ -29,6 +29,7 @@
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "process": {
             "started_at": "2026-11-01T00:00:00Z",
@@ -67,6 +68,7 @@
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "upgrade": {
             "epoch": "11111111111111111111111111111111",
@@ -139,6 +141,7 @@
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "upgrade": {
             "epoch": "11111111111111111111111111111111",
@@ -216,6 +219,7 @@
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "upgrade": {
             "epoch": "11111111111111111111111111111111",
@@ -292,6 +296,7 @@
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "upgrade": {
             "epoch": "11111111111111111111111111111111",
@@ -368,6 +373,7 @@
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "upgrade": {
             "epoch": "11111111111111111111111111111111",
@@ -445,6 +451,7 @@
           "auto": true,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "upgrade": {
             "epoch": "11111111111111111111111111111111",
@@ -521,6 +528,7 @@
           "auto": false,
           "auto_update_nodes": false,
           "auto_notice": false,
+          "hide_update_notice": false,
           "confirmed": true,
           "image": {
             "name": "ghcr.io/nwverse/persona",
