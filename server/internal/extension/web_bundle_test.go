@@ -332,9 +332,9 @@ func TestWebBundleScanFindings(t *testing.T) {
 <form action="//example.com"><input type=PASSWORD autocomplete="section-payment cc-number"></form></body></html>`
 	const art = `<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>`
 	const app = `new Function("return 0"); WebAssembly.validate(data); fetch("wss://example.com");`
-	highEntropy := `const encoded="` + strings.Repeat("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", 16) + `";`
+	minified := `const alphabet="` + strings.Repeat("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", 16) + `";export const encode=n=>alphabet[n&63];`
 	files := map[string]string{
-		"app.js": app, "art.svg": art, "index.html": index, "min.mjs": highEntropy,
+		"app.js": app, "art.svg": art, "index.html": index, "min.mjs": minified,
 		"module.wasm": "\x00asm\x01\x00\x00\x00", "style.css": `@import "https://example.com/default.css";`,
 	}
 	root := webPackageFixture(t, "1.0.0", "static", files)
@@ -346,7 +346,7 @@ func TestWebBundleScanFindings(t *testing.T) {
 		{"index.html", StaticCredentialAutocomplete}, {"index.html", StaticDynamicCode}, {"index.html", StaticEventHandler},
 		{"index.html", StaticExternalURL}, {"index.html", StaticForm}, {"index.html", StaticScriptURL},
 		{"index.html", StaticPasswordField}, {"index.html", StaticScriptElement},
-		{"min.mjs", StaticObfuscatedScript}, {"min.mjs", StaticScriptFile},
+		{"min.mjs", StaticScriptFile},
 		{"module.wasm", StaticDynamicCode}, {"style.css", StaticExternalURL},
 	}
 	report := snapshot.staticScan()

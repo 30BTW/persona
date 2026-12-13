@@ -129,6 +129,13 @@ Manager cannot assume the Node selects the built-in on omission. The Node protoc
 | Older manager and new node | Node protocol 2 retires `web_bundle_review_models` and the review RPC. An old call gets an unknown-method error. Both protocol minimums remain 1 and the required capabilities are unchanged. |
 | New manager and older node | The manager ignores the old capability and never requests a review. Historical review session IDs remain reserved. |
 
+The Hub reads and writes database generations 1 and 2. Ordinary opens keep generation 1 compatible with the
+previous Hub: the database supplies an empty object for the old required page contents, and new writes omit that
+column. Only the [controlled upgrade](../operations/hub-update.md#stopped-database-backup-and-recovery) from 1 to 2
+removes review storage. It runs the consent backfill first if needed, preserves grants and revocations, and records
+the new generation in the same transaction. To return to a generation-1-only Hub, restore its paired backup rather
+than switching binaries against the contracted database. The Manager generation and page snapshot wire format do not change.
+
 ### Single-session existence probes
 
 `session_exists_v1` is additive and does not raise the node protocol floor. A node announcing it answers

@@ -141,7 +141,8 @@
   first subject insertion so admissions and leases captured before enrollment fail once enrollment commits.
 - Send the Hub status's opaque revision and digest with every decision. Retiring a runtime grant on upgrade is
   different from disabling a page. Persist the owner's revocation separately so even a signed official page stays
-  off until explicitly enabled. Never infer consent from the absence of a grant or a historical review receipt.
+  off until explicitly enabled. Revocations imported from old grants have no consent digest or provenance. Treat
+  a missing match as false and read the revocation separately: a SQL `NULL` cannot scan into a Go `bool` (#31301).
 - Keep a custom page's declarative alias on the declarative renderer and action route. Dispatch its privileged
   actions only with the running instance's exact grant. A frame's browser-trusted click can authorize one
   synchronous worker callback. Startup, hover, timers and promise continuations cannot borrow it.

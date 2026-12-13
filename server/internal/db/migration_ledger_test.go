@@ -115,7 +115,8 @@ func TestOpenBootstrapsFreshDatabaseAtHighGeneration(t *testing.T) {
 			}
 		})
 	}
-	d, err := Open(ctx, rawURL, HubSet, WithMigrationCompatibility(CurrentCompatibility(track)))
+	previous := CompatibilityPolicy{Track: track, Read: GenerationRange{1, 1}, Write: GenerationRange{1, 1}}
+	d, err := Open(ctx, rawURL, HubSet, WithMigrationCompatibility(previous))
 	if err == nil {
 		d.Close()
 	}
@@ -164,7 +165,7 @@ func TestStartupCompatibilityRefusesBeforeSchemaWrites(t *testing.T) {
 	}{
 		{"untracked", `CREATE TABLE legacy_items (id int)`, current},
 		{"too_new", `CREATE TABLE schema_migrations (version integer PRIMARY KEY, name text, part text);
-			INSERT INTO schema_migrations VALUES (-2, 'upgrade:split-example', 'upgrade:hub')`, current},
+			INSERT INTO schema_migrations VALUES (-3, 'upgrade:split-example', 'upgrade:hub')`, current},
 		{"too_old", `CREATE TABLE legacy_items (id int);
 			CREATE TABLE schema_migrations (version integer PRIMARY KEY, name text);
 			INSERT INTO schema_migrations VALUES (419, '0419_managers.sql')`, next},

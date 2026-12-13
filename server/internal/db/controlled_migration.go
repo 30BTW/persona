@@ -12,7 +12,11 @@ import (
 
 // MigrationSQL is the SQL connection inside a controlled migration transaction. Callbacks use it for local SQL
 // and leave transaction boundaries and the migration ledger to the runner.
-type MigrationSQL struct{ tx pgx.Tx }
+type MigrationSQL struct {
+	tx      pgx.Tx
+	layout  migrationLayout
+	records schemaRecords
+}
 
 func (s MigrationSQL) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	return s.tx.Exec(ctx, query, args...)
@@ -99,7 +103,7 @@ func ApplyControlledMigration(ctx context.Context, d *DB, m ControlledMigration)
 			return ErrMigrationPrerequisite
 		}
 		return applyMigration(ctx, tx, layout.relation(), upgradePrefix+m.Track.part, migrationFile{upgradePrefix + m.ID, -receipt.Generation}, func() error {
-			sql := MigrationSQL{tx}
+			sql := MigrationSQL{tx: tx, layout: layout, records: l.records}
 			if err := m.Transform(ctx, sql); err != nil {
 				return fmt.Errorf("transform: %w", err)
 			}

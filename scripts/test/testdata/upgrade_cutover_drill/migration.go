@@ -56,6 +56,11 @@ func drillSplit(ctx context.Context, sql db.MigrationSQL) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "drill observed may_commit for %s\n", database)
+	if database == "hub" {
+		if err := db.RetireWebBundleReviews().Transform(ctx, sql); err != nil {
+			return err
+		}
+	}
 	if _, err := sql.Exec(ctx, drillTargetSQL); err != nil {
 		return err
 	}
@@ -76,6 +81,9 @@ func drillAssert(ctx context.Context, sql db.MigrationSQL) error {
 	}
 	if count != 2 || os.Getenv("CUTOVER_DRILL_FAIL_DATABASE") == database {
 		return errors.New("drill split-table assertion failed after may_commit")
+	}
+	if database == "hub" {
+		return db.RetireWebBundleReviews().Assert(ctx, sql)
 	}
 	return nil
 }

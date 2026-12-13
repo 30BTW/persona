@@ -54,8 +54,8 @@ func writeWebBundleSnapshot(ctx context.Context, tx pgx.Tx, snapshot extwire.Pag
 	next.snapshot = snapshot
 	args := append(webBundlePageArgs(snapshot.Identity.PageSnapshotRef), next.ActivationID, next.PageRevision, snapshot)
 	if previous == "" {
-		tag, err := tx.Exec(ctx, `INSERT INTO web_bundle_pages(owner,manager,extension_id,page_id,activation_id,page_revision,snapshot,contents)
-				VALUES($1,$2,$3,$4,$5,$6,$7,'{}') ON CONFLICT (owner,manager,extension_id,page_id) DO NOTHING`, args...)
+		tag, err := tx.Exec(ctx, `INSERT INTO web_bundle_pages(owner,manager,extension_id,page_id,activation_id,page_revision,snapshot)
+				VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (owner,manager,extension_id,page_id) DO NOTHING`, args...)
 		if err == nil && tag.RowsAffected() != 1 {
 			next, err = lockWebBundlePage(ctx, tx, snapshot.Identity.PageSnapshotRef, true)
 			if err == nil && !next.matches(snapshot) {
@@ -64,7 +64,7 @@ func writeWebBundleSnapshot(ctx context.Context, tx pgx.Tx, snapshot extwire.Pag
 		}
 		return next, "", err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE web_bundle_pages SET activation_id=$5,page_revision=$6,snapshot=$7,contents='{}' WHERE `+
+	tag, err := tx.Exec(ctx, `UPDATE web_bundle_pages SET activation_id=$5,page_revision=$6,snapshot=$7 WHERE `+
 		webBundlePageKey+` AND activation_id=$8`, append(args, previous)...)
 	if err != nil {
 		return next, "", err
@@ -355,7 +355,7 @@ func (d *DB) WebBundleOwnerCommand(ctx context.Context, caller devicewire.Caller
 func (p webBundlePage) consent(ctx context.Context, tx pgx.Tx) (allowed, revoked bool, err error) {
 	snapshot := p.snapshot
 	id := snapshot.Identity
-	err = tx.QueryRow(ctx, `SELECT consent_digest=$6 AND provenance=$7, revoked_at IS NOT NULL FROM web_bundle_consents
+	err = tx.QueryRow(ctx, `SELECT COALESCE(consent_digest=$6 AND provenance=$7, false), revoked_at IS NOT NULL FROM web_bundle_consents
 		WHERE owner=$1 AND manager=$2 AND install_id=$3 AND extension_id=$4 AND page_id=$5`,
 		id.Owner, id.Manager, id.InstallID, id.ExtensionID, id.PageID, snapshot.ConsentDigest, snapshot.Provenance).Scan(&allowed, &revoked)
 	if errors.Is(err, pgx.ErrNoRows) {

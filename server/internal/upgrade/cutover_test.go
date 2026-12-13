@@ -385,7 +385,8 @@ func TestTwoDatabaseCutoverFailures(t *testing.T) {
 				if err := state.AdmitBuiltin(1); !errors.Is(err, upgrade.ErrInstallState) {
 					t.Fatalf("old built-in Manager was not fenced: %v", err)
 				}
-				d, err := db.Open(ctx, targets[hub.String()].URL, db.HubSet, db.WithMigrationCompatibility(db.CurrentCompatibility(hub)))
+				previous := db.GenerationRange{Min: 1, Max: 1}
+				d, err := db.Open(ctx, targets[hub.String()].URL, db.HubSet, db.WithMigrationCompatibility(db.CompatibilityPolicy{Track: hub, Read: previous, Write: previous}))
 				if err == nil {
 					d.Close()
 				}

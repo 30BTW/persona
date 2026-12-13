@@ -137,15 +137,12 @@ func isDrillPreviousProgram() bool {
 func referenceSplitRegistry() installupgrade.Registry {
 	var registry installupgrade.Registry
 	for _, spec := range []struct {
-		track        db.MigrationTrack
-		prerequisite string
-	}{{db.HubMigrationTrack(), ""}, {db.ManagerMigrationTrack(), "0428_manager_moved.sql"}} {
-		var required []string
-		if spec.prerequisite != "" {
-			required = append(required, spec.prerequisite)
-		}
+		track         db.MigrationTrack
+		prerequisites []string
+	}{{db.HubMigrationTrack(), nil}, {db.ManagerMigrationTrack(), []string{"0428_manager_moved.sql"}}} {
 		unit := installupgrade.NewMigrationUnit(db.ControlledMigration{
-			Track: spec.track, ID: "split-drill-entries", FromGeneration: db.BaselineGeneration, RequiredMigrations: required,
+			Track: spec.track, ID: "split-drill-entries", FromGeneration: db.CurrentCompatibility(spec.track).Write.Max,
+			RequiredMigrations: spec.prerequisites,
 			Transform: func(ctx context.Context, sql db.MigrationSQL) error {
 				_, err := sql.Exec(ctx, `CREATE TABLE upgrade_drill_headers (id int PRIMARY KEY);
 					CREATE TABLE upgrade_drill_bodies (id int PRIMARY KEY REFERENCES upgrade_drill_headers, body text NOT NULL);
@@ -174,7 +171,7 @@ func referenceSplitRegistry() installupgrade.Registry {
 
 func referenceSplitCompatibility(track db.MigrationTrack) db.CompatibilityPolicy {
 	p := db.CurrentCompatibility(track)
-	p.Read.Max, p.Write.Max = 2, 2
+	p.Read.Max, p.Write.Max = p.Read.Max+1, p.Write.Max+1
 	if track == db.ManagerMigrationTrack() {
 		p.Read.Min, p.Write.Min = 2, 2
 	}
@@ -316,7 +313,9 @@ func requireDrillClients(t *testing.T, base string) {
 
 func runSplitTableDrill(t *testing.T, base string, previous, compressed []byte, digest string, includeHub, dumpFails, assertFails, noEdge bool) {
 	t.Helper()
-	hubURL, hubID := drillDatabase(t, base, db.HubSet)
+	policy := db.CurrentCompatibility(db.HubMigrationTrack())
+	policy.Write.Min = policy.Write.Max
+	hubURL, hubID := drillDatabase(t, base, db.HubSet, db.WithMigrationCompatibility(policy))
 	managerURL, managerID := drillDatabase(t, base, db.ManagerSet)
 	root, err := os.MkdirTemp("", "cutover-")
 	if err != nil {
@@ -459,8 +458,7 @@ func runSplitTableDrill(t *testing.T, base string, previous, compressed []byte, 
 
 func drillRequirements(includeHub bool) string {
 	if includeHub {
-		// This branch exercises failure after both receipts committed. The fixture's Hub still requires generation 1.
-		return `{"format":1,"hub_from_generation":1,"manager_from_generation":1}`
+		return fmt.Sprintf(`{"format":1,"hub_from_generation":%d,"manager_from_generation":1}`, db.CurrentCompatibility(db.HubMigrationTrack()).Write.Max)
 	}
 	return `{"format":1,"manager_from_generation":1}`
 }
@@ -489,7 +487,7 @@ func drillPublisher(t *testing.T, includeHub bool, compressed []byte, digest str
 	return server.URL
 }
 
-func drillDatabase(t *testing.T, base string, set db.Sets) (string, string) {
+func drillDatabase(t *testing.T, base string, set db.Sets, options ...db.OpenOption) (string, string) {
 	t.Helper()
 	dsn, drop, err := dbtest.Own(t.Context(), base)
 	if err != nil {
@@ -499,7 +497,7 @@ func drillDatabase(t *testing.T, base string, set db.Sets) (string, string) {
 	if dsn == base {
 		t.Skip("the recovery drill requires permission to create and rename disposable databases")
 	}
-	d, err := db.Open(t.Context(), dsn, set)
+	d, err := db.Open(t.Context(), dsn, set, options...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,8 +565,9 @@ func readDrillManifest(t *testing.T, root string) (drillManifest, string) {
 func checkDrillDatabases(t *testing.T, m drillManifest, want map[string]string) {
 	t.Helper()
 	got := make(map[string]string)
+	from := map[string]int64{"hub": db.CurrentCompatibility(db.HubMigrationTrack()).Write.Max, "manager": 1}
 	for _, d := range m.Databases {
-		if d.From != 1 || d.To != 2 {
+		if d.From != from[d.Part] || d.To != d.From+1 {
 			t.Fatalf("bad generation transition for %s: %d -> %d", d.Part, d.From, d.To)
 		}
 		got[d.Part] = d.Identity

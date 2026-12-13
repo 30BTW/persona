@@ -161,7 +161,15 @@ func (p HubPolicy) MigrationGenerations() (hubFrom, managerFrom int64) {
 
 // HubMigrationRegistry is the release composition point for Hub and built-in Manager migrations. Each new unit
 // also declares its predecessor in hub-preflight.json and its supported generations in db.CurrentCompatibility.
-func HubMigrationRegistry() Registry { return Registry{} }
+func HubMigrationRegistry() Registry { return webBundleReviewRegistry() }
+
+func webBundleReviewRegistry() Registry {
+	var registry Registry
+	if err := registry.RegisterMigration(NewMigrationUnit(db.RetireWebBundleReviews(), true)); err != nil {
+		panic(err)
+	}
+	return registry
+}
 
 func (p HubPolicy) checkMigrations(registry Registry) error {
 	for _, ref := range []struct {

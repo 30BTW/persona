@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -34,7 +33,6 @@ const (
 	StaticForm                   = "form"
 	StaticPasswordField          = "password_field"
 	StaticCredentialAutocomplete = "credential_autocomplete"
-	StaticObfuscatedScript       = "obfuscated_script"
 	StaticPrivilegedBridge       = "privileged_bridge"
 	StaticCrossBundle            = "cross_bundle_reference"
 )
@@ -667,9 +665,6 @@ func (s webFileScan) script(code string) {
 		s.found[StaticPrivilegedBridge] = true
 	}
 	s.network(code)
-	if !s.found[StaticObfuscatedScript] && denseScript(code) {
-		s.found[StaticObfuscatedScript] = true
-	}
 	for code != "" && s.dir != "" && !s.found[StaticCrossBundle] {
 		match := jsReference.FindStringSubmatchIndex(code)
 		if match == nil {
@@ -904,31 +899,4 @@ func fromHex(c byte) (byte, bool) {
 	default:
 		return 0, false
 	}
-}
-
-// A long, densely packed, high-entropy line is a review signal. Ordinary minifiers can also produce it.
-func denseScript(code string) bool {
-	for line := range strings.SplitSeq(code, "\n") {
-		if len(line) < 512 {
-			continue
-		}
-		var counts [256]int
-		for i := range len(line) {
-			counts[line[i]]++
-		}
-		if counts[' ']+counts['\t'] > len(line)/16 {
-			continue
-		}
-		var bits float64
-		for _, n := range counts {
-			if n > 0 {
-				f := float64(n) / float64(len(line))
-				bits -= f * math.Log2(f)
-			}
-		}
-		if bits >= 4.8 {
-			return true
-		}
-	}
-	return false
 }

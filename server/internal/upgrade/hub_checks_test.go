@@ -24,7 +24,8 @@ func TestMain(main *testing.M) {
 		if len(os.Args) != 4 || os.Args[2] != "preflight" || os.Args[3] != upgrade.PreflightDatabaseLedgerArg {
 			os.Exit(1)
 		}
-		if err := upgrade.ServeHubPreflight(context.Background(), os.Stdin, os.Stdout, 10); err != nil {
+		if err := upgrade.ServeHubPreflightWithRegistry(context.Background(), os.Stdin, os.Stdout, 10,
+			[]byte(`{"format":1}`), upgrade.Registry{}, db.CurrentCompatibility); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -87,7 +88,7 @@ func TestCandidatePreflightChecksProjectedMilestones(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			request := publishedCandidateRequest(t, generations+tc.facts)
 			var out bytes.Buffer
-			err := upgrade.ServeHubPreflightWithChecks(t.Context(), strings.NewReader(request), &out, 10, upgrade.Registry{}, compatibility, nil)
+			err := upgrade.ServeHubPreflightWithChecks(t.Context(), strings.NewReader(request), &out, 10, upgrade.HubMigrationRegistry(), compatibility, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -418,8 +419,7 @@ printf '%s' '{"format":1,"checks":[]}'`, true, false},
 }
 
 func TestCandidatePreflightChecksActiveDatabaseWrites(t *testing.T) {
-	const payload = `{"format":1,"policy":{"format":1,"client":{}},"snapshot":{"build":10,"protocol":0,
-		"database_generations":{"hub":1,"manager":2}}}`
+	payload := publishedCandidateRequest(t, `,"database_generations":{"hub":2,"manager":2}`)
 	var out bytes.Buffer
 	if err := upgrade.ServeHubPreflight(t.Context(), strings.NewReader(payload), &out, 10); err != nil {
 		t.Fatal(err)
@@ -478,7 +478,7 @@ func TestCandidatePreflightBlocksContractMigrationDDL(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if err := upgrade.ServeHubPreflightWithChecks(
-		t.Context(), strings.NewReader(payload), &out, 10, upgrade.Registry{}, db.CurrentCompatibility, contractCheck,
+		t.Context(), strings.NewReader(payload), &out, 10, upgrade.HubMigrationRegistry(), db.CurrentCompatibility, contractCheck,
 	); err != nil {
 		t.Fatal(err)
 	}
