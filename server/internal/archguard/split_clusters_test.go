@@ -495,6 +495,16 @@ var movedClusters = []struct {
 	{"assistant", "assistant/skillimport", []string{"skills_import", "skill_import_tool"}, []string{"skillImportInput",
 		"skillImportOutput", "skillImportTarget", "validSkillImport", "cleanSkillImportError", "writeSkillImportError",
 		"skillImportArguments", "skillImportToolError"}},
+	// The machine handoff (#7891): POST /api/v1/assistant/machine-handoffs and the loop that moves the owner's agents to
+	// another computer, a component whose accessor, Host adapter and forwarders are in machinehandoff_wire.go, beside
+	// the to-do book's read (machineHandoffOwnsAgent) and the main conversation's reservation (handoffMain), which stay.
+	// The prefix is the moved file's full name, so the root's machine_*.go files stay out of it. The row lists the set's
+	// own top-level names that left, which the package keeps unexported (it exports Store, which the root declares as
+	// its alias of platform.Store, and machineHandoffStore is the root's alias of it); the rest were Service methods,
+	// which the check does not read.
+	{"assistant", "assistant/machinehandoff", []string{"machine_handoff.go"}, []string{"machineHandoffMaxAgents",
+		"machineHandoffWait", "machineHandoffAttempt", "machineHandoffRequestIDPattern", "validMachineHandoff",
+		"sameMachineHandoff", "countMachineHandoff", "finishMachineHandoffItem"}},
 	// The usage-limit waits (#31033): when a subscription's usage limit resets, whether a session waits it out or is
 	// taken up after it, when the manager continues, and a failed scheduled run's provider recovery time. usage_limit.go
 	// moved whole; the root reads the names it calls through aliases under their old names (fleet.go), so the row lists

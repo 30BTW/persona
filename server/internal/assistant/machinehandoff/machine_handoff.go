@@ -1,4 +1,4 @@
-package assistant
+package machinehandoff
 
 import (
 	"cmp"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -28,12 +29,13 @@ const (
 
 var machineHandoffRequestIDPattern = lazyre.New(`^[a-f0-9]{32}$`)
 
-type machineHandoffStore interface {
+// Store is the durable state the handoffs need: the jobs that still have work to do, and a job's update.
+type Store interface {
 	PendingMachineHandoffs(context.Context) ([]db.FeedRow, error)
 	UpdateMachineHandoff(context.Context, string, json.RawMessage, json.RawMessage, time.Time) (bool, error)
 }
 
-var _ machineHandoffStore = (*db.DB)(nil)
+var _ Store = (*db.DB)(nil)
 
 func validMachineHandoff(a assistantwire.MachineHandoffRequest) bool {
 	if !machineHandoffRequestIDPattern.MatchString(a.RequestID.String()) ||
@@ -58,9 +60,10 @@ func sameMachineHandoff(a assistantwire.MachineHandoffRequest, job assistantwire
 		})
 }
 
-func (s *Service) machineHandoffRoutes() {
-	s.handle(assistantwire.MachineHandoffRoute, func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
+// Routes serves POST assistantwire.MachineHandoffRoute, which queues a request to move agents to another computer.
+func (c *Component) Routes() {
+	c.host.Handle(assistantwire.MachineHandoffRoute, func(w http.ResponseWriter, r *http.Request) {
+		if !requestrole.Full(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}
@@ -71,7 +74,7 @@ func (s *Service) machineHandoffRoutes() {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-machine_handoff.invalid"))
 			return
 		}
-		item, status, err := s.enqueueMachineHandoff(r.Context(), a)
+		item, status, err := c.enqueueMachineHandoff(r.Context(), a)
 		if err != nil {
 			apierr.Write(w, status, err)
 			return
@@ -82,19 +85,19 @@ func (s *Service) machineHandoffRoutes() {
 	})
 }
 
-func (s *Service) enqueueMachineHandoff(ctx context.Context, a assistantwire.MachineHandoffRequest) (FeedItem, int, error) {
-	if _, ok := s.store().(machineHandoffStore); !ok {
-		return FeedItem{}, http.StatusServiceUnavailable, i18n.Err("assistant-machine_handoff.unavailable")
+func (c *Component) enqueueMachineHandoff(ctx context.Context, a assistantwire.MachineHandoffRequest) (assistantwire.FeedItem, int, error) {
+	if _, ok := c.host.Store().(Store); !ok {
+		return assistantwire.FeedItem{}, http.StatusServiceUnavailable, i18n.Err("assistant-machine_handoff.unavailable")
 	}
 	id := assistantwire.MachineHandoffFeedKind + "_" + a.RequestID.String()
-	if old, status, err := s.replayMachineHandoff(ctx, id, a); old != nil || err != nil {
+	if old, status, err := c.replayMachineHandoff(ctx, id, a); old != nil || err != nil {
 		if err != nil {
-			return FeedItem{}, status, err
+			return assistantwire.FeedItem{}, status, err
 		}
 		return *old, 0, nil
 	}
-	var source, target Device
-	for _, device := range s.devices(ctx) {
+	var source, target assistantwire.Device
+	for _, device := range c.host.DeviceList(ctx) {
 		switch device.ID {
 		case string(a.SourceMachineID):
 			source = device
@@ -102,11 +105,11 @@ func (s *Service) enqueueMachineHandoff(ctx context.Context, a assistantwire.Mac
 			target = device
 		}
 	}
-	if source.ID == "" || target.ID == "" || s.sameMachine(source.ID, target.ID) || !target.Reachable {
-		return FeedItem{}, http.StatusConflict, i18n.Err("assistant-machine_handoff.computers")
+	if source.ID == "" || target.ID == "" || c.host.SameMachine(source.ID, target.ID) || !target.Reachable {
+		return assistantwire.FeedItem{}, http.StatusConflict, i18n.Err("assistant-machine_handoff.computers")
 	}
-	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return FeedItem{}, http.StatusServiceUnavailable, errTodosUnavailable
+	if err := c.host.EnsureTodosLoaded(ctx); err != nil {
+		return assistantwire.FeedItem{}, http.StatusServiceUnavailable, err
 	}
 	job := assistantwire.MachineHandoffJob{
 		SourceMachineID: a.SourceMachineID, TargetMachineID: a.TargetMachineID,
@@ -115,11 +118,11 @@ func (s *Service) enqueueMachineHandoff(ctx context.Context, a assistantwire.Mac
 	}
 	for _, sid := range a.SessionIds {
 		item := assistantwire.MachineHandoffItem{SessionID: sid, State: assistantwire.MachineHandoffItemStateQueued}
-		if row, ok := s.decoratedSession(source.ID, string(sid)); ok {
+		if row, ok := c.host.DecoratedSession(source.ID, string(sid)); ok {
 			item.Title = row.Title
 		}
-		if todo, ok := s.openTodoOfAgent(source.ID, string(sid)); ok && machineHandoffOwnsAgent(todo, source.ID, string(sid)) {
-			item.TodoID, item.Title = wireids.TodoID(todo.ID), cmp.Or(item.Title, todo.Title)
+		if id, title, ok := c.host.HandoffTodo(source.ID, string(sid)); ok {
+			item.TodoID, item.Title = wireids.TodoID(id), cmp.Or(item.Title, title)
 			if !source.Reachable {
 				item.State = assistantwire.MachineHandoffItemStateWaitingForSource
 			}
@@ -129,32 +132,32 @@ func (s *Service) enqueueMachineHandoff(ctx context.Context, a assistantwire.Mac
 		job.Items = append(job.Items, item)
 	}
 	countMachineHandoff(&job)
-	main, err := s.handoffMain(ctx)
+	main, err := c.host.Main(ctx)
 	if err != nil {
-		s.logf("machine handoff: main conversation: %v", err)
-		return FeedItem{}, http.StatusServiceUnavailable, i18n.Err("assistant-machine_handoff.main_unavailable")
+		c.host.Logf("machine handoff: main conversation: %v", err)
+		return assistantwire.FeedItem{}, http.StatusServiceUnavailable, i18n.Err("assistant-machine_handoff.main_unavailable")
 	}
-	item, fresh, err := s.appendFeedItem(ctx, id, true, main, assistantwire.MachineHandoffFeedKind, "", job, time.Now())
+	item, fresh, err := c.host.AppendFeedItem(ctx, id, true, main, assistantwire.MachineHandoffFeedKind, "", job, time.Now())
 	if err != nil {
-		s.logf("machine handoff: enqueue: %v", err)
-		return FeedItem{}, http.StatusServiceUnavailable, i18n.Err("assistant-machine_handoff.unavailable")
+		c.host.Logf("machine handoff: enqueue: %v", err)
+		return assistantwire.FeedItem{}, http.StatusServiceUnavailable, i18n.Err("assistant-machine_handoff.unavailable")
 	}
 	if !fresh {
-		old, status, err := s.replayMachineHandoff(ctx, id, a)
+		old, status, err := c.replayMachineHandoff(ctx, id, a)
 		if old == nil {
-			return FeedItem{}, cmp.Or(status, http.StatusServiceUnavailable), cmp.Or(err, i18n.Err("assistant-machine_handoff.unavailable"))
+			return assistantwire.FeedItem{}, cmp.Or(status, http.StatusServiceUnavailable), cmp.Or(err, i18n.Err("assistant-machine_handoff.unavailable"))
 		}
 		item = *old
 	}
 	select {
-	case s.machineHandoffWake <- struct{}{}:
+	case c.host.Wake() <- struct{}{}:
 	default:
 	}
 	return item, 0, nil
 }
 
-func (s *Service) replayMachineHandoff(ctx context.Context, id string, a assistantwire.MachineHandoffRequest) (*FeedItem, int, error) {
-	item, err := s.feedItem(ctx, id)
+func (c *Component) replayMachineHandoff(ctx context.Context, id string, a assistantwire.MachineHandoffRequest) (*assistantwire.FeedItem, int, error) {
+	item, err := c.host.FeedItem(ctx, id)
 	if err != nil {
 		return nil, http.StatusServiceUnavailable, i18n.Err("assistant-machine_handoff.unavailable")
 	}
@@ -166,44 +169,6 @@ func (s *Service) replayMachineHandoff(ctx context.Context, id string, a assista
 		return nil, http.StatusConflict, i18n.Err("assistant-machine_handoff.request_changed")
 	}
 	return item, 0, nil
-}
-
-func (s *Service) handoffMain(ctx context.Context) (string, error) {
-	if main := s.settings(ctx).Main; main != "" {
-		return main, nil
-	}
-	s.main.mu.Lock()
-	defer s.main.mu.Unlock()
-	if main := s.settings(ctx).Main; main != "" {
-		return main, nil
-	}
-	// Reserve the main chat on a fresh installation without sending a turn to its model.
-	if _, err := s.startMainLocked(ctx, StartParams{}); err != nil {
-		return "", err
-	}
-	if main := s.settings(ctx).Main; main != "" {
-		return main, nil
-	}
-	return "", errors.New("main conversation was not saved")
-}
-
-// The single-Agent handoff stops every active predecessor of a to-do. A batch selection authorizes moving only
-// the Agent named by that row, so a missing, closed or newly shared binding requires a fresh choice.
-func machineHandoffOwnsAgent(todo Todo, machine, session string) bool {
-	if todo.DoneAt != nil {
-		return false
-	}
-	found := false
-	for _, agent := range todo.Agents {
-		if !agent.active() {
-			continue
-		}
-		if found || agent.MachineID != machine || agent.SessionID != session {
-			return false
-		}
-		found = true
-	}
-	return found
 }
 
 func countMachineHandoff(job *assistantwire.MachineHandoffJob) {
@@ -224,8 +189,9 @@ func countMachineHandoff(job *assistantwire.MachineHandoffJob) {
 	}
 }
 
-func (s *Service) machineHandoffsLoop(ctx context.Context) {
-	st, ok := s.store().(machineHandoffStore)
+// Loop runs the jobs until ctx ends: at once, then every 15 seconds and whenever a request was queued (Host.Wake).
+func (c *Component) Loop(ctx context.Context) {
+	st, ok := c.host.Store().(Store)
 	if !ok {
 		return
 	}
@@ -234,28 +200,28 @@ func (s *Service) machineHandoffsLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		rows, err := st.PendingMachineHandoffs(ctx)
 		if err != nil {
-			s.logf("machine handoff: load pending: %v", err)
+			c.host.Logf("machine handoff: load pending: %v", err)
 		}
 		for _, row := range rows {
-			s.advanceMachineHandoff(ctx, st, row)
+			c.advanceMachineHandoff(ctx, st, row)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.machineHandoffWake:
+		case <-c.host.Wake():
 		case <-ticker.C:
 		}
 	}
 }
 
-func (s *Service) advanceMachineHandoff(ctx context.Context, st machineHandoffStore, row db.FeedRow) {
+func (c *Component) advanceMachineHandoff(ctx context.Context, st Store, row db.FeedRow) {
 	var job assistantwire.MachineHandoffJob
 	if err := json.Unmarshal(row.Body, &job); err != nil {
-		s.logf("machine handoff %s: read: %v", row.ID, err)
+		c.host.Logf("machine handoff %s: read: %v", row.ID, err)
 		return
 	}
 	sourceID := string(job.SourceMachineID)
-	source, known := s.device(ctx, sourceID)
+	source, known := c.host.Device(ctx, sourceID)
 	for i := range job.Items {
 		item := &job.Items[i]
 		opID := fmt.Sprintf("%s-%d", row.ID, i)
@@ -265,9 +231,9 @@ func (s *Service) advanceMachineHandoff(ctx context.Context, st machineHandoffSt
 				// An overlapping manager can still own this attempt. Do not start any successor from its row.
 				return
 			}
-			h, err := s.getTodoContextHandoffByOp(ctx, string(item.TodoID), opID)
+			h, err := c.host.HandoffByOp(ctx, string(item.TodoID), opID)
 			if err != nil {
-				s.logf("machine handoff %s: reconcile: %v", row.ID, err)
+				c.host.Logf("machine handoff %s: reconcile: %v", row.ID, err)
 				return
 			}
 			finishMachineHandoffItem(item, h, "interrupted")
@@ -284,37 +250,35 @@ func (s *Service) advanceMachineHandoff(ctx context.Context, st machineHandoffSt
 			} else {
 				attempt, cancel := context.WithTimeout(ctx, machineHandoffAttempt)
 				item.State, item.AttemptUntil = assistantwire.MachineHandoffItemStateMoving, time.Now().Add(machineHandoffAttempt+time.Minute).UTC()
-				if !s.saveMachineHandoffStep(ctx, st, &row, &job) {
+				if !c.saveMachineHandoffStep(ctx, st, &row, &job) {
 					cancel()
 					return
 				}
-				h, _, code, err := s.executeOwnerTodoHandoff(ownerStart(attempt), string(item.TodoID), todoHandoffPostRequest{
-					OperationID: opID, Machine: string(job.TargetMachineID),
-					expectedSource: SessionRef{MachineID: sourceID, SessionID: string(item.SessionID)},
-				})
+				h, code, err := c.host.ExecuteHandoff(attempt, string(item.TodoID), opID, string(job.TargetMachineID),
+					assistantwire.SessionRef{MachineID: sourceID, SessionID: string(item.SessionID)})
 				cancel()
 				if err != nil {
-					s.logf("machine handoff %s item %d: %v", row.ID, i, err)
+					c.host.Logf("machine handoff %s item %d: %v", row.ID, i, err)
 				}
 				finishMachineHandoffItem(item, h, code)
 			}
 		default:
 			continue
 		}
-		if !s.saveMachineHandoffStep(ctx, st, &row, &job) {
+		if !c.saveMachineHandoffStep(ctx, st, &row, &job) {
 			return
 		}
 	}
 }
 
-func finishMachineHandoffItem(item *assistantwire.MachineHandoffItem, h *TodoContextHandoff, code string) {
+func finishMachineHandoffItem(item *assistantwire.MachineHandoffItem, h *assistantwire.TodoContextHandoff, code string) {
 	item.AttemptUntil = time.Time{}
-	if h != nil && h.DeliveryStatus == handoffDeliveryAccepted {
+	if h != nil && h.DeliveryStatus == assistantwire.TodoHandoffDeliveryAccepted {
 		item.State, item.TargetSessionID = assistantwire.MachineHandoffItemStateMoved, h.TargetSession
 		return
 	}
 	if code == "prior_unconfirmed" || code == "interrupted" && h == nil ||
-		h != nil && h.DeliveryStatus != handoffDeliveryRejected {
+		h != nil && h.DeliveryStatus != assistantwire.TodoHandoffDeliveryRejected {
 		item.State = assistantwire.MachineHandoffItemStateUnconfirmed
 		return
 	}
@@ -335,21 +299,21 @@ func finishMachineHandoffItem(item *assistantwire.MachineHandoffItem, h *TodoCon
 	}
 }
 
-func (s *Service) saveMachineHandoffStep(ctx context.Context, st machineHandoffStore, row *db.FeedRow, job *assistantwire.MachineHandoffJob) bool {
+func (c *Component) saveMachineHandoffStep(ctx context.Context, st Store, row *db.FeedRow, job *assistantwire.MachineHandoffJob) bool {
 	countMachineHandoff(job)
 	next, err := json.Marshal(job)
 	if err != nil {
-		s.logf("machine handoff %s: encode: %v", row.ID, err)
+		c.host.Logf("machine handoff %s: encode: %v", row.ID, err)
 		return false
 	}
 	ok, err := st.UpdateMachineHandoff(ctx, row.ID, row.Body, next, time.Now().UTC())
 	if err != nil {
-		s.logf("machine handoff %s: update: %v", row.ID, err)
+		c.host.Logf("machine handoff %s: update: %v", row.ID, err)
 		return false
 	}
 	if ok {
 		row.Body = next
-		s.broadcastFeedItem(ctx, row.Conversation, FeedItem{ID: row.ID, Conversation: row.Conversation, At: row.At, Kind: row.Kind, Body: next})
+		c.host.BroadcastFeedItem(ctx, row.Conversation, assistantwire.FeedItem{ID: row.ID, Conversation: row.Conversation, At: row.At, Kind: row.Kind, Body: next})
 	}
 	return ok
 }

@@ -2548,6 +2548,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `phone_notify` on a whole `Service` and set the mode's clock, store a mode, read the stored one and run one turn of
   the loop through `hooks.go`; the validation, the focus, the cache, the routes, the end and the loop are the
   component's own tests, on a fake `Host`.
+- **The machine handoff** is `assistant/machinehandoff` (#7891): `POST /api/v1/assistant/machine-handoffs`
+  (`assistantwire.MachineHandoffRequest`) checks a request to move the owner's agents to another computer and saves it
+  as a feed item of the main conversation, and its loop moves each agent with the owner's to-do handoff, keeping the
+  item's summary up to date until every agent has moved, failed or is unconfirmed. `machine_handoff.go` moved with the
+  codemod (`server/scripts/assistant_extract/machinehandoff.map` has the replay command, which runs after the commit
+  that put the job's root reads behind methods of their own, and the hand edits). It holds no state, so the root makes
+  it at each use through `s.machineHandoff()` and the `Service` gains no field; the loop's wake channel stays the
+  `Service`'s, reached through `Host.Wake`. The root's `machinehandoff_wire.go` has the accessor, the `Host` adapter,
+  the forwarders `machineHandoffRoutes` and `machineHandoffsLoop` (which keep `service.go` and `service_run.go`
+  unchanged), the alias `machineHandoffStore` for `profile.go`, and what stays in the root: the to-do an agent works on
+  (`machineHandoffOwnsAgent`, which `todo_continuation.go` calls too) and the main conversation's reservation under
+  the main book's lock (`handoffMain`, the name archguard's start paths opt out). Its `Host` embeds nothing: it names
+  the `platform.Base` methods it uses rather than the whole base, the routes, a session row, the main conversation's
+  feed, and the to-do handoff's run and record. The root's machine handoff tests move agents through a whole
+  `Service` and reach the component through `hooks.go`; the request's checks, the route, the job, the loop's passes
+  and a handoff's outcome are the component's own tests, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
