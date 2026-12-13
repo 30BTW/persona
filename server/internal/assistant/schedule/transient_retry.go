@@ -166,28 +166,6 @@ func transientBackoffDelayWithHint(base, maxDelay time.Duration, retryNumber int
 	return modelretry.DelayWithHintRand(exp, exp, capDelay, 0, retryAfter, jitter, int64n)
 }
 
-// waitTransientBackoff waits for delay unless ctx is cancelled first. It returns true when the delay elapsed.
-func waitTransientBackoff(ctx context.Context, delay time.Duration) bool {
-	if ctx != nil && ctx.Err() != nil {
-		return false
-	}
-	if delay <= 0 {
-		return true
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	if ctx == nil {
-		<-timer.C
-		return true
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
 func transientCancelErr(ctx context.Context, fallback error) error {
 	if ctx != nil && ctx.Err() != nil {
 		return cmp.Or(context.Cause(ctx), ctx.Err())
@@ -417,38 +395,4 @@ func turnItemsHaveNotification(turn []proto.Item) bool {
 		}
 	}
 	return false
-}
-
-// transientPreDeliveryStillDue verifies before a pre-delivery retry that the task still exists, remains eligible,
-// and has not already been superseded by a newer run (such as a concurrent manual Run now).
-func (c *Component) transientPreDeliveryStillDue(taskID string, startedAt time.Time) (Task, bool) {
-	rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	sc, err := c.LockedSchedule(rctx)
-	if err != nil {
-		return Task{}, false
-	}
-	defer sc.Mu.Unlock()
-	i := sc.IndexLocked(taskID)
-	if i < 0 {
-		return Task{}, false
-	}
-	cur := sc.Tasks[i]
-	if cur.Repeat == RepeatOnce {
-		if cur.Enabled && (!cur.LastRun.IsZero() || (!startedAt.IsZero() && cur.At.After(startedAt))) {
-			return Task{}, false // re-armed one-off now belongs to RunDue
-		}
-	} else if !cur.Enabled {
-		return Task{}, false
-	}
-	if !startedAt.IsZero() && cur.LastRun.After(startedAt) {
-		return Task{}, false
-	}
-	for _, r := range slices.Backward(sc.Runs) {
-		if r.RefID == cur.ID && !startedAt.IsZero() && r.At.After(startedAt) &&
-			r.Status != RunSkipped && (r.SessionID != "" || r.DeliveryUnknown) {
-			return Task{}, false
-		}
-	}
-	return cur, true
 }

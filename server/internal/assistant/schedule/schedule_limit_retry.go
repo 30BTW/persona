@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
@@ -24,7 +25,8 @@ type ScheduledLimitRetry struct {
 // RunScheduledLimitRetry waits at the persisted absolute deadline, validates the live schedule, then claims once.
 // A crash after the claim never sends again: recovery rebuilds a recorded run's watcher or records an unknown outcome.
 func (s *Component) RunScheduledLimitRetry(ctx context.Context, w DelayedWait, persisted bool) {
-	if w.Retry == nil || !scheduledrun.WaitForDeadline(ctx, w.At) {
+	retry := w.scheduledRetry()
+	if retry == nil || !s.waitForRetry(ctx, retry.Run.RefID, w, persisted, nil) {
 		return
 	}
 	durable := persisted || s.host.Store() != nil
@@ -33,14 +35,14 @@ func (s *Component) RunScheduledLimitRetry(ctx context.Context, w DelayedWait, p
 		err := s.PersistScheduledRetry(pctx, w)
 		cancel()
 		if err != nil {
-			s.rearmScheduledLimitRetry(ctx, w, false, err)
+			s.rearmScheduledWait(ctx, w, false, err)
 			return
 		}
 		persisted = true
 	}
 	cur, due, err := s.scheduledLimitRetryDue(ctx, w)
 	if err != nil {
-		s.rearmScheduledLimitRetry(ctx, w, persisted, err)
+		s.rearmScheduledWait(ctx, w, persisted, err)
 		return
 	}
 	if !durable {
@@ -56,9 +58,9 @@ func (s *Component) RunScheduledLimitRetry(ctx context.Context, w DelayedWait, p
 	// A durable cancellation takes the same claim as a dispatch and revalidates under it. An unclaimed waiter must
 	// never delete a wait another manager is about to claim.
 	token := randomHex(16)
-	claimed, ok, err := s.ClaimDelayedWait(ctx, w.ID, token, time.Now())
+	claimed, ok, err := s.claimScheduledWait(ctx, w.ID, token, time.Now())
 	if err != nil {
-		s.rearmScheduledLimitRetry(ctx, w, true, err)
+		s.rearmScheduledWait(ctx, w, true, err)
 		return
 	}
 	if !ok {
@@ -68,7 +70,7 @@ func (s *Component) RunScheduledLimitRetry(ctx context.Context, w DelayedWait, p
 	// claim so the earlier due answer cannot authorize a stale dispatch.
 	cur, due, err = s.scheduledLimitRetryDue(ctx, claimed)
 	if err != nil {
-		s.releaseScheduledLimitRetry(ctx, claimed, token)
+		s.rearmScheduledWait(ctx, claimed, true, err)
 		return
 	}
 	if !due {
@@ -80,14 +82,57 @@ func (s *Component) RunScheduledLimitRetry(ctx context.Context, w DelayedWait, p
 	s.DispatchScheduledLimitRetry(ctx, cur, claimed)
 }
 
+// RetryStillDue reads the task as the schedule holds it now for the automatic retry of its failed run; false (and
+// logged) when the retry does not go. The failure push sends the owner to the task, and what they did there wins
+// (#5320): a Run now meanwhile already ran it (the retry ran it a second time: the mail, the message went twice), and
+// a one-off moved to another time runs then (the retry ran it now, early, and it was then done).
+func (c *Component) RetryStillDue(ctx context.Context, id string, failed ScheduleRun) (Task, bool) {
+	cur, ok, _ := c.retryStillDueChecked(ctx, id, failed)
+	return cur, ok
+}
+
+// retryStillDueChecked distinguishes cancellation from an unreadable schedule. A recovered wait may retry the latter;
+// it must not mistake a database outage for the owner's cancellation.
+func (c *Component) retryStillDueChecked(ctx context.Context, id string, failed ScheduleRun) (Task, bool, error) {
+	sc, err := c.LockedSchedule(ctx)
+	if err != nil {
+		c.host.Logf("task %s retry: %v", id, err)
+		return Task{}, false, err
+	}
+	var cur Task
+	i := sc.IndexLocked(id)
+	if i >= 0 {
+		cur = sc.Tasks[i]
+	}
+	runs := slices.Clone(sc.Runs)
+	sc.Mu.Unlock()
+	now := time.Now()
+	if c.retryNow != nil {
+		now = c.retryNow()
+	}
+	if why := RetryCancelled(cur, i >= 0, failed, runs, now); why != "" {
+		c.host.Logf("task %s: %s since its run failed; not retried", id, why)
+		return Task{}, false, nil
+	}
+	if capped, _ := c.emptyHoldOf(ctx, cur, now); capped {
+		// A consumed one-off is switched off, so RetryCancelled lets its retry go: the cap must stop it too (#26235).
+		c.host.Logf("task %s: stopped after %d empty answers in a row; not retried", id, cur.EmptyAnswerFails)
+		return Task{}, false, nil
+	}
+	return cur, true, nil
+}
+
 func (s *Component) scheduledLimitRetryDue(ctx context.Context, w DelayedWait) (Task, bool, error) {
 	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	retry := w.Retry
+	retry := w.scheduledRetry()
 	failed := retry.Run
 	cur, ok, err := s.retryStillDueChecked(rctx, failed.RefID, failed)
 	if err != nil || !ok {
 		return Task{}, false, err
+	}
+	if w.Kind == DelayedOneOffRetry {
+		return cur, true, nil
 	}
 	var res struct {
 		Session proto.Session `json:"session"`
@@ -121,27 +166,19 @@ func (s *Component) scheduledLimitRetryDue(ctx context.Context, w DelayedWait) (
 }
 
 func (s *Component) DispatchScheduledLimitRetry(ctx context.Context, cur Task, w DelayedWait) {
-	releaseForStop := func() {
-		if w.Claim == "" {
-			return
-		}
-		if _, err := s.releaseDelayedWait(context.Background(), w.ID, w.Claim, w.At); err != nil {
-			s.host.Logf("retain stopped scheduled retry %s for conservative recovery: %v", w.ID, err)
-		}
-	}
 	if ctx.Err() != nil || s.host.IsStopping() {
-		releaseForStop()
+		s.retainBlockedWait(ctx, w, context.Canceled)
 		return
 	}
 	s.sched.startInflight()
 	defer s.sched.endInflight()
-	failed := w.Retry.Run
+	failed := w.scheduledRetry().Run
 	startedAt := time.Now()
 	due := startedAt
 	if (cur.Facts || cur.Report) && !failed.Due.IsZero() {
 		due = failed.Due // one scheduled occurrence keeps its identity across the automatic retry
 	}
-	tracker := &scheduledDispatchTracker{}
+	tracker := &scheduledDispatchTracker{ctx: ctx, failed: &failed}
 	if w.Claim != "" {
 		d := &ScheduledRunDispatch{
 			TaskID: cur.ID, Kind: cur.Kind(), Repeat: cur.Repeat, Title: cur.Label(), Due: due.UTC(), StartedAt: startedAt.UTC(),
@@ -152,7 +189,7 @@ func (s *Component) DispatchScheduledLimitRetry(ctx context.Context, cur Task, w
 		cancel()
 		if err != nil {
 			s.host.Logf("persist scheduled retry dispatch %s: %v", w.ID, err)
-			s.releaseScheduledLimitRetry(ctx, w, w.Claim)
+			s.rearmScheduledWait(ctx, w, true, err)
 			return
 		}
 		if !marked {
@@ -161,11 +198,14 @@ func (s *Component) DispatchScheduledLimitRetry(ctx context.Context, cur Task, w
 		tracker.waitID, tracker.token = w.ID, w.Claim
 	}
 	if ctx.Err() != nil || s.host.IsStopping() {
-		releaseForStop()
+		s.retainBlockedWait(ctx, w, context.Canceled)
 		return
 	}
 	if _, err := s.runTaskTracked(cur, due, startedAt, false, true, tracker); err != nil {
 		s.host.Logf("task %s retry: %v", failed.RefID, err)
+	}
+	if s.retainBlockedWait(ctx, w, tracker.blocked) {
+		return
 	}
 	// A delivered retry owns this wait until watchScheduledRun settles it. Only a run that returned without a watcher
 	// (a confirmed pre-delivery failure or an already-recorded unknown send) completes it here.
@@ -174,45 +214,6 @@ func (s *Component) DispatchScheduledLimitRetry(ctx context.Context, cur Task, w
 			s.host.Logf("finish scheduled retry %s: %v", w.ID, err)
 		}
 	}
-}
-
-func (s *Component) releaseScheduledLimitRetry(ctx context.Context, w DelayedWait, token string) {
-	if ctx.Err() != nil {
-		return
-	}
-	nextAt := s.delayedWaitRetryAt()
-	released, err := s.releaseDelayedWait(ctx, w.ID, token, nextAt)
-	if err != nil {
-		s.host.Logf("retain scheduled retry %s: %v", w.ID, err)
-		time.AfterFunc(s.RecoveryDelay(), func() { s.releaseScheduledLimitRetry(s.host.RunCtx(), w, token) })
-		return
-	}
-	if released {
-		w.Claim, w.At = "", nextAt
-		go s.RunScheduledLimitRetry(ctx, w, true)
-	}
-}
-
-func (s *Component) rearmScheduledLimitRetry(ctx context.Context, w DelayedWait, persisted bool, why error) {
-	if ctx.Err() != nil {
-		return
-	}
-	s.host.Logf("scheduled retry %s: %v", w.ID, why)
-	nextAt := s.delayedWaitRetryAt()
-	if persisted || s.host.Store() != nil {
-		rescheduled, err := s.RescheduleDelayedWait(ctx, w, nextAt, !persisted)
-		if err != nil {
-			s.host.Logf("rearm scheduled retry %s: %v", w.ID, err)
-			time.AfterFunc(s.RecoveryDelay(), func() { s.rearmScheduledLimitRetry(s.host.RunCtx(), w, persisted, why) })
-			return
-		}
-		if !rescheduled {
-			return
-		}
-		persisted = true
-	}
-	w.At = nextAt
-	go s.RunScheduledLimitRetry(ctx, w, persisted)
 }
 
 func findScheduledRetryRun(runs []ScheduleRun, d *ScheduledRunDispatch) (ScheduleRun, bool) {
@@ -277,7 +278,7 @@ func (s *Component) recoverClaimedScheduledRetry(ctx context.Context, w DelayedW
 // recoverScheduledLimitRetry records the conservative outcome before using the ordinary failure-notification path.
 // The original failed run may have been retried or not; without a receiver idempotency contract, sending again is not safe.
 func (s *Component) recoverScheduledLimitRetry(ctx context.Context, w DelayedWait) bool {
-	retry := w.Retry
+	retry := w.scheduledRetry()
 	if retry == nil {
 		return true
 	}

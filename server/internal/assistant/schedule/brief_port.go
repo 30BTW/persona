@@ -112,28 +112,20 @@ func (c *Component) ClaimFallbackReceipt(ctx context.Context, key string) bool {
 
 // RetryNotStarted schedules the automatic one-shot retry for a failed Facts/Report routine start.
 func (c *Component) RetryNotStarted(taskID string, failed modapi.BriefScheduleRun) {
-	delay := RunRetryDelay
-	if custom := c.host.RunRetry(); custom > 0 {
-		delay = custom
+	sc, err := c.LockedSchedule(c.host.RunCtx())
+	if err != nil {
+		return
 	}
-	run := ScheduleRun{
-		ID: failed.ID, RefID: failed.RefID, SessionID: failed.SessionID, MachineID: failed.MachineID,
-		Due: failed.Due, Retried: failed.Retried, Manual: failed.Manual,
+	index := slices.IndexFunc(sc.Runs, func(run ScheduleRun) bool { return run.ID == failed.ID && run.RefID == taskID })
+	if index < 0 {
+		sc.Mu.Unlock()
+		return
 	}
-	go func() {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		<-timer.C
-		rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		cur, ok := c.RetryStillDue(rctx, taskID, run)
-		cancel()
-		if !ok {
-			return
-		}
-		if _, err := c.RunTask(cur, failed.Due, time.Now(), false, true); err != nil {
-			c.host.Logf("task %s briefing retry: %v", taskID, err)
-		}
-	}()
+	run := sc.Runs[index]
+	sc.Mu.Unlock()
+	if !run.Manual && !run.Retried && !run.DeliveryUnknown && run.Status == RunFailed {
+		c.scheduleNotStartedRetry(run)
+	}
 }
 
 // TaskSpace returns the space of scheduled task id ("" for main) and whether the task exists.

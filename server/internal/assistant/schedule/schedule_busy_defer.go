@@ -305,6 +305,7 @@ func (c *Component) releaseBusyDispatchForRetry(ctx context.Context, id, token s
 	var updated DelayedWait
 	released := false
 	err := c.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
+		updated, released = DelayedWait{}, false
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
 			if w.ID != id || w.Claim != token || w.Unknown {
@@ -330,56 +331,10 @@ func (c *Component) releaseBusyDispatchForRetry(ctx context.Context, id, token s
 // A manager restart instead recovers the persisted unclaimed wait through RestoreDelayedWaits.
 func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, key [2]string, wake *busyWake) {
 	defer c.unregisterBusyWaiter(key, wake)
-	timer := time.NewTimer(time.Until(w.At))
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-wake.ch:
-	case <-timer.C:
-	}
-	if ctx.Err() != nil || c.host.IsStopping() {
+	if !c.waitForRetry(ctx, w.Dispatch.TaskID, w, true, wake.ch) {
 		return
 	}
-	token := randomHex(16)
-	claimNow := c.scheduleNow().UTC()
-	if w.At.After(claimNow) {
-		// The persisted deadline is the backoff fence; an early idle wake claims at that fence rather than waiting
-		// for the wall-clock delay.
-		claimNow = w.At
-	}
-	claimed, ok, err := c.ClaimDelayedWait(ctx, w.ID, token, claimNow)
-	if err != nil {
-		if ctx.Err() != nil || c.host.IsStopping() {
-			return
-		}
-		c.rearmScheduledDispatch(ctx, w, err)
-		return
-	}
-	if !ok {
-		return
-	}
-	plan, err := c.scheduledDispatchDecision(ctx, claimed, c.scheduleNow())
-	if err != nil {
-		c.releaseScheduledDispatch(ctx, claimed, token)
-		return
-	}
-	switch {
-	case plan.run:
-		c.dispatchClaimedScheduledRun(plan.task, claimed, token, true)
-	case plan.skip:
-		if err := c.recordScheduledDispatchSkip(ctx, plan.task, claimed, plan.skipReason, plan.skipEnded); err != nil {
-			c.releaseScheduledDispatch(ctx, claimed, token)
-			return
-		}
-		if err := c.CompleteDelayedWait(context.Background(), claimed.ID, token); err != nil {
-			c.host.Logf("finish skipped busy scheduled dispatch %s: %v", claimed.ID, err)
-		}
-	default:
-		if err := c.CompleteDelayedWait(context.Background(), claimed.ID, token); err != nil {
-			c.host.Logf("drop busy scheduled dispatch %s: %v", claimed.ID, err)
-		}
-	}
+	c.claimScheduledDispatch(ctx, w, true, true)
 }
 
 // settleBusyBudgetExhausted writes the terminal outcome for an occurrence that stayed busy beyond its budget and

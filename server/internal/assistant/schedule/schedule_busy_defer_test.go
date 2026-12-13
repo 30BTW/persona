@@ -116,11 +116,8 @@ func (h *busyScheduleHost) Device(ctx context.Context, id string) (assistantwire
 	return h.base.Device(ctx, id)
 }
 func (h *busyScheduleHost) KnownMain(context.Context) (string, bool) { return "main-chat", true }
-func (h *busyScheduleHost) OwnersPresent(time.Time) map[string]time.Time {
-	return nil
-}
-func (h *busyScheduleHost) RunHold(map[string]time.Time, Task, time.Time, time.Time) time.Duration {
-	return 0
+func (h *busyScheduleHost) OwnerHold(time.Time) func(Task, time.Time) time.Duration {
+	return noOwnerHold
 }
 func (h *busyScheduleHost) Models() *models.Component { return h.models }
 func (h *busyScheduleHost) DefaultPermissionMode(context.Context) string {
@@ -618,7 +615,7 @@ func TestOneOffBusyBudgetExhaustedAlertsExplicitly(t *testing.T) {
 	c.sched.Tasks = []Task{task}
 	h.sendFn = func(busyCallRecord) error { return busyRPCError("runner_still_running") }
 
-	started := time.Now().Add(-31 * time.Minute)
+	started := task.LastRun
 	w := DelayedWait{
 		ID: "wait-budget-exhausted", Kind: DelayedScheduledDispatch, Claim: "token-budget", At: time.Now().Add(time.Hour),
 		Dispatch: &ScheduledRunDispatch{
@@ -634,7 +631,7 @@ func TestOneOffBusyBudgetExhaustedAlertsExplicitly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c.dispatchClaimedScheduledRun(task, w, "token-budget", false)
+	c.dispatchClaimedScheduledRun(t.Context(), task, w, "token-budget", false)
 
 	var failed *ScheduleRun
 	for i := range c.sched.Runs {
@@ -928,21 +925,21 @@ func TestScheduledDispatchCarriesDeterministicOnceID(t *testing.T) {
 	idle := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusIdle, State: proto.StateIdle}
 	c, h, _ := newBusyScheduleHarness(t, task.ID, idle)
 	c.sched.Tasks = []Task{task}
+	var attempts atomic.Int32
+	h.sendFn = func(busyCallRecord) error {
+		if attempts.Add(1) == 1 {
+			return busyRPCError("runner_still_running")
+		}
+		return nil
+	}
 
 	c.RunDue(t.Context(), base)
-	waitForBusyCondition(t, 5*time.Second, "first send", func() bool { return h.sendCount() == 1 })
+	waitForBusyCondition(t, 5*time.Second, "redelivery after a confirmed busy refusal", func() bool { return h.sendCount() == 2 })
 	wantOnce := scheduledrun.DispatchOnceID(task.ID, task.At, base)
 	if got := h.sendCalls()[0].params["once_id"]; got != wantOnce {
 		t.Fatalf("first once_id = %v, want %s", got, wantOnce)
 	}
 
-	w, ok := busyDispatchDoc(t, c, task.ID)
-	if !ok {
-		t.Fatal("persisted dispatch wait missing")
-	}
-	// Redeliver the same claimed occurrence (the at-least-once re-probe path) with the persisted claim token.
-	c.dispatchClaimedScheduledRun(task, w, w.Claim, false)
-	waitForBusyCondition(t, 5*time.Second, "redelivery send", func() bool { return h.sendCount() == 2 })
 	if got := h.sendCalls()[1].params["once_id"]; got != wantOnce {
 		t.Fatalf("redelivery once_id = %v, want same %s", got, wantOnce)
 	}

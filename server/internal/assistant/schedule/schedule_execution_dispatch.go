@@ -36,10 +36,10 @@ func TaskResumeParams(t Task, text string, ex TaskExecution) map[string]any {
 	return params
 }
 
-func (c *Component) startScheduledConversation(ctx context.Context, task, snapshot Task, text string, ex TaskExecution, clean, canNameSession bool) (proto.Session, bool, error) {
+func (c *Component) startScheduledConversation(ctx context.Context, task, snapshot Task, text string, ex TaskExecution, clean, canNameSession bool, dispatch *scheduledDispatchTracker) (proto.Session, bool, error) {
 	briefing := snapshot.ScheduledBriefingAllowed()
 	if briefing && !canNameSession {
-		return c.startBriefingInNativeSession(ctx, task, snapshot, text, ex)
+		return c.startBriefingInNativeSession(ctx, task, snapshot, text, ex, dispatch)
 	}
 	startedAt := time.Now()
 	var newID string
@@ -61,7 +61,7 @@ func (c *Component) startScheduledConversation(ctx context.Context, task, snapsh
 	return sess, err != nil && c.host.SendUnknown(err), err
 }
 
-func (c *Component) startBriefingInNativeSession(ctx context.Context, task, snapshot Task, text string, ex TaskExecution) (proto.Session, bool, error) {
+func (c *Component) startBriefingInNativeSession(ctx context.Context, task, snapshot Task, text string, ex TaskExecution, dispatch *scheduledDispatchTracker) (proto.Session, bool, error) {
 	sess, err := c.host.StartTaskConversation(ctx, task, "", ex, "")
 	if err != nil {
 		return sess, false, err
@@ -76,7 +76,7 @@ func (c *Component) startBriefingInNativeSession(ctx context.Context, task, snap
 		return sess, false, err
 	}
 	c.NoteRound(sess.MachineID, sess.SessionID, task.ID, task.RunGrantBasis, time.Now(), snapshot)
-	if err := c.ResumeOwn(ctx, sess.MachineID, sess.SessionID, params, task.PromptSelections); err != nil {
+	if err := c.resumeOwn(ctx, sess.MachineID, sess.SessionID, params, task.PromptSelections, dispatch); err != nil {
 		c.EndRound(sess.MachineID, sess.SessionID, task.ID)
 		return sess, c.host.SendUnknown(err), err
 	}

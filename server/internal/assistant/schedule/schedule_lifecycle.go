@@ -14,30 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// Keep the existing three-valued delivery result for old managers and retry
-// decisions. Only the phase records a confirmed successful execution.
-func recordedPhase(r ScheduleRun, status string) assistantwire.ScheduleRunPhase {
-	switch {
-	case status == RunSkipped:
-		return assistantwire.ScheduleSkipped
-	case r.DeliveryUnknown || r.Phase == assistantwire.ScheduleUnconfirmed:
-		return assistantwire.ScheduleUnconfirmed
-	case status == RunFailed:
-		return assistantwire.ScheduleFailed
-	default:
-		return r.Phase
-	}
-}
-
-// A stale CAS writer must not reopen a confirmed result or a watch that
-// already expired. The same rule applies to the row and its task summary.
-func phaseOvertaken(base, target, fresh assistantwire.ScheduleRunPhase) bool {
-	if fresh == base || fresh == "" || target == fresh {
-		return false
-	}
-	return !fresh.Unresolved() || fresh == assistantwire.ScheduleUnconfirmed && target == assistantwire.ScheduleRunning
-}
-
 // Run history is newest first. Never feed an old reader a receipt as a green
 // check, or an unfamiliar status it would draw as a failure. The complete list
 // is necessary only while a row cannot be represented in the old vocabulary.

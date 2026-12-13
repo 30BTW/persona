@@ -134,7 +134,7 @@ func (c *Component) fallbackRerun(ctx context.Context, h LauncherFallbackHost, t
 	c.host.Logf("task %s run %s failed on %s: running it once more on %s", t.ID, run.ID, failed, strings.TrimPrefix(next.Provider, "launcher."))
 	c.sched.startInflight()
 	defer c.sched.endInflight()
-	if _, err := c.runTaskAttempt(cur, time.Now(), time.Now(), false, true, 0, nil); err != nil {
+	if _, err := c.runTaskTracked(cur, time.Now(), time.Now(), false, true, &scheduledDispatchTracker{ctx: c.host.RunCtx(), failed: &run}); err != nil {
 		c.host.Logf("task %s launcher fallback: %v", t.ID, err)
 	}
 	return true

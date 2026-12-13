@@ -2,9 +2,11 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
+	"github.com/nwverse/persona/server/internal/db"
 )
 
 // DelayedWaitsKey holds only work that must outlive this manager process. The scheduler and task ledger remain the
@@ -263,7 +265,7 @@ func (s *Component) markScheduledRetryUnknown(ctx context.Context, id, token str
 		found = false
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
-			if w.Kind == DelayedScheduledRetry && w.ID == id && w.Claim == token {
+			if w.ID == id && w.Claim == token && w.scheduledRetry() != nil && (w.Dispatch == nil || w.Dispatch.RunID == "") {
 				found = true
 				if !w.Unknown {
 					w.Unknown = true
@@ -280,7 +282,7 @@ func (s *Component) markScheduledRetryUnknown(ctx context.Context, id, token str
 func (s *Component) finishUnknownScheduledRetry(ctx context.Context, id, token string) error {
 	return s.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
 		for i, w := range doc.Waits {
-			if w.Kind == DelayedScheduledRetry && w.ID == id && w.Claim == token && w.Unknown {
+			if w.ID == id && w.Claim == token && w.Unknown && w.scheduledRetry() != nil {
 				doc.Waits = append(doc.Waits[:i], doc.Waits[i+1:]...)
 				return true, nil
 			}
@@ -379,7 +381,7 @@ func (s *Component) MarkScheduledRetryDispatching(ctx context.Context, id, token
 		marked = false
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
-			if w.Kind == DelayedScheduledRetry && w.ID == id && w.Claim == token && !w.Unknown && w.Retry != nil &&
+			if w.ID == id && w.Claim == token && !w.Unknown && w.scheduledRetry() != nil &&
 				(w.Dispatch == nil || w.Dispatch.RunID == "") {
 				w.Dispatch = d
 				marked = true
@@ -397,7 +399,7 @@ func (s *Component) markScheduledDispatchWatching(ctx context.Context, id, token
 	return s.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
-			if (w.Kind == DelayedScheduledDispatch || w.Kind == DelayedScheduledRetry) && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
+			if w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil && (w.Kind == DelayedScheduledDispatch || w.scheduledRetry() != nil) {
 				w.Dispatch.SetWatching(run, machineName, promptRunID, quietOK, stateRunKey, stateRevision)
 				w.Dispatch.BaselineTurnErrorHash = baseline.PreviousTurnErrorHash()
 				return true, nil
@@ -414,7 +416,7 @@ func (s *Component) upgradeClaimedScheduledDispatchToWatching(ctx context.Contex
 		updated, ok = DelayedWait{}, false
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
-			if (w.Kind == DelayedScheduledDispatch || w.Kind == DelayedScheduledRetry) && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
+			if w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil && (w.Kind == DelayedScheduledDispatch || w.scheduledRetry() != nil) {
 				w.Dispatch.SetWatching(run, machineName, w.Dispatch.PromptRunID, w.Dispatch.QuietOK, w.Dispatch.StateRunKey, w.Dispatch.StateRevision)
 				updated, ok = *w, true
 				return true, nil
@@ -428,7 +430,7 @@ func (s *Component) upgradeClaimedScheduledDispatchToWatching(ctx context.Contex
 func (s *Component) completeScheduledDispatchWatch(ctx context.Context, id, token, runID string) error {
 	return s.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
 		for i, w := range doc.Waits {
-			if (w.Kind != DelayedScheduledDispatch && w.Kind != DelayedScheduledRetry) || w.ID != id || w.Unknown {
+			if w.ID != id || w.Unknown || w.Kind != DelayedScheduledDispatch && w.scheduledRetry() == nil {
 				continue
 			}
 			matched := (w.Dispatch != nil && runID != "" && w.Dispatch.RunID == runID) || (token != "" && w.Claim == token)
@@ -623,6 +625,82 @@ func (s *Component) ReleaseReceiptRecheck(ctx context.Context, w DelayedWait, to
 	return released, err
 }
 
+func (c *Component) waitForRetry(ctx context.Context, taskID string, wait DelayedWait, persisted bool, early <-chan struct{}) bool {
+	err := c.sched.waitRetry(ctx, taskID, time.Until(wait.At), early)
+	if errors.Is(err, errOccurrenceCancelled) && persisted {
+		token := randomHex(16)
+		_, claimed, claimErr := c.claimScheduledWait(ctx, wait.ID, token, wait.At)
+		if claimErr == nil && claimed {
+			claimErr = c.CompleteDelayedWait(ctx, wait.ID, token)
+		}
+		if claimErr != nil {
+			c.logf("cancel scheduled wait %s: %v", wait.ID, claimErr)
+		}
+	}
+	return err == nil
+}
+
+func (c *Component) currentWriter() bool {
+	c.sched.Mu.Lock()
+	defer c.sched.Mu.Unlock()
+	epoch := writerEpoch(c.store())
+	if !c.sched.Loaded && c.sched.writerEpoch == 0 {
+		c.sched.writerEpoch = epoch
+	}
+	return c.sched.writerEpoch == epoch
+}
+
+func (c *Component) claimScheduledWait(ctx context.Context, id, token string, now time.Time) (DelayedWait, bool, error) {
+	if !c.currentWriter() {
+		return DelayedWait{}, false, db.ErrWriterLeaseLost
+	}
+	return c.ClaimDelayedWait(ctx, id, token, now)
+}
+
+func (c *Component) retainBlockedWait(ctx context.Context, wait DelayedWait, cause error) bool {
+	if cause == nil || errors.Is(cause, errOccurrenceCancelled) {
+		return false
+	}
+	if errors.Is(cause, errDispatchSuperseded) || errors.Is(cause, db.ErrWriterLeaseLost) {
+		return true
+	}
+	if wait.Claim != "" {
+		if errors.Is(cause, context.Canceled) {
+			if _, err := c.releaseDelayedWait(context.Background(), wait.ID, wait.Claim, wait.At); err != nil {
+				c.logf("retain stopped scheduled wait %s: %v", wait.ID, err)
+			}
+		} else {
+			c.rearmScheduledWait(ctx, wait, true, cause)
+		}
+	}
+	return true
+}
+
+func (c *Component) rearmScheduledWait(ctx context.Context, wait DelayedWait, persisted bool, cause error) {
+	if ctx.Err() != nil || c.host.IsStopping() || errors.Is(cause, db.ErrWriterLeaseLost) {
+		return
+	}
+	c.logf("scheduled wait %s: %v", wait.ID, cause)
+	next := c.delayedWaitRetryAt()
+	if persisted || c.store() != nil {
+		updated, err := wait.backoff(ctx, c, next, persisted)
+		if err != nil {
+			time.AfterFunc(c.RecoveryDelay(), func() { c.rearmScheduledWait(ctx, wait, persisted, err) })
+			return
+		}
+		if !updated {
+			return
+		}
+		persisted = true
+	}
+	wait.Claim, wait.At = "", next
+	if wait.Kind == DelayedScheduledDispatch {
+		go c.runScheduledDispatch(ctx, wait, true)
+	} else {
+		go c.RunScheduledLimitRetry(ctx, wait, persisted)
+	}
+}
+
 // RestoreDelayedWaits re-arms exact deadlines. Receipt claims are replayable through the durable turn ledger;
 // scheduled claims are not, so their recovery reports an unknown outcome instead of sending again.
 func (s *Component) RestoreDelayedWaits(ctx context.Context) bool {
@@ -632,7 +710,7 @@ func (s *Component) RestoreDelayedWaits(ctx context.Context) bool {
 		s.delayedRestoredDone.Store(true)
 		return true
 	}
-	if s.store() == nil {
+	if s.store() == nil || !s.currentWriter() {
 		return false
 	}
 	if !s.delayedReceiptsRecovered {
@@ -657,8 +735,8 @@ func (s *Component) RestoreDelayedWaits(ctx context.Context) bool {
 			continue
 		}
 		switch w.Kind {
-		case DelayedScheduledRetry:
-			if w.Retry == nil {
+		case DelayedScheduledRetry, DelayedOneOffRetry:
+			if w.scheduledRetry() == nil {
 				continue
 			}
 			if w.Dispatch != nil && w.Dispatch.RunID != "" {
@@ -715,23 +793,6 @@ func (s *Component) RestoreDelayedWaits(ctx context.Context) bool {
 				s.delayedRestored[w.ID] = true
 				s.host.ArmFanoutWake(w, true)
 			}
-		case DelayedOneOffRetry:
-			if w.OneOff == nil {
-				continue
-			}
-			if w.Claim != "" {
-				// A crash after the claim but before/during the retry: return the claim to pending so the retry
-				// runs again; RetryStillDue suppresses it if the retried run already landed.
-				if _, err := s.releaseDelayedWait(ctx, w.ID, w.Claim, time.Now()); err != nil {
-					s.logf("release claimed one-off retry %s: %v", w.ID, err)
-					restored = false
-					continue
-				}
-				w.Claim = ""
-				w.At = time.Now()
-			}
-			s.delayedRestored[w.ID] = true
-			go s.RunOneOffRetry(ctx, w)
 		}
 	}
 	if restored {

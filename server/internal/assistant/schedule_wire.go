@@ -224,8 +224,9 @@ func (h scheduleHost) OwnQuestionOut(machine string, id string) bool {
 	return h.s.ownQuestionOut(machine, id)
 }
 
-func (h scheduleHost) OwnersPresent(now time.Time) map[string]time.Time {
-	return h.s.ownersPresent(now)
+func (h scheduleHost) OwnerHold(now time.Time) func(schedule.Task, time.Time) time.Duration {
+	present := h.s.ownersPresent(now)
+	return func(task schedule.Task, due time.Time) time.Duration { return runHold(present, task, due, now) }
 }
 
 func (h scheduleHost) PageContentChanged(id string) { h.s.pageContentChanged(id) }
@@ -415,9 +416,6 @@ func (scheduleHost) NextFanoutSlot(actual map[string]time.Time, waits []schedule
 func (scheduleHost) PageWriteError(err error) error { return views.PageWriteError(err) }
 func (scheduleHost) ProviderRecoveryAt(raw, decorated proto.Session, text string, anchor, now time.Time) (time.Time, bool) {
 	return providerRecoveryAt(raw, decorated, text, anchor, now)
-}
-func (scheduleHost) RunHold(present map[string]time.Time, t schedule.Task, due, now time.Time) time.Duration {
-	return runHold(present, t, due, now)
 }
 func (scheduleHost) SameTurn(c proto.Session, turnAt time.Time) bool { return sameTurn(c, turnAt) }
 func (scheduleHost) SendUnknown(err error) bool                      { return sendUnknown(err) }

@@ -580,8 +580,7 @@ func (c *Component) saveTaskConfiguredLocked(ctx context.Context, sc *Schedule, 
 			}
 			if saved {
 				sc.tasksRev = revs[TasksKey]
-				sc.Tasks = curTasks
-				sc.persistedTasks = cloneTasks(curTasks)
+				sc.acceptTasks(curTasks)
 				return nil
 			}
 			var freshTasks []Task
@@ -604,8 +603,7 @@ func (c *Component) saveTaskConfiguredLocked(ctx context.Context, sc *Schedule, 
 		c.host.ObserveStoreWriteErr(err)
 		return err
 	}
-	sc.Tasks = tasks
-	sc.persistedTasks = cloneTasks(tasks)
+	sc.acceptTasks(tasks)
 	return nil
 }
 

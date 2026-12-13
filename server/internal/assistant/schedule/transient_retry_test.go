@@ -225,11 +225,8 @@ func (h *transientTestHost) Device(ctx context.Context, id string) (assistantwir
 	return h.base.Device(ctx, id)
 }
 func (h *transientTestHost) KnownMain(context.Context) (string, bool) { return "main-chat", true }
-func (h *transientTestHost) OwnersPresent(time.Time) map[string]time.Time {
-	return nil
-}
-func (h *transientTestHost) RunHold(map[string]time.Time, Task, time.Time, time.Time) time.Duration {
-	return 0
+func (h *transientTestHost) OwnerHold(time.Time) func(Task, time.Time) time.Duration {
+	return noOwnerHold
 }
 func (h *transientTestHost) Models() *models.Component                    { return h.models }
 func (h *transientTestHost) DefaultPermissionMode(context.Context) string { return "default" }

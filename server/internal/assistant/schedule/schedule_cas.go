@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -21,6 +22,48 @@ var ErrScheduleCASConflict = errors.New("schedule update kept conflicting")
 type settingBatchRevisionCAS interface {
 	settingRevisionCAS
 	CompareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any) (map[string]int64, bool, error)
+}
+
+func (c *Component) verifyDispatchLocked(ctx context.Context, dispatch *scheduledDispatchTracker) error {
+	c.delayedMu.Lock()
+	defer c.delayedMu.Unlock()
+	return c.sched.verifyDispatch(ctx, c.store(), dispatch)
+}
+
+func (c *Component) admitDueLocked(ctx context.Context, sc *Schedule, batch dueBatch, now time.Time) ([]DelayedWait, error) {
+	store := c.store()
+	if sc.writerEpoch != writerEpoch(store) {
+		return nil, db.ErrWriterLeaseLost
+	}
+	if len(batch.due) == 0 || store == nil {
+		return nil, c.SaveScheduleLocked(sc, batch.tasks, batch.ownerSkips)
+	}
+	ready := c.scheduleNow().UTC()
+	pending := make([]DelayedWait, len(batch.due))
+	for index, item := range batch.due {
+		pending[index] = NewScheduledDispatchWait(item.t, item.due, now, ready)
+	}
+	if cas, ok := store.(admissionStore); ok {
+		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		c.delayedMu.Lock()
+		err := sc.commitDue(writeCtx, cas, batch, pending)
+		c.delayedMu.Unlock()
+		if err != nil {
+			c.host.ObserveStoreWriteErr(err)
+		}
+		return pending, err
+	}
+	if err := c.PersistScheduledDispatches(ctx, pending); err != nil {
+		return nil, err
+	}
+	if err := c.SaveScheduleLocked(sc, batch.tasks, batch.ownerSkips); err != nil {
+		if cleanupErr := c.cancelUnclaimedScheduledDispatches(context.Background(), pending); cleanupErr != nil {
+			c.logf("clean up uncommitted scheduled dispatches: %v", cleanupErr)
+		}
+		return nil, err
+	}
+	return pending, nil
 }
 
 // mergeJSONObject applies only the JSON fields changed from base to target onto fresh.
@@ -273,8 +316,7 @@ func (c *Component) saveTasksAndRunsCASLocked(ctx context.Context, sc *Schedule,
 			if saved {
 				sc.tasksRev = revs[TasksKey]
 				sc.runsRev = revs[RunsKey]
-				sc.Tasks = curTasks
-				sc.persistedTasks = cloneTasks(curTasks)
+				sc.acceptTasks(curTasks)
 				sc.Runs = curRuns
 				sc.persistedRuns = cloneRuns(curRuns)
 				return nil
@@ -308,8 +350,7 @@ func (c *Component) saveTasksAndRunsCASLocked(ctx context.Context, sc *Schedule,
 		}
 		if saved {
 			sc.tasksRev = newRev
-			sc.Tasks = curTasks
-			sc.persistedTasks = cloneTasks(curTasks)
+			sc.acceptTasks(curTasks)
 			return nil
 		}
 		var freshTasks []Task
