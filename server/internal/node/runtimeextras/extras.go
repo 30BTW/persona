@@ -15,15 +15,19 @@ type ModeBaseline struct {
 	last map[string]string
 }
 
-// Changed reports whether id's observed mode differs from the last one and the previous value. The first report has
-// an empty previous value; an unchanged report returns false.
-func (b *ModeBaseline) Changed(id, mode string) (previous string, changed bool) {
+// Observe records the latest observed mode and returns the previous value plus whether this is a real change into an
+// unflagged mismatch. Recovery (observed equal to requested) and a known Auto-to-Full-access fallback advance the
+// baseline without reporting, so a later degradation is a new transition with the right previous value.
+func (b *ModeBaseline) Observe(id, requested, observed string, knownFallback bool) (previous string, report bool) {
 	if b.last == nil {
 		b.last = map[string]string{}
 	}
 	previous, seen := b.last[id]
-	b.last[id] = mode
-	return previous, !seen || previous != mode
+	b.last[id] = observed
+	if (seen && previous == observed) || requested == observed || knownFallback {
+		return previous, false
+	}
+	return previous, true
 }
 
 // ObservedModes reads observed_mode from each row: the runtime's own effective mode, kept apart from the

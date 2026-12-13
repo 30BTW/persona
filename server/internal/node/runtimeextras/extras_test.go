@@ -25,20 +25,25 @@ func TestObservedModes(t *testing.T) {
 	}
 }
 
-func TestModeBaselineOnlyReportsChanges(t *testing.T) {
+func TestModeBaselineTracksRecoveryBeforeRepeatedDrift(t *testing.T) {
 	var b ModeBaseline
-	if from, changed := b.Changed("s1", "acceptEdits"); !changed || from != "" {
-		t.Fatalf("first report = %q, %v; want empty previous and changed", from, changed)
+	check := func(name, id, requested, observed string, fallback, wantReport bool, wantFrom string) {
+		t.Helper()
+		from, report := b.Observe(id, requested, observed, fallback)
+		if report != wantReport || from != wantFrom {
+			t.Fatalf("%s: Observe = (%q, %v), want (%q, %v)", name, from, report, wantFrom, wantReport)
+		}
 	}
-	if from, changed := b.Changed("s1", "acceptEdits"); changed || from != "acceptEdits" {
-		t.Fatalf("same report = %q, %v; want unchanged", from, changed)
-	}
-	if from, changed := b.Changed("s1", "default"); !changed || from != "acceptEdits" {
-		t.Fatalf("new mode = %q, %v; want previous acceptEdits and changed", from, changed)
-	}
-	if from, changed := b.Changed("s2", "plan"); !changed || from != "" {
-		t.Fatalf("another session = %q, %v; want independent first report", from, changed)
-	}
+	check("first drift", "s1", "bypassPermissions", "acceptEdits", false, true, "")
+	check("unchanged drift", "s1", "bypassPermissions", "acceptEdits", false, false, "acceptEdits")
+	check("recovery", "s1", "bypassPermissions", "bypassPermissions", false, false, "acceptEdits")
+	check("same value after recovery", "s1", "bypassPermissions", "bypassPermissions", false, false, "bypassPermissions")
+	check("repeated drift", "s1", "bypassPermissions", "acceptEdits", false, true, "bypassPermissions")
+	check("second recovery", "s1", "bypassPermissions", "bypassPermissions", false, false, "acceptEdits")
+	check("different drift after recovery", "s1", "bypassPermissions", "default", false, true, "bypassPermissions")
+	check("another session", "s2", "plan", "default", false, true, "")
+	check("known auto fallback", "s3", "auto", "bypassPermissions", true, false, "")
+	check("unchanged auto fallback", "s3", "auto", "bypassPermissions", true, false, "bypassPermissions")
 }
 
 func TestResumeArgvs(t *testing.T) {

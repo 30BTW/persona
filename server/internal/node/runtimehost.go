@@ -1422,12 +1422,12 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			for _, s := range list {
 				id, to := s.SessionID, observedModes[s.SessionID]
 				requested := n.assistantModeOf(id)
-				if !slices.Contains(permissionModes, to) || !slices.Contains(permissionModes, requested) || requested == to ||
-					requested == "auto" && to == proto.ModeBypass && n.autoDegradedOf(id) || !n.runtimes.owns(h, id) {
+				if !slices.Contains(permissionModes, to) || !slices.Contains(permissionModes, requested) || !n.runtimes.owns(h, id) {
 					continue
 				}
-				from, changed := h.observedModes.Changed(id, to)
-				if !changed {
+				from, report := h.observedModes.Observe(id, requested, to,
+					requested == "auto" && to == proto.ModeBypass && n.autoDegradedOf(id))
+				if !report {
 					continue
 				}
 				if !slices.Contains(permissionModes, from) {
