@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -314,10 +315,12 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	var prepared *codexPreparedThread
 	// Read-only Windows tools authenticate against the local Codex process.
 	// A prepared shared thread would put its tool descendants under a daemon.
+	// When an external launch-exec hook is active, skip prepared shared threads for the same reason.
+	hookActive := launchhook.Configured(os.Environ())
 	dedicatedInstructions := execution.TaskInstructions != "" && slices.Contains(argv, codexTaskConfig(execution.TaskInstructions))
 	if execution.CodexEffortFallback == proto.CodexFallbackAnnounced {
 		runs.Effort = execution.Effort
-	} else if !(runtime.GOOS == "windows" && codexModeIsReadOnly(mode) && !codexOnRemote(argv)) && (clearingSession(ctx) != nil || execution.CompactHandoffID != "" || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
+	} else if !hookActive && !(runtime.GOOS == "windows" && codexModeIsReadOnly(mode) && !codexOnRemote(argv)) && (clearingSession(ctx) != nil || execution.CompactHandoffID != "" || shouldPrepareCodexThread(argv, cwd, runs, dedicatedInstructions)) {
 		var err error
 		prepared, err = n.prepareCodexEffort(ctx, launch, argv, cwd, execution)
 		if err != nil {
@@ -365,7 +368,10 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		if localReports {
 			argv = insertBeforeDashDash(argv, readonlyReportArgs(n.bin))
 		}
-		if n.codexOnSharedDaemon(argv) {
+		if hookActive && codexOnRemote(argv) {
+			return nil, fmt.Errorf("codex --remote connects to an external app-server and cannot run while %s is active", launchhook.EnvVar)
+		}
+		if n.codexOnSharedDaemon(argv) && !hookActive {
 			home, _ := n.codexConfigHomeForArgv(argv)
 			if err := n.healCodexDaemonSocket(ctx, firstNonEmpty(home, n.codexHome())); err != nil {
 				return nil, err // a new tab would only show Codex failing to connect after the startup wait
@@ -1003,7 +1009,10 @@ func runStartFile(f codexStartFile, codex bool) error {
 			return fmt.Errorf("%s %w", codexStartError, err)
 		}
 	}
-	path, argv, env, _ = codexStartExec(path, argv, env, explicit)
+	path, argv, env, _, err = codexStartExecWithHook(context.Background(), path, argv, env, explicit)
+	if err != nil {
+		return fmt.Errorf("%s %w", codexStartError, err)
+	}
 	if err := codexStartCommandLine(argv); err != nil {
 		return fmt.Errorf("%s %w", codexStartError, err)
 	}
@@ -1128,6 +1137,86 @@ func codexStartExec(path string, argv, env, explicit []string) (string, []string
 		return path, argv, env, st
 	}
 	return wrapped[0], wrapped, wenv, st
+}
+
+var codexProbeNoDaemon = probeCodexNoDaemon
+
+func probeCodexNoDaemon(ctx context.Context, exe string, env []string) bool {
+	if exe == "" {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(pctx, exe, "--help")
+	probe.Env = env
+	help, err := probe.Output()
+	return err == nil && strings.Contains(string(help), "--no-daemon")
+}
+
+// ensureCodexNoSharedDaemon prevents Codex from attaching to an unsandboxed shared or remote app-server daemon while
+// PERSONA_LAUNCH_EXEC_HOOK is active.
+func ensureCodexNoSharedDaemon(ctx context.Context, exe string, argv, env []string) ([]string, error) {
+	if !launchhook.Configured(env) {
+		return argv, nil
+	}
+	if codexOnRemote(argv) {
+		return nil, fmt.Errorf("codex --remote connects to an external app-server and cannot run while %s is active", launchhook.EnvVar)
+	}
+	if codexOwnProcess(argv) != "" {
+		return argv, nil
+	}
+	if len(argv) == 0 {
+		return nil, errors.New("codex argv is empty")
+	}
+	if codexProbeNoDaemon(ctx, exe, env) {
+		out := make([]string, 0, len(argv)+1)
+		out = append(out, argv[0], "--no-daemon")
+		out = append(out, argv[1:]...)
+		return out, nil
+	}
+	return nil, fmt.Errorf("codex would connect to the shared app-server daemon and does not support --no-daemon while %s is active", launchhook.EnvVar)
+}
+
+// codexStartExecWithHook enforces the shared-daemon guard and runs PERSONA_LAUNCH_EXEC_HOOK for direct Codex launches
+// (non-managed `codex` started via `personad codex-start`). Managed launchers (`personad launch <name>`) are left
+// unwrapped here so `personad launch` can read launch.key and run launchExecWithHook itself.
+func codexStartExecWithHook(ctx context.Context, path string, argv, env, explicit []string) (string, []string, []string, sandbox.AgentStatus, error) {
+	if len(argv) == 0 || filepath.Base(argv[0]) != "codex" {
+		return path, argv, env, sandbox.AgentStatus{State: sandbox.AgentOff}, nil
+	}
+	if launchhook.Configured(env) {
+		guarded, err := ensureCodexNoSharedDaemon(ctx, path, argv, env)
+		if err != nil {
+			return "", nil, nil, sandbox.AgentStatus{}, err
+		}
+		argv = guarded
+		home, _ := os.UserHomeDir()
+		cwd, _ := os.Getwd()
+		reqExe, reqArgv, reqEnv := path, argv, env
+		if !filepath.IsAbs(reqExe) && runtime.GOOS != "windows" {
+			shell, err := exec.LookPath(codexStartShellProgram())
+			if err != nil {
+				return "", nil, nil, sandbox.AgentStatus{}, fmt.Errorf("codex executable %q could not be resolved for %s: %w", path, launchhook.EnvVar, err)
+			}
+			carriers, extraEnv := codexShellEnvCarriers(explicit)
+			reqEnv = append(slices.Clone(env), extraEnv...)
+			reqArgv = append([]string{shell, shellFlag(shell), codexNativeStartScript, "persona-codex-start", cwd}, carriers...)
+			reqArgv = append(reqArgv, argv...)
+			reqExe = shell
+		}
+		hookExe, hookArgv, hookEnv, wrapped, err := launchhook.Apply(ctx, "codex-start", "codex", "", reqExe, reqArgv, reqEnv, cwd, home, identity.DataDir(home))
+		if err != nil {
+			return "", nil, nil, sandbox.AgentStatus{}, err
+		}
+		if wrapped {
+			return hookExe, hookArgv, hookEnv, sandbox.AgentStatus{State: sandbox.AgentActive}, nil
+		}
+	}
+	finalPath, finalArgv, finalEnv, st := codexStartExec(path, argv, env, explicit)
+	return finalPath, finalArgv, finalEnv, st, nil
 }
 
 // withoutCodexDefaultModel removes UI placeholder model flags even for a legacy saved launcher.

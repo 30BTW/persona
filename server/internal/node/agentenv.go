@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/launchhook"
 )
 
 // An Agent the node starts runs in a pane, with its engine's environment and not the node's: herdr's server keeps the
@@ -91,10 +92,11 @@ func (n *Node) agentCommandWithOpGuard(cmd string, q func(string) string, opGuar
 	if opGuard {
 		guardPrefix = opGuardCommandPrefix(n.dir, q, fish)
 	}
+	hookPrefix := launchhook.CommandPrefix(q)
 	if fish {
-		return rootAssign(n.dir, q) + agentMarkEnv + " " + agentWriteBoundaryOff + " " + guardPrefix + cmd
+		return rootAssign(n.dir, q) + agentMarkEnv + " " + agentWriteBoundaryOff + " " + guardPrefix + hookPrefix + cmd
 	}
-	cmd = rootAssign(n.dir, q) + agentMarkEnv + " " + guardPrefix + cmd
+	cmd = rootAssign(n.dir, q) + agentMarkEnv + " " + guardPrefix + hookPrefix + cmd
 	return "unset " + strings.Join(agentUnsetNames(), " ") + " && " + cmd
 }
 
@@ -111,6 +113,9 @@ func (n *Node) agentStartCommand(cmd string, q func(string) string, shells ...st
 			cmd = localUnset(name, cmd)
 		}
 		cmd = localEnvironment("PERSONA_HOME", n.dir, localEnvironment("PERSONA_AGENT", "1", cmd))
+		if p := launchhook.Path(nil); p != "" {
+			cmd = localEnvironment(launchhook.EnvVar, p, cmd)
+		}
 		return cmd
 	}
 	return n.agentCommandWithOpGuard(cmd, q, !powerShellPane(shells...), startCommandShells(shells)...)

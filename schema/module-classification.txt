@@ -614,6 +614,7 @@ go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
 go server/internal/node/larkgateport core
+go server/internal/node/launchhook core
 go server/internal/node/machdiag core
 go server/internal/node/managedworkspace core
 go server/internal/node/mcpcatalog core

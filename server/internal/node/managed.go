@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -681,7 +682,10 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 		argv, env = codexModelSource(argv, env, cwd, home)
 	}
 	env = withOpGuardEnv(env, nodeDir)
-	exe, argv, env, _ = launchExec(agent, exe, argv, env)
+	exe, argv, env, _, err = launchExecWithHook(ctx, name, agent, exe, argv, env)
+	if err != nil {
+		return fmt.Errorf("personad launch %s: %w", name, err)
+	}
 	if agent == "codex" {
 		if err := codexStartCommandLine(argv); err != nil {
 			return fmt.Errorf("%s %w", codexStartError, err)
@@ -715,6 +719,21 @@ func LaunchWithSecrets(ctx context.Context, ticket string, shell bool, argv []st
 	}
 	env := append(withoutEnv(os.Environ(), envNames(secrets)), secrets...)
 	env = withOpGuardEnv(env, nodeclient.DataDir())
+	if launchhook.Configured(env) {
+		home, _ := os.UserHomeDir()
+		cwd, _ := os.Getwd()
+		agent := ""
+		if len(argv) > 0 {
+			agent = filepath.Base(argv[0])
+		}
+		hookExe, hookArgv, hookEnv, wrapped, hookErr := launchhook.Apply(ctx, "launch-with-secrets", agent, "", exe, argv, env, cwd, home, identity.DataDir(home))
+		if hookErr != nil {
+			return fmt.Errorf("personad launch: %w", hookErr)
+		}
+		if wrapped {
+			exe, argv, env = hookExe, hookArgv, hookEnv
+		}
+	}
 	return osproc.Exec(exe, argv, env)
 }
 
@@ -1021,6 +1040,39 @@ func launchExec(agent, exe string, argv, env []string) (string, []string, []stri
 		return exe, argv, env, st
 	}
 	return wrapped[0], wrapped, wenv, st
+}
+
+// launchExecWithHook runs the optional external launch-exec hook (PERSONA_LAUNCH_EXEC_HOOK) inside `personad launch`
+// after launch.key authentication has completed, before falling back to launchExec when the hook is off or passes
+// through. When the hook wraps the command, Persona's built-in agent sandbox is skipped to avoid nested sandboxing.
+func launchExecWithHook(ctx context.Context, launcher, agent, exe string, argv, env []string) (string, []string, []string, sandbox.AgentStatus, error) {
+	if launchhook.Configured(env) {
+		if agent == "codex" {
+			guarded, err := ensureCodexNoSharedDaemon(ctx, exe, argv, env)
+			if err != nil {
+				return "", nil, nil, sandbox.AgentStatus{}, err
+			}
+			argv = guarded
+		}
+		home, _ := os.UserHomeDir()
+		cwd, _ := os.Getwd()
+		reqExe, reqArgv := exe, argv
+		if (agent == "claude" || agent == "codex") && os.Getenv(managedModelProbeEnv) == "1" {
+			if dir, _ := launcherNodeDir(exe); dir != "" {
+				reqExe = filepath.Join(dir, "node")
+				reqArgv = append([]string{reqExe, exe}, argv[1:]...)
+			}
+		}
+		hookExe, hookArgv, hookEnv, wrapped, err := launchhook.Apply(ctx, "launch", agent, launcher, reqExe, reqArgv, env, cwd, home, identity.DataDir(home))
+		if err != nil {
+			return "", nil, nil, sandbox.AgentStatus{}, err
+		}
+		if wrapped {
+			return hookExe, hookArgv, hookEnv, sandbox.AgentStatus{State: sandbox.AgentActive}, nil
+		}
+	}
+	finalExe, finalArgv, finalEnv, st := launchExec(agent, exe, argv, env)
+	return finalExe, finalArgv, finalEnv, st, nil
 }
 
 // launcherEnv answers `personad launch` on the local socket: a withheld provider's secrets are fetched first.
