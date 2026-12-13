@@ -244,6 +244,29 @@
     <string name="settings_hub_update_nodes_footer">After the hub updates, your computers keep their personad version unless auto_update_nodes is on in hub.json. To update one, open it and choose Redeploy.</string>
     <string name="settings_hub_update_now_warning">Doesn\'t wait for them to finish: anything waiting on the hub is interrupted (the assistant\'s turn, uploads, terminal connections). Agents in herdr aren\'t affected and reconnect once the hub is back.</string>
     <string name="settings_hub_update_unsupported">This hub is too old to check or update its version from the app. Update it once with install.sh on the hub machine, and then you can.</string>
+    <string name="settings_whats_new_title">What\'s new</string>
+    <string name="settings_whats_new_open">View what\'s new</string>
+    <string name="settings_whats_new_auto_popup">Show what\'s new after upgrades</string>
+    <string name="settings_whats_new_disable_auto">Don\'t show automatically</string>
+    <string name="settings_whats_new_auto_disabled">Auto-popup is off. Re-enable in Settings › Hub version.</string>
+    <string name="settings_whats_new_summary_pending">Preparing the highlights…</string>
+    <string name="settings_whats_new_empty">No update notes yet.</string>
+    <string name="settings_whats_new_recent_only">Showing recent changes.</string>
+    <string name="settings_whats_new_try_it">Try it</string>
+    <string name="settings_whats_new_enabled">Enabled ✓</string>
+    <string name="settings_whats_new_undo">Enabled · Undo</string>
+    <string name="settings_whats_new_open_settings">Open in Settings →</string>
+    <string name="settings_whats_new_save_failed">Couldn\'t save the setting. Try again.</string>
+    <string name="settings_whats_new_load_failed">Couldn\'t load the update notes.</string>
+    <string name="settings_whats_new_retry">Try again</string>
+    <string name="settings_whats_new_features">New features</string>
+    <string name="settings_whats_new_fixes">Fixes</string>
+    <string name="settings_whats_new_performance">Performance</string>
+    <string name="settings_whats_new_improvements">Improvements</string>
+    <string name="settings_whats_new_other_changes">Other changes</string>
+    <string name="settings_whats_new_pull_request">GitHub pull request #%1$d</string>
+    <string name="settings_whats_new_show_all">Show all %1$d</string>
+    <string name="settings_whats_new_hide_all">Show less</string>
 
     <!-- Engine -->
     <string name="settings_engine_title_pairing">Choose engine</string>

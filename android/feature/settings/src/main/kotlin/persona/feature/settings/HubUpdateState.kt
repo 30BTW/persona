@@ -51,6 +51,12 @@ internal data class HubUpdateState(
     val actionError: SettingsUiText? = null,
     /** Pending client-compatibility confirmation from a 409 conflict on `POST /api/v1/hub/update`. */
     val compatConfirm: HubUpdateCompatConfirm? = null,
+    /** Load state for `GET /api/v1/hub/changelog/settings` (hidden when `Unavailable`). */
+    val changelogPreferenceStatus: HubChangelogPreferenceStatus = HubChangelogPreferenceStatus.Loading,
+    /** Server-owned `auto_popup_enabled` preference when loaded. */
+    val changelogAutoPopupEnabled: Boolean? = null,
+    /** A `PUT /api/v1/hub/changelog/settings` request is in flight. */
+    val savingChangelogAutoPopup: Boolean = false,
 )
 
 /**
@@ -61,6 +67,8 @@ internal class HubUpdateModel(private val api: HubUpdates) {
     private val mutable = MutableStateFlow(HubUpdateState())
     val state = mutable.asStateFlow()
     private var checkSeq = 0
+    private var changelogPrefRevision = 0
+    private var changelogPrefAccepted = 0
 
     suspend fun load() {
         mutable.update { it.copy(loading = true) }
@@ -186,6 +194,105 @@ internal class HubUpdateModel(private val api: HubUpdates) {
 
     suspend fun setHideUpdateNotice(hide: Boolean) =
         send(R.string.settings_hub_update_save_failed) { api.settings(hideUpdateNotice = hide) }
+
+    /** Loads `GET /api/v1/hub/changelog/settings`; older hubs (404/405/501) resolve to [HubChangelogPreferenceStatus.Unavailable]. */
+    suspend fun loadChangelogPreference() {
+        if (state.value.savingChangelogAutoPopup) return
+        val read = ++changelogPrefRevision
+        mutable.update {
+            if (it.changelogAutoPopupEnabled == null) {
+                it.copy(changelogPreferenceStatus = HubChangelogPreferenceStatus.Loading)
+            } else {
+                it
+            }
+        }
+        try {
+            val pref = api.changelogSettings()
+            if (read < changelogPrefAccepted) return
+            changelogPrefAccepted = read
+            if (pref == null) {
+                mutable.update {
+                    it.copy(
+                        changelogPreferenceStatus = HubChangelogPreferenceStatus.Unavailable,
+                        changelogAutoPopupEnabled = null,
+                    )
+                }
+            } else {
+                mutable.update {
+                    it.copy(
+                        changelogPreferenceStatus = HubChangelogPreferenceStatus.Ready,
+                        changelogAutoPopupEnabled = pref.autoPopupEnabled,
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (read < changelogPrefAccepted) return
+            mutable.update {
+                it.copy(
+                    changelogPreferenceStatus = if (it.changelogAutoPopupEnabled != null) {
+                        HubChangelogPreferenceStatus.Ready
+                    } else {
+                        HubChangelogPreferenceStatus.Failed
+                    },
+                )
+            }
+        }
+    }
+
+    /** Updates `PUT /api/v1/hub/changelog/settings` with optimistic toggle and rollback on failure. */
+    suspend fun setChangelogAutoPopup(enabled: Boolean) {
+        if (state.value.savingChangelogAutoPopup) return
+        val before = state.value.changelogAutoPopupEnabled
+        changelogPrefAccepted = ++changelogPrefRevision
+        mutable.update {
+            it.copy(
+                changelogAutoPopupEnabled = enabled,
+                savingChangelogAutoPopup = true,
+                actionError = null,
+            )
+        }
+        try {
+            val saved = api.setChangelogAutoPopup(enabled)
+            mutable.update {
+                it.copy(
+                    changelogPreferenceStatus = HubChangelogPreferenceStatus.Ready,
+                    changelogAutoPopupEnabled = saved.autoPopupEnabled,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: HubUpdateActionUnsupportedException) {
+            mutable.update {
+                it.copy(
+                    changelogPreferenceStatus = HubChangelogPreferenceStatus.Unavailable,
+                    changelogAutoPopupEnabled = null,
+                )
+            }
+        } catch (_: Exception) {
+            mutable.update {
+                it.copy(
+                    changelogAutoPopupEnabled = before,
+                    actionError = SettingsUiText.Res(R.string.settings_whats_new_save_failed),
+                )
+            }
+        } finally {
+            mutable.update { it.copy(savingChangelogAutoPopup = false) }
+        }
+    }
+
+    /** Synchronizes the auto-popup switch when [WhatsNewSheet] reads or toggles it directly. */
+    fun syncChangelogAutoPopup(enabled: Boolean) {
+        if (state.value.savingChangelogAutoPopup) return
+        changelogPrefAccepted = ++changelogPrefRevision
+        mutable.update {
+            it.copy(
+                changelogPreferenceStatus = HubChangelogPreferenceStatus.Ready,
+                changelogAutoPopupEnabled = enabled,
+            )
+        }
+    }
 
     /** "Auto-update is on" seen: not shown again. */
     suspend fun noticeSeen() = send(R.string.settings_hub_update_save_failed) { api.settings(noticeSeen = true) }

@@ -46,6 +46,8 @@ data class SettingsServices(
     val demo: Boolean = false,
     val deviceSettings: DeviceSettings? = null,
     val hubAddress: String? = null,
+    /** Selected hub scope identity (`SettingsBinding.identity`, matching `ShellSession.identity`). */
+    val hubIdentity: String? = null,
     // Must stop background work and clear all data for the old hub before returning.
     val disconnect: suspend () -> Unit = { pairing.unpair() },
     val liveDiagnostics: ConnectionDiagnosticsSource? = connection as? ConnectionDiagnosticsSource,
@@ -149,7 +151,12 @@ internal fun SettingsServices.bound(): SettingsServices {
     val source = binding ?: return this
     val current = source.collectAsState().value
     return remember(this, current) {
-        copy(deviceSettings = current?.deviceSettings, hubAddress = current?.hubAddress, binding = null)
+        copy(
+            deviceSettings = current?.deviceSettings,
+            hubAddress = current?.hubAddress,
+            hubIdentity = current?.identity ?: hubIdentity,
+            binding = null,
+        )
     }
 }
 

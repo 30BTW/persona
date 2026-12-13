@@ -236,6 +236,29 @@
     <string name="settings_hub_update_nodes_footer">Hub 更新后，各台电脑上的 personad 保持原来的版本，除非 hub.json 里开了 auto_update_nodes；要更新哪台，点进去选「重新部署」。</string>
     <string name="settings_hub_update_now_warning">不再等它们结束：会中断正在等 Hub 的操作（助手这一轮、正在上传的文件、终端连接）。herdr 里的 Agent 不受影响，Hub 起来后会自己连回来。</string>
     <string name="settings_hub_update_unsupported">这个 Hub 的版本太旧，不支持在 App 里查看和更新版本。在 Hub 所在的机器上用 install.sh 更新一次以后就可以了。</string>
+    <string name="settings_whats_new_title">更新日志</string>
+    <string name="settings_whats_new_open">查看更新日志</string>
+    <string name="settings_whats_new_auto_popup">升级后自动弹出更新日志</string>
+    <string name="settings_whats_new_disable_auto">不再自动弹出</string>
+    <string name="settings_whats_new_auto_disabled">已关闭自动弹出，可在「设置 › Hub 版本」重新开启。</string>
+    <string name="settings_whats_new_summary_pending">正在整理更新亮点…</string>
+    <string name="settings_whats_new_empty">暂无更新日志。</string>
+    <string name="settings_whats_new_recent_only">仅显示近期变更。</string>
+    <string name="settings_whats_new_try_it">试一试</string>
+    <string name="settings_whats_new_enabled">已开启 ✓</string>
+    <string name="settings_whats_new_undo">已开启 · 撤销</string>
+    <string name="settings_whats_new_open_settings">前往设置 →</string>
+    <string name="settings_whats_new_save_failed">未能保存设置，请重试。</string>
+    <string name="settings_whats_new_load_failed">未能加载更新日志。</string>
+    <string name="settings_whats_new_retry">重试</string>
+    <string name="settings_whats_new_features">新功能</string>
+    <string name="settings_whats_new_fixes">修复</string>
+    <string name="settings_whats_new_performance">性能优化</string>
+    <string name="settings_whats_new_improvements">体验改进</string>
+    <string name="settings_whats_new_other_changes">其他变更</string>
+    <string name="settings_whats_new_pull_request">GitHub 拉取请求 #%1$d</string>
+    <string name="settings_whats_new_show_all">显示全部 %1$d 项</string>
+    <string name="settings_whats_new_hide_all">收起</string>
 
     <!-- Engine -->
     <string name="settings_engine_title_pairing">选择引擎</string>

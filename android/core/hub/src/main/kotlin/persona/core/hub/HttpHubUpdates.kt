@@ -1,12 +1,16 @@
 package persona.core.hub
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.HubChangelog
+import persona.core.contracts.api.HubChangelogPreference
 import persona.core.contracts.api.HubUpdateActionUnsupportedException
 import persona.core.contracts.api.HubUpdateConflictException
 import persona.core.contracts.api.HubUpdateRecord
 import persona.core.contracts.api.HubUpdateStatus
 import persona.core.contracts.api.HubUpdates
 import persona.core.contracts.api.HubUpdatesUnsupported
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -110,6 +114,40 @@ class HttpHubUpdates internal constructor(
         return if (list == null || list is JsonNull) emptyList() else decode { JsonCodec.decodeFromJsonElement(ListSerializer(HubUpdateRecord.serializer()), list) }
     }
 
+    override suspend fun changelog(since: String?, lang: String?): HubChangelog? = try {
+        val params = buildList {
+            since?.trim()?.takeIf { it.isNotEmpty() }?.let { add("since=${encodeQuery(it)}") }
+            lang?.trim()?.takeIf { it.isNotEmpty() }?.let { add("lang=${encodeQuery(it)}") }
+        }
+        val path = if (params.isEmpty()) ChangelogBase else "$ChangelogBase?${params.joinToString("&")}"
+        read(call(path, "GET"), HubChangelog.serializer())
+    } catch (failure: HubFailure) {
+        if (failure.status in UnsupportedStatuses) null else throw failure
+    }
+
+    override suspend fun changelogSettings(): HubChangelogPreference? = try {
+        read(call("$ChangelogBase/settings", "GET"), HubChangelogPreference.serializer())
+    } catch (failure: HubFailure) {
+        if (failure.status in UnsupportedStatuses) null else throw failure
+    }
+
+    override suspend fun setChangelogAutoPopup(enabled: Boolean): HubChangelogPreference = try {
+        read(
+            call(
+                "$ChangelogBase/settings",
+                "PUT",
+                buildJsonObject { put("auto_popup_enabled", enabled) },
+            ),
+            HubChangelogPreference.serializer(),
+        )
+    } catch (failure: HubFailure) {
+        if (failure.status in UnsupportedStatuses) throw HubUpdateActionUnsupportedException()
+        throw failure
+    }
+
+    private fun encodeQuery(value: String): String =
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
     private fun <T> read(body: String, serializer: KSerializer<T>): T = decode { JsonCodec.decodeFromString(serializer, body) }
 
     /** Decoding errors are the hub's protocol, not the network's. */
@@ -126,6 +164,7 @@ class HttpHubUpdates internal constructor(
 
     private companion object {
         const val Base = "/api/v1/hub/update"
+        const val ChangelogBase = "/api/v1/hub/changelog"
         val Json = "application/json; charset=utf-8".toMediaType()
         val UnsupportedStatuses = setOf(404, 405, 501)
     }

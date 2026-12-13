@@ -258,6 +258,17 @@ private fun PersonaRootContent(
                         }
                     }
                     active.phone?.let { PhoneConfirmationHost(it.confirmations) }
+                    val hubConnState by active.connection.state.collectAsStateWithLifecycle()
+                    HubWhatsNewAutoPopupHost(
+                        hubUpdates = services.hubUpdates,
+                        hubIdentity = active.identity,
+                        connectionState = hubConnState,
+                        enabled = !shell.automation && active.demo == null,
+                        readSettings = services.readSettings,
+                        onNavigate = { key ->
+                            openNavigation.value = { router -> router.parse(RouteInput.Internal(key)) }
+                        },
+                    )
                 }
                 persona.core.designsystem.JToastHost(toast, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = persona.core.designsystem.ToastTopBarClearance), toastDock)
             }

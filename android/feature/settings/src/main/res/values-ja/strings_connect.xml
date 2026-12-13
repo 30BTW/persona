@@ -236,6 +236,29 @@
     <string name="settings_hub_update_nodes_footer">ハブを更新しても、各コンピューターのpersonadは元のバージョンのままです（hub.jsonでauto_update_nodesがオンの場合を除く）。更新するには、開いて「再デプロイ」してください。</string>
     <string name="settings_hub_update_now_warning">終了を待たずに更新します。ハブを待っている操作（アシスタントの応答、アップロード中のファイル、ターミナル接続）は中断されます。herdrのエージェントには影響せず、ハブが起動すると自動で再接続します。</string>
     <string name="settings_hub_update_unsupported">このハブのバージョンは古いため、アプリでバージョンの確認や更新ができません。ハブのマシンでinstall.shを使って一度更新すると使えるようになります。</string>
+    <string name="settings_whats_new_title">更新情報</string>
+    <string name="settings_whats_new_open">更新情報を見る</string>
+    <string name="settings_whats_new_auto_popup">アップデート後に更新情報を表示</string>
+    <string name="settings_whats_new_disable_auto">自動で表示しない</string>
+    <string name="settings_whats_new_auto_disabled">自動表示をオフにしました。「設定 › ハブのバージョン」で戻せます。</string>
+    <string name="settings_whats_new_summary_pending">主な変更点をまとめています…</string>
+    <string name="settings_whats_new_empty">更新情報はありません。</string>
+    <string name="settings_whats_new_recent_only">最近の変更を表示しています。</string>
+    <string name="settings_whats_new_try_it">試してみる</string>
+    <string name="settings_whats_new_enabled">有効 ✓</string>
+    <string name="settings_whats_new_undo">有効 · 元に戻す</string>
+    <string name="settings_whats_new_open_settings">設定を開く →</string>
+    <string name="settings_whats_new_save_failed">設定を保存できませんでした。もう一度お試しください。</string>
+    <string name="settings_whats_new_load_failed">更新情報を読み込めませんでした。</string>
+    <string name="settings_whats_new_retry">再試行</string>
+    <string name="settings_whats_new_features">新機能</string>
+    <string name="settings_whats_new_fixes">修正</string>
+    <string name="settings_whats_new_performance">パフォーマンス</string>
+    <string name="settings_whats_new_improvements">改善</string>
+    <string name="settings_whats_new_other_changes">その他の変更</string>
+    <string name="settings_whats_new_pull_request">GitHub プルリクエスト #%1$d</string>
+    <string name="settings_whats_new_show_all">すべて表示（%1$d件）</string>
+    <string name="settings_whats_new_hide_all">折りたたむ</string>
 
     <!-- Engine -->
     <string name="settings_engine_title_pairing">エンジンを選択</string>

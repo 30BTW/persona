@@ -58,7 +58,35 @@ interface HubUpdates {
 
     /** `GET /api/v1/hub/update/history`, newest first. */
     suspend fun history(): List<HubUpdateRecord>
+
+    /**
+     * `GET /api/v1/hub/changelog` with optional [since] commit SHA and BCP-47 [lang].
+     * Returns `null` when an older hub responds `404` / `405` / `501`.
+     */
+    suspend fun changelog(since: String? = null, lang: String? = null): HubChangelog? = null
+
+    /**
+     * `GET /api/v1/hub/changelog/settings`.
+     * Returns `null` when an older hub responds `404` / `405` / `501`.
+     */
+    suspend fun changelogSettings(): HubChangelogPreference? = null
+
+    /**
+     * `PUT /api/v1/hub/changelog/settings` with `{"auto_popup_enabled": enabled}`.
+     * Maps older-hub `404` / `405` / `501` to [HubUpdateActionUnsupportedException].
+     */
+    suspend fun setChangelogAutoPopup(enabled: Boolean): HubChangelogPreference =
+        throw HubUpdateActionUnsupportedException()
 }
+
+/** Hello feature advertised when the hub exposes `/api/v1/hub/changelog*`. */
+const val HubChangelogFeature = "hub_changelog"
+
+/** Server-owned setting key for automatic What's New presentation after upgrades. */
+const val HubChangelogAutoPopupSetting = "hub.changelog_auto_popup"
+
+/** Server-owned setting key for manual mark-as-read toggled from What's New highlights. */
+const val HubChangelogManualReadSetting = "sessions.read_settings"
 
 /** The hub has no `/api/v1/hub/update` (404): it predates updates in the app. */
 class HubUpdatesUnsupported : CoreTextException(CoreText.of(Key.HubUpdatesUnsupported))
@@ -213,4 +241,60 @@ data class HubUpdateRecord(
     val result: String = "",
     val reason: String? = null,
     val auto: Boolean = false,
+)
+
+/** `GET /api/v1/hub/changelog` response (`server/internal/changelogwire/changelog.go`). */
+@Serializable
+data class HubChangelog(
+    @SerialName("head_sha") val headSha: String = "",
+    @SerialName("since_sha") val sinceSha: String = "",
+    val locale: String = "",
+    @SerialName("has_user_facing_changes") val hasUserFacingChanges: Boolean = false,
+    /** `cached` | `fallback` | `empty` */
+    @SerialName("summary_status") val summaryStatus: String = "empty",
+    @SerialName("summary_pending") val summaryPending: Boolean = false,
+    val truncated: Boolean = false,
+    val highlights: List<HubChangelogHighlight> = emptyList(),
+    val changes: List<HubChangelogChange> = emptyList(),
+    @SerialName("auto_popup_enabled") val autoPopupEnabled: Boolean = false,
+) {
+    /** Highlights are shown only once the server marks the summary `cached` (matches Web `WhatsNewDialog`). */
+    val cachedHighlights: List<HubChangelogHighlight>
+        get() = if (summaryStatus == "cached") highlights else emptyList()
+}
+
+/** One summarized highlight card inside [HubChangelog]. */
+@Serializable
+data class HubChangelogHighlight(
+    val title: String = "",
+    val description: String = "",
+    @SerialName("pr_number") val prNumber: Int? = null,
+    @SerialName("pr_url") val prUrl: String? = null,
+    @SerialName("try_it") val tryIt: HubChangelogTryIt? = null,
+)
+
+/** One raw categorized change row inside [HubChangelog]. */
+@Serializable
+data class HubChangelogChange(
+    /** `feature` | `fix` | `performance` | `improvement` | `""` */
+    val kind: String = "",
+    val title: String = "",
+    @SerialName("pr_number") val prNumber: Int? = null,
+    @SerialName("pr_url") val prUrl: String? = null,
+)
+
+/** An optional safe Try-it action attached to a [HubChangelogHighlight]. */
+@Serializable
+data class HubChangelogTryIt(
+    /** `toggle` | `open_settings` */
+    val action: String = "",
+    @SerialName("setting_key") val settingKey: String = "",
+    @SerialName("settings_path") val settingsPath: String = "",
+    val enabled: Boolean? = null,
+)
+
+/** `GET` / `PUT /api/v1/hub/changelog/settings` payload. */
+@Serializable
+data class HubChangelogPreference(
+    @SerialName("auto_popup_enabled") val autoPopupEnabled: Boolean = true,
 )

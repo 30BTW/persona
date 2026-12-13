@@ -18,11 +18,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation3.runtime.NavKey
 import persona.core.contracts.Machine
+import persona.core.contracts.api.HubChangelogFeature
+import persona.core.contracts.api.HubPreferences
 import persona.core.contracts.api.HubUpdateRecord
 import persona.core.contracts.api.HubUpdateStatus
 import persona.core.contracts.api.HubOpsApi
@@ -46,6 +49,14 @@ internal fun HubUpdatePage(
     onMachine: ((NavKey) -> Unit)? = null,
     /** Hub backup explorer and extension download mirrors; null in demo mode or tests without wiring. */
     hubOps: HubOpsApi? = null,
+    /** Selected hub identity for per-hub What's New seen persistence; falls back to a default key in standalone tests. */
+    hubIdentity: String? = null,
+    /** Hub-level read preference API used by allowlisted What's New Try-it toggles; null when unavailable. */
+    readSettings: HubPreferences? = null,
+    /** Injectable seen store for tests; null uses app SharedPreferences. */
+    seenStore: WhatsNewSeenStore? = null,
+    /** Whether the connected hub advertises `hub_changelog` in its hello features. */
+    changelogSupported: Boolean = HubChangelogFeature in LocalHubFeatures.current,
 ) {
     if (updates == null) {
         JListPage(title = stringResource(R.string.settings_hub_update_title), onBack = onBack) {
@@ -56,8 +67,25 @@ internal fun HubUpdatePage(
     }
     val model = remember(updates) { HubUpdateModel(updates) }
     val state by model.state.collectAsState()
-    HubUpdateContent(state, machines, onBack, onMachine, model, hubOps)
+    val context = LocalContext.current
+    val resolvedSeenStore = seenStore ?: remember(context) { SharedPreferencesWhatsNewSeenStore(context) }
+    HubUpdateContent(
+        state = state,
+        machines = machines,
+        onBack = onBack,
+        onMachine = onMachine,
+        model = model,
+        hubOps = hubOps,
+        updates = updates,
+        hubIdentity = hubIdentity,
+        readSettings = readSettings,
+        seenStore = resolvedSeenStore,
+        changelogSupported = changelogSupported,
+    )
     LaunchedEffect(model, online) { if (online) model.load() }
+    LaunchedEffect(model, online, changelogSupported) {
+        if (online && changelogSupported) model.loadChangelogPreference()
+    }
     LaunchedEffect(model) { updates.events.collect { model.receive(it) } }
 }
 
@@ -65,12 +93,25 @@ internal fun HubUpdatePage(
 internal fun HubUpdateContent(
     state: HubUpdateState, machines: List<Machine>, onBack: () -> Unit, onMachine: ((NavKey) -> Unit)?, model: HubUpdateModel?,
     hubOps: HubOpsApi? = null,
+    updates: HubUpdates? = null,
+    hubIdentity: String? = null,
+    readSettings: HubPreferences? = null,
+    seenStore: WhatsNewSeenStore? = null,
+    changelogSupported: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     var confirmNow by remember { mutableStateOf(false) }
     var confirmCancel by remember { mutableStateOf(false) }
     var pickingSource by remember { mutableStateOf(false) }
+    var whatsNewOpen by remember { mutableStateOf(false) }
+    var whatsNewPreviousSeen by remember { mutableStateOf<WhatsNewSeen?>(null) }
+    val showChangelog = changelogSupported && updates != null
+    val effectiveHubId = hubIdentity?.takeIf { it.isNotBlank() } ?: "default"
+    val openWhatsNew: () -> Unit = {
+        whatsNewPreviousSeen = seenStore?.load(effectiveHubId)
+        whatsNewOpen = true
+    }
     val loadable = state.loadable(state.error?.text())
     // The failed check or update is the list's first row: a list scrolled below it keeps its own first row in view, so show it.
     val listState = rememberLazyListState()
@@ -83,7 +124,17 @@ internal fun HubUpdateContent(
     }
     JListPage(title = stringResource(R.string.settings_hub_update_title), onBack = onBack, state = listState, refreshing = loadable.isRefreshing,
         onRefresh = model?.let { m -> { scope.launch { m.check() } } }) {
-        if (state.unsupported) item("unsupported") { JNotice(stringResource(R.string.settings_hub_update_unsupported), Modifier.padding(top = Tokens.Space.m)) }
+        if (state.unsupported) {
+            if (showChangelog) {
+                changelogOnlySection(
+                    state = state,
+                    onOpenWhatsNew = openWhatsNew,
+                    onToggleAutoPopup = { on -> model?.let { m -> scope.launch { m.setChangelogAutoPopup(on) } } },
+                    onRetryAutoPopup = { model?.let { m -> scope.launch { m.loadChangelogPreference() } } },
+                )
+            }
+            item("unsupported") { JNotice(stringResource(R.string.settings_hub_update_unsupported), Modifier.padding(top = Tokens.Space.m)) }
+        }
         else jLoadableContent(loadable, onRetry = model?.let { m -> { scope.launch { m.load() } } }) { s ->
             state.actionError?.let { item("action-error") { JInlineStatus(it.text(), Modifier.padding(top = Tokens.Space.m), tone = InlineTone.Failed) } }
             // Told once that it updates itself (the hub forgets the line once seen or once auto-update was chosen).
@@ -133,6 +184,10 @@ internal fun HubUpdateContent(
                 s = s,
                 state = state,
                 resources = resources,
+                showChangelog = showChangelog,
+                onOpenWhatsNew = openWhatsNew,
+                onToggleAutoPopup = { on -> model?.let { m -> scope.launch { m.setChangelogAutoPopup(on) } } },
+                onRetryAutoPopup = { model?.let { m -> scope.launch { m.loadChangelogPreference() } } },
                 onPickSource = { pickingSource = true },
                 onCheck = { model?.let { m -> scope.launch { m.check() } } },
             )
@@ -214,6 +269,23 @@ internal fun HubUpdateContent(
             },
         )
     }
+    if (whatsNewOpen && updates != null) {
+        WhatsNewSheet(
+            updates = updates,
+            onDismiss = { loaded ->
+                if (loaded != null) {
+                    seenStore?.acknowledge(effectiveHubId, loaded, whatsNewPreviousSeen)
+                }
+                whatsNewOpen = false
+            },
+            hubVersion = state.status?.version,
+            since = whatsNewPreviousSeen?.since,
+            readSettings = readSettings,
+            initialAutoPopupEnabled = state.changelogAutoPopupEnabled,
+            onAutoPopupChanged = { enabled -> model?.syncChangelogAutoPopup(enabled) },
+            onNavigate = onMachine,
+        )
+    }
     state.compatConfirm?.let { pending ->
         HubUpdateCompatConfirmDialog(
             confirm = pending,
@@ -224,10 +296,79 @@ internal fun HubUpdateContent(
     }
 }
 
+private fun LazyListScope.changelogOnlySection(
+    state: HubUpdateState,
+    onOpenWhatsNew: () -> Unit,
+    onToggleAutoPopup: (Boolean) -> Unit,
+    onRetryAutoPopup: () -> Unit,
+) {
+    val rows = buildChangelogRows(state, onOpenWhatsNew, onToggleAutoPopup, onRetryAutoPopup)
+    item("changelog-only-header") { JSectionHeader(stringResource(R.string.settings_hub_update_version)) }
+    itemsIndexed(rows, key = { index, _ -> "changelog-only-$index" }) { index, row ->
+        JGroupItem(GroupPosition.of(index, rows.size)) { row() }
+    }
+}
+
+private fun buildChangelogRows(
+    state: HubUpdateState,
+    onOpenWhatsNew: () -> Unit,
+    onToggleAutoPopup: (Boolean) -> Unit,
+    onRetryAutoPopup: () -> Unit,
+): List<@Composable () -> Unit> = buildList {
+    add {
+        JRow(
+            title = stringResource(R.string.settings_whats_new_open),
+            modifier = Modifier.testTag("hub-changelog-open-row"),
+            onClick = onOpenWhatsNew,
+            chevron = true,
+        )
+    }
+    if (state.changelogPreferenceStatus != HubChangelogPreferenceStatus.Unavailable) {
+        add {
+            val label = stringResource(R.string.settings_whats_new_auto_popup)
+            val enabled = state.changelogAutoPopupEnabled
+            when {
+                enabled != null -> JSwitchRow(
+                    title = label,
+                    checked = enabled,
+                    onCheckedChange = onToggleAutoPopup,
+                    modifier = Modifier.testTag("hub-changelog-auto-popup-row"),
+                    enabled = !state.savingChangelogAutoPopup,
+                    titleLines = 2,
+                )
+                state.changelogPreferenceStatus == HubChangelogPreferenceStatus.Loading -> JRow(
+                    title = label,
+                    modifier = Modifier.testTag("hub-changelog-auto-popup-row"),
+                    titleLines = 2,
+                    trailing = { JSpinner() },
+                )
+                else -> JRow(
+                    title = label,
+                    modifier = Modifier.testTag("hub-changelog-auto-popup-row"),
+                    titleLines = 2,
+                    trailing = {
+                        JButton(
+                            text = stringResource(R.string.settings_whats_new_retry),
+                            onClick = onRetryAutoPopup,
+                            kind = JButtonKind.Secondary,
+                            size = JButtonSize.Small,
+                            modifier = Modifier.testTag("hub-changelog-auto-popup-retry"),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
 private fun LazyListScope.version(
     s: HubUpdateStatus,
     state: HubUpdateState,
     resources: Resources,
+    showChangelog: Boolean,
+    onOpenWhatsNew: () -> Unit,
+    onToggleAutoPopup: (Boolean) -> Unit,
+    onRetryAutoPopup: () -> Unit,
     onPickSource: () -> Unit,
     onCheck: () -> Unit,
 ) {
@@ -239,6 +380,9 @@ private fun LazyListScope.version(
     val switchEnabled = !s.working && !state.sending && !state.savingSource && !s.isHardBlocked
     val rows = buildList<@Composable () -> Unit> {
         add { JRow(stringResource(R.string.settings_hub_update_version), value = s.version.ifBlank { stringResource(R.string.settings_hub_update_unknown) }) }
+        if (showChangelog) {
+            addAll(buildChangelogRows(state, onOpenWhatsNew, onToggleAutoPopup, onRetryAutoPopup))
+        }
         if (showRunningChannel) {
             add {
                 JRow(

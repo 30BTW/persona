@@ -200,4 +200,64 @@ class HttpHubUpdatesTest {
         assertEquals(409, conflict.status)
         assertEquals("Cannot cancel right now", conflict.message)
     }
+
+    @Test fun readsChangelogAndSettingsAndUpdatesAutoPopupPreference() = withHub { server, api ->
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                    "head_sha":"abc123","since_sha":"old456","locale":"ja",
+                    "has_user_facing_changes":true,"summary_status":"cached",
+                    "summary_pending":false,"truncated":false,"auto_popup_enabled":true,
+                    "highlights":[{"title":"Faster sync","description":"Less battery use."}],
+                    "changes":[{"kind":"performance","title":"Trim polling","pr_number":42,"pr_url":"https://github.com/nwverse/persona/pull/42"}]
+                }""",
+            ),
+        )
+        val changelog = api.changelog(since = "old456", lang = "ja-JP")!!
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/api/v1/hub/changelog?since=old456&lang=ja-JP", req.path)
+        assertEquals("abc123", changelog.headSha)
+        assertEquals(1, changelog.cachedHighlights.size)
+        assertEquals(42, changelog.changes.single().prNumber)
+
+        server.enqueue(MockResponse().setBody("""{"head_sha":"abc123","summary_status":"empty"}"""))
+        api.changelog(since = null, lang = "en")
+        assertEquals("/api/v1/hub/changelog?lang=en", server.takeRequest().path)
+
+        server.enqueue(MockResponse().setBody("""{"auto_popup_enabled":true}"""))
+        val pref = api.changelogSettings()!!
+        assertEquals("GET /api/v1/hub/changelog/settings", server.takeRequest().let { "${it.method} ${it.path}" })
+        assertTrue(pref.autoPopupEnabled)
+
+        server.enqueue(MockResponse().setBody("""{"auto_popup_enabled":false}"""))
+        val saved = api.setChangelogAutoPopup(false)
+        assertEquals(
+            """PUT /api/v1/hub/changelog/settings {"auto_popup_enabled":false}""",
+            server.takeRequest().let { "${it.method} ${it.path} ${it.body.readUtf8()}" },
+        )
+        assertFalse(saved.autoPopupEnabled)
+    }
+
+    @Test fun changelogEndpointsDegradeGracefullyOnOlderHubsAndSurfaceServerErrors() = withHub { server, api ->
+        for (code in listOf(404, 405, 501)) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody("unsupported"))
+            assertNull("changelog HTTP $code", api.changelog(lang = "en"))
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setResponseCode(code).setBody("unsupported"))
+            assertNull("changelogSettings HTTP $code", api.changelogSettings())
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setResponseCode(code).setBody("unsupported"))
+            assertThrows("setChangelogAutoPopup HTTP $code", HubUpdateActionUnsupportedException::class.java) {
+                runBlocking { api.setChangelogAutoPopup(false) }
+            }
+            server.takeRequest()
+        }
+
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"hub settings unavailable"}"""))
+        val failure = assertThrows(HubFailure::class.java) { runBlocking { api.changelogSettings() } }
+        assertEquals(503, failure.status)
+    }
 }

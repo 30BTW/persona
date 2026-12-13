@@ -718,7 +718,16 @@ private fun SettingsPageContent(
         "sent", "connectors/sent" -> SentAsYouPage(mine.sent.takeUnless { services.demo }, back,
             // A chat opens by its ids in the hub's group, as every other page's link to one does.
             onChat = onNavigate?.let { navigate -> { machine, session -> navigate(persona.core.navigation.ChatRoute(machine, session)) } })
-        "hub-update" -> HubUpdatePage(hubUpdates, machines, back, online = connection == ConnectionState.Online, onMachine = onNavigate, hubOps = rememberHubOpsApi(services))
+        "hub-update" -> HubUpdatePage(
+            updates = hubUpdates,
+            machines = machines,
+            onBack = back,
+            online = connection == ConnectionState.Online,
+            onMachine = onNavigate,
+            hubOps = rememberHubOpsApi(services),
+            hubIdentity = services.hubIdentity ?: services.hubAddress,
+            readSettings = services.readSettings.takeUnless { services.demo },
+        )
         "hubs" -> tunnelPage?.takeIf { services.tunnels != null }?.let { opened ->
             if (opened.startsWith("access:")) HubAccessPage(services.tunnels!!, opened.substringAfter(':'), onBack = { tunnelPage = null })
             else HubTunnelPage(services.tunnels!!, opened.substringAfter(':'),

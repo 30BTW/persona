@@ -159,4 +159,81 @@ class HubUpdateContractTest {
         assertEquals("release", legacy.runningChannel)
         assertNull(legacy.development)
     }
+
+    @Test fun hubChangelogAndPreferenceDecodeFullAndFallbackPayloads() {
+        val raw = """{
+            "head_sha":"abc123def456",
+            "since_sha":"000111222333",
+            "locale":"zh-Hans",
+            "has_user_facing_changes":true,
+            "summary_status":"cached",
+            "summary_pending":false,
+            "truncated":true,
+            "auto_popup_enabled":true,
+            "highlights":[
+                {
+                    "title":"Manual mark as read",
+                    "description":"Keep chats unread until you mark them.",
+                    "pr_number":7356,
+                    "pr_url":"https://github.com/nwverse/persona/pull/7356",
+                    "try_it":{
+                        "action":"toggle",
+                        "setting_key":"sessions.read_settings",
+                        "settings_path":"/settings/hub#read-group",
+                        "enabled":false
+                    }
+                },
+                {
+                    "title":"Orchestration policy",
+                    "description":"Choose how independently the assistant works.",
+                    "try_it":{
+                        "action":"open_settings",
+                        "setting_key":"assistant.orchestration_policy",
+                        "settings_path":"/settings/automation#orchestration-policy"
+                    }
+                }
+            ],
+            "changes":[
+                {"kind":"feature","title":"Add Hub What's New","pr_number":31370,"pr_url":"https://github.com/nwverse/persona/pull/31370"},
+                {"kind":"fix","title":"Fix reconnect race"},
+                {"kind":"performance","title":"Speed up sync"},
+                {"kind":"improvement","title":"Polish dark mode"},
+                {"kind":"future_kind","title":"New category from newer hub"}
+            ],
+            "unknown_future_field":{"ok":true}
+        }"""
+        val changelog = JsonCodec.decodeFromString<persona.core.contracts.api.HubChangelog>(raw)
+        assertEquals("abc123def456", changelog.headSha)
+        assertEquals("000111222333", changelog.sinceSha)
+        assertEquals("zh-Hans", changelog.locale)
+        assertTrue(changelog.hasUserFacingChanges)
+        assertEquals("cached", changelog.summaryStatus)
+        assertFalse(changelog.summaryPending)
+        assertTrue(changelog.truncated)
+        assertTrue(changelog.autoPopupEnabled)
+        assertEquals(2, changelog.cachedHighlights.size)
+        assertEquals(7356, changelog.cachedHighlights[0].prNumber)
+        assertEquals("toggle", changelog.cachedHighlights[0].tryIt?.action)
+        assertEquals(false, changelog.cachedHighlights[0].tryIt?.enabled)
+        assertEquals("open_settings", changelog.cachedHighlights[1].tryIt?.action)
+        assertNull(changelog.cachedHighlights[1].tryIt?.enabled)
+        assertEquals(5, changelog.changes.size)
+        assertEquals("future_kind", changelog.changes.last().kind)
+
+        val fallback = changelog.copy(summaryStatus = "fallback")
+        assertTrue(fallback.cachedHighlights.isEmpty())
+
+        val minimal = JsonCodec.decodeFromString<persona.core.contracts.api.HubChangelog>(
+            """{"head_sha":"def999","highlights":null,"changes":null}""",
+        )
+        assertEquals("def999", minimal.headSha)
+        assertTrue(minimal.highlights.isEmpty())
+        assertTrue(minimal.changes.isEmpty())
+        assertEquals("empty", minimal.summaryStatus)
+
+        val pref = JsonCodec.decodeFromString<persona.core.contracts.api.HubChangelogPreference>(
+            """{"auto_popup_enabled":false}""",
+        )
+        assertFalse(pref.autoPopupEnabled)
+    }
 }
