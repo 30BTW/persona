@@ -28,6 +28,12 @@ export interface RegionEditorBodyProps {
   controller: WorkbenchController;
 }
 
+export function visibleRegionVariants({ region, variant, offeredVariants }: ResolvedWorkbenchRegion) {
+  if (!offeredVariants.length) return [];
+  const variants = region.variants.filter(({ id }) => id === "default" || id === variant || offeredVariants.includes(id));
+  return variants.length > 1 ? variants : [];
+}
+
 function limitNeighbors(options: readonly number[], limit: number | undefined) {
   const index = limit === undefined ? -1 : options.indexOf(limit);
   if (index >= 0) return { lower: options[index - 1], higher: options[index + 1] };
@@ -115,6 +121,7 @@ export function RegionEditorBody({
   const [dropTarget, setDropTarget] = useState<{ id: string; pos: "before" | "after" } | null>(null);
 
   const { region, items, variant, offeredVariants } = resolved;
+  const variants = visibleRegionVariants(resolved);
 
   const hiddenCount = items.filter((e) => e.visibility === "hidden").length;
   const showOnlyHidden = onlyHidden || (compact && deckFilter === "hidden");
@@ -455,35 +462,33 @@ export function RegionEditorBody({
   return (
     <>
       {/* Compact 1-row visual style thumbnails */}
-      {!onlyHidden && region.variants.length > 1 && (
+      {!onlyHidden && variants.length > 0 && (
         <div
           className="uil-inspector-block"
           data-testid={compact ? "uil-variants-section" : `uil-variants-${region.id}`}
         >
           <div className="uil-block-label">{t("settings-ui-layout.style_section")}</div>
           <div className="uil-style-strip">
-            {region.variants.map((v) => {
-              const selected = variant === v.id;
-              const variantSelectable =
-                canWritePlacements && (v.id === "default" ? offeredVariants.length > 0 : offeredVariants.includes(v.id));
+            {variants.map(({ id, titleKey, descKey, thumb }) => {
+              const selected = variant === id;
               return (
                 <button
-                  key={v.id}
+                  key={id}
                   type="button"
                   className="uil-style-chip"
-                  disabled={!variantSelectable && !selected}
-                  data-variant-card={v.id}
-                  data-slot-variant={`${region.id}:${v.id}`}
+                  disabled={!canWritePlacements || (id !== "default" && !offeredVariants.includes(id))}
+                  aria-pressed={selected}
+                  data-variant-card={id}
+                  data-slot-variant={`${region.id}:${id}`}
                   data-selected={selected ? "true" : undefined}
-                  title={t(v.descKey)}
+                  title={t(descKey)}
                   onClick={() => {
-                    if (!variantSelectable) return;
                     syncCanvasToRegion(region.id);
-                    handleVariantChange(region, v.id);
+                    handleVariantChange(region, id);
                   }}
                 >
-                  <VariantThumb kind={v.thumb} />
-                  <span className="uil-style-chip-label">{t(v.titleKey)}</span>
+                  <VariantThumb kind={thumb} />
+                  <span className="uil-style-chip-label">{t(titleKey)}</span>
                 </button>
               );
             })}

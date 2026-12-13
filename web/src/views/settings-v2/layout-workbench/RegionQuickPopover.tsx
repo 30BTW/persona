@@ -13,7 +13,7 @@ import {
   hasEntryPresentationChoices,
 } from "./EntryPresentationControls";
 import { reorderableOrderOf } from "./projection";
-import { RegionLimitStepper } from "./RegionEditorBody";
+import { RegionLimitStepper, visibleRegionVariants } from "./RegionEditorBody";
 import { RegionIndentControls } from "./RegionIndentControls";
 import { useRegionPopoverPosition } from "./useAnchorPosition";
 import {
@@ -93,10 +93,7 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
   const limitConfig = popoverResolved?.region.limitConfig;
   const showIndentControl = Boolean(!popoverIsPrivate && popoverResolved?.indentChoices && popoverResolved?.indent);
 
-  const offeredVariants = !popoverIsPrivate ? popoverResolved!.offeredVariants : [];
-  const showVariantsControl = Boolean(
-    !popoverIsPrivate && popoverResolved!.region.variants.length > 1 && offeredVariants.length > 0,
-  );
+  const variants = popoverResolved ? visibleRegionVariants(popoverResolved) : [];
 
   const navOrderedPages = [
     ...navArrangement.top,
@@ -183,7 +180,7 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
       </div>
 
       {/* High-frequency region-level controls (display limit / indentation / server-offered style variants) */}
-      {!popoverIsPrivate && popoverResolved && (limitConfig || showIndentControl || showVariantsControl) && (
+      {!popoverIsPrivate && popoverResolved && (limitConfig || showIndentControl || variants.length > 0) && (
         <div className="uil-rpop-controls">
           {limitConfig && (
             <div className="uil-rpop-control-row flex-wrap" data-testid="uil-rpop-limit">
@@ -196,33 +193,24 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
             <RegionIndentControls resolved={popoverResolved} controller={controller} popover />
           )}
 
-          {showVariantsControl && (
+          {variants.length > 0 && (
             <div className="uil-rpop-control-row" data-testid="uil-rpop-variants">
               <span className="uil-rpop-control-label">{t("settings-ui-layout.style_section")}</span>
               <div className="uil-seg uil-seg-compact" role="group" aria-label={t("settings-ui-layout.style_section")}>
-                {popoverResolved.region.variants.map((v) => {
-                  const selected = popoverResolved.variant === v.id;
-                  const selectable =
-                    canWritePlacements &&
-                    (v.id === "default" ? offeredVariants.length > 0 : offeredVariants.includes(v.id));
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      className="uil-seg-btn"
-                      data-rpop-variant={v.id}
-                      disabled={!selectable && !selected}
-                      aria-pressed={selected}
-                      title={t(v.descKey)}
-                      onClick={() => {
-                        if (!selectable) return;
-                        handleVariantChange(popoverResolved.region, v.id);
-                      }}
-                    >
-                      {t(v.titleKey)}
-                    </button>
-                  );
-                })}
+                {variants.map(({ id, titleKey, descKey }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="uil-seg-btn"
+                    data-rpop-variant={id}
+                    disabled={!canWritePlacements || (id !== "default" && !popoverResolved.offeredVariants.includes(id))}
+                    aria-pressed={popoverResolved.variant === id}
+                    title={t(descKey)}
+                    onClick={() => handleVariantChange(popoverResolved.region, id)}
+                  >
+                    {t(titleKey)}
+                  </button>
+                ))}
               </div>
             </div>
           )}

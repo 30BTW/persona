@@ -116,15 +116,17 @@ const OWNER: UIPlacementOwnerRef = {
 const PLACEMENTS_PATH = "/api/v1/navigation/placements";
 
 const TASKS_ID = uIPlacementID(CONVERSATION_TASKS);
+const HEADER_VARIANTS = ["default", "compact", "status"];
 
 function makeSnapshot(opts?: {
   revision?: string;
   headerRegularOverrides?: PublicPlacements["layout"]["overrides"];
   withSecondEntry?: boolean;
   withAdoptableShare?: boolean;
-  withVariants?: boolean;
+  variantChoices?: string[];
 }): PublicPlacements {
   const rev = opts?.revision ?? "rev-1";
+  const baselineVariant = opts?.variantChoices?.includes("default") ? { variant: uIPlacementVariantID("default") } : {};
   const headerRegularEntries = [
     { id: TASKS_ID, visibility: "pinned" as const, binding: { hosts: ["web"] as ("web")[] } },
     ...(opts?.withSecondEntry
@@ -154,7 +156,7 @@ function makeSnapshot(opts?: {
           scope: uIPlacementScope("global"),
           entries: headerRegularEntries,
           limit: 4,
-          ...(opts?.withVariants ? { variant: uIPlacementVariantID("default") } : {}),
+          ...baselineVariant,
         },
         {
           region_id: uIPlacementRegionID("core/conversation.header"),
@@ -173,7 +175,7 @@ function makeSnapshot(opts?: {
           scope: uIPlacementScope("global"),
           entries: recRegularEntries,
           limit: 4,
-          ...(opts?.withVariants ? { variant: uIPlacementVariantID("default") } : {}),
+          ...baselineVariant,
         },
         {
           region_id: uIPlacementRegionID("core/conversation.header"),
@@ -182,17 +184,13 @@ function makeSnapshot(opts?: {
           limit: 4,
         },
       ],
-      ...(opts?.withVariants
+      ...(opts?.variantChoices
         ? {
             variant_choices: [
               {
                 region_id: uIPlacementRegionID("core/conversation.header"),
                 scope: uIPlacementScope("global"),
-                variants: [
-                  uIPlacementVariantID("default"),
-                  uIPlacementVariantID("compact"),
-                  uIPlacementVariantID("status"),
-                ],
+                variants: opts.variantChoices.map(uIPlacementVariantID),
               },
             ],
           }
@@ -572,7 +570,7 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
     const snapshot = makeSnapshot({
       withSecondEntry: true,
       withAdoptableShare: true,
-      withVariants: true,
+      variantChoices: HEADER_VARIANTS,
       headerRegularOverrides: [
         {
           region_id: regionId,
@@ -614,7 +612,7 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
     // An unknown/unregistered variant override is skipped rather than failing clearLeaf on the server.
     const unknownVariantSnap = makeSnapshot({
       withSecondEntry: true,
-      withVariants: true,
+      variantChoices: HEADER_VARIANTS,
       headerRegularOverrides: [
         {
           region_id: regionId,
@@ -773,7 +771,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
   });
 
   it("writes Option A per-client default scopes (web:regular / web:compact), supports explicit scope switch and Copy to scope", async () => {
-    const { patches } = await seedLivePlacements(makeSnapshot({ withSecondEntry: true, withVariants: true }));
+    const { patches } = await seedLivePlacements(makeSnapshot({ withSecondEntry: true, variantChoices: HEADER_VARIANTS }));
 
     await act(async () => {
       root.render(<InterfaceLayoutPage />);
@@ -1151,7 +1149,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     const { patches } = await seedLivePlacements(
       makeSnapshot({
         withSecondEntry: true,
-        withVariants: true,
+        variantChoices: HEADER_VARIANTS,
         headerRegularOverrides: [
           {
             region_id: regionId,
@@ -1851,14 +1849,15 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     };
   }
 
-  async function openHeaderQuickEdit() {
+  async function openHeaderQuickEdit(variants = HEADER_VARIANTS, currentVariant?: string) {
     const snap = makeSnapshot({
       withSecondEntry: true,
-      withVariants: true,
+      variantChoices: variants.length ? variants : undefined,
       headerRegularOverrides: [{
         region_id: uIPlacementRegionID("core/conversation.header"),
         scope: uIPlacementScope("web:regular"),
         entries: [{ id: TASKS_ID, visibility: "more" }],
+        ...(currentVariant ? { variant: uIPlacementVariantID(currentVariant) } : {}),
       }],
     });
     const sidebar = sidebarConversationBucket(5);
@@ -1880,8 +1879,56 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     expect(scrollSpy).not.toHaveBeenCalled();
     const popover = document.body.querySelector<HTMLElement>('[data-testid="uil-region-popover"]')!;
     expect(popover).not.toBeNull();
-    return { patches, headerZone, scrollSpy, popover };
+    return { patches, headerZone, headerFeedCard, scrollSpy, popover };
   }
+
+  it.each([{ variants: [] }, { variants: ["default", "future"] }])(
+    "hides region styles without a usable alternative ($variants)", async ({ variants }) => {
+      const { popover } = await openHeaderQuickEdit(variants);
+      expect(host.querySelector('[data-testid^="uil-variants-"]')).toBeNull();
+      expect(popover.querySelector('[data-testid="uil-rpop-variants"]')).toBeNull();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-fullscreen-toggle"]')!.click());
+      await flush();
+      expect(document.querySelector('[data-testid="uil-limit-control"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="uil-variants-section"]')).toBeNull();
+    },
+  );
+
+  it("shows only default and offered region styles in the Feed, Quick-Edit and Inspector", async () => {
+    const { headerFeedCard, popover, patches } = await openHeaderQuickEdit(["compact"]);
+    const expected = ["default", "compact"];
+    expect(Array.from(headerFeedCard.querySelectorAll<HTMLButtonElement>("[data-variant-card]"),
+      (button) => button.dataset.variantCard)).toEqual(expected);
+    expect(Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rpop-variant]"),
+      (button) => button.dataset.rpopVariant)).toEqual(expected);
+    expect(document.querySelector("[data-variant-card]:disabled, [data-rpop-variant]:disabled")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-fullscreen-toggle"]')!.click());
+    await flush();
+    const inspector = document.querySelector<HTMLElement>('[data-testid="uil-variants-section"]')!;
+    expect(Array.from(inspector.querySelectorAll<HTMLButtonElement>("[data-variant-card]"),
+      (button) => button.dataset.variantCard)).toEqual(expected);
+    await act(async () => inspector.querySelector<HTMLButtonElement>('[data-variant-card="compact"]')!.click());
+    await flush();
+    expect(patches[0].operations).toEqual([{
+      op: "set_variant", target: { region_id: "core/conversation.header", scope: "web:regular" }, variant: "compact",
+    }]);
+  });
+
+  it("keeps the effective style visible without allowing an unoffered write", async () => {
+    const { headerFeedCard, popover } = await openHeaderQuickEdit(["compact"], "status");
+    expect(headerFeedCard.querySelector('[data-variant-card="status"][data-selected="true"]:disabled')).not.toBeNull();
+    expect(popover.querySelector('[data-rpop-variant="status"][aria-pressed="true"]:disabled')).not.toBeNull();
+  });
+
+  it("disables all cached region styles when the Hub becomes read-only", async () => {
+    const { headerFeedCard, popover, patches } = await openHeaderQuickEdit();
+    await act(async () => FakeSocket.last.push({ type: "hello", features: [], ui_placements_owner: OWNER }));
+    await flush();
+    expect(headerFeedCard.querySelectorAll("[data-variant-card]:disabled")).toHaveLength(HEADER_VARIANTS.length);
+    expect(popover.querySelectorAll("[data-rpop-variant]:disabled")).toHaveLength(HEADER_VARIANTS.length);
+    await act(async () => popover.querySelector<HTMLButtonElement>('[data-rpop-variant="compact"]')!.click());
+    expect(patches).toHaveLength(0);
+  });
 
   it("opens Region Quick-Edit without scrolling the Feed and patches the header limit and variant", async () => {
     const { patches, popover } = await openHeaderQuickEdit();
@@ -1890,7 +1937,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
 
     // High-frequency limit stepper & server-offered variant controls appear and emit real PATCHes
     expect(popover.querySelector('[data-testid="uil-rpop-limit"]')).not.toBeNull();
-    expect(popover.querySelector('[data-testid="uil-rpop-variants"]')).not.toBeNull();
+    expect(Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rpop-variant]:enabled"),
+      (button) => button.dataset.rpopVariant)).toEqual(HEADER_VARIANTS);
 
     await act(async () => {
       popover.querySelector<HTMLButtonElement>('[data-rpop-limit-step="dec"]')!.click();
