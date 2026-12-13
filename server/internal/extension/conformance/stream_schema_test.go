@@ -23,7 +23,7 @@ func TestStreamContractsDoNotActivateRuntime(t *testing.T) {
 	// calls (style.resolve, style.current, style.propose, style.proposal).
 	// model_candidate_effort advertises per-candidate reasoning effort on model.complete.
 	// appointment_calls enables ringing and status for approved bookings. Other capabilities remain contract-only.
-	if !reflect.DeepEqual(extension.HubCapabilities(), []string{extension.HubInboxGroup, extension.HubInboxGroupState, extension.HubToolImages, extension.HubToolViews, extension.HubReleaseEntities, extension.HubMemoryApplicability, extension.HubMemoryApplicabilityReincluded, extension.HubAssistantSessionPlaces, extension.HubStyleCards, extension.HubAppointments, extension.HubModelCandidateEffort, extension.HubAppointmentCalls}) {
+	if !reflect.DeepEqual(extension.HubCapabilities(), []string{extension.HubInboxGroup, extension.HubInboxGroupState, extension.HubToolImages, extension.HubToolViews, extension.HubReleaseEntities, extension.HubMemoryApplicability, extension.HubMemoryApplicabilityReincluded, extension.HubAssistantSessionPlaces, extension.HubStyleCards, extension.HubAppointments, extension.HubModelCandidateEffort, extension.HubAppointmentCalls, extension.HubModelCacheSystem}) {
 		t.Fatalf("hub capabilities changed without an intentional runtime rollout: %v", extension.HubCapabilities())
 	}
 	for _, dir := range []string{"", "invalid"} {

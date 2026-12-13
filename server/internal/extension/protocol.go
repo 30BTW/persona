@@ -190,12 +190,14 @@ const (
 	// on model.complete and reports the effective effort in the result and failed attempts.
 	HubModelCandidateEffort = "model_candidate_effort"
 	HubAppointmentCalls     = "appointment_calls"
+	// HubModelCacheSystem accepts cache_system on model.complete.
+	HubModelCacheSystem = "model_cache_system"
 )
 
 // HubCapabilities are this hub's.
 func HubCapabilities() []string {
 	return []string{HubInboxGroup, HubInboxGroupState, HubToolImages, HubToolViews, HubReleaseEntities,
-		HubMemoryApplicability, HubMemoryApplicabilityReincluded, HubAssistantSessionPlaces, HubStyleCards, HubAppointments, HubModelCandidateEffort, HubAppointmentCalls}
+		HubMemoryApplicability, HubMemoryApplicabilityReincluded, HubAssistantSessionPlaces, HubStyleCards, HubAppointments, HubModelCandidateEffort, HubAppointmentCalls, HubModelCacheSystem}
 }
 
 // ExtensionInfo is the plugin as the hub installed it.

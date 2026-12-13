@@ -245,8 +245,9 @@ type Message struct {
 
 // Request is a conversation to continue: a system prompt and turns that start and end with the user's.
 type Request struct {
-	System   string
-	Messages []Message
+	System      string
+	CacheSystem bool // Request an ephemeral breakpoint on the full Messages system prompt.
+	Messages    []Message
 	// MessageParts optionally supplies structured multimodal content blocks for Messages[i]. When MessageParts[i]
 	// contains any image block, adapters serialize turn i as multimodal blocks instead of a plain string; text-only
 	// turns keep their exact string wire format.
@@ -532,6 +533,13 @@ func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key
 		turns = append(turns, map[string]any{"role": m.Role, "content": encodeMessagesContent(m, r.turnParts(i))})
 	}
 	bodyMap := map[string]any{"model": c.cfg.Model, "max_tokens": r.MaxTokens, "system": r.System, "messages": turns, "stream": true}
+	var cacheKey string
+	if r.CacheSystem && r.System != "" {
+		cacheKey = messagesEffortCacheKey(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine)
+		if !systemCacheRejections.omitMessagesEffort(cacheKey, "cache_control") {
+			bodyMap["system"] = []map[string]any{{"type": "text", "text": r.System, "cache_control": map[string]string{"type": "ephemeral"}}}
+		}
+	}
 	effort := messagesEffortForRequest(c.cfg, r)
 	var effective string
 	droppedEffort := OmitMessagesEffort(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine, effort)
@@ -564,10 +572,14 @@ func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key
 			resp.Body.Close()
 			_, hasThinking := bodyMap["thinking"]
 			_, hasOutputConfig := bodyMap["output_config"]
-			// Compatible gateways translating Messages to other backends can reject thinking or output_config with 400.
-			// Strip the rejected fields and retry once, remembering the rejection for later calls. Recognized machine
-			// codes, policy ceilings, and unrelated 400s (such as prompt-too-long) are never retried.
-			if readErr == nil && !droppedEffort && (hasThinking || hasOutputConfig) && resp.StatusCode == http.StatusBadRequest && !HasRecognizedErrorCode(raw) {
+			// Each retry removes one option still present in the body, in either rejection order.
+			badRequest := readErr == nil && resp.StatusCode == http.StatusBadRequest && !HasRecognizedErrorCode(raw)
+			if _, marked := bodyMap["system"].([]map[string]any); badRequest && marked && messagesRejectsCacheSystem(raw) {
+				systemCacheRejections.rememberMessagesEffortRejection(cacheKey, "cache_control", true)
+				bodyMap["system"] = r.System
+				continue
+			}
+			if badRequest && !droppedEffort && (hasThinking || hasOutputConfig) {
 				if rejected, fieldOnly := MessagesRejectsEffort(raw); rejected {
 					RememberMessagesEffortRejection(c.cfg.BaseURL, key, c.cfg.Model, c.cfg.ViaMachine, effort, fieldOnly)
 					droppedEffort = true

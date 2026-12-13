@@ -1992,8 +1992,8 @@ export interface SettingsCheckResult {
 export type HubRole = "center" | "member" | (string & {});
 export const HUB_ROLES = ["center", "member"] as const;
 
-export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | "appointment_calls" | (string & {});
-export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls"] as const;
+export type HubCapability = "inbox_group" | "inbox_group_state" | "tool_images" | "tool_views" | "release_entities" | "memory_applicability" | "memory_applicability_reincluded" | "assistant_session_places" | "style_cards" | "appointments" | "model_candidate_effort" | "appointment_calls" | "model_cache_system" | (string & {});
+export const HUB_CAPABILITIES = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system"] as const;
 
 /**
  * What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin, newer
@@ -9366,6 +9366,11 @@ export interface ModelCandidate {
  * alternating.
  */
 export interface ModelCompleteParams {
+  /**
+   * With hub capability model_cache_system, request an ephemeral cache breakpoint on the full nonempty system prompt
+   * including any rendered JSON schema. Only applies to Messages providers.
+   */
+  cache_system?: boolean;
   /** The system prompt. */
   system?: string;
   messages: ModelMessage[];

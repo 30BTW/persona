@@ -72,6 +72,9 @@ func TestInitializeModelCandidateEffortCapability(t *testing.T) {
 		if err := json.Unmarshal(raw, &sdk); err != nil {
 			t.Fatal(err)
 		}
+		if slices.Contains(sdk.Hub.Capabilities, wire.HubCapabilityModelCacheSystem) != tc.supported {
+			t.Fatalf("unexpected system cache support in %s", raw)
+		}
 		if slices.Contains(sdk.Hub.Capabilities, wire.HubCapabilityModelCandidateEffort) != tc.supported {
 			t.Fatalf("unexpected candidate effort support in %s", raw)
 		}

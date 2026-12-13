@@ -2039,10 +2039,11 @@ const (
 	HubCapabilityAppointments                  = "appointments"
 	HubCapabilityModelCandidateEffort          = "model_candidate_effort"
 	HubCapabilityAppointmentCalls              = "appointment_calls"
+	HubCapabilityModelCacheSystem              = "model_cache_system"
 )
 
 // HubCapabilities are the values of HubCapability, in order.
-var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls"}
+var HubCapabilities = []string{"inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system"}
 
 // InitializeParams: what the hub sends first. The extension is under extension; hubs before the rename (#1844) send
 // it as plugin, newer hubs send both.
@@ -8987,6 +8988,9 @@ type ModelCandidate struct {
 // ModelCompleteParams: model.complete (models): one answer to a conversation that starts and ends with the user's
 // turn, the turns alternating.
 type ModelCompleteParams struct {
+	// With hub capability model_cache_system, request an ephemeral cache breakpoint on the full nonempty system prompt
+	// including any rendered JSON schema. Only applies to Messages providers.
+	CacheSystem bool `json:"cache_system,omitempty"`
 	// The system prompt.
 	System   string         `json:"system,omitempty"`
 	Messages []ModelMessage `json:"messages"`

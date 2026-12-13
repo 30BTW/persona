@@ -169,8 +169,9 @@ type ModelCandidate = wire.ModelCandidate
 
 // ModelCompleteParams is model.complete's params.
 type ModelCompleteParams struct {
-	System   string         `json:"system,omitempty"`
-	Messages []ModelMessage `json:"messages"`
+	CacheSystem bool           `json:"cache_system,omitempty"`
+	System      string         `json:"system,omitempty"`
+	Messages    []ModelMessage `json:"messages"`
 	// MaxTokens is the room for the answer (default 4096, at most 64000).
 	MaxTokens int `json:"max_tokens,omitempty"`
 	// JSONSchema asks for a JSON value matching this schema: the result's json has it.
@@ -193,13 +194,22 @@ func (p *ModelCompleteParams) UnmarshalJSON(raw []byte) error {
 	type params ModelCompleteParams
 	var in struct {
 		params
-		Models     json.RawMessage `json:"models"`
-		Candidates json.RawMessage `json:"candidates"`
+		CacheSystem json.RawMessage `json:"cache_system"`
+		Models      json.RawMessage `json:"models"`
+		Candidates  json.RawMessage `json:"candidates"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		return err
+	}
+	if in.CacheSystem != nil {
+		if string(in.CacheSystem) == "null" {
+			return fmt.Errorf("cache_system must be a boolean")
+		}
+		if err := json.Unmarshal(in.CacheSystem, &in.params.CacheSystem); err != nil {
+			return fmt.Errorf("cache_system: %w", err)
+		}
 	}
 	switch {
 	case in.Models != nil && in.Candidates != nil:

@@ -75,3 +75,30 @@ func TestModelCandidateEffortLegacyBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestModelCacheSystemWire(t *testing.T) {
+	const base = `"messages":[{"role":"user","content":"hello"}]`
+	for _, enabled := range []bool{false, true} {
+		sdk := wire.ModelCompleteParams{CacheSystem: enabled, Messages: []wire.ModelMessage{{Role: wire.ModelRoleUser, Content: "hello"}}}
+		raw, err := json.Marshal(sdk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wire.ValidateJSON("ModelCompleteParams", raw); err != nil {
+			t.Fatal(err)
+		}
+		var p ModelCompleteParams
+		if err := json.Unmarshal(raw, &p); err != nil || p.CacheSystem != enabled {
+			t.Fatalf("%s: %+v %v", raw, p, err)
+		}
+		if got, err := json.Marshal(p); err != nil || string(got) != string(raw) || (!enabled && string(got) != "{"+base+"}") {
+			t.Fatalf("round trip %s -> %s: %v", raw, got, err)
+		}
+	}
+	for _, field := range []string{`"cache_system":"true"`, `"cache_system":null`, `"cache_systems":true`} {
+		raw := []byte("{" + base + "," + field + "}")
+		if wire.ValidateJSON("ModelCompleteParams", raw) == nil || json.Unmarshal(raw, new(ModelCompleteParams)) == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

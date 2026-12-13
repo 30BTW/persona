@@ -519,3 +519,34 @@ func TestExtensionCompleteTruncatedSchemaRetryMaxTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestExtensionCompleteCacheSystem(t *testing.T) {
+	s, f, _ := extensionModelService(t, "unused")
+	const params = `{"cache_system":true,"system":"Classify","messages":[{"role":"user","content":"hello"}],"json_schema":{"type":"object"}}`
+	var p assistantwire.ModelCompleteParams
+	if err := json.Unmarshal([]byte(params), &p); err != nil {
+		t.Fatal(err)
+	}
+	checked, err := CheckModelCall(p)
+	if err != nil || !strings.Contains(checked.system, "Classify") || !strings.Contains(checked.system, "object") {
+		t.Fatalf("rendered system %q: %v", checked.system, err)
+	}
+	srv := httptest.NewServer(noCatalog(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			System []struct {
+				Type, Text string
+				Cache      map[string]string `json:"cache_control"`
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.System) != 1 || body.System[0].Type != "text" || body.System[0].Text != checked.system || body.System[0].Cache["type"] != "ephemeral" {
+			t.Errorf("system = %+v: %v", body.System, err)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"{}"}],"stop_reason":"end_turn","usage":{"cache_read_input_tokens":7,"cache_creation_input_tokens":3}}`))
+	}))
+	defer srv.Close()
+	f.hello.Models.AI.BaseURL = srv.URL
+	res, err := completeAs(s, "kb-curator", params)
+	if err != nil || res.Usage.CacheReadInputTokens != 7 || res.Usage.CacheCreationInputTokens != 3 || res.Usage.Requests != 1 {
+		t.Fatalf("result %+v: %v", res, err)
+	}
+}

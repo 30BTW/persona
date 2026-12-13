@@ -2593,7 +2593,8 @@ object ExtensionHubCapability {
     const val APPOINTMENTS = "appointments"
     const val MODEL_CANDIDATE_EFFORT = "model_candidate_effort"
     const val APPOINTMENT_CALLS = "appointment_calls"
-    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls")
+    const val MODEL_CACHE_SYSTEM = "model_cache_system"
+    val ALL = listOf("inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system")
 }
 
 /**

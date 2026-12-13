@@ -322,6 +322,7 @@ func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c Check
 	p := c.P
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	req.CacheSystem = p.CacheSystem
 	req.System, req.Messages, req.MessageParts, req.MaxTokens = c.system, c.Turns, c.messageParts, p.MaxTokens
 	add := func(u ai.Usage) {
 		usage.InputTokens += u.InputTokens

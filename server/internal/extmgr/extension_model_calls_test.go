@@ -68,7 +68,7 @@ func TestExtensionModelCallNeedsItsScopeAndIsAttributed(t *testing.T) {
 	var mu sync.Mutex
 	var asked []string
 	var got []json.RawMessage
-	const reply = `{"text":"ok","future":{"detail":true},"candidate":"m","effort":"high","attempts":[{"model":"first","effort":"off","code":"model_failed","message":"empty","seconds":1,"usage":{"input_tokens":0,"output_tokens":0,"requests":0}}],"model":"m","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2,"requests":1,"future_tokens":3}}`
+	const reply = `{"text":"ok","future":{"detail":true},"candidate":"m","effort":"high","attempts":[{"model":"first","effort":"off","code":"model_failed","message":"empty","seconds":1,"usage":{"input_tokens":0,"output_tokens":0,"requests":0}}],"model":"m","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2,"requests":1,"cache_read_input_tokens":4,"cache_creation_input_tokens":5,"future_tokens":3}}`
 	h.opts.Assistant = func(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -76,7 +76,7 @@ func TestExtensionModelCallNeedsItsScopeAndIsAttributed(t *testing.T) {
 		got = append(got, params)
 		return json.RawMessage(reply), nil
 	}
-	params := `{"messages":[{"role":"user","content":"hi"}],"candidates":[{"model":"first","effort":"off"},{"model":"m","effort":"high"}],"extension":"someone-else"}`
+	params := `{"messages":[{"role":"user","content":"hi"}],"cache_system":true,"candidates":[{"model":"first","effort":"off"},{"model":"m","effort":"high"}],"extension":"someone-else"}`
 	for _, spec := range []struct {
 		name string
 		call func(context.Context, string, json.RawMessage) (any, error)
