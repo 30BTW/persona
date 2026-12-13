@@ -62,23 +62,24 @@ type app struct {
 	wireReaderKey  string                                // immutable after construction; optional cache key paired with wireReader in tests
 	rt             string                                // the assistant's runtime, cached (page_v4.go)
 	rtAt           time.Time
-	exitDir        string             // where the exit files are when not in the store's directory (the page subcommand)
-	route          *model.Route       // initial model route (runtime readers use currentRoute())
-	routeRef       *model.RouteRef    // atomic active model route swapped by UpdateConfig without disturbing in-flight calls
-	routeStats     *model.Stats       // shared model-routes.json stats preserved across hot route rebuilds
-	recalls        *store.RecallLog   // the old enkeep_recall's counts (recall.json, up to 0.2.0-beta.43), with their own lock
-	marksMu        sync.Mutex         // the queued marks' file (marks.go)
-	rerunsMu       sync.Mutex         // the queued reruns' file (rerun_queue.go)
-	done           []doneWrite        // the last actions.do answers by request id (tools.go doOnce)
-	ov             *overview.Holder   // the periodic overview's state (overview_app.go); nil: off
-	ledMu          sync.RWMutex       // guards lazy init/reads of led across warmMemoryPoolAsync and UI/RPC goroutines
-	led            *ledger.Holder     // v0.5 rule & anti-misread guardrail ledger (ledger-state.json); nil: off
-	portraitMu     sync.RWMutex       // protects portraitSnap
-	portraitSnap   *portrait.Portrait // cached portrait.json snapshot for lock-free UI & memory.entries reads
-	memCacheMu     sync.RWMutex       // protects snapshot-keyed PersonPortraits, extras, and ExitTrace caches
-	memCache       memorySourceCache  // immutable snapshot-keyed cache (memory_source.go)
-	ppSF           personPortraitsSF  // singleflight guard for cold PersonPortraits rebuilds
-	extrasSF       extrasBuildSF      // singleflight guard for cold buildExtras rebuilds
+	exitDir        string                // where the exit files are when not in the store's directory (the page subcommand)
+	route          *model.Route          // initial model route (runtime readers use currentRoute())
+	routeRef       *model.RouteRef       // atomic active model route swapped by UpdateConfig without disturbing in-flight calls
+	routeStats     *model.Stats          // shared model-routes.json stats preserved across hot route rebuilds
+	recalls        *store.RecallLog      // the old enkeep_recall's counts (recall.json, up to 0.2.0-beta.43), with their own lock
+	marksMu        sync.Mutex            // the queued marks' file (marks.go)
+	rerunsMu       sync.Mutex            // the queued reruns' file (rerun_queue.go)
+	done           []doneWrite           // the last actions.do answers by request id (tools.go doOnce)
+	ov             *overview.Holder      // the periodic overview's state (overview_app.go); nil: off
+	ledMu          sync.RWMutex          // guards lazy init/reads of led across warmMemoryPoolAsync and UI/RPC goroutines
+	led            *ledger.Holder        // v0.5 rule & anti-misread guardrail ledger (ledger-state.json); nil: off
+	portraitMu     sync.RWMutex          // protects portraitSnap
+	portraitSnap   *portrait.Portrait    // cached portrait.json snapshot for lock-free UI & memory.entries reads
+	memCacheMu     sync.RWMutex          // protects snapshot-keyed PersonPortraits, extras, and ExitTrace caches
+	memCache       memorySourceCache     // immutable snapshot-keyed cache (memory_source.go)
+	memoryNotify   memoryChangedNotifier // coalesced, non-blocking memory.changed delivery (memory_changed_notify.go)
+	ppSF           personPortraitsSF     // singleflight guard for cold PersonPortraits rebuilds
+	extrasSF       extrasBuildSF         // singleflight guard for cold buildExtras rebuilds
 	// Frozen self-card/atlas surface: selfCardFreezeMu serializes compilation and the
 	// freeze sidecar writes so concurrent memory.entries pages (the hub pages
 	// the pool) cannot race the ledger or rebuild the surface per page.
@@ -328,6 +329,10 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	a.openWirePlaces(st.Dir, st.S)
 	a.c.Publish()
 	st.Unlock()
+	// The initial snapshot/portrait/ledger loading above only warms local state. Enable hub invalidation after
+	// the first publish, once initialize is about to return and the hub has attached the child process; a slow
+	// cold start must not send a redundant memory.changed before that handshake completes.
+	a.memoryNotify.enable(hub)
 	memguard.Reclaim("startup")
 	if !a.readOnly {
 		a.scheduleWirePlacesRefresh("startup", false)
@@ -412,6 +417,9 @@ func (a *app) Close() {
 		return
 	}
 	a.closeOnce.Do(func() {
+		// Stops the debounce timer and briefly drains an in-flight notification on every return
+		// path, including the early shutdown-timeout returns below.
+		defer a.memoryNotify.close()
 		totalWait := a.shutdownTotalWaitDuration()
 		deadline := time.Now().Add(totalWait)
 
@@ -771,7 +779,7 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 	}
 	a.mu.Unlock()
 	if promoteChanged || ovStandingChanged || standingProfileChanged || residentBytesChanged || selfcardAtlasChanged || wireApplicabilityChanged {
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("config")
 	}
 	if modelRouteChanged {
 		log.Printf("enkeep-memory: model route updated (mode=%s, primary=%d, fallback=%d)",
@@ -800,7 +808,7 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 		a.portraitMu.Lock()
 		a.portraitSnap = nil
 		a.portraitMu.Unlock()
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("config")
 		log.Printf("enkeep-memory: applicability_merge is now %s", a.applicabilityMergeMode())
 	}
 	if claimsReadChanged {
@@ -808,7 +816,7 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 		a.portraitMu.Lock()
 		a.portraitSnap = nil
 		a.portraitMu.Unlock()
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("config")
 		log.Printf("enkeep-memory: claims_read is now %s", mode)
 	}
 	if overviewPrincipleV2Changed {
@@ -830,7 +838,7 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 			if a.c != nil && a.c.Live != nil {
 				if snap := a.c.Live.Snapshot(); snap != nil && snap.State != nil {
 					if a.syncWirePlaceIndexProjectsSync(snap.State) {
-						a.invalidateMemoryCaches()
+						a.invalidateMemoryCaches("config")
 					}
 				}
 			}
@@ -1872,6 +1880,8 @@ func (a *app) rulebookService() *rulebook.Service {
 }
 
 // invalidateRulebookCache clears the in-memory rulebook read cache immediately (empty slug clears all rulebooks).
+// Managed rulebook entries participate in the memory-source dedup/standing projection, so every successful
+// rulebook write or hub-ledger change also drops the memory-source projections and notifies the hub.
 func (a *app) invalidateRulebookCache(slug string) {
 	a.rbMu.Lock()
 	svc := a.rb
@@ -1879,6 +1889,7 @@ func (a *app) invalidateRulebookCache(slug string) {
 	if svc != nil {
 		svc.InvalidateCache(slug)
 	}
+	a.invalidateMemoryCaches("rule_update")
 }
 
 // enqueueForget coalesces bursts of kb.forgotten notifications over forgetDebounce (default 5s)
@@ -2075,7 +2086,7 @@ func (a *app) reloadLedger() {
 	}
 	next := h.Snapshot()
 	if next != prev && (prev == nil || next == nil || prev.UpdatedAt != next.UpdatedAt || len(prev.Rules) != len(next.Rules)) {
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("rule_update")
 	}
 }
 
@@ -2159,11 +2170,19 @@ func (a *app) portraitLoadedSnapshot() *portrait.Portrait {
 	return a.portraitSnap
 }
 
+// setPortrait replaces the cached portrait and notifies the hub after a standalone durable portrait refresh.
 func (a *app) setPortrait(pt *portrait.Portrait) {
+	a.setPortraitLocal(pt)
+	a.notifyMemoryChanged("portrait")
+}
+
+// setPortraitLocal swaps the portrait snapshot and drops local memory projections without notifying the hub.
+// It is used inside multi-store mark-wrong/restore transactions whose outer commit sends one notification.
+func (a *app) setPortraitLocal(pt *portrait.Portrait) {
 	a.portraitMu.Lock()
 	a.portraitSnap = pt
 	a.portraitMu.Unlock()
-	a.invalidateMemoryCaches()
+	a.invalidateLocalMemoryCaches()
 }
 
 // applicabilityMergeOnFolded counts the times the app read applicability_merge
@@ -2374,6 +2393,9 @@ func (a *app) runLedgerMap(ctx context.Context, asOfDay string, skipModel bool, 
 		}
 		a.c.St.Unlock()
 	}
+	// The ledger holder was saved above even when no L0 LinkedRef/proposal changed, so its standing/dedup
+	// projection still needs a memory-source invalidation and hub refresh.
+	a.invalidateMemoryCaches("rule_update")
 	return res, nil
 }
 
@@ -2493,7 +2515,8 @@ func (a *app) sharedRejectedLineages() []entry.LineageTombstone {
 }
 
 // syncLedgerRejection writes a shared lineage tombstone into ledger-state.json, retires all matching rules,
-// optionally appends a counter sighting on retired rules (Path A), and invalidates memory caches.
+// optionally appends a counter sighting on retired rules (Path A), and drops local memory caches. Hub notification
+// stays with the caller's outer committed operation so a failed primary state save does not announce a commit.
 // Lock order note: acquires only ledger.Holder.mu; never acquires a.c.St.Lock().
 func (a *app) syncLedgerRejection(ledgerRef string, evidenceIDs []string, text, markedBy, at, reason, counterID string) []string {
 	h := a.ensureLedger()
@@ -2544,7 +2567,7 @@ func (a *app) syncLedgerRejection(ledgerRef string, evidenceIDs []string, text, 
 	}); err != nil {
 		a.logf("enkeep-memory: sync ledger rejection: %v", err)
 	}
-	a.invalidateMemoryCaches()
+	a.invalidateLocalMemoryCaches()
 	return retired
 }
 
@@ -2582,7 +2605,8 @@ func (a *app) syncPortraitRejection(ledgerRef string, evidenceIDs []string, text
 
 // markWrongAndSyncLineageLocked processes one or more entry / ledger-rule / portrait-claim IDs under a.c.St.Lock():
 // marks L0 entries wrong (where present), writes shared lineage tombstones to BOTH ledger and portrait,
-// retires matching ledger rules, rejects matching portrait claims, and invalidates memory caches.
+// retires matching ledger rules, rejects matching portrait claims, and drops local memory caches. The caller is
+// responsible for the primary Save/Publish and only then sending the hub notification.
 func (a *app) markWrongAndSyncLineageLocked(ids []string, markedBy, reason string) (markedLabels []string, missing []string, l0Changed bool) {
 	if a.c == nil || a.c.St == nil {
 		return nil, ids, false
@@ -2688,7 +2712,7 @@ func (a *app) markWrongAndSyncLineageLocked(ids []string, markedBy, reason strin
 	// is off still protect replays once shadow/on is enabled.
 	a.syncCorrectionTombstonesForEntries(tombEntries)
 	if len(specs) > 0 || l0Changed {
-		a.invalidateMemoryCaches()
+		a.invalidateLocalMemoryCaches()
 	}
 	return markedLabels, missing, l0Changed
 }
@@ -2729,6 +2753,7 @@ func (a *app) handleHubMarkWrong(ctx context.Context, eventID, recordID, text, r
 		return ledgerRef, entry.NormalizeLineageIDs(evIDs)
 	}
 
+	notifyPrimaryCommit := false
 	if a.c != nil && a.c.St != nil {
 		a.ensureLiveDeltaHooks()
 		// Step 1: durably append LiveDelta tombstone lock-free so local exits suppress immediately (< 1s).
@@ -2736,8 +2761,11 @@ func (a *app) handleHubMarkWrong(ctx context.Context, eventID, recordID, text, r
 		appended, _, aerr := a.c.St.LiveDelta().AppendBatch(deltaEvs)
 		if aerr != nil {
 			a.logf("enkeep-memory: hub mark wrong live-delta append: %v", aerr)
+		} else if len(appended) > 0 {
+			// The append itself is the durable commit for the fast overlay; nothing is announced when it failed
+			// or when there was no event to persist.
+			a.invalidateMemoryCaches("delta")
 		}
-		a.invalidateMemoryCaches()
 
 		// Step 2: Try non-blocking primary commit; if Daily/Weekly holds runMu/St.Lock(), leave LiveDelta active
 		// and schedule background drain without blocking the Hub event handler.
@@ -2769,18 +2797,23 @@ func (a *app) handleHubMarkWrong(ctx context.Context, eventID, recordID, text, r
 			if l0Changed {
 				a.withdraw(ctx)
 			}
+			saveOK := true
 			if l0Changed || maxSeq > 0 {
 				if err := a.c.St.Save(); err != nil {
 					a.logf("enkeep-memory: hub mark wrong save: %v", err)
+					saveOK = false
 				} else {
 					a.c.Publish()
 					_ = a.c.TruncateLiveDeltaAfterPublish(maxSeq)
 				}
 			}
 			unlock()
+			// Announce the primary-state change only when no save was needed or the save and publish completed.
+			notifyPrimaryCommit = saveOK
 		} else {
 			// Primary writer busy (e.g. Daily/Weekly): LiveDelta already suppresses all local exits immediately;
 			// persist ledger tombstone now (own lock) and schedule background drain for primary state + portrait.
+			// The drain sends the next notification after its own successful Save/Publish.
 			a.scheduleLiveDeltaDrain()
 			ref, evIDs := fallbackSpec()
 			a.syncLedgerRejection(ref, evIDs, text, "hub_mark_wrong", today, reason, "")
@@ -2788,9 +2821,12 @@ func (a *app) handleHubMarkWrong(ctx context.Context, eventID, recordID, text, r
 	} else {
 		ref, evIDs := fallbackSpec()
 		a.syncLedgerRejection(ref, evIDs, text, "hub_mark_wrong", today, reason, "")
+		notifyPrimaryCommit = true
 	}
-	a.invalidateMemoryCaches()
-	a.warmMemoryPoolAsync()
+	if notifyPrimaryCommit {
+		a.invalidateMemoryCaches("mark_wrong")
+		a.warmMemoryPoolAsync()
+	}
 }
 
 // tombstoneHealthSummary computes lock-free shared tombstone counts and non-origin collateral hits

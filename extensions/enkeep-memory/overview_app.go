@@ -72,7 +72,9 @@ func (a *app) onPublish(st *store.State) {
 	if active, _ := a.wireApplicabilityFlags(); active {
 		a.syncWirePlaceIndexProjectsSync(st)
 	}
-	a.invalidateMemoryCaches()
+	// Publish runs after the primary state save; this also covers daily/weekly checkpoints and
+	// people/contact writes that change the memory projection.
+	a.invalidateMemoryCaches("curate")
 	if a == nil || st == nil {
 		return
 	}
@@ -256,7 +258,7 @@ func (a *app) overviewRefresh(st *store.State) {
 		return
 	}
 	if changed {
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("curate")
 	}
 }
 
@@ -361,6 +363,9 @@ func (a *app) commit(ctx context.Context, n *overview.State) error {
 	if err != nil {
 		return err
 	}
+	// Holder.Update has durably persisted the overview state. Notify even when legacy refresh/portrait work
+	// below reports "unchanged" or skips, because the explicit patterns themselves feed memory.entries.
+	a.invalidateMemoryCaches("curate")
 	if st, err := a.snapshotState(); err == nil {
 		a.syncOverviewSingleSource(st) // v0.7 single mode: new patterns reach the standing set through the ledger
 		a.overviewRefresh(st)

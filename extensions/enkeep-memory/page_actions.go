@@ -160,7 +160,7 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 						return ls.RemoveLineageTombstone(restoredRef, restoredEvIDs) > 0, nil
 					})
 				}
-				a.invalidateMemoryCaches()
+				a.invalidateMemoryCaches("restore")
 			}
 			toast = t.s("已确认并生效", "Confirmed")
 		}
@@ -217,7 +217,7 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 			} else {
 				a.syncLedgerRejection(rejRef, rejEvIDs, rejText, "portrait_reject", today, "portrait_rejected", "portrait_reject:"+id+"@"+today)
 			}
-			a.invalidateMemoryCaches()
+			a.invalidateMemoryCaches("mark_wrong")
 			a.warmMemoryPoolAsync()
 			if isolatedHard {
 				toast = t.s("该条目关联已确认硬规矩，仅移出画像；如需撤销请到规则页操作", "This claim is linked to a confirmed hard rule and was removed from the portrait only. To retire the rule, use the rules page.")
@@ -255,7 +255,7 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 						return ls.RemoveLineageTombstone(restoredRef, restoredEvIDs) > 0, nil
 					})
 				}
-				a.invalidateMemoryCaches()
+				a.invalidateMemoryCaches("restore")
 			}
 			toast = t.s("改好了：已确认并锁定你的表述", "Saved: confirmed and locked your wording")
 		}
@@ -344,7 +344,7 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 					return pt.RemoveLineageTombstone(retiredRef, retiredEvIDs, retiredText) > 0, nil
 				})
 			}
-			a.invalidateMemoryCaches()
+			a.invalidateMemoryCaches("rule_update")
 			a.warmMemoryPoolAsync()
 			switch verb {
 			case "confirm":
@@ -468,7 +468,7 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 			if aerr != nil {
 				return "", true, aerr
 			}
-			a.invalidateMemoryCaches()
+			a.invalidateMemoryCaches("delta")
 			if unlock, ok := c.TryLockPrimary(); ok {
 				err = c.UserAct(id, curate.ActRestore, "")
 				if err == nil {
@@ -496,7 +496,7 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 				}
 				unlock()
 				if err == nil {
-					a.invalidateMemoryCaches()
+					a.invalidateMemoryCaches("restore")
 					a.warmMemoryPoolAsync()
 					toast = t.s("恢复了；已立即回到本地出口", "Restored; immediately active on local exits")
 				}
@@ -570,15 +570,16 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 				if _, _, aerr := c.St.LiveDelta().AppendBatch(batch); aerr != nil {
 					return "", true, aerr
 				}
-				a.invalidateMemoryCaches()
 				a.warmMemoryPoolAsync()
 				a.scheduleLiveDeltaDrain()
 				// The verdict is durably queued via LiveDelta; mirror the
 				// double-key correction events from the current entries (slot,
 				// value and evidence coordinates are unchanged by the verdict).
+				// Finish the correction-log writes before announcing the change so a hub reread sees them.
 				a.syncCorrectionVerdictIDs(wrongIDs, curate.ActWrong)
 				a.syncCorrectionVerdictIDs(wrongUnsupIDs, curate.ActWrong)
 				a.syncCorrectionVerdictIDs(rightIDs, curate.ActRight)
+				a.invalidateMemoryCaches("delta")
 				if len(wrongIDs)+len(wrongUnsupIDs) > 0 {
 					toast = t.s("记成不对：已立即撤出本地出口，后台整理结束后同步主库", "Marked wrong: suppressed immediately via LiveDelta; primary state will persist after the active pass")
 				} else {
@@ -876,14 +877,26 @@ func (a *app) ledgerRuleIsConfirmedHard(ref string) bool {
 }
 
 // mutatePortrait loads (or deterministically initializes) portrait.json, applies fn under the store lock,
-// atomically persists portrait.json, updates the in-memory snapshot, and warms the memory pool.
+// atomically persists portrait.json, updates the in-memory snapshot, and warms the memory pool. The hub
+// notification is sent only after the portrait save succeeds and the store lock is released.
 func (a *app) mutatePortrait(fn func(st *store.State, pt *portrait.Portrait, now string) (bool, error)) error {
 	if a.c == nil || a.c.St == nil {
 		return fmt.Errorf("curator not ready")
 	}
+	changed := false
 	a.c.St.Lock()
-	defer a.c.St.Unlock()
-	return a.mutatePortraitLocked(fn)
+	err := a.mutatePortraitLocked(func(st *store.State, pt *portrait.Portrait, now string) (bool, error) {
+		ok, fnErr := fn(st, pt, now)
+		if fnErr == nil && ok {
+			changed = true
+		}
+		return ok, fnErr
+	})
+	a.c.St.Unlock()
+	if err == nil && changed {
+		a.invalidateMemoryCaches("portrait")
+	}
+	return err
 }
 
 // mutatePortraitLocked executes fn against portrait.json assuming the caller already holds a.c.St.Lock().
@@ -919,7 +932,7 @@ func (a *app) mutatePortraitLocked(fn func(st *store.State, pt *portrait.Portrai
 	if err := portrait.RecordShadowSnapshot(a.c.St.Dir, pt, time.Now()); err != nil {
 		a.logf("portrait shadow snapshot not written: %v", err)
 	}
-	a.setPortrait(pt)
+	a.setPortraitLocal(pt)
 	a.warmMemoryPoolAsync()
 	return nil
 }
