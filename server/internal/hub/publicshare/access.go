@@ -39,6 +39,8 @@ func ValidToken(token string) bool { return reviewTokenPattern.MatchString(token
 func ValidAssetID(id string) bool  { return reviewAssetIDPattern.MatchString(id) }
 
 type Store interface {
+	UpdateReviewReviewerName(ctx context.Context, snapshotID, reviewerID, displayName string) (*db.ReviewReviewerIdentity, error)
+	CreateReviewComment(ctx context.Context, comment db.ReviewComment) (db.ReviewComment, error)
 	ReviewSnapshotByTokenHash(ctx context.Context, tokenHash string) (*db.ReviewSnapshot, error)
 	ReviewSnapshotAssetsMeta(ctx context.Context, snapshotID string) ([]db.ReviewSnapshotAsset, error)
 	ReviewSnapshotAsset(ctx context.Context, snapshotID, assetID string) (*db.ReviewSnapshotAsset, error)
@@ -54,9 +56,9 @@ type Store interface {
 type Gateway interface {
 	Admit(w http.ResponseWriter, r *http.Request, tokenHash string, now time.Time) (ipHash string, release func(), admitted bool)
 	InviteKey() []byte
-	Unlock(http.ResponseWriter, *http.Request, *db.ReviewSnapshot, *db.ReviewReviewerIdentity, string, time.Time)
-	Profile(http.ResponseWriter, *http.Request, *db.ReviewSnapshot, *db.ReviewReviewerIdentity, *db.ReviewSnapshotInvite)
-	Comment(http.ResponseWriter, *http.Request, *db.ReviewSnapshot, *db.ReviewReviewerIdentity, *db.ReviewSnapshotInvite, string, time.Time)
+	CheckPasscode(encoded, password string) bool
+	SectionLabel(markdown, sectionKey, storedLabel, quoteText string) string
+	WakeDigest()
 }
 
 func reviewInviteMAC(key []byte, snapshotID, inviteID, reviewerLabel string) []byte {
@@ -133,7 +135,7 @@ func Status(snapshot db.ReviewSnapshot, now time.Time) assistantwire.ReviewShare
 	return assistantwire.ReviewShareStatusActive
 }
 
-func Serve(w http.ResponseWriter, r *http.Request, store Store, gateway Gateway) {
+func (access *Access) Serve(w http.ResponseWriter, r *http.Request, store Store, gateway Gateway) {
 	Headers(w)
 	if r.URL.RawPath != "" {
 		NotFound(w)
@@ -220,7 +222,7 @@ func Serve(w http.ResponseWriter, r *http.Request, store Store, gateway Gateway)
 		return
 	}
 	if tail == "unlock" {
-		gateway.Unlock(w, r, snap, reviewer, ipHash, now)
+		access.unlock(w, r, store, gateway, snap, reviewer, ipHash, now)
 		return
 	}
 	unlocked, err := unlockedFor(ctx, store, snap, reviewer, inv, false)
@@ -233,11 +235,11 @@ func Serve(w http.ResponseWriter, r *http.Request, store Store, gateway Gateway)
 		return
 	}
 	if tail == "profile" {
-		gateway.Profile(w, r, snap, reviewer, inv)
+		profile(w, r, store, snap, reviewer, inv)
 	} else if snap.Locked {
 		Error(w, http.StatusLocked, "locked", "Comments are locked for this review")
 	} else {
-		gateway.Comment(w, r, snap, reviewer, inv, ipHash, now)
+		access.comment(w, r, store, gateway, snap, reviewer, inv, ipHash, now)
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"path"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -297,4 +299,25 @@ func sanitizeSVGBytes(raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+func SanitizeAssetFilename(name, ref string) string {
+	base := strings.TrimSpace(name)
+	if base == "" {
+		base = path.Base(strings.ReplaceAll(ref, "\\", "/"))
+	}
+	base = filepath.Base(base)
+	base = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' || r == '"' {
+			return -1
+		}
+		return r
+	}, base)
+	if base == "" || base == "." || base == ".." {
+		return "asset"
+	}
+	if len(base) > 120 {
+		base = base[:120]
+	}
+	return base
 }
