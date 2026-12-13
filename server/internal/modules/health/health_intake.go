@@ -197,7 +197,7 @@ func (s *Service) intakeRoutes(handle func(string, http.HandlerFunc)) {
 	handle("POST /api/v1/assistant/health/intake", s.postHealthIntake)
 	handle("DELETE /api/v1/assistant/health/intake/{id}", s.undoHealthIntake)
 	handle("GET /api/v1/assistant/health/intake/changes", s.healthIntakeChanges)
-	handle("POST /api/v1/assistant/health/intake/ui", s.healthIntakeUI)
+	handle(assistantwire.RouteHealthIntakeUI, s.healthIntakeUI)
 	handle("POST /api/v1/assistant/health/intake/import", s.importHealthWater)
 	handle("POST /api/v1/assistant/health/water/reminder", s.waterReminderAction)
 }

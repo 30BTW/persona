@@ -388,6 +388,7 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions/-/web-shells
 -                    GET /api/v1/extensions/-/web-surfaces
 -                    GET /api/v1/extensions/-/widgets
+-                    GET /api/v1/extensions/-health-intake/-/image/{token}
 -                    GET /api/v1/extensions/{id}/-/assistant-data
 -                    GET /api/v1/extensions/{id}/-/auth
 -                    GET /api/v1/extensions/{id}/-/auth/loopback/{token}

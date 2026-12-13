@@ -180,6 +180,10 @@ func (s *Service) healthStrengthAtlasChanged(ctx context.Context) {
 	}
 }
 
+func (h healthHost) CatalogDirectory() string { return h.s.healthCatalogDir }
+
+func (h healthHost) RunCtx() context.Context { return h.s.runCtx() }
+
 func (h healthHost) StrengthAtlasEnabled(ctx context.Context) bool {
 	return settings.BoolOn(h.s.settings(ctx).HealthStrengthAtlas)
 }

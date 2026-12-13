@@ -43,7 +43,7 @@ var strippedRelayHeaders = []string{
 	"Authorization", "Cookie", "X-Persona-Csrf", compat.HeaderName("X-Persona-CSRF"),
 	assistantwire.RoleHeader, assistantwire.ExtensionHeader, assistantwire.AdminHeader,
 	assistantwire.DeviceNameHeader, assistantwire.DeviceIDHeader, assistantwire.ClientHeader, assistantwire.PersonHeader,
-	assistantwire.UIPlacementHubHeader,
+	assistantwire.UIPlacementHubHeader, assistantwire.HealthCatalogHeader,
 }
 
 // forwardHTTP passes r on to manager id as http.request and writes its answer.
@@ -369,6 +369,11 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		}
 	}
 	hdr.Set(assistantwire.RoleHeader, p.Role)
+	if (r.Pattern == assistantwire.RouteHealthIntakeUI || r.Pattern == assistantwire.RouteHealthCatalogMedia) && p.Role == roleFull && p.Extension == "" {
+		if owner, err := h.defaultOwnerOrErr(ctx); err == nil && owner == id {
+			hdr.Set(assistantwire.HealthCatalogHeader, "1")
+		}
+	}
 	set(assistantwire.DeviceNameHeader, p.Name)
 	set(assistantwire.DeviceIDHeader, originDeviceID(ctx))
 	if rc := requestClientOf(ctx); rc.Platform != "" {
@@ -458,7 +463,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	res.Status = cmp.Or(res.Status, http.StatusOK)
 	// Reject invalid manager statuses before any of its headers or body reach the client.
 	if res.Status < http.StatusOK || res.Status > 599 {
-		h.logf("bus: [%s] http.request %s %s: answered HTTP status %d, the app gets 502", id, r.Method, r.URL.Path, res.Status)
+		h.logf("bus: [%s] http.request %s %s: answered HTTP status %d, the app gets 502", id, r.Method, loggedPath(r.URL.Path), res.Status)
 		writeErr(w, http.StatusBadGateway, fmt.Errorf("the manager answered HTTP status %d", res.Status))
 		return
 	}

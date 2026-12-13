@@ -476,7 +476,8 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		ModulesOff: modulesOff,
 		KB:         &knowledge.Options{Dir: o.KBDir, KeyDir: o.HandlesDir}, SecretKey: o.SecretKey,
 		Trust: devs, AgentDirs: devs, HerdrSessions: devs, OrcaChats: devs, ID: o.ID, Build: version, RepositoryConfig: o.ConfigFile,
-		RemoteImageCache: filepath.Join(home, "cache", "remote-images")})
+		RemoteImageCache: filepath.Join(home, "cache", "remote-images"),
+		HealthCatalogDir: filepath.Join(home, "health-assets", "catalog")})
 	// The assistant's pages (Dashboards, #15017) are the built-in manager's: the hub relays the extensions' routes to
 	// the default manager, and no other has pages (views/pages_ui.go).
 	var pages extmgr.Pages

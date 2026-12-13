@@ -487,7 +487,7 @@ func loggedPath(p string) string {
 
 // requestLogPath also tells the request logger when to omit the query on a credential-bearing route.
 func requestLogPath(p string) (path string, hideQuery bool) {
-	for _, prefix := range []string{"/share/", publicSharePrefix, publicArtifactSitePrefix, publicArtifactPreviewPrefix} {
+	for _, prefix := range []string{"/share/", publicSharePrefix, publicArtifactSitePrefix, publicArtifactPreviewPrefix, assistantwire.HealthCatalogMediaPrefix} {
 		if strings.HasPrefix(p, prefix) {
 			return prefix + "<capability>", true
 		}

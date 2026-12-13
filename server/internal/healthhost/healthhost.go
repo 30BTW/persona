@@ -113,6 +113,8 @@ type Host interface {
 	Settings() Settings
 	IntakeStore() IntakeStore
 	StrengthAtlasEnabled(context.Context) bool
+	CatalogDirectory() string
+	RunCtx() context.Context
 	StrengthStore() StrengthStore
 	CardShown(context.Context, assistantwire.StrengthCard)
 	CardChanged(context.Context, assistantwire.StrengthCard)

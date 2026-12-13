@@ -407,6 +407,22 @@ while keeping their own IDs, weight rules, settings and history. Linked exercise
 reference and statistics. Other exercises use their personal muscle labels. The catalog and MuscleMap geometry are local.
 View version 14 and later can draw the map, while earlier clients retain the muscle text and history.
 
+With the trial on, the overview offers an optional **Offline exercise library**. A download requests one pinned
+[Free Exercise DB archive](https://github.com/yuhonas/free-exercise-db/tree/583f22e9361376e76762d4bb95129254717a6cb5)
+(99,776,481 bytes). The default Manager checks the archive hash and installs the exercise index and JPEGs under
+`health-assets/catalog/` in its own data directory. The original [Unlicense text](https://github.com/yuhonas/free-exercise-db/blob/583f22e9361376e76762d4bb95129254717a6cb5/LICENSE.md)
+is saved as `UNLICENSE` alongside each version. The trusted release and reviewed exercise matches are listed in
+`server/internal/modules/health/offline_catalog_archive.go`. To update the release, verify the archive hash, entry count,
+unpacked size, license and reviewed matches together. Deep links, page reads and training messages never start a download.
+
+A matched exercise can show two static demonstration frames and the source's English instructions below personal
+settings. View version 15 supports a local frame switch and collapsible steps. Older clients have a server action
+to show the text steps. Viewing details and photos works through the paired Hub after the Manager loses public
+internet access. The Hub relays the reserved image path only to the current default Manager for a full device,
+and every read also checks Health, Labs and the current short-lived reference. If the images are missing or damaged,
+the existing muscle information and training history remain available. A cancelled or failed update leaves the previous
+version available. Uninstalling removes the public files only. Turning off Labs keeps them for later use.
+
 `health_strength` broadcasts contain no health data and make open pages refresh. Removing the item retains its data
 and pages and permits existing cards to settle; new tool writes ask to add the item again. Workout reports fall back
 to their existing behavior when strength is not added. Building or switching out Health removes the capability,

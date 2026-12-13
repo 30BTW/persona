@@ -191,6 +191,9 @@ func (c *fakeCore) Notify(ctx context.Context, n Notification) (NotifyResult, er
 // FitPage leaves the view as the module drew it: fitting for older apps is the core's (extension.Fit), tested there.
 func (c *fakeCore) FitPage(*wire.View, int, i18n.Lang) error { return nil }
 
+func (c *fakeCore) CatalogDirectory() string { return "" }
+func (c *fakeCore) RunCtx() context.Context  { return context.Background() }
+
 func (c *fakeCore) StrengthAtlasEnabled(context.Context) bool { return c.strengthAtlas }
 
 func (c *fakeCore) UIVersion() int { return 11 }

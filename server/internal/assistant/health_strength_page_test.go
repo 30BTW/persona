@@ -5,6 +5,7 @@ package assistant
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,14 @@ func TestHealthStrengthPageCoreFitsAndModuleAbsent(t *testing.T) {
 	off := New(Options{Hub: f, Store: func() Store { return d }, ModulesOff: []string{"health"}})
 	if w := intakePageHTTP(off, "", "", nil, `{"page":"strength.overview"}`, 11, "full"); w.Code != 404 {
 		t.Fatal("absent module served page", w.Code)
+	}
+	r := httptest.NewRequest(http.MethodGet, assistantwire.HealthCatalogMediaPrefix+"synthetic-token", nil)
+	r.Header.Set(assistantwire.RoleHeader, "full")
+	r.Header.Set(assistantwire.HealthCatalogHeader, "1")
+	w := httptest.NewRecorder()
+	off.ServeHTTP(w, r)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("absent module served media: %d", w.Code)
 	}
 }
 

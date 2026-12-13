@@ -303,6 +303,9 @@ func checkDraftSets(sets []draftSet, exercises []assistantwire.StrengthExercise)
 
 // StrengthAtlasChanged refreshes the strength pages after the owner changes the trial.
 func (s *Service) StrengthAtlasChanged(ctx context.Context) {
+	if s.catalog != nil && !s.h.StrengthAtlasEnabled(ctx) {
+		s.catalog.cancelTransfer()
+	}
 	s.strengthChanged(ctx)
 }
 
