@@ -3484,6 +3484,11 @@ struct Index {
   }
   private extensionNavigate(name: string, param: Object, effect: ExtensionUINavigationEffect): void {
     if (this.activeChild !== this.childKey(name, param) || !this.applicationAllowed(param)) return;
+    if (effect.kind === 'conversation' && effect.conversationRow) {
+      const row = effect.conversationRow;
+      if (row.group === this.detailModel.profile.id && row.manager === this.detailModel.profile.manager) this.openRow(row, false);
+      return;
+    }
     if (effect.kind === 'phone_settings') {
       this.openPhoneConnectorSettings();
       return;

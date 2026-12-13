@@ -2,6 +2,7 @@ import { IconActions } from '../design/IconActions';
 import { ButtonStyles } from '../design/Controls';
 import { ClientModel } from '../models/ClientModel';
 import { ExtensionUIModel, ExtensionUINavigationEffect } from '../models/ExtensionUI';
+import type { ExtensionConversationHost } from '../core/ExtensionConversation';
 import { ExtensionViewRecord } from '../core/ExtensionViewTree';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
@@ -22,6 +23,7 @@ export struct ExtensionPage {
   @Param healthIntake: boolean = false;
   @Param active: boolean = true;
   @Param authorized: boolean = true;
+  @Param conversationHost: ExtensionConversationHost | undefined = undefined;
   @Param refreshRevision: number = 0;
   @Event onTitle: (title: string) => void = (_title: string): void => {};
   @Event onNavigate: (effect: ExtensionUINavigationEffect) => void = (_effect: ExtensionUINavigationEffect): void => {};
@@ -40,7 +42,8 @@ export struct ExtensionPage {
   aboutToDisappear(): void { this.extensionUI.dispose(); this.bound = false; }
   private bindPage(): void {
     this.extensionUI.setNavigationHandler((effect: ExtensionUINavigationEffect) => this.dispatchNavigation(effect));
-    this.extensionUI.bind(this.model, this.extensionId, this.uiId, this.context, this.initialView, this.compact, this.onLink, this.active && this.authorized, this.state, this.inboxSources,this.healthIntake);
+    this.extensionUI.bind(this.model, this.extensionId, this.uiId, this.context, this.initialView, this.compact, this.onLink,
+      this.active && this.authorized, this.state, this.inboxSources, this.healthIntake, this.conversationHost);
     if (!this.authorized) this.extensionUI.invalidateAuthorization();
     this.extensionUI.setVisible(this.active && this.authorized); this.bound = true;
     this.onTitle(this.extensionUI.pageTitle || this.extensionId);
@@ -70,7 +73,7 @@ export struct ExtensionPage {
       primaryButton: { value: tr('cancel'), action: () => this.extensionUI.confirmAction(token, false) },
       secondaryButton: { value: tr('confirm'), action: () => this.extensionUI.confirmAction(token, true) } });
   }
-  @Monitor('context', 'extensionId', 'uiId', 'state', 'inboxSources', 'healthIntake') inputChanged(): void {
+  @Monitor('model', 'context', 'extensionId', 'uiId', 'state', 'compact', 'inboxSources', 'healthIntake', 'conversationHost') inputChanged(): void {
     if (this.bound) this.bindPage();
   }
 

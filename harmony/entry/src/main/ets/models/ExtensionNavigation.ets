@@ -1,6 +1,19 @@
 import type { ClientModel } from './ClientModel';
+import type { ExtensionConversation } from '../core/ExtensionConversation';
+import type { ResourceRow } from './Wire';
 import { Wire } from './Wire';
 import { extensionCatalogueEvent, extensionIdentity, extensionSlotsPath, hasExtensionSlots, extensionUIEvent } from './Compatibility';
+
+export async function boundConversationRow(client: ClientModel, visit: ExtensionConversation,
+  machine: string, session: string): Promise<ResourceRow | undefined> {
+  const origin = visit.origin;
+  if (!machine || !session || !visit.isCurrent() || client.profile.id !== origin.profileId || client.profile.manager !== origin.managerId) return undefined;
+  const generation = client.connectionGeneration(), scope = client.scope();
+  const row = await client.resolveSessionByIds(machine, session, false);
+  if (!client.owns(generation, scope) || !visit.isCurrent() || !row || row.kind !== 'conversation' ||
+    row.machine !== machine || (row.session || row.id) !== session || (row.group && row.group !== origin.profileId) || row.manager !== origin.managerId) return undefined;
+  return row.group ? row : row.copy(origin.profileId);
+}
 
 @ObservedV2
 export class ExtensionNavigationEntry {
