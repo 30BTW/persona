@@ -5,7 +5,7 @@
 // A reload is the page's modules loaded afresh, with this browser's localStorage kept.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "../../lib/types";
 
 const request = vi.hoisted(() => vi.fn());
@@ -55,11 +55,24 @@ let page: Awaited<ReturnType<typeof load>>;
 let host: HTMLDivElement | undefined;
 let root: Root | undefined;
 
+// Cold-transform the i18n/api/chat translation graph outside the 10s per-hook budget; the original cold cost sat in load() in beforeEach (docs/lessons/testing.md). Each load() still resets modules and re-imports.
+beforeAll(async () => {
+  await Promise.all([
+    import("../../i18n"),
+    import("../../lib/api"),
+    import("../../lib/manager-choice"),
+    import("./chat-actions"),
+    import("./SegmentView"),
+    import("../../lib/reply-translation-memory"),
+    import("../../lib/reply-translation-mode"),
+  ]);
+}, 60_000);
+
 beforeEach(async () => {
   localStorage.clear();
   request.mockReset().mockImplementation(answersAtOnce);
   page = await load();
-}, 30_000);
+});
 afterEach(() => {
   leave();
   vi.restoreAllMocks();
