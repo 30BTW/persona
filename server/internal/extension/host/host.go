@@ -477,11 +477,16 @@ func (p *Proc) busyLocked() int64 {
 	return p.busy
 }
 
+// busyParams is host.busy's params (extension.EventBusy): how many sessions the program serves now (0: none).
+type busyParams struct {
+	Sessions *int64 `json:"sessions"`
+}
+
 // reportBusy takes a host.busy from the run of runCtx: the latest count replaces the one before. A report from a run
 // that already ended is dropped (the end cleared the count), and one without a count of zero or more is logged and
 // dropped, keeping the count before it.
 func (p *Proc) reportBusy(runCtx context.Context, params json.RawMessage) {
-	var b extension.BusyParams
+	var b busyParams
 	if err := json.Unmarshal(params, &b); err != nil || b.Sessions == nil || *b.Sessions < 0 {
 		p.note("%s ignored: sessions must be a whole number of zero or more", extension.EventBusy)
 		return
