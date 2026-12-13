@@ -25,6 +25,7 @@ var (
 	NodeRequest            = Code{value: "node_request"}
 	HubEventBacklog        = Code{value: "hub_event_backlog"}
 	ExtensionRequest       = Code{value: "extension_request"}
+	ExtensionBusy          = Code{value: "extension_busy"}
 	TaskStarting           = Code{value: "task_starting"}
 	ScheduleSending        = Code{value: "schedule_sending"}
 	ChannelAnswer          = Code{value: "channel_answer"}
@@ -103,6 +104,25 @@ func (r Ref) Title() string { return r.title }
 
 // Kind names the kind of referenced activity.
 func (r Ref) Kind() string { return r.kind }
+
+// ExtensionActivity is what the extensions serve now (extmgr.Manager): requests and streams relayed to them, and the
+// sessions they say they serve through host.busy (docs/extensions/extensions.md, "Process extension protocol").
+type ExtensionActivity interface {
+	Serving() int64
+	BusySessions() int64
+}
+
+// Extensions reports ext's requests or streams being served (a voice call, a live view) and the sessions the
+// extensions say they serve (host.busy: restarting the manager ends their processes too). Each counter is read once,
+// so a count and its sentence agree.
+func Extensions(ext ExtensionActivity) Report {
+	var r Report
+	n, busy := ext.Serving(), ext.BusySessions()
+	r.Add(ExtensionRequest, int(n),
+		fmt.Sprintf("%d request(s) or stream(s) of the extensions' open (a voice call, a live view)", n))
+	r.Add(ExtensionBusy, int(busy), fmt.Sprintf("%d session(s) the extensions say they serve (host.busy)", busy))
+	return r
+}
 
 // Conversations reports active assistant turns and compactions independently.
 func Conversations(all []proto.Session) Report {

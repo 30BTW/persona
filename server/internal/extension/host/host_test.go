@@ -166,6 +166,8 @@ func demo() serve.Program {
 				var out string
 				err := hub.Call(ctx, "demo.secret", map[string]any{}, &out)
 				return out, err
+			case "busy": // reports its params as host.busy (busy_test.go)
+				return nil, hub.Notify(extension.EventBusy, params)
 			}
 			return nil, &rpc.Error{Code: extension.CodeUnknownMethod, Message: method}
 		}},

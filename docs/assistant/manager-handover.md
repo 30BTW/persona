@@ -785,6 +785,7 @@ A client shows an unknown code as "other" and never derives meaning from its tex
 | `node_request` | manager | answering Agent tool calls | drained |
 | `hub_event_backlog` | manager | hub events not handled yet | drained |
 | `extension_request` | manager | a relayed extension HTTP request or in-flight extension RPC | drained |
+| `extension_busy` | manager | an extension reports sessions through `host.busy` (`docs/extensions/extensions.md`, "Process extension protocol (extension protocol 1)"; a report expires after 30 min) | none where the extension's process is inherited ([§6.4](#64-class-d-streams-and-child-processes) D1); otherwise **defers**, like `voice_call` |
 | `extension_live_view` | manager | a live view is open | none |
 | `voice_call` | manager | a voice call, meeting audio or dictation stream is open | **defers**, up to 2 h, then cuts |
 | `task_starting` | manager | an Agent is being started | drained |

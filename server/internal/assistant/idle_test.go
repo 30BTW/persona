@@ -171,7 +171,8 @@ func TestManagerIdleReportsUnreachableMachineAndKeepsChecking(t *testing.T) {
 
 type fakeServing struct{ n atomic.Int64 }
 
-func (f *fakeServing) Serving() int64 { return f.n.Load() }
+func (f *fakeServing) Serving() int64      { return f.n.Load() }
+func (f *fakeServing) BusySessions() int64 { return 0 } // idleness.Extensions' tests cover host.busy
 
 // An explicit compaction is reported under both codes when the conversation is also on a turn: a node sends
 // StatusWorking and CompactionRunning together, so the two checks must not exclude each other.

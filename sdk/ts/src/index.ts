@@ -340,6 +340,15 @@ export class Hub {
     this.notify("ui.invalidate", contribution ? { contribution } : {});
   }
 
+  /**
+   * How many long-lived sessions the program serves that the hub cannot see (a media session in another service, for
+   * example; 0 when none). While the last count is above zero, the hub's automatic upgrades and idle stops wait; a count
+   * holds for 30 minutes, so report again well within that while sessions go on. The count ends with the process.
+   */
+  busy(sessions: number) {
+    this.notify("host.busy", { sessions: Math.max(0, Math.floor(sessions) || 0) });
+  }
+
   /** @internal */
   answer(f: Frame) {
     const p = this.pending.get(f.id!);

@@ -87,3 +87,24 @@ func TestConversationsFiltersInactiveAndNonAssistant(t *testing.T) {
 		t.Fatalf("ref = %+v", ref)
 	}
 }
+
+type extensions struct{ serving, busy int64 }
+
+func (e extensions) Serving() int64      { return e.serving }
+func (e extensions) BusySessions() int64 { return e.busy }
+
+// The extensions' requests and the sessions they report through host.busy are separate blockers, each only when held.
+func TestExtensionsReportsRequestsAndBusySessions(t *testing.T) {
+	if r := Extensions(extensions{}); !r.Idle() {
+		t.Fatalf("idle extensions: %+v", r.Blockers())
+	}
+	r := Extensions(extensions{busy: 2})
+	if b := r.Blockers(); len(b) != 1 || b[0].Code() != ExtensionBusy || b[0].Count() != 2 ||
+		r.Reason() != "2 session(s) the extensions say they serve (host.busy)" {
+		t.Fatalf("busy: %+v (%q)", b, r.Reason())
+	}
+	r = Extensions(extensions{serving: 1, busy: 3})
+	if b := r.Blockers(); len(b) != 2 || b[0].Code() != ExtensionRequest || b[0].Count() != 1 || b[1].Code() != ExtensionBusy || b[1].Count() != 3 {
+		t.Fatalf("both: %+v", b)
+	}
+}

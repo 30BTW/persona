@@ -133,8 +133,8 @@ func (h *Manager) extensionUpgrades() *extensionUpgrades {
 	return u
 }
 
-// extensionBusy is why plugin id is in use: a call or a request in flight, or the assistant working (it may call the
-// plugin's tools next).
+// extensionBusy is why plugin id is in use: a call or a request in flight, sessions it reported through host.busy, or
+// the assistant working (it may call the plugin's tools next).
 func (h *Manager) extensionBusy(id string) string {
 	if hp := h.extensions.get(id); hp != nil && hp.proc != nil && !hp.proc.Idle() {
 		return i18n.T(h.userLang(), "hub-extension_autoupgrade.busy_extension")

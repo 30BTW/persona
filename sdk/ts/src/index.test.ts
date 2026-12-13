@@ -378,6 +378,9 @@ test("events to the hub", () => {
     [() => conn.hub.invalidate("home"), { event: "ui.invalidate", params: { contribution: "home" } }],
     [() => conn.hub.invalidate(""), { event: "ui.invalidate", params: {} }],
     [() => conn.hub.invalidate(), { event: "ui.invalidate", params: {} }],
+    [() => conn.hub.busy(2), { event: "host.busy", params: { sessions: 2 } }],
+    [() => conn.hub.busy(0), { event: "host.busy", params: { sessions: 0 } }],
+    [() => conn.hub.busy(-1), { event: "host.busy", params: { sessions: 0 } }],
   ];
   for (const [send, want] of cases) {
     send();

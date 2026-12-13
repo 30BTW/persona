@@ -11,6 +11,7 @@ import (
 type nodeExtensions interface {
 	Available() bool
 	Serving() int64
+	BusySessions() int64
 	Own(context.Context, string) map[string]json.RawMessage
 	NodeConnected(string)
 	NodeEvent(string, string, json.RawMessage) bool
@@ -30,6 +31,13 @@ type devicePorts interface {
 func (peers *Peers) Serving() int64 {
 	if current := peers.host.Load(); current != nil {
 		return current.Serving()
+	}
+	return 0
+}
+
+func (peers *Peers) BusySessions() int64 {
+	if current := peers.host.Load(); current != nil {
+		return current.BusySessions()
 	}
 	return 0
 }

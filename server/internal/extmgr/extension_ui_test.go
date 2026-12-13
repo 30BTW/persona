@@ -158,9 +158,12 @@ func serveUIExtensionForTest() {
 			return nil, nil
 		},
 		Namespaces: map[string]pserve.Handler{
-			"test": func(_ context.Context, method string, _ json.RawMessage) (any, error) {
-				if method == "exit" {
+			"test": func(_ context.Context, method string, params json.RawMessage) (any, error) {
+				switch method {
+				case "exit":
 					os.Exit(1)
+				case "busy": // reports its params as host.busy (extension_autoupgrade_busy_test.go)
+					return nil, hub.Notify(extension.EventBusy, params)
 				}
 				return nil, pserve.UnknownMethod(method)
 			},

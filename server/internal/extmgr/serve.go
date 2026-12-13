@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extension/uistream"
 	"github.com/nwverse/persona/server/internal/extmgr/mailport"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -339,6 +340,27 @@ func (h *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // not: it is open for as long as the meeting records, and a redeploy may end it (the phone sends again from where the
 // hub's audio ends, docs/assistant/meeting-minutes.md "Audio from the phone").
 func (h *Manager) Serving() int64 { return h.serving.Load() }
+
+// BusySessions is how many sessions the running extensions say they serve through host.busy (each run's latest
+// count, until it expires: host.BusyExpiry). Restarting the manager ends them, so its restart waits on them too.
+func (h *Manager) BusySessions() int64 {
+	if h.extensions == nil {
+		return 0
+	}
+	h.extensions.mu.Lock()
+	procs := make([]*host.Proc, 0, len(h.extensions.byID))
+	for _, hp := range h.extensions.byID {
+		if hp != nil && hp.proc != nil {
+			procs = append(procs, hp.proc)
+		}
+	}
+	h.extensions.mu.Unlock()
+	var n int64
+	for _, p := range procs {
+		n += p.Busy()
+	}
+	return n
+}
 
 // socketRoutes matches assistantwire.SocketRoutes, as the manager's own mux does.
 var socketRoutes = sync.OnceValue(func() *http.ServeMux {

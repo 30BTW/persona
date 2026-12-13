@@ -99,7 +99,7 @@ func TestHostConstructionFailureLeavesPeersUsable(t *testing.T) {
 	defer stop()
 	var failure error
 	peers := Peers{report: func(err error) { failure = err }}
-	if host := peers.NewExtensions(extmgr.Options{}, nil, nil); host != nil || failure == nil || peers.Serving() != 0 {
+	if host := peers.NewExtensions(extmgr.Options{}, nil, nil); host != nil || failure == nil || peers.Serving() != 0 || peers.BusySessions() != 0 {
 		t.Fatal("failed construction published a host or went unreported")
 	}
 	up := make(chan struct{})
@@ -130,7 +130,7 @@ func TestLateExitCannotDetachReplacement(t *testing.T) {
 		peers.host.Store(&generation{devicePorts: replacement})
 		return nil
 	})
-	if err != nil || peers.ready() == nil || peers.Serving() != 1 {
+	if err != nil || peers.ready() == nil || peers.Serving() != 1 || peers.BusySessions() != 2 {
 		t.Fatal("old host exit detached its replacement")
 	}
 }
@@ -150,6 +150,7 @@ func (peer *nodePeer) Available() bool {
 }
 
 func (peer *nodePeer) Serving() int64       { return 1 }
+func (peer *nodePeer) BusySessions() int64  { return 2 }
 func (peer *nodePeer) NodeConnected(string) {}
 func (peer *nodePeer) NodeEvent(string, string, json.RawMessage) bool {
 	if peer.panicOnEvent {
