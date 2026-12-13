@@ -230,7 +230,27 @@ data class AssistantConfig(
     @SerialName("claude_interactive") val claudeInteractive: Boolean? = null,
     /** Opt-in Agent-owned durable waits (`wait_until`); null on an older hub that omits it. */
     @SerialName("wait_until") val waitUntil: Boolean? = null,
+    // Auto-compaction and idle release settings (all nullable: omitted by older hubs; main_compact_window is omitted until set).
+    @SerialName("main_compact_window") val mainCompactWindow: Int? = null,
+    @SerialName("idle_auto_compact") val idleAutoCompact: Boolean? = null,
+    @SerialName("idle_auto_compact_minutes") val idleAutoCompactMinutes: Int? = null,
+    @SerialName("idle_auto_compact_tokens") val idleAutoCompactTokens: Int? = null,
+    @SerialName("agy_idle_auto_compact") val agyIdleAutoCompact: Boolean? = null,
+    @SerialName("agy_idle_auto_compact_minutes") val agyIdleAutoCompactMinutes: Int? = null,
+    @SerialName("agy_idle_auto_compact_tokens") val agyIdleAutoCompactTokens: Int? = null,
+    @SerialName("idle_release_minutes") val idleReleaseMinutes: Int? = null,
 ) {
+    /** True when the hub reports any auto-compaction or idle-release setting (all 8 are absent on older hubs). */
+    val hasAutoCompactSettings: Boolean
+        get() = mainCompactWindow != null ||
+            idleAutoCompact != null ||
+            idleAutoCompactMinutes != null ||
+            idleAutoCompactTokens != null ||
+            agyIdleAutoCompact != null ||
+            agyIdleAutoCompactMinutes != null ||
+            agyIdleAutoCompactTokens != null ||
+            idleReleaseMinutes != null
+
     /** Whether the main conversation folds its background rounds: on unless turned off, also on a hub that omits it. */
     val backgroundFolded: Boolean get() = mainBackgroundFolded ?: true
 
@@ -448,6 +468,15 @@ data class AssistantConfigUpdate(
     @SerialName("claude_interactive") val claudeInteractive: Boolean? = null,
     /** Opt-in Agent-owned durable waits (`wait_until` on `GET` / `PUT /api/v1/assistant`); null on an older hub. */
     @SerialName("wait_until") val waitUntil: Boolean? = null,
+    /** Auto-compaction and idle release sparse updates; null leaves each field unchanged, `main_compact_window = 0` follows the launcher. */
+    @SerialName("main_compact_window") val mainCompactWindow: Int? = null,
+    @SerialName("idle_auto_compact") val idleAutoCompact: Boolean? = null,
+    @SerialName("idle_auto_compact_minutes") val idleAutoCompactMinutes: Int? = null,
+    @SerialName("idle_auto_compact_tokens") val idleAutoCompactTokens: Int? = null,
+    @SerialName("agy_idle_auto_compact") val agyIdleAutoCompact: Boolean? = null,
+    @SerialName("agy_idle_auto_compact_minutes") val agyIdleAutoCompactMinutes: Int? = null,
+    @SerialName("agy_idle_auto_compact_tokens") val agyIdleAutoCompactTokens: Int? = null,
+    @SerialName("idle_release_minutes") val idleReleaseMinutes: Int? = null,
 ) {
     companion object {
         const val CLEAR_MAIN = "-"

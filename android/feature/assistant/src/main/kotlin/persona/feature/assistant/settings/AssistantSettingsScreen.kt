@@ -53,7 +53,7 @@ internal enum class AssistantSettingsStart { Home, Repositories, Skills }
 
 private enum class SettingsPart {
     Home, Notes, Memory, MemoryFile, MemoryDreamHistory, MemoryDreamRun, Places, PlaceEditor, Proactive, Watches, Skills, Prompts,
-    TaskTrust, DirectionNotes, DirectionNotesEditor, Repositories, RepositoryEditor,
+    TaskTrust, DirectionNotes, DirectionNotesEditor, Repositories, RepositoryEditor, AutoCompact,
 }
 private enum class SettingsSheet { Machine, Zone }
 
@@ -132,6 +132,7 @@ private fun AssistantSettingsDetails(
         "task-trust" -> SettingsPart.TaskTrust
         "direction-notes" -> SettingsPart.DirectionNotes
         "repositories" -> SettingsPart.Repositories
+        "auto-compact" -> SettingsPart.AutoCompact
         else -> rootPart
     }) }
     var memoryName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -380,6 +381,12 @@ private fun AssistantSettingsDetails(
             onPreview = { url, prov -> controller.previewRepository(url, prov) },
             onSave = { id, input -> controller.saveRepository(id, input) },
             onDelete = { repo -> controller.deleteRepository(repo) },
+        )
+        SettingsPart.AutoCompact -> AutoCompactPart(
+            config = shown.config,
+            owner = owner,
+            onBack = { part = SettingsPart.Home },
+            onSave = { patch -> controller.saveAutoCompact(patch, owner) },
         )
     }
     when (sheet) {
@@ -766,6 +773,10 @@ private fun SettingsHome(
                 config = config,
                 busy = state.busy,
                 onToggle = parkWatchAutoApprove,
+            )
+            autoCompactEntrySection(
+                config = config,
+                onOpen = { open(SettingsPart.AutoCompact) },
             )
 
             item("zone") { JSectionHeader(stringResource(R.string.assistant_settings_zone)) }

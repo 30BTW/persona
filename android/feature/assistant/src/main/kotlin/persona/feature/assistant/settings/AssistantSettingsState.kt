@@ -1149,6 +1149,36 @@ internal class AssistantSettingsState(
         )
     }
 
+    /** Sparse save for Auto-compaction & idle release with manager identity and echo confirmation. */
+    suspend fun saveAutoCompact(patch: AutoCompactPatch, expectedOwner: String): AutoCompactSaveOutcome {
+        val current = state.value.config ?: return AutoCompactSaveOutcome.Failed("")
+        if (patch.isEmpty) return AutoCompactSaveOutcome.Saved(current)
+        if (state.value.busy) return AutoCompactSaveOutcome.Failed("")
+        val revision = configRevision
+        set { copy(busy = true) }
+        return try {
+            val updated = api.updateConfig(patch.toConfigUpdate())
+            currentCoroutineContext().ensureActive()
+            val hasManagerIdentity = !updated.manager.isNullOrBlank() || !current.manager.isNullOrBlank()
+            if (hasManagerIdentity && updated.manager != expectedOwner) {
+                AutoCompactSaveOutcome.WrongAssistant
+            } else if (!patch.matchesResponse(updated)) {
+                val mainDropped = AutoCompactNumberField.MainCompactWindow in patch.numbers &&
+                    updated.mainCompactWindow == null
+                AutoCompactSaveOutcome.Unconfirmed(mainUnsupported = mainDropped)
+            } else {
+                if (revision == configRevision) set { copy(config = updated) }
+                AutoCompactSaveOutcome.Saved(updated)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            AutoCompactSaveOutcome.Failed(error.message?.trim().orEmpty())
+        } finally {
+            set { copy(busy = false) }
+        }
+    }
+
     // ------------------------------------------------------------------ Task trust
 
     suspend fun loadTaskTrust() {

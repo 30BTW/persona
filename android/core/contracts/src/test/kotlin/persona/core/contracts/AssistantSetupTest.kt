@@ -22,6 +22,7 @@ import persona.core.contracts.api.AssistantConfig
 import persona.core.contracts.api.AssistantRefused
 import persona.core.contracts.api.AssistantSnapshot
 import persona.core.contracts.api.AssistantConfigUpdate
+import persona.core.contracts.api.AutoCompactBounds
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.isAssistantConfigurationConflict
 import persona.core.contracts.api.AutoSupervisionMode
@@ -453,5 +454,113 @@ class AssistantSetupTest {
         assertTrue(isAssistantConfigurationConflict(AssistantRefused(ASSISTANT_CONFIGURATION_CONFLICT_CODE, "changed")))
         assertFalse(isAssistantConfigurationConflict(other409))
         assertFalse(isAssistantConfigurationConflict(IllegalStateException("network")))
+    }
+
+    @Test fun autoCompactFieldsDecodeBoundsAndSerializeSparselyIncludingZero() {
+        // Older hub omits all 8 fields safely.
+        val older = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { put("manager", "assistant") })
+        assertNull(older.mainCompactWindow)
+        assertNull(older.idleAutoCompact)
+        assertNull(older.idleAutoCompactMinutes)
+        assertNull(older.idleAutoCompactTokens)
+        assertNull(older.agyIdleAutoCompact)
+        assertNull(older.agyIdleAutoCompactMinutes)
+        assertNull(older.agyIdleAutoCompactTokens)
+        assertNull(older.idleReleaseMinutes)
+        assertFalse(older.hasAutoCompactSettings)
+
+        // Current hub with main_compact_window unset omits it while returning the other 7 effective fields.
+        val unsetMain = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+            put("manager", "assistant")
+            put("idle_auto_compact", true)
+            put("idle_auto_compact_minutes", 30)
+            put("idle_auto_compact_tokens", 300_000)
+            put("agy_idle_auto_compact", true)
+            put("agy_idle_auto_compact_minutes", 10)
+            put("agy_idle_auto_compact_tokens", 200_000)
+            put("idle_release_minutes", 20)
+        })
+        assertNull(unsetMain.mainCompactWindow)
+        assertTrue(unsetMain.hasAutoCompactSettings)
+        assertEquals(true, unsetMain.idleAutoCompact)
+        assertEquals(30, unsetMain.idleAutoCompactMinutes)
+        assertEquals(300_000, unsetMain.idleAutoCompactTokens)
+        assertEquals(true, unsetMain.agyIdleAutoCompact)
+        assertEquals(10, unsetMain.agyIdleAutoCompactMinutes)
+        assertEquals(200_000, unsetMain.agyIdleAutoCompactTokens)
+        assertEquals(20, unsetMain.idleReleaseMinutes)
+
+        // Full payload including explicit main_compact_window = 0.
+        val full = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject {
+            put("main_compact_window", 0)
+            put("idle_auto_compact", false)
+            put("idle_auto_compact_minutes", 45)
+            put("idle_auto_compact_tokens", 500_000)
+            put("agy_idle_auto_compact", false)
+            put("agy_idle_auto_compact_minutes", 15)
+            put("agy_idle_auto_compact_tokens", 250_000)
+            put("idle_release_minutes", 35)
+        })
+        assertEquals(0, full.mainCompactWindow)
+        assertEquals(false, full.idleAutoCompact)
+        assertEquals(45, full.idleAutoCompactMinutes)
+        assertEquals(500_000, full.idleAutoCompactTokens)
+        assertEquals(false, full.agyIdleAutoCompact)
+        assertEquals(15, full.agyIdleAutoCompactMinutes)
+        assertEquals(250_000, full.agyIdleAutoCompactTokens)
+        assertEquals(35, full.idleReleaseMinutes)
+
+        // Bounds match server validation.
+        assertEquals(400_000, AutoCompactBounds.DEFAULT_MAIN_COMPACT_WINDOW)
+        assertTrue(AutoCompactBounds.isValidMainCompactWindow(0))
+        assertFalse(AutoCompactBounds.isValidMainCompactWindow(99_999))
+        assertTrue(AutoCompactBounds.isValidMainCompactWindow(100_000))
+        assertTrue(AutoCompactBounds.isValidMainCompactWindow(10_000_000))
+        assertFalse(AutoCompactBounds.isValidMainCompactWindow(10_000_001))
+
+        assertEquals(30, AutoCompactBounds.DEFAULT_IDLE_AUTO_COMPACT_MINUTES)
+        assertEquals(10, AutoCompactBounds.DEFAULT_AGY_IDLE_AUTO_COMPACT_MINUTES)
+        assertFalse(AutoCompactBounds.isValidIdleMinutes(0))
+        assertTrue(AutoCompactBounds.isValidIdleMinutes(1))
+        assertTrue(AutoCompactBounds.isValidIdleMinutes(1_440))
+        assertFalse(AutoCompactBounds.isValidIdleMinutes(1_441))
+        assertTrue(AutoCompactBounds.isValidAgyIdleMinutes(1))
+        assertTrue(AutoCompactBounds.isValidAgyIdleMinutes(1_440))
+        assertFalse(AutoCompactBounds.isValidAgyIdleMinutes(0))
+
+        assertEquals(300_000, AutoCompactBounds.DEFAULT_IDLE_AUTO_COMPACT_TOKENS)
+        assertEquals(200_000, AutoCompactBounds.DEFAULT_AGY_IDLE_AUTO_COMPACT_TOKENS)
+        assertFalse(AutoCompactBounds.isValidIdleTokens(9_999))
+        assertTrue(AutoCompactBounds.isValidIdleTokens(10_000))
+        assertTrue(AutoCompactBounds.isValidIdleTokens(10_000_000))
+        assertFalse(AutoCompactBounds.isValidIdleTokens(10_000_001))
+        assertTrue(AutoCompactBounds.isValidAgyIdleTokens(10_000))
+        assertTrue(AutoCompactBounds.isValidAgyIdleTokens(10_000_000))
+        assertFalse(AutoCompactBounds.isValidAgyIdleTokens(9_999))
+
+        assertEquals(20, AutoCompactBounds.DEFAULT_IDLE_RELEASE_MINUTES)
+        assertFalse(AutoCompactBounds.isValidIdleReleaseMinutes(4))
+        assertTrue(AutoCompactBounds.isValidIdleReleaseMinutes(5))
+        assertTrue(AutoCompactBounds.isValidIdleReleaseMinutes(55))
+        assertFalse(AutoCompactBounds.isValidIdleReleaseMinutes(56))
+
+        // Sparse updates omit null fields and explicitly serialize main_compact_window = 0.
+        assertTrue(JsonCodec.encodeToJsonElement(AssistantConfigUpdate()).jsonObject.isEmpty())
+        val zeroReset = JsonCodec.encodeToJsonElement(AssistantConfigUpdate(mainCompactWindow = 0)).jsonObject
+        assertEquals(setOf("main_compact_window"), zeroReset.keys)
+        assertEquals(0, zeroReset.getValue("main_compact_window").jsonPrimitive.int)
+        assertEquals("""{"main_compact_window":0}""", JsonCodec.encodeToString(AssistantConfigUpdate(mainCompactWindow = 0)))
+
+        val sparse = JsonCodec.encodeToJsonElement(
+            AssistantConfigUpdate(
+                idleAutoCompact = false,
+                agyIdleAutoCompactMinutes = 25,
+                idleReleaseMinutes = 30,
+            ),
+        ).jsonObject
+        assertEquals(setOf("idle_auto_compact", "agy_idle_auto_compact_minutes", "idle_release_minutes"), sparse.keys)
+        assertEquals(false, sparse.getValue("idle_auto_compact").jsonPrimitive.boolean)
+        assertEquals(25, sparse.getValue("agy_idle_auto_compact_minutes").jsonPrimitive.int)
+        assertEquals(30, sparse.getValue("idle_release_minutes").jsonPrimitive.int)
     }
 }
