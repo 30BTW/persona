@@ -661,7 +661,7 @@ assistant's `kb_history_*` tools control it. It is **off by default**.
 
 #### When it runs
 
-The driver runs in its own goroutine (`historyLoop`, never inside the knowledge base's loop), looks every minute (at once after `kb_history_resume`) and reads a source only when
+The driver runs in its own goroutine (`knowledge.Component.historyLoop` in `assistant/knowledge/kbhistory_service.go`, never inside the knowledge base's loop), looks every minute (at once after `kb_history_resume`) and reads a source only when
 **all** of these hold:
 
 1. the knowledge base is on, open and writable (not `read_only`), and the manager is connected and not a mesh member's standby;

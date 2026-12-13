@@ -1888,7 +1888,7 @@ Hub-inserted chat entries do not enter Claude's transcript (that would trigger a
   Instant phone-tool calls (`phone_reminders_create`, `phone_calendar_create_event`, etc.) are extracted from the "Tools N" row and rendered as result cards.
 - `mainFooter` adds a question-card queue (task interactions with task names) and dock above `InteractionPanel`; the input gains `@` and routing labels.
 - New components belong in the design system (`apple/Persona/DesignSystem`), using `AgentState.tone` colors and `Theme.Motion` animations.
-  No hardcoded values in pages (`CLAUDE.md`, "Design system (iOS)"). Logic lives in an `@Observable` `TasksStore` (dependencies from `Deps`, tests with `FakeHub`);
+  No hardcoded values in pages (`CLAUDE.md`, "Design system (iOS)"). Logic lives in an `@Observable` `TasksStore` (dependencies injected through its `init`, tests with `FakeHub`);
   chat-activity merging is a pure function covered by unit tests.
 - Screenshots: add mock plan, task, and activity data to the mock hub (`scripts/mock/mock_hub.py`). DEBUG argument `-openUnifiedStep <n>` stops at the corresponding prototype step;
   capture light and dark for each step and compare to the prototype.
