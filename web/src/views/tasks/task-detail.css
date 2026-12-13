@@ -1113,7 +1113,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 18px;
+  gap: 2px 6px;
 }
 .task-progress-head time {
   margin-left: auto;
@@ -1122,7 +1122,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
 }
-.task-progress-row p { margin: 5px 0; max-width: 80ch; text-wrap: pretty; }
+.task-progress-row p { margin: 0; max-width: 80ch; text-wrap: pretty; }
 .task-progress-row blockquote {
   border-left: 2px solid var(--line-strong);
   padding-left: 12px;

@@ -968,18 +968,18 @@
   width: var(--tasks-session-w, 480px);
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--line);
   background: var(--page);
 }
 
 .tasks-panes-session[data-full="true"] {
   flex: 1 1 0%;
   width: auto;
-  border-left: 0;
 }
 
-.tasks-panes:has(> .tasks-split-splitter) > .tasks-panes-session {
-  border-left: 0;
+/* The splitter alone paints the seam. Keep its 1px rule on a whole pixel at any text scale. */
+.tasks-panes:has(.task-detail-tabs) > .tasks-split-splitter {
+  width: 7px;
+  margin-inline: -3px;
 }
 
 /* "Task name ›" above the session's title while the detail is folded. */

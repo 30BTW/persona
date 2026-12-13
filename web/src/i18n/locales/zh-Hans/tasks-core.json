@@ -1,4 +1,6 @@
 {
+  "agent_unbind_prompt": "解除此 Agent 与任务的关联？",
+  "session_pane_close": "关闭会话分栏",
   "execution_agents": "执行 Agent",
   "sources_title": "交付物与来源",
   "attach": "关联",

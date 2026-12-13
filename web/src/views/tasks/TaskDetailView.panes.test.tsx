@@ -37,7 +37,7 @@ import { t } from "../../i18n";
 import { clearTaskCache, taskID, taskManagerID, type TaskDetailsResponse } from "../../features/tasks";
 import { settleRosterDefault } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
-import { applyCompleteSessions, refreshTodos } from "../../lib/store";
+import { applyCompleteSessions, patchAssistant, refreshTodos } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { TaskDetailView } from "./TaskDetailView";
 import {
@@ -119,7 +119,7 @@ async function render(over: Partial<TaskDetailsResponse["task"]>, { room = 1400,
     return Response.json({});
   }));
   if (todos.length) await act(async () => { await refreshTodos({ invalidate: true }); });
-  act(() => root.render(<Page room={room} narrow={narrow} />));
+  await act(async () => root.render(<Page room={room} narrow={narrow} />));
   await flush();
 }
 
@@ -137,7 +137,38 @@ const twoAgents = {
 
 describe("the session pane", () => {
   beforeEach(() => {
-    applyCompleteSessions([session("s1", "working"), session("s2", "needs_you")]);
+    applyCompleteSessions([session("s1", "working"), session("s2", "needs_you")], [], {
+      assistant: { manager: "assistant", machine_id: "m1", conversations: [], task_detail_tabs: false },
+    });
+  });
+
+  it.each([true, false])("closes the tabbed conversation without unlinking (with Agent: %s)", async (active) => {
+    patchAssistant({ task_detail_tabs: true });
+    await render(active ? twoAgents : {});
+    const close = q("tasks-session-close")!;
+    expect(close.getAttribute("aria-label")).toBe(t("tasks-core.session_pane_close"));
+    expect(close.title).toBe(t("tasks-core.session_pane_close"));
+    await act(async () => close.click());
+    expect(q("tasks-session-pane")).toBeNull();
+    expect(detailPane().hidden).toBe(false);
+  });
+
+  it("only unlinks the selected Agent after confirmation", async () => {
+    patchAssistant({ task_detail_tabs: true });
+    await render(twoAgents);
+    const unlink = host.querySelector<HTMLButtonElement>(`[title="${t("tasks-core.agent_unbind")}"]`)!;
+    const deletes = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE");
+    await act(async () => unlink.click());
+    expect(deletes()).toHaveLength(0);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Session s1");
+    await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent === t("tasks-core.cancel"))!.click());
+    expect(deletes()).toHaveLength(0);
+    await act(async () => unlink.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="task-confirm-unlink"]')!.click());
+    await flush();
+    expect(deletes()).toHaveLength(1);
+    expect(String(deletes()[0][0])).toContain("/tasks/todo_p/agents/m1/s1");
   });
 
   it("shows the task's primary Agent beside the detail, with no Open button over the detail", async () => {
@@ -148,6 +179,7 @@ describe("the session pane", () => {
     expect(shownSession()).toBe("m1/s2");
     expect(q("task-open-active-agent")).toBeNull();
     expect(q("tasks-session-open-page")).not.toBeNull();
+    expect(q("tasks-session-close")).toBeNull();
     // both linked rows say Show here and the shown one is marked
     const rows = [...host.querySelectorAll<HTMLElement>('[data-testid="task-agent-row"]')];
     expect(rows.map((row) => row.querySelector('[data-testid="task-agent-show-here"]')?.textContent)).toEqual([t("tasks-core.agent_show_here"), t("tasks-core.agent_show_here")]);

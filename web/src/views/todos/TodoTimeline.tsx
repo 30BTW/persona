@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { parseCommentBlock } from "../../lib/comments";
 import { fetchTodoTimeline } from "../../lib/todo-timeline";
 import { onTodoReadsChanged } from "../../lib/todo-read-changes";
 import type { TodoRound, TodoTimelineEntry } from "../../lib/todo-view-wire";
 import { cx } from "../../ui/atoms";
+import { DisclosureButton } from "../../ui/Disclosure";
+import { useClamped } from "../../ui/use-clamped";
 import { Icon } from "../../ui/icons";
 import type { TodoTimelineProps } from "./TodoTimelineLazy";
 
@@ -119,30 +121,59 @@ function selectionComment(text: string) {
   return parsed?.comment?.body && parsed.text ? { body: parsed.comment.body, quote: parsed.text } : null;
 }
 
-function ProgressEntry({ entry, text, detail, agents, sessionTitle }: Pick<TodoTimelineProps, "agents" | "sessionTitle"> & {
-  entry: TodoTimelineEntry; text: string; detail?: string;
+function progressAction(entry: TodoTimelineEntry, original: boolean) {
+  const args = entry.line?.args;
+  if (original) return t("todo-timeline.action_original");
+  if (entry.type === "report") {
+    if (args?.kind === "done") return t("todo-timeline.action_done");
+    if (args?.kind === "blocked") return t("todo-timeline.action_blocked");
+    if (args?.kind === "question") return t("todo-timeline.action_ask");
+  }
+  if (entry.type === "review" && args?.verdict === "accepted") return t("todo-timeline.action_accepted");
+  return t(`todo-timeline.action_${entry.type}`);
+}
+
+function ProgressEntry({ entry, text, detail, agents, sessionTitle, original }: Pick<TodoTimelineProps, "agents" | "sessionTitle"> & {
+  entry: TodoTimelineEntry; text: string; detail?: string; original: boolean;
 }) {
-  const run = entry.actor.run ?? entry.run;
-  const linked = run && agents?.find(agent => agent.machine_id === run.machine_id && agent.session_id === run.session_id);
-  const name = run?.title?.trim() || entry.run?.title?.trim() || (run && sessionTitle?.(run.machine_id, run.session_id)?.trim()) ||
-    linked?.title?.trim() || entry.line?.args?.run;
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const { ref, cut } = useClamped<HTMLDivElement>(open);
+  const run = entry.actor.run?.session_id ? entry.actor.run : entry.run ?? entry.actor.run;
+  // Supervision reports can have a run actor without a run reference. Never guess between Agents.
+  const matches = run?.session_id
+    ? agents?.filter(a => a.session_id === run.session_id && (!run.machine_id || a.machine_id === run.machine_id))
+    : agents;
+  const linked = matches?.length === 1 ? matches[0] : undefined;
+  const session = linked ?? run;
   const runLine = !entry.text && RUN_LINES.has(entry.line?.key ?? entry.type);
-  const actor = entry.actor.kind === "run" || runLine ? name || t("todo-timeline.agent") : actorText(entry);
+  const isAgent = entry.actor.kind === "run" || runLine;
+  const name = isAgent && (entry.actor.run?.title?.trim() || entry.run?.title?.trim() ||
+    (session && sessionTitle?.(session.machine_id, session.session_id)?.trim()) || linked?.title?.trim() || entry.line?.args?.run);
+  const actor = isAgent ? name || t("todo-timeline.agent") : actorText(entry);
   const comment = selectionComment(text);
-  const action = runLine ? t(`todo-timeline.action_${entry.line?.key ?? entry.type}`) :
-    entry.type === "run" && !comment && !detail && text.length <= 32 && !text.includes("\n") ? text : null;
+  const inline = entry.type === "run" && !!entry.text && !comment && !detail && text.length <= 32 && !text.includes("\n");
+  const action = inline ? text : progressAction(entry, original);
+  const actionOnly = inline || runLine || (!entry.text && (entry.type === "report" || entry.type === "run"));
+  const body = actionOnly ? null : comment?.body ?? text;
   return (
     <li data-testid="todo-timeline-entry" data-entry-type={entry.type} className="task-progress-row">
       <span className="task-progress-dot" data-tone={entryIcon(entry)} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="task-progress-head">
           <strong data-testid="todo-timeline-actor">{actor}</strong>
-          {action && <span className="text-ink-2">{action}</span>}
+          <span aria-hidden>·</span>
+          <span className="text-ink-2">{action}</span>
           <time dateTime={entry.at} title={formattedTime(entry.at, true)}>{formattedTime(entry.at)}</time>
         </div>
-        {!action && <p>{comment?.body ?? text}</p>}
-        {comment && <blockquote>{comment.quote}</blockquote>}
-        {detail && <div className="mt-1 whitespace-pre-wrap text-meta text-ink-2">{detail}</div>}
+        {(body || detail || comment) && (
+          <div id={bodyId} ref={ref} className={open ? undefined : "max-h-[5lh] overflow-hidden"}>
+            {body && <p>{body}</p>}
+            {comment && <blockquote>{comment.quote}</blockquote>}
+            {detail && <div className="mt-1 whitespace-pre-wrap text-meta text-ink-2">{detail}</div>}
+          </div>
+        )}
+        {cut && <DisclosureButton kind="full" open={open} controls={bodyId} onToggle={() => setOpen(v => !v)} />}
       </div>
     </li>
   );
@@ -192,6 +223,7 @@ export function TodoTimelineSection({ todoId, manager, updatedAt, onProgress, ag
 
   const entries = useMemo(() => state.kind === "ok" ? state.rounds.flatMap(roundEntries) : [], [state]);
   const vertical = !!onProgress;
+  const original = vertical && state.kind === "ok" ? state.rounds.find(r => r.kind === "start")?.header : undefined;
   const latest = vertical ? entries.at(-1) : undefined;
   const latestText = latest ? entryText(latest) : "";
   useEffect(() => {
@@ -242,7 +274,7 @@ export function TodoTimelineSection({ todoId, manager, updatedAt, onProgress, ag
             const text = entryText(entry);
             const actor = shownActor(entry);
             const detail = [entry.question, entry.reason, entry.line?.args?.error].find((value) => value && value !== text);
-            if (vertical) return <ProgressEntry key={entry.id} entry={entry} text={text} detail={detail} agents={agents} sessionTitle={sessionTitle} />;
+            if (vertical) return <ProgressEntry key={entry.id} original={entry === original && entry.type === "instruction"} entry={entry} text={text} detail={detail} agents={agents} sessionTitle={sessionTitle} />;
             return (
               <li
                 key={entry.id}

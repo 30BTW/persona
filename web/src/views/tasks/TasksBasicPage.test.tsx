@@ -1298,6 +1298,7 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect(host.querySelector("[data-agent-communication-scopes]")).toBeNull();
     expect(byId("task-timeline-section")).toBeNull();
     expect(host.querySelector(".task-hint")).not.toBeNull();
+    expect(byId("task-notes-display")?.lastElementChild).toBe(byId("task-notes-toggle"));
     act(() => byId("task-notes-toggle")!.click());
     act(() => tab("progress").click());
     expect(byId("task-notes-toggle")?.getAttribute("aria-expanded")).toBe("true");

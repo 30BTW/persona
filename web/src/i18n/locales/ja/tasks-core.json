@@ -1,4 +1,6 @@
 {
+  "agent_unbind_prompt": "このタスクとエージェントの連携を解除しますか？",
+  "session_pane_close": "会話パネルを閉じる",
   "execution_agents": "担当エージェント",
   "sources_title": "成果物と情報源",
   "attach": "関連付け",

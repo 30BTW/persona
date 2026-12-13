@@ -1529,6 +1529,17 @@ export function TaskDetailView({
     return items;
   }, [tabbed, tools, taskTerminal, detail?.decisions, detailPlacement.moreHeader, canWrite, task, canHandOffInHeader, busyAction, runDoneCheck, toggleQuiet, reload]);
 
+  const [unlinkRef, setUnlinkRef] = useState<string>();
+  useEffect(() => setUnlinkRef(undefined), [paneTaskKey, tabbed]);
+  const unlinkAgent = canWrite && tabbed && unlinkRef ? task?.agents?.find(a => agentRefOf(a) === unlinkRef) : undefined;
+  const unlink = (ag: TodoAgent) => runAction(`ub:${agentRefOf(ag)}`, async () => {
+    await unbindTaskAgent(task!.id, ag.machine_id, ag.session_id, targetManager);
+    setUnlinkRef(undefined);
+    toast(t("tasks-core.agent_unlinked"), "ok");
+    onMutated?.();
+    reload();
+  });
+
   const renderLinkedAgentRow = (
     ag: TodoAgent,
     { active, pillTone, pillLabel }: { active: boolean; pillTone: LinkedAgentTone; pillLabel: string },
@@ -1598,14 +1609,7 @@ export function TaskDetailView({
             size="sm"
             title={tabbed ? t("tasks-core.agent_unbind") : undefined}
             busy={busyAction === `ub:${ag.machine_id}/${ag.session_id}`}
-            onClick={() =>
-              void runAction(`ub:${ag.machine_id}/${ag.session_id}`, async () => {
-                await unbindTaskAgent(task!.id, ag.machine_id, ag.session_id, targetManager);
-                toast(t("tasks-core.agent_unlinked"), "ok");
-                onMutated?.();
-                reload();
-              })
-            }
+            onClick={() => tabbed ? setUnlinkRef(agentRefOf(ag)) : void unlink(ag)}
           >
             {tabbed ? <><Icon name="x" size={13} /><span className="sr-only">{t("tasks-core.agent_unbind")}</span></> : t("tasks-core.agent_unbind")}
           </Button>
@@ -1690,6 +1694,7 @@ export function TaskDetailView({
         detail={detailNode}
         session={
           <TaskSessionPane
+            tabbed={tabbed}
             panes={panes}
             task={task ? { id: task.id, title: task.title, manager: task.manager || targetManager } : undefined}
             agent={paneAgent}
@@ -3461,7 +3466,6 @@ export function TaskDetailView({
                 <div className="tasks-core-section-heading">
                   <span className="inline-flex items-center gap-2">
                     <span>{t("tasks-core.section_notes")}</span>
-                    {tabbed && notesToggle}
                     {(savingNotes || notesSaved) && (
                       <span
                         data-testid="task-notes-status"
@@ -3560,7 +3564,7 @@ export function TaskDetailView({
                         <div className="task-detail-notes-fade" aria-hidden="true" />
                       )}
                     </div>
-                    {!tabbed && notesToggle}
+                    {notesToggle}
                   </div>
                 ) : canWrite ? (
                   // ui-placement-ok: empty-state click-to-edit trigger for task notes
@@ -3685,6 +3689,21 @@ export function TaskDetailView({
             )}
           />
         </div>
+
+        {unlinkAgent && (
+          <Dialog open onClose={() => setUnlinkRef(undefined)} title={t("tasks-core.agent_unbind_prompt")}
+            footer={<div className="flex justify-end gap-2">
+              {/* ui-placement-ok: dismiss the unlink confirmation */}
+              <Button tone="secondary" onClick={() => setUnlinkRef(undefined)}>{t("tasks-core.cancel")}</Button>
+              {/* ui-placement-ok: confirm unlinking this task's Agent */}
+              <Button tone="danger" testId="task-confirm-unlink" busy={busyAction === `ub:${unlinkRef}`}
+                onClick={() => void unlink(unlinkAgent)}>{t("tasks-core.agent_unbind")}</Button>
+            </div>}>
+            <p className="text-meta text-ink-2 [overflow-wrap:anywhere]">
+              {unlinkAgent.title?.trim() || agentLookup(unlinkAgent.machine_id, unlinkAgent.session_id)?.title || t("todo-timeline.agent")}
+            </p>
+          </Dialog>
+        )}
 
         {/* Confirmation Dialog for permanent deletion (never window.confirm) */}
         <Dialog

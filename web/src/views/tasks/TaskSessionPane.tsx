@@ -36,6 +36,7 @@ export function toggleTaskDetail(panes: TaskPaneLayout): void {
 }
 
 export interface TaskSessionPaneProps {
+  tabbed: boolean;
   panes: TaskPaneLayout;
   /** The task, once read; undefined while its detail loads. */
   task?: { id: string; title: string; manager?: string };
@@ -92,7 +93,7 @@ export function TaskPanes({ panes, detailId, sessionId, detail, session }: { pan
   );
 }
 
-export function TaskSessionPane({ panes, task, agent, detailId, railCollapsed, onToggleRail, onHandOver, onOpenTask }: TaskSessionPaneProps) {
+export function TaskSessionPane({ tabbed, panes, task, agent, detailId, railCollapsed, onToggleRail, onHandOver, onOpenTask }: TaskSessionPaneProps) {
   const detailFolded = !panes.detail;
   const lead = (
     <>
@@ -115,6 +116,12 @@ export function TaskSessionPane({ panes, task, agent, detailId, railCollapsed, o
     </button>
   ) : undefined;
 
+  const close = tabbed && (
+    // ui-placement-ok: folds the task conversation without unlinking its Agent
+    <IconButton icon="x" size={32} iconSize={18} label={t("tasks-core.session_pane_close")}
+      testId="tasks-session-close" onClick={() => setTaskSessionFolded(true)} />
+  );
+
   if (agent) {
     const page = { name: "session" as const, mid: agent.machine_id, sid: agent.session_id };
     return (
@@ -129,8 +136,11 @@ export function TaskSessionPane({ panes, task, agent, detailId, railCollapsed, o
             lead,
             eyebrow,
             openPage: (
-              // ui-placement-ok: opens the session shown in the Tasks page's session pane as its own page
-              <IconButton icon="arrowUpRight" label={t("sidepanel.open_agent_page")} testId="tasks-session-open-page" onClick={() => openFromPage(page)} />
+              <>
+                {/* ui-placement-ok: opens the session shown in the Tasks page's session pane as its own page */}
+                <IconButton icon="arrowUpRight" label={t("sidepanel.open_agent_page")} testId="tasks-session-open-page" onClick={() => openFromPage(page)} />
+                {close}
+              </>
             ),
             items: [],
           }}
@@ -148,6 +158,7 @@ export function TaskSessionPane({ panes, task, agent, detailId, railCollapsed, o
           {eyebrow}
           <h2 className="truncate text-meta font-medium text-ink">{t("tasks-core.session_pane_label")}</h2>
         </div>
+        {close}
       </header>
       {task ? <NoAgentBody task={task} onHandOver={onHandOver} onOpenTask={onOpenTask} /> : <div className="flex flex-1 items-center justify-center p-6"><Loading /></div>}
     </div>

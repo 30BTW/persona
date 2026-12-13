@@ -1,4 +1,6 @@
 {
+  "agent_unbind_prompt": "Unlink this Agent from the task?",
+  "session_pane_close": "Close conversation pane",
   "execution_agents": "Agents working on this task",
   "sources_title": "Deliverables and sources",
   "attach": "Link",
