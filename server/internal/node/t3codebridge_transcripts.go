@@ -31,6 +31,16 @@ import (
 // the Claude sessions of its earlier Claude provider threads, newest first (earlier_transcripts, runtimetranscript.go),
 // which the node takes as the row's aliases.
 //
+// A T3 thread on a Codex provider runs Codex through its app-server: its conversation is a Codex thread with a rollout
+// on this machine, which the node finds on its own and listed again beside the thread as Codex history, read-only and
+// not running, archived on its own once it idled out. The state database names that thread as well (the codex driver's
+// nativeThreadRef.nativeId), and a thread's row whose latest provider thread is Codex's names it (runtime.sessions'
+// codex_thread, runtimecodex.go), as Paseo's rows do (#4495, #31322): the node lists the conversation once, as the
+// thread, and the Codex thread's own sub-Agents hang off it. Its content, sending and Resume stay the bridge's, through
+// T3 Code's timeline and t3 thread send: nothing about the thread moves to the rollout. The history row only ever
+// offered reading, so nothing was sent to its id that would need to go to the thread now. Only the latest Codex thread
+// is named: one of an earlier Codex provider thread, replaced since, stays a history row.
+//
 // The database is read again only when a thread's latest run or status changed since the last read: a thread's provider
 // thread changes only as a run starts (its provider may change with it), and its native session is known once that run
 // is under way.
@@ -41,6 +51,9 @@ const t3codeStateDB = "statev2.sqlite"
 // t3codeClaudeDriver is T3 Code's driver of Claude Code: its provider instances of Claude, default and custom, run it.
 const t3codeClaudeDriver = "claudeAgent"
 
+// t3codeCodexDriver is T3 Code's driver of Codex: its provider instances of Codex, default and custom, run it.
+const t3codeCodexDriver = "codex"
+
 // t3codeClaudeQuery is every provider thread of the app threads, latest first within each: its driver, the native
 // session it runs and the last run it ran.
 const t3codeClaudeQuery = `SELECT thread_id AS threadId, driver, ` +
@@ -49,11 +62,12 @@ const t3codeClaudeQuery = `SELECT thread_id AS threadId, driver, ` +
 	`FROM orchestration_v2_projection_provider_threads WHERE thread_id IS NOT NULL ` +
 	`ORDER BY thread_id, COALESCE(last_run_ordinal, 0) DESC`
 
-// t3codeClaude is the Claude conversation of a thread: the session it runs (its latest provider thread's), and the
-// sessions of its earlier Claude provider threads, newest first.
+// t3codeClaude is the native conversation of a thread, from its latest provider thread: on Claude, the session it runs
+// and the sessions of its earlier Claude provider threads, newest first; on Codex, the Codex thread it runs (codex).
 type t3codeClaude struct {
 	session string
 	earlier []string
+	codex   string
 }
 
 // t3codeClaudeRead is what the bridge read from the state database last: thread → its Claude conversation, the latest
@@ -97,9 +111,10 @@ func (b *t3codeBridge) claudeSessions(ctx context.Context, threads []t3codeThrea
 	return m
 }
 
-// t3codeClaudeSessions reads the Claude conversation of each app thread from T3 Code's state database db: for the
+// t3codeClaudeSessions reads the native conversation of each app thread from T3 Code's state database db: for the
 // threads whose latest provider thread is Claude's and names a session Claude uses, that session, and the sessions of
-// their earlier Claude provider threads, newest first (each once, never the session it runs now).
+// their earlier Claude provider threads, newest first (each once, never the session it runs now); for those whose latest
+// provider thread is Codex's and names a Codex thread, that thread.
 func t3codeClaudeSessions(ctx context.Context, db string) (map[string]t3codeClaude, error) {
 	if _, err := os.Stat(db); err != nil {
 		return nil, err
@@ -124,6 +139,8 @@ func t3codeClaudeSessions(ctx context.Context, db string) (map[string]t3codeClau
 			runs = r.Driver == t3codeClaudeDriver && validID(r.NativeID)
 			if runs {
 				out[r.ThreadID] = t3codeClaude{session: r.NativeID}
+			} else if r.Driver == t3codeCodexDriver && rolloutUUID(r.NativeID) {
+				out[r.ThreadID] = t3codeClaude{codex: r.NativeID}
 			}
 			continue
 		}

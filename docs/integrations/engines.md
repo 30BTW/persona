@@ -584,6 +584,14 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   of its earlier ones too, newest first (`earlier_transcripts`, [runtimes.md](runtimes.md)), so the node lists none of them as a session
   not running beside the thread and the manager shows no archive record under them (#26214). A thread whose latest provider thread is not
   Claude's still names none, earlier ones included.
+- **A thread's Codex conversation** (`node/t3codebridge_transcripts.go`, #31322): a thread on a Codex provider runs Codex through T3
+  Code's own app-server, so its conversation is also a Codex rollout on this computer, which the node used to list a second time as
+  Codex history (read-only, not running) and archived on its own once it idled out. The same state database names that Codex thread
+  (the `codex` driver's native thread), and a thread whose latest provider thread is Codex's names it on its row (`codex_thread`, as
+  Paseo's rows do, [runtimes.md](runtimes.md)): the thread is listed once and the Codex thread's own sub-Agents hang off it. Its
+  content, sending and Resume stay the bridge's (`/mcp` and `t3 thread send`); the history row only ever offered reading, so nothing
+  sent to its id is redirected. Only the latest Codex thread is named: one of an earlier, replaced Codex provider thread is still listed as
+  history. Archive records the history rows got before this stay in Archived.
 - **T3 Code's sender note** (`transcript/t3code.go`): in front of a message an agent or a tool sent rather than a person typed,
   T3 Code writes a line for the model and a blank line (`[T3 Code: this message came through T3 Code's tools, not from the user
   typing in this chat.]`, or that another thread's agent or a scheduled task sent it). Every message the node sends with

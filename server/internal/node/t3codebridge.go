@@ -61,7 +61,8 @@ import (
 //     running turn is interrupted without stop, a held queue is taken out and sent again in order (t3codebridge_queue.go).
 //   - A thread on a Claude provider runs Claude Code through its SDK, so its conversation is a Claude transcript on this
 //     machine: its row names that transcript, read from the server's state database beside its state, so the thread is
-//     listed once and a message to the transcript goes to the thread (t3codebridge_transcripts.go).
+//     listed once and a message to the transcript goes to the thread (t3codebridge_transcripts.go). A thread on a Codex
+//     provider names its Codex thread the same way (codex_thread), so it is not listed again as Codex history.
 //
 // What T3 Code does not let the bridge do stays in T3 Code: approvals (its MCP tools cannot answer one), rewinds,
 // worktree management and changing a running thread's mode or effort.
@@ -410,7 +411,7 @@ type t3codeBridge struct {
 	// settings is the server's settings file, where T3 Code keeps its default model for all projects
 	// (t3codeAllProjectsDefault); "" when not known.
 	settings string
-	// stateDB is the server's state database, where T3 Code keeps the Claude session each thread runs
+	// stateDB is the server's state database, where T3 Code keeps the Claude session or Codex thread each thread runs
 	// (t3codeClaudeSessions); "" when not known. claude is what was read from it, used by refresh only.
 	stateDB string
 	claude  t3codeClaudeRead
@@ -575,6 +576,8 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 			if len(c.earlier) > 0 { // …and was the earlier ones' before (#26214)
 				row["earlier_transcripts"] = c.earlier
 			}
+		} else if c.codex != "" { // …or that Codex thread (runtimecodex.go)
+			row["codex_thread"] = c.codex
 		}
 		if q := b.queues[th.ThreadID].texts; len(q) > 0 { // T3 Code's queue: messages that wait for a turn (t3codebridge_queue.go)
 			row["queued"] = q

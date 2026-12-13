@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -156,9 +157,98 @@ func TestT3CodeClaudeThreadIsListedOnceAndTakesWhatIsSentToItsTranscript(t *test
 	}
 }
 
+// A T3 thread on Codex is listed once: the Codex thread it runs, whose rollout the node finds on this machine, is not
+// listed again beside it as Codex history (read-only, not running): the row names it (codex_thread). The Codex thread's
+// own sub-Agents hang off the T3 thread's row, its content stays T3 Code's, and a message to the thread still goes to
+// the thread. A Codex thread no T3 thread runs is still listed as history, and so is one of a thread on Claude.
+func TestT3CodeCodexThreadIsListedOnce(t *testing.T) {
+	const (
+		codexThread = "019ae000-0000-7000-8000-0000000000c1" // the Codex thread thr-2 runs
+		codexSub    = "019ae000-0000-7000-8000-0000000000c2" // a sub-Agent it spawned
+		earlier     = "019ae000-0000-7000-8000-0000000000c3" // the Codex thread thr-1 ran before it moved to Claude
+		outside     = "019ae000-0000-7000-8000-0000000000c4" // a Codex thread run in a terminal, no thread's
+	)
+	sqlite3WithJSON(t)
+	f := newFakeT3Code(t)
+	f.threads = []map[string]any{
+		{"threadId": "thr-1", "projectId": "proj-1", "title": "Tidy the build", "status": "completed",
+			"providerInstanceId": "claudeAgent", "model": "claude-opus-5-5", "runtimeMode": "full-access",
+			"interactionMode": "default", "latestRunId": "run:thread:thr-1:ordinal:2", "itemCount": 5,
+			"updatedAt": "2026-12-04T10:00:00.000Z"},
+		{"threadId": "thr-2", "projectId": "proj-2", "title": "Docs", "status": "completed",
+			"providerInstanceId": "codex", "model": "gpt-5", "runtimeMode": "approval-required",
+			"interactionMode": "default", "latestRunId": "run:thread:thr-2:ordinal:1", "itemCount": 2,
+			"updatedAt": "2026-12-04T09:00:00.000Z"},
+	}
+	useFakeT3Code(t, f)
+	db := t3codeStateDBIn(t, filepath.Join(os.Getenv("T3CODE_HOME"), "userdata"))
+	t3codeProviderThread(t, db, "thr-1", "codex", "codex", earlier, 1, 1)
+	t3codeProviderThread(t, db, "thr-1", "claudeAgent", "claudeAgent", sdkSession, 2, 2)
+	t3codeProviderThread(t, db, "thr-2", "codex", "codex", codexThread, 1, 1)
+	n, _ := runtimeNode(t)
+	t3code := map[string]any{"originator": "T3 Code", "source": "vscode", "cwd": "/code/docs"}
+	codexRollouts(t, n, map[string]map[string]any{
+		codexThread: t3code,
+		codexSub:    spawnedBy(codexThread, codexThread),
+		earlier:     t3code,
+		outside:     {"originator": "codex-tui", "cwd": "/w/else"},
+	})
+	t3codeTranscript(t, n, sdkSession, "The build is tidy.")
+	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
+
+	// The Codex rows of the list by their thread.
+	threads := func(got map[string]proto.Session) map[string]proto.Session {
+		out := map[string]proto.Session{}
+		for _, s := range got {
+			if s.SourceThreadID != "" {
+				out[s.SourceThreadID] = s
+			}
+		}
+		return out
+	}
+	waitFor(t, "thr-2 listed and its sub-Agent under it", func() bool {
+		return threads(listed(t, n))[codexSub].ParentSessionID == "t3code-thr-2"
+	})
+	got := listed(t, n)
+	codex := threads(got)
+	if s := got["t3code-thr-2"]; s.Title != "Docs" || s.Host != proto.EngineT3Code || s.Agent != "codex" || s.SourceKind != proto.SourceRuntime {
+		t.Fatalf("thr-2 = %+v", s)
+	}
+	if s, twice := codex[codexThread]; twice {
+		t.Fatalf("the thread's Codex thread is listed beside it: %s %s %s", s.SessionID, s.SourceKind, s.Status)
+	}
+	if s := codex[codexSub]; !s.IsSubagent || s.RootSessionID != "t3code-thr-2" {
+		t.Errorf("the Codex thread's sub-Agent: parent %q root %q", s.ParentSessionID, s.RootSessionID)
+	}
+	for _, id := range []string{earlier, outside} {
+		if s := codex[id]; s.SourceKind != "codex_history" {
+			t.Errorf("Codex thread %s no T3 thread runs now is not listed as history: %+v", id, s)
+		}
+	}
+
+	raw, err := nodeCall(t, n, "session.items", map[string]any{"session_id": "t3code-thr-2", "limit": 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "t3code:thr-2") {
+		t.Fatalf("thr-2's content is not T3 Code's: %s", raw)
+	}
+	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": "t3code-thr-2", "text": "carry on", "client_msg_id": "m-1"}); err != nil {
+		t.Fatalf("a message to the thread: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sends) != 1 || f.sends[0] != "thr-2 carry on" || len(f.starts) != 0 {
+		t.Fatalf("sends = %q starts = %q", f.sends, f.starts)
+	}
+}
+
 // The bridge reads which Claude session each thread runs from T3 Code's state database: the latest provider thread of
 // each, when it is Claude's (a Claude instance of any name) and knows its session, and the sessions of its earlier Claude
-// provider threads, newest first (#26214). It reads the database again only when a thread's latest run or status
+// provider threads, newest first (#26214); when it is Codex's and names a Codex thread, that thread. It reads the database again only when a thread's latest run or status
 // changes; one it cannot read names none, said once in the log.
 func TestT3CodeClaudeSessionsFromTheStateDatabase(t *testing.T) {
 	const a, b, d, e, s = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002",
@@ -173,6 +263,9 @@ func TestT3CodeClaudeSessionsFromTheStateDatabase(t *testing.T) {
 	t3codeProviderThread(t, db, "thr-4", "claudeAgent", "claudeAgent", "", 1, 1) // its first run: no session yet
 	t3codeProviderThread(t, db, "thr-5", "claudeAgent", "work", e, 1, 1)         // a Claude instance of the user's own
 	t3codeProviderThread(t, db, "thr-6", "claudeAgent", "claudeAgent", "not a session id", 1, 1)
+	t3codeProviderThread(t, db, "thr-8", "codex", "work-codex", "019ae000-0000-7000-8000-000000000008", 1, 1) // a Codex instance of the user's own
+	t3codeProviderThread(t, db, "thr-9", "codex", "codex", "", 1, 1)                                          // its first run: no thread yet
+	t3codeProviderThread(t, db, "thr-10", "codex", "codex", "not a thread id", 1, 1)
 	// thr-7 ran three Claude sessions (its first run rolled back, later a Codex run between them, one of them twice):
 	// the latest is its conversation, the others earlier, newest first, each once.
 	const x, y, z = "0a000000-0000-4000-8000-00000000000a", "0b000000-0000-4000-8000-00000000000b", "0c000000-0000-4000-8000-00000000000c"
@@ -193,6 +286,9 @@ func TestT3CodeClaudeSessionsFromTheStateDatabase(t *testing.T) {
 		{ThreadID: "thr-5", ProviderInstanceID: "work", LatestRunID: "r1", Status: "completed"},
 		{ThreadID: "thr-6", ProviderInstanceID: "claudeAgent", LatestRunID: "r1", Status: "completed"},
 		{ThreadID: "thr-7", ProviderInstanceID: "claudeAgent", LatestRunID: "r8", Status: "completed"},
+		{ThreadID: "thr-8", ProviderInstanceID: "work-codex", LatestRunID: "r1", Status: "completed"},
+		{ThreadID: "thr-9", ProviderInstanceID: "codex", LatestRunID: "r1", Status: "starting"},
+		{ThreadID: "thr-10", ProviderInstanceID: "codex", LatestRunID: "r1", Status: "completed"},
 	}
 	ctx := context.Background()
 	want := func(step string, got map[string]t3codeClaude, w map[string]t3codeClaude) {
@@ -202,18 +298,25 @@ func TestT3CodeClaudeSessionsFromTheStateDatabase(t *testing.T) {
 		}
 	}
 	thr7 := t3codeClaude{session: z, earlier: []string{x, y}}
-	want("first read", br.claudeSessions(ctx, threads), map[string]t3codeClaude{"thr-1": {session: a}, "thr-5": {session: e}, "thr-7": thr7})
+	// The Codex threads: thr-2's, thr-3's latest (it moved from Claude), thr-8's.
+	codex := map[string]t3codeClaude{"thr-2": {codex: "019ae000-0000-7000-8000-000000000002"},
+		"thr-3": {codex: "019ae000-0000-7000-8000-000000000003"}, "thr-8": {codex: "019ae000-0000-7000-8000-000000000008"}}
+	with := func(m map[string]t3codeClaude) map[string]t3codeClaude {
+		maps.Copy(m, codex)
+		return m
+	}
+	want("first read", br.claudeSessions(ctx, threads), with(map[string]t3codeClaude{"thr-1": {session: a}, "thr-5": {session: e}, "thr-7": thr7}))
 
 	// A new run of thr-1 on a new Claude session, and thr-4's session known: not read again while the list is the same…
 	t3codeProviderThread(t, db, "thr-1", "claudeAgent", "claudeAgent", b, 3, 3)
 	sqliteWrite(t, db, `UPDATE orchestration_v2_projection_provider_threads SET payload_json =
   json_set(payload_json, '$.nativeThreadRef.nativeId', '`+d+`') WHERE thread_id = 'thr-4';`)
-	want("the same list", br.claudeSessions(ctx, threads), map[string]t3codeClaude{"thr-1": {session: a}, "thr-5": {session: e}, "thr-7": thr7})
+	want("the same list", br.claudeSessions(ctx, threads), with(map[string]t3codeClaude{"thr-1": {session: a}, "thr-5": {session: e}, "thr-7": thr7}))
 	// …and read again once it says so: thr-1's latest run (its earlier session now named), thr-4's status.
 	threads[0].LatestRunID, threads[0].Status = "r3", "running"
 	threads[3].Status = "running"
-	want("a new run", br.claudeSessions(ctx, threads), map[string]t3codeClaude{"thr-1": {session: b, earlier: []string{a}},
-		"thr-4": {session: d}, "thr-5": {session: e}, "thr-7": thr7})
+	want("a new run", br.claudeSessions(ctx, threads), with(map[string]t3codeClaude{"thr-1": {session: b, earlier: []string{a}},
+		"thr-4": {session: d}, "thr-5": {session: e}, "thr-7": thr7}))
 
 	// No thread listed: nothing read, none named.
 	if got := br.claudeSessions(ctx, nil); got != nil {
