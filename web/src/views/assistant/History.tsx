@@ -33,7 +33,7 @@ import { t } from "../../i18n";
 import { ASSISTANT_SEARCH_FEATURE, markParts, mergeSearch, useAssistantSearch, type AssistantSearchHit } from "../../lib/assistant-search";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { saveRecentTaskChats } from "../../lib/recent-task-chats";
-import { RECENT_COUNTS, setRecentCount, useRecentCount } from "../../lib/sidebar-recent";
+import { useRecentChatsSetting } from "../display-placement-edits";
 import { composing } from "../../lib/send-history";
 import { useConversationArrange } from "../../lib/use-conversation-arrange";
 import { holdArrangeDown, preloadHoldArrange } from "./hold-arrange-trigger";
@@ -265,9 +265,9 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
 
   const loading = fetched === null && !error;
   const options = useMenu();
-  const recentCount = useRecentCount();
+  const recent = useRecentChatsSetting();
   // The sidebar's Recent, from here (#8324): "Show scheduled task chats" (the hub's, for all devices; only from a hub
-  // that has it) and how many it lists (this browser's), the same settings as Settings has.
+  // that has it) and how many it lists, the same settings as Settings has.
   const recentTaskChats = assistant?.recent_task_chats;
   const optionItems: MenuItem[] = [
     ...(conversationOrder?.length ? [{ key: "order-reset", label: t("conversation-order.order_reset"), icon: "clock" as const, onSelect: reset }] : []),
@@ -279,8 +279,8 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
         }]
       : []),
     {
-      key: "count", label: t("ui-look.recent_chats"), hint: String(recentCount), onSelect: () => {},
-      children: RECENT_COUNTS.map((n) => ({ key: `count-${n}`, label: String(n), radio: true, checked: n === recentCount, onSelect: () => setRecentCount(n) })),
+      key: "count", label: t("ui-look.recent_chats"), hint: recent.label(recent.count), onSelect: () => {},
+      children: recent.options.map((value) => ({ key: `count-${value}`, label: recent.label(value), radio: true, checked: value === recent.count, onSelect: () => recent.save(value) })),
     },
   ];
 

@@ -76,6 +76,45 @@ afterEach(() => {
 });
 
 describe("layout workbench controller", () => {
+  it("clears only the legacy masks of saved public edits, including a Studio limit change", async () => {
+    const state = snapshot();
+    const conversations = "core/navigation.sidebar-conversations";
+    const machine = "core/navigation.conversation-row-machine";
+    const usage = "core/navigation.sidebar-usage";
+    const topics = "core/conversation.topics-bar";
+    const entries = [[conversations, machine], ["core/navigation.sidebar-footer", usage], ["core/conversation.chrome", topics]];
+    for (const [area, id] of entries) {
+      const bucket: UIPlacementBucket = {
+        region_id: uIPlacementRegionID(area), scope: regular,
+        entries: [{ id: uIPlacementID(id), binding: { hosts: ["web"] }, visibility: "hidden" }],
+      };
+      state.layout.baseline.push(bucket);
+      state.recommendation.baseline.push(bucket);
+    }
+    vi.mocked(client.usePublicUIPlacements).mockReturnValue(state);
+    const patch = vi.spyOn(client, "patchPublicUIPlacements").mockResolvedValue({ status: "saved", revision: uIPlacementRevision("next") });
+    localStorage.setItem("persona.sidebar-row-display", '{"machineBadge":false,"timestamp":false}');
+    localStorage.setItem("persona.sidebar-usage", "0");
+    localStorage.setItem("persona.conversation-topics-bar", "0");
+    localStorage.setItem("persona.sidebar-recent", "15");
+    act(() => root.render(<Harness />));
+    const show = (area: string, id: string) => {
+      const resolved = controller.layout.regionsById.get(area)!;
+      controller.edits.handleVisibilityChange(resolved.region, resolved.items.find((entry) => entry.item.id === id)!, "pinned");
+    };
+    patch.mockResolvedValueOnce({ status: "conflict", reason: "revision_conflict" });
+    await act(async () => show(conversations, machine));
+    expect(localStorage.getItem("persona.sidebar-row-display")).toContain("machineBadge");
+    for (const [area, id] of entries) await act(async () => show(area, id));
+    expect(localStorage.getItem("persona.sidebar-row-display")).toBe('{"timestamp":false}');
+    expect(localStorage.getItem("persona.sidebar-usage")).toBeNull();
+    expect(localStorage.getItem("persona.conversation-topics-bar")).toBeNull();
+    expect(localStorage.getItem("persona.sidebar-recent")).toBe("15");
+    await act(async () => controller.edits.handleLimitChange(controller.layout.regionsById.get(conversations)!.region, 8));
+    expect(localStorage.getItem("persona.sidebar-recent")).toBeNull();
+    localStorage.clear();
+  });
+
   it("shares selection across the canvas and inspector and dismisses the topmost control first", () => {
     const anchor = document.createElement("button");
     // Focusing a phone-only region switches previewViewport to compact WITHOUT silently mutating editingScope (#28869 Phase 12-4).

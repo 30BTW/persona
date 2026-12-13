@@ -1,7 +1,8 @@
 // Pure runtime projection for `core/conversation.chrome` (#28869 Phase 8-2).
 // Unadopted entries default to `pinned` (shown) so upgrades have zero unexpected UI change.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import { effectiveUIPlacements } from "../../lib/ui-placements-effective";
+import { webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
@@ -55,11 +56,7 @@ export function projectConversationChrome(
   formFactor: UIPlacementFormFactor,
 ): ProjectedConversationChrome {
   if (!placements) return DEFAULT_CONVERSATION_CHROME;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === CONVERSATION_CHROME_REGION);
+  const bucket = effectiveUIPlacements(placements, webUIPlacementScope(formFactor)).find((item) => item.region_id === CONVERSATION_CHROME_REGION);
   if (!bucket?.entries?.length) return DEFAULT_CONVERSATION_CHROME;
 
   const hidden = new Set<string>();

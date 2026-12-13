@@ -28,6 +28,7 @@ import {
 } from "../../../lib/sidebar-pages";
 import { connect, reset as resetStore } from "../../../lib/store";
 import { uIPlacementScope } from "../../../lib/ui-placements-wire";
+import { SidebarNavVisibilityGroup } from "../../settings/SidebarNavVisibility";
 import { createWorkbenchProjection, withNavigationPreferences } from "./projection";
 import { PreviewSidebar } from "./preview/PreviewSidebar";
 import { SidebarPagesEditor } from "./SidebarPagesEditor";
@@ -211,6 +212,29 @@ afterEach(async () => {
 });
 
 describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
+  it("shares omissions with Appearance, clears only matching browser keys and never changes the page arrangement", async () => {
+    const hub = await connectHub({ features: ["navigation_sidebar_visibility_v1"], initialOmitted: ["inbox"] });
+    setNavPageHidden("inbox", true);
+    setNavPageHidden("knowledge", true);
+    setNavPageHidden("home", true);
+    await act(async () => root.render(<><SidebarNavVisibilityGroup /><EditorHarness /></>));
+    const page = (key: string) => host.querySelector<HTMLButtonElement>(`[data-nav-visibility="${key}"]`)!;
+    expect(page("settings").disabled).toBe(true);
+    expect(page("inbox").getAttribute("aria-checked")).toBe("false");
+    expect(page("kb").getAttribute("aria-checked")).toBe("true");
+    await act(async () => page("inbox").click());
+    expect(host.querySelector('[data-omitted-nav-page="inbox"]')).toBeNull();
+    await act(async () => page("kb").click());
+    expect(host.querySelector('[data-omitted-nav-page="kb"]')).not.toBeNull();
+    expect([...getHiddenNavPages()]).toEqual(["home"]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-restore-omitted-nav="kb"]')!.click());
+    expect(page("kb").getAttribute("aria-checked")).toBe("true");
+    expect(hub.patchCalls).toEqual([
+      { op: "restore_page", page: "inbox" }, { op: "omit_page", page: "kb" }, { op: "restore_page", page: "kb" },
+    ]);
+    expect(hub.putCalls).toHaveLength(0);
+  });
+
   it("aggregates browser-local hidden pages and row metadata masks and recovers them with zero server writes", async () => {
     const fetchSpy = vi.fn(() => Promise.resolve(Response.json({})));
     vi.stubGlobal("fetch", fetchSpy);
@@ -407,11 +431,12 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(host.querySelector('[data-testid="uil-nav-omission-error"]')?.textContent).toContain("Navigation conflict");
   });
 
-  it("synchronizes PreviewSidebar with shared omissions, local page masks, row metadata masks, and legacy Hub degradation", async () => {
+  it("ignores local page masks when synced while row metadata still falls back independently", async () => {
     const hub = await connectHub({
       features: ["navigation_sidebar_visibility_v1"],
       initialOmitted: ["inbox"],
     });
+    setNavPageHidden("inbox", true);
     setNavPageHidden("review-center", true);
     setSidebarRowDisplayOption("machineBadge", false);
 
@@ -430,7 +455,6 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(host.querySelector('[data-ui-placement="core/navigation.conversation-row-machine"]')).toBeNull();
     expect(host.querySelector('[data-testid="uil-preview-local-row-mask"]')).not.toBeNull();
 
-    // Expand Hidden entries tray in PreviewSidebar -> distinguishes synced vs local masks & supports locate/restore.
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-preview-hidden-nav-toggle="true"]')!.click();
     });
@@ -439,7 +463,7 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     const sharedRow = host.querySelector('[data-preview-hidden-nav="inbox"]')!;
     const localRow = host.querySelector('[data-preview-hidden-nav="review-center"]')!;
     expect(sharedRow.getAttribute("data-mask-source")).toBe("shared");
-    expect(localRow.getAttribute("data-mask-source")).toBe("local");
+    expect(localRow).toBeNull();
 
     // Clicking locate selects sidebar-pages with anchor=null so the editor highlights the hidden row.
     await act(async () => {
@@ -455,12 +479,8 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(hub.patchCalls).toEqual([{ op: "restore_page", page: "inbox" }]);
     expect(host.querySelector('[data-ui-placement="nav:inbox"]')).not.toBeNull();
 
-    // Direct restore on local-only hidden entry clears local mask immediately without PATCH.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-preview-restore-nav="review-center"]')!.click();
-    });
-    await flush();
-    expect(getHiddenNavPages().has("review-center")).toBe(false);
+    expect(getHiddenNavPages().has("inbox")).toBe(false);
+    expect(getHiddenNavPages().has("review-center")).toBe(true);
     expect(hub.patchCalls).toHaveLength(1);
 
     // With showHidden=true, locally masked row metadata appears ghosted with data-local-masked="true".
@@ -482,8 +502,8 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(host.querySelector('[data-testid="uil-preview-local-row-mask"]')).toBeNull();
 
     // Rail mode shows compact hidden indicator when an entry is hidden.
-    setNavPageHidden("kb", true);
     await act(async () => {
+      adoptSidebarOmitted(["kb"]);
       root.render(<PreviewHarness sidebarVariant="rail" />);
     });
     await flush();
@@ -507,7 +527,7 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
 
   it("renders natural localized copy in en, zh-Hans, and ja", async () => {
     await connectHub({ features: ["navigation_sidebar_visibility_v1"] });
-    setNavPageHidden("review-center", true);
+    setSidebarRowDisplayOption("machineBadge", false);
 
     for (const [lang, expectedLocal, expectedNote, expectedProtected] of [
       ["en", "This browser only", "Hiding an entry only removes it from the sidebar", "Always kept"],

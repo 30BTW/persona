@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { useConversationTopicsBarShown } from "../../lib/conversation-topics-bar";
+import { useTopicsBarSetting } from "../display-placement-edits";
 import { stateName } from "../../lib/state-labels";
 import { hue } from "../../lib/extension-ui-colors";
 import { useNavRailSide } from "../../lib/nav-rail-side";
@@ -245,7 +245,7 @@ export function SidebarIconPreviews(props: ChoiceProps<SidebarIconMode>) {
 const messageTicks = ["w-1.5", "w-2.5", "w-2", "w-1.5"];
 
 export function ConversationPreview() {
-  const topicsShown = useConversationTopicsBarShown();
+  const { shown: topicsShown } = useTopicsBarSetting();
   const side = useNavRailSide();
 
   return (

@@ -78,6 +78,7 @@ function FoldedTally() {
 describe("the sidebar's To-dos badge (#11085)", () => {
   it("retains the badge in the full catalog while the entry is omitted and restores it without a reload", async () => {
     seed(todos);
+    Object.assign(getState(), { conn: "online", features: ["navigation_sidebar_visibility_v1"] });
     function Pages() {
       const { all, pages } = useNavPages();
       return <><output>{all.find((page) => page.k === "todos")?.badge}</output><NavGrid pages={pages} activeKey="home" go={() => () => {}} /></>;

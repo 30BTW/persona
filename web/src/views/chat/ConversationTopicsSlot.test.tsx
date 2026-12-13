@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
+import { uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope } from "../../lib/ui-placements-wire";
+import type { DisplayLayout } from "../display-placement-edits";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -11,6 +13,7 @@ const mocks = vi.hoisted(() => {
   const state = { features: [] as string[] };
   return {
     state,
+    patch: vi.fn(),
     fetchConversationTopics: vi.fn(),
     setFeatures(next: string[]) {
       state.features = next;
@@ -23,6 +26,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock("../../lib/ui-placements-client", () => ({ patchPublicUIPlacements: mocks.patch }));
 vi.mock("../../lib/store", () => ({
   hubHas: (features: string[], feature: string) => features.includes(feature),
   onHubEvent: () => () => {},
@@ -86,10 +90,11 @@ afterEach(() => {
   host.remove();
 });
 
-async function renderSlot(sid = "chat-1") {
+async function renderSlot(sid = "chat-1", layout?: DisplayLayout) {
   await act(async () => {
     root.render(
       <ConversationTopicsSlot
+        layout={layout}
         key={sid}
         sid={sid}
         mid="m1"
@@ -102,6 +107,28 @@ async function renderSlot(sid = "chat-1") {
 }
 
 describe("ConversationTopicsSlot", () => {
+  it("mounts a pinned bar without a local opt-in and hides it in the same compact scope", async () => {
+    const region_id = uIPlacementRegionID("core/conversation.chrome");
+    const id = uIPlacementID("core/conversation.topics-bar");
+    const baseline = [{ scope: uIPlacementScope("global"), region_id, entries: [{ id, binding: { hosts: ["web"] }, visibility: "pinned" as const }] }];
+    const layout: DisplayLayout = {
+      formFactor: "compact",
+      base: {
+        layout: { owner: { kind: "hub_public", hub_scope: "test", manager_id: uIPlacementManagerID("default") }, revision: uIPlacementRevision("first"), baseline, overrides: [] },
+        recommendation: { digest: "digest", baseline },
+      },
+    };
+    localStorage.setItem(storageKey, "0");
+    mocks.patch.mockResolvedValue({ status: "saved", revision: "second" });
+    await renderSlot("chat-1", layout);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="topics-bar-hide"]')!.click();
+      await vi.dynamicImportSettled();
+    });
+    expect(mocks.patch).toHaveBeenCalledWith({ ...layout, operations: [{ op: "set_visibility", target: { region_id, id }, visibility: "hidden" }] });
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  });
+
   it("stays unmounted when enabled but the hub does not advertise conversation_topics", async () => {
     localStorage.setItem(storageKey, "true");
     mocks.state.features = ["sessions_list"];

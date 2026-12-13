@@ -234,9 +234,14 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     expect(trigger().getAttribute("aria-haspopup")).toBe("menu");
     expect(trigger().getAttribute("aria-expanded")).toBe("false");
     expect(trigger().getAttribute("aria-label")).toBe(t("sidebar.row_display_options"));
+    const restingStyle = trigger().className;
 
     await openMenuVia(trigger());
     expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    act(() => menuCheckbox(t("sidebar-display.todo_tag"))!.click());
+    await flush();
+    expect(menuCheckbox(t("sidebar-display.todo_tag"))!.getAttribute("aria-checked")).toBe("false");
+    expect(JSON.parse(localStorage.getItem(ROW_DISPLAY_KEY)!)).toEqual({ todoTag: false });
 
     // 1. Toggle Machine badge off independently
     const machineItem = menuCheckbox(t("sidebar-display.machine_badge"))!;
@@ -272,6 +277,8 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     expect(leadRow().closest(".group\\/row")?.querySelector('button[aria-haspopup="menu"]')).not.toBeNull();
 
     await closeMenu();
+    expect(trigger().className).toBe(restingStyle);
+    expect(trigger().querySelector(".bg-accent")).toBeNull();
 
     // Persists across reload (unmount + fresh render with same localStorage)
     expect(localStorage.getItem(ROW_DISPLAY_KEY)).toBeTruthy();

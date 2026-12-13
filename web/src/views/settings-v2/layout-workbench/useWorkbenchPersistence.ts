@@ -23,6 +23,7 @@ import {
   type UIPlacementScope,
 } from "../../../lib/ui-placements-wire";
 import { toast } from "../../../ui/atoms";
+import { clearLegacyDisplayPrefs } from "../../display-placement-edits";
 import {
   buildSingleEditUndo,
   captureLayoutHistoryPayload,
@@ -407,6 +408,7 @@ export function useWorkbenchPersistence(
           operations,
         });
         if (result.status === "saved") {
+          clearLegacyDisplayPrefs(operations);
           if (!opts?.skipHistory) {
             layoutHistoryStore.recordEdit(targetScope, preTargetPayload);
           }

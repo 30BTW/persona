@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "./start-page";
 
 const events = vi.hoisted(() => new Map<string, (msg: Record<string, unknown>) => void>());
+vi.mock("./ui-placements-client", () => ({ usePublicUIPlacementsReadOnly: () => "unsupported" }));
 vi.mock("./store", () => ({ onHubEvent: (type: string, handler: (msg: Record<string, unknown>) => void) => events.set(type, handler), useStore: vi.fn() }));
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 const local = { order: ["home"], shown: [], hidden: [], more: false };

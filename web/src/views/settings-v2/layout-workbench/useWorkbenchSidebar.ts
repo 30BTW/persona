@@ -19,6 +19,7 @@ import {
   setSidebarRowDisplayOption,
   useHiddenNavPages,
   useSidebarRowDisplay,
+  useSyncedSidebarVisibility,
   type SidebarRowDisplayKey,
 } from "../../../lib/sidebar-display";
 import { BUILTIN_PAGE_COLORS, useSidebarIconMode } from "../../../lib/sidebar-icons";
@@ -34,12 +35,12 @@ import {
   type SidebarPrefs,
 } from "../../../lib/sidebar-pages";
 import { useLoadedStarredCount, useStarredSetting } from "../../../lib/starred-summary";
-import { hasSidebarVisibility, patchSidebarVisibility } from "../../../lib/start-page";
+import { patchSidebarVisibility } from "../../../lib/start-page";
 import { useStore } from "../../../lib/store";
 import { PERSONAL_TODOS_PAGE, useTodosSplitReadOnly } from "../../../lib/todos-split";
 import { useLoadedWorkspaceBoardEnabled } from "../../../lib/workspace-board-setting";
 import { toast } from "../../../ui/atoms";
-import type { IconName } from "../../../ui/icons";
+import { SIDEBAR_ROW_META_DESCRIPTORS } from "../../display-placement-edits";
 import { arrangePageList, MORE_GROUP, movePageIn, type PageArrangement } from "../../SidebarPageList";
 import type { NavPage } from "../../SidebarParts";
 import { navIcon, pageRoute } from "../../extensions/ExtensionSlots";
@@ -56,39 +57,7 @@ export interface HiddenNavEntry {
   dormant?: boolean;
 }
 
-export interface LocalRowMaskEntry {
-  key: SidebarRowDisplayKey;
-  placementId: string;
-  icon: IconName;
-  labelKey: string;
-}
-
-export const SIDEBAR_ROW_META_DESCRIPTORS: readonly LocalRowMaskEntry[] = [
-  {
-    key: "machineBadge",
-    placementId: "core/navigation.conversation-row-machine",
-    icon: "machine",
-    labelKey: "settings-ui-layout.item_sidebar_conv_row_machine",
-  },
-  {
-    key: "originMark",
-    placementId: "core/navigation.conversation-row-origin",
-    icon: "fork",
-    labelKey: "settings-ui-layout.item_sidebar_conv_row_origin",
-  },
-  {
-    key: "timestamp",
-    placementId: "core/navigation.conversation-row-timestamp",
-    icon: "clock",
-    labelKey: "settings-ui-layout.item_sidebar_conv_row_timestamp",
-  },
-  {
-    key: "secondaryHints",
-    placementId: "core/navigation.conversation-row-secondary-hints",
-    icon: "info",
-    labelKey: "settings-ui-layout.item_sidebar_conv_row_secondary_hints",
-  },
-];
+export { SIDEBAR_ROW_META_DESCRIPTORS };
 
 function fallbackDormantPage(key: string): NavPage {
   return {
@@ -241,7 +210,7 @@ export function useWorkbenchSidebar(sidebarPrefs: SidebarPrefs, applyLocalEdit: 
   const localHiddenPages = useHiddenNavPages();
   const localRowDisplay = useSidebarRowDisplay();
   const sharedOmittedPages = useSidebarOmitted();
-  const sidebarVisibilitySupported = useStore((s) => hasSidebarVisibility(s.features));
+  const sidebarVisibilitySupported = useSyncedSidebarVisibility();
 
   const canonicalLocalHidden = useMemo(
     () => (localHiddenPages.size ? readSidebarOmitted([...localHiddenPages]) : localHiddenPages),
@@ -345,7 +314,7 @@ export function useWorkbenchSidebar(sidebarPrefs: SidebarPrefs, applyLocalEdit: 
     });
   }, [localHiddenPages, pagesByKey, sharedOmittedPages, unmaskedArrangement]);
 
-  const localHiddenRowEntries = useMemo<LocalRowMaskEntry[]>(
+  const localHiddenRowEntries = useMemo(
     () => SIDEBAR_ROW_META_DESCRIPTORS.filter((entry) => !localRowDisplay[entry.key]),
     [localRowDisplay],
   );

@@ -16,7 +16,7 @@ import { setAllFolded } from "../lib/sidebar-api";
 import { getHiddenNavPages, setNavPageHidden } from "../lib/sidebar-display";
 import { addPageGroup, adoptSidebarOmitted, getSidebarPrefs, setPageGroup, setPageShown } from "../lib/sidebar-pages";
 import { startRoute } from "../lib/start-page";
-import { refresh, reset } from "../lib/store";
+import { getState, refresh, reset } from "../lib/store";
 import type { AssistantInfo, Session } from "../lib/types";
 import { eventChord, getBindings, matchShortcut } from "../lib/shortcuts";
 import { checkBinding } from "../lib/shortcut-catalog";
@@ -196,6 +196,7 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
   afterEach(() => initI18n("zh-Hans"), 30_000);
 
   it("masks entries in the list, groups and More without changing routes, modules or saved destinations", async () => {
+    Object.assign(getState(), { conn: "online", features: ["navigation_sidebar_visibility_v1"] });
     const group = addPageGroup([""], "Work");
     setPageGroup("kb", group);
     setPageShown("routines", false);
@@ -212,7 +213,8 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
     expect(pageLink("/inbox").getAttribute("aria-current")).toBe("page");
     expect(pageLink("/kb").closest("[data-page-group]")?.getAttribute("data-page-group")).toBe(group);
     expect(pageLink("/routines").closest("[data-page-group]")?.getAttribute("data-page-group")).toBe("more");
-    act(() => adoptSidebarOmitted(["inbox", "knowledge", "schedules", "token_usage", "health", "settings"]));
+    expect(pageLink("/overview")).not.toBeNull();
+    act(() => adoptSidebarOmitted(["home", "inbox", "knowledge", "schedules", "token_usage", "health", "settings"]));
     await flush();
     for (const path of paths) expect(pageLink(path)).toBeNull();
     expect(pageLink("/settings")).not.toBeNull();
@@ -227,7 +229,7 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
     act(() => root.render(<Sidebar route={{ name: "inbox" }} onSearch={() => {}} onNewAgent={() => {}} />));
     act(() => adoptSidebarOmitted([]));
     await flush();
-    expect(pageLink("/overview")).toBeNull();
+    expect(pageLink("/overview")).not.toBeNull();
     expect(pageLink("/inbox").getAttribute("aria-current")).toBe("page");
     expect(pageLink("/kb").closest("[data-page-group]")?.getAttribute("data-page-group")).toBe(group);
     expect(pageLink("/routines").closest("[data-page-group]")?.getAttribute("data-page-group")).toBe("more");

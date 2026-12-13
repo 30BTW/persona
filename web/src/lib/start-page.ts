@@ -15,7 +15,7 @@ import { useChosenManager } from "./manager-choice";
 import { NAV_PAGES } from "./persona-nav";
 import { adoptOverview, getOverviewPrefs, isSection, keepSections, noteOverviewKept, noteSectionsLocal, onOverviewSaved, overviewChosen, overviewElsewhere, overviewKept, readOverview, sectionsLocal, type CardEntry, type SectionEntry } from "./overview-cards";
 import { adoptSidebarOmitted, adoptSidebarPrefs, chosen, getSidebarOmitted, getSidebarPrefs, onSidebarPrefsSaved, pageKey, readPrefs, type SidebarEdit } from "./sidebar-pages";
-import { isProtectedNavPage } from "./sidebar-display";
+import { getHiddenNavPages, hasSidebarVisibility, isProtectedNavPage, setNavPageHidden } from "./sidebar-display";
 import { isResumed } from "./reconnect";
 import { navigate, parse, type Route } from "./router";
 import { enabledNavItems } from "../core/module-host";
@@ -141,7 +141,7 @@ export async function saveStartPage(key: string): Promise<unknown | undefined> {
   }
 }
 
-export const hasSidebarVisibility = (features: readonly string[]) => features.includes("navigation_sidebar_visibility_v1");
+export { hasSidebarVisibility };
 
 let omissionVersion = 0;
 
@@ -154,7 +154,10 @@ export async function patchSidebarVisibility(op: "omit_page" | "restore_page", k
   const hello = helloOverview;
   const result = await api<{ sidebar_omitted?: unknown }>("/navigation", { method: "PATCH", json: { op, page } });
   if (!Array.isArray(result.sidebar_omitted)) throw new Error("Missing sidebar_omitted");
-  if (version === omissionVersion && hello === helloOverview && scope === feedCacheScope()) adoptSidebarOmitted(result.sidebar_omitted);
+  if (hello === helloOverview && scope === feedCacheScope()) {
+    for (const key of getHiddenNavPages()) if (pageKey(key) === page) setNavPageHidden(key, false);
+    if (version === omissionVersion) adoptSidebarOmitted(result.sidebar_omitted);
+  }
   return "saved";
 }
 

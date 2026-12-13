@@ -43,6 +43,7 @@ describe("sidebar row display preferences", () => {
   it("toggles each metadata option independently and cleans storage when back at defaults", () => {
     toggleSidebarRowDisplayOption("machineBadge");
     expect(getSidebarRowDisplay()).toEqual({
+      todoTag: true,
       machineBadge: false,
       originMark: true,
       timestamp: true,
@@ -54,6 +55,7 @@ describe("sidebar row display preferences", () => {
     setSidebarRowDisplayOption("timestamp", false);
     setSidebarRowDisplayOption("secondaryHints", false);
     expect(getSidebarRowDisplay()).toEqual({
+      todoTag: true,
       machineBadge: false,
       originMark: false,
       timestamp: false,
@@ -62,6 +64,7 @@ describe("sidebar row display preferences", () => {
 
     const before = resetSidebarRowDisplay();
     expect(before).toEqual({
+      todoTag: true,
       machineBadge: false,
       originMark: false,
       timestamp: false,
@@ -78,6 +81,7 @@ describe("sidebar row display preferences", () => {
     expect(parseRowDisplay("not-json")).toEqual(DEFAULT_ROW_DISPLAY);
     expect(parseRowDisplay("null")).toEqual(DEFAULT_ROW_DISPLAY);
     expect(parseRowDisplay('{"machineBadge":"nope","originMark":false}')).toEqual({
+      todoTag: true,
       machineBadge: true,
       originMark: false,
       timestamp: true,

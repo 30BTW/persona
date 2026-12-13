@@ -9,13 +9,16 @@
 // Stored in localStorage in this browser only, synchronized across tabs via the `storage` event, and removed when at
 // default (matching lib/sidebar-icons.ts and lib/sidebar-recent.ts).
 import { useSyncExternalStore } from "react";
+import { useStore } from "./store";
+import { usePublicUIPlacementsReadOnly } from "./ui-placements-client";
 
 export const ROW_DISPLAY_KEY = "persona.sidebar-row-display";
 export const HIDDEN_NAV_PAGES_KEY = "persona.sidebar-hidden-pages";
 
-export type SidebarRowDisplayKey = "machineBadge" | "originMark" | "timestamp" | "secondaryHints";
+export type SidebarRowDisplayKey = keyof SidebarRowDisplayPrefs;
 
 export type SidebarRowDisplayPrefs = {
+  todoTag: boolean;
   /** Execution-machine / host name capsule (`data-execution-machine`). */
   machineBadge: boolean;
   /** Fork / branch origin icon (`OriginMark`, including spawned fork icon and origin marks). */
@@ -27,33 +30,29 @@ export type SidebarRowDisplayPrefs = {
 };
 
 export const DEFAULT_ROW_DISPLAY: SidebarRowDisplayPrefs = Object.freeze({
+  todoTag: true,
   machineBadge: true,
   originMark: true,
   timestamp: true,
   secondaryHints: true,
 });
 
-const ROW_KEYS: readonly SidebarRowDisplayKey[] = ["machineBadge", "originMark", "timestamp", "secondaryHints"];
+const ROW_KEYS = Object.keys(DEFAULT_ROW_DISPLAY) as SidebarRowDisplayKey[];
 
 /** Core navigation keys that cannot be hidden from the sidebar / More list so essential recovery paths stay reachable. */
 export const PROTECTED_NAV_PAGES: ReadonlySet<string> = new Set(["settings"]);
 
 export const isProtectedNavPage = (k: string): boolean => PROTECTED_NAV_PAGES.has(k);
 
-export const isDefaultRowDisplay = (p: SidebarRowDisplayPrefs): boolean =>
-  p.machineBadge && p.originMark && p.timestamp && p.secondaryHints;
+export const isDefaultRowDisplay = (prefs: SidebarRowDisplayPrefs): boolean => ROW_KEYS.every((key) => prefs[key]);
 
 export function parseRowDisplay(raw: string | null): SidebarRowDisplayPrefs {
   if (!raw) return DEFAULT_ROW_DISPLAY;
   try {
     const o = JSON.parse(raw) as Record<string, unknown> | null;
     if (!o || typeof o !== "object") return DEFAULT_ROW_DISPLAY;
-    const next: SidebarRowDisplayPrefs = {
-      machineBadge: typeof o.machineBadge === "boolean" ? o.machineBadge : true,
-      originMark: typeof o.originMark === "boolean" ? o.originMark : true,
-      timestamp: typeof o.timestamp === "boolean" ? o.timestamp : true,
-      secondaryHints: typeof o.secondaryHints === "boolean" ? o.secondaryHints : true,
-    };
+    const next = { ...DEFAULT_ROW_DISPLAY };
+    for (const key of ROW_KEYS) next[key] = o[key] !== false;
     return isDefaultRowDisplay(next) ? DEFAULT_ROW_DISPLAY : next;
   } catch {
     return DEFAULT_ROW_DISPLAY;
@@ -147,8 +146,10 @@ export function resetSidebarRowDisplay(): SidebarRowDisplayPrefs {
   return before;
 }
 
-export const useSidebarRowDisplay = (): SidebarRowDisplayPrefs =>
-  useSyncExternalStore(subscribeRow, getSidebarRowDisplay, () => DEFAULT_ROW_DISPLAY);
+export function useSidebarRowDisplay(projected = DEFAULT_ROW_DISPLAY): SidebarRowDisplayPrefs {
+  const local = useSyncExternalStore(subscribeRow, getSidebarRowDisplay, () => DEFAULT_ROW_DISPLAY);
+  return usePublicUIPlacementsReadOnly() ? local : projected;
+}
 
 // ── hidden navigation pages store ────────────────────────
 
@@ -221,8 +222,13 @@ export function resetHiddenNavPages(): string[] {
   return before;
 }
 
-export const useHiddenNavPages = (): ReadonlySet<string> =>
-  useSyncExternalStore(subscribeNav, getHiddenNavPages, () => EMPTY_HIDDEN);
+export const hasSidebarVisibility = (features: readonly string[]) => features.includes("navigation_sidebar_visibility_v1");
+export const useSyncedSidebarVisibility = () => useStore((state) => state.conn === "online" && hasSidebarVisibility(state.features));
+
+export function useHiddenNavPages(): ReadonlySet<string> {
+  const local = useSyncExternalStore(subscribeNav, getHiddenNavPages, () => EMPTY_HIDDEN);
+  return useSyncedSidebarVisibility() ? EMPTY_HIDDEN : local;
+}
 
 // Sync across browser tabs (including storage.clear(), where e.key === null).
 if (typeof window !== "undefined") {

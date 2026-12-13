@@ -12,7 +12,7 @@ import { enabledNavItems, useModuleStates } from "../core/module-host";
 import { NAV_PAGES, extensionNavKey, sidebarActiveKey, sidebarRoute } from "../lib/persona-nav";
 import { handoffFrom, sidebarPageOf } from "../lib/handoff";
 import { arrangeSections, readSidebarOmitted, useSidebarOmitted, useSidebarPrefs } from "../lib/sidebar-pages";
-import { useHiddenNavPages } from "../lib/sidebar-display";
+import { useHiddenNavPages, useSyncedSidebarVisibility } from "../lib/sidebar-display";
 import { useStartPageCheck } from "../lib/start-page";
 import { useExtensionSlot } from "../lib/extension-slots";
 import { toneOf } from "../lib/extension-ui-presentation";
@@ -212,7 +212,8 @@ export function useNavPages() {
   // complete so ⌘K, direct routes, Start page, and Settings › Sidebar pages remain unaffected.
   const local = useHiddenNavPages();
   const omitted = useSidebarOmitted();
-  const hiddenNavPages = local.size ? readSidebarOmitted([...local, ...omitted]) : omitted;
+  const syncedVisibility = useSyncedSidebarVisibility();
+  const hiddenNavPages = syncedVisibility ? omitted : readSidebarOmitted([...local]);
   const { sections, more, keys: order } = arrangeSections(all, useSidebarPrefs(), hiddenNavPages);
   const pages = sections.flatMap((s) => s.pages);
   // the start page this load opened on, if it is not there after all, gives way to the main chat (lib/start-page.ts);
@@ -220,7 +221,7 @@ export function useNavPages() {
   const starredKnown = stars !== undefined;
   useStartPageCheck((k) => all.some((p) => p.k === k) || (split && k === "todos"), board !== null, starredKnown, slotManager, artifactsEnabled !== null);
 
-  return { phase, online, total, main, pages, sections, more, order, all, starredKnown };
+  return { phase, online, total, main, pages, sections, more, order, all, starredKnown, hiddenNavPages, syncedVisibility };
 }
 
 /** The pages under "More" as menu rows (the phone's grid, the rail): a choice opens the page, then `onNavigate`

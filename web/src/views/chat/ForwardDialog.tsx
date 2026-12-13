@@ -43,7 +43,7 @@ import { STATE_LABEL } from "../../lib/state-labels";
 import { getState } from "../../lib/store";
 import { foldRows } from "../../lib/folded-rows";
 import { hasFinePointer, NARROW } from "../../lib/viewport";
-import { publicPlacementsSnapshot } from "../../lib/ui-placements-client";
+import { publicPlacementsReadOnly, publicPlacementsSnapshot } from "../../lib/ui-placements-client";
 import type { Item, Machine, Session } from "../../lib/types";
 import { SessionMark } from "../../ui/AgentMark";
 import { cx, Dialog, Spinner, toast } from "../../ui/atoms";
@@ -82,7 +82,7 @@ export function sidebarOrderNow() {
   const a = st.assistant;
   const conversations = sidebarConversations(a?.conversations ?? [], a?.machine_id ? (st.sessions[a.machine_id] ?? []) : [], shownManager());
   const formFactor = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches ? "compact" : "regular";
-  const convPlacement = projectSidebarConversations(publicPlacementsSnapshot(), formFactor, recentCount());
+  const convPlacement = projectSidebarConversations(publicPlacementsSnapshot(), formFactor, recentCount(), Boolean(publicPlacementsReadOnly()));
   const persona = personaTargetGroups(
     personaChatOrder({ assistant: a, conversations, preview: groupPreview(a), recentCount: convPlacement.recentLimit, mutes: st.mutes, alwaysOpen: true, sections: convPlacement }),
     convPlacement,

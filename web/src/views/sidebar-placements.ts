@@ -2,11 +2,11 @@
 // `core/navigation.sidebar-agents`, and `core/navigation.sidebar-footer` (#28869 Phase 3-a3, Phase 7-1 & Phase 8-1).
 // Keeps `core/navigation.switch-assistant`, main-chat navigation, and sidebar collapse host-protected,
 // never reads or writes legacy `/navigation` page groups, and preserves zero-disturbance bundled defaults.
-import type { SidebarRowDisplayPrefs } from "../lib/sidebar-display";
+import { DEFAULT_ROW_DISPLAY, type SidebarRowDisplayPrefs } from "../lib/sidebar-display";
 import { RECENT_DEFAULT } from "../lib/sidebar-recent";
 import type { PublicPlacements } from "../lib/ui-placements-client";
 import { effectiveUIPlacements } from "../lib/ui-placements-effective";
-import { scopeLayers, webUIPlacementScope, type UIPlacementFormFactor } from "../lib/ui-placements-projection";
+import { webUIPlacementScope, type UIPlacementFormFactor } from "../lib/ui-placements-projection";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../lib/ui-placements-registry";
 import type { UIPlacementBucket, UIPlacementVisibility } from "../lib/ui-placements-wire";
 
@@ -272,11 +272,7 @@ export interface ProjectedSidebarConversations {
   showRecentSection: boolean;
   showDirectionTodos: boolean;
   showDirectionDetails: boolean;
-  showRowTodoTag: boolean;
-  showRowMachine: boolean;
-  showRowOrigin: boolean;
-  showRowTimestamp: boolean;
-  showRowSecondaryHints: boolean;
+  rowDisplay: SidebarRowDisplayPrefs;
   /** Effective Recent conversations count (`MAX_SAFE_INTEGER` when placement limit is `0`). */
   recentLimit: number;
   /** Raw projected placement limit when available (`undefined` if unconfigured). */
@@ -297,46 +293,22 @@ export const DEFAULT_SIDEBAR_CONVERSATIONS: ProjectedSidebarConversations = {
   showRecentSection: true,
   showDirectionTodos: true,
   showDirectionDetails: true,
-  showRowTodoTag: true,
-  showRowMachine: true,
-  showRowOrigin: true,
-  showRowTimestamp: true,
-  showRowSecondaryHints: true,
+  rowDisplay: DEFAULT_ROW_DISPLAY,
   recentLimit: RECENT_DEFAULT,
 };
-
-/** Reconcile legacy browser-local row-display opt-outs with synced `uiplacements` visibility. */
-export function effectiveSidebarRowDisplay(
-  local: SidebarRowDisplayPrefs,
-  projected: Pick<
-    ProjectedSidebarConversations,
-    "showRowMachine" | "showRowOrigin" | "showRowTimestamp" | "showRowSecondaryHints"
-  >,
-): SidebarRowDisplayPrefs {
-  return {
-    machineBadge: projected.showRowMachine && local.machineBadge,
-    originMark: projected.showRowOrigin && local.originMark,
-    timestamp: projected.showRowTimestamp && local.timestamp,
-    secondaryHints: projected.showRowSecondaryHints && local.secondaryHints,
-  };
-}
 
 export function projectSidebarConversations(
   placements: PublicPlacements | undefined,
   formFactor: UIPlacementFormFactor,
   localRecentCount: number = RECENT_DEFAULT,
+  readOnly = false,
 ): ProjectedSidebarConversations {
-  if (!placements) {
-    return localRecentCount === RECENT_DEFAULT
-      ? DEFAULT_SIDEBAR_CONVERSATIONS
-      : { ...DEFAULT_SIDEBAR_CONVERSATIONS, recentLimit: localRecentCount };
-  }
-  const scope = webUIPlacementScope(formFactor);
   const bucket = webRegionBucket(placements, formFactor, SIDEBAR_CONVERSATIONS_REGION);
+  const defaultLimit = placements && !readOnly ? RECENT_DEFAULT : localRecentCount;
   if (!bucket) {
-    return localRecentCount === RECENT_DEFAULT
+    return defaultLimit === RECENT_DEFAULT
       ? DEFAULT_SIDEBAR_CONVERSATIONS
-      : { ...DEFAULT_SIDEBAR_CONVERSATIONS, recentLimit: localRecentCount };
+      : { ...DEFAULT_SIDEBAR_CONVERSATIONS, recentLimit: defaultLimit };
   }
 
   const visById = new Map<string, UIPlacementVisibility>();
@@ -349,17 +321,7 @@ export function projectSidebarConversations(
   const sectionOrder = orderPlacementGroup(CONVERSATION_SECTION_IDS, visById)
     .filter((id) => visById.get(id) !== "hidden");
 
-  const layers = scopeLayers(scope);
-  const hasExplicitLimitOverride = placements.layout.overrides.some(
-    (b) => b.region_id === SIDEBAR_CONVERSATIONS_REGION && layers.includes(b.scope) && b.limit !== undefined,
-  );
-
-  let recentLimit = localRecentCount;
-  if (bucket.limit !== undefined && bucket.limit >= 0) {
-    if (hasExplicitLimitOverride || localRecentCount === RECENT_DEFAULT) {
-      recentLimit = bucket.limit === 0 ? Number.MAX_SAFE_INTEGER : bucket.limit;
-    }
-  }
+  const limit = readOnly ? undefined : bucket.limit;
 
   return {
     actions,
@@ -375,13 +337,15 @@ export function projectSidebarConversations(
     showRecentSection: visById.get(NAV_CONVERSATION_RECENT_SECTION) !== "hidden",
     showDirectionTodos: visById.get(NAV_CONVERSATION_DIRECTION_TODOS) !== "hidden",
     showDirectionDetails: visById.get(NAV_CONVERSATION_DIRECTION_DETAILS) !== "hidden",
-    showRowTodoTag: visById.get(NAV_CONVERSATION_ROW_TODO_TAG) !== "hidden",
-    showRowMachine: visById.get(NAV_CONVERSATION_ROW_MACHINE) !== "hidden",
-    showRowOrigin: visById.get(NAV_CONVERSATION_ROW_ORIGIN) !== "hidden",
-    showRowTimestamp: visById.get(NAV_CONVERSATION_ROW_TIMESTAMP) !== "hidden",
-    showRowSecondaryHints: visById.get(NAV_CONVERSATION_ROW_SECONDARY_HINTS) !== "hidden",
-    recentLimit,
-    limit: bucket.limit,
+    rowDisplay: {
+      todoTag: visById.get(NAV_CONVERSATION_ROW_TODO_TAG) !== "hidden",
+      machineBadge: visById.get(NAV_CONVERSATION_ROW_MACHINE) !== "hidden",
+      originMark: visById.get(NAV_CONVERSATION_ROW_ORIGIN) !== "hidden",
+      timestamp: visById.get(NAV_CONVERSATION_ROW_TIMESTAMP) !== "hidden",
+      secondaryHints: visById.get(NAV_CONVERSATION_ROW_SECONDARY_HINTS) !== "hidden",
+    },
+    recentLimit: limit === 0 ? Number.MAX_SAFE_INTEGER : limit ?? defaultLimit,
+    limit,
   };
 }
 

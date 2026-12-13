@@ -1,93 +1,48 @@
-// Lazy-loaded display-options checklist menu for the Web sidebar's conversation rows (#27527).
-// Loaded on hover/focus/click from SidebarDisplayControls so menu copy and rendering stay off the first screen.
 import { t } from "../i18n";
 import {
-  isDefaultRowDisplay,
-  resetSidebarRowDisplay,
-  restoreSidebarRowDisplay,
-  toggleSidebarRowDisplayOption,
+  isDefaultRowDisplay, resetSidebarRowDisplay, restoreSidebarRowDisplay, toggleSidebarRowDisplayOption,
   useSidebarRowDisplay,
 } from "../lib/sidebar-display";
+import { publicPlacementsSnapshot } from "../lib/ui-placements-client";
 import { Menu, toast, type MenuItem } from "../ui/atoms";
-import { DEFAULT_SIDEBAR_CONVERSATIONS, effectiveSidebarRowDisplay, type ProjectedSidebarConversations } from "./sidebar-placements";
+import { SIDEBAR_ROW_META_DESCRIPTORS as rows, saveDisplayEdits, useDisplayLayout, visibilityEdit } from "./display-placement-edits";
+import { projectSidebarConversations, SIDEBAR_CONVERSATIONS_REGION } from "./sidebar-placements";
 
 export function SidebarRowDisplayMenu({
   anchor,
   onClose,
-  convPlacement = DEFAULT_SIDEBAR_CONVERSATIONS,
 }: {
   anchor: HTMLElement;
   onClose: () => void;
-  convPlacement?: ProjectedSidebarConversations;
 }) {
-  const prefs = useSidebarRowDisplay();
-  const effective = effectiveSidebarRowDisplay(prefs, convPlacement);
-  const isDefault = isDefaultRowDisplay(prefs);
-  const reset = () => {
-    const before = resetSidebarRowDisplay();
-    toast(t("sidebar-display.row_reset_done"), "info", {
-      label: t("sidebar-display.undo"),
-      run: () => restoreSidebarRowDisplay(before),
-    });
+  const layout = useDisplayLayout();
+  const prefs = useSidebarRowDisplay(layout && projectSidebarConversations(layout.base, layout.formFactor).rowDisplay);
+  const edit = (id: string, shown: boolean) => visibilityEdit(SIDEBAR_CONVERSATIONS_REGION, id, shown);
+  const reset = async () => {
+    let undo = () => restoreSidebarRowDisplay(prefs);
+    if (layout) {
+      const saved = await saveDisplayEdits(layout, rows.map((row) => edit(row.placementId, true)));
+      if (!saved) return;
+      undo = () => {
+        const base = publicPlacementsSnapshot();
+        const owner = layout.base.layout.owner;
+        if (base?.layout.revision !== saved.revision || base.layout.owner.hub_scope !== owner.hub_scope || base.layout.owner.manager_id !== owner.manager_id) {
+          toast(t("sidebar-display.save_failed"), "error");
+          return;
+        }
+        void saveDisplayEdits({ ...layout, base }, rows.map((row) => edit(row.placementId, prefs[row.key])));
+      };
+    } else {
+      resetSidebarRowDisplay();
+    }
+    toast(t("sidebar-display.row_reset_done"), "info", { label: t("sidebar-display.undo"), run: undo });
   };
   const items: MenuItem[] = [
-    {
-      key: "machineBadge",
-      label: t("sidebar-display.machine_badge"),
-      icon: "machine",
-      checkbox: true,
-      checked: effective.machineBadge,
-      disabled: !convPlacement.showRowMachine,
-      keepOpen: true,
-      onSelect: () => toggleSidebarRowDisplayOption("machineBadge"),
-    },
-    {
-      key: "originMark",
-      label: t("sidebar-display.origin_mark"),
-      icon: "fork",
-      checkbox: true,
-      checked: effective.originMark,
-      disabled: !convPlacement.showRowOrigin,
-      keepOpen: true,
-      onSelect: () => toggleSidebarRowDisplayOption("originMark"),
-    },
-    {
-      key: "timestamp",
-      label: t("sidebar-display.timestamp"),
-      icon: "clock",
-      checkbox: true,
-      checked: effective.timestamp,
-      disabled: !convPlacement.showRowTimestamp,
-      keepOpen: true,
-      onSelect: () => toggleSidebarRowDisplayOption("timestamp"),
-    },
-    {
-      key: "secondaryHints",
-      label: t("sidebar-display.secondary_hints"),
-      icon: "info",
-      checkbox: true,
-      checked: effective.secondaryHints,
-      disabled: !convPlacement.showRowSecondaryHints,
-      keepOpen: true,
-      onSelect: () => toggleSidebarRowDisplayOption("secondaryHints"),
-    },
-    {
-      key: "reset",
-      label: t("sidebar-display.reset"),
-      icon: "undo",
-      divider: true,
-      disabled: isDefault,
-      onSelect: reset,
-    },
+    ...rows.map(({ key, labelKey, icon, placementId }) => ({
+      key, label: t(labelKey), icon, checkbox: true, checked: prefs[key], keepOpen: true,
+      onSelect: () => layout ? void saveDisplayEdits(layout, [edit(placementId, !prefs[key])]) : toggleSidebarRowDisplayOption(key),
+    })),
+    { key: "reset", label: t("sidebar-display.reset"), icon: "undo", divider: true, disabled: isDefaultRowDisplay(prefs), onSelect: reset },
   ];
-  return (
-    <Menu
-      anchor={anchor}
-      onClose={onClose}
-      align="right"
-      width={240}
-      header={t("sidebar-display.row_header")}
-      items={items}
-    />
-  );
+  return <Menu anchor={anchor} onClose={onClose} align="right" width={240} header={t("sidebar-display.row_header")} items={items} />;
 }

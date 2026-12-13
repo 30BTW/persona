@@ -402,9 +402,9 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
 }
 
 /** The sidebar mounts. */
-export function SidebarUsage({ variant }: { variant?: SidebarUsageVariant }) {
+export function SidebarUsage({ variant, synced }: { variant?: SidebarUsageVariant; synced?: boolean }) {
   // Off in Settings (lib/sidebar-usage.ts): nothing mounts, so the usage windows are not even read.
-  const mode = useSidebarUsageMode();
+  const mode = useSidebarUsageMode(synced ? true : undefined);
   return mode === "off" ? null : <SidebarUsageShown always={mode === "always"} variant={variant} />;
 }
 

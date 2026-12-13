@@ -26,6 +26,7 @@ import {
 } from "../../lib/conversation-topics";
 import { conversationPage } from "../../lib/conversation-page";
 import { setConversationTopicsBarShown } from "../../lib/conversation-topics-bar";
+import type { DisplayLayout } from "../display-placement-edits";
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import { PHONE, useMedia } from "../../lib/viewport";
@@ -37,6 +38,7 @@ import { lazyDialog } from "../LazyOverlay";
 const ResolveDialog = lazyDialog(() => import("./ConversationTopicsResolveDialog").then((m) => m.default));
 
 export interface ConversationTopicsBarProps {
+  layout?: DisplayLayout;
   sid: string;
   mid: string;
   manager?: string;
@@ -98,6 +100,7 @@ function isResumedHello(msg: Record<string, unknown>): boolean {
 }
 
 export default function ConversationTopicsBar({
+  layout,
   sid,
   mid,
   manager,
@@ -108,6 +111,10 @@ export default function ConversationTopicsBar({
   onOpenTodo,
 }: ConversationTopicsBarProps) {
   const drawerId = useId();
+  const hide = () => {
+    if (!layout) return setConversationTopicsBarShown(false);
+    void import("../display-placement-edits").then(({ saveTopicsBar }) => saveTopicsBar(layout, false)).catch((error) => toast(errorText(error), "error"));
+  };
   const isPhone = useMedia(PHONE);
   const [state, setState] = useState<TopicsViewState>({ kind: "loading" });
   const [open, setOpen] = useState(false);
@@ -463,7 +470,7 @@ export default function ConversationTopicsBar({
             testId="topics-bar-hide"
             title={t("conversation-topics.hide_bar_label")}
             aria-label={t("conversation-topics.hide_bar_label")}
-            onClick={() => setConversationTopicsBarShown(false)}
+            onClick={hide}
           >
             {t("conversation-topics.hide_bar")}
           </Button>
@@ -557,7 +564,7 @@ export default function ConversationTopicsBar({
           testId="topics-bar-hide"
           title={t("conversation-topics.hide_bar_label")}
           aria-label={t("conversation-topics.hide_bar_label")}
-          onClick={() => setConversationTopicsBarShown(false)}
+          onClick={hide}
           className="shrink-0"
         >
           {t("conversation-topics.hide_bar")}

@@ -133,7 +133,7 @@ import { useHeldPersonaChats } from "./use-held-persona-chats";
 import { agentRowOrder } from "../lib/agent-row-order";
 import { orderedReg } from "../lib/sidebar-order";
 import { SidebarOrderMark, SidebarOrderScope } from "./SidebarOrderMark";
-import { usePublicUIPlacements } from "../lib/ui-placements-client";
+import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../lib/ui-placements-client";
 import {
   DEFAULT_SIDEBAR_AGENTS,
   NAV_CONVERSATION_DISPLAY,
@@ -338,6 +338,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const listedChats = useMemo(() => allConversations.filter((c) => c.session_id !== assistant?.main && !isBackgroundSupervisor(assistant, c.session_id)), [allConversations, assistant]);
   const chatRoute = useCallback((c: Session) => conversationPage(c.session_id, c.machine_id, c.manager), []);
   const publicPlacements = usePublicUIPlacements();
+  const readOnly = Boolean(usePublicUIPlacementsReadOnly());
   const localRecentCount = useRecentCount();
   const placementFormFactor = narrow ? "compact" : "regular";
   const headerPlacement = useMemo(
@@ -345,8 +346,8 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     [publicPlacements, placementFormFactor],
   );
   const convPlacement = useMemo(
-    () => projectSidebarConversations(publicPlacements, placementFormFactor, localRecentCount),
-    [publicPlacements, placementFormFactor, localRecentCount],
+    () => projectSidebarConversations(publicPlacements, placementFormFactor, localRecentCount, readOnly),
+    [publicPlacements, placementFormFactor, localRecentCount, readOnly],
   );
   const agentsPlacement = useMemo(
     () => projectSidebarAgents(publicPlacements, placementFormFactor),
@@ -719,7 +720,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                 {personaFolded && <UnreadTally n={unreadDrawn} />}
                 {convPlacement.actions.map((id) =>
                   id === NAV_CONVERSATION_DISPLAY ? (
-                    <SidebarRowDisplayButton key={id} placementId={id} convPlacement={convPlacement} />
+                    <SidebarRowDisplayButton key={id} placementId={id} />
                   ) : (
                     <SectionAdd key={id} placementId={id} icon="compose" label={t("sidebar.new_chat")} to={{ name: "persona-new" }} go={go} active={activeKey === "j:new"} />
                   ),
@@ -861,7 +862,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       {/* hub update notice (#30097): quiet single-line footer strip, outside every fold */}
       {active && <HubNoticeLine onNavigate={onNavigate} />}
       {/* subscription rate-limit windows (#2432): nothing is drawn without data */}
-      {footerPlacement.showUsage && <SidebarUsage variant={footerPlacement.usageVariant} />}
+      {(readOnly || footerPlacement.showUsage) && <SidebarUsage variant={footerPlacement.usageVariant} synced={!readOnly} />}
     </aside>
     </InSidebarRoot.Provider>
     </SidebarConversationsPlacementContext.Provider>

@@ -30,7 +30,7 @@ import { SessionDetailNotice } from "../../ui/SessionDetailNotice";
 import { asBackgroundSupervisorCard, isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
 import { canInterruptAgentRow, getSession, getState, hubHas, listenSession, markRead, refresh, refreshAssistant, refreshTodos, saveMutes, taskSessionLookup, upsertSession, useStore, viewSession } from "../../lib/store";
 import { useStoreRows } from "../../lib/store-rows";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../lib/ui-placements-client";
 import { useCodexThread, waitsForFirstMessage } from "../../lib/codex-waiting";
 import { useManualRead } from "../../lib/manual-read";
 import { foldRows } from "../../lib/folded-rows";
@@ -709,6 +709,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const narrowPage = useMedia(NARROW);
   const phoneViewport = useMedia(PHONE);
   const publicPlacements = usePublicUIPlacements();
+  const readOnlyPlacements = usePublicUIPlacementsReadOnly();
+  const topicsLayout = useMemo(() => publicPlacements && !readOnlyPlacements
+    ? { base: publicPlacements, formFactor: phoneViewport ? "compact" : "regular" } as const
+    : undefined, [publicPlacements, readOnlyPlacements, phoneViewport]);
   const chromePlacements = useMemo(
     () => projectConversationChrome(publicPlacements, phoneViewport ? "compact" : "regular"),
     [publicPlacements, phoneViewport],
@@ -4434,8 +4438,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       {isMain && !embedded && <MainRuntimeSlot sid={sid} />}
       {isMain && !embedded && <MainRotationSlot sid={sid} manager={session?.manager ?? assistantManager} />}
       {isAssistant && !embedded && <AssistantUpdateSlot mid={mid} manager={session?.manager ?? assistantManager} />}
-      {chromePlacements.showTopicsBar && isAssistant && !embedded && !notFound && (
+      {(!topicsLayout || chromePlacements.showTopicsBar) && isAssistant && !embedded && !notFound && (
         <ConversationTopicsSlot
+          layout={topicsLayout}
           key={`${mid}/${sid}`}
           sid={sid}
           mid={mid}

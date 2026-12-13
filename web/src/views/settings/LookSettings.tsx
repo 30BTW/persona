@@ -14,7 +14,8 @@ import {
   type AccentChoice, type Pair, type SurfaceStyle, type TextSize,
   TRAY_HEIGHTS, setTrayHeight, useTrayHeight, type TrayHeight,
 } from "../../ui/look";
-import { RECENT_COUNTS, setRecentCount, useRecentCount } from "../../lib/sidebar-recent";
+import { saveDisplayEdits, useDisplayLayout, useRecentChatsSetting, useTopicsBarSetting, visibilityEdit } from "../display-placement-edits";
+import { NAV_SIDEBAR_USAGE, projectSidebarFooter, SIDEBAR_FOOTER_REGION } from "../sidebar-placements";
 import { useSidebarConversationTreeEnabled, writeSidebarConversationTreeEnabled } from "../../lib/sidebar-conversation-tree";
 import { USAGE_ALERT_MAX, USAGE_ALERT_MIN, useSidebarUsageMode, useUsageAlertAt, type SidebarUsageMode } from "../../lib/sidebar-usage";
 import { setSidebarUsageMode, setUsageAlertAt, SIDEBAR_USAGE_MODES, USAGE_ALERT_STEP } from "../../lib/sidebar-usage-settings";
@@ -40,7 +41,6 @@ import {
   type TurnLoadingSurface,
 } from "../../lib/turn-loading-style";
 import { TurnStatusCapsuleBody as TurnStatusCapsule, TurnStatusLeading } from "../chat/TurnStatusCapsuleBody";
-import { setConversationTopicsBarShown, useConversationTopicsBarShown } from "../../lib/conversation-topics-bar";
 import { setAssistantTokenSpeedShown, useAssistantTokenSpeed } from "../../lib/assistant-token-speed";
 import { usePersona } from "../assistant/Persona";
 import { Segmented } from "../assistant/parts";
@@ -144,10 +144,10 @@ export function TrayHeightRow() {
 /** "Recent chats in the sidebar": how many Persona chats › Recent lists before Show more (lib/sidebar-recent.ts, #5146).
  *  On a phone its four choices go under the sentence, so the name is not cut beside them (audit item 17). */
 export function RecentChatsRow() {
-  const count = useRecentCount();
+  const { count, label, options, save } = useRecentChatsSetting();
   return (
     <Row label={t("ui-look.recent_chats")} hint={t("ui-look.recent_chats_hint")} wrapHint stackOnNarrow anchor="recent-chats">
-      <Segmented label={t("ui-look.recent_chats")} value={String(count)} options={RECENT_COUNTS.map((n) => ({ v: String(n), label: String(n) }))} onChange={(v) => setRecentCount(Number(v))} />
+      <Segmented label={t("ui-look.recent_chats")} value={String(count)} options={options.map((value) => ({ v: String(value), label: label(value) }))} onChange={(value) => save(Number(value))} />
     </Row>
   );
 }
@@ -517,14 +517,20 @@ export function SurfaceStyleRow() {
 /** "Launcher quota in the sidebar": when the usage card under the sidebar shows (by default while a quota is low), and
  *  the alert level that makes a quota low. */
 export function SidebarUsageRow() {
-  const mode = useSidebarUsageMode();
+  const layout = useDisplayLayout();
+  const mode = useSidebarUsageMode(layout && projectSidebarFooter(layout.base, layout.formFactor).showUsage);
+  const save = async (next: SidebarUsageMode) => {
+    if (!layout) return setSidebarUsageMode(next);
+    const edit = visibilityEdit(SIDEBAR_FOOTER_REGION, NAV_SIDEBAR_USAGE, next !== "off");
+    if (await saveDisplayEdits(layout, [edit]) && next !== "off") setSidebarUsageMode(next);
+  };
   const alertAt = useUsageAlertAt();
   const label = (v: SidebarUsageMode) =>
     v === "off" ? t("ui-look.sidebar_usage_off") : v === "always" ? t("ui-look.sidebar_usage_always") : t("ui-look.sidebar_usage_attention");
   return (
     <>
       <Row label={t("ui-look.sidebar_usage")} hint={t("ui-look.sidebar_usage_hint")} wrapHint wrapLabel stackOnNarrow anchor="sidebar-usage">
-        <Segmented<SidebarUsageMode> label={t("ui-look.sidebar_usage")} value={mode} options={SIDEBAR_USAGE_MODES.map((v) => ({ v, label: label(v) }))} onChange={setSidebarUsageMode} />
+        <Segmented<SidebarUsageMode> label={t("ui-look.sidebar_usage")} value={mode} options={SIDEBAR_USAGE_MODES.map((v) => ({ v, label: label(v) }))} onChange={save} />
       </Row>
       <AppearanceSliderRow
         anchor="sidebar-usage-alert"
@@ -729,9 +735,8 @@ export function AssistantTokenSpeedRow() {
   );
 }
 
-/** "Top conversation topics bar": browser-local switch (default off) controlling the top ConversationTopicsBar in chats. */
 export function ConversationTopicsBarRow() {
-  const shown = useConversationTopicsBarShown();
+  const { shown, save } = useTopicsBarSetting();
   return (
     <Row
       label={t("ui-look.conversation_topics_bar")}
@@ -740,7 +745,7 @@ export function ConversationTopicsBarRow() {
       wrapLabel
       anchor="conversation-topics-bar"
     >
-      <Switch on={shown} onChange={setConversationTopicsBarShown} label={t("ui-look.conversation_topics_bar")} />
+      <Switch on={shown} onChange={save} label={t("ui-look.conversation_topics_bar")} />
     </Row>
   );
 }

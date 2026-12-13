@@ -11,6 +11,7 @@ import "./start-page";
 // beforeEach clears localStorage. The hubEvents map is hoisted and shared; beforeEach clears it and the fresh module
 // re-registers its listeners.
 const hubEvents = vi.hoisted(() => new Map<string, (msg: Record<string, unknown>) => void>());
+vi.mock("./ui-placements-client", () => ({ usePublicUIPlacementsReadOnly: () => "unsupported" }));
 vi.mock("./store", () => ({
   onHubEvent: (type: string, handler: (msg: Record<string, unknown>) => void) => hubEvents.set(type, handler),
   useStore: vi.fn(),
