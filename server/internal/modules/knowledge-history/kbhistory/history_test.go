@@ -1331,7 +1331,7 @@ func TestHistoryVerySlowCallsStop(t *testing.T) {
 		t.Fatalf("STOP %+v", stop)
 	}
 	st := ht.d.status(testSource)
-	if st.State != "stopped" || st.LastSlow == nil || st.LastStop == nil {
+	if st.State != "stopped" || st.LastSlow == nil || st.LastStop == nil || st.RemoteLastSlow == nil || st.RemoteLastSlow.Code != "very_slow_twice" {
 		t.Fatalf("status %+v", st)
 	}
 }

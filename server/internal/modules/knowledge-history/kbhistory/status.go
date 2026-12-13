@@ -30,9 +30,12 @@ type SourceStatus struct {
 	Until     time.Time `json:"until,omitzero"` // the end of a rest, quiet period or pause
 	Calls     int       `json:"calls,omitempty"`
 	LastCall  *LogLine  `json:"last_call,omitempty"`
-	LastSlow  *Event    `json:"last_slow,omitempty"`
+	LastSlow  *Event    `json:"last_slow,omitempty"` // Latest slowdown across both tracks for older readers.
 	LastPause *Event    `json:"last_pause,omitempty"`
 	LastStop  *Event    `json:"last_stop,omitempty"`
+	// Events outlive backoff and can precede the first pace snapshot (a plan refresh).
+	RemoteLastSlow *Event `json:"remote_last_slow,omitempty"`
+	LocalLastSlow  *Event `json:"local_last_slow,omitempty"`
 	// SlowUntil: kb_history_resume with slow: the slowest pace until then. SlowPending: asked for, and the two hours
 	// start with the next call (the first after the resume).
 	SlowUntil   time.Time `json:"slow_until,omitzero"`

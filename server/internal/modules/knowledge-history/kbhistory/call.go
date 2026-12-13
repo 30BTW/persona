@@ -370,8 +370,18 @@ func (d *historyDriver) call(ctx context.Context, pc *historyPacer, method, fili
 	d.setStatus(d.source, func(st *SourceStatus) {
 		st.LastCall = &line
 		st.Calls++
-		if v.note.Code != "" {
-			st.LastSlow = &Event{At: d.now().UTC(), historyReason: v.note}
+		slow := v.note
+		if v.stop.Code != "" {
+			slow = v.stop // The second very slow request stops the import without another backoff.
+		}
+		if slow.Code != "" {
+			st.LastSlow = &Event{At: d.now().UTC(), historyReason: slow}
+			// Use the pacer charged by observe, including a local read redirected to remote.
+			if pc == d.localPacer {
+				st.LocalLastSlow = st.LastSlow
+			} else {
+				st.RemoteLastSlow = st.LastSlow
+			}
 		}
 		d.savePaceStates(st)
 	})

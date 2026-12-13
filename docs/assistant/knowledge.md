@@ -821,7 +821,12 @@ configuration" is `kb.history.enabled: false`: it stops the run before its next 
 - `history/status.json`: per source, the state (`running`, `resting`, `quiet`, `paused`, `stopped`, `deferred`, `done`, `idle`, `unavailable`), when a rest ends, the last call (with
   its chat hash), the last slowdown, pause and stop with their reasons, the slow start (`slow_pending`, then `slow_until`), the last reported `history_fill`, source totals
   (`read`, `written`, `deferred`, `deferred_chats`) and a `chats` map keyed by the same 12-hex HMAC chat reference as the call log (never the raw source chat id) with each conversation's state, `read`, `written`, `deferred` count and
-  deferral reason, and the remote and optional local pacer states (`pace`, `local_pace`). `kb_history_status` reads it with the plans and chat states and prints the same totals; by default it names the deferred
+  deferral reason, and the remote and optional local pacer states (`pace`, `local_pace`).
+  For operators, `kb_history_status` pairs `pace.mult` with `remote_last_slow` and `local_pace.mult` with `local_last_slow`.
+  A multiplier of 1 means the interval has returned to its base value. The last slow request remains visible after recovery.
+  A slow list refresh can precede the first remote interval. Unused tracks are omitted. The source-wide `last_slow` stays
+  available to older readers. If it is the only event recorded, the tool shows it without guessing the track.
+  `kb_history_status` reads it with the plans and chat states and prints the same totals; by default it names the deferred
   conversations with their counts, and `chats: true` lists every conversation.
 
 #### Backups

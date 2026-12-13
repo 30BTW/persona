@@ -359,7 +359,10 @@ func (s *Tools) ListChats(ctx context.Context, data, source string) ([]connector
 			strconv.FormatInt(limit.Milliseconds(), 10), "minutes", "0")
 		why.Code = "very_slow_list"
 		d.log(LogLine{Event: "slow", historyReason: why})
-		d.setStatus(source, func(st *SourceStatus) { st.LastSlow = &Event{At: d.now().UTC(), historyReason: why} })
+		d.setStatus(source, func(st *SourceStatus) {
+			st.LastSlow = &Event{At: d.now().UTC(), historyReason: why}
+			st.RemoteLastSlow = st.LastSlow
+		})
 	}
 	if err != nil {
 		if o, code := Classify(err); o == StopIt {
@@ -661,6 +664,23 @@ func releaseDeferredChats(ctx context.Context, e *kb.Engine, source string, p Pl
 	return released, nil
 }
 
+func writeHistoryPace(b *strings.Builder, l i18n.Lang, at func(time.Time) string, label string, pace *historyPaceState, slow *Event) {
+	if pace == nil && slow == nil {
+		return
+	}
+	interval := i18n.T(l, "assistant-kb_history.status_interval_unknown")
+	if pace != nil && pace.Mult > 0 {
+		interval = i18n.T(l, "assistant-kb_history.status_interval", i18n.Args{"mult": strconv.FormatFloat(pace.Mult, 'g', 5, 64)})
+	}
+	last := i18n.T(l, "assistant-kb_history.status_no_slow")
+	if slow != nil {
+		// A slow reason can include the multiplier at the time. Only show the current one.
+		last = i18n.T(l, "assistant-kb_history.status_slow_request", i18n.Args{
+			"method": slow.Args["method"], "ms": slow.Args["ms"], "at": at(slow.At)})
+	}
+	b.WriteString(label + " " + interval + " " + last + "\n")
+}
+
 // historyStatusText is each configured source's state, progress, pace and last events.
 func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e *kb.Engine, cfg *assistantwire.KBHistory, only string, chats ...bool) string {
 	data := e.Store.Dir
@@ -736,10 +756,17 @@ func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e *kb.Engine
 		case st.SlowUntil.After(time.Now()):
 			b.WriteString(i18n.T(l, "assistant-kb_history.status_slow_until", i18n.Args{"at": at(st.SlowUntil)}) + "\n")
 		}
+		writeHistoryPace(&b, l, at, i18n.T(l, "assistant-kb_history.status_remote"), st.Pace, st.RemoteLastSlow)
+		writeHistoryPace(&b, l, at, i18n.T(l, "assistant-kb_history.status_local"), st.LocalPace, st.LocalLastSlow)
+		// Older snapshots have no track attribution. Never infer it from the current fill mode.
+		var legacySlow *Event
+		if st.RemoteLastSlow == nil && st.LocalLastSlow == nil {
+			legacySlow = st.LastSlow
+		}
 		for _, ev := range []struct {
 			key string
 			e   *Event
-		}{{"status_last_slow", st.LastSlow}, {"status_last_pause", st.LastPause}, {"status_last_stop", st.LastStop}} {
+		}{{"status_last_slow", legacySlow}, {"status_last_pause", st.LastPause}, {"status_last_stop", st.LastStop}} {
 			if ev.e != nil {
 				b.WriteString(i18n.T(l, "assistant-kb_history."+ev.key, i18n.Args{"reason": historyReasonText(l, ev.e.historyReason), "at": at(ev.e.At)}) + "\n")
 			}

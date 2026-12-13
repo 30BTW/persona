@@ -635,6 +635,9 @@ func TestLocalAnchorSeedMissingFillGuardChargesRemotePacerAndAbortsSeed(t *testi
 		t.Fatalf("first remote anchor ran after %v, want >= %v (very_slow rest charged to remotePacer)", remoteDelay, historyVerySlowRest)
 	}
 	st := ReadStatus(ht.data)[testSource]
+	if st.RemoteLastSlow == nil || st.RemoteLastSlow.Args["method"] != "history_anchors" || st.LocalLastSlow != nil {
+		t.Fatalf("misattributed seed slowdown: remote=%+v local=%+v", st.RemoteLastSlow, st.LocalLastSlow)
+	}
 	if st.Pace == nil || st.Pace.WatchUntil.IsZero() {
 		t.Fatalf("remote pace watch_until not set after violating very_slow response: %+v", st.Pace)
 	}
