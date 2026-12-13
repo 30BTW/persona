@@ -17,7 +17,7 @@ import (
 // lineHub is a hub that writes what it is told as the manager's bus connection does (BusHub.Tell: the rpc peer's
 // Notify), and keeps the values as they were handed over.
 type lineHub struct {
-	*fakeHub
+	Hub
 	peer *rpc.Peer
 
 	mu     sync.Mutex
@@ -27,7 +27,7 @@ type lineHub struct {
 }
 
 func newLineHub(w io.Writer, keep bool) *lineHub {
-	return &lineHub{fakeHub: newFakeHub(), peer: rpc.New("m", w), keep: keep}
+	return &lineHub{Hub: newFakeHub(), peer: rpc.New("m", w), keep: keep}
 }
 
 func (h *lineHub) Tell(event string, params any) error {

@@ -91,7 +91,7 @@ func TestPageFromViewSnapshotAndKeep(t *testing.T) {
 func TestPageFromViewRefusalsWriteNoDraft(t *testing.T) {
 	s, hub, database := pagesToolService(t)
 	const session = "conv-1"
-	hub.fakeHub.setSessions("second", proto.Session{SessionID: session, Assistant: true})
+	hub.Hub.(*fakeHub).setSessions("second", proto.Session{SessionID: session, Assistant: true})
 	ref := showDashboardSource(t, s, session, runView())
 	old := map[string]any{"id": ref["id"], "version": ref["version"]}
 	if _, err := runPageTool(s, session, "view_update", map[string]any{"id": ref["id"], "version": ref["version"], "view": runView()}); err != nil {

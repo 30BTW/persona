@@ -52,7 +52,7 @@ func TestCheckChannelRunQueuedWhileWorkingKeepsWaiting(t *testing.T) {
 func TestCheckChannelRunQueuedWhileCompactingWaitsThenAnswers(t *testing.T) {
 	s, sent, r := queuedRunHub(t, proto.StatusDone)
 	h := s.hub.(*pagedHub)
-	h.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionRunning}})
+	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionRunning}})
 	_, prog := s.channelRunByID(r.ID)
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 0 || len(s.channelRuns("examplechat")) != 1 {
@@ -61,7 +61,7 @@ func TestCheckChannelRunQueuedWhileCompactingWaitsThenAnswers(t *testing.T) {
 	h.items = append(h.items,
 		proto.Item{ID: "u3", Seq: 3, Role: "user", Kind: proto.KindText, Text: "全新的排队问题", ClientMsgID: "wechat-9"},
 		proto.Item{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "answer after compaction"})
-	h.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionDone}})
+	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionDone}})
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 1 || (*sent)[0]["text"] != "answer after compaction" || (*sent)[0]["reply_to"] != "m9" || len(s.channelRuns("examplechat")) != 0 {
 		t.Fatalf("answer after compaction = %v, runs %+v", *sent, s.channelRuns("examplechat"))
@@ -87,7 +87,7 @@ func heldRunHub(t *testing.T, continuation []proto.Item, background int, pageSiz
 		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "original channel question", ClientMsgID: "examplechat-m9"},
 		{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "original channel answer"},
 	}, continuation...)
-	h := &pagedHub{fakeHub: f, page: page, full: map[string]string{}, items: items}
+	h := &pagedHub{Hub: f, page: page, full: map[string]string{}, items: items}
 	sent := exampleChannelSink(f, 200)
 	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return &memStore{} }, Logf: testLogf(t)}))
 	now := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
@@ -357,7 +357,7 @@ func TestHeldToolImageAnswerRetriesFailedDelivery(t *testing.T) {
 		{ID: "i3", Seq: 3, Role: "user", Kind: proto.KindImage, ToolUseID: "read-1"},
 		{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "The screenshot confirms the result."},
 	}, 0)
-	f := s.hub.(*pagedHub).fakeHub
+	f := s.hub.(*pagedHub).Hub.(*fakeHub)
 	attempts := 0
 	f.answerApp(AppChannels, ChannelsSend, func(p json.RawMessage) (any, error) {
 		attempts++

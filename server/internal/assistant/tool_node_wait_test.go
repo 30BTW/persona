@@ -19,14 +19,14 @@ import (
 // silentNodeHub passes the methods in silent to a real RPC connection whose other end reads every request and never
 // answers: a computer that still reads as connected while its node no longer responds (#13196).
 type silentNodeHub struct {
-	*fakeHub
+	Hub
 	peer   *rpc.Peer
 	silent map[string]bool
 }
 
 func (h *silentNodeHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if !h.silent[p.Method] {
-		return h.fakeHub.DeviceCall(ctx, p)
+		return h.Hub.DeviceCall(ctx, p)
 	}
 	var out json.RawMessage
 	err := h.peer.Call(ctx, p.Method, p.Params, &out)
@@ -51,7 +51,7 @@ func TestToolNodeCallsToASilentNodeEnd(t *testing.T) {
 	f := newFakeHub()
 	f.sessions["box"] = nil
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	h := &silentNodeHub{fakeHub: f, peer: connectedSilentNode(t),
+	h := &silentNodeHub{Hub: f, peer: connectedSilentNode(t),
 		silent: map[string]bool{DeviceSessionItems: true, DeviceSessionSend: true, "session.interrupt": true}}
 	s := newQuietServiceOnHub(t, f, nil, shortSuperviseTimings, Options{Hub: h})
 	const bound = 100 * time.Millisecond // covers the pipe write: a send or interrupt not sent at all has another error

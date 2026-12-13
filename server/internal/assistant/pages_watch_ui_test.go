@@ -306,15 +306,15 @@ func TestWatchManualRefreshLifecycleRateLimitAndTiming(t *testing.T) {
 		Time: "20:00", Enabled: true, Push: "asked", CreatedBy: "assistant", CreatedAt: now.Add(-time.Hour),
 		RunMachineID: "server", RunSessionID: "rt-sess-1", RunLauncher: "claude",
 	})
-	hub.fakeHub.setSessions("server",
+	hub.Hub.(*fakeHub).setSessions("server",
 		proto.Session{SessionID: "main-1", Assistant: true},
 		proto.Session{SessionID: "conv-1", Assistant: true},
 		proto.Session{SessionID: "rt-sess-1", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle},
 		proto.Session{SessionID: "s1", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle},
 	)
-	hub.fakeHub.mu.Lock()
-	hub.fakeHub.items = []proto.Item{{ID: "item-0", Kind: "assistant", Text: "initial"}}
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Lock()
+	hub.Hub.(*fakeHub).items = []proto.Item{{ID: "item-0", Kind: "assistant", Text: "initial"}}
+	hub.Hub.(*fakeHub).mu.Unlock()
 	_, _, err := database.BindAssistantPageRoutine(ctx, p.ID, "rt_refresh", now)
 	mustDo(t, err)
 	_, err = database.GrantAssistantPageData(ctx, db.AssistantPageGrantRow{PageID: p.ID, GranteeKind: db.AssistantPageGrantRoutine, GranteeRef: "rt_refresh", CreatedAt: now})
@@ -354,15 +354,15 @@ func TestWatchManualRefreshLifecycleRateLimitAndTiming(t *testing.T) {
 	// 2. Run ends cleanly without writing a reading -> "The check didn't update the page".
 	// Flip s1 to working when the prompt is dispatched, wait until runPageRefresh's watcher captures its baseline,
 	// then flip s1 back to idle with a reply.
-	hub.fakeHub.mu.Lock()
-	hub.fakeHub.onAssistantSend = func(f *fakeHub, _ map[string]any) {
+	hub.Hub.(*fakeHub).mu.Lock()
+	hub.Hub.(*fakeHub).onAssistantSend = func(f *fakeHub, _ map[string]any) {
 		for i := range f.sessions["server"] {
 			if f.sessions["server"][i].SessionID == "s1" {
 				f.sessions["server"][i].Status, f.sessions["server"][i].State = proto.StatusWorking, proto.StateWorking
 			}
 		}
 	}
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Unlock()
 	res = mustPage(t, s, p.ID, wire.UIRequest{Action: "persona.refresh"})
 	if res.Toast != "Checking now…" {
 		t.Fatalf("second refresh: %+v", res)
@@ -371,26 +371,26 @@ func TestWatchManualRefreshLifecycleRateLimitAndTiming(t *testing.T) {
 		_, startAt, watching, ok := s.viewsComp().PageRefreshOf(p.ID)
 		return ok && !startAt.IsZero() && watching
 	})
-	hub.fakeHub.mu.Lock()
-	hub.fakeHub.onAssistantSend = nil
-	if hub.fakeHub.sentItems == nil {
-		hub.fakeHub.sentItems = map[string][]proto.Item{}
+	hub.Hub.(*fakeHub).mu.Lock()
+	hub.Hub.(*fakeHub).onAssistantSend = nil
+	if hub.Hub.(*fakeHub).sentItems == nil {
+		hub.Hub.(*fakeHub).sentItems = map[string][]proto.Item{}
 	}
-	hub.fakeHub.sentItems["s1"] = append(hub.fakeHub.sentItems["s1"], proto.Item{ID: "item-1", Role: "assistant", Kind: proto.KindText, Text: "No change"})
-	for i := range hub.fakeHub.sessions["server"] {
-		if hub.fakeHub.sessions["server"][i].SessionID == "s1" {
-			hub.fakeHub.sessions["server"][i].Status, hub.fakeHub.sessions["server"][i].State = proto.StatusIdle, proto.StateIdle
+	hub.Hub.(*fakeHub).sentItems["s1"] = append(hub.Hub.(*fakeHub).sentItems["s1"], proto.Item{ID: "item-1", Role: "assistant", Kind: proto.KindText, Text: "No change"})
+	for i := range hub.Hub.(*fakeHub).sessions["server"] {
+		if hub.Hub.(*fakeHub).sessions["server"][i].SessionID == "s1" {
+			hub.Hub.(*fakeHub).sessions["server"][i].Status, hub.Hub.(*fakeHub).sessions["server"][i].State = proto.StatusIdle, proto.StateIdle
 		}
 	}
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Unlock()
 	waitFor(t, "no_reading status", func() bool {
 		return pageItem(mustPage(t, s, p.ID, wire.UIRequest{}).View, "persona.status").Text == "The check didn't update the page"
 	})
 
 	// 3. Failed check -> "The check failed" with Retry button calling persona.refresh.
-	hub.fakeHub.mu.Lock()
-	hub.fakeHub.failAssistant = errors.New("offline")
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Lock()
+	hub.Hub.(*fakeHub).failAssistant = errors.New("offline")
+	hub.Hub.(*fakeHub).mu.Unlock()
 	res = mustPage(t, s, p.ID, wire.UIRequest{Action: "persona.refresh"})
 	if res.Toast != "Checking now…" {
 		t.Fatalf("third refresh: %+v", res)

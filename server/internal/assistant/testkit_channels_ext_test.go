@@ -83,7 +83,7 @@ func exampleChannelSink(f *fakeHub, maxText int) *[]map[string]any {
 func endedRunHub(t *testing.T) (*Service, *pagedHub, *[]map[string]any, *channel.Run, func(time.Duration)) {
 	t.Helper()
 	f := newFakeHub().withMachine()
-	h := &pagedHub{fakeHub: f, page: 50, full: map[string]string{}, items: []proto.Item{
+	h := &pagedHub{Hub: f, page: 50, full: map[string]string{}, items: []proto.Item{
 		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "查一下", ClientMsgID: "examplechat-m9"},
 		{ID: "t2", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu1", ToolName: "Bash"},
 		{ID: "r3", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu1", Text: "ok"},
@@ -342,7 +342,7 @@ func queuedRunHub(t *testing.T, status string) (*Service, *[]map[string]any, *ch
 	}
 	r.MsgIDs, r.Probe = []string{"wechat-9"}, "全新的排队问题"
 	r.Started = s.chans.now().Add(-channel.QueuedMost - time.Minute)
-	h.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: status})
+	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: status})
 	return s, sent, r
 }
 
@@ -383,7 +383,7 @@ func waitUntil(t *testing.T, ok func() bool) {
 // pagedHub answers session.items a page at a time after the seq asked (more_after while more follow) and session.item
 // whole: the transcript a run's answer is read from over the bus.
 type pagedHub struct {
-	*fakeHub
+	Hub
 	items []proto.Item
 	page  int
 	full  map[string]string
@@ -415,7 +415,7 @@ func (h *pagedHub) DeviceCall(ctx context.Context, p assistantwire.DeviceCall) (
 	case p.Method == "session.item" && a.SessionID == "s1":
 		return json.Marshal(proto.Item{ID: a.ItemID, Role: "assistant", Kind: proto.KindText, Text: h.full[a.ItemID]})
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 // sentOnce are the client_msg_ids of the messages that went into a conversation, in order.
@@ -435,7 +435,7 @@ func sentOnce(f *fakeHub) []string {
 
 // Hold the first start outside the fake's lock, as a slow node would.
 type threadAdmissionHub struct {
-	*fakeHub
+	Hub
 	starts    atomic.Int32
 	entered   chan struct{}
 	release   chan struct{}
@@ -467,15 +467,15 @@ func (h *threadAdmissionHub) DeviceCall(ctx context.Context, p DeviceCall) (json
 			h.once.Do(func() { close(h.second) })
 		}
 	}
-	raw, err := h.fakeHub.DeviceCall(ctx, p)
+	raw, err := h.Hub.DeviceCall(ctx, p)
 	if isStart && err == nil {
 		var r struct {
 			SessionID string `json:"session_id"`
 		}
 		_ = json.Unmarshal(raw, &r)
-		h.fakeHub.mu.Lock()
-		h.fakeHub.sessions[p.Device] = append(h.fakeHub.sessions[p.Device], proto.Session{SessionID: r.SessionID, MachineID: p.Device, Assistant: true})
-		h.fakeHub.mu.Unlock()
+		h.Hub.(*fakeHub).mu.Lock()
+		h.Hub.(*fakeHub).sessions[p.Device] = append(h.Hub.(*fakeHub).sessions[p.Device], proto.Session{SessionID: r.SessionID, MachineID: p.Device, Assistant: true})
+		h.Hub.(*fakeHub).mu.Unlock()
 	}
 	return raw, err
 }
@@ -498,7 +498,7 @@ func newThreadAdmissionHub(threads bool) (*fakeHub, *threadAdmissionHub) {
 		return map[string]any{"channels": []channel.View{{ID: "examplechat", Name: "Example Chat", Kind: channel.KindIM, Source: channel.SourcePlugin, Installed: true, State: channel.StateConnected, Capabilities: channel.Capabilities{MaxText: 4000, Threads: threads, Asks: channel.AsksNone}}}}, nil
 	})
 	f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	h := &threadAdmissionHub{fakeHub: f, entered: make(chan struct{}), release: make(chan struct{}), second: make(chan struct{})}
+	h := &threadAdmissionHub{Hub: f, entered: make(chan struct{}), release: make(chan struct{}), second: make(chan struct{})}
 	return f, h
 }
 

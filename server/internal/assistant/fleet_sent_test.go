@@ -52,7 +52,7 @@ func TestFleetUpTellsEveryListAgain(t *testing.T) {
 
 func TestFleetSessionsPatchTold(t *testing.T) {
 	s, d, h, _, lists := sentFleet(t, 2, 300)
-	h.setHello(func(p *Hello) { p.SessionsPatch, p.ArchivedApart = true, true })
+	h.Hub.(*fakeHub).setHello(func(p *Hello) { p.SessionsPatch, p.ArchivedApart = true, true })
 	const machine, other = "box00", "box01"
 	whole, patch := assistantwire.EventFleetSessions, assistantwire.EventFleetSessionsPatch
 	count := func() int { return h.toldOf(whole) + h.toldOf(patch) }
@@ -158,7 +158,7 @@ func (h *fleetPatchFailHub) Tell(event string, params any) error {
 
 func TestFleetSessionsPatchFailedWriteStartsWhole(t *testing.T) {
 	_, d, h, _, lists := sentFleet(t, 1, 12)
-	h.setHello(func(p *Hello) { p.SessionsPatch = true })
+	h.Hub.(*fakeHub).setHello(func(p *Hello) { p.SessionsPatch = true })
 	failing := &fleetPatchFailHub{lineHub: h, fail: true}
 	s := New(Options{Hub: failing, Logf: func(string, ...any) {}, Devices: d})
 	s.publishSessions("box00")

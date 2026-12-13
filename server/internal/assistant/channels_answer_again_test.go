@@ -16,7 +16,7 @@ import (
 func TestTurnOverBeforeItsWordsAreWrittenWaitsForThem(t *testing.T) {
 	s, h, sent, r, clock := endedRunHub(t)
 	s.checkChannelRun(r.ID)
-	if len(*sent) != 0 || sendOnceText(h.fakeHub) != "" {
+	if len(*sent) != 0 || sendOnceText(h.Hub.(*fakeHub)) != "" {
 		t.Fatalf("answered before the words were in: %v", *sent)
 	}
 	h.items = append(h.items, proto.Item{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "长长的结论"})
@@ -33,7 +33,7 @@ func TestNoAnswerAsksTheConversationAgain(t *testing.T) {
 	s.checkChannelRun(r.ID)
 	clock(channel.AnswerSettle + time.Second)
 	s.checkChannelRun(r.ID)
-	ask := sendOnceText(h.fakeHub)
+	ask := sendOnceText(h.Hub.(*fakeHub))
 	if len(*sent) != 0 || !strings.Contains(ask, "最终回答") || !r.Asked() {
 		t.Fatalf("not asked again: sent %v, ask %q, run %+v", *sent, ask, r)
 	}
@@ -68,7 +68,7 @@ func TestPlaceholderAnswerSaysWhy(t *testing.T) {
 	if !strings.Contains(got, "这一轮没产出回答，原因：") || !strings.Contains(got, "No response requested.") {
 		t.Fatalf("answer %q", got)
 	}
-	if strings.Count(sendOnceText(h.fakeHub), "最终回答") > 1 {
+	if strings.Count(sendOnceText(h.Hub.(*fakeHub)), "最终回答") > 1 {
 		t.Fatalf("asked twice")
 	}
 }
@@ -89,10 +89,10 @@ func TestAnswerBeforeTheDurationLineGoesOutAtOnce(t *testing.T) {
 func TestSettleWaitStartsAgainAfterWorking(t *testing.T) {
 	s, h, sent, r, clock := endedRunHub(t)
 	s.checkChannelRun(r.ID) // ends on a tool result: waits
-	h.fakeHub.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
+	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
 	clock(time.Minute)
 	s.checkChannelRun(r.ID)
-	h.fakeHub.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true})
+	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true})
 	clock(time.Second)
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 0 || r.Asked() {

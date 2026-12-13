@@ -18,7 +18,7 @@ import (
 )
 
 type workAnswerDeliveryHub struct {
-	*fakeHub
+	Hub
 	mu      sync.Mutex
 	owners  []bool
 	ids     []string
@@ -40,7 +40,7 @@ func (h *workAnswerDeliveryHub) DeviceCall(ctx context.Context, call DeviceCall)
 			return nil, err
 		}
 	}
-	return h.fakeHub.DeviceCall(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
 }
 
 type workAnswerDeliveryDevices struct {
@@ -58,7 +58,7 @@ func (d *workAnswerDeliveryDevices) CallNode(ctx context.Context, machine, metho
 func workAnswerDeliveryFixture(t *testing.T) (*fleetTest, *workAnswerDeliveryHub, proto.Interaction) {
 	t.Helper()
 	ft := newFleetTest(t)
-	h := &workAnswerDeliveryHub{fakeHub: ft.f}
+	h := &workAnswerDeliveryHub{Hub: ft.f}
 	ft.s.hub = h
 	ft.s.devs = &workAnswerDeliveryDevices{Devices: ft.d, hub: h}
 	now := time.Now().UTC()

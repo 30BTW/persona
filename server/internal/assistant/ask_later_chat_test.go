@@ -197,7 +197,7 @@ func TestChannelRunIsNotHeldByANoWaitQuestion(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, sent, r := queuedRunHub(t, "")
-			f := s.hub.(*pagedHub).fakeHub
+			f := s.hub.(*pagedHub).Hub.(*fakeHub)
 			f.mu.Lock()
 			f.hubCards = c.cards
 			f.mu.Unlock()

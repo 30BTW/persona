@@ -535,7 +535,7 @@ func TestBusDeltasAreTakenTogether(t *testing.T) {
 // found, the answer's cut item read whole.
 func TestReadTurnOverTheBus(t *testing.T) {
 	f := newFakeHub().withMachine()
-	h := &pagedHub{fakeHub: f, page: 2, full: map[string]string{"a4": "the whole answer"}, items: []proto.Item{
+	h := &pagedHub{Hub: f, page: 2, full: map[string]string{"a4": "the whole answer"}, items: []proto.Item{
 		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "earlier"},
 		{ID: "u2", Seq: 2, Role: "user", Kind: proto.KindText, Text: "ours", ClientMsgID: "wechat-1"},
 		{ID: "t3", Seq: 3, Role: "assistant", Kind: proto.KindToolUse},
@@ -1151,7 +1151,7 @@ func TestFeishuStuckMessageHoldsTheNextOnlySoLong(t *testing.T) {
 // one answer still holds the first message's answer (#4746).
 func TestNewConversationsFirstMessageFoldedIsAnswered(t *testing.T) {
 	f := newFakeHub().withMachine()
-	h := &pagedHub{fakeHub: f, page: 3, items: []proto.Item{
+	h := &pagedHub{Hub: f, page: 3, items: []proto.Item{
 		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "first"},
 		{ID: "t2", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash"},
 		{ID: "a3", Seq: 3, Role: "assistant", Kind: proto.KindText, Text: "first answer"},

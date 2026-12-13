@@ -299,7 +299,7 @@ func TestPageWatchDraftPreviewKeepAndRoutineLifecycle(t *testing.T) {
 	}
 
 	// Binding a new routine on a kept page grants data right from that conversation and enables immediately.
-	attestScheduleOwnerTurn(t, s, hub.fakeHub, "server", "conv-1", "每天定时帮我新建或修改这个周期任务")
+	attestScheduleOwnerTurn(t, s, hub.Hub.(*fakeHub), "server", "conv-1", "每天定时帮我新建或修改这个周期任务")
 	if _, err := callToolText(s, "server", "conv-1", "schedule_routine", map[string]any{
 		"page_id":        pageID,
 		"title":          "Cloud Spend Daily",
@@ -473,7 +473,7 @@ func checkPagePatchSchema(t *testing.T, raw json.RawMessage) {
 func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 	s, hub, database := pagesToolService(t)
 	ctx := context.Background()
-	hub.fakeHub.setSessions("server",
+	hub.Hub.(*fakeHub).setSessions("server",
 		proto.Session{SessionID: "main-1", Assistant: true},
 		proto.Session{SessionID: "conv-1", Assistant: true},
 		proto.Session{SessionID: "conv-2", Assistant: true},
@@ -1088,12 +1088,12 @@ func TestPageRoutineRateLimitAndNoPush(t *testing.T) {
 	}
 
 	// Skipped without push while draft.
-	pushesBefore := len(hub.fakeHub.pushed())
+	pushesBefore := len(hub.Hub.(*fakeHub).pushed())
 	rt, _ = findTaskByPage(t, s, pageID)
 	if _, err := s.schedule().RunTask(rt, time.Now(), time.Now(), false, false); err == nil {
 		t.Fatal("runTask on draft should skip")
 	}
-	if len(hub.fakeHub.pushed()) != pushesBefore {
+	if len(hub.Hub.(*fakeHub).pushed()) != pushesBefore {
 		t.Fatal("draft skip must not push")
 	}
 
@@ -1110,7 +1110,7 @@ func TestPageRoutineRateLimitAndNoPush(t *testing.T) {
 	if _, err := s.schedule().RunTask(rt, time.Now(), time.Now(), false, false); err == nil {
 		t.Fatal("runTask on paused page should skip")
 	}
-	if len(hub.fakeHub.pushed()) != pushesBefore {
+	if len(hub.Hub.(*fakeHub).pushed()) != pushesBefore {
 		t.Fatal("paused skip must not push")
 	}
 
@@ -1141,7 +1141,7 @@ func TestPageRoutineRateLimitAndNoPush(t *testing.T) {
 	if _, err := s.schedule().RunTask(rt, time.Now(), time.Now(), false, false); err == nil {
 		t.Fatal("runTask on removed page should skip")
 	}
-	if len(hub.fakeHub.pushed()) != pushesBefore {
+	if len(hub.Hub.(*fakeHub).pushed()) != pushesBefore {
 		t.Fatal("removed skip must not push")
 	}
 
@@ -1160,7 +1160,7 @@ func TestPageRoutineRateLimitAndNoPush(t *testing.T) {
 	if tell {
 		t.Fatal("streakToldLocked must not trigger for page routine")
 	}
-	if len(hub.fakeHub.pushed()) != pushesBefore {
-		t.Fatalf("page routine failures pushed %d notifications", len(hub.fakeHub.pushed())-pushesBefore)
+	if len(hub.Hub.(*fakeHub).pushed()) != pushesBefore {
+		t.Fatalf("page routine failures pushed %d notifications", len(hub.Hub.(*fakeHub).pushed())-pushesBefore)
 	}
 }

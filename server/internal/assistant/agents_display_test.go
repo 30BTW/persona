@@ -262,7 +262,7 @@ func TestAgentsDisplaySortAndFilterSwitches(t *testing.T) {
 	// manager.json's initial values: used until the user saves, and an explicit "off" beats an initial "on".
 	fresh := &agentsDisplayStore{settingsBoardStore: newSettingsBoardStore()}
 	c, hub2 := navigationService(t, fresh)
-	hub2.hello.Agents.SortByActivity, hub2.hello.Agents.ShowFilter = &on, &on
+	hub2.Hub.(*fakeHub).hello.Agents.SortByActivity, hub2.Hub.(*fakeHub).hello.Agents.ShowFilter = &on, &on
 	if code, got := call(c, "GET", "", roleAnswer); code != 200 || !got.SortByActivity || !got.ShowFilter || got.Configured {
 		t.Fatalf("configured default: %d %+v", code, got)
 	}
@@ -397,7 +397,7 @@ func ownerFleet() *ownerDevs {
 func TestBotmuxOwnerUnionIDSetting(t *testing.T) {
 	st := &agentsDisplayStore{settingsBoardStore: newSettingsBoardStore()}
 	s, h := navigationService(t, st)
-	h.answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
+	h.Hub.(*fakeHub).answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	devs := ownerFleet()
 	s.devs = devs
 	call := func(method, body, role string) (int, agentsDisplay) {
@@ -470,17 +470,17 @@ func TestBotmuxOwnerUnionIDOnConnect(t *testing.T) {
 	s.devs = ownerFleet()
 	_ = s.botmuxOwner().Save(ctx, "on_mine")
 
-	h.answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
+	h.Hub.(*fakeHub).answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	if got, ok := ownerOf(s.models().NodeConnectCalls(ctx, "m1")); !ok || got != "on_mine" {
 		t.Fatalf("default manager: %q %v", got, ok)
 	}
-	h.answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) {
+	h.Hub.(*fakeHub).answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) {
 		return map[string]any{"show_botmux": true, "botmux_owner_union_id": "on_shared"}, nil
 	})
 	if got, ok := ownerOf(s.models().NodeConnectCalls(ctx, "m1")); !ok || got != "on_shared" {
 		t.Fatalf("another manager: %q %v", got, ok)
 	}
-	h.answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) {
+	h.Hub.(*fakeHub).answerApp(assistantwire.AppSettings, assistantwire.AgentsDisplayGet, func(json.RawMessage) (any, error) {
 		return nil, errors.New("the default manager is away")
 	})
 	if got, ok := ownerOf(s.models().NodeConnectCalls(ctx, "m1")); ok {

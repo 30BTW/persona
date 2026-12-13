@@ -34,7 +34,7 @@ import (
 // pagesHub is the fake hub with what the pages' tests read: every message the apps were sent, whole, and the hub's
 // web address (the link to a conversation in a page's footer).
 type pagesHub struct {
-	*fakeHub
+	Hub
 	lock     sync.Mutex
 	messages []map[string]any
 }
@@ -45,14 +45,14 @@ func (h *pagesHub) Broadcast(ctx context.Context, b Broadcast) {
 	h.lock.Lock()
 	h.messages = append(h.messages, m)
 	h.lock.Unlock()
-	h.fakeHub.Broadcast(ctx, b)
+	h.Hub.Broadcast(ctx, b)
 }
 
 func (h *pagesHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
 	if p.AppID == AppFeishu && p.Method == FeishuStatusGet {
 		return json.Marshal(FeishuStatus{PublicURL: "https://hub.example.com/"})
 	}
-	return h.fakeHub.AppCall(ctx, p)
+	return h.Hub.AppCall(ctx, p)
 }
 
 // sent are the messages of type typ the apps were sent.
@@ -89,7 +89,7 @@ func pagesTestService(t *testing.T, also ...func(string, ...any)) (*Service, *pa
 	}
 	f := newFakeHub().withMachine()
 	f.setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "conv-1", Assistant: true})
-	hub := &pagesHub{fakeHub: f}
+	hub := &pagesHub{Hub: f}
 	st := repositorystore.New(database)
 	logf := testLogf(t)
 	if len(also) > 0 {
@@ -346,9 +346,9 @@ func TestPageTapDelivery(t *testing.T) {
 	if sent.TargetMachine != "server" || sent.TargetConversation != "conv-1" || sent.Redirected || sent.DeliveredAt == nil {
 		t.Fatalf("delivered to its conversation: %+v", sent)
 	}
-	hub.fakeHub.mu.Lock()
-	sends := slices.Clone(hub.fakeHub.sentOnce)
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Lock()
+	sends := slices.Clone(hub.Hub.(*fakeHub).sentOnce)
+	hub.Hub.(*fakeHub).mu.Unlock()
 	if len(sends) != 1 || sends[0]["session_id"] != "conv-1" || sends[0]["text"] != tap.Text || sends[0]["resume_only"] != true ||
 		sends[0]["client_msg_id"] != tap.MessageID || sends[0]["interject_background"] != false {
 		t.Fatalf("sent as the owner's message, after the turn under way: %+v", sends)
@@ -421,19 +421,19 @@ func TestPageTapRedirectAndRetry(t *testing.T) {
 		t.Fatalf("the page says so: %+v", got)
 	}
 	// conv-1 is listed, but its machine says the conversation is gone when sent
-	hub.fakeHub.mu.Lock()
-	hub.fakeHub.failSendOnce = map[string]error{"server/conv-1": errors.New("conversation conv-1 is gone")}
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Lock()
+	hub.Hub.(*fakeHub).failSendOnce = map[string]error{"server/conv-1": errors.New("conversation conv-1 is gone")}
+	hub.Hub.(*fakeHub).mu.Unlock()
 	listed := keptPage(t, database, "Listed page", "conv-1", time.Now().Add(-2*day), false)
 	if a := waitTap(t, database, tapOn(listed).ID, func(a *db.AssistantPageActionRow) bool { return a.Status == db.AssistantPageTapSent }); a.TargetConversation != "main-1" || !a.Redirected {
 		t.Fatalf("redirected after the send: %+v", a)
 	}
 	// the main conversation refuses: not delivered, with Retry
-	hub.fakeHub.mu.Lock()
-	hub.fakeHub.failSendOnce = map[string]error{"server/main-2": errors.New("model unavailable")}
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Lock()
+	hub.Hub.(*fakeHub).failSendOnce = map[string]error{"server/main-2": errors.New("model unavailable")}
+	hub.Hub.(*fakeHub).mu.Unlock()
 	setSettings(t, s, func(v *Settings) { v.Main = "main-2" })
-	hub.fakeHub.setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "main-2", Assistant: true},
+	hub.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "main-2", Assistant: true},
 		proto.Session{SessionID: "conv-1", Assistant: true})
 	mainPage := keptPage(t, database, "Main page", "main", time.Now().Add(-day), false)
 	failed := waitTap(t, database, tapOn(mainPage).ID, func(a *db.AssistantPageActionRow) bool { return a.Status == db.AssistantPageTapFailed })
@@ -441,9 +441,9 @@ func TestPageTapRedirectAndRetry(t *testing.T) {
 	if pageItem(view, "persona.status").Text != "Not delivered" || pageItem(view, "persona.retry").Action.ID != "persona.retry:"+failed.ID || failed.Values["minutes"] != "20" {
 		t.Fatalf("not delivered: %+v", view.Sections)
 	}
-	hub.fakeHub.mu.Lock()
-	hub.fakeHub.failSendOnce = nil
-	hub.fakeHub.mu.Unlock()
+	hub.Hub.(*fakeHub).mu.Lock()
+	hub.Hub.(*fakeHub).failSendOnce = nil
+	hub.Hub.(*fakeHub).mu.Unlock()
 	if res := mustPage(t, s, mainPage.ID, wire.UIRequest{Action: "persona.retry:" + failed.ID}); pageItem(res.View, "persona.status").Text != "Received" {
 		t.Fatalf("retried: %+v", res)
 	}
@@ -451,9 +451,9 @@ func TestPageTapRedirectAndRetry(t *testing.T) {
 	if retried.TargetConversation != "main-2" || retried.Redirected {
 		t.Fatalf("the main conversation now: %+v", retried)
 	}
-	hub.fakeHub.mu.Lock()
-	defer hub.fakeHub.mu.Unlock()
-	for _, p := range hub.fakeHub.sentOnce {
+	hub.Hub.(*fakeHub).mu.Lock()
+	defer hub.Hub.(*fakeHub).mu.Unlock()
+	for _, p := range hub.Hub.(*fakeHub).sentOnce {
 		if p["interject_background"] != false {
 			t.Fatalf("a tap interrupted a turn: %+v", p)
 		}
@@ -504,8 +504,8 @@ func pagesToolService(t *testing.T) (*Service, *pagesHub, *db.DB) {
 	t.Helper()
 	s, hub, database := pagesTestService(t)
 	pageSQL(t, `DELETE FROM settings WHERE key = ANY($1)`, []string{db.AssistantPagesRateKey, navigationKey})
-	hub.fakeHub.setLocale("en")
-	hub.fakeHub.setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "conv-1", Assistant: true},
+	hub.Hub.(*fakeHub).setLocale("en")
+	hub.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "conv-1", Assistant: true},
 		proto.Session{SessionID: "conv-2", Assistant: true})
 	return s, hub, database
 }
@@ -584,7 +584,7 @@ func postCardAction(t *testing.T, s *Service, conversation, card, action string)
 func TestPageToolCallers(t *testing.T) {
 	s, hub, _ := pagesToolService(t)
 	ctx := context.Background()
-	f := hub.fakeHub
+	f := hub.Hub.(*fakeHub)
 	f.setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "conv-1", Assistant: true},
 		proto.Session{SessionID: "lead-1", Assistant: true}, proto.Session{SessionID: "inbox-1", Assistant: true},
 		proto.Session{SessionID: "lark-1", Assistant: true}, proto.Session{SessionID: "ext-1", Assistant: true},
@@ -873,7 +873,7 @@ func TestPageUpdateGetListRemove(t *testing.T) {
 	}
 
 	// a new main conversation writes the old one's page; the old one, now an ordinary conversation, does not
-	hub.fakeHub.setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "main-2", Assistant: true},
+	hub.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "main-1", Assistant: true}, proto.Session{SessionID: "main-2", Assistant: true},
 		proto.Session{SessionID: "conv-1", Assistant: true}, proto.Session{SessionID: "conv-2", Assistant: true})
 	setSettings(t, s, func(v *Settings) { v.Main = "main-2" })
 	if out := mustCallPage(t, s, "main-2", map[string]any{"action": "update", "id": mainPage, "view": runView()}); out["version"] != float64(3) {
@@ -1089,7 +1089,7 @@ func TestPageWritesLimitedQuietAndUncounted(t *testing.T) {
 	if events == 0 || events > views.PageEventBudget {
 		t.Fatalf("%d -pages events for a thousand writes (budget %d in %v)", events, views.PageEventBudget, views.PageEventWindow)
 	}
-	if p := hub.fakeHub.pushed(); len(p) != 0 {
+	if p := hub.Hub.(*fakeHub).pushed(); len(p) != 0 {
 		t.Fatalf("a draft or an update pushed: %+v", p)
 	}
 	if after := ledger(); after != ledgerBefore {
@@ -1134,7 +1134,7 @@ func TestDashboardsSettingReadOnly(t *testing.T) {
 // Delivered and then Persona is working, and the page's update tells the apps and clears the footer at the turn's end.
 func TestDashboardsEndToEnd(t *testing.T) {
 	s, hub, database := pagesToolService(t)
-	f := hub.fakeHub
+	f := hub.Hub.(*fakeHub)
 	ctx, cancel := context.WithCancel(context.Background())
 	ext := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{}, Store: database, Pages: views.PagesHook(func() *views.Component { return s.viewsComp() })})
 	done := make(chan struct{})
