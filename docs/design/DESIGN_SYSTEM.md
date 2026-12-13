@@ -3060,6 +3060,15 @@ no table knows shows its arguments as `key: value` lines, and a tool that operat
 and Brief and Board keep the input as code with the reader's Raw input button). The cases both platforms follow are in
 `spec/fixtures/tool-names`. Details in `docs/lessons/ios.md`.
 
+HarmonyOS names MCP tools the same way (`harmony/entry/src/main/ets/core/ToolNaming.ts`, tested against the same
+fixture, #30953), and the Claude desktop app's in-app browser (`Claude_Browser`) by what each call did, as that app's own
+transcript reads: "Ran page script on localhost", "Captured page", "Zoomed in on 320, 0 to 800, 330", "Resized browser to
+390 x 844"; a group of them lists those actions once each with a count ("Ran page script 4 times, captured page, zoomed
+in, resized browser"), four at most and then "N more". The raw `mcp__server__tool` name stays in the step's detail sheet.
+A step whose result brought pictures back shows the first as a small tile at its row's end
+(`Tokens.toolThumbnailWidth` × `Tokens.toolThumbnailHeight`, 40 × 26 vp, before the row's chevron), and a closed group line the first two; each opens the
+conversation's photo viewer.
+
 A tool row says what its call came to when the node sends `outcome` (#4303, `docs/protocol/protocol.md` "Tool
 outcomes"). Only a call that ran and failed turns the row and its chip red, and its result says "Exit code N". A call
 that was denied, refused before it ran or interrupted gets a gray mark with its word (Denied, Did not run, Interrupted)

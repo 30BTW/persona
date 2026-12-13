@@ -4034,15 +4034,15 @@ export struct Conversation {
       }
     })
   }
-  @Builder workImages(message: ChatMessage, step: ToolInspectionStep) {
-    ForEach(step.images.slice(), (item: TranscriptItem) => {
+  @Builder workImages(message: ChatMessage, step: ToolInspectionStep, thumbnail?: TranscriptItem) {
+    ForEach(thumbnail ? [thumbnail] : step.images.slice(), (item: TranscriptItem) => {
       TranscriptImage({ model: this.model, itemId: item.id, active: this.active && message.ownerTarget === this.model.target(),
         sourceKey: this.imageKey(message, 'tool', item.id), galleryEntries: this.imageGallery,
         galleryIndex: this.imageIndex(message, 'tool', item.id),
-        maximumThumbnailWidth: Math.max(1, Math.round(Math.min(Tokens.readingMax, this.bubbleMaximum))),
-        maximumThumbnailHeight: Math.max(1, Math.round(Math.min(Tokens.readingMax, this.bubbleMaximum))),
-        sourceMachine: transcriptItemSourceMachine(item),
-        imageVersion: transcriptItemImageVersion(item),
+        maximumThumbnailWidth: thumbnail ? Tokens.toolThumbnailWidth : Math.max(1, Math.round(Math.min(Tokens.readingMax, this.bubbleMaximum))),
+        maximumThumbnailHeight: thumbnail ? Tokens.toolThumbnailHeight : Math.max(1, Math.round(Math.min(Tokens.readingMax, this.bubbleMaximum))),
+        fillTile: !!thumbnail, tileRadius: thumbnail ? Tokens.radiusBadge : -1, hideCornerBadge: !!thumbnail, label: thumbnail ? tr('image') : '',
+        sourceMachine: transcriptItemSourceMachine(item), imageVersion: transcriptItemImageVersion(item),
         onPreview:(request: ConversationPhotoRequest) => this.showPhoto(request), onEdit: (image: LoadedMessageImage) => this.editReceivedImage(image),
         onAskPersonaText:(text: string) => this.insertTextIntoDraft(text), onQuoteText:(text: string) => this.quoteTextFromImage(text),
         onCreateTodoText:(text: string): Promise<void> => this.createTodoFromSelection(text) })
@@ -4099,7 +4099,7 @@ export struct Conversation {
           beautifulStyle: this.model.style === 'beautiful',
           batch:entry.item.workBatch, batched:entry.item.message!.work!.inspectionSteps.length > inlineWorkLimit, continuation:entry.item.continuation, joinsNext:entry.item.joinsNext, liveSummary:entry.item.message!.liveSummary, providerRetry:entry.item.message!.providerRetry, expanded: entry.item.continuation || (entry.item.soleProcessGroup ? !this.closedSoloGroups.includes(entry.item.message!.id) : this.expanded.includes(entry.item.message!.id)),
           hold: (change: () => void): void => this.holdWorkReading(change),
-          images: (step: ToolInspectionStep): void => this.workImages(entry.item.message!, step),
+          images: (step: ToolInspectionStep, thumbnail?: TranscriptItem): void => this.workImages(entry.item.message!, step, thumbnail),
           ready: this.workReady, active: this.active, onToggle: () => {
             const message = entry.item.message!;
             if (!entry.item.soleProcessGroup) { this.toggleWork(message); return; }

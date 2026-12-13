@@ -13221,6 +13221,162 @@
       "value": "ツール呼び出し {n} 件"
     },
     {
+      "name": "browser_script",
+      "value": "ページスクリプトを実行"
+    },
+    {
+      "name": "browser_script_on",
+      "value": "{host} でページスクリプトを実行"
+    },
+    {
+      "name": "browser_capture",
+      "value": "ページをキャプチャ"
+    },
+    {
+      "name": "browser_zoom",
+      "value": "拡大表示"
+    },
+    {
+      "name": "browser_zoom_region",
+      "value": "{x0}, {y0} から {x1}, {y1} を拡大表示"
+    },
+    {
+      "name": "browser_click",
+      "value": "クリック"
+    },
+    {
+      "name": "browser_type",
+      "value": "テキストを入力"
+    },
+    {
+      "name": "browser_key",
+      "value": "キーを押下"
+    },
+    {
+      "name": "browser_key_named",
+      "value": "{key} を押下"
+    },
+    {
+      "name": "browser_scroll",
+      "value": "スクロール"
+    },
+    {
+      "name": "browser_wait",
+      "value": "待機"
+    },
+    {
+      "name": "browser_wait_seconds",
+      "value": "{n} 秒待機"
+    },
+    {
+      "name": "browser_hover",
+      "value": "ホバー"
+    },
+    {
+      "name": "browser_drag",
+      "value": "ドラッグ"
+    },
+    {
+      "name": "browser_resize",
+      "value": "ブラウザのサイズを変更"
+    },
+    {
+      "name": "browser_resize_to",
+      "value": "ブラウザを {w} x {h} に変更"
+    },
+    {
+      "name": "browser_resize_reset",
+      "value": "ブラウザのサイズを元に戻す"
+    },
+    {
+      "name": "browser_navigate",
+      "value": "ページを開く"
+    },
+    {
+      "name": "browser_navigate_to",
+      "value": "{host} を開く"
+    },
+    {
+      "name": "browser_navigate_back",
+      "value": "前のページに戻る"
+    },
+    {
+      "name": "browser_navigate_forward",
+      "value": "次のページに進む"
+    },
+    {
+      "name": "browser_read_text",
+      "value": "ページのテキストを読み取り"
+    },
+    {
+      "name": "browser_read_page",
+      "value": "ページ構造を読み取り"
+    },
+    {
+      "name": "browser_find",
+      "value": "ページ内を検索"
+    },
+    {
+      "name": "browser_find_named",
+      "value": "ページ内で「{query}」を検索"
+    },
+    {
+      "name": "browser_form",
+      "value": "フォームに入力"
+    },
+    {
+      "name": "browser_console",
+      "value": "コンソールを確認"
+    },
+    {
+      "name": "browser_network",
+      "value": "ネットワークリクエストを確認"
+    },
+    {
+      "name": "browser_tabs",
+      "value": "タブを確認"
+    },
+    {
+      "name": "browser_tab_open",
+      "value": "タブを開く"
+    },
+    {
+      "name": "browser_tab_close",
+      "value": "タブを閉じる"
+    },
+    {
+      "name": "browser_tab_switch",
+      "value": "タブを切り替え"
+    },
+    {
+      "name": "browser_preview_start",
+      "value": "プレビューを開始"
+    },
+    {
+      "name": "browser_preview_stop",
+      "value": "プレビューを停止"
+    },
+    {
+      "name": "browser_preview_list",
+      "value": "プレビュー一覧を確認"
+    },
+    {
+      "name": "browser_preview_logs",
+      "value": "プレビューのログを確認"
+    },
+    {
+      "name": "browser_batch",
+      "value": "ブラウザ操作を実行"
+    },
+    {
+      "name": "browser_repeat",
+      "value": "{action}（{n} 回）"
+    },
+    {
+      "name": "browser_more",
+      "value": "ほか {n} 件"
+    },
+    {
       "name": "work_update_summary",
       "value": "進捗の要約を更新"
     },

@@ -13221,6 +13221,162 @@
       "value": "{n} 次工具调用"
     },
     {
+      "name": "browser_script",
+      "value": "运行了页面脚本"
+    },
+    {
+      "name": "browser_script_on",
+      "value": "在 {host} 运行了页面脚本"
+    },
+    {
+      "name": "browser_capture",
+      "value": "截取了页面"
+    },
+    {
+      "name": "browser_zoom",
+      "value": "放大查看"
+    },
+    {
+      "name": "browser_zoom_region",
+      "value": "放大查看 {x0}, {y0} 到 {x1}, {y1}"
+    },
+    {
+      "name": "browser_click",
+      "value": "点击了"
+    },
+    {
+      "name": "browser_type",
+      "value": "输入了文字"
+    },
+    {
+      "name": "browser_key",
+      "value": "按了按键"
+    },
+    {
+      "name": "browser_key_named",
+      "value": "按了 {key}"
+    },
+    {
+      "name": "browser_scroll",
+      "value": "滚动了页面"
+    },
+    {
+      "name": "browser_wait",
+      "value": "等待了"
+    },
+    {
+      "name": "browser_wait_seconds",
+      "value": "等待了 {n} 秒"
+    },
+    {
+      "name": "browser_hover",
+      "value": "悬停了"
+    },
+    {
+      "name": "browser_drag",
+      "value": "拖动了"
+    },
+    {
+      "name": "browser_resize",
+      "value": "调整了浏览器大小"
+    },
+    {
+      "name": "browser_resize_to",
+      "value": "把浏览器调整为 {w} x {h}"
+    },
+    {
+      "name": "browser_resize_reset",
+      "value": "恢复了浏览器大小"
+    },
+    {
+      "name": "browser_navigate",
+      "value": "打开了页面"
+    },
+    {
+      "name": "browser_navigate_to",
+      "value": "打开了 {host}"
+    },
+    {
+      "name": "browser_navigate_back",
+      "value": "返回了上一页"
+    },
+    {
+      "name": "browser_navigate_forward",
+      "value": "前进到下一页"
+    },
+    {
+      "name": "browser_read_text",
+      "value": "读取了页面文字"
+    },
+    {
+      "name": "browser_read_page",
+      "value": "读取了页面结构"
+    },
+    {
+      "name": "browser_find",
+      "value": "在页面中查找"
+    },
+    {
+      "name": "browser_find_named",
+      "value": "在页面中查找“{query}”"
+    },
+    {
+      "name": "browser_form",
+      "value": "填写了表单"
+    },
+    {
+      "name": "browser_console",
+      "value": "查看了控制台"
+    },
+    {
+      "name": "browser_network",
+      "value": "查看了网络请求"
+    },
+    {
+      "name": "browser_tabs",
+      "value": "查看了标签页"
+    },
+    {
+      "name": "browser_tab_open",
+      "value": "新建了标签页"
+    },
+    {
+      "name": "browser_tab_close",
+      "value": "关闭了标签页"
+    },
+    {
+      "name": "browser_tab_switch",
+      "value": "切换了标签页"
+    },
+    {
+      "name": "browser_preview_start",
+      "value": "启动了预览"
+    },
+    {
+      "name": "browser_preview_stop",
+      "value": "停止了预览"
+    },
+    {
+      "name": "browser_preview_list",
+      "value": "查看了预览列表"
+    },
+    {
+      "name": "browser_preview_logs",
+      "value": "查看了预览日志"
+    },
+    {
+      "name": "browser_batch",
+      "value": "执行了浏览器操作"
+    },
+    {
+      "name": "browser_repeat",
+      "value": "{action} {n} 次"
+    },
+    {
+      "name": "browser_more",
+      "value": "另外 {n} 项"
+    },
+    {
       "name": "work_update_summary",
       "value": "更新执行摘要"
     },

@@ -16,7 +16,7 @@ import { nativeEnvironment } from '../platform/NativeEnvironment';
 @ComponentV2
 export struct ToolDetailSheet {
   @Require @Param selection: BoundRow<InspectedTool>;
-  @BuilderParam images: (value: ToolInspectionStep) => void;
+  @BuilderParam images: (value: ToolInspectionStep, thumbnail?: TranscriptItem) => void;
   @Event onClose: () => void = () => {};
   @Local input: boolean = false;
   @Local wrap: boolean = true;

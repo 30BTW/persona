@@ -304,7 +304,7 @@ test('running headings identify the tools actually in flight and follow out-of-o
   assert.equal(heading().active,0);
   assert.doesNotMatch(heading().title,/正在运行/);
   start('m','functions.mcp__source__inspect',{});
-  assert.equal(heading().title,'source · inspect');
+  assert.equal(heading().title,'Source · Inspect'); // another server's tool in words (#30953)
   assert.equal(heading(false).active,0);
   assert.doesNotMatch(heading(false).title,/正在运行/);
 });

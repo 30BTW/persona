@@ -1,4 +1,6 @@
 import type { JsonObject, JsonValue, ToolInspectionStep, ToolTurnProjection, WorkInspectionStep, TranscriptItem } from './Domain';
+import { browserAction, browserStepActions, browserSummary, browserTool, mcpDisplayName, mcpName } from './ToolNaming.ts';
+import type { BrowserAction } from './ToolNaming.ts';
 
 function record(value: JsonValue | undefined): JsonObject | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : undefined;
@@ -103,9 +105,15 @@ const toolKinds: Record<string, WorkKind> = {
   skill: 'skill', monitor: 'monitor', taskstop: 'task', taskoutput: 'task', taskget: 'task', taskupdate: 'task', taskcreate: 'task'
 };
 function mcpOperation(use: TranscriptItem): string {
-  const name = workToolName(use).replace(/^(functions|multi_agent)\./, '');
-  const parts = /^mcp__(.+?)__(.+)$/.exec(name) || /^mcp[./]([^./]+)[./](.+)$/.exec(name);
-  return parts ? parts[1] + ' · ' + parts[2] : '';
+  return mcpName(workToolName(use)) ? mcpDisplayName(workToolName(use)) : '';
+}
+/** A Claude browser call in words; the result, when given, names the site a page script ran on (#30953). */
+function browserLabel(use: TranscriptItem, t: WorkWords, resultText: string = ''): string {
+  const tool = browserTool(workToolName(use));
+  return tool ? browserAction(tool, toolInput(use), t, resultText)?.label || '' : '';
+}
+export function isBrowserStep(use: TranscriptItem): boolean {
+  return !!browserTool(workToolName(use));
 }
 export function workKind(use: TranscriptItem): WorkKind {
   const name = workToolName(use).toLowerCase().replace(/^(functions|multi_agent)\./, '');
@@ -117,7 +125,7 @@ export function workAction(use: TranscriptItem, t: WorkWords): string {
   if (isPersonaSecretRunTool(workToolName(use))) return t('secret_run_verb');
   const kind = workKind(use);
   if (kind === 'mcp') return /(?:^|\.)mcp__codex_app__update_running_summary$/i.test(workToolName(use))
-    ? t('work_update_summary') : mcpOperation(use);
+    ? t('work_update_summary') : browserLabel(use, t) || mcpOperation(use);
   if (kind === 'task') return t('ev_action_task') + ' · ' + workToolName(use);
   if (kind === 'wait') return t(workToolName(use).toLowerCase().endsWith('sleep') ? 'ev_sleep' : 'ev_wait_agent');
   if (kind === 'agent') {
@@ -158,6 +166,7 @@ export function toolMotion(step: ToolInspectionStep): ToolMotion | undefined {
 export function recordedAction(step: ToolInspectionStep, t: WorkWords): string {
   if (step.use.live_tool_preview === true) return workToolName(step.use);
   if (workToolStatus(step, false) !== 'done') return workAction(step.use, t);
+  if (isBrowserStep(step.use)) return browserLabel(step.use, t, step.result?.text || '') || workAction(step.use, t);
   const kind = activityKind(step);
   if (kind === 'image' || kind === 'read') return t('activity_detail_' + kind);
   if (kind === 'search') {
@@ -175,7 +184,7 @@ function isExecutorTitle(name: string): boolean {
   return /^(?:functions\.)?exec(?:_command)?$/i.test(name.trim());
 }
 
-function runningToolTitle(step: ToolInspectionStep, t: WorkWords, agent?: string): string {
+export function runningToolTitle(step: ToolInspectionStep, t: WorkWords, agent?: string): string {
   const description = firstText(toolInput(step.use), ['description', 'title']).split(/\r?\n/, 1)[0].slice(0, 160);
   const name = workToolName(step.use).replace(/^(functions|multi_agent)\./i, '');
   const subject = description || workTarget(step.use);
@@ -196,6 +205,9 @@ export function activityHeading(work: ToolTurnProjection, t: WorkWords): Activit
   let latest: ToolInspectionStep | undefined, only: ToolInspectionStep | undefined;
   let notice = '', folded = 0, foldedFailures = 0, recovered = 0, exception = '';
   let priority = -1;
+  // A group of the Claude browser's calls reads as what they did ("Ran page script 4 times, captured page").
+  const browserActions: BrowserAction[] = [];
+  let browserOnly = true;
   for (const step of work.inspectionSteps) {
     if (step.kind === 'fold') {
       folded += step.toolCount;
@@ -224,6 +236,8 @@ export function activityHeading(work: ToolTurnProjection, t: WorkWords): Activit
     } else if (workStatusFailed(status)) {
       result.failures++;
     } else if (status !== 'done') exception = status;
+    if (isBrowserStep(step.use)) browserActions.push(...browserStepActions(step.use, t));
+    else browserOnly = false;
     const category = ['shell','read','edit','search','image','fetch'].includes(kind) ? kind : 'tool';
     counts.set(category, (counts.get(category) ?? 0) + (kind === 'image' ? Math.max(1, step.images.length) : 1));
   }
@@ -239,6 +253,8 @@ export function activityHeading(work: ToolTurnProjection, t: WorkWords): Activit
     if (work.agent === 'claude' && work.inspectionSteps.length === 1 && Array.isArray(names) &&
       names.length === 1 && names[0] === 'Bash' && !result.failures) {
       result.kind = 'shell'; result.title = activityCount('shell', folded, t);
+    } else if (browserOnly && browserActions.length && !folded && !recovered && !result.failures && !exception) {
+      result.title = result.total === 1 && only ? recordedAction(only, t) : browserSummary(browserActions, t);
     } else if (folded || recovered || result.failures || exception || counts.size > 2 || (counts.size > 1 && result.total > 8)) {
       result.title = t('activity_total_calls').replace('{n}', String(result.total + folded));
     } else if (result.total === 1 && only) {
@@ -260,6 +276,19 @@ export function activityHeading(work: ToolTurnProjection, t: WorkWords): Activit
   return result;
 }
 
+/** The first pictures a group's calls brought back, for its collapsed line (a browser's screenshots, #30953). */
+export function workPreviewImages(steps: readonly WorkInspectionStep[], limit: number = 2): TranscriptItem[] {
+  const images: TranscriptItem[] = [];
+  for (const step of steps) {
+    if (step.kind !== 'tool') continue;
+    for (const item of step.images) {
+      if (images.length >= limit) return images;
+      images.push(item);
+    }
+  }
+  return images;
+}
+
 export function accessibleToolState(status: string, t: WorkWords): string {
   if (!status) return '';
   return t(status === 'done' ? 'tool_inspect_returned' : status === 'working' ? 'work_progress_running' :
@@ -275,6 +304,8 @@ function objects(value: JsonValue | undefined): JsonObject[] {
   return rows;
 }
 export function workTarget(use: TranscriptItem): string {
+  // A browser call's words already say what it acted on.
+  if (isBrowserStep(use)) return '';
   const kind = workKind(use), input = toolInput(use);
   let subject = workToolSubject(use);
   if (kind === 'shell' || kind === 'monitor') {

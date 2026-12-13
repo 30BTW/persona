@@ -13221,6 +13221,162 @@
       "value": "{n} tool calls"
     },
     {
+      "name": "browser_script",
+      "value": "Ran page script"
+    },
+    {
+      "name": "browser_script_on",
+      "value": "Ran page script on {host}"
+    },
+    {
+      "name": "browser_capture",
+      "value": "Captured page"
+    },
+    {
+      "name": "browser_zoom",
+      "value": "Zoomed in"
+    },
+    {
+      "name": "browser_zoom_region",
+      "value": "Zoomed in on {x0}, {y0} to {x1}, {y1}"
+    },
+    {
+      "name": "browser_click",
+      "value": "Clicked"
+    },
+    {
+      "name": "browser_type",
+      "value": "Typed text"
+    },
+    {
+      "name": "browser_key",
+      "value": "Pressed a key"
+    },
+    {
+      "name": "browser_key_named",
+      "value": "Pressed {key}"
+    },
+    {
+      "name": "browser_scroll",
+      "value": "Scrolled"
+    },
+    {
+      "name": "browser_wait",
+      "value": "Waited"
+    },
+    {
+      "name": "browser_wait_seconds",
+      "value": "Waited {n}s"
+    },
+    {
+      "name": "browser_hover",
+      "value": "Hovered"
+    },
+    {
+      "name": "browser_drag",
+      "value": "Dragged"
+    },
+    {
+      "name": "browser_resize",
+      "value": "Resized browser"
+    },
+    {
+      "name": "browser_resize_to",
+      "value": "Resized browser to {w} x {h}"
+    },
+    {
+      "name": "browser_resize_reset",
+      "value": "Reset browser size"
+    },
+    {
+      "name": "browser_navigate",
+      "value": "Opened page"
+    },
+    {
+      "name": "browser_navigate_to",
+      "value": "Opened {host}"
+    },
+    {
+      "name": "browser_navigate_back",
+      "value": "Went back"
+    },
+    {
+      "name": "browser_navigate_forward",
+      "value": "Went forward"
+    },
+    {
+      "name": "browser_read_text",
+      "value": "Read page"
+    },
+    {
+      "name": "browser_read_page",
+      "value": "Read page structure"
+    },
+    {
+      "name": "browser_find",
+      "value": "Searched page"
+    },
+    {
+      "name": "browser_find_named",
+      "value": "Searched page for “{query}”"
+    },
+    {
+      "name": "browser_form",
+      "value": "Filled in a field"
+    },
+    {
+      "name": "browser_console",
+      "value": "Read console"
+    },
+    {
+      "name": "browser_network",
+      "value": "Read network requests"
+    },
+    {
+      "name": "browser_tabs",
+      "value": "Listed tabs"
+    },
+    {
+      "name": "browser_tab_open",
+      "value": "Opened a tab"
+    },
+    {
+      "name": "browser_tab_close",
+      "value": "Closed a tab"
+    },
+    {
+      "name": "browser_tab_switch",
+      "value": "Switched tab"
+    },
+    {
+      "name": "browser_preview_start",
+      "value": "Started preview"
+    },
+    {
+      "name": "browser_preview_stop",
+      "value": "Stopped preview"
+    },
+    {
+      "name": "browser_preview_list",
+      "value": "Listed previews"
+    },
+    {
+      "name": "browser_preview_logs",
+      "value": "Read preview logs"
+    },
+    {
+      "name": "browser_batch",
+      "value": "Ran browser steps"
+    },
+    {
+      "name": "browser_repeat",
+      "value": "{action} {n} times"
+    },
+    {
+      "name": "browser_more",
+      "value": "{n} more"
+    },
+    {
       "name": "work_update_summary",
       "value": "Update activity summary"
     },
