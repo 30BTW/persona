@@ -1,4 +1,8 @@
 {
+  "action_run_started": "开始了",
+  "action_run_ended": "已停止",
+  "action_run_failed": "未能启动",
+  "action_interrupted": "已中断",
   "title": "进展",
   "show_more": "查看更早的进展",
   "show_less": "收起",

@@ -1,4 +1,8 @@
 {
+  "action_run_started": "開始しました",
+  "action_run_ended": "停止しました",
+  "action_run_failed": "開始できませんでした",
+  "action_interrupted": "中断しました",
   "title": "進捗",
   "show_more": "過去の進捗を表示",
   "show_less": "表示を減らす",

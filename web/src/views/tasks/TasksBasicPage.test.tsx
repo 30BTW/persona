@@ -9,7 +9,7 @@ import { t } from "../../i18n";
 import { SIDEBAR_DEFAULT } from "../../lib/layout";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster, setRoster } from "../../lib/managers";
-import { applyCompleteSessions, reset } from "../../lib/store";
+import { applyCompleteSessions, patchAssistant, reset } from "../../lib/store";
 import { stateName } from "../../lib/state-labels";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
@@ -78,6 +78,12 @@ const flush = async () => {
       await Promise.resolve();
     });
   }
+};
+
+const setTextarea = (el: HTMLTextAreaElement, val: string) => {
+  const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+  desc.set!.call(el, val);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
 function makeRichDetail(overrides: Record<string, unknown> = {}) {
@@ -1256,6 +1262,60 @@ describe("TasksBasicPage", () => {
 });
 
 describe("TaskDetailView independent (manager, id) cold read and 5 closed loops", () => {
+  it.each([true, false])("shares the task tabs and hides only a matching latest wait (match %s)", async (match) => {
+    const at = "2026-12-01T10:30:00Z";
+    const reason = "Choose rollout scope";
+    const detail = makeRichDetail({ images: [], start_error: "", notes: "Read the plan.\n".repeat(15) });
+    const manager = "team-mgr";
+    chooseManager(manager);
+    applyCompleteSessions([{ machine_id: "mac-studio", session_id: "sess_abc", title: "Plan", cwd: "/", status: "working", state: "working", updated_at: at }], [], {
+      features: ["todo_timeline"], assistant: { machine_id: "example", manager, conversations: [], task_detail_tabs: true },
+    });
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      const url = new URL(input, location.origin);
+      if (url.pathname.includes("/todos/")) return json({ rounds: [{ id: "r1", at, kind: "start", entries: [
+        { id: "first", type: "instruction", at, actor: { kind: "owner" }, text: "Plan the release" },
+        { id: "latest", type: "report", at, actor: { kind: "persona" }, text: match ? reason : "Tests passed" },
+      ] }] });
+      return url.pathname.endsWith("/timeline") ? json({ events: [{kind:"created",at}] }) : json(detail);
+    }));
+    act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
+    const byId = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const tab = (name: string) => host.querySelector<HTMLButtonElement>(`[data-tab="${name}"]`)!;
+    // The task fetch mounts the lazy timeline wrapper, which loads the activity view in turn.
+    await flush();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+    expect(tab("progress")?.textContent).toContain("2");
+    expect(host.querySelectorAll('[role="tablist"] > [role="tab"]')).toHaveLength(2);
+    expect(host.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
+    expect(byId("task-notes-section")!.compareDocumentPosition(tab("overview")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(byId("task-ask-card")!.closest('[role="tabpanel"]')).toBeNull();
+    expect(byId("task-links-section")!.querySelector<HTMLAnchorElement>("a[data-task-link-anchor]")?.href).toBe(detail.links[0].url);
+    expect(byId("task-brief-section")!.closest(".task-detail-columns")?.contains(byId("task-agents-section"))).toBe(true);
+    expect(byId("task-criteria-list")!.querySelector(".task-criterion-number")?.textContent).toBe("01");
+    expect(host.querySelector("[data-agent-communication-scopes]")).toBeNull();
+    expect(byId("task-timeline-section")).toBeNull();
+    expect(host.querySelector(".task-hint")).not.toBeNull();
+    act(() => byId("task-notes-toggle")!.click());
+    act(() => tab("progress").click());
+    expect(byId("task-notes-toggle")?.getAttribute("aria-expanded")).toBe("true");
+    expect(byId("task-wait-info")?.textContent ?? "").toBe(match ? "" : reason);
+    expect(byId("task-detail-wait-banner")).toBeNull();
+    expect(byId("todo-timeline-entry")!.querySelector("svg")).toBeNull();
+    expect(byId("todo-timeline-entry")!.textContent).toContain(match ? reason : "Tests passed");
+    act(() => tab("overview").click());
+    expect(byId("task-links-section")!.closest('[role="tabpanel"]')?.hasAttribute("hidden")).toBe(false);
+    expect(byId("task-ask-card")!.querySelector("button")).not.toBeNull();
+    act(() => byId("task-notes-edit-btn")!.click());
+    act(() => setTextarea(byId("task-notes-input") as HTMLTextAreaElement, "Draft in progress"));
+    act(() => patchAssistant({ task_detail_tabs: false }));
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(byId("task-detail-wait-banner")?.textContent).toContain(reason);
+    expect((byId("task-notes-input") as HTMLTextAreaElement).value).toBe("Draft in progress");
+  });
+
   it.each(["pending_review", "done", "cancelled"])("keeps the review and lifecycle actions for %s", async (phase) => {
     const pending = phase === "pending_review";
     const at = "2026-12-01T10:30:00Z";
@@ -1853,12 +1913,6 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect(host.querySelector('[data-testid="task-notes-display"]')?.textContent).toContain("Original context notes");
     expect(host.querySelector('[data-testid="task-notes-input"]')).toBeNull();
     expect(host.querySelector('[data-testid="task-save-meta"]')).toBeNull();
-
-    const setTextarea = (el: HTMLTextAreaElement, val: string) => {
-      const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
-      desc.set!.call(el, val);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-    };
 
     // 2. Click title -> unchanged blur sends ZERO PATCH requests.
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-title-display"]')!.click());

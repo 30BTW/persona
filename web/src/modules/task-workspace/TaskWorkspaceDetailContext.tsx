@@ -21,7 +21,11 @@ import { t } from "../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { composing } from "../../lib/send-history";
 import type { TodoBoardProjection } from "../../lib/todo-board-wire";
-import { cx, IconButton, Spinner, toast } from "../../ui/atoms";
+import { safeWebURL } from "../../lib/format";
+import { sameManager } from "../../lib/manager-choice";
+import { useStore } from "../../lib/store";
+import type { MenuItem } from "../../ui/menu-model";
+import { cx, Dialog, IconButton, Spinner, toast } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { When } from "../../ui/When";
@@ -42,7 +46,7 @@ import {
   type WorkspaceHierarchy,
   type WorkspaceRepositoryItem,
 } from "./api";
-import { TaskWorkspaceOrchestration, type CandidateTaskOption } from "./TaskWorkspaceOrchestration";
+import { TaskWorkspaceOrchestration, type OrchestrationTool, type CandidateTaskOption } from "./TaskWorkspaceOrchestration";
 import { useTaskTitleHydration } from "./useTaskTitleHydration";
 import { useWorkspaceScope } from "./WorkspaceScopeContext";
 
@@ -72,6 +76,8 @@ export function TaskWorkspaceDetailContext({
 }: TaskDetailSlotProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const headerBridge = useTaskDetailHeaderBridge();
+  const setTools = headerBridge?.setTools;
+  const [tool, setTool] = useState<OrchestrationTool | null>(null);
   const workspaceScope = useWorkspaceScope();
   const initialSnap = getCachedWorkspaceSnapshot(owner, manager);
 
@@ -94,6 +100,7 @@ export function TaskWorkspaceDetailContext({
     setRepositories(snap?.repositories ?? []);
     setHierarchy(null);
     setModuleUnavailable(false);
+    setTool(null);
     setQuickAddOpen(false);
     setQuickAddTitle("");
 
@@ -431,6 +438,27 @@ export function TaskWorkspaceDetailContext({
     return raw;
   }, [context?.projectLabel, context?.direction?.label, board?.project_groups, taskId]);
 
+  const available = !moduleUnavailable && !!(hierarchy || board || hasContext);
+  const labels = {
+    split: t("task-workspace.detail_split"), merge: t("task-workspace.detail_merge"),
+    hierarchy: t("task-workspace.detail_reparent"), trace: t("task-workspace.orch_trace"),
+  };
+  useEffect(() => {
+    if (!setTools || !available) return;
+    const items: MenuItem[] = [];
+    if (canWrite) {
+      items.push(
+        { key: "split", label: labels.split, icon: "branch", onSelect: () => setTool("split") },
+        { key: "merge", label: labels.merge, icon: "merge", onSelect: () => setTool("merge") },
+        { key: "parent", label: labels.hierarchy, icon: "layers", onSelect: () => setTool("hierarchy") },
+      );
+      if (!totalChildren) items.push({ key: "subtask", label: t("task-workspace.subtask_quick_add"), icon: "plus", onSelect: openQuickAddSubtask });
+    }
+    items.push({ key: "trace", label: labels.trace, icon: "git", onSelect: () => setTool("trace") });
+    setTools(items);
+    return () => setTools([]);
+  }, [setTools, available, canWrite, totalChildren, taskId, manager]);
+
   // Stay completely absent when this Manager does not serve task-workspace routes (404).
   if (moduleUnavailable && !hasContext) return null;
   if (!hasContext && !hierarchy && !board) return null;
@@ -482,36 +510,7 @@ export function TaskWorkspaceDetailContext({
     );
   };
 
-  const subtasksBranch = (
-    <div className="tw-hierarchy-subtasks" data-testid="tw-detail-children">
-      {openChildren.length > 0 && (
-        <div className="flex flex-col gap-1.5" data-testid="tw-detail-children-open-list">
-          {openChildren.map(renderSubtaskRow)}
-        </div>
-      )}
-
-      {doneChildren.length > 0 && (
-        <div className={cx(openChildren.length > 0 && "pt-0.5")}>
-          <DisclosureHeader
-            testId="tw-detail-children-done-toggle"
-            open={doneOpen}
-            onToggle={() => setDoneOverride({ taskId, open: !doneOpen })}
-            className="tw-subtask-done-toggle"
-            chevronSize={11}
-          >
-            <span className="truncate tabular-nums">
-              {t("task-workspace.detail_subtasks_done_toggle", { count: doneChildren.length })}
-            </span>
-          </DisclosureHeader>
-          <DisclosureBody open={doneOpen} lazy>
-            <div data-testid="tw-detail-children-done-list" className="mt-1.5 flex flex-col gap-1.5">
-              {doneChildren.map(renderSubtaskRow)}
-            </div>
-          </DisclosureBody>
-        </div>
-      )}
-
-      {canWrite && !moduleUnavailable && (
+  const quickAdd = canWrite && !moduleUnavailable && (
         quickAddOpen ? (
           <div className="tw-subtask-quick-box" data-testid="tw-subtask-quick-add-box">
             <Icon name="plus" size={13} stroke={2.1} className="shrink-0 text-ink-3" />
@@ -570,17 +569,44 @@ export function TaskWorkspaceDetailContext({
             <span>{t("task-workspace.subtask_quick_add")}</span>
           </button>
         )
+      );
+
+  const subtasksBranch = (
+    <div className="tw-hierarchy-subtasks" data-testid="tw-detail-children">
+      {openChildren.length > 0 && (
+        <div className="flex flex-col gap-1.5" data-testid="tw-detail-children-open-list">
+          {openChildren.map(renderSubtaskRow)}
+        </div>
       )}
+
+      {doneChildren.length > 0 && (
+        <div className={cx(openChildren.length > 0 && "pt-0.5")}>
+          <DisclosureHeader
+            testId="tw-detail-children-done-toggle"
+            open={doneOpen}
+            onToggle={() => setDoneOverride({ taskId, open: !doneOpen })}
+            className="tw-subtask-done-toggle"
+            chevronSize={11}
+          >
+            <span className="truncate tabular-nums">
+              {t("task-workspace.detail_subtasks_done_toggle", { count: doneChildren.length })}
+            </span>
+          </DisclosureHeader>
+          <DisclosureBody open={doneOpen} lazy>
+            <div data-testid="tw-detail-children-done-list" className="mt-1.5 flex flex-col gap-1.5">
+              {doneChildren.map(renderSubtaskRow)}
+            </div>
+          </DisclosureBody>
+        </div>
+      )}
+
+      {quickAdd}
     </div>
   );
 
-  return (
-    <section
-      className="tasks-core-section tw-detail-native"
-      data-testid="task-workspace-detail-context"
-      data-workspace-detail-anchor="p4-7"
-    >
+  const orchestration = (
       <TaskWorkspaceOrchestration
+        standalone={setTools ? tool ?? undefined : undefined}
         taskId={taskId}
         manager={manager}
         owner={owner}
@@ -608,6 +634,63 @@ export function TaskWorkspaceDetailContext({
         onHierarchyChanged={setHierarchy}
         onMutated={onMutated}
       />
+  );
+
+  if (setTools) return <>
+    {totalChildren > 0 ? (
+      <section className="task-overview-panel task-children" data-testid="tw-detail-children">
+        <div className="tasks-core-section-heading flex-wrap">
+          <span>{t("task-workspace.detail_children")}</span>
+          <span className="text-meta font-normal text-ink-2 tabular-nums">{t("task-workspace.detail_completed", { done: summaryDone, total: summaryTotal })}</span>
+          {quickAdd}
+        </div>
+        <div className="task-child-progress" aria-hidden>
+          {[...doneChildren, ...openChildren].map(child => <span key={child.id} data-done={child.terminal} />)}
+        </div>
+        {[...doneChildren, ...openChildren].map(child => (
+          <Subtask key={child.id} child={child} manager={child.manager || manager} onOpen={onOpenTask} />
+        ))}
+      </section>
+    ) : quickAddOpen && <Dialog open title={t("task-workspace.subtask_quick_add")} onClose={closeQuickAddSubtask}>{quickAdd}</Dialog>}
+    {tool && <Dialog open title={labels[tool]} width={620} onClose={() => setTool(null)}>{orchestration}</Dialog>}
+  </>;
+  return (
+    <section className="tasks-core-section tw-detail-native" data-testid="task-workspace-detail-context" data-workspace-detail-anchor="p4-7">
+      {orchestration}
     </section>
+  );
+}
+
+// Hierarchy summaries have no links. Use the manager's existing task and to-do projections,
+// including closed work, without fetching a separate detail page for every child.
+function Subtask({ child, manager, onOpen }: {
+  child: SubtaskRowData; manager: string; onOpen: TaskDetailSlotProps["onOpenTask"];
+}) {
+  const todo = useStore(({ todos, olderClosedTodos }) => {
+    const matches = (row: { id: string; manager?: string }) => row.id === child.id && sameManager(row.manager, manager);
+    return todos.find(matches) ?? olderClosedTodos.find(matches);
+  });
+  const link = getCachedTaskDetail(manager, child.id)?.detail.links?.find(item => item.role === "delivery");
+  const url = safeWebURL(todo?.pr_url || link?.url || "");
+  const number = url?.match(/\/(?:pull|merge_requests)\/(\d+)/)?.[1];
+  const state = todo?.pr_status?.state ?? link?.delivery_state;
+  const status = state === "merged" ? t("tasks-core.link_state_merged") : state === "open" ? t("tasks-core.link_state_open")
+    : state === "closed" ? t("tasks-core.link_state_closed") : "";
+  return (
+    <div className="task-child" data-testid="tw-detail-subtask-row" data-subtask-id={child.id}>
+      <button type="button" onClick={() => onOpen(child.id, manager)} className="task-child-open">
+        <Icon name={child.terminal ? (child.phase === "cancelled" ? "x" : "check") : "clock"} size={16}
+          className={child.phase === "done" ? "text-green" : "text-accent-ink"} />
+        <span>{child.title}</span>
+        <span className="text-meta text-ink-2">{subtaskPhaseLabel(child.phase)}</span>
+      </button>
+      {(url || link) && <div className="task-child-link">
+        {url ? <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-ink hover:underline">
+          {number ? `${url.includes("/merge_requests/") ? t("tasks-core.link_kind_mr") : t("tasks-core.link_kind_pr")} #${number}` : link?.label || url}
+          <Icon name="external" size={12} />
+        </a> : link?.label || link?.external_ref}
+        {status}
+      </div>}
+    </div>
   );
 }

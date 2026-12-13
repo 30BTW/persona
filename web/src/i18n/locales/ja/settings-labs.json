@@ -1,4 +1,9 @@
 {
+  "task_tabs_title": "タスクの詳細をタブで表示",
+  "task_tabs_hint": "タスクの説明を先頭に表示し、概要と進捗タイムラインを切り替えられます。",
+  "task_tabs_scope": "このアシスタントを使うすべてのブラウザ。",
+  "task_tabs_activation": "開いているタスクにもすぐに反映されます。",
+  "task_tabs_rollback": "オフにすると元の縦並びに戻ります。タスクと編集内容は保持されます。",
   "focused_directions_title": "進行中の方向を優先",
   "focused_directions_hint": "タスクのワークスペースで未完了のタスクがある方向を先頭に表示します。未分類と過去の方向を折りたたみ、項目がないツールを「その他」にまとめます。",
   "focused_directions_scope": "このアシスタントを使うすべてのデバイスのウェブ版にすぐに反映されます。",

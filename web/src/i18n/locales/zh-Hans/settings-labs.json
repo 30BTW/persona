@@ -1,4 +1,9 @@
 {
+  "task_tabs_title": "任务详情分标签显示",
+  "task_tabs_hint": "任务说明置顶，下方可切换概览和进展时间轴。概览会按任务内容展示子任务、验收标准、执行 Agent 和交付物。",
+  "task_tabs_scope": "此助手的所有网页端。",
+  "task_tabs_activation": "立即生效，已打开的任务也会更新。",
+  "task_tabs_rollback": "关闭后恢复纵向排列。任务和编辑内容都会保留。",
   "focused_directions_title": "优先显示活跃方向",
   "focused_directions_hint": "在任务工作台中，优先显示有未完成任务的方向，折叠未归类和历史方向，将暂无待办的工具收进「更多」。",
   "focused_directions_scope": "立即在使用此助手的各台设备的网页版生效。",

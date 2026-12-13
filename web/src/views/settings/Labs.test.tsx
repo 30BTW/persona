@@ -66,6 +66,26 @@ const click = async (el: HTMLElement) => {
 };
 
 describe("Settings › Labs", () => {
+  it("previews the default-off task tabs and reflects the saved selection", async () => {
+    setRosterDefault("assistant");
+    let task_detail_tabs: boolean | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      if (init?.method === "PUT") task_detail_tabs = JSON.parse(String(init.body)).task_detail_tabs;
+      return Response.json({ manager: "assistant", task_detail_tabs });
+    });
+    await render();
+    const lab = host.querySelector('[data-settings-group="task-detail-tabs-lab"]')!;
+    const toggle = lab.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const preview = () => lab.querySelector("[data-preview-value]")?.getAttribute("data-preview-value");
+    expect(preview()).toBe("off");
+    await click(toggle);
+    expect(task_detail_tabs).toBe(true);
+    expect(preview()).toBe("on");
+    await click(toggle);
+    expect(task_detail_tabs).toBe(false);
+    expect(preview()).toBe("off");
+  });
+
   it("previews and saves the Health layout as a browser-only opt-in", async () => {
     registerModule({ id: "health", title: () => "Health", description: () => "Health", load: async () => ({}) });
     await render();

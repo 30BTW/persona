@@ -3,6 +3,8 @@
 // keeps Core unaware of modules, #19908 P4-14b / P4-19c).
 import { createContext, useContext } from "react";
 
+import type { MenuItem } from "../../ui/menu-model";
+
 export interface TaskDetailBoundRepository {
   id: string;
   label: string;
@@ -29,6 +31,7 @@ export interface TaskDetailBreadcrumbData {
 }
 
 export interface TaskDetailHeaderBridge {
+  setTools?: (items: MenuItem[]) => void;
   setBreadcrumb: (data: TaskDetailBreadcrumbData | null) => void;
   setRepositories?: (repositories: readonly TaskDetailBoundRepository[]) => void;
 }

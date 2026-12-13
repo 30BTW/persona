@@ -1,4 +1,9 @@
 {
+  "task_tabs_title": "Tabs in task details",
+  "task_tabs_hint": "Keep the description at the top. Switch between an overview of the work and a progress timeline.",
+  "task_tabs_scope": "This assistant on all your web browsers.",
+  "task_tabs_activation": "Applies immediately to open tasks.",
+  "task_tabs_rollback": "Turn it off to stack sections as before. Tasks and edits are kept.",
   "focused_directions_title": "Focus on active directions",
   "focused_directions_hint": "In the task workspace, show open work first. Collapse Uncategorized and past directions, and move empty tools to More.",
   "focused_directions_scope": "Immediately on the web across devices using this assistant.",

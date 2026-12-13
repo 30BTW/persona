@@ -59,6 +59,29 @@ afterEach(async () => {
 });
 
 describe("TodoTimeline", () => {
+  it("separates run names, actions and notes in the task feed and keeps ordinary quotes intact", async () => {
+    const run = { machine_id: "studio", session_id: "s1" } as TodoRunRef;
+    const actor = { kind: "run" as const, run };
+    const entries = [
+      entry("1", "instruction", "> Comment 1 > Selected text: > > Original line > > Please do this"),
+      entry("2", "instruction", "> Comment 2\n> Selected text:\n> > Selected passage\n>\n> Use this"),
+      entry("3", "instruction", "> Just a quote"),
+      { ...entry("4", "run_started", undefined, { key: "run_started", args: { run: "Plan" } }), actor },
+      { ...entry("5", "report", "The migration keeps old and new clients compatible."), actor, question: "Which fields?" },
+    ];
+    apiMock.mockResolvedValueOnce({ rounds: [round("start", "start", entries)] });
+    await act(async () => root.render(<TodoTimeline todoId="todo-1" onProgress={vi.fn()} sessionTitle={() => "Plan"} />));
+    await flush();
+    expect(rows()[0].querySelector("strong")?.textContent).toBe("Plan");
+    expect(rows()[0].querySelector("p")?.textContent).toBe(entries[4].text);
+    expect(rows()[1].querySelector(".task-progress-head span")?.textContent).toBe(t("todo-timeline.action_run_started"));
+    expect(rows()[1].textContent?.match(/Plan/g)).toHaveLength(1);
+    expect(rows()[2].querySelector("p")?.textContent).toBe("> Just a quote");
+    expect(rows()[3].querySelector("blockquote")?.textContent).toBe("Selected passage");
+    expect(rows()[4].querySelector("p")?.textContent).toBe("Please do this");
+    expect(rows()[4].querySelector("blockquote")?.textContent).toBe("Original line");
+  });
+
   it("draws owner work, decisions, cardless supervision, a busy-service pause and hand-offs from the real round shape", async () => {
     const rounds = [
       round("start", "start", [

@@ -1611,6 +1611,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   sidebar_derived_nav?: boolean;
   /** More legible chat work rows Labs toggle (#30031); off by default and absent from older managers. */
   readable_work_rows?: boolean;
+  /** Absent on older hubs, null until a shared choice is saved. */
+  task_detail_tabs?: boolean | null;
   /** Additive receipts for Labs experiments. Older managers omit the field. */
   labs_seen?: string[];
   conversations: Session[];

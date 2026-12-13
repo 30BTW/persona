@@ -1,4 +1,9 @@
 {
+  "detail_children": "サブタスク",
+  "detail_completed": "{done} / {total} 件完了",
+  "detail_split": "タスクを分割",
+  "detail_merge": "タスクを統合",
+  "detail_reparent": "親タスクを変更",
   "past_directions": "過去の方向 · {count}",
   "more_tools": "その他",
   "active_directions": "進行中の方向",

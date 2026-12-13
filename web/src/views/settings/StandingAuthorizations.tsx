@@ -3,6 +3,7 @@ import { formatDate, formatList, t } from "../../i18n";
 import { api, ApiError, enc } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Group, SettingsHint } from "./SettingsParts";
 
 interface StandingAuthorization {
@@ -68,7 +69,8 @@ export function sourceLabel(source: string): string {
 
 /** The parent is keyed by both manager and credential generation, like the other Persona settings. */
 export type DelegationContext = { todoId?: string; machineId?: string; sessionId?: string };
-export function StandingAuthorizations({ manager, context }: { manager: string; context?: DelegationContext }) {
+export function StandingAuthorizations({ manager, context, compact }: { manager: string; context?: DelegationContext; compact?: boolean }) {
+  const [managing, setManaging] = useState(false);
   const [list, setList] = useState<ListState>({ kind: "loading" });
   const [reload, setReload] = useState(0);
   const [revocation, setRevocation] = useState<Revocation>(null);
@@ -116,10 +118,11 @@ export function StandingAuthorizations({ manager, context }: { manager: string; 
   const grants = list.kind === "ready" ? list.registry.authorizations.filter(grant => {
     if (!context) return true;
     const scope = grant.messages?.delegation;
+    if (compact && scope?.expires_at && Date.parse(scope.expires_at) <= Date.now()) return false;
     return !!scope && ((!!context.todoId && scope.todo_id === context.todoId) ||
       (!!context.machineId && !!context.sessionId && scope.machine_id === context.machineId && scope.session_id === context.sessionId));
   }) : [];
-  return <>
+  const content = <>
     <Group anchor="standing-authorizations" title={t(context ? "settings-outbound.agent_communication" : "settings-standing.title")} footer={t("settings-standing.footer")}
       right={<Button className="min-h-11" icon="retry" disabled={list.kind === "loading" || !!revocation} onClick={() => setReload(n => n + 1)}>{t("settings-standing.refresh")}</Button>}>
       <SettingsHint>{t(context ? "settings-standing.delegation_description" : "settings-standing.description")}</SettingsHint>
@@ -167,6 +170,18 @@ export function StandingAuthorizations({ manager, context }: { manager: string; 
       </div>}
     </Dialog>
   </>;
+  if (!compact) return content;
+  if (!grants.length) return null;
+  return <div className="task-hint" data-agent-communication-scopes="">
+    <Icon name="shield" size={15} />
+    <span>{t("tasks-core.authorized")}</span>
+    <button type="button" className="touch-hit text-accent-ink hover:underline" onClick={() => setManaging(true)}>
+      {t("tasks-core.manage_scopes")}
+    </button>
+    <Dialog open={managing} title={t("settings-outbound.agent_communication")} width={560} onClose={() => setManaging(false)}>
+      {content}
+    </Dialog>
+  </div>;
 }
 
 function Detail({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {

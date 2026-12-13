@@ -99,7 +99,14 @@ export interface OrchestrationDirectionInfo {
   onOpen?: () => void;
 }
 
+function ToolBody({ children, className, "data-testid": testId }: {
+  children: ReactNode; idBase: string; id: string; className?: string; "data-testid"?: string;
+}) {
+  return <div className={className} data-testid={testId}>{children}</div>;
+}
+
 export function TaskWorkspaceOrchestration({
+  standalone,
   taskId,
   manager,
   owner,
@@ -117,6 +124,7 @@ export function TaskWorkspaceOrchestration({
   onHierarchyChanged,
   onMutated,
 }: {
+  standalone?: OrchestrationTool;
   taskId: string;
   manager: string;
   owner: string;
@@ -134,7 +142,9 @@ export function TaskWorkspaceOrchestration({
   onHierarchyChanged: (next: WorkspaceHierarchy) => void;
   onMutated: () => void;
 }) {
-  const [activeTool, setActiveTool] = useState<OrchestrationTool>("hierarchy");
+  const [selected, setActiveTool] = useState<OrchestrationTool>("hierarchy");
+  const activeTool = standalone ?? selected;
+  const Panel = standalone ? ToolBody : TabPanel;
 
   // Hierarchy editor state
   const [parentEditorOpen, setParentEditorOpen] = useState(false);
@@ -263,7 +273,7 @@ export function TaskWorkspaceOrchestration({
   // ── Hierarchy actions ──────────────────────────────────────
   const currentParentId = hierarchy?.part_of?.trim() || "";
   const effectiveParentInput = (parentCustom.trim() || parentPick.trim()).trim();
-  const parentEditorShown = parentEditorOpen || Boolean(hierarchyError);
+  const parentEditorShown = standalone === "hierarchy" || parentEditorOpen || Boolean(hierarchyError);
 
   const handleSaveParent = async () => {
     if (!canWrite || hierarchyBusy) return;
@@ -562,6 +572,7 @@ export function TaskWorkspaceOrchestration({
 
   return (
     <div className="tw-orch-root" data-testid="tw-detail-orchestration">
+      {!standalone && <>
       <div className="tw-relations-header">
         <span className="inline-flex items-center gap-2 text-submeta font-semibold tracking-wide text-ink-3">
           <span>{t("task-workspace.detail_relations_heading")}</span>
@@ -583,10 +594,11 @@ export function TaskWorkspaceOrchestration({
         items={availableTabs.map((tab) => ({ id: tab.id, label: tab.label, testId: tab.testId }))}
       />
 
+      </>}
       {/* 1. Unified Hierarchy Tree (Default active: Direction -> Parent -> Current -> Subtasks + quick-add) */}
       {effectiveTool === "hierarchy" && (
-        <TabPanel idBase={toolBase} id="hierarchy" className="tw-orch-panel" data-testid="tw-hierarchy-panel">
-          {explicitProjectLabel && (
+        <Panel idBase={toolBase} id="hierarchy" className="tw-orch-panel" data-testid="tw-hierarchy-panel">
+          {!standalone && explicitProjectLabel && (
             <div className="flex flex-wrap items-center gap-1.5 text-submeta text-ink-3" data-testid="tw-detail-project">
               <span>{t("task-workspace.detail_kb_project")}</span>
               <Tag className="max-w-full gap-1 overflow-hidden">
@@ -598,7 +610,7 @@ export function TaskWorkspaceOrchestration({
 
           <div className="tw-hierarchy-tree" aria-label={t("task-workspace.hierarchy_tree_label")}>
             {/* Level 0: Direction (clickable to open direction workspace when in workspace scope) */}
-            {direction && (
+            {!standalone && direction && (
               <div className="tw-hierarchy-row" data-depth="0" data-testid="tw-detail-direction">
                 {direction.onOpen ? (
                   <button
@@ -655,7 +667,7 @@ export function TaskWorkspaceOrchestration({
 
               {canWrite && (
                 <div className="tw-hierarchy-parent-details">
-                  <DisclosureHeader
+                  {!standalone && <DisclosureHeader
                     className="tw-hierarchy-parent-trigger"
                     testId="tw-hierarchy-edit-parent-trigger"
                     open={parentEditorShown}
@@ -668,7 +680,7 @@ export function TaskWorkspaceOrchestration({
                     {currentParentId
                       ? t("task-workspace.hierarchy_edit_parent")
                       : t("task-workspace.hierarchy_set_parent")}
-                  </DisclosureHeader>
+                  </DisclosureHeader>}
                   <DisclosureBody open={parentEditorShown} className="mt-2 flex flex-col gap-2 rounded-control border border-line bg-inset p-2.5">
                     <label className="text-submeta font-medium text-ink-2">
                       {t("task-workspace.hierarchy_change_parent")}
@@ -741,6 +753,7 @@ export function TaskWorkspaceOrchestration({
               )}
             </div>
 
+            {!standalone && <>
             {/* Level 2: Current Task (highlighted) */}
             <div
               className="tw-hierarchy-row tw-hierarchy-current"
@@ -760,13 +773,14 @@ export function TaskWorkspaceOrchestration({
                 {subtasksBranch}
               </div>
             )}
+            </>}
           </div>
-        </TabPanel>
+        </Panel>
       )}
 
       {/* 2. Split Task Form */}
       {effectiveTool === "split" && canWrite && (
-        <TabPanel idBase={toolBase} id="split" className="tw-orch-panel" data-testid="tw-split-panel">
+        <Panel idBase={toolBase} id="split" className="tw-orch-panel" data-testid="tw-split-panel">
           <p className="text-submeta text-ink-2">{t("task-workspace.split_description")}</p>
 
           {splitReceipt && (
@@ -915,12 +929,12 @@ export function TaskWorkspaceOrchestration({
               </Button>
             </div>
           </form>
-        </TabPanel>
+        </Panel>
       )}
 
       {/* 3. Merge Task Form */}
       {effectiveTool === "merge" && canWrite && (
-        <TabPanel idBase={toolBase} id="merge" className="tw-orch-panel" data-testid="tw-merge-panel">
+        <Panel idBase={toolBase} id="merge" className="tw-orch-panel" data-testid="tw-merge-panel">
           <p className="text-submeta text-ink-2">{t("task-workspace.merge_description")}</p>
 
           {mergeReceipt && (
@@ -1047,12 +1061,12 @@ export function TaskWorkspaceOrchestration({
               </div>
             )}
           </div>
-        </TabPanel>
+        </Panel>
       )}
 
       {/* 4. Causal Trace View */}
       {effectiveTool === "trace" && (
-        <TabPanel idBase={toolBase} id="trace" className="tw-orch-panel" data-testid="tw-trace-panel">
+        <Panel idBase={toolBase} id="trace" className="tw-orch-panel" data-testid="tw-trace-panel">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-meta font-semibold text-ink">{t("task-workspace.trace_title")}</span>
@@ -1208,7 +1222,7 @@ export function TaskWorkspaceOrchestration({
               </ol>
             </div>
           )}
-        </TabPanel>
+        </Panel>
       )}
     </div>
   );

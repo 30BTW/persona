@@ -12,14 +12,13 @@ afterEach(() => {
 });
 
 const manager = "example";
-const id = "focused_directions";
-const source = uiLabSource(manager, id);
-const read = async () => parseDocument(await source.read()).doc;
+const labs = ["focused_directions", "task_detail_tabs"] as const;
 
-it("advertises an unset shared lab, saves against that value, and honors explicit opt-out", async () => {
+it.each(labs)("saves an unset %s and honors explicit opt-out", async (id) => {
+  const source = uiLabSource(manager, id);
   const request = vi.mocked(api);
   request.mockResolvedValueOnce({ manager, [id]: null });
-  const doc = await read();
+  const doc = parseDocument(await source.read()).doc;
   expect(doc.values[id]).toBe(false);
   request.mockResolvedValueOnce({ manager, [id]: true });
   const saved = parseDocument(await source.update({ ...doc, changes: { [id]: true } })).doc;
@@ -28,7 +27,7 @@ it("advertises an unset shared lab, saves against that value, and honors explici
   }));
   expect(saved.values[id]).toBe(true);
   expect(localStorage.length).toBe(0);
-  localStorage.setItem("persona.labs.focused_directions", "1");
+  localStorage.setItem(`persona.labs.${id}`, "1");
   request.mockResolvedValueOnce({ manager, [id]: false });
   expect(parseDocument(await source.update({ ...saved, reset: [id] })).doc.values[id]).toBe(false);
   expect(request).toHaveBeenLastCalledWith("/assistant", expect.objectContaining({
@@ -36,13 +35,14 @@ it("advertises an unset shared lab, saves against that value, and honors explici
   }));
 });
 
-it("keeps old managers local and refuses a stale fallback after upgrade", async () => {
+it.each(labs)("keeps %s local on older managers and refuses a stale fallback after upgrade", async (id) => {
+  const source = uiLabSource(manager, id);
   const request = vi.mocked(api).mockResolvedValue({ manager });
-  const doc = await read();
+  const doc = parseDocument(await source.read()).doc;
   await source.update({ ...doc, changes: { [id]: true } });
-  const saved = await read();
+  const saved = parseDocument(await source.read()).doc;
   expect(saved.values[id]).toBe(true);
-  expect(localStorage.getItem("persona.labs.focused_directions")).toBe("1");
+  expect(localStorage.getItem(`persona.labs.${id}`)).toBe("1");
   expect(request.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   request.mockResolvedValueOnce({ manager, [id]: null });
   await expect(source.update({ ...saved, reset: [id] })).rejects.toMatchObject({ code: "configuration_conflict" });

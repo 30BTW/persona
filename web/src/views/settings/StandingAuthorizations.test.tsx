@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { sourceLabel, StandingAuthorizations } from "./StandingAuthorizations";
@@ -167,4 +167,23 @@ it("does not describe delegated recipients as all chats when legacy target/scena
   expect(host.querySelector("h3")?.textContent).not.toContain("All chats");
   expect(host.textContent).not.toContain("settings-outbound.undefined");
   expect([...host.querySelectorAll("dd")].filter(el => el.textContent === "Yes")).toHaveLength(2);
+});
+
+it("shows the task hint only for current grants and removes it on revocation", async () => {
+  const scoped = (id: string, expires_at: string) => ({
+    ...grant, id, messages: { channel: "mail", identity: "owner", delegation: {
+      todo_id: "task", topic: "Scheduling", recipients: [], expires_at,
+    } },
+  });
+  await act(async () => root.render(<StandingAuthorizations manager="example-manager" context={{ todoId: "task" }} compact />));
+  expect(host.textContent).toBe("");
+  await answer(calls[0], { revision: 1, authorizations: [grant,
+    scoped("old", "2000-01-01T00:00:00Z"), scoped("active", "2099-01-01T00:00:00Z")] });
+  await click(t("tasks-core.manage_scopes"));
+  expect(buttons(t("settings-standing.revoke"))).toHaveLength(1);
+  await click(t("settings-standing.revoke"));
+  await click(t("settings-standing.confirm_revoke"));
+  expect(writes()[0].path).toBe(path + "/active");
+  await answer(writes()[0], { ok: true, revision: 2 });
+  expect(host.textContent).toBe("");
 });

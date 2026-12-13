@@ -68,7 +68,7 @@ func TestSettingsInspectionAndPreview(t *testing.T) {
 		if r.Method != "GET" {
 			t.Error("unexpected write")
 		}
-		io.WriteString(w, `{"focused_directions":null,"work_guide":true,"visual_answers_density":"auto","notes":"hello","minutes_days":7,"readonly_mode":"off","api_key":"fixture","nested":{"secret":"fixture"}}`)
+		io.WriteString(w, `{"focused_directions":null,"task_detail_tabs":null,"work_guide":true,"visual_answers_density":"auto","notes":"hello","minutes_days":7,"readonly_mode":"off","api_key":"fixture","nested":{"secret":"fixture"}}`)
 	})
 	for _, tc := range []struct{ args, want string }{
 		{"remote ls work --labs --bool-only --json", `"key":"work_guide"`},
@@ -77,6 +77,7 @@ func TestSettingsInspectionAndPreview(t *testing.T) {
 		{"get api_key", "[redacted]"}, {"get nested --json", "[redacted]"},
 		{"set minutes_days 15", "7 -> 15"},
 		{"set notes --json -- --apply", `"after":"--apply"`}, {"set notes hello --json", `"applied":false`},
+		{"enable task_detail_tabs --json", `"expected_ui_labs":{"task_detail_tabs":null}`},
 		{"enable focused_directions --json", `"expected_ui_labs":{"focused_directions":null}`},
 		{"disable assistant.work_guide --json", `"expected_work_guide":true`},
 		{"unset focused_directions --json", `"after":null`},

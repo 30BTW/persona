@@ -56,10 +56,10 @@ export function resetTerminalRenderer(): LabWrite {
 }
 
 function storeTerminalRenderer(raw: "0" | "1" | null): LabWrite {
-  return storeTerminalPreference(TERMINAL_RENDERER_KEY, raw, listeners) ? { ok: true } : { ok: false, reason: "storage" };
+  return storePreference(TERMINAL_RENDERER_KEY, raw, listeners) ? { ok: true } : { ok: false, reason: "storage" };
 }
 
-function storeTerminalPreference(key: string, raw: string | null, subscribers: ReadonlySet<() => void>): boolean {
+function storePreference(key: string, raw: string | null, subscribers: ReadonlySet<() => void>): boolean {
   try {
     if (raw === null) localStorage.removeItem(key);
     else localStorage.setItem(key, raw);
@@ -73,10 +73,10 @@ function storeTerminalPreference(key: string, raw: string | null, subscribers: R
 
 /** Called when the choice may have changed: a write here, or another tab of this browser. */
 export function subscribeTerminalRenderer(listener: () => void): () => void {
-  return subscribeTerminalPreference(TERMINAL_RENDERER_KEY, listeners, listener);
+  return subscribePreference(TERMINAL_RENDERER_KEY, listeners, listener);
 }
 
-function subscribeTerminalPreference(key: string, subscribers: Set<() => void>, listener: (event?: StorageEvent) => void): () => void {
+function subscribePreference(key: string, subscribers: Set<() => void>, listener: (event?: StorageEvent) => void): () => void {
   subscribers.add(listener);
   const storage = (e: StorageEvent) => {
     if (e.key === null || e.key === key) listener(e);
@@ -101,11 +101,11 @@ export function terminalLocalOutputEnabled(): boolean {
 }
 
 export function writeTerminalLocalOutput(enabled: boolean): boolean {
-  return storeTerminalPreference(TERMINAL_LOCAL_OUTPUT_KEY, enabled ? "1" : null, terminalLocalOutputListeners);
+  return storePreference(TERMINAL_LOCAL_OUTPUT_KEY, enabled ? "1" : null, terminalLocalOutputListeners);
 }
 
 export function subscribeTerminalLocalOutput(listener: (enabled: boolean) => void): () => void {
-  return subscribeTerminalPreference(TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputListeners, (event) => {
+  return subscribePreference(TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputListeners, (event) => {
     // Storage events carry the historical change even if the tab sees both an off and an on after the fact.
     listener(event ? event.newValue === "1" : terminalLocalOutputEnabled());
   });
@@ -125,28 +125,11 @@ export function sidebarKeepPlace(): boolean {
 }
 
 export function writeSidebarKeepPlace(on: boolean): boolean {
-  const raw = on ? "1" : null;
-  try {
-    if (raw === null) localStorage.removeItem(SIDEBAR_KEEP_PLACE_KEY);
-    else localStorage.setItem(SIDEBAR_KEEP_PLACE_KEY, raw);
-    if (localStorage.getItem(SIDEBAR_KEEP_PLACE_KEY) !== raw) return false;
-  } catch {
-    return false;
-  }
-  sidebarKeepPlaceListeners.forEach((l) => l());
-  return true;
+  return storePreference(SIDEBAR_KEEP_PLACE_KEY, on ? "1" : null, sidebarKeepPlaceListeners);
 }
 
-export function subscribeSidebarKeepPlace(l: () => void): () => void {
-  sidebarKeepPlaceListeners.add(l);
-  const storage = (e: StorageEvent) => {
-    if (e.key === null || e.key === SIDEBAR_KEEP_PLACE_KEY) l();
-  };
-  window.addEventListener("storage", storage);
-  return () => {
-    sidebarKeepPlaceListeners.delete(l);
-    window.removeEventListener("storage", storage);
-  };
+export function subscribeSidebarKeepPlace(listener: () => void): () => void {
+  return subscribePreference(SIDEBAR_KEEP_PLACE_KEY, sidebarKeepPlaceListeners, () => listener());
 }
 
 export const VERIFY_DRAWER_KEY = "persona.labs.verify_drawer";
@@ -198,28 +181,11 @@ export function reviewReportLab(): boolean {
 }
 
 export function writeReviewReportLab(on: boolean): boolean {
-  const raw = on ? "1" : null;
-  try {
-    if (raw === null) localStorage.removeItem(REVIEW_REPORT_KEY);
-    else localStorage.setItem(REVIEW_REPORT_KEY, raw);
-    if (localStorage.getItem(REVIEW_REPORT_KEY) !== raw) return false;
-  } catch {
-    return false;
-  }
-  reviewReportListeners.forEach((l) => l());
-  return true;
+  return storePreference(REVIEW_REPORT_KEY, on ? "1" : null, reviewReportListeners);
 }
 
-export function subscribeReviewReportLab(l: () => void): () => void {
-  reviewReportListeners.add(l);
-  const storage = (e: StorageEvent) => {
-    if (e.key === null || e.key === REVIEW_REPORT_KEY) l();
-  };
-  window.addEventListener("storage", storage);
-  return () => {
-    reviewReportListeners.delete(l);
-    window.removeEventListener("storage", storage);
-  };
+export function subscribeReviewReportLab(listener: () => void): () => void {
+  return subscribePreference(REVIEW_REPORT_KEY, reviewReportListeners, () => listener());
 }
 
 export const TODO_DETAIL_LAYOUT_KEY = "persona.labs.todo_detail_layout";
@@ -235,28 +201,11 @@ export function todoDetailLayout(): boolean {
 }
 
 export function writeTodoDetailLayout(on: boolean): boolean {
-  const raw = on ? "1" : null;
-  try {
-    if (raw === null) localStorage.removeItem(TODO_DETAIL_LAYOUT_KEY);
-    else localStorage.setItem(TODO_DETAIL_LAYOUT_KEY, raw);
-    if (localStorage.getItem(TODO_DETAIL_LAYOUT_KEY) !== raw) return false;
-  } catch {
-    return false;
-  }
-  todoDetailLayoutListeners.forEach((listener) => listener());
-  return true;
+  return storePreference(TODO_DETAIL_LAYOUT_KEY, on ? "1" : null, todoDetailLayoutListeners);
 }
 
 export function subscribeTodoDetailLayout(listener: () => void): () => void {
-  todoDetailLayoutListeners.add(listener);
-  const storage = (event: StorageEvent) => {
-    if (event.key === null || event.key === TODO_DETAIL_LAYOUT_KEY) listener();
-  };
-  window.addEventListener("storage", storage);
-  return () => {
-    todoDetailLayoutListeners.delete(listener);
-    window.removeEventListener("storage", storage);
-  };
+  return subscribePreference(TODO_DETAIL_LAYOUT_KEY, todoDetailLayoutListeners, () => listener());
 }
 
 export const SIDEBAR_DERIVED_NAV_KEY = "persona.labs.sidebar_derived_nav";
@@ -273,28 +222,11 @@ export function sidebarDerivedNav(): boolean {
 }
 
 export function writeSidebarDerivedNav(on: boolean): boolean {
-  const raw = on ? "1" : null;
-  try {
-    if (raw === null) localStorage.removeItem(SIDEBAR_DERIVED_NAV_KEY);
-    else localStorage.setItem(SIDEBAR_DERIVED_NAV_KEY, raw);
-    if (localStorage.getItem(SIDEBAR_DERIVED_NAV_KEY) !== raw) return false;
-  } catch {
-    return false;
-  }
-  sidebarDerivedNavListeners.forEach((l) => l());
-  return true;
+  return storePreference(SIDEBAR_DERIVED_NAV_KEY, on ? "1" : null, sidebarDerivedNavListeners);
 }
 
-export function subscribeSidebarDerivedNav(l: () => void): () => void {
-  sidebarDerivedNavListeners.add(l);
-  const storage = (e: StorageEvent) => {
-    if (e.key === null || e.key === SIDEBAR_DERIVED_NAV_KEY) l();
-  };
-  if (typeof window !== "undefined") window.addEventListener("storage", storage);
-  return () => {
-    sidebarDerivedNavListeners.delete(l);
-    if (typeof window !== "undefined") window.removeEventListener("storage", storage);
-  };
+export function subscribeSidebarDerivedNav(listener: () => void): () => void {
+  return subscribePreference(SIDEBAR_DERIVED_NAV_KEY, sidebarDerivedNavListeners, () => listener());
 }
 
 /** Whether the 3-tab Assistant sidebar & derived work navigation lab is enabled (#25221): follows the assistant when supported, or this browser otherwise. */
@@ -324,28 +256,11 @@ export function graphNarrowLab(): boolean {
 }
 
 export function writeGraphNarrowLab(on: boolean): boolean {
-  const raw = on ? "1" : null;
-  try {
-    if (raw === null) localStorage.removeItem(GRAPH_NARROW_KEY);
-    else localStorage.setItem(GRAPH_NARROW_KEY, raw);
-    if (localStorage.getItem(GRAPH_NARROW_KEY) !== raw) return false;
-  } catch {
-    return false;
-  }
-  graphNarrowListeners.forEach((l) => l());
-  return true;
+  return storePreference(GRAPH_NARROW_KEY, on ? "1" : null, graphNarrowListeners);
 }
 
-export function subscribeGraphNarrowLab(l: () => void): () => void {
-  graphNarrowListeners.add(l);
-  const storage = (e: StorageEvent) => {
-    if (e.key === null || e.key === GRAPH_NARROW_KEY) l();
-  };
-  if (typeof window !== "undefined") window.addEventListener("storage", storage);
-  return () => {
-    graphNarrowListeners.delete(l);
-    if (typeof window !== "undefined") window.removeEventListener("storage", storage);
-  };
+export function subscribeGraphNarrowLab(listener: () => void): () => void {
+  return subscribePreference(GRAPH_NARROW_KEY, graphNarrowListeners, () => listener());
 }
 
 /** The lab's value for drawing, subscribing so a toggle redraws open graphs: `useGraphNarrowLab`. */

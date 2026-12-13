@@ -1,4 +1,9 @@
 {
+  "detail_children": "子任务",
+  "detail_completed": "已完成 {done} / {total}",
+  "detail_split": "拆解任务",
+  "detail_merge": "合并任务",
+  "detail_reparent": "更换父任务",
   "past_directions": "历史 / 已归档方向 · {count}",
   "more_tools": "更多",
   "active_directions": "活跃方向",

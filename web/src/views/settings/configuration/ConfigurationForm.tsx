@@ -32,10 +32,11 @@ export function problemText(p: Problem): string {
 }
 
 /** The form for `source`. A source with another `key` is another resource: the form starts over for it. */
+type FieldExtra = (field: ConfigurationField, ctl: ConfigurationController, s: FormState) => ReactNode;
 type FieldBadge = { id: string; content: ReactNode };
 type TocTitleResolver = (doc: ConfigurationDocument, group: ConfigurationGroup) => string | undefined;
 
-export function ConfigurationForm({ source, guidance, fieldBadge, afterFields, tocTitle }: { source: ConfigurationSource; guidance?: ConfigurationGuidance; fieldBadge?: FieldBadge; afterFields?: ReactNode; tocTitle?: TocTitleResolver }) {
+export function ConfigurationForm({ source, guidance, fieldBadge, fieldExtra, afterFields, tocTitle }: { source: ConfigurationSource; fieldExtra?: FieldExtra; guidance?: ConfigurationGuidance; fieldBadge?: FieldBadge; afterFields?: ReactNode; tocTitle?: TocTitleResolver }) {
   const [ctl, setCtl] = useState<ConfigurationController | null>(null);
   useEffect(() => {
     const c = new ConfigurationController(source, guidance);
@@ -47,7 +48,7 @@ export function ConfigurationForm({ source, guidance, fieldBadge, afterFields, t
   }, [source.key]);
   useLayoutEffect(() => ctl?.setGuidance(guidance), [ctl, guidance]);
   if (!ctl || ctl.source.key !== source.key) return <FormLoading />;
-  return <ConfigurationFormView ctl={ctl} fieldBadge={fieldBadge} afterFields={afterFields} tocTitle={tocTitle} />;
+  return <ConfigurationFormView ctl={ctl} fieldBadge={fieldBadge} fieldExtra={fieldExtra} afterFields={afterFields} tocTitle={tocTitle} />;
 }
 
 function FormLoading() {
@@ -72,7 +73,7 @@ export function ConfigurationFormView({
 }: {
   ctl: ConfigurationController;
   fieldBadge?: FieldBadge;
-  fieldExtra?: (field: ConfigurationField, ctl: ConfigurationController, s: FormState) => ReactNode;
+  fieldExtra?: FieldExtra;
   afterFields?: ReactNode;
   tocTitle?: TocTitleResolver;
   embedded?: boolean;

@@ -6,7 +6,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { safeWebURL } from "../../lib/format";
 import { href, type Route } from "../../lib/router";
-import { Button, cx } from "../../ui/atoms";
+import { Button, cx, Dialog } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import {
   listTasks,
@@ -98,6 +98,7 @@ export function BlockerTarget({ gate, manager, onOpen, muted }: { gate: TaskGate
 }
 
 interface BlockedByProps {
+  compact?: boolean;
   taskId: string;
   manager?: string;
   /** The blockers still in force. */
@@ -116,8 +117,9 @@ interface BlockedByProps {
 /** "Blocked by": what this task waits for, with Add blocker. Shown while something blocks it or the form is open. */
 export function TaskBlockedBySection(props: BlockedByProps) {
   const { gates, canWrite, terminal, formOpen, onFormOpen, busyAction, manager, onOpen } = props;
+  const [managing, setManaging] = useState(false);
   if (gates.length === 0 && !formOpen) return null;
-  return (
+  const section = (
     <section className="task-detail-active-gates" data-testid="task-gates-section">
       <div className="task-detail-active-gates-head">
         <span className="inline-flex items-center gap-1.5">
@@ -166,6 +168,19 @@ export function TaskBlockedBySection(props: BlockedByProps) {
       )}
     </section>
   );
+  if (!props.compact) return section;
+  return <>
+    {gates.length > 0 && <div className="task-hint">
+      <span className="tasks-core-status-dot" data-tone="orange" aria-hidden />
+      <span>{gates[0].kind === "pr_merged" ? t("tasks-core.gate_pr_waits") : t("tasks-core.section_active_gates")}</span>
+      <BlockerTarget gate={gates[0]} manager={manager} onOpen={onOpen} muted />
+      <button type="button" className="touch-hit shrink-0 text-accent-ink hover:underline" onClick={() => setManaging(true)}>
+        {t("tasks-core.view_blockers")}{gates.length > 1 && ` (${gates.length})`}
+      </button>
+    </div>}
+    <Dialog open={formOpen || managing} onClose={() => { onFormOpen(false); setManaging(false); }}
+      title={t(formOpen ? "tasks-core.add_prerequisite" : "tasks-core.view_blockers")} width={560}>{section}</Dialog>
+  </>;
 }
 
 /** "Blocks": the open tasks waiting for this one, each a link. Nothing when none waits. */

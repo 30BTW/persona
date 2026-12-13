@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
+import { parseCommentBlock } from "../../lib/comments";
 import { fetchTodoTimeline } from "../../lib/todo-timeline";
 import { onTodoReadsChanged } from "../../lib/todo-read-changes";
 import type { TodoRound, TodoTimelineEntry } from "../../lib/todo-view-wire";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import type { TodoTimelineProps } from "./TodoTimelineLazy";
 
 const RECENT_COUNT = 4;
 const KNOWN_TYPES: readonly TodoTimelineEntry["type"][] = [
@@ -105,7 +107,48 @@ type TimelineState =
   | { kind: "error" }
   | { kind: "ok"; rounds: TodoRound[] };
 
-export function TodoTimelineSection({ todoId, manager, updatedAt }: { todoId: string; manager?: string; updatedAt?: string }) {
+// A timeline can contain either the quoted composer block or an older flattened projection.
+// Require both a selection and a note so ordinary blockquotes keep their original wording.
+function selectionComment(text: string) {
+  const block = text.trim().replace(/\r\n/g, "\n");
+  const flat = /^>?\s*Comment \d+\s*>\s*Selected text:\s*>\s*>\s*(.+?)\s+>\s*>\s*(.+)$/i.exec(block);
+  if (flat) return { body: flat[2], quote: flat[1] };
+  const raw = /^> ?Comment \d+\n/.test(block) ? block.replace(/^> ?/gm, "") : block;
+  if (!/^Comment \d+\nSelected text:\n/.test(raw)) return null;
+  const parsed = parseCommentBlock(raw);
+  return parsed?.comment?.body && parsed.text ? { body: parsed.comment.body, quote: parsed.text } : null;
+}
+
+function ProgressEntry({ entry, text, detail, agents, sessionTitle }: Pick<TodoTimelineProps, "agents" | "sessionTitle"> & {
+  entry: TodoTimelineEntry; text: string; detail?: string;
+}) {
+  const run = entry.actor.run ?? entry.run;
+  const linked = run && agents?.find(agent => agent.machine_id === run.machine_id && agent.session_id === run.session_id);
+  const name = run?.title?.trim() || entry.run?.title?.trim() || (run && sessionTitle?.(run.machine_id, run.session_id)?.trim()) ||
+    linked?.title?.trim() || entry.line?.args?.run;
+  const runLine = !entry.text && RUN_LINES.has(entry.line?.key ?? entry.type);
+  const actor = entry.actor.kind === "run" || runLine ? name || t("todo-timeline.agent") : actorText(entry);
+  const comment = selectionComment(text);
+  const action = runLine ? t(`todo-timeline.action_${entry.line?.key ?? entry.type}`) :
+    entry.type === "run" && !comment && !detail && text.length <= 32 && !text.includes("\n") ? text : null;
+  return (
+    <li data-testid="todo-timeline-entry" data-entry-type={entry.type} className="task-progress-row">
+      <span className="task-progress-dot" data-tone={entryIcon(entry)} aria-hidden />
+      <div className="min-w-0 flex-1">
+        <div className="task-progress-head">
+          <strong data-testid="todo-timeline-actor">{actor}</strong>
+          {action && <span className="text-ink-2">{action}</span>}
+          <time dateTime={entry.at} title={formattedTime(entry.at, true)}>{formattedTime(entry.at)}</time>
+        </div>
+        {!action && <p>{comment?.body ?? text}</p>}
+        {comment && <blockquote>{comment.quote}</blockquote>}
+        {detail && <div className="mt-1 whitespace-pre-wrap text-meta text-ink-2">{detail}</div>}
+      </div>
+    </li>
+  );
+}
+
+export function TodoTimelineSection({ todoId, manager, updatedAt, onProgress, agents, sessionTitle }: TodoTimelineProps) {
   const [state, setState] = useState<TimelineState>({ kind: "loading" });
   const [expanded, setExpanded] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
@@ -148,16 +191,24 @@ export function TodoTimelineSection({ todoId, manager, updatedAt }: { todoId: st
   }, [todoId, manager, updatedAt, retryCount, readRevision, selectionKey]);
 
   const entries = useMemo(() => state.kind === "ok" ? state.rounds.flatMap(roundEntries) : [], [state]);
-  const hasMore = entries.length > RECENT_COUNT;
-  const shown = expanded ? entries : entries.slice(-RECENT_COUNT);
+  const vertical = !!onProgress;
+  const latest = vertical ? entries.at(-1) : undefined;
+  const latestText = latest ? entryText(latest) : "";
+  useEffect(() => {
+    if (state.kind !== "loading") onProgress?.({ count: entries.length, latest: latestText });
+  }, [onProgress, entries.length, latestText, state.kind]);
+  const limit = vertical ? 10 : RECENT_COUNT;
+  const hasMore = entries.length > limit;
+  const recent = expanded ? entries : entries.slice(-limit);
+  const shown = vertical ? [...recent].reverse() : recent;
 
   if (state.kind === "loading" || state.kind === "unsupported" || (state.kind === "ok" && entries.length === 0)) return null;
 
   return (
-    <section data-testid="todo-timeline" aria-label={t("todo-timeline.title")} className="mt-6 rounded-control border border-line bg-canvas">
-      <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+    <section data-testid="todo-timeline" aria-label={t("todo-timeline.title")} className={vertical ? "task-progress" : "mt-6 rounded-control border border-line bg-canvas"}>
+      {(!vertical || hasMore) && <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
         <h2 className="flex min-w-0 items-center gap-2 text-label font-medium text-ink-2">
-          <Icon name="activity" size={12} className="shrink-0 text-ink-3" />
+          {!vertical && <Icon name="activity" size={12} className="shrink-0 text-ink-3" />}
           <span>{t("todo-timeline.title")}</span>
         </h2>
         {hasMore && (
@@ -172,7 +223,7 @@ export function TodoTimelineSection({ todoId, manager, updatedAt }: { todoId: st
             {t(expanded ? "todo-timeline.show_less" : "todo-timeline.show_more")}
           </button>
         )}
-      </div>
+      </div>}
       {state.kind === "error" ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2 text-meta text-ink-2">
           <span role="status">{t("todo-timeline.load_failed")}</span>
@@ -186,11 +237,12 @@ export function TodoTimelineSection({ todoId, manager, updatedAt }: { todoId: st
           </button>
         </div>
       ) : (
-        <ol id="todo-timeline-list" className="border-t border-line px-3">
+        <ol id="todo-timeline-list" className={vertical ? "px-1" : "border-t border-line px-3"}>
           {shown.map((entry) => {
             const text = entryText(entry);
             const actor = shownActor(entry);
             const detail = [entry.question, entry.reason, entry.line?.args?.error].find((value) => value && value !== text);
+            if (vertical) return <ProgressEntry key={entry.id} entry={entry} text={text} detail={detail} agents={agents} sessionTitle={sessionTitle} />;
             return (
               <li
                 key={entry.id}
