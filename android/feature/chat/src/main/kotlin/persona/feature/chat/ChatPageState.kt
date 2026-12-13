@@ -618,11 +618,13 @@ internal fun rememberChatPageAwait(snapshot: persona.core.contracts.api.ChatSnap
     val projectionVersionState = remember { mutableIntStateOf(0) }
     val timeline = remember { ChatTimeline() }
     // Sent, the hub not saying working yet (#3909): the turn counts as started for a minute after the message.
+    // A withdrawn tail (#24231, #24370) ends the turn immediately even before the hub's idle status push arrives.
     var awaitNow by remember { mutableStateOf(java.time.Instant.now()) }
+    val withdrawnTail = remember(snapshot.items) { persona.core.domain.WithdrawnMessages.isWithdrawnTail(snapshot.items) }
     val awaited = remember(snapshot.items) { awaitedMessage(snapshot.items) }
     val startFailed = !session?.startError.isNullOrBlank()
-    val awaiting = !readOnly && sendReceipts.none { it.processing } && awaitingTurn(awaited, session?.status, startFailed, awaitNow)
-    val awaitingStatus = awaiting || (!readOnly && awaitingDelivered(messages, session?.status, startFailed))
+    val awaiting = !readOnly && !withdrawnTail && sendReceipts.none { it.processing } && awaitingTurn(awaited, session?.status, startFailed, awaitNow)
+    val awaitingStatus = awaiting || (!readOnly && !withdrawnTail && awaitingDelivered(messages, session?.status, startFailed))
     LaunchedEffect(awaited?.id, awaited?.ts, session?.status) {
         // Draw again when the wait runs out, so a message nobody picks up stops looking worked on.
         awaitNow = java.time.Instant.now()
@@ -632,8 +634,8 @@ internal fun rememberChatPageAwait(snapshot: persona.core.contracts.api.ChatSnap
         delay(left + 10)
         awaitNow = java.time.Instant.now()
     }
-    val live = isLiveStatus(session?.status) || session?.agentState == AgentState.Working || session?.view?.phase == AgentPhase.Working || awaiting
-    return ChatPageAwait(timelineVersionState, projectionVersionState, timeline, awaiting, awaitingStatus, live)
+    val live = !withdrawnTail && (isLiveStatus(session?.status) || session?.agentState == AgentState.Working || session?.view?.phase == AgentPhase.Working || awaiting)
+    return ChatPageAwait(timelineVersionState, projectionVersionState, timeline, awaiting, awaitingStatus, live, withdrawnTail)
 }
 
 /** What [rememberChatPageAwait] hands back to ChatPage: plain values, and the state objects ChatPage reads and writes. */
@@ -644,6 +646,7 @@ internal class ChatPageAwait(
     val awaiting: Boolean,
     val awaitingStatus: Boolean,
     val live: Boolean,
+    val withdrawnTail: Boolean = false,
 )
 
 /** ChatPage's session: the row, its detail and closeout, and what the page may do with it (moved as is). */

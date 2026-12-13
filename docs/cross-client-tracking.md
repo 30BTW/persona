@@ -53,7 +53,7 @@
 | [assistant-watches](#assistant-watches) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [file-archive-preview](#file-archive-preview) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [home-terminal-space](#home-terminal-space) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
-| [withdrawn-messages](#withdrawn-messages) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
+| [withdrawn-messages](#withdrawn-messages) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [card-reply-plan-b](#card-reply-plan-b) | `P2` | `feature` | `n/a` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [sent-quote-bar](#sent-quote-bar) | `P2` | `feature` | `n/a` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [machine-remove](#machine-remove) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
@@ -787,12 +787,12 @@
    - **Server** (`shipped`): The node judges a withdrawn turn from the transcript and the terminal together, marks the items `withdrawn`, closes the turn, keeps the send as `withdrawn`, and empties Claude's input box before the next send when it still holds exactly those words.
    - **Web** (`shipped`): `lib/turns.ts` leaves withdrawn items out of the chat; `lib/own-sends.ts` and `views/chat/queue-restore.ts` put a tab's own withdrawn message back into its composer.
    - **iOS** (`shipped`): `ChatStore.buildRows` leaves withdrawn items out; `WithdrawnMessages.swift` puts the device's own withdrawn message back into its composer.
-   - **Android** (`gap`): Draws a withdrawn message as an ordinary sent message (#24370).
+   - **Android** (`shipped`): `Item.withdrawn` decoding, `WithdrawnMessages.kt`, `ChatLines.kt`, `OutboxMessageSender.kt`, `MessageSendReceiptState.kt`, `Rewind.kt`, and `WithdrawnMessagesController.kt` (#24370) keep withdrawn items in the store while hiding withdrawn text and sibling `#` image items from rendered lines/Thinking/header Working state, settle pending outbox/send receipts by `client_msg_id`, restore the sending device's newest withdrawn text/images/attachments/contexts once without overwriting new typing, and skip withdrawn prompts in edit-last/rewind.
    - **Harmony** (`shipped`): `WithdrawnMessages.ts`, `ClientModel.ets`, `SessionRevision.ets`, and `Conversation.ets` (#25609) filter `withdrawn: true` items from transcript rows and awaiting-reply state, settle pending outbox/feedback `client_msg_id`, restore clean user text, multi-image attachments, and `sourceContext` once on the sending device, and exclude withdrawn prompts from edit-last/rewind recall.
 5. **Exit bar**: On every client, a message Claude Code took back is not drawn as sent, the sending device gets the words back once, and no client shows the turn as working.
 6. **Evidence**:
    - Issues: [#24231](https://github.com/nwverse/persona/issues/24231), [#24370](https://github.com/nwverse/persona/issues/24370)
-   - Paths: `server/internal/node/withdrawn.go`, `server/internal/transcript/withdrawn.go`, `web/src/lib/own-sends.ts`, `apple/Persona/App/WithdrawnMessages.swift`, `harmony/entry/src/main/ets/core/WithdrawnMessages.ts`, `harmony/entry/src/main/ets/models/ClientModel.ets`, `harmony/entry/src/main/ets/components/Conversation.ets`
+   - Paths: `server/internal/node/withdrawn.go`, `server/internal/transcript/withdrawn.go`, `web/src/lib/own-sends.ts`, `apple/Persona/App/WithdrawnMessages.swift`, `android/core/domain/src/main/kotlin/persona/core/domain/WithdrawnMessages.kt`, `android/feature/chat/src/main/kotlin/persona/feature/chat/WithdrawnMessagesController.kt`, `harmony/entry/src/main/ets/core/WithdrawnMessages.ts`, `harmony/entry/src/main/ets/models/ClientModel.ets`, `harmony/entry/src/main/ets/components/Conversation.ets`
 
 ### card-reply-plan-b
 

@@ -398,6 +398,7 @@
     </plurals>
     <string name="chat_queue_deleted">已从队列删除</string>
     <string name="chat_queue_restored">已撤回到输入框，改好再发送</string>
+    <string name="chat_withdrawn_restored">%1$s 回复前已中断，你的消息已放回输入框。</string>
     <plurals name="chat_queue_photos_lost">
         <item quantity="other">已撤回到输入框，有 %1$d 张图片没能放回来</item>
     </plurals>

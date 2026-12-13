@@ -1525,8 +1525,8 @@ items:
         status: shipped
         note: "`ChatStore.buildRows` leaves withdrawn items out; `WithdrawnMessages.swift` puts the device's own withdrawn message back into its composer."
       android:
-        status: gap
-        note: Draws a withdrawn message as an ordinary sent message (#24370).
+        status: shipped
+        note: "`Item.withdrawn` decoding, `WithdrawnMessages.kt`, `ChatLines.kt`, `OutboxMessageSender.kt`, `MessageSendReceiptState.kt`, `Rewind.kt`, and `WithdrawnMessagesController.kt` (#24370) keep withdrawn items in the store while hiding withdrawn text and sibling `#` image items from rendered lines/Thinking/header Working state, settle pending outbox/send receipts by `client_msg_id`, restore the sending device's newest withdrawn text/images/attachments/contexts once without overwriting new typing, and skip withdrawn prompts in edit-last/rewind."
       harmony:
         status: shipped
         note: "`WithdrawnMessages.ts`, `ClientModel.ets`, `SessionRevision.ets`, and `Conversation.ets` (#25609) filter `withdrawn: true` items from transcript rows and awaiting-reply state, settle pending outbox/feedback `client_msg_id`, restore clean user text, multi-image attachments, and `sourceContext` once on the sending device, and exclude withdrawn prompts from edit-last/rewind recall."
@@ -1538,6 +1538,8 @@ items:
         - server/internal/transcript/withdrawn.go
         - web/src/lib/own-sends.ts
         - apple/Persona/App/WithdrawnMessages.swift
+        - android/core/domain/src/main/kotlin/persona/core/domain/WithdrawnMessages.kt
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/WithdrawnMessagesController.kt
         - harmony/entry/src/main/ets/core/WithdrawnMessages.ts
         - harmony/entry/src/main/ets/models/ClientModel.ets
         - harmony/entry/src/main/ets/components/Conversation.ets

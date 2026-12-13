@@ -1183,6 +1183,13 @@ data class Item(
     /** The client message id of the message sent from a phone that this item came from (#968): its text, images,
      *  queued copy, or the notice it became. Older hubs never send it. */
     @SerialName("client_msg_id") val clientMsgId: String? = null,
+    /**
+     * Claude Code took this message back before answering it (Esc, or Interrupt from an app, before any reply):
+     * set by the node on every item of the message (its words and its pictures); absent on older hubs and ordinary
+     * items (defaults to false). Kept in the store, never drawn as a sent message or allowed to start a turn
+     * (docs/protocol/protocol.md "Withdrawn messages", #24231, #24370).
+     */
+    @SerialName("withdrawn") val withdrawn: Boolean = false,
     /** On a notice: the context was compacted here (Claude Code's compact_boundary); the chat draws it as a divider. */
     val compact: CompactBoundary? = null,
     /** A message Persona typed in for the model (a task's notice, a scheduled run…), not by the user; the hub marks it

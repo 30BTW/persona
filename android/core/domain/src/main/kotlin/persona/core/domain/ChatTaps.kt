@@ -87,7 +87,10 @@ fun chatBubbles(
 ): List<OutboxMessage> {
     val pending = outbox.filter { message ->
         message.session == session &&
-            items.none { item -> item.id == message.clientMessageId || MessageEcho.tag(item) == message.clientMessageId }
+            items.none { item ->
+                item.id == message.clientMessageId ||
+                    MessageEcho.tag(item)?.equals(message.clientMessageId, ignoreCase = true) == true
+            }
     }
     return dedupeQueuedOutbox(pending, queued)
 }

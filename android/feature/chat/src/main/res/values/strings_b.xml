@@ -406,6 +406,7 @@
     </plurals>
     <string name="chat_queue_deleted">Removed from the queue</string>
     <string name="chat_queue_restored">Moved back to the input box. Edit it and send again.</string>
+    <string name="chat_withdrawn_restored">Interrupted before %1$s replied. Your message is back in the input box.</string>
     <plurals name="chat_queue_photos_lost">
         <item quantity="one">Moved back to the input box. %1$d photo couldn\'t be put back.</item>
         <item quantity="other">Moved back to the input box. %1$d photos couldn\'t be put back.</item>

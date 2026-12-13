@@ -128,6 +128,7 @@ internal fun ChatHeader(
     hostAbilities: HostAbilitiesSnapshot = LocalHostAbilities.current,
     reviewApi: ReviewApi? = null,
     pendingInteractions: List<Interaction> = emptyList(),
+    withdrawnTail: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     var menu by menuOpen
@@ -192,7 +193,7 @@ internal fun ChatHeader(
     }
     DisposableEffect(Unit) { onDispose { onOverlay(false) } }
     val line = resolveStatusLine(statusState)
-    val status = headerStatus(statusState, session)
+    val status = headerStatus(statusState, session, withdrawnTail)
     // iOS `stateWords`: its turn ended and a workflow or background work keeps it going, or all it runs only waits; else how
     // long this turn has worked, in minutes (the work line in the chat has the seconds), read again every 30 s.
     val agent = remember(session) { session?.let(::AgentSession) }
@@ -573,8 +574,9 @@ internal fun ChatActionsSheet(actions: List<JAction>, onDismiss: () -> Unit, tit
  * and a finished one says Unread; the loop and the background work have their pill (Glass) and their chips above the composer.
  * A chat the hub counts as working keeps it: its words are [stateLabel]'s.
  */
-internal fun headerStatus(state: StatusLineState, session: Session?): Status {
-    val own = Status.entries.firstOrNull { it.name == session?.agentState?.name } ?: Status.Unknown
+internal fun headerStatus(state: StatusLineState, session: Session?, withdrawnTail: Boolean = false): Status {
+    val raw = Status.entries.firstOrNull { it.name == session?.agentState?.name } ?: Status.Unknown
+    val own = if (withdrawnTail && raw == Status.Working) Status.Idle else raw
     val line = resolveStatusLine(state) ?: return own
     return if (line.kind == StatusLineKind.Waiting && own != Status.Working) own else line.status
 }
@@ -587,13 +589,13 @@ internal fun headerStatus(state: StatusLineState, session: Session?): Status {
 @Composable
 internal fun ChatSlimHeader(
     session: Session?, statusState: StatusLineState, connection: ConnectionState?, onBack: () -> Unit,
-    onMore: (() -> Unit)? = null, preferHerdrTabName: Boolean = false, onOpen: () -> Unit,
+    onMore: (() -> Unit)? = null, preferHerdrTabName: Boolean = false, withdrawnTail: Boolean = false, onOpen: () -> Unit,
 ) {
     val title = session?.displayTitle(preferHerdrTabName) ?: stringResource(R.string.chat_chrome_title_default)
     val link = connectionTitle(connection)
     val haptics = rememberHaptics()
     ChatSlimBar(title, stringResource(R.string.chat_chrome_slim_open, link ?: title), onOpen = { haptics(Haptic.Tap); onOpen() },
-        onBack = onBack, status = headerStatus(statusState, session), agentMark = session?.agentMark, linkText = link,
+        onBack = onBack, status = headerStatus(statusState, session, withdrawnTail), agentMark = session?.agentMark, linkText = link,
         waiting = session?.let(::AgentSession)?.waitsInBackground == true,
         trailing = onMore?.let { open -> {
             JIconButton(PersonaIcons.moreMenu, stringResource(R.string.chat_chrome_more), open, raised = false, tint = PersonaTheme.palette.accent)

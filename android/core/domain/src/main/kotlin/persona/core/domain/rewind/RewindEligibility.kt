@@ -67,6 +67,7 @@ data class RewindEligibilityInput(
     val itemSourceKind: String = "",
     val itemBeforeCompact: Boolean = false,
     val itemRetiredSegment: Boolean = false,
+    val itemWithdrawn: Boolean = false,
 )
 
 /** Per-message edit and rewind eligibility (#18238). */
@@ -145,6 +146,7 @@ private fun evaluateEligibility(input: RewindEligibilityInput, transientReason: 
         )
     }
     val isUser = input.itemRole == "user" &&
+        !input.itemWithdrawn &&
         !input.itemQueued &&
         !input.itemWake &&
         input.itemFrom.isEmpty() &&
@@ -328,6 +330,7 @@ internal fun evaluateLiveEligibility(
             itemSourceKind = item.source?.kind.orEmpty(),
             itemBeforeCompact = item.beforeCompact,
             itemRetiredSegment = item.retiredSegment,
+            itemWithdrawn = item.withdrawn,
         ),
         session.liveRewindBlock(assistant, localSending, localQueued, switching)?.editReason,
     )

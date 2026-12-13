@@ -163,7 +163,7 @@ internal class InPlaceEditController(
         if (overlay != null) {
             val historyMoved = overlay.historyAtSend != null && history != null && history != overlay.historyAtSend
             val itemGone = items.none { it.id == overlay.itemId }
-            val textMatched = items.any { it.role == "user" && it.text?.trim() == overlay.text.trim() && it.id != overlay.itemId }
+            val textMatched = items.any { !it.withdrawn && it.role == "user" && it.text?.trim() == overlay.text.trim() && it.id != overlay.itemId }
             if (historyMoved || itemGone || textMatched) {
                 completedOverlay = null
             }

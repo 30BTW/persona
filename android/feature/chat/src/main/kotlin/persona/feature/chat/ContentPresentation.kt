@@ -195,7 +195,8 @@ internal class MarkdownPrewarm(private val limit: Int = 80) {
         }
         if (same) return latest to earlier
         val replies = items.filter { it.kind == "text" && it.role == "assistant" }.takeLast(limit)
-        val lastUser = items.lastOrNull { it.role == "user" && it.kind == "text" }
+        val hidden = persona.core.domain.WithdrawnMessages.hiddenItemIds(items)
+        val lastUser = items.lastOrNull { it.role == "user" && it.kind == "text" && it.id !in hidden }
         fun newer(item: Item) = lastUser == null || chatItemOrder.compare(item, lastUser) > 0
         val (newer, older) = replies.partition(::newer)
         // The last item, when it is a reply, is the last of its side.

@@ -111,8 +111,11 @@ internal fun chatViewerImage(session: SessionKey, item: Item, repository: ChatRe
 }
 
 /** Every picture of the conversation in order: what the agent showed, the tools' screenshots, the photos it got. */
-internal fun chatViewerImages(session: SessionKey, items: List<Item>, repository: ChatRepository?, description: String = ""): List<ViewerImage> =
-    items.filter { it.kind == "image" && it.image != null }.map { chatViewerImage(session, it, repository, description) }
+internal fun chatViewerImages(session: SessionKey, items: List<Item>, repository: ChatRepository?, description: String = ""): List<ViewerImage> {
+    val hidden = persona.core.domain.WithdrawnMessages.hiddenItemIds(items)
+    return items.filter { it.kind == "image" && it.image != null && it.id !in hidden }
+        .map { chatViewerImage(session, it, repository, description) }
+}
 
 /** The image viewer to show: [images] from [index]. */
 internal data class ViewerRequest(val images: List<ViewerImage>, val index: Int)

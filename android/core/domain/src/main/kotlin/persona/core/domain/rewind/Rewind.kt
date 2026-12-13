@@ -5,6 +5,9 @@ import persona.core.contracts.Session
 import persona.core.contracts.api.DeliveryState
 import persona.core.contracts.api.RewindReason
 import persona.core.contracts.api.RewindTarget
+import persona.core.domain.WithdrawnMessages
+import persona.core.domain.injectedOf
+import persona.core.domain.sourceOf
 
 /**
  * "Rewind to here" (#2436) and in-place bubble editing (#18238): go back to before one of your messages.
@@ -21,18 +24,23 @@ object Rewind {
 
     private fun isUserAuthored(item: Item): Boolean =
         item.role == "user" &&
+            !item.withdrawn &&
             item.queued != true &&
             item.wake != true &&
             item.from.isNullOrEmpty() &&
             item.injected == null &&
             item.source?.kind.isNullOrEmpty()
 
-    /** Your messages in order. Photos alone are a message too (Claude lists them), with no text; queued or system-injected rows are not. */
+    /**
+     * Your messages in order. Photos alone are a message too (Claude lists them), with no text; queued, withdrawn,
+     * or system-injected rows are not.
+     */
     fun prompts(items: List<Item>): List<Prompt> {
+        val hidden = WithdrawnMessages.hiddenItemIds(items)
         val out = ArrayList<Prompt>()
         var entry = ""
         for (item in items) {
-            if (!isUserAuthored(item)) continue
+            if (item.id in hidden || !isUserAuthored(item)) continue
             if (!(item.kind == "text" || (item.kind == "image" && item.toolUseId == null))) continue
             if (out.isNotEmpty() && entryOf(item) == entry) {
                 if (item.kind == "text" && !item.text.isNullOrEmpty()) {
@@ -51,6 +59,30 @@ object Rewind {
             )
         }
         return out
+    }
+
+    /**
+     * Returns the newest editable user prompt for edit-last-message, skipping withdrawn prompts (#24370) so a
+     * withdrawn prompt is never recalled. Non-withdrawn image-only, truncated, injected, or cross-session tail prompts
+     * still return `null` rather than silently rewinding an earlier turn.
+     */
+    fun lastEditablePrompt(items: List<Item>): Prompt? {
+        val hidden = WithdrawnMessages.hiddenItemIds(items)
+        val last = prompts(items).lastOrNull() ?: return null
+        if (last.raw.isBlank() || last.imageOnly) return null
+        val entry = last.id.substringBefore('#')
+        val blocks = items.filter { it.id == last.id || ('#' in it.id && entryOf(it) == entry) }
+        if (blocks.any {
+                it.id in hidden ||
+                    it.withdrawn ||
+                    it.kind == "image" ||
+                    it.fullSize != null ||
+                    !it.from.isNullOrBlank() ||
+                    injectedOf(it) != null ||
+                    sourceOf(it) != null
+            }
+        ) return null
+        return last
     }
 
     private fun squash(s: String) = s.replace(Regex("\\s+"), "")

@@ -398,6 +398,7 @@
     </plurals>
     <string name="chat_queue_deleted">キューから削除しました</string>
     <string name="chat_queue_restored">入力欄に戻しました。編集してから送信してください。</string>
+    <string name="chat_withdrawn_restored">%1$sが返信する前に中断しました。メッセージを入力欄に戻しました。</string>
     <plurals name="chat_queue_photos_lost">
         <item quantity="other">入力欄に戻しました。画像%1$d枚は戻せませんでした。</item>
     </plurals>

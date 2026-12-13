@@ -85,13 +85,14 @@ internal fun ChatRunningSpeedRow(
     items: List<Item>,
     recordedTurnDurations: Map<String, Long>,
     turnDurationSeconds: Long?,
+    withdrawnTail: Boolean = false,
 ) {
     val isAssistant = renderStyle == ChatRenderStyle.Assistant
     val assistantTpsEnabled = LocalAppStyleStore.current?.assistantTokenSpeed?.collectAsState()?.value == true
     if (historyOnly || readOnly || (isAssistant && !assistantTpsEnabled)) return
 
     val machineOffline = agentChat && machineOnline == false
-    val working = (session?.isForegroundWorking == true || streaming) && !machineOffline
+    val working = !withdrawnTail && (session?.isForegroundWorking == true || streaming) && !machineOffline
     val offline = (connectionState != null && connectionState != ConnectionState.Online) || machineOffline
     val turnKey = session?.stateSince ?: lastUserId
 

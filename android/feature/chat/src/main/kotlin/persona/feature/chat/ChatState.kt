@@ -452,9 +452,11 @@ internal fun mayBeCatchingUp(status: String?, startFailed: Boolean) =
     !startFailed && (status == null || status == "idle" || status == "done" || status == "unknown")
 
 /** Your message, when it is the newest thing in the transcript (nothing has answered it yet); one pass, no copy. */
-internal fun awaitedMessage(items: List<Item>): Item? =
-    items.asSequence().filter { it.kind != "turn_duration" }.maxWithOrNull(chatItemOrder)
-        ?.takeIf { it.role == "user" && it.kind == "text" }
+internal fun awaitedMessage(items: List<Item>): Item? {
+    if (persona.core.domain.WithdrawnMessages.isWithdrawnTail(items)) return null
+    return items.asSequence().filter { it.kind != "turn_duration" }.maxWithOrNull(chatItemOrder)
+        ?.takeIf { !it.withdrawn && it.role == "user" && it.kind == "text" }
+}
 
 /**
  * [message] ([awaitedMessage]) is unanswered while the session's status still says it is not at work (#3909, web #3654):
@@ -504,6 +506,7 @@ internal fun chatStatusState(
     awaiting: Boolean = false,
     submittingId: String? = null,
     receipts: List<MessageSendReceipt> = emptyList(),
+    withdrawnTail: Boolean = false,
 ): StatusLineState = StatusLineState(
     ended = snapshot.ended,
     replaced = snapshot.replaced,
@@ -521,7 +524,7 @@ internal fun chatStatusState(
     blocked = session.needsYou(),
     requestSummary = requests.singleOrNull()?.headline?.shown,
     stopping = snapshot.stopping,
-    working = session?.status == "working" || awaiting,
+    working = !withdrawnTail && (session?.status == "working" || awaiting),
     waiting = session?.loop != null || !session?.background.isNullOrEmpty() || session?.runningWorkflows?.isNotEmpty() == true,
     waitingDetail = when {
         session?.loop != null -> res.getString(R.string.chat_state_looping)

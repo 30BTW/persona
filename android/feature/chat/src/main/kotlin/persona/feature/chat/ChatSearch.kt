@@ -70,6 +70,7 @@ internal const val FOLD_SEARCH_BUDGET = 4 shl 20
  * `tool_input`, `tool_output` and `event`.
  */
 internal fun Item.searchFields(): List<Pair<String, String>> = buildList {
+    if (withdrawn) return@buildList
     fun add(group: String, text: String?) {
         if (!text.isNullOrBlank()) add(group to text)
     }

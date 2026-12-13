@@ -63,6 +63,7 @@ internal class CompactResendController(
     private val refreshSessions: suspend () -> Unit,
     private val followEnd: () -> Unit,
     private val onNotice: (String) -> Unit,
+    private val onOwnSend: ((String, OutgoingPayload) -> Unit)? = null,
     private val uuid: () -> String = { UUID.randomUUID().toString() },
     private val timeoutMs: Long = COMPACTION_WAIT_TIMEOUT_MS,
     private val settleMs: Long = TERMINAL_COMPACTION_SETTLE_MS,
@@ -180,6 +181,7 @@ internal class CompactResendController(
                 uiState.value = CompactResendUiState(lineId = lineId, phase = CompactResendPhase.Resending, errorMessage = null)
                 val resendId = uuid()
                 recordUserSend(resendId, payload)
+                onOwnSend?.invoke(resendId, payload)
                 try {
                     if (payload.images.isNotEmpty()) {
                         sender.send(key, payload.text, resendId, null, launcher, model, null, payload.images)
@@ -279,6 +281,7 @@ internal fun rememberChatCompactResend(
     refreshSessions: suspend () -> Unit,
     followEnd: () -> Unit,
     onNotice: (String) -> Unit,
+    onOwnSend: ((String, OutgoingPayload) -> Unit)? = null,
 ): CompactResendController {
     val sessionFlow = remember(key) { MutableStateFlow(session) }
     val itemsFlow = remember(key) { MutableStateFlow(items) }
@@ -290,6 +293,7 @@ internal fun rememberChatCompactResend(
     val currentRefresh = rememberUpdatedState(refreshSessions)
     val currentFollow = rememberUpdatedState(followEnd)
     val currentNotice = rememberUpdatedState(onNotice)
+    val currentOwnSend = rememberUpdatedState(onOwnSend)
     val controller = remember(key, scope, resources, repository, sender) {
         CompactResendController(
             key = key,
@@ -303,6 +307,7 @@ internal fun rememberChatCompactResend(
             refreshSessions = { currentRefresh.value.invoke() },
             followEnd = { currentFollow.value.invoke() },
             onNotice = { currentNotice.value.invoke(it) },
+            onOwnSend = { id, payload -> currentOwnSend.value?.invoke(id, payload) },
         )
     }
     DisposableEffect(controller) {

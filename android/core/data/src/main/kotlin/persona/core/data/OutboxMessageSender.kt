@@ -681,6 +681,31 @@ class OutboxMessageSender(
         if (items.none(MessageEcho::candidate)) return
         lifecycle.withLock {
             check(job.isActive) { "Pairing scope is closed" }
+            val sessionEntries = store.entries.first().filter { it.session == session }
+            // Withdrawn items (#24231, #24370) settle any matching outbox entry for that client_msg_id (even if still
+            // Sending, Queued, WaitingForNetwork, or Refused) so it is never stuck Sending or shown as a failed bubble.
+            val withdrawnSettleStates = reconcilable + dispatchable + OutboxState.Refused
+            val withdrawnItems = items.filter { it.withdrawn && MessageEcho.tag(it) != null }
+            if (withdrawnItems.isNotEmpty()) {
+                val settledIds = HashSet<String>()
+                for (item in withdrawnItems) {
+                    val entry = sessionEntries.firstOrNull { candidate ->
+                        candidate.clientMessageId !in settledIds &&
+                            candidate.state in withdrawnSettleStates &&
+                            (MessageEcho.carries(item, candidate.clientMessageId) ||
+                                candidate.opId?.let { op -> MessageEcho.carries(item, op) } == true)
+                    } ?: continue
+                    val moved = store.transition(entry.clientMessageId, withdrawnSettleStates, OutboxState.Shown)
+                    if (moved) {
+                        settledIds += entry.clientMessageId
+                        inlineImages.remove(entry.clientMessageId)
+                        unstall(entry.clientMessageId)
+                        claimed += session to item.id
+                        publishAuthoritative(entry)
+                        wake.trySend(Unit)
+                    }
+                }
+            }
             val pending = store.entries.first().filter { it.session == session && needsCatchUp(it) }
                 // An untagged copy still belongs to the oldest unsettled message; Shown is only the fallback.
                 .sortedWith(compareBy<OutboxEntry> { it.state == OutboxState.Shown }.thenBy { it.createdAt })
@@ -690,12 +715,16 @@ class OutboxMessageSender(
                 if (!MessageEcho.candidate(item) || (session to item.id) in claimed) continue
                 val entry = pending.firstOrNull { MessageEcho.carries(item, it.clientMessageId) ||
                     it.opId?.let { op -> MessageEcho.carries(item, op) } == true }
-                    ?: pending.firstOrNull { it.state != OutboxState.Held && MessageEcho.arrived(it.text, it.createdAt, item) } ?: continue
+                    ?: (if (item.withdrawn) null else pending.firstOrNull {
+                        it.state != OutboxState.Held && MessageEcho.arrived(it.text, it.createdAt, item)
+                    })
+                    ?: continue
                 pending.remove(entry)
                 val moved = store.transition(entry.clientMessageId, reconcilable, OutboxState.Shown)
                 // A restored Shown row is only display state; this newly observed transcript item is fresh evidence.
                 if (moved || entry.state == OutboxState.Shown) {
                     inlineImages.remove(entry.clientMessageId)
+                    unstall(entry.clientMessageId)
                     claimed += session to item.id
                     publishAuthoritative(entry)
                     wake.trySend(Unit)
