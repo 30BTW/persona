@@ -63693,6 +63693,94 @@
         }
       }
     },
+    "Check switch status": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check switch status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切り替え状況を確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看切换状态"
+          }
+        }
+      }
+    },
+    "Checking the connection switch…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the connection switch…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在查询切换结果…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続の切り替え結果を確認中…"
+          }
+        }
+      }
+    },
+    "Connection switch saved for your next message.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection switch saved for your next message."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接切换已保存，将在下一条消息时生效。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続の切り替えを保存しました。次のメッセージから反映されます。"
+          }
+        }
+      }
+    },
+    "Connection switched.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection switched."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接已切换。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続を切り替えました。"
+          }
+        }
+      }
+    },
     "Connection timed out": {
       "localizations": {
         "en": {
@@ -205449,6 +205537,28 @@
       },
       "extractionState": "manual"
     },
+    "Saving connection switch…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving connection switch…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在保存连接切换…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続の切り替えを保存中…"
+          }
+        }
+      }
+    },
     "Saving a changed address clears that entry's secret.": {
       "localizations": {
         "en": {
@@ -238231,6 +238341,28 @@
         }
       }
     },
+    "The connection switch was rejected.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection switch was rejected."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接切换被拒绝。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続の切り替えが拒否されました。"
+          }
+        }
+      }
+    },
     "The current main chat will be archived as “%@” and you can find it under Archived. The new main chat starts with your next message.": {
       "localizations": {
         "en": {
@@ -245834,6 +245966,50 @@
         }
       }
     },
+    "The switch was accepted. Check which connection is now in use.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The switch was accepted. Check which connection is now in use."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切り替えは受け付けられました。現在の接続を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换请求已被接受。请查证当前使用的连接。"
+          }
+        }
+      }
+    },
+    "The switch result is unconfirmed. Retry to check the same request.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The switch result is unconfirmed. Retry to check the same request."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法确认切换结果。重试可查看同一次请求的结果。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切り替え結果を確認できません。再試行すると同じリクエストの結果を確認できます。"
+          }
+        }
+      }
+    },
     "The switch result is unconfirmed. Retrying uses the same request; it will not start another switch. %@": {
       "extractionState": "manual",
       "localizations": {
@@ -251653,6 +251829,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "この会話には専用のモデルがあります。デフォルトに戻すと、次のメッセージからは「モデル設定 › バックグラウンド監督」を使います。"
+          }
+        }
+      }
+    },
+    "This conversation changed. Choose a connection again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation changed. Choose a connection again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此对话已更新，请重新选择连接。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話が更新されました。接続を選び直してください。"
           }
         }
       }

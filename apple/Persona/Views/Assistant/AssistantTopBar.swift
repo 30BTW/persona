@@ -194,15 +194,18 @@ struct AssistantTopBar: View {
                         leader: model.assistantLeaders.contains(key.sessionID),
                         origin: session?.origin
                     )
-                    assistantModelPanel = AssistantModelPanelModel(
+                    assistantModelPanel = model.assistantModelPanel(
                         key: key,
                         machine: session?.executionMachineRef ?? key.machineRef,
                         defaultRule: rule
                     )
                 }
             }
-            .sheet(isPresented: $showModelSheet, onDismiss: { assistantModelPanel = nil }) {
-                if let assistantModelPanel {
+            .sheet(isPresented: $showModelSheet, onDismiss: {
+                assistantModelPanel?.cancelSwitch()
+                assistantModelPanel = nil
+            }) {
+                if let assistantModelPanel, assistantModelPanel.key == key {
                     AssistantModelSheet(session: session, panel: assistantModelPanel)
                 }
             }
@@ -731,6 +734,7 @@ struct AssistantTopBar: View {
             Button { showModelSheet = true } label: {
                 Label(title, systemImage: Theme.Icon.model)
             }
+            .accessibilityIdentifier("assistantModel.openFromTopBar")
         } else {
             Menu {
                 Section("From the Next Message, Use") {

@@ -1250,6 +1250,11 @@ final class AppModel {
             guard let primary = registry.primary(g) else { continue }
             let link: HubLink
             if let had = links.first(where: { $0.group == g && !$0.isDemo }) {
+                // A replacement pairing can reuse the group. A known device-token upgrade keeps the account.
+                let previous = DeviceCredentialTrade.current(had.fallback, traded: tradedTokens)
+                if previous.token != primary.config.token {
+                    had.assistantModelPanels = AssistantModelPanelStore()
+                }
                 had.fallback = primary.config
                 link = had
             } else {

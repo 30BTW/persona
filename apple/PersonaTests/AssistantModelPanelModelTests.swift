@@ -10,6 +10,8 @@ struct AssistantModelPanelModelTests {
         var modelRefreshes: [String: [Bool]] = [:]
         var kept: ModelPick?
         var dropped = false
+        var keepSucceeded = true
+        var dropSucceeded = true
         var launcherError: APIError?
         var launcherResponse: APIClient.LaunchersResponse?
         var modelLists: [String: LauncherModels] = [:]
@@ -18,7 +20,15 @@ struct AssistantModelPanelModelTests {
         var canSwitch = false
         var switchState = APIClient.ConversationSwitchState(enabled: true, epoch: 8, supervisionRequired: nil)
         var switchStateHandler: (() async throws -> APIClient.ConversationSwitchState)?
+        var segmentError: APIError?
+        var statusError = APIError(status: 404, message: "operation not found")
+        var operationStatus: APIClient.ConversationSwitchReceipt?
+        var operationEvents: [String] = []
+        var onPost: (() -> Void)?
+        var onSegments: (() -> Void)?
+        var accountIsCurrent = true
         var switchError: APIError?
+        var switchPhase = "preparing"
         var segmentReads = 0
         var switchRequests: [APIClient.ConversationSwitchRequest] = []
         var pillRefreshes = 0
@@ -57,25 +67,36 @@ struct AssistantModelPanelModelTests {
             executionCatalog: { _ in recorder.catalog },
             keep: { _, pick in
                 recorder.kept = pick
-                return true
+                return recorder.keepSucceeded
             },
             drop: { _ in
                 recorder.dropped = true
-                return true
+                return recorder.dropSucceeded
             },
             canSwitch: { _ in recorder.canSwitch },
             segments: { _ in
                 recorder.segmentReads += 1
+                recorder.operationEvents.append("segments")
+                recorder.onSegments?()
+                if let error = recorder.segmentError { throw error }
                 if let handler = recorder.switchStateHandler {
                     return try await handler()
                 }
                 return recorder.switchState
             },
-            switchConversation: { _, request in
-                recorder.switchRequests.append(request)
-                if let error = recorder.switchError { throw error }
+            switchStatus: { _, operationID in
+                recorder.operationEvents.append("status:\(operationID)")
+                if let receipt = recorder.operationStatus { return receipt }
+                throw recorder.statusError
             },
-            refreshAssistant: { recorder.pillRefreshes += 1 }
+            switchConversation: { _, request in
+                recorder.operationEvents.append("post")
+                recorder.switchRequests.append(request)
+                recorder.onPost?()
+                if let error = recorder.switchError { throw error }
+                return .init(operationID: request.operationID, phase: recorder.switchPhase)
+            },
+            refreshAssistant: { _ in recorder.pillRefreshes += 1 }
         )
     }
 
@@ -170,9 +191,43 @@ struct AssistantModelPanelModelTests {
         #expect(panel.switchPick == ModelPick(launcher: "team-api", model: "gpt-standard", effort: nil))
         #expect(panel.switchDestination == "team-api")
         #expect(recorder.kept == nil && recorder.segmentReads == 1 && recorder.switchRequests.isEmpty)
+        #expect(panel.switchConfirmationPresented)
+        panel.switchConfirmationPresented = false
+        #expect(recorder.segmentReads == 1 && recorder.switchRequests.isEmpty)
         panel.cancelSwitch()
         #expect(panel.switchPick == nil && panel.switchDestination.isEmpty && !panel.switchUncertain && panel.switchError == nil)
         #expect(recorder.kept == nil && recorder.segmentReads == 1 && recorder.switchRequests.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func confirmationTapSubmitsOnceRegardlessOfTheSystemDismissalOrder(dismissesFirst: Bool) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.modelLists["team-api"] = LauncherModels(
+            agent: "codex",
+            models: [AgentModel(id: "gpt-standard", name: "GPT Standard", efforts: ["low", "medium", "high"])],
+            locked: nil, machine: nil
+        )
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        #expect(panel.switchConfirmationPresented)
+
+        // Both of the system presentations set this binding to false on a tap.
+        if dismissesFirst { panel.switchConfirmationPresented = false }
+        let operation = try #require(panel.confirmSwitch(session: session))
+        if !dismissesFirst { panel.switchConfirmationPresented = false }
+        #expect(panel.switching)
+        #expect(panel.confirmSwitch(session: session) == nil)
+        #expect(await operation.value == .pending)
+
+        let request = try #require(recorder.switchRequests.first)
+        #expect(recorder.switchRequests.count == 1 && recorder.segmentReads == 2)
+        #expect(request.launcher == "team-api" && request.model == "gpt-standard" && request.effort == "high")
+        #expect(request.permissionMode == "acceptEdits" && request.expectedEpoch == 8)
+        #expect(recorder.kept == nil && recorder.pillRefreshes == 1)
+        #expect(!panel.switching && panel.switchPick == nil && panel.switchError == nil)
     }
 
     @Test func claudeToAgyConfirmSwitchesAndRefreshesTheFinalPill() async throws {
@@ -184,7 +239,7 @@ struct AssistantModelPanelModelTests {
         let staged = await panel.choose(launcher: "agy", model: "gemini", session: try session())
         #expect(!staged && recorder.kept == nil && recorder.segmentReads == 1 && recorder.switchRequests.isEmpty)
 
-        let changed = await panel.confirmSwitch(session: try session())
+        let changed = (await panel.confirmSwitch(session: try session())?.value) == .pending
         #expect(changed && panel.switchPick == nil && panel.switchError == nil)
         #expect(recorder.segmentReads == 2 && recorder.switchRequests.count == 1)
         #expect(recorder.switchRequests.first?.launcher == "agy" && recorder.switchRequests.first?.model == "gemini")
@@ -204,7 +259,7 @@ struct AssistantModelPanelModelTests {
 
         let staged = await panel.choose(launcher: "claude", model: "claude-opus-5-5", session: agySession)
         #expect(!staged && recorder.switchRequests.isEmpty)
-        let changed = await panel.confirmSwitch(session: agySession)
+        let changed = (await panel.confirmSwitch(session: agySession)?.value) == .pending
 
         #expect(changed && panel.switchError == nil)
         #expect(recorder.switchRequests.first?.launcher == "claude")
@@ -241,7 +296,7 @@ struct AssistantModelPanelModelTests {
         let staged = await panel.choose(launcher: "managed-agy", model: "gemini", session: try session())
         #expect(!staged && panel.switchPick?.launcher == "managed-agy")
 
-        let changed = await panel.confirmSwitch(session: try session())
+        let changed = (await panel.confirmSwitch(session: try session())?.value) == .pending
         #expect(changed && panel.switchError == nil)
         #expect(recorder.switchRequests.first?.launcher == "managed-agy")
         #expect(recorder.segmentReads == 2 && recorder.pillRefreshes == 1 && recorder.kept == nil)
@@ -259,9 +314,9 @@ struct AssistantModelPanelModelTests {
         _ = await panel.choose(launcher: "agy", model: "gemini", session: try session())
         recorder.switchState.supervisionRequired = true
 
-        let changed = await panel.confirmSwitch(session: try session())
+        let changed = (await panel.confirmSwitch(session: try session())?.value) == .pending
 
-        #expect(!changed && !panel.switchUncertain && panel.switchPick != nil)
+        #expect(!changed && !panel.switchUncertain && panel.switchPick == nil)
         #expect(panel.switchError == String(localized: "This connection cannot receive separate task follow-up instructions."))
         #expect(recorder.segmentReads == 2 && recorder.switchRequests.isEmpty)
         #expect(recorder.pillRefreshes == 0 && recorder.kept == nil)
@@ -280,7 +335,7 @@ struct AssistantModelPanelModelTests {
         await panel.load()
         _ = await panel.choose(launcher: "agy-capable", model: "gemini", session: try session())
 
-        let changed = await panel.confirmSwitch(session: try session())
+        let changed = (await panel.confirmSwitch(session: try session())?.value) == .pending
 
         #expect(changed && panel.switchError == nil)
         #expect(recorder.switchRequests.first?.launcher == "agy-capable")
@@ -301,7 +356,7 @@ struct AssistantModelPanelModelTests {
                                  supervisionPolicy: true, source: "agy")],
             default: nil, unavailable: nil)
 
-        let changed = await panel.confirmSwitch(session: try session())
+        let changed = (await panel.confirmSwitch(session: try session())?.value) == .pending
 
         #expect(changed && panel.switchError == nil)
         #expect(recorder.switchRequests.first?.launcher == "agy")
@@ -318,9 +373,9 @@ struct AssistantModelPanelModelTests {
         _ = await panel.choose(launcher: "agy-capable", model: "gemini", session: try session())
         recorder.launcherError = APIError(status: 502, message: "capability refresh failed")
 
-        let changed = await panel.confirmSwitch(session: try session())
+        let changed = (await panel.confirmSwitch(session: try session())?.value) == .pending
 
-        #expect(!changed && !panel.switchUncertain && panel.switchPick != nil)
+        #expect(!changed && !panel.switchUncertain && panel.switchPick == nil)
         #expect(panel.switchError == "capability refresh failed")
         #expect(recorder.launcherRefreshes == [false, true])
         #expect(recorder.segmentReads == 2 && recorder.switchRequests.isEmpty && recorder.pillRefreshes == 0)
@@ -340,7 +395,7 @@ struct AssistantModelPanelModelTests {
         await panel.load()
         _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: try session())
 
-        let first = await panel.confirmSwitch(session: try session())
+        let first = (await panel.confirmSwitch(session: try session())?.value) == .pending
         #expect(!first && panel.switchUncertain && panel.switchPick != nil)
         #expect(panel.switchError?.contains("response unconfirmed") == true)
         #expect(panel.switchError?.contains("Optional(") == false)
@@ -352,12 +407,44 @@ struct AssistantModelPanelModelTests {
         #expect(request.launcher == "team-api" && request.model == "gpt-standard" && request.effort == "high")
         #expect(request.permissionMode == "acceptEdits")
 
+        panel.switchConfirmationPresented = false
+        let replaced = await panel.choose(launcher: "agy", model: "gemini", session: try session())
+        #expect(!replaced && panel.switchPick?.launcher == "team-api")
         recorder.switchError = nil
-        let second = await panel.confirmSwitch(session: try session())
+        let second = (await panel.confirmSwitch(session: try session())?.value) == .pending
         #expect(second && panel.switchPick == nil && !panel.switchUncertain)
         #expect(recorder.switchRequests == [request, request])
-        #expect(recorder.segmentReads == 2 && recorder.kept == nil && recorder.pillRefreshes == 1)
+        #expect(recorder.segmentReads == 3 && recorder.kept == nil && recorder.pillRefreshes == 1)
+        #expect(recorder.operationEvents.suffix(3) == ["segments", "status:\(request.operationID)", "post"])
         #expect(recorder.launcherRefreshes == [false, true])
+    }
+
+    @Test func aReplayCanReportRejectionEvenWithAnHTTPSuccessStatus() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.switchPhase = "in_doubt"
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(panel.switchUncertain && panel.switchError != nil && recorder.pillRefreshes == 0)
+        let request = try #require(recorder.switchRequests.first)
+
+        recorder.switchPhase = "rejected"
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(!panel.switchUncertain && panel.switchError != nil && recorder.pillRefreshes == 1)
+        #expect(recorder.switchRequests == [request, request])
+        #expect(panel.confirmSwitch(session: session) == nil)
+
+        _ = await panel.choose(launcher: "team-api", model: "new-model", session: session)
+        #expect(panel.switchConfirmationPresented && recorder.switchRequests.count == 2)
+        recorder.switchPhase = "accepted"
+        recorder.onPost = { recorder.switchState.epoch = request.expectedEpoch + 1 }
+        #expect(await panel.confirmSwitch(session: session)?.value == .applied)
+        #expect(recorder.switchRequests.count == 3 && recorder.switchRequests.last?.operationID != request.operationID)
+        #expect(recorder.pillRefreshes == 2)
     }
 
     @Test func aDefinitelyUndeliveredSwitchReportsTheRefusalWithoutUncertainty() async throws {
@@ -368,7 +455,7 @@ struct AssistantModelPanelModelTests {
         await panel.load()
         _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: try session())
 
-        let changed = await panel.confirmSwitch(session: try session())
+        let changed = (await panel.confirmSwitch(session: try session())?.value) == .pending
         #expect(!changed && !panel.switchUncertain && panel.switchError == "conversation changed")
         #expect(recorder.switchRequests.count == 1 && recorder.kept == nil)
         #expect(recorder.launcherRefreshes == [false])
@@ -376,17 +463,333 @@ struct AssistantModelPanelModelTests {
         #expect(panel.switchPick == nil && panel.switchError == nil)
     }
 
+    @Test(arguments: [nil, 409, 502] as [Int?])
+    func staleUnknownSwitchRequiresASelectionAndFreshConfirmation(replayStatus: Int?) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        recorder.switchError = APIError(status: 504, message: "timeout", fields: ["delivered": "unknown"])
+
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        let original = try #require(recorder.switchRequests.first)
+        #expect(panel.switchUncertain)
+        let advancesDuringReplay = replayStatus != nil
+        if !advancesDuringReplay { recorder.switchState.epoch = 9 }
+
+        // Reopening the same panel and refreshing the catalogue cannot discard a pending operation.
+        await panel.load(refresh: true)
+        panel.cancelSwitch()
+        #expect(panel.switchUncertain && panel.switchPick?.launcher == "team-api")
+        let blocked = await panel.choose(launcher: "agy", model: "gemini", session: session)
+        #expect(!blocked && panel.switchPick?.launcher == "team-api")
+        #expect(recorder.switchRequests == [original])
+
+        recorder.operationEvents = []
+        recorder.onPost = { recorder.switchState.epoch = 9 }
+        recorder.switchError = APIError(status: replayStatus ?? 409, message: "epoch changed",
+                                        fields: replayStatus == 502 ? [:] : ["delivered": "none"])
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        let check = ["segments", "status:\(original.operationID)"]
+        #expect(recorder.operationEvents == (advancesDuringReplay ? check + ["post"] + check : check))
+        #expect(recorder.switchRequests == (advancesDuringReplay ? [original, original] : [original]))
+        #expect(!panel.switchUncertain && panel.switchPick == nil && !panel.switchConfirmationPresented)
+        #expect(panel.switchError == String(localized: "This conversation changed. Choose a connection again."))
+        #expect(recorder.pillRefreshes == 1)
+        #expect(panel.confirmSwitch(session: session) == nil)
+
+        recorder.onPost = nil
+        recorder.switchError = nil
+        _ = await panel.choose(launcher: "agy", model: "gemini", session: session)
+        #expect(panel.switchConfirmationPresented && panel.switchPick?.launcher == "agy")
+        #expect(recorder.switchRequests.count == (advancesDuringReplay ? 2 : 1))
+        #expect(await panel.confirmSwitch(session: session)?.value == .pending)
+        let fresh = try #require(recorder.switchRequests.last)
+        #expect(fresh.operationID != original.operationID && fresh.expectedEpoch == 9)
+        #expect(fresh.launcher == "agy" && fresh.model == "gemini" && fresh.permissionMode == original.permissionMode)
+    }
+
+    @Test(arguments: ["preparing", "accepted", "rejected", "in_doubt", "superseded"])
+    func recordedSwitchOutcomeCanBeRecoveredWithoutReplaying(phase: String) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        recorder.switchError = APIError(status: 504, message: "reply lost", fields: ["delivered": "unknown"])
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        let original = try #require(recorder.switchRequests.first)
+        recorder.operationStatus = .init(operationID: original.operationID,
+                                         phase: phase == "superseded" ? "accepted" : phase,
+                                         expectedEpoch: original.expectedEpoch)
+        if phase == "accepted" { recorder.switchState.epoch = 9 }
+        if phase == "superseded" { recorder.switchState.epoch = 10 }
+
+        let result = await panel.confirmSwitch(session: session)?.value
+        #expect(recorder.switchRequests == [original])
+        switch phase {
+        case "preparing", "accepted":
+            #expect(result == (phase == "preparing" ? .pending : .applied))
+            #expect(!panel.switchUncertain && panel.switchError == nil && panel.switchPick == nil)
+        case "rejected":
+            #expect(result == nil && !panel.switchUncertain)
+            #expect(panel.switchError == String(localized: "The connection switch was rejected."))
+        case "superseded":
+            #expect(result == nil && !panel.switchUncertain && panel.switchPick == nil)
+            #expect(panel.switchError == String(localized: "This conversation changed. Choose a connection again."))
+        default:
+            #expect(result == nil && panel.switchUncertain && panel.switchPick != nil)
+            #expect(panel.switchError != nil)
+        }
+    }
+
+    @Test(arguments: ["state", "status", "contradiction", "wrongReceipt"])
+    func incompleteEvidenceNeverReleasesUnknownOperation(missing: String) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        recorder.switchError = APIError(status: 504, message: "reply lost", fields: ["delivered": "unknown"])
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        let original = try #require(recorder.switchRequests.first)
+        recorder.switchState.epoch = 9
+        switch missing {
+        case "state":
+            recorder.segmentError = APIError(status: 504, message: "epoch unavailable")
+        case "status":
+            recorder.statusError = APIError(status: 504, message: "ledger unavailable")
+        case "contradiction":
+            recorder.switchState.activeSwitch = .init(operationID: original.operationID, phase: "active")
+        default:
+            recorder.operationStatus = .init(operationID: original.operationID, phase: "accepted", expectedEpoch: 3)
+        }
+
+        recorder.switchError = APIError(status: 409, message: "epoch changed", fields: ["delivered": "none"])
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        panel.cancelSwitch()
+        #expect(panel.switchUncertain && panel.switchPick?.launcher == "team-api" && panel.switchError != nil)
+        #expect(recorder.switchRequests == [original, original] && recorder.pillRefreshes == 0)
+    }
+
+    @Test func bothPickerEntrancesHoldOneUnverifiedOperationWithinTheHubAndConversation() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let store = AssistantModelPanelStore()
+        func open(_ key: SessionKey, in hub: AssistantModelPanelStore) -> AssistantModelPanelModel {
+            hub.panel(for: key) { AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder)) }
+        }
+        let session = try session()
+        var composer: AssistantModelPanelModel? = open(key, in: store)
+        await composer?.load()
+        _ = await composer?.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        let topBar = open(key, in: store)
+        #expect(topBar === composer)
+        recorder.switchError = APIError(status: 504, message: "reply lost", fields: ["delivered": "unknown"])
+        let first = try #require(composer?.confirmSwitch(session: session))
+        #expect(topBar.confirmSwitch(session: session) == nil)
+        #expect(await first.value == nil)
+        let original = try #require(recorder.switchRequests.first)
+
+        topBar.cancelSwitch()
+        composer = nil
+        let reopened = open(key, in: store)
+        #expect(reopened.switchUncertain)
+        #expect(!(await reopened.choose(launcher: "agy", model: "different", session: session)))
+        #expect(!(await reopened.followDefault()))
+        #expect(reopened.switchPick?.model == "gpt-standard")
+        #expect(recorder.switchRequests == [original] && recorder.kept == nil && !recorder.dropped)
+
+        let otherKey = SessionKey(machineID: key.machineID, sessionID: "other-chat")
+        for other in [open(otherKey, in: store), open(key, in: AssistantModelPanelStore())] {
+            await other.load()
+            _ = await other.choose(launcher: "agy", model: "different", session: session)
+            #expect(other.switchConfirmationPresented && !other.switchUncertain)
+            other.cancelSwitch()
+        }
+        recorder.switchError = nil
+        #expect(await reopened.confirmSwitch(session: session)?.value == .pending)
+        #expect(recorder.switchRequests == [original, original])
+    }
+
+    @Test func closedPanelsStayAliveOnlyWhileTheirSwitchNeedsAnAnswer() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let store = AssistantModelPanelStore()
+        func open() -> AssistantModelPanelModel {
+            store.panel(for: key) { AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder)) }
+        }
+        let session = try session()
+        weak var closed: AssistantModelPanelModel?
+        do {
+            let panel = open()
+            closed = panel
+            await panel.load()
+            _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+            recorder.switchError = APIError(status: 504, message: "reply lost", fields: ["delivered": "unknown"])
+            #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        }
+        #expect(closed != nil)
+        do {
+            let reopened = open()
+            #expect(reopened === closed && reopened.switchUncertain)
+            let original = try #require(recorder.switchRequests.first)
+            recorder.operationStatus = .init(operationID: original.operationID, phase: "rejected",
+                                             expectedEpoch: original.expectedEpoch)
+            #expect(await reopened.confirmSwitch(session: session)?.value == nil)
+            #expect(!reopened.switchUncertain)
+        }
+        #expect(closed == nil)
+    }
+
+    @Test func replacingTheHubAccountDuringPreflightPreventsTheOldPanelFromWriting() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let panel = AssistantModelPanelModel(key: key, machine: machine,
+                                             isCurrent: { recorder.accountIsCurrent }, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        recorder.onSegments = { [weak recorder] in recorder?.accountIsCurrent = false }
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(!panel.isCurrent && recorder.switchRequests.isEmpty)
+        #expect(panel.confirmSwitch(session: session) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func registeredRejectionRequiresANewChoiceEvenIfEpochAdvancesAfterTheLookup(advanceBeforeLookup: Bool) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.switchState.epoch = 5
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "old-model", session: session)
+        recorder.switchError = APIError(status: 504, message: "reply lost", fields: ["delivered": "unknown"])
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        let original = try #require(recorder.switchRequests.first)
+        if advanceBeforeLookup { recorder.switchState.epoch = 7 }
+        // Older receipt shape omits the epoch, but its ID still names the scoped operation.
+        recorder.operationStatus = .init(operationID: original.operationID, phase: "rejected",
+                                         expectedEpoch: advanceBeforeLookup ? original.expectedEpoch : nil)
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(!panel.switchUncertain && panel.switchPick == nil && !panel.switchConfirmationPresented)
+        #expect(recorder.pillRefreshes == 1)
+        #expect(panel.switchError == (advanceBeforeLookup
+            ? String(localized: "This conversation changed. Choose a connection again.")
+            : String(localized: "The connection switch was rejected.")))
+
+        recorder.switchState.epoch = 7
+        #expect(panel.confirmSwitch(session: session) == nil && recorder.switchRequests == [original])
+        _ = await panel.choose(launcher: "agy", model: "replacement", session: session)
+        #expect(panel.switchConfirmationPresented && recorder.switchRequests == [original])
+        recorder.switchError = nil
+        #expect(await panel.confirmSwitch(session: session)?.value == .pending)
+        #expect(recorder.switchRequests.map(\.expectedEpoch) == [5, 7])
+        #expect(recorder.switchRequests.last?.operationID != original.operationID)
+        #expect(recorder.switchRequests.last?.model == "replacement")
+    }
+
+    @Test(arguments: [false, true])
+    func acceptedReceiptWithUnavailableSegmentsAllowsOnlyReadOnlyVerification(superseded: Bool) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        recorder.switchError = APIError(status: 504, message: "reply lost", fields: ["delivered": "unknown"])
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        let original = try #require(recorder.switchRequests.first)
+        recorder.operationStatus = .init(operationID: original.operationID, phase: "accepted",
+                                         expectedEpoch: original.expectedEpoch)
+        recorder.segmentError = APIError(status: 504, message: "segments unavailable")
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(panel.switchCheckOnly && panel.switchUncertain && recorder.pillRefreshes == 0)
+        #expect(panel.switchError == String(localized: "The switch was accepted. Check which connection is now in use."))
+        #expect(!(await panel.choose(launcher: "claude", model: "another", session: session)))
+        panel.cancelSwitch()
+        recorder.operationEvents = []
+        recorder.operationStatus = nil
+        #expect(await panel.confirmSwitch(session: nil)?.value == nil)
+        #expect(recorder.operationEvents == ["segments"] && panel.switchCheckOnly)
+
+        recorder.segmentError = nil
+        recorder.switchState.epoch = original.expectedEpoch + (superseded ? 2 : 1)
+        #expect(await panel.confirmSwitch(session: nil)?.value == (superseded ? nil : .applied))
+        #expect(recorder.operationEvents == ["segments", "segments"] && recorder.switchRequests == [original])
+        #expect(!panel.switchCheckOnly && !panel.switchUncertain && panel.switchPick == nil)
+        #expect(recorder.pillRefreshes == 1)
+    }
+
+    @Test func directlyAcceptedReceiptUsesTheCurrentSegmentsRatherThanThePreflightRead() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.switchPhase = "accepted"
+        recorder.onPost = { recorder.segmentError = APIError(status: 502, message: "segments unavailable") }
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(panel.switchCheckOnly && recorder.switchRequests.count == 1 && recorder.pillRefreshes == 0)
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(recorder.switchRequests.count == 1)
+    }
+
+    @Test(arguments: ["launcher", "route", "default"])
+    func aNewPickOrDefaultClearsThePreviousRefusalEvenIfTheNewWriteFails(next: String) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.keepSucceeded = false
+        recorder.dropSucceeded = false
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        let session = try session()
+        await panel.load()
+        _ = await panel.choose(launcher: "team-api", model: "gpt-standard", session: session)
+        recorder.switchError = APIError(status: 409, message: "Codex was refused", fields: ["delivered": "none"])
+        #expect(await panel.confirmSwitch(session: session)?.value == nil)
+        #expect(panel.switchError == "Codex was refused" && !panel.switchUncertain)
+        #expect(panel.confirmSwitch(session: session) == nil && recorder.switchRequests.count == 1)
+        if next == "default" {
+            #expect(!(await panel.followDefault()) && recorder.dropped)
+        } else if next == "route" {
+            let route = AssistantModelChoice.ExecutionRoute(id: "execution:gw:claude", channel: "gw",
+                                                             runtime: "claude", title: "Gateway", models: [])
+            #expect(!(await panel.chooseRoute(route, model: "another-claude", session: session)))
+            #expect(recorder.kept?.channel == "gw")
+        } else {
+            #expect(!(await panel.choose(launcher: "claude", model: "another-claude", session: session)))
+            #expect(recorder.kept?.model == "another-claude")
+        }
+        #expect(panel.switchError == nil && panel.switchPick == nil && !panel.switchConfirmationPresented)
+        #expect(panel.confirmSwitch(session: session) == nil && recorder.switchRequests.count == 1)
+    }
+
     @Test func switchEndpointsCarryMachineEpochAndTheExactRequestBody() async throws {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/assistant/conversations/chat/segments", json: #"{"enabled":true,"epoch":8}"#)
-        hub.on("POST", "/api/v1/assistant/conversations/chat/switch", json: #"{"phase":"preparing"}"#)
+        hub.on("POST", "/api/v1/assistant/conversations/chat/switch",
+               json: #"{"operation_id":"3fa85f64-5717-4562-b3fc-2c963f66afa6","phase":"preparing"}"#)
+        let statusPath = "/api/v1/assistant/conversations/chat/switch/3fa85f64-5717-4562-b3fc-2c963f66afa6"
+        hub.on("GET", statusPath,
+               json: #"{"operation_id":"3fa85f64-5717-4562-b3fc-2c963f66afa6","phase":"prepared","expected_epoch":8}"#)
         let state = try await hub.client.conversationSwitchState(machine: "box", conversation: "chat")
         let request = APIClient.ConversationSwitchRequest(
             operationID: "3fa85f64-5717-4562-b3fc-2c963f66afa6", expectedEpoch: state.epoch,
             sourceMachineID: "box", machineID: "box", launcher: "agy", model: nil, effort: nil,
             permissionMode: "acceptEdits")
-        try await hub.client.switchConversation(machine: "box", conversation: "chat", request: request)
+        let receipt = try await hub.client.switchConversation(machine: "box", conversation: "chat", request: request)
 
+        #expect(receipt.operationID == request.operationID && receipt.phase == "preparing")
+
+        let status = try await hub.client.conversationSwitchStatus(machine: "box", conversation: "chat", operationID: request.operationID)
+        #expect(status.operationID == request.operationID && status.expectedEpoch == 8 && status.phase == "prepared")
+        #expect(hub.sent("GET", statusPath).first?.query["machine_id"] == "box")
         #expect(state.enabled && state.epoch == 8)
         #expect(hub.sent("GET", "/api/v1/assistant/conversations/chat/segments").first?.query["machine_id"] == "box")
         let sent = try #require(hub.sent("POST", "/api/v1/assistant/conversations/chat/switch").first?.body)
@@ -416,7 +819,7 @@ struct AssistantModelPanelModelTests {
         #expect(panel.switchDestination == "Claude Code")
         #expect(recorder.kept == nil && recorder.switchRequests.isEmpty)
 
-        let confirmed = await panel.confirmSwitch(session: agySession)
+        let confirmed = (await panel.confirmSwitch(session: agySession)?.value) == .pending
         #expect(confirmed)
         #expect(recorder.switchRequests.count == 1)
         #expect(recorder.switchRequests.first?.launcher == "claude")
@@ -500,7 +903,7 @@ struct AssistantModelPanelModelTests {
         // Cross-engine passthrough Codex route stages & confirms switch with runtime/channel and cleared incompatible effort.
         #expect(await !panel.chooseRoute(codexRoute, model: "gpt-5", session: claudeMaxSession))
         #expect(panel.switchPick == ModelPick(launcher: "", model: "gpt-5", effort: nil, runtime: "codex", channel: "gw"))
-        #expect(await panel.confirmSwitch(session: claudeMaxSession))
+        #expect(await panel.confirmSwitch(session: claudeMaxSession)?.value == .pending)
         let sent = try #require(recorder.switchRequests.last)
         #expect(sent.launcher == "" && sent.runtime == "codex" && sent.channel == "gw" && sent.model == "gpt-5" && sent.effort == nil)
     }
@@ -522,7 +925,7 @@ struct AssistantModelPanelModelTests {
         // Effort "max" is unsupported by Codex `gpt-5` -> cleared; switch targets `node-b` with source `box`.
         _ = await panel.choose(launcher: "team-api", model: "gpt-5", session: switchedSession)
         #expect(panel.switchPick == ModelPick(launcher: "team-api", model: "gpt-5", effort: nil))
-        #expect(await panel.confirmSwitch(session: switchedSession))
+        #expect(await panel.confirmSwitch(session: switchedSession)?.value == .pending)
         let req = try #require(recorder.switchRequests.last)
         #expect(req.sourceMachineID == "box")
         #expect(req.machineID == "node-b")

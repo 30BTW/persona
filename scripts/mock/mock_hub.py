@@ -33463,6 +33463,10 @@ MODEL_PICK_HOME = "claude"  # the launcher-list default a reset restores
 MODEL_PICK_DEFAULT = MODEL_PICK_HOME
 MODEL_PICK_DEFAULT_MODELS = {}  # a launcher-list default's model other than opus / gpt-5.5 (MOCK_MODEL_LEVELS)
 MODEL_PICK_LOG = []
+MODEL_PICK_SWITCH_REQUESTS = []
+MODEL_PICK_SWITCH_LEDGER = {}
+MODEL_PICK_SWITCH_OPTIONS = {}
+MODEL_PICK_SWITCH_EPOCH = 1
 MODEL_PICK_SHARED = os.environ.get("MOCK_ASSISTANT_LAUNCHER_FIXTURE") == "1"
 MODEL_PICK_SHARED_UNAVAILABLE = []
 MODEL_PICK_LAUNCHERS = [
@@ -33737,9 +33741,13 @@ def model_speed_modes(handler, p, body):
 
 
 def model_pick_reset():
-    global MODEL_PICK_DEFAULT
+    global MODEL_PICK_DEFAULT, MODEL_PICK_SWITCH_EPOCH
     MODEL_PICK_DEFAULT = MODEL_PICK_HOME
     model_speed_reset()
+    MODEL_PICK_SWITCH_REQUESTS.clear()
+    MODEL_PICK_SWITCH_LEDGER.clear()
+    MODEL_PICK_SWITCH_OPTIONS.clear()
+    MODEL_PICK_SWITCH_EPOCH = 1
     for s in ASSISTANT:
         s.pop("model_pick", None)
     if MODEL_PICK_MODE == "picked":
@@ -33755,13 +33763,23 @@ def model_pick_reset():
 def model_pick_route(handler, p, body):
     """MOCK_MODEL_PICK: the main chat's launchers with `unavailable`, PUT / DELETE …/conversations/{id}/model. False otherwise."""
     if not MODEL_PICK_MODE: return False
-    global MODEL_PICK_DEFAULT
+    global MODEL_PICK_DEFAULT, MODEL_PICK_SWITCH_EPOCH
     query = parse_qs(urlparse(handler.path).query)
     lang = cron_lang(handler.headers.get("Accept-Language"))
     if p == "/mock/model_pick":
         if query.get("reset"):
             model_pick_reset()
             if not query.get("speed"): push_machine(ASSISTANT_CONFIG["machine_id"])
+        if MODEL_PICK_MODE == "switch":
+            if query.get("advance_switch_epoch") == ["1"]:
+                MODEL_PICK_SWITCH_EPOCH += 1
+            phase = query.get("first_switch_phase", ["preparing" if query.get("save_first_switch") == ["1"] else ""])[0]
+            if phase in ("preparing", "accepted", "rejected") and MODEL_PICK_SWITCH_REQUESTS:
+                first = MODEL_PICK_SWITCH_REQUESTS[0]
+                MODEL_PICK_SWITCH_LEDGER[first["operation_id"]] = (first, phase)
+            for option in ("fail_segments", "refuse_next_switch", "fail_next_model_put"):
+                if option in query:
+                    MODEL_PICK_SWITCH_OPTIONS[option] = query[option] == ["1"]
         if query.get("speed"):
             model_speed_configure(query["speed"][0])
             push_machine(ASSISTANT_CONFIG["machine_id"])
@@ -33774,7 +33792,40 @@ def model_pick_route(handler, p, body):
                 main["rev"] = (main.get("rev") or 0) + 1
             push_machine(ASSISTANT_CONFIG["machine_id"])
         return handler.send_json({"requests": MODEL_PICK_LOG, "default": MODEL_PICK_DEFAULT,
-                                  "speed_requests": MODEL_SPEED_LOG}) or True
+                                  "speed_requests": MODEL_SPEED_LOG,
+                                  **({"switch_requests": MODEL_PICK_SWITCH_REQUESTS} if MODEL_PICK_MODE == "switch" else {})}) or True
+    if MODEL_PICK_MODE == "switch":
+        main = "/api/v1/assistant/conversations/" + ASK1
+        if handler.command == "GET":
+            if p == main + "/segments":
+                if MODEL_PICK_SWITCH_OPTIONS.get("fail_segments"):
+                    return handler.send_json({"error": "Segments unavailable"}, 504) or True
+                return handler.send_json({"enabled": True, "epoch": MODEL_PICK_SWITCH_EPOCH}) or True
+            if p.startswith(main + "/switch/"):
+                op = MODEL_PICK_SWITCH_LEDGER.get(p.rsplit("/", 1)[-1])
+                if not op or query.get("machine_id") != ["server"]:
+                    return handler.send_json({"error": "Operation not found"}, 404) or True
+                request, phase = op
+                return handler.send_json({"operation_id": request["operation_id"], "expected_epoch": request["expected_epoch"],
+                                          "phase": phase}) or True
+        if p == main + "/switch" and handler.command == "POST":
+            switch = json.loads(body or b"{}")
+            MODEL_PICK_SWITCH_REQUESTS.append(switch)
+            if MODEL_PICK_SWITCH_OPTIONS.pop("refuse_next_switch", False):
+                return handler.send_json({"error": "Connection refused", "delivered": "none"}, 409) or True
+            if len(MODEL_PICK_SWITCH_REQUESTS) == 1:
+                return handler.send_json({"error": "Switch response lost", "delivered": "unknown"}, 504) or True
+            old = MODEL_PICK_SWITCH_LEDGER.get(switch["operation_id"])
+            if old is not None:
+                previous, phase = old
+                if previous != switch:
+                    return handler.send_json({"error": "Retry changed the operation", "delivered": "none"}, 409) or True
+            else:
+                if switch["expected_epoch"] != MODEL_PICK_SWITCH_EPOCH:
+                    return handler.send_json({"error": "Epoch changed", "delivered": "none"}, 409) or True
+                phase = "preparing"
+                MODEL_PICK_SWITCH_LEDGER[switch["operation_id"]] = (switch, phase)
+            return handler.send_json({"operation_id": switch["operation_id"], "phase": phase}) or True
     if handler.command == "GET" and re.fullmatch(r"/api/v1/machines/[^/]+/launchers", p) and query.get("purpose") == ["assistant"]:
         return handler.send_json({
             "launchers": [dict(l) for l in MODEL_PICK_LAUNCHERS],
@@ -33808,6 +33859,8 @@ def model_pick_route(handler, p, body):
         s.pop("model_pick", None)
         push_machine(s["machine_id"])
         return handler.send_json({"ok": True}) or True
+    if MODEL_PICK_MODE == "switch" and MODEL_PICK_SWITCH_OPTIONS.pop("fail_next_model_put", False):
+        return handler.send_json({"error": "Model pick failed"}, 502) or True
     launcher = req.get("launcher") or ""
     if launcher == "far-gw":
         return handler.send_json({"error": MODEL_PICK_REASONS["launcher_out_of_scope"][lang], "code": "launcher_out_of_scope"}, 409) or True
@@ -33840,7 +33893,12 @@ _features_without_model_pick = features
 
 
 def features():
-    return _features_without_model_pick() + (["assistant_model_pick", "assistant_model_pick_pin", "assistant_start_service_tier"] if MODEL_PICK_MODE else [])
+    base = _features_without_model_pick()
+    if MODEL_PICK_MODE:
+        base += ["assistant_model_pick", "assistant_model_pick_pin", "assistant_start_service_tier"]
+    if MODEL_PICK_MODE == "switch":
+        base += ["assistant_segments"]
+    return base
 
 
 _features_without_start_remedies = features

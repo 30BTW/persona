@@ -874,16 +874,19 @@ struct ChatView: View {
         .sheet(item: $link) { t in LinkSheet(target: t, key: key, choosePreview: { openPort($0.link, name: $0.name) }) }
         .readinessSheets($readinessRoute)
         .onChange(of: showAssistantModel) { _, on in
-            if on, assistantPanel == nil {
-                assistantPanel = AssistantModelPanelModel(
+            if on, assistantPanel?.key != key {
+                assistantPanel = model.assistantModelPanel(
                     key: key,
                     machine: session?.executionMachineRef ?? key.machineRef,
                     defaultRule: conversationDefaultRule
                 )
             }
         }
-        .sheet(isPresented: $showAssistantModel, onDismiss: { assistantPanel = nil }) {
-            if let assistantPanel {
+        .sheet(isPresented: $showAssistantModel, onDismiss: {
+            assistantPanel?.cancelSwitch()
+            assistantPanel = nil
+        }) {
+            if let assistantPanel, assistantPanel.key == key {
                 AssistantModelSheet(session: model.session(key), panel: assistantPanel)
             }
         }

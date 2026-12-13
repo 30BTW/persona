@@ -632,12 +632,27 @@ final class AssistantModelPanelModel {
         var segments: (_ key: SessionKey) async throws -> APIClient.ConversationSwitchState = { _ in
             throw APIError(status: 409, message: String(localized: "Switching connections is unavailable. Refresh the conversation and try again."))
         }
-        var switchConversation: (_ key: SessionKey, _ request: APIClient.ConversationSwitchRequest) async throws -> Void = { _, _ in
+        var switchStatus: (_ key: SessionKey, _ operationID: String) async throws -> APIClient.ConversationSwitchReceipt = { _, _ in
+            throw APIError(status: 503, message: String(localized: "Can't reach the hub"))
+        }
+        var switchConversation: (_ key: SessionKey, _ request: APIClient.ConversationSwitchRequest) async throws -> APIClient.ConversationSwitchReceipt = { _, _ in
             throw APIError(status: 409, message: String(localized: "Switching connections is unavailable. Refresh the conversation and try again."))
         }
-        var refreshAssistant: () async -> Void = {}
-        static func live(for rule: AssistantModelChoice.DefaultRule = .main) -> Deps {
+        var refreshAssistant: (_ key: SessionKey) async -> Void = { _ in }
+        static func live(for rule: AssistantModelChoice.DefaultRule = .main,
+                         isCurrent: @escaping @MainActor @Sendable () -> Bool = { true }) -> Deps {
             let usesMain = rule.usesMainPurpose
+            func switchClient(_ key: SessionKey) -> APIClient? {
+                guard isCurrent(), var client = AppModel.shared.api(key.group) else { return nil }
+                if let wait = client.requestRoute {
+                    client.requestRoute = {
+                        let route = try await wait()
+                        guard await isCurrent() else { throw CancellationError() }
+                        return route
+                    }
+                }
+                return client
+            }
             return Deps(
                 launchers: { try await AppModel.shared.assistantLaunchers($0, refresh: $1, main: usesMain) },
                 supervise: { try await AppModel.shared.assistantLaunchers($0, refresh: $1, purpose: "assistant.supervise") },
@@ -648,18 +663,29 @@ final class AssistantModelPanelModel {
                 drop: { await AppModel.shared.dropConversationModel($0) },
                 canSwitch: { AppModel.shared.features($0.group).contains("assistant_segments") },
                 segments: { key in
-                    guard let client = AppModel.shared.api(key.group) else {
+                    guard let client = switchClient(key) else {
                         throw APIError(status: 503, message: String(localized: "Can't reach the hub"))
                     }
                     return try await client.conversationSwitchState(machine: key.machineID, conversation: key.sessionID)
                 },
-                switchConversation: { key, request in
-                    guard let client = AppModel.shared.api(key.group) else {
+                switchStatus: { key, operationID in
+                    guard let client = switchClient(key) else {
                         throw APIError(status: 503, message: String(localized: "Can't reach the hub"))
                     }
-                    try await client.switchConversation(machine: key.machineID, conversation: key.sessionID, request: request)
+                    return try await client.conversationSwitchStatus(machine: key.machineID, conversation: key.sessionID, operationID: operationID)
                 },
-                refreshAssistant: { await AppModel.shared.refreshAssistant() })
+                switchConversation: { key, request in
+                    guard let client = switchClient(key) else {
+                        throw APIError(status: 503, message: String(localized: "Can't reach the hub"), fields: ["delivered": "none"])
+                    }
+                    return try await client.switchConversation(machine: key.machineID, conversation: key.sessionID, request: request)
+                },
+                refreshAssistant: { key in
+                    guard isCurrent() else { return }
+                    let app = AppModel.shared
+                    await app.refreshSessionDetail(key, force: true)
+                    if isCurrent(), app.hub?.group == key.group { await app.refreshAssistant() }
+                })
         }
         static var live: Deps { live(for: .main) }
     }
@@ -688,20 +714,28 @@ final class AssistantModelPanelModel {
     private(set) var canSwitch = false
     /// Preloaded from `segments` when opening the panel so ineligible connections grey out upfront.
     private(set) var supervisionRequired = false
+    // SwiftUI can write false before or after the button action. This binding owns presentation only.
+    var switchConfirmationPresented = false
     private(set) var switchPick: ModelPick?
     private(set) var switchDestination = ""
     private(set) var switchError: String?
     private(set) var switchUncertain = false
+    private(set) var switchCheckOnly = false
     private(set) var switching = false
     @ObservationIgnored private var loadGeneration: UInt64 = 0
     @ObservationIgnored private var preparedSwitch: APIClient.ConversationSwitchRequest?
     @ObservationIgnored private let deps: Deps
+    @ObservationIgnored private let scopeIsCurrent: @MainActor @Sendable () -> Bool
+    @ObservationIgnored var retainForSwitch: ((Bool) -> Void)?
+    var isCurrent: Bool { scopeIsCurrent() }
 
-    init(key: SessionKey, machine: MachineRef, defaultRule: AssistantModelChoice.DefaultRule = .main, deps: Deps? = nil) {
+    init(key: SessionKey, machine: MachineRef, defaultRule: AssistantModelChoice.DefaultRule = .main,
+         isCurrent: @escaping @MainActor @Sendable () -> Bool = { true }, deps: Deps? = nil) {
         self.key = key
         self.machine = machine
         self.defaultRule = defaultRule
-        let resolvedDeps = deps ?? .live(for: defaultRule)
+        scopeIsCurrent = isCurrent
+        let resolvedDeps = deps ?? .live(for: defaultRule, isCurrent: isCurrent)
         self.deps = resolvedDeps
         canSwitch = resolvedDeps.canSwitch(key)
     }
@@ -846,6 +880,8 @@ final class AssistantModelPanelModel {
 
     /// Keeps `model` (nil: its default) for `launcher`; returns whether the hub took it.
     func choose(launcher: String, model: String?, session: Session?) async -> Bool {
+        guard isCurrent, busyLauncher == nil, !switchUncertain else { return false }
+        cancelSwitch()
         canSwitch = deps.canSwitch(key)
         let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
                                                      superviseResponse: superviseResponse)
@@ -873,9 +909,7 @@ final class AssistantModelPanelModel {
             if canSwitch {
                 switchPick = ModelPick(launcher: launcher, model: sentModel, effort: sanitizedEffort)
                 switchDestination = launcherInfo.title
-                preparedSwitch = nil
-                switchError = nil
-                switchUncertain = false
+                switchConfirmationPresented = true
                 return false // Confirmation, not a model pick, owns the explicit operation.
             }
             if AssistantModelChoice.isOtherEngine(
@@ -895,6 +929,8 @@ final class AssistantModelPanelModel {
 
     /// Keeps or switches to a 4D passthrough execution route (`execution:<channel>:<runtime>`).
     func chooseRoute(_ route: AssistantModelChoice.ExecutionRoute, model: String?, session: Session?) async -> Bool {
+        guard isCurrent, busyLauncher == nil, !switchUncertain else { return false }
+        cancelSwitch()
         canSwitch = deps.canSwitch(key)
         let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
                                                      superviseResponse: superviseResponse)
@@ -917,9 +953,7 @@ final class AssistantModelPanelModel {
             if canSwitch {
                 switchPick = pick
                 switchDestination = route.title
-                preparedSwitch = nil
-                switchError = nil
-                switchUncertain = false
+                switchConfirmationPresented = true
                 return false
             }
             if AssistantModelChoice.isOtherEngine(
@@ -940,34 +974,50 @@ final class AssistantModelPanelModel {
     }
 
     func cancelSwitch() {
-        guard !switching else { return }
+        guard !switching, !switchUncertain else { return }
+        clearSwitchSelection()
+        switchError = nil
+    }
+
+    private func clearSwitchSelection() {
+        switchConfirmationPresented = false
         switchPick = nil
         switchDestination = ""
         preparedSwitch = nil
-        switchError = nil
         switchUncertain = false
+        switchCheckOnly = false
     }
 
-    /// Prepares without sending input, then submits one explicit operation. An uncertain retry reuses its exact body.
-    func confirmSwitch(session: Session?) async -> Bool {
-        guard let session, let pick = switchPick, !switching else { return false }
+    enum SwitchSave: Equatable { case pending, applied }
+
+    /// Claim the tap synchronously. The system dismisses the dialog independently of this operation.
+    func confirmSwitch(session: Session?) -> Task<SwitchSave?, Never>? {
+        guard isCurrent, let pick = switchPick, busyLauncher == nil else { return nil }
+        switchConfirmationPresented = false
         switching = true
         busyLauncher = pick.launcher.emptyAsNil ?? pick.channel ?? pick.runtime ?? ""
+        retainForSwitch?(true)
         switchError = nil
+        return Task { await submitSwitch(pick, session: session) }
+    }
+
+    private func submitSwitch(_ pick: ModelPick, session: Session?) async -> SwitchSave? {
+        let retryingUnconfirmed = switchUncertain
         var submitted = false
         defer {
             switching = false
             busyLauncher = nil
+            retainForSwitch?(switchUncertain)
         }
         do {
             if preparedSwitch == nil {
+                guard let session else { throw Self.switchUnavailable }
                 let state = try await deps.segments(key)
-                guard state.enabled, state.epoch >= 1 else {
-                    throw APIError(status: 409, message: String(localized: "Switching connections is unavailable. Refresh the conversation and try again."))
-                }
+                guard isCurrent, state.enabled, state.epoch >= 1 else { throw Self.switchUnavailable }
                 if state.supervisionRequired == true {
                     if !pick.launcher.isEmpty {
                         let latest = try await deps.launchers(machine, true)
+                        guard isCurrent else { return nil }
                         guard let target = latest.launchers.first(where: { $0.name == pick.launcher }),
                               AssistantModelChoice.launcherSupervisionPolicy(target) else {
                             throw APIError(status: 409, message: String(localized: "This connection cannot receive separate task follow-up instructions."))
@@ -983,32 +1033,183 @@ final class AssistantModelPanelModel {
                     permissionMode: session.permissionMode,
                     runtime: pick.runtime, channel: pick.channel)
             }
-            guard let request = preparedSwitch else { return false }
+            guard isCurrent, let request = preparedSwitch else { return nil }
+            if switchCheckOnly { return await checkAcceptedSwitch(request) }
+            if retryingUnconfirmed, case .resolved(let result) = await reconcileSwitch(request) {
+                return result
+            }
+            guard isCurrent else { return nil }
             submitted = true
-            try await deps.switchConversation(key, request)
-            await deps.refreshAssistant()
-            switchPick = nil
-            switchDestination = ""
-            preparedSwitch = nil
-            switchUncertain = false
-            Haptics.success()
-            return true
+            let receipt = try await deps.switchConversation(key, request)
+            return await applySwitchReceipt(receipt, request: request)
         } catch {
-            let uncertain = submitted && (error as? APIError)?.fields["delivered"] != "none"
+            guard isCurrent else { return nil }
+            let apiError = error as? APIError
+            let delivery = apiError?.fields["delivered"]
+            let refused = delivery == "none"
+                || (delivery == nil && (apiError?.status).map { [400, 401, 403, 404].contains($0) } == true)
+            // The epoch can advance after the first read and before the replay reaches the hub.
+            if retryingUnconfirmed, submitted, let request = preparedSwitch,
+               case .resolved(let result) = await reconcileSwitch(request) {
+                return result
+            }
+            guard isCurrent else { return nil }
+            // A refusal of a replay does not tell us whether the previous attempt landed.
             let problem = error.shown ?? error.localizedDescription
-            switchUncertain = uncertain
-            switchError = uncertain
-                ? String(localized: "The switch result is unconfirmed. Retrying uses the same request; it will not start another switch. \(problem)")
-                : problem
-            return false
+            if retryingUnconfirmed || (submitted && !refused) {
+                switchUncertain = true
+                switchError = String(localized: "The switch result is unconfirmed. Retrying uses the same request; it will not start another switch. \(problem)")
+            } else {
+                clearSwitchSelection()
+                switchError = problem
+                if submitted { await deps.refreshAssistant(key) }
+            }
+            return nil
         }
+    }
+
+    private static var switchUnavailable: APIError {
+        APIError(status: 409, message: String(localized: "Switching connections is unavailable. Refresh the conversation and try again."))
+    }
+
+    private enum SwitchReconciliation {
+        case unresolved
+        case resolved(SwitchSave?)
+    }
+
+    private func sourceKey(for request: APIClient.ConversationSwitchRequest) -> SessionKey {
+        var source = key
+        source.machineID = request.sourceMachineID
+        return source
+    }
+
+    private func reconcileSwitch(_ request: APIClient.ConversationSwitchRequest) async -> SwitchReconciliation {
+        let source = sourceKey(for: request)
+        // A 404 read before the epoch advances could race a late insert of the original request.
+        let state = try? await deps.segments(source)
+        guard isCurrent else { return .resolved(nil) }
+        do {
+            let receipt = try await deps.switchStatus(source, request.operationID)
+            guard matches(receipt, request: request) else { return .unresolved }
+            // A rejected operation is terminal even if current state is temporarily unavailable.
+            // Require a new selection and confirmation, including when another device has changed the epoch.
+            if receipt.phase == "rejected", let state, state.enabled, state.epoch > request.expectedEpoch {
+                await finishSwitchWithIssue(String(localized: "This conversation changed. Choose a connection again."))
+                return .resolved(nil)
+            }
+            return .resolved(await applySwitchReceipt(receipt, request: request))
+        } catch let error as APIError where error.status == 404 {
+            guard let state, state.enabled, state.epoch > request.expectedEpoch,
+                  state.activeSwitch?.operationID != request.operationID else { return .unresolved }
+            await finishSwitchWithIssue(String(localized: "This conversation changed. Choose a connection again."))
+            return .resolved(nil)
+        } catch {
+            return .unresolved
+        }
+    }
+
+    private func finishSwitchWithIssue(_ message: String) async {
+        guard isCurrent else { return }
+        clearSwitchSelection()
+        switchError = message
+        await deps.refreshAssistant(key)
+    }
+
+    private func matches(_ receipt: APIClient.ConversationSwitchReceipt,
+                         request: APIClient.ConversationSwitchRequest) -> Bool {
+        receipt.operationID == request.operationID
+            && (receipt.expectedEpoch == nil || receipt.expectedEpoch == request.expectedEpoch)
+    }
+
+    private func checkAcceptedSwitch(_ request: APIClient.ConversationSwitchRequest) async -> SwitchSave? {
+        // An accepted receipt establishes the outcome of this operation, not the current connection.
+        switchUncertain = true
+        switchCheckOnly = true
+        guard let state = try? await deps.segments(sourceKey(for: request)), isCurrent, state.enabled,
+              state.epoch > request.expectedEpoch else {
+            switchError = String(localized: "The switch was accepted. Check which connection is now in use.")
+            return nil
+        }
+        if state.epoch - request.expectedEpoch > 1
+            || (state.activeSwitch.map { $0.operationID != request.operationID } ?? false) {
+            await finishSwitchWithIssue(String(localized: "This conversation changed. Choose a connection again."))
+            return nil
+        }
+        return await finishSavedSwitch(.applied)
+    }
+
+    private func applySwitchReceipt(_ receipt: APIClient.ConversationSwitchReceipt,
+                                    request: APIClient.ConversationSwitchRequest) async -> SwitchSave? {
+        guard isCurrent else { return nil }
+        switch (matches(receipt, request: request) ? receipt.phase : "") {
+        case "preparing", "prepared", "active": return await finishSavedSwitch(.pending)
+        case "accepted": return await checkAcceptedSwitch(request)
+        case "rejected":
+            await finishSwitchWithIssue(String(localized: "The connection switch was rejected."))
+            return nil
+        default:
+            switchUncertain = true
+            switchError = String(localized: "The switch result is unconfirmed. Retry to check the same request.")
+            return nil
+        }
+    }
+
+    private func finishSavedSwitch(_ saved: SwitchSave) async -> SwitchSave? {
+        await deps.refreshAssistant(key)
+        guard isCurrent else { return nil }
+        clearSwitchSelection()
+        Haptics.success()
+        return saved
     }
 
     /// The conversation follows its default model rule again.
     func followDefault() async -> Bool {
+        guard isCurrent, busyLauncher == nil, !switchUncertain else { return false }
+        cancelSwitch()
         busyLauncher = ""
         defer { busyLauncher = nil }
         return await deps.drop(key)
+    }
+}
+
+/// One HubLink owns this cache. Open sheets share their panel; only in-flight and unverified switches
+/// keep it alive after both entry points close.
+final class AssistantModelPanelStore {
+    private final class Entry {
+        weak var panel: AssistantModelPanelModel?
+        var pending: AssistantModelPanelModel?
+    }
+
+    private var entries: [SessionKey: Entry] = [:]
+
+    func panel(for key: SessionKey, make: () -> AssistantModelPanelModel) -> AssistantModelPanelModel {
+        entries = entries.filter { $0.value.panel != nil }
+        if let panel = entries[key]?.panel { return panel }
+        let panel = make()
+        let entry = Entry()
+        entry.panel = panel
+        entries[key] = entry
+        panel.retainForSwitch = { [weak entry, weak panel] retain in
+            entry?.pending = retain ? panel : nil
+        }
+        return panel
+    }
+}
+
+extension AppModel {
+    func assistantModelPanel(key: SessionKey, machine: MachineRef,
+                             defaultRule: AssistantModelChoice.DefaultRule) -> AssistantModelPanelModel {
+        guard let hubLink = link(key.group) else {
+            return AssistantModelPanelModel(key: key, machine: machine, defaultRule: defaultRule, isCurrent: { false })
+        }
+        let store = hubLink.assistantModelPanels
+        return store.panel(for: key) {
+            let isCurrent: @MainActor @Sendable () -> Bool = { [weak self, weak hubLink, weak store] in
+                guard let self, let hubLink, let store else { return false }
+                return self.link(key.group) === hubLink && hubLink.assistantModelPanels === store
+            }
+            return AssistantModelPanelModel(key: key, machine: machine, defaultRule: defaultRule, isCurrent: isCurrent)
+        }
     }
 }
 
@@ -1058,6 +1259,7 @@ struct AssistantModelSheet: View {
     }
 
     var body: some View {
+        @Bindable var panel = panel
         NavigationStack {
             List {
                 if let problem = panel.loadError {
@@ -1079,7 +1281,7 @@ struct AssistantModelSheet: View {
                             Label(backTitle, systemImage: Theme.Icon.clearContext)
                                 .lineLimit(1)
                         }
-                        .disabled(panel.busyLauncher != nil)
+                        .disabled(panel.busyLauncher != nil || panel.switchUncertain)
                     } footer: {
                         Text(backFooter)
                     }
@@ -1114,12 +1316,13 @@ struct AssistantModelSheet: View {
                 }
             }
             .themedPage()
+            .safeAreaInset(edge: .top, spacing: Theme.Space.flush) { switchFeedback }
             .navigationTitle(String(localized: "Model [Assistant View c98e11]"))
             #if os(iOS) || os(visionOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                SheetClose { dismiss() }
+                SheetClose(disabled: panel.switching) { dismiss() }
             }
             .refreshable { await panel.load(refresh: true) }
             .task { await panel.load() }
@@ -1143,38 +1346,65 @@ struct AssistantModelSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .accessibleConfirmationDialog("Switch this conversation?", isPresented: Binding(
-            get: { panel.switchPick != nil },
-            set: { if !$0 { panel.cancelSwitch() } }
-        ), titleVisibility: .visible, hasCancel: true) {
-            Button {
-                Task {
-                    if await panel.confirmSwitch(session: session) { dismiss() }
-                }
-            } label: {
-                HStack(spacing: Theme.Space.s) {
-                    if panel.switching { ProgressView().controlSize(.small) }
-                    Text("Switch connection").lineLimit(1)
-                }
-            }
-            .disabled(panel.switching)
-            .accessibilityIdentifier("assistantModel.switch.confirm")
-            Button(panel.switchUncertain ? String(localized: "Close") : String(localized: "Cancel"), role: .cancel) {
+        .interactiveDismissDisabled(panel.switching)
+        .onChange(of: panel.isCurrent) { _, current in
+            if !current { dismiss() }
+        }
+        .accessibleConfirmationDialog("Switch this conversation?", isPresented: $panel.switchConfirmationPresented,
+                                      titleVisibility: .visible, hasCancel: true) {
+            Button(action: confirmSwitch) { Text("Switch connection").lineLimit(1) }
+                .accessibilityIdentifier("assistantModel.switch.confirm")
+            Button("Cancel", role: .cancel) {
                 panel.cancelSwitch()
             }
             .lineLimit(1)
-            .disabled(panel.switching)
             .accessibilityIdentifier("assistantModel.switch.cancel")
         } message: {
+            Text("Continue with \(panel.switchDestination) using recent messages and a summary. The conversation and its tasks stay here. Some details may be summarized. The new connection will take over with your next message.")
+                .accessibilityIdentifier("assistantModel.switch.message")
+        }
+    }
+
+    @ViewBuilder private var switchFeedback: some View {
+        if panel.switching || panel.switchError != nil {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Text("Continue with \(panel.switchDestination) using recent messages and a summary. The conversation and its tasks stay here. Some details may be summarized. The new connection will take over with your next message.")
-                    .accessibilityIdentifier("assistantModel.switch.message")
-                if let problem = panel.switchError {
-                    Text(problem)
-                        .foregroundStyle(Theme.danger)
+                if panel.switching {
+                    ProgressView {
+                        if panel.switchUncertain { Text("Checking the connection switch…") }
+                        else { Text("Saving connection switch…") }
+                    }
+                    .accessibilityIdentifier("assistantModel.switch.saving")
+                } else if let problem = panel.switchError {
+                    Label(problem, systemImage: Theme.Icon.error)
+                        .font(Theme.Font.secondary).foregroundStyle(Theme.cautionText)
                         .accessibilityIdentifier("assistantModel.switch.error")
+                    if panel.switchPick != nil {
+                        Button(action: confirmSwitch) {
+                            if panel.switchCheckOnly { Text("Check switch status") }
+                            else { Text("Retry") }
+                        }
+                            .lineLimit(1)
+                            .accessibilityIdentifier("assistantModel.switch.retry")
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Theme.Space.m)
+            .background(.regularMaterial)
+        }
+    }
+
+    private func confirmSwitch() {
+        guard let operation = panel.confirmSwitch(session: session) else { return }
+        Task {
+            guard let saved = await operation.value, panel.isCurrent else { return }
+            switch saved {
+            case .pending:
+                model.toast = Toast(String(localized: "Connection switch saved for your next message."))
+            case .applied:
+                model.toast = Toast(String(localized: "Connection switched."), style: .success)
+            }
+            dismiss()
         }
     }
 
@@ -1250,6 +1480,7 @@ struct AssistantModelSheet: View {
                         Button { typingTarget = .launcher(launcher.name) } label: {
                             Label(String(localized: "Other Model…"), systemImage: Theme.Icon.keyboard).lineLimit(1)
                         }
+                        .disabled(panel.busyLauncher != nil || panel.switchUncertain)
                         .accessibilityIdentifier("assistantModel.other.\(launcher.name)")
                     }
                 } else if panel.error(launcher.name) != nil {
@@ -1305,6 +1536,7 @@ struct AssistantModelSheet: View {
                     Button { typingTarget = .route(route) } label: {
                         Label(String(localized: "Other Model…"), systemImage: Theme.Icon.keyboard).lineLimit(1)
                     }
+                    .disabled(panel.busyLauncher != nil || panel.switchUncertain)
                     .accessibilityIdentifier("assistantModel.other.\(route.id)")
                 }
             }
@@ -1336,7 +1568,7 @@ struct AssistantModelSheet: View {
             }
             .contentShape(.rect)
         }
-        .disabled(panel.busyLauncher != nil)
+        .disabled(panel.busyLauncher != nil || panel.switchUncertain)
         .accessibilityIdentifier("assistantModel.\(route.id).\(modelID.isEmpty ? "default" : modelID)")
     }
 
@@ -1364,7 +1596,7 @@ struct AssistantModelSheet: View {
             }
             .contentShape(.rect)
         }
-        .disabled(locked != nil || panel.busyLauncher != nil)
+        .disabled(locked != nil || panel.busyLauncher != nil || panel.switchUncertain)
         .accessibilityIdentifier("assistantModel.\(launcher).\(modelID.isEmpty ? "default" : modelID)")
     }
 

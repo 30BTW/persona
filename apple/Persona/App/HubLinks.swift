@@ -97,6 +97,7 @@ final class HubLink: Identifiable {
         questionReads = pairings.isEmpty ? nil : ChatQuestionReads { [weak self] in self?.api }
     }
     #endif
+    var assistantModelPanels = AssistantModelPanelStore()
     /// Where requests go when the socket has not picked a hub yet: the group's first hub.
     @ObservationIgnored var fallback: ServerConfig
     @ObservationIgnored let snapshotRefresh = CoalescedRefresh()

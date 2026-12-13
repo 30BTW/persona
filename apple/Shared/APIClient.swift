@@ -902,8 +902,10 @@ nonisolated struct APIClient: Sendable {
         var epoch: Int
         var supervisionRequired: Bool?
         var directionClear: Bool?
+        var activeSwitch: ConversationSwitchReceipt?
         enum CodingKeys: String, CodingKey {
             case enabled, epoch
+            case activeSwitch = "switch"
             case supervisionRequired = "supervision_required", directionClear = "direction_clear"
         }
     }
@@ -941,6 +943,18 @@ nonisolated struct APIClient: Sendable {
             case sourceMachineID = "source_machine_id"
             case machineID = "machine_id"
             case permissionMode = "permission_mode"
+        }
+    }
+
+    struct ConversationSwitchReceipt: Decodable, Sendable {
+        var operationID: String
+        var phase: String
+        var expectedEpoch: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case operationID = "operation_id"
+            case phase
+            case expectedEpoch = "expected_epoch"
         }
     }
     nonisolated struct SessionsResponse: Decodable, Sendable { var sessions: [Session] }
@@ -1240,9 +1254,16 @@ nonisolated struct APIClient: Sendable {
         }
     }
 
+    /// Reads one operation from the logical conversation's switch ledger.
+    func conversationSwitchStatus(machine: String, conversation: String, operationID: String) async throws -> ConversationSwitchReceipt {
+        try await get(conversationSwitchPath(conversation, suffix: "switch/\(operationID)"),
+                      query: ["machine_id": machine], as: ConversationSwitchReceipt.self)
+    }
+
     /// Submits the explicit operation prepared from `conversationSwitchState`; the response may only acknowledge staging.
-    func switchConversation(machine: String, conversation: String, request body: ConversationSwitchRequest) async throws {
-        _ = try await post(conversationSwitchPath(conversation, suffix: "switch"), body: body, timeout: 60)
+    func switchConversation(machine: String, conversation: String, request body: ConversationSwitchRequest) async throws -> ConversationSwitchReceipt {
+        try await post(conversationSwitchPath(conversation, suffix: "switch"), body: body, timeout: 60,
+                       as: ConversationSwitchReceipt.self)
     }
     /// The models the launcher's agent lists in its /model menu (New Agent's model picker). The node starts the CLI to
     /// ask (a few seconds, kept 10 minutes); refresh asks it again. Assistant purpose asks the shell launcher's list,
