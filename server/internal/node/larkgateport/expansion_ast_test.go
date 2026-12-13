@@ -1,4 +1,4 @@
-package node
+package larkgateport
 
 import "testing"
 
@@ -40,9 +40,9 @@ func TestSegmentArgsHaveShellExpansion(t *testing.T) {
 		{name: "unparseable segment without marks stays false", seg: `python3 -c 'unbalanced`, words: []string{"python3", "-c", "print(1)"}, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := segmentArgsHaveShellExpansion(tc.seg, tc.words)
+			got := ArgsHaveShellExpansion(tc.seg, tc.words)
 			if got != tc.want {
-				t.Fatalf("segmentArgsHaveShellExpansion(%q) = %v, want %v", tc.seg, got, tc.want)
+				t.Fatalf("ArgsHaveShellExpansion(%q) = %v, want %v", tc.seg, got, tc.want)
 			}
 		})
 	}

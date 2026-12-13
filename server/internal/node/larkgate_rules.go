@@ -36,147 +36,21 @@ func larkDecision(cfg proto.AssistantLark, c larkCall) string {
 		return "confirm"
 	}
 	g := cfg.Gates[c.Gate]
-	if c.opaqueBody {
-		return decideLarkOpaqueBody(g, c)
+	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
+	if !c.opaqueBody && c.fileBody && g.Auth == nil {
+		return route.DecideSnapshot(c.matchesRuleBody, func(want map[string]any) bool {
+			return fileBodyTriggersDeny(want, c)
+		})
 	}
-	if c.fileBody && g.Auth == nil {
-		return decideLarkFileBody(g.Rules, c)
-	}
-	if hasAmbiguousOrOpaqueRuleBody(g, c) {
-		return decideLarkOpaqueBody(g, c)
-	}
-	rules := g.Rules
 	read := larkGateRead(g, c)
-	bodyScoped := read && slices.ContainsFunc(rules, func(candidate proto.LarkRule) bool {
-		return len(candidate.Body) > 0 &&
-			(candidate.Method == "*" || strings.EqualFold(candidate.Method, c.Method)) &&
-			pathMatches(candidate.Path, c.Path)
-	})
-	// Deletion-classified GET/HEAD calls were confirmed before the read default
-	// was introduced. Neither an unmatched read nor a generic confirm catch-all
-	// may silently downgrade that existing boundary.
-	cardFreeRead := read && !bodyScoped && !larkDeletionCall(c)
-	if action, ok := matchLark(rules, c); ok {
-		rule, _ := firstLark(rules, c)
-		// A blanket read allow is the common default, not an authorization for
-		// the Agent API's side-effecting GET/HEAD routes. An exact or narrower
-		// route rule still has its explicit, first-match meaning.
-		if !read && action == "allow" && strings.Trim(rule.Path, "/") == "**" && len(rule.Body) == 0 &&
-			(c.Method == http.MethodGet && strings.EqualFold(rule.Method, http.MethodGet) ||
-				c.Method == http.MethodHead && strings.EqualFold(rule.Method, http.MethodHead)) {
-			return "confirm"
-		}
-		if read && action == "confirm" {
-			if rule.Method == "*" && strings.Trim(rule.Path, "/") == "**" && len(rule.Body) == 0 && cardFreeRead {
-				return "allow"
-			}
-		}
-		return action
+	if c.opaqueBody || hasAmbiguousOrOpaqueRuleBody(g, c) {
+		return route.Decide(read, read && larkDeletionCall(c), nil)
 	}
-	// A command gate's explicit exceptions come first. An ordinary GET/HEAD is
-	// a read even when the gate only declares its writes and a catch-all, but a
-	// body-scoped rule still has to match before that read can go.
-	if cardFreeRead {
-		return "allow"
-	}
-	return "confirm"
+	return route.Decide(read, read && larkDeletionCall(c), c.matchesRuleBody)
 }
 
-// decideLarkOpaqueBody decides a command-gate call whose HTTP body could not be inspected as an unambiguous,
-// bounded JSON object (non-JSON/omitted Content-Type with a body, Content-Encoding set, body over gateBodyMax,
-// malformed/non-object JSON, trailing data, or duplicate keys). An opaque body cannot satisfy a body-scoped allow
-// rule and cannot silently skip an earlier matching body-scoped deny or confirm rule.
-func decideLarkOpaqueBody(g proto.CommandGate, c larkCall) string {
-	rules := g.Rules
-	read := larkGateRead(g, c)
-	bodyScoped := read && slices.ContainsFunc(rules, func(candidate proto.LarkRule) bool {
-		return len(candidate.Body) > 0 &&
-			(candidate.Method == "*" || strings.EqualFold(candidate.Method, c.Method)) &&
-			pathMatches(candidate.Path, c.Path)
-	})
-	cardFreeRead := read && !bodyScoped && !larkDeletionCall(c)
-	sawBodyDeny := false
-	sawBodyConfirm := false
-	for _, r := range rules {
-		if (r.Method != "*" && !strings.EqualFold(r.Method, c.Method)) || !pathMatches(r.Path, c.Path) {
-			continue
-		}
-		if len(r.Body) > 0 {
-			switch r.Action {
-			case "deny":
-				sawBodyDeny = true
-			case "allow":
-				// An uninspectable body cannot prove it satisfies a body-scoped allow rule.
-			default:
-				sawBodyConfirm = true
-			}
-			continue
-		}
-		switch r.Action {
-		case "deny":
-			return "deny"
-		case "allow":
-			if sawBodyDeny {
-				return "deny"
-			}
-			if sawBodyConfirm {
-				return "confirm"
-			}
-			if !read && strings.Trim(r.Path, "/") == "**" &&
-				(c.Method == http.MethodGet && strings.EqualFold(r.Method, http.MethodGet) ||
-					c.Method == http.MethodHead && strings.EqualFold(r.Method, http.MethodHead)) {
-				return "confirm"
-			}
-			return "allow"
-		default:
-			if sawBodyDeny {
-				return "deny"
-			}
-			if read && r.Action == "confirm" && r.Method == "*" && strings.Trim(r.Path, "/") == "**" && cardFreeRead {
-				return "allow"
-			}
-			return r.Action
-		}
-	}
-	if sawBodyDeny {
-		return "deny"
-	}
-	if cardFreeRead {
-		return "allow"
-	}
-	return "confirm"
-}
-
-// decideLarkFileBody decides a command-gate call whose body comes from @file on a gate without Auth.
-// Without a proxy to enforce rules on the actual HTTP body at send time, check-time @file contents
-// cannot select a body-scoped allow rule or silently clear an earlier body-scoped deny/confirm rule.
-// Body-independent rules without a preceding body-scoped restriction, and body-scoped deny/confirm
-// rules that match the check-time snapshot, still apply.
-func decideLarkFileBody(rules []proto.LarkRule, c larkCall) string {
-	sawBodyRestriction := false
-	for _, r := range rules {
-		if (r.Method != "*" && !strings.EqualFold(r.Method, c.Method)) || !pathMatches(r.Path, c.Path) {
-			continue
-		}
-		if len(r.Body) > 0 {
-			if r.Action == "allow" {
-				continue
-			}
-			if bodyMatches(r.Body, c.Body) {
-				return r.Action
-			}
-			if r.Action == "deny" && fileBodyTriggersDeny(r.Body, c) {
-				return "deny"
-			}
-			sawBodyRestriction = true
-			continue
-		}
-		if r.Action == "allow" && sawBodyRestriction {
-			return "confirm"
-		}
-		return r.Action
-	}
-	return "confirm"
+func (c larkCall) matchesRuleBody(want map[string]any) bool {
+	return bodyMatches(want, c.Body)
 }
 
 func fileBodyTriggersDeny(want map[string]any, c larkCall) bool {
@@ -231,42 +105,16 @@ func matchLark(rules []proto.LarkRule, c larkCall) (string, bool) {
 	return r.Action, ok
 }
 
-// firstLarkForGate returns the rule that authorized c on gate g, skipping body-scoped rules when c was decided via
-// decideLarkOpaqueBody so ledger attribution matches the actual authorizing rule.
 func firstLarkForGate(g proto.CommandGate, c larkCall) (proto.LarkRule, bool) {
+	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
 	if c.opaqueBody || hasAmbiguousOrOpaqueRuleBody(g, c) {
-		for _, r := range g.Rules {
-			if len(r.Body) == 0 && (r.Method == "*" || strings.EqualFold(r.Method, c.Method)) && pathMatches(r.Path, c.Path) {
-				return r, true
-			}
-		}
-		return proto.LarkRule{}, false
+		return route.First(nil)
 	}
-	return firstLark(g.Rules, c)
+	return route.First(c.matchesRuleBody)
 }
 
-// firstLark is the first rule that matches the call.
 func firstLark(rules []proto.LarkRule, c larkCall) (proto.LarkRule, bool) {
-	for _, r := range rules {
-		if (r.Method == "*" || strings.EqualFold(r.Method, c.Method)) && pathMatches(r.Path, c.Path) && bodyMatches(r.Body, c.Body) {
-			return r, true
-		}
-	}
-	return proto.LarkRule{}, false
-}
-
-func pathMatches(pattern, path string) bool {
-	p := strings.Split(strings.Trim(pattern, "/"), "/")
-	s := strings.Split(strings.Trim(path, "/"), "/")
-	for i, seg := range p {
-		if seg == "**" {
-			return true
-		}
-		if i >= len(s) || (seg != "*" && seg != s[i]) {
-			return false
-		}
-	}
-	return len(p) == len(s)
+	return larkgateport.ForRoute(c.Method, c.Path, rules).First(c.matchesRuleBody)
 }
 
 // hasAmbiguousOrOpaqueRuleBody reports whether c carries a non-empty body on a route with body-scoped rules
@@ -277,14 +125,8 @@ func hasAmbiguousOrOpaqueRuleBody(g proto.CommandGate, c larkCall) bool {
 	if c.fileBody || c.dataInQuery || strings.TrimSpace(c.Body) == "" {
 		return false
 	}
-	hasBodyRule := false
-	for _, r := range g.Rules {
-		if len(r.Body) > 0 && (r.Method == "*" || strings.EqualFold(r.Method, c.Method)) && pathMatches(r.Path, c.Path) {
-			hasBodyRule = true
-			break
-		}
-	}
-	if !hasBodyRule {
+	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
+	if !route.HasBodyRule(nil) {
 		return false
 	}
 	v, ok := decodeGateJSON([]byte(c.Body))
@@ -295,15 +137,9 @@ func hasAmbiguousOrOpaqueRuleBody(g proto.CommandGate, c larkCall) bool {
 	if !isObj {
 		return g.Auth == nil || c.bodyLiteral || !strings.Contains(c.Body, "$")
 	}
-	for _, r := range g.Rules {
-		if len(r.Body) == 0 || (r.Method != "*" && !strings.EqualFold(r.Method, c.Method)) || !pathMatches(r.Path, c.Path) {
-			continue
-		}
-		if hasCaseVariantRuleKey(r.Body, obj) {
-			return true
-		}
-	}
-	return false
+	return route.HasBodyRule(func(want map[string]any) bool {
+		return hasCaseVariantRuleKey(want, obj)
+	})
 }
 
 // hasCaseVariantRuleKey reports whether got contains a key that matches a required key in want case-insensitively
@@ -601,25 +437,11 @@ func larkCallCanBypass(gates []proto.CommandGate, c larkCall) bool {
 		return true
 	}
 	g := gates[c.Gate]
+	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
 	if c.opaqueBody || hasAmbiguousOrOpaqueRuleBody(g, c) || (c.fileBody && g.Auth == nil) {
-		for _, r := range g.Rules {
-			if (r.Method != "*" && !strings.EqualFold(r.Method, c.Method)) || !pathMatches(r.Path, c.Path) {
-				continue
-			}
-			if len(r.Body) > 0 {
-				if r.Action != "allow" {
-					return false
-				}
-				continue
-			}
-			return r.Action != "confirm" && r.Action != "deny" ||
-				(r.Action == "confirm" && r.Method == "*" && strings.Trim(r.Path, "/") == "**")
-		}
-		return true
+		return route.CanBypass(nil)
 	}
-	rule, ok := firstLark(g.Rules, c)
-	return !ok || (rule.Action != "confirm" && rule.Action != "deny") ||
-		(rule.Method == "*" && strings.Trim(rule.Path, "/") == "**" && len(rule.Body) == 0)
+	return route.CanBypass(c.matchesRuleBody)
 }
 
 // larkCallOutwardWrite reports whether c is a gated connector write acting as the owner

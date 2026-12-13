@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -119,82 +120,8 @@ func larkLoneGateCall(cmd string, gates []proto.CommandGate) bool {
 	return true
 }
 
-// larkReadFormattingPipeline proves the narrow command an Inbox default conversation may allow (#11991):
-// one literal configured GET/HEAD under an optional timeout, then only the fixed output filters below. The AST must
-// be one pipeline, so an appended command, substitution, assignment or file redirect is not formatting. Interpreters
-// are not filters: even apparently inert Python may evaluate a string through a standard-library API. The caller
-// separately requires one classified, rule-allowed read; this helper never executes it.
 func larkReadFormattingPipeline(cmd string, gates []proto.CommandGate) bool {
-	tree, err := syntax.NewParser().Parse(strings.NewReader(cmd), "")
-	if err != nil || len(tree.Stmts) != 1 {
-		return false
-	}
-	var statements []*syntax.Stmt
-	var walk func(*syntax.Stmt) bool
-	walk = func(st *syntax.Stmt) bool {
-		if st.Background || st.Coprocess || st.Negated {
-			return false
-		}
-		switch c := st.Cmd.(type) {
-		case *syntax.CallExpr:
-			statements = append(statements, st)
-			return true
-		case *syntax.BinaryCmd:
-			return (c.Op == syntax.Pipe || c.Op == syntax.PipeAll) && walk(c.X) && walk(c.Y)
-		}
-		return false
-	}
-	if !walk(tree.Stmts[0]) || len(statements) < 2 {
-		return false
-	}
-	for i, st := range statements {
-		call := st.Cmd.(*syntax.CallExpr)
-		if len(call.Assigns) != 0 || len(call.Args) == 0 {
-			return false
-		}
-		for _, redirect := range st.Redirs {
-			// Only stdout/stderr duplication such as 2>&1 is inert. An inherited descriptor may name a file or socket,
-			// so neither an arbitrary target (>&3) nor an inherited input (<&3) belongs in this exception.
-			if redirect.Op != syntax.DplOut || redirect.Word == nil {
-				return false
-			}
-			fd, dynamic := executionWord(redirect.Word)
-			if dynamic || fd != "1" && fd != "2" {
-				return false
-			}
-			if redirect.N != nil && redirect.N.Value != "1" && redirect.N.Value != "2" {
-				return false
-			}
-		}
-		words := make([]string, len(call.Args))
-		for j, arg := range call.Args {
-			var dynamic bool
-			if words[j], dynamic = executionWord(arg); dynamic {
-				return false
-			}
-		}
-		if i > 0 {
-			// Do not inherit larkFilters: sort/uniq have output paths, and this exception never includes interpreters or
-			// general-purpose print commands. Only these fixed stdin/stdout filters qualify.
-			switch words[0] {
-			case "jq", "head", "tail", "grep", "cut", "tr", "wc", "column":
-				continue
-			default:
-				return false
-			}
-		}
-		if words[0] == "timeout" {
-			if len(words) <= 2 || !timeoutArg.MatchString(words[1]) {
-				return false
-			}
-			words = words[2:]
-		}
-		if len(words) != 3 || gateOf(gates, words[0]) < 0 || words[1] != "GET" && words[1] != "HEAD" ||
-			!strings.HasPrefix(words[2], "/") {
-			return false
-		}
-	}
-	return true
+	return larkgateport.ReadFormattingPipeline(cmd, gates, timeoutArg.MatchString)
 }
 
 // classifyLarkAt reads a command run here or on another machine through ssh. Remote paths name that machine's
@@ -223,16 +150,12 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		v.nonCallMentionsGateOrCLI = v.nonCallMentionsGateOrCLI || child.nonCallMentionsGateOrCLI
 		v.executableEnv = v.executableEnv || child.executableEnv
 	}
-	for _, g := range gates {
-		for _, name := range g.Secret {
-			if name != "" && strings.Contains(cmd, name) {
-				v.deny = "不要读取、打印或直接使用 " + name + "：" + g.Title + "一律用 " + g.Command + "，它自己带凭据。"
-				return v
-			}
+	if gate, secret, denied := larkgateport.CredentialExposure(gates, cmd); denied {
+		if secret != "" {
+			v.deny = "不要读取、打印或直接使用 " + secret + "：" + gate.Title + "一律用 " + gate.Command + "，它自己带凭据。"
+		} else {
+			v.deny = "不要读取进程的环境变量（/proc/*/environ）：里面有凭据。"
 		}
-	}
-	if strings.Contains(cmd, "/proc/") && strings.Contains(cmd, "environ") {
-		v.deny = "不要读取进程的环境变量（/proc/*/environ）：里面有凭据。"
 		return v
 	}
 	if larkProfileEnv.MatchString(larkProfileRead.ReplaceAllString(cmd, "")) && larkCLIRe.MatchString(cmd) {
@@ -767,7 +690,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			// Code the shell fills in at run time ("$CODE", "${CODE}") is not the code inertPythonCode read.
 			// The splitter's Words have quotes removed, so a character scan would also flag '$'/'`' that are
 			// literal inside a single-quoted Python string; inspect the parsed argument words instead.
-			seg.inline = inert && !segmentArgsHaveShellExpansion(s.Text, words)
+			seg.inline = inert && !larkgateport.ArgsHaveShellExpansion(s.Text, words)
 			sequential = sequential && name != "trap" // its code runs later
 		}
 		if nonCallSegment && segmentMentionsGateOrCLI(gates, s.Text, s.Redirect, s.Words) {
@@ -987,26 +910,13 @@ func safeRedirect(r string) bool {
 	return true
 }
 
-// gateOf is the gate whose command or script name is, -1 for none.
 func gateOf(gates []proto.CommandGate, name string) int {
-	// zsh's `=cmd` runs the resolved command (`=ex …` is the gate); classify the word by what it names.
-	name = strings.TrimPrefix(name, "=")
-	for i, g := range gates {
-		if g.Command != "" && name == g.Command || g.Script != "" && (name == g.Script || strings.HasSuffix(name, "/"+g.Script)) {
-			return i
-		}
-	}
-	return -1
+	return larkgateport.GateIndex(gates, name)
 }
 
 // gateAimed: text reaches a gate's API (its base's host, or its path prefix).
 func gateAimed(gates []proto.CommandGate, text string) (proto.CommandGate, bool) {
-	for _, g := range gates {
-		if h := larkHost(g.Env[g.BaseEnv]); h != "" && strings.Contains(text, h) || g.PathPrefix != "" && strings.Contains(text, g.PathPrefix) {
-			return g, true
-		}
-	}
-	return proto.CommandGate{}, false
+	return larkgateport.DirectTarget(gates, text)
 }
 
 // gateNamed reports literal gate command words in a command the shell
@@ -1794,8 +1704,7 @@ func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, e
 	}
 	for i := 0; i < len(rest); i++ {
 		f := rest[i]
-		switch f {
-		case "-v", "--verbose", "--trace", "--trace-ascii", "--trace-time", "-K", "--config", "--libcurl", "-w", "--write-out", "-D", "--dump-header":
+		if larkgateport.DeniedCurlFlag(f) {
 			return larkCall{}, "不要给 " + g.Command + " 加会打印请求头（含凭据）或改写请求的 curl 参数（" + f + "）。", false
 		}
 		name, val, inline := strings.Cut(f, "=")
@@ -2271,12 +2180,3 @@ var (
 	// commandNameRe is what safeCommandName lets onto PATH.
 	commandNameRe = lazyre.New(`^[a-z][a-z0-9_-]{0,31}$`)
 )
-
-func larkHost(base string) string {
-	h := base
-	if i := strings.Index(h, "://"); i >= 0 {
-		h = h[i+3:]
-	}
-	h, _, _ = strings.Cut(h, "/")
-	return h
-}
