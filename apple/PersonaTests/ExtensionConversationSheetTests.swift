@@ -19,6 +19,8 @@ struct ExtensionConversationSheetTests {
         manager: String = "owner",
         destinations: @escaping (SessionKey) -> Void = { _ in }
     ) -> ExtensionViewModel {
+        let connection = ExtensionPageStreamTests.Socket(features: ["extension_ui_conversation_v1"]).connect()
+        host.bindingRPCConnected = true
         var client = hub.client
         client.group = "group"
         client.sessionLookup = true
@@ -28,6 +30,7 @@ struct ExtensionConversationSheetTests {
             context: .here().forPage(),
             deps: .init(
                 api: { client },
+                connection: { connection },
                 conversationOwner: { requested in
                     guard requested == manager else { return nil }
                     return .init(

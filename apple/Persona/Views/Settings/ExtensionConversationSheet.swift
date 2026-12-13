@@ -86,7 +86,6 @@ struct ExtensionConversationSheet: View {
     var embeddedChat: ((SessionKey, String) -> AnyView)? = nil
 
     @Environment(\.shellRailEdge) private var railEdge
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scopeExpanded = false
 
@@ -270,17 +269,10 @@ struct ExtensionConversationSheet: View {
 
     private func archivedBanner(_ state: ExtensionConversationDisplayState) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: Theme.Space.s) {
-                    archivedBannerCopy
-                    startNewButton(state, prominent: false)
-                }
-            } else {
-                HStack(alignment: .center, spacing: Theme.Space.m) {
-                    archivedBannerCopy
-                    Spacer(minLength: Theme.Space.s)
-                    startNewButton(state, prominent: false)
-                }
+            HStack(alignment: .center, spacing: Theme.Space.m) {
+                archivedBannerCopy
+                Spacer(minLength: Theme.Space.s)
+                startNewButton(state, prominent: false)
             }
             if let feedback = state.feedback {
                 ExtensionConversationFeedbackBanner(feedback: feedback)
@@ -546,17 +538,10 @@ struct ExtensionConversationSheet: View {
                     .accessibilityIdentifier("ext-collab-draft-input")
 
                     if state.binding.showsSendAction {
-                        if typeSize.isAccessibilitySize {
-                            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                                draftStatusLabel(state)
-                                sendDraftButton(state, fullWidth: true)
-                            }
-                        } else {
-                            HStack(alignment: .center, spacing: Theme.Space.s) {
-                                draftStatusLabel(state)
-                                Spacer(minLength: Theme.Space.s)
-                                sendDraftButton(state, fullWidth: false)
-                            }
+                        HStack(alignment: .center, spacing: Theme.Space.s) {
+                            draftStatusLabel(state)
+                            Spacer(minLength: Theme.Space.s)
+                            sendDraftButton(state)
                         }
                     }
                 }
@@ -581,13 +566,12 @@ struct ExtensionConversationSheet: View {
         .accessibilityIdentifier("ext-collab-draft-status")
     }
 
-    private func sendDraftButton(_ state: ExtensionConversationDisplayState, fullWidth: Bool) -> some View {
+    private func sendDraftButton(_ state: ExtensionConversationDisplayState) -> some View {
         Button {
             Haptics.tap()
             Task { await controller.sendDraft() }
         } label: {
             actionButtonLabel(title: String(localized: "Send"), busy: state.busyAction == .sendDraft, prominent: true)
-                .frame(maxWidth: fullWidth ? .infinity : nil)
         }
         .themedButton(prominent: true)
         .disabled(!state.canSubmitDraft)
@@ -601,7 +585,6 @@ private struct ExtensionConversationScopeBar: View {
     var titleShownInHeader: Bool
     @Binding var expanded: Bool
 
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var summaryLine: String {
@@ -630,19 +613,10 @@ private struct ExtensionConversationScopeBar: View {
                     expanded.toggle()
                 }
             } label: {
-                Group {
-                    if typeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                            summaryContent
-                            DisclosureLabel(kind: .details, open: expanded, tint: .secondary)
-                        }
-                    } else {
-                        HStack(alignment: .center, spacing: Theme.Space.s) {
-                            summaryContent
-                            Spacer(minLength: Theme.Space.s)
-                            DisclosureLabel(kind: .details, open: expanded, tint: .secondary)
-                        }
-                    }
+                HStack(alignment: .center, spacing: Theme.Space.s) {
+                    summaryContent
+                    Spacer(minLength: Theme.Space.s)
+                    DisclosureLabel(kind: .details, open: expanded, tint: .secondary)
                 }
                 .padding(.horizontal, Theme.Space.page)
                 .padding(.vertical, Theme.Space.s)

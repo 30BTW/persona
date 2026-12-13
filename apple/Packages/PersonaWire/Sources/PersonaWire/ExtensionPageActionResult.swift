@@ -12,9 +12,13 @@ public nonisolated struct ExtensionPageActionResult: Decodable, Sendable {
             guard !keys.contains(.openUrl), !keys.contains(.push), !keys.contains(.pop) else {
                 throw ExtensionStreamJSON.Failure.schema
             }
-            let fields = try keys.decode([String: String].self, forKey: .conversation)
-            try ExtensionStreamSchema.check(.object(fields.mapValues(ExtensionStreamJSON.string)),
-                                            definition: "ConversationIntent", file: "workspace.schema.json")
+            // Only validate keys this client understands. A present known key must still be a string.
+            let intent = try keys.nestedContainer(keyedBy: ExtensionConversationIntent.CodingKeys.self, forKey: .conversation)
+            var fields: [String: ExtensionStreamJSON] = [:]
+            for key in intent.allKeys {
+                fields[key.stringValue] = .string(try intent.decode(String.self, forKey: key))
+            }
+            try ExtensionStreamSchema.check(.object(fields), definition: "ConversationIntent", file: "workspace.schema.json")
         }
         result = try ExtensionActionResult(from: decoder)
     }

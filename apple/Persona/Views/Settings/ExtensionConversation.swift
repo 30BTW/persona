@@ -132,7 +132,8 @@ extension ExtensionViewModel {
 
     func access(for host: (any ExtensionConversationHost)?) -> ConversationAccess? {
         guard let host, isExtensionPage, hasValidConversationOriginIDs, let api = deps.api(),
-              let owner = deps.conversationOwner(selectedManager ?? api.managerID), owner.group == api.group else { return nil }
+              let owner = deps.conversationOwner(selectedManager ?? api.managerID), owner.group == api.group,
+              deps.connection()?.extensionStreamFeatures?.contains("extension_ui_conversation_v1") == true else { return nil }
         let origin = ExtensionConversationOrigin(owner: owner, plugin: plugin, ui: ui)
         guard let presentation = host.presentation(for: origin) else { return nil }
         return ConversationAccess(origin: origin, host: ObjectIdentifier(host), presentation: presentation)

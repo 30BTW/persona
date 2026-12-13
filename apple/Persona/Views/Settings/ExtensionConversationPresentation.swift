@@ -271,7 +271,8 @@ nonisolated enum ExtensionConversationCopy {
     private(set) var layoutMode: ExtensionConversationLayoutMode = .sheet
     private(set) var containerWidth: CGFloat = 0
     private(set) var advertisedPresentation: ExtensionConversationPresentation? = .sheet
-    @ObservationIgnored var isEnabled = true
+    /// The built-in host only keeps a local draft until binding RPCs are wired.
+    var bindingRPCConnected = false
     @ObservationIgnored var defaultTitle: String?
     @ObservationIgnored var actions: ExtensionConversationActions?
     @ObservationIgnored private var latestSizeClass: UserInterfaceSizeClass?
@@ -324,7 +325,7 @@ nonisolated enum ExtensionConversationCopy {
     }
 
     func presentation(for origin: ExtensionConversationOrigin) -> ExtensionConversationPresentation? {
-        guard isEnabled else { return nil }
+        guard bindingRPCConnected else { return nil }
         return advertisedPresentation
     }
 
@@ -356,7 +357,7 @@ nonisolated enum ExtensionConversationCopy {
     }
 
     func open(_ visit: ExtensionConversation) -> Bool {
-        guard isEnabled else { return false }
+        guard bindingRPCConnected else { return false }
         cancelTasks()
         operationGeneration += 1
         let token = operationGeneration

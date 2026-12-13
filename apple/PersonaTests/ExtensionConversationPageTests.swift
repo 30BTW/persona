@@ -5,6 +5,7 @@ import PersonaWire
 
 @MainActor @Suite(.serialized)
 struct ExtensionConversationPageTests {
+    private static let streamFeatures = ["extension_ui_stream_v1", "extension_ui_conversation_v1"]
     private static let path = "/api/v1/plugins/example/-/ui/page"
     private static let intent = #"{"conversation":{"scope":"note","object_ref":"obj_abcd","prompt_id":"review","presentation":"panel"}}"#
     private static let row = #"{"sessions":[{"machine_id":"box","session_id":"thread","assistant":true,"manager":"owner"}]}"#
@@ -26,7 +27,9 @@ struct ExtensionConversationPageTests {
         func close(_ visit: ExtensionConversation) { closed.append(visit) }
 
         func page(_ hub: FakeHub, manager: String = "owner", connection: LiveConnection? = nil,
-                  context: ExtensionUIContext = .here().forPage(), mounted: Bool = true) -> ExtensionViewModel {
+                  context: ExtensionUIContext = .here().forPage(), mounted: Bool = true,
+                  presenter: (any ExtensionConversationHost)? = nil) -> ExtensionViewModel {
+            let connection = connection ?? ExtensionPageStreamTests.Socket(features: ["extension_ui_conversation_v1"]).connect()
             var client = hub.client
             client.group = "group"
             client.sessionLookup = true
@@ -43,7 +46,7 @@ struct ExtensionConversationPageTests {
                     self.destinations.append(key)
                     return true
                 }), manager: manager)
-            if mounted { model.mountConversationHost(self) }
+            if mounted { model.mountConversationHost(presenter ?? self) }
             model.setVisible(true)
             return model
         }
@@ -260,11 +263,74 @@ struct ExtensionConversationPageTests {
         }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func httpAndStreamRequireBothHelloAndBindingRPC(feature: Bool, connected: Bool) async throws {
+        let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController()
+        if connected { presenter.bindingRPCConnected = true }
+        hub.on("POST", Self.path, json: #"{"view":{"sections":[]}}"#)
+        let features = feature ? ["extension_ui_conversation_v1"] : []
+        let expected: ExtensionStreamJSON? = feature && connected ? .array([.string("sheet")]) : nil
+
+        let http = ExtensionPageStreamTests.Socket(features: features).connect()
+        defer { http.disconnect() }
+        let page = host.page(hub, connection: http, presenter: presenter)
+        await page.load()
+        let body = try #require(hub.requests.first?.body)
+        #expect(try ExtensionStreamJSON.parse(body)["context"]?["conversation_presentations"] == expected)
+
+        let socket = ExtensionPageStreamTests.Socket(features: features + ["extension_ui_stream_v1"])
+        let connection = socket.connect()
+        let streamed = host.page(hub, connection: connection, presenter: presenter)
+        defer { streamed.stream?.close(); connection.disconnect() }
+        #expect(socket.request?["request"] == .string("open"))
+        #expect(socket.request?["context"]?["conversation_presentations"] == expected)
+    }
+
+    @Test func invalidConversationOfferRetriesOnlyTheInitialStreamOpen() throws {
+        let hub = FakeHub(), host = Host()
+        let socket = ExtensionPageStreamTests.Socket(features: Self.streamFeatures)
+        let connection = socket.connect()
+        let page = host.page(hub, connection: connection)
+        defer { page.stream?.close(); connection.disconnect() }
+        let first = try #require(socket.request)
+        #expect(first["context"]?["conversation_presentations"] == .array([.string("sheet")]))
+        try socket.failRequest("invalid")
+
+        let retry = try #require(socket.request)
+        #expect(retry["request"] == .string("open"))
+        #expect(retry["request_id"] != first["request_id"])
+        #expect(retry["context"]?["conversation_presentations"] == nil)
+        #expect(retry["context"]?["stream"] == first["context"]?["stream"])
+        #expect(page.error == nil && page.stream?.negotiatedAccess == nil)
+        socket.snapshot(title: "Recovered")
+        page.stream?.updateConversationAccess()
+        #expect(page.stream?.ready == true && page.view?.title == "Recovered")
+        #expect(socket.sent.filter { $0["request"]?["request"] == .string("open") }.count == 2)
+        #expect(page.error == nil && hub.requests.isEmpty)
+    }
+
+    @Test func invalidWithoutAnOfferOrAfterMountDoesNotRetry() throws {
+        for mounted in [false, true] {
+            let host = Host()
+            let socket = ExtensionPageStreamTests.Socket(features: Self.streamFeatures)
+            let connection = socket.connect()
+            let page = host.page(FakeHub(), connection: connection)
+            defer { page.stream?.close(); connection.disconnect() }
+            if mounted {
+                socket.snapshot()
+                page.stream?.refresh()
+            } else {
+                try socket.failRequest("invalid")
+            }
+            let count = socket.sent.count
+            try socket.failRequest("invalid")
+            #expect(socket.sent.count == count && page.error != nil)
+        }
+    }
+
     @Test func streamOffersOnlyItsMountedModeAndOpensOnceAfterTheVersionFence() async throws {
-        let socket = ExtensionPageStreamTests.Socket(), connection = LiveConnection()
-        connection.makeLocalForTests = { socket }
-        connection.usesExtensionUIStream = true
-        connection.connect(.demo)
+        let socket = ExtensionPageStreamTests.Socket(features: Self.streamFeatures)
+        let connection = socket.connect()
         let host = Host()
         let page = host.page(FakeHub(), connection: connection)
         defer { page.stream?.close(); connection.disconnect() }
@@ -296,10 +362,8 @@ struct ExtensionConversationPageTests {
 
     @Test func forbiddenStreamAndSessionClosureRetireTheVisit() async throws {
         for forbidden in [false, true] {
-            let socket = ExtensionPageStreamTests.Socket(), connection = LiveConnection()
-            connection.makeLocalForTests = { socket }
-            connection.usesExtensionUIStream = true
-            connection.connect(.demo)
+            let socket = ExtensionPageStreamTests.Socket(features: Self.streamFeatures)
+            let connection = socket.connect()
             let host = Host()
             let page = host.page(FakeHub(), connection: connection)
             defer { page.stream?.close(); connection.disconnect() }
@@ -315,8 +379,7 @@ struct ExtensionConversationPageTests {
             visit.draft = "private"
             if forbidden {
                 page.stream?.refresh()
-                let id = try #require(socket.request?["request_id"]?.string)
-                socket.emit(#"{"type":"extension_ui_stream","kind":"error","manager":"owner","request_id":"\#(id)","error":{"code":"forbidden","message":""}}"#)
+                try socket.failRequest("forbidden")
                 #expect(page.conversationAccess == nil)
             } else {
                 socket.emit(#"{"type":"extension_ui_stream","kind":"closed","manager":"owner","session":"session"}"#)
@@ -328,10 +391,8 @@ struct ExtensionConversationPageTests {
 
     @Test func noStreamOfferWithoutHostOrKnownManager() {
         for mounted in [true, false] {
-            let socket = ExtensionPageStreamTests.Socket(), connection = LiveConnection()
-            connection.makeLocalForTests = { socket }
-            connection.usesExtensionUIStream = true
-            connection.connect(.demo)
+            let socket = ExtensionPageStreamTests.Socket(features: Self.streamFeatures)
+            let connection = socket.connect()
             let host = Host()
             let page = host.page(FakeHub(), manager: mounted ? "missing" : "owner", connection: connection, mounted: mounted)
             #expect(socket.request?["request"] == .string("open"))

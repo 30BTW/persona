@@ -7,12 +7,24 @@ import PersonaWire
     final class Socket: LocalSocket {
         var deliver: ((Data) -> Void)?
         var sent: [ExtensionStreamJSON] = []
-        var supports = true
+        let features: [String]
+
+        init(features: [String] = ["extension_ui_stream_v1"]) {
+            self.features = features
+        }
+        func connect() -> LiveConnection {
+            let connection = LiveConnection()
+            connection.makeLocalForTests = { self }
+            connection.usesExtensionUIStream = true
+            connection.connect(.demo)
+            return connection
+        }
         func open(deliver: @escaping (Data) -> Void) {
             self.deliver = deliver
             // An admitted hub can lack the stream feature. A hello without
             // either identity or protocol is a diagnostic rejection instead.
-            emit(#"{"type":"hello","hub_id":"fixture","protocol":1,"features":\#(supports ? "[\"extension_ui_stream_v1\"]" : "[]")}"#)
+            let hello: [String: Any] = ["type": "hello", "hub_id": "fixture", "protocol": 1, "features": features]
+            if let data = try? JSONSerialization.data(withJSONObject: hello) { deliver(data) }
         }
         func receive(_ message: [String: Any]) {
             guard let data = try? JSONSerialization.data(withJSONObject: message), let raw = try? ExtensionStreamJSON.parse(data) else { return }
@@ -21,6 +33,10 @@ import PersonaWire
         func close() { deliver = nil }
         func emit(_ string: String) { deliver?(Data(string.utf8)) }
         var request: ExtensionStreamJSON? { sent.last { $0["type"]?.string == "extension_ui_stream" }?["request"] }
+        func failRequest(_ code: String) throws {
+            let id = try #require(request?["request_id"]?.string)
+            emit(#"{"type":"extension_ui_stream","kind":"error","manager":"owner","request_id":"\#(id)","error":{"code":"\#(code)","message":""}}"#)
+        }
         func snapshot(version: Int64 = 1, epoch: String = "epoch", title: String = "Initial") {
             let id = request?["request_id"]?.string ?? ""
             emit(#"{"type":"extension_ui_stream","kind":"snapshot","manager":"owner","request_id":"\#(id)","snapshot":{"protocol":1,"session":"session","epoch":"\#(epoch)","version":\#(version),"root_key":"page","view":{"title":"\#(title)","sections":[{"key":"main","items":[{"type":"button","key":"button","title":"Use","action":{"id":"callback","confirm":"Confirm saved action"}}]}]}}}"#)
@@ -464,7 +480,7 @@ import PersonaWire
 
     @Test func oldServerDoesNotOpenStreamSession() {
         let previous = LiveConnection.makeLocal; defer { LiveConnection.makeLocal = previous }
-        let socket = Socket(); socket.supports = false
+        let socket = Socket(features: [])
         let (connection, page) = setup(socket); defer { page.close(); connection.disconnect() }
         #expect(page.supported == false && socket.request == nil)
     }
