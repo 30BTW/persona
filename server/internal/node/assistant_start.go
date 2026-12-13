@@ -440,7 +440,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	guest := isGuest // a guest, a meeting's room too (assistant_guest.go)
 	var writePolicy proto.AssistantWriteBoundary
 	if !guest {
-		writePolicy = n.assistantWriteLaunchPolicy(startCtx, execution)
+		writePolicy = n.launchWritePolicy(startCtx, id, execution)
 	}
 	execution.ConfigDir, err = n.assistantProfileSelection(context.Background(), id, launcher, execution.ConfigDir, resume)
 	if err != nil {

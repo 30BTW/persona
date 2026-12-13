@@ -333,6 +333,7 @@ func (n *Node) detachReaped(p *assistantProc, id, key string, ownsRecovery func(
 			owner.keeper.mu.Unlock()
 		}
 		delete(owner.procs, id)
+		owner.writeLaunchKept = keptWriteLaunchPolicy(owner.writeLaunchKept, p) // a crash keeps it too (launchWritePolicy)
 		if ownsRecovery == nil || ownsRecovery() {
 			recovery = owner.recoveries[id]
 		}
@@ -1458,7 +1459,16 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if proto.IsExternalLauncher(launcher) && p != nil && p.alive() && !otherTools && !mcpSchemaStale && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale {
 		execution = pinExternalExecution(p, launcher, execution)
 	}
-	writePolicyStale := p != nil && (p.agent == "claude" || p.agent == "codex") && !p.writeLaunchPolicy.Equal(n.assistantWriteLaunchPolicy(ctx, execution))
+	writePolicyStale := false
+	if p != nil && (p.agent == "claude" || p.agent == "codex") {
+		launchPolicy, policyKnown := n.assistantWriteLaunchPolicyKnown(ctx, execution)
+		if p.agent == "claude" && !policyKnown && launchPolicy.IsZero() {
+			// No policy to go by (none fetched, or invalidated): the process keeps the boundary it was started with,
+			// never restarted without it (a replacement started for another reason gets it through launchWritePolicy).
+			launchPolicy = p.writeLaunchPolicy
+		}
+		writePolicyStale = !p.writeLaunchPolicy.Equal(launchPolicy)
+	}
 	if p != nil && !otherTools && !mcpSchemaStale && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !writePolicyStale && !n.toolSearchStale(p) {
 		n.liveSwitch(ctx, p, launcher, execution) // L0: only the model or effort changed, into the running process
 	}

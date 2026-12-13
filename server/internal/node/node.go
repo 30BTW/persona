@@ -553,6 +553,11 @@ type Node struct {
 	larkCfg      proto.AssistantLark
 	larkCfgAt    time.Time
 	larkCfgTryAt time.Time // the last attempt to refresh it, kept even when that failed
+
+	// writeLaunchKept: the write boundary a conversation's process was started with, kept for its replacement while
+	// the node has no policy to go by (keptWriteLaunchPolicy, launchWritePolicy).
+	writeLaunchKept map[string]proto.AssistantWriteBoundary
+
 	// Explicit invalidation and transport replacement discard old allow rules. A pull commits only at the generation it started at.
 	larkCfgGen                uint64
 	larkWriteGeneration       int64

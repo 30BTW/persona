@@ -37,13 +37,14 @@ func (n *Node) writeBoundaryRoots(cfg proto.AssistantWriteBoundary, cwd string) 
 	return roots
 }
 
-func (n *Node) mainWriteBoundary(cfg proto.AssistantLark, cwd string) writeboundary.Boundary {
-	mode := cfg.WriteBoundary.Mode
-	roots := n.writeBoundaryRoots(cfg.WriteBoundary, cwd)
-	if n.assistantLarkInvalid() {
-		mode, roots = proto.AssistantWriteEnforce, nil
+// mainWriteBoundaryKnown is the main conversation's boundary for a policy read together with whether it is current
+// (assistantLarkKnown): one that is not (invalidated, or kept from an earlier connection) enforces with no writable
+// roots, decided from that same read rather than a later look at the invalidation flag.
+func (n *Node) mainWriteBoundaryKnown(cfg proto.AssistantLark, cwd string, known bool) writeboundary.Boundary {
+	if !known {
+		return writeboundary.New(string(proto.AssistantWriteEnforce), n.home, nil)
 	}
-	return writeboundary.New(string(mode), n.home, roots)
+	return writeboundary.New(string(cfg.WriteBoundary.Mode), n.home, n.writeBoundaryRoots(cfg.WriteBoundary, cwd))
 }
 
 // protectedHook: the hook handled on ctx says its conversation was started with the main conversation's write boundary
@@ -78,16 +79,35 @@ func tighten(d writeboundary.Decision, vouched bool) writeboundary.Decision {
 	return d
 }
 
+// unknownPolicyBoundary is the boundary a protected conversation gets while the node has no policy to go by
+// (assistantLarkKnown false and none kept): enforce with no writable roots, as for an invalidated policy, so a
+// read-only command still passes. check runs it; a refusal says the operation cannot be verified now.
+func (n *Node) unknownPolicyBoundary(ctx context.Context, check func(writeboundary.Boundary) writeboundary.Decision) writeboundary.Decision {
+	d := check(writeboundary.New(string(proto.AssistantWriteEnforce), n.home, nil))
+	if d.Action() == writeboundary.Confirm || d.Action() == writeboundary.Deny {
+		return d.AsDenied().WithReason(unknownPolicyReason(ctx))
+	}
+	return d
+}
+
 func (n *Node) fileBoundaryDecision(ctx context.Context, session, cwd, tool string, raw json.RawMessage, explicitPaths []string) writeboundary.Decision {
 	convCwd, vouched, ok := n.writeBoundaryTarget(ctx, session)
 	if !ok {
 		return writeboundary.Decision{}
 	}
-	cfg := n.assistantLark(ctx)
+	cfg, known := n.assistantLarkKnown(ctx)
 	if cfg.WriteBoundary.IsZero() {
-		return writeboundary.Decision{}
+		if known || !protectedHook(ctx) {
+			return writeboundary.Decision{}
+		}
+		return tighten(n.unknownPolicyBoundary(ctx, func(b writeboundary.Boundary) writeboundary.Decision {
+			if explicitPaths != nil {
+				return b.CheckPaths(cwd, explicitPaths)
+			}
+			return b.CheckTool(tool, cwd, raw)
+		}), vouched)
 	}
-	boundary := n.mainWriteBoundary(cfg, convCwd)
+	boundary := n.mainWriteBoundaryKnown(cfg, convCwd, known)
 	if explicitPaths != nil {
 		return tighten(boundary.CheckPaths(cwd, explicitPaths), vouched)
 	}
@@ -119,15 +139,20 @@ func (n *Node) resolveWriteBoundary(ctx context.Context, ix proto.Interaction, d
 	return proto.Resolution{Allow: proto.Bool(true)}, true, nil
 }
 
-func (n *Node) writeBoundaryBash(ctx context.Context, cfg proto.AssistantLark, session, cwd, command string) writeboundary.Decision {
-	if cfg.WriteBoundary.IsZero() {
-		return writeboundary.Decision{}
-	}
+// writeBoundaryBash is the boundary's decision on a shell command; known says cfg is a fetched, current policy
+// (assistantLarkKnown).
+func (n *Node) writeBoundaryBash(ctx context.Context, cfg proto.AssistantLark, known bool, session, cwd, command string) writeboundary.Decision {
 	convCwd, vouched, ok := n.writeBoundaryTarget(ctx, session)
 	if !ok {
 		return writeboundary.Decision{}
 	}
-	return tighten(n.mainWriteBoundary(cfg, convCwd).CheckCommand(cwd, command), vouched)
+	if cfg.WriteBoundary.IsZero() {
+		if known || !protectedHook(ctx) {
+			return writeboundary.Decision{}
+		}
+		return tighten(n.unknownPolicyBoundary(ctx, func(b writeboundary.Boundary) writeboundary.Decision { return b.CheckCommand(cwd, command) }), vouched)
+	}
+	return tighten(n.mainWriteBoundaryKnown(cfg, convCwd, known).CheckCommand(cwd, command), vouched)
 }
 
 type runtimeMainConversationKey struct{}
@@ -274,12 +299,20 @@ func (n *Node) writeSandboxPrefix(cfg proto.AssistantWriteBoundary, cwd string, 
 }
 
 func (n *Node) assistantWriteLaunchPolicy(ctx context.Context, execution modelExecution) proto.AssistantWriteBoundary {
+	policy, _ := n.assistantWriteLaunchPolicyKnown(ctx, execution)
+	return policy
+}
+
+// assistantWriteLaunchPolicyKnown is assistantWriteLaunchPolicy, and whether it comes from a fetched, current policy
+// (assistantLarkKnown): an empty one that does not is "no policy to go by", not "the boundary is off".
+func (n *Node) assistantWriteLaunchPolicyKnown(ctx context.Context, execution modelExecution) (proto.AssistantWriteBoundary, bool) {
 	if !execution.IsMain || execution.Origin == originInbox {
-		return proto.AssistantWriteBoundary{}
+		return proto.AssistantWriteBoundary{}, true
 	}
-	cfg := n.assistantLark(ctx).WriteBoundary
+	lark, known := n.assistantLarkKnown(ctx)
+	cfg := lark.WriteBoundary
 	if cfg.IsZero() {
-		return proto.AssistantWriteBoundary{}
+		return proto.AssistantWriteBoundary{}, known
 	}
 	// Confirm, enforce and the L1 allowlist are all read by the hook on use.
 	// Restart only for changes to the registered hooks or the OS profile.
@@ -287,7 +320,78 @@ func (n *Node) assistantWriteLaunchPolicy(ctx context.Context, execution modelEx
 	if !cfg.OSSandbox {
 		cfg.WritableRoots = nil
 	}
-	return cfg
+	return cfg, true
+}
+
+// keptWriteLaunchPolicy records in kept, and returns, the boundary p was started with when p is a conversation's Claude
+// process that is taken out or has exited, however it ends (takeAssistantLocked, detachReaped, and the resident keeper
+// between two connections): a replacement started while the node has no policy to go by starts with it
+// (launchWritePolicy), so no restart drops the boundary. Another agent's process, a spare or a process started without
+// the boundary leaves kept as it is.
+func keptWriteLaunchPolicy(kept map[string]proto.AssistantWriteBoundary, p *assistantProc) map[string]proto.AssistantWriteBoundary {
+	if p == nil || p.id == "" || p.agent != "claude" || p.writeLaunchPolicy.IsZero() {
+		return kept
+	}
+	if kept == nil {
+		kept = map[string]proto.AssistantWriteBoundary{}
+	}
+	kept[p.id] = p.writeLaunchPolicy
+	return kept
+}
+
+// mergeWriteLaunchKept adds what from keeps that into does not have yet, and returns into.
+func mergeWriteLaunchKept(into, from map[string]proto.AssistantWriteBoundary) map[string]proto.AssistantWriteBoundary {
+	for id, policy := range from {
+		if _, ok := into[id]; ok {
+			continue
+		}
+		if into == nil {
+			into = map[string]proto.AssistantWriteBoundary{}
+		}
+		into[id] = policy
+	}
+	return into
+}
+
+// launchWritePolicy is the write boundary a new process of conversation id starts with: the policy's when the node has
+// one to go by (and what was kept for id is then forgotten), else the one its previous Claude process was started with,
+// kept until a main start with a known policy; empty when neither says so. A start that is not the main conversation's
+// own takes no boundary and leaves what is kept for the conversation's next main start.
+func (n *Node) launchWritePolicy(ctx context.Context, id string, execution modelExecution) proto.AssistantWriteBoundary {
+	if !execution.IsMain || execution.Origin == originInbox {
+		return proto.AssistantWriteBoundary{}
+	}
+	policy, known := n.assistantWriteLaunchPolicyKnown(ctx, execution)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if known {
+		delete(n.writeLaunchKept, id)
+		return policy
+	}
+	if policy.IsZero() {
+		return n.writeLaunchKept[id]
+	}
+	return policy
+}
+
+// hasWriteLaunchKept reports whether a write boundary is kept for a replacement of conversation id's Claude process.
+func (n *Node) hasWriteLaunchKept(id string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, ok := n.writeLaunchKept[id]
+	return ok
+}
+
+// forgetWriteLaunchKept drops what is kept for a replacement of conversation id's Claude process.
+func (n *Node) forgetWriteLaunchKept(id string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.writeLaunchKept, id)
+}
+
+// unknownPolicyReason is why a protected conversation's write is refused while the node has no policy to go by.
+func unknownPolicyReason(ctx context.Context) string {
+	return i18n.T(i18n.From(ctx), "node-write-boundary.policy_unknown")
 }
 
 const claudeWriteMatcher = "^(Edit|Write|MultiEdit|NotebookEdit|edit_file|write_file|PowerShell)$"
@@ -397,7 +501,8 @@ func (n *Node) writeBoundaryBashOnly(ctx context.Context, in hookInput, ix proto
 	if json.Unmarshal(in.ToolInput, &a) != nil || a.Command == "" {
 		return nil, nil
 	}
-	decision := n.writeBoundaryBash(ctx, n.assistantLark(ctx), in.SessionID, in.Cwd, a.Command)
+	cfg, known := n.assistantLarkKnown(ctx)
+	decision := n.writeBoundaryBash(ctx, cfg, known, in.SessionID, in.Cwd, a.Command)
 	res, handled, err := n.resolveWriteBoundary(ctx, ix, decision)
 	if !handled {
 		return nil, err

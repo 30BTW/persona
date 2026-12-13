@@ -44,6 +44,12 @@ func (d Decision) AsDenied() Decision {
 	return d
 }
 
+// WithReason is d with another reason for the model, for a caller that knows better why the boundary refuses.
+func (d Decision) WithReason(reason string) Decision {
+	d.reason = reason
+	return d
+}
+
 type Boundary struct {
 	mode  string
 	home  string

@@ -146,6 +146,11 @@ type assistantKeeper struct {
 	recoveryOwners map[string]*Node              // each kept process's previous Node, holding any recovery under its mu
 	fallbacks      map[string]*assistantFallback // the conversations' holds on a fallback (assistant_fallback_hold.go)
 	unavailable    map[string]time.Time          // models a recovery found the gateway does not serve, by launcher
+
+	// writeLaunchKept is the boundaries kept for replacements of the Claude processes that ended (Node.writeLaunchKept),
+	// handed to the next connection's Node.
+	writeLaunchKept map[string]proto.AssistantWriteBoundary
+
 	// gp is the process's gate proxy: the conversations kept hold their addresses at it (Node.gates, gateproxy.go).
 	gp *gateProxy
 	// larkCfg is deny-only command metadata handed to the next connection, never the previous connection's allow rules.
@@ -164,12 +169,15 @@ func (k *assistantKeeper) keep(owner *Node, procs map[string]*assistantProc) (st
 	defer k.mu.Unlock()
 	// handOverAssistants holds owner.mu. Preserve recognition of existing gate and CLI commands, but none of their allows.
 	k.larkCfg, k.larkCfgKept = denyAssistantLark(owner.larkCfg), true
+	// A copy: a start of owner's still under way (it may be waiting for the policy) reads owner's own.
+	k.writeLaunchKept = mergeWriteLaunchKept(k.writeLaunchKept, owner.writeLaunchKept)
 	for id, p := range procs {
 		if (p.agent == "claude" || p.agent == "codex" || p.agent == traexAgent) && p.attributable() {
 			k.procs[id] = p
 			k.recoveryOwners[id] = owner
 		} else {
 			k.rememberPendingTaskStopLocked(p)
+			k.writeLaunchKept = keptWriteLaunchPolicy(k.writeLaunchKept, p)
 			stop = append(stop, p)
 			delete(k.recoveryOwners, id)
 		}
@@ -259,6 +267,7 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 		if k.procs[id] != p || !p.attributable() {
 			if k.procs[id] == p {
 				k.rememberPendingTaskStopLocked(p)
+				n.writeLaunchKept = keptWriteLaunchPolicy(n.writeLaunchKept, p)
 				delete(k.procs, id)
 				delete(k.recoveryOwners, id)
 			}
@@ -289,6 +298,7 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 		installed := n.installAdoptedLocked(id, p, r)
 		if !installed {
 			k.rememberPendingTaskStopLocked(p)
+			n.writeLaunchKept = keptWriteLaunchPolicy(n.writeLaunchKept, p)
 		}
 		delete(k.procs, id)
 		delete(k.recoveryOwners, id)
@@ -309,6 +319,11 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 		}
 	}
 	n.mu.Lock()
+	k.mu.Lock()
+	// Last, so a process that exited while this ran (forget) is in it too.
+	n.writeLaunchKept = mergeWriteLaunchKept(n.writeLaunchKept, k.writeLaunchKept)
+	k.writeLaunchKept = nil
+	k.mu.Unlock()
 	n.adoptedFailures = append(n.adoptedFailures, resume...)
 	n.mu.Unlock()
 	return out
@@ -374,6 +389,7 @@ func (k *assistantKeeper) forget(p *assistantProc) {
 	defer k.mu.Unlock()
 	if k.procs[p.id] == p {
 		k.rememberPendingTaskStopLocked(p)
+		k.writeLaunchKept = keptWriteLaunchPolicy(k.writeLaunchKept, p)
 		delete(k.procs, p.id)
 		delete(k.recoveryOwners, p.id)
 	}

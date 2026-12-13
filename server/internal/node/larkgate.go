@@ -135,7 +135,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	ix.ExecutionCwd = cwd
 	ix.OutwardWrite = false
 	ix.MessagePreview = nil // only the node's own parse of this command may fill it
-	cfg := n.assistantLark(ctx)
+	cfg, cfgKnown := n.assistantLarkKnown(ctx)
 	if slices.ContainsFunc(cfg.Gates, func(g proto.CommandGate) bool { return g.Auth != nil }) {
 		n.gates() // the proxy goes by this Node's config from now on (a resident node's next connection)
 	}
@@ -161,7 +161,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	// conversation (bypass already excludes spaces, remote runtimes and guests) what would raise a card is let through,
 	// with bypass grants for parsed proxied calls. Refusals stay: deny rules, secret and credential denials, Inbox
 	// limits, custom deny/confirm rules, and requests the gate cannot bind (proxied writes inside scripts, unknown queries).
-	writeBoundary := n.writeBoundaryBash(ctx, cfg, session, cwd, command)
+	writeBoundary := n.writeBoundaryBash(ctx, cfg, cfgKnown, session, cwd, command)
 	writeRestricted := writeBoundary.Action() == writeboundary.Confirm || writeBoundary.Action() == writeboundary.Deny
 	autoApprove := access.FullAccess() && !writeRestricted
 	downloadOpts := larkDownloadOpts{
@@ -941,28 +941,43 @@ func (n *Node) rememberLarkAlways(session, pattern string) {
 // most once a minute (it may change). An ordinary refresh outage keeps the last good config; an explicit invalidation or
 // transport replacement instead leaves deny-only metadata until pullAssistantLark commits a fresh response.
 func (n *Node) assistantLark(ctx context.Context) proto.AssistantLark {
+	cfg, _ := n.assistantLarkKnown(ctx)
+	return cfg
+}
+
+// assistantLarkKnown is assistantLark, and whether that configuration is one fetched from the manager and still
+// current: false for the empty one of a node that has fetched none yet and for one invalidated since. Both come from
+// the same read of the cache, so a check made on them holds for the configuration it uses.
+func (n *Node) assistantLarkKnown(ctx context.Context) (proto.AssistantLark, bool) {
 	n.observeAssistantLarkTransport()
 	n.mu.Lock()
 	cached, at := n.larkCfg, n.larkCfgAt
 	n.mu.Unlock()
 	if time.Since(at) < time.Minute || n.peer == nil {
-		return cached
+		return cached, !at.IsZero()
 	}
-	return n.pullAssistantLark(ctx)
+	return n.pullAssistantLarkKnown(ctx)
 }
 
 // pullAssistantLark commits a response only at the generation at which its call started. An invalidation during the
 // call permits one controlled retry; a later generation change or a failed retry returns the current deny-only cache.
 // Both attempts share one ten-second budget, so the retry cannot double the request latency bound.
 func (n *Node) pullAssistantLark(ctx context.Context) proto.AssistantLark {
+	cfg, _ := n.pullAssistantLarkKnown(ctx)
+	return cfg
+}
+
+// pullAssistantLarkKnown is pullAssistantLark and whether what it returns is a fetched, current configuration
+// (assistantLarkKnown).
+func (n *Node) pullAssistantLarkKnown(ctx context.Context) (proto.AssistantLark, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for attempt := 0; attempt < 2; attempt++ {
 		n.mu.Lock()
-		cached, gen := n.larkCfg, n.larkCfgGen
+		cached, gen, known := n.larkCfg, n.larkCfgGen, !n.larkCfgAt.IsZero()
 		n.mu.Unlock()
 		if n.peer == nil {
-			return cached
+			return cached, known
 		}
 		var cfg proto.AssistantLark
 		err := n.peer.Call(ctx, "assistant.lark", map[string]any{}, &cfg)
@@ -972,18 +987,18 @@ func (n *Node) pullAssistantLark(ctx context.Context) proto.AssistantLark {
 		}
 		n.mu.Lock()
 		if n.larkCfgGen != gen {
-			cached = n.larkCfg
+			cached, known = n.larkCfg, !n.larkCfgAt.IsZero()
 			n.mu.Unlock()
 			if attempt == 0 {
 				continue
 			}
-			return cached
+			return cached, known
 		}
 		if err != nil {
-			cached = n.larkCfg
+			cached, known = n.larkCfg, !n.larkCfgAt.IsZero()
 			n.mu.Unlock()
 			n.logger.Printf("assistant: Feishu gate config from hub: %v", err) // never the config itself
-			return cached
+			return cached, known
 		}
 		previous := n.larkCfg.WriteBoundary
 		changed := !previous.Equal(cfg.WriteBoundary) || n.larkCfgInvalid && !cfg.WriteBoundary.IsZero()
@@ -998,7 +1013,7 @@ func (n *Node) pullAssistantLark(ctx context.Context) proto.AssistantLark {
 		if changed {
 			go n.refreshRuntimeWriteProfiles(cfg.WriteBoundary, writeGeneration)
 		}
-		return cfg
+		return cfg, true
 	}
 	panic("unreachable")
 }

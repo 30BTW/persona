@@ -160,6 +160,7 @@ func (n *Node) takeAssistantLocked(id string) *assistantProc {
 	if p != nil && p.runner != nil {
 		p.runner.beginRetire()
 	}
+	n.writeLaunchKept = keptWriteLaunchPolicy(n.writeLaunchKept, p) // for its replacement while there is no policy to go by
 	delete(n.procs, id)
 	if p != nil && p.cx != nil && n.akeys[p.cx.key] == p {
 		delete(n.akeys, p.cx.key) // its key must not keep naming the conversation while it stops (localAssistantRoots)
