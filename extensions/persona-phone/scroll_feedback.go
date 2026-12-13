@@ -49,7 +49,8 @@ func inScrollArea(b []int, x, y int) bool {
 func (s *scrollAttempt) visibleRows(obs screenObserveResponse) []scrollRow {
 	var rows []scrollRow
 	for _, e := range obs.Elements {
-		if e.Secret || e.Scrollable || (s.area != nil && !inScrollArea(s.area, e.CenterX, e.CenterY)) {
+		if e.Secret || e.Scrollable || isSystemChromeElement(e, obs) ||
+			(s.area != nil && !inScrollArea(s.area, e.CenterX, e.CenterY)) {
 			continue
 		}
 		rows = append(rows, scrollRow{e.Role, e.Name, e.CenterX, e.CenterY})

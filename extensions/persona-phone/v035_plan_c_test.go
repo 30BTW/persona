@@ -402,7 +402,7 @@ func TestV035EmptyTreeDiagnosticsLockedAndBlackScreenshot(t *testing.T) {
 			return okCallResult(p, map[string]any{"ok": true}), nil
 		}
 		hub.onModel = func(_ context.Context, p wire.ModelCompleteParams) (wire.ModelCompleteResult, error) {
-			msg := p.Messages[len(p.Messages)-1].Content
+			msg := lastUserText(p.Messages)
 			if strings.Contains(msg, "Empty-screen diagnostic:") && strings.Contains(msg, "all-black") {
 				sawDiagInPrompt.Store(true)
 			}

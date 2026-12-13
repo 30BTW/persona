@@ -334,7 +334,7 @@ func TestV041SystemPromptForbidsPressHomeBeforeLaunchAppAndManifestVersion(t *te
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatalf("parse persona-extension.json: %v", err)
 	}
-	if manifest.ID != "persona-phone" || manifest.Version != "0.4.7" {
-		t.Fatalf("manifest = %+v, want persona-phone 0.4.7", manifest)
+	if manifest.ID != "persona-phone" || manifest.Version != "0.4.8" {
+		t.Fatalf("manifest = %+v, want persona-phone 0.4.8", manifest)
 	}
 }
