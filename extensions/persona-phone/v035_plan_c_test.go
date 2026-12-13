@@ -61,8 +61,8 @@ func TestV035AssistantHistoryPreservesSafeParamsAndRedactsSecrets(t *testing.T) 
 	}
 
 	hSafeInput := formatRedactedHistoryAction("input_text", map[string]any{"ref": "@e4", "text": "耳机"}, "输入搜索词", obs, scrub)
-	if !strings.Contains(hSafeInput, `"ref":"@e4"`) || !strings.Contains(hSafeInput, `"text":"耳机"`) {
-		t.Fatalf("non-secret input_text should retain ref and safe text, got: %s", hSafeInput)
+	if !strings.Contains(hSafeInput, `"ref":"@e4"`) || strings.Contains(hSafeInput, "耳机") {
+		t.Fatalf("non-secret input_text should retain only the ref, got: %s", hSafeInput)
 	}
 
 	// Secret password element or OTP-like digits MUST NEVER be recorded in history
