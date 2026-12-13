@@ -30,7 +30,7 @@
   "mcp_tools.assistant#agent_interrupt": 1295,
   "mcp_tools.assistant#agent_modes": 739,
   "mcp_tools.assistant#agent_read": 659,
-  "mcp_tools.assistant#agent_send": 3734,
+  "mcp_tools.assistant#agent_send": 3693,
   "mcp_tools.assistant#agent_start": 4669,
   "mcp_tools.assistant#agent_supervise": 957,
   "mcp_tools.assistant#agent_switch": 2235,
