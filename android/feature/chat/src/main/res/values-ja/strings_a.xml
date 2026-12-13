@@ -308,6 +308,8 @@
     <string name="chat_tasks_now_cut_plain">モデルサービスのエラーで中断しました</string>
     <string name="chat_tasks_now_failed">開始できませんでした：%1$s</string>
     <string name="chat_tasks_now_starting">エージェントを起動中</string>
+    <string name="chat_tasks_waiting_for_other_tasks">他のタスクの完了を待っています</string>
+    <string name="chat_tasks_waiting_for_named_tasks">%1$sの完了を待っています</string>
     <string name="chat_tasks_now_quiet">まだ動きはありません</string>
     <string name="chat_tasks_list_separator">、</string>
     <string name="chat_tasks_subagents">サブエージェント実行中：%1$s</string>

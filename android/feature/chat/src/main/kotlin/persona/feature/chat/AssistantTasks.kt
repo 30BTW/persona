@@ -94,6 +94,7 @@ import persona.core.domain.tasks.TaskState
 import persona.core.domain.tasks.indexPendingCards
 import persona.core.domain.tasks.isSupervisorHandling
 import persona.core.domain.tasks.ownerPendingCards
+import persona.core.domain.tasks.prerequisiteWait
 import persona.core.domain.tasks.receiptState
 import persona.core.domain.tasks.receiptTitle
 import persona.core.domain.lines.ApiErrorInfo
@@ -219,7 +220,7 @@ private fun FeedLine(item: FeedItem, host: AssistantTaskHost) {
             "plan" -> (item.ref?.let { plans[it] } ?: item.plan)?.let { PlanCard(it, host) }
             "task" -> todos.firstOrNull { it.id == item.ref }?.let { todo ->
                 val today = AssistantLines.time(item.at)?.atZone(ZoneId.systemDefault())?.toLocalDate() == LocalDate.now()
-                if (today) TaskCard(todo, host) else TaskLine(todo, host)
+                if (today) TaskCard(todo, host, todos) else TaskLine(todo, host)
             }
             "answered" -> AnsweredLine(item, title, todos.firstOrNull { it.id == item.ref }?.let { todo -> { openTask(host, todo) } })
             "receipt" -> ReceiptCard(item, host, todos)
@@ -549,7 +550,7 @@ internal fun PlanCard(given: TaskPlan, host: AssistantTaskHost) {
 // ── tasks ──
 
 @Composable
-private fun TaskCard(todo: Todo, host: AssistantTaskHost) {
+private fun TaskCard(todo: Todo, host: AssistantTaskHost, todos: List<Todo>) {
     val pendingCards = remember(host.pending) { indexPendingCards(host.pending) }
     val state = host.tasks.stateOf(todo, host.sessions, host.pending)
     val lead = host.tasks.lead(todo, host.sessions, host.pending)
@@ -561,6 +562,9 @@ private fun TaskCard(todo: Todo, host: AssistantTaskHost) {
     // what its agent's card asks while it waits for you (#3964)
     val card = if (state == TaskState.NeedsYou) todo.waitingCard(lead, host.cards) else null
     val asks = remember(card) { card?.askLine() }
+    val prerequisiteWait = if (state == TaskState.NotStarted && todo.agents.isEmpty()) {
+        todo.prerequisiteWait(remember(todos) { todos.associateBy { it.id } })
+    } else null
     val now = when {
         state == TaskState.NeedsYou -> asks?.text() ?: stringResource(R.string.chat_tasks_now_needs_you)
         cut != null -> if (cut.plain) cut.reason.text() else stringResource(R.string.chat_tasks_now_cut, cut.reason)
@@ -569,6 +573,7 @@ private fun TaskCard(todo: Todo, host: AssistantTaskHost) {
         progress != null -> progress.text
         todo.agents.any { !it.startError.isNullOrBlank() } ->
             stringResource(R.string.chat_tasks_now_failed, todo.agents.first { !it.startError.isNullOrBlank() }.startError.orEmpty())
+        prerequisiteWait != null -> prerequisiteWait.displayText()
         state == TaskState.NotStarted -> stringResource(R.string.chat_tasks_now_starting)
         else -> stringResource(R.string.chat_tasks_now_quiet)
     }
@@ -617,7 +622,7 @@ private fun TaskCard(todo: Todo, host: AssistantTaskHost) {
                 val orphaned = todo.orphanedLine.takeIf { state != TaskState.NeedsYou }
                 if (orphaned != null) Text(orphaned.text(), Modifier.weight(1f, fill = false).testTag("task-orphaned-${todo.id}"), style = PersonaTheme.type.caption,
                     color = PersonaTheme.palette.cautionText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                else Text(state.label.text(), style = PersonaTheme.type.caption, color = PersonaTheme.palette.status(state.status()).text, maxLines = 1)
+                else if (prerequisiteWait == null) Text(state.label.text(), style = PersonaTheme.type.caption, color = PersonaTheme.palette.status(state.status()).text, maxLines = 1)
                 ReviewTag(todo, Modifier.weight(1f, fill = false))
                 AutoReviewRunningBadge(todo)
                 Spacer(Modifier.weight(1f))

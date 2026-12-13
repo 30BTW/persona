@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,8 @@ import persona.core.contracts.PlanTask
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.TaskPlan
+import persona.core.contracts.TaskPrerequisite
+import persona.core.contracts.generated.TodoID
 import persona.core.contracts.TaskResolvedLaunch
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
@@ -42,6 +45,7 @@ import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
 import persona.core.domain.lines.ChatLine
+import persona.core.domain.tasks.AssistantExtra
 import persona.core.domain.tasks.AssistantTaskCards
 import persona.core.domain.tasks.DispatchHint
 import persona.core.domain.tasks.TasksStore
@@ -130,6 +134,43 @@ class HandoffCardsUiTest {
         rule.onAllNodesWithText("NEW").assertCountEquals(2)
         rule.onNodeWithText("RESUMED").assertIsDisplayed()
         rule.onNodeWithText("ALREADY ACTIVE").assertDoesNotExist()
+    }
+
+    @Test fun waitingOnPrerequisitesAppearsOnBothCardsAndClearsWhenTheyFinish() {
+        val at = Instant.now().toString()
+        val blocker = TaskPrerequisite(TodoID("draft"), "Draft the notes", done = false)
+        val review = Todo("review", "Review the notes", origin = "main", planId = "plan",
+            prerequisites = listOf(blocker))
+        val plan = TaskPlan("plan", "main",
+            listOf(PlanTask(review.title, todoId = review.id, prerequisites = listOf(blocker))), "started", at)
+        val planItem = FeedItem("plan-feed", "main", at, "plan", plan.id)
+        val taskItem = FeedItem("task-feed", "main", at, "task", review.id)
+        val dispatch = hint(AssistantTaskCards.lines(emptyList(), listOf(planItem, taskItem), mapOf(plan.id to plan), listOf(review)))
+        val api = Api()
+        val store = TasksStore(api, Connection(), CoroutineScope(Dispatchers.Unconfined))
+        val host = AssistantTaskHost(store, "main", emptyList(), { it }, {}, { throw it }, {})
+        store.reloadTodos()
+        rule.setContent {
+            PersonaTheme {
+                Column {
+                    DispatchHandoffCards(dispatch, host)
+                    AssistantExtraLine(AssistantExtra.Feed(taskItem), host)
+                }
+            }
+        }
+        val waitText = "Waiting for Draft the notes"
+        rule.onNodeWithText(waitText).assertIsDisplayed()
+        rule.onNodeWithText("Starting the agent").assertDoesNotExist()
+
+        api.rows = listOf(review)
+        api.gate.complete(Unit)
+        rule.onAllNodesWithText(waitText).assertCountEquals(2)
+        rule.onNodeWithText("Starting the agent").assertDoesNotExist()
+
+        api.rows = listOf(review.copy(prerequisites = listOf(blocker.copy(done = true))))
+        store.reloadTodos()
+        rule.onAllNodesWithText("Starting the agent").onFirst().assertIsDisplayed()
+        rule.onNodeWithText(waitText).assertDoesNotExist()
     }
 
     @Test fun anUnknownRoleWithoutACatalogRendersOneHandleMention() {

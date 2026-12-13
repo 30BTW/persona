@@ -326,6 +326,8 @@
     <string name="chat_tasks_now_cut_plain">Model service error, interrupted</string>
     <string name="chat_tasks_now_failed">Didn\'t start: %1$s</string>
     <string name="chat_tasks_now_starting">Starting the agent</string>
+    <string name="chat_tasks_waiting_for_other_tasks">Waiting for other tasks</string>
+    <string name="chat_tasks_waiting_for_named_tasks">Waiting for %1$s</string>
     <string name="chat_tasks_now_quiet">Nothing yet</string>
     <string name="chat_tasks_list_separator">", "</string>
     <string name="chat_tasks_subagents">Subagents running: %1$s</string>

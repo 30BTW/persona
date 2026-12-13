@@ -308,6 +308,8 @@
     <string name="chat_tasks_now_cut_plain">模型服务出错，中断了</string>
     <string name="chat_tasks_now_failed">没开起来：%1$s</string>
     <string name="chat_tasks_now_starting">正在开 Agent</string>
+    <string name="chat_tasks_waiting_for_other_tasks">等待其他任务完成</string>
+    <string name="chat_tasks_waiting_for_named_tasks">等待%1$s完成</string>
     <string name="chat_tasks_now_quiet">还没有动静</string>
     <string name="chat_tasks_list_separator">、</string>
     <string name="chat_tasks_subagents">子 Agent 在跑：%1$s</string>

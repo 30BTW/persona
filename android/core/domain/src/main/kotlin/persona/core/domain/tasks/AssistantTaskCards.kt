@@ -40,6 +40,7 @@ data class DispatchedTask(
     val binding: HandoffBinding? = null,
     /** Hub to-do write water mark from the plan task or live task item. */
     val todoWriteSeq: Long? = null,
+    val prerequisiteWait: PrerequisiteWait? = null,
 )
 
 /** The hand-off cards under a reply that dispatched work: the tasks, in plan order. Each card opens its Agent. */
@@ -243,6 +244,7 @@ object AssistantTaskCards {
                     placementWait = planned?.placementWait,
                     binding = planned?.handoffBinding() ?: standalone?.handoffBinding(),
                     todoWriteSeq = planned?.todoWriteSeq ?: standalone?.todoWriteSeq,
+                    prerequisiteWait = planned?.prerequisites?.prerequisiteWait(),
                 )
             })
         }

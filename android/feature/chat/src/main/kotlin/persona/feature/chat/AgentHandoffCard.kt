@@ -54,6 +54,7 @@ import persona.core.domain.tasks.DispatchHint
 import persona.core.domain.tasks.HandoffWake
 import persona.core.domain.tasks.HandoffTodoSync
 import persona.core.domain.tasks.PlannedHandoff
+import persona.core.domain.tasks.PrerequisiteWait
 import persona.core.domain.tasks.StartCause
 import persona.core.domain.tasks.StartFailurePlain
 import persona.core.domain.tasks.feedWake
@@ -68,6 +69,7 @@ import persona.core.domain.tasks.taskHandoffs
 internal fun DispatchHandoffCards(hint: DispatchHint, host: AssistantTaskHost) {
     val todos by host.tasks.todos.collectAsStateWithLifecycle()
     val plans by host.tasks.plans.collectAsStateWithLifecycle()
+    val todosById = remember(todos) { todos.associateBy { it.id } }
     val ready by host.tasks.todosReady.collectAsStateWithLifecycle()
     val history by host.tasks.todoHistory.collectAsStateWithLifecycle()
     val writeSeq by host.tasks.todoWriteSeq.collectAsStateWithLifecycle()
@@ -80,7 +82,7 @@ internal fun DispatchHandoffCards(hint: DispatchHint, host: AssistantTaskHost) {
     }
     val handoffs = key(legacyVersion) {
         hint.tasks.flatMap { task ->
-            val todo = task.todoId?.let { id -> todos.firstOrNull { it.id == id } }
+            val todo = task.todoId?.let(todosById::get)
             taskHandoffs(
                 todo,
                 PlannedHandoff(
@@ -91,6 +93,7 @@ internal fun DispatchHandoffCards(hint: DispatchHint, host: AssistantTaskHost) {
                     todoWriteSeq = task.todoWriteSeq,
                     placementWait = task.placementWait,
                     binding = task.binding,
+                    prerequisiteWait = task.prerequisiteWait,
                 ),
                 feedWake(task.wake),
                 plans,
@@ -103,6 +106,7 @@ internal fun DispatchHandoffCards(hint: DispatchHint, host: AssistantTaskHost) {
                     legacyRefetchDone = task.todoId != null && task.todoId in legacyConfirmed,
                     legacyElapsedMs = task.todoId?.let { host.tasks.missingElapsedMs(it) } ?: 0L,
                 ),
+                todosById = todosById,
             )
         }
     }
@@ -279,15 +283,22 @@ private fun HandoffMeta(handoff: AgentHandoff, session: Session?, agent: Boolean
     }
     val failure = handoff.failure
     val placementWait = handoff.placementWait
+    val prerequisiteWait = handoff.prerequisiteWait
     val (words, color) = when {
         failure != null -> startFailureCardLine(failure) to palette.danger.text
         handoff.ended && handoff.todoId != null -> stringResource(R.string.chat_handoff_closed) to palette.ink3
         handoff.ended -> stringResource(R.string.chat_handoff_gone) to palette.ink3
         placementWait != null -> placementWait to palette.ink2
+        prerequisiteWait != null -> prerequisiteWait.displayText() to palette.ink2
         else -> stringResource(R.string.chat_tasks_now_starting) to palette.ink3
     }
     Text(words, style = PersonaTheme.type.caption, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
+
+@Composable
+internal fun PrerequisiteWait.displayText(): String =
+    if (titles.isEmpty()) stringResource(R.string.chat_tasks_waiting_for_other_tasks)
+    else stringResource(R.string.chat_tasks_waiting_for_named_tasks, titles.joinToString(stringResource(R.string.chat_tasks_list_separator)))
 
 @Composable
 private fun lastActive(at: Instant, now: Instant): String {

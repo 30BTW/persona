@@ -284,6 +284,23 @@ class TasksContractTest {
     }
 
     /** #3822: the owner's verbatim request, its provenance, and both the original and currently effective scope survive. */
+    @Test fun taskPrerequisitesDecodeOnPlansAndTodosWithoutBeingSentBackInPlanEdits() {
+        val wire = """{"id":"review","title":"Review copy","prerequisites":[
+            {"todo_id":"draft","title":"Draft copy","done":false},
+            {"todo_id":"notes","done":true}
+        ]}"""
+        val task = JsonCodec.decodeFromString(PlanTask.serializer(), wire)
+        val todo = JsonCodec.decodeFromString(Todo.serializer(), wire)
+        assertEquals(task.prerequisites, todo.prerequisites)
+        val prerequisites = checkNotNull(todo.prerequisites)
+        assertEquals("draft", prerequisites.first().todoId.raw)
+        assertEquals("Draft copy", prerequisites.first().title)
+        assertEquals(listOf(false, true), prerequisites.map { it.done })
+        val edited = JsonCodec.encodeToJsonElement(PlanTask.serializer(), task.copy(title = "Review final copy")).jsonObject
+        assertNull(edited["prerequisites"])
+        assertNull(JsonCodec.decodeFromString(Todo.serializer(), """{"id":"old"}""").prerequisites)
+    }
+
     @Test fun ownerPlanTaskBriefDecodesThroughServerEvent() {
         val brief = decodePlanWithBrief(ownerBriefWire).tasks.single().brief ?: error("owner brief missing")
         val request = brief.request ?: error("owner request missing")

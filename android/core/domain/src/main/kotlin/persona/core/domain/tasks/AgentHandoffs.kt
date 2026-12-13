@@ -1,6 +1,8 @@
 package persona.core.domain.tasks
 
 import persona.core.contracts.TaskPlan
+import persona.core.contracts.TaskPrerequisite
+import persona.core.contracts.generated.TodoWaitKind
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 
@@ -38,6 +40,7 @@ data class AgentHandoff(
     /** A plan/feed named this missing to-do; the chat asks for an immediate list read while it is absent. */
     val missingTodoId: String? = null,
     val todoWriteSeq: Long? = null,
+    val prerequisiteWait: PrerequisiteWait? = null,
 )
 
 /** The list facts used before a missing to-do may be called deleted. */
@@ -108,7 +111,24 @@ data class PlannedHandoff(
     val todoWriteSeq: Long? = null,
     val placementWait: String? = null,
     val binding: HandoffBinding? = null,
+    val prerequisiteWait: PrerequisiteWait? = null,
 )
+
+data class PrerequisiteWait(val titles: List<String>)
+
+internal fun List<TaskPrerequisite>.prerequisiteWait(): PrerequisiteWait? {
+    val open = filterNot { it.done }
+    if (open.isEmpty()) return null
+    return PrerequisiteWait(open.mapNotNull { it.title.trim().takeIf(String::isNotEmpty) }.distinct())
+}
+
+fun Todo.prerequisiteWait(todosById: Map<String, Todo>): PrerequisiteWait? {
+    if (isDone || isCancelled) return null
+    prerequisites?.let { return it.prerequisiteWait() }
+    if (wait?.kind?.let { it != TodoWaitKind.TodoHandoff } == true) return null
+    if (unmetPrerequisiteIds(this, todosById).isEmpty()) return null
+    return PrerequisiteWait(unmetPrerequisiteTitles(this, todosById))
+}
 
 /** How long after a task's first Agent another counts as handed off with it. */
 const val SAME_HANDOFF_MS = 120_000L
@@ -146,6 +166,7 @@ fun taskHandoffs(
     loaded: Boolean = true,
     hasOlderTodos: Boolean = false,
     sync: HandoffTodoSync = HandoffTodoSync(loaded),
+    todosById: Map<String, Todo> = emptyMap(),
 ): List<AgentHandoff> {
     val started = todo?.agents.orEmpty().filter { it.startError.isNullOrBlank() && it.sessionId.isNotBlank() }
     val shown = agentsOfThisHandoff(started)
@@ -184,6 +205,9 @@ fun taskHandoffs(
             binding = planned?.binding,
             missingTodoId = if (todo == null) planned?.todoId else null,
             todoWriteSeq = planned?.todoWriteSeq,
+            prerequisiteWait = if (failure != null || ended) null else {
+                if (todo == null) planned?.prerequisiteWait else todo.prerequisiteWait(todosById)
+            },
         ),
     )
 }

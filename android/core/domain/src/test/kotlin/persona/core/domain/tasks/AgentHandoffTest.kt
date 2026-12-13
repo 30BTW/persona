@@ -109,6 +109,26 @@ class AgentHandoffTest {
         assertEquals("task", cards.single().todoId)
     }
 
+    @Test fun theCurrentTodoCanClearAPlanPrerequisiteWait() {
+        val planned = PlannedHandoff("plan/0", "Send report", todoId = "task",
+            prerequisiteWait = PrerequisiteWait(listOf("Write report")))
+        val pending = taskHandoffs(null, planned, HandoffWake.Created, emptyMap(), loaded = false).single()
+        assertEquals(listOf("Write report"), pending.prerequisiteWait?.titles)
+
+        val current = todo().copy(prerequisites = emptyList())
+        val cleared = taskHandoffs(current, planned, HandoffWake.Created, emptyMap()).single()
+        assertNull(cleared.prerequisiteWait)
+    }
+
+    @Test fun olderHubsUseLoadedOpenPrerequisitesAndKeepUnknownBlockersUnnamed() {
+        val oldTask = todo().copy(after = listOf("open", "complete"), prerequisiteBlockers = listOf("unloaded"))
+        val open = todo("open", "Write report")
+        val complete = todo("complete", "Read notes", doneAt = at)
+        assertEquals(listOf("Write report"), oldTask.prerequisiteWait(mapOf(open.id to open, complete.id to complete))?.titles)
+        assertEquals(emptyList<String>(), oldTask.prerequisiteWait(mapOf(complete.id to complete))?.titles)
+        assertNull(oldTask.copy(prerequisiteBlockers = null).prerequisiteWait(mapOf(open.id to open.copy(doneAt = at))))
+    }
+
     @Test fun aShortIdKeepsALongOneToCindyShape() {
         assertEquals("0f3c2a91…7ed0", shortSessionId("0f3c2a91-5d7e-4b8a-9c11-2e4f6a8b7ed0"))
         assertEquals("short-id", shortSessionId("short-id"))

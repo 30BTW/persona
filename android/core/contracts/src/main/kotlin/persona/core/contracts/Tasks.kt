@@ -22,6 +22,7 @@ import persona.core.contracts.generated.TodoBoardProjection
 import persona.core.contracts.generated.TodoChildSummary
 import persona.core.contracts.generated.TodoClosedCursor
 import persona.core.contracts.generated.TodoSharedBlocker
+import persona.core.contracts.generated.TodoID
 import persona.core.contracts.generated.TodoSummary
 import persona.core.contracts.generated.TodoWait
 
@@ -60,11 +61,19 @@ data class PlanTask(
     val resolved: TaskResolvedLaunch? = null,
     /** Candidate chosen by hubs that publish dispatch metadata. */
     val dispatch: TaskDispatch? = null,
+    val prerequisites: List<TaskPrerequisite>? = null,
 ) {
     val placementWait get() = queue?.takeIf { it.key == "pending_placement" }?.reason?.takeIf(String::isNotBlank)
     /** The directory's last part: how the user names a project. */
     val project get() = compactFolderName(cwd)
 }
+
+@Serializable
+data class TaskPrerequisite(
+    @SerialName("todo_id") val todoId: TodoID,
+    val title: String = "",
+    val done: Boolean,
+)
 
 @Serializable
 data class TaskStartQueue(val key: String? = null, val reason: String = "")
@@ -330,6 +339,7 @@ data class Todo(
     @SerialName("parent_title") val parentTitle: String? = null,
     /** Server-computed direct child summary under `todos_v2` (`child_summary` on GET /api/v1/todos); null on older hubs. */
     @SerialName("child_summary") val childSummary: TodoChildSummary? = null,
+    val prerequisites: List<TaskPrerequisite>? = null,
 ) {
     val isDone: Boolean get() = doneAt != null
     /** Closed by cancellation, including the legacy supervision-only representation; never counted as completed (#5732). */
@@ -753,7 +763,7 @@ data class AssistantSurfaceStreamEvent(
 
 object PlanTaskSerializer : WireSerializer<PlanTask>(PlanTask.generatedSerializer()) {
     override fun serialize(encoder: Encoder, value: PlanTask) =
-        super.serialize(encoder, value.copy(brief = null, queue = null, resolved = null, dispatch = null, todoWriteSeq = null))
+        super.serialize(encoder, value.copy(brief = null, queue = null, resolved = null, dispatch = null, todoWriteSeq = null, prerequisites = null))
 }
 object TaskPlanSerializer : WireSerializer<TaskPlan>(TaskPlan.generatedSerializer())
 object FeedItemSerializer : WireSerializer<FeedItem>(FeedItem.generatedSerializer())
