@@ -187,6 +187,35 @@
     <string name="agents_tasks_kernel_due_on">Due %1$s</string>
     <string name="agents_tasks_kernel_set_due_date">Set due date</string>
     <string name="agents_tasks_kernel_clear_due">Clear date</string>
+    <string name="agents_tasks_kernel_due_date_label">Due date</string>
+    <string name="agents_tasks_kernel_due_time_label">Due time</string>
+    <string name="agents_tasks_kernel_due_quick_today">Today</string>
+    <string name="agents_tasks_kernel_due_quick_tomorrow">Tomorrow</string>
+    <string name="agents_tasks_kernel_due_quick_next_week">Next week</string>
+    <string name="agents_tasks_kernel_due_pick_date">Pick date</string>
+    <string name="agents_tasks_kernel_due_pick_time">Pick time</string>
+    <string name="agents_tasks_kernel_due_pick_time_title">Due time</string>
+    <string name="agents_tasks_kernel_due_clear_time">All day</string>
+    <string name="agents_tasks_kernel_due_summary_all_day">%1$s · All day</string>
+
+    <string name="agents_tasks_kernel_remind_label">Reminder</string>
+    <string name="agents_tasks_kernel_clear_reminder">Clear</string>
+    <string name="agents_tasks_kernel_remind_before_30m">30 min before</string>
+    <string name="agents_tasks_kernel_remind_before_1h">1 hr before</string>
+    <string name="agents_tasks_kernel_remind_in_1h">In 1 hour</string>
+    <string name="agents_tasks_kernel_remind_tomorrow_morning">Tomorrow 09:00</string>
+    <string name="agents_tasks_kernel_remind_custom">Custom</string>
+    <string name="agents_tasks_kernel_remind_pick_time_title">Reminder time</string>
+    <string name="agents_tasks_kernel_reminder_tag">Reminder %1$s</string>
+    <string name="agents_tasks_kernel_reminded_tag">Reminded</string>
+
+    <string name="agents_tasks_kernel_someday_sheet_title">Move to Someday</string>
+    <string name="agents_tasks_kernel_someday_no_date">No return date</string>
+    <string name="agents_tasks_kernel_someday_no_date_hint">Stays in Someday until you bring it back</string>
+    <string name="agents_tasks_kernel_someday_until_heading">Or return automatically on</string>
+    <string name="agents_tasks_kernel_someday_next_month">Next month</string>
+    <string name="agents_tasks_kernel_someday_pick_date">Pick a date…</string>
+    <string name="agents_tasks_kernel_someday_until_tag">Until %1$s</string>
 
     <string name="agents_tasks_kernel_priority_label">Priority</string>
     <string name="agents_tasks_kernel_priority_normal">Normal</string>

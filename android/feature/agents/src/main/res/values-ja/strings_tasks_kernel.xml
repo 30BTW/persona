@@ -187,6 +187,35 @@
     <string name="agents_tasks_kernel_due_on">期限 %1$s</string>
     <string name="agents_tasks_kernel_set_due_date">期限を設定</string>
     <string name="agents_tasks_kernel_clear_due">期限をクリア</string>
+    <string name="agents_tasks_kernel_due_date_label">期限日</string>
+    <string name="agents_tasks_kernel_due_time_label">期限時刻</string>
+    <string name="agents_tasks_kernel_due_quick_today">今日</string>
+    <string name="agents_tasks_kernel_due_quick_tomorrow">明日</string>
+    <string name="agents_tasks_kernel_due_quick_next_week">来週</string>
+    <string name="agents_tasks_kernel_due_pick_date">日付を選択</string>
+    <string name="agents_tasks_kernel_due_pick_time">時刻を選択</string>
+    <string name="agents_tasks_kernel_due_pick_time_title">期限時刻</string>
+    <string name="agents_tasks_kernel_due_clear_time">終日</string>
+    <string name="agents_tasks_kernel_due_summary_all_day">%1$s・終日</string>
+
+    <string name="agents_tasks_kernel_remind_label">リマインダー</string>
+    <string name="agents_tasks_kernel_clear_reminder">クリア</string>
+    <string name="agents_tasks_kernel_remind_before_30m">30分前</string>
+    <string name="agents_tasks_kernel_remind_before_1h">1時間前</string>
+    <string name="agents_tasks_kernel_remind_in_1h">1時間後</string>
+    <string name="agents_tasks_kernel_remind_tomorrow_morning">明日 09:00</string>
+    <string name="agents_tasks_kernel_remind_custom">カスタム</string>
+    <string name="agents_tasks_kernel_remind_pick_time_title">リマインド時刻</string>
+    <string name="agents_tasks_kernel_reminder_tag">通知 %1$s</string>
+    <string name="agents_tasks_kernel_reminded_tag">通知済み</string>
+
+    <string name="agents_tasks_kernel_someday_sheet_title">いつかやるへ移動</string>
+    <string name="agents_tasks_kernel_someday_no_date">日付なし</string>
+    <string name="agents_tasks_kernel_someday_no_date_hint">自分で戻すまで「いつかやる」に残ります</string>
+    <string name="agents_tasks_kernel_someday_until_heading">または指定日に自動で戻す</string>
+    <string name="agents_tasks_kernel_someday_next_month">来月</string>
+    <string name="agents_tasks_kernel_someday_pick_date">日付を選ぶ…</string>
+    <string name="agents_tasks_kernel_someday_until_tag">%1$s まで</string>
 
     <string name="agents_tasks_kernel_priority_label">優先度</string>
     <string name="agents_tasks_kernel_priority_normal">通常</string>

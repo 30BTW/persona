@@ -215,6 +215,49 @@ class HttpTasksKernelTest {
         wire.request("DELETE", item)
     }
 
+    @Test fun personalTodosEncodeDueAtRemindAtClearAndSomedayUntil() = withHub { wire, connection, _ ->
+        val api = HttpPersonalTodosApi(connection)
+        wire.reply(personalReply, status = 201)
+        api.create(
+            manager,
+            PersonalTodoCreate(
+                title = "Renew passport",
+                plan = PersonalTodoPlan(
+                    dueAt = FieldUpdate.Set("2026-12-15T10:30:00Z"),
+                    remindAt = FieldUpdate.Set("2026-12-15T09:30:00Z"),
+                ),
+            ),
+        )
+        val create = wire.request("POST", items).json()
+        assertEquals(JsonPrimitive("2026-12-15T10:30:00Z"), create["due_at"])
+        assertEquals(JsonPrimitive("2026-12-15T09:30:00Z"), create["remind_at"])
+        assertFalse("due_date" in create)
+
+        wire.reply(personalReply)
+        api.patch(
+            manager,
+            itemId,
+            PersonalTodoPatch(
+                plan = PersonalTodoPlan(
+                    dueDate = FieldUpdate.Set("2026-12-16"),
+                    remindAt = FieldUpdate.Clear,
+                ),
+            ),
+        )
+        val toAllDay = wire.request("PATCH", item).json()
+        assertEquals(JsonPrimitive("2026-12-16"), toAllDay["due_date"])
+        assertFalse("due_at" in toAllDay)
+        assertEquals(JsonNull, toAllDay["remind_at"])
+
+        wire.reply(personalReply)
+        api.markSomeday(manager, itemId, until = null)
+        assertFalse("until" in wire.request("PUT", "$item/someday").json())
+
+        wire.reply(personalReply)
+        api.markSomeday(manager, itemId, until = "2026-12-20T00:00:00Z")
+        assertEquals(JsonPrimitive("2026-12-20T00:00:00Z"), wire.request("PUT", "$item/someday").json()["until"])
+    }
+
     @Test fun moduleSwitchKeepsSavedAndRunningStateSeparate() = withHub { wire, connection, _ ->
         val api = HttpAssistantModulesApi(connection)
         val path = "/api/v1/assistant/modules"

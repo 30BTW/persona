@@ -77,6 +77,7 @@ fun PersonalTodoDetailScreen(
     val busy by controller.busy.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     var editOpen by remember { mutableStateOf(false) }
+    var somedayOpen by remember { mutableStateOf(false) }
     var handoffOpen by remember { mutableStateOf(false) }
     var deleteOpen by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -130,8 +131,11 @@ fun PersonalTodoDetailScreen(
                         onDismiss = { menuOpen = false },
                         onEdit = { editOpen = true },
                         onToggleSomeday = {
-                            val next = !TasksKernelFormat.isPersonalSomeday(item)
-                            runAction(savedToast) { controller.setSomeday(todoId, next) }
+                            if (TasksKernelFormat.isPersonalSomeday(item)) {
+                                runAction(savedToast) { controller.setSomeday(todoId, false) }
+                            } else {
+                                somedayOpen = true
+                            }
                         },
                         onRestore = { runAction(savedToast) { controller.restore(todoId) } },
                         onDelegate = {
@@ -225,6 +229,17 @@ fun PersonalTodoDetailScreen(
             },
         )
     }
+    if (somedayOpen && item != null) {
+        PersonalTodoSomedaySheet(
+            item = item,
+            controller = controller,
+            onDismiss = { somedayOpen = false },
+            onSaved = {
+                somedayOpen = false
+                feedback?.notice(savedToast, FeedbackStyle.Success)
+            },
+        )
+    }
     if (handoffOpen && item != null) {
         PersonalTodoHandoffSheet(
             item = item,
@@ -302,6 +317,35 @@ private fun PersonalTodoDetailHeaderCard(
                     )
                 }
                 if (!dueBadge.isNullOrBlank()) JTag(text = dueBadge)
+                if (!isDone && !item.remindAt.isNullOrBlank()) {
+                    if (item.remindedAt.isNullOrBlank()) {
+                        JTag(
+                            text = stringResource(
+                                R.string.agents_tasks_kernel_reminder_tag,
+                                TasksKernelFormat.formatTimestamp(item.remindAt),
+                            ),
+                            status = Status.Waiting,
+                            modifier = Modifier.testTag("personal-detail-reminder-tag"),
+                        )
+                    } else {
+                        JTag(
+                            text = stringResource(R.string.agents_tasks_kernel_reminded_tag),
+                            modifier = Modifier.testTag("personal-detail-reminded-tag"),
+                        )
+                    }
+                }
+                if (isSomeday && !PersonalTodoSchedule.isSomedayNoDate(item.somedayUntil)) {
+                    JTag(
+                        text = stringResource(
+                            R.string.agents_tasks_kernel_someday_until_tag,
+                            PersonalTodoSchedule.formatSomedayUntil(
+                                item.somedayUntil,
+                                stringResource(R.string.agents_tasks_kernel_someday_no_date),
+                            ),
+                        ),
+                        modifier = Modifier.testTag("personal-detail-someday-tag"),
+                    )
+                }
                 item.section?.takeIf(String::isNotBlank)?.let { JTag(text = it) }
                 if (item.scheduleOnly) JTag(text = stringResource(R.string.agents_tasks_kernel_schedule_only_tag))
             }
@@ -484,7 +528,7 @@ private fun LazyListScope.personalTodoDetailSections(
             add(R.string.agents_tasks_kernel_meta_reminder to TasksKernelFormat.formatTimestamp(it))
         }
         item.somedayUntil?.takeIf(String::isNotBlank)?.let {
-            add(R.string.agents_tasks_kernel_meta_someday to TasksKernelFormat.formatTimestamp(it))
+            add(R.string.agents_tasks_kernel_meta_someday to it)
         }
         add(R.string.agents_tasks_kernel_meta_created to TasksKernelFormat.formatTimestamp(item.createdAt))
         add(R.string.agents_tasks_kernel_meta_updated to TasksKernelFormat.formatTimestamp(item.updatedAt))
@@ -492,10 +536,18 @@ private fun LazyListScope.personalTodoDetailSections(
     item(key = "personal-detail-meta-header") {
         JSectionHeader(stringResource(R.string.agents_tasks_kernel_meta_title))
     }
-    facts.forEachIndexed { idx, (labelRes, value) ->
+    facts.forEachIndexed { idx, (labelRes, rawValue) ->
         item(key = "personal-detail-meta-$idx") {
             JGroupItem(GroupPosition.of(idx, facts.size)) {
-                JRow(title = stringResource(labelRes), value = value)
+                val displayValue = if (labelRes == R.string.agents_tasks_kernel_meta_someday) {
+                    PersonalTodoSchedule.formatSomedayUntil(
+                        rawValue,
+                        stringResource(R.string.agents_tasks_kernel_someday_no_date),
+                    )
+                } else {
+                    rawValue
+                }
+                JRow(title = stringResource(labelRes), value = displayValue)
             }
         }
     }

@@ -97,6 +97,7 @@ fun PersonalTodosScreen(
     var editorItem by remember { mutableStateOf<PersonalTodoItem?>(null) }
     var editorInitialDue by remember { mutableStateOf<LocalDate?>(null) }
     var sheetItem by remember { mutableStateOf<PersonalTodoItem?>(null) }
+    var somedayItem by remember { mutableStateOf<PersonalTodoItem?>(null) }
     var handoffItem by remember { mutableStateOf<PersonalTodoItem?>(null) }
     var deleteItem by remember { mutableStateOf<PersonalTodoItem?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -280,8 +281,11 @@ fun PersonalTodosScreen(
                 editorOpen = true
             },
             onToggleSomeday = {
-                val next = !TasksKernelFormat.isPersonalSomeday(item)
-                runAction(savedToast) { controller.setSomeday(item.id, next) }
+                if (TasksKernelFormat.isPersonalSomeday(item)) {
+                    runAction(savedToast) { controller.setSomeday(item.id, false) }
+                } else {
+                    somedayItem = item
+                }
             },
             onRestore = { runAction(savedToast) { controller.restore(item.id) } },
             onDelegate = {
@@ -307,6 +311,20 @@ fun PersonalTodosScreen(
             onDismiss = { editorOpen = false },
             onSaved = {
                 editorOpen = false
+                feedback?.notice(savedToast, FeedbackStyle.Success)
+                if (viewMode == PersonalTodosViewMode.Calendar) {
+                    scope.launch { controller.loadCalendar(calendarMode, calendarAnchor, calendarShowDone) }
+                }
+            },
+        )
+    }
+    somedayItem?.let { item ->
+        PersonalTodoSomedaySheet(
+            item = item,
+            controller = controller,
+            onDismiss = { somedayItem = null },
+            onSaved = {
+                somedayItem = null
                 feedback?.notice(savedToast, FeedbackStyle.Success)
                 if (viewMode == PersonalTodosViewMode.Calendar) {
                     scope.launch { controller.loadCalendar(calendarMode, calendarAnchor, calendarShowDone) }

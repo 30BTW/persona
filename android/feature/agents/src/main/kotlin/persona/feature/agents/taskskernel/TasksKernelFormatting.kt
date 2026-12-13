@@ -16,6 +16,7 @@ import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TaskSummary
 import persona.core.contracts.generated.TaskWaitKind
 import persona.core.contracts.generated.TodoBoardDueKey
+import persona.core.contracts.parseTime
 import persona.core.designsystem.Status
 import persona.core.designsystem.UiText
 import persona.core.designsystem.icons.PersonaIcons
@@ -349,7 +350,7 @@ object TasksKernelFormat {
     /** Short display text for an ISO-8601 timestamp in the local zone. */
     fun formatTimestamp(raw: String?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         if (raw.isNullOrBlank()) return ""
-        val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+        val instant = parseTime(raw) ?: runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
         val dt = instant.atZone(zone)
         return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale).format(dt)
     }
