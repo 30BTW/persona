@@ -2,6 +2,8 @@
 // skill, #1300): a document or a deck from Markdown, a workbook from JSON or CSV, and reads any of them back for a
 // look at what is in it (check). It writes the smallest Office Open XML the three need, itself: no Office, Python or
 // Node on the machine, and no library whose license Persona could not ship.
+//
+//persona:layer application
 package office
 
 import (

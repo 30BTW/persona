@@ -3,7 +3,7 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/modules/office/office"
+	"github.com/nwverse/persona/server/extensions/office"
 	"github.com/nwverse/persona/server/internal/nodecmd/commandport"
 )
 

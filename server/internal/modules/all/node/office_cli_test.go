@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/nodecmd"
 	"github.com/nwverse/persona/server/internal/nodecmd/commandport"
@@ -32,10 +33,12 @@ func TestOfficeCLI(t *testing.T) {
 		t.Fatal("missing Office usage")
 	}
 	dir := t.TempDir()
-	run := func(code int, args ...string) string {
+	standalone := buildOfficeSkill(t)
+	invoke := func(code int, binary string, args ...string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestOfficeCLI$", "--", "office"}, args...)...)
+		cmd := exec.CommandContext(t.Context(), binary, args...)
 		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0")
 		cmd.Stdin = strings.NewReader("not an input file")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -47,6 +50,21 @@ func TestOfficeCLI(t *testing.T) {
 			return stderr.String()
 		}
 		return stdout.String()
+	}
+	run := func(code int, args ...string) string {
+		t.Helper()
+		for attempt := 0; ; attempt++ {
+			started := time.Now().Unix()
+			builtin := invoke(code, os.Args[0], append([]string{"-test.run=^TestOfficeCLI$", "--", "office"}, args...)...)
+			program := invoke(code, standalone, args...)
+			if builtin == program {
+				return builtin
+			}
+			zipTimestampChanged := code == 0 && args[0] != "check" && started != time.Now().Unix()
+			if !zipTimestampChanged || attempt == 2 {
+				t.Fatalf("office %q: built-in %q, standalone %q", args, builtin, program)
+			}
+		}
 	}
 	usage := run(2)
 	if !strings.HasPrefix(usage, "usage:\n  personad office docx ") || !strings.HasSuffix(usage, "Exit 0 ok, 1 failed, 2 usage.\n") {

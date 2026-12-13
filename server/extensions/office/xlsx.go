@@ -36,7 +36,7 @@ type sheetSpec struct {
 
 // csvText is a CSV field that is not a number: only text, never a formula or a date. An exported field that starts
 // with = is data, and as a formula Excel may not parse it or would run it on open (CSV injection).
-type csvText string
+type csvText struct{ value string }
 
 // Xlsx is the workbook JSON src describes.
 func Xlsx(src []byte, title string) ([]byte, error) {
@@ -240,7 +240,7 @@ func buildGrid(s sheetSpec, st *xlsxStyles) (*grid, error) {
 		row := make([]gcell, len(r))
 		for ci, v := range r {
 			if str, ok := v.(string); ok && s.csv {
-				v = csvText(str)
+				v = csvText{str}
 			}
 			header := ri == 0 && g.header
 			format := ""
@@ -278,7 +278,7 @@ func cellOf(v any, format string) (*xcell, error) {
 	case float64:
 		return &xcell{v: num(v)}, nil
 	case csvText:
-		return textCell(string(v))
+		return textCell(v.value)
 	case string:
 		if strings.HasPrefix(v, "=") && len(v) > 1 {
 			f := strings.TrimPrefix(v, "=")

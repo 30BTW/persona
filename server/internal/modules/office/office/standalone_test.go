@@ -1,4 +1,4 @@
-package office
+package office_test
 
 import (
 	"os/exec"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestOfficeCommandIsStandalone(t *testing.T) {
-	deps, err := exec.Command("go", "list", "-f", `{{join .Deps "\n"}}`, "./office").CombinedOutput()
+	deps, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "../../../../extensions/office/cmd/office").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v: %s", err, deps)
 	}

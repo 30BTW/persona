@@ -33,21 +33,19 @@ type run struct {
 	br                         bool   // a line break, no text
 }
 
-type blockKind int
-
-const (
-	bHeading blockKind = iota
-	bPara
-	bItem  // a list item's first paragraph (later ones are bPara at its depth)
-	bCode  // a code block's lines
-	bQuote // a paragraph in a quote
-	bTable
-	bImage
-	bBreak // --- : a page break in a document, a new slide in a deck
+var (
+	bHeading = ast.KindHeading
+	bPara    = ast.KindParagraph
+	bItem    = ast.KindListItem // a list item's first paragraph (later ones are bPara at its depth)
+	bCode    = ast.KindCodeBlock
+	bQuote   = ast.KindBlockquote
+	bTable   = east.KindTable
+	bImage   = ast.KindImage
+	bBreak   = ast.KindThematicBreak // --- : a page break in a document, a new slide in a deck
 )
 
 type block struct {
-	kind    blockKind
+	kind    ast.NodeKind
 	level   int // a heading's (1–6); a list item's depth (0 outermost), and a paragraph's under one
 	ordered bool
 	cont    bool // a paragraph that goes on with the list item above it
