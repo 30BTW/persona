@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"path"
 	"strings"
@@ -614,17 +615,36 @@ func (s *Service) taskWorkspaceOwner(ctx context.Context, machine, cwd, except s
 func (s *Service) taskWorkspaceOccupant(ctx context.Context, machine, cwd, except string, isolated bool) (*Todo, string) {
 	key, container := s.taskDirScope(ctx, machine)
 	machine, want := s.effectiveBoardMachine(machine), key(cwd)
+	// Only an ancestor conflict needs Git evidence. Path is the checkout
+	// containing cwd, whereas Root can name a linked worktree's main checkout.
+	checkout := sync.OnceValue(func() string {
+		st, err := s.taskWorktreeStatus(ctx, machine, cwd, repoLookup)
+		if err != nil || !proto.NodeAbs(st.Path) {
+			return ""
+		}
+		top := key(st.Path)
+		if !nodePathWithin(want, top) {
+			return ""
+		}
+		return managedworkspace.DirSlash(top)
+	})
+	isContainer := func(dir string) bool {
+		return container(dir) || (managedworkspace.DirUnder(managedworkspace.DirSlash(want), dir) && managedworkspace.DirUnder(checkout(), dir))
+	}
 	overlaps := func(dir string) bool {
 		if isolated {
 			return managedworkspace.DirsOverlapIsolatedWorktree(key(dir), want)
 		}
-		return managedworkspace.DirsOverlap(key(dir), want, container)
+		return managedworkspace.DirsOverlap(key(dir), want, isContainer)
 	}
+	// Checking an ancestor may call the node. Never hold tasks.mu across that call.
 	s.tasks.mu.Lock()
-	owner, ownerDir := s.tasks.workspaceClaims[machine+"\x00"+want], cwd
+	claims := maps.Clone(s.tasks.workspaceClaims)
+	s.tasks.mu.Unlock()
+	owner, ownerDir := claims[machine+"\x00"+want], cwd
 	if owner == "" || owner == except {
 		owner, ownerDir = "", ""
-		for claim, id := range s.tasks.workspaceClaims {
+		for claim, id := range claims {
 			m, dir, ok := strings.Cut(claim, "\x00")
 			if ok && m == machine && id != except && overlaps(dir) {
 				owner, ownerDir = id, dir
@@ -632,7 +652,6 @@ func (s *Service) taskWorkspaceOccupant(ctx context.Context, machine, cwd, excep
 			}
 		}
 	}
-	s.tasks.mu.Unlock()
 	if owner != "" {
 		if t, ok := s.todoNow(owner); ok {
 			return &t, ownerDir
