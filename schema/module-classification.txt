@@ -850,6 +850,8 @@ harmony harmony/entry/src/main/ets/xiaoyi/intents core
 # --- Web (web/src) ----------------------------------------------------------------------------------------------
 web web/src/admin core
 web web/src/admin/pages core
+web web/src/assets core
+web web/src/assets/rpg-roles core
 web web/src/components core
 web web/src/core core
 web web/src/features core
