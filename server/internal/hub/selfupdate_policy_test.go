@@ -158,10 +158,10 @@ func TestUpdateBusyIgnoresDisplayMirrorCards(t *testing.T) {
 	}
 }
 
-// A conversation waiting only on the assistant's ask_user cards asked without waiting does not hold the update: no turn
-// waits on them and they outlive a restart (#7392). A waiting question's card, another card next to it, a card the
-// hub was not shown, or a running turn still do.
-func TestUpdateDoesNotWaitForQuestionsAskedWithoutWaiting(t *testing.T) {
+// A conversation waiting only on restart-safe unwaited cards does not hold the update: no turn waits on them and
+// they outlive a restart (#7392, #30725). A waiting question's card, another card next to it, a card the hub was not
+// shown, or a running turn still do.
+func TestUpdateDoesNotWaitForUnwaitedCards(t *testing.T) {
 	p := newPublisher(t, "v2-202611021700", 202611021700)
 	h, m, _, _ := updatingHub(t, p, "release")
 	conv := func(pending int, status string) proto.Session {
@@ -178,8 +178,8 @@ func TestUpdateDoesNotWaitForQuestionsAskedWithoutWaiting(t *testing.T) {
 		cards []proto.Interaction
 		busy  bool
 	}{
-		{"asked without waiting", conv(1, proto.StatusIdle), []proto.Interaction{question("ix_later1", true)}, false},
-		{"two asked without waiting", conv(2, proto.StatusIdle), []proto.Interaction{question("ix_later1", true), question("ix_later2", true)}, false},
+		{"persistent owner batch", conv(1, proto.StatusIdle), []proto.Interaction{{ID: "ix_owner_batch", MachineID: "box", SessionID: "conv1", Kind: proto.IxPermission, ToolName: "owner_action_batch", ApprovalBatchID: "oab_test", OwnerProposal: true, Resumable: true, NoExpiry: true}}, false},
+		{"ask_user and owner item", conv(2, proto.StatusIdle), []proto.Interaction{question("ix_later1", true), {ID: "ix_owner_item", MachineID: "box", SessionID: "conv1", Kind: proto.IxPermission, ToolName: "persona_settings", ApprovalBatchID: "oab_test", ApprovalItemID: "oai_test", OwnerProposal: true, Resumable: true, NoExpiry: true}}, false},
 		{"a waiting question", conv(1, proto.StatusIdle), []proto.Interaction{question("ix_wait1", false)}, true},
 		{"another card next to it", conv(2, proto.StatusIdle), []proto.Interaction{question("ix_later1", true), question("ix_wait1", false)}, true},
 		{"a card the hub was not shown", conv(2, proto.StatusIdle), []proto.Interaction{question("ix_later1", true)}, true},

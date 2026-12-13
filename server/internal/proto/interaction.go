@@ -61,6 +61,18 @@ const DismissedCleared = "cleared"
 // one ask_user card that is Resumable (a waiting one lives in the manager's memory and is not).
 func (ix Interaction) AskedWithoutWaiting() bool { return ix.ToolName == "ask_user" && ix.Resumable }
 
+// UnwaitedAcrossRestart reports whether no live turn is held by ix and restart recovery restores the pending card
+// without changing its decision. It includes AskedWithoutWaiting and persistent exact owner-action batch/item
+// proposals. NoExpiry is manager-owned and valid only on those proposals, and ApprovalBatchID excludes other
+// owner-only cards. Non-persistent proposals, ordinary and detachable approvals, and waiting questions stay false.
+// Callers that also protect an executing turn must check the session's working/blocked state separately.
+func (ix Interaction) UnwaitedAcrossRestart() bool {
+	if ix.AskedWithoutWaiting() {
+		return true
+	}
+	return ix.Kind == IxPermission && ix.OwnerProposal && ix.ApprovalBatchID != "" && ix.Resumable && ix.NoExpiry
+}
+
 // OneTapQuestion is the question ix asks when one tap may answer it without opening the app (a notification's
 // options, a to-do's row): a question card with exactly one question, options to choose from and no fields or context,
 // not raised in a Just me turn (whose push says nothing of what it asks), and whose asker did not say going ahead

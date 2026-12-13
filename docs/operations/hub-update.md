@@ -263,7 +263,8 @@ a late release response cannot overwrite a development selection or active insta
 
 Ordinary automatic/manual updates wait for the shared Hub idle check before backup and switching:
 working turns, conversations awaiting blocking user input, and active redeploys can hold the update.
-Non-waiting `ask_user` cards alone do not hold it; running turns and blocked terminals still do.
+Non-waiting `ask_user` cards and persistent exact owner-action proposal cards alone do not hold it;
+running turns, blocked terminals and other approvals still do.
 A manual attempt stops waiting after two hours; it does not force a restart at that deadline.
 Choosing **Update now** explicitly bypasses this Hub wait and can interrupt local or connection-owned
 conversations. Independent remote resident-node conversations can survive a Hub reconnection.
@@ -1116,7 +1117,7 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
      before that point uses the saved preimages to recover the previous program set. Update history and bad versions live in Postgres.
 4. **Wait for idle** (check every 30 seconds; also do not restart while redeploying a machine): automatic and manual are the same: **restart only when the assistant and every Agent are idle**, with no time-of-day restriction (user, 2026-11-02).
    - Idle = no session working or waiting for the user's answer (both assistant chats and Agents in herdr count). If they never become idle, never install; keep the download ready.
-   - A chat that waits only on the assistant's `ask_user` cards asked without waiting (`wait: false`, or a question that let go of its turn) is idle for this: no turn waits on them and they outlive a restart, so a card that is up for two hours does not hold the update (`hub/selfupdate_install.go` `updateBusy`, #7392; `docs/assistant/assistant.md`, "Asking without holding the turn"). A running turn, a blocked terminal, any other card of that chat, or a card the hub was not shown still holds it.
+   - A chat that waits only on the assistant's `ask_user` cards asked without waiting (`wait: false`, or a question that let go of its turn) or on persistent exact owner-action batch/item proposals is idle for this: no turn waits on those cards and restart recovery restores them, so they do not hold the update (`hub/selfupdate_install.go` `updateBusy`, #7392, #30725; `docs/assistant/assistant.md`, "Asking without holding the turn"). A running turn, a blocked terminal, any other card of that chat, or a card the hub was not shown still holds it.
    - For a manual update, the App shows "what is still busy" (which chats, on which machine), and offers **Update Now** in a second confirmation:
      the confirmation states, "This interrupts anything waiting on the hub (the assistant's current turn, uploads in progress, terminal connections). Agents in herdr aren't affected and reconnect on their own."
      After confirmation, skip waiting for idle; all other steps (verification, rollback) stay the same.

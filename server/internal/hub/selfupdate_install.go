@@ -693,9 +693,9 @@ func (u *updater) healthURL() string {
 
 // updateBusy is what a restart would interrupt: any conversation working or waiting for the user (the assistant's
 // and every agent's), and a machine being redeployed. A conversation whose only cards are the assistant's ask_user
-// asked without waiting is not (#7392): no turn waits on them, and they outlive a restart (the manager claims them
-// back from its record, docs/assistant/assistant.md "Asking without holding the turn"), so such a card, up for as long
-// as 2 hours, does not hold the update back.
+// asked without waiting or persistent exact owner-action proposals is not (#7392, #30725): no turn waits on them,
+// and they outlive a restart (the manager claims them back from its record, docs/assistant/assistant.md "Asking
+// without holding the turn"), so such a card does not hold the update back.
 func (h *Hub) updateBusy() []busyItem {
 	var out []busyItem
 	unwaited := h.unwaitedCards()
@@ -743,9 +743,9 @@ func (h *Hub) updateBusy() []busyItem {
 	return out
 }
 
-// unwaitedCards counts each session's authoritative pending cards (by machine and session): all of them, and those that
-// are the assistant's ask_user asked without waiting (proto.Interaction.AskedWithoutWaiting). Display copies never
-// make a destination conversation block a restart on their own.
+// unwaitedCards counts each session's authoritative pending cards (by machine and session): all of them, and those
+// that no live turn waits on and restart recovery restores without changing the decision. Display copies never make a
+// destination conversation block a restart on their own.
 func (h *Hub) unwaitedCards() map[[2]string][2]int {
 	out := map[[2]string][2]int{}
 	for _, ix := range h.pendingInteractions() {
@@ -755,7 +755,7 @@ func (h *Hub) unwaitedCards() map[[2]string][2]int {
 		k := [2]string{ix.MachineID, ix.SessionID}
 		n := out[k]
 		n[0]++
-		if ix.AskedWithoutWaiting() {
+		if ix.UnwaitedAcrossRestart() {
 			n[1]++
 		}
 		out[k] = n
@@ -764,8 +764,8 @@ func (h *Hub) unwaitedCards() map[[2]string][2]int {
 }
 
 // waitsOnlyUnwaited: s needs the user only for cards no turn waits on: its turn is not running, nothing blocks its
-// terminal, and every card it counts is one asked without waiting (cards, all and unwaited, from unwaitedCards). A
-// card the manager counts that the hub was not shown keeps it busy.
+// terminal, and every card it counts is one from proto.Interaction.UnwaitedAcrossRestart (cards, all and unwaited,
+// from unwaitedCards). A card the manager counts that the hub was not shown keeps it busy.
 func waitsOnlyUnwaited(s *proto.Session, cards [2]int) bool {
 	all, unwaited := cards[0], cards[1]
 	return s.Status != proto.StatusWorking && s.Status != proto.StatusBlocked && unwaited > 0 && unwaited == all &&
