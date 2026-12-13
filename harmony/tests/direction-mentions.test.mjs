@@ -5,6 +5,7 @@ import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import * as mention from '../entry/src/main/ets/core/MentionMenu.ts';
 import {forwardPrefix} from '../entry/src/main/ets/core/ChatForwardWire.ts';
 import {utf8Bytes} from '../entry/src/main/ets/core/TranscriptCache.ts';
+import {legacyContextTag} from '../entry/src/main/ets/core/WireCompatibility.ts';
 
 const root=new URL('../entry/src/main/',import.meta.url);
 const source=path=>readFileSync(new URL(path,root),'utf8');
@@ -91,7 +92,7 @@ test('a direction is a removable source, never a dispatch role, at the start or 
     assert.equal(model.target(),key);
     const ref=refs[0];
     assert.equal(ref.title,'Plans');assert.equal(ref.url,'persona://session/desk/trip');
-    for(const tag of ['persona-context','jarvis-context']){
+    for(const tag of ['persona-context',legacyContextTag]){
       const text=withSourceContext(prefix+'this screenshot.',JSON.stringify(ref),tag==='persona-context'?['persona_contracts_v1']:[]);
       assert.ok(text.startsWith('<'+tag+' '));const {entries:[parsed],rest}=forwardPrefix(text);
       assert.equal(parsed.kind,'context');assert.equal(parsed.direction_id,'trip');assert.equal(parsed.conversation_id,'trip');
