@@ -76,7 +76,7 @@ For XiaoYi Cloud Agent (A2A v1.0) and Cloud MCP (Streamable HTTP) integrations b
 
 1. Replace the development bundle ID (`com.example.persona.harmony`) and `agentId` (`persona_harmony_agent`) through your private signing/release configuration before AppGallery Connect submission.
 2. Register the 12 intents from `harmony/entry/src/main/resources/base/profile/insight_intent.json` and the on-device AgentCard from `harmony/entry/src/main/resources/base/profile/agent_config.json` in Xiaoyi Open Platform (**Intents Framework & MCP** and **On-Device Agent**).
-3. Verify the in-app diagnostics screen at **Settings › Advanced › XiaoYi** (`persona://open?dest=settings_xiaoyi`): confirm paired Hub, Asset Store credential readability, direct HTTPS reachability, and `skillManager.getSkillInfosForSelf()` reporting both `persona-assistant` and `persona-workspace`.
+3. Verify the in-app diagnostics screen at **Settings › Modules › XiaoYi** (System group; `persona://open?dest=settings_xiaoyi`): confirm paired Hub, Asset Store credential readability, direct HTTPS reachability, and `skillManager.getSkillInfosForSelf()` reporting both `persona-assistant` and `persona-workspace`.
 
 ## Verification
 
