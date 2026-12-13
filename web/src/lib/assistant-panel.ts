@@ -100,7 +100,7 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
       // no list to read (a direct API the computer can't ask, an older hub): the model it is configured with
       if (!models.length && configured && validModelId(configured)) models = [{ id: configured, name: modelLabel(configured), efforts: kind === "claude" ? ALL_EFFORTS : [] }];
       p.models = models.map((m) => {
-        const unavailable = modelQuotaReason(e.list?.unavailable_models, m.id);
+        const unavailable = modelQuotaReason(e.list, m.id);
         return unavailable ? { ...m, unavailable } : m;
       });
     }

@@ -31,7 +31,7 @@ import {
   type PanelState,
 } from "./model-panel";
 import { isOrchestratorModelId, isOrchestratorModelRow } from "./orchestrator-models";
-import { quotaReset } from "./quota";
+import { modelQuotaReason } from "./quota";
 import { currentModelRow, defaultRunsName, modelLabel, type ModelList } from "./session-models";
 import {
   reviewOptionEngine,
@@ -96,14 +96,8 @@ function mapLiveModel(
     ? followDefaultRow(baseRow, defaultRunsName(liveList, option.model), { own: Boolean(m.default && !option.model), setting: Boolean(option.model) })
     : baseRow;
 
-  const limits = liveList.unavailable_models;
-  if (limits && Object.prototype.hasOwnProperty.call(limits, m.id)) {
-    const reset = limits[m.id];
-    row.unavailable = [
-      t("ui-modelpanel.quota_exhausted"),
-      reset && t("ui-modelpanel.quota_reset_estimate", { reset: quotaReset(reset) }),
-    ].filter(Boolean).join(" · ");
-  }
+  const reason = modelQuotaReason(liveList, m.id);
+  if (reason) row.unavailable = reason;
   return row;
 }
 

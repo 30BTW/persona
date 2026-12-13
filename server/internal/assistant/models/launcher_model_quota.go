@@ -108,7 +108,7 @@ func (c *Component) AgyDefaultModelExhausted(ctx context.Context, machine, launc
 	return false
 }
 
-func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launcher string, models proto.LauncherModels) map[string]*time.Time {
+func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launcher string, models proto.LauncherModels) (map[string]*time.Time, []string) {
 	var h LauncherHealth
 	if models.Agent == "agy" || proto.IsAgyAccountLauncher(launcher) {
 		h, _ = c.launcherHealthWithSessionLimits(ctx, machine, launcher)
@@ -116,6 +116,8 @@ func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launche
 		h, _ = c.LauncherHealth(ctx, machine, launcher)
 	}
 	var limits map[string]*time.Time
+	var pending []string
+	now := time.Now()
 	for _, model := range models.Models {
 		ids := append([]string{model.ID, model.Resolved}, model.Aliases...)
 		for _, id := range ids {
@@ -124,11 +126,15 @@ func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launche
 					limits = map[string]*time.Time{}
 				}
 				limits[model.ID] = reset
+				// Keep admission blocked until a successful call, including on older clients.
+				if (reset == nil || !reset.After(now)) && !now.Before(h.agyModelCooldown("model:"+strings.ToLower(id)).retryAt()) {
+					pending = append(pending, model.ID)
+				}
 				break
 			}
 		}
 	}
-	return limits
+	return limits, pending
 }
 
 const AgyQuotaCooldownInitial = 5 * time.Minute
@@ -147,6 +153,10 @@ func (c modelQuotaCooldown) Delay() time.Duration {
 	return min(delay, agyQuotaCooldownMax)
 }
 
+func (c modelQuotaCooldown) retryAt() time.Time {
+	return c.CheckedAt.Add(c.Delay())
+}
+
 func (r LauncherHealth) agyModelCooldown(key string) modelQuotaCooldown {
 	if cooldown, ok := r.ModelCooldowns[key]; ok {
 		return cooldown
@@ -162,7 +172,7 @@ func (r LauncherHealth) AgyQuotaProbe(now time.Time) (model string, due bool) {
 			continue
 		}
 		cooldown := r.agyModelCooldown(key)
-		next := cooldown.CheckedAt.Add(cooldown.Delay())
+		next := cooldown.retryAt()
 		if model == "" || next.Before(earliest) {
 			model = strings.TrimPrefix(key, "model:")
 			earliest = next
@@ -241,7 +251,7 @@ func (s *Component) HealthRoundDelay(now time.Time, interval time.Duration) time
 			}
 			hasModel = true
 			cooldown := h.agyModelCooldown(key)
-			consider(cooldown.CheckedAt.Add(cooldown.Delay()))
+			consider(cooldown.retryAt())
 		}
 		if !hasModel {
 			consider(h.CheckedAt.Add((modelQuotaCooldown{Failures: h.Fails}).Delay()))

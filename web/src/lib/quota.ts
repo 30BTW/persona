@@ -1,10 +1,13 @@
 // A launcher's quota at its gateway (GET /api/v1/launchers/{name}/quota, docs/integrations/launchers.md "Quota"), as a quota extension
 // read it, and how its numbers read (iOS LauncherQuotaSection / QuotaText).
 import { formatDate, t } from "../i18n";
+import type { LauncherModels } from "./launcher-models";
 import { formatTokens } from "./tokens";
 
-export function modelQuotaReason(limits: Record<string, string | null> | undefined, id: string): string | undefined {
+export function modelQuotaReason(list: LauncherModels | null | undefined, id: string): string | undefined {
+  const limits = list?.unavailable_models;
   if (!limits || !Object.prototype.hasOwnProperty.call(limits, id)) return undefined;
+  if (list?.pending_quota_models?.includes(id)) return t("ui-modelpanel.quota_pending");
   const reset = limits[id];
   const exhausted = t("ui-modelpanel.quota_exhausted");
   return reset ? `${exhausted} · ${t("ui-modelpanel.quota_reset_estimate", { reset: quotaReset(reset) })}` : exhausted;

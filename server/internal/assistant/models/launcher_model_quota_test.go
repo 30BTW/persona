@@ -26,7 +26,7 @@ func TestAGYQuotaIsModelScopedAndSuccessCorrectsItsOwnModel(t *testing.T) {
 	if _, bad := h.AgyModelQuota("gemini-4-neon-high"); bad {
 		t.Fatal("healthy model blocked")
 	}
-	view := s.LauncherModelQuotaView(ctx, "l4", "agy", proto.LauncherModels{Models: []proto.AgentModel{{ID: "gemini-4-carbon"}, {ID: "gemini-4-neon-high"}}})
+	view, _ := s.LauncherModelQuotaView(ctx, "l4", "agy", proto.LauncherModels{Models: []proto.AgentModel{{ID: "gemini-4-carbon"}, {ID: "gemini-4-neon-high"}}})
 	if len(view) != 1 || view["gemini-4-carbon"] == nil || !view["gemini-4-carbon"].Equal(reset) {
 		t.Fatalf("wrong model projection: %+v", view)
 	}
@@ -164,11 +164,11 @@ func TestAgyProfileCatalogReadsPendingSessionQuota(t *testing.T) {
 	failed.SetQuotaScope(proto.AgyProfileUsageSource("work"))
 	devices.setSessions("l4", []proto.Session{failed})
 	catalog := proto.LauncherModels{Agent: "agy", Models: []proto.AgentModel{{ID: failed.Model}, {ID: "gemini-4-neon-high"}}}
-	work := s.LauncherModelQuotaView(t.Context(), "l4", "agy@work", catalog)
+	work, _ := s.LauncherModelQuotaView(t.Context(), "l4", "agy@work", catalog)
 	if _, blocked := work[failed.Model]; len(work) != 1 || !blocked {
 		t.Fatalf("work model limits = %v, want only %s", work, failed.Model)
 	}
-	if alt := s.LauncherModelQuotaView(t.Context(), "l4", "agy@alt", catalog); len(alt) != 0 {
+	if alt, _ := s.LauncherModelQuotaView(t.Context(), "l4", "agy@alt", catalog); len(alt) != 0 {
 		t.Fatalf("work session affected alt model limits: %v", alt)
 	}
 }

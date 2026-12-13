@@ -178,3 +178,26 @@ echo "OK"
 		}
 	})
 }
+
+func TestLauncherCheckAgyShellReportsAnsweringModel(t *testing.T) {
+	home := fakeModelRunCLIHome(t, "agy-work", "agy", `
+case " $* " in
+  *" --model gemini-4-neon-high "*) ;;
+  *) exit 1 ;;
+esac
+case " $* " in
+  *" --output-format stream-json "*)
+    printf '{"event":"init","init":{"model":"%s"}}\n' "$ANSWERING_MODEL"
+    echo '{"event":"result","result":{"status":"SUCCESS","response":"OK"}}' ;;
+  *) echo OK ;;
+esac
+`)
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	for _, answering := range []string{"gemini-4-neon-high", "gemini-4-neon-low", ""} {
+		t.Setenv("ANSWERING_MODEL", answering)
+		check := n.launcherCheck(t.Context(), "agy-work", "gemini-4-neon-high")
+		if !check.OK || check.Model != answering || check.Answer != "OK" {
+			t.Fatalf("shell probe for High with answering model %q: %+v", answering, check)
+		}
+	}
+}

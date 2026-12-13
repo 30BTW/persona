@@ -763,10 +763,12 @@ func (c *Component) MachineLauncherRoutes() {
 			return
 		}
 		models := c.WithCustomModels(ctx, mid, r.PathValue("name"), res)
+		limits, pending := c.LauncherModelQuotaView(ctx, mid, r.PathValue("name"), models)
 		apierr.WriteJSON(w, struct {
 			proto.LauncherModels
-			UnavailableModels map[string]*time.Time `json:"unavailable_models,omitempty"`
-		}{models, c.LauncherModelQuotaView(ctx, mid, r.PathValue("name"), models)})
+			UnavailableModels  map[string]*time.Time `json:"unavailable_models,omitempty"`
+			PendingQuotaModels []string              `json:"pending_quota_models,omitempty"`
+		}{models, limits, pending})
 	})
 	c.customModelRoutes()
 	c.host.Handle("GET /api/v1/launchers/presets", func(w http.ResponseWriter, r *http.Request) {

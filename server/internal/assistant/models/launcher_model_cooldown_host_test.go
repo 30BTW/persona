@@ -106,3 +106,51 @@ func TestAGYQuotaCooldownWakesAtBoundaryInsteadOfNextGeneralTick(t *testing.T) {
 		t.Fatalf("wake delay %s, want cooldown boundary in 20s", wait)
 	}
 }
+
+func TestAGYQuotaRecoveryForExplicitLauncher(t *testing.T) {
+	for _, source := range []string{"builtin", "zshrc", "path"} {
+		t.Run(source, func(t *testing.T) {
+			s, f := launcherHealthHub(t)
+			ctx := t.Context()
+			const high = "gemini-4-neon-high"
+			f.hello.Agents.LauncherHealth.Enabled = nil
+			f.launcherList = []proto.Launcher{agyRuntimeLauncher, {Name: "agy-work", Agent: "agy", Source: source, BuiltinCompanion: source == "builtin"}}
+			reset := time.Now().Add(-4 * time.Hour)
+			s.RecordHealth(ctx, "l4", "agy-work", HealthResult{Agent: "agy", Model: high, Kind: ErrKindUsageLimit, Err: "usage limit reached", At: reset.Add(-time.Hour), ResetsAt: &reset})
+			editHealth(s, "l4", "agy-work", func(h *LauncherHealth) {
+				h.Fails = 47
+				h.ModelCooldowns["model:"+high] = modelQuotaCooldown{Failures: 47, CheckedAt: h.CheckedAt}
+			})
+			s.RecordHealth(ctx, "l4", "agy", HealthResult{Agent: "agy", Ok: true, Model: high})
+			f.checks["l4/agy-work"] = proto.LauncherCheck{OK: true, Agent: "agy"}
+			s.HealthRound(ctx, true)
+			if checkedCount(f, "l4/agy-work") != 1 || checkedCount(f, "l4/agy") != 0 {
+				t.Fatalf("expected only the explicit launcher to be checked: %v", checkedNow(f))
+			}
+			if _, blocked := s.ModelQuotaUnavailable(ctx, "l4", "agy-work", high); !blocked {
+				t.Fatal("another launcher or an unidentified model cleared the limit")
+			}
+			catalog := proto.LauncherModels{Agent: "agy", Models: []proto.AgentModel{{ID: "high", Resolved: high}, {ID: "low"}}}
+			limits, pending := s.LauncherModelQuotaView(ctx, "l4", "agy-work", catalog)
+			if len(limits) != 1 || len(pending) != 1 || pending[0] != "high" {
+				t.Fatalf("overdue alias: limits=%v pending=%v", limits, pending)
+			}
+			f.checks["l4/agy-work"] = proto.LauncherCheck{Agent: "agy", Model: high, Error: "Individual quota reached."}
+			s.HealthRound(ctx, true)
+			limits, pending = s.LauncherModelQuotaView(ctx, "l4", "agy-work", catalog)
+			if len(limits) != 1 || len(pending) != 0 {
+				t.Fatalf("fresh rejection should confirm exhaustion: limits=%v pending=%v", limits, pending)
+			}
+			editHealth(s, "l4", "agy-work", func(h *LauncherHealth) {
+				cooldown := h.ModelCooldowns["model:"+high]
+				cooldown.CheckedAt = time.Now().Add(-agyQuotaCooldownMax)
+				h.ModelCooldowns["model:"+high] = cooldown
+			})
+			f.checks["l4/agy-work"] = proto.LauncherCheck{OK: true, Agent: "agy", Model: high}
+			s.HealthRound(ctx, true)
+			if _, blocked := s.ModelQuotaUnavailable(ctx, "l4", "agy-work", high); blocked {
+				t.Fatal("exact model success did not clear the limit")
+			}
+		})
+	}
+}

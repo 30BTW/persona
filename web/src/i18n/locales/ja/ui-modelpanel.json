@@ -71,6 +71,7 @@
   "axis_effort_not_model": "このモデルはこの強さに対応していません",
   "axis_auto_route": "自動選択：{route}",
   "axis_saved": "最近とお気に入り",
+  "quota_pending": "利用枠の再確認待ち",
   "quota_exhausted": "利用枠を使い切りました",
   "quota_reset_estimate": "予定：{reset}",
   "quota_check_now": "今すぐ利用枠を確認",

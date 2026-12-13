@@ -695,3 +695,15 @@ it("resolves a legacy misaligned agy variant pick (medium + xhigh) in assistantS
     effort: "xhigh",
   });
 });
+
+it("keeps High disabled while its quota awaits verification", () => {
+  const info = { launchers: [{ name: "agy", agent: "agy" }], unavailable: [], def: { provider: "agy" } } as AssistantLaunchers;
+  const result = assistantPanel({ provider: "agy", source: "own" }, info, () => ({ list: {
+    agent: "agy", models: [{ id: "gemini-4-neon-high", name: "High" }, { id: "other", name: "Other" }],
+    unavailable_models: { "gemini-4-neon-high": "2026-12-03T06:58:00Z", other: null },
+    pending_quota_models: ["gemini-4-neon-high"],
+  } }));
+  const rows = result.providers[0].models;
+  expect(rows?.[0].unavailable).toBe(t("ui-modelpanel.quota_pending"));
+  expect(rows?.[1].unavailable).toBe(t("ui-modelpanel.quota_exhausted"));
+});

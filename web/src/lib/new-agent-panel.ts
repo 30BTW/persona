@@ -144,7 +144,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, tie
     if (defaultEffort) first.defaultEffort = defaultEffort;
     if (folded?.resolved) first.resolved = folded.resolved;
     const defaultQuotaModel = followed.model || l.model || d?.resolved || d?.id;
-    if (defaultQuotaModel) first.unavailable = modelQuotaReason(list?.unavailable_models, defaultQuotaModel);
+    if (defaultQuotaModel) first.unavailable = modelQuotaReason(list, defaultQuotaModel);
     const models: PanelModel[] = [first];
     // a launcher that fixes its own --model takes no pick of a model: its Default row alone
     const typed = typedModelOffered(agent, list, nativeOmp);
@@ -162,7 +162,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, tie
             row.description = [description, t("ui-modelpanel.context", { value: size })].filter(Boolean).join(" · ");
           }
         }
-        const unavailable = modelQuotaReason(list?.unavailable_models, m.resolved || m.id) ?? modelQuotaReason(list?.unavailable_models, m.id);
+        const unavailable = modelQuotaReason(list, m.resolved || m.id) ?? modelQuotaReason(list, m.id);
         if (unavailable) row.unavailable = unavailable;
         if (m.resolved) row.resolved = m.resolved;
         if (m.aliases?.length) row.aliases = m.aliases;

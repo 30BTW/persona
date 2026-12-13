@@ -71,6 +71,7 @@
   "axis_effort_not_model": "此模型不支持该强度",
   "axis_auto_route": "自动匹配：{route}",
   "axis_saved": "最近与收藏",
+  "quota_pending": "额度待复查",
   "quota_exhausted": "额度已用尽",
   "quota_reset_estimate": "预计{reset}",
   "quota_check_now": "立即查询/复查",

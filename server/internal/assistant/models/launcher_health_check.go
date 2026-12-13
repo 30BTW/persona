@@ -84,7 +84,8 @@ func (c *Component) HealthLaunchersOf(ctx context.Context, machine string, list 
 		switch {
 		case StartableLauncher(l), l.Name == "claude" && l.Source == "builtin":
 			names = append(names, l.Name)
-		case runtimeLauncher(l):
+		case runtimeLauncher(l), l.Source == "builtin" && l.Agent == "agy" && !proto.IsExternalLauncher(l.Name):
+			// Built-in AGY aliases also need recovery, without probing healthy accounts each round.
 			runtimes = append(runtimes, l.Name)
 		}
 	}

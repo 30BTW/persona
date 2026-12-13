@@ -160,6 +160,10 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 	if model != "" {
 		after += " --model " + localShellQuote(model)
 	}
+	// A shell alias can override --model. Only the model reported by the CLI can settle its quota.
+	if agent == agyAgent && model != "" {
+		after += " --output-format stream-json"
+	}
 	turn := assistantCheck{}
 	if o.assistantTurn && agent == "claude" {
 		if turn, err = n.assistantCheckFor(ctx, name, o, dir); err != nil {
@@ -262,6 +266,16 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 				res.Millis = r.millis
 			}
 			return res
+		}
+	} else if agent == agyAgent && model != "" {
+		out := parseAgyStreamOutput(text)
+		res.Model = out.model
+		if err == nil && out.hasResult && out.status == "SUCCESS" && strings.TrimSpace(out.response) != "" {
+			res.OK, res.Answer = true, clipText(textfmt.StripTerminalEscapes(out.response), 200)
+			return res
+		}
+		if out.errMsg != "" {
+			text = out.errMsg
 		}
 	} else if err == nil && text != "" {
 		lines := strings.Split(textfmt.StripTerminalEscapes(text), "\n")

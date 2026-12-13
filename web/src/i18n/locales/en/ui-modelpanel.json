@@ -71,6 +71,7 @@
   "axis_effort_not_model": "This model doesn't support this effort",
   "axis_auto_route": "Auto: {route}",
   "axis_saved": "Recent & favorites",
+  "quota_pending": "Quota check pending",
   "quota_exhausted": "Quota exhausted",
   "quota_reset_estimate": "Estimated: {reset}",
   "quota_check_now": "Check quota now",
