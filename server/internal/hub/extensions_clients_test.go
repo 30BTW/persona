@@ -14,6 +14,24 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
+func TestTaskOfferDiscoveryRelay(t *testing.T) {
+	const path = "/api/v1/extensions/-/discover?q=example&kind=tool&client=ios"
+	hub, extensions, server := relayTestHubServing(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.RequestURI() != path || request.Header.Get(extwire.HeaderRole) != roleFull {
+			t.Errorf("unexpected discovery relay: %s %s (%s)", request.Method, request.URL, request.Header.Get(extwire.HeaderRole))
+		}
+		writeJSON(writer, extwire.TaskOffers{Offers: []extwire.TaskOffer{{ID: "example", InstallState: extwire.OfferAvailable}}})
+	}))
+	_, phone := relayDevice(t, server, hub.cfg.Token, "Phone", "phone")
+	if code, result := call(t, server.Config.Handler, http.MethodGet, path, phone, ""); code != http.StatusOK || result["offers"] == nil {
+		t.Fatalf("full device: %d %v", code, result)
+	}
+	token := extensions.issue("caller", "Caller", []string{"market.refresh_own"})
+	if code, _ := call(t, server.Config.Handler, http.MethodGet, path, token, ""); code != http.StatusForbidden {
+		t.Fatalf("extension token got %d", code)
+	}
+}
+
 func TestExtensionUIPlatformIsRelayedToTheManager(t *testing.T) {
 	h, _, _, srv := relayTestHub(t)
 	for _, tc := range []struct{ path, client, want string }{

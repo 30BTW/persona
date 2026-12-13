@@ -86,6 +86,14 @@ type Manifest struct {
 	Upgrade *upgradeSpec `json:"upgrade,omitempty"`
 }
 
+func (m *Manifest) ZeroConfig() bool {
+	if m.Auth != nil || slices.ContainsFunc(m.Secrets, func(secret SecretSpec) bool { return secret.Required }) {
+		return false
+	}
+	schema, err := ParseSchema(m.Configuration)
+	return err == nil && schema.Check(nil) == nil
+}
+
 // upgradeSpec is a manifest's upgrade object; it is read through BackupRequired, UpgradePrepare and
 // UpgradeHealthCheck.
 type upgradeSpec struct {

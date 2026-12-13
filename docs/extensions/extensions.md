@@ -2908,6 +2908,7 @@ A GitHub marketplace can commit installable archives alongside its catalog: no R
 | `POST /api/v1/extensions/-/markets/{id}/keys` `{key}` | Trust one more `ed25519:<base64>` key; re-verifies the saved catalog at once and re-reads it in the background; returns the marketplace. 400 `invalid_key` for a malformed key, the official key, more than 8 keys or the official marketplace |
 | `DELETE /api/v1/extensions/-/markets/{id}/keys/{key id}` | Stop trusting a key (by key id or the whole key); the saved catalog is re-verified at once, so a catalog signed only by it is quarantined immediately. 404 when the marketplace has no such key |
 | `GET /api/v1/extensions/-/catalog?q=&market=&refresh=1` | `{markets, extensions: [CatalogItem], platform}`. `q` searches id, name, description, publisher, tags and every translation's name, description and tags (case-insensitive); indexes older than 6 hours are re-read in the background, `refresh=1` waits for all of them to be re-read |
+| `GET /api/v1/extensions/-/discover` | `{offers: [TaskOffer]}` for search and Assistant. Full credentials only. Reads the current catalog and installed capabilities without requesting a marketplace refresh or sending the search text to a publisher. |
 | `GET /api/v1/extensions/-/catalog/{mid}/{id}/icon?sha256=<package digest>` | Authenticated bundled PNG for a currently trusted registered catalog entry; lazily downloads/verifies the selected package through the existing package cache. Never installs or executes it. Missing, stale, invalid or unavailable artwork returns 404. |
 | `GET /api/v1/extensions/{id}/-/icon?v=<installed version>` | Authenticated PNG read from that installed/local extension root's regular `assets/icon.png`; no symlinks or escaping paths. Missing, stale or invalid artwork returns 404. |
 | `POST /api/v1/extensions/-/catalog/preview` `{market, extension}` (the old field name `plugin` is also accepted) | Download, verify, return a preview (the same as the "Install" preview, plus `market`); if already installed it is an upgrade preview |
@@ -2915,6 +2916,27 @@ A GitHub marketplace can commit installable archives alongside its catalog: no R
 `CatalogItem`: `market`, `market_name`, `id`, `name`, `description` and `tags` (in the request's language, from the entry's `l10n`, falling back to canonical manifest/entry text), `version`, `publisher`, `homepage`, `contributes` (extension point → id),
 `permissions` (a few human-readable lines, same as before install), `problem` (why it cannot be installed: no package for this hub's platform, needs a newer hub, bad marketplace signature, a source extension this hub can't run, see "Source runtime"), `installed` (installed version),
 `installed_source`, `from_this_market`, `upgradable`, and optional `icon_url`, `downloads`, `downloads_updated_at` (#4780).
+
+**Task discovery.** People looking for a way to do something see what they can use before what they could install.
+Each request joins the registered marketplaces with the extension registry, not a separate search index. An installed
+extension appears once, even after its marketplace is removed. It keeps its own effective contributions and verified
+source; a matching ID in another marketplace cannot lend it a signature. Uninstalled candidates are identified by
+`market_id` and `id`. Quarantined catalogs contribute no candidates. `provenance` is `official_signed`,
+`third_party_signed` or `unsigned`; it is absent if an installed signature can no longer be verified.
+
+- Combine `q`, `category`, `kind` (alias `contribution`), `client` (alias `platform`), `state`, `zero_config` and
+  `limit` (positive, default and maximum 100). `kind` accepts contribution points, `tool` for `mcp_tools`, `skill`
+  for `skills`, `web_bundle` for custom pages and `extension_pack` for pack members. `clients` is the manifest
+  declaration; `client_tier` is `web_bundle`, `declarative` or `headless` after page selection and fallback.
+- `install_state` is `available`, `installed_enabled`, `installed_disabled`, `upgradable` or `incompatible`.
+  `state=installed` includes every installed state. `installed_version` stays separate from an offered upgrade's
+  `version`. `zero_config` describes a fresh install, not saved credentials: no sign-in or required secret and
+  the default settings must satisfy the schema. Incompatible entries never promise zero setup.
+- `q` matches case-insensitive substrings. `match_score` is 3 for an exact ID or name, 2 for part of either,
+  1 for descriptions, tags, publisher, categories or contributions, and absent without a query. Ties favor
+  `next_action` of `use` or `open`, then `load`, `configure`, `install`, then entries without an action.
+  Official signatures, higher download counts, ID and marketplace ID break remaining ties, in that order.
+  These hints do not grant permission, load tools, enable extensions or bypass installation preview.
 
 When a higher version needs a newer hub, the catalog also returns `latest_incompatible_version` and `latest_incompatible_reason` in the request's language. The active release and its `problem` describe what the hub can install today.
 

@@ -1,4 +1,5 @@
 {
+  "invalid_filters": "请检查扩展搜索的筛选条件后重试。",
   "no_database": "这台 Persona 服务器没有数据库：用不了扩展市场",
   "token_unreadable": "市场的 token 解不开（Persona 服务器的 secret.key 换过？）：重新填一次",
   "no_market": "没有这个市场",

@@ -1,4 +1,5 @@
 {
+  "invalid_filters": "拡張機能の検索条件を確認して、もう一度お試しください。",
   "no_database": "この Persona サーバーにはデータベースがないため、マーケットを使えません",
   "token_unreadable": "マーケットのトークンを復号できません（Persona サーバーの secret.key が変わりましたか？）。もう一度入力してください",
   "no_market": "そのマーケットはありません",

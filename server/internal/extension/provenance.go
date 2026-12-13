@@ -68,6 +68,13 @@ func (market MarketRecord) packageProvenance(id, key string) VerifiedProvenance 
 	return source
 }
 
+func (entry *MarketEntry) VerifiedProvenance(market MarketRecord) VerifiedProvenance {
+	if entry.verifiedKey != "" && entry.verifiedEntry != entryFingerprint(entry) {
+		return VerifiedProvenance{}
+	}
+	return market.packageProvenance(market.ID, entry.verifiedKey)
+}
+
 func (record Record) VerifiedProvenance(market MarketRecord) VerifiedProvenance {
 	id := FromMarket(record.Origin)
 	if record.Source != SourceInstalled || id == "" {

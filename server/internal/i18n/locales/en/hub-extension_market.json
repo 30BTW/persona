@@ -1,4 +1,5 @@
 {
+  "invalid_filters": "Check the extension search filters and try again.",
   "no_database": "This Persona server has no database, so marketplaces aren’t available",
   "token_unreadable": "Can’t decrypt the marketplace token (did the Persona server’s secret.key change?). Enter it again",
   "no_market": "No such marketplace",
