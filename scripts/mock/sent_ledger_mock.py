@@ -24,6 +24,10 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 
+HELP = ("MOCK_AUTO_ALLOW=1  Persona's main conversation asks to run an extension's write, and the card offers the hub's "
+        "\"always allow\" choices (auto_allow_options: this conversation, this account for 24h / 7d / forever); with "
+        "MOCK_SENT=1 the Settings › Records sent as you auto-allow rules are served too (#30587)")
+
 MODES = ("1", "empty", "nodb", "forbidden", "old")
 SIZE = 70  # rows MOCK_SENT=1 holds
 LONG_AT = 3  # the template (and the row, 0 = newest) whose text is as long as the ledger keeps: once, on the first page
@@ -257,3 +261,35 @@ def route(h, method, p, q, body=b""):
             return True
         h.send_json(page([] if m == "empty" else rows(), before, limit, q.get("connector", [""])[0]))
     return True
+
+
+def auto_allow_card(hub):
+    """The main-conversation extension-write card offering the hub's always-allow choices (#30587)."""
+    return {"id": "ix_auto_allow", "machine_id": "server", "session_id": hub.ASK1, "session_title": "Persona",
+            "kind": "permission", "created_at": hub.ago(minutes=1), "expires_at": hub.later(minutes=14),
+            "tool_name": "example_update", "tool_input": {"account_id": "acc_demo", "item": "Weekly plan", "status": "done"},
+            "summary": "Mark \"Weekly plan\" as done on the demo board (account acc_demo)",
+            "decision_class": "outward", "outward_write": True, "always_honored": False,
+            "auto_allow_options": [
+                {"scope": "conversation", "duration": "conversation"},
+                {"scope": "tool_target", "duration": "24h", "target": "account_id=acc_demo"},
+                {"scope": "tool_target", "duration": "7d", "target": "account_id=acc_demo"},
+                {"scope": "tool_target", "duration": "forever", "target": "account_id=acc_demo"}]}
+
+
+def register(d):
+    """Domain-registry entry: the MOCK_AUTO_ALLOW chat card. The ledger and rule routes above stay wired from
+    mock_hub.py's route chains (route()), as MOCK_SENT's mode switch needs; this registers the switch the freeze keeps
+    out of mock_hub.py."""
+    d.help(HELP)
+    if os.environ.get("MOCK_AUTO_ALLOW") != "1":
+        return
+    hub = d.hub
+    if any(x.get("id") == "ix_auto_allow" for x in hub.INTERACTIONS):
+        return
+    card = auto_allow_card(hub)
+    hub.INTERACTIONS.append(card)
+    # mock_hub.py built MOCK_INTERACTIONS = INTERACTIONS + […] after where this card used to be added, so both lists held it.
+    mock_interactions = getattr(hub, "MOCK_INTERACTIONS", None)
+    if mock_interactions is not None and not any(x.get("id") == "ix_auto_allow" for x in mock_interactions):
+        mock_interactions.append(card)

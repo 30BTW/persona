@@ -161,6 +161,8 @@ DOMAINS = [
     "supervision_stored_mock",  # supervision digests the hub stored and a grouped one (#29529), MOCK_SUPERVISION_STORED
     "task_plans_mock",  # an agent keeping its plan with Claude Code's task tools, with or without plan_snapshot (#29553), MOCK_TASK_PLANS
     "machine_resources_mock",  # each computer's load and placement suggestions (/api/v1/assistant/machine-resources, #29570), MOCK_RESOURCES
+    "model_roles_mock",  # the collaboration-role catalog (/api/v1/model-roles), model_roles feature and role cards (#30331), MOCK_MODEL_ROLES
+    "sent_ledger_mock",  # the MOCK_AUTO_ALLOW main-chat card (#30587); its MOCK_SENT ledger and auto-allow-rules routes stay wired from mock_hub.py
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
