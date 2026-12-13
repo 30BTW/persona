@@ -29,8 +29,16 @@ func TestCacheMonitorLegacySwitchThroughAssistant(test *testing.T) {
 		service.ServeHTTP(response, req)
 		var view assistantwire.ModuleSwitchView
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &view) != nil || !slices.Contains(view.HotReload, id) || !slices.Contains(view.OptIn, id) ||
-			slices.Contains(view.Enabled, id) != enabled || slices.Contains(view.Disabled, id) == enabled {
+			slices.Contains(view.Enabled, id) != enabled || slices.Contains(view.Disabled, id) == enabled || !enabled && slices.Contains(view.Loaded, id) {
 			test.Fatalf("legacy switch: %d %s", response.Code, response.Body)
+		}
+		for _, key := range []string{"modules", "assistant.modules"} {
+			result := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": key})
+			var projected db.ModuleSwitch
+			if result.IsError || len(result.Content) != 1 || json.Unmarshal([]byte(result.Content[0].Text), &projected) != nil ||
+				!slices.Equal(projected.Disabled, view.Disabled) || !slices.Equal(projected.Enabled, view.Enabled) {
+				test.Fatalf("%s disagrees with HTTP %+v: %+v", key, view, result)
+			}
 		}
 		var stored db.ModuleSwitch
 		if _, err := store.Setting(ctx, db.ModulesSettingKey, &stored); err != nil || slices.Contains(stored.Enabled, id) {

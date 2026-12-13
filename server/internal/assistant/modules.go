@@ -1,13 +1,10 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
@@ -15,9 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -50,35 +45,23 @@ func ReadModuleSwitch(ctx context.Context, st Store, logf func(format string, ar
 // readModuleSwitchFor is ReadModuleSwitch evaluated against an explicit module list (including any module whose
 // manifest declares "default": "off").
 func readModuleSwitchFor(ctx context.Context, st Store, mods []modapi.Module, logf func(format string, args ...any)) []string {
-	if st == nil {
-		return ModuleSwitch{}.Off(mods)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	var sw ModuleSwitch
-	if _, err := st.Setting(ctx, modulesKey, &sw); err != nil {
-		if logf != nil {
-			logf("modules: reading the %s setting: %v; loading every built-in module but the opt-in ones", modulesKey, err)
-		}
-		return ModuleSwitch{}.Off(mods)
-	}
-	var cfg Settings
-	_, err := st.Setting(ctx, settingsKey, &cfg)
-	if err != nil && logf != nil {
-		logf("modules: reading assistant settings for inheritance: %v", err)
-	}
-	sw = ModuleSwitch(settings.SeedModuleSwitch(ctx, st, db.ModuleSwitch(sw), err == nil, cfg.hasTaskWorkspaceSettings(), logf))
-	return sw.Off(mods)
+	return settings.StartupSwitch(ctx, st, func(ctx context.Context) (bool, error) {
+		var profile Settings
+		_, err := st.Setting(ctx, settingsKey, &profile)
+		return profile.hasTaskWorkspaceSettings(), err
+	}, logf).Off(mods)
 }
 
-// getModuleSwitch is persona_settings' read of the saved module switch.
-func (s *Service) getModuleSwitch(ctx context.Context) (string, error) {
-	return s.moduleChanges.JSON(ctx, s.store())
+func (host settingsHost) ModuleSnapshot(ctx context.Context) settings.ModuleSnapshot {
+	return host.s.moduleRuntime.For(ctx)
+}
+
+func (host settingsHost) CurrentModuleSnapshot() settings.ModuleSnapshot {
+	return host.s.moduleRuntime.Current()
 }
 
 // loadModules seals the Core route bindings and supplies the ports once per Manager.
 func (s *Service) loadModules(mods []modapi.Module, off []string) {
-	s.moduleRuntime.Load(mods, off, s.modulePorts(), reservedCoreToolNames(), s.moduleRoute, s.logf)
 	s.moduleChanges = settings.NewModuleChanges(func(_ context.Context, sw ModuleSwitch) error {
 		return s.moduleRuntime.Publish(sw, func(toolsChanged bool) {
 			if ext, ok := s.ext.(interface{ SyncModules(moduleswitch.Set) }); ok {
@@ -92,6 +75,8 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 			}
 		})
 	})
+	s.moduleChanges.Routes(s.handle, s.managerIdentity, settingsHost{s, s})
+	s.moduleRuntime.Load(mods, off, s.modulePorts(), reservedCoreToolNames(), s.moduleRoute, s.logf)
 }
 
 func (s *Service) moduleRoute(pattern string, handler http.HandlerFunc) http.HandlerFunc {
@@ -128,15 +113,18 @@ func (s *Service) weeklyReviews() reviews.WeeklyCompat {
 	return reviews.NewWeeklyCompat(host)
 }
 
-func (s *Service) moduleFeatures() []string {
-	features := s.moduleRuntime.Current().Features()
-	var view assistantwire.ModuleSwitchView
-	if s.moduleChanges.ProjectAliases(s.runCtx(), &view) == nil {
-		for _, id := range view.Loaded {
-			features = append(features, "module."+id)
-		}
+type weeklySettings struct{ reviews.WeeklyCompat }
+
+func (weekly weeklySettings) PrepareChange(ctx context.Context, raw json.RawMessage) (*settings.ModuleValueChange, string, error) {
+	proposal, err := weekly.PrepareSetting(ctx, raw)
+	if err != nil {
+		return nil, "", err
 	}
-	return features
+	return settings.WeeklyChange(proposal.Before, proposal.After, proposal.CardText, proposal.Apply)
+}
+
+func (s *Service) moduleFeatures() []string {
+	return s.moduleChanges.Features(s.runCtx(), s.moduleRuntime.Current().Features())
 }
 
 // moduleTools are the loaded modules' MCP definitions. Off modules and unavailable tools contribute none.
@@ -174,36 +162,10 @@ func (s *Service) runModuleTool(ctx context.Context, machine, self, name string,
 
 type moduleValue = settings.ModuleValue
 
-func (s *Service) weeklyReviewSetting() ownSetting {
-	return ownSetting{Setting: settings.ManagerEntry(reviews.WeeklySetting, []string{"get", "set"}),
-		get: func(ctx context.Context) (string, error) {
-			value, err := s.weeklyReviews().Setting(ctx)
-			if err != nil {
-				return "", err
-			}
-			raw, err := json.Marshal(value)
-			return string(raw), err
-		},
-		set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-			proposal, err := s.weeklyReviews().PrepareSetting(ctx, raw)
-			if err != nil {
-				return nil, err
-			}
-			before, after := reversibleSettingJSON(proposal.Before), reversibleSettingJSON(proposal.After)
-			if proposal.Before == proposal.After {
-				return &ownChange{summary: string(before)}, nil
-			}
-			return &ownChange{cardText: proposal.CardText, apply: proposal.Apply, applyChecksProposal: true,
-				preview:        &settingChangePreview{before: redactJSONForPreview(before), after: redactJSONForPreview(after)},
-				proposalDigest: settingProposalDigest(reviews.WeeklySetting, "set", string(before), string(after)),
-				reversible:     &reversibleSetting{before: before, after: after, customSave: proposal.Apply}}, nil
-		}}
-}
-
 // moduleField locates the stored value shared by reads and writes, including while its module is off.
 func moduleField(v *Settings, key string) *moduleValue {
 	switch key {
-	case "assistant.briefing_waits":
+	case settings.BriefingWaitsKey:
 		return &v.BriefingWaits
 	case modapi.OwnerWordsProgressAwayKey:
 		return &v.ProgressAway
@@ -222,84 +184,21 @@ func moduleStored(v Settings, key string) json.RawMessage {
 	return nil
 }
 
-func moduleStore(v *Settings, key string, raw json.RawMessage) error {
-	field := moduleField(v, key)
-	if field == nil {
-		return errors.New(key + " has no place in the assistant's settings")
-	}
-	if string(bytes.TrimSpace(raw)) == "null" {
-		raw = nil
-	}
-	*field = moduleValue(raw)
-	return nil
+func (host settingsHost) ReadModuleValue(ctx context.Context, key string) json.RawMessage {
+	return moduleStored(host.s.settings(ctx), key)
 }
 
-func unavailableModuleSetting(key string) error {
-	return errors.New(key + " is not available: its module is off")
+func (host settingsHost) UpdateModuleValue(ctx context.Context, key string, assign func(*moduleValue) error) error {
+	_, err := host.s.updateSettings(ctx, func(profile *Settings) error {
+		return assign(moduleField(profile, key))
+	})
+	if err == nil {
+		host.s.settingsChanged(ctx)
+	}
+	return err
 }
 
-// moduleSettingGet is persona_settings' get of a module setting: the value in force.
-func (s *Service) moduleSettingGet(key string) func(ctx context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
-		m, ok := s.moduleKernel(ctx).Setting(key)
-		if !ok {
-			return "", unavailableModuleSetting(key)
-		}
-		return string(m.Value(moduleStored(s.settings(ctx), key))), nil
-	}
-}
-
-// moduleSettingSet prepares the approval card and its save operation. Null restores the module's default.
-// The briefing setting also carries its raw state for audited automatic approval.
-func (s *Service) moduleSettingSet(key, cardKey, applied string) func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	return func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-		m, ok := s.moduleKernel(ctx).Setting(key)
-		if !ok {
-			return nil, unavailableModuleSetting(key)
-		}
-		next, err := m.Check(raw)
-		if err != nil {
-			return nil, err
-		}
-		saved := s.settings(ctx)
-		beforeRaw := reversibleSettingJSON(moduleStored(saved, key))
-		afterRaw := reversibleSettingJSON(next)
-		before, after := m.Value(moduleStored(saved, key)), m.Value(next)
-		if s.hello(ctx).Assistant.AutoApproveReversibleSettings && reversibleSettingAutoApproved(key) ||
-			s.hello(ctx).Assistant.InternalFleetAutonomy && settings.InternalFleetAutoApproved(key) {
-			if bytes.Equal(beforeRaw, afterRaw) {
-				return &ownChange{summary: key + " is unchanged"}, nil
-			}
-		} else if bytes.Equal(before, after) {
-			return &ownChange{summary: key + " is unchanged"}, nil
-		}
-		if s.store() == nil {
-			return nil, errors.New("no database on this hub")
-		}
-		change := &ownChange{
-			preview:        &settingChangePreview{before: redactJSONForPreview(before), after: redactJSONForPreview(after)},
-			proposalDigest: settingProposalDigest(key, "set", string(beforeRaw), string(afterRaw)),
-			cardText: func(l i18n.Lang) string {
-				return settings.ModuleChangeText(l, cardKey, m, before, after)
-			}, apply: func(ctx context.Context) (string, error) {
-				if _, err := s.updateSettings(ctx, func(v *Settings) error { return moduleStore(v, key, next) }); err != nil {
-					return "", err
-				}
-				s.settingsChanged(ctx)
-				return applied, nil
-			}}
-		if reversibleSettingAutoApproved(key) || settings.InternalFleetAutoApproved(key) {
-			change.reversible = &reversibleSetting{
-				before:  beforeRaw,
-				after:   afterRaw,
-				current: func(v Settings) json.RawMessage { return reversibleSettingJSON(moduleStored(v, key)) },
-				assign:  func(v *Settings) error { return moduleStore(v, key, next) },
-				applied: applied,
-			}
-		}
-		return change, nil
-	}
-}
+func unavailableModuleSetting(key string) error { return settings.UnavailableModuleSetting(key) }
 
 // briefingWaits are the wait rules of the routine facts' module for the settings v; false when no module gives the
 // routine facts (the briefing is off or not compiled in).

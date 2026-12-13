@@ -1,4 +1,4 @@
-package assistant
+package settings
 
 import (
 	"errors"
@@ -6,28 +6,31 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-func (s *Service) moduleSwitchRoutes() {
-	s.handle(assistantwire.RouteGetModules, s.moduleSwitchHTTP)
-	s.handle(assistantwire.RoutePutModules, s.moduleSwitchHTTP)
+func (changes *ModuleChanges) Routes(register func(string, http.HandlerFunc), manager func() string, host moduleSwitchHost) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		changes.serve(w, r, manager(), host)
+	}
+	register(assistantwire.RouteGetModules, handler)
+	register(assistantwire.RoutePutModules, handler)
 }
 
-func (s *Service) moduleSwitchHTTP(w http.ResponseWriter, r *http.Request) {
-	if !fullRole(r) {
+func (changes *ModuleChanges) serve(w http.ResponseWriter, r *http.Request, manager string, host moduleSwitchHost) {
+	if !requestrole.Full(r) {
 		apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-profile.module_switch_owner"))
 		return
 	}
 	write := r.Method == http.MethodPut
-	if !s.settingsTarget(w, r, write) {
+	if !RequireManager(w, r, manager, write) {
 		return
 	}
 	ctx := r.Context()
-	snapshot := s.moduleRuntime.For(ctx)
-	var sw settings.ModuleSwitch
+	snapshot := host.ModuleSnapshot(ctx)
+	var sw ModuleSwitch
 	var err error
 	if write {
 		var in assistantwire.ModuleSwitchUpdate
@@ -39,17 +42,17 @@ func (s *Service) moduleSwitchHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		modules := snapshot.Kernel()
-		optIn := settings.ModuleOptIns(modules.OptIn())
-		if err := settings.ValidateModuleSwitchID(modules, in.Module, optIn); err != nil {
+		optIn := ModuleOptIns(modules.OptIn())
+		if err := ValidateModuleSwitchID(modules, in.Module, optIn); err != nil {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.module_switch_unknown", i18n.Args{"id": in.Module}))
 			return
 		}
-		sw, err = s.moduleChanges.PatchAs(ctx, s.store(), in, slices.Contains(optIn, in.Module), r.Header.Get(assistantwire.DeviceIDHeader))
-		snapshot = s.moduleRuntime.Current()
+		sw, err = changes.PatchAs(ctx, host.Store(), in, slices.Contains(optIn, in.Module), r.Header.Get(assistantwire.DeviceIDHeader))
+		snapshot = host.CurrentModuleSnapshot()
 	} else {
-		sw, err = settings.ReadModuleSwitch(ctx, s.store())
+		sw, err = ReadModuleSwitch(ctx, host.Store())
 	}
-	if errors.Is(err, settings.ErrModuleSwitchUnavailable) {
+	if errors.Is(err, ErrModuleSwitchUnavailable) {
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-profile.module_switch_unavailable"))
 		return
 	}
@@ -58,7 +61,7 @@ func (s *Service) moduleSwitchHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := snapshot.SwitchView(sw)
-	if err := s.moduleChanges.ProjectAliases(ctx, &view); err != nil {
+	if err := changes.ProjectAliases(ctx, &view); err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-profile.module_switch_unavailable"))
 		return
 	}

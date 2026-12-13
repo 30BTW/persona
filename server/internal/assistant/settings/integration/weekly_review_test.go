@@ -25,7 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func startBuiltinSettings(test *testing.T, initial db.ModuleSwitch, aliases []string) (*assistant.Service, *batchTestHub, *db.DB, func()) {
+func moduleSettingsStore(test *testing.T) *db.DB {
 	test.Helper()
 	if os.Getenv(dbtest.Env) == "" {
 		test.Skip("requires a test database")
@@ -44,6 +44,13 @@ func startBuiltinSettings(test *testing.T, initial db.ModuleSwitch, aliases []st
 		test.Fatalf("writer lease: %v", err)
 	}
 	store.SetWriterLease(lease)
+	return store
+}
+
+func startBuiltinSettings(test *testing.T, initial db.ModuleSwitch, aliases []string) (*assistant.Service, *batchTestHub, *db.DB, func()) {
+	test.Helper()
+	ctx := test.Context()
+	store := moduleSettingsStore(test)
 	if err := store.PutSetting(ctx, db.ModulesSettingKey, initial); err != nil {
 		test.Fatal(err)
 	}
@@ -202,6 +209,9 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 		checkSetting(step.after)
 	}
 	stop()
+	if !get().IsError || !callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": "assistant.modules"}).IsError {
+		test.Fatal("stopped host returned a weekly setting or a partial switch projection")
+	}
 	if response := request("GET", assistantwire.ModulesPath, ""); response.Code != http.StatusServiceUnavailable {
 		test.Fatalf("projection failure presented as a module list: %d %s", response.Code, response.Body)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
@@ -26,6 +27,26 @@ type moduleSeedStore interface {
 
 type tasksKernelUsageStore interface {
 	TasksKernelModuleUsage(context.Context) (db.TasksKernelModuleUsage, error)
+}
+
+func StartupSwitch(ctx context.Context, store moduleSeedStore, workspaceConfigured func(context.Context) (bool, error), logf func(string, ...any)) ModuleSwitch {
+	if store == nil {
+		return ModuleSwitch{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var saved ModuleSwitch
+	if _, err := store.Setting(ctx, db.ModulesSettingKey, &saved); err != nil {
+		if logf != nil {
+			logf("modules: reading the %s setting: %v; loading every built-in module but the opt-in ones", db.ModulesSettingKey, err)
+		}
+		return ModuleSwitch{}
+	}
+	configured, err := workspaceConfigured(ctx)
+	if err != nil && logf != nil {
+		logf("modules: reading assistant settings for inheritance: %v", err)
+	}
+	return ModuleSwitch(SeedModuleSwitch(ctx, store, db.ModuleSwitch(saved), err == nil, configured, logf))
 }
 
 // SeedModuleSwitch retains opt-in modules with saved usage at startup. The caller holds the manager's writer lease

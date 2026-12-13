@@ -95,7 +95,7 @@ func TestModuleSwitchHTTP(t *testing.T) {
 				tc.method, tc.path, tc.selector, tc.role, tc.body, w.Code, w.Body, tc.status)
 		}
 	}
-	if saved, err := s.getModuleSwitch(t.Context()); err != nil || saved != `{"disabled":[]}` {
+	if saved, err := s.moduleChanges.JSON(t.Context(), st); err != nil || saved != `{"disabled":[]}` {
 		t.Fatalf("refused requests changed the settings tool's view: %s, %v", saved, err)
 	}
 	change, err := s.setModuleSwitch(t.Context(), json.RawMessage(`{"disabled":["default-on-test"]}`))

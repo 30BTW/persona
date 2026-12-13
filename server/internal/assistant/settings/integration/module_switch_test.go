@@ -20,7 +20,83 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestModuleSettingsSurviveUnloadingAndReset(t *testing.T) {
+	ctx, store := t.Context(), moduleSettingsStore(t)
+	hub := newBatchTestHub("en", false, assistant.Device{ID: "server", Online: true})
+	var modules []modapi.Module
+	for _, module := range kernel.Builtin() {
+		if id := module.Info().ID; id == "briefing" || id == "task-workspace" {
+			modules = append(modules, module)
+		}
+	}
+	if len(modules) != 2 {
+		t.Skip("requires briefing and task workspace")
+	}
+	start := func() *assistant.Service {
+		return assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: modules, Logf: safeBatchLogf(t)})
+	}
+	service := start()
+	read := func(key string) string {
+		t.Helper()
+		result := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": key})
+		if result.IsError || len(result.Content) != 1 {
+			t.Fatalf("read %s: %+v", key, result)
+		}
+		return result.Content[0].Text
+	}
+	set := func(key, value string) {
+		t.Helper()
+		done := make(chan proto.ToolResult, 1)
+		go func() {
+			done <- callSettingsTool(ctx, service, "conversation", map[string]any{"action": "set", "key": key, "value": json.RawMessage(value)})
+		}()
+		card := awaitBatchCard(t, hub)
+		if !strings.Contains(string(card.ToolInput), key) {
+			t.Fatalf("unexpected approval for %s: %+v", key, card)
+		}
+		answerCard(t, ctx, service, card.ID, true)
+		if result := <-done; result.IsError {
+			t.Fatalf("set %s: %+v", key, result)
+		}
+	}
+	values := map[string]string{
+		"assistant.briefing_waits":        `{"stalled_minutes":25,"silent_minutes":150,"orphan_minutes":12,"card_minutes":4,"max_rows":7}`,
+		modapi.OwnerWordsProgressAwayKey:  "3.5",
+		modapi.OwnerWordsTriageEnabledKey: "true",
+		modapi.OwnerWordsTriageEveryKey:   "30",
+	}
+	defaults := make(map[string]string)
+	for key, value := range values {
+		defaults[key] = read(key)
+		set(key, value)
+	}
+	service = newBatchService(t, hub, store)
+	for key := range values {
+		list := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "list", "query": key})
+		if list.IsError || len(list.Content) != 1 || strings.Contains(list.Content[0].Text, key) {
+			t.Fatalf("hidden %s listed: %+v", key, list)
+		}
+		for _, action := range []string{"get", "set"} {
+			result := callSettingsTool(ctx, service, "conversation", map[string]any{"action": action, "key": key, "value": nil})
+			if !result.IsError || !strings.Contains(result.Content[0].Text, "module is off") {
+				t.Fatalf("hidden %s %s: %+v", action, key, result)
+			}
+		}
+	}
+	service = start()
+	for key, value := range values {
+		if got := read(key); got != value {
+			t.Fatalf("reloaded %s = %s, want %s", key, got, value)
+		}
+		set(key, "null")
+		if got := read(key); got != defaults[key] {
+			t.Fatalf("reset %s = %s, want %s", key, got, defaults[key])
+		}
+	}
+}
 
 func TestConcurrentModulePUTsStayOnTheExplicitManager(t *testing.T) {
 	st, otherStore := &platformtest.MemStore{}, &platformtest.MemStore{}

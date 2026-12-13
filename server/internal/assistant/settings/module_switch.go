@@ -208,7 +208,7 @@ func (c *ModuleChanges) projected(ctx context.Context, sw ModuleSwitch) (ModuleS
 		return sw, nil, nil
 	}
 	view := assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled, OptIn: ModuleOptIns(nil)}
-	if err := c.aliases.ProjectModuleAliases(ctx, &view); err != nil {
+	if err := c.ProjectAliases(ctx, &view); err != nil {
 		return ModuleSwitch{}, nil, err
 	}
 	return ModuleSwitch{Disabled: view.Disabled, Enabled: view.Enabled}.canonical(), view.HotReload, nil
