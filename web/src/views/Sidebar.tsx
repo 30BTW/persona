@@ -809,12 +809,12 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                     );
                   }
                   return convPlacement.showViewAll ? (
-                    <div key={sectionId} data-ui-placement={sectionId}>{allChatsFooter}</div>
+                    <div key={sectionId} data-ui-placement={sectionId} data-conv-rows="">{allChatsFooter}</div>
                   ) : null;
                 }
                 return null;
               })}
-              {!showRecentSection && convPlacement.showViewAll && allChatsFooter}
+              {!showRecentSection && convPlacement.showViewAll && <div data-conv-rows="">{allChatsFooter}</div>}
             </div>
           </Section>
           </div>

@@ -82,6 +82,8 @@ import { Sidebar } from "./Sidebar";
 import {
   DEFAULT_SIDEBAR_CONVERSATION_INDENT,
   NAV_CONVERSATION_DIRECTION_TODOS,
+  NAV_CONVERSATION_RECENT_SECTION,
+  NAV_CONVERSATION_VIEW_ALL,
   SIDEBAR_CONVERSATIONS_REGION,
   projectSidebarConversations,
   sidebarConversationsPlacementBinding,
@@ -306,6 +308,48 @@ describe("Sidebar real conversation indent grid DOM & CSS contract", () => {
     expect(compactContainer.dataset.convIndent).toBe("disclosure");
     expect(compactContainer.style.getPropertyValue("--conv-heading-u")).toBe("1");
     expect(compactContainer.style.getPropertyValue("--conv-row-u")).toBe("3");
+  });
+
+  it("keeps the View all chats footer inside [data-conv-rows] when Recent is hidden or empty", () => {
+    // Case 1: Recent section hidden while View all remains visible.
+    state.placements = makePlacements([
+      {
+        scope: WEB_REGULAR,
+        region_id: CONV_REGION,
+        indent: { heading_units: 2, row_units: 4, anchor: "dot" },
+        entries: [{ id: uIPlacementID(NAV_CONVERSATION_RECENT_SECTION), visibility: "hidden" }],
+      },
+    ]);
+    act(() => {
+      root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+    });
+    const hiddenRecentFooter = host.querySelector<HTMLElement>(`[data-ui-placement="${NAV_CONVERSATION_VIEW_ALL}"]`);
+    expect(hiddenRecentFooter).not.toBeNull();
+    expect(hiddenRecentFooter!.closest("[data-conv-rows]")).not.toBeNull();
+
+    // Case 2: Recent section visible with zero recent chats and Pinned direction shown.
+    state.assistant = {
+      machine_id: "m1",
+      main: "main-chat",
+      leaders: ["dir-1"],
+      conversations: [
+        { machine_id: "m1", session_id: "main-chat", title: "Main", status: "idle", state: "idle", assistant: true, updated_at: "2026-12-13T10:00:00Z" },
+        { machine_id: "m1", session_id: "dir-1", title: "Direction With Tasks", status: "idle", state: "idle", assistant: true, updated_at: "2026-12-13T09:50:00Z" },
+      ],
+    };
+    state.placements = makePlacements([
+      {
+        scope: WEB_REGULAR,
+        region_id: CONV_REGION,
+        indent: { heading_units: 2, row_units: 4, anchor: "dot" },
+      },
+    ]);
+    act(() => {
+      root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+    });
+    const emptyRecentFooter = host.querySelector<HTMLElement>(`[data-ui-placement="${NAV_CONVERSATION_VIEW_ALL}"]`);
+    expect(emptyRecentFooter).not.toBeNull();
+    expect(emptyRecentFooter!.closest("[data-conv-rows]")).not.toBeNull();
   });
 
   it("defines --space-indent-unit: 4px, anchors --sidebar-indent to 3u, and clamps dot anchor safely in styles.css", () => {
