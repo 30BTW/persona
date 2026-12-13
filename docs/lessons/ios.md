@@ -8,7 +8,7 @@ Both pages stay built, so a switch should only move them. Measured with `-perfCo
 bar's body about 30 times, the Agents list's 3–4 times and the chat page's 2–3 times. Four causes, each a general trap:
 
 - **A window frame in `@State`.** `frame(in: .global)` changes on every frame a page slides. Kept in `@State` (the
-  composer's 「+」, for the panel it opens), it redraws its view on each of them, menus and text field included. Keep a
+  composer's "+", for the panel it opens), it redraws its view on each of them, menus and text field included. Keep a
   frame only an action reads in an unobserved object, or go by sizes that a slide leaves alone (the row's width, the
   page's). A named coordinate space set on a `List` is not seen from its rows: they fall back to the window's.
 - **`@Environment(\.dismiss)` on a page.** SwiftUI makes a new `DismissAction` when the presentation around the view
@@ -978,33 +978,33 @@ Caching the Agents list's derived data needs a small key, not a fingerprint of t
 
 - Helper extensions referenced by shared views must compile into every target too: after replacing `Color.mix` with `blended` for watchOS 10 compatibility, leaving the helper in `Theme.swift` causes Release archives to fail for Dynamic Island widgets that only include `PersonaFace`. Compile the helper with `PersonaFace.swift` into every target; do not drag the entire app theme into extensions or declare it twice.
 
-## 稳定系统身份与可逆升级（#6152）
+## Stable system identity and reversible upgrades (the previous tracker's #6152)
 
-系统身份不等于显示品牌。公开助手操作保留稳定的 `persistentIdentifier`，Swift 类型和标题使用新名；隐藏适配器接纳中间版本的身份，让新版创建的操作在回装旧版后仍可识别。历史字面量与真实兼容类型声明只放在 `apple/Shared/NativeStateMigration.swift`。
+System identity is not the display brand. Public assistant actions keep a stable `persistentIdentifier`; Swift types and titles use the new names. The hidden adapter accepts identities from intermediate versions so actions created by the new build stay recognizable after an old build is reinstalled. Historical literals and the real compatibility type declarations live only in `apple/Shared/NativeStateMigration.swift`.
 
-Xcode 27.1 的 metadata extractor 会忽略间接常量引用：App 编译成功，却把新的 Swift 类型名当成系统身份。兼容文件内具体类型 extension 的字面量 static 属性可以正确提取。必须读回 `Metadata.appintents/extract.actionsdata`，再用相同 Bundle ID 原位覆盖，执行旧版实际保存的操作。不能重写 action blob 来通过测试。
+Xcode 27.1's metadata extractor ignores indirect constant references: the app compiles, but the new Swift type name is read as the system identity. Literal static properties on extensions of concrete types inside the compatibility file are extracted correctly. You must read back `Metadata.appintents/extract.actionsdata`, then install over the old build in place with the same Bundle ID and run the actions the old version actually saved. Rewriting the action blob just to pass the test is not allowed.
 
-2026-11-07 的兼容约定取代删除旧数据的一次性迁移：读取优先使用有效的新数据，再回退旧数据；启动只补缺失的新值，显式保存镜像旧键。兼容逻辑不删除旧键，不递归改写目录、图片、草稿、发件箱和录音。推送密钥双向补缺，保留字节和保护属性，不覆盖冲突身份，不删除来源。锁定或复制失败不能成为生成替代身份的理由。
+The 2026-11-07 compatibility convention replaces the one-shot migration that deleted old data: reads prefer valid new data and fall back to old data; launch only fills in missing new values, and an explicit save is mirrored to the old keys. Compatibility logic never deletes old keys and does not recursively rewrite directories, images, drafts, outbox or recordings. Push keys are backfilled in both directions, preserving bytes and protection attributes; conflicting identities are not overwritten and sources are not deleted. A lock or copy failure is not grounds for generating a replacement identity.
 
-ActivityKit 必须保留真实 nominal attributes 类型，不能用 Swift alias 冒充系统迁移。旧稳定类型和中间版本的新类型共用绘制配方。原位升级必须核对旧活动的实际 ID；编译、metadata 与运行验收是三种不同证据。
+ActivityKit must keep the real nominal attributes type; a Swift alias cannot stand in for a system migration. The old stable type and the new types from intermediate versions share one drawing recipe. An in-place upgrade must check the actual IDs of old activities; compilation, metadata and runtime acceptance are three different kinds of evidence.
 
-本次 iOS 27.0 模拟器的对照中，重复安装完全相同的旧构建也会丢弃原活动 ID；系统日志在安装阶段记录活动被视为 uninstalled。因此保留真实类型不能证明模拟器覆盖安装无损，新建的 ID 不能代替旧 ID 通过断言。这不证明真机 App Store 升级的行为，仍需另行验收。
+In this iOS 27.0 simulator comparison, reinstalling the exact same old build also discarded the original activity IDs; the system log shows the activities treated as uninstalled during installation. Keeping the real type therefore does not prove a lossless simulator over-install, and newly created IDs cannot take the place of old IDs to pass assertions. This does not prove behavior on a real App Store upgrade; that still needs separate acceptance.
 
-原位安装后 App 可能已经被系统拉起，普通 `simctl launch` 不保证重新读取传入参数；探针启动用 `--terminate-running-process`，不注入新配对。图标变更和通知许可弹窗会令 App 保持 inactive，使活动截图样例不创建；用有超时的 XCUITest 处理这些系统弹窗，不把它们误判成迁移死锁。
+After an in-place install the app may already have been launched by the system, and a plain `simctl launch` does not guarantee the passed arguments are read again; the probe launch uses `--terminate-running-process` and injects no new pairing. Icon changes and notification-permission prompts keep the app inactive, so activity screenshot samples are not created; handle these system dialogs with an XCUITest that has a timeout and do not mistake them for a migration deadlock.
 
-通知扩展成功解密后会移除 sealed 标记。此时必须用经过认证的 payload 重建 `userInfo`，不能保留外层路由字段，否则 App 将扩展结果视为普通明文推送，外层 wake 或撤回字段便绕过了密文校验。默认组也从成功的密钥得出，并显式覆盖新旧 group 字段。
+After the notification extension decrypts successfully it removes the sealed marker. At that point `userInfo` must be rebuilt from the authenticated payload; the outer routing fields must not be kept, otherwise the app treats the extension result as an ordinary plaintext push and the outer wake or recall fields bypass ciphertext verification. The default group is likewise derived from the successful key and explicitly overwrites both the old and new group fields.
 
-全量单测也不能读取或切换真实系统图标。两条独立运行都卡在 `LarkFeaturesTests` 构造 `AppModel` 的路径：`AppIconModel.live` 读取 `UIApplication.alternateIconName`，同步等待已有图标切换占用的 LaunchServices 队列；采样中没有兼容迁移或 Keychain 的阻塞帧。DEBUG 且注入了 `XCTestConfigurationFilePath` 的单测 host 使用无系统后端的图标模型；业务断言继续注入 FakeSystem，UI 测试目标 App 未注入 XCTest host，仍检查真实系统行为。Release 不包含此分支，不能把测试挂起写成通过。
+The full unit-test run must also not read or switch the real system icon. Two independent runs both hung on the path where `LarkFeaturesTests` constructs `AppModel`: `AppIconModel.live` reads `UIApplication.alternateIconName` and synchronously waits on the LaunchServices queue already occupied by an icon switch; no blocking frame from compatibility migration or Keychain appeared in the samples. A unit-test host that is DEBUG and has `XCTestConfigurationFilePath` injected uses an icon model with no system backend; business assertions keep injecting `FakeSystem`, while the UI-test target app has no XCTest host injected and still exercises real system behavior. Release does not contain this branch. A test hang must never be reported as a pass.
 
-## 产品改名不等于签名资源改名（#6150）
+## Product renames are not signing-resource renames (the previous tracker's #6150)
 
-2026-11-07，源码中的默认描述文件名称随产品名更新，Apple 账号中原有的有效描述文件没有改名，导致发版在归档前停止。不要把字符串替换当成账号迁移，也不要直接重建所有描述文件来消除名称差异。
+On 2026-11-07 the default provisioning-profile names in source were updated with the product name, but the existing valid profiles in the Apple account were not renamed, which stopped the release before archiving. Do not treat a string replacement as an account migration, and do not rebuild every profile just to remove the name difference.
 
-已有名称通过 `app_store.provisioning_profiles` 配置，签名预检与 ExportOptions 共用同一映射。先只读核对，再以新冻结重跑发布；保留第一次失败的冻结和日志。不恢复旧品牌别名，不修改证书、capability 或注册身份。
+The existing names are configured through `app_store.provisioning_profiles`, and the signing preflight and ExportOptions share the same mapping. Verify read-only first, then rerun the release with a new freeze; keep the first failed freeze and its logs. Do not restore the old brand aliases, and do not modify certificates, capabilities or registered identities.
 
-## 事件胶囊的外层对齐（#5962）
+## Outer alignment of the event capsule (the previous tracker's #5962)
 
-SwiftUI 的 `.frame(maxWidth: .infinity)` 默认把内容居中；父层 `VStack(alignment: .leading)` 只对齐这个满宽 frame，不能让里面的短胶囊靠左。事件标签应在 `.background(..., in: .capsule)` 之后加 `.frame(maxWidth: .infinity, alignment: .leading)`，让外层占行宽、背景仍跟内容走。不要把满宽 frame 放到背景之前，否则短标签也会撑满。回归测试同时检查短标签的左边缘和背景右侧留白，再用真实完成弹窗的深浅色截图确认与正文对齐。
+SwiftUI's `.frame(maxWidth: .infinity)` centers its content by default; the parent `VStack(alignment: .leading)` only aligns that full-width frame and cannot left-align the short capsule inside it. The event label should add `.frame(maxWidth: .infinity, alignment: .leading)` after `.background(..., in: .capsule)`, so the outer layer takes the row width while the background still follows the content. Do not put the full-width frame before the background, or the short label will stretch as well. The regression test checks both the short label's left edge and the empty space to the right of the background, then light and dark screenshots of the real completion dialog confirm alignment with the body text.
 
 ## Compiler-free English catalog keys (#5090)
 
@@ -1156,7 +1156,7 @@ Use an invalidation revision as the task key and handle the flag after completio
   window (`AnswerPartsLookTests`), not `ImageRenderer`: one pass of it draws the blocks before their margins arrive.
   - Parts trade the opening freeze for drawing as they come into view: the lazy stack drops a part's layers once it scrolls far away, and drawing
     many distinct CJK glyphs is most of the main thread's work in programmatic jumps; jumps to the newest end now run
-    on the list itself (「Animated jumps redraw every text they pass」, #5076). Finger scrolling stays in budget.
+    on the list itself ("Animated jumps redraw every text they pass", #5076). Finger scrolling stays in budget.
   - Whatever acted on the row acts on the message, not the part (#5221): with each part's long press lifting its own words, the lifted card showed a
     fragment of the answer and Select Text selected only it, while Copy (the bar's text) still took all of it. The part's press lifts a copy of every
     part (`AnswerPartsLift`), lazily: a copy laying out every part at once would bring back the cost the parts took out of the chat. Its words
@@ -1177,8 +1177,8 @@ Use an invalidation revision as the task key and handle the flag after completio
   write it per scroll `frame`, and overlay the moving piece rather than changing content frames (which relayout the entire page and jump messages). Snap on release.
 - Chat-row bodies reevaluate during scrolling and streaming: cache text-derived Markdown, paths / links and tag-stripped text by message id (`RowMemo`, `TextMemo`),
   warming in the background after loading. Do not run regex / NSDataDetector in body (measured largest main-thread hotspot).
-  - 收件箱过滤、分层和来源 chip 在同一完整快照中单遍准备，已处理排序只在展开时做（2026-11-07，#5730）。按 Store 的完整变更序号及筛选/搜索/本地化键复用，乐观更新、回滚和同 id/version 的新载荷都必须同步失效。
-  - 缓存长期持有 Store 原数组会让单项修改触发全数组写时复制；有完整变更序号的路径只保留派生数组，不持有源数组，也不在无关重绘时逐项比较。没有序号的独立调用者仍用完整值比较，值相等但存储不同的命中须更新源引用，避免每次都线性比较。
+  - Inbox filters, tiers and source chips are prepared in one pass in the same complete snapshot; sorting handled items is done only on expand (2026-11-07, the previous tracker's #5730). Reuse by the Store's full change sequence number and filter/search/localization keys; optimistic updates, rollbacks and new payloads with the same id/version must all invalidate synchronously.
+  - Keeping the Store's original array cached long term makes a single-item change trigger copy-on-write of the whole array; paths with a complete change sequence number keep only derived arrays, do not hold the source array, and do not compare item by item on unrelated redraws. Independent callers without a sequence number still compare full values; a hit with equal values but different storage must update the source reference to avoid a linear comparison every time.
 - Do not write page `@State` in row `onAppear` / `onDisappear`, even invisible bookkeeping (2026-11-03, #674):
   Lark chat rows updated "seen" and report timers on entry, receipt bookkeeping on exit, repeatedly reevaluating the entire page during scrolling and doubling dropped frames.
   Keep invisible bookkeeping in a class held by `@State` (`LarkChatBook`), whose writes do not invalidate views; visible counts / receipts remain state, written only when actually changed.
@@ -1286,15 +1286,15 @@ Use an invalidation revision as the task key and handle the flag after completio
 - Do not wrap `List` rows in custom views merely for `Equatable` then put `.swipeActions` / `.contextMenu` inside body: tested 2026-11-01, both pushes and scrolling slowed
   (UIKit reconfigures cell swipe actions every time). Reduce Agents push cost by batching (`AppModel.applyPendingSessions`).
 
-## 长消息输入框的动态阈值（#5685）
+## Dynamic thresholds for the long-message composer (the previous tracker's #5685)
 
-- 可用高度取输入框底边在窗口中的位置，扣除顶部安全区，不取输入框自身高度。自身高度随着输入变化，用它计算行数上限会形成反馈循环；窗口坐标还能避免独立 hosting controller 的局部「global」坐标影响结果。
-- 展开按钮出现后，文字右边距增加。用于判断是否显示按钮的测量始终保留未缩进的宽度，否则新增边距会让文字再次换行，删字到边界时容易闪烁。实际高度仍由原生 `TextField.lineLimit` 控制，不使用隐藏 `Text` 强行设置高度；隐藏测量只判断阈值，标点的原生压缩行为可能与它相差少量字符。
-- 不用 `TextField(axis: .vertical).fixedSize(horizontal: false, vertical: true)` 强撑高度：实测多行原生文本视图的实际 / 无障碍范围会伸进工具栏，测试点在文字末尾却被工具栏接走，键盘不弹。保留原生约束和 `lineLimit`，通过文字区的 `layoutPriority` 和包含按钮偏移的最小高度分配空间。
-- 按钮的可见图标很小，但点击区域会随动态字体放大。引用栏压缩文字区时，只有原有最小高度还不够，按钮顶部偏移会让点击区域伸进底部工具栏；最小高度要包含这个偏移，右侧预留宽度也要使用实际测得的点击区域宽度。`assertCorner` 同时检查图标属于文字区且点击区域没有进入工具栏。
-- 全屏页的底部发送区用编辑器的兄弟布局。改为 `safeAreaInset` 时，实测 `TextEditor` 的无障碍范围仍延伸到键盘，与发送按钮重叠；引用按钮也不能可靠地点击。改成明确的竖向布局，并给页内引用区独立的标识后，两项主对话 / Agent 引用回归通过。测试同时核对编辑区与发送区不重叠，不把「元素存在」当成「可以点击」。
-- 到达阈值时，按钮缩进改变换行，原生文本视图有时仍保留旧的可见范围，刚输入的末行会被裁掉几像素。iOS 输入框在高度变化后的布局完成时先修正越界偏移，再 `scrollRangeToVisible(selectedRange)` 保持光标可见；不修改文本和选区，也不在用户仅手动滚动时触发。截图复查确认三行都能完整显示，光标回传测试继续通过。
-- UI 测试不再假设「超过两行就展开」：小屏、大屏和键盘收起后的上限不同。先逐行输入找到当前阈值，再测试停止长高、右上角位置、展开 / 收起和删除。键盘收起后，上限增加，未达到新上限的草稿可以不再显示按钮。
+- Take the available height from the composer's bottom edge position in the window minus the top safe area, not from the composer's own height. Its own height changes with the input, so using it for the line-count cap creates a feedback loop; window coordinates also avoid letting a separate hosting controller's local "global" coordinates skew the result.
+- Once the expand button appears, the text's right margin grows. The measurement that decides whether to show the button always keeps the unindented width; otherwise the new margin makes the text wrap again and deleting characters to the boundary flickers. The actual height stays controlled by the native `TextField.lineLimit`; do not force the height with a hidden `Text`. The hidden measurement only judges the threshold, and native punctuation compression can make it differ by a few characters.
+- Do not force the height with `TextField(axis: .vertical).fixedSize(horizontal: false, vertical: true)`: measured on a real multiline native text view, the actual/accessibility range reaches into the toolbar, so a test point at the end of the text is taken by the toolbar and the keyboard does not appear. Keep the native constraints and `lineLimit`, and allocate space through the text area's `layoutPriority` and a minimum height that includes the button offset.
+- The button's visible icon is small, but its hit area grows with Dynamic Type. When the quote bar compresses the text area, the original minimum height alone is not enough: the button's top offset lets the hit area reach into the bottom toolbar; the minimum height must include that offset, and the reserved right width must use the actually measured hit-area width. `assertCorner` checks both that the icon belongs to the text area and that its hit area does not enter the toolbar.
+- The bottom send area of a full-screen page is laid out as a sibling of the editor. When switched to `safeAreaInset`, the measured `TextEditor` accessibility range still extends to the keyboard and overlaps the send button, and the quote button cannot be tapped reliably either. After changing to an explicit vertical layout and giving the in-page quote area its own identifier, both main chat and Agent quote regression tests pass. The tests also check the edit area and send area do not overlap, and do not treat "element exists" as "is tappable".
+- At the threshold the button indent changes the wrapping, and the native text view sometimes keeps the old visible range, so the just-typed last line is clipped by a few pixels. On iOS, after the height-change layout completes, first correct the out-of-bounds offset, then `scrollRangeToVisible(selectedRange)` to keep the cursor visible; do not modify the text or selection, and do not trigger this when the user only scrolls manually. Screenshot review confirms all three lines show completely, and the cursor transfer test keeps passing.
+- UI tests no longer assume "it expands after more than two lines": the cap differs on small screens, large screens and after the keyboard collapses. Type line by line to find the current threshold first, then test that it stops growing, its top-right position, expand/collapse and deletion. After the keyboard collapses the cap rises, and drafts that do not reach the new cap may no longer show the button.
 
 ## Navigation
 
@@ -1515,8 +1515,8 @@ Use an invalidation revision as the task key and handle the flag after completio
     table, cut under a row with the next paragraph drawn whole right under the cut (#10012). Fix every sideways scroll view in a reply
     to its content's height the same way (table, code block); `ReplyBlockHeightTests` offers a reply less and compares heights. A
     widened, narrowed or growing table already resized itself in that test; it did not reproduce on the simulator in the chat itself.
-  - 表格尺寸已有共享缓存，不代表布局准备没有重活（2026-11-06，#5730）：先调用 `renderMarkdown()` 再查尺寸缓存，仍会每次序列化整张表。按完整 `MarkdownContent` 保留当前表的源文本和尺寸；字号变化只重测，内容变化同步替换，不能只按宽度或行数判断。
-- 代码高亮缓存超过上限时不能全表清空（2026-11-06，#5730）：用有界 LRU 保留仍在使用的块，键包含代码、语言和字号比例。300 项及 2 MiB 源文本 UTF-8 预算不是整个 `Text` 的内存上限；不把本来就跳过词法分析的 60,000 字节及以上纯文本块放进缓存，避免挤走昂贵的高亮热点。验证字号、内容、语言失效及冷项淘汰，不用帧率中位数代替持续达标。
+  - A shared cache for table sizes does not mean layout preparation is free (2026-11-06, the previous tracker's #5730): calling `renderMarkdown()` before checking the size cache still serializes the whole table every time. Keep the current table's source text and sizes keyed by the complete `MarkdownContent`; a font-size change only remeasures, while a content change replaces synchronously, and the decision cannot be based on width or line count alone.
+- Clearing the whole code-highlight cache when it exceeds its cap is wrong (2026-11-06, the previous tracker's #5730): keep still-used blocks in a bounded LRU whose key includes the code, language and font-size ratio. The 300-entry and 2 MiB UTF-8 source-text budgets are not the memory cap of the whole `Text`; do not put plain-text blocks of 60,000 bytes or more, which skip lexing anyway, into the cache, or they crowd out expensive highlighting hotspots. Verify font-size, content, language invalidation and cold-entry eviction; do not use a frame-rate median in place of sustained compliance.
 - Custom `Layout` `proposal.width` can be `.infinity`; check `isFinite` before `Int(...)` conversion or crash (Lark card columns).
 - `List` `Section` headers further dim hierarchical `.primary` / `.secondary`, graying card names and nearly hiding descriptions.
   Use explicit `Color.primary` / `Color.secondary` for normal colors (`MachineCard`).
@@ -1561,14 +1561,14 @@ Use an invalidation revision as the task key and handle the flag after completio
   Points outside `chartXScale(domain:)` domain still draw past axes / cards; use `.chartPlotStyle { $0.clipped() }`.
 - Avoid Swift Charts for a dozen mini-charts (2026-11-04, #390): per-chart scale / plot layout is expensive, adding ~130 ms for 12 machine sparklines on Mac;
   vectorized `LinePlot` / `AreaPlot` save nothing (cost per chart, not per point). Draw axis-free, noninteractive mini-charts in `Canvas` (`Sparkline`).
-  - 2026-11-06，#5730：单系列的填充和描边不要各算一次单调插值路径；复用开放路径，关闭副本用于填充，仍保持所有填充先于所有描边。不同 gap 不合并，多系列没有填充时不建立额外缓存数组。
-  - 同一优化模拟器构建、28 台机器、5 轮正式 glide：路径复用前后 custom hitch 中位数 8.3 → 4.2 ms/s，cadence 59.5 → 59.7。它不是 GPU 呈现帧率或全页面 60 FPS 验收；主机负载和离群长帧仍须注明。
-- 机器详情的历史曲线不要在每次 `body` 重算时生成点 ID、gap 分段和最大值（2026-11-06，#5730）：响应解码和完整曲线准备放到 `Task.detached`，在 MainActor 一次发布。图表时间域随指标刷新推进，不随无关的会话推送或选点变化推进；保留完整历史、稳定点 ID 和 gap，不靠删点隐藏长帧。
-  - `Equatable` 图表必须比较不可变的选点快照，不能只比较两个指向同一状态的 `Binding` 当前值。范围切换和并发刷新用请求序号及范围共同校验，防止旧响应覆盖新范围。
-  - 预计算的 peak 为 `nil` 可以表示整个系列没有有效点，不是缓存缺失；不要用 `??` 再扫描原数组。
-  - 解码及曲线准备搬走后，5 轮正式测量仍有一轮 459 ms 长帧（2026-11-07，#5730），不能用中位数 60 宣称已解决。详情仍按每个样本创建 `LineMark` / `AreaMark`；稠密历史改用批量 plot 时保留所有样本、原 `series` gap 标签、单调插值、填充和选点，旧系统保留逐点入口。它针对逐点成本，不推翻上面迷你图的每图布局成本结论；收益仍须实测。
-  - SDK 27 的 plot 同时参与 View 和 ChartContent 重载时，`ForEach` 可能选 ViewBuilder，随后报条件内容的 ChartContent conformance 仅 iOS 27 可用。用显式 `@ChartContentBuilder`、返回 `some ChartContent` 的辅助函数约束两层循环，不为绕过重载问题抬高系统版本。
-  - 批量 plot 复测：同口径 5 轮最差长帧 459.0 → 390.1 ms、最差 custom hitch 81.8 → 69.6 ms/s，页面高度及位移相同；仍有一轮明显停顿，另有一轮 33.3 ms 帧。主线及主机负载并未完全隔离，不能写成已经稳定 60 FPS。
+  - 2026-11-06, the previous tracker's #5730: do not compute a monotonic interpolation path once each for a single series' fill and stroke; reuse the open path and close a copy for the fill, while keeping all fills before all strokes. Do not merge different gaps, and do not build extra cache arrays when a multi-series chart has no fills.
+  - Same optimized simulator build, 28 machines, five formal glide rounds: before and after path reuse, median custom hitch 8.3 → 4.2 ms/s and cadence 59.5 → 59.7. This is not a GPU presentation frame rate or a full-page 60 FPS acceptance; host load and outlier long frames still have to be noted.
+- Do not regenerate point IDs, gap segments and maxima for the machine-detail history chart on every `body` recomputation (2026-11-06, the previous tracker's #5730): move response decoding and full chart preparation to `Task.detached` and publish once on the MainActor. The chart's time domain advances with metric refreshes, not with unrelated session pushes or selection changes; keep the full history, stable point IDs and gaps, and do not hide long frames by deleting points.
+  - An `Equatable` chart must compare immutable selection snapshots, not just the current values of two `Binding`s pointing at the same state. Range switches and concurrent refreshes are checked jointly with a request sequence number and the range, preventing an old response from overwriting a newer range.
+  - A precomputed peak of `nil` can mean the whole series has no valid points; it is not a cache miss, so do not rescan the original array with `??`.
+  - After moving decoding and chart preparation off the main actor, one of the five formal measurement rounds still had a 459 ms long frame (2026-11-07, the previous tracker's #5730); a median of 60 cannot be used to claim the problem is solved. The detail view still creates `LineMark` / `AreaMark` per sample; when dense history switches to batched plotting, keep all samples, the original `series` gap labels, monotonic interpolation, fills and selection, while older iOS versions keep the per-sample marks. This targets per-point cost and does not overturn the per-chart layout-cost conclusion for the mini-charts above; the gain still has to be measured.
+  - When an SDK 27 plot participates in both the View and ChartContent overloads, `ForEach` may pick ViewBuilder and then report that the conditional content's ChartContent conformance is available only on iOS 27. Constrain the two-level loops with an explicit `@ChartContentBuilder` helper that returns `some ChartContent`; do not raise the minimum supported system version just to work around the overload issue.
+  - Batched-plot retest under the same conditions: across five rounds the worst long frame went 459.0 → 390.1 ms and the worst custom hitch 81.8 → 69.6 ms/s, with the same page height and displacement; one round still had a clear stall and another had a 33.3 ms frame. Newer work merged on main and host load were not fully isolated from the comparison, so this cannot be written up as stable 60 FPS.
 - `Menu` label overlays / glass surfaces become part of the menu button: glass covers avatar + name, and overlay text is absent from XCUITest (button reports initial label only).
   Put temporary button hints in a sibling ZStack (`AssistantTopBar.face`).
 - Floating-header fog must cover status bar: use GeometryReader `safeAreaInsets.top` and shift background upward; direct `ignoresSafeArea` computes insufficient height.
@@ -1578,8 +1578,8 @@ Use an invalidation revision as the task key and handle the flag after completio
 - Do not put tens of thousands of lines into one UITextView (`MonoTextView` lays out all text, linear cost): `CodeLinesView` reuses labels only for visible rows,
   with fixed left line numbers;20k Go lines open ~0.3 s, scroll 60 fps. Split long MarkdownUI documents into lazy `MarkdownChunks`,
   without `.textSelection(.enabled)`: measured ~40% slower opening, entering-chunk frames ~40→60 ms (`docs/apple/ios.md` ("File viewer")).
-  - 代码行只画可见部分，不代表全文准备已在后台（2026-11-07，#5730）：扩展代码预览曾在 `body` 的备用源和初次 `onChange` 各构造一次 `CodeDocument`，两次都复制全文和索引行。按文本和实际解析语言在后台准备，行号/高亮/Load More 属性只替换展示包装并复用文件及高亮器。
-  - 取消展示任务不会中止 detached task 中的同步构造；保留最多两个最近输入的准备任务/结果，取消只阻止旧结果发布，快速返回同一输入不再重做。它是有界近期复用，不保证所有历史输入只算一次；响应发布仍检查取消、代次和最新输入，测试必须验证取消后的准备复用，不能只验证没显示旧内容。
+  - Drawing only the visible code lines does not mean full-text preparation happens in the background (2026-11-07, the previous tracker's #5730): the extension code preview once built a `CodeDocument` both from the fallback source in `body` and on the first `onChange`, copying the whole text and indexing its lines both times. Prepare in the background from the text and the actual parsed language; line-number/highlight/Load More attributes only replace the presentation wrapper and reuse the file and highlighter.
+  - Cancelling the presentation task does not stop the synchronous construction inside the detached task; keep at most the two most recent inputs' preparation tasks/results. Cancellation only prevents old results from being published, and a quick return to the same input does not redo the work. This is bounded recent-use reuse, not a guarantee that every historical input is computed once; response publication still checks cancellation, generation and the latest input, and tests must verify preparation reuse after cancellation, not only that old content is not shown.
 - Video detection is not complete transfer (2026-11-03): old binary API capped 2 MiB, while MP 4 index may be at end, so a prefix remains unplayable. Bounded full download first restored playback, later authenticated Range + `AVAssetResourceLoader` reads tail index / target keyframes and caches sparse chunks. Sparse logical file length is not downloaded bytes. Pin versions across requests with `If-Match`, not `If-Range` (which falls back to full 200 after changes). Test long video for first playback before full download, actual `seek` ranges, continued playback and close cleanup; `seek` completion / instant clock jump do not prove frames decoded—check ranges after playback resumes.
 - Message paths become tappable files only `if` actually present on that machine (`FilePresence` batches `GET …/stat`, uncertainty means no link). Previously other-machine paths (hub
   `~/.persona/…`) were tappable and only produced "Cannot open this file".
@@ -1705,7 +1705,7 @@ Use an invalidation revision as the task key and handle the flag after completio
 - With `SWIFT_APPROACHABLE_CONCURRENCY`, `APIClient` is `nonisolated` but async methods run on caller actor,
   so view `await api.get(…)` decodes JSON on main. Lark pushes refetch 40 card-bearing messages; main decoding occupied 43 samples
   (2026-11-03, #674 P-19). Use `getDecodedOffMain` for large responses, or fetch `Data` then decode in `Task.detached` as `items` does; results must be `Sendable`.
-  - 单机详情直接从页面请求指标，不能因为概览的 fan-out 已在后台就认定单机详情也在后台（2026-11-06，#5730）；分别核对实际调用者。Xcode 27.1 的 `Thread.isMainThread` 带 `noasync`，测试后台准备时在同步 `nonisolated` 探针里读取，再从 detached task 调用，不在异步闭包直接读取。
+  - The machine-detail page requests metrics directly; do not assume it is also in the background just because the overview's fan-out is (2026-11-06, the previous tracker's #5730); check the actual callers separately. Xcode 27.1's `Thread.isMainThread` carries `noasync`; when testing background preparation, read it in a synchronous `nonisolated` probe and then call from the detached task, rather than reading it directly inside an async closure.
 ### Minimum compatible compiler
 
 - **Minimum compiler remains Xcode 26.0 (Swift 6.2)** (2026-11-02): this and many development machines still use 26.0; `main` must compile there for iOS, Mac, watch and extensions. Release machine uses Xcode 27.1 / Swift 6.4.0, which proves nothing about 26.0.
@@ -2098,7 +2098,7 @@ When a computer disconnects, hub marks sessions unknown, not offline; `AgentStat
   accessibility element); `point(inside:with:)` lets the pointer's hover through so iPad keeps the button's highlight.
 - **The jump itself no longer asks SwiftUI either**: `ChatJumpRun` stops the glide with
   `setContentOffset(contentOffset, animated: false)`, puts a far list one screen short of the newest end and animates the
-  rest on a display link (`ChatJump`, docs/apple/ios-state.md「How ↓ gets there」). It starts on the tap's frame whatever
+  rest on a display link (`ChatJump`, docs/apple/ios-state.md "How ↓ gets there"). It starts on the tap's frame whatever
   SwiftUI thinks of the position, and says when it is there.
 - **Verify on a device**: a UI test proves the touch reaches ↓ during a glide and the list gets there
   (`ScrollToBottomTests` 11 and 12), but the old code passed it too. The device check is the report's own steps on a
@@ -2705,17 +2705,17 @@ but UIKit still had a page with only Agents Back and empty content.
 - SwiftUI's `ScrollGeometry` there: `containerSize` 416 (insets left out), `contentOffset.x` from −372 to −37. `contentOffset.x + containerSize.width` never reaches the content's width, so the table's "more to the right" fade never went away at the end. `visibleRect.maxX` does (−37…751).
 - XCUITest frames of a flipped chat list differ between an iPhone and an iPad, and between rows: mirror a frame against a text drawn just above it in the same block, not against the first and last messages.
 
-## 图片分页的终态与验证（#5678）
+## Terminal state and verification for image paging (the previous tracker's #5678)
 
-旧 page-style `TabView` 在快速滑动后出现过 3.6667 pt 的整页偏移，截图可见邻图条带；这只证明偏移存在，不能据此断定手机每次都是同一种解码或取消事件触发。`ImagePager.swift` 让 UIKit 保持分页容器和每页的身份，SwiftUI 只向现有页交付图片；终态、减速和动画结束时对齐整页，不用计时器修补偏移。
+The old page-style `TabView` once settled 3.6667 pt off a whole page after fast swiping, with neighboring-image strips visible in screenshots; this only proves the offset existed, and does not justify concluding that every phone run was triggered by the same decoding or cancellation event. `ImagePager.swift` lets UIKit keep the paging container and each page's identity, while SwiftUI only delivers images to existing pages; it aligns whole pages at the terminal state, deceleration and animation end, rather than patching the offset with a timer.
 
-取消测试必须让真实 `UIScrollView.panGestureRecognizer` 先经过 `.began`、`.changed`，再由 UIKit 的 `isEnabled = false` 触发 `.cancelled`；不能手写 state 或直接调用终态方法。回调入口先保存原始 state，再运行 DEBUG hook，否则 hook 在 changed 回调中改变 state 后，会提前走取消收尾，造成假阳性。测试要求实际取消回调、收尾请求、整页结果严格依次发生。
+Cancellation tests must let the real `UIScrollView.panGestureRecognizer` pass through `.began` and `.changed` first, then have UIKit's `isEnabled = false` trigger `.cancelled`; do not hand-write state or call terminal-state methods directly. The callback entry saves the original state first and then runs the DEBUG hook; otherwise, when the hook changes state inside the changed callback, the cancellation teardown runs early and produces a false positive. The test requires the real cancellation callback, teardown request and whole-page result to happen strictly in that order.
 
-解码测试在真实 changed/panning 事件上放行解码器，记录解码完成和 UIKit 页更新仍为 `changed / isDragging=true`，再观察整页终态。固定延迟本身不能证明时序。
+The decoding test releases the decoder on real changed/panning events, records that decoding finished and the UIKit page updated while the gesture was still `changed / isDragging=true`, and only then observes the whole-page terminal state. A fixed delay by itself cannot prove timing.
 
-DEBUG 的代码可能在 `Persona.debug.dylib` 中，40 KiB 的 `Persona` 只是启动壳。二进制检查的正向对照要看实际加载的 Debug image；Release 不仅查主可执行文件，也查打包的所有 Mach-O。新增 `showViewer…` 启动参数必须登记到 release 字符串检查。
+DEBUG code may live in `Persona.debug.dylib`; the 40 KiB `Persona` is only the launch shell. The positive control for a binary check must look at the actually loaded Debug image; Release checks not only the main executable but every Mach-O packaged. A new `showViewer…` launch argument must be registered with the release string check.
 
-下拉关闭的闸门不能用 `isTracking` 表示「已开始拖动」：手指按下即 tracking，方向尚未确定。用 `isDragging`、`isDecelerating` 判断；外层分页 pan 拒绝以向下为主的起手，避免抢走下拉关闭。
+The gate for drag-down dismissal must not use `isTracking` to mean "drag has started": tracking begins on finger-down, when the direction is not yet determined. Judge with `isDragging` and `isDecelerating`; the outer paging pan rejects primarily downward starts so it does not steal drag-down dismissal.
 
 
 ## Opening and closing tool rows in the running turn (2026-11-10, #3005)
@@ -2767,7 +2767,7 @@ DEBUG 的代码可能在 `Persona.debug.dylib` 中，40 KiB 的 `Persona` 只是
 - **`fold_work` hides the step a card hangs on** (as on the web, `docs/lessons/web.md`): a chat opened while a run goes on has the launching turn as one fold item. Fetch the fold whose `[ts, until]` holds the run's `started_at` (`WorkflowRun.foldsHoldingCalls`). A fetch can fail (the hub redeployed, the phone offline, not connected yet: `AppModel.unfold` then returns without throwing), so judge by whether the fold left the items, and ask again after a wait that doubles from 5 s to a minute (`WorkflowCallCard.fetchFolds`). Marking it "asked" before the fetch and swallowing the error left the card buried for the whole visit.
 - **A second-by-second clock per row is not free on the Mac**: `Text(timerInterval:)` needs no body, but 60 of them (a run's listed agents, all running) kept the idle Mac chat at 7.8% CPU (Debug build, `ps` over 20 s) against 0.5% without. One clock for the run, the rows to the minute (`TimelineView(.periodic(by: 60))`, all rows on one shared anchor so they turn in one update, not 60 wake-ups a minute). Measured again over 90 s (30–120 s after launch, so at least one minute tick; process CPU time from `ps -o cputime`; Debug, Mac locked): a plain chat 0.25–0.30%, the run's card with 16 running rows 0.84%, with 61 running rows 0.82%. So many agents add nothing; what remains over a plain chat (about 6 ms a second, `sample`: SwiftUI layout in `NSHostingView.layout`) is the run's one second clock. FrameStats could not run: display links do not fire while the Mac is locked (`docs/archive/apple/mac.md`). Measure an idle card with many live rows, against the same card with few, before giving each row its own clock.
 - **A UI test that drags the chat to bring a card into view**: a plain `press(forDuration:thenDragTo:)` flings the flipped list well past it. Drag slowly and hold at the end (`withVelocity: .slow, thenHoldForDuration:`), check the target's frame between drags, and assert it is hittable before tapping it; "a row is gone" alone is no proof that a block folded (the lazy list may simply have dropped the line).
-- **Every expander inside a chat row needs the pin, nested ones too**: the phase blocks inside the run's card first toggled with a plain `withAnimation`; in the upside-down list a phase opening 12 rows (or 「n more」 opening 43) pushed its head and everything above it up, under the top bar. Route each one through `toggleInPlace(pin, key, …)` with `.chatPinned(key)` on what was tapped (or the head above it, for 「n more」 / Show Fewer), as the card's own head does; outside the list (`chatPin` nil: the chat's header) it animates as before, so check Reduce Motion there yourself (`toggleInPlace` falls back to `withAnimation` unconditionally).
+- **Every expander inside a chat row needs the pin, nested ones too**: the phase blocks inside the run's card first toggled with a plain `withAnimation`; in the upside-down list a phase opening 12 rows (or "n more" opening 43) pushed its head and everything above it up, under the top bar. Route each one through `toggleInPlace(pin, key, …)` with `.chatPinned(key)` on what was tapped (or the head above it, for "n more" / Show Fewer), as the card's own head does; outside the list (`chatPin` nil: the chat's header) it animates as before, so check Reduce Motion there yourself (`toggleInPlace` falls back to `withAnimation` unconditionally).
 - **Don't middle-truncate a line that ends in numbers**: the Agents row's 「后台 workflow「parity-audit」 · Verify 2/2 · 169/185+」 cut in the middle read 「…9/185+」, a wrong count. Cut only the name (`WorkflowLine`: name and details as two texts, the details laid out first).
 - **The mock's times are fixed when it starts**: `mock_hub.py`'s `ago()` counts from its start, so an ended run (`ended_at` 40 minutes "ago") leaves the chat's header once the mock has run for 20 minutes, and `testCrowdedWorkflowsLeaveRoomForTheChat` failed on "the stopped one's error is missing". Start the mock afresh for each run of the workflow UI tests; `-collect-test-diagnostics never` also saved about ten minutes per `xcodebuild test` after the tests had passed.
 

@@ -283,10 +283,10 @@ value written back into state that changes the layout loops for ever and hangs t
 - Fixed before: the chat's programmatic jumps animated SwiftUI's `ScrollPosition` (`withAnimation { position.scrollTo(…) }`),
   a SwiftUI update every frame that put the content at a new fractional pixel offset and drew every text layer on screen
   again. With CoreGraphics' 1 MB glyph cache, a long Chinese answer had its glyphs rendered anew each frame (#5076,
-  docs/lessons/ios.md「Animated jumps redraw every text they pass」). Jumps to the newest end now move the
+  docs/lessons/ios.md "Animated jumps redraw every text they pass"). Jumps to the newest end now move the
   `UIScrollView` (`ChatJumpRun`); jumps to a line keep SwiftUI's (a far one measured a longer frame on the list).
 
-- Fixed before: the composer kept where its 「+」 is in the window in `@State`
+- Fixed before: the composer kept where its "+" is in the window in `@State`
   (`.onGeometryChange { $0.frame(in: .global) } action: { plusFrame = $0 }`), for the panel a tap opens. While the
   shell's strip slides, every window frame on both pages changes on every frame: the bar's body ran about 30 times a
   switch, each run building its menus and updating its text field again (`PlatformTextFieldCoordinator.update` →
