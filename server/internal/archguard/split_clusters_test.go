@@ -485,6 +485,16 @@ var movedClusters = []struct {
 		"appUploadName", "textPath", "isHomeAttachmentPath", "hasUnsafeAttachmentPath", "attachmentRules",
 		"attachmentPathSlashes", "isPathLeftBoundary", "isPathRightDelim", "isPathRightBoundary", "saidContainsPath",
 		"replaceAttachmentPaths", "isPicturePath"}},
+	// The skill import (#7891): a skill ZIP previewed, installed, cancelled, undone or looked up on the assistant's
+	// computer, from POST /api/v1/skills/import and the MCP tool skill_import, a component on platform.Base whose
+	// accessor, Host adapter and two forwarders are in skillimport_wire.go (which neither prefix matches). The root's
+	// skills_import*_test.go and skill_import_tool_test.go keep their names (the check does not read tests). The row
+	// lists the set's own top-level names that left, which the package keeps unexported (hooks.go gives the root's tool
+	// test the arguments and the answer under other names); the rest were Service methods, which the check does not
+	// read.
+	{"assistant", "assistant/skillimport", []string{"skills_import", "skill_import_tool"}, []string{"skillImportInput",
+		"skillImportOutput", "skillImportTarget", "validSkillImport", "cleanSkillImportError", "writeSkillImportError",
+		"skillImportArguments", "skillImportToolError"}},
 	// The usage-limit waits (#31033): when a subscription's usage limit resets, whether a session waits it out or is
 	// taken up after it, when the manager continues, and a failed scheduled run's provider recovery time. usage_limit.go
 	// moved whole; the root reads the names it calls through aliases under their old names (fleet.go), so the row lists

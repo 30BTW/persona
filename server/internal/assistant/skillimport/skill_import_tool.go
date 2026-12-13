@@ -1,4 +1,4 @@
-package assistant
+package skillimport
 
 import (
 	"bytes"
@@ -42,19 +42,21 @@ func skillImportArguments(raw json.RawMessage) (skillImportInput, error) {
 	return in, nil
 }
 
-func (s *Service) toolSkillImport(ctx context.Context, machine, self string, raw json.RawMessage) (string, error) {
+// Tool is the MCP tool skill_import, which the root's tools.go runs for the conversation self on machine: an install
+// or an undo first asks the user on a card, which shows the node's receipt and nothing the model wrote.
+func (c *Component) Tool(ctx context.Context, machine, self string, raw json.RawMessage) (string, error) {
 	in, err := skillImportArguments(raw)
 	if err != nil {
 		return "", err
 	}
-	target, err := s.skillImportTarget(ctx)
+	target, err := c.skillImportTarget(ctx)
 	if err != nil {
 		return "", err
 	}
 	if in.Op == "install" || in.Op == "undo" {
 		// Read the node's exact receipt for the card. No archive bytes or skill
 		// instructions enter the permission card, and no model-supplied label is trusted.
-		preview, err := s.runSkillImport(ctx, target, skillImportInput{ImportRequest: assistantskills.ImportRequest{Op: "status", Reference: in.Reference}, Environment: in.Environment})
+		preview, err := c.runSkillImport(ctx, target, skillImportInput{ImportRequest: assistantskills.ImportRequest{Op: "status", Reference: in.Reference}, Environment: in.Environment})
 		if err != nil {
 			return "", skillImportToolError(err, false)
 		}
@@ -66,13 +68,13 @@ func (s *Service) toolSkillImport(ctx context.Context, machine, self string, raw
 			return "", errors.New("skill_import_changed: use status to inspect this receipt; nothing was changed")
 		}
 		shown, _ := json.Marshal(map[string]any{"name": preview.Name, "machine": preview.Machine, "files": preview.Files, "bytes": preview.Bytes})
-		summary := i18n.T(s.lang(ctx), "assistant-skill_import."+in.Op, i18n.Args{"name": preview.Name, "machine": preview.Machine, "files": preview.Files})
-		ok, text, err := s.confirmSkillImport(ctx, machine, self, "skill_import", summary, shown, preview.ExpiresAt)
+		summary := i18n.T(c.host.Lang(ctx), "assistant-skill_import."+in.Op, i18n.Args{"name": preview.Name, "machine": preview.Machine, "files": preview.Files})
+		ok, text, err := c.confirmSkillImport(ctx, machine, self, "skill_import", summary, shown, preview.ExpiresAt)
 		if err != nil || !ok {
 			return text, err
 		}
 	}
-	out, err := s.runSkillImport(ctx, target, in)
+	out, err := c.runSkillImport(ctx, target, in)
 	if err != nil {
 		return "", skillImportToolError(err, in.Op == "install" || in.Op == "undo")
 	}
@@ -92,14 +94,14 @@ func skillImportToolError(err error, writing bool) error {
 	return fmt.Errorf("%s: no installation or undo was requested; update Persona on the computer if this operation is unsupported", code)
 }
 
-func (s *Service) confirmSkillImport(ctx context.Context, machine, self, tool, summary string, shown json.RawMessage, expires time.Time) (bool, string, error) {
+func (c *Component) confirmSkillImport(ctx context.Context, machine, self, tool, summary string, shown json.RawMessage, expires time.Time) (bool, string, error) {
 	if machine == "" || self == "" {
 		return false, "", errors.New("a calling conversation is required")
 	}
 	ctx, cancel := context.WithDeadline(ctx, expires)
 	defer cancel()
 	now := time.Now().UTC()
-	r, err := s.ask(ctx, proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self,
+	r, err := c.host.Ask(ctx, proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self,
 		Kind: proto.IxPermission, ToolName: tool, Summary: summary, ToolInput: shown, SessionTitle: "Persona",
 		DecisionClass: proto.DecisionIrreversible, CreatedAt: now, ExpiresAt: expires})
 	if err != nil {

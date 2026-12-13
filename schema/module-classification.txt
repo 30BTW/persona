@@ -387,6 +387,7 @@ go server/internal/assistant/sharedresources core
 go server/internal/assistant/sidebar core
 go server/internal/assistant/spacereview core
 go server/internal/assistant/sidebar/integration core
+go server/internal/assistant/skillimport core
 go server/internal/assistant/spaceborrow core
 go server/internal/assistant/spaceorder core
 go server/internal/assistant/spaceorder/spaceorderadapt core

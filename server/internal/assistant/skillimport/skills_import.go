@@ -1,4 +1,4 @@
-package assistant
+package skillimport
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -32,31 +33,29 @@ type skillImportTarget struct {
 	machine, name, dir, scope, environment string
 }
 
-func (s *Service) skillImportTarget(ctx context.Context) (skillImportTarget, error) {
-	machine := s.settings(ctx).MachineID
-	d, ok := s.device(ctx, machine)
+func (c *Component) skillImportTarget(ctx context.Context) (skillImportTarget, error) {
+	machine := c.host.AssistantMachine(ctx)
+	d, ok := c.host.Device(ctx, machine)
 	if !ok || machine == "" || d.Home == "" {
-		return skillImportTarget{}, s.missingAssistantMachine(ctx)
+		return skillImportTarget{}, c.host.MissingAssistantMachine(ctx)
 	}
-	id := s.id
+	id := c.host.AssistantID()
 	if id == "" {
 		id = assistantwire.AssistantID
 	}
 	scope := id + "\x00" + machine
-	sum := sha256.Sum256([]byte(scope + "\x00" + s.assistantCwd(d)))
-	return skillImportTarget{machine, d.Name, s.assistantRel(), scope, hex.EncodeToString(sum[:])}, nil
+	sum := sha256.Sum256([]byte(scope + "\x00" + c.host.AssistantCwd(d)))
+	return skillImportTarget{machine, d.Name, c.host.AssistantRel(), scope, hex.EncodeToString(sum[:])}, nil
 }
 
-func (s *Service) skillImportRoutes() {
-	s.handle("POST /api/v1/skills/import", s.importSkill)
-}
-
-func (s *Service) importSkill(w http.ResponseWriter, r *http.Request) {
-	if !fullRole(r) {
+// ImportSkill answers POST /api/v1/skills/import, which the root registers: a full-access caller's preview, install,
+// cancel, undo or status of a skill ZIP on the assistant's computer, in the assistant's directory there.
+func (c *Component) ImportSkill(w http.ResponseWriter, r *http.Request) {
+	if !requestrole.Full(r) {
 		apierr.Write(w, http.StatusForbidden, errors.New(http.StatusText(http.StatusForbidden)))
 		return
 	}
-	before, err := s.skillImportTarget(r.Context())
+	before, err := c.skillImportTarget(r.Context())
 	if err != nil {
 		apierr.Call(w, err)
 		return
@@ -79,7 +78,7 @@ func (s *Service) importSkill(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusBadRequest, "skill_import_request", errors.New("skill_import_request"))
 		return
 	}
-	out, err := s.runSkillImport(r.Context(), before, in)
+	out, err := c.runSkillImport(r.Context(), before, in)
 	if err != nil {
 		writeSkillImportError(w, err)
 		return
@@ -97,11 +96,12 @@ func validSkillImport(in skillImportInput) bool {
 
 // The HTTP and MCP entry points share target locking, node calls and error handling.
 // The lock is never held while waiting for a person's confirmation.
-func (s *Service) runSkillImport(ctx context.Context, before skillImportTarget, in skillImportInput) (skillImportOutput, error) {
+func (c *Component) runSkillImport(ctx context.Context, before skillImportTarget, in skillImportInput) (skillImportOutput, error) {
 	var empty skillImportOutput
-	s.prefs.change.Lock()
-	defer s.prefs.change.Unlock()
-	target, err := s.skillImportTarget(ctx)
+	change := c.host.SettingsChange()
+	change.Lock()
+	defer change.Unlock()
+	target, err := c.skillImportTarget(ctx)
 	if err != nil {
 		return empty, err
 	}
@@ -112,7 +112,7 @@ func (s *Service) runSkillImport(ctx context.Context, before skillImportTarget, 
 	defer cancel()
 	var out assistantskills.ImportResult
 	params := map[string]any{"dir": target.dir, "scope": target.scope, "op": in.Op, "archive": in.Archive, "reference": in.Reference}
-	if err := s.call(ctx, target.machine, "skills.import", params, &out); err != nil {
+	if err := c.host.Call(ctx, target.machine, "skills.import", params, &out); err != nil {
 		return empty, cleanSkillImportError(err)
 	}
 	return skillImportOutput{out, target.environment, target.name}, nil

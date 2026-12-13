@@ -2500,6 +2500,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `Service`, and makes an inventory expire through `hooks.go`; the duplicate ids, a connection that ended while its
   node answered, the TTL, one inventory call per connection at a time, the offline registrations and the order a call
   tries the computers in are the package's own tests, on a fake `ports.Devices`.
+- **The skill import** is `assistant/skillimport` (#7891, `docs/operations/hub-update.md` "Web skill ZIP
+  installation"): a skill ZIP the web app uploads (`POST /api/v1/skills/import`) or the assistant's MCP tool
+  `skill_import` names is previewed, installed, cancelled, undone or looked up on the assistant's computer through
+  the node's `skills.import`, in the assistant's own directory there, which the manager derives; from the tool, an
+  install or an undo waits for the user's approval on a card first. `skills_import.go` and `skill_import_tool.go`
+  moved with the codemod (`server/scripts/assistant_extract/skillimport.map` has the replay command and the hand
+  edits). It holds no state, so the root makes it at each use through `s.skillImport()` and the `Service` gains no
+  field; the accessor, the `Host` adapter and the two forwarders `service.go` and `tools.go` call are in
+  `skillimport_wire.go`, and the route stays registered there. Its `Host` is `platform.Base` and methods for a card,
+  the assistant's computer (the one the settings name, and the error when there is none), its directory there and its
+  path from the home, the manager's id, and the settings' change lock (the adapter hands out the lock, so no root type
+  is in the `Host`). The root's skill import tests stay in the root: they run the import through a whole `Service`,
+  with its settings, its tools and its cards, and the tool's tests build its arguments and read its answer through
+  `hooks.go`.
+  The arguments, the node's errors and their statuses, the route's target and refusals, and the tool's card and
+  errors are the component's own tests, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
