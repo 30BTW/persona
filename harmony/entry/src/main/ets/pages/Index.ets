@@ -3351,8 +3351,15 @@ struct Index {
     this.inChatScreenSession = origin;
     this.inChatScreenOpen = true;
   }
+  // Closing hides the panel first. On a phone it is a sheet whose content is drawn from `inChatScreenRow`;
+  // clearing that row while the sheet is still sliding down empties it mid-dismissal, and the sheet never
+  // finishes closing (#30924). The sheet releases the row in onDisappear; the wide split pane has no sheet.
   private closeInChatScreen(): void {
     this.inChatScreenOpen = false;
+    if (this.wide()) this.releaseInChatScreen();
+  }
+  private releaseInChatScreen(): void {
+    if (this.inChatScreenOpen) return;
     this.inChatScreenRow = undefined;
     this.inChatScreenSession = undefined;
   }
@@ -7363,7 +7370,7 @@ struct Index {
       showClose: false,
       dragBar: false,
       onWillDismiss: (dismiss: DismissSheetAction) => { this.closeInChatScreen(); dismiss.dismiss(); },
-      onDisappear: () => { this.closeInChatScreen(); }
+      onDisappear: () => { this.inChatScreenOpen = false; this.releaseInChatScreen(); }
     })
     Column().width(0).height(0).bindSheet($$this.docScanSheetOpen, this.docScannerSheet(), {
       height: SheetSize.LARGE,
