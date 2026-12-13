@@ -544,6 +544,19 @@ internal fun mergedAgentsState(list: List<GroupNames>, states: List<AgentsWiring
             operationsFor(key.machineId).startCodexContinuation(key, info, operationId, todoId)
         override suspend fun codexContinuationOperation(key: SessionKey, operationId: String) =
             operationsFor(key.machineId).codexContinuationOperation(key, operationId)
+        override suspend fun fullDeviceAccess(machineId: String) = try {
+            operationsFor(machineId).fullDeviceAccess(machineId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        override suspend fun previewSpaceClose(machineId: String, request: SpaceClosePreviewRequest) =
+            operationsFor(machineId).previewSpaceClose(machineId, request)
+        override suspend fun confirmSpaceClose(machineId: String, token: String) =
+            operationsFor(machineId).confirmSpaceClose(machineId, token)
+        override suspend fun undoSpaceClose(machineId: String, undoToken: String) =
+            operationsFor(machineId).undoSpaceClose(machineId, undoToken)
     }
     val assistant = states[chosen].operations?.assistant ?: states.firstNotNullOfOrNull { it.operations?.assistant }
     val creations = states.map { it.creation }

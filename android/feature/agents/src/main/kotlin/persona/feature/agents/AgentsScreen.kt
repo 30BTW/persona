@@ -219,6 +219,11 @@ internal fun AgentsScreen(
     // A fallback for when no app feedback is provided (previews, tests): the page's own toast, as the root's.
     val toast = persona.core.designsystem.rememberToastState()
     val feedback = persona.core.designsystem.LocalAppFeedback.current
+    val closeSpace = rememberCloseSpaceActions(model.operationsApi, page.sessions, onRefresh = model::refresh,
+        onRestored = model::revealRestoredAgents, toast = toast)
+    LaunchedEffect(closeSpace, page.machines) {
+        page.machines.forEach { closeSpace?.ensureAccess(it.id) }
+    }
     // The GitHub star prompts (#5761): the pill under the first-run empty state, the card in the notice slot. None
     // without the app's store (previews, tests).
     val starPrompt = LocalStarPrompt.current
@@ -402,32 +407,16 @@ internal fun AgentsScreen(
             onDelete = { operationDialog = AgentOperationDialog.Delete(row.session) }, nested = nested, archive = archiveAction)
     }
     // In the list the space menu also opens the space page; the space page itself puts it in its bar.
-    val spaceMenu: @Composable (AgentSpace, Boolean) -> Unit = { space, inList ->
-        val terminal = space.terminalSession
-        val session = terminal ?: space.members.first().session.copy(spaceName = space.name)
-        // Mark all as read: the finished ones nobody has seen, Just finished ones too (#9786)
-        val markAll = markAllSeenBatch(space.members)
-        // A whole project on a to-do (#1616, iOS SpaceTodoMenu): only a herdr space the hub can name, on a hub that knows projects.
-        val todoSpace = terminal?.todoSpaceName?.takeIf { model.tasks?.spacesSupported == true }
-        val linked = todoSpace?.let { todos.forSpace(session.machineId, it) }
-        // An Orca space is its worktree: New worktree… from it, as the web's space menu (#17054).
-        val worktreeAction = worktrees?.let { w -> w.targetOf(space.members.map { it.session }.filter { it.projectGroupId() != null })?.let { w.newWorktreeAction(it) } }
-        AgentSpaceMenu(session, space.preferenceKey in page.preferences.pins.spaces, space.preferenceKey in page.preferences.mutes.spaces,
-            operations.busy, onPin = { model.spacePin(session) }, onMute = { model.spaceMute(session) },
-            onRename = { operationDialog = AgentOperationDialog.RenameSpace(session) },
-            onMarkRead = markAll.takeIf { it.unread.isNotEmpty() }?.let { batch -> { confirmRead = batch } },
-            onOpen = if (inList && terminal != null) ({ navigator.navigate(SpaceRoute(space.id, space.name)) }) else null, compact = inList,
-            todo = todoSpace?.let { name ->
-                SpaceTodoActions(linked != null, onLink = { pickingTodoForSpace = session.machineId to name },
-                    onUnlink = linked?.let { todo -> { model.unlinkSpace(todo.id, session.machineId, name) } })
-            }, extra = listOfNotNull(worktreeAction))
-    }
+    val spaceActions = rememberAgentsSpaceActions(page, todos, model, navigator, worktrees, closeSpace, operations.busy,
+        onConfirmRead = { confirmRead = it }, onOperationDialog = { operationDialog = it },
+        onPickTodoSpace = { pickingTodoForSpace = it })
     val repositoryMenus = AgentsRepositoryMenus(
         page = page,
         todos = todos,
         model = model,
         navigator = navigator,
         worktrees = worktrees,
+        closeSpace = closeSpace,
         busy = operations.busy,
         onConfirmRead = { confirmRead = it },
         onOperationDialog = { operationDialog = it },
@@ -685,6 +674,9 @@ internal fun AgentsScreen(
                     value = pluralStringResource(R.plurals.agents_mark_all_read_count, markAll.unread.size, markAll.unread.size),
                     chevron = false, onClick = { confirmRead = markAll })
             }
+            if (closeSpace?.pendingUndo != null) item("close-space-undo") {
+                CloseSpaceUndoBanner(closeSpace, Modifier.padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs))
+            }
             if (firstPageIncomplete) item("initial-state") {
                 if (page.pagination.failed) JNotice(
                     text = stringResource(persona.core.designsystem.R.string.designsystem_load_failed),
@@ -796,30 +788,26 @@ internal fun AgentsScreen(
                                     }
                                 }, quiet = entry.quiet, offline = line?.offline == true, pinned = line?.pinned == true,
                                 onLongClick = if (hasWorktreeActions) ({ sheet = true }) else null, actionsLabel = stringResource(R.string.agents_worktree_actions))
-                        } else if (entry.space) AgentSpaceHeader(groupTitle, group.folded, { model.fold(group) }, depth = entry.depth, first = entry.first,
-                            quiet = entry.quiet, sessions = group.sectionCount, counts = group.headingCounts,
-                            waiting = group.waitingInBackground, flags = buildList {
-                                if (group.worktree?.pinned == true) add(RowFlag(stringResource(R.string.agents_row_pinned), PersonaIcons.pinned))
-                                if (group.repo == RepoLevel.Repository && group.worktree?.main == true) {
-                                    add(RowFlag(stringResource(persona.core.designsystem.R.string.designsystem_worktree_primary), PhIcons.House))
-                                }
-                                if (group.repo == RepoLevel.Repository && group.worktree?.offline == true) {
-                                    add(RowFlag(stringResource(persona.core.designsystem.R.string.designsystem_worktree_offline), PersonaIcons.offline))
-                                }
-                                if (space != null && space.preferenceKey in page.preferences.pins.spaces) add(RowFlag(stringResource(R.string.agents_flag_space_pinned), PhIcons.PushPin))
-                                if (space != null && space.preferenceKey in page.preferences.mutes.spaces) add(RowFlag(stringResource(R.string.agents_flag_space_muted), PhIcons.Prohibit))
-                                // iOS TodoSpaceTag: the project is on a to-do.
-                                space?.terminalSession?.let { s -> s.todoSpaceName?.let { name -> todos.forSpace(s.machineId, name) } }
-                                    ?.let { todo -> add(RowFlag(stringResource(R.string.agents_flag_space_todo, todo.title), PhIcons.ListChecks)) }
-                            }, menu = {
-                                DirectoryGroupControls(group, groupTitle, project, directory, repositoryMenus.actions,
-                                    canCreate = creationModel != null && connection == ConnectionState.Online &&
-                                        page.machines.any { it.id == project?.machineId && it.online },
-                                    onCreate = { newSession(project = it) })
-                                if (group.repo != null && worktrees != null) WorktreeHeadingMenu(worktrees, group, groupTitle, worktreePlacement)
-                                if (space != null) spaceMenu(space, true)
-                            }, icon = group.repo?.icon, kind = group.repo?.kind ?: stringResource(R.string.agents_kind_space),
-                            qualifier = group.projectFolder?.qualifier)
+                        } else if (entry.space) {
+                            AgentsSpaceGroupHeader(
+                                entry = entry,
+                                group = group,
+                                groupTitle = groupTitle,
+                                space = space,
+                                project = project,
+                                page = page,
+                                todos = todos,
+                                directory = directory,
+                                repositoryMenus = repositoryMenus,
+                                worktrees = worktrees,
+                                worktreePlacement = worktreePlacement,
+                                spaceActions = spaceActions,
+                                canCreate = creationModel != null && connection == ConnectionState.Online &&
+                                    page.machines.any { it.id == project?.machineId && it.online },
+                                onToggle = { model.fold(group) },
+                                onCreate = { newSession(project = it) },
+                            )
+                        }
                         else if (group.id.startsWith("todo/") && group.id != TodoNoneGroup && group.id != TodoManualGroup) {
                             // "By to-do" as iOS (#4338 A5): the to-do's title, its agents' count in the to-do's state, and
                             // the arrow to the to-do.
@@ -1043,6 +1031,7 @@ internal fun AgentsScreen(
         homeChrome, requestsInMenu, creation, takeoverClient, takeoverCoordinator, feedback, resources,
         open = { open(it) }, reachable = ::reachable)
     OrcaWorktreeDialogs(worktrees)
+    CloseSpaceHost(closeSpace)
 }
 
 @Composable
@@ -1094,12 +1083,102 @@ private class AgentsRepositoryMenus(
 )
 
 @Composable
+private fun rememberAgentsSpaceActions(
+    page: AgentsPageState,
+    todos: List<Todo>,
+    model: AgentsViewModel,
+    navigator: Navigator,
+    worktrees: OrcaWorktreeActions?,
+    closeSpace: CloseSpaceActions?,
+    busy: Boolean,
+    onConfirmRead: (MarkAllSeenBatch) -> Unit,
+    onOperationDialog: (AgentOperationDialog) -> Unit,
+    onPickTodoSpace: (Pair<String, String>) -> Unit,
+): @Composable (AgentSpace, Boolean) -> List<JAction> = { space, inList ->
+    val terminal = space.terminalSession
+    val session = terminal ?: space.members.first().session.copy(spaceName = space.name)
+    // Mark all as read: the finished ones nobody has seen, Just finished ones too (#9786)
+    val markAll = markAllSeenBatch(space.members)
+    // A whole project on a to-do (#1616, iOS SpaceTodoMenu): only a herdr space the hub can name, on a hub that knows projects.
+    val todoSpace = terminal?.todoSpaceName?.takeIf { model.tasks?.spacesSupported == true }
+    val linked = todoSpace?.let { todos.forSpace(session.machineId, it) }
+    // An Orca space is its worktree: New worktree… from it, as the web's space menu (#17054).
+    val worktreeAction = worktrees?.let { w -> w.targetOf(space.members.map { it.session }.filter { it.projectGroupId() != null })?.let { w.newWorktreeAction(it) } }
+    LaunchedEffect(closeSpace, space.machineId) { closeSpace?.ensureAccess(space.machineId) }
+    val closeTarget = closeSpace?.targetFor(space)
+    val base = agentSpaceActions(session, space.preferenceKey in page.preferences.pins.spaces, space.preferenceKey in page.preferences.mutes.spaces,
+        busy, onPin = { model.spacePin(session) }, onMute = { model.spaceMute(session) },
+        onRename = { onOperationDialog(AgentOperationDialog.RenameSpace(session)) },
+        onMarkRead = markAll.takeIf { it.unread.isNotEmpty() }?.let { batch -> { onConfirmRead(batch) } },
+        onOpen = if (inList && terminal != null) ({ navigator.navigate(SpaceRoute(space.id, space.name)) }) else null,
+        todo = todoSpace?.let { name ->
+            SpaceTodoActions(linked != null, onLink = { onPickTodoSpace(session.machineId to name) },
+                onUnlink = linked?.let { todo -> { model.unlinkSpace(todo.id, session.machineId, name) } })
+        }) + listOfNotNull(worktreeAction)
+    base + listOfNotNull(closeTarget?.let { target ->
+        closeSpaceAction(busy, separatorBefore = base.isNotEmpty()) { closeSpace.open(target) }
+    })
+}
+
+@Composable
+private fun AgentsSpaceGroupHeader(
+    entry: TreeGroupEntry,
+    group: AgentListGroup,
+    groupTitle: String,
+    space: AgentSpace?,
+    project: AgentProjectFolder?,
+    page: AgentsPageState,
+    todos: List<Todo>,
+    directory: persona.core.moduleapi.SecondaryPlacement,
+    repositoryMenus: AgentsRepositoryMenus,
+    worktrees: OrcaWorktreeActions?,
+    worktreePlacement: persona.core.moduleapi.SecondaryPlacement,
+    spaceActions: @Composable (AgentSpace, Boolean) -> List<JAction>,
+    canCreate: Boolean,
+    onToggle: () -> Unit,
+    onCreate: (AgentProjectFolder) -> Unit,
+) {
+    val headerActions = if (space != null) spaceActions(space, true) else emptyList()
+    var spaceSheet by remember { mutableStateOf(false) }
+    val spaceActionsLabel = stringResource(R.string.agents_space_actions)
+    AgentSpaceHeader(groupTitle, group.folded, onToggle, depth = entry.depth, first = entry.first,
+        quiet = entry.quiet, sessions = group.sectionCount, counts = group.headingCounts,
+        waiting = group.waitingInBackground, flags = buildList {
+            if (group.worktree?.pinned == true) add(RowFlag(stringResource(R.string.agents_row_pinned), PersonaIcons.pinned))
+            if (group.repo == RepoLevel.Repository && group.worktree?.main == true) {
+                add(RowFlag(stringResource(persona.core.designsystem.R.string.designsystem_worktree_primary), PersonaIcons.home))
+            }
+            if (group.repo == RepoLevel.Repository && group.worktree?.offline == true) {
+                add(RowFlag(stringResource(persona.core.designsystem.R.string.designsystem_worktree_offline), PersonaIcons.offline))
+            }
+            if (space != null && space.preferenceKey in page.preferences.pins.spaces) add(RowFlag(stringResource(R.string.agents_flag_space_pinned), PersonaIcons.pinned))
+            if (space != null && space.preferenceKey in page.preferences.mutes.spaces) add(RowFlag(stringResource(R.string.agents_flag_space_muted), PersonaIcons.muted))
+            // iOS TodoSpaceTag: the project is on a to-do.
+            space?.terminalSession?.let { s -> s.todoSpaceName?.let { name -> todos.forSpace(s.machineId, name) } }
+                ?.let { todo -> add(RowFlag(stringResource(R.string.agents_flag_space_todo, todo.title), PersonaIcons.todo)) }
+        },
+        onLongClick = if (headerActions.isNotEmpty()) ({ spaceSheet = true }) else null,
+        onLongClickLabel = spaceActionsLabel,
+        menu = {
+            DirectoryGroupControls(group, groupTitle, project, directory, repositoryMenus.actions,
+                canCreate = canCreate, onCreate = onCreate)
+            if (group.repo != null && worktrees != null) WorktreeHeadingMenu(worktrees, group, groupTitle, worktreePlacement)
+            if (space != null && headerActions.isNotEmpty()) HeadingAction(PersonaIcons.more, spaceActionsLabel, onClick = { spaceSheet = true })
+        }, icon = group.repo?.icon, kind = group.repo?.kind ?: stringResource(R.string.agents_kind_space),
+        qualifier = group.projectFolder?.qualifier)
+    if (spaceSheet && headerActions.isNotEmpty()) {
+        JActionSheet(headerActions, { spaceSheet = false }, title = groupTitle)
+    }
+}
+
+@Composable
 private fun AgentsRepositoryMenus(
     page: AgentsPageState,
     todos: List<Todo>,
     model: AgentsViewModel,
     navigator: Navigator,
     worktrees: OrcaWorktreeActions?,
+    closeSpace: CloseSpaceActions?,
     busy: Boolean,
     onConfirmRead: (MarkAllSeenBatch) -> Unit,
     onOperationDialog: (AgentOperationDialog) -> Unit,
@@ -1110,6 +1189,10 @@ private fun AgentsRepositoryMenus(
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentsDirectory)
     val actions: @Composable (AgentListGroup) -> List<JAction> = { repo ->
         val space = page.spacesById[repo.id]
+        val closeTarget = space?.let { shown ->
+            LaunchedEffect(closeSpace, shown.machineId) { closeSpace?.ensureAccess(shown.machineId) }
+            closeSpace?.targetFor(shown)
+        }
         val actions = if (!placement.shown(DirectoryGroupActions)) emptyList() else if (space != null) {
             val session = space.members.first().session
             val markAll = markAllSeenBatch(space.members)
@@ -1134,7 +1217,11 @@ private fun AgentsRepositoryMenus(
         }
         // A repository drawn as one Orca worktree carries that worktree's actions (#17054).
         val worktree = worktrees?.let { w -> w.targetOf(repo.rows.map { it.session })?.let { w.menuActions(it, section = true) } }
-        actions + (if (placement.shown(DirectoryGroupActions)) listOfNotNull(workspaceCopyPathAction(repo.workspace)) else emptyList()) + worktree.orEmpty()
+        val combined = actions + (if (placement.shown(DirectoryGroupActions)) listOfNotNull(workspaceCopyPathAction(repo.workspace)) else emptyList()) + worktree.orEmpty()
+        val closeItem = if (placement.shown(DirectoryGroupActions) && closeTarget != null && closeSpace != null) {
+            closeSpaceAction(busy, separatorBefore = combined.isNotEmpty()) { closeSpace.open(closeTarget) }
+        } else null
+        combined + listOfNotNull(closeItem)
     }
     // Why that worktree's actions are off, under the repository's actions.
     val note: @Composable (AgentListGroup) -> String? = { repo ->

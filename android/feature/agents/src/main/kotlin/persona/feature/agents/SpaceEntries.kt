@@ -160,6 +160,11 @@ private fun SpacePage(route: SpaceRoute, model: AgentsViewModel, navigator: Navi
     }
     val orcaRows by model.orcaWorkspaces.collectAsStateWithLifecycle()
     val worktrees = rememberOrcaWorktreeActions(creationService, page.machines, orcaRows, model::refreshWorkspaceCatalog)
+    val closeSpace = rememberCloseSpaceActions(model.operationsApi, page.sessions, onRefresh = model::refresh,
+        onRestored = model::revealRestoredAgents, toast = toast, onClosed = navigator::back)
+    LaunchedEffect(closeSpace, space?.machineId) {
+        space?.machineId?.let { closeSpace?.ensureAccess(it) }
+    }
     fun openRow(row: AgentSession) {
         model.opened(row)
         navigator.navigate(ChatRoute(row.session.machineId, row.session.sessionId))
@@ -217,11 +222,13 @@ private fun SpacePage(route: SpaceRoute, model: AgentsViewModel, navigator: Navi
                 val session = shown.members.first().session
                 val markAll = markAllSeenBatch(shown.members)
                 val worktreeAction = worktrees?.let { w -> w.targetOf(shown.members.map { it.session })?.let { w.newWorktreeAction(it) } }
+                val closeTarget = closeSpace?.targetFor(shown)
                 AgentSpaceMenu(session, shown.preferenceKey in page.preferences.pins.spaces, shown.preferenceKey in page.preferences.mutes.spaces,
                     operations.busy, onPin = { model.spacePin(session) }, onMute = { model.spaceMute(session) },
                     onRename = { operationDialog = AgentOperationDialog.RenameSpace(session) },
                     onMarkRead = markAll.takeIf { it.unread.isNotEmpty() }?.let { batch -> { confirmRead = batch } },
-                    extra = listOfNotNull(worktreeAction))
+                    extra = listOfNotNull(worktreeAction),
+                    onCloseSpace = closeTarget?.let { target -> { closeSpace.open(target) } })
             },
             sessionMenu = rowMenu, title = route.title,
             onMachine = { navigator.navigate(MachineSpacesRoute(it)) },
@@ -246,6 +253,7 @@ private fun SpacePage(route: SpaceRoute, model: AgentsViewModel, navigator: Navi
     }
     if (takeoverClient != null) CodexTakeoverDialogs(takeoverCoordinator)
     OrcaWorktreeDialogs(worktrees)
+    CloseSpaceHost(closeSpace)
     confirmRead?.let { markAll ->
         MarkAllReadDialog(markAll.unread.size, onDismiss = { confirmRead = null }) {
             model.markRead(markAll.unread, clear = true, release = markAll.release)

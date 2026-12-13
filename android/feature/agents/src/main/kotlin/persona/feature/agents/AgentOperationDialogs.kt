@@ -178,8 +178,12 @@ internal val Session.todoSpaceName: String?
 internal fun AgentSpaceMenu(session: Session, pinned: Boolean, muted: Boolean, busy: Boolean,
     onPin: () -> Unit, onMute: () -> Unit, onRename: () -> Unit, onMarkRead: (() -> Unit)? = null,
     onOpen: (() -> Unit)? = null, compact: Boolean = false, todo: SpaceTodoActions? = null, extra: List<JAction> = emptyList(),
+    onCloseSpace: (() -> Unit)? = null,
     hostAbilities: HostAbilitiesSnapshot = LocalHostAbilities.current) {
-    val items = agentSpaceActions(session, pinned, muted, busy, onPin, onMute, onRename, onMarkRead, onOpen, todo, hostAbilities) + extra
+    val base = agentSpaceActions(session, pinned, muted, busy, onPin, onMute, onRename, onMarkRead, onOpen, todo,
+        onCloseSpace = null, hostAbilities = hostAbilities) + extra
+    val closeAction = onCloseSpace?.let { close -> closeSpaceAction(busy, separatorBefore = base.isNotEmpty(), onCloseSpace = close) }
+    val items = base + listOfNotNull(closeAction)
     if (items.isEmpty()) return
     var menu by remember { mutableStateOf(false) }
     val actions = stringResource(R.string.agents_space_actions)
@@ -189,13 +193,14 @@ internal fun AgentSpaceMenu(session: Session, pinned: Boolean, muted: Boolean, b
 }
 
 /**
- * A space's actions, in its ⋯ sheet ([AgentSpaceMenu]) and in the long press of a repository's header on Glass (iOS's
- * `repoMenu`): open it, mark its agents read, pin, mute and rename it, put it on a to-do.
+ * A space's actions, in its ⋯ sheet ([AgentSpaceMenu]) and in the long press of a repository's or space's header
+ * (iOS `repoMenu`): open it, mark its agents read, pin, mute, rename, put it on a to-do, or close the whole space.
  */
 @Composable
 internal fun agentSpaceActions(session: Session, pinned: Boolean, muted: Boolean, busy: Boolean,
     onPin: () -> Unit, onMute: () -> Unit, onRename: () -> Unit, onMarkRead: (() -> Unit)? = null,
     onOpen: (() -> Unit)? = null, todo: SpaceTodoActions? = null,
+    onCloseSpace: (() -> Unit)? = null,
     hostAbilities: HostAbilitiesSnapshot = LocalHostAbilities.current): List<JAction> = buildList {
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentsDirectory)
     if (onOpen != null) add(JAction(stringResource(R.string.agents_space_open), PersonaIcons.allMachines, onClick = onOpen))
@@ -213,7 +218,21 @@ internal fun agentSpaceActions(session: Session, pinned: Boolean, muted: Boolean
             separatorBefore = isNotEmpty(), onClick = todo.onLink))
         todo.onUnlink?.let { add(JAction(stringResource(R.string.agents_space_todo_unlink), PersonaIcons.link, destructive = true, onClick = it)) }
     }
+    if (onCloseSpace != null) {
+        add(closeSpaceAction(busy, separatorBefore = isNotEmpty(), onCloseSpace = onCloseSpace))
+    }
 }
+
+@Composable
+internal fun closeSpaceAction(busy: Boolean, separatorBefore: Boolean, onCloseSpace: () -> Unit): JAction =
+    JAction(
+        label = stringResource(R.string.agents_close_space_menu),
+        icon = PersonaIcons.archive,
+        destructive = true,
+        enabled = !busy,
+        separatorBefore = separatorBefore,
+        onClick = onCloseSpace,
+    )
 
 /** Asks before "Mark all as read" and names how many finished sessions it marks (iOS confirmReadAll). */
 @Composable

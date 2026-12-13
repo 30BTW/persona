@@ -117,18 +117,25 @@ internal class AgentsViewModel(
 ) : ViewModel() {
     val archives = archiveService?.let { api -> AgentArchivesState(api, viewModelScope) { key, archived ->
         if (archived) bindings?.onSessionClosed?.invoke(key)
-        else {
-            // Restored offline history must be discoverable even when the list was showing only running agents.
-            previous = null
-            groupFilter.value = null
-            settings.update { it.copy(quick = AgentQuickFilter.All, query = "", machineFilter = "", kept = emptySet(),
-                folded = if (it.query.isNotEmpty()) stashedFolds ?: it.folded else it.folded).also { stashedFolds = null } }
-            preferences.range(pairingScope, AgentRange.All)
-        }
+        else resetFiltersForRestoredAgents()
         _notice.value = AgentText(if (archived) R.string.agents_notice_archived else R.string.agents_notice_restored)
         _haptics.tryEmit(Haptic.Tap)
         repository.refresh()
     } }
+
+    private suspend fun resetFiltersForRestoredAgents() {
+        // Restored offline history must be discoverable even when the list was showing only running agents.
+        previous = null
+        groupFilter.value = null
+        settings.update { it.copy(quick = AgentQuickFilter.All, query = "", machineFilter = "", kept = emptySet(),
+            folded = if (it.query.isNotEmpty()) stashedFolds ?: it.folded else it.folded).also { stashedFolds = null } }
+        preferences.range(pairingScope, AgentRange.All)
+    }
+
+    /** Clears filters so Agents restored by Close Space Undo are immediately visible after refresh. */
+    internal fun revealRestoredAgents() {
+        viewModelScope.launch { resetFiltersForRestoredAgents() }
+    }
     private val operations = bindings?.operations?.let { AgentOperationsState(it, preferences.hubCache) }
     internal val sessions: SessionsRepository get() = repository
     internal val operationsApi: AgentOperations? get() = bindings?.operations

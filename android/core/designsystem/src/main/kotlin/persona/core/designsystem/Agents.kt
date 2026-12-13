@@ -325,6 +325,7 @@ fun AgentTreeHeader(
  * level for TalkBack (space, repository, main worktree, worktree): the caret says "Expand" / "Collapse" it, the icon
  * (when present) says what it is, the heading whether it is open.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AgentSpaceHeader(
     title: String,
@@ -339,6 +340,8 @@ fun AgentSpaceHeader(
     /** The agents that only wait in the background, drawn apart from [counts] with a clock ([StateCounts]). */
     waiting: Int = 0,
     flags: List<RowFlag> = emptyList(),
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     menu: (@Composable () -> Unit)? = null,
     icon: PhIcon? = null,
     kind: String = stringResource(R.string.designsystem_space),
@@ -347,9 +350,15 @@ fun AgentSpaceHeader(
     val palette = PersonaTheme.palette
     val foldState = stringResource(if (folded) R.string.designsystem_folded else R.string.designsystem_expanded)
     val type = PersonaTheme.type
+    val press = if (onLongClick != null) {
+        Modifier.onSecondaryClick(onLongClick)
+            .combinedClickable(role = Role.Button, onClick = onToggle, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel)
+    } else {
+        Modifier.clickable(role = Role.Button, onClick = onToggle)
+    }
     Row(
         modifier.fillMaxWidth().padding(top = if (first) Tokens.Space.xxs else Tokens.Space.s).heightIn(min = Action)
-            .clickable(role = Role.Button, onClick = onToggle)
+            .then(press)
             .semantics { heading(); stateDescription = foldState }.padding(start = Step * depth),
         verticalAlignment = Alignment.CenterVertically,
     ) {

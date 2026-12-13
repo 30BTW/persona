@@ -590,6 +590,13 @@ internal fun AgentOperations.inGroup(names: GroupNames): AgentOperations {
                 is AgentStartResult.Created -> AgentStartResult.Created(names.session(r.session))
                 else -> r
             }
+        override suspend fun fullDeviceAccess(machineId: String) = source.fullDeviceAccess(names.rawMachine(machineId))
+        override suspend fun previewSpaceClose(machineId: String, request: SpaceClosePreviewRequest) =
+            source.previewSpaceClose(names.rawMachine(machineId), request)
+        override suspend fun confirmSpaceClose(machineId: String, token: String) =
+            source.confirmSpaceClose(names.rawMachine(machineId), token)
+        override suspend fun undoSpaceClose(machineId: String, undoToken: String) =
+            source.undoSpaceClose(names.rawMachine(machineId), undoToken)
     }
 }
 
