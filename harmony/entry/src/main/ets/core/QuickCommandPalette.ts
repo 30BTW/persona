@@ -541,7 +541,7 @@ function buildActionEntries(
       tone: 'neutral',
       iconKey: 'all_chats',
       actionId: 'open_all_chats',
-      keywords: ['all', 'chats', 'auto', 'automatic', 'inbox', 'tasks', '全部对话', '自动对话', 'すべてのチャット']
+      keywords: ['all', 'chats', 'pinned', 'pin', 'auto', 'automatic', 'inbox', 'tasks', '全部对话', '置顶', '自动对话', 'すべてのチャット', 'ピン留め']
     });
   }
 
@@ -569,7 +569,7 @@ function buildActionEntries(
       tone: 'accent',
       iconKey: 'directions',
       actionId: 'open_directions',
-      keywords: ['directions', 'pinned', 'tree', 'filed', '方向', '常驻', 'ディレクション']
+      keywords: ['direction', 'directions', 'tree', 'filed', '方向', '常驻', 'ディレクション']
     });
   }
 

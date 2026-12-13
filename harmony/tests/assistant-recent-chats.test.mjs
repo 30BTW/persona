@@ -7,7 +7,7 @@ registerHooks({
   resolve(specifier,context,next) {
     if (specifier === './Wire' && context.parentURL?.endsWith('AssistantRecentChats.ets'))
       return {url:new URL('./Wire.ets',context.parentURL).href,shortCircuit:true};
-    if ((specifier === '../core/PhoneDate' || specifier === '../core/ConversationOrder') && context.parentURL?.endsWith('AssistantRecentChats.ets'))
+    if ((specifier === '../core/PhoneDate' || specifier === '../core/ConversationOrder' || specifier === '../core/ConversationPins') && context.parentURL?.endsWith('AssistantRecentChats.ets'))
       return {url:new URL(specifier + '.ts',context.parentURL).href,shortCircuit:true};
     return next(specifier,context);
   },
@@ -34,6 +34,38 @@ test('Recent separates the main chat and directions from scheduled chats and kee
   assert.deepEqual(ids(on.recent),['background','channel','inbox','mine','run']);
   const both=[chat('scheduled',{origin:'task'}),chat('mine')];
   assert.deepEqual(ids(assistantSidebarChats(both,'','',{recent_task_chats:true},history,'group','assistant').recent),['mine','scheduled']);
+});
+
+test('Sidebar separates ordinary pinned conversations from directions and Recent, keeping pinned scheduled chats visible', () => {
+  const rows = [
+    chat('home'),
+    chat('lead-a'),
+    chat('pin-1'),
+    chat('pin-task', { origin: 'task' }),
+    chat('mine'),
+    chat('background'),
+    chat('archived-pin', { archived: true })
+  ];
+  const history = new ScheduledChatOrigins([], []);
+  const prefs = {
+    main: 'home',
+    leaders: ['lead-a'],
+    background_supervisor: 'background',
+    recent_task_chats: false,
+    conversation_pins_supported: true,
+    pinned_conversations: [
+      { conversation_id: 'pin-task', machine_id: 'computer' },
+      { conversation_id: 'pin-1', machine_id: 'computer' },
+      { conversation_id: 'lead-a', machine_id: 'computer' },
+      { conversation_id: 'home', machine_id: 'computer' },
+      { conversation_id: 'background', machine_id: 'computer' },
+      { conversation_id: 'archived-pin', machine_id: 'computer' }
+    ]
+  };
+  const out = assistantSidebarChats(rows, 'home', 'computer', prefs, history, 'group', 'assistant');
+  assert.deepEqual(ids(out.directions), ['lead-a']);
+  assert.deepEqual(ids(out.pinned), ['pin-task', 'pin-1']);
+  assert.deepEqual(ids(out.recent), ['mine']);
 });
 
 test('older scheduled runs require a matching task title and preserve conversations a task came from',()=>{

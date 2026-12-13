@@ -7842,7 +7842,7 @@
     },
     {
       "name": "phone_sidebar_directions",
-      "value": "常駐"
+      "value": "ディレクション"
     },
     {
       "name": "phone_sidebar_show_scheduled",
@@ -7994,27 +7994,27 @@
     },
     {
       "name": "phone_chat_pin",
-      "value": "常駐にする"
+      "value": "ディレクションに設定…"
     },
     {
       "name": "phone_chat_unpin",
-      "value": "常駐をやめる"
+      "value": "ディレクションを終了…"
     },
     {
       "name": "phone_chat_pin_title",
-      "value": "常駐にしますか？"
+      "value": "ディレクションに設定しますか？"
     },
     {
       "name": "phone_chat_pin_message",
-      "value": "このチャットは常駐に移り、「最近」には出なくなります。"
+      "value": "ディレクションに設定すると、このチャットは割り当てられたタスクを独立して管理します。"
     },
     {
       "name": "phone_chat_unpin_title",
-      "value": "常駐をやめますか？"
+      "value": "このディレクションを終了しますか？"
     },
     {
       "name": "phone_chat_unpin_message",
-      "value": "「{name}」は「最近」に戻ります。進行中のタスクはメインチャットの監督に戻り、終了や削除はされません。"
+      "value": "「{name}」のディレクションを終了します。チャットと履歴は残ります。進行中のタスクはメインチャットへ引き継がれます。"
     },
     {
       "name": "phone_chat_unpin_filing",
@@ -8022,11 +8022,11 @@
     },
     {
       "name": "phone_chat_pinned",
-      "value": "常駐にしました"
+      "value": "ディレクションに設定しました"
     },
     {
       "name": "phone_chat_unpinned",
-      "value": "常駐をやめました"
+      "value": "ディレクションを終了しました"
     },
     {
       "name": "phone_chat_archived",

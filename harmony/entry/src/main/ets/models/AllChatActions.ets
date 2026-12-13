@@ -7,6 +7,20 @@ import type { MutationRecord } from './MutationStore';
 import { HttpFailure } from '../platform/HubTransport';
 import { GROUP_COLORS, GROUPS_MAX, groupNameError, makeConversationGroup, movedConversationTags, readConversationGroups } from '../core/ConversationGroups.ts';
 import type { ConversationGroup, GroupColor } from '../core/ConversationGroups.ts';
+import {
+  applyEndDirectionToSidebarConfig,
+  applyMakeDirectionToSidebarConfig,
+  applyPinChangeToSidebarConfig,
+  conversationPinPath,
+  conversationPinsSupported,
+  directionEndAndPinPath,
+  directionEndPath,
+  directionMakePath,
+  isConversationPinned,
+  isDirectionLeader,
+  mapConversationPinErrorCode,
+  removeConversationFromSidebarConfig
+} from '../core/ConversationPins.ts';
 import { generateClientUuidV4 } from '../core/PinnedProgressModel.ts';
 
 export class ChatActionTarget {
@@ -53,6 +67,7 @@ export class AllChatActions {
   private treeInput: string = '';
   private missingRoutes: boolean = false;
   private readRevision: number = 0;
+  private externalDirectionIds: Set<string> = new Set();
 
   bind(client: ClientModel): void {
     if (this.client!==client || this.scope!==client.scope() || this.generation!==client.connectionGeneration()) {
@@ -64,6 +79,7 @@ export class AllChatActions {
 
   close(): void {
     this.client=undefined; this.readRevision++; this.treeInput=''; this.missingRoutes=false; this.treeLoaded=false;
+    this.externalDirectionIds=new Set();
     this.directions=[]; this.hidden=[]; this.pending=[]; this.clearNotice();
   }
   clearNotice(): void { this.notice=''; this.detail=''; this.failure=false; this.undo=undefined; }
@@ -88,14 +104,54 @@ export class AllChatActions {
     );
   }
 
-  // Pin and archive are keyed only by session in this API. A duplicate on another computer is ambiguous.
+  // Pin, direction and archive mutations are keyed by logical conversation ID in the active manager.
   canChangeChat(target: ChatActionTarget): boolean {
     return !!this.row(target) && !target.client.conversations.some((row: ResourceRow) =>
       (row.session || row.id)===target.session && row.machine!==target.machine &&
       (!row.group || row.group===target.client.profile.id) && (!row.manager || row.manager===target.client.profile.manager));
   }
-  pinned(target: ChatActionTarget): boolean {
-    return Wire.strings(Wire.parse(target.client.sidebarConfig),'leaders').includes(target.session);
+  supportsConversationPins(client?: ClientModel): boolean {
+    const owner = client || this.client;
+    if (!owner) return false;
+    return owner.demo || conversationPinsSupported(Wire.parse(owner.sidebarConfig));
+  }
+  isDirection(target: ChatActionTarget): boolean {
+    return isDirectionLeader(Wire.parse(target.client.sidebarConfig), target.session);
+  }
+  isExternalDirection(target: ChatActionTarget): boolean {
+    const row = this.row(target);
+    return this.externalDirectionIds.has(target.session) || (!!row && Wire.bool(row.data(), 'external'));
+  }
+  isPinnedConversation(target: ChatActionTarget): boolean {
+    return isConversationPinned(Wire.parse(target.client.sidebarConfig), target.session);
+  }
+  private isOrdinaryEligible(target: ChatActionTarget): boolean {
+    const row = this.row(target);
+    if (!row || !this.canChangeChat(target)) return false;
+    const data = row.readData();
+    const origin = Wire.text(data, 'origin').trim();
+    if (origin === 'aside' || Wire.bool(data, 'deleted') || Wire.bool(data, 'external') ||
+      Wire.bool(data, 'is_subagent') || target.session.includes('@')) return false;
+    return target.client.viewerRole === undefined || target.client.viewerRole === 'full';
+  }
+  canPinConversation(target: ChatActionTarget): boolean {
+    return this.supportsConversationPins(target.client) && this.isOrdinaryEligible(target) &&
+      !this.isDirection(target) && !this.isPinnedConversation(target) && !this.isExternalDirection(target);
+  }
+  canUnpinConversation(target: ChatActionTarget): boolean {
+    return this.supportsConversationPins(target.client) && this.isOrdinaryEligible(target) &&
+      !this.isDirection(target) && this.isPinnedConversation(target);
+  }
+  canMakeDirection(target: ChatActionTarget): boolean {
+    return this.canChangeChat(target) && !this.isDirection(target);
+  }
+  canEndDirection(target: ChatActionTarget): boolean {
+    return this.canChangeChat(target) && this.isDirection(target);
+  }
+  canEndDirectionAndPin(target: ChatActionTarget): boolean {
+    return this.supportsConversationPins(target.client) && this.canChangeChat(target) &&
+      this.isDirection(target) && !this.isExternalDirection(target) &&
+      (target.client.viewerRole === undefined || target.client.viewerRole === 'full');
   }
   private permitted(target: ChatActionTarget,path: string): boolean {
     return this.current(target) && !this.pending.includes(target.key) && !target.client.operationBlocked(path);
@@ -106,25 +162,26 @@ export class AllChatActions {
   private async readDirections(): Promise<void> {
     const client=this.client, scope=this.scope, generation=this.generation, rev=++this.readRevision;
     if (!client || !client.connected || client.demo || this.missingRoutes || !client.features.includes('direction_sessions')) {
-      this.directions=[]; this.treeLoaded=false; return;
+      this.directions=[]; this.externalDirectionIds=new Set(); this.treeLoaded=false; return;
     }
     const valid=(): boolean => this.client===client && this.readRevision===rev && client.owns(generation,scope);
     try {
       const tree=await client.repo().call('/api/v1/assistant/directions/tree');
       if (!valid()) return;
       this.treeLoaded=Array.isArray(tree['directions']);
-      this.directions=Wire.rows(tree,'directions').filter((r:Record<string,Object>) =>
-        !!Wire.text(r,'id') && !Wire.bool(r,'secretary')).map((r:Record<string,Object>) => {
-          const id=Wire.text(r,'id'), chat=client.conversations.find((s:ResourceRow) => (s.session || s.id)===id);
-          return new ChatDirection(id,Wire.text(r,'name') || chat?.title || '');
-        });
-    } catch (_) { if (valid()) { this.directions=[]; this.treeLoaded=false; } }
+      const rows=Wire.rows(tree,'directions').filter((r:Record<string,Object>) => !!Wire.text(r,'id') && !Wire.bool(r,'secretary'));
+      this.externalDirectionIds=new Set<string>(rows.filter((r:Record<string,Object>) => Wire.bool(r,'external')).map((r:Record<string,Object>) => Wire.text(r,'id')));
+      this.directions=rows.map((r:Record<string,Object>) => {
+        const id=Wire.text(r,'id'), chat=client.conversations.find((s:ResourceRow) => (s.session || s.id)===id);
+        return new ChatDirection(id,Wire.text(r,'name') || chat?.title || '');
+      });
+    } catch (_) { if (valid()) { this.directions=[]; this.externalDirectionIds=new Set(); this.treeLoaded=false; } }
   }
 
   choices(target: ChatActionTarget,ownWrite: boolean=false): ChatDirection[] {
     const current=this.row(target), client=target.client;
     if (!current || !target.machine || !client.features.includes('direction_sessions') || this.missingRoutes ||
-        (!ownWrite && this.pending.includes(target.key)) || this.pinned(target) || this.directions.some((d:ChatDirection) => d.id===target.session)) return [];
+        (!ownWrite && this.pending.includes(target.key)) || this.isDirection(target) || this.directions.some((d:ChatDirection) => d.id===target.session)) return [];
     const followers=new Set<string>();
     for (const todo of client.todos) {
       const data=todo.data();
@@ -144,14 +201,29 @@ export class AllChatActions {
     return this.directions;
   }
 
+  private targetManager(target: ChatActionTarget): string {
+    return (target.client.profile.manager || target.client.rosterDefaultId || '').trim();
+  }
+
   private async write(target: ChatActionTarget,path: string,method: string,body: Record<string,Object>,admit: () => boolean,
-    acknowledge: (response: Record<string,Object>) => void): Promise<void> {
-    if (!this.permitted(target,path) || !admit()) return;
+    acknowledge: (response: Record<string,Object>) => void,
+    dispatch?: (admitCheck: () => boolean) => Promise<Record<string,Object>>): Promise<boolean> {
+    if (!this.permitted(target,path) || !admit()) return false;
     this.pending=[...this.pending,target.key]; this.clearNotice();
+    const manager = this.targetManager(target);
+    const headers: Record<string, string> | undefined = manager ? { 'X-Persona-Manager': manager } : undefined;
+    const isPinRoute = path.endsWith('/pin') || path.endsWith('/end-and-pin');
     try {
-      const result=await target.client.repo().call(path,method,body,'',() => this.current(target) && admit());
-      if (this.current(target)) acknowledge(result);
-      else if (target.client.connected && target.client.owns(target.generation,target.scope)) target.client.refresh().catch(() => {});
+      const admitCheck = (): boolean => this.current(target) && admit();
+      const result = dispatch
+        ? await dispatch(admitCheck)
+        : await target.client.repo().call(path, method, body, '', admitCheck, false, undefined, false, undefined, headers);
+      if (this.current(target)) {
+        acknowledge(result);
+        return true;
+      }
+      if (target.client.connected && target.client.owns(target.generation,target.scope)) target.client.refresh().catch(() => {});
+      return false;
     } catch (problem) {
       if (this.current(target)) {
         const error=problem as Error, data=error as Object as Record<string,Object>;
@@ -161,13 +233,17 @@ export class AllChatActions {
           this.missingRoutes=true; this.directions=[]; this.notice='phone_chat_direction_unavailable';
         } else if (path.endsWith('/direction') && typeof data['userMessage']==='string' && String(data['userMessage']).length) {
           this.detail=String(data['userMessage']);this.notice='from_hub';
-        } else if (['full_access_required','forbidden'].includes(code) || status===403) this.notice='permission_denied';
-        else if (code==='direction_full') this.notice='phone_chat_direction_full';
-        else if (code==='direction_supervised_task') this.notice='phone_chat_direction_supervised';
-        else if (data['resultUnknown']===true || data['resultPending']===true) this.notice='result_unknown';
-        else this.notice=['offline','pending_action','request_updated'].includes(code) ? code : 'failed';
+        } else if (data['resultUnknown']===true || data['resultPending']===true) {
+          this.notice='result_unknown';
+        } else {
+          this.notice=mapConversationPinErrorCode(code, status, isPinRoute);
+          if (this.notice==='phone_chat_pins_unavailable' || code==='configuration_conflict' || status===409) {
+            target.client.refreshAssistantSettings?.().catch(() => {});
+          }
+        }
         this.failure=true;
       }
+      return false;
     } finally { if (this.current(target)) this.pending=this.pending.filter((key:string) => key!==target.key); }
   }
 
@@ -181,6 +257,7 @@ export class AllChatActions {
       await this.write(target,path,'POST',{},() => this.canChangeChat(target),(_result:Record<string,Object>) => {
         archivedOk=true;
         target.client.conversations=target.client.conversations.filter((r:ResourceRow) => !this.same(target,r));
+        target.client.sidebarConfig=JSON.stringify(removeConversationFromSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session));
         this.notice='phone_chat_archived'; target.client.refresh().catch(() => {});
       });
       if (!archivedOk && this.current(target)) {
@@ -189,14 +266,80 @@ export class AllChatActions {
     } finally { if (this.current(target)) this.hidden=this.hidden.filter((key:string) => key!==target.key); }
   }
 
-  async pin(target: ChatActionTarget,value: boolean): Promise<void> {
-    const path='/api/v1/assistant/directions/'+encodeURIComponent(target.session)+(value ? '/make' : '/end');
-    await this.write(target,path,'POST',{},() => this.canChangeChat(target) && this.pinned(target)!==value,(result:Record<string,Object>) => {
-      const config=Wire.parse(target.client.sidebarConfig), leaders=Wire.strings(config,'leaders').filter((id:string) => id!==target.session);
-      if (value) leaders.push(target.session);
-      config['leaders']=leaders; target.client.sidebarConfig=JSON.stringify(config);
-      this.notice=value ? 'phone_chat_pinned' : 'phone_chat_unpinned'; target.client.refresh().catch(() => {});
-    });
+  async pinConversation(target: ChatActionTarget): Promise<boolean> {
+    const path = conversationPinPath(target.session);
+    const manager = this.targetManager(target);
+    const repo = target.client.repo();
+    return this.write(target, path, 'POST', {}, () => this.canPinConversation(target), (_result: Record<string, Object>) => {
+      const next = applyPinChangeToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session, target.machine, true);
+      target.client.sidebarConfig = JSON.stringify(next);
+      this.notice = 'phone_chat_pinned_ordinary';
+      target.client.refreshAssistantSettings?.().catch(() => {});
+      target.client.refresh().catch(() => {});
+    }, typeof repo.pinConversation === 'function'
+      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.pinConversation(target.session, manager, admitCheck)
+      : undefined);
+  }
+
+  async unpinConversation(target: ChatActionTarget): Promise<boolean> {
+    const path = conversationPinPath(target.session);
+    const manager = this.targetManager(target);
+    const repo = target.client.repo();
+    return this.write(target, path, 'DELETE', {}, () => this.canUnpinConversation(target), (_result: Record<string, Object>) => {
+      const next = applyPinChangeToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session, target.machine, false);
+      target.client.sidebarConfig = JSON.stringify(next);
+      this.notice = 'phone_chat_unpinned_ordinary';
+      target.client.refreshAssistantSettings?.().catch(() => {});
+      target.client.refresh().catch(() => {});
+    }, typeof repo.unpinConversation === 'function'
+      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.unpinConversation(target.session, manager, admitCheck)
+      : undefined);
+  }
+
+  async makeDirection(target: ChatActionTarget): Promise<boolean> {
+    const path = directionMakePath(target.session);
+    const manager = this.targetManager(target);
+    const repo = target.client.repo();
+    return this.write(target, path, 'POST', {}, () => this.canMakeDirection(target), (_result: Record<string, Object>) => {
+      const next = applyMakeDirectionToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session);
+      target.client.sidebarConfig = JSON.stringify(next);
+      this.notice = 'phone_chat_pinned';
+      target.client.refreshAssistantSettings?.().catch(() => {});
+      target.client.refresh().catch(() => {});
+    }, typeof repo.makeDirection === 'function'
+      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.makeDirection(target.session, manager, admitCheck)
+      : undefined);
+  }
+
+  async endDirection(target: ChatActionTarget): Promise<boolean> {
+    const path = directionEndPath(target.session);
+    const manager = this.targetManager(target);
+    const repo = target.client.repo();
+    return this.write(target, path, 'POST', {}, () => this.canEndDirection(target), (_result: Record<string, Object>) => {
+      const next = applyEndDirectionToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session, false);
+      target.client.sidebarConfig = JSON.stringify(next);
+      this.notice = 'phone_chat_unpinned';
+      target.client.refreshAssistantSettings?.().catch(() => {});
+      target.client.refresh().catch(() => {});
+    }, typeof repo.endDirection === 'function'
+      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.endDirection(target.session, manager, admitCheck)
+      : undefined);
+  }
+
+  // Strictly calls /end-and-pin and never falls back to legacy /end.
+  async endDirectionAndPin(target: ChatActionTarget): Promise<boolean> {
+    const path = directionEndAndPinPath(target.session);
+    const manager = this.targetManager(target);
+    const repo = target.client.repo();
+    return this.write(target, path, 'POST', {}, () => this.canEndDirectionAndPin(target), (_result: Record<string, Object>) => {
+      const next = applyEndDirectionToSidebarConfig(Wire.parse(target.client.sidebarConfig), target.session, true, target.machine);
+      target.client.sidebarConfig = JSON.stringify(next);
+      this.notice = 'phone_chat_converted_to_pin';
+      target.client.refreshAssistantSettings?.().catch(() => {});
+      target.client.refresh().catch(() => {});
+    }, typeof repo.endDirectionAndPin === 'function'
+      ? (admitCheck: () => boolean): Promise<Record<string, Object>> => repo.endDirectionAndPin(target.session, manager, admitCheck)
+      : undefined);
   }
 
   async file(target: ChatActionTarget,choice: ChatDirection | undefined,undo: boolean=false): Promise<void> {

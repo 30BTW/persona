@@ -29,6 +29,25 @@
     { "name": "conversation_order_reset_done", "value": "已恢复按活动时间排序" },
     { "name": "conversation_order_undo_stale", "value": "排序已有更新，本次撤销未生效" },
     { "name": "conversation_order_save_failed", "value": "无法保存对话排序：{error}" },
-    { "name": "conversation_order_unsupported", "value": "Hub 版本过旧，暂不支持保存对话排序，请升级后再试。" }
+    { "name": "conversation_order_unsupported", "value": "Hub 版本过旧，暂不支持保存对话排序，请升级后再试。" },
+    { "name": "phone_sidebar_pinned", "value": "置顶" },
+    { "name": "phone_chat_pin_ordinary", "value": "置顶" },
+    { "name": "phone_chat_unpin_ordinary", "value": "取消置顶" },
+    { "name": "phone_chat_pinned_ordinary", "value": "已置顶" },
+    { "name": "phone_chat_unpinned_ordinary", "value": "已取消置顶" },
+    { "name": "phone_chat_make_direction", "value": "设为方向…" },
+    { "name": "phone_chat_end_direction", "value": "结束方向…" },
+    { "name": "phone_chat_convert_to_pin", "value": "转为普通置顶…" },
+    { "name": "phone_chat_convert_to_pin_title", "value": "转为普通置顶？" },
+    { "name": "phone_chat_convert_to_pin_message", "value": "将结束这个方向，并保留对话置顶。进行中的任务将尝试交回主对话跟进。" },
+    { "name": "phone_chat_convert_to_pin_confirm", "value": "转为普通置顶" },
+    { "name": "phone_chat_converted_to_pin", "value": "已转为普通置顶" },
+    { "name": "phone_chat_archive_direction_title", "value": "归档这个方向？" },
+    { "name": "phone_chat_archive_direction_message", "value": "归档「{name}」会同时结束这个方向。进行中的任务将尝试交回主对话跟进。" },
+    { "name": "phone_chat_pin_limit", "value": "最多可置顶 50 个对话。" },
+    { "name": "phone_chat_pin_role_conflict", "value": "当前对话暂不能设为普通置顶。" },
+    { "name": "phone_chat_pin_archived", "value": "请先恢复归档后再置顶这个对话。" },
+    { "name": "phone_chat_not_a_direction", "value": "这个对话已不再是方向。" },
+    { "name": "phone_chat_pins_unavailable", "value": "请升级 Hub 后使用普通对话置顶。" }
   ]
 }

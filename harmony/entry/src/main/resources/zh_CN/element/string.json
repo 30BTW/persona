@@ -7842,7 +7842,7 @@
     },
     {
       "name": "phone_sidebar_directions",
-      "value": "常驻"
+      "value": "方向"
     },
     {
       "name": "phone_sidebar_show_scheduled",
@@ -7994,27 +7994,27 @@
     },
     {
       "name": "phone_chat_pin",
-      "value": "设为常驻"
+      "value": "设为方向…"
     },
     {
       "name": "phone_chat_unpin",
-      "value": "取消常驻"
+      "value": "结束方向…"
     },
     {
       "name": "phone_chat_pin_title",
-      "value": "设为常驻？"
+      "value": "设为方向？"
     },
     {
       "name": "phone_chat_pin_message",
-      "value": "这个对话会移到常驻区，不再出现在「最近」。"
+      "value": "设为方向后，这个对话会单独跟进它安排的任务。"
     },
     {
       "name": "phone_chat_unpin_title",
-      "value": "取消常驻？"
+      "value": "结束方向？"
     },
     {
       "name": "phone_chat_unpin_message",
-      "value": "「{name}」会回到「最近」；还在办的任务交还主对话督办，不会关闭或删除。"
+      "value": "将结束「{name}」这个方向，对话和历史记录会保留。进行中的任务将尝试交回主对话跟进。"
     },
     {
       "name": "phone_chat_unpin_filing",
@@ -8022,11 +8022,11 @@
     },
     {
       "name": "phone_chat_pinned",
-      "value": "已设为常驻"
+      "value": "已设为方向"
     },
     {
       "name": "phone_chat_unpinned",
-      "value": "已取消常驻"
+      "value": "已结束方向"
     },
     {
       "name": "phone_chat_archived",

@@ -29,6 +29,25 @@
     { "name": "conversation_order_reset_done", "value": "Chats are ordered by activity time again" },
     { "name": "conversation_order_undo_stale", "value": "A newer chat order is already in place" },
     { "name": "conversation_order_save_failed", "value": "Couldn't save the chat order: {error}" },
-    { "name": "conversation_order_unsupported", "value": "The hub is too old to keep a chat order. Update the hub and try again." }
+    { "name": "conversation_order_unsupported", "value": "The hub is too old to keep a chat order. Update the hub and try again." },
+    { "name": "phone_sidebar_pinned", "value": "Pinned" },
+    { "name": "phone_chat_pin_ordinary", "value": "Pin" },
+    { "name": "phone_chat_unpin_ordinary", "value": "Unpin" },
+    { "name": "phone_chat_pinned_ordinary", "value": "Pinned" },
+    { "name": "phone_chat_unpinned_ordinary", "value": "Unpinned" },
+    { "name": "phone_chat_make_direction", "value": "Set as Direction…" },
+    { "name": "phone_chat_end_direction", "value": "End Direction…" },
+    { "name": "phone_chat_convert_to_pin", "value": "Convert to Pinned…" },
+    { "name": "phone_chat_convert_to_pin_title", "value": "Convert to pinned chat?" },
+    { "name": "phone_chat_convert_to_pin_message", "value": "This ends the direction and keeps the chat pinned. In-progress tasks will be handed back to the main chat when possible." },
+    { "name": "phone_chat_convert_to_pin_confirm", "value": "Convert to Pinned" },
+    { "name": "phone_chat_converted_to_pin", "value": "Converted to pinned chat" },
+    { "name": "phone_chat_archive_direction_title", "value": "Archive this direction?" },
+    { "name": "phone_chat_archive_direction_message", "value": "Archiving “{name}” also ends this direction. In-progress tasks will be handed back to the main chat when possible." },
+    { "name": "phone_chat_pin_limit", "value": "You can pin up to 50 chats." },
+    { "name": "phone_chat_pin_role_conflict", "value": "This chat can't be pinned right now." },
+    { "name": "phone_chat_pin_archived", "value": "Unarchive this chat before pinning it." },
+    { "name": "phone_chat_not_a_direction", "value": "This chat is no longer a direction." },
+    { "name": "phone_chat_pins_unavailable", "value": "Update the hub to pin ordinary chats." }
   ]
 }

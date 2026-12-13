@@ -73,6 +73,27 @@ test('an absent, cut or malformed snapshot reads as none', () => {
   for (const bad of ['', text.slice(0, -5), '[]', 'null', '"x"']) assert.equal(decodeSessionSnapshot(bad), undefined, JSON.stringify(bad.slice(0, 10)));
 });
 
+test('session snapshots keep cached pinned_conversations for offline display while stripping conversation_pins_supported capability', () => {
+  const sidebar = JSON.stringify({
+    main: 'chat-main',
+    leaders: ['dir-1'],
+    pinned_conversations: [{ conversation_id: 'chat-pin', machine_id: 'studio' }],
+    conversation_pins_supported: true
+  });
+  const encoded = encodeSessionSnapshot([row('a')], [], [], undefined, sidebar);
+  const rawStored = JSON.parse(encoded);
+  const storedSidebar = JSON.parse(rawStored.sidebarConfig);
+  assert.deepEqual(storedSidebar.pinned_conversations, [{ conversation_id: 'chat-pin', machine_id: 'studio' }]);
+  assert.equal(Object.hasOwn(storedSidebar, 'conversation_pins_supported'), false);
+
+  // Even a legacy/hand-crafted snapshot carrying conversation_pins_supported: true is sanitized on decode.
+  const forged = JSON.stringify({ sessions: [], conversations: [], heldActions: [], sidebarConfig: sidebar });
+  const decoded = decodeSessionSnapshot(forged);
+  const decodedSidebar = JSON.parse(decoded.sidebarConfig);
+  assert.deepEqual(decodedSidebar.pinned_conversations, [{ conversation_id: 'chat-pin', machine_id: 'studio' }]);
+  assert.equal(Object.hasOwn(decodedSidebar, 'conversation_pins_supported'), false);
+});
+
 test('the Agents list says it is loading, or why it cannot load, before any list has arrived', () => {
   const source = readFileSync(new URL('../entry/src/main/ets/models/AgentWorkspace.ets', import.meta.url), 'utf8');
   const method = name => {

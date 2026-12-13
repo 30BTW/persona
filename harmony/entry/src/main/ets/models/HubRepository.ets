@@ -731,6 +731,50 @@ export class HubRepository {
     }
   }
 
+  private assistantManagerHeaders(manager: string = ''): Record<string, string> | undefined {
+    const clean = (manager || this.owner || '').trim();
+    if (!clean) return undefined;
+    const headers: Record<string, string> = {};
+    headers['X-Persona-Manager'] = clean;
+    return headers;
+  }
+
+  async pinConversation(conversationId: string, manager: string = '', admit?: () => boolean): Promise<Record<string, Object>> {
+    const cleanId = (conversationId || '').trim();
+    if (!cleanId) throw new Error('invalid_conversation');
+    const path = '/api/v1/assistant/conversations/' + segment(cleanId) + '/pin';
+    return this.call(path, 'POST', {}, '', admit, false, undefined, true, undefined, this.assistantManagerHeaders(manager));
+  }
+
+  async unpinConversation(conversationId: string, manager: string = '', admit?: () => boolean): Promise<Record<string, Object>> {
+    const cleanId = (conversationId || '').trim();
+    if (!cleanId) throw new Error('invalid_conversation');
+    const path = '/api/v1/assistant/conversations/' + segment(cleanId) + '/pin';
+    return this.call(path, 'DELETE', {}, '', admit, false, undefined, true, undefined, this.assistantManagerHeaders(manager));
+  }
+
+  async makeDirection(conversationId: string, manager: string = '', admit?: () => boolean): Promise<Record<string, Object>> {
+    const cleanId = (conversationId || '').trim();
+    if (!cleanId) throw new Error('invalid_conversation');
+    const path = '/api/v1/assistant/directions/' + segment(cleanId) + '/make';
+    return this.call(path, 'POST', {}, '', admit, false, undefined, true, undefined, this.assistantManagerHeaders(manager));
+  }
+
+  async endDirection(conversationId: string, manager: string = '', admit?: () => boolean): Promise<Record<string, Object>> {
+    const cleanId = (conversationId || '').trim();
+    if (!cleanId) throw new Error('invalid_conversation');
+    const path = '/api/v1/assistant/directions/' + segment(cleanId) + '/end';
+    return this.call(path, 'POST', {}, '', admit, false, undefined, true, undefined, this.assistantManagerHeaders(manager));
+  }
+
+  // Never falls back to /end: an older hub or manager must reject this path rather than ending the direction unpinned.
+  async endDirectionAndPin(conversationId: string, manager: string = '', admit?: () => boolean): Promise<Record<string, Object>> {
+    const cleanId = (conversationId || '').trim();
+    if (!cleanId) throw new Error('invalid_conversation');
+    const path = '/api/v1/assistant/directions/' + segment(cleanId) + '/end-and-pin';
+    return this.call(path, 'POST', {}, '', admit, false, undefined, true, undefined, this.assistantManagerHeaders(manager));
+  }
+
   async deleteAssistantConversation(conversationId: string, machineId: string = '', manager: string = ''): Promise<Record<string, Object>> {
     const cleanId = conversationId.trim();
     const cleanMachine = machineId.trim();

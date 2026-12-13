@@ -66,6 +66,23 @@ interface EvictionCandidate {
 }
 
 /**
+ * Strips live-connection write capabilities (such as `conversation_pins_supported`)
+ * from cached `sidebarConfig` snapshots so offline restores never inherit write
+ * authorization across Hubs, Managers, or server rollbacks, while keeping cached
+ * display lists (`pinned_conversations`, `leaders`, etc.) readable offline.
+ */
+export function sanitizeSnapshotSidebarConfig(sidebarConfig?: string): string | undefined {
+  if (typeof sidebarConfig !== 'string' || !sidebarConfig) return sidebarConfig;
+  const record = parsed(sidebarConfig);
+  if (!Object.keys(record).length || !Object.prototype.hasOwnProperty.call(record, 'conversation_pins_supported')) {
+    return sidebarConfig;
+  }
+  const clean: Payload = { ...record };
+  delete clean['conversation_pins_supported'];
+  return JSON.stringify(clean);
+}
+
+/**
  * The snapshot's stored text within `budget` UTF-8 bytes: every row compacted, then the least recently active sessions
  * left out (the others keep their order) until it fits. '' when even the rows that must stay do not fit; the caller
  * then stores nothing rather than a value it could not read back.
@@ -73,7 +90,8 @@ interface EvictionCandidate {
 export function encodeSessionSnapshot(sessions: Payload[], conversations: Payload[], heldActions: Payload[],
   budget: number = SNAPSHOT_BUDGET_BYTES, sidebarConfig?: string): string {
   const rows = sessions.map(compactRow), chats = conversations.map(compactRow);
-  const whole = JSON.stringify({ sessions: rows, conversations: chats, heldActions: heldActions, sidebarConfig: sidebarConfig });
+  const safeSidebarConfig = sanitizeSnapshotSidebarConfig(sidebarConfig);
+  const whole = JSON.stringify({ sessions: rows, conversations: chats, heldActions: heldActions, sidebarConfig: safeSidebarConfig });
   let size = utf8Bytes(whole);
   if (size <= budget) return whole;
   const candidates: EvictionCandidate[] = [];
@@ -90,7 +108,7 @@ export function encodeSessionSnapshot(sessions: Payload[], conversations: Payloa
     size -= candidate.bytes;
   }
   const text = JSON.stringify({ sessions: rows.filter((_row: Payload, index: number): boolean => !dropped.has(index)),
-    conversations: chats, heldActions: heldActions, sidebarConfig: sidebarConfig });
+    conversations: chats, heldActions: heldActions, sidebarConfig: safeSidebarConfig });
   return utf8Bytes(text) <= budget ? text : '';
 }
 
@@ -99,6 +117,11 @@ export function decodeSessionSnapshot(text: string): Payload | undefined {
   if (!text) return undefined;
   try {
     const value = JSON.parse(text) as Object;
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Payload : undefined;
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const record = value as Payload;
+    if (typeof record['sidebarConfig'] === 'string') {
+      record['sidebarConfig'] = sanitizeSnapshotSidebarConfig(record['sidebarConfig']) || '';
+    }
+    return record;
   } catch (_) { return undefined; }
 }

@@ -196,3 +196,19 @@ test('an older Hub can serve the classic projection under the opted-in query or 
     deviceLook.sidebarConversationTreeEnabled = false;
   }
 });
+
+test('sidebar direction branches deduplicate pinned filed sessions by machine and session without hiding direction details', async () => {
+  const { matchesConversationPin } = await import('../entry/src/main/ets/core/ConversationPins.ts');
+  const pins = [{ conversation_id: 'filed-chat', machine_id: 'mac-a' }];
+  assert.equal(matchesConversationPin(pins, 'filed-chat', 'mac-a'), true);
+  assert.equal(matchesConversationPin(pins, 'filed-chat', 'mac-b'), false);
+  assert.equal(matchesConversationPin(pins, 'other-chat', 'mac-a'), false);
+  const branchSrc = readFileSync(new URL('../entry/src/main/ets/components/DirectionBranch.ets', import.meta.url), 'utf8');
+  const entrySrc = readFileSync(new URL('../entry/src/main/ets/components/SidebarDirectionEntry.ets', import.meta.url), 'utf8');
+  const sheetSrc = readFileSync(new URL('../entry/src/main/ets/components/DirectionsSheet.ets', import.meta.url), 'utf8');
+  assert.match(branchSrc, /matchesConversationPin\(this\.excludePinned,\s*session\.session_id,\s*session\.machine_id\)/);
+  assert.match(entrySrc, /excludePinned:\s*this\.sidebarPinnedEntries/);
+  // Independent Direction detail page keeps filed sessions visible and marks ordinary pinned ones.
+  assert.doesNotMatch(sheetSrc, /excludePinned/);
+  assert.match(sheetSrc, /isFiledSessionPinned\(filed\)/);
+});

@@ -133,3 +133,36 @@ test('the transcript renderer keeps the phone selection and forwarding routes ar
   assert.ok(message.includes('PhoneForwardSentCard(') && message.includes('this.onForwardOrigin(row,item)'));
   assert.ok(route.includes('this.selectedComputer()?.key() === row.key()) this.openComputer(row)'));
 });
+
+test('forward picker separates Directions and Pinned conversations without duplicating recent targets', async () => {
+  const { model, messages, first } = fixture();
+  const dir = row('dir-1', 'assistant', 'conversation', 'Release Direction');
+  const pin = row('pin-1', 'assistant', 'conversation', 'Weekly Plan');
+  const pinRecent = row('pin-2', 'assistant', 'conversation', 'Recent Pinned');
+  model.conversations.push(dir, pin, pinRecent);
+  model.sidebarConfig = JSON.stringify({
+    main: 'main',
+    leaders: ['dir-1'],
+    conversation_pins_supported: true,
+    pinned_conversations: [
+      { conversation_id: 'pin-2', machine_id: 'assistant' },
+      { conversation_id: 'pin-1', machine_id: 'assistant' },
+      { conversation_id: 'dir-1', machine_id: 'assistant' }
+    ]
+  });
+  await model.saveView('forwardTargets', JSON.stringify([JSON.stringify(['assistant', 'pin-2'])]));
+  const state = new PhoneChatForward();
+  state.startForward(model, messages[2]);
+  await new Promise(done => setImmediate(done));
+  const sections = state.sections(model);
+  assert.deepEqual(sections.map(s => [s.id, s.rows.map(r => r.id)]), [
+    ['recent', ['pin-2']],
+    ['directions', ['dir-1']],
+    ['pinned', ['pin-1']],
+    ['other', [first.id]]
+  ]);
+  // Search matches pinned and direction conversations once each.
+  state.query = 'Plan';
+  const results = state.sections(model);
+  assert.deepEqual(results.map(s => [s.id, s.rows.map(r => r.id)]), [['results', ['pin-1']]]);
+});

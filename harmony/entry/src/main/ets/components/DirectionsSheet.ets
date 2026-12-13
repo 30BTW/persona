@@ -29,6 +29,7 @@ import {
 } from '../core/Directions';
 import type { AssistantLeaderInfo } from '../core/MultiComputerLaunch';
 import { indexLeaderMachines } from '../core/MultiComputerLaunch';
+import { effectiveConversationPins, matchesConversationPin } from '../core/ConversationPins';
 import { assistantChatState } from '../models/AssistantRecentChats';
 import { ClientModel } from '../models/ClientModel';
 import { DirectionTreeModel } from '../models/DirectionTreeModel';
@@ -837,6 +838,10 @@ export struct DirectionsSheet {
     }
   }
 
+  private isFiledSessionPinned(filed: DirectionFiledSession): boolean {
+    return matchesConversationPin(effectiveConversationPins(Wire.parse(this.model.sidebarConfig)), filed.session_id, filed.machine_id);
+  }
+
   @Builder filedSessionRow(filed: DirectionFiledSession) {
     this.filedSessionRowContent(filed, resolveFiledSessionStanding(filed, this.liveStateFor(filed.machine_id, filed.session_id)))
   }
@@ -862,6 +867,12 @@ export struct DirectionsSheet {
                 label: tr(standing.labelKey)
               })
             }
+            if (this.isFiledSessionPinned(filed)) {
+              PersonaStatusPill({
+                tone: 'neutral',
+                label: tr('phone_sidebar_pinned')
+              })
+            }
           } else {
             Row({ space: Tokens.spaceS }) {
               Text(filed.title || tr('agent_untitled'))
@@ -874,6 +885,12 @@ export struct DirectionsSheet {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
 
+              if (this.isFiledSessionPinned(filed)) {
+                PersonaStatusPill({
+                  tone: 'neutral',
+                  label: tr('phone_sidebar_pinned')
+                })
+              }
               if (standing.labelKey) {
                 PersonaStatusPill({
                   tone: standing.tone,

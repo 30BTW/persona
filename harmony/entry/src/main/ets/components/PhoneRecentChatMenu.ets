@@ -1,5 +1,12 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { afterConversationMove, CONVERSATION_ORDER_UNSUPPORTED, moveConversationIndices, sameConversationOrder } from '../core/ConversationOrder';
+import {
+  applyPinChangeToSidebarConfig,
+  conversationPinsSupported,
+  isConversationPinned,
+  isDirectionLeader,
+  mapConversationPinErrorCode
+} from '../core/ConversationPins';
 import { Symbols } from '../design/Symbols';
 import { tr, trError } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
@@ -31,8 +38,74 @@ export function isBackgroundSupervisorChat(model: ClientModel, row: ResourceRow)
   return !!bg && (row.session || row.id) === bg;
 }
 
+export function canToggleOrdinaryConversationPin(model: ClientModel, row: ResourceRow): boolean {
+  if (!model.connected || model.demo || (model.viewerRole !== undefined && model.viewerRole !== 'full')) return false;
+  const sid = (row.session || row.id || '').trim();
+  if (!sid || sid.includes('@')) return false;
+  const config = Wire.parse(model.sidebarConfig);
+  if (!conversationPinsSupported(config)) return false;
+  const bg = Wire.text(config, 'background_supervisor');
+  if (sid === bg || (sid === model.mainId && (!model.mainMachineId || model.mainMachineId === row.machine))) return false;
+  if (isDirectionLeader(config, sid)) return false;
+  const data = row.readData();
+  if (Wire.bool(data, 'archived') || Wire.bool(data, 'deleted') || Wire.bool(data, 'external') ||
+    Wire.bool(data, 'is_subagent') || Wire.text(data, 'origin').trim() === 'aside') return false;
+  return !model.conversations.some((item: ResourceRow) =>
+    (item.session || item.id) === sid && item.machine !== row.machine &&
+    (!item.group || item.group === model.profile.id) && (!item.manager || item.manager === model.profile.manager));
+}
+
+export async function toggleOrdinaryConversationPin(
+  model: ClientModel,
+  row: ResourceRow,
+  owner: GroupOwner | undefined,
+  current: () => boolean
+): Promise<boolean> {
+  if (!ownsOrder(model, owner) || !current() || !canToggleOrdinaryConversationPin(model, row)) return false;
+  const sid = (row.session || row.id || '').trim();
+  const config = Wire.parse(model.sidebarConfig);
+  const nextPinned = !isConversationPinned(config, sid);
+  const manager = owner!.manager;
+  const path = '/api/v1/assistant/conversations/' + encodeURIComponent(sid) + '/pin';
+  if (model.operationBlocked(path)) {
+    toastCenter.error(tr('pending_action'));
+    return false;
+  }
+  Haptics.selection();
+  try {
+    const repo = owner!.repo;
+    const admit = (): boolean => ownsOrder(model, owner) && current();
+    if (nextPinned) {
+      await repo.pinConversation(sid, manager, admit);
+    } else {
+      await repo.unpinConversation(sid, manager, admit);
+    }
+    if (!ownsOrder(model, owner)) return false;
+    model.sidebarConfig = JSON.stringify(applyPinChangeToSidebarConfig(Wire.parse(model.sidebarConfig), sid, row.machine, nextPinned));
+    toastCenter.success(tr(nextPinned ? 'phone_chat_pinned_ordinary' : 'phone_chat_unpinned_ordinary'));
+    model.refreshAssistantSettings().catch(() => {});
+    model.refresh().catch(() => {});
+    return true;
+  } catch (err) {
+    if (ownsOrder(model, owner) && current()) {
+      Haptics.error();
+      const data = err as Object as Record<string, Object>;
+      const code = typeof data['code'] === 'string' ? String(data['code']) : (err as Error).message || 'failed';
+      const status = typeof data['status'] === 'number' ? Number(data['status']) : 0;
+      const key = mapConversationPinErrorCode(code, status, true);
+      if (key === 'phone_chat_pins_unavailable' || code === 'configuration_conflict' || status === 409) {
+        model.refreshAssistantSettings().catch(() => {});
+      }
+      toastCenter.error(trError(key));
+    }
+    return false;
+  }
+}
+
 export function canReorderRecentChat(model: ClientModel, row: ResourceRow, rowCount: number): boolean {
-  return !isBackgroundSupervisorChat(model, row) && (rowCount > 1 || model.conversationOrder.length > 0);
+  const sid = row.session || row.id;
+  if (isBackgroundSupervisorChat(model, row) || isConversationPinned(Wire.parse(model.sidebarConfig), sid)) return false;
+  return rowCount > 1 || model.conversationOrder.length > 0;
 }
 
 export function reportRecentOrderFailure(model: ClientModel): void {
@@ -119,6 +192,7 @@ export struct PhoneRecentChatMenu {
   @Param @Require @Once current: () => boolean;
 
   private orderIndex(): number { return recentSessionIds(this.bindings).indexOf(this.row.session || this.row.id); }
+  private isRowPinned(): boolean { return isConversationPinned(Wire.parse(this.model.sidebarConfig), this.row.session || this.row.id); }
 
   private reset(): void {
     // This predicate belongs to the sidebar. Dismissing this native menu is not a change of target.
@@ -127,7 +201,16 @@ export struct PhoneRecentChatMenu {
 
   build() {
     Menu() {
-      if (!isBackgroundSupervisorChat(this.model, this.row)) {
+      if (canToggleOrdinaryConversationPin(this.model, this.row)) {
+        MenuItem({
+          content: tr(this.isRowPinned() ? 'phone_chat_unpin_ordinary' : 'phone_chat_pin_ordinary'),
+          symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
+        })
+          .enabled(!!this.orderOwner?.active())
+          .onClick(() => { void toggleOrdinaryConversationPin(this.model, this.row, this.orderOwner, this.current); })
+          .id(this.isRowPinned() ? 'recent.action.unpin_ordinary' : 'recent.action.pin_ordinary')
+      }
+      if (!isBackgroundSupervisorChat(this.model, this.row) && !this.isRowPinned()) {
         MenuItem({ content: tr('conversation_order_move_up'), symbolStartIcon: new SymbolGlyphModifier(Symbols.up) })
           .enabled(!!this.orderOwner?.active() && this.orderIndex() > 0)
           .onClick(() => { void stepRecentConversation(this.model, this.bindings, this.row, -1, this.orderOwner, this.current); })
@@ -137,7 +220,7 @@ export struct PhoneRecentChatMenu {
           .onClick(() => { void stepRecentConversation(this.model, this.bindings, this.row, 1, this.orderOwner, this.current); })
           .id('recent.action.move_down')
       }
-      if (this.model.conversationOrder.length > 0) {
+      if (!this.isRowPinned() && this.model.conversationOrder.length > 0) {
         MenuItem({ content: tr('conversation_order_reset'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.clock')) })
           .enabled(!!this.orderOwner?.active())
           .onClick(() => this.reset())

@@ -7842,7 +7842,7 @@
     },
     {
       "name": "phone_sidebar_directions",
-      "value": "Pinned"
+      "value": "Directions"
     },
     {
       "name": "phone_sidebar_show_scheduled",
@@ -7994,27 +7994,27 @@
     },
     {
       "name": "phone_chat_pin",
-      "value": "Pin"
+      "value": "Set as Direction…"
     },
     {
       "name": "phone_chat_unpin",
-      "value": "Unpin"
+      "value": "End Direction…"
     },
     {
       "name": "phone_chat_pin_title",
-      "value": "Pin this chat?"
+      "value": "Set as direction?"
     },
     {
       "name": "phone_chat_pin_message",
-      "value": "The chat moves to Pinned and no longer appears in Recent."
+      "value": "After setting as a direction, this chat follows up on its own tasks separately."
     },
     {
       "name": "phone_chat_unpin_title",
-      "value": "Unpin this chat?"
+      "value": "End this direction?"
     },
     {
       "name": "phone_chat_unpin_message",
-      "value": "“{name}” returns to Recent. Its open tasks go back to the main chat's supervision; nothing is closed or deleted."
+      "value": "Ending “{name}” keeps the chat and its history. In-progress tasks will be handed back to the main chat when possible."
     },
     {
       "name": "phone_chat_unpin_filing",
@@ -8022,11 +8022,11 @@
     },
     {
       "name": "phone_chat_pinned",
-      "value": "Pinned"
+      "value": "Set as direction"
     },
     {
       "name": "phone_chat_unpinned",
-      "value": "Unpinned"
+      "value": "Direction ended"
     },
     {
       "name": "phone_chat_archived",

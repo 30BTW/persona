@@ -170,8 +170,10 @@ export struct PhoneChatForwardPicker {
     }.width(size).height(size).padding(0).backgroundColor(Colors.sheetControl)
     .accessibilityText(label).onClick(run).id(id)
   }
-  @Builder target(row:ResourceRow,showMachine:boolean) {
-    this.option(row.title,this.state.detail(this.source,row,showMachine),$r('sys.symbol.text_bubble_left_2'),'forward.session.'+(row.session||row.id),()=>this.pick(row))
+  @Builder target(row:ResourceRow,showMachine:boolean,sectionId:string='') {
+    this.option(row.title,this.state.detail(this.source,row,showMachine),
+      sectionId==='pinned' ? $r('sys.symbol.pin') : sectionId==='directions' ? $r('sys.symbol.compass') : $r('sys.symbol.text_bubble_left_2'),
+      'forward.session.'+(row.session||row.id),()=>this.pick(row))
   }
   build(){
     Column({space:8}){
@@ -258,7 +260,7 @@ export struct PhoneChatForwardPicker {
               Column(){
                 ForEach(section.rows,(r:ResourceRow,i:number)=>{
                   if(i>0){Divider().color(Colors.divider)}
-                  this.target(r,section.id==='results'||section.id==='recent')
+                  this.target(r,section.id==='results'||section.id==='recent',section.id)
                 },(r:ResourceRow)=>r.key())
               }.width('100%').borderRadius(14).clip(true)
             }.width('100%').alignItems(HorizontalAlign.Start)

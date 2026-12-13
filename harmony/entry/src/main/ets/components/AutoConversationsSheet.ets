@@ -20,6 +20,7 @@ import {
   sourceOfAutoConversation
 } from '../core/AutoConversations';
 import { phoneWhenText } from '../core/PhoneDate';
+import { AllChatActions, ChatActionTarget } from '../models/AllChatActions';
 import { assistantChatState, sidebarConversationTitle, SidebarTaskHistory } from '../models/AssistantRecentChats';
 import { ClientModel } from '../models/ClientModel';
 import { segment } from '../models/HubRepository';
@@ -43,6 +44,7 @@ export struct AutoConversationsSheet {
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private filter: AutoConversationFilter = 'all';
+  @Local private actions: AllChatActions = new AllChatActions();
   @Local private busyKeys: string[] = [];
   @Local private clock: number = Date.now();
   @Local private paneWidth: number = 0;
@@ -52,6 +54,7 @@ export struct AutoConversationsSheet {
 
   aboutToAppear(): void {
     this.filter = this.initialFilter;
+    this.actions.bind(this.model);
     this.clockTimer = setInterval(() => { this.clock = Date.now(); }, 60000);
     if (this.history) {
       this.history.refresh(this.model, true).catch(() => undefined);
@@ -63,19 +66,22 @@ export struct AutoConversationsSheet {
       clearInterval(this.clockTimer);
       this.clockTimer = -1;
     }
+    this.actions.close();
   }
 
   @Monitor('model', 'model.profile', 'model.connectionGeneration')
   onModelReset(): void {
     this.filter = 'all';
     this.busyKeys = [];
+    this.actions.bind(this.model);
     if (this.history) {
       this.history.refresh(this.model, true).catch(() => undefined);
     }
   }
 
-  @Monitor('model.connected', 'model.conversations')
+  @Monitor('model.connected', 'model.conversations', 'model.sidebarConfig', 'model.features')
   onConversationsUpdated(): void {
+    this.actions.bind(this.model);
     if (this.history) {
       this.history.refresh(this.model, true).catch(() => undefined);
     }
@@ -135,32 +141,25 @@ export struct AutoConversationsSheet {
     return JSON.stringify([this.model.scope(), this.model.connectionGeneration(), row.machine, this.rowSessionId(row)]);
   }
 
+  private targetOf(row: ResourceRow): ChatActionTarget {
+    return new ChatActionTarget(this.model, row);
+  }
+
   private isBusy(row: ResourceRow): boolean {
-    return this.busyKeys.includes(this.rowBusyKey(row));
+    const key = this.rowBusyKey(row);
+    return this.busyKeys.includes(key) || this.actions.pending.includes(key);
   }
 
-  private isBuiltIn(row: ResourceRow): boolean {
-    const config = Wire.parse(this.model.sidebarConfig);
-    const supervisor = Wire.text(config, 'background_supervisor');
-    const sid = this.rowSessionId(row);
-    return !!supervisor && sid === supervisor;
+  private isDirection(row: ResourceRow): boolean {
+    return this.actions.isDirection(this.targetOf(row));
   }
 
-  private isPinned(row: ResourceRow): boolean {
-    const config = Wire.parse(this.model.sidebarConfig);
-    const leaders = Wire.strings(config, 'leaders');
-    return leaders.includes(this.rowSessionId(row));
+  private isPinnedConversation(row: ResourceRow): boolean {
+    return this.actions.isPinnedConversation(this.targetOf(row));
   }
 
   private canMutate(row: ResourceRow): boolean {
-    const sid = this.rowSessionId(row);
-    if (!this.model.connected || !sid || this.isBuiltIn(row)) return false;
-    return !this.model.conversations.some((item: ResourceRow) =>
-      this.rowSessionId(item) === sid &&
-      item.machine !== row.machine &&
-      (!item.group || item.group === this.model.profile.id) &&
-      (!item.manager || item.manager === this.model.profile.manager)
-    );
+    return this.actions.canChangeChat(this.targetOf(row));
   }
 
   private sourceOf(item: BoundAutoConversation): string {
@@ -182,69 +181,79 @@ export struct AutoConversationsSheet {
     return [sourceText, activityText].filter((part: string) => !!part).join(' · ');
   }
 
-  private confirmPin(row: ResourceRow): void {
+  private async runChatAction(action: () => Promise<boolean>): Promise<void> {
+    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope();
+    const ok = await action();
+    if (owner !== this.model || !owner.owns(generation, scope)) return;
+    if (ok && this.actions.notice && !this.actions.failure) {
+      Haptics.success();
+      toastCenter.success(tr(this.actions.notice));
+    } else if (this.actions.notice && this.actions.failure) {
+      Haptics.error();
+      toastCenter.error(this.actions.notice === 'from_hub' ? this.actions.detail : trError(this.actions.notice));
+    }
+  }
+
+  private confirmDirectionAction(
+    row: ResourceRow,
+    titleKey: string,
+    message: string,
+    confirmKey: string,
+    run: (target: ChatActionTarget) => Promise<boolean>,
+    destructive: boolean = false
+  ): void {
+    const target = this.targetOf(row);
     if (!this.canMutate(row) || this.isBusy(row)) return;
     const owner = this.model;
     const generation = owner.connectionGeneration();
     const scope = owner.scope();
-    const pinned = this.isPinned(row);
-    const title = tr(pinned ? 'phone_chat_unpin_title' : 'phone_chat_pin_title');
-    const message = pinned
-      ? tr('phone_chat_unpin_message').replace('{name}', sidebarConversationTitle(row, tr))
-      : tr('phone_chat_pin_message');
     this.getUIContext().showAlertDialog({
-      title,
+      title: tr(titleKey),
       message,
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: { value: tr('cancel'), action: () => {} },
-      secondaryButton: {
-        value: tr(pinned ? 'phone_chat_unpin' : 'phone_chat_pin'),
-        action: () => {
-          if (owner !== this.model || !owner.owns(generation, scope)) return;
-          void this.togglePin(row, !pinned);
+      secondaryButton: destructive
+        ? {
+          value: tr(confirmKey),
+          fontColor: Colors.danger,
+          action: () => {
+            if (owner !== this.model || !owner.owns(generation, scope)) return;
+            void this.runChatAction(() => run(target));
+          }
         }
-      }
+        : {
+          value: tr(confirmKey),
+          action: () => {
+            if (owner !== this.model || !owner.owns(generation, scope)) return;
+            void this.runChatAction(() => run(target));
+          }
+        }
     });
   }
 
-  private async togglePin(row: ResourceRow, pin: boolean): Promise<void> {
-    const owner = this.model;
-    const sid = this.rowSessionId(row);
-    if (!this.canMutate(row) || !sid) return;
-    const busyKey = this.rowBusyKey(row);
-    if (this.busyKeys.includes(busyKey)) return;
-    const path = '/api/v1/assistant/directions/' + segment(sid) + (pin ? '/make' : '/end');
-    if (owner.operationBlocked(path)) {
-      toastCenter.error(tr('pending_action'));
+  private confirmArchiveRow(row: ResourceRow): void {
+    if (!this.canMutate(row) || this.isBusy(row)) return;
+    if (this.isDirection(row)) {
+      const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope();
+      this.getUIContext().showAlertDialog({
+        title: tr('phone_chat_archive_direction_title'),
+        message: tr('phone_chat_archive_direction_message').replace('{name}', sidebarConversationTitle(row, tr)),
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        primaryButton: { value: tr('cancel'), action: () => {} },
+        secondaryButton: {
+          value: tr('archive'),
+          fontColor: Colors.danger,
+          action: () => {
+            if (owner !== this.model || !owner.owns(generation, scope)) return;
+            void this.archiveRow(row);
+          }
+        }
+      });
       return;
     }
-    const generation = owner.connectionGeneration();
-    const scope = owner.scope();
-    this.busyKeys = this.busyKeys.concat([busyKey]);
-    let ok = false;
-    try {
-      await owner.repo().call(path, 'POST', {}, '', () => owner === this.model && owner.owns(generation, scope));
-      if (owner !== this.model || !owner.owns(generation, scope)) return;
-      const config = Wire.parse(owner.sidebarConfig);
-      const leaders = Wire.strings(config, 'leaders').filter((entry: string) => entry !== sid);
-      if (pin) leaders.push(sid);
-      config['leaders'] = leaders;
-      owner.sidebarConfig = JSON.stringify(config);
-      ok = true;
-      Haptics.success();
-      toastCenter.success(tr(pin ? 'phone_chat_pinned' : 'phone_chat_unpinned'));
-    } catch (err) {
-      if (owner === this.model && owner.owns(generation, scope)) {
-        Haptics.error();
-        toastCenter.error(trError((err as Error).message || 'failed'));
-      }
-    } finally {
-      this.busyKeys = this.busyKeys.filter((entry: string) => entry !== busyKey);
-    }
-    if (ok && owner === this.model && owner.owns(generation, scope)) {
-      owner.refresh().catch(() => {});
-    }
+    void this.archiveRow(row);
   }
 
   private async archiveRow(row: ResourceRow): Promise<void> {
@@ -324,20 +333,76 @@ export struct AutoConversationsSheet {
   @Builder rowActionsMenu(row: ResourceRow) {
     Menu() {
       if (this.canMutate(row)) {
-        MenuItem({
-          content: tr(this.isPinned(row) ? 'phone_chat_unpin' : 'phone_chat_pin'),
-          symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
-        })
-          .enabled(!this.isBusy(row))
-          .onClick(() => this.confirmPin(row))
-          .id('auto.chats.menu.pin.' + this.rowSessionId(row))
+        if (this.actions.canPinConversation(this.targetOf(row))) {
+          MenuItem({
+            content: tr('phone_chat_pin_ordinary'),
+            symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
+          })
+            .enabled(!this.isBusy(row))
+            .onClick(() => { void this.runChatAction(() => this.actions.pinConversation(this.targetOf(row))); })
+            .id('auto.chats.menu.pin_ordinary.' + this.rowSessionId(row))
+        }
+        if (this.actions.canUnpinConversation(this.targetOf(row))) {
+          MenuItem({
+            content: tr('phone_chat_unpin_ordinary'),
+            symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
+          })
+            .enabled(!this.isBusy(row))
+            .onClick(() => { void this.runChatAction(() => this.actions.unpinConversation(this.targetOf(row))); })
+            .id('auto.chats.menu.unpin_ordinary.' + this.rowSessionId(row))
+        }
+        if (this.actions.canMakeDirection(this.targetOf(row))) {
+          MenuItem({
+            content: tr('phone_chat_make_direction'),
+            symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.compass'))
+          })
+            .enabled(!this.isBusy(row))
+            .onClick(() => this.confirmDirectionAction(
+              row,
+              'phone_chat_pin_title',
+              tr('phone_chat_pin_message'),
+              'phone_chat_make_direction',
+              (target: ChatActionTarget) => this.actions.makeDirection(target)
+            ))
+            .id('auto.chats.menu.make_direction.' + this.rowSessionId(row))
+        }
+        if (this.actions.canEndDirectionAndPin(this.targetOf(row))) {
+          MenuItem({
+            content: tr('phone_chat_convert_to_pin'),
+            symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
+          })
+            .enabled(!this.isBusy(row))
+            .onClick(() => this.confirmDirectionAction(
+              row,
+              'phone_chat_convert_to_pin_title',
+              tr('phone_chat_convert_to_pin_message'),
+              'phone_chat_convert_to_pin_confirm',
+              (target: ChatActionTarget) => this.actions.endDirectionAndPin(target)
+            ))
+            .id('auto.chats.menu.convert_to_pin.' + this.rowSessionId(row))
+        }
+        if (this.actions.canEndDirection(this.targetOf(row))) {
+          MenuItem({
+            content: tr('phone_chat_end_direction'),
+            symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.compass'))
+          })
+            .enabled(!this.isBusy(row))
+            .onClick(() => this.confirmDirectionAction(
+              row,
+              'phone_chat_unpin_title',
+              tr('phone_chat_unpin_message').replace('{name}', sidebarConversationTitle(row, tr)),
+              'phone_chat_end_direction',
+              (target: ChatActionTarget) => this.actions.endDirection(target)
+            ))
+            .id('auto.chats.menu.end_direction.' + this.rowSessionId(row))
+        }
 
         MenuItem({
           content: tr('archive'),
           symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.archivebox'))
         })
           .enabled(!this.isBusy(row))
-          .onClick(() => { void this.archiveRow(row); })
+          .onClick(() => this.confirmArchiveRow(row))
           .id('auto.chats.menu.archive.' + this.rowSessionId(row))
       }
     }
@@ -472,7 +537,7 @@ export struct AutoConversationsSheet {
                 }
               }
             }, (item: BoundAutoConversation) =>
-              item.row.key() + ':' + (item.updated_at || '') + ':' + String(this.isPinned(item.row)) + ':' + String(this.isBusy(item.row)) + ':' + String(this.canMutate(item.row)))
+              item.row.key() + ':' + (item.updated_at || '') + ':' + String(this.isDirection(item.row)) + ':' + String(this.isPinnedConversation(item.row)) + ':' + String(this.isBusy(item.row)) + ':' + String(this.canMutate(item.row)))
           }
           .width('100%')
           .layoutWeight(1)

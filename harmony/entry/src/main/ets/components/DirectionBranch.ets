@@ -13,6 +13,8 @@ import {
   resolveFiledSessionStanding,
   sortFiledSessions
 } from '../core/Directions';
+import { matchesConversationPin } from '../core/ConversationPins';
+import type { ConversationPin } from '../core/ConversationPins';
 import { Colors } from '../design/Colors';
 import { PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { tr } from '../design/Strings';
@@ -33,11 +35,20 @@ interface DirectionBranchTaskData {
 export struct DirectionBranchControl {
   @Param node?: DirectionNode = undefined;
   @Param expanded: boolean = false;
+  @Param excludePinned: readonly ConversationPin[] = [];
   @Event onToggle: () => void = () => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
 
+  private hasVisibleChildren(): boolean {
+    if (!directionHasChildren(this.node)) return false;
+    if ((this.node?.tasks || []).length > 0) return true;
+    if (!this.excludePinned.length) return true;
+    return (this.node?.sessions || []).some((session: DirectionFiledSession) =>
+      !matchesConversationPin(this.excludePinned, session.session_id, session.machine_id));
+  }
+
   build() {
-    if (directionHasChildren(this.node)) {
+    if (this.hasVisibleChildren()) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         DisclosureChevron({
           open: this.expanded,
@@ -329,6 +340,7 @@ struct DirectionBranchTask {
 export struct DirectionBranchContents {
   @Param node?: DirectionNode = undefined;
   @Param singleAgentShortcut: boolean = false;
+  @Param excludePinned: readonly ConversationPin[] = [];
   @Event onOpenSession: (machineId: string, sessionId: string, title: string, assistant: boolean) => void = () => {};
   @Event onOpenTask: (taskId: string, title: string) => void = () => {};
   @Local private tasks: BoundRow<DirectionBranchTaskData>[] = [];
@@ -337,7 +349,7 @@ export struct DirectionBranchContents {
 
   aboutToAppear(): void { this.syncRows(); }
 
-  @Monitor('node')
+  @Monitor('node', 'excludePinned')
   syncRows(): void {
     const home = this.node?.id || '';
     const placed = new Set<string>();
@@ -346,6 +358,9 @@ export struct DirectionBranchContents {
       agents: directionTaskAgents(task, placed)
     }));
     const sessions = sortFiledSessions(this.node?.sessions || []).filter((session: DirectionFiledSession) => {
+      if (this.excludePinned.length && matchesConversationPin(this.excludePinned, session.session_id, session.machine_id)) {
+        return false;
+      }
       const key = JSON.stringify([session.machine_id, session.session_id]);
       if (placed.has(key)) return false;
       placed.add(key);

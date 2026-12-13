@@ -350,6 +350,7 @@ struct Index {
   @Local filter: number = 0;
   @Local sidebarTaskHistory: SidebarTaskHistory = new SidebarTaskHistory();
   @Local directionRowBindings: BoundRow<ResourceRow>[] = [];
+  @Local pinnedConversationRowBindings: BoundRow<ResourceRow>[] = [];
   /** All reorderable chats; the Recent projection can omit rows or include running tree homes. */
   @Local conversationRowBindings: BoundRow<ResourceRow>[] = [];
   @Local recentConversationRowBindings: BoundRow<ResourceRow>[] = [];
@@ -4659,7 +4660,7 @@ struct Index {
   @Builder sidebarChats(drawer: boolean) {
     SidebarConversationGroups({ model: this.model, actions: this.conversationGroupActions, sections: this.sidebarGroups.sections, groupAction: this.sidebarGroups.action,
       tree: this.sidebarDirectionTree, treeEnabled: this.look.sidebarConversationTreeEnabled, onTreeTarget: (row: ResourceRow) => this.openSidebarTreeTarget(row),
-      recent: this.recentConversationRowBindings, order: this.conversationRowBindings, directions: this.directionRowBindings, drawer, expanded: this.recentExpanded,
+      recent: this.recentConversationRowBindings, order: this.conversationRowBindings, directions: this.directionRowBindings, pinned: this.pinnedConversationRowBindings, drawer, expanded: this.recentExpanded,
       search: drawer ? this.drawerSearch : '', derived: this.derivedSidebar, filter: this.derivedFilter,
       onSelectFilter: (index: number) => { this.derivedFilter = index; },
       selectedKey: this.chatSelectionShown('conversation') && this.detailModel === this.model ? this.model.target() : '',
@@ -4692,6 +4693,8 @@ struct Index {
     const groups = this.sidebarGroups.project(this.model, filteredConvs, this.sidebarTaskHistory.known(this.model.scope()),
       this.conversationGroupActions, this.derivedSidebar ? this.derivedFilter : -1, this.sidebarDirectionTree.runningConversationIds());
     this.directionRowBindings = reconcileBoundRows(this.directionRowBindings, groups.directions,
+      (row: ResourceRow) => row.key(), this.conversationBindingOwner, this.model, this.conversationBindingScope, scope);
+    this.pinnedConversationRowBindings = reconcileBoundRows(this.pinnedConversationRowBindings, groups.pinned,
       (row: ResourceRow) => row.key(), this.conversationBindingOwner, this.model, this.conversationBindingScope, scope);
     this.recentConversationRowBindings = reconcileBoundRows(this.recentConversationRowBindings, groups.recent,
       (row: ResourceRow) => row.key(), this.conversationBindingOwner, this.model, this.conversationBindingScope, scope);

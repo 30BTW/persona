@@ -10,6 +10,7 @@ import { sessionSpaceSlotLabel } from './SessionSpace';
 import { tr } from '../design/Strings';
 import { parseMessageContent } from '../core/MessageContent';
 import { forwardLimit, forwardMaximum, forwardTimestamp, forwardedBody, makeForward } from '../core/ChatForwardWire';
+import { effectiveConversationPins } from '../core/ConversationPins';
 import { withSourceContext } from './Compatibility';
 
 export class ForwardSection {
@@ -216,8 +217,25 @@ export class PhoneChatForward {
     const sections:ForwardSection[]=[],recent:ResourceRow[]=[];
     for(const key of this.recent){const row=rows.find(r=>address(r)===key);if(row && recent.length<5)recent.push(row);}
     if(recent.length)sections.push(new ForwardSection('recent',tr('chat_forward_recent'),recent));
+    const placed=new Set<ResourceRow>(recent);
+    const config=Wire.parse(source.forwardDirectory().sidebarConfig || '');
+    const leaders=Wire.strings(config,'leaders');
+    const directions:ResourceRow[]=[];
+    for(const id of leaders){
+      const row=rows.find(r=>!placed.has(r) && (r.kind==='conversation'||Wire.bool(r.data(),'assistant')) && (r.session||r.id)===id);
+      if(row){directions.push(row);placed.add(row);}
+    }
+    if(directions.length)sections.push(new ForwardSection('directions',tr('phone_sidebar_directions'),directions));
+    const pinned:ResourceRow[]=[];
+    for(const pin of effectiveConversationPins(config)){
+      const row=rows.find(r=>!placed.has(r) && (r.kind==='conversation'||Wire.bool(r.data(),'assistant')) &&
+        (r.session||r.id)===pin.conversation_id && (!pin.machine_id || r.machine===pin.machine_id)) ||
+        rows.find(r=>!placed.has(r) && (r.kind==='conversation'||Wire.bool(r.data(),'assistant')) && (r.session||r.id)===pin.conversation_id);
+      if(row){pinned.push(row);placed.add(row);}
+    }
+    if(pinned.length)sections.push(new ForwardSection('pinned',tr('phone_sidebar_pinned'),pinned));
     for(const computer of source.forwardDirectory().machines){
-      const group=rows.filter(r=>r.kind!=='conversation'&&!Wire.bool(r.data(),'assistant')&&r.machine===computer.id&&!recent.includes(r)).sort(latest);
+      const group=rows.filter(r=>r.kind!=='conversation'&&!Wire.bool(r.data(),'assistant')&&r.machine===computer.id&&!placed.has(r)).sort(latest);
       if(group.length)sections.push(new ForwardSection(computer.id,computer.title,group));
     }
     return sections;

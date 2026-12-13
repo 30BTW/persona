@@ -29,6 +29,25 @@
     { "name": "conversation_order_reset_done", "value": "アクティビティ時刻順に戻しました" },
     { "name": "conversation_order_undo_stale", "value": "新しい並べ替えがあるため、元に戻しませんでした" },
     { "name": "conversation_order_save_failed", "value": "チャットの順序を保存できませんでした：{error}" },
-    { "name": "conversation_order_unsupported", "value": "ハブのバージョンが古いためチャットの順序を保存できません。更新してからお試しください。" }
+    { "name": "conversation_order_unsupported", "value": "ハブのバージョンが古いためチャットの順序を保存できません。更新してからお試しください。" },
+    { "name": "phone_sidebar_pinned", "value": "ピン留め" },
+    { "name": "phone_chat_pin_ordinary", "value": "ピン留め" },
+    { "name": "phone_chat_unpin_ordinary", "value": "ピン留め解除" },
+    { "name": "phone_chat_pinned_ordinary", "value": "ピン留めしました" },
+    { "name": "phone_chat_unpinned_ordinary", "value": "ピン留めを解除しました" },
+    { "name": "phone_chat_make_direction", "value": "ディレクションに設定…" },
+    { "name": "phone_chat_end_direction", "value": "ディレクションを終了…" },
+    { "name": "phone_chat_convert_to_pin", "value": "ピン留めに変更…" },
+    { "name": "phone_chat_convert_to_pin_title", "value": "ピン留めチャットに変更しますか？" },
+    { "name": "phone_chat_convert_to_pin_message", "value": "このディレクションを終了し、チャットをピン留めとして残します。進行中のタスクはメインチャットへ引き継がれます。" },
+    { "name": "phone_chat_convert_to_pin_confirm", "value": "ピン留めに変更" },
+    { "name": "phone_chat_converted_to_pin", "value": "ピン留めに変更しました" },
+    { "name": "phone_chat_archive_direction_title", "value": "このディレクションをアーカイブしますか？" },
+    { "name": "phone_chat_archive_direction_message", "value": "「{name}」をアーカイブすると、このディレクションも終了します。進行中のタスクはメインチャットへ引き継がれます。" },
+    { "name": "phone_chat_pin_limit", "value": "ピン留めできるチャットは最大 50 件です。" },
+    { "name": "phone_chat_pin_role_conflict", "value": "このチャットは現在ピン留めできません。" },
+    { "name": "phone_chat_pin_archived", "value": "アーカイブを解除してからピン留めしてください。" },
+    { "name": "phone_chat_not_a_direction", "value": "このチャットはすでにディレクションではありません。" },
+    { "name": "phone_chat_pins_unavailable", "value": "通常のチャットピン留めを使うにはハブを更新してください。" }
   ]
 }

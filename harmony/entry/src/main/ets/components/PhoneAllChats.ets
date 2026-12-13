@@ -610,20 +610,50 @@ export struct PhoneAllChats {
     clearTimeout(this.noticeTimer);
     if (this.actions.notice) this.noticeTimer=setTimeout(() => this.actions.clearNotice(),7500);
   }
-  private confirmPin(target: ChatActionTarget): void {
-    const row=this.actions.row(target);
-    if (!row || !this.actions.canChangeChat(target)) return;
-    const lead=this.actions.pinned(target);
-    const message=lead ? tr('phone_chat_unpin_message').replace('{name}',sidebarConversationTitle(row,tr))+
-      (this.actions.hasFiling() ? '\n'+tr('phone_chat_unpin_filing') : '') : tr('phone_chat_pin_message');
-    const title=tr(lead ? 'phone_chat_unpin_title' : 'phone_chat_pin_title');
-    const confirmButton: AlertDialogButtonBaseOptions={value:tr(lead ? 'phone_chat_unpin' : 'phone_chat_pin'),
-      action:() => { this.actions.pin(target,!lead).catch(() => {}); }};
-    if (this.env.fontScale<=Tokens.interfaceFontMaxScale) {
-      this.getUIContext().showAlertDialog({title:title,message:message,width:250,alignment:DialogAlignment.Center,autoCancel:true,confirm:confirmButton});
+  private showConfirm(title: string, message: string, confirmLabel: string, onConfirm: () => void, destructive: boolean = false): void {
+    const confirmButton: AlertDialogButtonBaseOptions = destructive
+      ? { value: confirmLabel, fontColor: Colors.danger, action: onConfirm }
+      : { value: confirmLabel, action: onConfirm };
+    if (this.env.fontScale <= Tokens.interfaceFontMaxScale && !destructive) {
+      this.getUIContext().showAlertDialog({ title, message, width: 250, alignment: DialogAlignment.Center, autoCancel: true, confirm: confirmButton });
     } else {
-      this.getUIContext().showAlertDialog({title:title,message:message,primaryButton:{value:tr('cancel'),action:() => {}},secondaryButton:confirmButton});
+      this.getUIContext().showAlertDialog({ title, message, primaryButton: { value: tr('cancel'), action: () => {} }, secondaryButton: confirmButton });
     }
+  }
+  private confirmMakeDirection(target: ChatActionTarget): void {
+    const row = this.actions.row(target);
+    if (!row || !this.actions.canMakeDirection(target)) return;
+    this.showConfirm(tr('phone_chat_pin_title'), tr('phone_chat_pin_message'), tr('phone_chat_make_direction'),
+      () => { this.actions.makeDirection(target).catch(() => {}); });
+  }
+  private confirmEndDirection(target: ChatActionTarget): void {
+    const row = this.actions.row(target);
+    if (!row || !this.actions.canEndDirection(target)) return;
+    const message = tr('phone_chat_unpin_message').replace('{name}', sidebarConversationTitle(row, tr)) +
+      (this.actions.hasFiling() ? '\n' + tr('phone_chat_unpin_filing') : '');
+    this.showConfirm(tr('phone_chat_unpin_title'), message, tr('phone_chat_end_direction'),
+      () => { this.actions.endDirection(target).catch(() => {}); });
+  }
+  private confirmEndDirectionAndPin(target: ChatActionTarget): void {
+    const row = this.actions.row(target);
+    if (!row || !this.actions.canEndDirectionAndPin(target)) return;
+    this.showConfirm(tr('phone_chat_convert_to_pin_title'), tr('phone_chat_convert_to_pin_message'), tr('phone_chat_convert_to_pin_confirm'),
+      () => { this.actions.endDirectionAndPin(target).catch(() => {}); });
+  }
+  private triggerArchive(target: ChatActionTarget): void {
+    const row = this.actions.row(target);
+    if (!row || !this.actions.canChangeChat(target)) return;
+    if (this.actions.isDirection(target)) {
+      this.showConfirm(
+        tr('phone_chat_archive_direction_title'),
+        tr('phone_chat_archive_direction_message').replace('{name}', sidebarConversationTitle(row, tr)),
+        tr('archive'),
+        () => { this.actions.archive(target).catch(() => {}); },
+        true
+      );
+      return;
+    }
+    this.actions.archive(target).catch(() => {});
   }
   @Builder moveMenu(target: ChatActionTarget) {
     Menu() {
@@ -643,12 +673,30 @@ export struct PhoneAllChats {
           else this.toggleChatSelected(bindingKey);
         })
         .id('all_chats.action.select')
-      if (this.actions.canChangeChat(target)) MenuItem({content:tr(this.actions.pinned(target) ? 'phone_chat_unpin' : 'phone_chat_pin'),
-        symbolStartIcon:new SymbolGlyphModifier($r('sys.symbol.pin'))}).onClick(() => { Haptics.selection(); this.confirmPin(target); }).id('all_chats.action.pin')
+      if (this.actions.canPinConversation(target)) MenuItem({
+        content: tr('phone_chat_pin_ordinary'),
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
+      }).onClick(() => { Haptics.selection(); this.actions.pinConversation(target).catch(() => {}); }).id('all_chats.action.pin_ordinary')
+      if (this.actions.canUnpinConversation(target)) MenuItem({
+        content: tr('phone_chat_unpin_ordinary'),
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
+      }).onClick(() => { Haptics.selection(); this.actions.unpinConversation(target).catch(() => {}); }).id('all_chats.action.unpin_ordinary')
+      if (this.actions.canMakeDirection(target)) MenuItem({
+        content: tr('phone_chat_make_direction'),
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.compass'))
+      }).onClick(() => { Haptics.selection(); this.confirmMakeDirection(target); }).id('all_chats.action.make_direction')
+      if (this.actions.canEndDirectionAndPin(target)) MenuItem({
+        content: tr('phone_chat_convert_to_pin'),
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.pin'))
+      }).onClick(() => { Haptics.selection(); this.confirmEndDirectionAndPin(target); }).id('all_chats.action.convert_to_pin')
+      if (this.actions.canEndDirection(target)) MenuItem({
+        content: tr('phone_chat_end_direction'),
+        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.compass'))
+      }).onClick(() => { Haptics.selection(); this.confirmEndDirection(target); }).id('all_chats.action.end_direction')
       if (this.actions.choices(target).length) MenuItem({content:tr('phone_chat_move'),builder:() => {this.moveMenu(target);}})
         .id('all_chats.action.move')
       if (this.actions.canChangeChat(target)) MenuItem({content:tr('archive'),symbolStartIcon:new SymbolGlyphModifier($r('sys.symbol.archivebox'))})
-        .onClick(() => { Haptics.selection(); this.actions.archive(target).catch(() => {}); }).id('all_chats.action.archive')
+        .onClick(() => { Haptics.selection(); this.triggerArchive(target); }).id('all_chats.action.archive')
       if ((this.rows.length > 1 || this.model.conversationOrder.length > 0) && this.actions.row(target) &&
           !this.isBackgroundSupervisorRow(this.actions.row(target)!)) {
         MenuItemGroup() {
@@ -684,7 +732,7 @@ export struct PhoneAllChats {
         Text(tr('archive')).fontSize(Tokens.typeSize('caption', this.isCompact)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.onAction)
       }
     }.width(78).height('100%').padding(0).backgroundColor(Colors.action).accessibilityText(tr('archive'))
-      .onClick(() => { Haptics.selection(); this.actions.archive(target).catch(() => {}); }).id('all_chats.swipe.archive')
+      .onClick(() => { Haptics.selection(); this.triggerArchive(target); }).id('all_chats.swipe.archive')
   }
   @Builder itemBody(binding: BoundRow<ResourceRow>) {
     Column() { this.chat(binding); Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({left:20,right:16}) }.width('100%')
@@ -692,7 +740,7 @@ export struct PhoneAllChats {
   @Builder listItem(binding: BoundRow<ResourceRow>,target: ChatActionTarget) {
     if (this.actions.canChangeChat(target) && !this.batchSelection.active) {
       ListItem() { this.itemBody(binding) }
-        .swipeAction({end:{builder:() => {this.swipeArchive(target);},actionAreaDistance:80,onAction:() => {this.actions.archive(target).catch(() => {});}}})
+        .swipeAction({end:{builder:() => {this.swipeArchive(target);},actionAreaDistance:80,onAction:() => {this.triggerArchive(target);}}})
         .bindContextMenu(this.rowMenu(binding.key, target),ResponseType.LongPress,{preview:MenuPreviewMode.IMAGE,placement:Placement.BottomLeft})
     } else {
       ListItem() { this.itemBody(binding) }

@@ -2,6 +2,8 @@ import type { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
 import { phoneWhenText } from '../core/PhoneDate';
 import { sortByConversationOrder } from '../core/ConversationOrder';
+import { effectiveConversationPins } from '../core/ConversationPins';
+import type { ConversationPin } from '../core/ConversationPins';
 
 export interface CoreRecentSetupRecord {
   machine: string;
@@ -294,6 +296,7 @@ export class ScheduledChatOrigins {
 export class SidebarChats {
   recent: ResourceRow[] = [];
   directions: ResourceRow[] = [];
+  pinned: ResourceRow[] = [];
 }
 
 function sidebarOrigin(row: ResourceRow, data: Record<string,Object>, history: ScheduledChatOrigins): string {
@@ -430,8 +433,12 @@ export function assistantSidebarChats(conversations: ResourceRow[], main: string
   order: readonly string[] = [], runningIds?: ReadonlySet<string>): SidebarChats {
   const result = new SidebarChats();
   const leaders = Wire.strings(options,'leaders'), background = Wire.text(options,'background_supervisor');
+  const pinEntries = effectiveConversationPins(options);
+  const pinnedById = new Map<string, ConversationPin>();
+  for (const pin of pinEntries) pinnedById.set(pin.conversation_id, pin);
   const showScheduled = Wire.bool(options,'recent_task_chats');
   const leadRows = new Map<string,ResourceRow>();
+  const pinnedRows = new Map<string,ResourceRow>();
   for (const row of conversations) {
     const id = row.session || row.id;
     if (!id || row.group && row.group !== group || row.manager && row.manager !== manager ||
@@ -442,12 +449,24 @@ export function assistantSidebarChats(conversations: ResourceRow[], main: string
       if (!leadRows.has(id)) leadRows.set(id,row);
       continue;
     }
+    const pin = pinnedById.get(id);
+    if (pin && id !== main && id !== background) {
+      const existing = pinnedRows.get(id);
+      if (!existing || (pin.machine_id && row.machine === pin.machine_id && existing.machine !== pin.machine_id)) {
+        pinnedRows.set(id, row);
+      }
+      continue;
+    }
     if (!showScheduled && (id === background || sidebarOrigin(row,data,history) === 'task')) continue;
     result.recent.push(row);
   }
   for (const id of leaders) {
     const row = leadRows.get(id);
     if (row) { result.directions.push(row); leadRows.delete(id); }
+  }
+  for (const pin of pinEntries) {
+    const row = pinnedRows.get(pin.conversation_id);
+    if (row) { result.pinned.push(row); pinnedRows.delete(pin.conversation_id); }
   }
   const ordered = sortByConversationOrder(newestChats(result.recent), order, (row: ResourceRow): string => row.session || row.id);
   result.recent = runningIds ? ordered.filter((row: ResourceRow, index: number) => {
