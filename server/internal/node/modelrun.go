@@ -759,6 +759,12 @@ func (n *Node) prepareAgyIsolatedHomeFrom(dir, realData, sourceHome string, copy
 	if err := os.MkdirAll(isoData, 0o700); err != nil {
 		return "", err
 	}
+	// Seed a fresh zero-byte last_check.timestamp inside the ephemeral data root (never symlinked to realData) so
+	// agy's auto-updater hits its 15-minute fast-path skip without spawning --bg-updater/--version even if a
+	// launcher wrapper strips AGY_CLI_DISABLE_AUTO_UPDATE.
+	if err := os.WriteFile(filepath.Join(isoData, "last_check.timestamp"), nil, 0o600); err != nil {
+		return "", err
+	}
 	if realData != "" {
 		for _, entry := range []string{"antigravity-oauth-token", "installation_id", "bin", "builtin"} {
 			src := filepath.Join(realData, entry)
@@ -966,11 +972,13 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 		}
 		// Override HOME only on the agy invocation (after loginShell sources ~/.zshrc) so shell aliases/PATH still resolve
 		// while agy itself reads zero global hooks/MCP from ~/.gemini/config and persists nothing into the real ~/.gemini/antigravity-cli.
-		script := "cd " + scriptPath(dir) + " && "
+		// Always disable agy's background auto-updater (matching modelRunAgyWarm) so ephemeral cold runs never spawn
+		// extra `agy --bg-updater` and `agy --version` child processes.
+		script := "cd " + scriptPath(dir) + " && export AGY_CLI_DISABLE_AUTO_UPDATE=true"
 		if a := agyFileSignInAssignment(filepath.Join(isoHome, ".gemini", "antigravity-cli")); a != "" {
-			script += "export " + a + " && "
+			script += " " + a
 		}
-		script += "HOME=" + scriptPath(isoHome) + " " + launcherCmd + " " + strings.Join(args, " ") + " < " + scriptPath(inPath)
+		script += " && HOME=" + scriptPath(isoHome) + " " + launcherCmd + " " + strings.Join(args, " ") + " < " + scriptPath(inPath)
 		runCtx, cancelRun := context.WithCancelCause(ctx)
 		defer cancelRun(nil)
 
@@ -981,9 +989,9 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 				return proto.ModelRunAnswer{}, false, openErr
 			}
 			defer input.Close()
-			cmd = loginShell(runCtx, powerShellAgyFileSignIn(filepath.Join(isoHome, ".gemini", "antigravity-cli"), launcherCmd+" "+strings.Join(args, " ")))
+			cmd = loginShell(runCtx, powerShellAgyFileSignIn(filepath.Join(isoHome, ".gemini", "antigravity-cli"), localEnvironment("AGY_CLI_DISABLE_AUTO_UPDATE", "true", launcherCmd+" "+strings.Join(args, " "))))
 			cmd.Dir, cmd.Stdin = dir, input
-			cmd.Env = withAgyFileSignIn(append(withoutEnv(cmd.Environ(), []string{"HOME", "USERPROFILE"}), "HOME="+isoHome, "USERPROFILE="+isoHome), filepath.Join(isoHome, ".gemini", "antigravity-cli"))
+			cmd.Env = withAgyFileSignIn(append(withoutEnv(cmd.Environ(), []string{"HOME", "USERPROFILE", "AGY_CLI_DISABLE_AUTO_UPDATE"}), "HOME="+isoHome, "USERPROFILE="+isoHome, "AGY_CLI_DISABLE_AUTO_UPDATE=true"), filepath.Join(isoHome, ".gemini", "antigravity-cli"))
 		}
 		killGroupOnCancel(cmd)
 		return runAgyModelCommandInDetailed(runCtx, cancelRun, cmd, p, isoHome, timedOut)
