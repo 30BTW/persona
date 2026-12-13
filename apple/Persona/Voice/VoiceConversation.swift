@@ -279,8 +279,15 @@ struct VoiceDeps {
         = { VoiceAvatarDecoder(onPicture: $0) }
     /// The avatar's schedule clock, seconds on a monotonic clock (the tests move it by hand).
     var avatarNow: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    /// Where the Show Avatar switch is kept.
+    /// Where the avatar's display mode is kept (#30533).
     var avatarDefaults: UserDefaults = .standard
+    /// An iPad (its default display mode is Side by Side, a phone's Full Screen).
+    var avatarPad = false
+    /// The avatar's poster through the hub (`GET /api/v1/extensions/<id>/avatar/poster?v=`, 5.13 "Poster"): its bytes,
+    /// or nil (none: 404 `avatar_poster_none`, or it failed). The tests' their own.
+    var avatarPoster: @MainActor (_ api: APIClient, _ extensionID: String, _ version: String) async -> Data? = { api, id, version in
+        try? await api.request("GET", api.extensionPath("/\(id)/avatar/poster"), query: ["v": version], timeout: 15)
+    }
 
     /// A system call to Persona (#9290): the system's audio session (`audio`, which its manager activates and
     /// deactivates as the system does), and its manager told what happens (`events`).
@@ -306,7 +313,8 @@ struct VoiceDeps {
                   mic: SystemMicPermission(), microphone: .shared, idleTimer: SystemIdleTimer(), clock: SystemVoiceClock(),
                   session: { model.latest($0) },
                   voice: { VoiceTimbre.chosen(group: $0, extensionID: $1, manager: $2) },
-                  speechGate: { VoiceSpeechGate.isOn(group: $0, extensionID: $1, manager: $2) })
+                  speechGate: { VoiceSpeechGate.isOn(group: $0, extensionID: $1, manager: $2) },
+                  avatarPad: VoicePlatform.isPad)
     }
 }
 
@@ -541,7 +549,9 @@ private enum VoiceRouteResult {
         self.deps = deps
         format = Self.formats[Self.formatKey(key.group, extensionID)] ?? .provisional
         lastActivity = deps.clock.now
-        if surface == .call, meeting == nil { avatar = makeAvatar() }
+        // A system call's call screen, and an iPad's voice chat in the app (#30533: the avatar in a column beside the
+        // conversation). A phone's voice chat has no room for it.
+        if meeting == nil, surface == .call || (surface == .phone && deps.avatarPad) { avatar = makeAvatar() }
     }
 
     private func makeAvatar() -> VoiceAvatar {
@@ -553,7 +563,13 @@ private enum VoiceRouteResult {
             },
             send: { [weak self] text in if let self, self.ready { self.socket?.send(text: text) } },
             playhead: { [weak self] in self?.audio?.playhead },
-            decoder: deps.avatarDecoder, now: deps.avatarNow, clock: deps.clock, defaults: deps.avatarDefaults))
+            decoder: deps.avatarDecoder, now: deps.avatarNow, clock: deps.clock, defaults: deps.avatarDefaults,
+            pad: deps.avatarPad,
+            fetchPoster: { [weak self] version in
+                guard let self, let api = self.avatarRoute else { return nil }
+                return await self.deps.avatarPoster(api.voiceManager(self.manager), self.extensionID, version)
+            },
+            posterKey: extensionID + "|" + (manager ?? "")))
     }
 
     private static func formatKey(_ group: String, _ id: String) -> String { group + "|" + id }

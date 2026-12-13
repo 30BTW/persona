@@ -359,7 +359,9 @@ nonisolated enum VoiceFrame: Equatable, Sendable {
             return .reply(VoiceReplyEdge(wire: str(o["state"]) ?? ""))
         case "avatar":
             return .avatar(VoiceAvatarStatus(state: VoiceAvatarState(wire: str(o["state"]) ?? ""),
-                                             reason: str(o["reason"]).flatMap { $0.isEmpty ? nil : $0 }))
+                                             reason: str(o["reason"]).flatMap { $0.isEmpty ? nil : $0 },
+                                             poster: VoiceAvatarWire.posterVersion(str(o["poster"])),
+                                             video: videoSize(o["video"])))
         case "error":
             return .error(VoiceFailure(code: str(o["code"]).map(VoiceErrorCode.init(wire:)), message: str(o["message"]) ?? "",
                                        fatal: o["fatal"]?.bool ?? false))
@@ -389,7 +391,16 @@ nonisolated enum VoiceFrame: Equatable, Sendable {
     private static func avatar(_ value: JSONValue?) -> VoiceAvatarReady? {
         guard case .object(let a)? = value, let token = str(a["token"]), !token.isEmpty else { return nil }
         return VoiceAvatarReady(state: VoiceAvatarState(wire: str(a["state"]) ?? ""),
-                                reason: str(a["reason"]).flatMap { $0.isEmpty ? nil : $0 }, token: token)
+                                reason: str(a["reason"]).flatMap { $0.isEmpty ? nil : $0 }, token: token,
+                                poster: VoiceAvatarWire.posterVersion(str(a["poster"])), video: videoSize(a["video"]))
+    }
+
+    /// The avatar video's expected size (`video: {"width", "height"}`, 5.13 "Video size"): both sides whole numbers from
+    /// 1 to 8192, else none said.
+    private static func videoSize(_ value: JSONValue?) -> VoiceAvatarVideoSize? {
+        guard case .object(let v)? = value, case .number(let w)? = v["width"], case .number(let h)? = v["height"],
+              let width = VoiceAvatarVideoSize.side(w), let height = VoiceAvatarVideoSize.side(h) else { return nil }
+        return VoiceAvatarVideoSize(width: width, height: height)
     }
 
     private static func target(_ value: JSONValue?) -> VoiceTargetInfo? {

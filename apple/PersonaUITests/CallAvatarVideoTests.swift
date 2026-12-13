@@ -2,7 +2,7 @@ import XCTest
 
 /// The voice avatar's video on the call screen (#29298, docs/apple/calls.md "The avatar's video"), against
 /// scripts/mock/mock_hub.py with MOCK_VOICE=1, whose voice extension has a made-up talking face when asked
-/// (`/mock/voice2?avatar=on`: a teal face between replies, an orange one while it speaks, scripts/mock/avatar):
+/// (`/mock/voice2?avatar=on`: an abstract teal picture between replies, an orange one while it speaks, scripts/mock/avatar):
 ///   MOCK_VOICE=1 PORT=<port> python3 scripts/mock/mock_hub.py
 ///   TEST_RUNNER_PERSONA_VOICE_HUB=http://127.0.0.1:<port>
 ///   TEST_RUNNER_PERSONA_SHOTS=<dir>     screenshots and avatar-flow.json, for the PR
@@ -44,8 +44,10 @@ final class CallAvatarVideoTests: XCTestCase {
     @MainActor private func launch(largest: Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + (try hub).addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+        // Side by Side (#30533): the avatar's box at the top of the page on a phone, where the pixels are read.
         app.launchArguments = ["-pairURL", pair, "-AppleLanguages", "(zh-Hans)", "-UIPreferredContentSizeCategoryName",
-                               largest ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL"] + Self.main
+                               largest ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
+                               "-callAvatarMode", "side"] + Self.main
             + (Self.pad ? ["-openOwnerCall", "YES"] : [])
         app.launchPinned()
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -99,14 +101,14 @@ final class CallAvatarVideoTests: XCTestCase {
                       "the call never connected (the Simulator must be allowed to record, docs/operations/testing.md)\n\(app.debugDescription)")
     }
 
-    /// What the avatar's place shows: the mock's idle face (teal), its speaking face (orange), or neither (the assistant's
-    /// own picture). Read off the pixels in a box at the top of the avatar's place, under Minimize: the round head's and
-    /// the large video's tops are both there (the name under it moves with the video's size).
+    /// What the avatar's box shows: the mock's idle picture (teal), its speaking picture (orange), or neither (the
+    /// assistant's own picture, or the poster). Read off the pixels at the left of the picture's middle, beside its disc:
+    /// the box is the mock's square picture's shape, fitted (Side by Side, `-callAvatarMode side`, #30533).
     enum Face: String {
         case idle, speaking, own
     }
 
-    /// Minimize's frame and the screen's width, read once a call is up: every query takes a snapshot of the app's
+    /// The box's frame and the screen's width, read once a call is up: every query takes a snapshot of the app's
     /// accessibility tree on its main thread, which would hold up the very pictures being looked at.
     private var topFrame = CGRect.zero
     private var screenWidth: CGFloat = 0
@@ -114,7 +116,9 @@ final class CallAvatarVideoTests: XCTestCase {
     /// The screenshot's pixels in `box` (points), and the screen's scale.
     @MainActor private func pixels(_ app: XCUIApplication, _ box: (CGRect, CGFloat) -> CGRect) -> (pixels: [UInt8], width: Int, scale: CGFloat)? {
         if topFrame.width == 0 {
-            topFrame = element(app, "call-minimise").frame
+            // The box's one element (a picture, or Interrupt Voice): absent only while the own picture shows silently.
+            let box = element(app, "call-avatar")
+            topFrame = box.exists && box.frame.width > 200 ? box.frame : .zero
             screenWidth = app.frame.width
         }
         let image = Self.upright(XCUIScreen.main.screenshot().image)
@@ -141,12 +145,11 @@ final class CallAvatarVideoTests: XCTestCase {
         return r > 200 && (80...160).contains(g) && b < 70
     }
 
-    /// The top of the avatar's place: under Minimize's row and the page's gap (`Theme.Space.l`).
-    private static let placeGap: CGFloat = 16
-
     @MainActor private func face(_ app: XCUIApplication) -> Face {
-        guard let read = pixels(app, { top, width in
-            CGRect(x: width / 2 - 30, y: top.maxY + Self.placeGap + 8, width: 60, height: 40)
+        guard let read = pixels(app, { box, _ in
+            // The square picture fitted in the box, centred; its left tenth beside the disc, halfway down.
+            let side = min(box.width, box.height)
+            return CGRect(x: box.midX - side / 2 + side * 0.04, y: box.midY - 20, width: side * 0.1, height: 40)
         }) else { return .own }
         let pixels = read.pixels, w = read.width, h = pixels.count / 4 / max(w, 1)
         var teal = 0, orange = 0
@@ -154,7 +157,7 @@ final class CallAvatarVideoTests: XCTestCase {
             if Self.isTeal(pixels[i..<i + 3]) { teal += 1 }
             if Self.isOrange(pixels[i..<i + 3]) { orange += 1 }
         }
-        // The mock's faces fill the avatar's circle with their colour; the assistant's own picture has at most a dot of it.
+        // The mock's pictures are that colour there; the assistant's own picture and the box's backdrop have none of it.
         let enough = w * h / 4
         if orange > enough, orange > teal { return .speaking }
         if teal > enough { return .idle }
@@ -172,11 +175,11 @@ final class CallAvatarVideoTests: XCTestCase {
         return false
     }
 
-    /// The avatar on a call: negotiated (Show Avatar on the call screen, on), its idle face as it comes, its speaking face
-    /// while the voice speaks, Interrupt Voice in a pause between its words, its last idle face at once after it and
-    /// nothing of the cut reply (the mock sends its pictures on until 300 ms after the avatar's answer to the clear), the
-    /// assistant's own picture when the pictures stop and again with Show Avatar off, and the video asked for only while
-    /// the call screen shows (minimised: `avatar_view` off).
+    /// The avatar on a call: negotiated (the display mode on the call screen, Side by Side), its idle face as it comes,
+    /// its speaking face while the voice speaks, Interrupt Voice in a pause between its words, its last idle face at once
+    /// after it and nothing of the cut reply (the mock sends its pictures on until 300 ms after the avatar's answer to the
+    /// clear), the assistant's own picture when the pictures stop and again with Voice Only, and the video asked for only
+    /// while the call screen shows (minimised: `avatar_view` off).
     @MainActor func testTheAvatarsVideoOnACall() throws {
         let hub = try hub
         try get(hub, "/mock/voice2?avatar=on&avatar_video=on&avatar_reply=off")
@@ -184,9 +187,9 @@ final class CallAvatarVideoTests: XCTestCase {
         call(app)
         let start = try XCTUnwrap((try get(hub, "/mock/voice2")["starts"] as? [[String: Any]])?.last)
         XCTAssertEqual(start["avatar"] as? [String: [String]], ["video": ["h264"], "audio": ["opus"]])
-        let toggle = element(app, "call-avatar-switch")
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "no Show Avatar\n\(app.debugDescription)")
-        XCTAssertEqual(toggle.value as? String, "1", "Show Avatar is a switch, on by default")
+        let modes = app.segmentedControls["call-avatar-mode"]
+        XCTAssertTrue(modes.waitForExistence(timeout: 10), "no display mode\n\(app.debugDescription)")
+        XCTAssertTrue(modes.buttons["边看边聊"].isSelected, "Side by Side, as launched") // i18n-ignore: the zh-Hans label the test runs in
         XCTAssertTrue(wait(for: .idle, app), "no idle face")
         shot("avatar-idle", app)
 
@@ -239,16 +242,15 @@ final class CallAvatarVideoTests: XCTestCase {
         try get(hub, "/mock/voice2?avatar_video=on")
         XCTAssertTrue(wait(for: .idle, app), "the face did not come back")
 
-        // Show Avatar off: the assistant's own picture, and the hub is told nobody views it.
-        toggle.tap()
-        XCTAssertTrue(wait(for: .own, app, timeout: 5), "the video stayed with Show Avatar off")
-        XCTAssertEqual(toggle.value as? String, "0")
-        sleep(1) // settled: the video shrinks into the round head's place as it fades
+        // Voice Only: the assistant's own picture, and the hub is told nobody views it.
+        modes.buttons["只语音"].tap() // i18n-ignore: the zh-Hans label the test runs in
+        XCTAssertTrue(wait(for: .own, app, timeout: 5), "the video stayed with Voice Only")
+        sleep(1) // settled
         shot("avatar-switch-off", app)
         log = try get(hub, "/mock/voice2")
         XCTAssertEqual((log["avatar_views"] as? [Bool])?.last, false)
-        toggle.tap()
-        XCTAssertTrue(wait(for: .idle, app), "the face did not come back with Show Avatar on")
+        modes.buttons["边看边聊"].tap() // i18n-ignore: the zh-Hans label the test runs in
+        XCTAssertTrue(wait(for: .idle, app), "the face did not come back with Side by Side")
 
         // Minimised: nobody sees it, the hub stops the video; back, it comes again.
         app.buttons["call-minimise"].tap()
@@ -277,7 +279,7 @@ final class CallAvatarVideoTests: XCTestCase {
     /// in time comes as the extension's PCM, with the avatar still live (also one whose start came first, going on as PCM
     /// inside that reply); a packet lost on its way ends a run and the
     /// pictures come back from the next keyframe; the avatar leaving the room turns it off (lost). A session that failed
-    /// before `ready` (off, create_failed) shows Show Avatar and the assistant's own picture.
+    /// before `ready` (off, create_failed) shows the display mode and the assistant's own picture.
     @MainActor func testTheAssistantsOwnPictureStandsIn() throws {
         let hub = try hub
         try get(hub, "/mock/voice2?avatar=on&avatar_video=on&avatar_reply=off")
@@ -309,7 +311,7 @@ final class CallAvatarVideoTests: XCTestCase {
         try get(hub, "/mock/voice2?avatar=failed")
         let again = try launch()
         call(again)
-        XCTAssertTrue(element(again, "call-avatar-switch").waitForExistence(timeout: 10), "no Show Avatar with the avatar negotiated")
+        XCTAssertTrue(element(again, "call-avatar-mode").waitForExistence(timeout: 10), "no display mode with the avatar negotiated")
         sleep(2)
         XCTAssertEqual(face(again), .own)
         let log = try get(hub, "/mock/voice2")
@@ -319,113 +321,18 @@ final class CallAvatarVideoTests: XCTestCase {
         again.terminate()
     }
 
-    /// While its pictures show the avatar's video is large: a rounded square as wide as the page's margins allow (capped
-    /// rather than stretched), with the name under it and the controls where they were; when the pictures stop, the round
-    /// head is back in its own size, and the video again when they come back. Run it on a small phone, a large one and an
-    /// iPad, turned too. The video's own frame is read (VoiceOver says it while it shows).
-    @MainActor func testTheVideoIsLargeWhileItShows() throws {
-        let hub = try hub
-        try get(hub, "/mock/voice2?avatar=on&avatar_video=on&avatar_reply=off")
-        let app = try launch()
-        call(app)
-        let end = app.buttons["call-end"]
-        XCTAssertTrue(wait(for: .idle, app), "no idle face")
-        sleep(1) // the size change settles
-        let controls = end.frame
-        let width = app.frame.width
-        shot("avatar-large", app)
-        let video = element(app, "call-avatar").frame
-        // A square larger than the round head's box (`callAvatar`), on a page taller than the SE's most of its width (the
-        // SE's height leaves it less: the words and the controls keep their room), never past its cap.
-        XCTAssertEqual(video.width, video.height, accuracy: 1, "not a square: \(video)")
-        XCTAssertGreaterThan(video.width, 160, "the video is not larger than the round head: \(video.width)")
-        if app.frame.height > 700 {
-            XCTAssertGreaterThan(video.width, min(width - 2 * Self.placeGap, 480) * 0.6, "the video is not large: \(video.width) of \(width)")
-        }
-        XCTAssertLessThanOrEqual(video.width, 481, "the video stretched past its cap: \(video.width)")
-        XCTAssertEqual(video.midX, app.frame.midX, accuracy: 1, "not centred")
-        let large = element(app, "call-title").frame
-        XCTAssertGreaterThan(large.minY, video.maxY, "the name is not under the video")
-        XCTAssertLessThan(large.maxY, controls.minY, "the name runs into the controls")
-
-        // The pictures stop: past a second the round head, in its own size; the controls stay.
-        try get(hub, "/mock/voice2?avatar_video=stop")
-        XCTAssertTrue(wait(for: .own, app, timeout: 5), "the round head did not come back when the pictures stopped")
-        sleep(1)
-        let round = element(app, "call-title").frame
-        XCTAssertLessThan(round.minY, large.minY - 20, "the round head is not back in its own size (\(large.minY) → \(round.minY))")
-        XCTAssertEqual(end.frame.minY, controls.minY, accuracy: 1, "the controls moved")
-        shot("avatar-round-fallback", app)
-
-        try get(hub, "/mock/voice2?avatar_video=on")
-        XCTAssertTrue(wait(for: .idle, app), "the video did not come back")
-        sleep(1)
-        XCTAssertEqual(element(app, "call-title").frame.minY, large.minY, accuracy: 1, "the large video's layout did not come back")
-        XCTAssertEqual(end.frame.minY, controls.minY, accuracy: 1, "the controls moved")
-        end.tap()
-        XCTAssertTrue(element(app, "call-screen").waitForNonExistence(timeout: 15), "the ended call stayed")
-        app.terminate()
-    }
-
-    /// An iPad's window narrowed during a call (by its corner grabber, as iPadOS's windowed apps are): the video becomes a
-    /// square inside the window's margins, centred, the name under it and the controls clear of it. It was once held at
-    /// its large size by a width measured through itself, pushing the page past the window's edges. The window is made
-    /// full screen again at the end: iPadOS keeps a window's size for the app's next launch.
-    @MainActor func testTheVideoInANarrowWindow() throws {
-        guard Self.pad else { throw XCTSkip("an iPhone's app fills the screen") }
-        let hub = try hub
-        try get(hub, "/mock/voice2?avatar=on&avatar_video=on&avatar_reply=off")
-        let app = try launch()
-        call(app)
-        XCTAssertTrue(wait(for: .idle, app), "no idle face")
-        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let grabber = board.otherElements["resize-grabber"]
-        guard grabber.waitForExistence(timeout: 5) else {
-            app.buttons["call-end"].tap()
-            throw XCTSkip("no window to resize here (full-screen apps)")
-        }
-        // The window's frame on the screen (the page's would grow past it with the very bug this looks for).
-        let page = element(app, "call-screen")
-        let wide = app.windows.firstMatch.frame
-        let screen = board.coordinate(withNormalizedOffset: .zero)
-        grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.6, thenDragTo: screen.withOffset(CGVector(dx: wide.minX + wide.width * 0.42, dy: grabber.frame.midY)))
-        sleep(2) // settled
-        let window = app.windows.firstMatch.frame
-        XCTAssertLessThan(window.width, wide.width * 0.75, "the window did not narrow (\(wide.width) → \(window.width))")
-        let video = element(app, "call-avatar").frame
-        let title = element(app, "call-title").frame
-        let end = app.buttons["call-end"].frame
-        shot("avatar-narrow", app)
-        XCTAssertEqual(video.width, video.height, accuracy: 1, "not a square: \(video)")
-        XCTAssertTrue(video.minX > window.minX && video.maxX < window.maxX, "not inside the window's margins: \(video) in \(window)")
-        XCTAssertEqual(video.midX, window.midX, accuracy: 1, "not centred in the window")
-        XCTAssertGreaterThan(title.minY, video.maxY, "the name is not under the video")
-        XCTAssertLessThan(title.maxY, end.minY, "the name runs into the controls")
-        XCTAssertTrue(page.frame.minX >= window.minX && page.frame.maxX <= window.maxX, "the page runs past the window: \(page.frame) in \(window)")
-        XCTAssertTrue(app.buttons["call-minimise"].frame.minX >= window.minX, "Minimize is off the window")
-        // The window's size again (its Zoom), for the tests after this one: iPadOS keeps it for the app's next launch.
-        board.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'window-controls:'")).firstMatch.tap()
-        let zoom = board.buttons["Zoom-button"]
-        XCTAssertTrue(zoom.waitForExistence(timeout: 5), "no window controls")
-        zoom.tap()
-        sleep(2)
-        XCTAssertEqual(app.windows.firstMatch.frame.width, wide.width, accuracy: 1, "the window did not fill the screen again")
-        app.buttons["call-end"].tap()
-        XCTAssertTrue(page.waitForNonExistence(timeout: 15), "the ended call stayed")
-        app.terminate()
-    }
-
-    /// At the largest text size the avatar's video is still large, the words under it, and Show Avatar keeps its round
-    /// button beside Minimize.
+    /// At the largest text size the avatar's box still shows, the words under it, and the display mode keeps its place
+    /// beside Minimize (a round button with the three in a menu where the segments do not fit).
     @MainActor func testTheAvatarAtTheLargestTextSize() throws {
         let hub = try hub
         try get(hub, "/mock/voice2?avatar=on&avatar_video=on&avatar_reply=off")
         let app = try launch(largest: true)
         call(app)
-        let toggle = element(app, "call-avatar-switch")
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10) && toggle.isHittable, "no Show Avatar\n\(app.debugDescription)")
-        XCTAssertGreaterThanOrEqual(toggle.frame.width, 44)
+        let segments = element(app, "call-avatar-mode"), menu = element(app, "call-avatar-mode-menu")
+        XCTAssertTrue(segments.waitForExistence(timeout: 10) || menu.exists, "no display mode\n\(app.debugDescription)")
+        let toggle = segments.exists ? segments : menu
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 28)
         // A short page (an iPhone SE's) at this size has no room for any avatar, the round head included: the words say
         // where the call is (as before the video). Nothing to see there; on a taller page a missing avatar fails.
         sleep(3)
@@ -440,7 +347,7 @@ final class CallAvatarVideoTests: XCTestCase {
         app.terminate()
     }
 
-    /// An extension without an avatar (an older hub): the start still offers it, nothing new happens: no Show Avatar, the
+    /// An extension without an avatar (an older hub): the start still offers it, nothing new happens: no display mode, the
     /// assistant's own picture, no video asked for, and the voice's audio goes as before.
     @MainActor func testAnOlderHubIsUnchanged() throws {
         let hub = try hub
@@ -449,7 +356,7 @@ final class CallAvatarVideoTests: XCTestCase {
         let app = try launch()
         call(app)
         sleep(3)
-        XCTAssertFalse(element(app, "call-avatar-switch").exists, "Show Avatar without an avatar")
+        XCTAssertFalse(element(app, "call-avatar-mode").exists, "a display mode without an avatar")
         XCTAssertEqual(face(app), .own)
         shot("avatar-older-hub", app)
         let log = try get(hub, "/mock/voice2")

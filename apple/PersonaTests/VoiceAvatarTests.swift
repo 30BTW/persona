@@ -374,14 +374,14 @@ struct VoiceAvatarTests {
         #expect(video.closed)
         #expect(!avatar.runs)
         // The switch off: seen again, nothing comes; on: it does, and the choice is kept for the next call.
-        avatar.setEnabled(false)
+        avatar.setMode(.voice)
         avatar.setSeen(true)
         #expect(rig.sockets.count == 2)
         #expect(views(socket) == [true, false], "on once seen after ready (no off before it), off: nothing for the switch")
-        #expect(!VoiceAvatarPreference.isOn(rig.avatarDefaults))
-        avatar.setEnabled(true)
+        #expect(VoiceAvatarPreference.mode(rig.avatarDefaults, pad: false) == .voice)
+        avatar.setMode(.full)
         #expect(rig.sockets.count == 3)
-        #expect(VoiceAvatarPreference.isOn(rig.avatarDefaults))
+        #expect(VoiceAvatarPreference.mode(rig.avatarDefaults, pad: false) == .full)
         // The extension's avatar went off: the video goes; back, it comes again.
         socket.deliver(#"{"type":"avatar","state":"off","reason":"no frames"}"#)
         #expect(rig.socket?.closed == true)
@@ -432,7 +432,7 @@ struct VoiceAvatarTests {
 
     /// A call with the avatar whose screen and switch are as given before its connection is ready, then that `ready`.
     private func avatarCall(_ rig: VoiceRig, seen: Bool, enabled: Bool) async throws -> (VoiceConversation, VoiceAvatar, FakeVoiceSocket) {
-        VoiceAvatarPreference.set(enabled, rig.avatarDefaults)
+        VoiceAvatarPreference.set(enabled ? .full : .voice, rig.avatarDefaults)
         let call = rig.call(surface: .call)
         let avatar = try #require(call.avatar)
         avatar.setSeen(seen)
@@ -509,15 +509,15 @@ struct VoiceAvatarTests {
         #expect(views(socket) == [false])
         socket.deliver(#"{"type":"avatar","state":"live"}"#)
         socket.deliver(#"{"type":"avatar","state":"starting"}"#)
-        avatar.setEnabled(false)
+        avatar.setMode(.voice)
         avatar.setSeen(false)
-        avatar.setEnabled(true)
+        avatar.setMode(.full)
         #expect(views(socket) == [false])
         avatar.setSeen(true)
         #expect(views(socket) == [false, true])
         socket.deliver(#"{"type":"avatar","state":"live"}"#)
         avatar.setSeen(true)
-        avatar.setEnabled(true)
+        avatar.setMode(.full)
         #expect(views(socket) == [false, true])
         call.end(.user)
     }
@@ -531,7 +531,7 @@ struct VoiceAvatarTests {
         socket.deliver(#"{"type":"avatar","state":"starting"}"#)
         #expect(avatar.state == .starting)
         #expect(rig.sockets.count == 1)
-        avatar.setEnabled(true)
+        avatar.setMode(.full)
         #expect(views(socket) == [false, true])
         #expect(rig.sockets.count == 2, "the video socket opens")
         let video = try #require(rig.socket)
@@ -656,24 +656,6 @@ struct VoiceAvatarTests {
         #expect(avatar.picture() != nil)
         #expect(avatar.showing)
         call.end(.user)
-    }
-
-    /// The large video's side on the call screen: the middle's width or the room the words leave, the smaller, at most
-    /// `callVideoMax` (never stretched); none where it would be no larger than the round head, or before it is measured.
-    @Test func theLargeVideosSide() {
-        #expect(CallScreen.videoSide(width: 361, free: 420, round: 160) == 361, "a phone's width less its margins")
-        #expect(CallScreen.videoSide(width: 361, free: 300.6, round: 160) == 300, "what the words leave")
-        #expect(CallScreen.videoSide(width: 980, free: 700, round: 160) == Theme.Size.callVideoMax, "never stretched")
-        #expect(CallScreen.videoSide(width: 361, free: 150, round: 160) == nil, "no larger than the round head")
-        #expect(CallScreen.videoSide(width: 0, free: 300, round: 160) == nil)
-        #expect(CallScreen.videoSide(width: 361, free: .infinity, round: 160) == nil)
-    }
-
-    /// While the video shows, the shared bounce, lift and ripples rest; the ring still follows the voice.
-    @Test func theVideoRestsTheSharedMotion() {
-        let pose = CallAvatarPose(heard: 0.7, scale: 1.03, lift: 0.02, ripples: [CallSpeech.Ripple(id: 1, progress: 0.5)], mouth: 0.5)
-        #expect(pose.filmed(false) == pose)
-        #expect(pose.filmed(true) == CallAvatarPose(heard: 0.7, mouth: 0.5))
     }
 
     /// A reply the avatar did not answer in time (or one after it left) comes as the extension's PCM: the assistant's own

@@ -1860,9 +1860,16 @@ A call through the system's call UI (LiveCommunicationKit) is a `VoiceConversati
 
 The iPhone's side of 5.13; the call screen's behaviour is in `docs/apple/calls.md` "The avatar's video".
 
-- **Negotiation**: only a system call (`.call`, the one with a call screen) offers it, in every `start`:
-  `"avatar":{"video":["h264"],"audio":["opus"]}`. Nothing else changes unless `ready.features` lists `avatar`
-  (`VoiceAvatar.negotiated`, again on every connection). Without it the binary frames are the extension's PCM as before.
+- **Negotiation**: a system call (`.call`, the one with a call screen) and an iPad's voice chat in the app (#30533, its
+  avatar in a column beside the conversation) offer it, in every `start`: `"avatar":{"video":["h264"],"audio":["opus"]}`.
+  Nothing else changes unless `ready.features` lists `avatar` (`VoiceAvatar.negotiated`, again on every connection).
+  Without it the binary frames are the extension's PCM as before.
+- **Shape and poster** (#30533): `ready.avatar.video` and `avatar.video` give the box its shape until a picture decodes,
+  then the pictures' own size does; with neither, a square (a frame without `video` keeps the last size said). The
+  poster's version (`ready.avatar.poster`, `avatar.poster`) is fetched once per version from
+  `GET …/avatar/poster?v=<version>`, decoded off the main actor and kept per extension for the next call; the box shows
+  it wherever it would show the app's own picture (5.13 "In the app"). Display modes (Full Screen, Side by Side, Voice
+  Only, the web's) and where each goes: `docs/apple/calls.md` "The avatar's video".
 - **Audio** (`VoiceOpusDecoder`): with the avatar every binary frame on `/ws` starts with its type byte
   (`VoiceAvatarWire`, values as 5.13 gives them; others are skipped); PCM goes to the player as before, an Opus packet
   is decoded by the system's decoder (`AVAudioConverter`, 48 kHz mono in, PCM16 at the call's output rate out) and
@@ -1890,4 +1897,4 @@ The iPhone's side of 5.13; the call screen's behaviour is in `docs/apple/calls.m
 - **Mock**: `scripts/mock/voice_mock.py` has the avatar on demand (`/mock/voice2?avatar=on`; `avatar_video=stop|on`,
   `avatar_reply=on|off|pcm|late`, `avatar_answer=<ms>|none`, `avatar_pause=<ms>` (the pause between words 1 s into each
   reply's voice, 500 ms by default; `/mock/voice2` says `avatar_pausing` while one is in it), `avatar_state=lost`,
-  `avatar_loss=1`, `avatar=failed`), from `scripts/mock/avatar/fixture.bin` (a made-up face and hum, `make_fixture.sh`).
+  `avatar_loss=1`, `avatar=failed`), from `scripts/mock/avatar/fixture.bin` (abstract shapes and a hum, `make_fixture.sh`).

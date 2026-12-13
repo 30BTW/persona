@@ -116,6 +116,17 @@ nonisolated struct CallActivity: Equatable, Sendable {
 }
 
 extension CallActivity {
+    /// A card in `call`'s conversation waits for the owner (`asking` alone, read narrowly: the page's layout follows it,
+    /// #30533, and redraws for nothing else of what the conversation does).
+    @MainActor static func asking(_ call: PersonaCall, model: AppModel) -> Bool {
+        #if DEBUG
+        if let sample = call.sampleActivity { return sample.asking }
+        #endif
+        guard let voice = call.voice, call.connectedSince != nil else { return false }
+        return !model.interactions(for: voice.key).isEmpty || voice.askingID != nil
+            || model.session(voice.key)?.state == .needsYou || voice.runs.contains { $0.state.isOpen && $0.state == .needsYou }
+    }
+
     /// `call`'s now: its voice's, and its conversation's as the app has it. Nothing before the call connected.
     @MainActor static func read(_ call: PersonaCall, model: AppModel) -> CallActivity {
         #if DEBUG
@@ -133,42 +144,147 @@ extension CallActivity {
 /// VoiceOver's escape minimises. When the call ends its line says why for a moment (the call stays
 /// `PersonaCalls.endedStays`), then the page goes. Minimize and the controls always keep their room: the middle takes
 /// what they leave (`CallScreenMiddle`). A tap on the name or the caption opens their whole text (`CallDetailsSheet`).
+///
+/// A call with a talking-head avatar (#30533) shows it in the owner's display mode (`VoiceAvatarMode`, the switch
+/// opposite Minimize), in one box whose shape is the video's (`CallAvatarStage`: the poster, the video and the
+/// assistant's own picture cross-fade in it): Full Screen behind the whole page, its words and controls over it on
+/// scrims (`cover`); Side by Side as a banner over the words on a phone (`banner`) or a column beside them on a wide
+/// page (`column`); Voice Only, and whenever there is nothing of the avatar to show, the page as above (`none`). Full
+/// Screen gives a phone's page back as the banner while a card waits for the owner. The controls stay where they are in
+/// every place, and never hide.
 struct CallScreen: View {
     let call: PersonaCall
     @State private var calls = PersonaCalls.shared
-    /// The page's height, for the orb's size (`orbSize`).
-    @State private var height: CGFloat = 0
+    @State private var policy = CallMotionPolicy.shared
+    /// The page's size: the orb's size (`avatarSize`) and where the avatar's box goes (`VoiceAvatarLayout.place`).
+    @State private var page: CGSize = .zero
     /// The call's details, open, and what was tapped to open them.
     @State private var details: CallDetailsSheet.Opened?
+    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let state = Self.state(call)
-        VStack(spacing: Theme.Space.l) {
-            HStack(spacing: Theme.Space.s) {
-                minimise
-                Spacer(minLength: 0)
-                if let avatar = call.voice?.avatar { CallAvatarSwitch(avatar: avatar) }
-            }
-            CallScreenMiddle(call: call, state: state, page: height, covered: details != nil) { details = $0 }
-            CallScreenControls(call: call, route: calls.route)
-            if let voice = call.voice {
-                SpeakerInterruptionHint(call: voice)
-            }
+        let avatar = call.avatar
+        let motion = policy.allows(reduceMotion: reduceMotion)
+        let place = Self.place(avatar, motion: motion, page: page, needsRoom: CallActivity.asking(call, model: model))
+        VisibleWork { visible in
+            layout(place, state: state, avatar: avatar, motion: motion)
+                .modifier(CallAvatarSeen(avatar: avatar, seen: visible && details == nil && motion))
         }
-        .padding(.horizontal, Theme.Space.page)
-        .padding(.vertical, Theme.Space.l)
+        // The scene's phase for the page's visibility reader is the app's, as the policy follows it: the call's window is
+        // UIKit's own over the app's scene (`CallWindow`), where SwiftUI's own may not say it.
+        .environment(\.scenePhase, policy.foreground ? .active : .inactive)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            if abs(height - h) >= 1 { height = h }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            if abs(page.width - size.width) >= 1 || abs(page.height - size.height) >= 1 { page = size }
         }
         .background { Theme.pageBackground.ignoresSafeArea() }
         .animation(reduceMotion ? nil : Theme.Motion.state, value: state)
+        .animation(reduceMotion ? nil : Theme.Motion.layout, value: place)
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { calls.minimise() }
         .accessibilityIdentifier("call-screen")
         .modifier(CallAnnouncements(state: state))
         .sheet(item: $details) { opened in CallDetailsSheet(call: call, opened: opened) }
+    }
+
+    /// Where the avatar's box goes on this page (#30533): `VoiceAvatarLayout.place` for the owner's mode, where the
+    /// call has something of the avatar to show: an avatar negotiated, and its video possible (motion allowed, the avatar
+    /// not off) or a poster. Without one, the page as before (`none`).
+    static func place(_ avatar: VoiceAvatar?, motion: Bool, page: CGSize, needsRoom: Bool) -> VoiceAvatarLayout.Place {
+        guard let avatar else { return .none }
+        return VoiceAvatarLayout.shownPlace(avatar.mode, negotiated: avatar.negotiated,
+                                            video: motion && avatar.state != .off, poster: avatar.poster.covers,
+                                            page: page, needsRoom: needsRoom)
+    }
+
+    @ViewBuilder private func layout(_ place: VoiceAvatarLayout.Place, state: CallScreenState, avatar: VoiceAvatar?,
+                                     motion: Bool) -> some View {
+        let covered = details != nil
+        let open: (CallDetailsSheet.Opened) -> Void = { details = $0 }
+        switch place {
+        case .none:
+            VStack(spacing: Theme.Space.l) {
+                topRow(avatar)
+                CallScreenMiddle(call: call, state: state, page: page.height, covered: covered, open: open)
+                controls
+            }
+            .padding(.horizontal, Theme.Space.page)
+            .padding(.vertical, Theme.Space.l)
+        case .cover:
+            if let avatar {
+                CallScreenCovered(call: call, avatar: avatar, state: state, motion: motion, covered: covered, open: open) {
+                    topRow(avatar)
+                } controls: {
+                    controls
+                }
+            }
+        case .banner:
+            if let avatar {
+                VStack(spacing: 0) {
+                    // The banner's slot in the page; the box behind it reaches up under the status bar.
+                    Color.clear
+                        .frame(height: (page.height * VoiceAvatarLayout.bannerShare).rounded())
+                        .background {
+                            CallAvatarStage(call: call, avatar: avatar, place: .banner, motion: motion, covered: covered)
+                                .overlay(alignment: .top) { CallBannerScrim().frame(height: Theme.Size.wellL * 3) }
+                                .ignoresSafeArea(.container, edges: .top)
+                        }
+                        .overlay(alignment: .top) {
+                            // Over the picture: drawn as in dark mode, on its scrim, whatever the page's mode.
+                            topRow(avatar)
+                                .padding(.horizontal, Theme.Space.page)
+                                .padding(.top, Theme.Space.l)
+                                .environment(\.colorScheme, .dark)
+                        }
+                    VStack(spacing: Theme.Space.l) {
+                        CallScreenMiddle(call: call, state: state, page: page.height, covered: covered, face: false, open: open)
+                        fullControls
+                    }
+                    .padding(.horizontal, Theme.Space.page)
+                    .padding(.vertical, Theme.Space.l)
+                }
+            }
+        case .column:
+            if let avatar {
+                VStack(spacing: Theme.Space.l) {
+                    topRow(avatar)
+                    CallScreenColumn(call: call, avatar: avatar, motion: motion, covered: covered) {
+                        VStack(spacing: Theme.Space.l) {
+                            CallScreenMiddle(call: call, state: state, page: page.height, covered: covered, face: false, open: open)
+                            fullControls
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Space.page)
+                .padding(.vertical, Theme.Space.l)
+            }
+        }
+    }
+
+    /// Minimize, and opposite it the avatar's display mode on a call that has an avatar.
+    private func topRow(_ avatar: VoiceAvatar?) -> some View {
+        HStack(spacing: Theme.Space.s) {
+            minimise
+            Spacer(minLength: 0)
+            if let avatar { CallAvatarModeSwitch(avatar: avatar) }
+        }
+    }
+
+    /// The round controls, and the hint about the loudspeaker under them.
+    @ViewBuilder private var controls: some View {
+        CallScreenControls(call: call, route: calls.route)
+        if let voice = call.voice {
+            SpeakerInterruptionHint(call: voice)
+        }
+    }
+
+    /// The controls at their whole height beside or under the avatar's box: the words give way first (they scroll), never
+    /// the controls' labels.
+    private var fullControls: some View {
+        VStack(spacing: Theme.Space.l) { controls }
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// How many lines the name takes at `size` before it is shortened (`Theme.Call`): more at the larger text sizes, so
@@ -185,16 +301,6 @@ struct CallScreen: View {
         let points = min(Theme.Size.callAvatar * scale, page * Theme.Size.callAvatarShare, free)
         guard points >= Theme.Size.voiceOrb * scale else { return nil }
         return points / scale
-    }
-
-    /// The avatar's video's side while its pictures show (#29298): a square as wide as the middle (the page less its
-    /// margins), as tall as `free` (the room the name, the line and the caption leave), at most `callVideoMax` (never
-    /// stretched on a larger screen). Nil where it would be no larger than the round head (`round`, its box): the video
-    /// stays in the face then.
-    static func videoSide(width: CGFloat, free: CGFloat, round: CGFloat) -> CGFloat? {
-        guard width > 0, free.isFinite else { return nil }
-        let side = min(width, free, Theme.Size.callVideoMax).rounded(.down)
-        return side > round ? side : nil
     }
 
     /// `call`'s state; `activity`: what its conversation and voice do (`CallActivity.read`), for the avatar.
@@ -234,11 +340,11 @@ struct CallScreen: View {
 /// name and the line come first; the caption has at least `Theme.Call.captionLines` lines' room (kept while it is empty
 /// or short, so nothing moves as the assistant's words come); the face gives way to them (`CallScreen.avatarSize`), down
 /// to the voice bar's orb's size and then altogether (a short phone at the largest text size); what the face leaves the
-/// caption has too. While the avatar's video shows (#29298) it takes the face's place as a large square
-/// (`CallScreen.videoSide`) in what the words leave, and the words move down under it; the controls never move (the
-/// middle's height is the page's). Where the words alone do not fit, they scroll, and the controls stay. Once the call is over the
-/// caption goes, and why it ended has its room. The heights it goes by (the middle's, the words', a caption line's)
-/// follow the page and the text size, never what is drawn from them (docs/apple/performance.md P7).
+/// caption has too. Beside or under the avatar's box (#30533, `face` false) it has no face of its own: the name, the
+/// line and the caption take the whole middle. The controls never move (the middle's height is the page's). Where the
+/// words alone do not fit, they scroll, and the controls stay. Once the call is over the caption goes, and why it ended
+/// has its room. The heights it goes by (the middle's, the words', a caption line's) follow the page and the text size,
+/// never what is drawn from them (docs/apple/performance.md P7).
 private struct CallScreenMiddle: View {
     let call: PersonaCall
     let state: CallScreenState
@@ -246,33 +352,27 @@ private struct CallScreenMiddle: View {
     let page: CGFloat
     /// The call's details are open over the page: the avatar's clock stops (P9).
     let covered: Bool
+    /// The assistant's own round picture over the name (false: the avatar's box shows it elsewhere on the page).
+    var face = true
     /// The name or the caption tapped: their whole text.
     let open: (CallDetailsSheet.Opened) -> Void
-    /// The height the middle has and its width, what the name and the line take of it, and the caption's least room.
+    /// The height the middle has, what the name and the line take of it, and the caption's least room.
     @State private var room: CGFloat = 0
-    @State private var width: CGFloat = 0
     @State private var who: CGFloat = 0
     @State private var least: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let scale = Theme.sizeScale(typeSize)
         let ended = state.line.isEnded
         let caption = ended ? 0 : least + Theme.Space.section
         let free = room > 0 ? room - who - caption - Theme.Space.l : .infinity
-        let size = CallScreen.avatarSize(page: page, free: free, scale: scale)
-        // While the avatar's video shows large the caption keeps fewer lines' room (`captionLinesFilmed`): the video
-        // takes the rest. The round head in every other case, with the caption's whole least room.
-        let fewer = least * CGFloat(Theme.Call.captionLinesFilmed) / CGFloat(Theme.Call.captionLines)
-        let filmedFree = room > 0 ? room - who - (ended ? 0 : fewer + Theme.Space.section) - Theme.Space.l : .infinity
-        let stage = size.flatMap { CallScreen.videoSide(width: width, free: filmedFree, round: $0 * scale) }
-        let large = call.voice?.avatar?.showing == true ? stage : nil
+        let size = face ? CallScreen.avatarSize(page: page, free: free, scale: scale) : nil
         ScrollView {
             VStack(spacing: Theme.Space.section) {
                 VStack(spacing: Theme.Space.l) {
                     if let size {
-                        CallScreenAvatar(call: call, size: size, covered: covered, stage: stage)
+                        CallScreenAvatar(call: call, size: size, covered: covered)
                     }
                     VStack(spacing: Theme.Space.s) {
                         CallScreenName(call: call, lines: CallScreen.nameLines(typeSize)) { open(.name) }
@@ -283,25 +383,33 @@ private struct CallScreenMiddle: View {
                     }
                 }
                 if !ended {
-                    let face = (large ?? size.map { $0 * scale }).map { $0 + Theme.Space.l } ?? 0
-                    let left = (room - face - who - Theme.Space.section).rounded(.down)
-                    CallCaptionLine(call: call, height: room > 0 && least > 0 ? max(large == nil ? least : fewer, left) : nil,
+                    let shown = size.map { $0 * scale + Theme.Space.l } ?? 0
+                    let left = (room - shown - who - Theme.Space.section).rounded(.down)
+                    CallCaptionLine(call: call, height: room > 0 && least > 0 ? captionHeight(left) : nil,
                                     least: { h in if abs(least - h) >= 1 { least = h } }) { open(.caption) }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: room, alignment: .top)
-            .animation(reduceMotion ? nil : Theme.Motion.layout, value: large)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
-        // The width offered, whatever the content is: a vertical scroll view is as wide as what it holds, so a large
-        // video measured through it held its own width when the window narrowed (an iPad window resized during a call)
+        // The width offered, whatever the content is: a vertical scroll view is as wide as what it holds, so a wide
+        // line measured through it held its own width when the window narrowed (an iPad window resized during a call)
         // and pushed the page past the window's edges. A minimum of zero makes the frame the proposal's.
         .frame(minWidth: .zero, maxWidth: .infinity)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            if abs(room - size.height) >= 1 { room = size.height }
-            if abs(width - size.width) >= 1 { width = size.width }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            if abs(room - h) >= 1 { room = h }
         }
+    }
+
+    /// The caption's room, `left` being what the name and the line leave it. With its own face the middle keeps the
+    /// caption's least room and scrolls where the page is shorter. Beside or under the avatar's box (#30533) it takes
+    /// just the room left (at least a line): the words show the whole lines that fit, cut at the end (the whole of them
+    /// in the call's details), never a line cut through at the scroll area's edge, as the largest text sizes had it
+    /// under the banner.
+    private func captionHeight(_ left: CGFloat) -> CGFloat {
+        guard !face else { return max(least, left) }
+        return max(left, least / CGFloat(Theme.Call.captionLines))
     }
 }
 
@@ -309,7 +417,7 @@ private struct CallScreenMiddle: View {
 /// system's call UI and Recents say it; another conversation's title, and whose it is under it (#9887 one button). The name wraps to
 /// `lines`, shrinking a little first, then its end is cut; whose it is stays one line, cut in the middle (an agent's and
 /// a machine's names, both ends tell). VoiceOver reads both whole, and a tap opens them whole (`CallDetailsSheet`).
-private struct CallScreenName: View {
+struct CallScreenName: View {
     let call: PersonaCall
     let lines: Int
     let open: () -> Void
@@ -343,13 +451,14 @@ private struct CallScreenName: View {
 /// ring following the voice (its levels: the microphone's while it listens, the assistant's own while it speaks). A tap
 /// while it speaks stops the voice, as the voice bar's orb does. Motion follows Reduce Motion and Low Power Mode as they
 /// are switched (`CallMotionPolicy`: the look is made again the moment Low Power Mode changes, whatever the call does).
-private struct CallScreenAvatar: View {
+struct CallScreenAvatar: View {
     let call: PersonaCall
     let size: CGFloat
     /// The call's details over the page (`CallAvatar.covered`).
     let covered: Bool
-    /// The avatar's video's side while it shows (`CallAvatar.stage`).
-    let stage: CGFloat?
+    /// A tap while it speaks interrupts the voice. Off inside the avatar's box (#30533): the box is Interrupt Voice there,
+    /// whatever it shows, so VoiceOver and a tap find one.
+    var interrupts = true
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var policy = CallMotionPolicy.shared
@@ -368,8 +477,8 @@ private struct CallScreenAvatar: View {
         CallAvatar(look: look, assistant: call.assistant, agent: call.conversation?.agent, level: { [levels = voice?.levels] in
             guard let levels else { return sample() }
             return Double(speaking ? levels.output : levels.input)
-        }, size: size, covered: covered, interrupt: speaking ? voice.map { voice in { voice.interruptSpeech() } } : nil,
-           video: voice?.avatar, motion: motion, stage: stage)
+        }, size: size, covered: covered, interrupt: speaking && interrupts ? voice.map { voice in { voice.interruptSpeech() } } : nil,
+           id: interrupts ? "call-avatar" : "call-avatar-own")
     }
 }
 
@@ -378,14 +487,16 @@ private struct CallScreenAvatar: View {
 /// (`CallAvatarLook.Row.words`: listening, hearing you, thinking, speaking, working, waiting for your decision, muted),
 /// and VoiceOver hears "Waiting for your decision" once as a card comes to wait for the owner. What the call's
 /// conversation and voice do is read here, so only the line redraws as it changes (docs/apple/performance.md P5).
-private struct CallScreenStateLine: View {
+struct CallScreenStateLine: View {
     let call: PersonaCall
     let line: CallScreenState.Line
+    /// In the primary colour (over the avatar's video at Full Screen, #30533), not the secondary.
+    var emphasis = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let row = CallScreen.state(call, activity: .read(call, model: model)).avatar
-        CallStateLine(line: line)
+        CallStateLine(line: line, emphasis: emphasis)
             .accessibilityValue(row.words ?? "")
             .onChange(of: row == .needsYou) { _, waiting in
                 if waiting, let words = row.words { AccessibilityNotification.Announcement(words).post() }
@@ -418,11 +529,13 @@ extension CallAvatarLook.Row {
 /// wraps, whole: why a call ended can be a long sentence.
 struct CallStateLine: View {
     let line: CallScreenState.Line
+    /// The primary colour instead of the secondary (over a picture, where grey words would not read).
+    var emphasis = false
 
     var body: some View {
         CallStateWords(line: line)
             .font(Theme.Font.body)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(emphasis ? HierarchicalShapeStyle.primary : .secondary)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier(Self.isDuration(line) ? "call-duration" : "call-state")
@@ -457,7 +570,7 @@ struct CallStateWords: View {
 /// Its own view: captions change with every word, and only this redraws. VoiceOver does not hear them as they come
 /// (they would talk over the voice); they read whole when touched. A tap opens every caption of the call
 /// (`CallDetailsSheet`).
-private struct CallCaptionLine: View {
+struct CallCaptionLine: View {
     let call: PersonaCall
     /// The room it has; nil until the middle has measured itself (then `captionLines` lines).
     let height: CGFloat?
@@ -490,7 +603,10 @@ private struct CallCaptionLine: View {
             .accessibilityIdentifier("call-caption")
     }
 
-    private var caption: String? {
+    private var caption: String? { Self.latest(call) }
+
+    /// The call's latest words (nil: none yet).
+    static func latest(_ call: PersonaCall) -> String? {
         if let last = call.voice?.captions.last(where: { !$0.text.isEmpty }) { return last.text }
         #if DEBUG
         return call.sampleCaption

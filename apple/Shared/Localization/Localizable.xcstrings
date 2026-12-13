@@ -39795,6 +39795,30 @@
       },
       "extractionState": "manual"
     },
+    "Avatar Display [Call Control]": {
+      "comment": "The switch for how a call shows its talking-head avatar (#30533).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avatar Display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アバターの表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数字人显示方式"
+          }
+        }
+      }
+    },
     "Avatar Drawn": {
       "localizations": {
         "en": {
@@ -96724,6 +96748,30 @@
       },
       "extractionState": "manual"
     },
+    "Full Screen [Avatar Mode]": {
+      "comment": "A call's talking-head avatar display mode (#30533): the video fills the call page. The web's words.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全画面"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全屏"
+          }
+        }
+      }
+    },
     "FYI": {
       "localizations": {
         "en": {
@@ -137459,6 +137507,30 @@
         }
       }
     },
+    "Side by Side [Avatar Mode]": {
+      "comment": "A call's talking-head avatar display mode (#30533): the video beside the call's words. The web's words.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side by Side"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "並べて表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "边看边聊"
+          }
+        }
+      }
+    },
     "Something Else [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -138294,6 +138366,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "访客留言"
+          }
+        }
+      }
+    },
+    "Voice Only [Avatar Mode]": {
+      "comment": "A call's talking-head avatar display mode (#30533): no video. The web's words.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice Only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声のみ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只语音"
           }
         }
       }
@@ -215606,29 +215702,6 @@
         }
       }
     },
-    "Show Avatar [Call Control]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Avatar"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アバターを表示"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示数字人"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Show Calendar View [Home Widgets]": {
       "extractionState": "manual",
       "localizations": {
@@ -217641,29 +217714,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示需要你的 Agents"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Shows the assistant's talking avatar during calls": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows the assistant's talking avatar during calls"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通話中にアシスタントの話すアバターを表示します"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通话时显示助手会说话的数字人形象"
           }
         }
       },

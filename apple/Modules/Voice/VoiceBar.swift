@@ -342,6 +342,7 @@ struct VoiceBar: View {
                 Button { typing = true } label: { Label("Type a Line", systemImage: Theme.Icon.keyboard) }
                 Button { showCaptions = true } label: { Label("All Captions", systemImage: Theme.Icon.voiceCaptions) }
                 voicePicker
+                avatarPicker
                 Button { showModel = true } label: { Label("Model [Assistant View c98e11]", systemImage: Theme.Icon.model) }
             }
         } label: {
@@ -355,6 +356,20 @@ struct VoiceBar: View {
         .buttonStyle(.plain)
         .accessibilityLabel("More")
         .accessibilityIdentifier("voice-more")
+    }
+
+    /// Avatar Display (#30533): an iPad's voice chat with a talking-head avatar shows it beside the conversation (Full
+    /// Screen and Side by Side both: the conversation is the page) or not at all (Voice Only), kept on the device as on
+    /// the call screen.
+    @ViewBuilder private var avatarPicker: some View {
+        if let avatar = call.avatar, avatar.negotiated {
+            Picker(selection: Binding(get: { avatar.mode }, set: { avatar.setMode($0) })) {
+                ForEach(VoiceAvatarMode.allCases, id: \.self) { Text($0.label).tag($0) }
+            } label: {
+                Label { Text("Avatar Display [Call Control]") } icon: { ThemedIcon(Theme.Icon.callAvatarVideo) }
+            }
+            .pickerStyle(.menu)
+        }
     }
 
     /// Voice: the extension's voices for the call's model, the current one named (picked on this device, else the

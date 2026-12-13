@@ -30,18 +30,41 @@ nonisolated enum VoiceAvatarState: Equatable, Sendable {
 }
 
 /// An `avatar` frame: the state and, when it went off, why (the extension's word, for the log only: `create_failed`,
-/// `create_timeout`, `join_failed`, `no_video`, `lost`, `paused`).
+/// `create_timeout`, `join_failed`, `no_video`, `lost`, `paused`); the poster's version while the extension has one, and
+/// the video's expected size while it is known (5.13 "Poster", "Video size"). A change of either alone sends the frame
+/// again with the state unchanged.
 nonisolated struct VoiceAvatarStatus: Equatable, Sendable {
     var state: VoiceAvatarState
     var reason: String?
+    var poster: String? = nil
+    var video: VoiceAvatarVideoSize? = nil
 }
 
 /// `ready.avatar` on a call that negotiated it: the avatar's state and reason as they are when `ready` goes (usually
-/// starting; off with its reason when the session failed before), and the token that names the call's video socket.
+/// starting; off with its reason when the session failed before), the token that names the call's video socket, the
+/// poster's version and the video's expected size when the extension knows them.
 nonisolated struct VoiceAvatarReady: Equatable, Sendable {
     var state: VoiceAvatarState
     var reason: String? = nil
     var token: String
+    var poster: String? = nil
+    var video: VoiceAvatarVideoSize? = nil
+}
+
+/// The avatar video's size in pixels (`video: {"width", "height"}`, 5.13 "Video size"): what the extension says to
+/// expect, or what a decoded picture has. Only its shape is laid out by.
+nonisolated struct VoiceAvatarVideoSize: Equatable, Hashable, Sendable {
+    var width: Int
+    var height: Int
+
+    /// Width over height.
+    var aspect: Double { Double(width) / Double(height) }
+
+    /// A side the wire may name: a whole number from 1 to 8192 (the web's bound); anything else is no size said.
+    static func side(_ n: Double) -> Int? {
+        guard n.isFinite, n >= 1, n <= 8192, n.rounded() == n else { return nil }
+        return Int(n)
+    }
 }
 
 /// The binary frames once the avatar is negotiated: one kind byte first, then for timed media the reply's generation
@@ -55,6 +78,16 @@ nonisolated enum VoiceAvatarWire {
     static let feature = "avatar"
     static let h264 = "h264"
     static let opus = "opus"
+
+    /// A poster's version (5.13 "Poster": 16 hex digits today): up to 64 ASCII letters, digits, `_` and `-`, as the web
+    /// takes it; anything else is no poster.
+    static func posterVersion(_ text: String?) -> String? {
+        guard let text, !text.isEmpty, text.unicodeScalars.count <= 64,
+              text.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) || ("a"..."z").contains($0) || ("A"..."Z").contains($0)
+                  || $0 == "_" || $0 == "-" })
+        else { return nil }
+        return text
+    }
 
     /// The first byte of a binary frame: on `/ws` PCM or Opus, on `/avatar/ws` H.264. Other values are reserved: a
     /// frame with one is skipped.

@@ -273,6 +273,8 @@ struct FakeMicPermission: MicPermission {
     private(set) var decoders: [FakeAvatarDecoder] = []
     var avatarNow: TimeInterval = 100
     let avatarDefaults = UserDefaults(suiteName: "PersonaTests.VoiceRig.avatar-" + UUID().uuidString)!
+    /// The avatar's poster by version (#30533); nil: none (as the hub's 404).
+    var avatarPoster: @MainActor (String) async -> Data? = { _ in nil }
 
     var deps: VoiceDeps {
         var deps = VoiceDeps(api: { self.api },
@@ -292,11 +294,15 @@ struct FakeMicPermission: MicPermission {
         }
         deps.avatarNow = { self.avatarNow }
         deps.avatarDefaults = avatarDefaults
+        deps.avatarPoster = { _, _, version in await self.avatarPoster(version) }
         return deps
     }
 
+    /// The voice extension's id (a test of what is kept per extension names its own).
+    var extensionID = "voice"
+
     func call(_ key: SessionKey? = nil, surface: VoiceSurface = .phone, recent: [VoiceLine] = []) -> VoiceConversation {
-        VoiceConversation(key: key ?? self.key, extensionID: "voice", surface: surface, recent: recent, deps: deps)
+        VoiceConversation(key: key ?? self.key, extensionID: extensionID, surface: surface, recent: recent, deps: deps)
     }
 
     /// Waits (at most two seconds) for work the call started on its own tasks.

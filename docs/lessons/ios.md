@@ -3839,3 +3839,19 @@ every launch and return to the front, end what no live call of ours has (answer 
 ask for End) and, if the system still holds it a moment later with no call on, `invalidate()` the manager (cut its
 handler first) and make a new one for the next call. A launch with an empty ledger still makes no manager. Persona has no
 Live Activity for calls: the Dynamic Island there is the system's call, not an activity to end.
+
+## A filling picture widened its page, and a banner kept its slot under the status bar (2026-12-13, #30533)
+
+- **A picture that fills a box is larger than the box.** The call avatar's video and poster, drawn in a `ZStack` under
+  `frame(maxWidth: .infinity, maxHeight: .infinity)`, widened the whole Full Screen page past both edges of the screen (the
+  frame alone grows with a wider child, as above). Draw such a picture in an `overlay` of a view that is sized by its offer
+  (the box's backdrop) and clip it; and put a full-bleed picture behind a page as the page's `background`, so the page keeps
+  its own size.
+- **`ignoresSafeArea(edges: .top)` on a stack's first child draws it higher but keeps its slot.** The Side by Side banner
+  reached up under the status bar, yet the words under it started a status bar's height lower, leaving a gap. Give the stack
+  a clear slot of the banner's height and draw the banner as that slot's `background`, ignoring the top safe area.
+- Both showed only in a screenshot; the layout tests passed. Look at each mode before calling a layout done.
+- **`accessibilityHidden(true)` did not hide a SwiftUI `Button` drawn at opacity 0 inside an overlaid `ZStack`.** The round
+  head hidden under the video stayed a second "Interrupt Voice" button beside the box's own (the real-path UI test's tap
+  found two). What held: one element decided with the pictures over the whole box, the box's contents hidden as a whole,
+  and the inner button losing its button trait (`accessibilityRemoveTraits(.isButton)`) and taking its own identifier.

@@ -111,6 +111,16 @@ nonisolated enum VoicePlatform: Equatable, Sendable {
     static var current: VoicePlatform {
         .phone
     }
+
+    /// An iPad: its voice chat in the app shows the call's avatar in a column (#30533), and its default display mode is
+    /// Side by Side.
+    @MainActor static var isPad: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
 }
 
 /// Whether Voice Chat is offered on a conversation, and if not, why (the 「+」 menu says the why).

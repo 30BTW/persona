@@ -1,9 +1,9 @@
 // Makes scripts/mock/avatar/fixture.bin, the mock hub's talking-head avatar (#29298, docs/assistant/voice.md "5.13
-// Avatar"): a made-up face drawn here (no real person), encoded the way the measured avatar sends it (H.264 constrained
+// Avatar"): an abstract placeholder drawn here (a disc with three bars, no face), encoded the way the measured avatar sends it (H.264 constrained
 // baseline, no frame reordering, 25 pictures a second), and a made-up voice (a hum in syllables) encoded to Opus (48 kHz,
 // mono, 20 ms packets). Two picture loops, each starting with a keyframe so the mock can switch between them at any
-// loop start: `idle` (1 s, a teal face with its mouth shut, breathing) and `speech` (3 s, an orange face whose mouth
-// opens with the voice), and the voice for the speech loop. make_fixture.sh builds and runs it; it is how to make the
+// loop start: `idle` (1 s, teal, breathing, its bars low) and `speech` (3 s, orange, its bars rising
+// with the voice), and the voice for the speech loop. make_fixture.sh builds and runs it; it is how to make the
 // fixture again.
 //
 // fixture.bin: "PAVF", version 1, then records of [kind 1B: I idle picture, S speech picture, A voice packet]
@@ -120,8 +120,9 @@ struct MakeFixture {
         sink.frames.append((key, unit))
     }
 
-    /// A round face on a flat ground: teal and breathing while idle, orange with its mouth following the voice while it
-    /// speaks, so a screenshot tells the two apart at a glance.
+    /// An abstract placeholder on a flat ground (#30533: shapes only, never a face): a pale disc with three bars in it,
+    /// teal and breathing while idle, orange with its bars following the voice while it speaks, so a screenshot tells
+    /// the two apart at a glance.
     static func picture(_ i: Int, speaking: Bool) throws -> CVPixelBuffer {
         var pb: CVPixelBuffer?
         CVPixelBufferCreate(nil, side, side, kCVPixelFormatType_32BGRA,
@@ -141,13 +142,11 @@ struct MakeFixture {
         ctx.setFillColor(CGColor(gray: 0.97, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: s / 2 - r, y: s / 2 - r, width: 2 * r, height: 2 * r))
         ctx.setFillColor(CGColor(gray: 0.15, alpha: 1))
-        for dx in [-0.11, 0.11] {
-            ctx.fillEllipse(in: CGRect(x: s * (0.5 + dx) - s * 0.03, y: s * 0.56, width: s * 0.06, height: s * 0.06))
-        }
         let open = speaking ? voice(t) : 0
-        let mouth = CGRect(x: s * 0.4, y: s * 0.36 - s * 0.1 * open, width: s * 0.2, height: s * (0.025 + 0.12 * open))
-        ctx.addPath(CGPath(roundedRect: mouth, cornerWidth: s * 0.012, cornerHeight: s * 0.012, transform: nil))
-        ctx.fillPath()
+        for (n, dx) in [-0.09, 0.0, 0.09].enumerated() {
+            let height = s * (0.05 + 0.16 * open * (n == 1 ? 1 : 0.6))
+            ctx.fill(CGRect(x: s * (0.5 + dx) - s * 0.025, y: s * 0.42, width: s * 0.05, height: height))
+        }
         return pb
     }
 

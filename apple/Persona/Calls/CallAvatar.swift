@@ -369,11 +369,6 @@ nonisolated struct CallAvatarPose: Equatable, Sendable {
     var lift: Double = 0
     var ripples: [CallSpeech.Ripple] = []
     var mouth: Double?
-
-    /// While the avatar's video shows (#29298) it moves its own mouth: no bounce, lift or ripples; the ring still follows.
-    func filmed(_ on: Bool) -> CallAvatarPose {
-        on ? CallAvatarPose(heard: heard, mouth: mouth) : self
-    }
 }
 
 /// Whether the call's motion may run, as the system has it now (#9887 review): Low Power Mode and the app in front, each
@@ -449,14 +444,8 @@ struct CallAvatar: View {
     var covered = false
     /// What a tap does while the assistant speaks: stop the voice. Given only then; without it this is never a button.
     var interrupt: (() -> Void)?
-    /// The call's talking-head avatar (#29298): its video in the picture's place while it shows (`VoiceAvatar.showing`),
-    /// the picture otherwise. Nil for a call without one.
-    var video: VoiceAvatar?
-    /// Motion is allowed (neither Reduce Motion nor Low Power Mode): the video only then, the still picture otherwise.
-    var motion = true
-    /// The side the page gives the avatar's video while its pictures show (`CallScreen.videoSide`): then a rounded
-    /// square that large in the round head's place, the whole picture in it; nil, in the face's circle.
-    var stage: CGFloat?
+    /// Its accessibility identifier: inside the avatar's box (#30533) another, the box being the call's `call-avatar`.
+    var id = "call-avatar"
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -468,29 +457,20 @@ struct CallAvatar: View {
     var body: some View {
         let box = size * Theme.sizeScale(typeSize)
         let face = box * Theme.Size.callAvatarFace
-        // The video moves its own mouth: the shared bounce rests while it shows. Shown large where the page has room
-        // for it (#29298), the round head (ring, picture) gives way to it; in every other case the round head stays.
-        let filmed = video?.showing == true
-        let large = filmed ? stage : nil
         let badge = box * Theme.Size.callAvatarBadge
-        let markAt = large.map { ($0 - badge) / 2 } ?? face * 0.36
+        let markAt = face * 0.36
         Button { if isButton { interrupt?() } } label: {
             VisibleWork { visible in
                 let ticks = look.ticks(visible: visible && !covered)
                 TimelineView(.animation(minimumInterval: Theme.Motion.voiceFrame, paused: !ticks)) { context in
                     let now = ticks ? context.date.timeIntervalSinceReferenceDate : nil
-                    let step = speech.pose(look, at: now, level: level).filmed(filmed)
+                    let step = speech.pose(look, at: now, level: level)
                     ZStack {
                         if !step.ripples.isEmpty { CallAvatarRipples(ripples: step.ripples, box: box, face: face) }
                         CallAvatarRing(look: look, lap: now.map { $0.truncatingRemainder(dividingBy: Theme.Motion.voiceSpin) / Theme.Motion.voiceSpin },
                                        level: step.heard, box: box)
-                            .opacity(large == nil ? 1 : 0)
                         ZStack {
                             CallAvatarPicture(look: look, assistant: assistant, agent: agent, size: face, mouth: step.mouth)
-                                .opacity(filmed ? 0 : 1)
-                            if let video {
-                                CallAvatarFilm(avatar: video, side: large ?? face, large: large != nil, shown: filmed)
-                            }
                             if let mark = look.mark {
                                 CallAvatarMark(mark: mark, side: badge)
                                     .offset(x: markAt, y: markAt)
@@ -501,27 +481,22 @@ struct CallAvatar: View {
                         .offset(y: -step.lift * box)
                     }
                 }
-                .modifier(CallAvatarSeen(avatar: video, seen: visible && !covered && motion))
             }
             // The scene's phase for the avatar's visibility reader and its picture's is the app's, as the policy follows
             // it: the call's window is UIKit's own over the app's scene (`CallWindow`), where SwiftUI's own may not say it.
             .environment(\.scenePhase, policy.foreground ? .active : .inactive)
-            .frame(width: large ?? box, height: large ?? box)
-            .contentShape(large == nil ? AnyShape(.circle) : AnyShape(.rect(cornerRadius: Theme.Radius.panel, style: .continuous)))
+            .frame(width: box, height: box)
+            .contentShape(.circle)
         }
-        // The video only shows with motion allowed (`CallMotionPolicy`): Reduce Motion never sees this change of size.
-        .animation(reduceMotion ? nil : Theme.Motion.layout, value: large)
         .buttonStyle(Press())
         .allowsHitTesting(isButton)
-        // Decoration while it neither stops the voice nor shows the avatar's video; the video is said (it is not the
-        // assistant's own picture), as a picture, or as the value of Interrupt Voice while the assistant speaks.
-        .accessibilityHidden(!isButton && !filmed)
-        .accessibilityLabel(isButton ? Text("Interrupt Voice") : Text("Avatar Video [Call Screen]"))
-        .accessibilityValue(isButton && filmed ? Text("Avatar Video [Call Screen]") : Text(verbatim: ""))
-        .accessibilityHint(isButton ? Text("Stops only the voice; the work in progress carries on") : Text(verbatim: ""))
+        // Decoration while it does not stop the voice (the line under the name says the state in words); never a button
+        // then, even where an ancestor's hiding does not reach it.
+        .accessibilityHidden(!isButton)
+        .accessibilityLabel(Text("Interrupt Voice"))
+        .accessibilityHint(Text("Stops only the voice; the work in progress carries on"))
         .accessibilityRemoveTraits(isButton ? [] : .isButton)
-        .accessibilityAddTraits(isButton ? [] : .isImage)
-        .accessibilityIdentifier("call-avatar")
+        .accessibilityIdentifier(id)
     }
 
     /// As it is, enabled or not (the picture says the state); pressed, it dims as a plain button does.
@@ -532,34 +507,12 @@ struct CallAvatar: View {
     }
 }
 
-/// The avatar's video in the picture's place (#29298): the display layer, in front of the picture once a picture of it
-/// shows (`shown`); `large`, a rounded square with the whole picture in it (aspect-fit, the face never cut), otherwise
-/// round as the picture. Mounted for the whole of a call with an avatar, its display link running only while the video
-/// is wanted: when it stops being wanted (Show Avatar off, the avatar off) it shrinks into the round head's place and
-/// fades there with the layout, rather than leaving at its large size over the name. One rounded rectangle whose
-/// corners grow into the circle as it shrinks, and the whole picture kept in it until it faded: no jump to a circle or
-/// to a zoomed picture on its way out.
-private struct CallAvatarFilm: View {
-    let avatar: VoiceAvatar
-    let side: CGFloat
-    let large: Bool
-    let shown: Bool
-
-    var body: some View {
-        if avatar.negotiated {
-            CallAvatarVideo(avatar: avatar, runs: avatar.runs, fills: shown && !large)
-                .frame(width: side, height: side)
-                .clipShape(.rect(cornerRadius: large ? Theme.Radius.panel : side / 2, style: large ? .continuous : .circular))
-                .opacity(shown ? 1 : 0)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-/// Tells the call's avatar whether its place is seen (on screen, the page in front and uncovered, the app active, motion
-/// allowed), and that it is not once it goes (#29298): the video comes only while it is. Said again when the avatar
-/// itself comes: the page can be seen before the call's voice (and its avatar) exists.
-private struct CallAvatarSeen: ViewModifier {
+/// Tells the call's avatar whether its place is seen (the call page on screen, in front and uncovered, the app active,
+/// motion allowed), and that it is not once it goes (#29298): the video comes only while it is. Said again when the
+/// avatar itself comes: the page can be seen before the call's voice (and its avatar) exists. On the page as a whole
+/// (#30533), not on the avatar's box: a change of display mode moves the box, and must not say `off` then `on` (which
+/// would end the avatar's session at the extension).
+struct CallAvatarSeen: ViewModifier {
     let avatar: VoiceAvatar?
     let seen: Bool
 

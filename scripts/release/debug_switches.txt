@@ -254,6 +254,7 @@ showCalendarNow
 showCallFallback
 showCallSample
 showCallSampleAgent
+showCallSampleAvatar
 showCallSampleCaption
 showCallSampleLook
 showCallSampleName

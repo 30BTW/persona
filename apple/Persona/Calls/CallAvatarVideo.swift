@@ -4,11 +4,11 @@ import QuartzCore
 import SwiftUI
 import UIKit
 
-/// The avatar's video in the assistant's place on the call screen (#29298, docs/apple/calls.md "The avatar's video"): a
+/// The avatar's video in its box on the call screen (#29298, #30533, docs/apple/calls.md "The avatar's video"): a
 /// display layer the call's avatar (`VoiceAvatar`) fills, one picture per step of a display link that runs only while
-/// the video is wanted (the avatar's place seen, the switch on, motion allowed). Each step asks the avatar which picture
-/// is due by the voice the owner hears; a picture already shown is not drawn again. Drawn only; the call screen decides
-/// when it is in front of the assistant's own picture (`VoiceAvatar.showing`).
+/// the video is wanted (the page seen, a mode with video, motion allowed). Each step asks the avatar which picture is due
+/// by the voice the owner hears; a picture already shown is not drawn again. Drawn only; the box (`CallAvatarStage`)
+/// places it by the picture's shape and decides when it is in front of the poster (`VoiceAvatar.showing`).
 struct CallAvatarVideo: UIViewRepresentable {
     let avatar: VoiceAvatar
     /// The display link runs.
@@ -96,43 +96,6 @@ private final class CallAvatarVideoTick: NSObject {
 
     @objc func step() {
         view?.step()
-    }
-}
-
-/// The call screen's Show Avatar (#29298): a round button beside Minimize, filled while it is on, shown only on a call
-/// whose extension has an avatar. Its state is kept on the device for every call (`VoiceAvatarPreference`).
-struct CallAvatarSwitch: View {
-    let avatar: VoiceAvatar
-
-    var body: some View {
-        if avatar.negotiated {
-            let on = avatar.enabled
-            Button {
-                Haptics.tap()
-                avatar.setEnabled(!on)
-            } label: {
-                ThemedIcon(Theme.Icon.callAvatarVideo)
-                    .font(Theme.Font.heading)
-                    .foregroundStyle(on ? Theme.Shell.inkText : Theme.Shell.ink)
-                    .scaledFrame(width: Theme.Size.wellL, height: Theme.Size.wellL)
-                    .background(on ? Theme.Shell.ink : Theme.Shell.roundMuted, in: .circle)
-                    .tapTargetFrame()
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            // A switch to VoiceOver ("Show Avatar, switch button, on"), whatever it looks like.
-            .accessibilityRepresentation {
-                Toggle(isOn: Binding(get: { avatar.enabled }, set: { avatar.setEnabled($0) })) {
-                    Text("Show Avatar [Call Control]")
-                }
-            }
-            .accessibilityHint("Shows the assistant's talking avatar during calls")
-            .accessibilityIdentifier("call-avatar-switch")
-            .accessibilityShowsLargeContentViewer {
-                ThemedIcon(Theme.Icon.callAvatarVideo)
-                Text("Show Avatar [Call Control]")
-            }
-        }
     }
 }
 #endif

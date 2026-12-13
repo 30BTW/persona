@@ -48,6 +48,13 @@ import os
 
     var held: Bool { holdReason != nil }
     var connectedSince: Date? { phase.connectedSince }
+    /// The call's talking-head avatar (#29298), when its voice offered one; a DEBUG sample's own (#30533).
+    var avatar: VoiceAvatar? {
+        #if DEBUG
+        if let sampleAvatar { return sampleAvatar.avatar }
+        #endif
+        return voice?.avatar
+    }
     var endReason: CallEndReason? { if case .ended(let reason) = phase { reason } else { nil } }
     /// An urgent call's session, once answered (`UrgentCallView`).
     var urgentSession: UrgentCallSession? { UrgentCallCenter.shared.session(for: id) }
@@ -73,6 +80,10 @@ import os
     fileprivate(set) var sampleVoice: VoiceLiveState?
     fileprivate(set) var sampleLink: VoiceLink = .live
     fileprivate(set) var sampleActivity: CallActivity?
+    #if DEBUG
+    /// A sample's avatar (`-showCallSampleAvatar`, #30533): made-up pictures and a poster, no hub.
+    fileprivate(set) var sampleAvatar: CallSampleAvatar?
+    #endif
     /// A sample's voice level: a made-up voice while it speaks or hears (`CallSampleVoice`), so the speaking motion and the
     /// ring show on the Simulator, which has no audio for a sample; read only on the avatar's clock.
     var sampleLevel: Double {
@@ -423,6 +434,9 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
     }
 
     private func remove(_ call: PersonaCall) {
+        #if DEBUG
+        call.sampleAvatar?.stop()
+        #endif
         call.engine = nil
         calls.removeAll { $0 === call }
         // The page goes with the last call to Persona.
@@ -775,7 +789,7 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
     /// screenshots. `look`: the assistant's look instead of the one on screen (`-showCallSampleLook`, a package's or an
     /// uploaded one); `agent`: a call to an Agent session instead of the main conversation (`-showCallSampleAgent`).
     func showSample(_ sample: Sample, name: String? = nil, caption: String? = nil, reason: String? = nil, look: Persona? = nil,
-                    agent: Bool = false) {
+                    agent: Bool = false, avatar: CallSampleAvatar.Kind? = nil) {
         for old in calls where old.sample { remove(old) }
         let call = add(kind: .owner(group: AppModel.shared.hub?.group ?? ""), direction: .outgoing)
         if let look { call.assistant.retake(look, name: assistantName()) }
@@ -819,6 +833,7 @@ nonisolated enum CallOrigin: String, Equatable, Sendable {
         if call.machine.phase.connectedSince != nil {
             call.sampleCaption = caption ?? "好的，明早九点的会我帮你改到十点了，也跟大家说了一声。" // i18n-ignore: a DEBUG sample's caption
         }
+        if let avatar { call.sampleAvatar = CallSampleAvatar(avatar) }
         call.sync()
         presented = true
     }
