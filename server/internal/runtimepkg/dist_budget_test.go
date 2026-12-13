@@ -519,7 +519,9 @@ func TestDistBudget(t *testing.T) {
 	// field for drift observation adds 13 B packed on clean main e4a55cdc24 (463,098 B -> 463,111 B, Go 1.27.1).
 	// Kiro per-turn credit notices and subscription usage windows (`integrations/kiro/lib/runtime.js`, `items.js`,
 	// `acp.js` and the new `usage.js`) add 2,493 B packed (463,111 B -> 465,604 B, measured on 0228ac340).
-	const budget = 465_604
+	// Running the Persona assistant on Kiro (`integrations/kiro/lib/assistant.js`, with `runtime.js`, `identity.js` and
+	// `items.js`) adds 3,526 B packed (465,604 B -> 469,130 B, measured on 23070c4ab).
+	const budget = 469_130
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

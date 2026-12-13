@@ -723,9 +723,11 @@ test('failed initial prompt during session.start does not poison client_msg_id i
   const { cwd, storage, call } = await setup(t)
   storageDir = storage
 
+  // Ending stdin races the start's own disconnect check: the start fails either there or when
+  // begin() has to reload. Both fail before the client ID is recorded, which is what this checks.
   await assert.rejects(
     call('session.start', { cwd, prompt: 'initial prompt', client_msg_id: 'start-retry-msg' }),
-    /Kiro ACP session\/load failed/,
+    /Kiro ACP (session\/load failed|disconnected during startup)/,
   )
 
   // Rediscover the unprompted native session via scan.
@@ -933,7 +935,7 @@ test('a failed CLI listing rejects startup without leaving a worker behind', asy
 test('the launcher lists Kiro models and offers Launcher default and Allow all', async (t) => {
   const { node } = await setup(t)
   assert.deepEqual(node.hello.launchers, [{
-    name: 'kiro', agent: 'kiro', display_name: 'Kiro CLI', prompt_optional: true,
+    name: 'kiro', agent: 'kiro', display_name: 'Kiro CLI', prompt_optional: true, assistant: true,
     permission_modes: ['default', 'bypassPermissions'],
     models: [
       { id: 'auto', name: 'auto', default: true },

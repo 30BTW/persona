@@ -1,12 +1,21 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto'
 import { closeSync, realpathSync } from 'node:fs'
-import { access, readdir, readFile, writeFile } from 'node:fs/promises'
+import { access, appendFile, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const root = process.env.KIRO_TEST_STATE
+
+// A shared log lets a test inspect what each short-lived worker saw: ACP params
+// (including mcpServers), the prompt block order, and permission outcomes.
+async function record(value) {
+  if (!root) return
+  try {
+    await appendFile(join(root, 'acp-calls.jsonl'), JSON.stringify(value) + '\n')
+  } catch {}
+}
 
 if (process.argv.includes('--list-models')) {
   if (process.env.KIRO_TEST_MODELS_FAIL) {
@@ -56,6 +65,20 @@ async function acp() {
     content: { type: 'image', mimeType: block.mimeType, data: block.data } })
   const agent = (text, messageId) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId })
   const tool = { toolCallId: 'tool-1', title: 'Echo', kind: 'execute', rawInput: { command: 'echo sample' } }
+  // `permission`, or `permission <kind> <argument>` so a test can choose the tool kind
+  // and the path/command the companion must inspect.
+  const permissionTool = (text) => {
+    const [verb, ...rest] = text.split(' ')
+    if (verb !== 'permission') return tool
+    const kind = rest[0]
+    const argument = rest.slice(1).join(' ')
+    if (kind === 'edit') return { toolCallId: 'tool-1', title: 'Edit file', kind: 'edit', rawInput: { file_path: argument } }
+    if (kind === 'write') return { toolCallId: 'tool-1', title: 'Write file', kind: 'write', rawInput: { file_path: argument, content: 'x' } }
+    if (kind === 'execute') return { toolCallId: 'tool-1', title: 'Run command', kind: 'execute', rawInput: { command: argument } }
+    if (kind === 'read') return { toolCallId: 'tool-1', title: 'Read file', kind: 'read', rawInput: { path: argument } }
+    if (kind === 'search') return { toolCallId: 'tool-1', title: 'Search', kind: 'search', rawInput: { query: argument } }
+    return tool
+  }
   // Real Kiro reports the same list on session/new and session/load.
   const availableModels = [
     { modelId: 'auto', name: 'auto' },
@@ -112,6 +135,7 @@ async function acp() {
         // process.cwd() is resolved; a temporary folder can be behind a link (macOS /var -> /private/var).
         if (process.cwd() !== realpathSync(params.cwd)) throw new Error('wrong worker directory')
         session = { info: { sessionId: randomUUID(), cwd: params.cwd }, updates: [], model: 'auto' }
+        await record({ type: 'new', cwd: params.cwd, mcpServers: params.mcpServers })
         reply(id, { sessionId: session.info.sessionId, models: models('auto') })
         break
       case 'session/set_model': {
@@ -141,6 +165,7 @@ async function acp() {
         }
         // Kiro does not carry the model across worker processes.
         session.model = processModel || 'auto'
+        await record({ type: 'load', cwd: params.cwd, mcpServers: params.mcpServers })
         for (const event of session.updates) update(params.sessionId, event)
         reply(id, { models: models(session.model) })
         break
@@ -151,9 +176,12 @@ async function acp() {
           break
         }
         const prompt = Array.isArray(params.prompt) ? params.prompt : []
-        const text = prompt.find((block) => block.type === 'text')?.text ?? ''
+        const texts = prompt.filter((block) => block.type === 'text' && typeof block.text === 'string')
+          .map((block) => block.text)
+        const text = texts[0] ?? ''
         const images = prompt.filter((block) => block.type === 'image')
-        active = { id, text, images }
+        active = { id, text, texts, images }
+        await record({ type: 'prompt', sessionId: params.sessionId, prompt })
         // A disconnecting prompt may carry images too; the saved transcript keeps both.
         if (text === 'disconnect') process.exit(1)
         if (text === 'saved disconnect') {
@@ -175,15 +203,16 @@ async function acp() {
         } else if (text === 'segmented') {
           update(params.sessionId, agent('first ', 'one'))
           update(params.sessionId, agent('second', 'two'))
-        } else if (text === 'permission') {
+        } else if (text === 'permission' || text.startsWith('permission ')) {
           active.permission = 'permission-' + ++permissionId
+          active.tool = permissionTool(text)
           // Real Kiro streams the tool_call first, then asks with a toolCall that has no `kind`.
-          update(params.sessionId, { sessionUpdate: 'tool_call', ...tool })
-          const { kind: _kind, ...askedTool } = tool
+          update(params.sessionId, { sessionUpdate: 'tool_call', ...active.tool })
+          const { kind: _kind, ...askedTool } = active.tool
           write({ id: active.permission, method: 'session/request_permission', params: {
             sessionId: params.sessionId, toolCall: askedTool, options: [
               { kind: 'allow_always', optionId: 'always' }, { kind: 'allow_once', optionId: 'once' },
-              { kind: 'reject_once', optionId: 'deny' },
+              { kind: 'reject_once', optionId: 'deny' }, { kind: 'reject_always', optionId: 'never' },
             ],
           } })
         } else if (text === 'which engine') {
@@ -213,11 +242,12 @@ async function acp() {
       default:
         if (active && id === active.permission) {
           const text = result?.outcome?.optionId ?? result?.outcome?.outcome
+          await record({ type: 'permission', toolCall: active.tool, result })
           const done = [
-            { sessionUpdate: 'tool_call_update', toolCallId: tool.toolCallId, status: 'completed', rawOutput: text },
+            { sessionUpdate: 'tool_call_update', toolCallId: active.tool.toolCallId, status: 'completed', rawOutput: text },
             agent(text),
           ]
-          await finish([{ sessionUpdate: 'tool_call', ...tool }, ...done], 'end_turn', done)
+          await finish([{ sessionUpdate: 'tool_call', ...active.tool }, ...done], 'end_turn', done)
         }
     }
   }
@@ -242,7 +272,9 @@ async function acp() {
 
   async function save(events, credit) {
     session.info.updatedAt = new Date().toISOString()
-    session.updates.push(...active.images.map(userImage), ...(active.text ? [user(active.text)] : []), ...events)
+    // Kiro saves the whole prompt as one user message, context block included.
+    const userText = active.texts.length ? active.texts.join('\n') : ''
+    session.updates.push(...active.images.map(userImage), ...(userText ? [user(userText)] : []), ...events)
     const state = session.session_state ??= {}
     const metadata = state.conversation_metadata ??= {}
     const turns = metadata.user_turn_metadatas ??= []

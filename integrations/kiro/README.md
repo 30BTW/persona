@@ -62,6 +62,47 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
   restores those lines from Kiro's session file, and the companion reports Kiro's subscription usage windows
   to the node while a worker is live. Reading usage never starts a worker.
 
+## Persona assistant
+
+The companion can also back Persona's own assistant conversations (the main chat, Lark `/agent` and scheduled
+tasks). It declares `caps.assistant`; the node then offers its launcher and starts assistant chats with
+`assistant: true` and the assistant directory (`~/.persona/assistant`) as the working directory. A session
+started with `assistant: true`, or whose directory is an assistant or health directory, is remembered in the
+identity file, so a companion restart still treats it as an assistant conversation.
+
+- **Persona tools.** Assistant sessions get `personad mcp` attached as the `persona` MCP server on both
+  `session/new` and every `session/load`, with `PERSONA_SESSION_ID` (the Persona session ID, which is
+  pre-generated for a new assistant chat) and `PERSONA_ASSISTANT=1` (plus their legacy names). The server is
+  started by Kiro in the worker's process tree. A missing `personad` fails the assistant conversation with
+  `unsupported` instead of running it without tools.
+- **Context.** When a send carries `context` (`<persona-context>…</persona-context>`), the prompt is the user's
+  text, then images, then one context text block. The context is not added to the chat; on replay the whole
+  prompt is stripped of the plain `<persona-context>` block (a context quoted from the phone carries attributes
+  and stays visible), and a turn left empty is dropped. The user text keeps its client message ID across a
+  reload.
+- **Permission modes.** Assistant sessions accept Persona's `default`, `acceptEdits`, `auto`, `plan` and
+  `bypassPermissions` from `session.send.mode` or `session.modes`. Ordinary Agent sessions keep Kiro's
+  **Launcher default** and **Allow all** only. Tool kinds map as follows:
+
+  | Kind | Plan | `acceptEdits` | `auto` / `bypassPermissions` | `default` |
+  | --- | --- | --- | --- | --- |
+  | `read`, `search`, `web_extract`, `fetch`, `think` | allow | ask | allow | ask |
+  | `edit`, `write`, `patch` | deny | allow | allow | ask |
+  | `execute`, `terminal` | deny | ask | allow unless gated | ask |
+  | anything else | deny | ask | allow | ask |
+
+  Writes whose paths resolve inside the send's `memory_dir` are allowed without asking outside plan mode; the
+  check normalizes the path and refuses `..` and symlink escapes. Plan mode refuses writes, shell calls and every
+  other non-read-only tool with `reject_once`.
+- **Command gates.** Before the mode rules, the companion caches the tools `mcp.tools {assistant: true}` declares
+  with a `shell` list and refuses a matching shell command in every mode, including
+  `bypassPermissions`. The denial names the Persona tool to use. The cache is refreshed after a hub reconnect,
+  after a failed fetch, and on the next request that needs it. A shell command whose gates could not be loaded is
+  never auto-approved; it goes to the phone.
+- **Worker PID.** Each assistant conversation runs in its own ACP process, reported through
+  `rt.assistantPid` while it is alive and cleared when it exits or is retired. An idle assistant worker stays
+  warm for five minutes; an active turn or an unanswered permission keeps it alive.
+
 ## Limits
 
 - Supports text and image input. Pages and pushes carry image placeholders; clients fetch the original
