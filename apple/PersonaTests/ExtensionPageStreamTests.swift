@@ -10,7 +10,9 @@ import PersonaWire
         var supports = true
         func open(deliver: @escaping (Data) -> Void) {
             self.deliver = deliver
-            emit(#"{"type":"hello","features":\#(supports ? "[\"extension_ui_stream_v1\"]" : "[]")}"#)
+            // An admitted hub can lack the stream feature. A hello without
+            // either identity or protocol is a diagnostic rejection instead.
+            emit(#"{"type":"hello","hub_id":"fixture","protocol":1,"features":\#(supports ? "[\"extension_ui_stream_v1\"]" : "[]")}"#)
         }
         func receive(_ message: [String: Any]) {
             guard let data = try? JSONSerialization.data(withJSONObject: message), let raw = try? ExtensionStreamJSON.parse(data) else { return }

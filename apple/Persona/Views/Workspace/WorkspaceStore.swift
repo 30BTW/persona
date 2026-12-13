@@ -423,7 +423,7 @@ nonisolated struct WorkspaceEndpoint: Sendable {
         isWriting = true
         defer { if presentation?.id == id { isWriting = false } }
         let data = try await api.request("POST", endpoint.path, body: payload, followRedirects: false)
-        return try await WorkspaceEndpoint.decode(ExtensionActionResult.self, data: data)
+        return try await WorkspaceEndpoint.decode(ExtensionPageActionResult.self, data: data).result
     }
 
     func load(_ source: String, refresh: Bool = false) {

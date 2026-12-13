@@ -21,6 +21,10 @@ import PersonaWire
     private(set) var visible = false
     private(set) var recoveryIssue: String?
     @ObservationIgnored private(set) var hasMountedNative = false
+    @ObservationIgnored var conversationAccess: (() -> ExtensionViewModel.ConversationAccess?)?
+    @ObservationIgnored private(set) var negotiatedAccess: ExtensionViewModel.ConversationAccess?
+    @ObservationIgnored var onSessionEnd: (() -> Void)?
+    @ObservationIgnored var onForbidden: (() -> Void)?
     @ObservationIgnored var onView: ((ExtensionView) -> Void)?
     @ObservationIgnored var onFailure: ((String) -> Void)?
     @ObservationIgnored var onLegacy: (() -> Void)?
@@ -82,6 +86,24 @@ import PersonaWire
         if let tree { send(.close(.init(protocol: 1, requestId: requestID, session: tree.session, epoch: tree.epoch))) }
         tree = nil; receipts = [:]; effects = []
         if let observer { connection.removeExtensionStreamObserver(observer); self.observer = nil }
+    }
+
+    /// Presentation support is fixed by open. A resume or snapshot cannot
+    /// change it, so discard the old mount when the presenter changes.
+    func updateConversationAccess() {
+        guard supported == true, tree != nil || snapshotRequest != nil,
+              negotiatedAccess != conversationAccess?() else { return }
+        if let tree {
+            send(.close(.init(protocol: 1, requestId: UUID().uuidString, session: tree.session, epoch: tree.epoch)))
+        } else if let snapshotRequest {
+            connection.retireExtensionStreamOpen(snapshotRequest, manager: manager)
+        }
+        tree = nil
+        ready = false
+        snapshotRequest = nil
+        generation += 1
+        finishEvents(error: Raw.Failure.version)
+        if visible { requestSnapshot() }
     }
 
     func refresh() { guard visible, supported == true else { return }; requestSnapshot() }
@@ -226,6 +248,7 @@ import PersonaWire
                 drainReceipts()
             case .error(let frame):
                 guard correlated else { return }
+                if frame.error.code == "forbidden" { onForbidden?() }
                 if let correlation, let event = requests.removeValue(forKey: correlation) {
                     events.removeValue(forKey: event)?.continuation.resume(throwing: Raw.Failure.version)
                 }
@@ -282,6 +305,7 @@ import PersonaWire
         }
     }
     private func finishEvents(error: Error) {
+        onSessionEnd?()
         let pending = Array(events.values); events = [:]; requests = [:]; receipts = [:]
         for event in pending { event.continuation.resume(throwing: error) }
     }
@@ -304,7 +328,8 @@ import PersonaWire
             if resume { send(.resume(.init(protocol: 1, requestId: id, session: tree.session, epoch: tree.epoch, version: tree.version))) }
             else { send(.snapshot(.init(protocol: 1, requestId: id, session: tree.session, epoch: tree.epoch, version: tree.version))) }
         } else {
-            var context = context
+            negotiatedAccess = conversationAccess?()
+            var context = context.offeringConversation(negotiatedAccess?.presentation)
             context.uiVersion = Self.uiVersion
             context.stream = .init(protocol: 1, components: Self.components.sorted())
             send(.open(.init(protocol: 1, requestId: id, extension: owner, contribution: contribution, context: context, state: state)))

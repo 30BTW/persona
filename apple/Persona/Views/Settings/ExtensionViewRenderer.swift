@@ -798,9 +798,48 @@ extension View {
     }
 }
 
+private struct ExtensionPageSource: Hashable {
+    let group: String
+    let manager: String?
+    let plugin: String
+    let ui: String
+    let context: ExtensionUIContext
+    let state: String?
+    let depth: Int
+    let opening: UUID?
+}
+
 /// Settings › Extensions › an extension › one of its pages (placement extension_page / plugin_page), and the pages it pushes: its
 /// View as a page of its own, with its search field when it has one.
 struct ExtensionPageView: View {
+    @Environment(AppModel.self) private var app
+    private let source: ExtensionPageSource
+    private let title: String
+    private let initial: ExtensionSystemOpen?
+
+    init(plugin: String, ui: String, title: String, state: String? = nil, depth: Int = 1,
+         group: String? = nil, context: ExtensionUIContext = .here(), initial: ExtensionSystemOpen? = nil,
+         manager: String? = nil) {
+        source = ExtensionPageSource(group: group ?? AppModel.shared.hub?.group ?? "", manager: manager,
+                                     plugin: plugin, ui: ui, context: context, state: state, depth: depth, opening: initial?.id)
+        self.title = title
+        self.initial = initial
+    }
+
+    var body: some View {
+        MountedExtensionPage(source: source, title: title, initial: initial)
+            .id(source)
+            .id(app.link(source.group).map(ObjectIdentifier.init))
+    }
+
+    static func headerTitle(plugin: String, ui: String, view: String?, opened: String) -> String {
+        DashboardsUI.owns(plugin) ? DashboardsUI.title(view: view, place: opened, ui: ui) : view ?? opened
+    }
+}
+
+/// An incoming route change replaces the entire page, including its stream and
+/// drafts. A redraw of that route keeps the existing model.
+private struct MountedExtensionPage: View {
     @State private var page: ExtensionViewModel
     @State private var link: LinkTarget?
     @Environment(\.dismiss) private var dismiss
@@ -812,13 +851,12 @@ struct ExtensionPageView: View {
     var title: String
     var initial: ExtensionSystemOpen?
 
-    init(plugin: String, ui: String, title: String, state: String? = nil, depth: Int = 1,
-         group: String? = nil, context: ExtensionUIContext = .here(), initial: ExtensionSystemOpen? = nil,
-         manager: String? = nil) {
-        let deps = ExtensionViewModel.Deps.live(group: group ?? AppModel.shared.hub?.group ?? "")
-        // A whole page draws UI version 4's code-hosting parts (#2961); cards and sections keep the shared version.
-        _page = State(initialValue: ExtensionViewModel(plugin: plugin, ui: ui, context: context.forPage(), state: state, depth: depth,
-                                                       deps: deps, manager: manager))
+    @Environment(\.extensionConversationHost) private var conversationHost
+
+    init(source: ExtensionPageSource, title: String, initial: ExtensionSystemOpen?) {
+        _page = State(initialValue: ExtensionViewModel(plugin: source.plugin, ui: source.ui,
+            context: source.context.forPage(), state: source.state, depth: source.depth,
+            deps: .live(group: source.group), manager: source.manager))
         self.title = title
         self.initial = initial
     }
@@ -863,6 +901,9 @@ struct ExtensionPageView: View {
         .onTabVisibility(appear: { pageVisible = true; updateVisibility() },
                          disappear: { pageVisible = false; updateVisibility() })
         .onChange(of: phase) { _, _ in updateVisibility() }
+        .onChange(of: page.access(for: conversationHost)) { _, _ in
+            page.mountConversationHost(conversationHost)
+        }
         .onChange(of: page.popped) { _, popped in
             guard popped else { return }
             if page.depth > 1 { dismiss() }
@@ -880,16 +921,17 @@ struct ExtensionPageView: View {
 
     private func updateVisibility() {
         let foreground = phase == .active
-        page.setVisible(pageVisible && tabActive && foreground)
+        if pageVisible && tabActive && foreground {
+            page.mountConversationHost(conversationHost)
+            page.setVisible(true)
+        } else {
+            page.setVisible(false)
+        }
     }
 
     /// The bar's title: the View's, else the one the page was opened with; a Dashboards page never shows its raw id
     /// (`DashboardsUI.title`).
-    private var headerTitle: String { Self.headerTitle(plugin: page.plugin, ui: page.ui, view: page.view?.title, opened: title) }
-
-    static func headerTitle(plugin: String, ui: String, view: String?, opened: String) -> String {
-        DashboardsUI.owns(plugin) ? DashboardsUI.title(view: view, place: opened, ui: ui) : view ?? opened
-    }
+    private var headerTitle: String { ExtensionPageView.headerTitle(plugin: page.plugin, ui: page.ui, view: page.view?.title, opened: title) }
 
     private var form: some View {
         SettingsForm {

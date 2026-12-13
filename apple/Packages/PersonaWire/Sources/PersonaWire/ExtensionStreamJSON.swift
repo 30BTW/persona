@@ -155,6 +155,8 @@ public nonisolated enum ExtensionStreamSchema {
             let targetFile = parts[0].isEmpty ? file : parts[0]
             guard let target = documents[targetFile]?["$defs"]?[parts[1]], valid(value, schema: target, file: targetFile, depth: depth + 1) else { return false }
         }
+        // UIStreamActionResult inherits ActionResult's mutually exclusive navigation keys.
+        if let excluded = s["not"], valid(value, schema: excluded, file: file, depth: depth + 1) { return false }
         for (name, count) in [("allOf", -1), ("oneOf", 1), ("anyOf", 0)] {
             if let variants = s[name]?.array {
                 let matches = variants.filter { valid(value, schema: $0, file: file, depth: depth + 1) }.count
@@ -175,7 +177,11 @@ public nonisolated enum ExtensionStreamSchema {
             let length = text.unicodeScalars.count
             if let min = s["minLength"]?.decimal, Decimal(length) < min { return false }
             if let max = s["maxLength"]?.decimal, Decimal(length) > max { return false }
-            if let pattern = s["pattern"]?.string, text.range(of: pattern, options: .regularExpression) == nil { return false }
+            if let pattern = s["pattern"]?.string {
+                // ICU's $ also matches before a final newline. JSON Schema requires the actual end.
+                guard let match = text.range(of: pattern, options: .regularExpression),
+                      !pattern.hasSuffix("$") || match.upperBound == text.endIndex else { return false }
+            }
         }
         if let array = value.array {
             if let min = s["minItems"]?.decimal, Decimal(array.count) < min { return false }
