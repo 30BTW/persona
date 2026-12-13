@@ -1,4 +1,4 @@
-package assistant
+package captures
 
 import (
 	"context"
@@ -60,25 +60,27 @@ func captureStrings[T ~string](values ...T) []string {
 	return out
 }
 
-func (s *Service) captureRoutes() {
-	s.handle("GET /api/v1/assistant/captures", s.captureList)
-	s.handle("POST /api/v1/assistant/captures", s.captureCreate)
+// Routes registers GET and POST /api/v1/assistant/captures, bound once to s, which holds only its Host and the
+// Service's Work.
+func (s *Component) Routes() {
+	s.host.Handle("GET /api/v1/assistant/captures", s.captureList)
+	s.host.Handle("POST /api/v1/assistant/captures", s.captureCreate)
 }
 
 // captureTarget is track slug when a capture may be filed into it: a track with a directory of its own here
 // (spaceTrack: never the health space, nor an archived one) whose config takes captures.
-func (s *Service) captureTarget(ctx context.Context, slug string) (trackEntry, bool) {
-	e, ok := s.spaceTrack(ctx, slug)
-	if !ok || !e.Config.CaptureTarget {
-		return trackEntry{}, false
+func (s *Component) captureTarget(ctx context.Context, slug string) (Track, bool) {
+	e, ok := s.host.SpaceTrack(ctx, slug)
+	if !ok || !e.CaptureTarget() {
+		return nil, false
 	}
 	return e, true
 }
 
 // captureTargets are the tracks a capture may be filed into, by slug.
-func (s *Service) captureTargets(ctx context.Context) []trackEntry {
-	var out []trackEntry
-	for _, slug := range s.spaceTracks(ctx) {
+func (s *Component) captureTargets(ctx context.Context) []Track {
+	var out []Track
+	for _, slug := range s.host.SpaceTracks(ctx) {
 		if e, ok := s.captureTarget(ctx, slug); ok {
 			out = append(out, e)
 		}
@@ -87,7 +89,7 @@ func (s *Service) captureTargets(ctx context.Context) []trackEntry {
 }
 
 // checkCapture checks what POST /api/v1/assistant/captures was given, trimmed.
-func (s *Service) checkCapture(ctx context.Context, in *assistantwire.CaptureCreate) error {
+func (s *Component) checkCapture(ctx context.Context, in *assistantwire.CaptureCreate) error {
 	in.Text, in.URL, in.SpaceHint = strings.TrimSpace(in.Text), strings.TrimSpace(in.URL), strings.TrimSpace(in.SpaceHint)
 	switch {
 	case !captureClientID.MatchString(string(in.ClientID)):
@@ -117,11 +119,11 @@ func (s *Service) checkCapture(ctx context.Context, in *assistantwire.CaptureCre
 	return nil
 }
 
-func (s *Service) captureCreate(w http.ResponseWriter, r *http.Request) {
-	if !userOnly(w, r) {
+func (s *Component) captureCreate(w http.ResponseWriter, r *http.Request) {
+	if !s.host.UserOnly(w, r) {
 		return
 	}
-	st, ok := s.store().(captureStore)
+	st, ok := s.host.Store().(captureStore)
 	if !ok {
 		apierr.Write(w, http.StatusServiceUnavailable, errors.New("capture store unavailable"))
 		return
@@ -146,7 +148,7 @@ func (s *Service) captureCreate(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if created {
 		status = http.StatusAccepted
-		s.captures.kick()
+		s.work.kick()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -154,11 +156,11 @@ func (s *Service) captureCreate(w http.ResponseWriter, r *http.Request) {
 		Duplicate: !created})
 }
 
-func (s *Service) captureList(w http.ResponseWriter, r *http.Request) {
-	if !userOnly(w, r) {
+func (s *Component) captureList(w http.ResponseWriter, r *http.Request) {
+	if !s.host.UserOnly(w, r) {
 		return
 	}
-	st, ok := s.store().(captureStore)
+	st, ok := s.host.Store().(captureStore)
 	if !ok {
 		apierr.Write(w, http.StatusServiceUnavailable, errors.New("capture store unavailable"))
 		return
@@ -197,9 +199,9 @@ type captureCats struct {
 func (c captureCats) sensitive() bool { return len(c.cats) > 0 || !c.tagged }
 
 // captureCategories are the categories of captures rows, by id (captureCats{} for one never tagged or unreadable).
-func (s *Service) captureCategories(ctx context.Context, rows []db.Capture) map[string]captureCats {
+func (s *Component) captureCategories(ctx context.Context, rows []db.Capture) map[string]captureCats {
 	out := map[string]captureCats{}
-	st, ok := s.store().(infotag.CategoryStore)
+	st, ok := s.host.Store().(infotag.CategoryStore)
 	if !ok || len(rows) == 0 {
 		return out
 	}
@@ -211,7 +213,7 @@ func (s *Service) captureCategories(ctx context.Context, rows []db.Capture) map[
 	defer cancel()
 	tags, err := st.InfoCategories(rctx, db.InfoCategoryCapture, ids)
 	if err != nil {
-		s.logf("captures: read categories: %v", err)
+		s.host.Logf("captures: read categories: %v", err)
 		return out
 	}
 	for id, list := range tags {
@@ -222,7 +224,7 @@ func (s *Service) captureCategories(ctx context.Context, rows []db.Capture) map[
 				c.cats = append(c.cats, t.Category)
 			}
 		}
-		c.cats, _ = normalCategories(c.cats)
+		c.cats, _ = s.host.NormalCategories(c.cats)
 		out[id] = c
 	}
 	return out

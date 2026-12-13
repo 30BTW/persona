@@ -166,7 +166,7 @@ func (p briefTaskPort) Directions(ctx context.Context, now time.Time, lang, web 
 	return p.s.briefDirections(ctx, now, i18n.Lang(lang), web)
 }
 func (p briefTaskPort) Captures(ctx context.Context, lang string, since time.Time) []string {
-	return p.s.captureBriefLines(ctx, i18n.Lang(lang), since)
+	return p.s.quickCaptures().BriefLines(ctx, i18n.Lang(lang), since)
 }
 func (p briefTaskPort) TaskBriefDigest(ctx context.Context, now time.Time, loc *time.Location, markTold bool) (open, done []modapi.BriefTask) {
 	open, done = p.s.briefDigest(ctx, now, p.s.briefDigestSince(ctx, now), loc)

@@ -2516,6 +2516,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `hooks.go`.
   The arguments, the node's errors and their statuses, the route's target and refusals, and the tool's card and
   errors are the component's own tests, on a `platformtest.FakeBase`.
+- **Quick capture** is `assistant/captures` (#7891, #13502, `docs/assistant/health.md` "Quick capture"): taking a
+  capture in and the list (`POST` and `GET /api/v1/assistant/captures`), the loop that sorts each capture into a track
+  that takes captures and tags its information categories in one model call, files the ones it is sure of into that
+  track's `inbox/` on the assistant's computer and pushes that it did, and the briefing's quick-capture lines.
+  `captures.go` and `capture_brief.go` moved whole and `capture_sort.go`'s body with them, with the codemod
+  (`server/scripts/assistant_extract/captures.map` has the replay command and the hand edits). The root keeps
+  `capture_sort.go` for its side: the `Service`'s `captures` field, the loop's wake, whose type is now an alias of the
+  package's `Work`, so the `Service` gains no field; `s.quickCaptures()`, which makes the component on each use from
+  that wake and the `Host` adapter; the forwarders `service.go` and `service_run.go` call; and `trackRow`, a registered
+  track as the component reads it. Its `Host` names the six methods of `platform.Base` it uses rather than embedding
+  the base, embeds `platform.Routes`, and asks in its own words: the models, the settings' machine, the tracks (as its
+  `Track` interface, not the root's `trackEntry`), the categories, the full-access check, whether a node writes into a
+  track's `inbox/` (the root keeps the capability check) and the push (the root keeps its card source). The root's
+  quick capture tests run it through a whole `Service` and reach a round and its limits through `hooks.go`, as the
+  storage checks test reaches the kinds and statuses; the prompt's golden stays in the root, and the sorting call is
+  the component's own test.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

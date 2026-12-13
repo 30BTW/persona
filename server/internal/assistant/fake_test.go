@@ -170,7 +170,7 @@ type fakeHub struct {
 	infoTagModelDelay         time.Duration
 	outboundPrivacyModelDelay time.Duration
 	infoTagAsked              []modelCall
-	// captureSort answers sorting a quick capture (capture_sort.go): it fails when empty.
+	// captureSort answers sorting a quick capture (captures/capture_sort.go): it fails when empty.
 	captureSort      string
 	captureSortAsked []modelCall
 	// The Progress row's paraphrase of a report (report_line.go): its answer (none: an error), and what was asked.
@@ -1785,7 +1785,7 @@ func (f *fakeHub) fakeModel(t testing.TB) {
 			if strings.Contains(in.System, "proposed for delivery outside Persona") {
 				delay = f.outboundPrivacyModelDelay
 			}
-		case strings.HasPrefix(in.System, "You sort a note the owner jotted down"): // quick capture (capture_sort.go)
+		case strings.HasPrefix(in.System, "You sort a note the owner jotted down"): // quick capture (captures/capture_sort.go)
 			f.captureSortAsked = append(f.captureSortAsked, modelCall{in.System, user})
 			reply, fail = f.captureSort, f.captureSort == ""
 		case strings.Contains(in.System, "起一个待办标题"): // a task's todo (todo_titles.go): none unless the test gives one

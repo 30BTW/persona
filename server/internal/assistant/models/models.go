@@ -258,8 +258,8 @@ var ModelPurposes = []ModelPurpose{
 	// Tagging what a conversation says with information categories (info_tag.go, #13246): short calls with no tools,
 	// always on Sorting's model.
 	sharedModelPurpose(ModelPurpose{ID: PurposeInfoTag, Group: "group_triage", Kind: "api"}, "inbox.triage"),
-	// Sorting a quick capture into a track and tagging it, in one call (capture_sort.go, #13502): Sorting's model
-	// until it is given its own.
+	// Sorting a quick capture into a track and tagging it, in one call (assistant/captures/capture_sort.go, #13502):
+	// Sorting's model until it is given its own.
 	sharedModelPurpose(ModelPurpose{ID: PurposeCaptureSort, Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	// Judging which conversation turns set direction or reach a conclusion for timeline highlights
 	// (assistant/views/timeline_importance.go, #18813): short calls with no tools, always on Sorting's model.

@@ -1,4 +1,4 @@
-package assistant
+package captures
 
 import (
 	"context"
@@ -18,22 +18,22 @@ import (
 // captureBriefRows is the most filed captures a briefing names.
 const captureBriefRows = 5
 
-// captureBriefLines are the briefing's quick-capture lines in l, for a run whose window began at since; none when
-// there is nothing to say (or no store keeps captures).
-func (s *Service) captureBriefLines(ctx context.Context, l i18n.Lang, since time.Time) []string {
-	st, ok := s.store().(captureStore)
+// BriefLines are the briefing's quick-capture lines in l, for a run whose window began at since; none when there is
+// nothing to say (or no store keeps captures).
+func (s *Component) BriefLines(ctx context.Context, l i18n.Lang, since time.Time) []string {
+	st, ok := s.host.Store().(captureStore)
 	if !ok {
 		return nil
 	}
 	waiting, err := st.Captures(ctx, db.CaptureFilter{Statuses: captureStrings(assistantwire.CaptureNew, assistantwire.CaptureSorted,
 		assistantwire.CaptureFailed), Limit: captureListMax})
 	if err != nil {
-		s.logf("captures: briefing: %v", err)
+		s.host.Logf("captures: briefing: %v", err)
 		return nil
 	}
 	filed, err := st.Captures(ctx, db.CaptureFilter{Statuses: captureStrings(assistantwire.CaptureFiled), UpdatedSince: since, Limit: captureListMax})
 	if err != nil {
-		s.logf("captures: briefing: %v", err)
+		s.host.Logf("captures: briefing: %v", err)
 		return nil
 	}
 	var lines []string
@@ -57,11 +57,11 @@ func (s *Service) captureBriefLines(ctx context.Context, l i18n.Lang, since time
 		_ = json.Unmarshal(c.Sort, &sorted)
 		var to assistantwire.CaptureFiledTo
 		_ = json.Unmarshal(c.FiledTo, &to)
-		e, ok := s.trackEntryOf(ctx, to.Track)
-		if !ok {
-			e = trackEntry{Slug: to.Track}
+		slug, title := to.Track, ""
+		if e, ok := s.host.Track(ctx, to.Track); ok {
+			slug, title = e.Slug(), e.Title()
 		}
-		lines = append(lines, captureLine(l, c, sorted, e, cc))
+		lines = append(lines, captureLine(l, c, sorted, slug, title, cc))
 	}
 	if more > 0 {
 		lines = append(lines, i18n.T(l, "assistant-captures.more", i18n.Args{"count": more}))

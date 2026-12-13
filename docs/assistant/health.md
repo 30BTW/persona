@@ -204,7 +204,7 @@ A track is of a kind (#13472): a config whose every field picks one of the optio
 
 ## Quick capture
 
-What the user jots down in passing (the share sheet, the watch, Siri, the web; #13502) goes into a list of its own, never into a conversation: taking one in gives the main chat no turn and no tokens. The server part is in `server/internal/assistant/captures.go`, `capture_sort.go` and `capture_brief.go`; the apps' entry points come with the clients.
+What the user jots down in passing (the share sheet, the watch, Siri, the web; #13502) goes into a list of its own, never into a conversation: taking one in gives the main chat no turn and no tokens. The server part is in `server/internal/assistant/captures/`; the apps' entry points come with the clients.
 
 - **Taking one in**: `POST /api/v1/assistant/captures` with `{client_id, source, kind, text?, url?, space_hint?}` is one insert into the manager table `assistant_captures`, answered at once (202 `{id, status}`); the target is under 300 ms at p95, so nothing else runs before the answer. `source` is `share_ios`, `share_android`, `watch`, `siri`, `web`, `feishu` or `shortcut`; `kind` is `text`, `url` or `voice` (transcribed on the device); images and files come later. `client_id` is the device's own id for the capture, sent again with every retry: the same id is one capture (200 with `duplicate: true`), so an offline watch's queue delivers it once. `space_hint` names a track the user chose; it must take captures.
 - **Which tracks take captures**: a track with a directory of its own (template `space`, not archived, not the health space) whose effective config has `capture_target` (the `space` kind's default; a track may turn it off).

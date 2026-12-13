@@ -29,6 +29,7 @@ externalsources       18   # embeds platform.Base, platform.Request
 urgentcall            17   # embeds platform.Base, platform.Routes
 sessionreview         16   # embeds platform.Base, platform.Routes
 availability          15   # embeds platform.Base, platform.Routes, platform.SessionLookup
+captures              15   # embeds platform.Routes
 fleetlive             15   # embeds platform.Base
 rulebooks             15   # embeds platform.Base
 task/records          15   # embeds platform.Base

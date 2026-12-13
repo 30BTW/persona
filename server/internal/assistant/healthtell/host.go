@@ -66,7 +66,7 @@ type Component struct {
 func New(h Host) *Component { return &Component{host: h, healthTells: make(wake, 1)} }
 
 // wake wakes the delivery loop: buffered, so a kick never waits and the kicks that come while a round runs fold into
-// one (the root's captureWork, capture_sort.go, which the quick captures keep).
+// one (the quick captures' Work, internal/assistant/captures, which they keep).
 type wake chan struct{}
 
 func (w wake) wakeup() <-chan struct{} { return w }

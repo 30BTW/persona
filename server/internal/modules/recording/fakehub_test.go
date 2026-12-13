@@ -153,7 +153,7 @@ type fakeHub struct {
 	infoTag      string
 	infoTagFails bool
 	infoTagAsked []modelCall
-	// captureSort answers sorting a quick capture (capture_sort.go): it fails when empty.
+	// captureSort answers sorting a quick capture (assistant/captures/capture_sort.go): it fails when empty.
 	captureSort      string
 	captureSortAsked []modelCall
 	// The Progress row's paraphrase of a report (report_line.go): its answer (none: an error), and what was asked.

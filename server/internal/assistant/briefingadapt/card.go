@@ -209,7 +209,8 @@ func (runner *Runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 		room.section(c, &plain, l, i18n.T(l, "assistant-briefing.supervision_deferred"), rows, len(rows))
 	}
 
-	// Quick capture (capture_brief.go): how many wait to be sorted and what was filed; a sensitive capture only counted.
+	// Quick capture (assistant/captures/capture_brief.go): how many wait to be sorted and what was filed; a sensitive
+	// capture only counted.
 	if len(f.Captures) > 0 {
 		var captures []briefBlock
 		for _, line := range f.Captures {

@@ -517,6 +517,20 @@ var movedClusters = []struct {
 	// that left without one.
 	{"assistant", "assistant/cardanswer", nil, []string{"answeredItems", "questionAnswers", "countAnswered", "fitAnswered",
 		"answeredTextMax", "answeredTotalMax", "answeredItemsMax"}},
+	// Quick capture (#7891, #13502): taking a capture in and the list, the loop that sorts, tags and files the
+	// captures, its push and the briefing's lines, a component whose accessor, Host adapter and forwarders are in the
+	// root's capture_sort.go, which stays as its side. So the prefixes are the two files that left whole, by their full
+	// names, which neither capture_sort.go nor the root's captures_test.go matches (the check does not read tests). The
+	// row lists the top-level names that left the root, all three files' (the package keeps them unexported); the root
+	// keeps captureWork as an alias of the package's Work, and the rest were Service methods, which the check does not
+	// read.
+	{"assistant", "assistant/captures", []string{"captures.go", "capture_brief.go"}, []string{"captureStore",
+		"captureTextMax", "captureURLMax", "captureBodyMax", "captureListMax", "captureClientID", "captureSources",
+		"captureKinds", "captureStatuses", "captureStrings", "captureCats", "wireCapture", "captureNoteMax",
+		"captureSortTimeout", "captureFileTimeout", "captureAutoFile", "captureMaxAttempts", "captureWorkers",
+		"captureBatch", "capturePoll", "captureTitleMax", "captureActions", "captureSortInput", "captureSpace",
+		"captureSortAnswer", "captureNote", "sortCaptureWith", "captureSortOf", "errNoTrackInbox", "captureFileName",
+		"captureFileContent", "captureLine", "captureBriefRows"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -11,8 +11,8 @@ import (
 // What Tell Health uses of the root package's small helpers, here so it does not reach back for them. Each is a copy
 // of the root's (named after it), which keeps its own.
 
-// captureClientID is a device's id for one sentence: what an offline device sends again with each retry (the root's
-// captures.go, where it is a capture's).
+// captureClientID is a device's id for one sentence: what an offline device sends again with each retry (the
+// captures package's captures.go, where it is a capture's).
 var captureClientID = lazyre.New(`^[A-Za-z0-9._:-]{8,128}$`)
 
 // randomHex is n random bytes in hex (the root's service.go).
