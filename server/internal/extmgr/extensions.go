@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/connector/serve"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -1645,11 +1646,13 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		}
 		cfg := proc.Config{ID: c.ID, Name: c.Name, Manifest: ps.knownOnly(id, connectorManifest(c)), Secrets: secrets, KB: kbase,
 			Logf: ps.logf, Link: link, Identity: &connector.ExtensionIdentity{
-				Extension: p.Record.ID,
-				Version:   p.Record.Version,
-				Source:    p.Record.Source,
-				MarketKey: p.Record.MarketKey,
-				Remote:    p.Record.Remote != nil,
+				InstallationScope: db.ExtensionInstallationScope(p.Record.StorageKey(), p.Record.InstalledAt),
+				UpdatedAt:         p.Record.UpdatedAt,
+				Extension:         p.Record.ID,
+				Version:           p.Record.Version,
+				Source:            p.Record.Source,
+				MarketKey:         p.Record.MarketKey,
+				Remote:            p.Record.Remote != nil,
 			}}
 		cfg.RecallNotBefore = hp.recallNotBefore // the program is not asked about a send before this install, whoever asks
 		if p.Record.Granted.GhLogin && ps.h != nil {

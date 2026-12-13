@@ -256,7 +256,7 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 	}
 
 	pick, picked := autoAllowPick(r, meta.AutoAllowOptions)
-	picked = picked && !meta.PrivacyReview && !d.Private()
+	picked = picked && !meta.PrivacyReview && !d.Private() && connector.WorkspaceOperation(d.ToolName()) == ""
 	var (
 		res      proto.ToolResult
 		applyErr error
@@ -266,13 +266,18 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 		res, handled, applyErr = h.applyDelegatedPick(applyCtx, meta.ConnectorID, d.ToolName(), d.CanonicalArgs(), pick)
 	}
 	if !handled {
-		res, applyErr = h.connectors.ApplyApproved(
-			applyCtx,
-			meta.ConnectorID,
-			d.ToolName(),
-			d.CanonicalArgs(),
-			connector.LetThrough{Kind: connector.ThroughCard, Summary: meta.ThroughSummary},
-		)
+		args := d.CanonicalArgs()
+		if connector.WorkspaceOperation(d.ToolName()) == wire.WorkspaceOperationProposeUpdate {
+			var err error
+			args, err = restoreWorkspaceChange(args)
+			if err != nil {
+				return "", approval.ErrNotApplied
+			}
+		}
+		res, applyErr = h.applyConnector(applyCtx, by, d.ToolName(), args, d.ExpiresAt(), r, func(checked context.Context) (proto.ToolResult, error) {
+			return h.connectors.ApplyApproved(checked, meta.ConnectorID, d.ToolName(), args,
+				connector.LetThrough{Kind: connector.ThroughCard, Summary: meta.ThroughSummary})
+		})
 	}
 	if applyErr != nil {
 		if errors.Is(applyErr, connector.ErrPrecheckFailed) || errors.Is(applyErr, connector.ErrAlreadyApplied) {

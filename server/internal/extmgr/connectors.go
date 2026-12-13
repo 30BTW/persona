@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -149,6 +150,14 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		return *immediate
 	}
 	summary := prep.Summary()
+	workspace := connector.WorkspaceOperation(name) != ""
+	if workspace {
+		var change wire.WorkspaceApplyRequest
+		if json.Unmarshal(prep.Input(), &change) != nil {
+			return workspaceRefused()
+		}
+		summary = string(change.ObjectRef) + " · " + string(change.ApprovalSummary) + "\n\n" + summary
+	}
 	if privacyReview {
 		summary = i18n.T(h.userLang(), "assistant-outbound.privacy_review") + "\n\n" + summary
 	}
@@ -171,7 +180,7 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		yes := true
 		ix.AlwaysLabel = clubFollowAlwaysLabel
 		ix.AlwaysHonored = &yes
-	} else {
+	} else if !workspace {
 		ix.AutoAllowOptions = h.autoAllowOptions(ctx, by, name, prep.Input(), privacyReview)
 	}
 	confirmEach := connector.ConfirmsEach(ctx)
@@ -231,7 +240,9 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 				}
 			}
 			if !handled {
-				res, applyErr = prep.Apply(applyCtx, ix.ID)
+				res, applyErr = h.applyConnector(applyCtx, by, name, prep.Input(), ix.ExpiresAt, r, func(checked context.Context) (proto.ToolResult, error) {
+					return prep.Apply(checked, ix.ID)
+				})
 			}
 			if applyErr != nil {
 				applyMu.Lock()

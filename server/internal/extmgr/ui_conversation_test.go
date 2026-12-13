@@ -20,6 +20,14 @@ func listScopes(page wire.WorkspaceUIID) []wire.ConversationScope {
 	}}
 }
 
+func mixedConversationResults() []string {
+	var results []string
+	for _, field := range []string{`"pop":true`, `"pop":false`, `"push":{"ui":"home"}`, `"push":null`, `"open_url":"https://example.com/"`, `"open_url":""`} {
+		results = append(results, `{"conversation":`+listIntent+`,`+field+`}`)
+	}
+	return results
+}
+
 func TestConversationHTTP(t *testing.T) {
 	manager, _ := extensionTestHub(t)
 	mux := manager.routes()
@@ -61,13 +69,18 @@ func TestConversationHTTP(t *testing.T) {
 		{"list", `{"conversation":{"scope":"checklist","object_ref":"obj_7f2a","prompt_id":"other"}}`},
 		{"list", `{"conversation":{"scope":"checklist","object_ref":"obj_7f2a","system_prompt":"no"}}`},
 		{"list", `{"conversation":null}`},
-		{"list", `{"conversation":` + listIntent + `,"pop":true}`},
-		{"list", `{"conversation":` + listIntent + `,"push":{"ui":"home"}}`},
-		{"list", `{"conversation":` + listIntent + `,"open_url":"https://example.com/"}`},
 	} {
 		body := fmt.Sprintf(`{"context":{"conversation_presentations":["page"]},"action":"navigate","state":%q}`, test.result)
 		if status, result := call(t, mux, "POST", path+test.ui, manager.cfg.Token, body); status != 502 || result["conversation"] != nil {
 			t.Fatalf("%s: unsafe result %s returned %d %v", test.ui, test.result, status, result)
+		}
+	}
+	for _, mixed := range mixedConversationResults() {
+		for _, context := range []string{`{}`, `{"conversation_presentations":["page"]}`} {
+			body := fmt.Sprintf(`{"context":%s,"action":"navigate","state":%q}`, context, mixed)
+			if status, result := call(t, mux, "POST", path+"list", manager.cfg.Token, body); status != 502 || result["conversation"] != nil {
+				t.Fatalf("HTTP: %s returned %d %v", mixed, status, result)
+			}
 		}
 	}
 }
@@ -93,7 +106,7 @@ func TestConversationStream(t *testing.T) {
 				t.Fatalf("%s %s: %s, %v", layout, requestID, frame, err)
 			}
 			var expected *wire.ConversationIntent
-			if layout == "sheet" {
+			if layout == "sheet" && requestID == "press" {
 				_ = json.Unmarshal([]byte(listIntent), &expected)
 			}
 			if !reflect.DeepEqual(reply.Receipt.Result.Conversation, expected) {
@@ -101,15 +114,46 @@ func TestConversationStream(t *testing.T) {
 			}
 		}
 		if layout == "sheet" {
-			installed.Manifest = installed.Full.Without([]string{"prompts/review-list"})
+			replacement := *installed.Manifest
+			installed.Manifest = &replacement
 			event = pageEvent(t, pageTree(manager, tree.Session()), "no-ui", randomHex(8))
 			frame, err := pageCall(t, manager, pageWho, event)
+			if err != nil || !bytes.Contains(frame, []byte(`"status":"ambiguous"`)) || bytes.Contains(frame, []byte(`"result":`)) {
+				t.Fatalf("stale page borrowed a new declaration: %s, %v", frame, err)
+			}
+			installed.Manifest = installed.Full.Without([]string{"prompts/review-list"})
+			event = pageEvent(t, pageTree(manager, tree.Session()), "no-ui", randomHex(8))
+			frame, err = pageCall(t, manager, pageWho, event)
 			if err != nil || !bytes.Contains(frame, []byte(`"status":"ambiguous"`)) || bytes.Contains(frame, []byte(`"result":`)) {
 				t.Fatalf("disabled prompt reached the client: %s, %v", frame, err)
 			}
 		}
 	}
-	if pageStats(t, process)["writes"] != 3 {
+	if pageStats(t, process)["writes"] != 4 {
 		t.Fatal("receipt replay repeated an action")
+	}
+}
+
+func TestConversationStreamRejectsMixedNavigationBeforeNegotiation(t *testing.T) {
+	manager, process, _ := pageProcessManager(t)
+	installed := manager.extensions.reg.Get("example-page")
+	installed.Manifest.Contributes["prompts"] = json.RawMessage(listPrompts)
+	installed.Manifest.ConversationScopes = listScopes("home")
+	for _, layout := range []string{"future", "page"} {
+		tree := pageOpenTest(t, manager, pageWho, layout)
+		for _, mixed := range mixedConversationResults() {
+			pageFixture(t, manager, "result", json.RawMessage(mixed))
+			event := pageEvent(t, pageTree(manager, tree.Session()), "no-ui", randomHex(8))
+			for _, requestID := range []string{"press", "retry"} {
+				event.RequestID = requestID
+				frame, err := pageCall(t, manager, pageWho, event)
+				if err != nil || !bytes.Contains(frame, []byte(`"status":"ambiguous"`)) || bytes.Contains(frame, []byte(`"result":`)) {
+					t.Fatalf("stream: %s returned %s, %v", mixed, frame, err)
+				}
+			}
+		}
+	}
+	if pageStats(t, process)["writes"] != 2*len(mixedConversationResults()) {
+		t.Fatal("mixed navigation replay repeated callback")
 	}
 }

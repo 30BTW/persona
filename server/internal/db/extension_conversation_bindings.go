@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/extension"
 )
 
 var ErrExtensionBindingConflict = errors.New("extension conversation binding changed or unavailable")
@@ -31,6 +32,27 @@ type ExtensionConversationBinding struct {
 
 const extensionBindingInstallation = `owner_scope=$1 AND manager_scope=$2 AND installation_scope=$3 AND extension_id=$4`
 const extensionBindingObject = extensionBindingInstallation + ` AND scope_kind=$5 AND object_ref=$6`
+
+func (store *DB) ActiveExtensionBinding(ctx context.Context, root assistantwire.SessionRef, manager string, installed extension.Record) (*ExtensionConversationBinding, error) {
+	row := &ExtensionConversationBinding{Conversation: root}
+	err := store.pool.QueryRow(ctx, `SELECT binding.owner_scope, binding.manager_scope, binding.installation_scope,
+		binding.extension_id, binding.scope_kind, binding.object_ref, binding.revision, binding.status
+		FROM extension_conversation_bindings binding
+		JOIN logical_conversations root ON root.machine_id=binding.machine_ref AND root.session_id=binding.logical_conversation_id
+		JOIN plugins plugin ON plugin.id=$4 AND COALESCE(NULLIF(plugin.public_id,''),plugin.id)=binding.extension_id
+		LEFT JOIN settings archive ON archive.key=$9
+		WHERE binding.machine_ref=$1 AND binding.logical_conversation_id=$2 AND binding.manager_scope=$3
+		AND binding.status='active' AND binding.installation_scope=$5 AND binding.extension_id=$6
+		AND plugin.enabled AND plugin.updated_at=$7 AND plugin.version=$8 AND plugin.installed_at=$10
+		AND root.deleted_at IS NULL AND NOT coalesce(archive.value->root.session_id <> 'null'::jsonb, false)`,
+		root.MachineID, root.SessionID, manager, installed.StorageKey(), ExtensionInstallationScope(installed.StorageKey(), installed.InstalledAt),
+		installed.ID, installed.UpdatedAt, installed.Version, conversationArchivedKey, installed.InstalledAt).
+		Scan(&row.OwnerScope, &row.ManagerScope, &row.InstallationScope, &row.ExtensionID, &row.ScopeKind, &row.ObjectRef, &row.Revision, &row.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return row, err
+}
 
 // ExtensionConversationBinding reads the object and its logical root in one snapshot. History never supplies a target.
 func (store *DB) ExtensionConversationBinding(ctx context.Context, key ExtensionConversationKey) (*ExtensionConversationBinding, error) {
@@ -94,7 +116,7 @@ func (store *DB) InvalidateExtensionConversation(ctx context.Context, key Extens
 }
 
 func (store *DB) InvalidateExtensionInstallation(ctx context.Context, installation ExtensionInstallation) error {
-	_, err := store.pool.Exec(ctx, `UPDATE extension_conversation_bindings SET status='invalidated', revision=DEFAULT, updated_at=now()
+	_, err := store.pool.Exec(ctx, `UPDATE extension_conversation_bindings SET status='invalidated', installation_revoked=true, revision=DEFAULT, updated_at=now()
 		WHERE `+extensionBindingInstallation+` AND status='active'`, installation.OwnerScope, installation.ManagerScope,
 		installation.InstallationScope, installation.ExtensionID)
 	return err

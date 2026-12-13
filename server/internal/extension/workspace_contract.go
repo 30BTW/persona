@@ -104,16 +104,35 @@ func (installed *Extension) ParseConversationIntent(origin wire.WorkspaceUIID, r
 	if err := decodeWorkspace("ConversationIntent", raw, &intent); err != nil {
 		return wire.ConversationIntent{}, err
 	}
-	for _, declaration := range installed.Manifest.ConversationScopes {
-		if declaration.ID == intent.Scope {
-			scope, err := installed.Manifest.conversationScope(declaration)
-			if err != nil {
-				return wire.ConversationIntent{}, err
+	scope, err := installed.WorkspaceScope(intent.Scope)
+	if err != nil {
+		return wire.ConversationIntent{}, err
+	}
+	return scope.checkIntent(origin, intent)
+}
+
+func (installed *Extension) WorkspaceScope(id wire.ConversationScopeID) (ConversationScope, error) {
+	if installed.workspaceAvailable() {
+		for _, declaration := range installed.Manifest.ConversationScopes {
+			if declaration.ID == id {
+				return installed.Manifest.conversationScope(declaration)
 			}
-			return scope.checkIntent(origin, intent)
 		}
 	}
-	return wire.ConversationIntent{}, errors.New("workspace: undeclared conversation scope")
+	return ConversationScope{}, errors.New("workspace: undeclared conversation scope")
+}
+
+func ParseWorkspaceArguments(raw []byte, allowed ...string) (map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if len(raw) > wire.WorkspaceEnvelopeMost || strictJSON(raw) != nil || json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil, errors.New("workspace: invalid arguments")
+	}
+	for field := range fields {
+		if !slices.Contains(allowed, field) {
+			return nil, errors.New("workspace: unsupported argument")
+		}
+	}
+	return fields, nil
 }
 
 func (scope ConversationScope) ParseIntent(origin wire.WorkspaceUIID, raw []byte) (wire.ConversationIntent, error) {

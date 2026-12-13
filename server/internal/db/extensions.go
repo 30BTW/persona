@@ -266,7 +266,7 @@ func deleteExtension(ctx context.Context, tx pgx.Tx, key string, expected *exten
 }
 
 func revokeExtensionBindings(ctx context.Context, executor extensionExecutor, key string, installed time.Time) error {
-	_, err := executor.Exec(ctx, `UPDATE extension_conversation_bindings SET status='invalidated', revision=DEFAULT, updated_at=now()
+	_, err := executor.Exec(ctx, `UPDATE extension_conversation_bindings SET status='invalidated', installation_revoked=true, revision=DEFAULT, updated_at=now()
 		WHERE installation_scope=$1 AND status='active'`, ExtensionInstallationScope(key, installed))
 	return err
 }

@@ -263,3 +263,46 @@ func TestWorkspaceRevocationBeforeDispatch(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceFirstTurnAfterReenable(t *testing.T) {
+	manager, ctx, target, store := workspaceTurnFixture(t)
+	if _, _, err := manager.SendWorkspaceFirstTurn(ctx, target, firstWorkspaceOp, "First"); err != nil {
+		t.Fatal(err)
+	}
+	_, first, revision, err := manager.ResolveWorkspaceConversation(ctx, target)
+	if err != nil || first == nil {
+		t.Fatalf("first: %v, %v", first, err)
+	}
+	record := target.installed.Record
+	setEnabled := func(enabled bool) {
+		t.Helper()
+		record.Enabled, record.UpdatedAt = enabled, record.UpdatedAt.Add(time.Second)
+		if err := store.PutExtension(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+		manager.extensions.reg.GetExact(record.ID).Record.UpdatedAt = record.UpdatedAt
+		target.installed = manager.extensions.reg.SnapshotExact(record.ID)
+	}
+	setEnabled(false)
+	if _, _, err := manager.SendWorkspaceFirstTurn(ctx, target, otherWorkspaceOp, "Again"); !errors.Is(err, db.ErrExtensionBindingConflict) {
+		t.Fatalf("disabled: %v", err)
+	}
+	setEnabled(true)
+	if _, _, err := manager.SendWorkspaceFirstTurn(ctx, target, otherWorkspaceOp, "Again"); err != nil {
+		t.Fatal(err)
+	}
+	status, next, current, err := manager.ResolveWorkspaceConversation(ctx, target)
+	if err != nil || status != boundthread.StatusActive() || next == nil || *next == *first || current <= revision {
+		t.Fatalf("after re-enable: %v, %v, %d, %v", status, next, current, err)
+	}
+	if err := store.PutSetting(ctx, "assistant.archived", map[string]time.Time{next.SessionID: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	const thirdOp = "07156a76-321a-46a6-87ac-d85d25f67022"
+	if _, _, err := manager.SendWorkspaceFirstTurn(ctx, target, thirdOp, "Replace"); !errors.Is(err, db.ErrExtensionBindingConflict) {
+		t.Fatalf("silently replaced archive: %v", err)
+	}
+	if _, _, err := manager.ReplaceWorkspaceConversation(ctx, target, current, thirdOp, "Replace"); err != nil {
+		t.Fatalf("explicit replacement: %v", err)
+	}
+}

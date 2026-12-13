@@ -53,14 +53,14 @@ func (store *DB) EnqueueExtensionTurn(ctx context.Context, turn AssistantTurn, s
 			}
 		} else {
 			key := scope.Key
-			var status string
-			err := tx.QueryRow(ctx, `SELECT status FROM extension_conversation_bindings WHERE `+extensionBindingObject+`
+			var objectDeleted bool
+			err := tx.QueryRow(ctx, `SELECT status='invalidated' AND NOT installation_revoked FROM extension_conversation_bindings WHERE `+extensionBindingObject+`
 				ORDER BY revision DESC LIMIT 1 FOR SHARE`, key.OwnerScope, key.ManagerScope, key.InstallationScope,
-				key.ExtensionID, key.ScopeKind, key.ObjectRef).Scan(&status)
+				key.ExtensionID, key.ScopeKind, key.ObjectRef).Scan(&objectDeleted)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			if status == "invalidated" {
+			if objectDeleted {
 				return ErrExtensionBindingConflict
 			}
 		}

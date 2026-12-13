@@ -459,6 +459,7 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		if result, handled, err := h.pageLegacy(ctx, p, hp, item, slot, params, in); handled {
 			return result, err
 		}
+		origin := p.Manifest
 		method := "ui.render"
 		if in.Action != "" {
 			method = "ui.action"
@@ -524,7 +525,7 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 			res.View = &v
 			return res, nil
 		}
-		res, err = h.decodeUIActionResult(id, item.ID, out)
+		res, _, err = h.decodeUIActionResult(origin, params, out)
 		if err != nil {
 			return extension.ActionResult{}, err
 		}
@@ -547,9 +548,6 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		}
 		if params.UIVersion < 3 {
 			res.Push, res.Pop = nil, false // an older app knows neither: it draws the view it got, or draws again
-		}
-		if len(params.ConversationPresentations) == 0 {
-			res.Conversation = nil
 		}
 		if err := checkOpenURL(id, p.Manifest, item, in.Context.Item, res.OpenURL); err != nil {
 			return extension.ActionResult{}, err
