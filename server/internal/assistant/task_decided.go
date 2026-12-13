@@ -77,13 +77,13 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 		})
 	}
 	// The decision it answers: a recurring check's goes to the supervisor, not the Agent (checkDecided), and the reply
-	// says so, so neither conversation takes the choice for one the Agent has. An open personal verification (user_check)
-	// has no multi-option decision ask; when the owner explicitly passes it in chat, settle it through acceptTry.
+	// says so, so neither conversation takes the choice for one the Agent has. An open personal verification (user_check),
+	// or a closed task's round still waiting for the owner, has no multi-option decision ask: an explicit pass settles it.
 	asked, ok := s.askCopy(t.ID)
 	if ok && asked.OutsideID != "" {
 		return "", fmt.Errorf("task %s is an outside decision: only its owner's Needs-you answer may settle it, not task_decided", t.ID)
 	}
-	if t.DoneAt == nil && t.Supervision.state(t) == reviewUserCheck {
+	if t.DoneAt == nil && t.Supervision.state(t) == reviewUserCheck || ok && t.DoneAt != nil && !decideAsk(&asked) && asked.AcceptedAt.IsZero() {
 		return s.toolTaskDecidedUserCheck(ctx, machine, self, t.ID, a.Option, a.Said)
 	}
 	if ok && asked.Check == "" && terminationWords(a.Option) && terminationWords(a.Said) &&
@@ -128,20 +128,21 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 	return fmt.Sprintf("Recorded: the owner chose %q for task %s's decision, and it went to the task's agent as their answer on the card would.", a.Option, t.ID), nil
 }
 
-// toolTaskDecidedUserCheck settles an open personal verification (user_check) when the owner verbally passes it in a
-// conversation. Only an explicit approval word (passWords, such as "Pass" or "通过") settles the round; change requests
-// or non-pass options are refused so the supervisor routes them to rework or agent_send instead.
+// toolTaskDecidedUserCheck settles an open user_check or a closed task's still-waiting verify/conclusion round when
+// verbally passed (passWords); other options are refused so the supervisor routes them to rework or agent_send.
 func (s *Service) toolTaskDecidedUserCheck(ctx context.Context, machine, self, id, option, said string) (string, error) {
 	if !passWords.MatchString(option) {
 		return "", fmt.Errorf("task %s is awaiting the owner's verification (user_check), not a multi-option decision: pass option \"Pass\" with the owner's approval words in said to pass and close it, or use task_review(verdict=%q) if they requested changes", id, reviewRework)
 	}
+	policy := s.settings(ctx).OrchestrationPolicy
 	s.reviewDismissals.actions.acquire(id)
 	defer s.reviewDismissals.actions.release(id)
 	t, ok := s.todoNow(id)
 	asked, askOK := s.askCopy(id)
-	if !ok || t.DoneAt != nil || t.Supervision.state(t) != reviewUserCheck ||
-		!askOK || decideAsk(&asked) || asked.Conclusion || asked.AskedAt.IsZero() || !asked.AcceptedAt.IsZero() ||
-		acceptAskEnded(&asked, t) || acceptAskStale(&asked, t) {
+	closed := ok && t.DoneAt != nil // its review or the auto-judge closed it; the round may still wait (acceptAskEndedForPolicy)
+	if !ok || !closed && t.Supervision.state(t) != reviewUserCheck ||
+		!askOK || decideAsk(&asked) || asked.Conclusion && !closed || asked.AskedAt.IsZero() || !asked.AcceptedAt.IsZero() ||
+		acceptAskEndedForPolicy(&asked, t, policy) || acceptAskStale(&asked, t) {
 		return "", fmt.Errorf("task %s has no personal verification waiting for the owner (answered, re-asked or closed meanwhile): nothing recorded", id)
 	}
 	result, err := s.acceptTryAsDismissalLocked(ctx, id, "", asked.AskedAt, false)

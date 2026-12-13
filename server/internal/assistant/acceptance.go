@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/acceptexpiry"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -325,19 +326,13 @@ func (s *Service) acceptAskLocked(id string) (*acceptAsk, error) {
 	return b.asks[id], nil
 }
 
-// acceptAskEnded says the todo a "Please verify" card waits on has ended without the hub's auto-judge: the owner closed it in
-// the todos themselves (DoneBy "") or a review did (DoneByReview). Such a card can never be passed, so it is neither
-// reminded nor counted. An auto-closed task (DoneByAuto) is the normal state: the judge finished it, but the owner
-// still has to pass the card, and so is a supervised task its review accepted (#1226: the review's conclusion is that
-// card, with the verdict on top). A conclusion is told after its review closed the task, so that does not end it; a
-// decision ends once the task is closed or no longer waits for the user (the supervisor reviewed it again). An ask its
-// supervisor passed ends once that acceptance no longer stands (the task was cancelled or reopened since): its card,
-// still to go out (acceptCardDue), would tell a result that is not one any more (#9253).
-func acceptAskEnded(a *acceptAsk, t Todo) bool {
-	if a.OutsideID != "" {
-		// An outside request has no supervisor whose review state could end it.
-		// Its own answer or withdrawal marks AcceptedAt; closing its backing row
-		// ends it too.
+// acceptAskEnded reports whether a's round ended; acceptAskEndedForPolicy also retires closed tasks' rounds past
+// acceptexpiry.Window under autonomous orchestration. Auto-closed and review-accepted (#1226) tasks stay waiting
+// otherwise; decisions end on close/non-needs_user; supervisor-passed asks end if acceptance fell (#9253).
+func acceptAskEnded(a *acceptAsk, t Todo) bool { return acceptAskEndedForPolicy(a, t, "") }
+
+func acceptAskEndedForPolicy(a *acceptAsk, t Todo, policy string) bool {
+	if a.OutsideID != "" || t.DoneAt != nil && acceptexpiry.Retired(policy, a.AskedAt, *t.DoneAt, time.Now()) {
 		return t.DoneAt != nil
 	}
 	if a.BySupervisor && t.Supervision.state(t) != reviewAccepted {

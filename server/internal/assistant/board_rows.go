@@ -185,10 +185,11 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 		}
 	}
 	b.mu.Unlock()
+	policy := s.settings(ctx).OrchestrationPolicy
 	var out []awaitingAccept
 	for id, a := range asks {
 		t, ok := s.todoNow(id)
-		if !ok || !acceptRoundWaits(&a, t, includeReturned) && !(answerBlocked(&a) && t.DoneAt == nil && !acceptAskStale(&a, t)) {
+		if !ok || !acceptRoundWaits(&a, t, includeReturned, policy) && !(answerBlocked(&a) && t.DoneAt == nil && !acceptAskStale(&a, t)) {
 			continue
 		}
 		var review *TaskReview
@@ -207,8 +208,8 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 }
 
 // acceptRoundWaits applies the same lifecycle rules to current lists and historical brief actions.
-func acceptRoundWaits(a *acceptAsk, t Todo, includeReturned bool) bool {
-	return !acceptAskEnded(a, t) && !acceptAskStale(a, t) &&
+func acceptRoundWaits(a *acceptAsk, t Todo, includeReturned bool, policy string) bool {
+	return !acceptAskEndedForPolicy(a, t, policy) && !acceptAskStale(a, t) &&
 		(includeReturned || a.RecheckAt.IsZero() && !ownerDecisionReturned(t.Supervision))
 }
 

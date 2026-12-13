@@ -97,6 +97,8 @@ go server/internal/assistant/a2ahop core
 go server/internal/assistant/acceptgap core
 go server/internal/assistant/activityread core
 go server/internal/assistant/admissionapi core
+go server/internal/assistant/acceptexpiry core
+go server/internal/assistant/acceptexpiry/integration core
 go server/internal/assistant/admissionline core
 go server/internal/assistant/admissionline/integration core
 go server/internal/assistant/agentdays core

@@ -549,7 +549,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 	}
 	if verdict == reviewAccepted && a.Outcome != outcomeCannot && !withdraw && !a.UserCheck {
-		if err := s.acceptOpenDecisionError(t); err != nil {
+		if err := s.acceptOpenDecisionError(ctx, t); err != nil {
 			return "", err
 		}
 	}

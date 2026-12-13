@@ -149,7 +149,7 @@ func (s *Service) retryAcceptance(now time.Time) {
 	}
 	slices.Sort(due)
 	st, stErr := s.chat().Status(ctx)
-	quiet := s.quietModeOn(ctx)
+	quiet, policy := s.quietModeOn(ctx), s.settings(ctx).OrchestrationPolicy
 	quietHolds := func(a *acceptAsk) bool { return quiet && !decideAsk(a) } // as quietHoldsAsk, read once for the sweep
 	for _, id := range due {
 		t, ok := s.todoNow(id)
@@ -168,9 +168,8 @@ func (s *Service) retryAcceptance(now time.Time) {
 			b.mu.Unlock()
 			continue
 		}
-		if !ok || acceptAskEnded(a, t) || acceptAskStale(a, t) {
-			// The todo is gone, it ended without the hub's auto-judge, or the ask is from before its latest reopen: it
-			// can never be passed, so its card is not posted and the ask is dropped (as remindAcceptance does).
+		if !ok || acceptAskEndedForPolicy(a, t, policy) || acceptAskStale(a, t) {
+			// Gone, ended, or stale: drop without posting (as remindAcceptance does).
 			delete(b.asks, id)
 			s.saveAcceptLocked(ctx)
 			b.mu.Unlock()
@@ -283,6 +282,7 @@ func (s *Service) remindAcceptance(now time.Time) {
 		s.logf("acceptance reminders: low-distraction mode, %d left to the briefing without a card", len(due))
 		return
 	}
+	policy := s.settings(ctx).OrchestrationPolicy
 	slices.Sort(due)
 	for _, id := range due {
 		t, ok := s.todoNow(id)
@@ -296,9 +296,8 @@ func (s *Service) remindAcceptance(now time.Time) {
 			b.mu.Unlock()
 			continue
 		}
-		if !ok || acceptAskEnded(a, t) || acceptAskStale(a, t) {
-			// The todo is gone, it ended without the hub's auto-judge (the owner closed it or a review did), or the
-			// card is from before its latest reopen: it can never be passed, so stop asking and drop it.
+		if !ok || acceptAskEndedForPolicy(a, t, policy) || acceptAskStale(a, t) {
+			// Gone, ended, or stale: stop asking and drop it.
 			delete(b.asks, id)
 			s.saveAcceptLocked(ctx)
 			b.mu.Unlock()
@@ -378,6 +377,7 @@ func (s *Service) snapshotUnaccepted(ctx context.Context, loc *time.Location) ([
 		}
 	}
 	b.mu.Unlock()
+	policy := s.settings(ctx).OrchestrationPolicy
 	sort.Slice(list, func(i, j int) bool { return list[i].a.AskedAt.Before(list[j].a.AskedAt) })
 	var out []prompts.SnapshotAccept
 	var ended []ask
@@ -393,7 +393,7 @@ func (s *Service) snapshotUnaccepted(ctx context.Context, loc *time.Location) ([
 		if !x.a.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision) {
 			continue // back with the supervisor: keep the stored facts, but do not present them to the owner again
 		}
-		if acceptAskEnded(&x.a, t) || acceptAskStale(&x.a, t) {
+		if acceptAskEndedForPolicy(&x.a, t, policy) || acceptAskStale(&x.a, t) {
 			ended = append(ended, x) // closed by the owner or a review, or asked before the todo's latest reopen
 			continue
 		}

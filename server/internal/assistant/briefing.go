@@ -210,6 +210,7 @@ func (s *Service) presentBriefAcceptance(ctx context.Context, it FeedItem) FeedI
 	if json.Unmarshal(it.Body, &body) != nil || json.Unmarshal(body["accept"], &rows) != nil {
 		return it
 	}
+	policy := s.settings(ctx).OrchestrationPolicy
 	changed := false
 	for i, raw := range rows {
 		var row struct {
@@ -228,7 +229,7 @@ func (s *Service) presentBriefAcceptance(ctx context.Context, it FeedItem) FeedI
 			if err != nil {
 				continue
 			}
-			if found && (ownerPassPending(&a, todo) || a.AcceptedAt.IsZero() && acceptRoundWaits(&a, todo, false)) {
+			if found && (ownerPassPending(&a, todo) || a.AcceptedAt.IsZero() && acceptRoundWaits(&a, todo, false, policy)) {
 				continue
 			}
 		}
