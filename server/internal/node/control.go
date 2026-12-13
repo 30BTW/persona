@@ -889,8 +889,14 @@ func (n *Node) workspaceFor(ctx context.Context, launch host.Launcher, cwd strin
 		if _, ok := launch.(*herdrHost); ok {
 			detail = herdrMissingDetail(err, startErr)
 		}
-		return "", refusal(engineMissing, i18n.T(i18n.From(ctx), "rpc-errors.engine_"+reason, i18n.Args{"engine": name}),
-			map[string]any{"detail": detail, "engine": kind, "reason": reason})
+		data := map[string]any{"detail": detail, "engine": kind, "reason": reason}
+		key, args := "rpc-errors.engine_"+reason, i18n.Args{"engine": name}
+		// The other engines this computer has, and where to switch to one (#31300): a computer never set keeps herdr.
+		if others := n.otherAvailableEngines(kind); len(others) > 0 {
+			data["available"] = others
+			key, args["available"] = key+"_switch", engineNamesText(i18n.From(ctx), others)
+		}
+		return "", refusal(engineMissing, i18n.T(i18n.From(ctx), key, args), data)
 	}
 	base := filepath.Base(cwd)
 	for _, w := range wss {
@@ -899,6 +905,27 @@ func (n *Node) workspaceFor(ctx context.Context, launch host.Launcher, cwd strin
 		}
 	}
 	return "", nil
+}
+
+// otherAvailableEngines are the engines this computer was found to have, as last told to the hub (node.info, then
+// engines.changed), other than missing: what an engine_missing refusal offers to switch to. Nothing is probed here.
+func (n *Node) otherAvailableEngines(missing string) []string {
+	var others []string
+	for _, id := range proto.AvailableEngineHosts(n.engRep.found()) {
+		if id != missing {
+			others = append(others, id)
+		}
+	}
+	return others
+}
+
+// engineNamesText is the engines' names as the app shows them, listed in l.
+func engineNamesText(l i18n.Lang, ids []string) string {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, cmp.Or(proto.EngineNames[id], id))
+	}
+	return strings.Join(names, i18n.T(l, "rpc-errors.engine_list_separator"))
 }
 
 func (n *Node) sessionFor(id string, a host.Agent) *proto.Session {

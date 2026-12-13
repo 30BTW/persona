@@ -39,6 +39,13 @@ func (r *engineReport) said(list []proto.Engine) []proto.Engine {
 	return list
 }
 
+// found is the engines as last told to the hub (nil before node.info).
+func (r *engineReport) found() []proto.Engine {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.list)
+}
+
 // replace updates rows by id and returns the engines when that changed them; nil when it did not,
 // or before node.info said any (the hub has none to update then).
 func (r *engineReport) replace(rows ...proto.Engine) []proto.Engine {
