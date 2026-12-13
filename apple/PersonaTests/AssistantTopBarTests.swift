@@ -81,9 +81,40 @@ struct AssistantTopBarTests {
         for state in AgentState.allCases where state != .working {
             #expect(!AssistantTopBar.showsWorkingSubtitle(state: state, connection: .online))
         }
-        for phase in [ConnectionStatus.Phase.waitingForNetwork, .connecting, .updating, .rejected] {
+        for phase in [ConnectionStatus.Phase.waitingForNetwork, .connecting, .updating, .rejected, .appTooOld, .hubTooOld] {
             #expect(!AssistantTopBar.showsWorkingSubtitle(state: .working, connection: phase))
         }
+    }
+
+    @MainActor @Test func personaStateIsOfflineWhenConnectionIsIncompatible() throws {
+        let working = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s-work","status":"working","state":"working","assistant":true,"background_working":true}"#.utf8))
+        let model = AppModel(readHubRegistry: { .registry(HubRegistry()) })
+        let live = LiveConnection()
+        model.connection.lives = { [live] }
+        model.applySessions([MachineRef(group: "", id: "box"): [working]])
+
+        #expect(model.connection.shown == .online)
+        #expect(model.personaState(nil, machineID: "box") == .idle)
+        #expect(model.personaState(working.key, machineID: "box") == .working)
+
+        live.reportHTTPIncompatibility(.appTooOld, message: "Update app")
+        model.connection.update()
+        #expect(model.connection.shown == .appTooOld)
+        #expect(model.personaState(nil, machineID: "box") == .offline)
+        #expect(model.personaState(working.key, machineID: "box") == .offline)
+
+        live.reportHTTPIncompatibility(.hubTooOld, message: "Update hub")
+        model.connection.update()
+        #expect(model.connection.shown == .hubTooOld)
+        #expect(model.personaState(nil, machineID: "box") == .offline)
+        #expect(model.personaState(working.key, machineID: "box") == .offline)
+
+        live.disconnect()
+        model.connection.update()
+        #expect(model.connection.shown == .online)
+        #expect(model.personaState(nil, machineID: "box") == .idle)
+        #expect(model.personaState(working.key, machineID: "box") == .working)
     }
 
     @Test func sessionActionsKeepStableIdentifiersAndFollowAvailability() {

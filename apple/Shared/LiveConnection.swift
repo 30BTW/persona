@@ -820,9 +820,7 @@ final class LiveConnection {
 
     /// Classifies a 6-field WS admission rejection hello (no `hub_id`, no `features`, incompatible protocol/build).
     private func diagnosticRejectionCompat(for hello: HubHello) -> HubCompat? {
-        guard hello.hubID == nil, hello.features.isEmpty else { return nil }
-        let compat = HubCompat.of(hello, appBuild: appBuild, clientProtocol: clientProtocol, minHubProtocol: minHubProtocol)
-        return compat == .ok ? nil : compat
+        HubCompat.diagnosticRejection(for: hello, appBuild: appBuild, clientProtocol: clientProtocol, minHubProtocol: minHubProtocol)
     }
 
     /// The network path changed (Wi-Fi to cellular): a socket on the old interface goes quiet without failing. Ping
@@ -1126,7 +1124,7 @@ final class LiveConnection {
             recordIncompatibility(admissionError.compat, message: admissionError.message)
             return
         }
-        if case .hello(let hello)? = event, let rejection = diagnosticRejectionCompat(for: hello) {
+        if case .hello(let hello)? = event, meta.eventStream == nil, let rejection = diagnosticRejectionCompat(for: hello) {
             // 6-field diagnostic hello before admission error + close 1008: record and wait for the error/close frames
             // without transitioning to `.connected`, sending `client_hello`, or triggering `onConnected` HTTP storms.
             rejectedHello = hello

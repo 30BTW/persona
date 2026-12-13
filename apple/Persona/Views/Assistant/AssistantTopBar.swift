@@ -1106,8 +1106,11 @@ extension AppModel {
         if let s = UserDefaults.standard.string(forKey: "showPersonaState").flatMap(PersonaState.init(rawValue:)) { return s }
         #endif
         // Updating… is the hub answering again: not Offline.
-        let link = connection.shown
-        if link == .waitingForNetwork || link == .connecting || link == .rejected || machine(hubRef(machineID), inFront: inFront)?.online == false { return .offline }
+        let isLinkOffline: Bool = switch connection.shown {
+        case .waitingForNetwork, .connecting, .rejected, .appTooOld, .hubTooOld: true
+        case .online, .updating: false
+        }
+        if isLinkOffline || machine(hubRef(machineID), inFront: inFront)?.online == false { return .offline }
         guard let key, let session = session(key) else { return .idle }
         if session.state == .needsYou || !interactions(for: key).isEmpty { return .needsYou }
         guard session.state == .working else { return .idle }
