@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { getToken } from "../lib/api";
-import { listReviewShares, type ReviewSnapshotSummary } from "./review-client";
+import type { ReviewSnapshotSummary } from "./review-client";
+import { listReviewShares } from "./review-list";
 
 const POLL_MS = 45_000;
 

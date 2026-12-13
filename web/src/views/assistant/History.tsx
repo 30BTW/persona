@@ -19,7 +19,8 @@ import { markRead, onHubEvent, refreshAssistant, useStore } from "../../lib/stor
 import { manualRead } from "../../lib/manual-read";
 import { isResumed } from "../../lib/reconnect";
 import type { AssistantInfo, Session } from "../../lib/types";
-import { canConvertDirectionToPin, canPinConversation, isConversationPinned } from "../../lib/assistant-conversation-pins";
+import { canConvertDirectionToPin, canPinConversation } from "../../lib/assistant-conversation-pin-actions";
+import { isConversationPinned } from "../../lib/assistant-conversation-pins";
 import { ConversationDeleteConfirmation, conversationRoleItems } from "../ConversationMenuItems";
 import { GroupCount } from "../SidebarSection";
 import { Button, Collapse, copyText, cx, Dialog, IconButton, Loading, Menu, StatePill, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";

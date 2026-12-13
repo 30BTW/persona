@@ -24,7 +24,7 @@ vi.hoisted(() => {
 });
 
 import { initI18n, t } from "../i18n";
-import { resetConversationPinMutations } from "../lib/assistant-conversation-pins";
+import { resetConversationPinMutations } from "../lib/assistant-conversation-pin-actions";
 import { resetDirectionNames } from "../lib/direction-names";
 import { resetManagerChoice } from "../lib/manager-choice";
 import { connect, flushPushes, refresh, reset } from "../lib/store";

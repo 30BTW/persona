@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 // Conversation-row actions load with the sidebar menu or History, not with the first screen.
 import { errorText } from "../lib/api";
-import { endDirectionAndPin, setConversationPinned } from "../lib/assistant-conversation-pins";
+import { endDirectionAndPin, setConversationPinned } from "../lib/assistant-conversation-pin-actions";
 import { conversationPage } from "../lib/conversation-page";
 import { openInNewTabItems } from "../lib/open-in-tab";
 import { href, mainChatHref } from "../lib/router";

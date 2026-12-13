@@ -1,6 +1,6 @@
-import { getToken } from "../lib/api";
-import { BASE } from "../lib/base";
-import { currentLanguage } from "../i18n";
+import { requestReviewAPI } from "./review-list";
+
+export { listReviewShares, ReviewShareError } from "./review-list";
 
 export interface ReviewAssetUpload {
   original_ref: string;
@@ -99,37 +99,6 @@ export interface ReviewInviteSummary {
   created_at: string;
 }
 
-export class ReviewShareError extends Error {
-  constructor(readonly code: string, readonly status = 0) {
-    super(code);
-  }
-}
-
-async function requestReviewAPI<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`${BASE}/api/v1${path}`, {
-    method,
-    cache: "no-store",
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      "Accept-Language": currentLanguage(),
-      Accept: "application/json",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  let data: Record<string, unknown> = {};
-  try {
-    data = (await res.json()) as Record<string, unknown>;
-  } catch {
-    throw new ReviewShareError("invalid_response", res.status);
-  }
-  if (!res.ok) {
-    throw new ReviewShareError(typeof data.code === "string" ? data.code : "request_failed", res.status);
-  }
-  return data as T;
-}
-
 export function createReviewShare(payload: {
   title: string;
   markdown: string;
@@ -143,14 +112,6 @@ export function createReviewShare(payload: {
   assets: ReviewAssetUpload[];
 }): Promise<{ review: ReviewSnapshotSummary; public_url: string }> {
   return requestReviewAPI("/review-shares", "POST", payload);
-}
-
-export function listReviewShares(filter?: { source_machine?: string; source_session?: string }): Promise<{ reviews: ReviewSnapshotSummary[] }> {
-  const q = new URLSearchParams();
-  if (filter?.source_machine) q.set("source_machine", filter.source_machine);
-  if (filter?.source_session) q.set("source_session", filter.source_session);
-  const qs = q.toString();
-  return requestReviewAPI(`/review-shares${qs ? `?${qs}` : ""}`);
 }
 
 export function getReviewShare(id: string): Promise<{

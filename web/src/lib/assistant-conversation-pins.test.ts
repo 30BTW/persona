@@ -4,15 +4,17 @@ import { ApiError, setToken } from "./api";
 import {
   canConvertDirectionToPin,
   canPinConversation,
-  conversationPinIds,
   conversationPinsSupported,
   endDirectionAndPin,
+  resetConversationPinMutations,
+  setConversationPinned,
+} from "./assistant-conversation-pin-actions";
+import {
+  conversationPinIds,
   isConversationPinned,
   matchesDisplayedPinnedConversation,
   parseConversationPins,
-  resetConversationPinMutations,
   resolveSidebarPinnedConversations,
-  setConversationPinned,
 } from "./assistant-conversation-pins";
 import { readAssistantSnapshot, writeAssistantSnapshot } from "./assistant-snapshot";
 import { chooseManager, resetManagerChoice } from "./manager-choice";

@@ -1,7 +1,8 @@
 // Loaded when a sidebar conversation menu opens; the first screen does not carry its delete and arrange controls (#12017).
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { COMPACT_FEATURE, NEW_MAIN_FEATURE } from "../lib/compaction";
-import { canConvertDirectionToPin, canPinConversation, endDirectionAndPin, isConversationPinned, setConversationPinned } from "../lib/assistant-conversation-pins";
+import { canConvertDirectionToPin, canPinConversation, endDirectionAndPin, setConversationPinned } from "../lib/assistant-conversation-pin-actions";
+import { isConversationPinned } from "../lib/assistant-conversation-pins";
 import { groupOf } from "../lib/conversation-group-actions";
 import { groupWriteCurrent, type GroupWriteContext } from "../lib/conversation-groups-scope";
 import type { GroupEditorSource } from "./use-sidebar-groups";
