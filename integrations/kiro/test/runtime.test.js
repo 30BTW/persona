@@ -24,13 +24,13 @@ async function seedSession(storage, cwd, extra = {}, updates = []) {
   return { session_id: 'kiro-native-seeded' }
 }
 
-async function setup(t) {
+async function setup(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'kiro-test-'))
   const storage = join(root, 'state')
   const cwd = join(root, 'workspace')
   await Promise.all([mkdir(storage), mkdir(cwd)])
-  const node = await startFakeNode(t, { strict: true })
-  const env = { ...process.env, KIRO_PERSONA_STATE: storage, KIRO_TEST_STATE: storage }
+  const node = await startFakeNode(t, { strict: true, ...(options.features ? { features: options.features } : {}) })
+  const env = { ...process.env, KIRO_PERSONA_STATE: storage, KIRO_TEST_STATE: storage, ...options.env }
   let runtime
   t.after(async () => {
     await runtime?.stop()
@@ -40,7 +40,7 @@ async function setup(t) {
     await runtime?.stop()
     const previous = node.hellos
     runtime = createKiroRuntime({
-      bin: fixture, socketPath: node.path, env, retryMs: 20, scanMs: 25, idleMs: 140,
+      bin: fixture, socketPath: node.path, env, retryMs: 20, scanMs: 25, idleMs: 140, sessionsDir: storage,
     })
     await runtime.start()
     await until('runtime hello', () => node.hellos > previous && node.peer)
@@ -1286,4 +1286,87 @@ test('a saved text failure after an unsaved image-only turn keeps its native pos
   assert.equal(images[0].client_msg_id, 'image-only-lost')
   assert.ok(items.indexOf(images[0]) < items.indexOf(inputs[1]), 'the image must stay before the saved text turn')
   assert.ok(items.indexOf(inputs[1]) < items.indexOf(inputs[2]), 'the saved text turn must stay before the next turn')
+})
+
+test('each completed turn ends with its own credit notice and a growing session total', async (t) => {
+  const { cwd, call } = await setup(t, { env: { KIRO_TEST_METERING: '1' } })
+  const { session } = await call('session.start', { cwd, prompt: 'first' })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await until('first credit notice', async () =>
+    (await read()).some((item) => item.text === 'Credits: turn 0.50 · session 0.50'))
+  await call('session.send', { session_id, text: 'second' })
+  await until('second credit notice', async () =>
+    (await read()).some((item) => item.text === 'Credits: turn 0.50 · session 1.00'))
+  assert.deepEqual((await read()).map((item) => item.text), [
+    'first', 'echo: first', 'Credits: turn 0.50 · session 0.50',
+    'second', 'echo: second', 'Credits: turn 0.50 · session 1.00',
+  ])
+})
+
+test('credit notices survive a reload once per turn, in the same place and with the same IDs', async (t) => {
+  const { cwd, call, restart } = await setup(t, { env: { KIRO_TEST_METERING: '1' } })
+  const { session } = await call('session.start', { cwd, prompt: 'first' })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await until('first credit notice', async () => (await read()).at(-1)?.text === 'Credits: turn 0.50 · session 0.50')
+  await call('session.send', { session_id, text: 'second' })
+  await until('second credit notice', async () => (await read()).at(-1)?.text === 'Credits: turn 0.50 · session 1.00')
+  const live = await read()
+  await restart()
+  const reloaded = await read()
+  const shape = (items) => items.map(({ id, seq, role, kind, text }) => ({ id, seq, role, kind, text }))
+  assert.deepEqual(shape(reloaded), shape(live))
+  assert.deepEqual(reloaded.filter((item) => item.kind === 'notice').map((item) => item.text), [
+    'Credits: turn 0.50 · session 0.50', 'Credits: turn 0.50 · session 1.00',
+  ])
+})
+
+test('a disconnected turn has no credit notice and later turns keep their place', async (t) => {
+  const { cwd, call, restart } = await setup(t, { env: { KIRO_TEST_METERING: '1' } })
+  const { session } = await call('session.start', { cwd, prompt: 'first' })
+  const session_id = session.session_id
+  const read = async () => (await call('session.items', { session_id })).items
+  await until('first credit notice', async () => (await read()).at(-1)?.text === 'Credits: turn 0.50 · session 0.50')
+  await call('session.send', { session_id, text: 'disconnect', client_msg_id: 'lost-turn' })
+  await until('crash notice', async () => (await read()).at(-1)?.text === '出错了')
+  await call('session.send', { session_id, text: 'recovered' })
+  await until('recovered credit notice', async () => (await read()).at(-1)?.text === 'Credits: turn 0.50 · session 1.00')
+  const live = await read()
+  assert.deepEqual(live.map((item) => item.text), [
+    'first', 'echo: first', 'Credits: turn 0.50 · session 0.50',
+    'disconnect', '出错了',
+    'recovered', 'echo: recovered', 'Credits: turn 0.50 · session 1.00',
+  ])
+  await restart()
+  const reloaded = await read()
+  // A turn Kiro never saved cannot survive a companion restart; its credits never existed.
+  assert.deepEqual(reloaded.map((item) => item.text), [
+    'first', 'echo: first', 'Credits: turn 0.50 · session 0.50',
+    'recovered', 'echo: recovered', 'Credits: turn 0.50 · session 1.00',
+  ])
+  assert.equal(reloaded.filter((item) => item.text.startsWith('Credits:')).length, 2)
+})
+
+test('a completed turn reports Kiro usage windows to the node', async (t) => {
+  const features = ['prefer_running', 'resume_argv', 'handover', 'input', 'session_live', 'keep_sessions', 'usage_windows']
+  const { node, cwd, call } = await setup(t, { env: { KIRO_TEST_METERING: '1' }, features })
+  const { session } = await call('session.start', { cwd, prompt: 'first' })
+  const session_id = session.session_id
+  await until('reply', async () => (await call('session.items', { session_id })).items.at(-1)?.text.startsWith('Credits:'))
+  const report = await until('usage windows', () => node.last('usage.windows'))
+  assert.equal(report.provider, 'kiro')
+  assert.equal(report.name, 'KIRO PRO')
+  assert.equal(report.plan, 'KIRO PRO')
+  assert.equal(report.windows.length, 3)
+  const [monthly, bonus, trial] = report.windows
+  assert.deepEqual(monthly, {
+    label: 'Monthly 1000', window_minutes: 44_640, used_percent: 25, resets_at: '2027-01-01T00:00:00.000Z',
+  })
+  assert.equal(bonus.label, 'Promotional bonus credits f 2000')
+  assert.equal(bonus.window_minutes, 30 * 1_440)
+  assert.equal(bonus.used_percent, 0)
+  assert.equal(trial.label, 'Trial credits 500')
+  assert.equal(trial.window_minutes, 120 * 1_440)
+  assert.ok(!JSON.stringify(report).includes('me@example.com'), 'the command message must never be reported')
 })

@@ -100,6 +100,40 @@ export function isUserText(item) {
   return item.role === 'user' && item.kind === 'text'
 }
 
+// Kiro's own credit line reads "Credits: turn 0.50 · session 1.00".
+export function creditNotice(credit, total) {
+  const session = Number.isFinite(total) ? ` · session ${total.toFixed(2)}` : ''
+  return `Credits: turn ${credit.toFixed(2)}${session}`
+}
+
+// ACP replay carries no credit notices, but the session file records every user turn's
+// metering_usage. Put each turn's notice back after its user text, where a live turn
+// ended it. A saved turn count that does not match the native transcript inserts nothing.
+export function insertCreditNotices(state, turns) {
+  if (!Array.isArray(turns)) return null
+  const users = state.items.flatMap((item, index) => isUserText(item) ? [index] : [])
+  if (turns.length !== users.length) return false
+  const notices = new Map()
+  let total = 0
+  turns.forEach((credit, index) => {
+    if (typeof credit !== 'number' || !Number.isFinite(credit) || credit <= 0) return
+    total += credit
+    notices.set(index + 1 < users.length ? users[index + 1] : state.items.length, creditNotice(credit, total))
+  })
+  if (notices.size === 0) return true
+  const restored = transcript()
+  for (let index = 0; index <= state.items.length; index++) {
+    const text = notices.get(index)
+    if (text) addItem(restored, { role: 'system', kind: 'notice', text })
+    if (index === state.items.length) break
+    const { id, seq, ...item } = state.items[index]
+    addItem(restored, item)
+  }
+  state.items = restored.items
+  state.lastText = restored.lastText
+  return true
+}
+
 export function reconcileReplay(previous, next) {
   if (!previous) return next
   const oldInputs = previous.items.filter(isUserText)

@@ -1,16 +1,21 @@
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
-import { basename, isAbsolute, resolve } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime, interactionId, light, page, RpcError } from '../../runtime-sdk/index.js'
 import { KiroAcp } from './acp.js'
 import { listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
-import { addItem, applyUpdate, flush, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
+import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
+import { usageReport } from './usage.js'
 
 const RUNTIME = 'kiro'
 const LABEL = 'Kiro CLI'
 const CANCEL_TIMEOUT = 15_000
+const USAGE_COMMAND = '_kiro.dev/commands/execute'
+const USAGE_INTERVAL = 60_000
+const USAGE_FRESH = 5 * 60_000
 const now = () => new Date().toISOString()
 const cancelled = { outcome: 'cancelled' }
 const SESSION_VARS = [
@@ -74,10 +79,13 @@ function launcherList(models) {
 
 export function createKiroRuntime({
   bin = 'kiro-cli', env = process.env, socketPath, instance, log = () => {},
-  scanMs = 10_000, idleMs = 60_000, retryMs,
+  scanMs = 10_000, idleMs = 60_000, retryMs, sessionsDir,
 } = {}) {
   const executable = bin.includes('/') || bin.includes('\\') ? resolve(bin) : bin
   const home = stateHome(env)
+  // Kiro owns its transcripts under ~/.kiro; the fixture uses the same layout through sessionsDir.
+  const nativeSessionsDir = sessionsDir ??
+    join(env.USERPROFILE || env.HOME || homedir(), '.kiro', 'sessions', 'cli')
   const saved = identities(home, log)
   const sessions = new Map()
   const nativeSessions = new Map()
@@ -91,18 +99,117 @@ export function createKiroRuntime({
   let stopping
   let stopped = false
   let catalog = [{ id: 'auto', name: 'auto', default: true }]
+  let usageSample
+  let usageFlight
+  let usageAt = 0
 
   const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models }, {
     runtime: RUNTIME, name: LABEL, launcher: RUNTIME,
     launchers: launcherList(catalog),
     modelSwitch: true, socketPath, retryMs, log, instance,
+    onHub: (connected) => {
+      if (!connected || stopped) return
+      if (usageSample && Date.now() - Date.parse(usageSample.sampled_at) < USAGE_FRESH) {
+        sendUsage(usageSample)
+        return
+      }
+      const live = [...sessions.values()].find((s) => s.acp?.writable)
+      if (live) void refreshUsage(live, live.acp)
+    },
   })
+
+  // Kiro reports a turn's credit in `_kiro.dev/metadata` before `session/prompt` resolves.
+  function meteredCredits(metering) {
+    if (!Array.isArray(metering)) return undefined
+    let total = 0
+    let found = false
+    for (const entry of metering) {
+      if (entry?.unit !== 'credit' || typeof entry.value !== 'number' || !Number.isFinite(entry.value)) continue
+      total += entry.value
+      found = true
+    }
+    return found ? total : undefined
+  }
+
+  // The session file keeps one user_turn_metadatas entry per saved turn. A session that was
+  // never written (a fresh one, or one the companion just started) has no earlier credits.
+  async function turnCredits(raw) {
+    let text
+    try {
+      text = await readFile(join(nativeSessionsDir, raw + '.json'), 'utf8')
+    } catch (error) {
+      return error?.code === 'ENOENT' ? [] : undefined
+    }
+    try {
+      const turns = JSON.parse(text)?.session_state?.conversation_metadata?.user_turn_metadatas
+      return Array.isArray(turns) ? turns.map((turn) => meteredCredits(turn?.metering_usage)) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  async function previousCredits(raw) {
+    const turns = await turnCredits(raw)
+    if (!turns) return undefined
+    return turns.reduce((sum, credit) => sum + (credit ?? 0), 0)
+  }
+
+  function onNotify(s, method, params) {
+    if (method !== '_kiro.dev/metadata' || params?.sessionId !== s.raw) return
+    const turn = s.turn
+    if (!turn?.dispatched) return
+    const credit = meteredCredits(params.meteringUsage)
+    if (credit !== undefined) turn.credit = credit
+  }
+
+  function usageCode(error) {
+    return String(error?.rpc?.code ?? error?.code ?? error?.name ?? 'unknown')
+  }
+
+  function sendUsage(report) {
+    try {
+      rt.usageWindows(report)
+      usageSample = report
+    } catch (error) {
+      log(`Kiro usage report failed (usage.windows): ${usageCode(error)}`)
+    }
+  }
+
+  async function queryUsage(s, acp) {
+    if (stopped || !acp?.writable || s.acp !== acp) return
+    const at = Date.now()
+    if (at - usageAt < USAGE_INTERVAL) return
+    usageAt = at
+    let result
+    try {
+      result = await acp.call(USAGE_COMMAND, { sessionId: s.raw, command: { command: 'usage', args: {} } })
+    } catch (error) {
+      log(`Kiro usage query failed (${USAGE_COMMAND}): ${usageCode(error)}`)
+      return
+    }
+    if (stopped) return
+    const report = usageReport(result?.data, new Date())
+    if (report) sendUsage(report)
+  }
+
+  // Usage never starts a worker, never overlaps another read, and never affects the chat.
+  function refreshUsage(s, acp) {
+    if (usageFlight) return usageFlight
+    const flight = queryUsage(s, acp).catch(() => {}).finally(() => {
+      if (usageFlight === flight) usageFlight = undefined
+    })
+    usageFlight = flight
+    return flight
+  }
 
   function worker(cwd, s) {
     const acp = new KiroAcp({
       bin: executable, cwd, env: childEnv(env),
       onUpdate: (params) => {
         if (s.acp === acp && params?.sessionId === s.raw && params.update) onUpdate(s, params.update, params)
+      },
+      onNotify: (method, params) => {
+        if (s.acp === acp) onNotify(s, method, params)
       },
       onPermission: (params) => s.acp === acp ? permission(s, params) : cancelled,
       onExit: () => {
@@ -284,6 +391,9 @@ export function createKiroRuntime({
         }
         adoptModels(s, result.models)
         flush(s.replay)
+        if (insertCreditNotices(s.replay, await turnCredits(s.raw)) === false) {
+          log('Kiro skipped credit notices: the saved turn count does not match the native transcript')
+        }
         const previous = s.content
         const next = reconcileReplay(previous, restoreFailures(s.replay, s.failures))
         if (next !== previous) {
@@ -579,6 +689,10 @@ export function createKiroRuntime({
       if (signal.aborted || !turn.acp.writable || stopped) throw notDelivered()
       // Loading may have restored the ID from a previously failed turn.
       if (seen(s, key)) return release()
+      // Read the session's earlier credits before this turn lands in the file, so the
+      // notice can show the session total without double counting the current turn.
+      turn.creditBefore = await previousCredits(s.raw)
+      if (signal.aborted || !turn.acp.writable || stopped) throw notDelivered()
       if (key) s.seen.add(key)
       if (s.seen.size > 500) s.seen.delete(s.seen.values().next().value)
       const from = s.content.items.length
@@ -633,12 +747,18 @@ export function createKiroRuntime({
         s.failures.push({ userIndex, items: s.content.items.slice(turn.from) })
       }
     }
+    const credit = turn.credit
+    if (stopReason === 'end_turn' && credit > 0) {
+      const total = Number.isFinite(turn.creditBefore) ? turn.creditBefore + credit : undefined
+      addItem(s.content, { role: 'system', kind: 'notice', text: creditNotice(credit, total) })
+    }
     s.turn = undefined
     s.status = stopReason ? 'done' : 'offline'
     s.updated = now()
     rt.streamEnd(s.id)
     publish(s, from)
     scheduleIdle(s)
+    if (turn.acp) void refreshUsage(s, turn.acp)
   }
 
   async function interrupt({ session_id }) {

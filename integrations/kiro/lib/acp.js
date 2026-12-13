@@ -19,7 +19,7 @@ export function launch(bin, args) {
 export const ACP_ARGS = Object.freeze(['acp', '--agent-engine', 'v2'])
 
 export class KiroAcp {
-  constructor({ bin, args = ACP_ARGS, cwd, env, onUpdate, onPermission, onExit }) {
+  constructor({ bin, args = ACP_ARGS, cwd, env, onUpdate, onNotify, onPermission, onExit }) {
     this.processGroup = process.platform !== 'win32'
     const { command, args: commandArgs } = launch(bin, args)
     const child = spawn(command, commandArgs, {
@@ -81,8 +81,10 @@ export class KiroAcp {
       let msg
       try { msg = JSON.parse(line) } catch { return }
       if (this.closed || !msg || typeof msg !== 'object') return
-      if (msg.method === 'session/update' && msg.id == null) onUpdate?.(msg.params)
-      else if (msg.method && msg.id != null) void this.answer(msg, onPermission)
+      if (msg.method && msg.id == null) {
+        if (msg.method === 'session/update') onUpdate?.(msg.params)
+        else onNotify?.(msg.method, msg.params)
+      } else if (msg.method && msg.id != null) void this.answer(msg, onPermission)
       else if (msg.id != null) this.pending.get(msg.id)?.reply(msg)
     })
   }
