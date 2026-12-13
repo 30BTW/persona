@@ -116,6 +116,7 @@ func TestHookPromptWaitsForItsLinesJudgement(t *testing.T) {
 		{"no line", false, false, true},
 	} {
 		s, _, todo := decisionAgentReplyService(t)
+		todosToldNow(t, s) // the setup's to-dos push reads s.devs (fleetOn) on a timer: it goes out before they change
 		s.devs = linesDevs{newFleetDevs()}
 		a, at := askOf(s, todo.ID), time.Now()
 		params, _ := json.Marshal(map[string]any{"session_id": a.SessionID, "event": "UserPromptSubmit", "prompt_source": "user"})

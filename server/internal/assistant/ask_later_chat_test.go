@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -210,8 +209,8 @@ func TestChannelRunIsNotHeldByANoWaitQuestion(t *testing.T) {
 			if got := s.heldBy(context.Background(), "server", "s1") != nil; got != c.held {
 				t.Fatalf("held %v, want %v", got, c.held)
 			}
-			var said []string
-			s.logf = func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
+			logs := &logBuffer{} // under its lock: a run's end publishes on a goroutine of its own, which logs too
+			s.logf = logs.logf
 			s.checkChannelRun(r.ID)
 			s.checkChannelRun(r.ID) // a second tick logs the same card no more
 			if left := len(s.channelRuns("examplechat")); c.held && (left != 1 || len(*sent) != 0) {
@@ -219,7 +218,8 @@ func TestChannelRunIsNotHeldByANoWaitQuestion(t *testing.T) {
 			} else if !c.held && (left != 0 || len(*sent) != 1) {
 				t.Fatalf("the run is held by a card no turn waits on: %d runs left, sent %v", left, *sent)
 			}
-			if n := len(slices.DeleteFunc(said, func(l string) bool { return !strings.Contains(l, "held by card") })); n != map[bool]int{true: 1}[c.held] {
+			said := logs.String()
+			if n := len(slices.DeleteFunc(strings.Split(said, "\n"), func(l string) bool { return !strings.Contains(l, "held by card") })); n != map[bool]int{true: 1}[c.held] {
 				t.Fatalf("%d held-by lines, want one for a held run and none otherwise: %q", n, said)
 			}
 		})

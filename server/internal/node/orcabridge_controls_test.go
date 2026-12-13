@@ -156,8 +156,8 @@ func TestOrcaBridgeRename(t *testing.T) {
 	if len(got) != 1 || got[0]["sessionId"] != orcaChatID || got[0]["name"] != "Parser work" {
 		t.Fatalf("renames %v", got)
 	}
-
-	old, _, _ := orcaBridgeNode(t) // an Orca without the method (the fake's default capabilities)
+	n.runtimeHost.setOrcaBridge(false) // one bridge at a time: the next node's helper sets the Orca polls its cleanup puts back
+	old, _, _ := orcaBridgeNode(t)     // an Orca without the method (the fake's default capabilities)
 	if _, err := nodeCall(t, old, "session.rename", map[string]any{"session_id": orcaChatUUID, "title": "Parser work"}); err == nil {
 		t.Fatal("renamed on an Orca without agentSession.rename")
 	}

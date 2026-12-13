@@ -176,7 +176,9 @@ func TestTaskWorkspaceExistingAdmissionFollowsOverlapAndLifecycle(t *testing.T) 
 		synctest.Test(t, func(t *testing.T) {
 			s, f := workspaceTaskService(t)
 			occupancyWriter(t, s, "/code/app")
+			f.mu.Lock() // the link's token sync lists box's sessions on a goroutine of its own
 			f.sessions["box"] = append(f.sessions["box"], proto.Session{SessionID: "writer", MachineID: "box", Archived: true})
+			f.mu.Unlock()
 			reason, starts := refusal(t, s, f, `{"existing":"/code/app"}`)
 			if starts != 1 {
 				t.Fatalf("an ended owner still blocked the workspace: reason=%q starts=%d", reason, starts)
@@ -206,7 +208,7 @@ func TestTaskWorkspaceQueueDrainsOverlappingWaiters(t *testing.T) {
 	}
 	sessionEnds := func(t *testing.T, s *Service, f *fakeHub, _ Todo) {
 		ended := proto.Session{SessionID: "holder", MachineID: "box", Archived: true}
-		f.sessions["box"] = []proto.Session{ended}
+		f.setSessions("box", ended)
 		s.SessionsChanged(context.Background(), DeviceSessions{MachineID: "box", Sessions: []proto.Session{ended}})
 	}
 	for _, tc := range []struct {

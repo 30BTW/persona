@@ -14,7 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// idleTaskHub holds the device outside fakeHub's mutex, so an idle check can still read the hub's settings.
+// idleTaskHub holds the device outside fakeHub's mutex, so an idle check can still read the hub's settings. Its
+// channels are made with it: the setup's timers (a to-dos push) broadcast while a test goes on.
 type idleTaskHub struct {
 	*fakeHub
 	entered, release         chan struct{}
@@ -34,15 +35,13 @@ func (h *idleTaskHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMes
 }
 
 func (h *idleTaskHub) Broadcast(ctx context.Context, b Broadcast) {
-	if h.recording != nil {
-		var event struct {
-			Type string    `json:"type"`
-			Plan *TaskPlan `json:"plan"`
-		}
-		if json.Unmarshal(b.Message, &event) == nil && event.Type == "task_plan" && event.Plan != nil && event.Plan.Tasks[0].Error != "" {
-			h.recording <- struct{}{}
-			<-h.finishRecords
-		}
+	var event struct {
+		Type string    `json:"type"`
+		Plan *TaskPlan `json:"plan"`
+	}
+	if json.Unmarshal(b.Message, &event) == nil && event.Type == "task_plan" && event.Plan != nil && event.Plan.Tasks[0].Error != "" {
+		h.recording <- struct{}{}
+		<-h.finishRecords
 	}
 	h.fakeHub.Broadcast(ctx, b)
 }
@@ -53,7 +52,7 @@ func idleTaskService(t *testing.T, n int) (*Service, *idleTaskHub, *TaskPlan) {
 	f.ownModels = true
 	f.sessions["box"] = nil
 	s := newStorelessService(t, f)
-	h := &idleTaskHub{fakeHub: f, entered: make(chan struct{}, n), release: make(chan struct{})}
+	h := &idleTaskHub{fakeHub: f, entered: make(chan struct{}, n), release: make(chan struct{}), recording: make(chan struct{}, 1), finishRecords: make(chan struct{})}
 	setHub(s, h)
 	p := &TaskPlan{ID: "plan_idle", Conversation: "conv1", State: planStarted, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	for i := range n {
@@ -69,9 +68,7 @@ func idleTaskService(t *testing.T, n int) (*Service, *idleTaskHub, *TaskPlan) {
 	}
 	t.Cleanup(func() {
 		close(h.release)
-		if h.finishRecords != nil {
-			close(h.finishRecords)
-		}
+		close(h.finishRecords)
 		s.supervise.mu.Lock()
 		if s.supervise.timer != nil {
 			s.supervise.timer.Stop()
@@ -132,12 +129,11 @@ func TestTaskStartIdleIncludesFailureAndRemedyBookkeeping(t *testing.T) {
 		t.Run(fmt.Sprintf("remedy=%v", remedy), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, h, p := idleTaskService(t, 1)
-				h.failStart = errors.New("launcher unavailable")
+				h.setFailStart(errors.New("launcher unavailable"))
 				if remedy {
-					h.failStart = keptRefusal(proto.CodeShellWaiting)
+					h.setFailStart(keptRefusal(proto.CodeShellWaiting))
 					s.superviseTodo(context.Background(), p.Tasks[0].TodoID, "conv1", nil, 0)
 				}
-				h.recording, h.finishRecords = make(chan struct{}, 1), make(chan struct{})
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
