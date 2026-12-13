@@ -186,7 +186,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		// spawnAssistant refuses one whose launcher runs another agent by now.
 		execution := modelExecution{Source: st.ModelSource, Model: st.Model, Effort: st.ModelEffort, UseEffort: st.ModelFingerprint != "", Fingerprint: st.ModelFingerprint, IsMain: st.IsMain, MainCompactWindow: st.MainCompactWindow, ConfigDir: st.ConfigDir, SupervisionInstructions: st.SupervisionInstructions, SupervisionRole: st.SupervisionRole, StyleInstructions: st.StyleInstructions, Origin: st.Origin, OriginKnown: st.OriginKnown, FollowsSetting: st.FollowsSetting, PersistedModel: st.Model != "" && !isGuest}
 		resolved, current, answered := n.assistantModelDecision(ctx, id)
-		execution.IsMain = n.compactStartsMain(id, execution.IsMain, current, answered)
+		execution.IsMain = n.startsAsMain(id, execution.IsMain, current, answered)
 		if current.OriginKnown {
 			execution.Origin, execution.OriginKnown = current.Origin, true
 		}
@@ -312,21 +312,20 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 	return finishExternalStartup(ctx)
 }
 
-// compactStartsMain reports whether a cold compaction starts conversation id as the main conversation: by its stored
-// state, by the manager's word (current), which a state record carried over from another node can lack, or, when the
-// manager gave no decision of its own (no answer, or an empty one such as a refusal's, which has no origin_known), by a
-// write boundary kept for its replacement (launchWritePolicy), which only the main conversation's process leaves.
-// Otherwise the start would leave the main conversation's write boundary out. The manager's word that it is not the
-// main conversation forgets what is kept for it.
-func (n *Node) compactStartsMain(id string, stored bool, current modelExecution, answered bool) bool {
-	if stored || current.IsMain {
-		return true
+// startsAsMain reports whether a start the manager may not decide for (a cold compaction, lost-task recovery) starts
+// conversation id as the main conversation. The manager's own answer (one with origin_known) decides, and its word
+// that the conversation is not the main one forgets what is kept for it. Without one (no answer, or an empty one such
+// as a refusal's), the stored state's mark, or a write boundary kept for its replacement (launchWritePolicy), which
+// only the main conversation's process leaves, in memory or in the record of protected starts
+// (write_boundary_starts.go), says it is: otherwise the start would leave the main conversation's write boundary out.
+func (n *Node) startsAsMain(id string, stored bool, current modelExecution, answered bool) bool {
+	if answered && current.OriginKnown { // the manager's own answer goes first, over a stored mark
+		if !current.IsMain {
+			n.forgetWriteLaunchKept(id)
+		}
+		return current.IsMain
 	}
-	if answered && current.OriginKnown {
-		n.forgetWriteLaunchKept(id)
-		return false
-	}
-	return n.hasWriteLaunchKept(id)
+	return stored || current.IsMain || n.hasWriteLaunchKept(id)
 }
 
 // compactAssistantProc starts an in-place compaction while assistantLife is held.

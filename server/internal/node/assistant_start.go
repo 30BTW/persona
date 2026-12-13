@@ -729,6 +729,9 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		n.mu.Lock()
 		n.procs[id] = p
 		n.mu.Unlock()
+		if !guest { // so a node started afresh still knows a protected main one (write_boundary_starts.go)
+			n.recordWriteBoundaryStart(id, execution.IsMain, execution.Origin == originInbox, writePolicy)
+		}
 	}
 	stderrLogger := n.logger
 	if runner != nil {

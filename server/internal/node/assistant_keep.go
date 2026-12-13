@@ -338,7 +338,8 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 	n.mu.Lock()
 	k.mu.Lock()
 	// Last, so a process that exited while this ran (forget) is in it too.
-	n.writeLaunchKept = mergeWriteLaunchKept(n.writeLaunchKept, k.writeLaunchKept)
+	// The keeper's, from this process's own connections, goes first over what the new Node read from the record.
+	n.writeLaunchKept = mergeWriteLaunchKept(k.writeLaunchKept, n.writeLaunchKept)
 	k.writeLaunchKept = nil
 	k.mu.Unlock()
 	n.adoptedFailures = append(n.adoptedFailures, resume...)

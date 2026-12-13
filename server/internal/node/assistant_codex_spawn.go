@@ -321,6 +321,9 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		n.mu.Lock()
 		n.procs[p.id] = p
 		n.mu.Unlock()
+		if agent == "codex" { // with its thread id, a new thread's too (write_boundary_starts.go)
+			n.recordWriteBoundaryStart(p.id, execution.IsMain, procOrigin == originInbox, writePolicy)
+		}
 	}
 	return p, nil
 }

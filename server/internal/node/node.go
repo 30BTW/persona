@@ -708,6 +708,7 @@ func New(version string) (*Node, error) {
 	// The write boundary last recorded on this computer, until a fetch succeeds (write_boundary_seed.go): a main
 	// conversation started before the manager answers does not start without it.
 	n.seedWriteBoundaryPolicy()
+	n.loadWriteBoundaryStarts() // and the conversations it started protected (write_boundary_starts.go)
 	if n.external, err = loadExternalAdapterRegistry(); err != nil {
 		n.logger.Printf("external adapter: configuration unavailable")
 	}
@@ -1096,17 +1097,31 @@ func (n *Node) recoverAssistantTasksAfterConfig(ctx context.Context, send func(i
 func (n *Node) recoverAssistantSend(ctx context.Context, id, text string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
+	launcher, execution, err := n.recoveryExecution(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = n.assistantSend(ctx, id, "", launcher, text, nil, "", "", execution)
+	return err
+}
+
+// recoveryExecution is how lost-task recovery starts conversation id: the manager's decision, or without one, the
+// stored origin and, whether it is the main conversation, startsAsMain's answer (the stored mark or the boundary kept
+// for it), so a protected main conversation is not recovered without its write boundary.
+func (n *Node) recoveryExecution(ctx context.Context, id string) (string, modelExecution, error) {
 	launcher, execution, answered := n.assistantModelDecision(ctx, id)
 	if !answered || !execution.OriginKnown {
 		st, ok := n.state.get(id)
 		if !ok || !st.OriginKnown {
-			return errors.New("manager origin attestation unavailable; lost tasks kept for retry")
+			return "", modelExecution{}, errors.New("manager origin attestation unavailable; lost tasks kept for retry")
 		}
+		execution.IsMain = n.startsAsMain(id, st.IsMain, execution, answered)
 		execution.Origin, execution.OriginKnown = st.Origin, true
+	} else if !execution.IsMain {
+		n.forgetWriteLaunchKept(id) // the manager's word that it is not the main conversation
 	}
 	execution.OriginDecisionRequired = true
-	_, err := n.assistantSend(ctx, id, "", launcher, text, nil, "", "", execution)
-	return err
+	return launcher, execution, nil
 }
 
 // writeClaudeConfig writes the files the sessions Persona starts load (hooks, MCP, skills; generatedFiles).

@@ -196,10 +196,11 @@ func TestCompactStartsMainWithoutTheStoredMark(t *testing.T) {
 		{"an empty answer, a boundary kept", "kept", false, modelExecution{}, true, true},
 		{"no answer, a boundary kept", "kept", false, modelExecution{}, false, true},
 		{"no answer, nothing kept", "plain", false, modelExecution{}, false, false},
+		{"stored as main, the manager says not main", "plain", true, modelExecution{OriginKnown: true}, true, false},
 		{"the manager says not main", "kept", false, modelExecution{OriginKnown: true}, true, false}, // and forgets it
 		{"no answer after the manager said not main", "kept", false, modelExecution{}, false, false},
 	} {
-		if got := n.compactStartsMain(tc.id, tc.stored, tc.current, tc.answered); got != tc.want {
+		if got := n.startsAsMain(tc.id, tc.stored, tc.current, tc.answered); got != tc.want {
 			t.Errorf("%s: main=%v, want %v", tc.name, got, tc.want)
 		}
 	}

@@ -29,6 +29,15 @@ func (n *Node) adoptSpareFor(cwd, launcher, mode string, options ...modelExecuti
 
 // adoptSpare hands the warm spare process to a new conversation when it fits (same directory and launcher, fresh).
 func (n *Node) adoptSpare(cwd, launcher string, options ...modelExecution) *assistantProc {
+	p := n.adoptSpareProc(cwd, launcher, options...)
+	if p != nil { // now the conversation's: recorded as its start (write_boundary_starts.go)
+		execution := executionOption(options)
+		n.recordWriteBoundaryStart(p.id, execution.IsMain, execution.Origin == originInbox, p.writeLaunchPolicy)
+	}
+	return p
+}
+
+func (n *Node) adoptSpareProc(cwd, launcher string, options ...modelExecution) *assistantProc {
 	writePolicy := n.assistantWriteLaunchPolicy(context.Background(), executionOption(options))
 	n.mu.Lock()
 	p := n.spare

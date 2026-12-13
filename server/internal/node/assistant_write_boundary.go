@@ -400,18 +400,25 @@ func (n *Node) launchWritePolicy(ctx context.Context, id string, execution model
 		return proto.AssistantWriteBoundary{}
 	}
 	policy, known, current := n.assistantWriteLaunchPolicyCurrent(ctx, execution)
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if kept, ok := n.writeLaunchKept[id]; ok && !current && sandboxKeptWhileUnverified(kept, policy) {
-		return kept // a policy that cannot be verified does not drop the OS sandbox the predecessor had
-	}
-	if known {
-		if current {
-			delete(n.writeLaunchKept, id)
+	launch := func() proto.AssistantWriteBoundary {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if kept, ok := n.writeLaunchKept[id]; ok && !current && sandboxKeptWhileUnverified(kept, policy) {
+			return kept // a policy that cannot be verified does not drop the OS sandbox the predecessor had
 		}
-		return policy
-	}
-	return n.writeLaunchKept[id]
+		if known {
+			if _, ok := n.writeLaunchKept[id]; ok && current {
+				if policy.IsZero() {
+					delete(n.writeLaunchKept, id) // the boundary is off
+				} else {
+					n.writeLaunchKept[id] = policy // still the protected main one, kept should this start fail
+				}
+			}
+			return policy
+		}
+		return n.writeLaunchKept[id]
+	}()
+	return launch
 }
 
 // hasWriteLaunchKept reports whether a write boundary is kept for a replacement of conversation id's Claude or Codex process.
@@ -436,11 +443,13 @@ func (n *Node) writePolicyGeneration() int64 {
 	return n.larkWriteGeneration
 }
 
-// forgetWriteLaunchKept drops what is kept for a replacement of conversation id's Claude or Codex process.
+// forgetWriteLaunchKept drops what is kept for a replacement of conversation id's Claude or Codex process, in memory
+// and in the record of protected starts.
 func (n *Node) forgetWriteLaunchKept(id string) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	delete(n.writeLaunchKept, id)
+	n.mu.Unlock()
+	n.noteWriteBoundaryStart(id, proto.AssistantWriteBoundary{})
 }
 
 // unknownPolicyReason is why a protected conversation's write is refused while the node has no policy to go by.

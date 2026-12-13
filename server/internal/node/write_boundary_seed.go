@@ -59,25 +59,9 @@ func readWriteBoundarySeed(dir string) (seed writeBoundarySeed, found, ok bool) 
 	if dir == "" || !filepath.IsAbs(dir) {
 		return seed, false, false
 	}
-	path := writeBoundarySeedPath(dir)
-	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return seed, false, false
-	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > writeBoundarySeedMax {
-		return seed, true, false // a link, a pipe or a device is not a record this node wrote
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // never waits on a pipe put there meanwhile
-	if err != nil {
-		return seed, true, false
-	}
-	defer f.Close()
-	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
-		return seed, true, false // replaced since it was looked at
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, writeBoundarySeedMax+1))
-	if err != nil || len(raw) > writeBoundarySeedMax {
-		return seed, true, false
+	raw, found, ok := readNodeRecord(writeBoundarySeedPath(dir), writeBoundarySeedMax)
+	if !ok {
+		return seed, found, false
 	}
 	var fields struct {
 		ManagerID     *string         `json:"manager_id"`
@@ -89,6 +73,32 @@ func readWriteBoundarySeed(dir string) (seed writeBoundarySeed, found, ok bool) 
 	}
 	seed.ManagerID = *fields.ManagerID
 	return seed, true, true
+}
+
+// readNodeRecord reads a record the node keeps in its directory. found: there is something at path; ok: it is a
+// regular file of at most max bytes, the same one when opened as when looked at, read whole. A link, a pipe or a
+// device is not a record this node wrote; it is opened without waiting, should a pipe be put there meanwhile.
+func readNodeRecord(path string, max int64) (raw []byte, found, ok bool) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, false
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > max {
+		return nil, true, false
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, true, false
+	}
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
+		return nil, true, false // replaced since it was looked at
+	}
+	raw, err = io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil || int64(len(raw)) > max {
+		return nil, true, false
+	}
+	return raw, true, true
 }
 
 // seedWriteBoundaryPolicy takes the recorded boundary as a new Node's policy while it holds none: not current
