@@ -521,7 +521,10 @@ func TestDistBudget(t *testing.T) {
 	// `acp.js` and the new `usage.js`) add 2,493 B packed (463,111 B -> 465,604 B, measured on 0228ac340).
 	// Running the Persona assistant on Kiro (`integrations/kiro/lib/assistant.js`, with `runtime.js`, `identity.js` and
 	// `items.js`) adds 3,526 B packed (465,604 B -> 469,130 B, measured on 23070c4ab).
-	const budget = 469_130
+	// Follow-ups to the #30765 and #30808 reviews and a self-review of the Kiro assistant
+	// (`integrations/kiro/lib/items.js`, `assistant.js`, `runtime.js`) adds 122 B packed (469,130 B -> 469,252 B,
+	// measured on ba8357e9a).
+	const budget = 469_252
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
