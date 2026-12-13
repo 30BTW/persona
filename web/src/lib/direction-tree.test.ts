@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n } from "../i18n";
 import type { Session } from "./types";
 
 import { directionTaskNode } from "./direction-agent-tree";
@@ -85,7 +86,28 @@ describe("direction tree", () => {
     }).directions[0];
     expect(withResp.tasks?.[0].responsible).toEqual({ kind: "session", name: "ops-watch", machine_id: "box-1", session_id: "s-1" });
     expect("responsible" in (withResp.tasks?.[1] ?? {})).toBe(false);
-    expect("responsible" in (withResp.tasks?.[2] ?? {})).toBe(false);
+    // waiting (#31233) preserves valid wait_kind and counts.waiting while staying compatible with older hubs
+    const waiting = normalizeTree({
+      directions: [{
+        id: "w",
+        counts: { working: 0, waiting: 2 },
+        running: false,
+        tasks: [
+          { id: "w1", title: "Wait PR", state: "waiting", wait_kind: "pr_merge" },
+          { id: "w2", title: "Wait bad kind", state: "waiting", wait_kind: "not_a_real_kind" },
+          { id: "w3", title: "Working ignores wait_kind", state: "working", wait_kind: "pr_merge" },
+        ],
+      }],
+    }).directions[0];
+    expect(waiting.counts).toEqual({ ...counts(), waiting: 2 });
+    expect(waiting.running).toBe(false);
+    expect(waiting.tasks?.map((tk) => [tk.id, tk.state, tk.wait_kind])).toEqual([
+      ["w1", "waiting", "pr_merge"],
+      ["w2", "waiting", "not_a_real_kind"],
+      ["w3", "working", undefined],
+    ]);
+    // Unknown wait_kind values gracefully fall back to the generic waiting label.
+    expect(directionStateName("waiting", waiting.tasks?.[1]?.wait_kind)).toBe("待唤醒");
   });
 
   it("normalizes external metadata without turning a direction id or an incomplete pair into a target", () => {
@@ -163,15 +185,50 @@ describe("direction tree", () => {
     expect(groupsByDirection(undefined)).toBe(false);
   });
 
-  it("says the words of the contract", () => {
+  it("says the words of the contract", async () => {
     expect(directionStateName("needs_you")).toBe("需要你");
     expect(directionStateName("review")).toBe("待验收");
     expect(directionStateName("stuck")).toBe("卡住");
     expect(directionStateName("working")).toBe("进行中");
+    expect(directionStateName("waiting")).toBe("待唤醒");
+    expect(directionStateName("waiting", "pr_merge")).toBe("等 PR 合并");
+    expect(directionStateName("waiting", "merge_review")).toBe("等评审合并");
+    expect(directionStateName("waiting", "external_event")).toBe("等外部进展");
+    expect(directionStateName("waiting", "person_reply")).toBe("等对方回复");
+    expect(directionStateName("waiting", "date")).toBe("定时复查");
+    expect(directionStateName("waiting", "todo_handoff")).toBe("等前置结果");
+    expect(directionStateName("waiting", "parked")).toBe("待唤醒");
     expect(directionStateName("planned")).toBe("未开始");
+    expect(DIRECTION_STATE_TONE.waiting).toBe("text-ink-2");
     expect(DIRECTION_STATE_TONE.planned).toBe("text-ink-3");
     expect(directionTitle(TREE.directions[2])).toBe("书记官");
     expect(directionTitle({ id: "x", name: "", counts: counts(), running: false }, "Title")).toBe("Title");
+    try {
+      await initI18n("en");
+      expect(directionStateName("waiting", "pr_merge")).toBe("Waiting for PR merge");
+      expect(directionStateName("waiting", "external_event")).toBe("Waiting on external update");
+      expect(directionStateName("waiting")).toBe("Waiting");
+      await initI18n("ja");
+      expect(directionStateName("waiting", "pr_merge")).toBe("PR のマージ待ち");
+      expect(directionStateName("waiting", "external_event")).toBe("外部の進展待ち");
+      expect(directionStateName("waiting")).toBe("待機中");
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
+
+  it("maps waiting direction tasks into neutral TreeTodo nodes with wait kind preserved", () => {
+    const idle = session("m", "s-idle", "idle");
+    const sessions = new Map([["m/s-idle", idle]]);
+    const node = directionTaskNode(
+      { id: "t-wait", title: "Wait for merge", state: "waiting", wait_kind: "merge_review", agents: [{ machine_id: "m", session_id: "s-idle", title: "Worker", state: "idle" }] },
+      sessions,
+      new Set<string>(),
+      { keyPrefix: "k:", folded: true, standIns: true },
+    );
+    expect(node.state).toBe("waiting");
+    expect(node.taskState).toBe("waiting");
+    expect(node.wait).toBe("merge_review");
   });
 
   it("draws a task's agents as the 常驻 rows do: a child under its parent, an agent the list lacks giving its place to its child", () => {

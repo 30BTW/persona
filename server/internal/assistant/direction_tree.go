@@ -30,7 +30,7 @@ import (
 //     is only shown and counted through the leader. If the leader is absent, use supervisorAboveTask.
 //   - Each task has one display home. Keep current direction placement, then use an active originating conversation,
 //     with the secretary as the fallback.
-//   - Order rows by needs_you, review, stuck, working, planned. Queued tasks keep the planned bucket and carry
+//   - Order rows by needs_you, review, stuck, working, waiting, planned. Queued tasks keep the planned bucket and carry
 //     the projection's queued reason so clients can distinguish them from work that has never been dispatched.
 //   - A direction's activity mark follows the working sessions under it, regardless of task state (#6626).
 //
@@ -43,10 +43,11 @@ const (
 	treeReview   = "review"
 	treeStuck    = "stuck"
 	treeWorking  = "working"
+	treeWaiting  = "waiting"
 	treePlanned  = "planned"
 )
 
-var treeStates = []string{treeNeedsYou, treeReview, treeStuck, treeWorking, treePlanned}
+var treeStates = []string{treeNeedsYou, treeReview, treeStuck, treeWorking, treeWaiting, treePlanned}
 
 // sourceSpawned: a to-do Agent linked because another Agent of the to-do spawned it (todo_sessions.go); its via is
 // "<machine>/<session>" of that Agent.
@@ -77,13 +78,15 @@ type treeDirection struct {
 }
 
 // treeCounts are how many of a direction's listed tasks are in each state. UserCheck is the subset of Review tasks
-// accepted by their supervisor awaiting owner verification (omitted when 0 so wire shapes stay backward-compatible).
+// accepted by their supervisor awaiting owner verification, and Waiting counts externally waiting / parked tasks with
+// no actively running Agent (both omitted when 0 so wire shapes stay backward-compatible).
 type treeCounts struct {
 	Working   int `json:"working"`
 	NeedsYou  int `json:"needs_you"`
 	Stuck     int `json:"stuck"`
 	Review    int `json:"review"`
 	UserCheck int `json:"user_check,omitempty"`
+	Waiting   int `json:"waiting,omitempty"`
 	Planned   int `json:"planned"`
 }
 
@@ -95,6 +98,8 @@ func (c *treeCounts) add(state string) {
 		c.Review++
 	case treeStuck:
 		c.Stuck++
+	case treeWaiting:
+		c.Waiting++
 	case treePlanned:
 		c.Planned++
 	default:
@@ -104,13 +109,14 @@ func (c *treeCounts) add(state string) {
 
 // treeTask is one open task of a direction.
 type treeTask struct {
-	ID          string                   `json:"id"`
-	Title       string                   `json:"title"`
-	State       string                   `json:"state"`
-	Reason      assistantwire.TodoReason `json:"reason,omitempty"`
-	Agents      []treeAgent              `json:"agents"`
-	Responsible *TodoResponsible         `json:"responsible,omitempty"`
-	last        time.Time                // its latest activity (the SOP's), for the order
+	ID          string                     `json:"id"`
+	Title       string                     `json:"title"`
+	State       string                     `json:"state"`
+	Reason      assistantwire.TodoReason   `json:"reason,omitempty"`
+	WaitKind    assistantwire.TodoWaitKind `json:"wait_kind,omitempty"`
+	Agents      []treeAgent                `json:"agents"`
+	Responsible *TodoResponsible           `json:"responsible,omitempty"`
+	last        time.Time                  // its latest activity (the SOP's), for the order
 }
 
 // treeAgent is one Agent of a task, or one under another Agent: State is the session's state as the apps get it on
@@ -694,6 +700,7 @@ type treeBuild struct {
 	todos         map[string]listedTodo
 	placed        map[string]todoTriage
 	views         map[string]assistantwire.TodoSummary
+	waits         map[string]*assistantwire.TodoWait
 	reviewing     map[string]bool    // pending review in the To-dos board projection
 	carried       map[string]bool    // open PartOf steps already rolled up onto an open top-level parent
 	heldOnly      map[[2]string]bool // canonical (machine, session) waiting only on Delegating cards
@@ -733,7 +740,7 @@ type treeAttach struct {
 func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lists map[string][]proto.Session,
 	cards map[[2]string][]proto.Interaction, heldOnly map[[2]string]bool, reached map[string]bool, now time.Time, loc *time.Location, cfg Settings, states map[string]assistantwire.TodoDisplayState) *treeBuild {
 	tb := &treeBuild{s: s, main: main, leads: leads, todos: map[string]listedTodo{}, views: map[string]assistantwire.TodoSummary{},
-		carried: map[string]bool{}, heldOnly: heldOnly, reached: reached, now: now,
+		waits: map[string]*assistantwire.TodoWait{}, carried: map[string]bool{}, heldOnly: heldOnly, reached: reached, now: now,
 		sessions: map[[2]string]proto.Session{}, lists: lists, listed: map[string]bool{}, codexKid: map[[2]string][]proto.Session{},
 		leaderAgent: map[[2]string][]string{}, workerAt: map[string]treeAttach{}, workersUnder: map[treeAttach][]string{}}
 	for machine, list := range lists {
@@ -773,8 +780,11 @@ func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lis
 		}
 		facts[i] = f
 	}
-	projection.VisitRows(facts, now, func(i int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+	projection.VisitRows(facts, now, func(i int, v assistantwire.TodoSummary, wait *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
 		tb.views[all[i].ID] = v
+		if wait != nil {
+			tb.waits[all[i].ID] = wait
+		}
 		if section == string(assistantwire.TodoBoardSectionKeyPendingReview) {
 			if tb.reviewing == nil {
 				tb.reviewing = make(map[string]bool)
@@ -921,12 +931,38 @@ func isUserCheck(t listedTodo) bool {
 	return t.DoneAt == nil && triageReviewState(t.Todo) == reviewUserCheck
 }
 
+// taskWaiting reports whether an open task with no actively running Agent is waiting on an external condition
+// (parked by supervision, PR merge/review, external event, person reply, scheduled date, or prerequisite/handoff)
+// rather than actively working. It follows todo/projection (TodoPhaseWaiting / TodoListSectionWaiting) so the
+// direction tree agrees with the To-dos board without overriding active runs or owner-action waits.
+func (tb *treeBuild) taskWaiting(t listedTodo, v assistantwire.TodoSummary, hasView, running bool) bool {
+	if running {
+		return false
+	}
+	if hasView {
+		if v.Phase == assistantwire.TodoPhaseWorking || v.Section == assistantwire.TodoListSectionWorking {
+			return false
+		}
+		if v.Phase == assistantwire.TodoPhaseWaiting || v.Section == assistantwire.TodoListSectionWaiting {
+			return true
+		}
+	}
+	if tb.waits[t.ID] != nil {
+		return true
+	}
+	return t.Supervision.state(t.Todo) == reviewParked
+}
+
 // state is listed task t's state in the tree (first match wins). Needs you follows the authoritative to-do projection
 // (todo/projection), so sidebar direction counts, GET /api/v1/todos counts.needs_you, and main chat Needs you agree on
 // genuine owner-action items: supervisor-held (Delegating-only) cards, supervised failed starts and unescalated
 // interrupted runs, deferred can_wait decisions, user_check verification, and dismissed decisions all stay out of
 // needs_you. user_check sits in review (with counts.user_check) as the secondary "to verify" layer.
 func (tb *treeBuild) state(t listedTodo) string {
+	return tb.stateWithRunning(t, treeRunning(tb.agents(t.ID, map[[2]string]bool{})))
+}
+
+func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
 	tr := tb.placed[t.ID]
 	v, hasView := tb.views[t.ID]
 	needsYou := tr.Section == triageWaiting
@@ -946,10 +982,12 @@ func (tb *treeBuild) state(t listedTodo) string {
 	case tb.reviewing[t.ID] || (v.Section == assistantwire.TodoListSectionJustFinished || tr.Section != triageWorking) &&
 		(t.Supervision.state(t.Todo) == reviewPending || verifyAsk):
 		return treeReview
-	case notStarted(t.Todo) && !(hasView && v.Section == assistantwire.TodoListSectionWorking):
+	case notStarted(t.Todo) && !(hasView && v.Section == assistantwire.TodoListSectionWorking) && !tb.taskWaiting(t, v, hasView, running):
 		return treePlanned
 	case taskStuck(t.Todo, tr, tb.reached[t.ID], tb.now):
 		return treeStuck
+	case tb.taskWaiting(t, v, hasView, running):
+		return treeWaiting
 	}
 	return treeWorking
 }
@@ -977,18 +1015,27 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 		} else if origin := cmp.Or(t.ConversationID, t.Origin); chats[origin] != nil && tb.taskKeepsConversation(t.Todo, origin) {
 			g = chats[origin]
 		}
-		state := tb.state(t)
+		agents := tb.agents(t.ID, map[[2]string]bool{})
+		running := treeRunning(agents)
+		state := tb.stateWithRunning(t, running)
 		g.Counts.add(state)
 		if state == treeReview && isUserCheck(t) {
 			g.Counts.UserCheck++
 		}
-		agents := tb.agents(t.ID, map[[2]string]bool{})
-		g.Running = g.Running || treeRunning(agents)
+		g.Running = g.Running || running
 		var reason assistantwire.TodoReason
 		if state == treePlanned && tb.views[id].Reason == assistantwire.TodoReasonQueued {
 			reason = assistantwire.TodoReasonQueued
 		}
-		g.Tasks = append(g.Tasks, treeTask{ID: t.ID, Title: t.Title, State: state, Reason: reason, Agents: agents,
+		var waitKind assistantwire.TodoWaitKind
+		if state == treeWaiting {
+			if w := tb.waits[id]; w != nil && w.Kind.Valid() {
+				waitKind = w.Kind
+			} else if t.Supervision.state(t.Todo) == reviewParked {
+				waitKind = assistantwire.TodoWaitKindParked
+			}
+		}
+		g.Tasks = append(g.Tasks, treeTask{ID: t.ID, Title: t.Title, State: state, Reason: reason, WaitKind: waitKind, Agents: agents,
 			Responsible: cloneResponsible(t.Responsible), last: tb.placed[id].Last})
 	}
 	for _, g := range append(slicesOf(groups, tb.leads), sec) {

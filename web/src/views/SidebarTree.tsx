@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { isSpaceMuted } from "../lib/agent-filter";
 import { isQuiet, sessionHost, type AgentMutes, type Space } from "../lib/agent-groups";
 import { engineName } from "../lib/engine-names";
-import { activityOf, sessionTitle } from "../lib/format";
+import { activityOf, baseName, sessionTitle } from "../lib/format";
 import { filedSessionRoute } from "../lib/direction-sessions";
 import { holdSidebarScroll } from "../lib/sidebar-api";
 import { sidebarKeepPlace } from "../lib/labs";
@@ -18,7 +18,6 @@ import { machineWithHub } from "../lib/mesh";
 import { agentLabel } from "../lib/mentions";
 import { href, navigate, type Route } from "../lib/router";
 import { rememberSessionRow, useStore } from "../lib/store";
-import { taskAgentLabel } from "../lib/direction-agent-tree";
 import { SectionAddView } from "./SectionAdd";
 import { useAgentRowStyle, type AgentRowStyle } from "../lib/agents-display";
 import { treeStateLabel, type LooseGroup, type TodoTree, type TreeProject, type TreeAgent, type TreeState, type TreeTodo } from "../lib/todo-tree";
@@ -47,6 +46,13 @@ import { DirectionCountsText, DirectionStateText } from "./DirectionMarks";
 import { storedValue, storeValue } from "../lib/compatibility";
 import { repoPlacementKey } from "../lib/sidebar-code-projects";
 import { spaceGroupLabel } from "../lib/space-name";
+
+/** In a task's tree, keep a distinct human title; never fall back to the checkout's name. */
+function taskAgentLabel(s: Session, task: string, position: number): string {
+  const title = s.title?.trim();
+  if (title && title !== task.trim() && title !== baseName(s.cwd) && title !== baseName(s.worktree) && !/[/\\]|^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(title)) return title;
+  return t("sidebar.task_agent_number", { n: position });
+}
 
 type TreeRowProps = { showHost?: boolean; /** Before each agent row's glide key and its children's fold key: a second copy of a row (the sidebar's 常驻 tree) keeps its own, apart from the Agents list's. */ keyPrefix?: string; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn; onRowMenu?: RowMenuFn; onNavigate?: () => void };
 
@@ -237,7 +243,7 @@ export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirection
     <button type="button" onClick={toggle} className="min-w-0 flex-1 truncate text-left">{td.name}</button>
   );
   const state = td.taskState ? (
-    <DirectionStateText state={td.taskState} />
+    <DirectionStateText state={td.taskState} waitKind={td.wait} />
   ) : td.status === "usage_limit" ? (
     <span className="shrink-0 text-[11px] font-semibold whitespace-nowrap text-orange">{t("lib-usage-limit.short")}</span>
   ) : (

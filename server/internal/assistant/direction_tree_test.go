@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -1357,5 +1358,146 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 				t.Errorf("board row %s has direction %q, tree has %q", row.ID, row.EffectiveDirectionID, v2[row.ID])
 			}
 		}
+	}
+}
+
+func TestDirectionTreeWaitingAndParkedTasks(t *testing.T) {
+	e := treeEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-15 * time.Minute)
+	future := now.Add(2 * time.Hour)
+	past := now.Add(-30 * time.Minute)
+	e.f.setSessions("mac",
+		proto.Session{MachineID: "mac", SessionID: "s-idle", State: proto.StateIdle, UpdatedAt: recent, StateSince: recent},
+		proto.Session{MachineID: "mac", SessionID: "s-run", State: proto.StateWorking, UpdatedAt: recent, StateSince: recent})
+
+	makeTask := func(title, lead, sid string, extra func(*Todo)) string {
+		return e.task(title, func(td *Todo) {
+			td.DirectionID = lead
+			td.Supervision = &Supervision{Supervisor: lead, UpdatedAt: recent}
+			if sid != "" {
+				td.Agents = []TodoAgent{{MachineID: "mac", SessionID: sid, Title: sid, LinkedAt: recent}}
+			}
+			if extra != nil {
+				extra(td)
+			}
+		})
+	}
+
+	// Direction A: parked/externally waiting tasks only — counts.working must stay 0 and running must stay false.
+	parkedPR := makeTask("Parked on PR merge review", "conv_lead_a", "s-idle", func(td *Todo) {
+		td.Supervision.State = reviewParked
+		td.Supervision.Reviews = []TaskReview{{
+			At:        recent,
+			Verdict:   reviewParked,
+			Reason:    "Waiting for upstream PR review and merge",
+			Until:     future,
+			WaitingOn: parkExternalEvent,
+			Evidence: &ParkEvidence{
+				Kind:   "merge_review",
+				Target: "PR #31233",
+				URL:    "https://github.com/example/app/pull/31233",
+				Wake:   "PR merged",
+			},
+		}}
+		td.Supervision.Parked = td.Supervision.parked()
+	})
+	parkedExternal := makeTask("Parked on external event", "conv_lead_a", "s-idle", func(td *Todo) {
+		td.Supervision.State = reviewParked
+		td.Supervision.Reviews = []TaskReview{{
+			At:        recent,
+			Verdict:   reviewParked,
+			Reason:    "Waiting on CI rollout",
+			Until:     future,
+			WaitingOn: parkExternalEvent,
+		}}
+		td.Supervision.Parked = td.Supervision.parked()
+	})
+	parkedPerson := makeTask("Parked on person reply", "conv_lead_a", "s-idle", func(td *Todo) {
+		td.Supervision.State = reviewParked
+		td.Supervision.Reviews = []TaskReview{{
+			At:        recent,
+			Verdict:   reviewParked,
+			Reason:    "Waiting on design review reply",
+			Until:     future,
+			WaitingOn: parkSomeoneElse,
+		}}
+		td.Supervision.Parked = td.Supervision.parked()
+	})
+	parkedDate := makeTask("Parked until scheduled date", "conv_lead_a", "s-idle", func(td *Todo) {
+		td.Supervision.State = reviewParked
+		td.Supervision.Reviews = []TaskReview{{
+			At:        recent,
+			Verdict:   reviewParked,
+			Reason:    "Recheck next release window",
+			Until:     future,
+			WaitingOn: parkDate,
+		}}
+		td.Supervision.Parked = td.Supervision.parked()
+	})
+	runtimeWait := makeTask("Structured phase waiting", "conv_lead_a", "s-idle", func(td *Todo) {
+		td.Phase = assistantwire.TaskPhaseWaiting
+		td.WaitState = &assistantwire.TaskWaitState{
+			WaitingOn: assistantwire.WaitExternal,
+			Target:    assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: "https://github.com/example/app/pull/42"},
+			Reason:    "Waiting for checks",
+			Until:     future,
+		}
+	})
+
+	// Direction B: parked task whose agent resumed working, plus an owner-wait task.
+	resumedParked := makeTask("Parked task with resumed agent", "conv_lead_b", "s-run", func(td *Todo) {
+		td.Supervision.State = reviewParked
+		td.Supervision.Reviews = []TaskReview{{
+			At:        past,
+			Verdict:   reviewParked,
+			Reason:    "Waiting on PR",
+			Until:     future,
+			WaitingOn: parkExternalEvent,
+			Evidence:  &ParkEvidence{Kind: "merge_review", Target: "PR #77", URL: "https://github.com/example/app/pull/77"},
+		}}
+		td.Supervision.Parked = td.Supervision.parked()
+	})
+	ownerWait := makeTask("Owner decision wait", "conv_lead_b", "s-idle", func(td *Todo) {
+		td.Supervision.State = reviewNeedsUser
+		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Choose rollout tier"}}
+	})
+
+	tr := e.s.directionTree(context.Background(), now)
+	a, b := tr.Directions[0], tr.Directions[1]
+
+	tasksA := map[string]treeTask{}
+	for _, tk := range a.Tasks {
+		tasksA[tk.ID] = tk
+	}
+	wantA := map[string]assistantwire.TodoWaitKind{
+		parkedPR:       assistantwire.TodoWaitKindMergeReview,
+		parkedExternal: assistantwire.TodoWaitKindExternalEvent,
+		parkedPerson:   assistantwire.TodoWaitKindPersonReply,
+		parkedDate:     assistantwire.TodoWaitKindDate,
+		runtimeWait:    assistantwire.TodoWaitKindExternalEvent,
+	}
+	for id, wantKind := range wantA {
+		tk := tasksA[id]
+		if tk.State != treeWaiting || tk.WaitKind != wantKind {
+			t.Errorf("task %s: got state=%q wait_kind=%q, want state=%q wait_kind=%q", id, tk.State, tk.WaitKind, treeWaiting, wantKind)
+		}
+	}
+	if a.Counts != (treeCounts{Waiting: len(wantA)}) || a.Running {
+		t.Fatalf("direction A with only waiting tasks: counts=%+v running=%v, want waiting=%d working=0 running=false", a.Counts, a.Running, len(wantA))
+	}
+
+	tasksB := map[string]treeTask{}
+	for _, tk := range b.Tasks {
+		tasksB[tk.ID] = tk
+	}
+	if tk := tasksB[resumedParked]; tk.State != treeWorking || tk.WaitKind != "" {
+		t.Errorf("resumed parked task: got state=%q wait_kind=%q, want %q/empty", tk.State, tk.WaitKind, treeWorking)
+	}
+	if tk := tasksB[ownerWait]; tk.State != treeNeedsYou || tk.WaitKind != "" {
+		t.Errorf("owner wait task: got state=%q wait_kind=%q, want %q/empty", tk.State, tk.WaitKind, treeNeedsYou)
+	}
+	if b.Counts != (treeCounts{NeedsYou: 1, Working: 1}) || !b.Running {
+		t.Fatalf("direction B: counts=%+v running=%v, want needs_you=1 working=1 running=true", b.Counts, b.Running)
 	}
 }

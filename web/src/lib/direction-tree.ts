@@ -10,7 +10,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { api, ApiError } from "./api";
 import { readSidebarConversationTreeEnabled, subscribeSidebarConversationTree } from "./sidebar-conversation-tree";
-import { stateName } from "./state-labels";
+import { serverWaitReason, stateName, waitName, type WaitReason } from "./state-labels";
+import type { TodoWaitKind } from "./todo-wait-wire";
 import type { TodoResponsible } from "./todos";
 
 export const DIRECTION_TREE_PATH = "/assistant/directions/tree";
@@ -18,9 +19,9 @@ export const DIRECTION_TREE_PATH = "/assistant/directions/tree";
 const CONVERSATION_TREE_PATH = `${DIRECTION_TREE_PATH}?conversation_homes=1`;
 
 /** A task's state in the tree. The hub sends queued as planned with an explicit reason for older clients. */
-export type DirectionTaskState = "needs_you" | "review" | "stuck" | "working" | "planned" | "queued";
+export type DirectionTaskState = "needs_you" | "review" | "stuck" | "working" | "waiting" | "planned" | "queued";
 
-export const DIRECTION_TASK_STATES: readonly DirectionTaskState[] = ["needs_you", "review", "stuck", "working", "planned", "queued"];
+export const DIRECTION_TASK_STATES: readonly DirectionTaskState[] = ["needs_you", "review", "stuck", "working", "waiting", "planned", "queued"];
 
 export interface DirectionCounts {
   working: number;
@@ -29,6 +30,8 @@ export interface DirectionCounts {
   review: number;
   /** Open tasks accepted by their supervisor awaiting optional owner verification (`user_check`), subset of `review`. */
   user_check?: number;
+  /** Open tasks parked or externally waiting with no running agent; absent from an older hub. */
+  waiting?: number;
   /** Not started (#5846): absent from an older hub; normalizeCounts makes it 0. */
   planned?: number;
 }
@@ -48,6 +51,8 @@ export interface DirectionTask {
   id: string;
   title: string;
   state: DirectionTaskState;
+  /** Wait kind sent by the hub when `state === "waiting"`; absent on older hubs or other states. */
+  wait_kind?: TodoWaitKind;
   agents?: DirectionAgent[];
   responsible?: TodoResponsible;
 }
@@ -145,11 +150,14 @@ function normalizeDirections(list: unknown): Direction[] {
       .filter((td): td is DirectionTask => !!td && typeof td.id === "string")
       .map((td): DirectionTask => {
         const responsible = normalizeResponsible(td.responsible);
+        const state: DirectionTaskState = td.state === "planned" && (td as { reason?: unknown }).reason === "queued"
+          ? "queued" : DIRECTION_TASK_STATES.includes(td.state) ? td.state : "working";
+        const wait_kind = state === "waiting" && typeof td.wait_kind === "string" && td.wait_kind ? td.wait_kind as TodoWaitKind : undefined;
         return {
           id: td.id,
           title: td.title ?? "",
-          state: td.state === "planned" && (td as { reason?: unknown }).reason === "queued"
-            ? "queued" : DIRECTION_TASK_STATES.includes(td.state) ? td.state : "working",
+          state,
+          ...(wait_kind ? { wait_kind } : {}),
           agents: (Array.isArray(td.agents) ? td.agents : []).filter(validAgent).map(agent),
           ...(responsible ? { responsible } : {}),
         };
@@ -171,7 +179,8 @@ function normalizeCounts(raw: unknown): DirectionCounts {
   const c = (raw ?? {}) as Partial<Record<keyof DirectionCounts, unknown>>;
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const user_check = n(c.user_check);
-  return { working: n(c.working), needs_you: n(c.needs_you), stuck: n(c.stuck), review: n(c.review), ...(user_check > 0 ? { user_check } : {}), planned: n(c.planned) };
+  const waiting = n(c.waiting);
+  return { working: n(c.working), needs_you: n(c.needs_you), stuck: n(c.stuck), review: n(c.review), ...(user_check > 0 ? { user_check } : {}), ...(waiting > 0 ? { waiting } : {}), planned: n(c.planned) };
 }
 
 function validAgent(a: unknown): a is DirectionAgent {
@@ -231,23 +240,17 @@ export function directionTitle(d: Direction, fallback?: string): string {
   return d.name || fallback || d.id;
 }
 
-/** Use the same review label as To-do detail and the shared working state name. */
-export function directionStateName(s: DirectionTaskState): string {
-  switch (s) {
-    case "review":
-      return t("assistant-tasks.review_pending");
-    case "stuck":
-      return t("lib-state-labels.direction_stuck");
-    case "planned":
-      return stateName("not_started");
-    default:
-      return stateName(s);
-  }
+/** Use the same review and wait labels as To-dos and the shared state names. */
+export function directionStateName(s: DirectionTaskState, waitKind?: WaitReason): string {
+  if (s === "review") return t("assistant-tasks.review_pending");
+  if (s === "stuck") return t("lib-state-labels.direction_stuck");
+  if (s === "waiting") return waitKind ? waitName(serverWaitReason({ kind: waitKind as TodoWaitKind })) : stateName("waiting");
+  return stateName(s === "planned" ? "not_started" : s);
 }
 
-/** A task state's text color: needs-you, working, caution for stuck and review, and quiet for not started (Tailwind
- *  token classes). */
-export const DIRECTION_STATE_TONE: Record<DirectionTaskState, string> = { needs_you: "text-status-needs-ink", working: "text-orange", stuck: "text-orange", review: "text-orange", planned: "text-ink-3", queued: "text-ink-3" };
+/** A task state's text color: needs-you, working, caution for stuck and review, neutral for waiting, and quiet for not
+ *  started (Tailwind token classes). */
+export const DIRECTION_STATE_TONE: Record<DirectionTaskState, string> = { needs_you: "text-status-needs-ink", working: "text-orange", stuck: "text-orange", review: "text-orange", waiting: "text-ink-2", planned: "text-ink-3", queued: "text-ink-3" };
 
 /** Every agent of a task, its children included, depth first. */
 export function taskAgents(td: DirectionTask): DirectionAgent[] {

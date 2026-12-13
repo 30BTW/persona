@@ -125,4 +125,16 @@ describe("a to-do's row", () => {
     expect(location.pathname + location.search).toBe("/todos?id=ship");
     expect(chevron("todo:ship").getAttribute("aria-expanded")).toBe(open);
   });
+
+  it("renders a waiting direction task with neutral wait text instead of orange Working", () => {
+    const tree = buildTodoTree([s("a", "idle")], machines, todos, { spaces: [], sessions: [] });
+    tree.todos[0]!.taskState = "waiting";
+    tree.todos[0]!.wait = "merge_review";
+    act(() => root.render(<TodoTreeView tree={tree} activeKey="" {...stable} />));
+    const badge = row("todo:ship").querySelector<HTMLElement>("[data-task-state]");
+    expect(badge?.dataset.taskState).toBe("waiting");
+    expect(badge?.textContent).toBe(t("task-wait.kind_merge_review"));
+    expect(badge?.className).toContain("text-ink-2");
+    expect(badge?.className).not.toContain("text-orange");
+  });
 });

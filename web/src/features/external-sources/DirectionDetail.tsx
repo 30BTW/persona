@@ -102,7 +102,7 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
                     className="flex w-full items-center justify-between gap-2 rounded-control px-2 py-1 text-left text-meta text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     <span className="min-w-0 flex-1 truncate">{td.title}</span>
-                    {"state" in td && <DirectionStateText state={td.state} />}
+                    {"state" in td && <DirectionStateText state={td.state} waitKind={td.wait_kind} />}
                     <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
                   </button>
                 </li>

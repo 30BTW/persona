@@ -718,4 +718,76 @@ describe("ordinary conversation disclosure", () => {
     await flush();
     expect(direction("tag-tree")?.closest('[data-tag-group="Garden"]')?.querySelector('[data-conversation-agent][href="/s/garden/map"]')).not.toBeNull();
   });
+
+  it("renders parked waiting tasks in a calm neutral waiting tone alongside active orange Working tasks", async () => {
+    tree = {
+      directions: [
+        {
+          id: "lead-a",
+          name: "Product",
+          counts: { working: 1, waiting: 1, needs_you: 0, stuck: 0, review: 0 },
+          running: true,
+          tasks: [
+            {
+              id: "t-working",
+              title: "Implement parser",
+              state: "working",
+              agents: [{ machine_id: "mac", session_id: "s-run", title: "Parser worker", state: "working" }],
+            },
+            {
+              id: "t-parked-pr",
+              title: "Wait for upstream PR",
+              state: "waiting",
+              wait_kind: "pr_merge",
+              agents: [
+                { machine_id: "mac", session_id: "s-idle-1", title: "PR worker 1", state: "idle" },
+                { machine_id: "mac", session_id: "s-idle-2", title: "PR worker 2", state: "idle" },
+              ],
+            },
+          ],
+        },
+        {
+          id: "lead-b",
+          name: "Infrastructure",
+          counts: { working: 0, waiting: 1, needs_you: 0, stuck: 0, review: 0 },
+          running: false,
+          tasks: [
+            {
+              id: "t-ext",
+              title: "Wait for vendor rollout",
+              state: "waiting",
+              wait_kind: "external_event",
+              agents: [{ machine_id: "mac", session_id: "s-idle-3", title: "Rollout worker", state: "idle" }],
+            },
+          ],
+        },
+        SECRETARY,
+      ],
+    };
+    await renderSidebar();
+    // Default folded state is preserved; lead-b with only waiting tasks shows no running arc.
+    expect(disclosure("lead-a").getAttribute("aria-expanded")).toBe("false");
+    expect(direction("lead-b")!.querySelector('[data-shape="arc"][data-state="working"]')).toBeNull();
+
+    act(() => disclosure("lead-a").click());
+    act(() => disclosure("lead-b").click());
+    await flush();
+
+    const workingBadge = direction("lead-a")!.querySelector<HTMLElement>('[data-tree-branch="todo:t-working"] [data-task-state]')!;
+    expect(workingBadge.dataset.taskState).toBe("working");
+    expect(workingBadge.textContent).toBe(t("lib-state-labels.working"));
+    expect(workingBadge.className).toContain("text-orange");
+
+    const prBadge = direction("lead-a")!.querySelector<HTMLElement>('[data-tree-branch="todo:t-parked-pr"] [data-task-state]')!;
+    expect(prBadge.dataset.taskState).toBe("waiting");
+    expect(prBadge.textContent).toBe(t("task-wait.kind_pr_merge"));
+    expect(prBadge.className).toContain("text-ink-2");
+    expect(prBadge.className).not.toContain("text-orange");
+
+    const extBadge = direction("lead-b")!.querySelector<HTMLElement>('[data-tree-branch="todo:t-ext"] [data-task-state]')!;
+    expect(extBadge.dataset.taskState).toBe("waiting");
+    expect(extBadge.textContent).toBe(t("task-wait.kind_external_event"));
+    expect(extBadge.className).toContain("text-ink-2");
+    expect(extBadge.className).not.toContain("text-orange");
+  });
 });

@@ -107,8 +107,11 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	if stateByID[freshReviewID] != treeReview {
 		t.Fatalf("fresh pending_review (<12h SLA): want %q, got %q (all=%v)", treeReview, stateByID[freshReviewID], stateByID)
 	}
-	if stateByID[blockedID] != treeWorking {
-		t.Fatalf("active-blocked idle task must not be marked stuck: want %q, got %q (all=%v)", treeWorking, stateByID[blockedID], stateByID)
+	if stateByID[blockedID] != treeWaiting {
+		t.Fatalf("active-blocked idle task must be projected into waiting (not stuck or working): want %q, got %q (all=%v)", treeWaiting, stateByID[blockedID], stateByID)
+	}
+	if leadDir.Counts.Working != 0 || leadDir.Counts.Waiting != 1 {
+		t.Fatalf("active-blocked idle task must count as waiting, not working: got %+v", leadDir.Counts)
 	}
 	if _, exists := stateByID[somedayID]; exists {
 		t.Fatalf("someday task must not be open in direction tree under todos_v2=true: %v", stateByID)
@@ -126,7 +129,7 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	directions := e.s.todoDirectionLabels(ctx, e.s.settings(ctx))
 	e.s.populateTodoEffectiveDirections(listed, directions)
 	board := buildTodoBoardProjectionWithOptions(listed, directions, true, p.counts())
-	treeOpen := leadDir.Counts.NeedsYou + leadDir.Counts.Working + leadDir.Counts.Review + leadDir.Counts.Stuck + leadDir.Counts.Planned
+	treeOpen := leadDir.Counts.NeedsYou + leadDir.Counts.Working + leadDir.Counts.Review + leadDir.Counts.Stuck + leadDir.Counts.Waiting + leadDir.Counts.Planned
 	if treeOpen != board.Counts.OpenTotal {
 		t.Fatalf("direction tree open count (%d) != board projection OpenTotal (%d)", treeOpen, board.Counts.OpenTotal)
 	}

@@ -5,6 +5,7 @@ import { memo } from "react";
 import { t } from "../i18n";
 import { countsLabel, userCheckLabel } from "../lib/direction-names";
 import { DIRECTION_STATE_TONE, directionStateName, type Direction, type DirectionTaskState } from "../lib/direction-tree";
+import type { WaitReason } from "../lib/state-labels";
 import { cx } from "../ui/atoms";
 import { StatusMark } from "../ui/StatusMark";
 
@@ -27,6 +28,6 @@ export const DirectionCountsText = memo(function DirectionCountsText({ direction
 });
 
 /** The task's projected state, in the same words as To-dos. */
-export const DirectionStateText = memo(function DirectionStateText({ state }: { state: DirectionTaskState }) {
-  return <span data-task-state={state} className={cx("shrink-0 text-[11px] font-semibold whitespace-nowrap", DIRECTION_STATE_TONE[state])}>{directionStateName(state)}</span>;
+export const DirectionStateText = memo(function DirectionStateText({ state, waitKind }: { state: DirectionTaskState; waitKind?: WaitReason }) {
+  return <span data-task-state={state} className={cx("shrink-0 text-[11px] font-semibold whitespace-nowrap", DIRECTION_STATE_TONE[state])}>{directionStateName(state, waitKind)}</span>;
 });

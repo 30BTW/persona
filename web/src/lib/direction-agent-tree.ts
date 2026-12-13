@@ -4,18 +4,9 @@ import { agentRef, type DirectionAgent, type DirectionTask, type DirectionTaskSt
 import { agentTreeState, type TreeAgent, type TreeState, type TreeTodo } from "./todo-tree";
 import type { AgentState, Session } from "./types";
 import { splitSubagentLink } from "./subagent-link";
-import { t } from "../i18n";
-import { baseName } from "./format";
-
-/** In a task's tree, keep a distinct human title; never fall back to the checkout's name. */
-export function taskAgentLabel(s: Session, task: string, position: number): string {
-  const title = s.title?.trim();
-  if (title && title !== task.trim() && title !== baseName(s.cwd) && title !== baseName(s.worktree) && !/[/\\]|^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(title)) return title;
-  return t("sidebar.task_agent_number", { n: position });
-}
 
 /** The Agents tree's one-word state for a task's state: needs you, working, and waiting for stuck and review. */
-const TREE_STATE: Record<DirectionTaskState, TreeState> = { needs_you: "needs_you", working: "working", stuck: "waiting", review: "waiting", planned: "waiting", queued: "waiting" };
+const TREE_STATE: Record<DirectionTaskState, TreeState> = { needs_you: "needs_you", working: "working", stuck: "waiting", review: "waiting", waiting: "waiting", planned: "waiting", queued: "waiting" };
 
 /** What a session row needs of an agent the session list does not have (another assistant's, an in-session sub-agent):
  *  its title and the state the hub saw. */
@@ -52,5 +43,5 @@ export function directionAgentNodes(list: readonly DirectionAgent[] | undefined,
 export function directionTaskNode(td: DirectionTask, sessions: ReadonlyMap<string, Session>, placed: Set<string>, { keyPrefix, folded, standIns }: { keyPrefix: string; folded: boolean; standIns: boolean }): TreeTodo {
   const agents = directionAgentNodes(td.agents, sessions, placed, standIns);
   const flat = (n: TreeAgent): Session[] => [n.session, ...n.children.flatMap(flat)];
-  return { key: `${keyPrefix}${td.id}`, todoId: td.id, name: td.title, state: TREE_STATE[td.state], taskState: td.state, agents, sessions: agents.flatMap(flat), folded };
+  return { key: `${keyPrefix}${td.id}`, todoId: td.id, name: td.title, state: TREE_STATE[td.state], taskState: td.state, ...(td.wait_kind ? { wait: td.wait_kind } : {}), agents, sessions: agents.flatMap(flat), folded };
 }
