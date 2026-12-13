@@ -167,10 +167,11 @@ func (t *turnTracker) settle(key string, gen int, sess proto.Session, seen, mute
 		return finishStale, 0
 	}
 	took := tr.endedAt.Sub(tr.start)
-	if completionChild(sess) || sess.Status != proto.StatusDone || seen || muted || assistantPushed {
+	if completionChild(sess) || sess.Status != proto.StatusDone || sess.Archived || muted || assistantPushed {
 		delete(t.turns, key)
 		return finishDrop, took
 	}
+	// Reading an interim reply says nothing about whether the user sees the final result.
 	if backgroundRunning(sess) {
 		if now.Sub(tr.start) > hold {
 			delete(t.turns, key)
@@ -181,7 +182,7 @@ func (t *turnTracker) settle(key string, gen int, sess proto.Session, seen, mute
 	}
 	// A turn started by a background task's report: on its own the user did not ask for anything; as the end of
 	// held work it is exactly the "all done" they want.
-	if sess.WokeByTask && !tr.background {
+	if seen || (sess.WokeByTask && !tr.background) {
 		delete(t.turns, key)
 		return finishDrop, took
 	}
