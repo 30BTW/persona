@@ -580,4 +580,6 @@
     <string name="designsystem_core_always_scope_approved">批准的范围在这段对话中持续有效</string>
     <string name="designsystem_core_api_conversation_invalid">此会话已失效：压缩上下文属于另一个账号。请换新会话接着做。</string>
     <string name="designsystem_core_api_conversation_invalid_label">已失效</string>
+    <string name="designsystem_core_api_images_too_large">该对话中的图片数量过多或体积过大，超出了模型限制。</string>
+    <string name="designsystem_core_api_context_too_long">这个对话已经超出模型的上下文长度上限。</string>
 </resources>

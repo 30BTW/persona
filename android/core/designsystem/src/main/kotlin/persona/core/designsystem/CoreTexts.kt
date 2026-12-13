@@ -112,6 +112,8 @@ private fun resourceOf(key: CoreText.Key): Int = when (key) {
     CoreText.Key.ApiFailed -> R.string.designsystem_core_api_failed
     CoreText.Key.ApiConversationInvalid -> R.string.designsystem_core_api_conversation_invalid
     CoreText.Key.ApiConversationInvalidLabel -> R.string.designsystem_core_api_conversation_invalid_label
+    CoreText.Key.ApiImagesTooLarge -> R.string.designsystem_core_api_images_too_large
+    CoreText.Key.ApiContextTooLong -> R.string.designsystem_core_api_context_too_long
     CoreText.Key.TaskNeedsYou -> R.string.designsystem_core_task_needs_you
     CoreText.Key.TaskInterrupted -> R.string.designsystem_core_task_interrupted
     CoreText.Key.TaskWorking -> R.string.designsystem_core_task_working

@@ -15,6 +15,16 @@
         <item quantity="one">%1$d time in a row</item>
         <item quantity="other">%1$d times in a row</item>
     </plurals>
+    <string name="chat_api_error_context_too_long_hint">Persona can compact the earlier messages and resend your last message.</string>
+    <string name="chat_api_error_compact_and_resend">Compact and send again</string>
+    <string name="chat_api_error_compacting">Compacting…</string>
+    <string name="chat_api_error_resending">Sending again…</string>
+    <string name="chat_compact_resend_unrecoverable">Couldn\'t recover the original attachments. Compact and resend manually.</string>
+    <string name="chat_compact_resend_text_unavailable">Couldn\'t load the full original message. Compact and resend manually.</string>
+    <string name="chat_compact_resend_start_failed">Couldn\'t start compaction: %1$s</string>
+    <string name="chat_compact_resend_failed">Compaction didn\'t finish, so your message wasn\'t sent again. Try again or compact manually.</string>
+    <string name="chat_compact_resend_failed_reason">Compaction failed: %1$s. Your message wasn\'t sent again.</string>
+    <string name="chat_compact_resend_timeout">Compaction took too long, so your message wasn\'t sent again. Try again once it finishes.</string>
     <string name="chat_recap_title">While you were away</string>
     <string name="chat_recap_written">Written %1$s</string>
     <plurals name="chat_recap_count">

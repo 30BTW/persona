@@ -225,11 +225,15 @@ class ConnectionRuntime @Inject constructor(application: Application) : HubConne
             send(session, text, clientMessageId, clearDraft, launcher, model, null)
         override suspend fun send(
             session: SessionKey, text: String, clientMessageId: String, clearDraft: String?, launcher: String?, model: String?, via: String?,
+        ) = send(session, text, clientMessageId, clearDraft, launcher, model, via, emptyList())
+        override suspend fun send(
+            session: SessionKey, text: String, clientMessageId: String, clearDraft: String?, launcher: String?, model: String?,
+            via: String?, images: List<persona.core.contracts.ImagePayload>,
         ) {
             gate.withLock {
                 val group = groupOf(session.machineId) ?: throw IllegalStateException(AppText.get(R.string.app_error_pair_first))
                 checkNotNull(group.data) { AppText.get(R.string.app_error_pair_first) }.messages.send(
-                    GroupKeys.rawKey(session), text, clientMessageId, clearDraft, launcher, model, via)
+                    GroupKeys.rawKey(session), text, clientMessageId, clearDraft, launcher, model, via, images)
             }
         }
         override suspend fun sendApplyingSwitch(session: SessionKey, text: String, clientMessageId: String) {

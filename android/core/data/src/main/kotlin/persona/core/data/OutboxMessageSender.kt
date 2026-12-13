@@ -2,6 +2,7 @@ package persona.core.data
 
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.HubScope
+import persona.core.contracts.ImagePayload
 import persona.core.contracts.Item
 import persona.core.contracts.MessageEcho
 import persona.core.contracts.SessionKey
@@ -115,6 +116,8 @@ class OutboxMessageSender(
     private val job = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + job)
     private val receiptState = MessageSendReceiptState(now)
+    /** Process-local inline image payloads for outbox sends (e.g. compact-and-resend); never stored in SQLite. */
+    private val inlineImages = java.util.concurrent.ConcurrentHashMap<String, List<ImagePayload>>()
     override val sendReceipts = receiptState.receipts
     private var watchingSend: suspend (SessionKey, suspend () -> MessageTransportResult) -> MessageTransportResult = { _, send -> send() }
     private var receiptsConnected = false
@@ -229,14 +232,29 @@ class OutboxMessageSender(
 
     override suspend fun send(
         session: SessionKey, text: String, clientMessageId: String, clearDraft: String?, launcher: String?, model: String?, via: String?,
-    ) = enqueue(OutboxEntry(clientMessageId, session, text, clearDraft, createdAt = now(), launcher = launcher, model = model, via = via))
+    ) = send(session, text, clientMessageId, clearDraft, launcher, model, via, emptyList())
+
+    override suspend fun send(
+        session: SessionKey, text: String, clientMessageId: String, clearDraft: String?, launcher: String?, model: String?,
+        via: String?, images: List<ImagePayload>,
+    ) {
+        val normalizedImages = images.map { ImagePayload(mime = it.mime.ifBlank { "image/png" }, data = it.data) }
+        if (normalizedImages.isNotEmpty()) inlineImages[clientMessageId] = normalizedImages
+        try {
+            enqueue(OutboxEntry(clientMessageId, session, text, clearDraft, createdAt = now(), launcher = launcher, model = model, via = via))
+        } catch (error: Throwable) {
+            inlineImages.remove(clientMessageId)
+            throw error
+        }
+    }
 
     override suspend fun sendApplyingSwitch(session: SessionKey, text: String, clientMessageId: String) =
         enqueue(OutboxEntry(clientMessageId, session, text, createdAt = now(), applySwitch = true))
 
     private suspend fun enqueue(entry: OutboxEntry) = lifecycle.withLock {
         check(job.isActive) { "Pairing scope is closed" }
-        require(entry.text.isNotBlank() && entry.clientMessageId.isNotBlank())
+        val hasInlineImages = !inlineImages[entry.clientMessageId].isNullOrEmpty()
+        require((entry.text.isNotBlank() || hasInlineImages) && entry.clientMessageId.isNotBlank())
         require(entry.session.machineId.isNotBlank() && entry.session.sessionId.isNotBlank())
         val handOff = currentCoroutineContext()[InboxAgentHandOffContext]?.handOff
         val stored = if (handOff == null) entry else {
@@ -677,6 +695,7 @@ class OutboxMessageSender(
                 val moved = store.transition(entry.clientMessageId, reconcilable, OutboxState.Shown)
                 // A restored Shown row is only display state; this newly observed transcript item is fresh evidence.
                 if (moved || entry.state == OutboxState.Shown) {
+                    inlineImages.remove(entry.clientMessageId)
                     claimed += session to item.id
                     publishAuthoritative(entry)
                     wake.trySend(Unit)
@@ -685,7 +704,10 @@ class OutboxMessageSender(
         }
     }
 
-    suspend fun close() = lifecycle.withLock { job.cancelAndJoin() }
+    suspend fun close() = lifecycle.withLock {
+        inlineImages.clear()
+        job.cancelAndJoin()
+    }
 
     /**
      * An already [OutboxState.Shown] row only participates in catch-up when it still carries an uncommitted or
@@ -893,6 +915,7 @@ class OutboxMessageSender(
             receiptState.preparing(entry.session, id, entry.mainTarget, entry.operationId)
             scheduleSendGrace(graceRemaining)
         }
+        if (moved && (state in settled || state in hidden)) inlineImages.remove(id)
         if (moved && state == OutboxState.WaitingForNetwork) stall(id, error) else unstall(id)
         return Settlement(state, publish, moved)
     }
@@ -990,6 +1013,7 @@ class OutboxMessageSender(
     private fun request(entry: OutboxEntry) = MessageRequest(
         hubScope, entry.session, entry.text, entry.clientMessageId, entry.clearDraft,
         opId = entry.operationId, launcher = entry.launcher, model = entry.model, applySwitch = entry.applySwitch, via = entry.via,
+        images = inlineImages[entry.clientMessageId].orEmpty(),
     )
 
     private sealed interface MainTarget {

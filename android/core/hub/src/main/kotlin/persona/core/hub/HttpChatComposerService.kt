@@ -89,6 +89,16 @@ class HttpChatComposerService internal constructor(
             message.model?.let { put("model", it) }
             if (message.applySwitch) put("apply_switch", true)
             message.via?.let { put("via", it) }
+            if (message.images.isNotEmpty()) {
+                put("images", buildJsonArray {
+                    message.images.forEach { image ->
+                        add(buildJsonObject {
+                            put("mime", image.mime.ifBlank { "image/png" })
+                            put("data", image.data)
+                        })
+                    }
+                })
+            }
         }.toString().toRequestBody(jsonType)
         return try {
             request(api("sessions", message.session.machineId, message.session.sessionId, "messages"), body, message.headers).use { response ->

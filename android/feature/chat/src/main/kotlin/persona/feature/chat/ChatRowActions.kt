@@ -51,6 +51,8 @@ internal class ChatRowActions(
     val onRetryEmpty: ((String) -> Unit)? = null,
     /** The one trailing [ChatLine.EmptyResponse] allowed to offer Retry (see [emptyRetryLine]); null: none does. */
     val emptyRetryLineId: String? = null,
+    /** Safe "Compact and send again" recovery on the newest image-limit or context-too-long error card (#13045, #24951). */
+    val compactResend: CompactResendAction? = null,
 ) {
     /** Opens the viewer on the conversation's pictures at [item]; a picture not among them opens alone. */
     fun openPicture(item: Item) {

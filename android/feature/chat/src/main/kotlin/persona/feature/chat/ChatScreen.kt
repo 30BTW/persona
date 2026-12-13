@@ -97,6 +97,9 @@ private val TabbedChatScrollEdgeStyle = ScrollEdgeStyle.Gradient.copy(overlap = 
 /** Guidance supplied by the Assistant host for its main conversation's composer. */
 val LocalMainChatGuidance = androidx.compose.runtime.compositionLocalOf<(@Composable () -> Unit)?> { null }
 
+/** Whether the Assistant host's setup gate currently blocks sending in this conversation. */
+val LocalMainChatBlocked = androidx.compose.runtime.compositionLocalOf { false }
+
 /** Optional composer placeholder override supplied by the Assistant host (e.g. a pinned leader conversation). */
 val LocalAssistantChatPlaceholder = androidx.compose.runtime.compositionLocalOf<String?> { null }
 
@@ -266,9 +269,13 @@ private fun ChatCanSendState(canSend: Boolean) = rememberUpdatedState(canSend)
 private fun ChatReadOnlyState(readOnly: Boolean) = rememberUpdatedState(readOnly)
 
 @Composable
-private fun ChatUserSendStarted(sendFlight: ChatSendFlightController): (String, ChatComposerDraft, List<ChatLinkContext>, String) -> Unit =
-    remember(sendFlight) {
+private fun ChatUserSendStarted(
+    sendFlight: ChatSendFlightController,
+    compactResend: CompactResendController,
+): (String, ChatComposerDraft, List<ChatLinkContext>, String) -> Unit =
+    remember(sendFlight, compactResend) {
         { id: String, draft: ChatComposerDraft, contexts: List<ChatLinkContext>, wireText: String ->
+            compactResend.recordUserSend(id, OutgoingPayload(wireText))
             sendFlight.beginSend(
                 clientMessageId = id,
                 displayText = draft.text,
@@ -763,8 +770,29 @@ private fun ChatPage(inputs: ChatPageInputs) {
     val feedback = persona.core.designsystem.LocalAppFeedback.current
     val deliveryActions = remember(sender) { ChatDeliveryActions(sender) }
     val sendFlight = rememberChatSendFlightController(key)
-    val onUserSendStarted = ChatUserSendStarted(sendFlight)
-    val onUserSendCancelled = remember(sendFlight) { { id: String -> sendFlight.cancelSend(id) } }
+    val compactResendController = rememberChatCompactResend(
+        key = key,
+        scope = scope,
+        resources = res,
+        repository = repository,
+        sender = sender,
+        session = session,
+        items = snapshot.items,
+        assistantManagement = chrome.assistantManagement,
+        refreshSessions = {
+            try { sessions.refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+            try { pageSession.refreshDetail() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+        },
+        followEnd = actions.onFollowEnd,
+        onNotice = { message -> if (feedback?.notice(message) != true) actions.onNotice(message) },
+    )
+    val onUserSendStarted = ChatUserSendStarted(sendFlight, compactResendController)
+    val onUserSendCancelled = remember(sendFlight, compactResendController) {
+        { id: String ->
+            compactResendController.discardUserSend(id)
+            sendFlight.cancelSend(id)
+        }
+    }
     val interactionController = rememberChatInteractionController(
         key, sender, interactions, sessions, composer, composerService, scope, res, feedback, pageSources.haptics,
         pageRequests, pageTrays, ChatCanSendState(canSend), ChatReadOnlyState(readOnly), flags.statusSheet,
@@ -891,11 +919,26 @@ private fun ChatPage(inputs: ChatPageInputs) {
         interactionController.notice, res, scope, sessions, snapshot.history, rewindEdit.branchView.viewingHistory, viewSnapshot.canonicalItemIds,
     )
     val pageSubagents = rememberChatPageSubagents(key, chrome, readOnly, session, openBackground)
+    val compactBlocked = LocalMainChatBlocked.current
+    val compactOffline = connection == ConnectionState.WaitingForNetwork ||
+        pageSession.managerOffline ||
+        pageRequests.machine?.online == false
+    val compactRouted = pageRequests.tasks?.let { store ->
+        routedTask(store.routes.value, store.todos.value, key.sessionId) != null
+    } == true
     val messageActions = rememberChatRowActionPreparation(
         key, repository, chrome, scope, renderStyle, session, pageProjection.projection, readOnly, canSend,
         session?.isForegroundWorking == true || messages.isNotEmpty(), pageReader.currentItems, messageMenuState,
         pageProjection.emptyGuards, snapshot.ended, snapshot.replaced,
         actions.onSendCommandUnit,
+        compactResendController = compactResendController,
+        blocked = compactBlocked,
+        offline = compactOffline,
+        routed = compactRouted,
+        working = session?.isForegroundWorking == true || pageAwait.live,
+        outgoing = sending || messages.isNotEmpty() || interactionController.submittedDraft.value != null,
+        conversationLauncher = saveables.conversationLauncher.value.takeUnless { persistModelPick },
+        conversationModel = saveables.conversationModel.value.takeUnless { persistModelPick },
     )
     val lastUserId = remember(viewSnapshot.items) { viewSnapshot.items.lastOrNull { it.role == "user" && it.kind == "text" }?.id }
     val continueText = stringResource(R.string.chat_screen_continue_message)

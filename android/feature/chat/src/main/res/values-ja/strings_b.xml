@@ -13,6 +13,16 @@
     <plurals name="chat_api_error_repeated">
         <item quantity="other">%1$d回連続</item>
     </plurals>
+    <string name="chat_api_error_context_too_long_hint">Persona が以前のメッセージを圧縮し、最後のメッセージを送り直します。</string>
+    <string name="chat_api_error_compact_and_resend">圧縮して再送信</string>
+    <string name="chat_api_error_compacting">圧縮中…</string>
+    <string name="chat_api_error_resending">再送信中…</string>
+    <string name="chat_compact_resend_unrecoverable">元のメッセージの添付ファイルを復元できませんでした。手動で圧縮してから再送信してください。</string>
+    <string name="chat_compact_resend_text_unavailable">元のメッセージ全文を読み込めませんでした。手動で圧縮してから再送信してください。</string>
+    <string name="chat_compact_resend_start_failed">圧縮を開始できませんでした：%1$s</string>
+    <string name="chat_compact_resend_failed">圧縮が完了しなかったため、自動再送信を中止しました。もう一度試すか手動で圧縮してください。</string>
+    <string name="chat_compact_resend_failed_reason">圧縮に失敗しました：%1$s。自動再送信を中止しました。</string>
+    <string name="chat_compact_resend_timeout">圧縮がタイムアウトしたため、自動再送信を中止しました。完了後にもう一度お試しください。</string>
     <string name="chat_recap_title">不在中のまとめ</string>
     <string name="chat_recap_written">%1$sに作成</string>
     <plurals name="chat_recap_count">

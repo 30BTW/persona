@@ -80,6 +80,8 @@ data class CoreText(val key: Key, val args: List<Any> = emptyList()) {
         ApiFailed("The model request failed"),
         ApiConversationInvalid("Conversation invalid: its compacted context belongs to another account. Start a new conversation to continue."),
         ApiConversationInvalidLabel("Invalid conversation"),
+        ApiImagesTooLarge("This conversation has too many or too large pictures."),
+        ApiContextTooLong("This conversation has grown beyond the model’s context limit."),
         TaskNeedsYou("Needs you"),
         TaskInterrupted("Interrupted"),
         TaskWorking("Working"),

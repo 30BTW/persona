@@ -526,6 +526,33 @@ internal fun ChatLineContent(
     holdWholeReply: Boolean = false,
 ) {
     val res = LocalResources.current
+    val compactAction = LocalChatRowActions.current?.compactResend?.takeIf { it.lineId == line.id }
+    if (compactAction != null && line is ChatLine.Row && (line.row.type == "reply" || line.row.type == "notice")) {
+        val rowItem = line.row.item
+        if (rowItem != null) {
+            val raw = rowItem.item.text.orEmpty()
+            val synthetic = ChatLine.ApiError(
+                item = rowItem,
+                info = persona.core.domain.lines.ApiErrorInfo(
+                    status = null,
+                    reason = persona.core.contracts.CoreText.of(
+                        if (compactAction.kind == persona.core.domain.lines.CONTEXT_TOO_LONG_CODE) {
+                            persona.core.contracts.CoreText.Key.ApiContextTooLong
+                        } else {
+                            persona.core.contracts.CoreText.Key.ApiImagesTooLarge
+                        },
+                    ),
+                    transient = false,
+                    requestId = null,
+                    session = null,
+                    raw = raw,
+                    code = compactAction.kind,
+                ),
+                count = 1,
+            )
+            return ApiErrorLine(synthetic)
+        }
+    }
     if (turnFix != null) {
         val raw = when {
             line is ChatLine.ApiError -> line.info.raw
