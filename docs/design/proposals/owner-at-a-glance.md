@@ -76,7 +76,7 @@ reads it right after it is sent, off the conversation's path, with a small model
 
 ```
 ┌───────────────────────────────────────────────────────────┐
-│ New direction 「Android parity」 · project android-parity    │
+│ New direction "Android parity" · project android-parity    │
 │ Becomes a leader; a work-log record is created              │
 │                    [Start direction]  [Just a quick chat]   │
 └───────────────────────────────────────────────────────────┘
