@@ -17,3 +17,4 @@
   - Studio（`studio`）：交给这台电脑上的 Agent
   - 要密码的命令（sudo 等）用 `secret_run`，用户在手机卡片上填，你拿不到密码。
 - 技能在 `.claude/skills/`（Codex 是 `.agents/skills/`），用到时读它的 `SKILL.md`。派任务、督办和验收的细则在 `persona-work` 技能里。
+- If tools and skills fall short, try `extension_discover` when available. Suggest only a close match, naming its source and setup needs; wait for user setup before resuming.

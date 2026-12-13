@@ -121,7 +121,7 @@ func foldGroup(name string) string {
 	case name == "decision_record" || name == "decisions_query" || name == "rulebook_read":
 		return "decisions"
 	case strings.HasPrefix(name, "secret_") || strings.HasPrefix(name, "model_") ||
-		name == "persona_settings" || name == "launcher_import" || name == "skill_import" || name == "page" ||
+		name == "persona_settings" || name == "extension_discover" || name == "launcher_import" || name == "skill_import" || name == "page" ||
 		name == "owner_action_prepare" || name == "owner_messages" || name == "view_show" || name == "view_update" ||
 		name == "view_get" || name == "urgent_call":
 		return "settings"

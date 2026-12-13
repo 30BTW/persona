@@ -16,6 +16,7 @@
 {{end}}  - {{.Name}}（`{{.ID}}`）{{if .Local}}：就是你所在的这台{{else if .AgentsOnly}}：交给这台电脑上的 Agent{{else}}：SSH 别名 `{{or .SSHHost .ID}}`，工作交给 Agent{{end}}{{end}}
   - 要密码的命令（sudo 等）用 `secret_run`，用户在手机卡片上填，你拿不到密码。
 - 技能在 `.claude/skills/`（Codex 是 `.agents/skills/`），用到时读它的 `SKILL.md`。派任务、督办和验收的细则在 `persona-work` 技能里。
+- {{template "assistant/extension_discovery" .}}
 {{if .Notes}}
 ## 关于用户（用户在 App 的 设置 › 助手 › 关于我 里写的）
 

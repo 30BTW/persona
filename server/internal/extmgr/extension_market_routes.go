@@ -75,9 +75,7 @@ func parseOfferQuery(values url.Values) (offerQuery, bool) {
 	if client != "" && query.client == "" {
 		return query, false
 	}
-	switch query.state {
-	case "", "installed", extwire.OfferAvailable, extwire.OfferInstalledEnabled, extwire.OfferInstalledDisabled, extwire.OfferUpgradable, extwire.OfferIncompatible:
-	default:
+	if !query.state.ValidFilter() {
 		return query, false
 	}
 	if raw := values.Get("zero_config"); raw != "" {

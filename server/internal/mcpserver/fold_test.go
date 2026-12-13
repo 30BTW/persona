@@ -312,6 +312,9 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 // The deterministic group classifier must only emit the stable vocabulary advertised in the search prompt, and the
 // prompt's group list must name every vocabulary key (so the empty-query index and the meta description agree).
 func TestFoldGroupVocabularyAlignedWithPrompt(t *testing.T) {
+	if foldGroup("extension_discover") != "settings" {
+		t.Fatal("extension discovery must be searchable with settings")
+	}
 	for _, name := range prompts.ToolNames() {
 		if g := foldGroup(name); !slices.Contains(foldGroupVocabulary, g) {
 			t.Errorf("foldGroup(%q) = %q outside the advertised vocabulary", name, g)

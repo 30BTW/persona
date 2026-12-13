@@ -22,6 +22,13 @@ type offerQuery struct {
 	limit                           int
 }
 
+func (manager *Manager) DiscoverTaskOffers(ctx context.Context, query string, kind extwire.TaskOfferKind, state extwire.TaskOfferState, zeroConfig *bool, limit int) ([]extwire.TaskOffer, error) {
+	if !manager.startedNow() || manager.extensions == nil || manager.extensions.loadFailed.Load() {
+		return nil, errAssistantOffline
+	}
+	return manager.discover(ctx, offerQuery{keyword: query, kind: string(kind), state: state, zeroConfig: zeroConfig, limit: limit}), nil
+}
+
 func (manager *Manager) discover(ctx context.Context, query offerQuery) []extwire.TaskOffer {
 	lang := manager.contextLang(ctx)
 	query.keyword = strings.ToLower(strings.TrimSpace(query.keyword))

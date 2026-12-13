@@ -11,10 +11,43 @@
 package exttools
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+type Provider interface {
+	ConnectorOwner
+	AgentTools(ctx context.Context, assistant bool) (agents, assistantOnly []proto.Tool)
+	CallTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) (proto.ToolResult, bool)
+	ToolAccess(name string) (known, readOnly bool)
+}
+
+func GuestTools(all []proto.Tool, allowed []string) []proto.Tool {
+	out := []proto.Tool{}
+	for _, tool := range all {
+		if slices.Contains(allowed, tool.Name) {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+func GuestConnectors(ctx context.Context, provider Provider) []proto.Tool {
+	if provider == nil {
+		return nil
+	}
+	agents, assistantOnly := provider.AgentTools(ctx, true)
+	var tools []proto.Tool
+	for _, tool := range append(agents, assistantOnly...) {
+		if provider.ConnectorTool(tool.Name) {
+			tools = append(tools, tool)
+		}
+	}
+	return tools
+}
 
 // Offered is the manager's live view of the extension mcp_tools it currently
 // offers (internal/extmgr.Manager.ExtensionAssistantTool). The production

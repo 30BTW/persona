@@ -3,10 +3,11 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,76 +38,34 @@ func TestMCPCallSetsCallContextConversationIDOnlyForOwnerAssistantConversations(
 	s.SetExtensions(ext)
 	ctx := context.Background()
 
-	// 1. Authenticated owner assistant conversation (side/direction) -> ConversationID propagated.
-	res := s.mcpCall(ctx, "server", "owner-side-conv", "lark_agent_reply", json.RawMessage(`{}`), true)
-	if res.IsError {
-		t.Fatalf("owner assistant call failed: %+v", res)
-	}
-	if len(ext.calls) != 1 || !ext.calls[0].hasCallCtx || !ext.calls[0].ownerCaller || ext.calls[0].cc.ConversationID != "owner-side-conv" {
-		t.Fatalf("owner assistant call = %+v, want hasCallCtx=true ownerCaller=true conversation_id=owner-side-conv", ext.calls)
-	}
-
-	// 2. Guest conversation -> ConversationID strictly empty and OwnerCaller false.
 	if err := s.guestSet(ctx, "server", "guest-sess", []string{"lark_agent_reply"}); err != nil {
 		t.Fatal(err)
 	}
-	res = s.mcpCall(ctx, "server", "guest-sess", "lark_agent_reply", json.RawMessage(`{}`), true)
-	if res.IsError {
-		t.Fatalf("guest call failed: %+v", res)
-	}
-	if len(ext.calls) != 2 || !ext.calls[1].hasCallCtx || ext.calls[1].ownerCaller || ext.calls[1].cc.ConversationID != "" {
-		t.Fatalf("guest call = %+v, want hasCallCtx=true ownerCaller=false empty conversation_id", ext.calls[1])
-	}
-
-	// 3. Coding agent call (assistant == false) -> ConversationID strictly empty and OwnerCaller false.
-	res = s.mcpCall(ctx, "server", "agent-sess", "lark_agent_reply", json.RawMessage(`{}`), false)
-	if res.IsError {
-		t.Fatalf("coding agent call failed: %+v", res)
-	}
-	if len(ext.calls) != 3 || !ext.calls[2].hasCallCtx || ext.calls[2].ownerCaller || ext.calls[2].cc.ConversationID != "" {
-		t.Fatalf("coding agent call = %+v, want hasCallCtx=true ownerCaller=false empty conversation_id", ext.calls[2])
-	}
-
-	// 4. Meeting room conversation -> ConversationID strictly empty and OwnerCaller false.
 	if err := s.guestSetRoom(ctx, "server", "room-sess", "rec-1"); err != nil {
 		t.Fatal(err)
 	}
-	res = s.mcpCall(ctx, "server", "room-sess", "lark_agent_reply", json.RawMessage(`{}`), true)
-	if res.IsError {
-		t.Fatalf("meeting room call failed: %+v", res)
-	}
-	if len(ext.calls) != 4 || !ext.calls[3].hasCallCtx || ext.calls[3].ownerCaller || ext.calls[3].cc.ConversationID != "" {
-		t.Fatalf("meeting room call = %+v, want hasCallCtx=true ownerCaller=false empty conversation_id", ext.calls[3])
-	}
-
-	// 5. Background supervisor session -> CallContext explicitly attached with empty ConversationID
-	// (so downstream Manager.callConnector does not backfill from asker.session).
 	setSettings(t, s, func(v *Settings) { v.Main = "conv-main"; v.BackgroundSupervisor = "bg-sup-sess" })
-	res = s.mcpCall(ctx, "server", "bg-sup-sess", "lark_agent_reply", json.RawMessage(`{}`), true)
-	if res.IsError {
-		t.Fatalf("background supervisor call failed: %+v", res)
-	}
-	if len(ext.calls) != 5 || !ext.calls[4].hasCallCtx || !ext.calls[4].ownerCaller || ext.calls[4].cc.ConversationID != "" {
-		t.Fatalf("background supervisor call = %+v, want hasCallCtx=true ownerCaller=true empty conversation_id", ext.calls[4])
-	}
-
-	// 6. Forked round branch of background supervisor -> also attaches explicit empty CallContext.
 	s.registerBackgroundRoundFork(ctx, "server", "bg-sup-fork-1", "bg-sup-sess")
-	res = s.mcpCall(ctx, "server", "bg-sup-fork-1", "lark_agent_reply", json.RawMessage(`{}`), true)
-	if res.IsError {
-		t.Fatalf("background supervisor fork call failed: %+v", res)
-	}
-	if len(ext.calls) != 6 || !ext.calls[5].hasCallCtx || !ext.calls[5].ownerCaller || ext.calls[5].cc.ConversationID != "" {
-		t.Fatalf("background supervisor fork call = %+v, want hasCallCtx=true ownerCaller=true empty conversation_id", ext.calls[5])
-	}
-
-	// 7. Regular owner main conversation -> ConversationID propagated.
-	res = s.mcpCall(ctx, "server", "conv-main", "lark_agent_reply", json.RawMessage(`{}`), true)
-	if res.IsError {
-		t.Fatalf("owner main call failed: %+v", res)
-	}
-	if len(ext.calls) != 7 || !ext.calls[6].hasCallCtx || !ext.calls[6].ownerCaller || ext.calls[6].cc.ConversationID != "conv-main" {
-		t.Fatalf("owner main call = %+v, want hasCallCtx=true ownerCaller=true conversation_id=conv-main", ext.calls[6])
+	for index, test := range []struct {
+		session          string
+		assistant, owner bool
+		conversation     string
+	}{
+		{"owner-side-conv", true, true, "owner-side-conv"},
+		{"guest-sess", true, false, ""},
+		{"agent-sess", false, false, ""},
+		{"room-sess", true, false, ""},
+		{"bg-sup-sess", true, true, ""},
+		{"bg-sup-fork-1", true, true, ""},
+		{"conv-main", true, true, "conv-main"},
+	} {
+		result := s.mcpCall(ctx, "server", test.session, "lark_agent_reply", json.RawMessage(`{}`), test.assistant)
+		if result.IsError || len(ext.calls) != index+1 {
+			t.Fatalf("%s: %+v, calls: %d", test.session, result, len(ext.calls))
+		}
+		if got := ext.calls[index]; !got.hasCallCtx || got.ownerCaller != test.owner || got.cc.ConversationID != test.conversation {
+			t.Errorf("%s: unexpected call context %+v", test.session, got)
+		}
 	}
 }
 
@@ -116,7 +75,50 @@ func TestMCPCallSetsCallContextConversationIDOnlyForOwnerAssistantConversations(
 // from guestExt.
 type extToolsBoundaryExt struct {
 	*guestExt
-	calls []extToolsBoundaryCall
+	calls    []extToolsBoundaryCall
+	searches int
+}
+
+func (reader *extToolsBoundaryExt) DiscoverTaskOffers(context.Context, string, extwire.TaskOfferKind, extwire.TaskOfferState, *bool, int) ([]extwire.TaskOffer, error) {
+	reader.searches++
+	return nil, nil
+}
+
+func TestExtensionDiscoverSessionBoundary(t *testing.T) {
+	_, service, base := guestService(t)
+	setSettings(t, service, func(cfg *Settings) { cfg.Main = "main" })
+	reader := &extToolsBoundaryExt{guestExt: base}
+	service.SetExtensions(reader)
+	ctx := t.Context()
+	service.originSet(ctx, "server", "personal", OriginUser, "", "")
+	service.originSet(ctx, "server", "external", OriginExtension, "", "sample")
+	service.originSet(ctx, "server", "guest", OriginUser, "", "")
+	if err := service.guestSet(ctx, "server", "guest", []string{"extension_discover"}); err != nil {
+		t.Fatal(err)
+	}
+	const name = "extension_discover"
+	for _, session := range []string{"main", "personal", "guest", "external", "unknown"} {
+		allowed := session == "main" || session == "personal"
+		if toolListed(service.sessionMCPTools(ctx, "server", session, true, false), name) != allowed || toolListed(service.ToolsFor(ctx, "server", session), name) != allowed {
+			t.Errorf("wrong discovery visibility for %s", session)
+		}
+		before := reader.searches
+		result := service.mcpCall(ctx, "server", session, name, json.RawMessage(`{}`), true)
+		if result.IsError == allowed || (reader.searches > before) != allowed {
+			t.Errorf("%s: %+v", session, result)
+		}
+	}
+	before := reader.searches
+	if toolListed(service.sessionMCPTools(ctx, "server", "main", false, false), name) ||
+		!service.mcpCall(ctx, "server", "main", name, nil, false).IsError ||
+		!service.mcpCall(autonomy.WithExternalDataTurnContext(ctx), "server", "main", name, nil, true).IsError ||
+		!service.mcpCallWithOrigin(ctx, "server", "main", name, nil, true, OriginExtension).IsError || reader.searches != before {
+		t.Fatal("discovery escaped the owner session boundary")
+	}
+	service.SetExtensions(reader.guestExt)
+	if result := service.mcpCall(ctx, "server", "main", name, nil, true); result.ErrorKind != proto.ToolErrorUnavailable {
+		t.Fatalf("missing reader: %+v", result)
+	}
 }
 
 type extToolsBoundaryCall struct {
@@ -146,14 +148,6 @@ func (e *extToolsBoundaryExt) CallTool(ctx context.Context, _ string, _ string, 
 	return e.guestExt.CallTool(ctx, "", "", name, args, assistant)
 }
 
-func extToolNames(tools []proto.Tool) []string {
-	out := make([]string, 0, len(tools))
-	for _, t := range tools {
-		out = append(out, t.Name)
-	}
-	return out
-}
-
 // TestExtensionToolsServiceBoundary restores the Service-level coverage the slice requires: sessionMCPTools lists the
 // fake extension tool in a main-track conversation but not in a health-space one; the health call is refused with the
 // exact sentence and never reaches the fake; the main call reaches CallTool with connector.CallContextOf set, the
@@ -169,12 +163,12 @@ func TestExtensionToolsServiceBoundary(t *testing.T) {
 	ctx := context.Background()
 
 	mainTools := s.sessionMCPTools(ctx, "server", "ext-main", true, false)
-	if !slices.ContainsFunc(mainTools, func(t proto.Tool) bool { return t.Name == "extx_find" }) {
-		t.Fatalf("the main-space list must contain extx_find: %v", extToolNames(mainTools))
+	if !toolListed(mainTools, "extx_find") {
+		t.Fatal("the main-space list must contain extx_find")
 	}
 	healthTools := s.sessionMCPTools(ctx, "server", "ext-health", true, false)
-	if slices.ContainsFunc(healthTools, func(t proto.Tool) bool { return t.Name == "extx_find" }) {
-		t.Fatalf("the health-space list must not contain extx_find: %v", extToolNames(healthTools))
+	if toolListed(healthTools, "extx_find") {
+		t.Fatal("the health-space list must not contain extx_find")
 	}
 
 	refused := s.mcpCall(ctx, "server", "ext-health", "extx_find", json.RawMessage(`{}`), true)
@@ -220,8 +214,8 @@ func TestExtensionToolsGuestOwnership(t *testing.T) {
 		t.Fatalf("a stale guest allowlist name now owned by an extension tool must be refused: res=%+v refused=%v", res, refused)
 	}
 	guestTools := s.sessionMCPTools(ctx, "server", "guest-stale", true, false)
-	if slices.ContainsFunc(guestTools, func(t proto.Tool) bool { return t.Name == "extx_find" }) {
-		t.Fatalf("the guest list must not include a name no longer currently connector-owned: %v", extToolNames(guestTools))
+	if toolListed(guestTools, "extx_find") {
+		t.Fatal("the guest list must not include a name no longer currently connector-owned")
 	}
 
 	if err := s.guestSet(ctx, "server", "guest-ok", []string{"lark_agent_reply"}); err != nil {

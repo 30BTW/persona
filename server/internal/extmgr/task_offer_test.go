@@ -42,6 +42,29 @@ func signedOfferMarket(t *testing.T, manager *Manager, id string, official bool,
 	manager.marketsState().byID[id] = &marketState{rec: record, index: catalog}
 }
 
+func TestDiscoverTaskOffersForAssistant(t *testing.T) {
+	manager := marketManager(t, i18n.En, marketManifest("ready"))
+	manager.started = make(chan struct{})
+	close(manager.started)
+	manager.extensions.byID["ready"] = &hubExtension{status: host.StateRunning}
+	forecast := marketManifest("forecast")
+	forecast.Contributes["mcp_tools"] = json.RawMessage(`[{"id":"forecast_weather","description":"Get weather","access":"read","input_schema":{"type":"object"}}]`)
+	signedOfferMarket(t, manager, "official", true, marketEntryOf(forecast))
+	zero := true
+	got, err := manager.DiscoverTaskOffers(t.Context(), "WEATHER", "tool", extwire.OfferAvailable, &zero, 1)
+	if err != nil || len(got) != 1 || got[0].ID != "forecast" || got[0].Provenance != extwire.WebBundleOfficialSigned || !got[0].ZeroConfig || got[0].NextAction != extwire.OfferInstall {
+		t.Fatalf("market: %+v, %v", got, err)
+	}
+	got, err = manager.DiscoverTaskOffers(t.Context(), "", "", "installed", nil, 5)
+	if err != nil || len(got) != 1 || got[0].ID != "ready" || got[0].InstallState != extwire.OfferInstalledEnabled || got[0].NextAction != extwire.OfferUse {
+		t.Fatalf("installed: %+v, %v", got, err)
+	}
+	manager.extensions.loadFailed.Store(true)
+	if _, err := manager.DiscoverTaskOffers(t.Context(), "", "", "installed", nil, 5); err == nil {
+		t.Fatal("a failed registry load must not look like an empty result")
+	}
+}
+
 func TestTaskOfferSearchAndOrder(t *testing.T) {
 	manager := marketManager(t, i18n.En)
 	if got := manager.discover(t.Context(), offerQuery{}); got == nil || len(got) != 0 {

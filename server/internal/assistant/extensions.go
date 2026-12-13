@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/appointments"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -153,17 +154,12 @@ func (host appointmentHost) Change(ctx context.Context, row db.TodoAppointment, 
 // TellLocal is an event the extensions tell the assistant in this process (feishu.owner, kb.kick…).
 func (b *BusHub) TellLocal(event string, params json.RawMessage) { b.queueEvent(event, params) }
 
+var _ exttools.TaskOfferReader = (*extmgr.Manager)(nil)
+
 // ExtensionTools are the nodes' MCP tools and gated commands that are the extensions' (internal/extmgr, in this
 // process): the connectors', Cua's, ego's, a gated command's card text, lark-cli's settings for the assistant's machine.
 type ExtensionTools interface {
-	AgentTools(ctx context.Context, assistant bool) (agents, assistantOnly []proto.Tool)
-	CallTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) (proto.ToolResult, bool)
-	// ConnectorTool says whether name is a connector's tool (an extension's), not Cua's or ego's: what a guest
-	// conversation may be given (guest.go).
-	ConnectorTool(name string) bool
-	// ToolAccess classifies an extension-owned tool without executing it. Read-only connector tools and subscription
-	// reads may be used by an Inbox handling chat; writes, computer control and unknown extension actions may not.
-	ToolAccess(name string) (known, readOnly bool)
+	exttools.Provider
 	AssistantSummary(ctx context.Context, tool, summary string) (string, bool)
 	AssistantLark(ctx context.Context) (proto.AssistantLark, error)
 	// AnswerComputerElicit answers the node's computer.elicit (LCU runtime confirmations on the phone/web cards).
@@ -288,5 +284,6 @@ func (s *Service) userTZ() string { return s.settings(context.Background()).Time
 
 // toolsNow are the assistant's tools (a connector's may not shadow one).
 func (s *Service) toolsNow() []proto.Tool {
-	return append(s.Tools(context.Background()), toolsNamed(healthToolNames)...)
+	tools := append(s.Tools(context.Background()), toolsNamed(healthToolNames)...)
+	return append(tools, toolsNamed([]string{exttools.DiscoverTool})...)
 }

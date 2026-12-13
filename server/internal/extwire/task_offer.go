@@ -14,6 +14,16 @@ const (
 	OfferIncompatible      TaskOfferState = "incompatible"
 )
 
+func (state TaskOfferState) ValidFilter() bool {
+	switch state {
+	case "", "installed", OfferAvailable, OfferInstalledEnabled, OfferInstalledDisabled, OfferUpgradable, OfferIncompatible:
+		return true
+	}
+	return false
+}
+
+type TaskOfferKind string
+
 type TaskOfferAction string
 
 const (
