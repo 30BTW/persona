@@ -539,9 +539,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 // mergeNamingMetadata reuses the existing incremental scan, including when a cold scan finishes without another
 // file append. Never publish a partial tail's automatic provenance before historical manual titles are checked.
 func (n *Node) mergeNamingMetadata(path string, m *quickMeta) {
-	n.mu.Lock()
-	sc := n.bgScans[path]
-	n.mu.Unlock()
+	sc := n.backgroundScan(path)
 	if sc == nil {
 		return
 	}

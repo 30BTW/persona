@@ -108,11 +108,15 @@ func activeLoop(l *proto.LoopInfo, now time.Time) *proto.LoopInfo {
 	return &c
 }
 
+func (n *Node) backgroundScan(path string) *bgScan {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.bgScans[path]
+}
+
 // bgWorkflows is the workflow runs the last backgroundTasks scan of path found, and their script files.
 func (n *Node) bgWorkflows(path string) ([]proto.Workflow, map[string]string) {
-	n.mu.Lock()
-	sc := n.bgScans[path]
-	n.mu.Unlock()
+	sc := n.backgroundScan(path)
 	if sc == nil {
 		return nil, nil
 	}
@@ -126,9 +130,7 @@ func (n *Node) bgWorkflows(path string) ([]proto.Workflow, map[string]string) {
 
 // bgEnded returns retained shell / Monitor outcomes from the last backgroundTasks scan, oldest first.
 func (n *Node) bgEnded(path string) []proto.BackgroundTask {
-	n.mu.Lock()
-	sc := n.bgScans[path]
-	n.mu.Unlock()
+	sc := n.backgroundScan(path)
 	if sc == nil {
 		return nil
 	}
@@ -152,9 +154,7 @@ func recentBackgroundEnded(tasks []proto.BackgroundTask) []proto.BackgroundTask 
 
 // bgPlan is the plan the last backgroundTasks scan of path found (transcript.Meta.Plan), nil while a big first read runs.
 func (n *Node) bgPlan(path string) *proto.PlanInfo {
-	n.mu.Lock()
-	sc := n.bgScans[path]
-	n.mu.Unlock()
+	sc := n.backgroundScan(path)
 	if sc == nil {
 		return nil
 	}

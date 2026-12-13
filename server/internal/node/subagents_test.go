@@ -14,32 +14,31 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestBackgroundAgentStop(t *testing.T) {
+	n, parent, dir := subagentTree(t)
+	n.bgScans = map[string]*bgScan{}
+	path := n.paths[parent]
+	writeSubagent(t, dir, "child", `{"toolUseId":"start","requestShape":"background"}`, time.Minute)
+	writeFile(t, path, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Agent","id":"start","input":{}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"start","content":[{"type":"text","text":"Async agent launched\nagentId: child"}]}]},"toolUseResult":{"agentId":"child","isAsync":true,"status":"async_launched"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"TaskStop","id":"stop","input":{"task_id":"child"}}]}}
+`)
+	n.backgroundTasks(path)
+	if got := n.subagents(parent); len(got) != 1 || !got[0].Running {
+		t.Fatalf("pending: %+v", got)
+	}
+	appendFile(t, path, `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"stop","content":"Stopped"}]},"toolUseResult":{"task_id":"child"}}`+"\n")
+	n.backgroundTasks(path)
+	if got := n.subagents(parent); len(got) != 1 || got[0].Running {
+		t.Fatalf("stopped: %+v", got)
+	}
+}
+
 // Nested subagents name their launcher (parentAgentId) and forks say so (isFork); one whose parent is past the
 // cutoff is still listed, naming the parent the list leaves out.
 func TestSubagentsLaunchRelation(t *testing.T) {
-	const parent = "aaaaaaaa-0000-0000-0000-000000000001"
-	home := t.TempDir()
-	tp := filepath.Join(home, ".claude", "projects", "-src-app", parent+".jsonl")
-	dir := filepath.Join(strings.TrimSuffix(tp, ".jsonl"), "subagents")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tp, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	write := func(id, meta string, age time.Duration) {
-		t.Helper()
-		at := now.Add(-age)
-		line := `{"type":"user","timestamp":"` + at.UTC().Format(time.RFC3339) + `","isSidechain":true}` + "\n"
-		jp := filepath.Join(dir, "agent-"+id+".jsonl")
-		if os.WriteFile(jp, []byte(line), 0o600) != nil || os.WriteFile(filepath.Join(dir, "agent-"+id+".meta.json"), []byte(meta), 0o600) != nil {
-			t.Fatal("write subagent files")
-		}
-		if err := os.Chtimes(jp, at, at); err != nil {
-			t.Fatal(err)
-		}
-	}
+	n, parent, dir := subagentTree(t)
+	write := func(id, meta string, age time.Duration) { writeSubagent(t, dir, id, meta, age) }
 	write("a1", `{"agentType":"general-purpose","description":"示例：主任务","toolUseId":"toolu_a1","spawnDepth":1}`, time.Minute)
 	write("b2", `{"agentType":"Explore","description":"示例：已结束","finished":true,"spawnDepth":1}`, 2*time.Minute)
 	write("c3", `{"agentType":"general-purpose","finished":true,"parentAgentId":"a1","spawnDepth":2}`, 3*time.Minute)
@@ -47,7 +46,6 @@ func TestSubagentsLaunchRelation(t *testing.T) {
 	write("old0", `{"agentType":"general-purpose","finished":true,"spawnDepth":1}`, 25*time.Hour)
 	write("kid9", `{"agentType":"Explore","finished":true,"parentAgentId":"old0","spawnDepth":2}`, 5*time.Minute)
 
-	n := &Node{home: home, paths: map[string]string{parent: tp}}
 	subs := n.subagents(parent)
 	got := map[string]string{}
 	for _, a := range subs {

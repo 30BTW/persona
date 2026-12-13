@@ -30,7 +30,10 @@ func splitSubagent(id string) (parent, agent string, ok bool) {
 }
 
 func (n *Node) subagentDir(parent string) string {
-	p := n.transcriptPath(parent)
+	return subagentDirectory(n.transcriptPath(parent))
+}
+
+func subagentDirectory(p string) string {
 	if p == "" {
 		return ""
 	}
@@ -75,12 +78,8 @@ func (n *Node) subagents(parent string) []proto.Subagent {
 }
 
 func (n *Node) subagentsInPass(parent string, pass *codexListPass) []proto.Subagent {
-	return subagentsInPass(parent, n.subagentDir(parent), pass)
-}
-
-// subagentsIn also serves offline rows, for which the directory scan already located the parent transcript.
-func subagentsIn(parent, dir string) []proto.Subagent {
-	return subagentsInPass(parent, dir, nil)
+	path := n.transcriptPath(parent)
+	return subagentsInPass(parent, subagentDirectory(path), pass, n.backgroundScan(path))
 }
 
 func subagentMetaPaths(dir string, pass *codexListPass) []string {
@@ -101,7 +100,7 @@ func subagentMetaPaths(dir string, pass *codexListPass) []string {
 	return metas
 }
 
-func subagentsInPass(parent, dir string, pass *codexListPass) []proto.Subagent {
+func subagentsInPass(parent, dir string, pass *codexListPass, sc *bgScan) []proto.Subagent {
 	if dir == "" {
 		return nil
 	}
@@ -124,6 +123,11 @@ func subagentsInPass(parent, dir string, pass *codexListPass) []proto.Subagent {
 		}
 		// A subagent whose file has not moved for 20 minutes is not running any more (its claude went away).
 		running := !m.Finished && time.Since(st.ModTime()) < 20*time.Minute
+		if running && sc != nil {
+			sc.mu.Lock()
+			running = sc.pending || !sc.meta.SubagentEnded(id, m.ToolUseID)
+			sc.mu.Unlock()
+		}
 		edges := subagentEdgesCached(jp, st, false)
 		updated := edges.lastAt
 		if updated.IsZero() {

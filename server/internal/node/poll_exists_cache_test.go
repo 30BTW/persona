@@ -167,7 +167,7 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 				if i < sessionCount {
 					want = agentsPerSession
 				}
-				got := subagentsInPass(s.parent, s.dir, pass)
+				got := subagentsInPass(s.parent, s.dir, pass, nil)
 				if len(got) != want {
 					b.Fatalf("%s: listed %d subagents, want %d", s.dir, len(got), want)
 				}
@@ -187,7 +187,7 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 			for b.Loop() {
 				pass := newPass(base.Add(time.Duration(round%50+1) * time.Second))
 				for _, s := range sessions {
-					subagentsInPass(s.parent, s.dir, pass)
+					subagentsInPass(s.parent, s.dir, pass, nil)
 				}
 				round++
 			}
