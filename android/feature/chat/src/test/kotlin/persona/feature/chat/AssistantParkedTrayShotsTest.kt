@@ -15,9 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -51,12 +55,19 @@ import persona.core.contracts.api.TasksApi
 import persona.core.contracts.generated.TodoWait
 import persona.core.contracts.generated.TodoWaitKind
 import persona.core.contracts.generated.TodoWaitPRBlocker
+import persona.core.contracts.generated.TodoWaitWatch
+import persona.core.contracts.generated.TodoWaitWatchObservation
+import persona.core.contracts.generated.TodoWaitWatchResult
+import persona.core.contracts.generated.TodoWaitWatchRisk
+import persona.core.contracts.generated.TodoWaitWatchTrigger
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.AppStyleStore
 import persona.core.designsystem.LocalAppStyleStore
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
 import persona.core.domain.tasks.TasksStore
+import persona.core.hub.HubError
+import persona.core.hub.HubFailure
 
 /**
  * Visual regression shots for the parked tray at 400dp phone width (light & dark, collapsed /
@@ -96,11 +107,19 @@ class AssistantParkedTrayShotsTest {
     private fun hostFor(
         todos: List<Todo>,
         sessions: List<Session> = emptyList(),
+        onCheckWatch: (suspend (String, String) -> Unit)? = null,
+        onStopWatch: (suspend (String, String) -> Unit)? = null,
     ): AssistantTaskHost {
         val currentTodos = mutableStateOf(todos)
         val api = object : TasksApi {
             override val features: StateFlow<Set<String>> = MutableStateFlow(emptySet())
             override suspend fun todos(): List<Todo> = currentTodos.value
+            override suspend fun checkTaskWatch(todoId: String, parkAt: String) {
+                onCheckWatch?.invoke(todoId, parkAt) ?: super.checkTaskWatch(todoId, parkAt)
+            }
+            override suspend fun stopTaskWatch(todoId: String, parkAt: String) {
+                onStopWatch?.invoke(todoId, parkAt) ?: super.stopTaskWatch(todoId, parkAt)
+            }
             override suspend fun feed(conversation: String, since: String?): FeedResponse = FeedResponse()
             override suspend fun startPlan(id: String, remember: Boolean): TaskPlan = error("unused")
             override suspend fun dismissPlan(id: String): TaskPlan = error("unused")
@@ -268,5 +287,155 @@ class AssistantParkedTrayShotsTest {
         rule.onNodeWithTag("assistant-parked-wait-toggle-shot-parent").performClick()
         rule.waitForIdle()
         snap("details")
+    }
+
+    @Test
+    fun captureParkWatchLightAndDarkStates() {
+        val activeWatch = Todo(
+            id = "shot-watch-active",
+            title = "等待夜间集成构建与发布检查通过",
+            origin = "main",
+            wait = TodoWait(
+                kind = TodoWaitKind.ExternalEvent,
+                waitingOn = "CI 构建状态",
+                since = nowInstant.minusSeconds(5 * 3600).toString(),
+                wakeCondition = "主分支构建完成且输出包含 passed",
+                until = nowInstant.plusSeconds(6 * 3600).toString(),
+                watch = TodoWaitWatch(
+                    parkAt = "2026-12-13T10:00:00Z",
+                    machine = "build-box",
+                    command = "gh run list --branch main --limit 1 --json status,conclusion",
+                    intervalS = 120,
+                    timeoutS = 30,
+                    trigger = TodoWaitWatchTrigger.Match,
+                    exitCode = 0,
+                    match = "passed",
+                    risk = TodoWaitWatchRisk.High,
+                    observation = TodoWaitWatchObservation(
+                        checkedAt = nowInstant.minusSeconds(180).toString(),
+                        result = TodoWaitWatchResult(
+                            exitCode = 0,
+                            outputHash = "sha256:9f82c1e4",
+                            summary = "构建进行中（阶段 4/6）",
+                            matched = false,
+                        ),
+                        failures = 1,
+                        hit = false,
+                    ),
+                ),
+            ),
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+        val stoppedWatch = Todo(
+            id = "shot-watch-stopped",
+            title = "等待远端预发环境健康检查恢复",
+            origin = "main",
+            wait = TodoWait(
+                kind = TodoWaitKind.ExternalEvent,
+                waitingOn = "预发健康检查",
+                since = nowInstant.minusSeconds(2 * 3600).toString(),
+                watch = TodoWaitWatch(
+                    parkAt = "2026-12-13T08:00:00Z",
+                    machine = "staging-node",
+                    command = "curl -fsS https://staging.example.invalid/healthz",
+                    intervalS = 60,
+                    timeoutS = 15,
+                    trigger = TodoWaitWatchTrigger.ExitCode,
+                    exitCode = 0,
+                    risk = TodoWaitWatchRisk.Low,
+                    stopped = true,
+                    observation = TodoWaitWatchObservation(
+                        checkedAt = nowInstant.minusSeconds(900).toString(),
+                        result = TodoWaitWatchResult(
+                            exitCode = 0,
+                            summary = "HTTP 200 OK",
+                            matched = true,
+                        ),
+                        hit = true,
+                    ),
+                ),
+            ),
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+
+        val host = hostFor(
+            todos = listOf(activeWatch, stoppedWatch),
+            onCheckWatch = { _, _ ->
+                throw HubFailure(
+                    kind = HubError.Server,
+                    message = "当前策略下该观察命令需要批准后才能执行。",
+                    status = 403,
+                    code = "forbidden",
+                    retryable = false,
+                    delivered = "none",
+                )
+            },
+            onStopWatch = { _, _ -> },
+        )
+        val store = AppStyleStore(rule.activity)
+        val trayState = AssistantTrayState().apply { expanded = AssistantTray.Parked }
+        var dark by mutableStateOf(false)
+
+        rule.setContent {
+            CompositionLocalProvider(LocalAppStyleStore provides store) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
+                    Box(
+                        modifier = Modifier
+                            .testTag("shot")
+                            .width(400.dp)
+                            .background(PersonaTheme.palette.background)
+                            .padding(vertical = Tokens.Space.s),
+                    ) {
+                        AssistantTrays(
+                            host = host,
+                            state = trayState,
+                            requests = emptyList(),
+                            inbox = emptyList(),
+                            maximumHeight = { 740.dp },
+                            busy = false,
+                            enabled = true,
+                            onApprove = {},
+                            onReview = {},
+                            onSend = {},
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        fun snap(stateName: String) {
+            for (d in listOf(false, true)) {
+                dark = d
+                rule.waitForIdle()
+                val bitmap = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
+                val theme = if (d) "dark" else "light"
+                File(out(), "${prefix()}_${theme}_${stateName}.png").outputStream()
+                    .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+
+        // 1. Watch card expanded (summary + risk badge + observation + Check now / Stop watching buttons, command folded)
+        rule.onNodeWithTag("assistant-parked-wait-toggle-shot-watch-active").performClick()
+        rule.waitForIdle()
+        snap("watch_summary")
+
+        // 2. Command details expanded + inline 403 policy refusal error visible
+        rule.onNodeWithTag("assistant-parked-watch-check-shot-watch-active").performClick()
+        rule.onNodeWithTag("assistant-parked-watch-command-toggle-shot-watch-active").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        snap("watch_command_and_error")
+
+        // 3. Collapse active watch and expand stopped watch (hit + Watch stopped state)
+        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeDown() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("assistant-parked-wait-toggle-shot-watch-active").performClick()
+        rule.onNodeWithTag("assistant-parked-wait-toggle-shot-watch-stopped").performClick()
+        rule.waitForIdle()
+        snap("watch_stopped")
     }
 }

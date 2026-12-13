@@ -813,6 +813,27 @@ class HttpTasksApi internal constructor(
             put("choice", choice)
         }, slow = true)["todo"] ?: error("no todo in the answer")))
 
+    override suspend fun checkTaskWatch(todoId: String, parkAt: String) {
+        controlTaskWatch(todoId, "check", parkAt)
+    }
+
+    override suspend fun stopTaskWatch(todoId: String, parkAt: String) {
+        controlTaskWatch(todoId, "stop", parkAt)
+    }
+
+    private suspend fun controlTaskWatch(todoId: String, action: String, parkAt: String) {
+        try {
+            call(path("todos", todoId, "watch", action), "POST", buildJsonObject {
+                put("park_at", parkAt)
+            })
+        } catch (failure: HubFailure) {
+            if (failure.status == 404 || failure.status == 405 || failure.status == 501) {
+                throw persona.core.contracts.api.TaskWatchUnsupportedException()
+            }
+            throw failure
+        }
+    }
+
     override suspend fun acceptTask(todoId: String, askedAt: String) {
         call(path("todos", todoId, "accept"), "POST", buildJsonObject { put("asked_at", askedAt) })
     }

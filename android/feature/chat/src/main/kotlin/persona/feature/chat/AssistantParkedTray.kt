@@ -1,5 +1,6 @@
 package persona.feature.chat
 
+import android.content.res.Resources
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +9,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,10 +29,12 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
@@ -44,15 +49,29 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import persona.core.contracts.Todo
+import persona.core.contracts.api.TaskWatchUnsupportedException
+import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.generated.TodoWait
 import persona.core.contracts.generated.TodoWaitKind
+import persona.core.contracts.generated.TodoWaitWatch
+import persona.core.contracts.generated.TodoWaitWatchObservation
+import persona.core.contracts.generated.TodoWaitWatchRisk
+import persona.core.contracts.generated.TodoWaitWatchTrigger
 import persona.core.contracts.parseTime
+import persona.core.designsystem.JButton
+import persona.core.designsystem.JButtonKind
+import persona.core.designsystem.JButtonSize
+import persona.core.designsystem.JCodeBlock
 import persona.core.designsystem.JDivider
 import persona.core.designsystem.JEmptyState
 import persona.core.designsystem.JIcon
@@ -63,8 +82,10 @@ import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.naturalWaitBlockerSummary
 import persona.core.designsystem.naturalWaitKindLabel
 import persona.core.designsystem.naturalWaitSummary
+import persona.core.designsystem.operationFeedback
 import persona.core.domain.tasks.ParkedTaskGroup
 import persona.core.domain.tasks.RunningEntry
+import persona.core.domain.tasks.TasksStore
 import persona.core.domain.tasks.groupParkedTasks
 import persona.core.domain.tasks.openMergePRs
 import persona.core.domain.tasks.parkedWaitStartMs
@@ -77,6 +98,8 @@ internal class ParkedTrayUiState {
     var expandedSubtaskGroupIds by mutableStateOf(emptySet<String>())
         private set
     var expandedWaitDetailIds by mutableStateOf(emptySet<String>())
+        private set
+    var expandedWatchCommandIds by mutableStateOf(emptySet<String>())
         private set
 
     fun toggleSubtasks(todoId: String) {
@@ -92,6 +115,14 @@ internal class ParkedTrayUiState {
             expandedWaitDetailIds - todoId
         } else {
             expandedWaitDetailIds + todoId
+        }
+    }
+
+    fun toggleWatchCommand(todoId: String) {
+        expandedWatchCommandIds = if (todoId in expandedWatchCommandIds) {
+            expandedWatchCommandIds - todoId
+        } else {
+            expandedWatchCommandIds + todoId
         }
     }
 }
@@ -126,6 +157,8 @@ internal fun LazyListScope.parkedTrayItems(
             onToggleSubtasks = { uiState.toggleSubtasks(parentId) },
             expandedWaitDetailIds = uiState.expandedWaitDetailIds,
             onToggleWaitDetails = uiState::toggleWaitDetails,
+            expandedWatchCommandIds = uiState.expandedWatchCommandIds,
+            onToggleWatchCommand = uiState::toggleWatchCommand,
         )
     }
 }
@@ -140,6 +173,8 @@ private fun ParkedTaskGroupCard(
     onToggleSubtasks: () -> Unit,
     expandedWaitDetailIds: Set<String>,
     onToggleWaitDetails: (String) -> Unit,
+    expandedWatchCommandIds: Set<String>,
+    onToggleWatchCommand: (String) -> Unit,
 ) {
     val palette = PersonaTheme.palette
     val parentTodo = group.item.todo
@@ -158,6 +193,8 @@ private fun ParkedTaskGroupCard(
             onToggleSubtasks = if (group.subtasks.isNotEmpty()) onToggleSubtasks else null,
             waitDetailsExpanded = parentTodo.id in expandedWaitDetailIds,
             onToggleWaitDetails = { onToggleWaitDetails(parentTodo.id) },
+            watchCommandExpanded = parentTodo.id in expandedWatchCommandIds,
+            onToggleWatchCommand = { onToggleWatchCommand(parentTodo.id) },
         )
         if (subtasksExpanded && group.subtasks.isNotEmpty()) {
             Column(
@@ -179,6 +216,8 @@ private fun ParkedTaskGroupCard(
                         onToggleSubtasks = null,
                         waitDetailsExpanded = child.todo.id in expandedWaitDetailIds,
                         onToggleWaitDetails = { onToggleWaitDetails(child.todo.id) },
+                        watchCommandExpanded = child.todo.id in expandedWatchCommandIds,
+                        onToggleWatchCommand = { onToggleWatchCommand(child.todo.id) },
                     )
                 }
             }
@@ -198,6 +237,8 @@ private fun ParkedTaskRow(
     onToggleSubtasks: (() -> Unit)?,
     waitDetailsExpanded: Boolean,
     onToggleWaitDetails: () -> Unit,
+    watchCommandExpanded: Boolean,
+    onToggleWatchCommand: () -> Unit,
 ) {
     val nowInstant = Instant.ofEpochMilli(nowMs)
     val zone = ZoneId.systemDefault()
@@ -247,7 +288,7 @@ private fun ParkedTaskRow(
         )
         if (waitDetailsExpanded && wait != null && hasDetails) {
             ParkedWaitDetailsBlock(
-                todoId = todo.id,
+                todo = todo,
                 wait = wait,
                 summaryText = summaryText,
                 todoById = todoById,
@@ -255,6 +296,8 @@ private fun ParkedTaskRow(
                 zone = zone,
                 locale = locale,
                 host = host,
+                watchCommandExpanded = watchCommandExpanded,
+                onToggleWatchCommand = onToggleWatchCommand,
             )
         }
     }
@@ -510,7 +553,7 @@ private fun ParkedWaitDetailsToggle(
 
 @Composable
 private fun ParkedWaitDetailsBlock(
-    todoId: String,
+    todo: Todo,
     wait: TodoWait,
     summaryText: String,
     todoById: Map<String, Todo>,
@@ -518,7 +561,10 @@ private fun ParkedWaitDetailsBlock(
     zone: ZoneId,
     locale: Locale,
     host: AssistantTaskHost,
+    watchCommandExpanded: Boolean,
+    onToggleWatchCommand: () -> Unit,
 ) {
+    val todoId = todo.id
     val palette = PersonaTheme.palette
     val links = LocalUriHandler.current
     val blockers = naturalWaitBlockerSummary(wait.prBlockers)
@@ -544,6 +590,8 @@ private fun ParkedWaitDetailsBlock(
     val handoffId = wait.handoffTodoId?.raw?.trim()?.takeIf(String::isNotEmpty)
     val handoffTodo = handoffId?.let { todoById[it] }
     val watch = wait.watch
+    val watchCondition = watch?.let { parkedWatchConditionText(it) }
+    val displayWake = wakeCondition ?: watchCondition
 
     val detailsFill = if (palette.dark) palette.sunken.copy(alpha = 0.55f) else palette.sunken
     Row(
@@ -581,7 +629,7 @@ private fun ParkedWaitDetailsBlock(
                     color = palette.ink2,
                 )
             }
-            wakeCondition?.let {
+            displayWake?.let {
                 Text(
                     text = stringResource(R.string.chat_tray_parked_wake_when, it),
                     style = PersonaTheme.type.caption,
@@ -611,21 +659,17 @@ private fun ParkedWaitDetailsBlock(
                 )
             }
             watch?.let { w ->
-                val machine = w.machine.trim()
-                if (machine.isNotEmpty() && w.intervalS > 0) {
-                    Text(
-                        text = stringResource(R.string.chat_tray_parked_watch_machine, machine, w.intervalS),
-                        style = PersonaTheme.type.caption,
-                        color = palette.ink3,
-                    )
-                }
-                w.observation?.failure?.message?.trim()?.takeIf(String::isNotEmpty)?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = PersonaTheme.type.caption,
-                        color = palette.cautionText,
-                    )
-                }
+                ParkedWatchSection(
+                    todo = todo,
+                    watch = w,
+                    watchCondition = watchCondition,
+                    nowInstant = nowInstant,
+                    zone = zone,
+                    locale = locale,
+                    host = host,
+                    commandExpanded = watchCommandExpanded,
+                    onToggleCommand = onToggleWatchCommand,
+                )
             }
             contact?.channel?.trim()?.takeIf(String::isNotEmpty)?.let { channel ->
                 val sentTime = contact.sentAt?.trim()?.takeIf(String::isNotEmpty)?.let { raw ->
@@ -734,4 +778,434 @@ private fun safeHttpUrl(raw: String?): String? {
     val uri = runCatching { URI(text) }.getOrNull() ?: return null
     if (uri.scheme?.lowercase() !in setOf("http", "https")) return null
     return uri.toString()
+}
+
+private enum class ParkedWatchAction { Check, Stop }
+
+@Composable
+private fun parkedWatchConditionText(watch: TodoWaitWatch): String? = when (val trigger = watch.trigger) {
+    TodoWaitWatchTrigger.ExitCode -> stringResource(R.string.chat_tray_parked_watch_exit, watch.exitCode)
+    TodoWaitWatchTrigger.Changed -> stringResource(R.string.chat_tray_parked_watch_changed)
+    TodoWaitWatchTrigger.Match -> stringResource(R.string.chat_tray_parked_watch_match, watch.match.orEmpty())
+    is TodoWaitWatchTrigger.Unknown -> trigger.raw.trim().takeIf(String::isNotEmpty)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ParkedWatchSection(
+    todo: Todo,
+    watch: TodoWaitWatch,
+    watchCondition: String?,
+    nowInstant: Instant,
+    zone: ZoneId,
+    locale: Locale,
+    host: AssistantTaskHost,
+    commandExpanded: Boolean,
+    onToggleCommand: () -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val storeBusyKeys by host.tasks.busy.collectAsStateWithLifecycle()
+    val storeBusy = TasksStore.watchControlKey(todo.id) in storeBusyKeys
+
+    var busyAction by remember(todo.id, watch.parkAt) { mutableStateOf<ParkedWatchAction?>(null) }
+    var watchError by remember(todo.id, watch.parkAt) { mutableStateOf<String?>(null) }
+    var watchNotice by remember(todo.id, watch.parkAt) { mutableStateOf<String?>(null) }
+    var stoppedLocally by remember(todo.id, watch.parkAt) { mutableStateOf(false) }
+
+    val watchStopped = watch.stopped == true || stoppedLocally
+    val machine = watch.machine.trim()
+    val hasParkAt = watch.parkAt.isNotBlank()
+    val actionsEnabled = busyAction == null && !storeBusy && hasParkAt
+
+    fun triggerAction(action: ParkedWatchAction) {
+        if (!actionsEnabled || watchStopped) return
+        busyAction = action
+        watchError = null
+        watchNotice = null
+        scope.launch {
+            try {
+                val executed = when (action) {
+                    ParkedWatchAction.Check -> host.tasks.checkTaskWatch(todo, watch.parkAt)
+                    ParkedWatchAction.Stop -> host.tasks.stopTaskWatch(todo, watch.parkAt)
+                }
+                if (executed) {
+                    if (action == ParkedWatchAction.Stop) {
+                        stoppedLocally = true
+                    } else {
+                        watchNotice = resources.getString(R.string.chat_tray_parked_watch_queued)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                watchError = formatParkedWatchError(error, resources)
+            } finally {
+                busyAction = null
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("assistant-parked-watch-summary-${todo.id}"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (machine.isNotEmpty() && watch.intervalS > 0) {
+                Text(
+                    text = stringResource(R.string.chat_tray_parked_watch_machine, machine, watch.intervalS),
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink3,
+                )
+            }
+            ParkedWatchRiskBadge(todoId = todo.id, risk = watch.risk)
+        }
+        ParkedWatchObservationText(
+            todoId = todo.id,
+            observation = watch.observation,
+            nowInstant = nowInstant,
+            zone = zone,
+            locale = locale,
+        )
+        if (watchStopped) {
+            Text(
+                text = stringResource(R.string.chat_tray_parked_watch_stopped),
+                modifier = Modifier.testTag("assistant-parked-watch-stopped-${todo.id}"),
+                style = PersonaTheme.type.caption,
+                color = palette.ink3,
+            )
+        } else {
+            ParkedWatchActionRow(
+                todoId = todo.id,
+                modifier = Modifier.padding(top = Tokens.Space.xxs),
+                checkButton = { modifier ->
+                    JButton(
+                        text = stringResource(R.string.chat_tray_parked_watch_check),
+                        onClick = { triggerAction(ParkedWatchAction.Check) },
+                        modifier = modifier.testTag("assistant-parked-watch-check-${todo.id}"),
+                        kind = JButtonKind.Secondary,
+                        size = JButtonSize.Small,
+                        icon = PersonaIcons.retry,
+                        enabled = actionsEnabled,
+                        loading = busyAction == ParkedWatchAction.Check,
+                        loadingText = stringResource(R.string.chat_tray_parked_watch_checking),
+                    )
+                },
+                stopButton = { modifier ->
+                    JButton(
+                        text = stringResource(R.string.chat_tray_parked_watch_stop),
+                        onClick = { triggerAction(ParkedWatchAction.Stop) },
+                        modifier = modifier.testTag("assistant-parked-watch-stop-${todo.id}"),
+                        kind = JButtonKind.Secondary,
+                        size = JButtonSize.Small,
+                        icon = PersonaIcons.stopLoop,
+                        enabled = actionsEnabled,
+                        loading = busyAction == ParkedWatchAction.Stop,
+                        loadingText = stringResource(R.string.chat_tray_parked_watch_stopping),
+                    )
+                },
+            )
+        }
+        watchError?.let { errorText ->
+            Text(
+                text = errorText,
+                modifier = Modifier.testTag("assistant-parked-watch-error-${todo.id}"),
+                style = PersonaTheme.type.caption,
+                color = palette.danger.text,
+            )
+        }
+        if (!watchStopped) {
+            watchNotice?.let { noticeText ->
+                Text(
+                    text = noticeText,
+                    modifier = Modifier.testTag("assistant-parked-watch-notice-${todo.id}"),
+                    style = PersonaTheme.type.caption,
+                    color = palette.positive,
+                )
+            }
+        }
+        ParkedWatchCommandDisclosure(
+            todoId = todo.id,
+            watch = watch,
+            watchCondition = watchCondition,
+            expanded = commandExpanded,
+            onToggle = onToggleCommand,
+        )
+    }
+}
+
+@Composable
+private fun ParkedWatchRiskBadge(todoId: String, risk: TodoWaitWatchRisk) {
+    val palette = PersonaTheme.palette
+    val riskLabel = when (risk) {
+        TodoWaitWatchRisk.Low -> stringResource(R.string.chat_tray_parked_watch_risk_low)
+        TodoWaitWatchRisk.High -> stringResource(R.string.chat_tray_parked_watch_risk_high)
+        TodoWaitWatchRisk.Forbidden -> stringResource(R.string.chat_tray_parked_watch_risk_forbidden)
+        is TodoWaitWatchRisk.Unknown -> risk.raw.trim().ifEmpty { stringResource(R.string.chat_tray_parked_watch_risk_low) }
+    }
+    val (bg, fg) = when (risk) {
+        TodoWaitWatchRisk.High -> palette.statusSurface to palette.cautionText
+        TodoWaitWatchRisk.Forbidden -> palette.statusSurface to palette.danger.text
+        TodoWaitWatchRisk.Low, is TodoWaitWatchRisk.Unknown -> palette.surfaceStrong to palette.ink2
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(PersonaTheme.shapes.chip))
+            .background(bg)
+            .padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xxs)
+            .testTag("assistant-parked-watch-risk-$todoId"),
+    ) {
+        Text(
+            text = stringResource(R.string.chat_tray_parked_watch_risk, riskLabel),
+            style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Medium),
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ParkedWatchObservationText(
+    todoId: String,
+    observation: TodoWaitWatchObservation?,
+    nowInstant: Instant,
+    zone: ZoneId,
+    locale: Locale,
+) {
+    val palette = PersonaTheme.palette
+    val checkedRaw = observation?.checkedAt?.trim()?.takeIf(String::isNotEmpty)
+    val failureMessage = observation?.failure?.message?.trim()?.takeIf(String::isNotEmpty)
+    val summaryMessage = observation?.result?.summary?.trim()?.takeIf(String::isNotEmpty)
+    val tagModifier = Modifier.testTag("assistant-parked-watch-observation-$todoId")
+
+    if (checkedRaw != null) {
+        val checkedTime = parseAndFormatWaitDateTarget(checkedRaw, nowInstant, zone, locale) ?: checkedRaw
+        val checkedPrefix = stringResource(R.string.chat_tray_parked_watch_checked, checkedTime)
+        val noSummary = stringResource(R.string.chat_tray_parked_watch_no_summary)
+        val hitLabel = stringResource(R.string.chat_tray_parked_watch_hit)
+        val text = buildAnnotatedString {
+            withStyle(SpanStyle(color = palette.ink3)) {
+                append(checkedPrefix)
+                append(ParkedWaitSeparator)
+            }
+            when {
+                failureMessage != null -> withStyle(SpanStyle(color = palette.cautionText)) { append(failureMessage) }
+                summaryMessage != null -> withStyle(SpanStyle(color = palette.ink2)) { append(summaryMessage) }
+                else -> withStyle(SpanStyle(color = palette.ink3)) { append(noSummary) }
+            }
+            if (observation.hit == true) {
+                withStyle(SpanStyle(color = palette.ink3)) { append(ParkedWaitSeparator) }
+                withStyle(SpanStyle(color = palette.positive, fontWeight = FontWeight.Medium)) { append(hitLabel) }
+            }
+        }
+        Text(
+            text = text,
+            modifier = tagModifier,
+            style = PersonaTheme.type.caption,
+        )
+    } else if (failureMessage != null) {
+        Text(
+            text = failureMessage,
+            modifier = tagModifier,
+            style = PersonaTheme.type.caption,
+            color = palette.cautionText,
+        )
+    } else {
+        Text(
+            text = stringResource(R.string.chat_tray_parked_watch_pending),
+            modifier = tagModifier,
+            style = PersonaTheme.type.caption,
+            color = palette.ink3,
+        )
+    }
+}
+
+/**
+ * Places Check now and Stop watching side by side while both single-line labels fit comfortably,
+ * and stacks them full-width on narrow viewports or large text scales (DESIGN_SYSTEM.md §1.2 Rule 3).
+ */
+@Composable
+private fun ParkedWatchActionRow(
+    todoId: String,
+    modifier: Modifier = Modifier,
+    checkButton: @Composable (Modifier) -> Unit,
+    stopButton: @Composable (Modifier) -> Unit,
+) {
+    val gap = Tokens.Space.s
+    Layout(
+        content = {
+            checkButton(Modifier)
+            stopButton(Modifier)
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("assistant-parked-watch-actions-$todoId"),
+    ) { measurables, constraints ->
+        val maxW = constraints.maxWidth
+        val gapPx = gap.roundToPx()
+        val w1 = measurables[0].maxIntrinsicWidth(Constraints.Infinity)
+        val w2 = measurables[1].maxIntrinsicWidth(Constraints.Infinity)
+        val fitsRow = maxW != Constraints.Infinity && w1 + gapPx + w2 <= maxW
+        if (fitsRow) {
+            val first = measurables[0].measure(Constraints.fixedWidth(w1))
+            val second = measurables[1].measure(Constraints.fixedWidth(w2))
+            val h = maxOf(first.height, second.height)
+            layout(maxW, h) {
+                first.placeRelative(0, (h - first.height) / 2)
+                second.placeRelative(w1 + gapPx, (h - second.height) / 2)
+            }
+        } else {
+            val widthConstraint = if (maxW == Constraints.Infinity) Constraints() else Constraints.fixedWidth(maxW)
+            val first = measurables[0].measure(widthConstraint)
+            val second = measurables[1].measure(widthConstraint)
+            val w = if (maxW == Constraints.Infinity) maxOf(first.width, second.width) else maxW
+            layout(w, first.height + gapPx + second.height) {
+                first.placeRelative(0, 0)
+                second.placeRelative(0, first.height + gapPx)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParkedWatchCommandDisclosure(
+    todoId: String,
+    watch: TodoWaitWatch,
+    watchCondition: String?,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    val stateDesc = stringResource(if (expanded) R.string.chat_tray_expanded else R.string.chat_tray_collapsed)
+    val interactionSource = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+    ) {
+        Box(
+            modifier = Modifier
+                .heightIn(min = Tokens.Size.wellXS + Tokens.Space.xs)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onToggle,
+                )
+                .semantics { stateDescription = stateDesc }
+                .testTag("assistant-parked-watch-command-toggle-$todoId"),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(PersonaTheme.shapes.controlShape)
+                    .indication(interactionSource, LocalIndication.current)
+                    .padding(end = Tokens.Space.xs, top = Tokens.Space.xxs, bottom = Tokens.Space.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (expanded) R.string.chat_tray_parked_watch_hide_command
+                        else R.string.chat_tray_parked_watch_command_details,
+                    ),
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink3,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                JIcon(
+                    if (expanded) PersonaIcons.collapse else PersonaIcons.expand,
+                    decorative = true,
+                    size = Tokens.Size.markXS,
+                    tint = palette.ink3,
+                )
+            }
+        }
+        if (expanded) {
+            val observation = watch.observation
+            val result = observation?.result
+            val failures = observation?.failures ?: 0
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("assistant-parked-watch-command-details-$todoId"),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+            ) {
+                watchCondition?.let { condition ->
+                    Text(
+                        text = condition,
+                        style = PersonaTheme.type.caption,
+                        color = palette.ink2,
+                    )
+                }
+                if (watch.timeoutS > 0) {
+                    Text(
+                        text = stringResource(R.string.chat_tray_parked_watch_timeout, watch.timeoutS),
+                        style = PersonaTheme.type.caption,
+                        color = palette.ink3,
+                    )
+                }
+                result?.let { r ->
+                    Text(
+                        text = stringResource(R.string.chat_tray_parked_watch_exit, r.exitCode),
+                        style = PersonaTheme.type.caption,
+                        color = palette.ink3,
+                    )
+                    r.outputHash?.trim()?.takeIf(String::isNotEmpty)?.let { hash ->
+                        Text(
+                            text = stringResource(R.string.chat_tray_parked_watch_hash, hash),
+                            style = PersonaTheme.type.codeSmall,
+                            color = palette.ink3,
+                        )
+                    }
+                }
+                if (failures > 0) {
+                    Text(
+                        text = stringResource(R.string.chat_tray_parked_watch_failures, failures),
+                        style = PersonaTheme.type.caption,
+                        color = palette.cautionText,
+                    )
+                }
+                if (watch.command.isNotBlank()) {
+                    JCodeBlock(
+                        code = watch.command,
+                        modifier = Modifier.testTag("assistant-parked-watch-command-$todoId"),
+                        small = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun formatParkedWatchError(error: Throwable, res: Resources): String {
+    if (error is TaskWatchUnsupportedException) {
+        return res.getString(R.string.chat_tray_parked_watch_unsupported)
+    }
+    val coded = hubCodedFailure(error)
+    val status = coded?.status
+    if (status == 401 || (status == 403 && coded.code == null)) {
+        return operationFeedback(error).text.resolve(res)
+    }
+    if (status != null) {
+        hubReason(error)?.let { return it }
+        val rawBody = coded.rawBody?.trim()?.takeIf { body ->
+            status in 400..499 &&
+                body.isNotEmpty() &&
+                !body.startsWith("{") &&
+                !body.startsWith("<")
+        }
+        if (rawBody != null) return rawBody
+    }
+    return operationFeedback(error).text.resolve(res)
 }

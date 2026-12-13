@@ -778,4 +778,87 @@ class HttpTasksApiTest {
             assertTrue(pr.conflicts)
         }
     }
+
+    @Test fun taskWatchCheckAndStopEchoParkAtAccept202And204AndPreserveServerRefusals() = runBlocking {
+        MockWebServer().use { server ->
+            val tasksApi = api(server)
+            val parkAt = "2026-12-13T10:15:30.123456Z"
+
+            // checkTaskWatch sends POST /api/v1/todos/{id}/watch/check with {"park_at":...} and accepts empty 202.
+            server.enqueue(MockResponse().setResponseCode(202))
+            tasksApi.checkTaskWatch("todo/one", parkAt)
+            val checkReq = server.takeRequest()
+            assertEquals("POST", checkReq.method)
+            assertEquals("/api/v1/todos/todo%2Fone/watch/check", checkReq.path)
+            assertEquals("""{"park_at":"$parkAt"}""", checkReq.body.readUtf8())
+
+            // stopTaskWatch sends POST /api/v1/todos/{id}/watch/stop with {"park_at":...} and accepts empty 204.
+            server.enqueue(MockResponse().setResponseCode(204))
+            tasksApi.stopTaskWatch("todo/one", parkAt)
+            val stopReq = server.takeRequest()
+            assertEquals("POST", stopReq.method)
+            assertEquals("/api/v1/todos/todo%2Fone/watch/stop", stopReq.path)
+            assertEquals("""{"park_at":"$parkAt"}""", stopReq.body.readUtf8())
+
+            // 403 policy approval refusal (#31139) is preserved as HubError.Server with its localized server message.
+            server.enqueue(
+                MockResponse().setResponseCode(403).setBody(
+                    """{"error":"This watch command requires approval under the current policy.","code":"forbidden","retryable":false,"delivered":"none"}""",
+                ),
+            )
+            try {
+                tasksApi.checkTaskWatch("todo/one", parkAt)
+                fail("403 policy refusal should throw HubFailure")
+            } catch (failure: HubFailure) {
+                assertEquals(HubError.Server, failure.kind)
+                assertEquals(403, failure.status)
+                assertEquals("forbidden", failure.code)
+                assertEquals("This watch command requires approval under the current policy.", failure.message)
+            }
+            server.takeRequest()
+
+            // 409 inactive watch refusal preserves server message.
+            server.enqueue(
+                MockResponse().setResponseCode(409).setBody(
+                    """{"error":"This watch has expired or stopped.","code":"conflict"}""",
+                ),
+            )
+            try {
+                tasksApi.stopTaskWatch("todo/one", parkAt)
+                fail("409 conflict should throw HubFailure")
+            } catch (failure: HubFailure) {
+                assertEquals(409, failure.status)
+                assertEquals("conflict", failure.code)
+                assertEquals("This watch has expired or stopped.", failure.message)
+            }
+            server.takeRequest()
+
+            // 503 storage unavailable preserves server message.
+            server.enqueue(
+                MockResponse().setResponseCode(503).setBody(
+                    """{"error":"Watch storage is unavailable. Try again later.","code":"internal"}""",
+                ),
+            )
+            try {
+                tasksApi.checkTaskWatch("todo/one", parkAt)
+                fail("503 unavailable should throw HubFailure")
+            } catch (failure: HubFailure) {
+                assertEquals(503, failure.status)
+                assertEquals("Watch storage is unavailable. Try again later.", failure.message)
+            }
+            server.takeRequest()
+
+            // Older hubs without the watch control routes (404 / 405 / 501) map to TaskWatchUnsupportedException.
+            for (status in listOf(404, 405, 501)) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"not found"}"""))
+                try {
+                    tasksApi.checkTaskWatch("todo/one", parkAt)
+                    fail("HTTP $status should throw TaskWatchUnsupportedException")
+                } catch (_: persona.core.contracts.api.TaskWatchUnsupportedException) {
+                    // expected
+                }
+                server.takeRequest()
+            }
+        }
+    }
 }

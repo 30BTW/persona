@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
@@ -21,11 +23,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Instant
 import java.time.Year
 import java.time.ZoneId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,17 +59,27 @@ import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubConnection
+import persona.core.contracts.api.TaskWatchUnsupportedException
 import persona.core.contracts.api.TasksApi
 import persona.core.contracts.generated.TodoWait
 import persona.core.contracts.generated.TodoWaitContact
 import persona.core.contracts.generated.TodoWaitKind
 import persona.core.contracts.generated.TodoWaitPRBlocker
+import persona.core.contracts.generated.TodoWaitWatch
+import persona.core.contracts.generated.TodoWaitWatchFailure
+import persona.core.contracts.generated.TodoWaitWatchFailureCode
+import persona.core.contracts.generated.TodoWaitWatchObservation
+import persona.core.contracts.generated.TodoWaitWatchResult
+import persona.core.contracts.generated.TodoWaitWatchRisk
+import persona.core.contracts.generated.TodoWaitWatchTrigger
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.AppStyleStore
 import persona.core.designsystem.LocalAppStyleStore
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
 import persona.core.domain.tasks.TasksStore
+import persona.core.hub.HubError
+import persona.core.hub.HubFailure
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "en-w400dp-h900dp")
@@ -92,11 +108,19 @@ class AssistantParkedTrayTest {
     private fun hostFor(
         todos: List<Todo>,
         sessions: List<Session> = emptyList(),
+        onCheckWatch: (suspend (String, String) -> Unit)? = null,
+        onStopWatch: (suspend (String, String) -> Unit)? = null,
     ): AssistantTaskHost {
         val currentTodos = mutableStateOf(todos)
         val api = object : TasksApi {
             override val features: StateFlow<Set<String>> = MutableStateFlow(emptySet())
             override suspend fun todos(): List<Todo> = currentTodos.value
+            override suspend fun checkTaskWatch(todoId: String, parkAt: String) {
+                onCheckWatch?.invoke(todoId, parkAt) ?: super.checkTaskWatch(todoId, parkAt)
+            }
+            override suspend fun stopTaskWatch(todoId: String, parkAt: String) {
+                onStopWatch?.invoke(todoId, parkAt) ?: super.stopTaskWatch(todoId, parkAt)
+            }
             override suspend fun feed(conversation: String, since: String?): FeedResponse = FeedResponse()
             override suspend fun startPlan(id: String, remember: Boolean): TaskPlan = error("unused")
             override suspend fun dismissPlan(id: String): TaskPlan = error("unused")
@@ -566,5 +590,229 @@ class AssistantParkedTrayTest {
         rule.onNodeWithText(parent.title, useUnmergedTree = true).performClick()
         rule.waitForIdle()
         assertEquals(TaskSheet.Task("narrow-parent"), host.sheet.value)
+    }
+
+    @Test
+    fun `park_watch renders full details, discloses read-only command, and supports Check now and Stop watching`() {
+        val parkAt = "2026-12-13T10:00:00Z"
+        val watchTodo = Todo(
+            id = "t-watch",
+            title = "Wait for nightly build",
+            origin = "main",
+            wait = TodoWait(
+                kind = TodoWaitKind.ExternalEvent,
+                waitingOn = "CI pipeline",
+                wakeCondition = "Nightly build passes",
+                until = nowInstant.plusSeconds(7200).toString(),
+                watch = TodoWaitWatch(
+                    parkAt = parkAt,
+                    machine = "build-box",
+                    command = "gh run list --limit 1 --json status",
+                    intervalS = 120,
+                    timeoutS = 30,
+                    trigger = TodoWaitWatchTrigger.Match,
+                    exitCode = 0,
+                    match = "completed",
+                    risk = TodoWaitWatchRisk.High,
+                    observation = TodoWaitWatchObservation(
+                        checkedAt = nowInstant.minusSeconds(300).toString(),
+                        result = TodoWaitWatchResult(
+                            exitCode = 0,
+                            outputHash = "sha256:abc123",
+                            summary = "Still running step 4/6",
+                            matched = false,
+                        ),
+                        failures = 2,
+                        hit = false,
+                    ),
+                ),
+            ),
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+
+        val checkCalls = mutableListOf<Pair<String, String>>()
+        val stopCalls = mutableListOf<Pair<String, String>>()
+        val checkGate = CompletableDeferred<Unit>()
+        val host = hostFor(
+            todos = listOf(watchTodo),
+            onCheckWatch = { id, at ->
+                checkCalls += id to at
+                checkGate.await()
+            },
+            onStopWatch = { id, at ->
+                stopCalls += id to at
+            },
+        )
+        val store = AppStyleStore(rule.activity)
+        val trayState = AssistantTrayState().apply { expanded = AssistantTray.Parked }
+
+        rule.setContent {
+            CompositionLocalProvider(LocalAppStyleStore provides store) {
+                PersonaTheme(reduceMotion = true, style = AppStyle.Glass) {
+                    AssistantTrays(
+                        host, trayState, emptyList(), emptyList(), { 760.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Expand wait details
+        rule.onNodeWithTag("assistant-parked-wait-toggle-t-watch").performClick()
+        rule.waitForIdle()
+
+        // Summary facts visible; raw command stays collapsed by default
+        rule.onNodeWithTag("assistant-parked-watch-summary-t-watch").assertIsDisplayed()
+        rule.onNodeWithText("Wakes when: Nightly build passes", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("On build-box \u00b7 every 120 s", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Risk: Needs approval", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Still running step 4/6", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        rule.onAllNodesWithTag("assistant-parked-watch-command-details-t-watch").assertCountEquals(0)
+        rule.onAllNodesWithText("gh run list --limit 1 --json status", useUnmergedTree = true).assertCountEquals(0)
+
+        // Scroll to bring the command disclosure toggle into view, expand it, and inspect technical fields
+        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("assistant-parked-watch-command-toggle-t-watch").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("assistant-parked-watch-command-details-t-watch").assertIsDisplayed()
+        rule.onNodeWithText("Output contains: completed", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Time limit per check: 30 s", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Exit status: 0", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Output fingerprint: sha256:abc123", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Consecutive failures: 2", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("gh run list --limit 1 --json status", useUnmergedTree = true).assertIsDisplayed()
+
+        // Collapse command details again while toggle is visible, then scroll back up to the action buttons
+        rule.onNodeWithTag("assistant-parked-watch-command-toggle-t-watch").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("assistant-parked-watch-command-details-t-watch").assertCountEquals(0)
+        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeDown() }
+        rule.waitForIdle()
+
+        // Click Check now: enters loading state, blocks double-tap, disables Stop watching until complete
+        val checkButton = rule.onNodeWithTag("assistant-parked-watch-check-t-watch")
+        val stopButton = rule.onNodeWithTag("assistant-parked-watch-stop-t-watch")
+        checkButton.assertIsEnabled()
+        stopButton.assertIsEnabled()
+        checkButton.performClick()
+        checkButton.performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("t-watch" to parkAt), checkCalls)
+        rule.onNodeWithText("Requesting check\u2026", useUnmergedTree = true).assertIsDisplayed()
+        stopButton.assertIsNotEnabled()
+
+        // Complete Check now: shows notice and re-enables actions
+        checkGate.complete(Unit)
+        rule.waitForIdle()
+        rule.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("assistant-parked-watch-notice-t-watch").assertIsDisplayed()
+        rule.onNodeWithText("Check requested", useUnmergedTree = true).assertIsDisplayed()
+        stopButton.assertIsEnabled()
+
+        // Click Stop watching: hides action buttons and shows Watch stopped
+        stopButton.performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("t-watch" to parkAt), stopCalls)
+        rule.onNodeWithTag("assistant-parked-watch-stopped-t-watch").assertIsDisplayed()
+        rule.onNodeWithText("Watch stopped", useUnmergedTree = true).assertIsDisplayed()
+        rule.onAllNodesWithTag("assistant-parked-watch-check-t-watch").assertCountEquals(0)
+        rule.onAllNodesWithTag("assistant-parked-watch-stop-t-watch").assertCountEquals(0)
+    }
+
+    @Test
+    fun `park_watch displays server policy refusal and older-hub unsupported error inline and stays retryable`() {
+        val parkAt = "2026-12-13T11:00:00Z"
+        val watchTodo = Todo(
+            id = "t-watch-err",
+            title = "Monitor production rollout",
+            origin = "main",
+            wait = TodoWait(
+                kind = TodoWaitKind.ExternalEvent,
+                watch = TodoWaitWatch(
+                    parkAt = parkAt,
+                    machine = "prod-host",
+                    command = "curl -fsS https://example.invalid/health",
+                    intervalS = 60,
+                    timeoutS = 15,
+                    trigger = TodoWaitWatchTrigger.ExitCode,
+                    exitCode = 0,
+                    risk = TodoWaitWatchRisk.Forbidden,
+                    observation = TodoWaitWatchObservation(
+                        checkedAt = nowInstant.minusSeconds(120).toString(),
+                        failure = TodoWaitWatchFailure(
+                            code = TodoWaitWatchFailureCode.Unavailable,
+                            message = "Computer prod-host is offline",
+                        ),
+                        failures = 3,
+                    ),
+                ),
+            ),
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+
+        var nextError: Throwable? = HubFailure(
+            kind = HubError.Server,
+            message = "This watch command requires approval under the current policy.",
+            status = 403,
+            code = "forbidden",
+            retryable = false,
+            delivered = "none",
+        )
+        val host = hostFor(
+            todos = listOf(watchTodo),
+            onCheckWatch = { _, _ -> nextError?.let { throw it } },
+            onStopWatch = { _, _ -> throw TaskWatchUnsupportedException() },
+        )
+        val store = AppStyleStore(rule.activity)
+        val trayState = AssistantTrayState().apply { expanded = AssistantTray.Parked }
+
+        rule.setContent {
+            CompositionLocalProvider(LocalAppStyleStore provides store) {
+                PersonaTheme(reduceMotion = true, style = AppStyle.Glass) {
+                    AssistantTrays(
+                        host, trayState, emptyList(), emptyList(), { 760.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("assistant-parked-wait-toggle-t-watch-err").performClick()
+        rule.waitForIdle()
+
+        // Without wait.wakeCondition, trigger falls back as Wakes when; failure and Forbidden risk render cleanly
+        rule.onNodeWithText("Wakes when: Exit status: 0", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Risk: Not allowed", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Computer prod-host is offline", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        // 403 policy refusal message from hub is passed through verbatim
+        rule.onNodeWithTag("assistant-parked-watch-check-t-watch-err").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("assistant-parked-watch-error-t-watch-err").assertIsDisplayed()
+        rule.onNodeWithText("This watch command requires approval under the current policy.", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("assistant-parked-watch-check-t-watch-err").assertIsEnabled()
+
+        // Older hub (TaskWatchUnsupportedException) shows localized unsupported copy
+        rule.onNodeWithTag("assistant-parked-watch-stop-t-watch-err").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(
+            "This hub does not support watch controls yet. Update the hub and try again.",
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+
+        // Retry after clearing error succeeds and clears the previous error
+        nextError = null
+        rule.onNodeWithTag("assistant-parked-watch-check-t-watch-err").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("assistant-parked-watch-error-t-watch-err").assertCountEquals(0)
+        rule.onNodeWithText("Check requested", useUnmergedTree = true).assertIsDisplayed()
     }
 }
