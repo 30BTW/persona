@@ -69,7 +69,8 @@
     <string name="shortcuts_widget_configure_title">会話を選択</string>
     <string name="shortcuts_widget_configure_search_hint">会話を検索…</string>
     <string name="shortcuts_widget_configure_section_main">メインチャット</string>
-    <string name="shortcuts_widget_configure_section_directions">常駐の方向性</string>
+    <string name="shortcuts_widget_configure_section_directions">方向</string>
+    <string name="shortcuts_widget_configure_section_pinned">ピン留め</string>
     <string name="shortcuts_widget_configure_section_others">その他の会話</string>
     <string name="shortcuts_widget_configure_main_chat">メインチャット</string>
     <string name="shortcuts_widget_configure_main_chat_subtitle">常にメインの Persona 会話を表示します</string>

@@ -190,6 +190,9 @@ private class RoutedAssistantManagement(
     override suspend fun renameConversation(session: SessionKey, title: String) = api().renameConversation(session, title)
     override suspend fun makeDirection(session: SessionKey) = api().makeDirection(session)
     override suspend fun endDirection(session: SessionKey) = api().endDirection(session)
+    override suspend fun pinConversation(session: SessionKey) = api().pinConversation(session)
+    override suspend fun unpinConversation(session: SessionKey) = api().unpinConversation(session)
+    override suspend fun endDirectionAndPin(session: SessionKey) = api().endDirectionAndPin(session)
     override suspend fun newMainConversation(carrySummary: Boolean, expect: String?) =
         api().newMainConversation(carrySummary, expect)
     override suspend fun clearMainConversation(expect: String?) = api().clearMainConversation(expect)

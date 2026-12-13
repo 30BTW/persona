@@ -128,14 +128,17 @@ private fun List<DirectionLine>.spannedAt(level: Int): List<DirectionLine> =
 
 internal enum class SidebarTreeMode { Pinned, Main, Conversation }
 
-internal fun Direction?.hasSidebarChildren(mode: SidebarTreeMode = SidebarTreeMode.Conversation): Boolean =
-    this != null && (tasks.isNotEmpty() || (mode != SidebarTreeMode.Pinned && sessions.isNotEmpty()))
+internal fun Direction?.hasSidebarChildren(
+    mode: SidebarTreeMode = SidebarTreeMode.Conversation,
+    hiddenFiledKeys: Set<SessionKey> = emptySet(),
+): Boolean = this != null && (tasks.isNotEmpty() || (mode != SidebarTreeMode.Pinned && sessions.any { it.key !in hiddenFiledKeys }))
 
 /** The visible lines for an expanded home, using the task and agent order the hub supplied. */
 internal fun directionLines(
     direction: Direction,
     open: Set<String>,
     mode: SidebarTreeMode = SidebarTreeMode.Pinned,
+    hiddenFiledKeys: Set<SessionKey> = emptySet(),
 ): List<DirectionLine> {
     fun agents(task: String, list: List<DirectionAgent>, depth: Int, backingTask: DirectionTask? = null): List<DirectionLine> = buildList {
         for (agent in list) {
@@ -163,7 +166,7 @@ internal fun directionLines(
         }
         if (mode != SidebarTreeMode.Pinned) {
             val taskAgents = direction.tasks.flatMap { it.agents }.flatMap { it.flatten() }.mapTo(HashSet()) { it.key }
-            val filed = direction.sessions.distinctBy { it.key }.filterNot { it.key in taskAgents }
+            val filed = direction.sessions.distinctBy { it.key }.filterNot { it.key in taskAgents || it.key in hiddenFiledKeys }
             addAll(agents(direction.id, filed, depth = -1))
         }
     }.spannedAt(level = 0)
@@ -185,9 +188,10 @@ internal fun DirectionLeadRows(
     compact: Boolean = false,
     mode: SidebarTreeMode = SidebarTreeMode.Pinned,
     onOpenConversation: ((SessionKey) -> Unit)? = null,
+    hiddenFiledKeys: Set<SessionKey> = emptySet(),
     row: @Composable (position: GroupPosition, disclosure: (@Composable () -> Unit)?) -> Unit,
 ) {
-    if (direction == null || !direction.hasSidebarChildren(mode)) {
+    if (direction == null || !direction.hasSidebarChildren(mode, hiddenFiledKeys)) {
         row(position, null)
         return
     }
@@ -195,7 +199,7 @@ internal fun DirectionLeadRows(
     val folds = remember(context) { DirectionFolds.of(context) }
     val foldKey = directionFoldKey(direction.id)
     val open = foldKey in folds.open
-    val lines = if (open) directionLines(direction, folds.open, mode) else emptyList()
+    val lines = if (open) directionLines(direction, folds.open, mode, hiddenFiledKeys) else emptyList()
     val drawer = LocalHomeDrawer.current
     val untitled = conversationWords().untitled
     Column {

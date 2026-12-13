@@ -353,10 +353,24 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
                 steps = r.steps.map { step -> step.copy(machine = step.machine?.takeIf(String::isNotBlank)?.let(names::machineId)) })
         }
         override suspend fun dismissReadiness(dismissed: Boolean) = source.dismissReadiness(dismissed)
-        override suspend fun config() = source.config().let { it.copy(machineId = names.machineId(it.machineId)) }
+        override suspend fun config() = source.config().let { cfg ->
+            cfg.copy(
+                machineId = names.machineId(cfg.machineId),
+                conversationPins = cfg.conversationPins.map { pin ->
+                    if (pin.machineId.isBlank()) pin else pin.copy(machineId = names.machineId(pin.machineId))
+                },
+            )
+        }
         override suspend fun updateConfig(update: AssistantConfigUpdate) =
             source.updateConfig(update.copy(machineId = update.machineId?.let(names::rawMachine)))
-                .let { it.copy(machineId = names.machineId(it.machineId)) }
+                .let { cfg ->
+                    cfg.copy(
+                        machineId = names.machineId(cfg.machineId),
+                        conversationPins = cfg.conversationPins.map { pin ->
+                            if (pin.machineId.isBlank()) pin else pin.copy(machineId = names.machineId(pin.machineId))
+                        },
+                    )
+                }
         override suspend fun launchers(machineId: String) = source.launchers(names.rawMachine(machineId))
         override suspend fun assistantLaunchers(machineId: String) = source.assistantLaunchers(names.rawMachine(machineId))
         override suspend fun assistantLauncherList(machineId: String) = source.assistantLauncherList(names.rawMachine(machineId))
@@ -404,6 +418,9 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun renameConversation(session: SessionKey, title: String) = source.renameConversation(names.raw(session), title)
         override suspend fun makeDirection(session: SessionKey) = source.makeDirection(names.raw(session))
         override suspend fun endDirection(session: SessionKey) = source.endDirection(names.raw(session))
+        override suspend fun pinConversation(session: SessionKey) = source.pinConversation(names.raw(session))
+        override suspend fun unpinConversation(session: SessionKey) = source.unpinConversation(names.raw(session))
+        override suspend fun endDirectionAndPin(session: SessionKey) = source.endDirectionAndPin(names.raw(session))
         override suspend fun newMainConversation(carrySummary: Boolean, expect: String?) =
             source.newMainConversation(carrySummary, expect)
         override suspend fun clearMainConversation(expect: String?) = source.clearMainConversation(expect)
@@ -495,17 +512,32 @@ internal fun AssistantConversations.inGroup(names: GroupNames, scope: CoroutineS
     val source = this
     return object : AssistantConversations {
         override val assistant = source.assistant.mapIn(scope) { snapshot ->
-            AssistantSnapshot(snapshot.mainSession?.let(names::key), snapshot.conversations.map(names::session), snapshot.manager, snapshot.managerId,
-                snapshot.leaders, snapshot.directionNames,
+            snapshot.copy(
+                mainSession = snapshot.mainSession?.let(names::key),
+                conversations = snapshot.conversations.map(names::session),
                 directionTree = snapshot.directionTree?.mapMachines(names::machineId),
-                backgroundSupervisor = snapshot.backgroundSupervisor, recentTaskChats = snapshot.recentTaskChats,
                 externalDirections = snapshot.externalDirections.mapValues { it.value.mapMachine(names::machineId) },
-                tasksKernel = snapshot.tasksKernel)
+                conversationPins = snapshot.conversationPins.map { pin ->
+                    if (pin.machineId.isBlank()) pin else pin.copy(machineId = names.machineId(pin.machineId))
+                },
+            )
         }
         override val pinned = source.pinned.mapIn(scope) { keys -> keys.mapTo(LinkedHashSet(), names::key) }
         override suspend fun refresh() = source.refresh()
         override suspend fun updateRecentTaskChats(value: Boolean?) = source.updateRecentTaskChats(value)
         override suspend fun recentTaskChatsUpdater() = source.recentTaskChatsUpdater()
+        override suspend fun updateConversationOrder(value: List<String>?) = source.updateConversationOrder(value)
+        override suspend fun conversationOrderUpdater() = source.conversationOrderUpdater()
+        override suspend fun updateConversationTagFilters(value: ConversationTagFilters) = source.updateConversationTagFilters(value)
+        override suspend fun conversationTagFiltersUpdater() = source.conversationTagFiltersUpdater()
+        override suspend fun conversationPinsUpdater(): suspend (List<ConversationPin>) -> Unit {
+            val rawUpdater = source.conversationPinsUpdater()
+            return { pins ->
+                rawUpdater(pins.map { pin ->
+                    if (pin.machineId.isBlank()) pin else pin.copy(machineId = names.rawMachine(pin.machineId))
+                })
+            }
+        }
         override suspend fun applyAssistantConfig(owner: String, config: persona.core.contracts.api.AssistantConfig) =
             source.applyAssistantConfig(owner, config)
         override suspend fun beginConversationArchive(session: SessionKey, archived: Boolean) =

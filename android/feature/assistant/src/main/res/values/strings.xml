@@ -100,9 +100,11 @@
     <string name="assistant_start_main">Start the main chat</string>
     <string name="assistant_main_chat">Main chat</string>
     <string name="assistant_main_conversation">Main conversation</string>
-    <!-- The drawer's newest eligible chats, between 常驻 and All chats (#4922, #5196) -->
+    <!-- The drawer's newest eligible chats, after Directions and Pinned (#4922, #5196, #31269) -->
     <string name="assistant_recent">Recent</string>
-    <string name="assistant_directions">Pinned</string>
+    <string name="assistant_directions">Directions</string>
+    <string name="assistant_direction_badge">Direction</string>
+    <string name="assistant_pinned">Pinned</string>
     <string name="assistant_background_supervisor">Background supervisor</string>
     <string name="assistant_origin_inbox">Inbox</string>
     <string name="assistant_origin_task">Scheduled tasks</string>
@@ -123,14 +125,27 @@
     <string name="assistant_tasks">Tasks</string>
     <string name="assistant_personal_todos">Personal To-dos</string>
     <string name="assistant_open_settings">Settings</string>
-    <string name="assistant_make_leader">Pin</string>
-    <string name="assistant_end_leader">Unpin</string>
-    <string name="assistant_make_leader_title">Pin this chat?</string>
-    <string name="assistant_make_leader_text">The chat moves to Pinned and no longer appears in Recent.</string>
-    <string name="assistant_end_leader_title">Unpin this chat?</string>
-    <string name="assistant_end_leader_text">“%1$s” returns to Recent. Its open tasks go back to the main chat\'s supervision; nothing is closed or deleted.</string>
-    <string name="assistant_archive_leader_title">Archive this pinned chat?</string>
-    <string name="assistant_archive_leader_text">Archiving “%1$s” also unpins it from Pinned. Its open tasks go back to the main chat\'s supervision; nothing is closed or deleted. Unarchiving it later won\'t pin it again automatically.</string>
+    <string name="assistant_pin_conversation">Pin</string>
+    <string name="assistant_unpin_conversation">Unpin</string>
+    <string name="assistant_pinned_notice">Pinned</string>
+    <string name="assistant_unpinned_notice">Unpinned</string>
+    <string name="assistant_make_leader">Make direction…</string>
+    <string name="assistant_make_leader_confirm">Make direction</string>
+    <string name="assistant_end_leader">End direction…</string>
+    <string name="assistant_end_leader_confirm">End direction</string>
+    <string name="assistant_convert_direction_to_pin">Convert to pinned…</string>
+    <string name="assistant_convert_direction_to_pin_confirm">Convert to pinned</string>
+    <string name="assistant_make_leader_title">Make direction?</string>
+    <string name="assistant_make_leader_text">As a direction, this chat follows up the tasks it creates on its own.</string>
+    <string name="assistant_end_leader_title">End direction?</string>
+    <string name="assistant_end_leader_text">This ends the direction “%1$s”. The chat and its history stay. Open tasks will be handed back to the main chat to follow up.</string>
+    <string name="assistant_convert_direction_to_pin_title">Convert to pinned?</string>
+    <string name="assistant_convert_direction_to_pin_text">This ends the direction “%1$s” and keeps the chat pinned. Open tasks will be handed back to the main chat to follow up.</string>
+    <string name="assistant_made_direction_notice">Made direction</string>
+    <string name="assistant_ended_direction_notice">Direction ended</string>
+    <string name="assistant_converted_to_pin_notice">Converted to pinned</string>
+    <string name="assistant_archive_leader_title">Archive this direction?</string>
+    <string name="assistant_archive_leader_text">Archiving “%1$s” also ends this direction. Open tasks will be handed back to the main chat to follow up; nothing is closed or deleted. Unarchiving it later won\'t make it a direction again automatically.</string>
     <string name="assistant_leader_needs_you">%1$d need you</string>
     <string name="assistant_direction_todos_of">To-dos of %1$s</string>
     <string name="assistant_sidebar_tree_stuck_count">%1$d stuck</string>
@@ -345,7 +360,7 @@
     <string name="assistant_sidebar_more_expand">Show more pages</string>
     <string name="assistant_sidebar_more_collapse">Hide more pages</string>
     <string name="assistant_recent_about">About Recent</string>
-    <string name="assistant_recent_help">Chats you used most recently, except the main chat, pinned and archived chats, and chats for scheduled tasks and background work.</string>
+    <string name="assistant_recent_help">Chats you used most recently, except the main chat, directions, pinned and archived chats, and chats for scheduled tasks and background work.</string>
     <!-- Permanent conversation deletion -->
     <string name="assistant_delete_menu">Delete…</string>
     <string name="assistant_delete_title">Delete “%1$s”?</string>

@@ -588,9 +588,25 @@ internal fun selectOverlayConversations(
         ordered + userRegularEntries.filter { it.sessionId !in seen }
     }
 
-    val pinnedRegularOptions = orderedRegularEntries
+    val regularBySessionId = orderedRegularEntries.associateBy { it.sessionId }
+    val seenPinnedKeys = HashSet<SessionKey>()
+    val conversationPinnedOptions = assistant.conversationPins.mapNotNull { rawPin ->
+        val pin = rawPin.normalized() ?: return@mapNotNull null
+        val entry = orderedRegularEntries.firstOrNull {
+            it.sessionId == pin.conversationId && pin.machineId.isNotEmpty() && it.key.machineId == pin.machineId
+        } ?: regularBySessionId[pin.conversationId]
+        entry?.takeIf { seenPinnedKeys.add(it.key) }?.let {
+            AssistConversationOption(
+                key = it.key,
+                title = it.regularTitle,
+                modelPick = it.modelPick,
+                working = it.working,
+            )
+        }
+    }
+    val pinnedRegularOptions = conversationPinnedOptions + orderedRegularEntries
         .asSequence()
-        .filter { it.key in pinned }
+        .filter { it.key in pinned && seenPinnedKeys.add(it.key) }
         .map { entry ->
             AssistConversationOption(
                 key = entry.key,

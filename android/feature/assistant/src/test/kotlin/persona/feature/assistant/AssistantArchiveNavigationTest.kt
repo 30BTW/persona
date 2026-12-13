@@ -85,7 +85,7 @@ class AssistantArchiveNavigationTest {
     private fun archiveFirst() {
         rule.onAllNodesWithContentDescription("对话操作")[0].performClick()
         rule.onNodeWithText("归档").performClick()
-        rule.onNode(hasText("归档这个常驻对话？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("归档这个方向？") and hasAnyAncestor(isDialog())).assertExists()
         rule.onNode(hasText("归档") and hasAnyAncestor(isDialog())).performClick()
         rule.onNodeWithText("对话列表").assertExists()
     }
@@ -107,7 +107,7 @@ class AssistantArchiveNavigationTest {
         val hub = show(first)
         rule.onAllNodesWithContentDescription("对话操作")[1].performClick()
         rule.onNodeWithText("归档").performClick()
-        rule.onNode(hasText("归档这个常驻对话？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("归档这个方向？") and hasAnyAncestor(isDialog())).assertExists()
         rule.onNode(hasText("归档") and hasAnyAncestor(isDialog())).performClick()
         assertEquals(listOf(second.key), hub.archived)
         rule.onNode(hasText(first.title!!) and hasAnyAncestor(isDialog())).assertExists()

@@ -82,3 +82,52 @@ internal fun LeaderArchiveConfirmDialog(
         dismiss = stringResource(R.string.assistant_cancel) to onDismiss,
     )
 }
+
+/** Pending explicit direction-role transition awaiting user confirmation (#31269). */
+internal sealed interface DirectionActionConfirm {
+    val session: Session
+
+    data class Make(override val session: Session) : DirectionActionConfirm
+    data class End(override val session: Session) : DirectionActionConfirm
+    data class EndAndPin(override val session: Session) : DirectionActionConfirm
+}
+
+/** Shared confirmation dialog for direction transitions: make direction, end direction, or convert direction to pinned. */
+@Composable
+internal fun DirectionActionConfirmDialog(
+    pending: DirectionActionConfirm?,
+    directionNames: Map<String, String>,
+    words: ConversationWords,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (DirectionActionConfirm) -> Unit,
+) {
+    val target = pending ?: return
+    val title = directionNames[target.session.sessionId]?.takeIf(String::isNotBlank)
+        ?: target.session.conversationTitle(words)
+    val (dialogTitle, dialogText, confirmLabel) = when (target) {
+        is DirectionActionConfirm.Make -> Triple(
+            stringResource(R.string.assistant_make_leader_title),
+            stringResource(R.string.assistant_make_leader_text),
+            stringResource(R.string.assistant_make_leader_confirm),
+        )
+        is DirectionActionConfirm.End -> Triple(
+            stringResource(R.string.assistant_end_leader_title),
+            stringResource(R.string.assistant_end_leader_text, title),
+            stringResource(R.string.assistant_end_leader_confirm),
+        )
+        is DirectionActionConfirm.EndAndPin -> Triple(
+            stringResource(R.string.assistant_convert_direction_to_pin_title),
+            stringResource(R.string.assistant_convert_direction_to_pin_text, title),
+            stringResource(R.string.assistant_convert_direction_to_pin_confirm),
+        )
+    }
+    JDialog(
+        onDismiss = { if (!busy) onDismiss() },
+        title = dialogTitle,
+        text = dialogText,
+        confirmEnabled = !busy,
+        confirm = confirmLabel to { onConfirm(target) },
+        dismiss = stringResource(R.string.assistant_cancel) to { if (!busy) onDismiss() },
+    )
+}

@@ -104,7 +104,7 @@ internal fun rememberAssistantConversationPreparation(
     }
     val tagChoices = remember(knownChats) { inUseConversationTags(knownChats) }
     val (foundChats, searchPartial) = rememberFoundChats(
-        query, remember(groups) { (groups.directions + groups.others).distinctBy { it.sessionId } },
+        query, remember(groups) { (groups.directions + groups.pinned + groups.others).distinctBy { it.sessionId } },
         knownChats.withConversationTag(history.activeTag), searchOn, pageManagement, managerKey,
         activeTag = history.activeTag)
     return AssistantConversationPreparation(groups, beginArrange, knownChats, tagChoices, foundChats, searchPartial)

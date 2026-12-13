@@ -26,6 +26,8 @@
     <string name="chat_forward_new_agent">开 Agent…</string>
     <string name="chat_forward_new_agent_detail">选电脑、文件夹和模型</string>
     <string name="chat_forward_recent">最近</string>
+    <string name="chat_forward_directions">方向</string>
+    <string name="chat_forward_pinned">置顶</string>
     <string name="chat_forward_no_match">没有匹配的对话</string>
     <string name="chat_forward_failed">没能转发：%1$s</string>
     <string name="chat_forward_photos_lost_one">有 1 张照片没能一起转发</string>

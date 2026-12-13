@@ -1763,6 +1763,62 @@ class AssistOverlayControllerTest {
     }
 
     @Test
+    fun selectOverlayConversationsPrioritizesEligibleConversationPinsWithoutExposingExcludedChats() {
+        val now = Instant.parse("2026-12-13T12:00:00Z")
+        val eligiblePin = Session(
+            machineId = "m1",
+            sessionId = "pin-user",
+            title = "Pinned User Chat",
+            origin = "user",
+            updatedAt = now.minusSeconds(3600).toString(),
+        )
+        val taskPin = Session(
+            machineId = "m1",
+            sessionId = "pin-task",
+            title = "Pinned Scheduled Task",
+            origin = "task",
+            updatedAt = now.minusSeconds(60).toString(),
+        )
+        val spawnedPin = Session(
+            machineId = "m1",
+            sessionId = "pin-spawned",
+            title = "Pinned Spawned Chat",
+            origin = "spawned",
+            updatedAt = now.minusSeconds(60).toString(),
+        )
+        val bgPin = Session(
+            machineId = "m1",
+            sessionId = "bg-1",
+            title = "Background Supervisor",
+            origin = "user",
+            updatedAt = now.minusSeconds(60).toString(),
+        )
+        val archivedPin = Session(
+            machineId = "m1",
+            sessionId = "pin-arch",
+            title = "Archived Pin",
+            origin = "user",
+            archived = true,
+            updatedAt = now.minusSeconds(60).toString(),
+        )
+        val snapshot = AssistantSnapshot(
+            mainSession = SessionKey("m1", "main-1"),
+            conversations = listOf(eligiblePin, taskPin, spawnedPin, bgPin, archivedPin),
+            backgroundSupervisor = "bg-1",
+            conversationPins = listOf(
+                persona.core.contracts.api.ConversationPin("pin-task", "m1"),
+                persona.core.contracts.api.ConversationPin("pin-spawned", "m1"),
+                persona.core.contracts.api.ConversationPin("bg-1", "m1"),
+                persona.core.contracts.api.ConversationPin("pin-arch", "m1"),
+                persona.core.contracts.api.ConversationPin("pin-user", "m1"),
+            ),
+            conversationPinsSupported = true,
+        )
+        val options = selectOverlayConversations(snapshot, emptyList(), pinned = emptySet(), now = now)
+        assertEquals(listOf("pin-user"), options.map { it.key.sessionId })
+    }
+
+    @Test
     fun newlyCreatedConversationOutsideTopFiveStaysBoundAndUpdatesTitleWithoutDisappearing() = runTest {
         val topFive = (1..MAX_OVERLAY_CONVERSATIONS).map { i ->
             AssistConversationOption(

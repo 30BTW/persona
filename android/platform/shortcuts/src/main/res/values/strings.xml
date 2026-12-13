@@ -73,7 +73,8 @@
     <string name="shortcuts_widget_configure_title">Choose conversation</string>
     <string name="shortcuts_widget_configure_search_hint">Search conversations…</string>
     <string name="shortcuts_widget_configure_section_main">Main chat</string>
-    <string name="shortcuts_widget_configure_section_directions">Standing directions</string>
+    <string name="shortcuts_widget_configure_section_directions">Directions</string>
+    <string name="shortcuts_widget_configure_section_pinned">Pinned</string>
     <string name="shortcuts_widget_configure_section_others">Other conversations</string>
     <string name="shortcuts_widget_configure_main_chat">Main chat</string>
     <string name="shortcuts_widget_configure_main_chat_subtitle">Always follow your primary Persona conversation</string>

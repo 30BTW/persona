@@ -56,6 +56,7 @@ class HttpAssistantManagement private constructor(
             manager?.let { setQueryParameter(ManagerQuery, it) }
         }.build().withRequestManager()
         val payload = body?.toString()?.toRequestBody("application/json".toMediaType())
+            ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
             .apply { manager?.takeIf(String::isNotBlank)?.let { header(ManagerHeader, it) } }
             .method(method, payload).build()
@@ -425,6 +426,24 @@ class HttpAssistantManagement private constructor(
         require(session.sessionId.isNotBlank())
         assistant("POST", "directions", session.sessionId, "end", body = buildJsonObject { })
     }
+    override suspend fun pinConversation(session: SessionKey): ConversationPinReceipt {
+        require(session.sessionId.isNotBlank())
+        return JsonCodec.decodeFromJsonElement(
+            pinRefusals { assistant("POST", "conversations", session.sessionId, "pin") },
+        )
+    }
+    override suspend fun unpinConversation(session: SessionKey): ConversationPinReceipt {
+        require(session.sessionId.isNotBlank())
+        return JsonCodec.decodeFromJsonElement(
+            pinRefusals { assistant("DELETE", "conversations", session.sessionId, "pin") },
+        )
+    }
+    override suspend fun endDirectionAndPin(session: SessionKey): EndAndPinReceipt {
+        require(session.sessionId.isNotBlank())
+        return JsonCodec.decodeFromJsonElement(
+            pinRefusals { assistant("POST", "directions", session.sessionId, "end-and-pin") },
+        )
+    }
     override suspend fun newMainConversation(carrySummary: Boolean, expect: String?): NewMainResult {
         val body = buildJsonObject {
             put("carry", if (carrySummary) "summary" else "none")
@@ -443,6 +462,14 @@ class HttpAssistantManagement private constructor(
     private inline fun <T> refusals(block: () -> T): T = try { block() } catch (failure: HubFailure) {
         val code = failure.code
         if (failure.status == 409 && !code.isNullOrBlank()) throw AssistantRefused(code, failure.message)
+        throw failure
+    }
+    /** Pin and conversion routes refuse conflicts (409) and tombstones (410) with stable error codes. */
+    private inline fun <T> pinRefusals(block: () -> T): T = try { block() } catch (failure: HubFailure) {
+        val code = failure.code
+        if ((failure.status == 409 || failure.status == 410) && !code.isNullOrBlank()) {
+            throw AssistantRefused(code, failure.message)
+        }
         throw failure
     }
     override suspend fun tasks(): List<ScheduledTask> = assistant("GET", "tasks").list("tasks")

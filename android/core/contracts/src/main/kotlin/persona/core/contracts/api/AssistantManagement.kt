@@ -136,10 +136,27 @@ interface AssistantManagement {
      */
     suspend fun makeDirection(session: SessionKey): Unit = throw UnsupportedOperationException("Directions unavailable")
     /**
-     * Ends a conversation's leadership (POST /api/v1/assistant/directions/{id}/end, #4331): it leaves 常驻; its open
+     * Ends a conversation's leadership (POST /api/v1/assistant/directions/{id}/end, #4331): it leaves Directions; its open
      * tasks go to the main chat's supervision. The conversation itself stays, an ordinary chat now.
      */
     suspend fun endDirection(session: SessionKey): Unit = throw UnsupportedOperationException("Directions unavailable")
+    /**
+     * Pins an ordinary conversation for navigation (`POST /api/v1/assistant/conversations/{id}/pin`, #31269).
+     * Refusals (role conflict, archived, 50-pin capacity, deleted) throw [AssistantRefused].
+     */
+    suspend fun pinConversation(session: SessionKey): ConversationPinReceipt =
+        throw UnsupportedOperationException("Conversation pins unavailable")
+    /**
+     * Unpins an ordinary conversation (`DELETE /api/v1/assistant/conversations/{id}/pin`, #31269).
+     */
+    suspend fun unpinConversation(session: SessionKey): ConversationPinReceipt =
+        throw UnsupportedOperationException("Conversation pins unavailable")
+    /**
+     * Atomically ends a current direction and pins the conversation (`POST /api/v1/assistant/directions/{id}/end-and-pin`,
+     * #31269). Never falls back to legacy `/end`.
+     */
+    suspend fun endDirectionAndPin(session: SessionKey): EndAndPinReceipt =
+        throw UnsupportedOperationException("Conversation pins unavailable")
     /**
      * Puts the main conversation away for a new one (POST /api/v1/assistant/main/new, hub feature `assistant_main_new`):
      * it is renamed and archived, and the next message to the main conversation starts a new one. [carrySummary] brings

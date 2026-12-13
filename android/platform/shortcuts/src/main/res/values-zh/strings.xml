@@ -69,7 +69,8 @@
     <string name="shortcuts_widget_configure_title">选择对话</string>
     <string name="shortcuts_widget_configure_search_hint">搜索对话…</string>
     <string name="shortcuts_widget_configure_section_main">主对话</string>
-    <string name="shortcuts_widget_configure_section_directions">常驻方向</string>
+    <string name="shortcuts_widget_configure_section_directions">方向</string>
+    <string name="shortcuts_widget_configure_section_pinned">置顶</string>
     <string name="shortcuts_widget_configure_section_others">其他对话</string>
     <string name="shortcuts_widget_configure_main_chat">主对话</string>
     <string name="shortcuts_widget_configure_main_chat_subtitle">始终跟随你的 Persona 主对话</string>

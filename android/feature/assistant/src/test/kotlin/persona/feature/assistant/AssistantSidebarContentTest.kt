@@ -12,11 +12,14 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -449,6 +452,135 @@ class AssistantSidebarContentTest {
             click(androidx.compose.ui.geometry.Offset(width * 0.4f, height * 0.88f))
         }
         assertEquals(listOf(first.key), opened)
+    }
+
+    @Test fun directionsAndPinnedSectionsStayDistinctWithAccurateActionsAndCapabilityGating() {
+        val choice = AssistantManagerChoice.current.value
+        val main = Session(machineId = "hub", sessionId = "main", title = "主对话", status = "idle", assistant = true)
+        val dir = Session(machineId = "hub", sessionId = "dir-1", title = "产品研发", status = "idle", assistant = true)
+        val pinnedChat = Session(machineId = "hub", sessionId = "pin-1", title = "每周计划", status = "idle", assistant = true)
+        val pinnedTask = Session(machineId = "hub", sessionId = "pin-task", title = "定时日报", origin = "task", status = "idle", assistant = true)
+        val ordinary = Session(machineId = "hub", sessionId = "ord-1", title = "周末出行", status = "idle", assistant = true)
+        val bg = Session(machineId = "hub", sessionId = "bg-1", title = "后台督办", origin = "task", status = "idle", assistant = true)
+        val extDir = Direction("ext-1", "外部方向", external = ExternalDirection("mac", "agent-x"))
+        val dirTree = DirectionTree(
+            directions = listOf(
+                Direction(
+                    id = "dir-1",
+                    name = "产品研发",
+                    sessions = listOf(persona.core.contracts.DirectionAgent("hub", "pin-1", title = "每周计划", assistant = true)),
+                ),
+                extDir,
+            ),
+        )
+        var snapshot by mutableStateOf(AssistantSnapshot(
+            mainSession = main.key,
+            conversations = listOf(main, dir, pinnedChat, pinnedTask, ordinary, bg),
+            leaders = listOf("dir-1", "ext-1"),
+            directionNames = mapOf("dir-1" to "产品研发", "ext-1" to "外部方向"),
+            directionTree = dirTree,
+            backgroundSupervisor = "bg-1",
+            recentTaskChats = false,
+            conversationPins = listOf(
+                persona.core.contracts.api.ConversationPin("pin-1", "hub"),
+                persona.core.contracts.api.ConversationPin("pin-task", "hub"),
+            ),
+            conversationPinsSupported = true,
+            manager = choice.manager,
+            managerId = choice.shown,
+        ))
+        val pinnedCalls = mutableListOf<SessionKey>()
+        val unpinnedCalls = mutableListOf<SessionKey>()
+        val convertedCalls = mutableListOf<SessionKey>()
+        val management = object : AssistantManagement by testManagement(emptyList()) {
+            override fun forManager(manager: String?): AssistantManagement = this
+            override suspend fun pinConversation(session: SessionKey): persona.core.contracts.api.ConversationPinReceipt {
+                pinnedCalls += session
+                return persona.core.contracts.api.ConversationPinReceipt(session.sessionId, pinned = true, changed = true)
+            }
+            override suspend fun unpinConversation(session: SessionKey): persona.core.contracts.api.ConversationPinReceipt {
+                unpinnedCalls += session
+                return persona.core.contracts.api.ConversationPinReceipt(session.sessionId, pinned = false, changed = true)
+            }
+            override suspend fun endDirectionAndPin(session: SessionKey): persona.core.contracts.api.EndAndPinReceipt {
+                convertedCalls += session
+                return persona.core.contracts.api.EndAndPinReceipt(session.sessionId, pinned = true, changed = true, ended = true)
+            }
+        }
+        val repository = object : AssistantRepository {
+            override val assistant = MutableStateFlow(snapshot)
+            override suspend fun refresh() = Unit
+            override suspend fun conversationPinsUpdater(): suspend (List<persona.core.contracts.api.ConversationPin>) -> Unit = { pins ->
+                snapshot = snapshot.copy(conversationPins = pins)
+                assistant.value = snapshot
+            }
+        }
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Brief, reduceMotion = true) {
+                CompositionLocalProvider(LocalAssistantHost provides testBindings(management, repository)) {
+                    Box(Modifier.width(400.dp).height(1400.dp)) {
+                        AssistantSidebarContent(
+                            snapshot, repository, null, operations, demo = false,
+                            onOpen = {}, onAction = {}, onSettings = {},
+                            onInbox = {}, onKnowledge = {}, onTodos = {}, todoCount = 0, showTodos = false,
+                            inboxCount = 0, settingsCount = 0, settingsDot = false, settingsBadge = null,
+                            pages = emptyList(), onPage = {}, onRetired = {},
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        // Separate Directions, Pinned, and Recent sections with no duplicate rows.
+        rule.onNodeWithTag("sidebar-directions-heading").assertExists()
+        rule.onNodeWithTag("sidebar-pinned-heading").assertExists()
+        // Pinned scheduled-task chat appears in Pinned even with recentTaskChats = false, and each chat appears once.
+        rule.onAllNodesWithText("每周计划").assertCountEquals(1)
+        rule.onAllNodesWithText("定时日报").assertCountEquals(1)
+        rule.onAllNodesWithText("周末出行").assertCountEquals(1)
+
+        // Pure directionLines deduplication hides pinned conversation filed under a direction.
+        val filedDirection = dirTree.direction("dir-1")!!
+        val visibleLines = directionLines(filedDirection, emptySet(), SidebarTreeMode.Conversation, hiddenFiledKeys = setOf(pinnedChat.key))
+        assertTrue(visibleLines.isEmpty())
+
+        // Ordinary chat: Pin takes effect immediately with no confirmation dialog.
+        rule.onNodeWithText("周末出行").performTouchInput { longClick() }
+        rule.waitForIdle()
+        rule.onNode(hasText("置顶") and hasClickAction()).performClick()
+        rule.waitUntil(5_000) { pinnedCalls == listOf(ordinary.key) }
+        rule.waitForIdle()
+        assertEquals(listOf(ordinary.key), pinnedCalls)
+
+        // Pinned chat: Unpin takes effect immediately with no confirmation dialog.
+        rule.onNodeWithText("每周计划").performTouchInput { longClick() }
+        rule.waitForIdle()
+        rule.onNode(hasText("取消置顶") and hasClickAction()).performClick()
+        rule.waitUntil(5_000) { unpinnedCalls == listOf(pinnedChat.key) }
+        rule.waitForIdle()
+        assertEquals(listOf(pinnedChat.key), unpinnedCalls)
+
+        // Direction row offers "转为普通置顶…" and asks confirmation before calling endDirectionAndPin.
+        rule.onNodeWithText("产品研发").performTouchInput { longClick() }
+        rule.waitForIdle()
+        rule.onNode(hasText("转为普通置顶…") and hasClickAction()).performClick()
+        rule.waitForIdle()
+        rule.onNode(hasText("转为普通置顶？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("转为普通置顶") and hasAnyAncestor(isDialog())).performClick()
+        rule.waitUntil(5_000) { convertedCalls == listOf(dir.key) }
+        rule.waitForIdle()
+        assertEquals(listOf(dir.key), convertedCalls)
+
+        // When server does not support conversation pins, pin and convert entries are hidden while direction actions remain.
+        rule.runOnIdle {
+            snapshot = snapshot.copy(conversationPinsSupported = false, conversationPins = emptyList())
+        }
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("sidebar-pinned-heading").assertCountEquals(0)
+        rule.onNodeWithText("产品研发").performTouchInput { longClick() }
+        rule.waitForIdle()
+        rule.onAllNodesWithText("转为普通置顶…").assertCountEquals(0)
+        rule.onNode(hasText("结束方向…") and hasClickAction()).assertExists()
     }
 
     private fun testManagement(archived: List<Session>) = object : AssistantManagement {

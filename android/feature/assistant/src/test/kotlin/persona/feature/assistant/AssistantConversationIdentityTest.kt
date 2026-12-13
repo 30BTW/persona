@@ -128,7 +128,15 @@ class AssistantConversationIdentityTest {
             resolveAssistantConversationIdentity(SessionKey("mac", "lead-archived"), snapshot, words),
         )
 
-        // Tier 3: Ordinary side chat.
+        // Tier 3: Ordinary side chat (including ordinary pinned conversations — never promoted to PinnedLeader).
+        val pinnedSnapshot = snapshot.copy(
+            conversationPins = listOf(persona.core.contracts.api.ConversationPin("side-1", "mac")),
+            conversationPinsSupported = true,
+        )
+        assertEquals(
+            AssistantConversationIdentity.SideChat("Trip plan"),
+            resolveAssistantConversationIdentity(sideKey, pinnedSnapshot, words),
+        )
         assertEquals(
             AssistantConversationIdentity.SideChat("Trip plan"),
             resolveAssistantConversationIdentity(sideKey, snapshot, words),
@@ -259,7 +267,7 @@ class AssistantConversationIdentityTest {
         rule.waitForIdle()
         rule.onNodeWithTag("assistant-conversation-identity-bar").assertExists()
         rule.onNodeWithTag("assistant-identity-pinned-badge").assertExists()
-        rule.onNodeWithText("Pinned").assertExists()
+        rule.onNodeWithText("Direction").assertExists()
         rule.onNodeWithText("Growth").assertExists()
         assertEquals("Message Growth…", capturedPlaceholder)
         assertEquals(0.dp, capturedTopInset)

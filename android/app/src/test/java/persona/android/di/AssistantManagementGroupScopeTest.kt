@@ -46,6 +46,18 @@ class AssistantManagementGroupScopeTest {
         }
         override suspend fun setModelPickPinned(session: SessionKey, pinned: Boolean) =
             persona.core.contracts.ModelPick("codex", pinned = pinned).also { calls += "$manager pin ${session.machineId}/${session.sessionId} $pinned" }
+        override suspend fun pinConversation(session: SessionKey) =
+            ConversationPinReceipt(session.sessionId, pinned = true, changed = true).also {
+                calls += "$manager convPin ${session.machineId}/${session.sessionId}"
+            }
+        override suspend fun unpinConversation(session: SessionKey) =
+            ConversationPinReceipt(session.sessionId, pinned = false, changed = true).also {
+                calls += "$manager convUnpin ${session.machineId}/${session.sessionId}"
+            }
+        override suspend fun endDirectionAndPin(session: SessionKey) =
+            EndAndPinReceipt(session.sessionId, pinned = true, changed = true, ended = true).also {
+                calls += "$manager endAndPin ${session.machineId}/${session.sessionId}"
+            }
         override suspend fun submitConversationSwitch(session: SessionKey, request: ConversationSwitchRequest) {
             calls += "$manager switch ${session.machineId}/${session.sessionId} ${request.sourceMachineId}->${request.machineId} ${request.launcher}"
         }
@@ -143,5 +155,62 @@ class AssistantManagementGroupScopeTest {
         val work = Management(calls).inGroup(GroupNames("g0a1b2c3d")).forManager("work")
         assertTrue(work.setModelPickPinned(SessionKey("pro~g0a1b2c3d", "c1"), true).pinned)
         assertEquals(listOf("work pin pro/c1 true"), calls)
+    }
+
+    @Test fun conversationPinsTranslateMachinesPreserveSnapshotFieldsAndForwardThroughRoutedManagement() = runBlocking {
+        val calls = mutableListOf<String>()
+        val work = Management(calls).inGroup(GroupNames("g0a1b2c3d")).forManager("work")
+        val target = SessionKey("pro~g0a1b2c3d", "chat-1")
+        assertTrue(work.pinConversation(target).pinned)
+        assertFalse(work.unpinConversation(target).pinned)
+        assertTrue(work.endDirectionAndPin(target).ended)
+        assertEquals(
+            listOf("work convPin pro/chat-1", "work convUnpin pro/chat-1", "work endAndPin pro/chat-1"),
+            calls,
+        )
+
+        val routed = Class.forName("persona.android.di.RoutedAssistantManagement")
+        assertTrue(routed.declaredMethods.any { it.name == "pinConversation" })
+        assertTrue(routed.declaredMethods.any { it.name == "unpinConversation" })
+        assertTrue(routed.declaredMethods.any { it.name == "endDirectionAndPin" })
+
+        val sourceFlow = kotlinx.coroutines.flow.MutableStateFlow(
+            AssistantSnapshot(
+                mainSession = SessionKey("pro", "main"),
+                leaders = listOf("dir-1"),
+                conversationOrder = listOf("chat-2"),
+                conversationPins = listOf(ConversationPin("chat-1", "pro")),
+                conversationPinsSupported = true,
+                timelineHighlights = true,
+            ),
+        )
+        var capturedRawPins: List<ConversationPin>? = null
+        val sourceConversations = object : AssistantConversations {
+            override val assistant = sourceFlow
+            override val pinned = kotlinx.coroutines.flow.MutableStateFlow(setOf(SessionKey("pro", "agent-1")))
+            override suspend fun refresh() = Unit
+            override suspend fun conversationPinsUpdater(): suspend (List<ConversationPin>) -> Unit = { pins ->
+                capturedRawPins = pins
+            }
+            override suspend fun startConversation() = error("unused")
+            override suspend fun mainConversationOf(manager: String) = error("unused")
+            override suspend fun spaceConversations(space: String) = emptyList<persona.core.contracts.Session>()
+            override suspend fun startConversationIn(space: String) = error("unused")
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val grouped = sourceConversations.inGroup(GroupNames("g0a1b2c3d"), scope)
+            val snap = grouped.assistant.value
+            assertTrue(snap.conversationPinsSupported)
+            assertEquals(listOf(ConversationPin("chat-1", "pro~g0a1b2c3d")), snap.conversationPins)
+            assertEquals(listOf("chat-2"), snap.conversationOrder)
+            assertEquals(true, snap.timelineHighlights)
+            assertEquals(setOf(SessionKey("pro~g0a1b2c3d", "agent-1")), grouped.pinned.value)
+
+            grouped.conversationPinsUpdater()(listOf(ConversationPin("chat-1", "pro~g0a1b2c3d")))
+            assertEquals(listOf(ConversationPin("chat-1", "pro")), capturedRawPins)
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
     }
 }

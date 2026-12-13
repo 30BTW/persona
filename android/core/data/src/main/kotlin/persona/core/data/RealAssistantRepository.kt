@@ -66,7 +66,7 @@ class RealAssistantRepository(
     private var appliedDirectionRead = 0L
     private val mutationVersions = mutableMapOf<String, Long>()
     private val appliedVersions = mutableMapOf<String, Long>()
-    private val labSettingsVersions = mutableMapOf<String, Long>()
+    private val settingsVersions = mutableMapOf<String, Long>()
     private val activeRefreshes = mutableMapOf<Long, ActiveRefresh>()
     private var archiveIntentVersion = 0L
     private val pendingArchives = mutableMapOf<String, MutableMap<SessionKey, PendingArchive>>()
@@ -82,6 +82,8 @@ class RealAssistantRepository(
         val token: Long,
         var priorSession: Session? = null,
         val hadPriorEntry: Boolean = false,
+        var priorPin: ConversationPin? = null,
+        var priorPinIndex: Int = -1,
         var committed: Boolean = false,
         var assistantConverged: Boolean = false,
         var sessionsConverged: Boolean = false,
@@ -112,13 +114,16 @@ class RealAssistantRepository(
             .filterNot { it.deleted }
         (conversations.map { it.sessionId } + main).filter { it.isNotEmpty() }
             .forEach { noteConversation(it, request) }
+        val mainSession = mainSessionOf(data)
+        val leaders = directionLeaderCacheOf(data) ?: leadersOf(data)
+        val background = backgroundSupervisorOf(data)
         return AssistantSnapshot(
-            mainSessionOf(data),
+            mainSession,
             conversations, request.manager, request.owner,
-            leaders = directionLeaderCacheOf(data) ?: leadersOf(data),
+            leaders = leaders,
             directionNames = directionNameCacheOf(data),
             externalDirections = directionExternalCacheOf(data),
-            backgroundSupervisor = backgroundSupervisorOf(data),
+            backgroundSupervisor = background,
             recentTaskChats = (data["recent_task_chats"] as? JsonPrimitive)?.booleanOrNull,
             conversationOrder = (data["conversation_order"] as? JsonArray)
                 ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
@@ -131,6 +136,13 @@ class RealAssistantRepository(
             visualAnswersDensity = (data["visual_answers_density"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
             intelligentUiV1 = data.strictBooleanOrNull("intelligent_ui_v1"),
             collaborationRoles = data.strictBooleanOrNull("collaboration_roles"),
+            conversationPins = normalizeConversationPins(
+                conversationPinsOf(data),
+                mainSession?.sessionId,
+                background,
+                leaders,
+            ),
+            conversationPinsSupported = data.strictBooleanOrNull("conversation_pins_supported") == true,
         )
     }
 
@@ -188,14 +200,24 @@ class RealAssistantRepository(
         if (!selected(request) || restoredScope == request.key) return
         // The selected page changes before disk or network work, so old conversations cannot stay actionable.
         restoredScope = request.key
-        publish(cached[request.key]?.copy(manager = request.manager, collaborationRoles = null)
-            ?: AssistantSnapshot(manager = request.manager, managerId = request.owner))
+        // Never treat cached capability flags as live write authorization until the current connection confirms them.
+        publish(cached[request.key]?.copy(
+            manager = request.manager,
+            collaborationRoles = null,
+            conversationPinsSupported = false,
+        ) ?: AssistantSnapshot(manager = request.manager, managerId = request.owner))
         currentPins.value = preferences?.preferences?.value?.pins?.sessions?.mapNotNull(::sessionPath)?.toSet().orEmpty()
         if (request.key !in cached) {
             try {
                 val data = snapshots.restore<JsonObject>(request.key)
                 if (data != null && selected(request)) {
-                    val snapshot = applyPendingArchives(request.key, decode(data, request).copy(collaborationRoles = null))
+                    val snapshot = applyPendingArchives(
+                        request.key,
+                        decode(data, request).copy(
+                            collaborationRoles = null,
+                            conversationPinsSupported = false,
+                        ),
+                    )
                     cached[request.key] = snapshot
                     publish(snapshot)
                 }
@@ -248,7 +270,7 @@ class RealAssistantRepository(
                 request.takeIf { if (owner == null) it.manager == null else it.owner == owner }
             }.collectLatest { request ->
                 try {
-                    refreshLabSettings(request)
+                    refreshAssistantSettings(request)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -346,23 +368,29 @@ class RealAssistantRepository(
                             else -> candidate
                         }
                     }
-                    val next = before.copy(conversations = (before.conversations
-                        .filterNot { it.deleted || it.key in deletedKeys }
-                        .map { prior ->
-                        val incoming = byKey[prior.key]
-                        val rawMerged = incoming?.keepingDetails(prior) ?: prior
-                        val fence = fences?.get(prior.key)
-                        val merged = if (fence != null && rawMerged.archived != fence.archived) {
-                            rawMerged.copy(archived = fence.archived)
-                        } else rawMerged
-                        if (incoming != null) {
-                            val hadTransient = hasTransientDetail(prior) || hasQueuedDetail(prior) || !pendingOptimistic[prior.key].isNullOrEmpty()
-                            if (incoming.waiting != null && hadTransient && rawMerged != prior) {
-                                staleTransientDetail = true
+                    val deletedSessionIds = deletedKeys.mapTo(HashSet()) { it.sessionId }
+                    val nextPins = if (deletedSessionIds.isEmpty()) before.conversationPins
+                        else before.conversationPins.filterNot { it.conversationId in deletedSessionIds }
+                    val next = before.copy(
+                        conversations = (before.conversations
+                            .filterNot { it.deleted || it.key in deletedKeys }
+                            .map { prior ->
+                            val incoming = byKey[prior.key]
+                            val rawMerged = incoming?.keepingDetails(prior) ?: prior
+                            val fence = fences?.get(prior.key)
+                            val merged = if (fence != null && rawMerged.archived != fence.archived) {
+                                rawMerged.copy(archived = fence.archived)
+                            } else rawMerged
+                            if (incoming != null) {
+                                val hadTransient = hasTransientDetail(prior) || hasQueuedDetail(prior) || !pendingOptimistic[prior.key].isNullOrEmpty()
+                                if (incoming.waiting != null && hadTransient && rawMerged != prior) {
+                                    staleTransientDetail = true
+                                }
                             }
-                        }
-                        merged
-                    } + appended).distinctBy { it.key })
+                            merged
+                        } + appended).distinctBy { it.key },
+                        conversationPins = nextPins,
+                    )
                     pruneConvergedArchives(request.key)
                     publish(next)
                     cached[request.key] = base
@@ -416,8 +444,12 @@ class RealAssistantRepository(
             if (row.deleted) {
                 pendingArchives[request.key]?.remove(row.key)
                 pruneConvergedArchives(request.key)
-                if (index < 0) return
-                val next = before.copy(conversations = before.conversations.filterNot { it.key == row.key })
+                val nextPins = before.conversationPins.filterNot { it.conversationId == row.sessionId }
+                if (index < 0 && nextPins == before.conversationPins) return
+                val next = before.copy(
+                    conversations = before.conversations.filterNot { it.key == row.key },
+                    conversationPins = nextPins,
+                )
                 cached[request.key] = next
                 publish(next)
                 return
@@ -470,8 +502,18 @@ class RealAssistantRepository(
             val main = snapshot.mainSession?.sessionId
             val ids = tree.ids.filter { it.isNotEmpty() && it != main }
             val known = snapshot.conversations.mapTo(HashSet()) { it.sessionId }
-            val next = snapshot.copy(leaders = ids, directionNames = tree.names, directionTree = tree,
-                externalDirections = tree.leaders.mapNotNull { d -> d.external?.let { d.id to it } }.toMap())
+            val next = snapshot.copy(
+                leaders = ids,
+                directionNames = tree.names,
+                directionTree = tree,
+                externalDirections = tree.leaders.mapNotNull { d -> d.external?.let { d.id to it } }.toMap(),
+                conversationPins = normalizeConversationPins(
+                    snapshot.conversationPins,
+                    main,
+                    snapshot.backgroundSupervisor,
+                    ids,
+                ),
+            )
             cached[request.key] = next
             publish(next)
             tree.leaders.any { it.id != main && it.id !in known && it.external == null } ||
@@ -542,6 +584,29 @@ class RealAssistantRepository(
         }
     }
 
+    override suspend fun conversationPinsUpdater(): suspend (List<ConversationPin>) -> Unit {
+        val request = request()
+        return { value ->
+            lock.withLock {
+                val selected = selected(request)
+                val snapshot = if (selected) base else cached[request.key] ?: return@withLock
+                val version = ++refreshVersion
+                mutationVersions[request.key] = version
+                appliedVersions[request.key] = version
+                val updated = snapshot.copy(
+                    conversationPins = normalizeConversationPins(
+                        value,
+                        snapshot.mainSession?.sessionId,
+                        snapshot.backgroundSupervisor,
+                        snapshot.leaders,
+                    ),
+                )
+                cached[request.key] = updated
+                if (selected) publish(updated)
+            }
+        }
+    }
+
     override suspend fun applyAssistantConfig(owner: String, config: AssistantConfig) {
         val targetOwner = config.manager?.takeIf(String::isNotBlank)
             ?: owner.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
@@ -551,6 +616,7 @@ class RealAssistantRepository(
             val currentChoice = AssistantManagerChoice.current.value
             val isSelected = connection.current.value === transport && currentChoice.shown == targetOwner
             val snapshot = if (isSelected) base else cached[key] ?: return@withLock
+            val nextLeaders = config.leaders.ifEmpty { snapshot.leaders }
             val updated = snapshot.copy(
                 tasksKernel = config.tasksKernel,
                 timelineHighlights = config.timelineHighlights,
@@ -558,6 +624,17 @@ class RealAssistantRepository(
                 visualAnswersDensity = config.visualAnswersDensity ?: snapshot.visualAnswersDensity,
                 intelligentUiV1 = config.intelligentUiV1 ?: snapshot.intelligentUiV1,
                 collaborationRoles = config.collaborationRoles,
+                conversationPinsSupported = config.conversationPinsSupported ?: snapshot.conversationPinsSupported,
+                conversationPins = if (config.conversationPinsSupported != null) {
+                    normalizeConversationPins(
+                        config.conversationPins,
+                        snapshot.mainSession?.sessionId,
+                        snapshot.backgroundSupervisor,
+                        nextLeaders,
+                    )
+                } else {
+                    snapshot.conversationPins
+                },
             )
             cached[key] = updated
             val version = ++refreshVersion
@@ -569,23 +646,55 @@ class RealAssistantRepository(
         }
     }
 
-    private suspend fun refreshLabSettings(request: Request) {
+    private suspend fun refreshAssistantSettings(request: Request) {
         val version = lock.withLock {
             if (!selected(request) || restoredScope != request.key) return
             ++refreshVersion
         }
         val data = request.transport.assistantOf(request.owner)
+        val fresh = decode(data, request)
         lock.withLock {
             if (!selected(request) || restoredScope != request.key ||
-                version < maxOf(mutationVersions[request.key] ?: 0L, appliedVersions[request.key] ?: 0L)
+                version < maxOf(
+                    mutationVersions[request.key] ?: 0L,
+                    appliedVersions[request.key] ?: 0L,
+                    settingsVersions[request.key] ?: 0L,
+                )
             ) return
-            val updated = base.copy(
-                collaborationRoles = data.strictBooleanOrNull("collaboration_roles"),
-                tasksKernel = data.strictBooleanOrNull("tasks_kernel"),
+            val nextMain = if ("main" in data) fresh.mainSession else base.mainSession
+            val nextConversations = if ("conversations" in data) fresh.conversations else base.conversations
+            val nextBackground = if ("background_supervisor" in data) fresh.backgroundSupervisor else base.backgroundSupervisor
+            val nextLeaders = fresh.leaders
+            val nextPins = normalizeConversationPins(
+                fresh.conversationPins,
+                nextMain?.sessionId,
+                nextBackground,
+                nextLeaders,
             )
-            labSettingsVersions[request.key] = version
+            val rawUpdated = base.copy(
+                mainSession = nextMain,
+                conversations = nextConversations,
+                leaders = nextLeaders,
+                backgroundSupervisor = nextBackground,
+                recentTaskChats = if ("recent_task_chats" in data) fresh.recentTaskChats else base.recentTaskChats,
+                conversationOrder = if ("conversation_order" in data) fresh.conversationOrder else base.conversationOrder,
+                conversationTagFilters = if ("conversation_tag_filters" in data) fresh.conversationTagFilters else base.conversationTagFilters,
+                conversationPins = nextPins,
+                conversationPinsSupported = fresh.conversationPinsSupported,
+                collaborationRoles = fresh.collaborationRoles,
+                tasksKernel = fresh.tasksKernel,
+                timelineHighlights = if ("timeline_highlights" in data) fresh.timelineHighlights else base.timelineHighlights,
+                agentsHighlights = if ("agents_highlights" in data) fresh.agentsHighlights else base.agentsHighlights,
+                visualAnswersDensity = if ("visual_answers_density" in data) fresh.visualAnswersDensity else base.visualAnswersDensity,
+                intelligentUiV1 = if ("intelligent_ui_v1" in data) fresh.intelligentUiV1 else base.intelligentUiV1,
+            )
+            updateAssistantArchiveConvergence(request.key, nextConversations)
+            val updated = applyPendingArchives(request.key, rawUpdated)
+            pruneConvergedArchives(request.key)
+            settingsVersions[request.key] = version
             cached[request.key] = updated
             publish(updated)
+            snapshots.save(request.key, withDirectionCache(data, updated, updated.conversations != nextConversations))
         }
     }
 
@@ -598,14 +707,20 @@ class RealAssistantRepository(
             previous?.timeout?.cancel()
             val currentSnap = if (selected(request)) base else cached[request.key]
             val existing = currentSnap?.conversations?.firstOrNull { it.key == session }
+            val existingPinIndex = currentSnap?.conversationPins?.indexOfFirst { it.conversationId == session.sessionId } ?: -1
+            val existingPin = currentSnap?.conversationPins?.getOrNull(existingPinIndex)
             val hadPrior = if (previous != null && !previous.committed) previous.hadPriorEntry else existing != null
             val prior = if (previous != null && !previous.committed) previous.priorSession else existing
+            val priorPin = if (previous != null && !previous.committed && previous.priorPin != null) previous.priorPin else existingPin
+            val priorPinIndex = if (previous != null && !previous.committed && previous.priorPin != null) previous.priorPinIndex else existingPinIndex
             val nextToken = ++archiveIntentVersion
             val entry = PendingArchive(
                 archived = archived,
                 token = nextToken,
                 priorSession = prior,
                 hadPriorEntry = hadPrior,
+                priorPin = priorPin,
+                priorPinIndex = priorPinIndex,
             )
             entry.timeout = launchArchiveTimeout(request.key, session, nextToken, UNCOMMITTED_ARCHIVE_TIMEOUT_MILLIS)
             scopeMap[session] = entry
@@ -723,7 +838,13 @@ class RealAssistantRepository(
         if (missingUnarchived.isNotEmpty()) {
             updated = (missingUnarchived + updated).distinctBy { it.key }
         }
-        return if (updated == snapshot.conversations) snapshot else snapshot.copy(conversations = updated)
+        val archivingSessionIds = scopeMap.entries
+            .filter { (_, fence) -> fence.archived }
+            .mapTo(HashSet()) { (key, _) -> key.sessionId }
+        val updatedPins = if (archivingSessionIds.isEmpty()) snapshot.conversationPins
+            else snapshot.conversationPins.filterNot { it.conversationId in archivingSessionIds }
+        return if (updated == snapshot.conversations && updatedPins == snapshot.conversationPins) snapshot
+            else snapshot.copy(conversations = updated, conversationPins = updatedPins)
     }
 
     private fun rollbackArchiveEntry(snapshot: AssistantSnapshot, session: SessionKey, entry: PendingArchive): AssistantSnapshot {
@@ -740,7 +861,22 @@ class RealAssistantRepository(
         } else {
             snapshot.conversations.filterNot { it.key == session }
         }
-        return if (updated == snapshot.conversations) snapshot else snapshot.copy(conversations = updated)
+        val restoredPin = entry.priorPin?.takeIf { entry.archived }
+        val updatedPins = if (restoredPin != null && snapshot.conversationPins.none { it.conversationId == restoredPin.conversationId }) {
+            val mutable = snapshot.conversationPins.toMutableList()
+            val insertAt = if (entry.priorPinIndex >= 0) entry.priorPinIndex.coerceIn(0, mutable.size) else 0
+            mutable.add(insertAt, restoredPin)
+            normalizeConversationPins(
+                mutable,
+                snapshot.mainSession?.sessionId,
+                snapshot.backgroundSupervisor,
+                snapshot.leaders,
+            )
+        } else {
+            snapshot.conversationPins
+        }
+        return if (updated == snapshot.conversations && updatedPins == snapshot.conversationPins) snapshot
+            else snapshot.copy(conversations = updated, conversationPins = updatedPins)
     }
 
     private suspend fun refresh(request: Request) {
@@ -787,20 +923,40 @@ class RealAssistantRepository(
                             newer
                         } else {
                             updateAssistantArchiveConvergence(request.key, fresh.conversations)
-                            val newerLabSettings = (labSettingsVersions[request.key] ?: 0L) > version
+                            val newerSettings = (settingsVersions[request.key] ?: 0L) > version
                             val directionInfo = if (info.read?.canApply() == false) {
                                 LeaderInfo(base.leaders, base.directionNames, base.directionTree, base.externalDirections)
                             } else {
                                 info.read?.takeIf { it.tree != null }?.let { appliedDirectionRead = it.version }
                                 info
                             }
+                            val effectiveMain = if (newerSettings) base.mainSession else fresh.mainSession
+                            val effectiveBackground = if (newerSettings) base.backgroundSupervisor else fresh.backgroundSupervisor
+                            val effectiveLeaders = if (newerSettings) base.leaders else (directionInfo.ids ?: fresh.leaders)
+                            val effectivePins = normalizeConversationPins(
+                                if (newerSettings) base.conversationPins else fresh.conversationPins,
+                                effectiveMain?.sessionId,
+                                effectiveBackground,
+                                effectiveLeaders,
+                            )
                             val rawSnapshot = fresh.copy(
-                                leaders = directionInfo.ids ?: fresh.leaders,
+                                mainSession = effectiveMain,
+                                leaders = effectiveLeaders,
                                 directionNames = directionInfo.names,
                                 directionTree = directionInfo.tree,
                                 externalDirections = directionInfo.external,
-                                collaborationRoles = if (newerLabSettings) base.collaborationRoles else fresh.collaborationRoles,
-                                tasksKernel = if (newerLabSettings) base.tasksKernel else fresh.tasksKernel,
+                                backgroundSupervisor = effectiveBackground,
+                                recentTaskChats = if (newerSettings) base.recentTaskChats else fresh.recentTaskChats,
+                                conversationOrder = if (newerSettings) base.conversationOrder else fresh.conversationOrder,
+                                conversationTagFilters = if (newerSettings) base.conversationTagFilters else fresh.conversationTagFilters,
+                                conversationPins = effectivePins,
+                                conversationPinsSupported = if (newerSettings) base.conversationPinsSupported else fresh.conversationPinsSupported,
+                                collaborationRoles = if (newerSettings) base.collaborationRoles else fresh.collaborationRoles,
+                                tasksKernel = if (newerSettings) base.tasksKernel else fresh.tasksKernel,
+                                timelineHighlights = if (newerSettings) base.timelineHighlights else fresh.timelineHighlights,
+                                agentsHighlights = if (newerSettings) base.agentsHighlights else fresh.agentsHighlights,
+                                visualAnswersDensity = if (newerSettings) base.visualAnswersDensity else fresh.visualAnswersDensity,
+                                intelligentUiV1 = if (newerSettings) base.intelligentUiV1 else fresh.intelligentUiV1,
                             )
                             val snapshot = applyPendingArchives(request.key, rawSnapshot)
                             pruneConvergedArchives(request.key)
@@ -984,6 +1140,37 @@ internal fun leadersOf(data: JsonObject): List<String> {
     return data.array("leaders").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { id -> id.isNotEmpty() && id != main } }
 }
 
+/** `pinned_conversations` of `GET /api/v1/assistant` (#31269): ordered typed references, deduplicated by conversation id. */
+internal fun conversationPinsOf(data: JsonObject): List<ConversationPin> {
+    val raw = data["pinned_conversations"] as? JsonArray ?: return emptyList()
+    val seen = HashSet<String>()
+    return raw.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val id = obj.string("conversation_id").trim()
+        if (id.isEmpty() || !seen.add(id)) return@mapNotNull null
+        ConversationPin(conversationId = id, machineId = obj.string("machine_id").trim())
+    }
+}
+
+/** Enforces ordinary pin invariants (`P ∩ ({M, B} ∪ L) = ∅`, unique logical conversation ids, preserving newest-first order). */
+internal fun normalizeConversationPins(
+    pins: List<ConversationPin>,
+    mainSessionId: String?,
+    backgroundSupervisor: String?,
+    leaders: Collection<String>,
+): List<ConversationPin> {
+    if (pins.isEmpty()) return emptyList()
+    val excluded = HashSet<String>(leaders.size + 2)
+    mainSessionId?.takeIf(String::isNotBlank)?.let(excluded::add)
+    backgroundSupervisor?.takeIf(String::isNotBlank)?.let(excluded::add)
+    leaders.filterTo(excluded, String::isNotBlank)
+    val seen = HashSet<String>()
+    return pins.mapNotNull { pin ->
+        val normalized = pin.normalized() ?: return@mapNotNull null
+        if (normalized.conversationId in excluded || !seen.add(normalized.conversationId)) null else normalized
+    }
+}
+
 /**
  * `background_supervisor` of `GET /api/v1/assistant` (#4927): the built-in background supervisor's conversation id, null
  * until the hub has made it and from a hub without it. Never the main conversation's.
@@ -1016,10 +1203,19 @@ private fun withDirectionCache(
     rewriteConversations: Boolean = false,
 ): JsonObject = buildJsonObject {
     data.forEach { (key, value) ->
+        if (key == "pinned_conversations" || key == "conversation_pins_supported") return@forEach
         if (!rewriteConversations || key != "conversations") put(key, value)
     }
     if (rewriteConversations) {
         put("conversations", JsonArray(snapshot.conversations.map { JsonCodec.encodeToJsonElement(it) }))
+    }
+    if (snapshot.conversationPins.isNotEmpty()) {
+        put("pinned_conversations", JsonArray(snapshot.conversationPins.map { pin ->
+            buildJsonObject {
+                put("conversation_id", pin.conversationId)
+                if (pin.machineId.isNotEmpty()) put("machine_id", pin.machineId)
+            }
+        }))
     }
     put(DIRECTION_CACHE, buildJsonObject {
         put("order", JsonArray(snapshot.leaders.map(::JsonPrimitive)))

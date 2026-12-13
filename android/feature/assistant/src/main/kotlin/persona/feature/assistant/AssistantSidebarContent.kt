@@ -178,14 +178,25 @@ fun AssistantSidebarContent(
     }
     var ending by remember { mutableStateOf<Pair<Session, AssistantManagement>?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var leaderBusy by remember { mutableStateOf(false) }
-    // The 设为常驻 / 取消常驻 menu asks before the hub call (#6214).
-    var leaderConfirm by remember { mutableStateOf<Session?>(null) }
+    // Direction role transitions (Make / End / Convert to pinned) ask before the hub call (#6214, #31269).
+    var leaderConfirm by remember { mutableStateOf<DirectionActionConfirm?>(null) }
     var leaderArchiveConfirm by remember(management, demo) { mutableStateOf<Session?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     fun failed(error: Exception) {
         failure = operationFeedback(error).text.resolve(resources)
         feedback?.failure(error)
+    }
+    val mutations = remember(management, demo, repository, operationScope, haptics, feedback, toast, resources) {
+        AssistantConversationMutations(
+            management = management?.takeUnless { demo },
+            repository = repository,
+            scope = operationScope,
+            haptics = haptics,
+            feedback = feedback,
+            toast = toast,
+            resources = resources,
+            onFailure = { failure = operationFeedback(it).text.resolve(resources) },
+        )
     }
     fun performArchive(session: Session) {
         val target = management?.takeUnless { demo } ?: return
@@ -216,21 +227,6 @@ fun AssistantSidebarContent(
                 assistantAttempt { repository.refresh() }
                 history.commitArchiving(session.key)
             }
-        }
-    }
-    // A chat is made a leader (常驻) or stops being one on the hub, for every device (#4331).
-    fun setLeader(session: Session) {
-        val target = management?.takeUnless { demo } ?: return
-        if (leaderBusy) return
-        leaderBusy = true
-        val leader = session.sessionId in received.leaders
-        operationScope.launch {
-            try {
-                if (leader) target.endDirection(session.key) else target.makeDirection(session.key)
-                repository.refresh()
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { failed(error) }
-            finally { leaderBusy = false }
         }
     }
     val orderedSnapshot = if (conversationArrangeUi.arranging || conversationArrangeUi.pending > 0) {
@@ -284,7 +280,7 @@ fun AssistantSidebarContent(
     }
     val tagChoices = remember(knownChats) { inUseConversationTags(knownChats) }
     val (foundChats, searchPartial) = rememberFoundChats(
-        query, remember(groups) { (groups.directions + groups.others).distinctBy { it.sessionId } },
+        query, remember(groups) { (groups.directions + groups.pinned + groups.others).distinctBy { it.sessionId } },
         knownChats.withConversationTag(history.activeTag), searchOn, management, "${choice.hubId.orEmpty()}|${choice.shown}",
         activeTag = history.activeTag)
     val fullSearchChats = remember(openChats, groups.directions, groups.externalDirections) {
@@ -323,9 +319,18 @@ fun AssistantSidebarContent(
                 }) else null,
                 onDelete = if (deleteSupported) ({ session: Session -> history.requestDelete(session) }) else null,
                 canDelete = { session -> conversationDeleteAllowed(session, deleteSupported, received.mainSession, received.backgroundSupervisor) },
+                onPin = if (management != null && !demo && received.conversationPinsSupported) ({ session: Session ->
+                    mutations.togglePin(session, session.sessionId in groups.pinnedIds, received.conversationPins)
+                }) else null,
                 onLeader = if (management != null && !demo) ({ session: Session ->
-                    // Open the confirmation first; setLeader runs only on the second choice.
-                    leaderConfirm = session
+                    leaderConfirm = if (session.sessionId in received.leaders) {
+                        DirectionActionConfirm.End(session)
+                    } else {
+                        DirectionActionConfirm.Make(session)
+                    }
+                }) else null,
+                onEndDirectionAndPin = if (management != null && !demo && received.conversationPinsSupported) ({ session: Session ->
+                    leaderConfirm = DirectionActionConfirm.EndAndPin(session)
                 }) else null,
                 onRename = if (management != null && !demo) ({ session: Session -> history.renaming = session }) else null,
                 onEditTags = if (management != null && !demo) ({ session: Session -> history.editingTags = session }) else null,
@@ -426,21 +431,20 @@ fun AssistantSidebarContent(
                 }
             }, dismiss = stringResource(R.string.assistant_cancel) to { if (!busy) ending = null })
     }
-    leaderConfirm?.let { session ->
-        val leader = session.sessionId in received.leaders
-        val title = session.conversationTitle(words)
-        JDialog(onDismiss = { if (!leaderBusy) leaderConfirm = null },
-            title = stringResource(if (leader) R.string.assistant_end_leader_title else R.string.assistant_make_leader_title),
-            text = if (leader) stringResource(R.string.assistant_end_leader_text, title)
-                   else stringResource(R.string.assistant_make_leader_text),
-            // Reversible (pin again any time), so the confirm is the ordinary primary button, not a destructive one.
-            confirmEnabled = !leaderBusy,
-            confirm = stringResource(if (leader) R.string.assistant_end_leader else R.string.assistant_make_leader) to {
-                // setLeader owns the busy flag, the hub call and the failure notice.
-                setLeader(session)
-                leaderConfirm = null
-            }, dismiss = stringResource(R.string.assistant_cancel) to { if (!leaderBusy) leaderConfirm = null })
-    }
+    DirectionActionConfirmDialog(
+        pending = leaderConfirm,
+        directionNames = received.directionNames,
+        words = words,
+        busy = false,
+        onDismiss = { leaderConfirm = null },
+        onConfirm = { action ->
+            leaderConfirm = null
+            when (action) {
+                is DirectionActionConfirm.Make, is DirectionActionConfirm.End -> mutations.setLeader(action.session, received.leaders)
+                is DirectionActionConfirm.EndAndPin -> mutations.endDirectionAndPin(action.session)
+            }
+        },
+    )
     LeaderArchiveConfirmDialog(
         pending = leaderArchiveConfirm,
         snapshot = received,

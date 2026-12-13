@@ -270,6 +270,54 @@ class ForwardTest {
         assertEquals(ForwardTargets.RECENT_LIMIT, shown.first().sessions.size)
     }
 
+    @Test fun forwardShowsDirectionsAndOrdinaryPinnedSectionsWithoutDuplicationOrIneligibleChats() {
+        val extraConversations = listOf(
+            session("server", "main", updated = "2026-11-11T00:08:20Z", assistant = true),
+            session("server", "dir-1", updated = "2026-11-11T00:07:00Z", assistant = true),
+            session("server", "pin-1", updated = "2026-11-11T00:06:00Z", assistant = true),
+            session("server", "pin-2", updated = "2026-11-11T00:05:00Z", assistant = true),
+            session("server", "bg", updated = "2026-11-11T00:04:00Z", assistant = true),
+            session("server", "arch", updated = "2026-11-11T00:03:00Z", assistant = true).copy(archived = true),
+        )
+        val result = ForwardTargets.sections(
+            agents = agents,
+            conversations = extraConversations,
+            from = here,
+            recents = listOf(SessionKey("server", "pin-1")),
+            main = main,
+            machines = machines,
+            query = "",
+            online = { id -> machines.firstOrNull { it.id == id }?.online == true },
+            title = { it.title },
+            leaders = listOf("dir-1", "bg"),
+            pinnedConversations = listOf(
+                persona.core.contracts.api.ConversationPin("pin-2", "server"),
+                persona.core.contracts.api.ConversationPin("pin-1", "server"),
+                persona.core.contracts.api.ConversationPin("dir-1", "server"),
+                persona.core.contracts.api.ConversationPin("main", "server"),
+                persona.core.contracts.api.ConversationPin("bg", "server"),
+                persona.core.contracts.api.ConversationPin("arch", "server"),
+            ),
+            backgroundSupervisor = "bg",
+        )
+        assertEquals(
+            listOf(
+                ForwardTargets.Kind.Recent,
+                ForwardTargets.Kind.Directions,
+                ForwardTargets.Kind.Pinned,
+                ForwardTargets.Kind.Machine,
+                ForwardTargets.Kind.Machine,
+            ),
+            result.map { it.kind },
+        )
+        assertEquals(listOf("pin-1"), result[0].sessions.map { it.sessionId })
+        assertEquals(listOf("dir-1"), result[1].sessions.map { it.sessionId })
+        assertEquals(listOf("pin-2"), result[2].sessions.map { it.sessionId })
+        // Every session appears at most once across all sections.
+        val allKeys = result.flatMap { it.sessions }.map { it.key }
+        assertEquals(allKeys.size, allKeys.toSet().size)
+    }
+
     @Test fun searchFindsEndedAgentsAndPersonasConversations() {
         assertEquals(listOf("ended", "photos"), sections(query = "mac studio").flatMap { it.sessions }.map { it.sessionId })
         assertEquals(listOf("notes"), sections(query = "notes").flatMap { it.sessions }.map { it.sessionId })

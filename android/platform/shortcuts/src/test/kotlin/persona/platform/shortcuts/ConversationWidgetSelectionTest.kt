@@ -361,7 +361,35 @@ class ConversationWidgetSelectionTest {
         )
         assertNotNull(offline.main)
         assertTrue(offline.leaders.isEmpty())
+        assertTrue(offline.pinned.isEmpty())
         assertTrue(offline.others.isEmpty())
+
+        // Ordinary pinned conversations appear in their own section without exposing background/archived/space chats.
+        val bgSession = Session(machineId = "m1", sessionId = "bg-1", title = "Background", assistant = true)
+        val spaceSession = Session(machineId = "m1", sessionId = "sp-1", title = "Health", space = "health", assistant = true)
+        val pinnedAssistant = assistant.copy(
+            conversations = listOf(leaderSession, otherAssistant, archivedSession, bgSession, spaceSession),
+            backgroundSupervisor = "bg-1",
+            conversationPins = listOf(
+                persona.core.contracts.api.ConversationPin("chat-2", "m1"),
+                persona.core.contracts.api.ConversationPin("bg-1", "m1"),
+                persona.core.contracts.api.ConversationPin("old-1", "m1"),
+                persona.core.contracts.api.ConversationPin("sp-1", "m1"),
+            ),
+            conversationPinsSupported = true,
+        )
+        val withPins = ConversationWidgetPickerModel.build(
+            assistant = pinnedAssistant,
+            sessions = listOf(leaderSession, otherAssistant, otherAgent, archivedSession, bgSession, spaceSession),
+            currentBinding = null,
+            mainChatTitle = "Main chat",
+            mainChatSubtitle = "Primary conversation",
+            directionFallbackTitle = "Untitled",
+        )
+        assertEquals(listOf("Android Quality"), withPins.leaders.map { it.title })
+        assertEquals(listOf("Travel Plan"), withPins.pinned.map { it.title })
+        assertTrue("Pinned chat must not duplicate in others", withPins.others.none { it.title == "Travel Plan" })
+        assertTrue("Background supervisor must not appear in pinned", withPins.pinned.none { it.title == "Background" })
     }
 
     @Test
