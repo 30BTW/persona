@@ -73,6 +73,29 @@ func IsBusyRefusal(err error) bool {
 	return busyRefusalCode(err)
 }
 
+// TargetConversationBusy reports whether a busy refusal identifies the target conversation as busy. Its next idle
+// list is evidence that it can take the message. For other refusals, an idle list alone gives no evidence that the
+// refusal has cleared.
+func TargetConversationBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	if strings.Contains(err.Error(), legacyRunnerBusyText) {
+		return true
+	}
+	err = callerror.WithStartupDelivery(err)
+	var re *rpc.Error
+	if !confirmedNotDelivered(err) || !errors.As(err, &re) {
+		return false
+	}
+	switch re.Code {
+	case assistantwire.CodeConversationBusy, assistantwire.CodeConversationCompacting, assistantwire.CodeCodexWriterBusy:
+		return true
+	default:
+		return false
+	}
+}
+
 // confirmedNotDelivered reports whether err proves the write never reached the conversation: the transport marked
 // the request as not sent, or the node's refusal data says delivered:"none".
 func confirmedNotDelivered(err error) bool {
@@ -112,9 +135,9 @@ func ClassifyDispatchError(err error) DispatchErrorKind {
 	}
 }
 
-// BusyRetryDelay is the bounded ladder between busy re-probes: 10s, 15s, 30s, then 30s. The session-idle edge
-// wake makes the timer a missed-event backstop rather than the primary latency. attempt is the number of busy
-// refusals already observed (0 selects the first delay).
+// BusyRetryDelay is the bounded ladder between busy re-probes: 10s, 15s, 30s, then 30s. After the target has been
+// seen busy, an idle edge can wake the retry early and the timer covers missed edges. Otherwise the timer paces
+// retries. attempt is the number of busy refusals already observed (0 selects the first delay).
 func BusyRetryDelay(attempt int) time.Duration {
 	switch {
 	case attempt <= 0:

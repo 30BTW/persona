@@ -545,6 +545,71 @@ func TestOneOffSourceFollowupTOCTOUBusyDefersDurablyAcrossRestart(t *testing.T) 
 	})
 }
 
+func TestOneOffSourceFollowupRuntimeRefusalWaitsForIdleEdge(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	task := Task{
+		ID: "fu-runtime-refusal", Title: "Runtime unavailable", Prompt: "follow up", Repeat: RepeatOnce, Enabled: true,
+		At: now.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+	}
+	idle := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusIdle, State: proto.StateIdle}
+	c, h, b := newBusyScheduleHarness(t, task.ID, idle)
+	c.busyRetryDelay = func(int) time.Duration { return 10 * time.Minute }
+	c.sched.Tasks = []Task{task}
+	var attempts atomic.Int32
+	h.sendFn = func(busyCallRecord) error {
+		if attempts.Add(1) == 1 {
+			return &rpc.Error{
+				Code: "agy_mcp_unavailable", Message: "MCP unavailable",
+				Data: json.RawMessage(`{"delivered":"none","retryable":true}`),
+			}
+		}
+		return nil
+	}
+
+	c.RunDue(t.Context(), now)
+	key := [2]string{task.MachineID, task.SessionID}
+	var wake *busyWake
+	waitForBusyCondition(t, 5*time.Second, "released dispatch and registered waiter", func() bool {
+		w, ok := busyDispatchDoc(t, c, task.ID)
+		if !ok || w.Claim != "" || w.Dispatch.BusyAttempts != 1 {
+			return false
+		}
+		c.busyMu.Lock()
+		defer c.busyMu.Unlock()
+		for waiter := range c.busyWaiters[key] {
+			wake = waiter
+			return true
+		}
+		return false
+	})
+	for range 3 {
+		c.SessionsUpdated("mac", []proto.Session{idle})
+	}
+	settleBusyNoMoreCalls(t, h, 200*time.Millisecond)
+
+	working := idle
+	working.Status, working.State = proto.StatusWorking, proto.StateWorking
+	b.SetSessions("mac", working)
+	c.SessionsUpdated("mac", []proto.Session{working})
+	select {
+	case <-wake.ch:
+		t.Fatal("retry woke before the target went from working to idle")
+	default:
+	}
+	b.SetSessions("mac", idle)
+	c.SessionsUpdated("mac", []proto.Session{idle})
+
+	waitForBusyCondition(t, 5*time.Second, "the recorded source run after the idle edge", func() bool {
+		return len(busyTaskRuns(c, task.ID)) > 0
+	})
+	if got := h.sendCount(); got != 2 {
+		t.Fatalf("send count after idle edge = %d, want 2", got)
+	}
+	if runs := busyTaskRuns(c, task.ID); len(runs) != 1 || runs[0].Status != RunOK || runs[0].SessionID != task.SessionID {
+		t.Fatalf("expected one successful run in the source conversation, got %+v", runs)
+	}
+}
+
 // A busy refusal that persists past the 30m budget settles explicitly: one RunFailed with
 // DeliveryUnknown=false and a failure alert, and the delayed dispatch is removed instead of retrying forever.
 func TestOneOffBusyBudgetExhaustedAlertsExplicitly(t *testing.T) {
@@ -971,7 +1036,7 @@ func TestSessionsUpdatedWakesOnExitedSession(t *testing.T) {
 			working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
 			c, _, _ := newBusyScheduleHarness(t, "fu-exit", working)
 			key := [2]string{"mac", "chat-1"}
-			wake := c.registerBusyWaiter(key)
+			wake := c.registerBusyWaiter(key, true)
 			t.Cleanup(func() { c.unregisterBusyWaiter(key, wake) })
 			c.addBusyHold(key, "fu-exit")
 			// Drain any initial wakeup before triggering SessionsUpdated.

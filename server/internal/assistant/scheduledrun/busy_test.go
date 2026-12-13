@@ -82,6 +82,34 @@ func TestIsBusyRefusalClassifiesTheBusyContract(t *testing.T) {
 	}
 }
 
+func TestTargetConversationBusy(t *testing.T) {
+	retry := true
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"conversation busy", codedBusy(assistantwire.CodeConversationBusy, "none", "runner_still_running", &retry), true},
+		{"conversation compacting", codedBusy(assistantwire.CodeConversationCompacting, "none", "compaction", nil), true},
+		{"codex writer busy", codedBusy(assistantwire.CodeCodexWriterBusy, "none", "writer", nil), true},
+		{"legacy codex writer busy", errors.New("codex: thread example already has an active writer (-32600)"), true},
+		{"legacy runner busy", errors.New("runner conversation still running"), true},
+		{"agy pool full", codedBusy(proto.CodeAgyPoolFull, "none", "pool", &retry), false},
+		{"runtime away", codedBusy("runtime_away", "none", "away", nil), false},
+		{"generic retryable refusal", codedBusy("some_runtime_busy", "none", "x", &retry), false},
+		{"partial delivery", codedBusy(assistantwire.CodeConversationBusy, "partial", "runner_still_running", &retry), false},
+		{"missing delivery evidence", codedBusy(assistantwire.CodeConversationBusy, "", "runner_still_running", &retry), false},
+		{"nil", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TargetConversationBusy(tc.err); got != tc.want {
+				t.Fatalf("TargetConversationBusy(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestClassifyDispatchErrorKinds checks the closed kind mapping used by the scheduler.
 func TestClassifyDispatchErrorKinds(t *testing.T) {
 	retry := true
