@@ -21,13 +21,13 @@ outside the repo, e.g. `~/.appstoreconnect/`), `app_store.app_id` (the app recor
 The API key's role is App Manager, which can't use cloud-managed signing (`-allowProvisioningUpdates` cloud signing fails), so
 archiving uses automatic signing, and at export `release.sh` generates ExportOptions from config (`scripts/persona_config.py export-options`) and re-signs with the two App Store profiles specified manually.
 
-## 现有描述文件的名称（#6150）
+## Names of existing provisioning profiles (the previous tracker's #6150)
 
-产品名称不决定已经注册的描述文件名称。若签名预检因新默认名称报 `missing or invalid`，先在构建配置的 `app_store.provisioning_profiles` 中填写各 Bundle ID 对应的现有名称，再运行 `asc_signing.py --check`。签名预检与 ExportOptions 使用同一个映射；未配置的 target 仍使用 Persona 默认名称。
+The product name does not determine the names of provisioning profiles already registered. If the signing preflight reports `missing or invalid` under the new default name, first fill the existing name for each Bundle ID into `app_store.provisioning_profiles` in the build config, then run `asc_signing.py --check`. The signing preflight and ExportOptions use the same mapping; targets without an entry still use the Persona default names.
 
-此配置只选择已有资源，不修改 Bundle ID、证书、capability 或描述文件。不要为名称不匹配直接运行不带 `--check` 的签名脚本：该脚本会删除并重建所选描述文件。若现有描述文件确实失效或缺少权限，预检仍会阻止发布，需要单独处理。
+This configuration only selects existing resources; it does not modify Bundle IDs, certificates, capabilities or provisioning profiles. Do not run the signing script without `--check` just because a name mismatches: the script deletes and recreates the selected profiles. If an existing profile is genuinely invalid or missing permissions, the preflight still blocks the release and needs separate handling.
 
-`--dev` 仍单独处理开发描述文件：名称中的 `App Store` 替换为 `Development`；自定义名不含 `App Store` 时追加 ` Development`，不复用或删除同名的发布描述文件。
+`--dev` still handles development profiles separately: the `App Store` in the name is replaced with `Development`; a custom name that does not contain `App Store` gets ` Development` appended, and the same-named release profile is neither reused nor deleted.
 
 ## First-time setup (in order)
 
