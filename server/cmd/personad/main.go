@@ -101,6 +101,7 @@ func usageText() string {
   personad kb put-doc --id <id> --title <title> --body <text>|--body-file <path|-> [options]
                            write a controlled knowledge-base document as the owner through this machine's Persona node
                            (no token; personad kb put-doc -h; docs/assistant/knowledge.md "Command line")
+  personad settings …        list, inspect or change assistant settings and Labs (personad settings -h)
   personad settings fonts …  inspect, preview or apply shared Web font choices (personad settings fonts -h)
   personad backup create|inspect|verify|restore …
                            verified whole-install backup and staged recovery (personad backup <command> -h)
@@ -255,6 +256,10 @@ func main() {
 
 // finish reports how a command ended: a usage mistake with exit 2, -h with 0, any other error fatally.
 func finish(err error) {
+	if errors.Is(err, settingscli.ErrProtected) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
 	if errors.Is(err, agentsend.ErrUnconfirmed) || errors.Is(err, hubcli.ErrUpgradeCheck) {
 		os.Exit(1) // the command already printed its result
 	}

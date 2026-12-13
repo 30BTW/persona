@@ -52,4 +52,28 @@ func TestFocusedDirectionsUILab(t *testing.T) {
 	if w.Code != http.StatusConflict {
 		t.Fatalf("stale write over explicit false: %d", w.Code)
 	}
+
+	const reset = `{"focused_directions":null,"expected_ui_labs":{"focused_directions":false}}`
+	w, _ = permissionSettingsRequest(t, s, http.MethodPut, path, "other", "full", reset)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("reset targeted another manager: %d", w.Code)
+	}
+	for _, body := range []string{`{"focused_directions":null}`, `{"expected_ui_labs":{"focused_directions":false}}`} {
+		w, view = permissionSettingsRequest(t, s, http.MethodPut, path, s.id, "full", body)
+		if w.Code != http.StatusOK || view.FocusedDirections == nil || *view.FocusedDirections {
+			t.Fatalf("incomplete reset changed the preference: %d", w.Code)
+		}
+	}
+	w, _ = permissionSettingsRequest(t, s, http.MethodPut, path, s.id, "full", reset)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reset: %d", w.Code)
+	}
+	w, view = permissionSettingsRequest(t, s, http.MethodGet, path, s.id, "full", "")
+	if w.Code != http.StatusOK || view.FocusedDirections != nil || !strings.Contains(w.Body.String(), `"focused_directions":null`) {
+		t.Fatal("reset did not restore the default")
+	}
+	w, _ = permissionSettingsRequest(t, s, http.MethodPut, path, s.id, "full", reset)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale reset: %d", w.Code)
+	}
 }

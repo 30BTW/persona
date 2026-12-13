@@ -1,4 +1,4 @@
-// Package settingscli is personad's `settings` command: an owner previews or applies a shared setting (the Web fonts)
+// Package settingscli is personad's `settings` command: an owner previews or applies shared settings
 // through the hub's REST API. It links the hub client, so it stays out of the hub's own program (internal/hubcli).
 //
 //persona:layer application
@@ -23,15 +23,16 @@ import (
 
 const fontSettingsPath = "/api/v1/settings/web-fonts"
 
-// Settings lets an authenticated owner preview a font change before applying it.
-// The REST endpoint only changes one role, so the other role remains independent.
+// Settings dispatches shared font and assistant settings.
 func Settings(ctx context.Context, args []string, out io.Writer) error {
-	usage := clitext.Named("usage: personad settings fonts --hub URL --token-file PATH [--apply] [sans|mono PRESET [FAMILY]]")
 	if len(args) > 0 && args[0] == "fonts" {
-		args = args[1:]
-	} else if len(args) != 1 || !clitext.IsHelpArg(args[0]) {
-		return clitext.UsageError(usage)
+		return fonts(ctx, args[1:], out)
 	}
+	return assistantSettings(ctx, args, out)
+}
+
+func fonts(ctx context.Context, args []string, out io.Writer) error {
+	usage := clitext.Named("usage: personad settings fonts --hub URL --token-file PATH [--apply] [sans|mono PRESET [FAMILY]]")
 	f := flag.NewFlagSet("fonts", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	hub := f.String("hub", "", "")

@@ -9,8 +9,8 @@ func UILabsChanged(before, after assistantwire.UILabs) bool {
 }
 
 // PatchUILabs checks the device's last read inside the settings transaction.
-func PatchUILabs(current *assistantwire.UILabs, patch assistantwire.UILabs, expected map[string]*bool) error {
-	if patch.FocusedDirections == nil {
+func PatchUILabs(current *assistantwire.UILabs, patch assistantwire.UILabs, expected map[string]*bool, resetFocus bool) error {
+	if patch.FocusedDirections == nil && !resetFocus {
 		return nil
 	}
 	if want, ok := expected["focused_directions"]; ok && UILabsChanged(*current, assistantwire.UILabs{FocusedDirections: want}) {

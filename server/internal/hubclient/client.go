@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -94,6 +95,14 @@ func New(base *url.URL, token string, lang i18n.Lang, timeout time.Duration, fea
 	}
 	return &Client{base: base, token: token, hdr: hdr, http: hc}
 }
+
+// WithManager scopes subsequent requests to the manager that supplied the settings.
+func (c Client) WithManager(id string) *Client {
+	c.hdr = c.hdr.Clone()
+	c.hdr.Set(assistantwire.ManagerHeader, id)
+	return &c
+}
+
 func (c *Client) endpoint(path string, q url.Values) string {
 	u := *c.base
 	u.RawPath, u.RawQuery = strings.TrimRight(u.EscapedPath(), "/")+path, q.Encode()
