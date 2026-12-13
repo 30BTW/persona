@@ -52,6 +52,8 @@ type Slot struct {
 	serving  atomic.Bool
 	actOnce  sync.Once
 	relOnce  sync.Once
+	idleMu   sync.Mutex
+	idleFn   func() bool
 	switchMu sync.Mutex
 	pending  *switchReceipt // owned until its reply, even if its caller leaves
 }
@@ -151,6 +153,11 @@ func (s *Slot) receive(m Msg) {
 	switch m.T {
 	case MsgActivate:
 		s.actOnce.Do(func() { close(s.activate) })
+	case MsgAskIdle:
+		seq := m.Seq
+		go func() {
+			s.send(Msg{T: MsgIdle, Seq: seq, OK: s.isIdle()})
+		}()
 	case MsgRelease, MsgSwitchFailed:
 		s.switchMu.Lock()
 		if m.T == MsgRelease {
@@ -158,13 +165,31 @@ func (s *Slot) receive(m Msg) {
 		}
 		if r := s.pending; r != nil {
 			if m.T == MsgSwitchFailed {
-				r.err = errors.New(m.Reason)
+				if m.Busy {
+					r.err = ErrBusy
+				} else {
+					r.err = errors.New(m.Reason)
+				}
 			}
 			close(r.done)
 			s.pending = nil
 		}
 		s.switchMu.Unlock()
 	}
+}
+
+// SetIdle registers the predicate the edge asks right before releasing this slot for an idle-checked switch.
+func (s *Slot) SetIdle(fn func() bool) {
+	s.idleMu.Lock()
+	s.idleFn = fn
+	s.idleMu.Unlock()
+}
+
+func (s *Slot) isIdle() bool {
+	s.idleMu.Lock()
+	fn := s.idleFn
+	s.idleMu.Unlock()
+	return fn == nil || fn()
 }
 
 func (s *Slot) release() { s.relOnce.Do(func() { close(s.released) }) }
@@ -214,6 +239,12 @@ func (s *Slot) StandbyReady(ctx context.Context) error {
 // Switch waits for release or the failure receipt for its own request.
 func (s *Slot) Switch(ctx context.Context, binary, prev, kind string, expect int64) error {
 	return s.switchRequest(ctx, Msg{T: MsgSwitch, Binary: binary, Prev: prev, Kind: kind, Expect: expect})
+}
+
+// SwitchIfIdle is Switch with an edge-side idle recheck right before releasing this slot.
+// It returns ErrBusy when the slot reports busy after the standby finishes preflight.
+func (s *Slot) SwitchIfIdle(ctx context.Context, binary, prev, kind string, expect int64) error {
+	return s.switchRequest(ctx, Msg{T: MsgSwitch, Binary: binary, Prev: prev, Kind: kind, Expect: expect, Idle: true})
 }
 
 // SwitchControlled holds the Edge's route through the candidate's stopped backup and migration.

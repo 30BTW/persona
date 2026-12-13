@@ -221,12 +221,30 @@ func newUpdater(h *Hub) *updater {
 	transport.Proxy = u.proxyFor
 	if h.slot != nil {
 		u.exec = u.slotExec
+		h.slot.SetIdle(u.canHandoverIdle)
 		u.handover = func(ctx context.Context, target string, build int64) error {
-			return h.slot.Switch(ctx, target, "", hubedge.KindUpdate, build)
+			u.mu.Lock()
+			now := u.now
+			u.mu.Unlock()
+			if now {
+				return h.slot.Switch(ctx, target, "", hubedge.KindUpdate, build)
+			}
+			return h.slot.SwitchIfIdle(ctx, target, "", hubedge.KindUpdate, build)
 		}
 		u.edgeConfirmed = h.slot.Confirmed
 	}
 	return u
+}
+
+// canHandoverIdle answers the edge's last-moment idle recheck before releasing this slot for an update.
+func (u *updater) canHandoverIdle() bool {
+	u.mu.Lock()
+	now := u.now
+	u.mu.Unlock()
+	if now {
+		return true
+	}
+	return len(u.h.updateBusy()) == 0
 }
 
 // slotExec is how a slot (the edge started it, hub_edge.go) runs the binary at path instead of exec'ing it: once it
@@ -592,6 +610,11 @@ func (u *updater) recordRolledBack(ctx context.Context) {
 	if ok, err := update.Load(update.RolledBackPath(u.dir), &rb); err != nil || !ok {
 		return
 	}
+	// Do not report a rollback while the build that failed to roll back is still the one serving; the old build
+	// records it when it actually runs.
+	if rb.ToBuild != 0 && rb.ToBuild == u.h.build.Number {
+		return
+	}
 	if err := u.record(ctx, updateRecord{FromVersion: rb.FromVersion, ToVersion: rb.ToVersion, ToBuild: rb.ToBuild, Started: rb.Started,
 		Ended: rb.At, Result: "rolled_back", Reason: rb.Reason, Auto: rb.Auto, Source: pendingSource(update.Pending{Development: rb.Development}), Commit: pendingCommit(update.Pending{Development: rb.Development}), Backup: rb.Backup}); err != nil {
 		return // Keep the marker until the history and bad-build list have been saved.
@@ -638,7 +661,9 @@ func (u *updater) confirm(ctx context.Context, p update.Pending) {
 				if dbOK {
 					why = su(l, "reason_machines_missing", i18n.Args{"machines": strings.Join(missing, su(l, "list_sep"))})
 				}
-				u.rollback(p, why)
+				if err := u.rollback(p, why); err != nil {
+					u.settleFailedRollback(ctx, p, why, err)
+				}
 				return
 			}
 		}
@@ -821,6 +846,33 @@ func (u *updater) rollback(p update.Pending, reason string) error {
 		u.removeDownloads(u.stagedDir(p.ToBuild))
 	}
 	return nil
+}
+
+// settleFailedRollback finishes an update whose rollback could not start so the serving build keeps serving, the
+// state settles to failed instead of staying confirming forever, and the owner is told.
+func (u *updater) settleFailedRollback(ctx context.Context, p update.Pending, reason string, rollbackErr error) {
+	if u.edgeConfirmed != nil {
+		u.edgeConfirmed()
+	}
+	l := u.h.userLang()
+	msg := su(l, "rollback_failed", i18n.Args{
+		"to":     p.ToVersion,
+		"from":   p.FromVersion,
+		"reason": reason,
+		"error":  rollbackErr.Error(),
+	})
+	_ = u.record(ctx, updateRecord{
+		FromVersion: p.FromVersion, ToVersion: p.ToVersion, ToBuild: p.ToBuild,
+		Started: p.Started, Ended: time.Now(), Result: "failed", Reason: msg,
+		Auto: p.Auto, Source: pendingSource(p), Commit: pendingCommit(p), Backup: p.Backup,
+	})
+	u.mu.Lock()
+	u.confirmed = true
+	u.setLocked("failed", "", msg)
+	u.mu.Unlock()
+	u.broadcastStatus()
+	u.notify(su(l, "push_failed_title"), msg)
+	u.h.logf("update: %s -> %s rollback failed (%v); staying on %s", p.FromVersion, p.ToVersion, rollbackErr, p.ToVersion)
 }
 
 // updateNodes publishes the confirmed build's packages where Redeploy and standalone Managers can find them. The builds of

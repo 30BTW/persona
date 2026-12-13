@@ -51,6 +51,14 @@ func fakeSlot(name string) int {
 	if name == "bad-standby" {
 		return 1
 	}
+	if name == "gate-standby" && s.Standby {
+		if addr := os.Getenv("HUBEDGE_TEST_STANDBY_ADDR"); addr != "" {
+			if c, err := net.DialTimeout("tcp", addr, 2*time.Second); err == nil {
+				_, _ = io.ReadAll(c)
+				_ = c.Close()
+			}
+		}
+	}
 	if s.Standby {
 		if err := s.StandbyReady(context.Background()); err != nil {
 			return 0
@@ -74,6 +82,8 @@ func fakeSlot(name string) int {
 		s.Failed(err.Error())
 		return 1
 	}
+	var busy atomic.Bool
+	s.SetIdle(func() bool { return !busy.Load() })
 	var websockets sync.WaitGroup
 	srv := &http.Server{ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, localKey{}, c.LocalAddr().String())
@@ -93,10 +103,23 @@ func fakeSlot(name string) int {
 			return
 		case "/crash":
 			os.Exit(1)
+		case "/busy":
+			busy.Store(r.URL.Query().Get("on") == "1")
+			fmt.Fprintf(w, "busy=%v", busy.Load())
+			return
 		case "/switch":
 			q := r.URL.Query()
 			expect, _ := strconv.ParseInt(q.Get("expect"), 10, 64)
-			err := s.Switch(context.Background(), q.Get("to"), "", q.Get("kind"), expect)
+			var err error
+			if q.Get("idle") == "1" {
+				err = s.SwitchIfIdle(context.Background(), q.Get("to"), "", q.Get("kind"), expect)
+			} else {
+				err = s.Switch(context.Background(), q.Get("to"), "", q.Get("kind"), expect)
+			}
+			if errors.Is(err, ErrBusy) {
+				fmt.Fprint(w, "switch: busy")
+				return
+			}
 			fmt.Fprintf(w, "switch: %v", err)
 			return
 		}

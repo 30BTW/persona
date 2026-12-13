@@ -48,6 +48,7 @@
   "reason_no_start_other": "新しいバージョンが{count}回起動に失敗しました",
   "reason_marker_unsaved": "更新の起動回数を保存できず、起動失敗の繰り返しを検知できません",
   "rolled_back": "{to}への更新に失敗したため、{from}に戻しました：{reason}",
+  "rollback_failed": "{to}への更新に失敗し（{reason}）、{from}へ戻すこともできませんでした（{error}）。{to}がそのまま動いています",
   "compatibility_after_build": "ビルド後に端末の互換性を確認します。",
   "push_clients_title": "サーバーの自動更新を一時停止しました",
   "push_clients_body": "一部の端末が接続できなくなる可能性があります。対象の端末を確認し、先にアプリを更新するか、サーバーの更新を承認してください。",

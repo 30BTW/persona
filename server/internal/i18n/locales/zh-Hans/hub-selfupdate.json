@@ -48,6 +48,7 @@
   "reason_no_start_other": "新版本启动了 {count} 次都没起来",
   "reason_marker_unsaved": "更新标记写不进去，没法发现新版本反复崩溃",
   "rolled_back": "更新到 {to} 没成功，已回到 {from}：{reason}",
+  "rollback_failed": "更新到 {to} 没成功（{reason}），回到 {from} 也失败了（{error}）。当前仍在运行 {to}",
   "compatibility_after_build": "构建后检查设备兼容性。",
   "push_clients_title": "服务器自动更新已暂停",
   "push_clients_body": "部分设备可能无法继续连接。请查看受影响的设备，先更新这些设备上的 App，或确认更新服务器。",

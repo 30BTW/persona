@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -366,234 +367,255 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 		}
 		return true
 	}
-	// Wait until nothing the restart would interrupt is going on (or the user said "Update now").
+	// Wait until nothing the restart would interrupt is going on (or the user said "Update now"). If the edge's
+	// last-moment idle recheck reports busy before releasing this slot, restore the binaries and return to this wait
+	// under the same limits (auto off, manualIdle ceiling).
 	waitStarted := time.Now()
-	for first := true; ; first = false {
-		if err := ctx.Err(); err != nil {
+	firstWait, signed, retryBusy := true, false, false
+	for {
+		for {
+			if err := ctx.Err(); err != nil {
+				fail(err)
+				return
+			}
+			busy := u.h.updateBusy()
+			u.mu.Lock()
+			u.busy = busy
+			now, autoOn := u.now, u.autoLocked()
+			u.mu.Unlock()
+			if now || (len(busy) == 0 && !retryBusy) {
+				break
+			}
+			retryBusy = false
+			if firstWait {
+				firstWait = false
+				if r.Development != nil && !preflight() {
+					return
+				}
+			}
+			if auto && !autoOn {
+				fail(errUpdateAgain)
+				return
+			}
+			// One ceiling for automatic and manual updates: past it, give up this round with the busy notice instead of
+			// waiting forever. The next check tries again.
+			if time.Since(waitStarted) > u.manualIdle {
+				fail(errUpdateBusy)
+				return
+			}
+			u.set("waiting_idle", "", "")
+			select {
+			case <-ctx.Done():
+				fail(ctx.Err())
+				return
+			case <-time.After(u.idleEvery):
+			}
+		}
+		firstWait = false
+		target, err := u.target()
+		if err != nil {
 			fail(err)
 			return
 		}
-		busy := u.h.updateBusy()
-		u.mu.Lock()
-		u.busy = busy
-		now, autoOn := u.now, u.autoLocked()
-		u.mu.Unlock()
-		if len(busy) == 0 || now {
-			break
-		}
-		if first && r.Development != nil && !preflight() {
-			return
-		}
-		if auto && !autoOn {
-			fail(errUpdateAgain)
-			return
-		}
-		// One ceiling for automatic and manual updates: past it, give up this round with the busy notice instead of
-		// waiting forever. The next check tries again.
-		if time.Since(waitStarted) > u.manualIdle {
-			fail(errUpdateBusy)
-			return
-		}
-		u.set("waiting_idle", "", "")
-		select {
-		case <-ctx.Done():
-			fail(ctx.Err())
-			return
-		case <-time.After(u.idleEvery):
-		}
-	}
-	target, err := u.target()
-	if err != nil {
-		fail(err)
-		return
-	}
-	if err := u.unreplacedCandidate(r); err != nil { // a service pointed at a program meanwhile
-		fail(err)
-		return
-	}
-	if err := u.admitUpdate(); err != nil {
-		fail(err)
-		return
-	}
-	if r.Development == nil {
-		if err := u.signReleaseDarwin(ctx, target, bin, programs, nodes, m); err != nil {
+		if err := u.unreplacedCandidate(r); err != nil { // a service pointed at a program meanwhile
 			fail(err)
 			return
 		}
-	}
-	if !preflight() {
-		return
-	}
-	if r.Development != nil && cutover.Empty() {
-		u.mu.Lock()
-		enabled := u.autoLocked()
-		u.mu.Unlock()
-		if auto && !enabled {
-			fail(errUpdateAgain)
-			return
-		}
-		if backup, err = u.backupDevelopment(parent, r, target); err != nil {
-			fail(err)
-			return
-		}
-		if !preflight() {
-			return
-		}
-	}
-	if r.Development != nil || len(m.HubPreflight) != 0 || m.MinAppBuild > proto.MinAppBuild || m.MinClientProtocol > 0 {
 		if err := u.admitUpdate(); err != nil {
 			fail(err)
 			return
 		}
-	}
-	p := update.Pending{FromVersion: u.h.version, FromBuild: u.h.build.Number, ToVersion: m.Version, ToBuild: m.Build,
-		Target: target, Started: started, Online: u.onlineIDs(), Auto: auto, PID: os.Getpid(), Args: os.Args,
-		HealthURL: u.healthURL(), Nodes: nodes, HubPreflight: m.HubPreflight, Development: r.Development, Backup: backup}
-	if pendingRecovery = update.HasPendingRecovery(u.dir); pendingRecovery {
-		fail(errUpgradeRecovery)
-		return
-	}
-	if r.Development != nil {
-		if err := u.claimDevelopmentAdoption(); err != nil {
-			fail(err)
-			return
-		}
-		ctx = parent
-		if err := update.BeginDevelopmentAdoption(u.dir, p); err != nil {
-			fail(err)
-			return
-		}
-		u.broadcastStatus()
-		adoption = p
-	}
-	for _, name := range update.ProgramNames {
-		if programs[name] != "" || !cutover.Empty() {
-			p.Programs = append(p.Programs, update.Swapped{Target: filepath.Join(filepath.Dir(target), name)})
-		}
-	}
-	if programs["persona-hub"] != "" {
-		p.Run = runAs(u.self, p.Programs)
-	}
-	if r.Development != nil {
-		err = update.PrepareDevelopmentAdoption(u.dir, &p)
-	} else {
-		err = update.PrepareProgramRecovery(&p)
-	}
-	if err != nil {
-		fail(err)
-		return
-	}
-	if r.Development == nil && cutover.Empty() {
-		// This pending record can restore every program. It becomes confirmable only after all replacements.
-		if err := update.Save(update.PendingPath(u.dir), p); err != nil {
-			fail(err)
-			return
-		}
-		if err := secretkey.SyncDir(u.dir); err != nil {
-			fail(err)
-			return
-		}
-	}
-	paused := false
-	restore := func() {
-		if err := u.restorePrograms(p); err == nil {
-			swapped = false
-			if p.ControlledAttempt != "" {
-				u.clearFailedControlled()
-			} else {
-				_ = os.Remove(update.PendingPath(u.dir))
+		if r.Development == nil && !signed {
+			if err := u.signReleaseDarwin(ctx, target, bin, programs, nodes, m); err != nil {
+				fail(err)
+				return
 			}
-			if paused {
-				u.h.resumeDevelopmentWriters()
+			signed = true
+		}
+		if !preflight() {
+			return
+		}
+		if r.Development != nil && cutover.Empty() && backup == nil {
+			u.mu.Lock()
+			enabled := u.autoLocked()
+			u.mu.Unlock()
+			if auto && !enabled {
+				fail(errUpdateAgain)
+				return
 			}
-		} else {
-			u.h.logf("update: restore failed, recovery retained: %v", err)
-		}
-	}
-	if !cutover.Empty() {
-		if err := u.prepareControlled(&p, cutover); err != nil {
-			fail(err)
-			return
-		}
-		adoption = p // cleanup must carry the same attempt ID as the bound development journal
-	}
-	clientChange := m.Protocol != proto.Protocol || m.MinClientProtocol != proto.MinClientProtocol || m.MinAppBuild != proto.MinAppBuild
-	if !cutover.Empty() || clientChange {
-		pauseCtx, cancel := context.WithTimeout(context.Background(), developmentQuiesceWait)
-		paused = true // even on a drain timeout, rollback must release the admission gate
-		err := u.h.pauseForSwitch(pauseCtx)
-		cancel()
-		if err != nil {
-			restore()
-			fail(err)
-			return
-		}
-	}
-	// The durable journal owns all preimages, including when a replacement fails partway through.
-	swapped = true
-	if err := update.InstallPrepared(target, bin); err != nil {
-		restore()
-		fail(err)
-		return
-	}
-	for _, program := range p.Programs {
-		name := filepath.Base(program.Target)
-		if bin := programs[name]; bin != "" {
-			if err := update.InstallPrepared(program.Target, bin); err != nil {
-				restore()
-				fail(fmt.Errorf("%s: %w", name, err))
+			if backup, err = u.backupDevelopment(parent, r, target); err != nil {
+				fail(err)
+				return
+			}
+			if !preflight() {
 				return
 			}
 		}
-	}
-	if r.Development != nil {
-		if err := u.detachDevelopmentWeb(&p); err != nil {
+		if r.Development != nil || len(m.HubPreflight) != 0 || m.MinAppBuild > proto.MinAppBuild || m.MinClientProtocol > 0 {
+			if err := u.admitUpdate(); err != nil {
+				fail(err)
+				return
+			}
+		}
+		p := update.Pending{FromVersion: u.h.version, FromBuild: u.h.build.Number, ToVersion: m.Version, ToBuild: m.Build,
+			Target: target, Started: started, Online: u.onlineIDs(), Auto: auto, PID: os.Getpid(), Args: os.Args,
+			HealthURL: u.healthURL(), Nodes: nodes, HubPreflight: m.HubPreflight, Development: r.Development, Backup: backup}
+		if pendingRecovery = update.HasPendingRecovery(u.dir); pendingRecovery {
+			fail(errUpgradeRecovery)
+			return
+		}
+		if r.Development != nil {
+			if err := u.claimDevelopmentAdoption(); err != nil {
+				fail(err)
+				return
+			}
+			ctx = parent
+			if err := update.BeginDevelopmentAdoption(u.dir, p); err != nil {
+				fail(err)
+				return
+			}
+			u.broadcastStatus()
+			adoption = p
+		}
+		for _, name := range update.ProgramNames {
+			if programs[name] != "" || !cutover.Empty() {
+				p.Programs = append(p.Programs, update.Swapped{Target: filepath.Join(filepath.Dir(target), name)})
+			}
+		}
+		if programs["persona-hub"] != "" {
+			p.Run = runAs(u.self, p.Programs)
+		}
+		if r.Development != nil {
+			err = update.PrepareDevelopmentAdoption(u.dir, &p)
+		} else {
+			err = update.PrepareProgramRecovery(&p)
+		}
+		if err != nil {
+			fail(err)
+			return
+		}
+		if r.Development == nil && cutover.Empty() {
+			// This pending record can restore every program. It becomes confirmable only after all replacements.
+			if err := update.Save(update.PendingPath(u.dir), p); err != nil {
+				fail(err)
+				return
+			}
+			if err := secretkey.SyncDir(u.dir); err != nil {
+				fail(err)
+				return
+			}
+		}
+		paused := false
+		restore := func() {
+			if err := u.restorePrograms(p); err == nil {
+				swapped = false
+				if p.ControlledAttempt != "" {
+					u.clearFailedControlled()
+				} else {
+					_ = os.Remove(update.PendingPath(u.dir))
+				}
+				if paused {
+					u.h.resumeDevelopmentWriters()
+				}
+			} else {
+				u.h.logf("update: restore failed, recovery retained: %v", err)
+			}
+		}
+		if !cutover.Empty() {
+			if err := u.prepareControlled(&p, cutover); err != nil {
+				fail(err)
+				return
+			}
+			adoption = p // cleanup must carry the same attempt ID as the bound development journal
+		}
+		clientChange := m.Protocol != proto.Protocol || m.MinClientProtocol != proto.MinClientProtocol || m.MinAppBuild != proto.MinAppBuild
+		if !cutover.Empty() || clientChange {
+			pauseCtx, cancel := context.WithTimeout(context.Background(), developmentQuiesceWait)
+			paused = true // even on a drain timeout, rollback must release the admission gate
+			err := u.h.pauseForSwitch(pauseCtx)
+			cancel()
+			if err != nil {
+				restore()
+				fail(err)
+				return
+			}
+		}
+		// The durable journal owns all preimages, including when a replacement fails partway through.
+		swapped = true
+		if err := update.InstallPrepared(target, bin); err != nil {
 			restore()
 			fail(err)
 			return
 		}
-	}
-	p.InstallComplete = true
-	p.ControlledReady = p.ControlledAttempt != ""
-	if err := update.Save(update.PendingPath(u.dir), p); err != nil {
-		restore()
-		fail(err)
-		return
-	}
-	if p.ControlledReady {
-		if err := secretkey.SyncDir(u.dir); err != nil {
+		for _, program := range p.Programs {
+			name := filepath.Base(program.Target)
+			if bin := programs[name]; bin != "" {
+				if err := update.InstallPrepared(program.Target, bin); err != nil {
+					restore()
+					fail(fmt.Errorf("%s: %w", name, err))
+					return
+				}
+			}
+		}
+		if r.Development != nil {
+			if err := u.detachDevelopmentWeb(&p); err != nil {
+				restore()
+				fail(err)
+				return
+			}
+		}
+		p.InstallComplete = true
+		p.ControlledReady = p.ControlledAttempt != ""
+		if err := update.Save(update.PendingPath(u.dir), p); err != nil {
 			restore()
 			fail(err)
 			return
 		}
-		u.h.logf("update: stopping writers for %s", m.Version)
-		if err := u.switchControlled(p); err != nil {
-			restore()
-			fail(err)
+		if p.ControlledReady {
+			if err := secretkey.SyncDir(u.dir); err != nil {
+				restore()
+				fail(err)
+				return
+			}
+			u.h.logf("update: stopping writers for %s", m.Version)
+			if err := u.switchControlled(p); err != nil {
+				restore()
+				fail(err)
+			}
+			return
 		}
-		return
-	}
-	if u.handover != nil {
-		// Blue-green (docs/operations/hub-restart.md "Blue-green switching: the hub's edge"): the edge starts the new binary next to this one and hands over
-		// only once it checked itself; this process goes on serving until then, and stops when the edge releases it.
-		// The edge is the watchdog too (it goes back when the new one does not confirm the update in time).
+		if u.handover != nil {
+			// Blue-green (docs/operations/hub-restart.md "Blue-green switching: the hub's edge"): the edge starts the new binary next to this one and hands over
+			// only once it checked itself; this process goes on serving until then, and stops when the edge releases it.
+			// The edge is the watchdog too (it goes back when the new one does not confirm the update in time).
+			u.set("restarting", "", "")
+			u.h.logf("update: handing over to %s", m.Version)
+			if err := u.handover(ctx, p.RunPath(), m.Build); err != nil {
+				restore()
+				if errors.Is(err, hubedge.ErrBusy) && !swapped {
+					if r.Development != nil {
+						update.ClearDevelopmentAdoption(u.dir, adoption)
+						adoption = update.Pending{}
+					}
+					u.h.logf("update: hub became busy before handover to %s; waiting for idle", m.Version)
+					retryBusy = true
+					continue
+				}
+				fail(i18n.Err("hub-selfupdate.err_no_start", i18n.Args{"error": err.Error()}))
+			}
+			return
+		}
+		if err := u.startWatch(p.Prev, update.PendingPath(u.dir)); err != nil {
+			u.h.logf("update: watchdog: %v (the new version still checks itself)", err)
+		}
 		u.set("restarting", "", "")
-		u.h.logf("update: handing over to %s", m.Version)
-		if err := u.handover(ctx, p.RunPath(), m.Build); err != nil {
+		u.h.logf("update: restarting into %s", m.Version)
+		time.Sleep(500 * time.Millisecond) // the apps get the restarting event before the socket goes
+		if err := u.exec(p.RunPath()); err != nil {
 			restore()
-			fail(i18n.Err("hub-selfupdate.err_no_start", i18n.Args{"error": err.Error()}))
+			fail(err)
 		}
 		return
-	}
-	if err := u.startWatch(p.Prev, update.PendingPath(u.dir)); err != nil {
-		u.h.logf("update: watchdog: %v (the new version still checks itself)", err)
-	}
-	u.set("restarting", "", "")
-	u.h.logf("update: restarting into %s", m.Version)
-	time.Sleep(500 * time.Millisecond) // the apps get the restarting event before the socket goes
-	if err := u.exec(p.RunPath()); err != nil {
-		restore()
-		fail(err)
 	}
 }
 

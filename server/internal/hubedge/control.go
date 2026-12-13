@@ -46,6 +46,9 @@ const ControlledActivateWait = 10 * time.Minute
 // ErrUpdateCommitted reports that the requested update crossed its commit fence and cannot be rolled back.
 var ErrUpdateCommitted = errors.New("the controlled update has committed")
 
+// ErrBusy reports that the active slot became busy before the edge released it for an update switch.
+var ErrBusy = errors.New("hubedge: the hub became busy before handover")
+
 // JSON-lines messages on the control socket and private slot pipes.
 const (
 	// slot -> edge
@@ -56,12 +59,14 @@ const (
 	MsgFailed    = "failed"    // could not start (Reason); it exits
 	MsgSwitch    = "switch"    // the active slot asks to be replaced by Binary (Kind update or rollback)
 	MsgConfirmed = "confirmed" // the update this slot is the result of is confirmed (selfupdate.go confirm)
+	MsgIdle      = "idle"      // reply to ask_idle: Seq, OK (true when still idle, false when busy)
 
 	// edge -> slot
 	MsgRegistered   = "registered"    // reply to register: Proto, Slot, Standby, Sockets, OK, Reason
 	MsgActivate     = "activate"      // a standby slot starts serving (its database migrations, the machines…)
 	MsgRelease      = "release"       // stop now, the way a planned stop does; the process exits
-	MsgSwitchFailed = "switch_failed" // the binary asked for did not come up (Reason): this slot stays active
+	MsgSwitchFailed = "switch_failed" // the binary asked for did not come up (Reason, or Busy): this slot stays active
+	MsgAskIdle      = "ask_idle"      // recheck whether this slot is still idle right before releasing it (Seq)
 
 	// hub switch <-> edge
 	MsgStatus   = "status"   // request; the reply carries Proto, Version, Build, Binary, PID, Slot
@@ -102,6 +107,9 @@ type Msg struct {
 	RecoveryGate  bool              `json:"recovery_gate,omitempty"` // status: the resident Edge enforces the install journal
 	Controlled    bool              `json:"controlled,omitempty"`    // activation includes a stopped database backup
 	CutoverProto  int               `json:"cutover_proto,omitempty"` // status: controlled activation contract, zero for older Edges
+	Idle          bool              `json:"idle,omitempty"`          // switch: recheck with the requesting slot right before release
+	Busy          bool              `json:"busy,omitempty"`          // switch_failed: aborted because the requesting slot answered busy
+	Seq           int64             `json:"seq,omitempty"`           // ask_idle / idle correlation number
 	OK            bool              `json:"ok,omitempty"`
 	Reason        string            `json:"reason,omitempty"`
 }

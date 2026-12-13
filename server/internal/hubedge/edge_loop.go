@@ -95,6 +95,7 @@ type edge struct {
 	failures    int
 	retry       <-chan time.Time
 	retryBinary string
+	idleSeq     int64
 
 	// onGateWait is an optional test hook invoked right before dialActive blocks on <-gate.
 	onGateWait func()
@@ -325,7 +326,7 @@ func (e *edge) fromActive(p *proc, m Msg) error {
 			return err
 		}
 		if e.ctx.Err() == nil && p.alive() && e.current() == p {
-			failed := Msg{T: MsgSwitchFailed, Reason: err.Error()}
+			failed := Msg{T: MsgSwitchFailed, Reason: err.Error(), Busy: errors.Is(err, ErrBusy)}
 			if err := p.sendBy(failed, time.Now().Add(edgeWriteTimeout)); err != nil {
 				e.o.Logf("hub edge: reply to slot switch: %v", err)
 				if p.controlBy == nil {
@@ -411,6 +412,14 @@ func (e *edge) switchTo(r switchReq) error {
 	}
 	if e.ctx.Err() != nil {
 		return errors.Join(e.ctx.Err(), e.kill(green))
+	}
+	if m.Idle {
+		if err := e.checkIdle(old); err != nil {
+			if errors.Is(err, ErrBusy) {
+				e.o.Logf("hub edge: slot %s is busy; dropping standby slot %s", old.name, green.name)
+			}
+			return errors.Join(err, e.kill(green))
+		}
 	}
 	r.progress("handing over")
 	e.hold()
@@ -1158,6 +1167,53 @@ func (e *edge) preflight(p *proc, expect int64) error {
 		return errors.Join(err, e.kill(p), e.ctx.Err())
 	}
 	return nil
+}
+
+const idleCheckWait = 5 * time.Second
+
+// checkIdle asks the requesting active slot one last time whether it is still idle before releasing it.
+func (e *edge) checkIdle(p *proc) error {
+	if p.msgs == nil {
+		return fmt.Errorf("slot %s control pipe is closed", p.name)
+	}
+	e.idleSeq++
+	seq := e.idleSeq
+	wait := min(e.o.ReleaseWait, idleCheckWait)
+	if err := p.sendBy(Msg{T: MsgAskIdle, Seq: seq}, time.Now().Add(min(edgeWriteTimeout, wait))); err != nil {
+		return fmt.Errorf("ask slot %s idle: %w", p.name, err)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		select {
+		case m, ok := <-p.msgs:
+			if !ok {
+				p.msgs = nil
+				if p.controlBy == nil {
+					p.controlBy = time.After(e.o.ReleaseWait)
+				}
+				return fmt.Errorf("slot %s closed its control pipe during idle check", p.name)
+			}
+			switch m.T {
+			case MsgIdle:
+				if m.Seq != seq {
+					continue
+				}
+				if !m.OK {
+					return ErrBusy
+				}
+				return nil
+			case MsgConfirmed:
+				e.confirm(p)
+			}
+		case <-p.exited:
+			return fmt.Errorf("slot %s exited during idle check", p.name)
+		case <-timer.C:
+			return fmt.Errorf("slot %s did not answer idle check within %s", p.name, wait)
+		case <-e.ctx.Done():
+			return e.ctx.Err()
+		}
+	}
 }
 
 func (e *edge) activate(p *proc, controlled bool) error {

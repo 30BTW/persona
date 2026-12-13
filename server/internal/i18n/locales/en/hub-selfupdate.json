@@ -49,6 +49,7 @@
   "reason_no_start_other": "The new version failed to start {count} times",
   "reason_marker_unsaved": "Couldn’t save the update’s start count, so a crash loop couldn’t be caught",
   "rolled_back": "Updating to {to} didn’t work, so the Persona server went back to {from}: {reason}",
+  "rollback_failed": "Updating to {to} didn’t work ({reason}), and going back to {from} failed ({error}). {to} is still running",
   "compatibility_after_build": "Device compatibility will be checked after the build.",
   "push_clients_title": "Automatic server update paused",
   "push_clients_body": "Some devices may lose access. Review the affected devices and update their apps first, or confirm the server update.",
