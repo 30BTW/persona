@@ -88,7 +88,7 @@ func TestHiddenDirectoryPendingCardTransportTransitions(t *testing.T) {
 
 // stallingHub is the fake hub whose fleet.interaction writes wait for release, as a stalled hub connection would.
 type stallingHub struct {
-	*fakeHub
+	Hub
 	entered chan struct{}
 	release chan struct{}
 }
@@ -101,7 +101,7 @@ func (h *stallingHub) Tell(event string, params any) error {
 		}
 		<-h.release
 	}
-	return h.fakeHub.Tell(event, params)
+	return h.Hub.Tell(event, params)
 }
 
 // A visibility replay stalled on the hub's connection must not hold fleet.mu: card lookups and answers go on, and the
@@ -114,7 +114,7 @@ func TestHiddenDirectoryReplayStallDoesNotBlockCards(t *testing.T) {
 	ft.s.fleet.interactions = map[string]*pending{ix.ID: {ix: ix}}
 	ft.s.fleet.mu.Unlock()
 	dirs := useAgentDirs(ft.s)
-	hub := &stallingHub{fakeHub: ft.f, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	hub := &stallingHub{Hub: ft.f, entered: make(chan struct{}, 1), release: make(chan struct{})}
 	ft.s.hub = hub
 	released := false
 	defer func() {

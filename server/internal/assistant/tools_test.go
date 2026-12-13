@@ -480,7 +480,7 @@ func TestSessionsChangedDoesNotDrainAfterARelayReadFailure(t *testing.T) {
 	confirmed := proto.Session{SessionID: "s-confirmed", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		Hierarchy: &proto.SessionHierarchy{CreationID: todo.ID}, StartedByPersona: true, Status: proto.StatusDone, UpdatedAt: time.Now()}
 	d := DeviceSessions{MachineID: "box", Sessions: []proto.Session{idle, confirmed}}
-	hub := &stalledAssistantSendHub{fakeHub: f, started: make(chan struct{}), release: make(chan struct{}), attempts: make(chan string, 2)}
+	hub := &stalledAssistantSendHub{Hub: f, started: make(chan struct{}), release: make(chan struct{}), attempts: make(chan string, 2)}
 	setHub(s, hub)
 
 	turns.readFailure.Store(true)
@@ -636,7 +636,7 @@ func TestDelayedCreationRecognitionWithoutUnknownDoesNotWrite(t *testing.T) {
 // stalledAssistantSendHub blocks a relay send without fakeHub's mutex held, so the test can link the confirmed session
 // while that send is genuinely in flight.
 type stalledAssistantSendHub struct {
-	*fakeHub
+	Hub
 	started  chan struct{}
 	release  chan struct{}
 	attempts chan string
@@ -647,7 +647,7 @@ type stalledAssistantSendHub struct {
 
 func (h *stalledAssistantSendHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method != DeviceAssistantSend {
-		return h.fakeHub.DeviceCall(ctx, p)
+		return h.Hub.DeviceCall(ctx, p)
 	}
 	var params map[string]any
 	_ = json.Unmarshal(p.Params, &params)
@@ -1055,7 +1055,7 @@ func TestAgentStartConfirmationWithdrawsDrainingStartUnknown(t *testing.T) {
 		t.Fatal("the unknown start was not admitted to the durable relay queue")
 	}
 	started, release := make(chan struct{}), make(chan struct{})
-	hub := &stalledAssistantSendHub{fakeHub: f, started: started, release: release, attempts: make(chan string, 4)}
+	hub := &stalledAssistantSendHub{Hub: f, started: started, release: release, attempts: make(chan string, 4)}
 	setHub(s, hub)
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	s.drainRelays("server", []proto.Session{idle})
@@ -1114,7 +1114,7 @@ func TestAgentStartConfirmationAcknowledgesOtherSignalsAfterSuccessfulHead(t *te
 			if !s.queueDigest("conv1", relayMsg{Tool: superviseTool, Text: "mixed supervision", At: time.Now()}, signals, time.Now(), time.Time{}) {
 				t.Fatal("the mixed digest was not admitted to the durable relay queue")
 			}
-			hub := &stalledAssistantSendHub{fakeHub: f, started: make(chan struct{}), release: make(chan struct{}), attempts: make(chan string, 2), succeed: !inDoubt, inDoubt: inDoubt}
+			hub := &stalledAssistantSendHub{Hub: f, started: make(chan struct{}), release: make(chan struct{}), attempts: make(chan string, 2), succeed: !inDoubt, inDoubt: inDoubt}
 			setHub(s, hub)
 			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 			s.drainRelays("server", []proto.Session{idle})

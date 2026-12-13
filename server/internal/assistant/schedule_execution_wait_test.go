@@ -26,7 +26,7 @@ import (
 // taskExecutionUpgradeHub models the node's pre-write capability gate. An upgrade makes strict calls acceptable;
 // an attested inherited ordinary task can use the old protocol until then.
 type taskExecutionUpgradeHub struct {
-	*fakeHub
+	Hub
 	compatible atomic.Bool
 	mu         sync.Mutex
 	strict     []DeviceCall
@@ -34,7 +34,7 @@ type taskExecutionUpgradeHub struct {
 
 func (h *taskExecutionUpgradeHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	if call.Method != DeviceAssistantSend && call.Method != assistantwire.DeviceAssistantDirectory {
-		return h.fakeHub.DeviceCall(ctx, call)
+		return h.Hub.DeviceCall(ctx, call)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(call.Params, &fields); err != nil {
@@ -69,7 +69,7 @@ func (h *taskExecutionUpgradeHub) DeviceCall(ctx context.Context, call DeviceCal
 		delete(fields, devicewire.LegacyTaskExecution)
 		call.Params, _ = json.Marshal(fields)
 	}
-	return h.fakeHub.DeviceCall(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
 }
 
 func (h *taskExecutionUpgradeHub) strictCalls() []DeviceCall {
@@ -89,7 +89,7 @@ type taskExecutionWaitFixture struct {
 func newTaskExecutionWaitFixture(t *testing.T, path, assistantConfig string) *taskExecutionWaitFixture {
 	t.Helper()
 	f := readyHub()
-	h := &taskExecutionUpgradeHub{fakeHub: f}
+	h := &taskExecutionUpgradeHub{Hub: f}
 	h.compatible.Store(true)
 	s := newTaskExecutionWaitService(t, f, h, assistantConfig)
 	task := schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatOnce, At: time.Now().Add(-time.Minute), Enabled: true}
@@ -402,7 +402,7 @@ func TestTaskExecutionActualLegacyFallbackRunHistory(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f := readyHub()
-			h := &taskExecutionUpgradeHub{fakeHub: f}
+			h := &taskExecutionUpgradeHub{Hub: f}
 			h.compatible.Store(resumed)
 			s := newTaskExecutionWaitService(t, f, h, "")
 			setTasks(s, schedule.Task{ID: "job", Title: "Default task", Prompt: "Check files", Repeat: schedule.RepeatOnce, At: time.Now(), Enabled: true})

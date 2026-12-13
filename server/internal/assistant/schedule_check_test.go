@@ -20,7 +20,7 @@ import (
 )
 
 type routineCheckHub struct {
-	*fakeHub
+	Hub
 	result  proto.RoutineCheckResult
 	err     error
 	onCheck func(context.Context)
@@ -30,7 +30,7 @@ type routineCheckHub struct {
 
 func (h *routineCheckHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method != proto.MethodRoutineCheck {
-		return h.fakeHub.DeviceCall(ctx, p)
+		return h.Hub.DeviceCall(ctx, p)
 	}
 	h.calls++
 	h.machine = p.Device
@@ -61,7 +61,7 @@ func TestRoutineCheckRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := readyHub()
-			h := &routineCheckHub{fakeHub: f, result: tc.result, err: tc.err}
+			h := &routineCheckHub{Hub: f, result: tc.result, err: tc.err}
 			st := &memStore{}
 			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
 			task := schedule.Task{ID: "test", Title: "Brief", Prompt: "Summarize", Repeat: schedule.RepeatDaily, Time: "09:00", Facts: tc.skipped,
@@ -120,7 +120,7 @@ func TestRoutineCheckUsesTaskExecutionComputer(t *testing.T) {
 		t.Run("previous="+previous, func(t *testing.T) {
 			f := readyHub()
 			f.devices = append(f.devices, Device{ID: "other", Name: "Other computer", Online: true})
-			h := &routineCheckHub{fakeHub: f, result: proto.RoutineCheckResult{ExitCode: 1, Reason: "nothing new"}}
+			h := &routineCheckHub{Hub: f, result: proto.RoutineCheckResult{ExitCode: 1, Reason: "nothing new"}}
 			st := &memStore{}
 			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
 			task := schedule.Task{ID: "scoped", Title: "Check files", Prompt: "Summarize", Repeat: schedule.RepeatDaily, Time: "09:00",
@@ -520,7 +520,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 				{Name: "codex", Agent: "codex"},
 			},
 		}
-		h := &routineCheckHub{fakeHub: f}
+		h := &routineCheckHub{Hub: f}
 		st := &memStore{}
 		s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
 		return f, h, s

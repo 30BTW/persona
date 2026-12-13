@@ -76,13 +76,13 @@ func providerPushes(f *fakeHub) []DeviceCall {
 }
 
 // Keep alias discovery on the real service-to-device call path, without contacting a node.
-type providerReadHub struct{ *fakeHub }
+type providerReadHub struct{ Hub }
 
 func (h providerReadHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	if call.Method == assistantwire.DeviceLaunchersZshrc {
 		return json.Marshal(map[string]any{"aliases": importAliases})
 	}
-	return h.fakeHub.DeviceCall(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
 }
 
 // Both API and runnable providers are seeded through the real handlers. Every secret is synthetic.

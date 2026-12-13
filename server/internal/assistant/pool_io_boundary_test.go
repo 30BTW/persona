@@ -24,7 +24,7 @@ import (
 // transaction, connection, or pgx.Rows across the I/O boundary, the single-connection probe
 // deterministically fails with ErrPoolSaturated / context.DeadlineExceeded.
 type poolFreeIOBoundaryHub struct {
-	*fakeHub
+	Hub
 	db       *db.DB
 	probes   atomic.Int64
 	failures atomic.Int64
@@ -53,7 +53,7 @@ func (h *poolFreeIOBoundaryHub) DeviceCall(ctx context.Context, p DeviceCall) (j
 			return out, err
 		}
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 // TestPoolFreeAtIOBoundary verifies both halves of the I/O-boundary fixture (#18578):
@@ -69,8 +69,8 @@ func TestPoolFreeAtIOBoundary(t *testing.T) {
 	fh.setSessions("server", proto.Session{SessionID: "s-phys-1", MachineID: "server", Assistant: true, Agent: "claude", Status: proto.StatusIdle, Rev: 100})
 
 	ioHub := &poolFreeIOBoundaryHub{
-		fakeHub: fh,
-		db:      database,
+		Hub: fh,
+		db:  database,
 		onCall: func(_ context.Context, p DeviceCall) (json.RawMessage, bool, error) {
 			if p.Method == DeviceAssistantSend {
 				return json.RawMessage(`{"ok":true}`), true, nil

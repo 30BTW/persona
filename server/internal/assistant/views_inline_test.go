@@ -681,7 +681,7 @@ type inlineViewBroadcast struct {
 }
 
 type recordingInlineHub struct {
-	*fakeHub
+	Hub
 	bmu          sync.Mutex
 	blocks       []inlineViewBroadcast
 	onDeviceCall func(assistantwire.DeviceCall)
@@ -694,7 +694,7 @@ func (h *recordingInlineHub) DeviceCall(ctx context.Context, p assistantwire.Dev
 	if hook != nil {
 		hook(p)
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 func (h *recordingInlineHub) Broadcast(ctx context.Context, b Broadcast) {
@@ -708,7 +708,7 @@ func (h *recordingInlineHub) Broadcast(ctx context.Context, b Broadcast) {
 		h.blocks = append(h.blocks, inlineViewBroadcast{Conversation: ev.Conversation, Key: ev.Key})
 		h.bmu.Unlock()
 	}
-	h.fakeHub.Broadcast(ctx, b)
+	h.Hub.Broadcast(ctx, b)
 }
 
 func (h *recordingInlineHub) viewBlocks() []inlineViewBroadcast {
@@ -727,7 +727,7 @@ func TestInlineViewQueuedWorkingUnlocksSettledTurnViaReconcileAndPageRepair(t *t
 		f.mu.Lock()
 		f.hello.DoneDelayMS = delay.Milliseconds()
 		f.mu.Unlock()
-		h := &recordingInlineHub{fakeHub: f}
+		h := &recordingInlineHub{Hub: f}
 		st := newMemInlineViewStore()
 		s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
 		t.Cleanup(func() {
@@ -836,7 +836,7 @@ func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *
 		f := newFakeHub()
 		f.ownModels = true
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
-		h := &recordingInlineHub{fakeHub: f}
+		h := &recordingInlineHub{Hub: f}
 		d := newFleetDevs()
 		d.add("mac", "Mac")
 		f.setSessions("mac")
@@ -1029,7 +1029,7 @@ func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
 		f := newFakeHub()
 		f.ownModels = true
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
-		rec := &recordingInlineHub{fakeHub: f}
+		rec := &recordingInlineHub{Hub: f}
 		h := &gatedInlineHub{recordingInlineHub: rec}
 		d := newFleetDevs()
 		d.add("mac", "Mac")
@@ -1198,7 +1198,7 @@ func TestLogicalMultiSegmentInlineViewUnlockWhileWorking(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.ownModels = true
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
-		h := &recordingInlineHub{fakeHub: f}
+		h := &recordingInlineHub{Hub: f}
 
 		const (
 			logicalSID  = "main-chat"

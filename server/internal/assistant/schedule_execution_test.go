@@ -138,7 +138,7 @@ func TestTaskExecutionUnavailableDoesNotSend(t *testing.T) {
 }
 
 type taskDirectoryWaitHub struct {
-	*fakeHub
+	Hub
 	entered chan struct{}
 	release chan struct{}
 }
@@ -251,7 +251,7 @@ func (h taskDirectoryWaitHub) DeviceCall(ctx context.Context, call DeviceCall) (
 			return nil, ctx.Err()
 		}
 	}
-	return h.fakeHub.DeviceCall(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
 }
 
 func TestTaskExecutionSaveAllowsConcurrentScheduleActivity(t *testing.T) {
@@ -560,7 +560,7 @@ func TestTaskRunResolvesItsDefaultDirectory(t *testing.T) {
 	}
 }
 
-type olderTaskNodeHub struct{ *fakeHub }
+type olderTaskNodeHub struct{ Hub }
 
 func (h olderTaskNodeHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	if call.Method == DeviceAssistantSend || call.Method == assistantwire.DeviceAssistantDirectory {
@@ -581,7 +581,7 @@ func (h olderTaskNodeHub) DeviceCall(ctx context.Context, call DeviceCall) (json
 		}
 		call.Params, _ = json.Marshal(params)
 	}
-	return h.fakeHub.DeviceCall(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
 }
 
 func TestTaskExecutionStrictContextsRefuseAnOlderNode(t *testing.T) {

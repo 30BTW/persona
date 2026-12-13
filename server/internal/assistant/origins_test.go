@@ -589,7 +589,7 @@ func TestDecorateInventorySameHostView(t *testing.T) {
 }
 
 type webPublishTestHub struct {
-	*fakeHub
+	Hub
 	webpublishadapt.HubClient
 	cfg assistantwire.ArtifactBusConfig
 }
@@ -627,7 +627,7 @@ func (testWebPublishModule) Register(h modapi.Host) error {
 func TestAgentWebPublishDiscoveryAndExternalOriginRefusal(t *testing.T) {
 	ctx := context.Background()
 	st, fh := &memStore{}, newFakeHub().withMachine()
-	hub := &webPublishTestHub{fakeHub: fh, cfg: assistantwire.ArtifactBusConfig{Enabled: true, PublicOrigin: "https://pages.example.com"}}
+	hub := &webPublishTestHub{Hub: fh, cfg: assistantwire.ArtifactBusConfig{Enabled: true, PublicOrigin: "https://pages.example.com"}}
 	s := New(Options{Hub: hub, Store: func() Store { return st }, Logf: testLogf(t), Modules: []modapi.Module{testWebPublishModule{}}})
 	fh.setSessions("server",
 		proto.Session{MachineID: "server", SessionID: "ag-owner", Title: "Build page"},

@@ -789,14 +789,14 @@ func TestAnswerThatDidNotGoPutsTheCardBack(t *testing.T) {
 }
 
 type launcherRefreshWorkHub struct {
-	*fakeHub
+	Hub
 	t        *testing.T
 	attempts int
 }
 
 func (h *launcherRefreshWorkHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method != DeviceSessionSend {
-		return h.fakeHub.DeviceCall(ctx, p)
+		return h.Hub.DeviceCall(ctx, p)
 	}
 	h.attempts++
 	deadline, ok := ctx.Deadline()
@@ -819,7 +819,7 @@ func (h *launcherRefreshWorkHub) DeviceCall(ctx context.Context, p DeviceCall) (
 func TestWorkCardContinueWaitsForManagedLauncherRefresh(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	s := ft.s
-	h := &launcherRefreshWorkHub{fakeHub: ft.f, t: t}
+	h := &launcherRefreshWorkHub{Hub: ft.f, t: t}
 	s.hub = h
 	now := time.Now().UTC()
 	row := proto.Session{SessionID: "s1", Agent: "claude", PaneID: "w1:p1", Launcher: "work", Status: proto.StatusDone, UpdatedAt: now}

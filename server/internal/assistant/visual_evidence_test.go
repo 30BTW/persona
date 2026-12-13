@@ -42,7 +42,7 @@ func visualTestPNG(t *testing.T) []byte {
 }
 
 type uploadTimeoutHub struct {
-	*fakeHub
+	Hub
 	uploadCalls atomic.Int32
 }
 
@@ -52,11 +52,11 @@ func (u *uploadTimeoutHub) AppCall(ctx context.Context, p AppCall) (json.RawMess
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return u.fakeHub.AppCall(ctx, p)
+	return u.Hub.AppCall(ctx, p)
 }
 
 type uploadGateHub struct {
-	*fakeHub
+	Hub
 	enteredOnce sync.Once
 	entered     chan struct{}
 	release     chan struct{}
@@ -72,7 +72,7 @@ func (u *uploadGateHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage
 		}
 		return json.Marshal(map[string]any{"image_key": "img_v3_race_safe_001"})
 	}
-	return u.fakeHub.AppCall(ctx, p)
+	return u.Hub.AppCall(ctx, p)
 }
 
 func inspectVisualDecisionCard(t *testing.T, raw string) (
@@ -785,7 +785,7 @@ func TestVisualEvidencePostAskPreparedNoDataRace(t *testing.T) {
 	var gh *uploadGateHub
 	s, _, todo, _, _ := conclusionServiceWithHub(t, nil, true, func(f *fakeHub) Hub {
 		gh = &uploadGateHub{
-			fakeHub: f,
+			Hub:     f,
 			entered: make(chan struct{}),
 			release: make(chan struct{}),
 		}
@@ -1142,7 +1142,7 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 
 		var th *uploadTimeoutHub
 		s, f, todo, posts, _ := conclusionServiceWithHub(t, nil, false, func(f *fakeHub) Hub {
-			th = &uploadTimeoutHub{fakeHub: f}
+			th = &uploadTimeoutHub{Hub: f}
 			return th
 		})
 		f.setLocale(string(i18n.En))

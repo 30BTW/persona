@@ -176,7 +176,7 @@ func TestRestoredWorkCardGainsCancellation(t *testing.T) {
 }
 
 type workCardReadHookHub struct {
-	*fakeHub
+	Hub
 	beforeSessionRead func()
 }
 
@@ -186,7 +186,7 @@ func (h *workCardReadHookHub) DeviceCall(ctx context.Context, p DeviceCall) (jso
 		h.beforeSessionRead = nil
 		hook()
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 func TestWorkCardTickCannotRestoreConcurrentlyCancelledCard(t *testing.T) {
@@ -200,7 +200,7 @@ func TestWorkCardTickCannotRestoreConcurrentlyCancelledCard(t *testing.T) {
 	s.work.mu.Lock()
 	delete(s.work.cards, ix.ID)
 	s.work.mu.Unlock()
-	setHub(s, &workCardReadHookHub{fakeHub: f, beforeSessionRead: func() {
+	setHub(s, &workCardReadHookHub{Hub: f, beforeSessionRead: func() {
 		answerCard(t, s, ix.ID, proto.Resolution{Cancel: true})
 	}})
 	s.cardTick(context.Background(), s.newWorkView(context.Background()), [2]string{"box", "s1"}, time.Now())

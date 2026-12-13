@@ -18,7 +18,7 @@ import (
 
 // flakyPhoneHub fails the phone's tool list while fails is not 0 (counting down; below 0: always), then lists tools.
 type flakyPhoneHub struct {
-	*fakeHub
+	Hub
 	mu    sync.Mutex
 	fails int
 	asked int
@@ -27,7 +27,7 @@ type flakyPhoneHub struct {
 
 func (h *flakyPhoneHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
 	if p.AppID != assistantwire.AppPhone || p.Method != assistantwire.PhoneTools {
-		return h.fakeHub.AppCall(ctx, p)
+		return h.Hub.AppCall(ctx, p)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -61,7 +61,7 @@ func flakyPhoneService(t *testing.T) (*Service, *flakyPhoneHub) {
 	retry := phoneToolRetry
 	phoneToolRetry = time.Millisecond
 	t.Cleanup(func() { phoneToolRetry = retry })
-	h := &flakyPhoneHub{fakeHub: newFakeHub()}
+	h := &flakyPhoneHub{Hub: newFakeHub()}
 	return New(Options{Hub: h, Logf: t.Logf}), h
 }
 

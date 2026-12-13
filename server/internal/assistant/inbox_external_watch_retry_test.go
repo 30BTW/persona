@@ -121,7 +121,7 @@ func (f *fakeExternalWatchInboxStore) SaveExternalInboxProgress(context.Context,
 }
 
 type failingNotifyHub struct {
-	*fakeHub
+	Hub
 	mu          sync.Mutex
 	failNotify  bool
 	notifyCount int
@@ -138,7 +138,7 @@ func (h *failingNotifyHub) NotifyRequest(ctx context.Context, req NotifyRequest)
 }
 
 func TestDeliverExternalWatchesReleasesOneShotOnFailureAndRedelivers(t *testing.T) {
-	hub := &failingNotifyHub{fakeHub: newFakeHub(), failNotify: true}
+	hub := &failingNotifyHub{Hub: newFakeHub(), failNotify: true}
 	s := New(Options{Hub: hub, Store: func() Store { return &memStore{} }, Logf: testLogf(t)})
 	watch := w.ExternalWatch{
 		ID:          "watch_once_retry",
@@ -203,7 +203,7 @@ func TestDeliverExternalWatchesReleasesOneShotOnFailureAndRedelivers(t *testing.
 }
 
 type failingWakeHub struct {
-	*fakeHub
+	Hub
 	mu       sync.Mutex
 	startErr error
 	starts   int
@@ -222,11 +222,11 @@ func (h *failingWakeHub) DeviceCall(ctx context.Context, call DeviceCall) (json.
 		}
 		return json.Marshal(map[string]any{"session": proto.Session{SessionID: "started-1", Agent: "claude"}})
 	}
-	return h.fakeHub.DeviceCall(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
 }
 
 func TestDeliverExternalWatchesWakeReleasesOnStartFailure(t *testing.T) {
-	hub := &failingWakeHub{fakeHub: newFakeHub().withMachine(), startErr: apierr.ErrOffline}
+	hub := &failingWakeHub{Hub: newFakeHub().withMachine(), startErr: apierr.ErrOffline}
 	s := New(Options{Hub: hub, Store: func() Store { return &memStore{} }, Logf: testLogf(t)})
 	watch := w.ExternalWatch{
 		ID:              "watch_wake_retry",
@@ -288,7 +288,7 @@ func TestDeliverExternalWatchesWakeKeepsClaimOnAmbiguousStartError(t *testing.T)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hub := &failingWakeHub{fakeHub: newFakeHub().withMachine(), startErr: tc.err}
+			hub := &failingWakeHub{Hub: newFakeHub().withMachine(), startErr: tc.err}
 			s := New(Options{Hub: hub, Store: func() Store { return &memStore{} }, Logf: testLogf(t)})
 			watch := w.ExternalWatch{
 				ID:              w.ExternalWatchID("watch_ambiguous_" + tc.name),

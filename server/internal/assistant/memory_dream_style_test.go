@@ -128,7 +128,7 @@ func newDreamStyleTestEnv(t *testing.T) *dreamStyleTestEnv {
 	f.hello.Locale = "zh-Hans"
 	in := newFakeInbox()
 	f.inbox = in
-	h := &dreamTestHub{fakeHub: f}
+	h := &dreamTestHub{Hub: f}
 	st := &dreamStyleLedgerStore{inboxMemStore: newInboxMemStore()}
 	s := withSettings(t, f, New(Options{
 		Hub:   h,

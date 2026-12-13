@@ -20,7 +20,7 @@ import (
 // snapshotHookHub runs a hook while the card is being announced: the window
 // between registration and the original tool call reaching awaitPrepared.
 type snapshotHookHub struct {
-	*fakeHub
+	Hub
 	onCard func()
 	once   sync.Once
 }
@@ -29,7 +29,7 @@ func (h *snapshotHookHub) Tell(event string, params any) error {
 	if event == assistantwire.EventFleetInteraction && h.onCard != nil {
 		h.once.Do(h.onCard)
 	}
-	return h.fakeHub.Tell(event, params)
+	return h.Hub.Tell(event, params)
 }
 
 func TestPreparedSnapshotWaiterCannotStealOriginalResult(t *testing.T) {
@@ -37,7 +37,7 @@ func TestPreparedSnapshotWaiterCannotStealOriginalResult(t *testing.T) {
 		f := newFakeHub()
 		d := newFleetDevs()
 		d.add("mac", "Mac")
-		h := &snapshotHookHub{fakeHub: f}
+		h := &snapshotHookHub{Hub: f}
 		s := New(Options{Hub: h, Logf: testLogf(t), Devices: d})
 		ft := &fleetTest{t: t, s: s, d: d, f: f}
 		preparedTestConversation(ft)

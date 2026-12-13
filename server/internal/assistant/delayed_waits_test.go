@@ -613,7 +613,7 @@ func TestUnknownRetryOutcomeSurvivesHistoryTruncation(t *testing.T) {
 }
 
 type releaseSessionsHub struct {
-	*fakeHub
+	Hub
 	once    sync.Once
 	read    chan struct{}
 	release chan struct{}
@@ -628,7 +628,7 @@ func (h *releaseSessionsHub) DeviceCall(ctx context.Context, p DeviceCall) (json
 		})
 		return json.Marshal(map[string]any{"sessions": []proto.Session{h.limited}})
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 func TestPartialRestoreDoesNotRequeueLiveReceiptClaim(t *testing.T) {
@@ -661,7 +661,7 @@ func TestPartialRestoreDoesNotRequeueLiveReceiptClaim(t *testing.T) {
 	copyReceiptFixtureTasks(firstReceipt, second)
 	limited := limitTurn("s1", time.Now().Add(time.Hour), true)
 	limited.MachineID, limited.Agent, limited.UpdatedAt = "box", "claude", time.Now()
-	hub := &releaseSessionsHub{fakeHub: f, read: make(chan struct{}), release: make(chan struct{}), limited: limited}
+	hub := &releaseSessionsHub{Hub: f, read: make(chan struct{}), release: make(chan struct{}), limited: limited}
 	second.hub = hub
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

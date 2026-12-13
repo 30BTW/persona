@@ -22,7 +22,7 @@ import (
 // The transport fake uses real database receipts; hub/send_process_test.go tests
 // the production sendOnce transport separately. Every phase is a new OS process.
 type retryProcessHub struct {
-	*fakeHub
+	Hub
 	database *db.DB
 	effects  string
 	crash    bool
@@ -31,7 +31,7 @@ type retryProcessHub struct {
 
 func (h *retryProcessHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method != DeviceSessionSendOnce {
-		return h.fakeHub.DeviceCall(ctx, p)
+		return h.Hub.DeviceCall(ctx, p)
 	}
 	var a map[string]any
 	if err := json.Unmarshal(p.Params, &a); err != nil {
@@ -123,7 +123,7 @@ func TestModelRetryProcessHelper(t *testing.T) {
 	}
 	defer database.Close()
 	f := newFakeHub()
-	hub := &retryProcessHub{fakeHub: f, database: database, effects: os.Getenv("PERSONA_RETRY_EFFECTS"), crash: phase == "seed-crash", outcome: os.Getenv("PERSONA_RETRY_OUTCOME")}
+	hub := &retryProcessHub{Hub: f, database: database, effects: os.Getenv("PERSONA_RETRY_EFFECTS"), crash: phase == "seed-crash", outcome: os.Getenv("PERSONA_RETRY_OUTCOME")}
 	s := newServiceOn(t, f, database)
 	s.hub = hub
 	s.work.switches = &TriageSwitches{}

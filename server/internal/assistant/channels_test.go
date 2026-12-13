@@ -924,7 +924,7 @@ func TestHeldRunsNextTurnStartsItsCountsAgain(t *testing.T) {
 // slowReactHub is a fake hub on which putting the "OnIt" reaction on message slow takes a while (Feishu slow to
 // answer, as it is now and then).
 type slowReactHub struct {
-	*fakeHub
+	Hub
 	slow string
 }
 
@@ -936,7 +936,7 @@ func (h slowReactHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, 
 			time.Sleep(300 * time.Millisecond)
 		}
 	}
-	return h.fakeHub.AppCall(ctx, p)
+	return h.Hub.AppCall(ctx, p)
 }
 
 // Messages sent to the bot one right after another go into the conversation in the order they came, and the one
@@ -954,7 +954,7 @@ func TestFeishuMessagesGoInInTheOrderTheyCame(t *testing.T) {
 	})
 	f.answerApp(AppFeishu, FeishuUnreact, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	st := &memStore{}
-	s := withSettings(t, f, New(Options{Hub: slowReactHub{fakeHub: f, slow: "om_1"}, Store: func() Store { return st }, Logf: testLogf(t)}))
+	s := withSettings(t, f, New(Options{Hub: slowReactHub{Hub: f, slow: "om_1"}, Store: func() Store { return st }, Logf: testLogf(t)}))
 	ctx := context.Background()
 	for _, m := range []struct{ id, text string }{{"om_1", "一"}, {"om_2", "二"}, {"om_3", "三"}} {
 		raw, _ := json.Marshal(map[string]any{"message": map[string]any{"message_id": m.id, "chat_id": "oc_1", "chat_type": "p2p",
@@ -1094,7 +1094,7 @@ func TestFeishuMessageNotHandledPassesTheTurnOn(t *testing.T) {
 
 // stuckHub is a fake hub on which downloading message stuck's picture does not answer until let go.
 type stuckHub struct {
-	*fakeHub
+	Hub
 	stuck   string
 	letGo   chan struct{}
 	pending chan struct{}
@@ -1113,7 +1113,7 @@ func (h stuckHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, erro
 			return nil, errors.New("too slow")
 		}
 	}
-	return h.fakeHub.AppCall(ctx, p)
+	return h.Hub.AppCall(ctx, p)
 }
 
 // A message stuck before it goes into the conversation (a picture slow to download) holds the next one up only so
@@ -1125,7 +1125,7 @@ func TestFeishuStuckMessageHoldsTheNextOnlySoLong(t *testing.T) {
 	f.answerApp(AppFeishu, FeishuReact, func(json.RawMessage) (any, error) { return map[string]any{"reaction_id": "rx"}, nil })
 	f.answerApp(AppFeishu, FeishuUnreact, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	h := stuckHub{fakeHub: f, stuck: "om_pic", letGo: make(chan struct{}), pending: make(chan struct{})}
+	h := stuckHub{Hub: f, stuck: "om_pic", letGo: make(chan struct{}), pending: make(chan struct{})}
 	defer close(h.letGo)
 	st := &memStore{}
 	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))

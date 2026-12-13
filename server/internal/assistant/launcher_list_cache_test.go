@@ -41,7 +41,7 @@ func TestLauncherListCacheServesStaleWhileRefreshing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.launcherList = []proto.Launcher{{Name: "before"}}
-		h := &concurrentLauncherHub{fakeHub: f, onLaunchersList: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+		h := &concurrentLauncherHub{Hub: f, onLaunchersList: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 			if ctx.Value(requestDeviceMemoKey{}) != nil || ctx.Value(models.SettingsMemoKey{}) != nil {
 				t.Error("shared launcher list flight inherited a request memo")
 			}
@@ -397,7 +397,7 @@ func TestLauncherListCacheInvalidatesOnChangeAndReconnect(t *testing.T) {
 }
 
 type concurrentLauncherHub struct {
-	*fakeHub
+	Hub
 	onLaunchersList func(context.Context, DeviceCall) (json.RawMessage, error)
 }
 
@@ -405,5 +405,5 @@ func (h *concurrentLauncherHub) DeviceCall(ctx context.Context, p DeviceCall) (j
 	if p.Method == DeviceLaunchersList && h.onLaunchersList != nil {
 		return h.onLaunchersList(ctx, p)
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }

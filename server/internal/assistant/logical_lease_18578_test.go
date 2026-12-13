@@ -42,7 +42,7 @@ func countLiveExecutionLeases(t *testing.T, ctx context.Context, obs *pgx.Conn, 
 
 // concurrentNodeHub wraps *fakeHub so concurrent DeviceCall RPCs run without serializing on fakeHub.mu.
 type concurrentNodeHub struct {
-	*fakeHub
+	Hub
 	onCall func(ctx context.Context, p DeviceCall) (json.RawMessage, bool, error)
 }
 
@@ -52,7 +52,7 @@ func (h *concurrentNodeHub) DeviceCall(ctx context.Context, p DeviceCall) (json.
 			return out, err
 		}
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 func setupLeaseService(t *testing.T, database *db.DB, epoch string, onCall func(context.Context, DeviceCall) (json.RawMessage, bool, error), sessions ...string) (*Service, *fakeHub) {
@@ -60,7 +60,7 @@ func setupLeaseService(t *testing.T, database *db.DB, epoch string, onCall func(
 	f := newFakeHub().withMachine()
 	var hub Hub = f
 	if onCall != nil {
-		hub = &concurrentNodeHub{fakeHub: f, onCall: onCall}
+		hub = &concurrentNodeHub{Hub: f, onCall: onCall}
 	}
 	s := withSettings(t, f, New(Options{Hub: hub, Store: func() Store { return database }, Logf: func(string, ...any) {}}))
 	s.epoch = epoch
