@@ -21,7 +21,7 @@ nonisolated enum VoiceAudioEvent: Equatable, Sendable {
     case outputLevel(Float)
     /// The running microphone changed whether it removes speaker echo.
     case echoCancellation(Bool)
-    /// A phone call, or another app, took the audio session (docs/assistant/voice.md 6.5「来电」).
+    /// A phone call, or another app, took the audio session (docs/assistant/voice.md 6.5「Incoming call」).
     case interrupted
     /// The interruption is over (`shouldResume`: the system says the audio may go on): a call to Persona's (#9290) and the
     /// phone's voice chat's, which paused at `interrupted` (#9887).

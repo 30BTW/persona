@@ -284,7 +284,7 @@ private nonisolated struct BackgroundRouteKey: Hashable, Sendable {
 }
 
 extension AppModel {
-    // MARK: Tunnels to the hub (docs/operations/network.md「Connecting to hub through SSH」「经 App 内隧道连 hub」)
+    // MARK: Tunnels to the hub (docs/operations/network.md「Connecting to hub through SSH」「Connecting to hub through an in-app tunnel」)
 
     /// The group's tunnels ready to use, each paired hub's SSH one, then its local proxy, then its in-app one.
     func hubTunnels(_ group: String) -> [HubTunnel] {

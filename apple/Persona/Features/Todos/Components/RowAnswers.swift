@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// A To-dos row's answers, on one line at its foot after line 3 (#10465; DESIGN_SYSTEM 3.4 "To-dos list", the row;
-/// `docs/design/DECISIONS.md` 11-21, "The To-dos list"): the one prominent choice, "OK: Ryokan Hanami" or Retry, in the
+/// `docs/design/DECISIONS.md` "11-21 The To-dos list"): the one prominent choice, "OK: Ryokan Hanami" or Retry, in the
 /// style's prominent button, then Options ⌄ in the accent, which unfolds the ask's card in place under the row
 /// (`AskCard`; ⌃ while open, the choice folding into it so one primary shows). Each the style's button around one line
 /// (32 pt in Liquid Glass; the Clay and Island soft buttons keep their own 44 pt) hit as a finger's height, `Space.m`

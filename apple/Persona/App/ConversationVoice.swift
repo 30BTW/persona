@@ -65,7 +65,7 @@ extension AppModel {
     var voice: (any ConversationVoice)? { Modules.registry.capability((any ConversationVoice).self) }
 }
 
-/// What steps aside while a call is on in `key`'s page (docs/assistant/voice.md 6.2「通话期间」): the main conversation's task
+/// What steps aside while a call is on in `key`'s page (docs/assistant/voice.md 6.2「During call」): the main conversation's task
 /// dock and route chip. A view of its own, so only it reads the call.
 struct HiddenDuringCall<Content: View>: View {
     let key: SessionKey

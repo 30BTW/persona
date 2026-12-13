@@ -114,7 +114,7 @@ nonisolated struct VoiceTool: Equatable, Identifiable, Sendable {
     var label: String
 }
 
-/// When a call that nothing happens in ends by itself (docs/assistant/voice.md 6.5「空闲」). The cost of waiting on a long task
+/// When a call that nothing happens in ends by itself (docs/assistant/voice.md 6.5「Idle」). The cost of waiting on a long task
 /// is the extension's to save (it pauses the upstream); this is only for a call left open.
 nonisolated enum VoiceIdle {
     static let limit: TimeInterval = 600

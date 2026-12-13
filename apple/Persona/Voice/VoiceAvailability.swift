@@ -3,7 +3,7 @@ import Observation
 import PersonaWire
 import UIKit
 
-// Whether a conversation's page offers Voice Chat (docs/assistant/voice.md 6.1「显示条件」, 3.1「版本协商」), and the voice
+// Whether a conversation's page offers Voice Chat (docs/assistant/voice.md 6.1「Visibility」, 3.1「Version negotiation」), and the voice
 // extension's own read-only endpoints the app asks: /info, /models, /voices. Pure apart from the client calls; Apple
 // Vision Pro has the phone's call audio.
 
@@ -363,7 +363,7 @@ extension APIClient {
     }
 }
 
-/// What each group's hub said about voice, kept 60 seconds (docs/assistant/voice.md 6.3「/info 按组缓存 60 秒」): its extensions and
+/// What each group's hub said about voice, kept 60 seconds (docs/assistant/voice.md 6.3「/info cached per group for 60 seconds」): its extensions and
 /// the voice extension's /info. Asked again after that and back in the foreground (the last answer stays until the new
 /// one comes, so the entry does not blink), and forgotten when a setting changed (the settings page calls `forget`).
 @MainActor @Observable final class VoiceSupport {

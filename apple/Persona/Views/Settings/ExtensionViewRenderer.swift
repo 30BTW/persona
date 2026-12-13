@@ -1,7 +1,7 @@
 import SwiftUI
 import PersonaWire
 
-/// An extension's View drawn with the app's design system (docs/extensions/extensions.md「Declarative UI」「UI 版本 3」): each section a
+/// An extension's View drawn with the app's design system (docs/extensions/extensions.md「Declarative UI」「UI version 3」): each section a
 /// section of the form (a divider starts another one), each component a row: text, Markdown, a number with what it is,
 /// a bar, a list row (with an icon, an avatar or a thumbnail), a table, a button, a link opened in the app, a field to
 /// fill in, an empty state, a spinner. Tones are the app's role colors. Controls that ask first ask; the ones that

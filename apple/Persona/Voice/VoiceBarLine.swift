@@ -31,7 +31,7 @@ nonisolated struct VoiceBarLine: Equatable, Sendable {
         /// A system call to Persona on hold (#9290): nothing said goes and nothing plays until it is off hold.
         case held
 
-        /// Worth saying to VoiceOver as it comes (docs/assistant/voice.md 6.6「无障碍」): it asks for the user, or the voice stops.
+        /// Worth saying to VoiceOver as it comes (docs/assistant/voice.md 6.6「Accessibility」): it asks for the user, or the voice stops.
         var announced: Bool {
             switch self {
             case .needsTap, .asking, .notSent, .offline, .paused, .held: true

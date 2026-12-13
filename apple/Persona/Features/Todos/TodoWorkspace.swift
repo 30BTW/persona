@@ -3,7 +3,7 @@ import Observation
 import PersonaWire
 import UIKit
 
-/// Where the owner is in To-dos (#10465; docs/design/proposals/todos-redesign.md 3.3, "Places have identity"): the
+/// Where the owner is in To-dos (#10465; docs/design/proposals/todos-redesign.md 3.3, "Places"): the
 /// place, and where each place's list was scrolled to. One for the app (`TodoWorkspace.shared`), outside the pages'
 /// trees, so a fold or an unfold that builds the pages again (`RootView`'s trees) finds it as it was.
 ///
