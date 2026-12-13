@@ -10,12 +10,12 @@ The admin console is only at the hub's root path: the web app can be mounted und
 The desktop app opens it in its own window beside the Assistant window, so following an admin link there never replaces the Assistant's page ([desktop.md](../desktop/desktop.md) ("Existing web behavior"), #16992).
 
 
-## 客户端密码登录
+## Client password sign-in
 
-「设备」页可设置独立的客户端连接密码，开启网页端和移动端的密码登录。设置和登录使用 OPAQUE，连接密码原文不上传；
-管理员密码仍使用现有后台登录方式，两者不共用。密码登录要求可信 HTTPS；本机回环可用于开发。
-改密码或切换开关时可勾选「同时退出所有设备」，撤销手机、手表、浏览器和电脑链路的设备凭据；不勾选则保留已有登录。
-关闭密码登录后仍可扫码或使用配对链接。详细接口和移动端授权流程见 [协议](../protocol/protocol.md#客户端密码登录)。
+The **Devices** page (「设备」) lets you set a separate client connection password and enable password sign-in for the web and mobile clients. Setup and sign-in use OPAQUE; the connection password plaintext is never uploaded; <!-- i18n-ignore -->
+the admin password still uses the existing admin-console sign-in, and the two are not shared. Password sign-in requires trusted HTTPS; loopback on the local machine is usable for development.
+When changing the password or toggling the switch, you can check **Also sign out all devices** (「同时退出所有设备」) to revoke the device credentials of phones, watches, browsers and computer links; leaving it unchecked keeps the existing sign-ins. <!-- i18n-ignore -->
+After password sign-in is turned off, QR scanning or a pairing link still works. For the detailed endpoints and the mobile authorization flow, see [Protocol](../protocol/protocol.md#客户端密码登录). <!-- i18n-ignore -->
 
 ## Access scope `admin.access`
 
@@ -155,7 +155,7 @@ not signed in or session expired is 401 `login_required`, a wrong CSRF token is 
 | `GET overview` | `hub` (`hub_id`, `name`, `name_set`, `default_name`, `version`, `started_at`, `os`, `arch`, `container`, `can_restart`), `listen`, `public_url`, `tls` (`listen`, `port`, `fp`; null when off), `endpoints`, `machines` (`total`, `online`), `devices`, `restart` |
 | `GET managers` | Read-only assistant roster with `managers` (an array, empty as `[]`) and `default` (the default assistant ID). Each entry has `id`, `name`, `online`, and optional `default`, `builtin`, `host`, `version`, `last_seen`. Without a manager store, the roster shows connected assistants and the built-in assistant when enabled. |
 | `PUT hub` `{"name"}` | Change the hub name (empty string = use the default name), effective immediately |
-| `POST doctor` | Run `hub doctor`'s checks once: `{"items": [{"level": "ok｜problem｜info", "item", "detail"}], "next": ["…"], "ran_at"}`, worded in the request's language (`Accept-Language`, else the user's), not the terminal's; `detail`'s later lines belong to the item (addresses, devices, firewall rules) |
+| `POST doctor` | Run `hub doctor`'s checks once: `{"items": [{"level": "ok\|problem\|info", "item", "detail"}], "next": ["…"], "ran_at"}`, worded in the request's language (`Accept-Language`, else the user's), not the terminal's; `detail`'s later lines belong to the item (addresses, devices, firewall rules) |
 | `POST restart` | Restart the hub (only when `can_restart`); 409 `not_supervised` |
 | `GET machines` | `{"machines": [{id, name, kind, icon, ssh_host, online, error, transport, node_version, node_mismatch, os, last_seen, link, state, tailcat, address, proxy, hub_id, paths}], "tls": bool, "ssh_setup": true, "restart"}`; `state`: `active` / `pending_add` (written to hub.json, but if the hub is not running it only connects after a restart) / `pending_remove`; kind `hub` is a computer configured only on a member; `paths` has one `{via, hub_id, id, ok, rtt_ms, active, error}` per route; `proxy` excludes the password |
 | `POST machines` `{"kind": "link", "id", "name", "icon"}` or `{"kind": "service", "id", "name", "icon", "pair_link", "address"?, "proxy"?}` | Add one; it starts connecting immediately, returns `{"machine", "restart"}`; service first pairs with the connector (credentials stored encrypted in the database) and only writes hub.json on success. Persona Link credentials and unused pairing codes left under a new id by an earlier computer are revoked first. 400 `invalid_id` / `invalid_name` / `invalid_kind` / `invalid_proxy` / `ssh_unsupported` (Tailcat cannot be added through this endpoint), 409 `exists`, 502 `pair_failed` (`error` is a human-readable reason) |
@@ -172,7 +172,7 @@ not signed in or session expired is 401 `login_required`, a wrong CSRF token is 
 | `GET network` | `listen`, `public_url`, `tls` (`listen`, `port`, `fp`), `advertise`, `advertise_ipv6`, `advertise_lan`, `endpoints`, `security` (`trusted_cidrs`, `allow_public_plaintext`, `plaintext_loopback_only`), `admin` (`access`, `cidrs`, `session_hours`, `from_env`, `container`), `you` (`address`, `tls`, `allowed`: whether each of the four scopes would let you in), `restart` |
 | `PUT network/access` `{"access", "cidrs", "force"}` | Narrow the access scope; 403 `widen_cli_only`, 409 `from_env` / `would_lock_you_out`, 400 `invalid_cidr` |
 | `PUT network/public` `{"public_url", "tls_listen", "advertise"}` | Change the public address / TLS listener / candidate addresses (omitted fields unchanged), effective after restart |
-| `GET mesh` | `{"role": "center｜member", "center": {hub_id, name, online}, "term", "hubs": [{hub_id, name, role, online, self, paired}]}` |
+| `GET mesh` | `{"role": "center\|member", "center": {hub_id, name, online}, "term", "hubs": [{hub_id, name, role, online, self, paired}]}` |
 | `POST peers/{hub_id}/center` `{"confirm"}` | Make primary (hub_id may be this hub); 409 `confirm_required` (the old primary is unreachable, needs confirmation) / `unreachable`, 404 `not_in_group` |
 | `…/peers`, `…/routes` | Linked hubs: paired hubs (each with `role`), discovered hubs, link codes, disconnect, routes ([mesh.md](../server/mesh.md) ("Admin APIs and CLI")) |
 | `devices*` on a member | 409 `member_hub`: devices are managed by the primary |

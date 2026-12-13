@@ -1369,22 +1369,22 @@ On a Linux development machine without the Android SDK or Xcode, pure-logic clie
   `-UIPreferredContentSizeCategoryName`, `-AppleLanguages (en)`), one test per screen and look. Scroll by dragging from the window and read only the
   row you wait for: reading the frame of a row that scrolled out of the hierarchy fails and ends the test.
 
-## 后台测量停滞时，先区分未完成测量与残留管道（2026-11-06，#5766）
+## When background measurement stalls, separate unfinished measurements from leftover pipes (2026-11-06, the previous tracker's #5766)
 
-性能批次停在某一轮，不等于 App 仍在测量。本次 App 的 `frames-page-idle.json`、`frames-page-glide.json` 已生成，但前台测量 shell 已退出；后台 mock 的残留 shell 仍持有输出管道，父批次的 `grep` 收不到 EOF，一直等待。
+A performance batch stopping at one round does not mean the App is still measuring. Here the App's `frames-page-idle.json` and `frames-page-glide.json` had already been written, but the foreground measurement shell had exited; a leftover shell from the background mock still held the output pipe, so the parent batch's `grep` never received EOF and kept waiting.
 
-- 先核对进程命令、PPID、工作目录、日志时间及 App 文档目录中的 JSON。已有完整读数另存并记录来源，不重跑、不覆盖。
-- mock 直接在当前 shell 后台启动，保存 `$!`，重定向 stdin/stdout/stderr；用退出 trap 处理这个已确认的子进程。不要用后台子 shell 启动常驻服务后丢失 PID。
-- 恢复前确认后续脚本有超时、失败结论和断点跳过。需要清理残留进程时，重新核实 PID；优先 TERM 本任务的 mock，让父进程自然解阻。不要按宽泛进程名或端口清理。
-- 模拟器操作整段持有 `/tmp/playbox-sim.lock`；锁等待和单次测量都设超时，成功、失败、中断均有明确结果。近零或不一致的前后差异不能写成显著性能收益。
+- First check the process command, PPID, working directory, log timestamps and the JSON files in the App's Documents directory. If complete readings already exist, save them separately and record their source; do not rerun or overwrite them.
+- Start the mock directly in the background of the current shell, save `$!`, and redirect stdin/stdout/stderr; handle this confirmed child process with an exit trap. Do not start a long-running service in a background subshell and then lose its PID.
+- Before resuming, confirm the follow-up scripts have timeouts, failure conclusions and checkpoint skips. When leftover processes must be cleaned up, re-verify the PIDs; prefer TERM on this task's own mock so the parent process unblocks naturally. Do not kill by broad process names or ports.
+- Hold `/tmp/playbox-sim.lock` for the whole simulator operation; set timeouts for both lock waits and individual measurements, with a definite result for success, failure and interruption. Near-zero or inconsistent before/after differences must not be written up as a significant performance gain.
 
-## UIKit 焦点探测不能当成开始搜索的用户意图（2026-11-07，#5766）
+## A UIKit focus probe is not user intent to start searching (2026-11-07, the previous tracker's #5766)
 
-分组持久化测试通过，但截图中的键盘遮住了页面。加入「开菜单不弹键盘」断言后发现：键盘在菜单打开时出现，不是选择回填后出现；改按钮样式或隔离 List 单元都不能解决。
+The grouping persistence tests passed, but the keyboard in the screenshots covered the page. After adding an assertion that opening the menu does not raise the keyboard, we found the keyboard appears when the menu opens, not after the choice is applied; changing button styles or isolating List cells does not fix it.
 
-原因是静态搜索框的 `textFieldShouldBeginEditing` 返回 false 前还调用了开始搜索。UIKit 打开菜单时也会探测输入焦点，这个副作用把探测升级成了真正搜索。iPhone 的静态输入现在只由明确点击或 `accessibilityActivate` 开始搜索；焦点探测只返回编辑是否允许。不可见的折叠输入不参与点击。
+The cause was that the static search field's `textFieldShouldBeginEditing` also started a search before returning false. UIKit also probed input focus when opening a menu, and that side effect turned the probe into a real search. On iPhone the static input now starts searching only from an explicit tap or `accessibilityActivate`; the focus probe only returns whether editing is allowed. The invisible collapsed input does not participate in taps.
 
-回归同时覆盖：菜单不弹键盘、明确点击可搜索并找到结果、关闭后再开菜单不恢复键盘、无障碍激活仍能开始搜索。只看状态断言不够，交付前仍需实际查看截图。
+The regression tests cover: the menu does not raise the keyboard, an explicit tap can search and find results, closing and reopening the menu does not bring the keyboard back, and accessibility activation still starts a search. Status assertions alone are not enough; screenshots still have to be actually inspected before delivery.
 
 ## macOS bash 3.2 can report an executable failure as exit 1 under `set -e` (#4467)
 
@@ -1430,13 +1430,13 @@ Walking files has pitfalls of its own. Reviews of `server/plugins/guard_test.go`
 - When the test names keys whose caller is plainly still there, look for a new string constant in the caller's package whose name matches the variable the key is built from (`git log -S'const <name>' -- <package>`), before deleting a key or restoring code.
 - Don't give a local string constant the name of a common parameter or variable (`id`, `key`, `name`, `kind`) in a package that builds catalog keys with `"prefix."+variable`; use the package's own named constant when one already exists, as the fix did (`executionPoolsModule`).
 
-## Apple 改名验收要区分测试语义、注册身份与升级版本（2026-11-07，#6152）
+## Apple rename acceptance must distinguish test semantics, registered identity and upgrade versions (2026-11-07, the previous tracker's #6152)
 
-- 批量改名可能把负向 URL fixture 变成合法链接。先按协议确认解析器契约，再用中性的其他 scheme 保留拒绝断言，并补上 canonical 链接的正向用例；不能为了旧断言限制合法的 opaque item ID。
-- 同一 Bundle ID 覆盖安装只是第一步。旧、新测试构建使用递增的 `CFBundleVersion`，区分「文件保留」「普通偏好保留」「改名键或类型转换」；不使用清配对或重新注入配对的参数证明升级首启。
-- Shortcut 先由旧 App 在系统 UI 中创建，再检查持久化 action 的 `AppIntentDescriptor.AppIntentIdentifier`。不能搜索整个记录中的旧命名空间来认定旧类型：必须保留的 `BundleIdentifier` 也可能匹配。测试标题只能用于定位，不能替代 action 身份检查。
-- 带一次性配对码的 mock 不能在独立 suite 或深浅色轮次之间复用。每组配对 UI 测试启动自己的新 mock；保存原始失败，再记录修正隔离后的重跑结果。
-- Debug 的主程序可能只是加载 `.debug.dylib` 的壳；检查 Swift 类型时同时看实际动态库。模拟器的授权信息可以放在 Mach-O 的 `__entitlements` 中，`codesign` 输出为空不等于缺失；正式签名和 production APNs 仍需单独检查。
+- A bulk rename can turn a negative URL fixture into a valid link. First confirm the parser contract against the protocol, then keep the rejection assertion with a neutral other scheme and add a positive case for the canonical link; do not restrict legitimate opaque item IDs just to satisfy the old assertion.
+- Reinstalling over the same Bundle ID is only the first step. The old and new test builds use increasing `CFBundleVersion` values to distinguish "files preserved", "ordinary preferences preserved" and "renamed keys or type conversions"; do not use parameters that clear pairing or re-inject pairing to prove first launch after an upgrade.
+- Create the Shortcut with the old App first in the system UI, then inspect the persisted action's `AppIntentDescriptor.AppIntentIdentifier`. Do not search the whole record for the old namespace to identify the old type: the `BundleIdentifier` that must be preserved can match too. A test title only helps find the record; it cannot replace checking the action's identity.
+- A mock with a one-time pairing code must not be reused across separate suites or light/dark rounds. Each pairing UI test group starts its own fresh mock; keep the original failure, then record the rerun result after fixing the isolation.
+- The Debug main executable may be only a shell that loads `.debug.dylib`; when checking Swift types, look at the actual dynamic library too. Simulator entitlement information can live in the Mach-O `__entitlements` section, so empty `codesign` output does not mean entitlements are missing; release signing and production APNs still need separate checks.
 
 ## Scenarios through AppModel: make the model first, then hook up the test hub (2026-11-08, #1112)
 
