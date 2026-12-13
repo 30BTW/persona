@@ -1,4 +1,4 @@
-package node
+package orcahost
 
 import (
 	"strconv"
@@ -29,8 +29,8 @@ var orcaPlainKeys = map[string]string{
 	"space": " ", "ctrl+space": "\x00", "alt+space": "\x1b ",
 }
 
-// orcaKeyBytes is a key name's bytes; false for a key with no bytes Persona knows.
-func orcaKeyBytes(k string) (string, bool) {
+// KeyBytes is a key name's bytes; false for a key with no bytes Persona knows.
+func KeyBytes(k string) (string, bool) {
 	name := strings.ToLower(strings.TrimSpace(k))
 	if b, ok := orcaPlainKeys[name]; ok {
 		return b, true

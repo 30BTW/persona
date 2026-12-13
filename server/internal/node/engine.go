@@ -3,7 +3,6 @@ package node
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"os/exec"
@@ -18,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/engineport"
-	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -467,12 +465,8 @@ var engineDrivers = engineRegistry{
 		return &herdrCoreHost{c: client}
 	}},
 	proto.EngineOrca: {
-		newHost: func(logf engineLog) host.Host {
-			client := orcart.New()
-			client.Log = logf
-			return newOrcaHost(client)
-		},
-		probe: func(_ *Node, ctx context.Context) proto.Engine { return orcaEngine(ctx, orcaClient()) },
+		newHost: newOrcaEngineHost,
+		probe:   probeOrcaEngine,
 	},
 	proto.EnginePaseo:  {probe: (*Node).paseoEngine},
 	proto.EngineCindy:  {probe: (*Node).cindyEngine},
@@ -563,34 +557,3 @@ func probeExtraEngine(ctx context.Context, kind string) proto.Engine {
 
 func ternEngine(ctx context.Context) proto.Engine { return probeExtraEngine(ctx, proto.EngineTern) }
 func rexEngine(ctx context.Context) proto.Engine  { return probeExtraEngine(ctx, proto.EngineRex) }
-
-// orcaClient is the Orca runtime node.info asks; tests point it at a fake one.
-var orcaClient = orcart.New
-
-// orcaInstalled says whether Orca is on this machine though it may not run, and the version its install says
-// (orcart.Installed); tests point it elsewhere.
-var orcaInstalled = orcart.Installed
-
-// orcaEngine is Orca as found on this machine (#17037): available, and running, when its runtime answers with a
-// protocol Persona speaks; incompatible, with its version and a note the hub words in each reader's language
-// (node-engine.orca_incompatible), when it answers with another; stopped when it does not answer but is installed
-// (orcaInstalled: its app or a data directory a runtime used), with the version its install says; else missing.
-func orcaEngine(ctx context.Context, c *orcart.Client) proto.Engine {
-	e := proto.Engine{ID: proto.EngineOrca, Name: proto.EngineNames[proto.EngineOrca]}
-	st, err := c.Probe(ctx)
-	if st != nil {
-		e.Version = st.AppVersion
-	}
-	switch {
-	case err == nil:
-		e.Available, e.State = true, proto.EngineRunning
-	case errors.Is(err, orcart.ErrIncompatible):
-		e.State, e.Note = proto.EngineIncompatible, i18n.T(i18n.Default, "node-engine.orca_incompatible")
-	default:
-		e.State = proto.EngineMissing
-		if found, v := orcaInstalled(); found {
-			e.State, e.Version = proto.EngineStopped, cmp.Or(e.Version, v)
-		}
-	}
-	return e
-}

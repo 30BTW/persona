@@ -111,7 +111,7 @@ func TestOrcaCodexLiveMultilineSend(t *testing.T) {
 		t.Fatalf("opening a terminal: %v", err)
 	}
 	pane := created.Pane.String()
-	term, err := h.terminal(ctx, created.Pane.ID, true)
+	term, err := h.Terminal(ctx, created.Pane.ID, true)
 	if err != nil {
 		t.Fatalf("the new terminal: %v", err)
 	}
@@ -209,7 +209,7 @@ func liveMessage(marker string, lines int) string {
 // liveSteps writes what orcaHost.Prompt writes (the bracketed paste, then after orcaPasteGap a carriage return), one
 // at a time, and logs the screen after each.
 func liveSteps(ctx context.Context, t *testing.T, n *Node, h *orcaHost, pane host.PaneRef, msg string) error {
-	term, err := h.terminal(ctx, pane.ID, true)
+	term, err := h.Terminal(ctx, pane.ID, true)
 	if err != nil {
 		return err
 	}

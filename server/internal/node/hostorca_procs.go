@@ -12,35 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/host"
 )
-
-// PaneProcesses are the agent processes in front whose ORCA_PANE_KEY is the pane, claude first.
-func (h *orcaHost) PaneProcesses(ctx context.Context, pane host.PaneRef) ([]int, error) {
-	procs, err := h.agentProcs(orcaProcsMaxAge)
-	if err != nil {
-		return nil, err
-	}
-	var pids []int
-	for _, p := range h.procsIn(procs, pane.ID) {
-		pids = append(pids, p.pid)
-	}
-	return pids, nil
-}
-
-// agentProcs is a scan of the agent processes no older than maxAge.
-func (h *orcaHost) agentProcs(maxAge time.Duration) (map[string][]orcaProc, error) {
-	h.mu.Lock()
-	if h.procsAt.IsZero() || time.Since(h.procsAt) > maxAge {
-		h.mu.Unlock()
-		procs, err := h.scan()
-		h.mu.Lock()
-		h.procs, h.procsErr, h.procsAt = procs, err, time.Now()
-	}
-	defer h.mu.Unlock()
-	return h.procs, h.procsErr
-}
 
 // orcaProc is an agent process in front in one of Orca's terminals.
 type orcaProc struct {

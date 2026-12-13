@@ -212,7 +212,7 @@ func TestOrcaCodexResumeLiveWindows(t *testing.T) {
 		t.Errorf("not a new terminal: %q (the first was %q)", resumed.PaneID, first.PaneID)
 	}
 	pane := host.ParsePane(resumed.PaneID)
-	if p, supported, err := h.inspect(ctx, pane.ID); err != nil || !supported {
+	if p, supported, err := h.Inspect(ctx, pane.ID); err != nil || !supported {
 		t.Logf("Orca cannot say what runs in %s: %v (supported %v)", pane.ID, err, supported)
 	} else {
 		t.Logf("Orca says %q is in front in the new terminal", p.Foreground())
@@ -319,7 +319,7 @@ func quitLiveCodex(ctx context.Context, t *testing.T, n *Node, pane, codexHome s
 // closeLivePane closes the Orca terminal of pane and checks it is gone.
 func closeLivePane(ctx context.Context, t *testing.T, h *orcaHost, oc *orcart.Client, pane string) {
 	ref := host.ParsePane(pane)
-	term, err := h.terminal(ctx, ref.ID, true)
+	term, err := h.Terminal(ctx, ref.ID, true)
 	if err != nil {
 		t.Logf("terminal of %s: %v (already closed?)", pane, err)
 		return

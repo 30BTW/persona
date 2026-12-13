@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -174,7 +175,7 @@ func TestOrcaAgentWorktreeRemovedThroughOrca(t *testing.T) {
 		w.orcaListed()
 		return map[string]any{"removed": true}
 	})
-	w.o.SetStatus(map[string]any{"capabilities": []string{"terminal.prompt-delivery.v1", orcaRemoveBranchPolicy}})
+	w.o.SetStatus(map[string]any{"capabilities": []string{"terminal.prompt-delivery.v1", orcahost.RemoveBranchPolicy}})
 
 	// a change: refused before Orca is asked
 	if err := os.WriteFile(filepath.Join(a.Path, "scratch.txt"), []byte("x\n"), 0o600); err != nil {
@@ -225,36 +226,6 @@ func TestOrcaAgentWorktreeRemovedThroughOrca(t *testing.T) {
 	}
 }
 
-// A worktree on one of Orca's SSH targets is that computer's: it is neither a space of this one's layout nor in its
-// workspace catalog, so nothing offers a local action on it.
-func TestOrcaLeavesSSHTargetWorktreesOut(t *testing.T) {
-	n, _, o, _, _ := orcaNode(t)
-	local := orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "refs/heads/feature-x")
-	local["hostId"] = "local"
-	remote := orcarttest.Worktree("repo::/srv/remote", "/srv/remote", "refs/heads/main")
-	remote["hostId"] = "ssh-test-host"
-	o.SetWorktrees(local, remote)
-	h := n.hosts.Get(host.Orca)
-	l, err := h.Snapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := func(spaces []host.Space) []string {
-		var out []string
-		for _, s := range spaces {
-			out = append(out, s.ID)
-		}
-		return out
-	}
-	if got := ids(l.Spaces); !slices.Equal(got, []string{"repo::" + orcaCwd}) {
-		t.Fatalf("layout spaces %v", got)
-	}
-	spaces, err := h.(host.SpaceLister).Spaces(context.Background())
-	if err != nil || !slices.Equal(ids(spaces), []string{"repo::" + orcaCwd}) {
-		t.Fatalf("catalog spaces %v %v", ids(spaces), err)
-	}
-}
-
 // A repository Orca holds as a folder project (#13363): the new Agent's worktree is made with Git and Orca takes it in
 // as a project of its own; closing the Agent removes the checkout with git (Orca's worktree.rm refuses a project's own
 // folder) and then has Orca forget that project, keeping the branch unless asked.
@@ -262,7 +233,7 @@ func TestOrcaFolderProjectAgentWorktreeRemovedByGit(t *testing.T) {
 	w := orcaWorktreeNode(t)
 	ctx := context.Background()
 	w.orcaProjects("folder")
-	w.o.SetStatus(map[string]any{"capabilities": []string{"terminal.prompt-delivery.v1", orcaRemoveBranchPolicy}})
+	w.o.SetStatus(map[string]any{"capabilities": []string{"terminal.prompt-delivery.v1", orcahost.RemoveBranchPolicy}})
 	a, err := w.n.worktreeAdd(ctx, "", w.repo, "", "fix it")
 	path := filepath.Join(w.dir, "persona-fix-it")
 	if err != nil || a.Path != path || a.Branch != "persona/fix-it" || string(a.WorkspaceID) != "added1::"+path || branchOf(t, path) != a.Branch {

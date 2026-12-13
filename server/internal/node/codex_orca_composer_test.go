@@ -182,10 +182,12 @@ func TestRefreshHostForPaneStrictDropsStaleSnapshot(t *testing.T) {
 	assertCodexLiveWritable(t, n, "orca:tab1:leaf1")
 
 	oh := h.(*orcaHost)
-	oh.mu.Lock()
-	cachedTerm := oh.terms["tab1:leaf1"]
-	oh.mu.Unlock()
-	if cachedTerm.Handle != "term_1" {
+	before := listCalls.Load()
+	cachedTerm, err := oh.Terminal(t.Context(), "tab1:leaf1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cachedTerm.Handle != "term_1" || listCalls.Load() != before {
 		t.Fatalf("stale terminal.list clobbered orcaHost.terms cache: %+v", cachedTerm)
 	}
 }

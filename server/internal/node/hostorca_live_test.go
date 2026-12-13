@@ -10,6 +10,7 @@ package node
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -52,17 +53,19 @@ func TestOrcaLiveReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("refresh took %s", time.Since(start).Round(time.Millisecond))
-	procs, err := h.agentProcs(time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
 	n.mu.Lock()
+	agents := maps.Clone(n.agents)
+	n.mu.Unlock()
 	var lines []string
-	for id, a := range n.agents {
+	for id, a := range agents {
 		ref := host.ParsePane(a.PaneID)
 		pid, fileID := 0, ""
-		if ps := procs[ref.ID]; len(ps) > 0 {
-			pid = ps[0].pid
+		procs, err := h.PaneProcesses(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(procs) > 0 {
+			pid = procs[0]
 			fileID = readClaudeSessionID(filepath.Join(home, ".claude", "sessions", strconv.Itoa(pid)+".json"))
 		}
 		check := "ok"
@@ -71,7 +74,6 @@ func TestOrcaLiveReadOnly(t *testing.T) {
 		}
 		lines = append(lines, a.PaneID+"  "+a.Agent+"  "+a.AgentStatus+"  pid "+strconv.Itoa(pid)+"  "+id+"  "+check)
 	}
-	n.mu.Unlock()
 	sort.Strings(lines)
 	for _, l := range lines {
 		t.Log(l)

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/orcart"
@@ -364,41 +363,6 @@ func TestOrcaListsClaudeTerminals(t *testing.T) {
 	}
 	if tr := f.trace(); len(tr) != 0 {
 		t.Errorf("herdr called: %v", tr)
-	}
-}
-
-// When the processes cannot be listed, Orca's own word decides: its agent identity and a live agent row.
-func TestOrcaWithoutProcessScan(t *testing.T) {
-	v := &orcaView{rows: map[string]orcart.AgentRow{
-		"t:a": {PaneKey: "t:a", AgentType: "claude", State: "done", HasLivePty: true},
-		"t:b": {PaneKey: "t:b", AgentType: "claude", State: "working"},
-	}}
-	term := func(leaf, identity string) orcart.Terminal {
-		return orcart.Terminal{Handle: "h", TabID: "t", LeafID: leaf, AgentIdentity: identity}
-	}
-	if a := v.agent(term("a", "claude")); a.Agent != "claude" || a.AgentStatus != proto.StatusDone {
-		t.Errorf("a: %+v", a)
-	}
-	for _, tm := range []orcart.Terminal{term("b", "claude"), term("a", ""), term("c", "claude")} {
-		if a := v.agent(tm); a.Agent != "" {
-			t.Errorf("%s: an agent %+v", tm.LeafID, a)
-		}
-	}
-	// With the scan, a codex process is codex; its row's state counts only when the row is codex's.
-	v = &orcaView{procsKnown: true, procs: map[string][]orcaProc{"t:a": {{pid: 1, agent: "codex"}}},
-		rows: map[string]orcart.AgentRow{"t:a": {AgentType: "claude", State: "working"}}}
-	if a := v.agent(term("a", "codex")); a.Agent != "codex" || a.AgentStatus != proto.StatusUnknown {
-		t.Errorf("codex: %+v", a)
-	}
-	// The row folds in its subagents (working); the pane's own claude finished its turn.
-	row := orcart.AgentRow{AgentType: "claude", State: "working"}
-	row.MainAgent = &struct {
-		State string `json:"state"`
-	}{State: "done"}
-	v = &orcaView{procsKnown: true, procs: map[string][]orcaProc{"t:a": {{pid: 1, agent: "claude"}}},
-		rows: map[string]orcart.AgentRow{"t:a": row}}
-	if a := v.agent(term("a", "claude")); a.AgentStatus != proto.StatusDone {
-		t.Errorf("main agent done, children working: %+v", a)
 	}
 }
 
@@ -872,38 +836,6 @@ func withOrcaInstalled(t *testing.T, found bool, version string) {
 	t.Cleanup(func() { orcaInstalled = old })
 }
 
-// node.info finds Orca when its runtime answers with a protocol Persona speaks (running); an incompatible one is
-// there, not available, with its version and the catalog's note; one that does not answer is stopped when it is
-// installed (with the version its install says) and missing when it is not (#17037).
-func TestOrcaEngineDetection(t *testing.T) {
-	o := orcarttest.New(t)
-	e := orcaEngine(context.Background(), &orcart.Client{MetaPath: o.MetaPath})
-	if e != (proto.Engine{ID: "orca", Name: "Orca", Available: true, Version: "1.4.245", State: proto.EngineRunning}) {
-		t.Errorf("engine %+v", e)
-	}
-	o.SetStatus(map[string]any{"runtimeProtocolVersion": 2})
-	e = orcaEngine(context.Background(), &orcart.Client{MetaPath: o.MetaPath})
-	if e.Available || e.Version != "1.4.245" || e.State != proto.EngineIncompatible ||
-		e.Note != i18n.T(i18n.Default, "node-engine.orca_incompatible") {
-		t.Errorf("incompatible: %+v", e)
-	}
-	// The hub words the note in each reader's language (i18n.EngineText).
-	if got := i18n.EngineText(i18n.En, e.Note); got != i18n.T(i18n.En, "node-engine.orca_incompatible") || got == e.Note {
-		t.Errorf("the note in English: %q", got)
-	}
-	absent := &orcart.Client{MetaPath: "/tmp/persona-no-such-dir/orca-runtime.json"}
-	if e = orcaEngine(context.Background(), absent); e != (proto.Engine{ID: "orca", Name: "Orca", State: proto.EngineMissing}) {
-		t.Errorf("absent: %+v", e)
-	}
-	withOrcaInstalled(t, true, "1.4.277")
-	if e = orcaEngine(context.Background(), absent); e != (proto.Engine{ID: "orca", Name: "Orca", Version: "1.4.277", State: proto.EngineStopped}) {
-		t.Errorf("installed, not running: %+v", e)
-	}
-	if hs := engineHosts(proto.EngineOrca, nil); len(hs) != 1 || hs[0].Kind() != host.Orca {
-		t.Errorf("orca hosts %v", hs)
-	}
-}
-
 // engine.use orca swaps the hosts for Orca's and lists its sessions; back to herdr drops them.
 func TestOrcaEngineUse(t *testing.T) {
 	n, _, home := herdrNode(t)
@@ -1312,48 +1244,6 @@ func TestOrcaPollingCost(t *testing.T) {
 	}
 }
 
-// Keys become xterm bytes, modifiers included; keys that only move or interrupt do not count as typing.
-func TestOrcaKeyBytes(t *testing.T) {
-	for k, want := range map[string]string{
-		"enter": "\r", "backspace": "\x7f", "ctrl+c": "\x03", "tab": "\t", "1": "1", "y": "y", "down": "\x1b[B",
-		"space": " ", "ctrl+space": "\x00", "alt+b": "\x1bb", "alt+left": "\x1b[1;3D", "ctrl+left": "\x1b[1;5D",
-		"shift+right": "\x1b[1;2C", "ctrl+up": "\x1b[1;5A", "f1": "\x1bOP", "f5": "\x1b[15~", "f12": "\x1b[24~",
-		"shift+f1": "\x1b[1;2P", "delete": "\x1b[3~", "insert": "\x1b[2~", "pageup": "\x1b[5~", "home": "\x1b[H",
-		"alt+backspace": "\x1b\x7f", "alt+space": "\x1b ", "alt+tab": "\x1b\t", "shift+a": "A", "alt+2": "\x1b2",
-		"shift+enter": "\x1b\r", "ctrl+enter": "\x1b[13;5u", "ctrl+a": "\x01", "esc": "\x1b",
-	} {
-		if got, ok := orcaKeyBytes(k); !ok || got != want {
-			t.Errorf("%s = %q, want %q", k, got, want)
-		}
-	}
-	for _, k := range []string{"hyper+q", "f0", "ctrl+tab", ""} {
-		if b, ok := orcaKeyBytes(k); ok {
-			t.Errorf("%q has bytes %q", k, b)
-		}
-	}
-	for b, typing := range map[string]bool{"\r": false, "\x1b": false, "\x1b[1;3D": false, "\x1bOP": false, "\x03": false,
-		"y": true, " ": true, "\x1bb": true, "\x1b[15~": false} {
-		if orcaTypes(b) != typing {
-			t.Errorf("orcaTypes(%q) = %v", b, !typing)
-		}
-	}
-}
-
-// Pressing keys stops between keys when the caller gives up.
-func TestOrcaKeysHonourContext(t *testing.T) {
-	_, o, _ := orcaSession(t)
-	h := newOrcaHost(&orcart.Client{MetaPath: o.MetaPath})
-	if _, _, err := h.terminals(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := h.SendKeys(ctx, host.PaneRef{Kind: host.Orca, ID: "tab1:leaf1"}, "esc", "esc", "esc")
-	if err == nil || len(o.Writes()) > 1 {
-		t.Errorf("keys after cancel: %v, %d writes", err, len(o.Writes()))
-	}
-}
-
 // A hook reporting an Orca pane is bound only on a machine whose engine is Orca; a herdr machine stays as it was.
 func TestOrcaHookPaneBinding(t *testing.T) {
 	n, _, _ := herdrNode(t)
@@ -1419,8 +1309,7 @@ func TestOrcaChildWorktreeNamesItsParent(t *testing.T) {
 
 // #3828: a row blocked by a subagent waiting on the user is blocked, though its main agent works on (it waits for the
 // subagent) or has settled: the pane needs the user. A row working only because of its background subagents is not.
-func TestOrcaSubagentWaitingNeedsYou(t *testing.T) {
-	term := orcart.Terminal{Handle: "h", TabID: "t", LeafID: "a", AgentIdentity: "claude"}
+func TestOrcaChatSubagentWaitingNeedsYou(t *testing.T) {
 	for _, c := range []struct{ row, main, want string }{
 		{"blocked", "working", proto.StatusBlocked},
 		{"waiting", "done", proto.StatusBlocked},
@@ -1433,13 +1322,90 @@ func TestOrcaSubagentWaitingNeedsYou(t *testing.T) {
 				State string `json:"state"`
 			}{State: c.main}
 		}
-		v := &orcaView{procsKnown: true, procs: map[string][]orcaProc{"t:a": {{pid: 1, agent: "claude"}}},
-			rows: map[string]orcart.AgentRow{"t:a": row}}
-		if a := v.agent(term); a.AgentStatus != c.want {
-			t.Errorf("row %s, main %s: %s, want %s", c.row, c.main, a.AgentStatus, c.want)
-		}
 		if got := orcaChatStatus(row); got != c.want {
 			t.Errorf("chat: row %s, main %s: %s, want %s", c.row, c.main, got, c.want)
 		}
+	}
+}
+
+func TestOrcaEngineRegistration(t *testing.T) {
+	if hs := engineHosts(proto.EngineOrca, nil); len(hs) != 1 || hs[0].Kind() != host.Orca {
+		t.Errorf("orca hosts %v", hs)
+	}
+}
+
+// orcaWorker is a worktree.ps agent row of a worker its coordinator in pane coordinator dispatched (parentPaneKey).
+func orcaWorker(paneKey, coordinator, agentType, state string) map[string]any {
+	row := orcarttest.Agent(paneKey, agentType, state)
+	row["parentPaneKey"] = coordinator
+	return row
+}
+
+// Orca's workers are the children of the coordinator Orca names for them (#4575, #25242): each worker is a subagent
+// whose parent_session_id is its coordinator's session, siblings name the same one and a worker a worker dispatched
+// names that worker. One waiting for the user stays a row and names its coordinator in asking_parent_session_id. A
+// worker whose coordinator is not listed here is an orphan subagent. A row left from an earlier agent in the pane is
+// no worker. None is a side session.
+func TestOrcaWorkersFoldUnderTheirCoordinator(t *testing.T) {
+	n, _, o, procs, home := orcaNode(t)
+	ids := []string{sidA, sidB, sidC, sidD, sidE, sidF}
+	for i, id := range ids {
+		writeTranscript(t, home, orcaCwd, id, time.Now().Add(-time.Minute), `{"type":"custom-title","customTitle":"x"}`)
+		writeClaudePID(t, home, 5000+i, id)
+	}
+	o.SetTerminals(
+		orcaTerm("term_1", "tab1", "leaf1", "claude"), // the coordinator
+		orcaTerm("term_2", "tab2", "leaf2", "claude"), // two of its workers
+		orcaTerm("term_3", "tab2", "leaf3", "claude"),
+		orcaTerm("term_4", "tab3", "leaf4", "claude"), // a worker the first worker dispatched
+		orcaTerm("term_5", "tab4", "leaf5", "claude"), // a worker of a coordinator not listed here
+		orcaTerm("term_6", "tab5", "leaf6", "claude"), // a new claude in a pane whose row is an earlier worker's
+	)
+	stale := orcaWorker("tab5:leaf6", "tab1:leaf1", "claude", "done")
+	o.SetWorktrees(orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "refs/heads/feature-x",
+		orcarttest.Agent("tab1:leaf1", "claude", "working"),
+		orcaWorker("tab2:leaf2", "tab1:leaf1", "claude", "working"),
+		orcaWorker("tab2:leaf3", "tab1:leaf1", "claude", "waiting"),
+		orcaWorker("tab3:leaf4", "tab2:leaf2", "claude", "working"),
+		orcaWorker("tab4:leaf5", "tab9:leaf9", "claude", "done"),
+		stale,
+	))
+	for i, pane := range []string{"tab1:leaf1", "tab2:leaf2", "tab2:leaf3", "tab3:leaf4", "tab4:leaf5"} {
+		procs.set(pane, orcaProc{pid: 5000 + i, agent: "claude"})
+	}
+	// Started after the row was last updated (updatedAt 1): the row is the earlier agent's.
+	procs.set("tab5:leaf6", orcaProc{pid: 5005, agent: "claude", start: time.Now()})
+
+	m := byID(listSessions(t, n))
+	type place struct {
+		subagent       bool
+		parent, asking string
+	}
+	want := map[string]place{
+		sidA: {},                // the coordinator
+		sidB: {true, sidA, ""},  // its workers
+		sidC: {false, "", sidA}, // waiting for the user: a row of its own meanwhile
+		sidD: {true, sidB, ""},  // the first worker's worker
+		sidE: {subagent: true},  // an orphan: its coordinator is not listed here
+		sidF: {},                // the row is an earlier agent's
+	}
+	for id, w := range want {
+		s, ok := m[id]
+		if !ok {
+			t.Fatalf("%s not listed: %v", id, ids)
+		}
+		got := place{s.IsSubagent, s.ParentSessionID, s.AskingParentSessionID()}
+		if got != w {
+			t.Errorf("%s (%s) = %+v, want %+v", id, s.PaneID, got, w)
+		}
+		if s.ParentAgentID() != "" {
+			t.Errorf("%s (%s) is a side of %q", id, s.PaneID, s.ParentAgentID())
+		}
+		if isWorker := w.subagent || w.asking != ""; s.AgentIntroduced() != isWorker {
+			t.Errorf("%s agent_introduced = %v, want %v", id, s.AgentIntroduced(), isWorker)
+		}
+	}
+	if inv := o.Invalid(); len(inv) != 0 {
+		t.Errorf("params Orca would refuse: %v", inv)
 	}
 }

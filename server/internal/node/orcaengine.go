@@ -2,13 +2,12 @@ package node
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/orcart"
+	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -117,11 +116,6 @@ const (
 	engineNone              = "none"
 )
 
-// orcaUnreachable: err says Orca is not running or speaks a protocol Persona does not (what orcaMissing words).
-func orcaUnreachable(err error) bool {
-	return errors.Is(err, orcart.ErrNotRunning) || errors.Is(err, orcart.ErrIncompatible)
-}
-
 // orcaMissing is the refusal of a start Orca could not take, err being why (orcaUnreachable): engine_missing naming
 // Orca and what to do on the computer (open it, install it, update it), not herdr's words (#17037). The message is
 // the default language's; the hub words it in the reader's by its data (engine, reason: apierr's engine_missing).
@@ -129,7 +123,7 @@ func orcaUnreachable(err error) bool {
 func orcaMissing(err error) error {
 	reason := engineNotRunning
 	switch {
-	case errors.Is(err, orcart.ErrIncompatible):
+	case orcahost.Incompatible(err):
 		reason = engineIncompatible
 	case !orcaFound():
 		reason = engineNotInstalled

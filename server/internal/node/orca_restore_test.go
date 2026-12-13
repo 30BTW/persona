@@ -59,8 +59,11 @@ func TestOrcaAfterARebootAPersonaAgentIsShownAsItIs(t *testing.T) {
 	forget := func() {
 		h := n.hosts.Get(host.Orca).(*orcaHost)
 		h.mu.Lock()
-		h.view, h.viewAt, h.procsAt = nil, time.Time{}, time.Time{}
+		h.procsAt = time.Time{}
 		h.mu.Unlock()
+		if _, err := h.Snapshot(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Orca lists none of its kept tabs: the session is interrupted, stopped by the restart.
