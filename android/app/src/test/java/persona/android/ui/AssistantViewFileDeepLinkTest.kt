@@ -20,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.core.contracts.FeedItem
@@ -63,7 +64,8 @@ import persona.feature.settings.PersonaViewBlocks
 @RunWith(AndroidJUnit4::class)
 @Config(application = Application::class, sdk = [35], qualifiers = "en-w400dp-h900dp-xhdpi")
 class AssistantViewFileDeepLinkTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val host = RuleChain.outerRule(ComponentActivityHostRule()).around(rule)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 

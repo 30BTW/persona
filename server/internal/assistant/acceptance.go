@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -209,6 +210,10 @@ func (s *Service) saveAcceptLocked(ctx context.Context) {
 
 // saveAcceptErrLocked is saveAcceptLocked returning the failed write instead of logging it.
 func (s *Service) saveAcceptErrLocked(ctx context.Context) error {
+	return s.saveOutsideLocked(ctx, "", false)
+}
+
+func (s *Service) saveOutsideLocked(ctx context.Context, decisionID string, create bool) error {
 	if !s.accept.loaded {
 		return nil
 	}
@@ -232,6 +237,13 @@ func (s *Service) saveAcceptErrLocked(ctx context.Context) error {
 		}
 	}
 	st := s.store()
+	if rec := outsideCopy[decisionID]; rec != nil && rec.Action != nil {
+		if err := s.commitOutsideAction(ctx, rec, create, asks, outsideCopy); err != nil {
+			return err
+		}
+		s.accept.outside = outsideCopy
+		return nil
+	}
 	if st == nil {
 		if outsideCopy != nil {
 			s.accept.outside = outsideCopy
@@ -358,4 +370,37 @@ func acceptAskStale(a *acceptAsk, t Todo) bool {
 	}
 	return !a.AskedAt.IsZero() && (t.ReopenedAt != nil && a.AskedAt.Before(*t.ReopenedAt) ||
 		decideAsk(a) && t.Supervision.legacyOwnerPriorityReview() != nil)
+}
+
+func (s *Service) commitOutsideAction(ctx context.Context, rec *outsideDecision, create bool, asks map[string]*acceptAsk, outside map[string]*outsideDecision) error {
+	store, ok := s.store().(outsideActionStore)
+	if !ok {
+		return errOutsideStore
+	}
+	action := rec.Action
+	receipt := &action.Receipt
+	final := !rec.Ask.AcceptedAt.IsZero()
+	target := ""
+	if final {
+		receipt.FinishedAt = rec.Ask.AcceptedAt
+		answer := rec.Ask.OutsideAnswer
+		switch {
+		case !rec.Ask.WithdrawnAt.IsZero():
+			receipt.Status = "revoked"
+		case answer != nil && answer.AnsweredBy == assistantwire.OutsideAnswerOwner && answer.OptionID == "approve" && answer.Response == "" && answer.Text == "":
+			target = action.Target
+		default:
+			receipt.Status = "declined"
+		}
+	}
+	row, err := store.SaveOutsideAction(ctx, db.OutsideActionWrite{
+		ID: rec.ID, Caller: rec.Caller, Key: rec.Ref, Create: create, Target: target, Priority: action.Priority, Receipt: receipt,
+	}, asks, outside)
+	if err != nil {
+		return err
+	}
+	if row != nil {
+		s.setTodoRow(row.ID, *row, func(current *Todo) bool { return current.UpdatedAt.UnixMicro() <= row.UpdatedAt.UnixMicro() })
+	}
+	return nil
 }

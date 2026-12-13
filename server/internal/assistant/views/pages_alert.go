@@ -42,8 +42,22 @@ func pageAlertBody(question, readingWords, alertText string, l i18n.Lang) string
 //     trigger and 12-hour cooldown) and sends the page_alert push (card ledger kind 1, level P1) only when the
 //     owner's alert switch is on and the rule newly trips outside the cooldown window.
 func (c *Component) PageReadingWritten(ctx context.Context, p *db.AssistantPageRow) {
+	if pending, ok := ctx.Value(pendingPageReading{}).(**db.AssistantPageRow); ok {
+		*pending = p
+		return
+	}
+	if p != nil && p.Status == db.AssistantPageActive && p.ClearedRefresh == nil && p.RefreshAskedAt == nil {
+		c.pages.events.refresh.retireTerminal(p.ID, p.ContentAt)
+	}
+	c.pageReadingCommitted(ctx, p)
+}
+
+func (c *Component) pageReadingCommitted(ctx context.Context, p *db.AssistantPageRow) {
 	if p == nil || p.Status != db.AssistantPageActive {
 		return
+	}
+	if runID := c.pages.events.refresh.runForWrite(p.ClearedRefresh); runID != 0 {
+		c.completePageRefresh(ctx, p.ID, p.ContentAt, runID)
 	}
 	st, ok := c.PageStore()
 	if !ok {
@@ -57,10 +71,6 @@ func (c *Component) PageReadingWritten(ctx context.Context, p *db.AssistantPageR
 	evalAt := time.Now()
 	if len(rows) > 0 && !rows[0].At.IsZero() {
 		evalAt = rows[0].At
-	}
-	c.clearPageRefreshOnReading(ctx, p.ID, evalAt)
-	if _, _, err := st.ClearAssistantPageRefresh(ctx, p.ID, time.Now()); err != nil {
-		c.host.Logf("assistant pages: clear refresh for %s: %v", p.ID, err)
 	}
 	c.pageReadingChanged(p)
 	if len(p.Watch) == 0 || len(rows) == 0 {

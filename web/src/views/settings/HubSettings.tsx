@@ -80,6 +80,7 @@ function HubUpdates() {
   const [starting, setStarting] = useState(false);
   const [savingSource, setSavingSource] = useState(false);
   const [savingAuto, setSavingAuto] = useState(false);
+  const [savingHideNotice, setSavingHideNotice] = useState(false);
   const [confirmNow, setConfirmNow] = useState(false);
   const [compatConfirm, setCompatConfirm] = useState<{
     now: boolean;
@@ -357,6 +358,14 @@ function HubUpdates() {
       toast(t("settings-hubsettings.save_failed", { error: errorText(e) }), "error");
     } finally { setSavingAuto(false); }
   };
+  const setHideUpdateNotice = async (hide: boolean) => {
+    setSavingHideNotice(true);
+    try {
+      apply(await setHubUpdateSettings({ hide_update_notice: hide }));
+    } catch (e) {
+      toast(t("settings-hubsettings.save_failed", { error: errorText(e) }), "error");
+    } finally { setSavingHideNotice(false); }
+  };
   const setSource = async (nextSource: "release" | "beta" | "web-dev") => {
     const seq = ++checkSeq.current;
     setChecking(false);
@@ -439,7 +448,7 @@ function HubUpdates() {
   return (
     <>
       <SettingsChapter id="hub-updates" title={t("settings-toc.hub_updates")}>
-      {status.auto_notice && (
+      {status.auto_notice && !status.hide_update_notice && (
         <div className="mb-6 flex items-center gap-3 rounded-card bg-accent-tint px-4 py-2.5 text-[12.5px] text-accent-ink">
           <Icon name="info" size={14} className="shrink-0" />
           <span className="min-w-0 flex-1">{t("settings-hubsettings.auto_notice")}</span>
@@ -600,6 +609,18 @@ function HubUpdates() {
             onChange={(on) => void setAuto(on, true)} />
         </Row>
       </Group>}
+      {status.hide_update_notice !== undefined && (
+        <Group footer={t("settings-hubsettings.hide_update_notice_footer")} anchor="hub-hide-update-notice">
+          <Row label={t("settings-hubsettings.hide_update_notice")}>
+            <Switch
+              on={status.hide_update_notice}
+              disabled={savingHideNotice || savingSource}
+              onChange={(on) => void setHideUpdateNotice(on)}
+              label={t("settings-hubsettings.hide_update_notice")}
+            />
+          </Row>
+        </Group>
+      )}
       </SettingsChapter>
 
       {status.source === "web-dev" && status.development && (

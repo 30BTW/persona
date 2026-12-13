@@ -157,9 +157,9 @@ class HttpExtensionModelTest {
         }
         server.enqueue(MockResponse().setBody("{}"))
         api.uninstall("ext-a", keepData = false, cascade = true)
-        assertEquals("/api/v1/extensions/ext-a/-/?cascade=1", server.takeRequest().path)
+        assertEquals("/api/v1/extensions/ext-a/-/?keep_data=0&cascade=1", server.takeRequest().path)
         server.enqueue(MockResponse().setBody("{}"))
         api.uninstall("ext-a", keepData = false)
-        assertEquals("/api/v1/extensions/ext-a/-/", server.takeRequest().path)
+        assertEquals("/api/v1/extensions/ext-a/-/?keep_data=0", server.takeRequest().path)
     }
 }

@@ -3,12 +3,12 @@ package persona.feature.settings
 import persona.core.moduleapi.SecondaryAction
 import persona.core.moduleapi.SecondaryPlacementRegion
 
-internal data class SecondaryPlacementGroup(
+data class SecondaryPlacementGroup(
     val title: Int,
     val sections: List<Pair<SecondaryPlacementRegion, Int>>,
 )
 
-internal val secondaryPlacementGroups = listOf(
+val secondaryPlacementGroups = listOf(
     SecondaryPlacementGroup(R.string.settings_layout_page_inbox, listOf(
         SecondaryPlacementRegion.InboxList to R.string.settings_layout_area_inbox_list,
         SecondaryPlacementRegion.InboxDetail to R.string.settings_layout_area_inbox_detail,

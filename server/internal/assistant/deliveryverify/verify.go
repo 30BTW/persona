@@ -50,7 +50,6 @@ const (
 var (
 	commitContext = lazyre.New(`(?i)\b(?:commit|head|sha)\s*[:=]?\s*([0-9a-f]{7,40})\b`)
 	shortSHA      = lazyre.New(`(?i)^[0-9a-f]{7,40}$`)
-	prURLText     = lazyre.New(`https?://[^\s<>"']+`)
 	errNoNode     = errors.New("no task node is available")
 )
 
@@ -97,7 +96,7 @@ func Check(ctx context.Context, call NodeCall, hostFor PRHostFunc, primary strin
 }
 
 // CheckSources observes current and previous turn claims. Current closeouts are authoritative; previous turns are
-// used only when the current turn has no closeout. PR bindings are tried before free-form prose.
+// used only when the current turn has no closeout. Only task links and explicit PR artifacts identify delivery PRs.
 func CheckSources(ctx context.Context, call NodeCall, hostFor PRHostFunc, primary string, earlierPRs, current, previous []string,
 	agents []proto.Session, now time.Time) assistantwire.DeliveryVerification {
 	var none assistantwire.DeliveryVerification
@@ -149,21 +148,16 @@ func CheckSourcesPtr(ctx context.Context, call NodeCall, hostFor PRHostFunc, pri
 
 func extractClaims(primary string, earlierPRs, current, previous []string) claims {
 	var c claims
-	var textPRs []string
-	addPR := func(raw string, bound bool) {
+	addPR := func(raw string) {
 		raw = strings.TrimSpace(strings.TrimRight(raw, ".,;:!?)"))
 		if raw == "" {
 			return
 		}
 		canonical := canonicalPRURL(raw)
-		if canonical == "" || containsFold(c.prURLs, canonical) || containsFold(textPRs, canonical) || len(c.prURLs)+len(textPRs) >= maxPRs {
+		if canonical == "" || containsFold(c.prURLs, canonical) || len(c.prURLs) >= maxPRs {
 			return
 		}
-		if bound {
-			c.prURLs = append(c.prURLs, canonical)
-		} else {
-			textPRs = append(textPRs, canonical)
-		}
+		c.prURLs = append(c.prURLs, canonical)
 	}
 	addCommit := func(raw string) {
 		raw = strings.ToLower(strings.TrimSpace(raw))
@@ -188,11 +182,7 @@ func extractClaims(primary string, earlierPRs, current, previous []string) claim
 			for _, artifact := range artifacts {
 				switch artifact.Kind {
 				case proto.WorkArtifactPR:
-					before := len(c.prURLs)
-					addPR(artifact.Ref, true)
-					if c.claimPR == "" && len(c.prURLs) > before {
-						c.claimPR = c.prURLs[before]
-					}
+					addPR(artifact.Ref)
 				case proto.WorkArtifactCommit:
 					commitArtifacts++
 					for _, match := range commitContext.FindAllStringSubmatch(artifact.Ref, -1) {
@@ -223,24 +213,12 @@ func extractClaims(primary string, earlierPRs, current, previous []string) claim
 			}
 		}
 	}
-	addPR(primary, true)
+	addPR(primary)
 	for _, u := range earlierPRs {
-		addPR(u, true)
+		addPR(u)
 	}
-	for _, text := range current {
-		for _, raw := range prURLText.FindAllString(text, -1) {
-			addPR(raw, false)
-		}
-	}
-	for _, u := range textPRs {
-		if len(c.prURLs) >= maxPRs {
-			break
-		}
-		if !containsFold(c.prURLs, u) {
-			c.prURLs = append(c.prURLs, u)
-		}
-	}
-	if c.claimPR == "" && len(c.prURLs) > 0 {
+	if len(c.prURLs) > 0 {
+		// Explicit artifacts precede the task links, so the first PR owns the merge claim.
 		c.claimPR = c.prURLs[0]
 	}
 	return c

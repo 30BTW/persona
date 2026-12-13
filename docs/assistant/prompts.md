@@ -23,7 +23,9 @@ supported; a hint alone is not evidence that user-visible injected instructions 
 
 ### Supervision delivery evidence
 
-For review and done-report signals, the digest passes the current bot locale to
+For review and done-report signals, PR evidence comes from the task’s delivery links and explicit
+`artifact: pr` entries in the closeout. Citing a PR in a reply does not trigger a code-host lookup.
+The digest passes the current bot locale to
 `assistant/delivery_evidence.md` (#30554). The same block goes to Assistant and worker supervision.
 Localize the explanation from each check's reason when rendering the prompt. Keep the stored report in its
 original form for other readers. Empty language preserves the English text. Verifier summaries, diagnostics,

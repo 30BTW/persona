@@ -327,7 +327,8 @@ class HttpChatActions internal constructor(
         return request(url.encodedPath + "?" + url.encodedQuery, "GET", null).use {
             if (!it.isSuccessful) throw HubFailure.from(it)
             JsonCodec.decodeFromString<SessionsResponse>(it.body!!.string()).sessions
-                .firstOrNull { row -> row.sessionId == session.sessionId }?.copy(machineId = session.machineId)
+                .firstOrNull { row -> row.sessionId == session.sessionId &&
+                    (row.machineId.isEmpty() || row.machineId == session.machineId) }?.copy(machineId = session.machineId)
         }
     }
 

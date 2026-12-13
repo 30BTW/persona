@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/gitlabhost"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -230,11 +231,11 @@ func (s *Service) checkRepository(ctx context.Context, id repository.Identity) e
 	if s.repositoryCheck != nil {
 		return s.repositoryCheck(ctx, id)
 	}
-	cfg, err := s.readRepositoryConfig()
+	checker, err := gitlabhost.RepositoryChecker(s.repositoryConfig)
 	if err != nil {
 		return repositoryProblem("store")
 	}
-	return cfg.checker().Check(ctx, id)
+	return checker.Check(ctx, id)
 }
 
 func (s *Service) sameCatalogRepository(a, b repository.Identity) bool {

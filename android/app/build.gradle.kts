@@ -81,6 +81,9 @@ android {
     buildFeatures { buildConfig = true }
     testOptions { unitTests { isIncludeAndroidResources = true } }
     testOptions.unitTests.all { test ->
+        // The pairing and placement suites exercise the app's real hosts. Match Settings' bounded Robolectric workers.
+        test.maxHeapSize = "1536m"
+        test.forkEvery = 40
         // Robolectric under JDK 21 needs the same raw FileDescriptor access as the library modules.
         test.jvmArgs(
             "--add-opens=java.base/java.io=ALL-UNNAMED",

@@ -21,6 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -1416,6 +1417,26 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			_ = rh.reg.reconcileLive()
 			return
 		}
+		if n.peer != nil {
+			observedModes := runtimeextras.ObservedModes(params)
+			for _, s := range list {
+				id, to := s.SessionID, observedModes[s.SessionID]
+				requested := n.assistantModeOf(id)
+				if !slices.Contains(permissionModes, to) || !slices.Contains(permissionModes, requested) || requested == to ||
+					requested == "auto" && to == proto.ModeBypass && n.autoDegradedOf(id) || !n.runtimes.owns(h, id) {
+					continue
+				}
+				from, changed := h.observedModes.Changed(id, to)
+				if !changed {
+					continue
+				}
+				if !slices.Contains(permissionModes, from) {
+					from = requested
+				}
+				_ = n.peer.Notify(proto.EventModeObserved, proto.ModeObservedEvent{SessionID: wireids.SessionID(id),
+					From: from, To: to, Requested: requested, Reason: proto.ModeObservedReasonDrift})
+			}
+		}
 		for _, id := range rh.reg.reconcileLive() {
 			n.pushLive(id, nil)
 		}
@@ -1477,11 +1498,12 @@ func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 	p.Sessions = make([]extras, 0, rows)
 	if json.Unmarshal(params, &p) != nil {
 		unlisted, said := unlistedTranscripts(params)
-		return rowExtras{resumeArgvs(params), runtimeTranscripts(params), earlierTranscripts(params), runtimeCodexThreads(params), unlisted, said}
+		return rowExtras{resume: resumeArgvs(params), transcripts: runtimeTranscripts(params),
+			earlier: earlierTranscripts(params), threads: runtimeCodexThreads(params), unlisted: unlisted, unlistedSaid: said}
 	}
 	x := rowExtras{resume: map[string][]string{}, transcripts: map[string]string{}, unlisted: unlistedSet(p.Unlisted), unlistedSaid: p.Unlisted != nil}
 	for _, s := range p.Sessions {
-		if resumable(s.SessionID, s.ResumeArgv) {
+		if runtimeextras.Resumable(s.SessionID, s.ResumeArgv, runtimeIDRe.MatchString) {
 			x.resume[s.SessionID] = s.ResumeArgv
 		}
 		if namesTranscript(s.SessionID, s.Transcript) {
@@ -1503,41 +1525,8 @@ func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 	return x
 }
 
-// resumeArgvs reads the resume_argv of a runtime.sessions push: how the terminal engine resumes a session the runtime
-// lists offline (a pi that ran in herdr, pi.go).
 func resumeArgvs(params json.RawMessage) map[string][]string {
-	var p struct {
-		Sessions []struct {
-			SessionID  string   `json:"session_id"`
-			ResumeArgv []string `json:"resume_argv"`
-		} `json:"sessions"`
-	}
-	if json.Unmarshal(params, &p) != nil {
-		return nil
-	}
-	out := map[string][]string{}
-	for _, s := range p.Sessions {
-		if resumable(s.SessionID, s.ResumeArgv) {
-			out[s.SessionID] = s.ResumeArgv
-		}
-	}
-	return out
-}
-
-// resumable: argv is a resume_argv the node takes for session id. A command, then its arguments; bounded, no empty
-// words.
-func resumable(id string, argv []string) bool {
-	if len(argv) == 0 || len(argv) > 16 || !runtimeIDRe.MatchString(id) {
-		return false
-	}
-	size := 0
-	for _, w := range argv {
-		size += len(w)
-		if w == "" || strings.ContainsAny(w, "\x00\n\r") {
-			return false
-		}
-	}
-	return size <= 4096
+	return runtimeextras.ResumeArgvs(params, runtimeIDRe.MatchString)
 }
 
 // packageOffer is the update a runtime gets in its hello reply (docs/integrations/runtimes.md "Auto-update"): this node's package of

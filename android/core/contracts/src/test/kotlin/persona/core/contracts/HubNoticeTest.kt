@@ -140,6 +140,49 @@ class HubNoticeTest {
     }
 
     @Test
+    fun hideUpdateNoticeSuppressesRoutineNoticesButPreservesBlockingAndActiveAlerts() {
+        val newer = HubRelease(version = "1.1.0", build = 110, newer = true)
+        val base = HubUpdateStatus(
+            version = "1.0.0",
+            build = 100,
+            channel = "release",
+            canUpdate = true,
+            auto = false,
+            autoNotice = true,
+            hideUpdateNotice = true,
+            latest = newer,
+        )
+
+        // Routine notices are hidden: AutoOn, Available, NewImage, AutoPaused
+        assertNull(HubNotice.of(base))
+        assertNull(HubNotice.of(base.copy(autoNotice = false)))
+        assertNull(HubNotice.of(base.copy(channel = "docker", autoNotice = false)))
+        assertNull(
+            HubNotice.of(
+                base.copy(
+                    auto = true,
+                    autoNotice = false,
+                    upgrade = HubUpgradeStatus(
+                        epoch = HubUpgradeEpoch("11111111111111111111111111111111"),
+                        revision = 1,
+                        risk = HubUpgradeRisk.ClientCompatWarning,
+                        newlyIncompatibleCount = 1,
+                    ),
+                ),
+            ),
+        )
+
+        // Blocking compat alerts, active updates, and rollback notices still show
+        assertEquals(HubNotice.AppTooOld, HubNotice.of(base, HubCompat.AppTooOld))
+        assertEquals(HubNotice.HubTooOld, HubNotice.of(base, HubCompat.HubTooOld))
+        assertTrue(HubNotice.of(base.copy(state = "downloading")) is HubNotice.Updating)
+        assertEquals(
+            HubNotice.RolledBack("failed to boot", 110),
+            HubNotice.of(base.copy(state = "rolled_back", error = "failed to boot")),
+        )
+    }
+
+    @Test
     fun developmentWorkingStatesResolveToLocalizedCoreTextKeys() {
         val base = HubUpdateStatus(version = "1.50.0", build = 50, canUpdate = true)
         val expected = mapOf(

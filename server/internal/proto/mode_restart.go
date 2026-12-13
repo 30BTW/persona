@@ -1,5 +1,7 @@
 package proto
 
+import "github.com/nwverse/persona/server/internal/wireids"
+
 // ModeRestartEvent is a node's session.mode_restart event (#10297, docs/protocol/protocol.md「Session mode changes」):
 // what became of a queued restart into a permission mode (node/mode_restart.go). The manager keeps it with the
 // session's mode changes and passes it on to no one.
@@ -54,3 +56,21 @@ type ModeSetEvent struct {
 }
 
 const EventModeSet = "session.mode_set"
+
+// ModeObservedEvent is a node's report that a runtime's observed effective mode changed while it still differs from
+// the requested mode. The manager alone keeps it in session_mode_changes and passes it on to no one. From is the
+// previous observed mode, or the requested mode on the first observation; Requested is the mode the control plane
+// last asked for. This is an observation, not an acknowledgement that a request took effect.
+type ModeObservedEvent struct {
+	SessionID wireids.SessionID `json:"session_id"`
+	From      string            `json:"from,omitempty"`
+	To        string            `json:"to"`
+	Requested string            `json:"requested"`
+	Reason    string            `json:"reason,omitempty"`
+}
+
+// ModeObservedReasonDrift: the observed mode differs from the requested one.
+const ModeObservedReasonDrift = "mode_drift"
+
+// EventModeObserved is the node's event carrying a ModeObservedEvent.
+const EventModeObserved = "session.mode_observed"

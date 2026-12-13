@@ -480,4 +480,82 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     // Legacy pick without source falls back to "Model set <time>" without error.
     expect(q("switch-all-conversation-s-legacy")?.textContent).toContain("Model set ");
   });
+
+  // Audit A4: "Also replace balanced pools" (tiers_mode) sits under Agent presets, off by default, enabled only when
+  // Agent presets are checked in single-source mode, hidden in balanced-pool mode, and surfaced in the preview.
+  it("controls tiers_mode under Agent presets, hides it in balanced mode, and surfaces replacing balanced pools in preview", async () => {
+    const calls: { url: string; body?: unknown; method?: string; headers?: Headers }[] = [];
+    const presetChange = {
+      kind: "preset",
+      id: "economy",
+      name: "economy",
+      before: { provider: "launcher.codex", provider_name: "Codex", model: "codex-model", effort: "low" },
+      after: { provider: "launcher.claude", provider_name: "Claude Code", model: "claude-default", effort: "low" },
+    };
+    const baseResult = structuredClone(switchAll.ModelSwitchAllResult[0]) as {
+      changes: Record<string, unknown>[];
+      skipped: Record<string, unknown>[];
+    };
+    await render(catalog(true), calls, {
+      switchAll: (sent) => {
+        const req = sent as { dry_run: boolean; tiers_mode?: string };
+        const result = structuredClone(baseResult);
+        if (req.tiers_mode === "all") {
+          result.changes = [result.changes[0], presetChange];
+          result.skipped = result.skipped.filter((s) => s.code !== "balanced_kept");
+        } else {
+          result.changes = [result.changes[0]];
+        }
+        return json({ ...result, dry_run: req.dry_run, applied: !req.dry_run, undo_receipt: req.dry_run ? undefined : "receipt-tiers" });
+      },
+    });
+    await click("switch-all-open");
+    const sub = () => q<HTMLInputElement>("switch-all-replaceBalancedTiers");
+    // Off and disabled until Agent presets are checked.
+    expect(sub()?.checked).toBe(false);
+    expect(sub()?.disabled).toBe(true);
+
+    // Without include_tiers, tiers_mode is omitted.
+    await pick("switch-all-source", "launcher.claude");
+    await click("switch-all-preview");
+    expect((calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body as Record<string, unknown>).tiers_mode).toBeUndefined();
+
+    // Checking include_tiers enables the sub-option, still off by default -> tiers_mode: "keep_balanced".
+    await click("switch-all-includeTiers");
+    expect(sub()?.disabled).toBe(false);
+    expect(sub()?.checked).toBe(false);
+    await click("switch-all-preview");
+    const keepCall = calls.filter((c) => c.url.includes("/switch-all")).at(-1)!;
+    expect(keepCall.headers?.get(MANAGER_HEADER)).toBe("assistant");
+    expect(keepCall.body).toMatchObject({ include_tiers: true, tiers_mode: "keep_balanced", dry_run: true });
+    expect(q("switch-all-replace-balanced-notice")).toBeNull();
+
+    // Turning on "Also replace balanced pools" sends tiers_mode: "all" and shows the preview notice.
+    await click("switch-all-replaceBalancedTiers");
+    expect(sub()?.checked).toBe(true);
+    await click("switch-all-preview");
+    const allCall = calls.filter((c) => c.url.includes("/switch-all")).at(-1)!;
+    expect(allCall.headers?.get(MANAGER_HEADER)).toBe("assistant");
+    expect(allCall.body).toMatchObject({ include_tiers: true, tiers_mode: "all", dry_run: true });
+    expect(q("switch-all-replace-balanced-notice")?.textContent).toContain("Replacing balanced pools");
+    expect(q("switch-all-preview-list")?.textContent).toContain("economy");
+
+    // Switching to Balanced pool mode hides the sub-option and omits tiers_mode on preview.
+    await click("switch-all-mode-balanced");
+    expect(sub()).toBeNull();
+    await click("switch-all-balanced-source-launcher.claude");
+    await click("switch-all-balanced-source-launcher.channel");
+    await click("switch-all-preview");
+    const balCall = calls.filter((c) => c.url.includes("/switch-all")).at(-1)!;
+    expect(balCall.headers?.get(MANAGER_HEADER)).toBe("assistant");
+    expect((balCall.body as Record<string, unknown>).tiers_mode).toBeUndefined();
+    expect(q("switch-all-replace-balanced-notice")).toBeNull();
+
+    // Switching back to Single source restores the sub-option; unchecking Agent presets clears and disables it.
+    await click("switch-all-mode-single");
+    expect(sub()?.checked).toBe(true);
+    await click("switch-all-includeTiers");
+    expect(sub()?.checked).toBe(false);
+    expect(sub()?.disabled).toBe(true);
+  });
 });

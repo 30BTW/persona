@@ -416,7 +416,8 @@ func (n *Node) isManagedRuntimeLauncher(name string) bool {
 	if m, ok := n.managedLauncher(name); ok && m.AgentType() == "agy" {
 		return true
 	}
-	if n.autoCompanions && !shellLauncherNames()[name] && (name == agyRuntimeID || name == opencodeRuntimeID) {
+	if n.autoCompanions && !shellLauncherNames()[name] &&
+		(name == agyRuntimeID || name == opencodeRuntimeID || name == kiroRuntimeID) {
 		return true
 	}
 	if n.autoCompanionsOn() && hasDiscoveredAgyWrapperEnv(name) {
@@ -425,13 +426,13 @@ func (n *Node) isManagedRuntimeLauncher(name string) bool {
 	return false
 }
 
-// pendingAutoCompanionRuntime is the built-in companion (agy, opencode) whose own id prefixes id ("agy-…") when this
-// node supervises the built-in companions; it does not say whether that companion is connected now.
+// pendingAutoCompanionRuntime is the built-in companion (agy, opencode, kiro) whose own id prefixes id ("agy-…") when
+// this node supervises the built-in companions; it does not say whether that companion is connected now.
 func (n *Node) pendingAutoCompanionRuntime(id string) (string, bool) {
 	if !n.autoCompanionsOn() || !runtimeSessionID(id) {
 		return "", false
 	}
-	for _, rtID := range []string{agyRuntimeID, opencodeRuntimeID} {
+	for _, rtID := range []string{agyRuntimeID, opencodeRuntimeID, kiroRuntimeID} {
 		if strings.HasPrefix(id, rtID+"-") {
 			return rtID, true
 		}

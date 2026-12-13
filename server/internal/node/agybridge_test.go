@@ -268,8 +268,7 @@ func TestAgyBridgeSupervisesAndYieldsToExternalRuntime(t *testing.T) {
 		return "/opt/agent/bin/agy"
 	}
 	agyBridgeCommand = func(ctx context.Context, rh *RuntimeHost, agyBin, instance string) (*exec.Cmd, error) {
-		script := fmt.Sprintf("echo %s >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", agyBin, marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, agyBin), nil
 	}
 
 	n, hub := runtimeNode(t)
@@ -291,7 +290,7 @@ func TestAgyBridgeSupervisesAndYieldsToExternalRuntime(t *testing.T) {
 
 	// Once the external runtime leaves, the built-in supervisor starts companion.mjs and stops cleanly.
 	_ = ext.conn.Close()
-	waitFor(t, "built-in agy companion started", func() bool { return len(starts(marks)) == 1 })
+	waitFor(t, "built-in agy companion supervised", func() bool { return len(starts(marks)) == 1 && agySupervised(n.runtimeHost) })
 	if got := starts(marks); got[0] != "/opt/agent/bin/agy" {
 		t.Fatalf("unexpected agy binary: %v", got)
 	}
@@ -327,8 +326,7 @@ func testAgyBridgeHandoff(t *testing.T, expires bool) {
 	instances := make(chan string, 4)
 	agyBridgeCommand = func(ctx context.Context, rh *RuntimeHost, agyBin, instance string) (*exec.Cmd, error) {
 		instances <- instance
-		script := fmt.Sprintf("echo %s >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", agyBin, marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, agyBin), nil
 	}
 
 	n, hub := runtimeNode(t)
@@ -420,7 +418,7 @@ func testAgyBridgeHandoff(t *testing.T, expires bool) {
 
 	// Once the external runtime disconnects, the built-in supervisor resumes.
 	_ = external.Close()
-	waitFor(t, "built-in agy companion resumed after external disconnect", func() bool { return len(starts(marks)) == 3 })
+	waitFor(t, "built-in agy companion resumed after external disconnect", func() bool { return len(starts(marks)) == 3 && agySupervised(n.runtimeHost) })
 	n.runtimeHost.setAgyBridge(false)
 	if got := starts(marks); len(got) != 4 || got[3] != "stopped" {
 		t.Fatalf("resumed companion was not stopped cleanly: %v", got)
@@ -450,6 +448,14 @@ func holdAgyCall(t *testing.T, ctx context.Context, builtin *fakeRuntime, handle
 		t.Fatal("builtin did not receive the pending call")
 	}
 	return reply, done
+}
+
+// agySupervised: the bridge has launched its companion and supervises it, so a stop now sends it a TERM. Its start
+// mark comes earlier, mid-launch; a stop then abandons the launch, and the runner kills the companion outright.
+func agySupervised(rh *RuntimeHost) bool {
+	rh.agy.mu.Lock()
+	defer rh.agy.mu.Unlock()
+	return rh.agy.pid > 0
 }
 
 func TestAgyBridgeCancelsHandoffWhenExternalDisconnects(t *testing.T) {
@@ -651,8 +657,7 @@ func TestAgyCatalogChangesNeverRestartRunningCompanion(t *testing.T) {
 				t.Errorf("companion started with channel secret in control-plane env: %s", kv)
 			}
 		}
-		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, "start"), nil
 	}
 
 	n, hub := runtimeNode(t)
@@ -833,8 +838,7 @@ func TestAgyBridgeRestartWaitsForAWorkingSession(t *testing.T) {
 	agyBridgeProbeEvery = 10 * time.Millisecond
 	findAgyExecutable = func() string { return bin }
 	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, "start"), nil
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1029,8 +1033,7 @@ func TestAgyBridgeRestartWaitsForFiniteBackgroundWork(t *testing.T) {
 		return bin
 	}
 	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, "start"), nil
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1599,8 +1602,7 @@ func TestAgyBridgeLiveBinaryCutoverWhileBusy(t *testing.T) {
 	agyBridgeProbeEvery = 10 * time.Millisecond
 	findAgyExecutable = func() string { return bin }
 	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, "start"), nil
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1688,8 +1690,7 @@ func TestAgyBridgeLiveBinaryCutoverUpdatesPathAndHandoverState(t *testing.T) {
 	currentBin.Store(binV1)
 	findAgyExecutable = func() string { return currentBin.Load().(string) }
 	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, "start"), nil
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1799,8 +1800,7 @@ func TestAgyBridgeDrainLimitRestartsLegacyCompanion(t *testing.T) {
 	agyBridgeDrainMax = 150 * time.Millisecond
 	findAgyExecutable = func() string { return bin }
 	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, "start"), nil
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

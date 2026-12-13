@@ -90,7 +90,7 @@ func TestOwnerBuiltinFiveItemsAdvanceCatalogAndSwitchRollback(t *testing.T) {
 	if got := limitFallbacksOf(s.settings(ctx)); !reflect.DeepEqual(got, []string{"gw"}) {
 		t.Fatalf("ordinary setting in the batch = %v", got)
 	}
-	stored, _, err := book.batch(ctx, batch.ID)
+	stored, _, err := book.Batch(ctx, batch.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestOwnerBuiltinExternalCatalogWriteStopsAtMiddleItem(t *testing.T) {
 	if result := callOwnerBuiltin(t, s, batch.Items[2]); !result.IsError || !strings.Contains(result.Content[0].Text, "stopped") {
 		t.Fatalf("stopped later item bypassed the batch failure: %+v", result)
 	}
-	stored, _, err := book.batch(context.Background(), batch.ID)
+	stored, _, err := book.Batch(context.Background(), batch.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestOwnerBuiltinValidationFailureAfterGrantStopsBatch(t *testing.T) {
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "item 1/2") || !strings.Contains(result.Content[0].Text, "Items not executed: [2]") {
 		t.Fatalf("pre-apply validation failure did not record the stopping point: %+v", result)
 	}
-	stored, _, err := book.batch(context.Background(), batch.ID)
+	stored, _, err := book.Batch(context.Background(), batch.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestOwnerBuiltinCommittedSaveWithReadbackConflictIsCompleted(t *testing.T) 
 	if performance.Purposes["agent.new"].Model != "batch-one" || performance.Description != "external-after-save" {
 		t.Fatalf("committed value or external read-back edit was lost: %+v", performance)
 	}
-	stored, _, err := book.batch(context.Background(), batch.ID)
+	stored, _, err := book.Batch(context.Background(), batch.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -247,4 +247,66 @@ class ModelSwitchAllModelTest {
         m.undo()
         assertEquals(listOf(ModelOverrideUndoReceipt("receipt-1")), hub.restored)
     }
+
+    // Audit A4: tiers_mode sub-option defaults off, requires include_tiers in single-source mode, omits in balanced
+    // mode, and flags the preview when balanced pools will be replaced.
+    @Test fun tiersModeSubOptionRequiresIncludeTiersAndSurfacesReplaceBalancedPreview() = runTest {
+        val hub = SwitchAllFakeHub().apply {
+            switchAnswer = { req ->
+                val base = switchResult(req.dryRun)
+                val changes = if (req.tiersMode == ModelSwitchTiersMode.All) {
+                    base.changes + ModelSwitchChange(
+                        ModelSwitchTargetKind.Preset, "economy", "economy",
+                        ModelSwitchBinding("launcher.codex", "Codex", "codex-model", "low"),
+                        ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "low"),
+                    )
+                } else {
+                    base.changes
+                }
+                persona.core.contracts.api.ModelSwitchAllOutcome.Done(base.copy(changes = changes))
+            }
+        }
+        val m = model(hub)
+        m.loadSources()
+        m.pickSource("launcher.claude")
+
+        // Cannot turn on replaceBalancedTiers while includeTiers is off; request omits tiersMode.
+        assertFalse(m.state.value.choice.replaceBalancedTiers)
+        m.setReplaceBalancedTiers(true)
+        assertFalse(m.state.value.choice.replaceBalancedTiers)
+        m.preview()
+        assertNull(hub.requests.last().tiersMode)
+        assertFalse(m.state.value.showsReplaceBalancedPreview)
+
+        // Enabling includeTiers keeps replaceBalancedTiers off by default -> KeepBalanced.
+        m.setIncludeTiers(true)
+        assertFalse(m.state.value.choice.replaceBalancedTiers)
+        m.preview()
+        assertEquals(true, hub.requests.last().includeTiers)
+        assertEquals(ModelSwitchTiersMode.KeepBalanced, hub.requests.last().tiersMode)
+        assertFalse(m.state.value.showsReplaceBalancedPreview)
+
+        // Enabling replaceBalancedTiers sends All and sets showsReplaceBalancedPreview when preset changes return.
+        m.setReplaceBalancedTiers(true)
+        assertTrue(m.state.value.choice.replaceBalancedTiers)
+        m.preview()
+        assertEquals(ModelSwitchTiersMode.All, hub.requests.last().tiersMode)
+        assertTrue(m.state.value.showsReplaceBalancedPreview)
+
+        // Switching to balanced mode drops the preview and omits tiersMode on request.
+        m.pickMode(ModelSwitchAllMode.Balanced)
+        assertFalse(m.state.value.showsReplaceBalancedPreview)
+        m.toggleBalancedSource("launcher.claude")
+        m.toggleBalancedSource("launcher.codex")
+        m.preview()
+        assertNull(hub.requests.last().tiersMode)
+        assertFalse(m.state.value.showsReplaceBalancedPreview)
+
+        // Switching back to single mode keeps the choice; turning includeTiers off clears replaceBalancedTiers.
+        m.pickMode(ModelSwitchAllMode.Single)
+        assertTrue(m.state.value.choice.replaceBalancedTiers)
+        m.setIncludeTiers(false)
+        assertFalse(m.state.value.choice.includeTiers)
+        assertFalse(m.state.value.choice.replaceBalancedTiers)
+    }
 }

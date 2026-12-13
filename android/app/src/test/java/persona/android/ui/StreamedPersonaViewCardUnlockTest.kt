@@ -6,6 +6,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,6 +24,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.core.contracts.api.ConnectionState
@@ -66,7 +70,8 @@ import persona.feature.settings.PersonaViewBlocks
 @RunWith(AndroidJUnit4::class)
 @Config(application = Application::class, sdk = [35], qualifiers = "en-w400dp-h900dp-xhdpi")
 class StreamedPersonaViewCardUnlockTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val host = RuleChain.outerRule(ComponentActivityHostRule()).around(rule)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
@@ -180,7 +185,8 @@ class StreamedPersonaViewCardUnlockTest {
         }
 
         // While streaming and unaliased, the card renders locked (no clickable action).
-        rule.waitForIdle()
+        // Transcript preparation can finish after Compose first becomes idle.
+        rule.waitUntil(5_000) { rule.onNodeWithText("Ship release").isDisplayed() }
         rule.onNodeWithText("Ship release").assertIsDisplayed().assertHasNoClickAction()
 
         // Transcript settles: item.id remains the stable display draftId, while canonicalItemIds exposes the segment ID.
@@ -193,7 +199,7 @@ class StreamedPersonaViewCardUnlockTest {
                 canonicalItemIds = mapOf(draftId to canonicalId),
             )
         }
-        rule.waitForIdle()
+        rule.waitUntil(5_000) { rule.onNode(hasText("Ship release") and hasClickAction()).isDisplayed() }
 
         // The real AssistantViewCard unlocks automatically and submits using `<canonicalId>/0`.
         rule.onNodeWithText("Ship release").assertIsDisplayed().assertHasClickAction().performClick()

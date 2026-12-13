@@ -315,10 +315,10 @@ func TestWatchManualRefreshLifecycleRateLimitAndTiming(t *testing.T) {
 	hub.fakeHub.mu.Lock()
 	hub.fakeHub.items = []proto.Item{{ID: "item-0", Kind: "assistant", Text: "initial"}}
 	hub.fakeHub.mu.Unlock()
-	if _, _, err := database.BindAssistantPageRoutine(ctx, p.ID, "rt_refresh", now); err != nil {
-		t.Fatal(err)
-	}
-
+	_, _, err := database.BindAssistantPageRoutine(ctx, p.ID, "rt_refresh", now)
+	mustDo(t, err)
+	_, err = database.GrantAssistantPageData(ctx, db.AssistantPageGrantRow{PageID: p.ID, GranteeKind: db.AssistantPageGrantRoutine, GranteeRef: "rt_refresh", CreatedAt: now})
+	mustDo(t, err)
 	// 1. Refresh now -> immediate "Checking now…" in response + DB RefreshAskedAt set; second tap -> "Already checking".
 	res := mustPage(t, s, p.ID, wire.UIRequest{Action: "persona.refresh"})
 	if res.Toast != "Checking now…" || pageItem(res.View, "persona.status").Text != "Checking now…" {

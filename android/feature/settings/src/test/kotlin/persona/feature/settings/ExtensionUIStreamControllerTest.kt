@@ -37,6 +37,7 @@ class ExtensionUIStreamControllerTest {
         val open = connection.sent.single().getValue("request").jsonObject
         assertEquals(JsonPrimitive(""),open["state"])
         assertEquals(JsonPrimitive(15), open.getValue("context").jsonObject["ui_version"])
+        assertNull(open.getValue("context").jsonObject["conversation_presentations"])
         assertEquals(JsonPrimitive("manager-a"),connection.sent.single()["manager"])
         connection.frame("""{"type":"extension_ui_stream","kind":"snapshot","manager":"manager-a","request_id":${open.getValue("request_id")},"snapshot":$snapshot}""")
         runCurrent()
@@ -53,6 +54,112 @@ class ExtensionUIStreamControllerTest {
         assertEquals("Saved",effects.single().result.toast)
         assertEquals(0,session.state.value.pendingEvents)
         connection.frame(receipt(event));runCurrent();assertEquals(1,effects.size)
+        controller.close()
+    }
+
+    @Test fun conversationsRequireTheMatchingLivePageOnStreamOpen() = runTest {
+        val host = RecordingConversationHost()
+        val origin = ExtensionConversationOrigin("owner", "manager-a", "example", "home")
+        for (wrong in listOf(origin.copy(account = "other"), origin.copy(manager = "other"),
+            origin.copy(extension = "other"), origin.copy(ui = "other"), origin)) {
+            val connection = Connection()
+            val controller = ExtensionUIStreamController(ExtensionStreamBinding(connection, "owner", "group", "manager-a"),
+                "example", "home", dispatcher = StandardTestDispatcher(testScheduler))
+            host.enabled = wrong != origin
+            controller.conversations = host.page(wrong)
+            runCurrent()
+            controller.adapter.session.visibility(true, true)
+            val open = connection.sent.single().getValue("request").jsonObject
+            assertNull(open.getValue("context").jsonObject["conversation_presentations"])
+            controller.close()
+        }
+    }
+
+    @Test fun aLateHostReplacesTheOpenContextOnlyWhenCapabilitiesChange() = runTest {
+        val connection = Connection()
+        val controller = controller(connection)
+        open(controller, connection)
+        controller.updateConversationAccess()
+        assertEquals(1, connection.sent.size)
+        val host = RecordingConversationHost()
+        controller.conversations = host.page()
+        controller.updateConversationAccess()
+        runCurrent()
+        val requests = connection.sent.map { it.getValue("request").jsonObject }
+        assertEquals(listOf("open", "close", "open"), requests.map { it.getValue("request").jsonPrimitive.content })
+        assertEquals(JsonPrimitive("session-a"), requests[1]["session"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("sheet"))), requests.last().getValue("context").jsonObject["conversation_presentations"])
+        open(controller, connection, snapshot.replace("session-a", "session-b"))
+        controller.updateConversationAccess()
+        assertEquals(3, connection.sent.size)
+        controller.conversations = null
+        controller.updateConversationAccess()
+        assertEquals(5, connection.sent.size)
+        val context = connection.sent.last().getValue("request").jsonObject.getValue("context").jsonObject
+        assertNull(context["conversation_presentations"])
+        controller.close()
+    }
+
+    @Test fun aForbiddenStreamActionRevokesTheLiveVisit() = runTest {
+        val connection = Connection()
+        val controller = controller(connection)
+        val host = RecordingConversationHost()
+        val page = host.page()
+        controller.conversations = page
+        open(controller, connection)
+        val intent = ExtensionConversationIntent(ExtensionConversationScopeID("item"), ExtensionWorkspaceObjectRef("obj_abcd"))
+        assertTrue(page.present(page.request(), intent))
+        controller.adapter.session.event("button", "callback", "press", JsonObject(emptyMap()))
+        val event = connection.sent.last().getValue("request").jsonObject
+        connection.frame("""{"type":"extension_ui_stream","kind":"error","manager":"manager-a","request_id":${event.getValue("request_id")},"error":{"code":"forbidden","message":"Denied"}}""")
+        runCurrent()
+        assertFalse(host.visits.single().isCurrent())
+        assertNull(page.request())
+        controller.close()
+    }
+
+    @Test fun aConversationUsesTheExistingReceiptFenceAndCannotReplayAcrossVisits() = runTest {
+        val host = RecordingConversationHost()
+        val page = host.page()
+        val connection = Connection()
+        val controller = ExtensionUIStreamController(ExtensionStreamBinding(connection, "owner", "group", "manager-a"),
+            "example", "home", dispatcher = StandardTestDispatcher(testScheduler))
+        controller.conversations = page
+        val session = controller.adapter.session
+        runCurrent()
+        session.visibility(true, true)
+        val open = connection.sent.single().getValue("request").jsonObject
+        assertEquals(JsonArray(listOf(JsonPrimitive("sheet"))), open.getValue("context").jsonObject["conversation_presentations"])
+        connection.frame("""{"type":"extension_ui_stream","kind":"snapshot","manager":"manager-a","request_id":${open.getValue("request_id")},"snapshot":$snapshot}""")
+        runCurrent()
+        val result = """{"conversation":{"scope":"item","object_ref":"obj_cafe"}}"""
+        suspend fun press(): String {
+            session.event("button", "callback", "press", JsonObject(emptyMap()))
+            val event = connection.sent.last().getValue("request").jsonObject
+            assertNull(ServerEvent.decode(receipt(event, """{"conversation":{"scope":"item","object_ref":"obj_cafe"},"pop":false}""")))
+            return receipt(event, result)
+        }
+        val first = press()
+        connection.frame(first)
+        connection.frame(first.replace("obj_cafe", "obj_fade"))
+        runCurrent()
+        assertTrue(host.visits.isEmpty())
+        connection.frame("""{"type":"extension_ui_stream","kind":"delta","manager":"manager-a","delta":{"protocol":1,"session":"session-a","epoch":"epoch-a","base_version":1,"version":2,"operations":[]}}""")
+        runCurrent()
+        val visit = host.visits.single()
+        assertEquals("obj_cafe", visit.intent.objectRef.raw)
+        visit.dismiss()
+        connection.frame(first)
+        runCurrent()
+        assertEquals(1, host.visits.size)
+        val late = press().replace("\"version\":2", "\"version\":3")
+        page.show(false)
+        page.show(true)
+        connection.frame(late)
+        connection.frame("""{"type":"extension_ui_stream","kind":"delta","manager":"manager-a","delta":{"protocol":1,"session":"session-a","epoch":"epoch-a","base_version":2,"version":3,"operations":[]}}""")
+        runCurrent()
+        assertEquals(1, host.visits.size)
+        assertEquals(0, session.state.value.pendingEvents)
         controller.close()
     }
 

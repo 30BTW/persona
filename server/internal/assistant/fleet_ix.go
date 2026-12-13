@@ -2448,7 +2448,7 @@ func (s *Service) askHub(ctx context.Context, ix proto.Interaction) (proto.Resol
 	}
 	if ix.Kind == proto.IxPermission && !ix.OwnerProposal && len(ix.ToolInput) > 0 {
 		if book, ok := newOwnerActionBook(s.store()); ok {
-			granted, err := book.consume(ctx, ix.MachineID, ix.SessionID, ix.ToolName, ix.ToolInput)
+			granted, err := book.Consume(ctx, ix.MachineID, ix.SessionID, ix.ToolName, ix.ToolInput)
 			if err != nil {
 				return proto.Resolution{}, err
 			}
@@ -2840,7 +2840,7 @@ func (s *Service) restoreStoredInteractions(ctx context.Context, st staleInterac
 	// cards. Cancel only their nonpersistent durable counterparts left by the
 	// crashed caller; persistent proposals and recorded grants stay untouched.
 	if book, supported := newOwnerActionBook(s.store()); supported {
-		if err := book.cancelNonpersistentPending(ctx); err != nil {
+		if err := book.CancelNonpersistentPending(ctx); err != nil {
 			s.logf("reconcile owner-action proposals after restart: %v", err)
 		}
 	}

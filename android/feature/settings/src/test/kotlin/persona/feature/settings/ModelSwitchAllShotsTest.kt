@@ -223,6 +223,72 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
         capture("balanced-conversations")
     }
 
+    /** Audit A4: "Also replace balanced pools" sub-option under Agent presets, disabled until checked, hidden in balanced mode, and shown in preview. */
+    @Test fun replaceBalancedPoolsSubOptionAndPreview() {
+        var dark by mutableStateOf(false)
+        val hub = SwitchAllFakeHub().apply {
+            switchAnswer = { request ->
+                val base = switchResult(request.dryRun)
+                val changes = if (request.tiersMode == persona.core.contracts.generated.ModelSwitchTiersMode.All) {
+                    base.changes + persona.core.contracts.generated.ModelSwitchChange(
+                        persona.core.contracts.generated.ModelSwitchTargetKind.Preset,
+                        "economy", "economy",
+                        persona.core.contracts.generated.ModelSwitchBinding("launcher.codex", "Codex", "codex-model", "low"),
+                        persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "low"),
+                    )
+                } else {
+                    base.changes
+                }
+                persona.core.contracts.api.ModelSwitchAllOutcome.Done(base.copy(changes = changes))
+            }
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                Box(Modifier.testTag("shot").fillMaxSize().background(PersonaTheme.palette.background)) { ModelSwitchAllPage(model) {} }
+            }
+        }
+        fun capture(part: String) {
+            for (night in listOf(false, true)) {
+                dark = night
+                Snapshot.sendApplyNotifications(); rule.waitForIdle()
+                val bitmap = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
+                File(out(), "android-switch-all-$part-$lang-${if (night) "dark" else "light"}.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+            dark = false
+            Snapshot.sendApplyNotifications(); rule.waitForIdle()
+        }
+        fun scrollTo(key: String) { rule.onNode(hasScrollToKeyAction()).performScrollToKey(key); rule.waitForIdle() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-source-launcher.claude").performClick()
+        rule.waitForIdle()
+        scrollTo("option-replace-balanced")
+        rule.onNodeWithTag("switch-all-replace-balanced-tiers").assertIsNotEnabled()
+        rule.onNodeWithTag("switch-all-option-1").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-replace-balanced-tiers").assertIsEnabled()
+        rule.onNodeWithTag("switch-all-replace-balanced-tiers").performClick()
+        rule.waitForIdle()
+        capture("tiers-mode-options")
+        scrollTo("actions")
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollTo("replace-balanced-notice")
+        rule.onNodeWithTag("switch-all-replace-balanced-notice").assertExists()
+        scrollTo("change-preset-economy")
+        rule.onNodeWithTag("switch-all-change-economy").assertExists()
+        capture("tiers-mode-preview")
+        // Balanced mode hides the sub-option.
+        scrollTo("mode")
+        rule.onNodeWithText(balancedModeLabel()).performClick()
+        rule.waitForIdle()
+        scrollTo("option-tiers")
+        rule.onNodeWithTag("switch-all-replace-balanced-tiers").assertDoesNotExist()
+    }
+
     private fun balancedModeLabel() = when (lang) { "ja" -> "バランス使用"; "zh" -> "平衡使用"; else -> "Balanced pool" } // i18n-ignore: the shown label
 
     private fun appSourceLabel() = when (lang) { "ja" -> "会話で選択"; "zh" -> "在对话里选的"; else -> "Chosen in the conversation" } // i18n-ignore: the shown label

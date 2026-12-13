@@ -13579,6 +13579,14 @@
     {
       "name": "agent_family_owner",
       "value": "{kind} · 来自「{parent}」"
+    },
+    {
+      "name": "admin_hide_update_notice",
+      "value": "隐藏服务器更新提示"
+    },
+    {
+      "name": "admin_hub_hide_notice_policy_note",
+      "value": "在各端隐藏常规的 Persona 服务器更新提示横幅。兼容性警告、进行中的更新和回滚提示仍会显示。"
     }
   ]
 }

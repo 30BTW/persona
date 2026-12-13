@@ -78,6 +78,4 @@ dependencies {
     implementation(project(":core:moduleapi"))
     // #13402: the Settings › Notifications Extension alerts load syncs the per-category notification channels (T16).
     implementation(project(":platform:notify"))
-    // The link card for the welcome page's public guide (PairingScreen.kt); feature:chat does not depend on this module.
-    implementation(project(":feature:chat"))
 }

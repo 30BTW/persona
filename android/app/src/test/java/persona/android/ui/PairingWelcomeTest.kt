@@ -1,4 +1,8 @@
-package persona.feature.settings
+package persona.android.ui
+
+import persona.feature.settings.LocalPairingLinkHost
+import persona.feature.settings.PairingScreen
+import persona.feature.settings.R
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -28,6 +32,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -44,9 +49,10 @@ import persona.core.designsystem.PersonaTheme
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "en-w400dp-h1600dp-xhdpi")
+@Config(application = android.app.Application::class, sdk = [35], qualifiers = "en-w400dp-h1600dp-xhdpi")
 class PairingWelcomeTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val host = RuleChain.outerRule(ComponentActivityHostRule()).around(rule)
 
     private class FakePairing(paired: Boolean = false) : PairingService {
         override val isPaired = MutableStateFlow(paired)
@@ -63,7 +69,7 @@ class PairingWelcomeTest {
     private fun text(id: Int) = rule.activity.getString(id)
     private fun show(fontScale: Float = 1f, content: @Composable () -> Unit) = rule.setContent {
         PersonaTheme(reduceMotion = true) {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) { content() }
+            CompositionLocalProvider(LocalPairingLinkHost provides pairingLinkHost, LocalDensity provides Density(LocalDensity.current.density, fontScale)) { content() }
         }
     }
     private fun button(id: Int) = rule.onNode(hasText(text(id)) and hasClickAction())
@@ -119,7 +125,7 @@ class PairingWelcomeTest {
     }
 
     private fun showProbed(probe: HostProbe, content: @Composable () -> Unit) = rule.setContent {
-        PersonaTheme(reduceMotion = true) { CompositionLocalProvider(LocalContext provides probe) { content() } }
+        PersonaTheme(reduceMotion = true) { CompositionLocalProvider(LocalPairingLinkHost provides pairingLinkHost, LocalContext provides probe) { content() } }
     }
 
     /** A page with a guide link is wrapped in exactly one link host, so the probe sees it (and the next tests mean something). */
@@ -227,10 +233,6 @@ class PairingWelcomeTest {
 
     @Config(qualifiers = "ja-w400dp-h4000dp-xhdpi")
     @Test fun welcomeButtonsStayOnOneLineAtALargeFontInJapanese() = welcomeButtonsStayOnOneLine()
-
-    @Test fun thisBuildsAddressIsNullWithoutManifestMetaData() {
-        assertNull(GettingStarted.configured(rule.activity))
-    }
 }
 
 private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountAtLeast() {

@@ -96,6 +96,7 @@ type updateSettings struct {
 	AutoUpdateNodes            *bool          `json:"auto_update_nodes,omitempty"` // nil: use the startup configuration
 	Auto                       *bool          `json:"auto,omitempty"`              // nil: on (the default)
 	AutoNoticeSeen             bool           `json:"auto_notice_seen"`
+	HideUpdateNotice           bool           `json:"hide_update_notice,omitempty"`
 	Bad                        []int64        `json:"bad,omitempty"` // builds that went back: not installed automatically again
 	History                    []updateRecord `json:"history,omitempty"`
 }
@@ -935,28 +936,29 @@ func (u *updater) setLocked(state, progress, errText string) {
 
 // updateView is GET /api/v1/hub/update.
 type updateView struct {
-	CanCancel       bool                      `json:"can_cancel"`
-	Cancelling      bool                      `json:"cancelling"`
-	SupportsPreview bool                      `json:"supports_preview"`
-	Source          string                    `json:"source"`
-	Development     *developmentView          `json:"development,omitempty"`
-	Backup          *update.DevelopmentBackup `json:"backup,omitempty"`
-	Version         string                    `json:"version"`
-	Build           int64                     `json:"build"`
-	Channel         string                    `json:"channel"`
-	CanUpdate       bool                      `json:"can_update"`
-	Why             string                    `json:"why_not,omitempty"`
-	Latest          *latestView               `json:"latest,omitempty"`
-	State           string                    `json:"state"`
-	Progress        string                    `json:"progress,omitempty"`
-	Busy            []busyItem                `json:"busy"`
-	Error           string                    `json:"error,omitempty"`
-	Auto            bool                      `json:"auto"`
-	AutoUpdateNodes bool                      `json:"auto_update_nodes"`
-	AutoNotice      bool                      `json:"auto_notice"`
-	LastCheck       *time.Time                `json:"last_check,omitempty"`
-	Confirmed       bool                      `json:"confirmed"`
-	Image           *imageView                `json:"image,omitempty"` // a Docker hub's image
+	CanCancel        bool                      `json:"can_cancel"`
+	Cancelling       bool                      `json:"cancelling"`
+	SupportsPreview  bool                      `json:"supports_preview"`
+	Source           string                    `json:"source"`
+	Development      *developmentView          `json:"development,omitempty"`
+	Backup           *update.DevelopmentBackup `json:"backup,omitempty"`
+	Version          string                    `json:"version"`
+	Build            int64                     `json:"build"`
+	Channel          string                    `json:"channel"`
+	CanUpdate        bool                      `json:"can_update"`
+	Why              string                    `json:"why_not,omitempty"`
+	Latest           *latestView               `json:"latest,omitempty"`
+	State            string                    `json:"state"`
+	Progress         string                    `json:"progress,omitempty"`
+	Busy             []busyItem                `json:"busy"`
+	Error            string                    `json:"error,omitempty"`
+	Auto             bool                      `json:"auto"`
+	AutoUpdateNodes  bool                      `json:"auto_update_nodes"`
+	AutoNotice       bool                      `json:"auto_notice"`
+	HideUpdateNotice bool                      `json:"hide_update_notice"`
+	LastCheck        *time.Time                `json:"last_check,omitempty"`
+	Confirmed        bool                      `json:"confirmed"`
+	Image            *imageView                `json:"image,omitempty"` // a Docker hub's image
 
 	DevelopmentProgress *update.DevelopmentProgress `json:"development_progress,omitempty"`
 	Upgrade             *proto.HubUpgradeStatus     `json:"upgrade,omitempty"`
@@ -1006,7 +1008,7 @@ func (u *updater) viewIn(l i18n.Lang) updateView {
 	v := updateView{SupportsPreview: true, Version: u.h.version, Build: u.h.build.Number, Channel: u.h.build.Channel, CanUpdate: selfUpdates,
 		CanCancel: u.attempt != nil, Cancelling: u.attempt != nil && u.attempt.cancelling,
 		State: u.state, Progress: u.progress, Busy: u.busy, Error: u.errText, Auto: u.settings.auto() && selfUpdates,
-		AutoNotice: selfUpdates && !u.settings.AutoNoticeSeen, Confirmed: u.confirmed,
+		AutoNotice: selfUpdates && !u.settings.AutoNoticeSeen, HideUpdateNotice: u.settings.HideUpdateNotice, Confirmed: u.confirmed,
 		AutoUpdateNodes: u.nodesEnabledLocked(), UpdateURL: source.url, UpdateFrom: source.from, UpdateProxy: proxyShown(source.proxy),
 		Process: u.h.process(time.Now())}
 	if p := u.developmentProgress; p != nil && p.Phase == u.state {

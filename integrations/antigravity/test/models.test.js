@@ -1408,6 +1408,7 @@ test('same-value current_mode_update during set_mode confirms the request instea
   f.catalog({ models: entries, modeUpdateBeforeResponse: { mode: 'same', times: 1 } })
   await f.n.peer.call('session.modes', { session_id: f.sessionId, permission_mode: 'bypassPermissions' })
   await until('bypassPermissions row after the same-value echo', () => f.row()?.permission_mode === 'bypassPermissions')
+  await until('observed bypassPermissions mode after the same-value echo', () => f.row()?.observed_mode === 'bypassPermissions')
 
   const info = JSON.parse(readFileSync(sessionFile, 'utf8')).mode_info
   assert.equal(info.mode, 'bypassPermissions')
@@ -1434,6 +1435,8 @@ test('different-value current_mode_update during set_mode keeps the native state
   assert.equal(info.mode, 'default', 'set_mode completion must not erase the native drift')
   assert.equal(info.requestedMode, 'bypassPermissions', 'the new explicit request must survive the drift')
   assert.equal(readFileSync(modeFile, 'utf8').trim(), 'bypassPermissions')
+  await until('the observed native drift is visible on the runtime row', () => f.row()?.observed_mode === 'default')
+  assert.equal(f.row()?.permission_mode, 'bypassPermissions', 'the requested mode stays separate from the observed mode')
 
   await f.n.peer.call('session.send', { session_id: f.sessionId, text: 'ask-mixed-permissions' })
   await until('the next options pass reapplies accept-edits before the prompt', () => {

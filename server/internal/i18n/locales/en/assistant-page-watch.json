@@ -1,4 +1,11 @@
 {
+  "slots": "Choose what can refresh",
+  "revoke": "Stop background access",
+  "revoked": "Background access stopped",
+  "granted": "Refresh access updated",
+  "all_slots": "Allow all current readings and display fields",
+  "only_reading": "Allow readings only",
+  "only_slot": "Allow only {key} ({type})",
   "alert_body": "{question}: {reading}",
   "alert_body_note": "{question}: {reading} — {note}",
   "alert_me": "Alert me",

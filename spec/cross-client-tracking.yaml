@@ -1821,6 +1821,7 @@ items:
       - List the preview's conversations that will follow, folded, with their role, model, `source`, `picked_at` and whether the next turn changes launcher (`launcher_change`) or hands off to another kind of agent (`other_engine`).
       - Offer `assistant.follow_defaults_across_agents` beside follow_defaults as a setting saved at once (`PUT /api/v1/assistant`), with a note when conversation segments are off (`GET /api/v1/assistant/segments`).
       - "When `GET /api/v1/model-config/switch-sources` advertises `balanced: true`, allow choosing 2–3 sources (`sources[]`, at least two launcher or managed sources) to build a cross-family, remaining-quota-paced balanced pool (auto-creating a profile when none is active, removed on Undo)."
+      - "Offer an off-by-default \"Also replace balanced pools\" sub-option (`tiers_mode`: `all` vs `keep_balanced`) under Agent presets in single-source mode (enabled only when Agent presets are checked, omitted in balanced-pool mode, and noted in the preview)."
     impact: People can move every default to another model source in one reviewed step and undo it, without a conversation silently changing its model.
     rollout: The selected Manager advertises the route only with a supporting Hub. An older Hub or Manager hides the entry (404).
     clients:
@@ -1829,13 +1830,13 @@ items:
         note: Plans the defaults, overrides, scheduled tasks and presets with the override evaluator and writes them in one transaction.
       web:
         status: shipped
-        note: "The Everyday models card previews, applies and undoes; a 409 reloads the catalog for the new revision, and a failed Undo is said on its banner (#30107, #30154). It says each source's health and quota, supports balanced-pool mode (2-3 sources) when advertised, folds out the conversations that will follow with pick source and time, and has the cross-agent switch."
+        note: "The Everyday models card previews, applies and undoes; a 409 reloads the catalog for the new revision, and a failed Undo is said on its banner (#30107, #30154). It says each source's health and quota, supports balanced-pool mode (2-3 sources) when advertised, exposes tiers_mode (Also replace balanced pools) under Agent presets in single-source mode, folds out the conversations that will follow with pick source and time, and has the cross-agent switch."
       ios:
         status: gap
         note: Generated PersonaWire contract only; no Settings entry yet.
       android:
         status: shipped
-        note: Settings › Model configuration has a Switch all models page (single-source or balanced-pool mode with 2-3 sources when advertised, model, thinking level, options off by default, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away. Sources say their health and quota, the preview folds out the conversations that will follow with pick source and time, and the cross-agent switch sits under the options.
+        note: Settings › Model configuration has a Switch all models page (single-source or balanced-pool mode with 2-3 sources when advertised, model, thinking level, options off by default including tiers_mode under Agent presets in single-source mode, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away. Sources say their health and quota, the preview folds out the conversations that will follow with pick source and time, and the cross-agent switch sits under the options.
       harmony:
         status: n/a
         note: No Harmony reader uses the model catalog yet.

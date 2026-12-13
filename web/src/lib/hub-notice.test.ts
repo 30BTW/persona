@@ -213,4 +213,38 @@ describe("hub notice", () => {
     expect(primary.map((c) => c.name)).toEqual(["Live Phone", "Recent Mac", "Already Old Watch"]);
     expect(collapsed.map((c) => c.name)).toEqual(["Old iPad"]);
   });
+
+  it("hides routine update notices when hide_update_notice is enabled while keeping updating and rolled_back alerts", () => {
+    const EPOCH = hubUpgradeEpoch("1".repeat(32));
+    const CANDIDATE = hubUpgradeCandidateID("2".repeat(32));
+    // Routine notices are hidden.
+    expect(hubNotice(hub({ hide_update_notice: true, latest: newer }))).toBeNull();
+    expect(hubNotice(hub({ hide_update_notice: true, auto_notice: true }))).toBeNull();
+    expect(hubNotice(hub({ hide_update_notice: true, channel: "docker", can_update: false, latest: { ...newer, version: "0.3.1", build: 0 } }))).toBeNull();
+    expect(hubNotice(hub({
+      hide_update_notice: true,
+      auto: true,
+      latest: newer,
+      upgrade: {
+        epoch: EPOCH,
+        revision: 2,
+        candidate_id: CANDIDATE,
+        risk: "client_compat_warning",
+        newly_incompatible_count: 1,
+        previously_incompatible_count: 0,
+      },
+    }))).toBeNull();
+
+    // Active updates and rollback alerts still show.
+    expect(hubNotice(hub({ hide_update_notice: true, state: "downloading", latest: newer }))?.kind).toBe("updating");
+    expect(hubNotice(hub({ hide_update_notice: true, state: "rolled_back", error: "rollback reason", latest: newer }))).toEqual({
+      kind: "rolled_back",
+      why: "rollback reason",
+      build: newer.build,
+    });
+
+    // Preserves hide_update_notice across redacted pushes if an older push omits it.
+    expect(mergeRedactedHubUpdate(hub({ hide_update_notice: true }), hub()).hide_update_notice).toBe(true);
+    expect(mergeRedactedHubUpdate(hub({ hide_update_notice: true }), hub({ hide_update_notice: false })).hide_update_notice).toBe(false);
+  });
 });

@@ -334,6 +334,22 @@ func TestMergeOnlyPRDoesNotTurnAnExistingHeadIntoMismatch(t *testing.T) {
 	}
 }
 
+func TestReplyCitationsAreNotDeliveryTargets(t *testing.T) {
+	current := []string{"Related work: https://github.com/o/r/pull/9 and https://github.com/o/r/pull/10"}
+	if deliveryverify.HasTargetSources("", nil, current, nil) {
+		t.Fatal("a citation alone triggered delivery verification")
+	}
+	var reads []string
+	host := func(_ context.Context, url string) (deliveryverify.PRHost, string) {
+		reads = append(reads, url)
+		return fakeHost{status: repository.ReviewStatus{State: repository.ReviewMerged}}, "GitHub"
+	}
+	deliveryverify.CheckSources(context.Background(), nil, host, prURL, nil, current, nil, nil, time.Now())
+	if len(reads) != 1 || reads[0] != prURL {
+		t.Fatalf("read %v, want only the bound delivery %s", reads, prURL)
+	}
+}
+
 func TestNonPRLinksDoNotBecomeTargetsAndCustomPRURLsKeepNumber(t *testing.T) {
 	prose := "Tracked in https://github.com/example/project/issues/42, see https://docs.example.com/guide/setup and https://ci.example.com/runs/123."
 	if deliveryverify.HasTarget("", nil, prose) {
@@ -381,7 +397,7 @@ func TestNonPRLinksDoNotBecomeTargetsAndCustomPRURLsKeepNumber(t *testing.T) {
 				return fakeHost{status: repository.ReviewStatus{State: repository.ReviewMerged, HeadSHA: headSHA}}, "CustomHost"
 			}
 			now, _ := time.Parse(time.RFC3339, checkedAt)
-			report := deliveryverify.Check(context.Background(), nil, host, "", nil, "opened "+tc.raw, agent(), now)
+			report := deliveryverify.Check(context.Background(), nil, host, tc.raw, nil, "", agent(), now)
 			pr := checkOf(t, report, assistantwire.DeliveryCheckPR)
 			if gotURL != tc.wantURL || pr.URL != tc.wantURL || pr.Repository != tc.wantRepo || pr.Status != assistantwire.DeliveryVerified {
 				t.Fatalf("gotURL=%q pr=%+v, want url=%q repo=%q", gotURL, pr, tc.wantURL, tc.wantRepo)

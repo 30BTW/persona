@@ -318402,6 +318402,50 @@
           }
         }
       }
+    },
+    "Hide server update notices": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide server update notices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバー更新の通知を隠す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏服务器更新提示"
+          }
+        }
+      }
+    },
+    "Hides routine update and new-image banners across clients. Compatibility alerts, active updates, and rollback notices still appear.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hides routine update and new-image banners across clients. Compatibility alerts, active updates, and rollback notices still appear."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各クライアントで通常の新バージョン・新しいイメージ・自動更新の通知バナーを非表示にします。互換性の警告、進行中の更新、ロールバック通知は引き続き表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在各端隐藏常规的新版本、新镜像及自动更新提示横幅。兼容性警告、进行中的更新和回滚提示仍会显示。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

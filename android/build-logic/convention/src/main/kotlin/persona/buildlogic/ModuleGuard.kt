@@ -3,6 +3,7 @@ package persona.buildlogic
 /**
  * Keeps Persona Core free of modules (#13430, docs/android/android.md "Modules"), from the real Gradle project graph:
  * - only `:app` may depend on a `:module:*` project, and in `:app` only `Modules.kt` names a module's code;
+ * - Settings receives conversation services through the app and never depends on Chat.
  * - a `:core:*` project depends on no `:feature:*`, `:platform:*` or `:app` project.
  * Today's violations sit in a checked-in baseline that can only shrink: a new violation fails, and so does a baseline
  * line that no longer happens (delete it).
@@ -18,6 +19,7 @@ object ModuleGuard {
         to.startsWith(":module:") && from != ":app" -> "only :app (through Modules.kt) may depend on a module"
         from.startsWith(":core:") && (to.startsWith(":feature:") || to.startsWith(":platform:") || to == ":app") ->
             "a core project depends on no feature, platform or app project"
+        from == ":feature:settings" && to == ":feature:chat" -> "provide conversation services through :app"
         else -> null
     }
 

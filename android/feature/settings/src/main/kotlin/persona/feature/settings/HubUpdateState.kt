@@ -157,6 +157,9 @@ internal class HubUpdateModel(private val api: HubUpdates) {
 
     suspend fun setAuto(on: Boolean) = send(R.string.settings_hub_update_save_failed) { api.settings(auto = on) }
 
+    suspend fun setHideUpdateNotice(hide: Boolean) =
+        send(R.string.settings_hub_update_save_failed) { api.settings(hideUpdateNotice = hide) }
+
     /** "Auto-update is on" seen: not shown again. */
     suspend fun noticeSeen() = send(R.string.settings_hub_update_save_failed) { api.settings(noticeSeen = true) }
 

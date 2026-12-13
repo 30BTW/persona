@@ -91,6 +91,7 @@ export interface HubUpdateStatus {
   auto: boolean;
   auto_update_nodes?: boolean;
   auto_notice: boolean;
+  hide_update_notice?: boolean;
   last_check?: string;
   confirmed: boolean;
   image?: { name: string; tag: string; pinned: boolean };
@@ -136,6 +137,7 @@ export function mergeRedactedHubUpdate(previous: HubUpdateStatus | undefined, up
   const development = update.development;
   return {
     ...update,
+    hide_update_notice: update.hide_update_notice ?? previous.hide_update_notice,
     upgrade: mergedUpgrade,
     confirm_client_compat: update.confirm_client_compat ?? (sameClientWarning ? previous.confirm_client_compat : undefined),
     latest: sameCandidate ? { ...latest, notes: previousLatest.notes } : latest,
@@ -241,6 +243,7 @@ export const setHubUpdateSettings = (s: {
   auto?: boolean;
   auto_notice_seen?: boolean;
   auto_update_nodes?: boolean;
+  hide_update_notice?: boolean;
   source?: "release" | "beta" | "web-dev";
   /** Declarative snapshot settings; "" restores the recommended folder. */
   development_backup_directory?: string;
@@ -360,6 +363,7 @@ export function hubNoticeCandidates(s: HubUpdateStatus | null | undefined): HubN
   const workingTitle = workingUpdateTitle(s);
   if (workingTitle) out.push({ kind: "updating", what: workingTitle });
   if (s.state === "rolled_back" && s.error && s.latest?.build != null) out.push({ kind: "rolled_back", why: s.error, build: s.latest.build });
+  if (s.hide_update_notice) return out;
   if (s.auto_notice) out.push({ kind: "auto_on" });
   const l = s.latest;
   if (l?.newer) {

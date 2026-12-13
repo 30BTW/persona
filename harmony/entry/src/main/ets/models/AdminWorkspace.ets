@@ -1327,7 +1327,7 @@ export class AdminWorkspace {
     return this.applyHubUpdate(snapshot, this.clientCompatConfirmNow, decision.confirmToken);
   }
 
-  async setHubUpdateSetting(snapshot: AdminSnapshot, key: 'auto' | 'auto_update_nodes', enabled: boolean): Promise<boolean> {
+  async setHubUpdateSetting(snapshot: AdminSnapshot, key: 'auto' | 'auto_update_nodes' | 'hide_update_notice', enabled: boolean): Promise<boolean> {
     const result = await this.write(snapshot, '/api/v1/hub/update/settings', 'PUT', Wire.payload([key], [enabled]));
     if (!result) return false;
     if (this.admits(snapshot)) this.hubUpdate = result;

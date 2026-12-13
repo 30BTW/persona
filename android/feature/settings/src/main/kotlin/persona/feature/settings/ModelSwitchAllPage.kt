@@ -179,27 +179,7 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
                 }
             }
         }
-        item("options-header") { JSectionHeader(stringResource(R.string.settings_switch_all_options)) }
-        val options = listOf(
-            Triple(R.string.settings_switch_all_include_overrides, choice.includeOverrides) { on: Boolean -> model.choose { it.copy(includeOverrides = on) } },
-            Triple(R.string.settings_switch_all_include_tiers, if (state.isBalanced) true else choice.includeTiers) { on: Boolean -> model.choose { it.copy(includeTiers = on) } },
-            Triple(R.string.settings_switch_all_clear_routines, choice.clearRoutines) { on: Boolean -> model.choose { it.copy(clearRoutines = on) } },
-            Triple(R.string.settings_switch_all_follow, choice.followDefaults) { on: Boolean -> model.choose { it.copy(followDefaults = on) } },
-        )
-        options.forEachIndexed { index, (title, on, set) ->
-            item("option-$title") {
-                val lockedTiers = state.isBalanced && title == R.string.settings_switch_all_include_tiers
-                val sub = when {
-                    lockedTiers -> stringResource(R.string.settings_switch_all_balanced_tiers_included)
-                    title == R.string.settings_switch_all_follow -> stringResource(R.string.settings_switch_all_follow_hint)
-                    else -> null
-                }
-                JGroupItem(GroupPosition.of(index, options.size)) {
-                    JSwitchRow(stringResource(title), on, set, Modifier.testTag("switch-all-option-$index"),
-                        enabled = !lockedTiers, titleLines = 2, subtitle = sub)
-                }
-            }
-        }
+        switchAllOptions(state, model)
         state.across?.let { across ->
             item("across") {
                 JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.s)) {
@@ -230,6 +210,15 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
                     JNotice(
                         stringResource(R.string.settings_switch_all_will_create_profile, preview.activeProfileName ?: preview.activeProfileId.orEmpty()),
                         Modifier.padding(bottom = Tokens.Space.s).testTag("switch-all-will-create-profile"),
+                    )
+                }
+            }
+            if (state.showsReplaceBalancedPreview) {
+                item("replace-balanced-notice") {
+                    JNotice(
+                        stringResource(R.string.settings_switch_all_replace_balanced_preview),
+                        Modifier.padding(bottom = Tokens.Space.s).testTag("switch-all-replace-balanced-notice"),
+                        status = Status.NeedsYou,
                     )
                 }
             }
@@ -306,6 +295,56 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
                 JButton(stringResource(R.string.settings_switch_all_apply, state.preview?.changes?.size ?: 0), { scope.launch { if (model.apply()) onBack() } },
                     Modifier.testTag("switch-all-apply"), size = JButtonSize.Small,
                     enabled = state.canApply, loading = state.busy == ModelSwitchAllBusy.Apply)
+            }
+        }
+    }
+}
+
+private data class SwitchOptionRow(
+    val key: String,
+    val tag: String,
+    val titleRes: Int,
+    val checked: Boolean,
+    val enabled: Boolean = true,
+    val subtitleRes: Int? = null,
+    val indented: Boolean = false,
+    val onToggle: (Boolean) -> Unit,
+)
+
+private fun LazyListScope.switchAllOptions(state: ModelSwitchAllState, model: ModelSwitchAllModel) {
+    val choice = state.choice
+    item("options-header") { JSectionHeader(stringResource(R.string.settings_switch_all_options)) }
+    val rows = buildList {
+        add(SwitchOptionRow("overrides", "switch-all-option-0", R.string.settings_switch_all_include_overrides,
+            choice.includeOverrides) { on -> model.choose { it.copy(includeOverrides = on) } })
+        add(SwitchOptionRow("tiers", "switch-all-option-1", R.string.settings_switch_all_include_tiers,
+            checked = if (state.isBalanced) true else choice.includeTiers,
+            enabled = !state.isBalanced,
+            subtitleRes = if (state.isBalanced) R.string.settings_switch_all_balanced_tiers_included else null,
+            onToggle = model::setIncludeTiers))
+        if (!state.isBalanced) {
+            add(SwitchOptionRow("replace-balanced", "switch-all-replace-balanced-tiers", R.string.settings_switch_all_replace_balanced_tiers,
+                checked = choice.includeTiers && choice.replaceBalancedTiers,
+                enabled = choice.includeTiers,
+                subtitleRes = R.string.settings_switch_all_replace_balanced_tiers_hint,
+                indented = true,
+                onToggle = model::setReplaceBalancedTiers))
+        }
+        add(SwitchOptionRow("routines", "switch-all-option-2", R.string.settings_switch_all_clear_routines,
+            choice.clearRoutines) { on -> model.choose { it.copy(clearRoutines = on) } })
+        add(SwitchOptionRow("follow", "switch-all-option-3", R.string.settings_switch_all_follow,
+            choice.followDefaults, subtitleRes = R.string.settings_switch_all_follow_hint) { on -> model.choose { it.copy(followDefaults = on) } })
+    }
+    rows.forEachIndexed { index, row ->
+        item("option-${row.key}") {
+            JGroupItem(GroupPosition.of(index, rows.size)) {
+                val mod = if (row.indented) Modifier.padding(start = Tokens.Space.l).testTag(row.tag) else Modifier.testTag(row.tag)
+                JSwitchRow(
+                    stringResource(row.titleRes), row.checked, row.onToggle, mod,
+                    enabled = row.enabled, titleLines = 2,
+                    subtitle = row.subtitleRes?.let { stringResource(it) },
+                    subtitleLines = Int.MAX_VALUE,
+                )
             }
         }
     }

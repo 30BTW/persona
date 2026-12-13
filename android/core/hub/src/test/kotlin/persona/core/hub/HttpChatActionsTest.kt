@@ -173,6 +173,8 @@ class HttpChatActionsTest {
             assertEquals("work", row?.pendingSwitch?.launcher)
             server.enqueue(MockResponse().setBody("""{"sessions":[]}"""))
             assertNull(actions.completeRow(Session("m", "gone")))
+            server.enqueue(MockResponse().setBody("""{"sessions":[{"machine_id":"other","session_id":"s/1"}]}"""))
+            assertNull(actions.completeRow(Session("m", "s/1")))
         }
     }
 

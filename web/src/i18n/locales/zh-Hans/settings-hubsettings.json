@@ -76,6 +76,8 @@
   "unchecked": "检查更新后即可查看此来源的最新版本。",
   "auto_footer": "开启后，有新版本时系统会在助手与所有 Agent 空闲时自动安装，并在完成后发送通知。",
   "auto_update": "自动更新 Persona 服务器",
+  "hide_update_notice": "隐藏服务器更新提示",
+  "hide_update_notice_footer": "在各端隐藏常规的新版本、新镜像及自动更新提示横幅。兼容性警告、进行中的更新和回滚提示仍会显示。",
   "history": "更新记录",
   "history_page": "第 {page} / {pages} 页 · 共 {total} 条",
   "history_previous": "上一页",

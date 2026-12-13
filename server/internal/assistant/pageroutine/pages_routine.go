@@ -1,9 +1,9 @@
 package pageroutine
 
 import (
-	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -154,6 +154,7 @@ func (c *Component) Unbound(ctx context.Context, routineID string) {
 	if p == nil {
 		return
 	}
+	c.host.Views().PageRoutineUnbound(p.ID, routineID, p.RoutineEpoch)
 	if p.Status == db.AssistantPageDraft {
 		if full, err := st.AssistantPage(ctx, p.ID); err == nil {
 			c.host.Views().RedrawPageOffer(ctx, full, nil)
@@ -520,26 +521,33 @@ func (c *Component) PrepareRun(ctx context.Context, t schedule.Task) (header str
 	case p.Paused:
 		return "", i18n.Err("assistant-page-routine.skip_paused")
 	}
-	granted, err := st.HasAssistantPageDataGrant(ctx, p.ID, db.AssistantPageGrantRoutine, t.ID)
-	if err != nil {
-		return "", i18n.Err("assistant-page-routine.skip_unavailable")
-	}
-	if !granted {
+	data := prompts.PageRoutineRun{Language: string(c.host.Lang(ctx)), PageID: p.ID}
+	err = st.WithAssistantPageSlots(ctx, p.ID, t.ID, func(_ context.Context, page *db.AssistantPageRow, raw json.RawMessage) error {
+		slots, err := views.EffectivePageSlots(page, raw)
+		if err != nil {
+			return err
+		}
+		data.Title = page.Title
+		if len(slots.Items) > 0 {
+			data.ItemTypes = string(views.PageJSON(slots.Items))
+		}
+		if slots.Reading {
+			watch, err := wire.ParsePageWatch(page.Watch)
+			if err != nil {
+				return err
+			}
+			data.Question = watch.Question
+			data.Display = string(watch.Display)
+			data.Unit = watch.Unit
+			data.Columns = watch.Columns
+		}
+		return nil
+	})
+	if errors.Is(err, db.ErrPageSlotDenied) {
 		return "", i18n.Err("assistant-page-routine.skip_no_grant")
 	}
-	data := prompts.PageRoutineRun{
-		Language: string(c.host.Lang(ctx)),
-		PageID:   p.ID,
-		Title:    p.Title,
-		HasView:  views.HasNonNullJSON(p.View) && !bytes.Equal(bytes.TrimSpace(p.View), []byte("{}")),
-	}
-	if views.HasNonNullJSON(p.Watch) {
-		if w, err := wire.ParsePageWatch(p.Watch); err == nil {
-			data.Question = w.Question
-			data.Display = string(w.Display)
-			data.Unit = w.Unit
-			data.Columns = w.Columns
-		}
+	if err != nil {
+		return "", i18n.Err("assistant-page-routine.skip_unavailable")
 	}
 	return prompts.RenderPageRoutineRun(data), nil
 }

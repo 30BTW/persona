@@ -212,7 +212,6 @@ func TestWatchNothingElsePushes(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.viewsComp().PageReadingWritten(ctx, updated)
-
 	// 4. Refresh + failed check.
 	saveTestRoutine(t, s, schedule.Task{
 		ID: "rt_nopush", Title: "Check rent", Prompt: "Check", Repeat: schedule.RepeatDaily, Time: "20:00",
@@ -225,9 +224,10 @@ func TestWatchNothingElsePushes(t *testing.T) {
 	hub.fakeHub.failSend = errors.New("offline")
 	hub.fakeHub.failStart = errors.New("offline")
 	hub.fakeHub.mu.Unlock()
-	if _, _, err := database.BindAssistantPageRoutine(ctx, p.ID, "rt_nopush", now); err != nil {
-		t.Fatal(err)
-	}
+	_, _, err = database.BindAssistantPageRoutine(ctx, p.ID, "rt_nopush", now)
+	mustDo(t, err)
+	_, err = database.GrantAssistantPageData(ctx, db.AssistantPageGrantRow{PageID: p.ID, GranteeKind: db.AssistantPageGrantRoutine, GranteeRef: "rt_nopush", CreatedAt: now})
+	mustDo(t, err)
 	mustPage(t, s, p.ID, wire.UIRequest{Action: "persona.refresh"})
 	waitFor(t, "failed refresh settled", func() bool {
 		return pageItem(mustPage(t, s, p.ID, wire.UIRequest{}).View, "persona.status").Text == "The check failed"

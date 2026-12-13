@@ -68,7 +68,7 @@ class HttpHubUpdatesTest {
     }
 
     @Test fun checksStartsAndChangesTheSettings() = withHub { server, api ->
-        repeat(5) { server.enqueue(MockResponse().setBody(waiting)) }
+        repeat(6) { server.enqueue(MockResponse().setBody(waiting)) }
         api.check()
         server.takeRequest().let { assertEquals("POST /api/v1/hub/update/check {}", ("${it.method} ${it.path} ${it.body.readUtf8()}").zhAny()) }
         api.start(now = false)
@@ -79,6 +79,8 @@ class HttpHubUpdatesTest {
         server.takeRequest().let { assertEquals("""PUT /api/v1/hub/update/settings {"auto":false}""", ("${it.method} ${it.path} ${it.body.readUtf8()}").zhAny()) }
         api.settings(noticeSeen = true)
         server.takeRequest().let { assertEquals("""PUT /api/v1/hub/update/settings {"auto_notice_seen":true}""", ("${it.method} ${it.path} ${it.body.readUtf8()}").zhAny()) }
+        api.settings(hideUpdateNotice = true)
+        server.takeRequest().let { assertEquals("""PUT /api/v1/hub/update/settings {"hide_update_notice":true}""", ("${it.method} ${it.path} ${it.body.readUtf8()}").zhAny()) }
     }
 
     @Test fun aRefusalCarriesTheHubsWords() = withHub { server, api ->

@@ -182,7 +182,7 @@ func TestOwnerActionPrepareReplyAndConnectorExecuteExactlyOnce(t *testing.T) {
 	if instruction.err != nil {
 		t.Fatal(instruction.err)
 	}
-	batch, found, err := book.batch(context.Background(), batchIX.ApprovalBatchID)
+	batch, found, err := book.Batch(context.Background(), batchIX.ApprovalBatchID)
 	if err != nil || !found || len(batch.Items) != 3 {
 		t.Fatalf("approved batch: found=%v items=%d err=%v", found, len(batch.Items), err)
 	}

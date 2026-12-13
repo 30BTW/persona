@@ -117,6 +117,7 @@ sealed interface HubNotice {
             if (status.state == "rolled_back" && !status.error.isNullOrBlank() && status.latest?.build != null) {
                 out.add(RolledBack(status.error, status.latest.build))
             }
+            if (status.hideUpdateNotice == true) return out
             if (status.autoNotice) {
                 out.add(AutoOn)
             }

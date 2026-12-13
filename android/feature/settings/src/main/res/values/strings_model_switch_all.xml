@@ -18,6 +18,9 @@
     <string name="settings_switch_all_options">Also</string>
     <string name="settings_switch_all_include_overrides">Also switch uses that set their own model</string>
     <string name="settings_switch_all_include_tiers">Also switch the active profile\'s Agent presets</string>
+    <string name="settings_switch_all_replace_balanced_tiers">Also replace balanced pools</string>
+    <string name="settings_switch_all_replace_balanced_tiers_hint">Off by default; balanced presets stay as they are. On replaces them with the chosen model too (undo restores them).</string>
+    <string name="settings_switch_all_replace_balanced_preview">Replacing balanced pools: any balanced-pool presets in the active profile will be replaced with the single model (undo restores them within 10 minutes).</string>
     <string name="settings_switch_all_clear_routines">Make scheduled tasks with their own model follow the defaults</string>
     <string name="settings_switch_all_follow">Make all current conversations follow the defaults</string>
     <string name="settings_switch_all_follow_hint">Off by default. Undo does not give conversations their old model back.</string>

@@ -261,7 +261,7 @@ object MachineManagementModule {
             val connection = group?.connectionOrNull
             if (group == null || connection == null || group.data == null) flowOf(null) else extensionStreamBindings(connection) {
                 val data = checkNotNull(group.data)
-                "${group.id}:${data.scope.hubId}:${data.scope.pairingGeneration}" to (group.namespace ?: "primary")
+                data.scope.path to (group.namespace ?: "primary")
             }
         }
         // A source subscription saved, run or deleted (#2041) draws the subscription pages again, as an invalidate of theirs.
@@ -441,6 +441,8 @@ object MachineManagementModule {
         override suspend fun start(now: Boolean) = api().start(now)
         override suspend fun start(now: Boolean, confirmClientCompat: String?) = api().start(now, confirmClientCompat)
         override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?) = api().settings(auto, noticeSeen)
+        override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?, hideUpdateNotice: Boolean?) =
+            api().settings(auto, noticeSeen, hideUpdateNotice)
         override suspend fun history() = api().history()
     }
 

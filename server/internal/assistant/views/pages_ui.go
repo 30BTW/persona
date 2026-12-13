@@ -90,6 +90,11 @@ type PageStore interface {
 	AssistantPageReadings(context.Context, string, int) ([]db.AssistantPageReadingRow, error)
 	AssistantPagesReadings(context.Context, []string, int) (map[string][]db.AssistantPageReadingRow, error)
 	GrantAssistantPageData(context.Context, db.AssistantPageGrantRow) (*db.AssistantPageGrantRow, error)
+	GrantAssistantPageSlots(context.Context, db.AssistantPageGrantRow, int64) (*db.AssistantPageGrantRow, error)
+	WithAssistantPageSlots(context.Context, string, string, func(context.Context, *db.AssistantPageRow, json.RawMessage) error) error
+	WithAssistantPageReading(context.Context, func(context.Context) (*db.AssistantPageRow, error)) error
+	BindAssistantPageRoutineWithGrant(context.Context, string, string, time.Time, string) (*db.AssistantPageRow, bool, error)
+	DiscardAssistantPageRefresh(context.Context, *db.AssistantPageRow) error
 	RevokeAssistantPageData(context.Context, string, string, string) (bool, error)
 	HasAssistantPageDataGrant(context.Context, string, string, string) (bool, error)
 	AssistantPageGrants(context.Context, string) ([]db.AssistantPageGrantRow, error)
@@ -378,6 +383,8 @@ func (r *pageRequest) page(ctx context.Context, id string) (extension.ActionResu
 		return r.ownerAction(ctx, id, action, arg)
 	case "persona.retry":
 		return r.retry(ctx, p, arg)
+	case "persona.slots", "persona.slot", "persona.revoke":
+		return r.pageSlotAction(ctx, p, action, arg)
 	case "persona.refresh", "persona.pause", "persona.resume", "persona.alert", "persona.overview":
 		return r.pageWatchAction(ctx, p, action)
 	}
@@ -504,11 +511,13 @@ func (r *pageRequest) ownerAction(ctx context.Context, from, action, id string) 
 			return r.pageResult(ctx, p, "", toast("renamed"))
 		}
 	case "persona.remove":
-		p, changed, err = r.st.RemoveAssistantPage(ctx, id, db.AssistantPageRemovedByOwner, r.now)
+		err = r.s.pages.events.refresh.changeSlots(ctx, id, pageRoutineBinding{}, true, func(locked context.Context) error {
+			var err error
+			p, changed, err = r.st.RemoveAssistantPage(locked, id, db.AssistantPageRemovedByOwner, r.now)
+			return err
+		})
 		if err == nil {
 			if changed {
-				r.s.cancelPageRefresh(id)
-				_, _, _ = r.st.ClearAssistantPageRefresh(ctx, id, r.now)
 				r.s.host.PageRoutineRemoved(ctx, id, p.RoutineID)
 				r.s.pageOverviewChanged(p)
 			}
