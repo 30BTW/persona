@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -264,7 +263,7 @@ func TestLogicalSwitchHandoffPreviousSession(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := logicalSummaryTestHandoff()
 			h.Summary = "Earlier work"
-			h.setPreviousSession(conversationlog.Segment{MachineID: "local", SessionID: tc.session, Engine: tc.engine + "|runtime:test"}, tc.target, mainHandoff{NativeSessionID: tc.native, TranscriptPath: tc.path})
+			h.setPreviousSession(placeholderSegment("", 0, "local", tc.session, tc.engine+"|runtime:test", ""), tc.target, mainHandoff{NativeSessionID: tc.native, TranscriptPath: tc.path})
 			raw, err := json.Marshal(boundLogicalHandoff(h))
 			if err != nil {
 				t.Fatal(err)
