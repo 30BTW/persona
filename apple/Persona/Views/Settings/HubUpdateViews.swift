@@ -50,6 +50,7 @@ struct HubUpdateDeps {
     private(set) var unsupported = false
     private(set) var checking = false
     private(set) var savingSource = false
+    private(set) var savingHideNotice = false
     private(set) var pendingClientCompat: ClientCompatConfirmation?
     private(set) var confirmingClientCompat = false
     var cancelling: Bool { cancelInFlight || status?.cancelling == true }
@@ -228,6 +229,13 @@ struct HubUpdateDeps {
     func setAuto(_ on: Bool) async {
         guard let api = deps.api() else { return }
         do { apply(try await api.setHubUpdate(auto: on)) } catch { deps.report(error) }
+    }
+
+    func setHideUpdateNotice(_ hide: Bool) async {
+        guard !savingHideNotice, let api = deps.api() else { return }
+        savingHideNotice = true
+        defer { savingHideNotice = false }
+        do { apply(try await api.setHubUpdate(hideUpdateNotice: hide)) } catch { deps.report(error) }
     }
 
     func setSource(_ next: HubUpdateSource) async {
@@ -741,6 +749,7 @@ struct HubSettingsPage: View {
                 versionSection(s)
                 updateSection(s)
                 if s.canUpdate || HubUpdatePresentation.showsSourcePicker(s) { autoSection(s) }
+                if let hide = s.hideUpdateNotice { noticeSection(hide) }
                 nodesSection
                 if !model.history.isEmpty { historySection }
             } else if let e = model.error {
@@ -1110,6 +1119,18 @@ struct HubSettingsPage: View {
             }
         } footer: {
             Text(HubUpdatePresentation.autoSectionFooter(s))
+        }
+    }
+
+    private func noticeSection(_ hide: Bool) -> some View {
+        Section {
+            Toggle(isOn: Binding(get: { hide }, set: { on in Task { await model.setHideUpdateNotice(on) } })) {
+                Text("Hide server update notices").lineLimit(1)
+            }
+            .disabled(model.savingHideNotice || model.savingSource)
+            .accessibilityIdentifier("hub.hideUpdateNotice")
+        } footer: {
+            Text("Hides routine update and new-image banners across clients. Compatibility alerts, active updates, and rollback notices still appear.")
         }
     }
 

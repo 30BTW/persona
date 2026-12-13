@@ -76,6 +76,8 @@
   "unchecked": "Check for updates to see the latest version from this source.",
   "auto_footer": "When on, a new version installs itself once the assistant and all agents are idle, then sends a notification.",
   "auto_update": "Update Persona server automatically",
+  "hide_update_notice": "Hide server update notices",
+  "hide_update_notice_footer": "Hides routine update and new-image banners across clients. Compatibility alerts, active updates, and rollback notices still appear.",
   "history": "Update history",
   "history_page": "Page {page} / {pages} · {total} total",
   "history_previous": "Previous",

@@ -38,6 +38,10 @@ interface HubUpdates {
     /** `PUT /api/v1/hub/update/settings` with only the values given. */
     suspend fun settings(auto: Boolean? = null, noticeSeen: Boolean? = null): HubUpdateStatus
 
+    /** `PUT /api/v1/hub/update/settings` with optional [hideUpdateNotice]. */
+    suspend fun settings(auto: Boolean? = null, noticeSeen: Boolean? = null, hideUpdateNotice: Boolean?): HubUpdateStatus =
+        settings(auto, noticeSeen)
+
     /** `GET /api/v1/hub/update/history`, newest first. */
     suspend fun history(): List<HubUpdateRecord>
 }
@@ -66,6 +70,7 @@ data class HubUpdateStatus(
     val error: String? = null,
     val auto: Boolean = false,
     @SerialName("auto_notice") val autoNotice: Boolean = false,
+    @SerialName("hide_update_notice") val hideUpdateNotice: Boolean? = null,
     @SerialName("last_check") val lastCheck: String? = null,
     val confirmed: Boolean = true,
     /** A Docker hub's image. */

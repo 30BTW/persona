@@ -1219,6 +1219,7 @@ The journal stays on the installation when an upgrade snapshot is restored.
     followed by a second confirmation explaining what will be interrupted (the assistant's current turn, uploads in progress, terminal connections; Agents in herdr are unaffected);
     Development explains why it will not update itself; Docker shows the command to run on the NAS, with copy;
   - **Update Hub Automatically** toggle (release builds only, on by default);
+  - **Hide server update notices** toggle (available whenever the Hub reports `hide_update_notice`, off by default, synced across all clients through the Hub's `hub_update` settings). When enabled, routine update banners (`available`, `new_image`, `auto_on`, and `client_compat_paused` / `AutoPaused`) are suppressed on every client, while blocking compatibility alerts (`appTooOld`, `hubTooOld`), in-progress update notices (`updating`), and rollback notices (`rolled_back`) continue to appear. Older Hubs that omit `hide_update_notice` keep the toggle hidden and default to `false`;
   - personad on each computer: version, **Mismatch** if not from the same deployment as the hub; open the machine page for **Redeploy**;
   - **Update History**: last 10 attempts, result (updated / rolled back / **Update failed** / **Not installed automatically**), automatic attempts marked, from/to versions, time, rollback and held-update reasons.
   - Old hub (no `/api/v1/hub/update`): explain that install.sh must be run once on the hub machine to update it.
@@ -1383,11 +1384,11 @@ scenario follows the Hub's rebuilt package index through a standalone Manager's 
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/v1/hub/update` | `{version, build, channel, can_update, supports_preview, latest?{version, build, released, notes, bad}, state, progress, busy[]{machine, session, title}, error, auto, auto_update_nodes, auto_notice, last_check, update_url?, update_url_from?, update_proxy?, source_behind?, process}` (`update_url` to `source_behind`: "Update source"; `source_behind` only when true; `process`: "Running since and errors" below) |
+| GET | `/api/v1/hub/update` | `{version, build, channel, can_update, supports_preview, latest?{version, build, released, notes, bad}, state, progress, busy[]{machine, session, title}, error, auto, auto_update_nodes, auto_notice, hide_update_notice, last_check, update_url?, update_url_from?, update_proxy?, source_behind?, process}` (`update_url` to `source_behind`: "Update source"; `source_behind` only when true; `process`: "Running since and errors" below) |
 | GET | `/api/v1/hub/errors/summary` | Read-only error totals and redacted groups, with full credentials. See "Running since and errors" below. |
 | POST | `/api/v1/hub/update/check` | Check immediately. An optional `{"preview": true}` refreshes status without automatic installation. |
 | POST | `/api/v1/hub/update` | Start an update or confirm a client warning. On Web development, `{"target": "latest"}` resolves the latest commit under reservation. `{"now": true}` skips only the idle wait. |
-| PUT | `/api/v1/hub/update/settings` | `{auto}`; `{auto_notice_seen: true}`; `{auto_update_nodes: true\|false}` |
+| PUT | `/api/v1/hub/update/settings` | `{auto}`; `{auto_notice_seen: true}`; `{auto_update_nodes: true\|false}`; `{hide_update_notice: true\|false}` (changing `hide_update_notice` broadcasts `hub_update` to connected clients) |
 | GET | `/api/v1/hub/update/history` | Update history, newest first |
 | GET | `/api/v1/skills` | Skills on the machine running the assistant: `[{name, description, source: user\|builtin\|plugin}]` |
 | WS event | `hub_update` | Shared status with the public fields below, pushed to open clients when state or progress changes |

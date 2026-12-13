@@ -656,10 +656,10 @@ export struct AdminWorkspacePage {
     .id('admin.hub_update.compat_confirm_sheet')
   }
 
-  private confirmHubSetting(key: 'auto' | 'auto_update_nodes', enabled: boolean): void {
+  private confirmHubSetting(key: 'auto' | 'auto_update_nodes' | 'hide_update_notice', enabled: boolean): void {
     const path = '/api/v1/hub/update/settings', snapshot = this.workspace.capture(path);
-    const detail = key === 'auto_update_nodes' ? 'admin_hub_node_policy_note' : 'admin_hub_auto_policy_note';
-    const setting = tr(key === 'auto' ? 'admin_auto_update' : 'admin_auto_update_nodes');
+    const detail = key === 'auto_update_nodes' ? 'admin_hub_node_policy_note' : key === 'hide_update_notice' ? 'admin_hub_hide_notice_policy_note' : 'admin_hub_auto_policy_note';
+    const setting = tr(key === 'auto' ? 'admin_auto_update' : key === 'auto_update_nodes' ? 'admin_auto_update_nodes' : 'admin_hide_update_notice');
     const impact = tr(enabled ? 'admin_setting_enable' : 'admin_setting_disable') + ': ' + setting;
     this.confirmWrite('admin_hub_setting', this.model.profile.name + ' · ' + setting, path, snapshot,
       () => { this.workspace.setHubUpdateSetting(snapshot, key, enabled).then((ok: boolean) => { if (ok && this.workspace.admits(snapshot)) this.workspace.refresh().catch(() => undefined); }).catch(() => undefined); }, detail, impact);
@@ -2222,6 +2222,17 @@ export struct AdminWorkspacePage {
             Toggle({ type: ToggleType.Switch, isOn: Wire.bool(this.workspace.hubUpdate, 'auto_update_nodes') }).enabled(this.writeAllowed() && !this.workspace.hubUpdateWorking())
               .onChange((value: boolean) => { Haptics.selection(); this.confirmHubSetting('auto_update_nodes', value); }).id('admin.hub_update.auto_nodes')
           }.width('100%').constraintSize({ minHeight: Tokens.touch })
+          if (Object.keys(this.workspace.hubUpdate).includes('hide_update_notice')) {
+            Row({ space: Tokens.gap }) {
+              Text(tr('admin_hide_update_notice')).layoutWeight(1)
+                .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontColor(Colors.ink)
+              Toggle({ type: ToggleType.Switch, isOn: Wire.bool(this.workspace.hubUpdate, 'hide_update_notice') }).enabled(this.writeAllowed())
+                .onChange((value: boolean) => { Haptics.selection(); this.confirmHubSetting('hide_update_notice', value); }).id('admin.hub_update.hide_notice')
+            }.width('100%').constraintSize({ minHeight: Tokens.touch })
+          }
         } else if (!this.workspace.loading) {
           Column({ space: Tokens.gap }) {
             Text(this.workspace.unsupported ? tr('admin_unsupported') : tr('admin_hub_no_status'))

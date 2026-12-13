@@ -153,7 +153,7 @@ func publicUpdateView(v updateView, lang i18n.Lang) updateView {
 	out := updateView{
 		Version: publicUpdateVersion(v.Version), Build: v.Build, CanUpdate: v.CanUpdate,
 		CanCancel: v.CanCancel, Cancelling: v.Cancelling, SupportsPreview: v.SupportsPreview,
-		Auto: v.Auto, AutoUpdateNodes: v.AutoUpdateNodes, AutoNotice: v.AutoNotice, Confirmed: v.Confirmed,
+		Auto: v.Auto, AutoUpdateNodes: v.AutoUpdateNodes, AutoNotice: v.AutoNotice, HideUpdateNotice: v.HideUpdateNotice, Confirmed: v.Confirmed,
 		LastCheck: v.LastCheck, SourceBehind: v.SourceBehind, Process: v.Process,
 		Busy: make([]busyItem, len(v.Busy)), Upgrade: publicUpgradeStatus(v.Upgrade),
 	}

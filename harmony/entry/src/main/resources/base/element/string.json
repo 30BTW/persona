@@ -13579,6 +13579,14 @@
     {
       "name": "agent_family_owner",
       "value": "{kind} from {parent}"
+    },
+    {
+      "name": "admin_hide_update_notice",
+      "value": "Hide server update notices"
+    },
+    {
+      "name": "admin_hub_hide_notice_policy_note",
+      "value": "Hides routine Persona server update banners across clients. Compatibility alerts, active updates, and rollback notices still appear."
     }
   ]
 }

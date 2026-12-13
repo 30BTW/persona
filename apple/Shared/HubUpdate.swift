@@ -21,6 +21,7 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
     var error: String?
     var auto: Bool
     var autoNotice: Bool
+    var hideUpdateNotice: Bool?
     var lastCheck: Date?
     var confirmed: Bool
     var image: Image? // a Docker hub's image
@@ -313,7 +314,7 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case version, build, channel, canUpdate = "can_update", whyNot = "why_not", latest, state, progress, busy, error, auto
-        case autoNotice = "auto_notice", lastCheck = "last_check", confirmed, image, source
+        case autoNotice = "auto_notice", hideUpdateNotice = "hide_update_notice", lastCheck = "last_check", confirmed, image, source
         case supportsPreview = "supports_preview", canCancel = "can_cancel", cancelling
         case development, developmentProgress = "development_progress"
         case upgrade, confirmClientCompat = "confirm_client_compat"
@@ -333,6 +334,7 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
         error = try c.decodeIfPresent(String.self, forKey: .error)
         auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
         autoNotice = try c.decodeIfPresent(Bool.self, forKey: .autoNotice) ?? false
+        hideUpdateNotice = try c.decodeIfPresent(Bool.self, forKey: .hideUpdateNotice)
         lastCheck = try c.decodeIfPresent(Date.self, forKey: .lastCheck)
         confirmed = try c.decodeIfPresent(Bool.self, forKey: .confirmed) ?? true
         image = try c.decodeIfPresent(Image.self, forKey: .image)
@@ -374,6 +376,9 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
             return event
         }
         var merged = event
+        if merged.hideUpdateNotice == nil {
+            merged.hideUpdateNotice = hideUpdateNotice
+        }
         let sameSource = (source ?? "release") == (event.source ?? "release")
         let sameCandidate = sameSource
             && latest?.version == event.latest?.version
@@ -555,6 +560,7 @@ nonisolated enum HubNotice: Equatable, Sendable {
         guard let s = status else { return out }
         if s.working { out.append(.updating(s.stateTitle)) }
         if s.state == "rolled_back", let e = s.error, let b = s.latest?.build { out.append(.rolledBack(e, build: b)) }
+        if s.hideUpdateNotice == true { return out }
         if s.autoNotice { out.append(.autoOn) }
         if let l = s.latest, l.newer {
             if s.channel == "docker" {
@@ -620,14 +626,17 @@ extension APIClient {
         return try JSON.decoder.decode(HubUpdateStatus.self, from: data)
     }
 
-    func setHubUpdate(auto: Bool? = nil, noticeSeen: Bool? = nil, source: HubUpdateSource? = nil) async throws -> HubUpdateStatus {
+    func setHubUpdate(auto: Bool? = nil, noticeSeen: Bool? = nil, hideUpdateNotice: Bool? = nil, source: HubUpdateSource? = nil) async throws -> HubUpdateStatus {
         struct Body: Encodable {
             var auto: Bool?
             var autoNoticeSeen: Bool?
+            var hideUpdateNotice: Bool?
             var source: HubUpdateSource?
-            enum CodingKeys: String, CodingKey { case auto, autoNoticeSeen = "auto_notice_seen", source }
+            enum CodingKeys: String, CodingKey {
+                case auto, autoNoticeSeen = "auto_notice_seen", hideUpdateNotice = "hide_update_notice", source
+            }
         }
-        let data = try await request("PUT", "/api/v1/hub/update/settings", body: Body(auto: auto, autoNoticeSeen: noticeSeen, source: source))
+        let data = try await request("PUT", "/api/v1/hub/update/settings", body: Body(auto: auto, autoNoticeSeen: noticeSeen, hideUpdateNotice: hideUpdateNotice, source: source))
         return try JSON.decoder.decode(HubUpdateStatus.self, from: data)
     }
 

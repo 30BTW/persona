@@ -62,9 +62,12 @@ class HttpHubUpdates internal constructor(
         return runCatching { JsonCodec.decodeFromJsonElement(HubUpdateStatus.serializer(), obj) }.getOrNull()
     }
 
-    override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?) = read(call("$Base/settings", "PUT", buildJsonObject {
+    override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?) = settings(auto, noticeSeen, hideUpdateNotice = null)
+
+    override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?, hideUpdateNotice: Boolean?) = read(call("$Base/settings", "PUT", buildJsonObject {
         auto?.let { put("auto", it) }
         noticeSeen?.let { put("auto_notice_seen", it) }
+        hideUpdateNotice?.let { put("hide_update_notice", it) }
     }), HubUpdateStatus.serializer())
 
     override suspend fun history(): List<HubUpdateRecord> {

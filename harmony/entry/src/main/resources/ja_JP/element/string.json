@@ -13579,6 +13579,14 @@
     {
       "name": "agent_family_owner",
       "value": "{kind} · 親の会話「{parent}」"
+    },
+    {
+      "name": "admin_hide_update_notice",
+      "value": "サーバー更新の通知を隠す"
+    },
+    {
+      "name": "admin_hub_hide_notice_policy_note",
+      "value": "各クライアントで通常の Persona サーバー更新バナーを非表示にします。互換性の警告、進行中の更新、ロールバック通知は引き続き表示されます。"
     }
   ]
 }

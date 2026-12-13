@@ -468,6 +468,38 @@ struct HubUpdateTests {
         var bad = avail
         bad.latest?.bad = true
         #expect(HubNotice.of(bad, compat: .ok, dismissed: []) == nil) // went back before: not offered again
+
+        // Hiding routine update notices suppresses available, newImage, and autoOn, while keeping compat, updating, and rolledBack.
+        var hiddenAvail = avail
+        hiddenAvail.hideUpdateNotice = true
+        #expect(HubNotice.of(hiddenAvail, compat: .ok, dismissed: []) == nil)
+        #expect(HubNotice.of(hiddenAvail, compat: .appTooOld, dismissed: []) == .appTooOld)
+        #expect(HubNotice.of(hiddenAvail, compat: .hubTooOld, dismissed: []) == .hubTooOld)
+        var hiddenAutoOn = auto
+        hiddenAutoOn.hideUpdateNotice = true
+        #expect(HubNotice.of(hiddenAutoOn, compat: .ok, dismissed: []) == nil)
+        var hiddenWaiting = waiting
+        hiddenWaiting.hideUpdateNotice = true
+        #expect(HubNotice.of(hiddenWaiting, compat: .ok, dismissed: []) == .updating("等 1 个在忙的结束"))
+        var hiddenBack = back
+        hiddenBack.hideUpdateNotice = true
+        #expect(HubNotice.of(hiddenBack, compat: .ok, dismissed: []) == wentBack)
+    }
+
+    @Test func hideUpdateNoticeRoundTripsAndSaves() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/hub/update", json: #"{"version":"v1","build":1,"channel":"release","can_update":true,"state":"idle","busy":[],"auto":false,"auto_notice":false,"hide_update_notice":false,"confirmed":true}"#)
+        hub.on("GET", "/api/v1/hub/update/history", json: #"{"history":[]}"#)
+        hub.on("PUT", "/api/v1/hub/update/settings", json: #"{"version":"v1","build":1,"channel":"release","can_update":true,"state":"idle","busy":[],"auto":false,"auto_notice":false,"hide_update_notice":true,"confirmed":true}"#)
+        let m = model(hub)
+        await m.load()
+        #expect(m.status?.hideUpdateNotice == false)
+        await m.setHideUpdateNotice(true)
+        let sent = try #require(hub.sent("PUT", "/api/v1/hub/update/settings").first)
+        let data = try #require(sent.body)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["hide_update_notice"] as? Bool == true)
+        #expect(m.status?.hideUpdateNotice == true)
     }
 
     /// A release auto-update holds back says why (its code may not contain the hub's commit), and so does the history.
@@ -490,6 +522,9 @@ struct HubUpdateTests {
         var current = docker
         current.latest?.newer = false
         #expect(HubNotice.of(current, compat: .ok, dismissed: []) == nil)
+        var hidden = docker
+        hidden.hideUpdateNotice = true
+        #expect(HubNotice.of(hidden, compat: .ok, dismissed: []) == nil)
     }
 
     static let docker = #"{"version":"0.3.0","build":0,"channel":"docker","can_update":false,"why_not":"Docker 里的 hub 由新镜像更新","latest":{"version":"0.4.0","build":0,"newer":true,"bad":false},"state":"available","busy":[],"auto":false,"auto_notice":false,"confirmed":true,"image":{"name":"ghcr.io/owner/persona","tag":"0.3.0","pinned":true}}"#
