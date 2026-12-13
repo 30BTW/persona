@@ -333,6 +333,30 @@ test('incomplete active or archived bindings fail closed and never bypass openBo
   assert.equal(presenter.reopen(), false);
 });
 
+test('a native Sheet without binding lookup and first send never opts in, even on a capable hub', async () => {
+  for (const options of [{}, { resolveBinding: async () => ({ status: 'unbound' }) }, { actions: { sendDraft: async () => {} } }]) {
+    const uiState = new ExtensionConversationState({ supportsSheet: () => true, canPresent: () => true, ...options });
+    const model = createExtensionUI(), reads = [];
+    const { client, state } = fixtureClient({ features: ['extension_ui_conversation_v1'],
+      request: async (_path, _method, body) => { reads.push(JSON.parse(body)); return JSON.stringify({ view: { sections: [] } }); } });
+    try {
+      model.bind(client, 'notes', 'workspace', {}, undefined, false, () => {}, true, '', false, false, uiState.host);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(reads[0].context.conversation_presentations, undefined);
+      client.features.push('extension_ui_stream_v1');
+      model.connectionChanged();
+      const request = state.sent[0].request;
+      assert.equal(request.context.conversation_presentations, undefined);
+      model.receive(JSON.stringify({ type: 'extension_ui_stream', kind: 'snapshot', request_id: request.request_id,
+        snapshot: { protocol: 1, session: 'session-1', epoch: 'epoch-1', version: 1, root_key: 'root', view: { sections: [] } } }));
+      assert.equal(model.isReady(), true);
+    } finally {
+      model.dispose();
+      uiState.dispose();
+    }
+  }
+});
+
 test('C24 ExtensionConversationState integrates end-to-end with C23 ExtensionUIModel lifecycle, refresh, object switch, and revocation', async () => {
   const discussView = {
     title: 'Reading list',
@@ -344,6 +368,7 @@ test('C24 ExtensionConversationState integrates end-to-end with C23 ExtensionUIM
   const boundRow = { kind: 'conversation', group: 'profile-1', manager: 'manager-1', machine: 'hub-1', session: 'conv-42' };
 
   const fixture = fixtureClient({
+    features: ['extension_ui_conversation_v1'],
     call: async () => ({ conversation }),
     request: async () => JSON.stringify({ view: discussView })
   });
@@ -355,6 +380,8 @@ test('C24 ExtensionConversationState integrates end-to-end with C23 ExtensionUIM
   const uiState = new ExtensionConversationState({
     supportsSheet: () => true,
     isWide: () => wide,
+    resolveBinding: async () => ({ status: 'unsupported' }),
+    actions: { sendDraft: async () => assert.fail('opening a discussion must not send') },
     resolveContext: () => ({ title: 'Reading list' })
   });
   const model = createExtensionUI();

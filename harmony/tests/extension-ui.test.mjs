@@ -41,6 +41,7 @@ function workspaceFixture(name) {
 }
 
 const discussion = workspaceFixture('ActionResult.conversation').conversation;
+const conversationFeature = 'extension_ui_conversation_v1';
 const discussView = viewWith({ type: 'button', key: 'discuss', title: 'Discuss', action: { id: 'discuss' } });
 
 function conversationHost(presentation = 'page') {
@@ -125,13 +126,15 @@ test('the shared workspace examples and schema boundaries agree on both action t
   }
 });
 
-test('only a live full-page conversation host can opt in on HTTP render/action and stream open', async () => {
+test('HTTP render/action and stream open require both the hub feature and a live full-page conversation host', async () => {
   for (const stream of [false, true]) {
-    for (const mode of ['page', 'sheet', 'missing', 'unavailable', 'no-manager', 'no-profile', 'invalid-ui', 'compact']) {
+    for (const mode of ['page', 'sheet', 'old-hub', 'missing', 'unavailable', 'no-manager', 'no-profile', 'invalid-ui', 'compact']) {
       const host = mode === 'missing' ? undefined : conversationHost(mode === 'sheet' ? 'sheet' : 'page');
       if (mode === 'unavailable') host.available = () => false;
       const reads = [], model = createExtensionUI();
-      const fixture = fixtureClient({ features: stream ? ['extension_ui_stream_v1'] : [],
+      const features = stream ? ['extension_ui_stream_v1'] : [];
+      if (mode !== 'old-hub') features.push(conversationFeature);
+      const fixture = fixtureClient({ features,
         request: async (_path, _method, body) => { reads.push(JSON.parse(body)); return JSON.stringify({ view: discussView }); },
         call: async () => ({ view: discussView }) });
       if (mode === 'no-manager') fixture.client.profile.manager = '';
@@ -157,6 +160,76 @@ test('only a live full-page conversation host can opt in on HTTP render/action a
   }
 });
 
+function openDiscussionStream() {
+  const reads = [], model = createExtensionUI();
+  const { client, state } = fixtureClient({ features: ['extension_ui_stream_v1', conversationFeature],
+    request: async (_path, _method, body) => { reads.push(JSON.parse(body)); return JSON.stringify({ view: discussView }); },
+    call: async () => ({ view: discussView }) });
+  bindDiscussion(model, client, conversationHost('sheet'), { context: { item: 'original' }, state: 'checkpoint' });
+  const receive = (request, frame) => model.receive(JSON.stringify({ type: 'extension_ui_stream', manager: 'manager-1',
+    request_id: request.request_id, ...frame }));
+  const fail = (request, code) => receive(request, { kind: 'error', error: { code } });
+  const first = state.sent[0].request;
+  assert.deepEqual(first.context.conversation_presentations, ['sheet']);
+  return { model, client, state, reads, first, receive, fail };
+}
+
+test('invalid initial open retries the same stream without presentations and remembers the downgrade on expiry', () => {
+  const { model, state, reads, first, receive, fail } = openDiscussionStream();
+  fail(first, 'invalid');
+  assert.equal(state.sent.length, 2);
+  const retry = state.sent[1].request;
+  const { conversation_presentations, ...context } = first.context;
+  assert.notEqual(retry.request_id, first.request_id);
+  assert.deepEqual(retry, { ...first, request_id: retry.request_id, context });
+  fail(first, 'rejected');
+  receive(retry, { kind: 'snapshot', snapshot: streamSnapshot(discussView) });
+  assert.equal(model.isStream(), true);
+  assert.equal(model.isReady(), true);
+  assert.equal(model.error, '');
+  model.refresh();
+  fail(state.sent.at(-1).request, 'expired');
+  const reopened = state.sent.at(-1).request;
+  assert.equal(reopened.request, 'open');
+  assert.deepEqual(reopened.context, context);
+  receive(reopened, { kind: 'snapshot', snapshot: streamSnapshot(discussView) });
+  assert.equal(model.isReady(), true);
+  assert.equal(reads.length, 0);
+});
+
+test('only negotiation or rejection of the stripped open falls back to HTTP without presentations', async () => {
+  for (const code of ['negotiation', 'rejected', 'invalid']) {
+    const { model, state, reads, first, fail } = openDiscussionStream();
+    fail(first, 'invalid');
+    fail(state.sent.at(-1).request, code);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.sent.length, 2);
+    if (code === 'invalid') {
+      assert.equal(model.phase, 'failed');
+      assert.equal(reads.length, 0);
+      continue;
+    }
+    assert.equal(model.isReady(), true);
+    assert.equal(model.isStream(), false);
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0].context.conversation_presentations, undefined);
+    await model.performAction('discuss', 'discuss');
+    assert.equal(state.calls[0].body.context.conversation_presentations, undefined);
+  }
+});
+
+test('a pending open cannot replay presentations after reconnecting to a stream-only hub', () => {
+  const { model, client, state, fail } = openDiscussionStream();
+  client.features = ['extension_ui_stream_v1'];
+  state.generation++;
+  model.connectionChanged();
+  const retry = state.sent.at(-1).request;
+  assert.equal(retry.context.conversation_presentations, undefined);
+  fail(retry, 'invalid');
+  assert.equal(state.sent.length, 2);
+  assert.equal(model.phase, 'failed');
+});
+
 test('conversation actions cannot smuggle a second navigation or fall through to an implicit render', async () => {
   const results = [workspaceFixture('invalid/ActionResult.conversation-navigation'),
     workspaceFixture('invalid/ActionResult.conversation-target'), { conversation: null, pop: true },
@@ -164,7 +237,7 @@ test('conversation actions cannot smuggle a second navigation or fall through to
   for (const result of results) {
     const host = conversationHost(), effects = [], model = createExtensionUI();
     let reads = 0;
-    const fixture = fixtureClient({ call: async () => result, request: async () => { reads++; return '{}'; } });
+    const fixture = fixtureClient({ features: [conversationFeature], call: async () => result, request: async () => { reads++; return '{}'; } });
     model.setNavigationHandler(effect => effects.push(effect));
     bindDiscussion(model, fixture.client, host, { view: discussView, onLink: address => effects.push(address) });
     await model.performAction('discuss', 'discuss');
@@ -179,7 +252,7 @@ test('conversation actions cannot smuggle a second navigation or fall through to
 test('only the host can hand off a verified row, once and while the same discussion is active', async () => {
   const host = conversationHost(), model = createExtensionUI(), effects = [];
   let conversation = discussion;
-  const fixture = fixtureClient({ call: async () => ({ conversation }) });
+  const fixture = fixtureClient({ features: [conversationFeature], call: async () => ({ conversation }) });
   const row = { kind: 'conversation', group: 'profile-1', manager: 'manager-1', machine: 'computer', session: 'logical' };
   const deferred = Promise.withResolvers();
   fixture.client.resolveSessionByIds = () => deferred.promise;
@@ -204,7 +277,7 @@ test('only the host can hand off a verified row, once and while the same discuss
 });
 
 async function pendingDiscussion(result = { conversation: discussion }, host = conversationHost()) {
-  const fixture = fixtureClient({ features: ['extension_ui_stream_v1'] });
+  const fixture = fixtureClient({ features: ['extension_ui_stream_v1', conversationFeature] });
   const model = createExtensionUI(), navigations = [];
   model.setNavigationHandler(effect => navigations.push(effect));
   bindDiscussion(model, fixture.client, host, { onLink: address => navigations.push(address) });
@@ -220,6 +293,14 @@ async function pendingDiscussion(result = { conversation: discussion }, host = c
     receipt: { session, epoch, event_id, status: 'accepted', version: 2, result, ...overrides } });
   return { ...fixture, model, host, navigations, receive, receipt, snapshot };
 }
+
+test('invalid on a conversation event recovers the snapshot without reopening or replaying the write', async () => {
+  const { model, state, receive } = await pendingDiscussion();
+  const event = state.sent.at(-1).request;
+  receive({ kind: 'error', request_id: event.request_id, error: { code: 'invalid' } });
+  assert.deepEqual(state.sent.map(frame => frame.request.request), ['open', 'event', 'snapshot']);
+  assert.equal(model.uncertainEventId, event.interaction.event_id);
+});
 
 test('stream conversation navigation waits for its version, consumes one event and never replays', async () => {
   for (const first of ['receipt', 'snapshot']) {
@@ -329,7 +410,7 @@ test('only an advertised and still enabled presentation may handle an action res
   host.open = () => false;
   for (const presenter of [undefined, host]) {
     const model = createExtensionUI();
-    const fixture = fixtureClient({ call: async () => ({ conversation: discussion }) });
+    const fixture = fixtureClient({ features: [conversationFeature], call: async () => ({ conversation: discussion }) });
     bindDiscussion(model, fixture.client, presenter, { view: discussView });
     await model.performAction('discuss', 'discuss');
     assert.equal(model.error, 'extension_ui_open_invalid');
@@ -344,7 +425,7 @@ test('a conversation belongs to one page visit and object, not to a refresh or f
     sections: [{ items: [...discussView.sections[0].items, { type: 'field', key: 'note', name: 'note', value: 'saved' }] }] };
   const reads = [];
   let conversation = discussion;
-  const fixture = fixtureClient({ call: async () => ({ conversation }), request: async (_path, _method, body) => {
+  const fixture = fixtureClient({ features: [conversationFeature], call: async () => ({ conversation }), request: async (_path, _method, body) => {
     reads.push(JSON.parse(body).state); return JSON.stringify({ view });
   } });
   bindDiscussion(model, fixture.client, host, { view });
@@ -391,7 +472,7 @@ test('a conversation belongs to one page visit and object, not to a refresh or f
 test('a retired or hidden HTTP action cannot open after the route is usable again', async () => {
   for (const change of ['hide', 'revoke', 'profile', 'manager', 'extension', 'state', 'context', 'dispose']) {
     const host = conversationHost(), model = createExtensionUI(), deferred = Promise.withResolvers();
-    const fixture = fixtureClient({ call: () => deferred.promise, request: async () => JSON.stringify({ view: discussView }) });
+    const fixture = fixtureClient({ features: [conversationFeature], call: () => deferred.promise, request: async () => JSON.stringify({ view: discussView }) });
     const bind = options => bindDiscussion(model, fixture.client, host, { view: discussView, ...options });
     bind();
     const pending = model.performAction('discuss', 'discuss');
@@ -417,7 +498,7 @@ test('a retired or hidden HTTP action cannot open after the route is usable agai
 
 test('changing the owner, route, host or grant detaches the active visit and its draft', async () => {
   for (const change of ['profile', 'manager', 'extension', 'ui', 'state', 'context', 'host', 'revoke', 'dispose']) {
-    const fixture = fixtureClient({ call: async () => ({ conversation: discussion }),
+    const fixture = fixtureClient({ features: [conversationFeature], call: async () => ({ conversation: discussion }),
       request: async () => JSON.stringify({ view: discussView }) });
     const host = conversationHost('sheet'), model = createExtensionUI();
     bindDiscussion(model, fixture.client, host, { view: discussView });

@@ -257,7 +257,7 @@ export class ExtensionConversationPresenter {
   }
 
   isAvailable(origin: ExtensionConversationOrigin): boolean {
-    if (!validConversationOrigin(origin)) return false;
+    if (!this.resolveBindingFn || !this.actions?.sendDraft || !validConversationOrigin(origin)) return false;
     return this.canPresentFn ? this.canPresentFn(origin) : true;
   }
 
