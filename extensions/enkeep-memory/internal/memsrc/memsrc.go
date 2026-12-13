@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/exitline"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/export"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/graph"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/ledger"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/profile"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/recall"
@@ -508,7 +509,48 @@ func RankAsOf(e *entry.Entry, asOfDay string) int {
 		// so decisions_query surfaces actionable rules first within Hub's 3,072 B truncation window.
 		r = min(r, 450)
 	}
+	if ledger.RecallTier1Enabled() && active && !IsWeakRelation(e) {
+		// Durable behavior-backed methodology and substantive world facts were
+		// previously stranded in the weak-fact rank band. Keep them below ledger
+		// rules but above transient status, skeleton, and filler entries.
+		if stableWorkMethodRecall(e) {
+			r = max(r, 720)
+		}
+		if substantiveWorldRecall(e) {
+			r = max(r, 620)
+		}
+	}
 	return max(0, min(891, r))
+}
+
+func stableRecallEntry(e *entry.Entry) bool {
+	return e != nil && e.Status == entry.Stable && e.Live() &&
+		strings.TrimSpace(e.Text) != "" && !entry.IsEphemeral(e)
+}
+
+func stableWorkMethodRecall(e *entry.Entry) bool {
+	if !stableRecallEntry(e) {
+		return false
+	}
+	switch e.Facet {
+	case entry.Interaction, entry.Workflow, entry.Judgement:
+	default:
+		return false
+	}
+	return e.Origin == entry.Behavior || IsUserOwned(e)
+}
+
+func substantiveWorldRecall(e *entry.Entry) bool {
+	if !stableRecallEntry(e) || e.Facet != entry.World {
+		return false
+	}
+	typ := strings.ToLower(strings.TrimSpace(e.Type))
+	pred := strings.ToLower(strings.TrimSpace(e.Predicate))
+	if substantiveWorldTypes[typ] || substantiveWorldTypes[pred] || typ == "evaluation" || pred == "evaluation" {
+		return true
+	}
+	return !entry.IsSkeletonPredicate(e.Predicate) && e.Origin == entry.Behavior &&
+		(strings.TrimSpace(e.Object) != "" || strings.TrimSpace(e.Impact.Object) != "")
 }
 
 // entityAnchoredRule says whether e is a rule or decision explicitly anchored to a person, project, machine or tool
@@ -764,6 +806,13 @@ func backfill(st *store.State, e *entry.Entry, depth int) ([]string, string) {
 // skeleton endpoints, occasion words, and 1-hop skeleton neighbors (up to MaxSubjects, reserving 1 slot for
 // scope:project:<slug> via collectBoundedSubjects).
 func Subjects(st *store.State, e *entry.Entry) []string {
+	return subjects(st, e, true)
+}
+
+// subjects is the shared projection. allowRecallEnrichment is false for a
+// permanent-standing wire entry so the opt-in recall identifier extraction
+// cannot change the standing set's bytes.
+func subjects(st *store.State, e *entry.Entry, allowRecallEnrichment bool) []string {
 	var regular []string
 	var projectScopeTags []string
 	var entityNames []string
@@ -847,8 +896,17 @@ func Subjects(st *store.State, e *entry.Entry) []string {
 		addEntity(e.Target)
 	}
 	isEnvProc := entry.IsOpsRunbookEntry(e) || e.EffectiveMemoryClass() == entry.ClassEnvProcedure
-	if len(regular) < MaxSubjects && (((IsUserOwned(e) || isEnvProc) && (entry.KindOf(e) != "" || e.Facet == entry.Tools || isEnvProc)) || isOpenDecision) {
-		enrichUserOwnedSubjects(recall.Head(e)+" "+e.Exception+" "+e.Object+" "+e.Pitfall+" "+e.Fix, add)
+	deepRecallSubjects := allowRecallEnrichment && ledger.RecallTier1Enabled() &&
+		(stableWorkMethodRecall(e) || substantiveWorldRecall(e))
+	if len(regular) < MaxSubjects && (((IsUserOwned(e) || isEnvProc) && (entry.KindOf(e) != "" || e.Facet == entry.Tools || isEnvProc)) || isOpenDecision || deepRecallSubjects) {
+		body := recall.Head(e) + " " + e.Exception + " " + e.Object + " " + e.Pitfall + " " + e.Fix
+		if deepRecallSubjects {
+			// Stable behavior and substantive world entries often carry their
+			// strongest retrieval identifiers in the concrete action/situation
+			// fields rather than in Object or Impact.Object alone.
+			body += " " + e.Situation + " " + e.Choice + " " + e.Impact.Action + " " + e.Impact.Object
+		}
+		enrichUserOwnedSubjects(body, add)
 	}
 	// 1-hop skeleton neighbors: for entity-anchored rules and ops_runbooks, attach up to 4
 	// structural 1-hop neighbor names from the entity graph so querying a related project/person/repo surfaces the rule.
@@ -1331,6 +1389,7 @@ type poolBaseKey struct {
 	unifiedKey           string
 	wireBacking          bool
 	applicabilityProfile bool
+	recallTier1          bool
 }
 
 // poolBase holds the sorted, immutable non-standing compactItem slice shared across resident budgets.
@@ -1373,6 +1432,7 @@ type poolFastKey struct {
 	unifiedKey      string
 	wireBacking     bool
 	wireAppKey      string
+	recallTier1     bool
 }
 
 func makePoolFastKey(st *store.State, sum *profile.Summary, extras []Extra, extrasGen uint64, hub bool, asOfDay, profile string, nonMainVerified bool, unifiedKey string, wireBacking bool, wireAppKey string) poolFastKey {
@@ -1399,6 +1459,7 @@ func makePoolFastKey(st *store.State, sum *profile.Summary, extras []Extra, extr
 		unifiedKey:      unifiedKey,
 		wireBacking:     wireBacking,
 		wireAppKey:      wireAppKey,
+		recallTier1:     ledger.RecallTier1Enabled(),
 	}
 }
 
@@ -1761,6 +1822,8 @@ func pagePoolView(st *store.State, sum *profile.Summary, extras []Extra, room in
 func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bool, asOfDay, profile string, unifiedLine bool, session *settle.SessionFacts, claimsSrc *exitline.ClaimsSource, wireBacking bool) *poolBase {
 	views := collectV05Views(extras)
 	tombstones := collectRejectedLineages(extras)
+	recallTier1On := ledger.RecallTier1Enabled()
+	coveredByRecallRule := make(map[string]bool)
 	effSrc, cleanupCaches := withScopedReadCaches(st, claimsSrc)
 	defer cleanupCaches()
 	var recallUOpts exitline.Options
@@ -1780,16 +1843,16 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 	withheldCurated := 0
 	withheldExtra := 0
 
-	addSynthetic := func(it item) {
+	addSynthetic := func(it item) bool {
 		id := it.id()
 		if id == "" || seenIDs[id] {
-			return
+			return false
 		}
 		seenIDs[id] = true
 		active := it.status() == "active"
 		if hub && !active {
 			withheldExtra++
-			return
+			return false
 		}
 		var flags uint8
 		if active {
@@ -1797,6 +1860,7 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 		}
 		cx := &compactExtra{x: *it.x, last: it.last, backingIDs: it.backingIDs}
 		items = append(items, compactItem{cx: cx, rank: int32(it.rank), flags: flags})
+		return true
 	}
 
 	for _, e := range st.Entries {
@@ -1826,9 +1890,10 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 		if !Tagged(st, e) {
 			flags |= compactBackfilled
 		}
+		rank := RankAsOf(e, asOfDay)
 		items = append(items, compactItem{
 			e:     e,
-			rank:  int32(RankAsOf(e, asOfDay)),
+			rank:  int32(rank),
 			flags: flags,
 		})
 	}
@@ -1861,13 +1926,34 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 		addSynthetic(item{x: &e, standing: false, rank: e.Rank, last: x.Last, backingIDs: x.Evidence})
 	}
 	for _, it := range ledgerPoolItemsWithUnified(st, views.ledger, nil, seenIDs, unifiedLine, recallUOpts, asOfDay, session, effSrc, wireBacking, profile == StandingProfileApplicability) {
-		addSynthetic(it)
+		if !addSynthetic(it) || !recallTier1On || it.status() != "active" {
+			continue
+		}
+		// Only ledger rules actually emitted into the active recall pool may
+		// represent and soft-lower their covered L0 originals. This naturally
+		// includes active/hard carriers and excludes filtered candidates.
+		for _, id := range it.backingIDs {
+			if base := baseLineageID(id); base != "" {
+				coveredByRecallRule[base] = true
+			}
+		}
 	}
 	for _, it := range portraitPoolItemsWithClaims(st, views.portrait, nil, seenIDs, unifiedLine, recallUOpts, asOfDay, session, effSrc, wireBacking) {
 		addSynthetic(it)
 	}
 	for _, it := range personPortraitPoolItems(st, views.people, seenIDs) {
 		addSynthetic(it)
+	}
+	if recallTier1On && len(coveredByRecallRule) > 0 {
+		// Apply the representation cap after ledger emission so the covered set
+		// reflects the rules that actually entered the active pool, then sort.
+		for i := range items {
+			ci := &items[i]
+			if ci.e == nil || ci.rank <= 600 || !coveredByRecallRule[ci.e.ID] {
+				continue
+			}
+			ci.rank = 600
+		}
 	}
 	sort.Slice(items, func(i, j int) bool { return before(items[i].key(), items[j].key()) })
 	if cap(items) > len(items) {
@@ -2134,11 +2220,12 @@ func (it item) status() string {
 
 func makePoolBaseKey(st *store.State, sum *profile.Summary, extras []Extra, asOfDay string) poolBaseKey {
 	k := poolBaseKey{
-		entriesLen: len(st.Entries),
-		smallHash:  smallStateFingerprint(st),
-		today:      asOfDay,
-		hasSum:     sum != nil,
-		extrasLen:  len(extras),
+		entriesLen:  len(st.Entries),
+		smallHash:   smallStateFingerprint(st),
+		today:       asOfDay,
+		hasSum:      sum != nil,
+		extrasLen:   len(extras),
+		recallTier1: ledger.RecallTier1Enabled(),
 	}
 	if sum != nil {
 		k.sumHash = profileFingerprint(sum)
@@ -2410,6 +2497,13 @@ func ledgerFingerprint(items []entry.ResidentLedgerItem) [16]byte {
 		hashString(h, r.LastEvidenceAt)
 		hashString(h, r.LastViolationAt)
 		hashBool(h, r.UserEdited)
+		hashBool(h, r.RecallQualified)
+		hashInt(h, r.VisibilityTier)
+		hashString(h, r.BackingFacet)
+		hashString(h, r.Situation)
+		hashString(h, r.Action)
+		hashStrings(h, r.ScenarioTags)
+		hashString(h, strconv.FormatFloat(r.RankScore, 'g', -1, 64))
 		if len(r.Poles) > 0 {
 			hashInt(h, len(r.Poles))
 			for _, po := range r.Poles {
@@ -2723,18 +2817,28 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		return nil
 	}
 	effSrc := memsrcClaimsSource(st, claimsSrc)
+	recallTier1On := ledger.RecallTier1Enabled()
 	out := make([]item, 0, len(items))
 	localSeen := map[string]bool{}
 	for _, r := range items {
 		status := strings.ToLower(strings.TrimSpace(r.Status))
+		tier1 := recallTier1On && (r.VisibilityTier == 1 || (r.VisibilityTier == 0 && r.RecallQualified))
 		var wireStatus string
 		switch status {
 		case entry.LedgerStatusActive, entry.LedgerStatusHard:
 			wireStatus = "active"
 		case entry.LedgerStatusProposed:
-			wireStatus = "candidate"
+			if recallTier1On && (r.RecallQualified || r.VisibilityTier > 0) {
+				wireStatus = "active"
+			} else {
+				wireStatus = "candidate"
+			}
 		default:
 			continue // demoted and retired ledger rules never enter memory.entries
+		}
+		legacyWireStatus := wireStatus
+		if status == entry.LedgerStatusProposed {
+			legacyWireStatus = "candidate"
 		}
 		id := ledgerItemID(st, r)
 		if id == "" || seenIDs[id] || localSeen[id] {
@@ -2751,7 +2855,11 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		if unifiedLine && stand == nil {
 			var uText string
 			var keep bool
-			uText, reading, keep = formatLedgerRecallUnifiedReadingResolved(st, id, r, uOpts, effSrc)
+			if tier1 && !r.HotSlotEligible && strings.TrimSpace(r.Situation) != "" {
+				uText, reading, keep = formatLedgerRecallWithSituationResolved(st, id, r, uOpts, effSrc)
+			} else {
+				uText, reading, keep = formatLedgerRecallUnifiedReadingResolved(st, id, r, uOpts, effSrc)
+			}
 			if !keep {
 				continue
 			}
@@ -2778,9 +2886,18 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		case kind == entry.LedgerKindPrinciple:
 			facet = string(entry.Judgement)
 		}
+		legacyFacet := facet
+		if recallTier1On && facetRe.MatchString(strings.TrimSpace(r.BackingFacet)) {
+			// Recover the actual backing L0 facet instead of treating every rule
+			// as interaction. The ledger only sets this for recall-active items.
+			facet = strings.TrimSpace(r.BackingFacet)
+		}
 
 		rank := 910
 		switch {
+		case tier1:
+			score := min(1, max(0, r.RankScore))
+			rank = 860 + int(35*score+0.5)
 		case status == entry.LedgerStatusHard:
 			rank = 945
 		case kind == entry.LedgerKindGuardrail:
@@ -2813,7 +2930,19 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		}
 		var enriched []string
 		enrichUserOwnedSubjects(rawText+" "+r.Exception, func(s string) { enriched = append(enriched, s) })
-		subjs := collectBoundedSubjects(r.Subjects, scopeTags, enriched, projectScopeTags)
+		var scenarioWords []string
+		var backingSubjects []string
+		legacySubjects := collectBoundedSubjects(r.Subjects, scopeTags, enriched, projectScopeTags)
+		var subjs []string
+		if tier1 {
+			scenarioWords = entry.ScenarioSubjects(r.ScenarioTags)
+			backingSubjects = backingSubjectsForLedger(st, r.CoveredIDs)
+			// Authoring tags and explicit scope/rule terms take precedence over
+			// potentially long backing-derived lists.
+			subjs = collectBoundedSubjects(scenarioWords, scopeTags, r.Subjects, enriched, backingSubjects, projectScopeTags)
+		} else {
+			subjs = legacySubjects
+		}
 
 		e := Entry{
 			ID:          id,
@@ -2828,17 +2957,32 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		}
 		if enrichAppSubjects {
 			e = enrichRecallProjectSubjects(e, reading)
+			legacyE := Entry{Subjects: slices.Clone(legacySubjects)}
+			legacyE = enrichRecallProjectSubjects(legacyE, reading)
+			legacySubjects = legacyE.Subjects
 		}
 		// A proposed rule reaches standing only through Band 0: compileStanding admits it when the ledger marked it
 		// HotSlotEligible (which already applies the shadow switch), exactly as a candidate L0 Fast-Path entry.
 		liveOrHot := wireStatus == "active" || (status == entry.LedgerStatusProposed && r.HotSlotEligible)
-		if liveOrHot && !ops && (r.GuardrailExempt || (len(cats) == 0 && space == "")) {
+		allowStandingWinner := true
+		if recallTier1On && (tier1 || r.StandingDisqualified) && !r.HotSlotEligible {
+			// Recall-active and otherwise disqualified rules never capture a
+			// permanent standing slot. Only the existing Band 0 hot path may
+			// promote a proposed rule temporarily.
+			allowStandingWinner = false
+		}
+		if liveOrHot && allowStandingWinner && !ops && (r.GuardrailExempt || (len(cats) == 0 && space == "")) {
 			if c, ok := stand[id]; ok {
 				e.Standing = true
 				e.Rank = c.rank
 				e.Text = clip(c.text, MaxText)
 				e.Categories = nil
 				e.OriginSpace = ""
+				// Band 0 and permanent standing winners keep the exact legacy
+				// wire facet/status/subjects, independent of recall enrichment.
+				e.Facet = legacyFacet
+				e.Status = legacyWireStatus
+				e.Subjects = legacySubjects
 			}
 		}
 		lastDay := clipDay(r.LastEvidenceAt)
@@ -2848,6 +2992,57 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		out = append(out, item{x: &e, standing: e.Standing, rank: e.Rank, last: lastDay, backingIDs: r.CoveredIDs})
 	}
 	return out
+}
+
+// backingSubjectsForLedger reuses the canonical L0 subject projection for the
+// entries covered by a recall-active ledger rule. This restores object, scope,
+// occasion, and identifier terms that an empty rule-level Subjects slice lost.
+func backingSubjectsForLedger(st *store.State, ids []string) []string {
+	if st == nil || len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(ids))
+	var out []string
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		e := st.Entries[id]
+		if e == nil {
+			if base := baseLineageID(id); base != "" {
+				e = st.Entries[base]
+			}
+		}
+		if e == nil || !e.Live() || seen[e.ID] {
+			continue
+		}
+		seen[e.ID] = true
+		out = append(out, Subjects(st, e)...)
+	}
+	return out
+}
+
+// formatLedgerRecallWithSituationResolved is the same unified recall path as the
+// shared ledger adapter, with the lossless inherited carrier situation attached.
+// exitline gives an explicit synthesized-carrier situation precedence over member
+// group situations, so one concise clause is rendered instead of duplicated tails.
+func formatLedgerRecallWithSituationResolved(st *store.State, id string, r entry.ResidentLedgerItem, opts exitline.Options, effSrc *exitline.ClaimsSource) (string, *settle.ClaimsReading, bool) {
+	if opts.ReadCache == nil && effSrc != nil && effSrc.ReadCache != nil {
+		opts.ReadCache = effSrc.ReadCache
+	}
+	covIDs := expandLineageIDs(st, r.CoveredIDs)
+	it := ledgerItemToExitItemWithResolvedSource(st, id, "", "", r, covIDs, settle.ClaimsContext{}, effSrc)
+	it.Situation = strings.TrimSpace(r.Situation)
+	if effSrc != nil && len(effSrc.Pairs) > 0 {
+		it.SideBySideNote = effSrc.SideBySideNoteFor(id, covIDs, opts.Lang)
+	}
+	res := memsrcFormatLine(it, opts)
+	if res.Dropped || res.Text == "" {
+		return "", nil, false
+	}
+	logHardLineProtectedTrimmed(res)
+	return res.Text, it.Reading, true
 }
 
 var portraitDimMeta = map[string]struct {
@@ -3664,7 +3859,7 @@ func entryOf(st *store.State, it item) Entry {
 		}
 	}
 	x := Entry{ID: e.ID, Text: clip(text, MaxText), Status: Status(e), Standing: it.standing,
-		Rank: it.rank, Subjects: Subjects(st, e)}
+		Rank: it.rank, Subjects: subjects(st, e, !it.standing)}
 	if f := string(e.Facet); facetRe.MatchString(f) {
 		x.Facet = f
 	}
