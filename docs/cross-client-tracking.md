@@ -67,6 +67,7 @@
 | [share-first-use-and-one-dialog](#share-first-use-and-one-dialog) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
 | [share-default-hub-address](#share-default-hub-address) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
 | [question-option-previews](#question-option-previews) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `experiment` |
+| [published-pages-in-place-versions](#published-pages-in-place-versions) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `n/a` | `shipped` |
 | [published-pages-owner-device-enrollment](#published-pages-owner-device-enrollment) | `P2` | `sync-fix` | `shipped` | `shipped` | `gap` | `n/a` | `gap` |
 | [meeting-bot-attendance-switch](#meeting-bot-attendance-switch) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
 | [cursor-agent-acp-runtime](#cursor-agent-acp-runtime) | `P1` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `gap` |
@@ -1068,6 +1069,26 @@
 6. **Evidence**:
    - Issues: [#27102](https://github.com/nwverse/persona/issues/27102), [#30859](https://github.com/nwverse/persona/issues/30859)
    - Paths: `server/internal/proto/interaction.go`, `server/internal/node/t3codebridge_questions.go`, `web/src/views/chat/Interactions.tsx`, `docs/protocol/protocol.md`, `harmony/entry/src/main/ets/models/InteractionDecision.ets`, `harmony/entry/src/main/ets/components/QuestionOptionPreview.ets`, `harmony/entry/src/main/ets/components/InteractionDecisionForm.ets`, `harmony/entry/src/main/ets/components/BeautifulUI.ets`, `harmony/entry/src/main/ets/components/DelegateViews.ets`, `harmony/entry/src/main/ets/core/XiaoYiInteractiveCardState.ts`, `harmony/entry/src/main/ets/core/DelegateDecisions.ts`, `harmony/tests/wave27b-secrets-diff-delegate.test.mjs`, `harmony/entry/src/main/ets/components/Conversation.ets`, `harmony/entry/src/main/ets/components/InteractionHistoryPage.ets`, `harmony/entry/src/main/ets/models/InteractionHistory.ets`, `harmony/tests/interaction-history.test.mjs`, `harmony/tests/interaction-decision.test.mjs`, `harmony/tests/agent-decision-queue.test.mjs`, `harmony/tests/wave34c-xiaoyi2-lockscreen-liveform.test.mjs`
+
+### published-pages-in-place-versions
+
+**Title:** Upload a new version of a published page at the same link · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Let an owner choose HTML, a ZIP archive or pasted HTML from an active page and review a draft bound to that page.
+   - Keep the public link and current expiry unless the owner changes the expiry. Label owner versions and offer rollback only while online.
+2. **Impact**: Uploading a replacement as a new page leaves visitors with an outdated link.
+3. **Rollout**: Available in Published Pages when publishing is configured. Reject an update if the server did not return the requested target.
+4. **Client status**:
+   - **Server** (`shipped`): Accepts target_artifact_id in the query or JSON and retains the page link and expiry on update.
+   - **Web** (`shipped`): PublishedPages supports owner updates and version history.
+   - **iOS** (`shipped`): UploadArtifactModel carries the selected artifact through preview and publication.
+   - **Android** (`n/a`): Android has no Published Pages management screen.
+   - **Harmony** (`shipped`): WebPublishPage reuses the owner's active page and supports a new version through file or paste.
+5. **Exit bar**: An update shows an owner version, keeps its original link and allows a restore while the page is active.
+6. **Evidence**:
+   - Issues: [#26440](https://github.com/nwverse/persona/issues/26440), [#26444](https://github.com/nwverse/persona/issues/26444), [#26825](https://github.com/nwverse/persona/issues/26825)
+   - Paths: `server/internal/hub/artifacts_http.go`, `server/internal/hub/artifacts_test.go`, `web/src/views/artifacts/PublishedPages.tsx`, `apple/Persona/Views/WebPublishing/UploadArtifactModel.swift`, `harmony/entry/src/main/ets/components/WebPublishPage.ets`, `harmony/entry/src/main/ets/core/WebPublish.ts`, `harmony/tests/web-publish-versions.test.mjs`
 
 ### published-pages-owner-device-enrollment
 

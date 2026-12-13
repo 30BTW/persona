@@ -16,7 +16,7 @@ const denial = () => Object.assign(new Error('Untrusted server text'), {status: 
 const ok = {
   [config]: {enabled: true},
   [pages]: {artifacts: [{artifact_id: 'site', title: 'Example'}]},
-  [drafts]: {drafts: [{draft_id: 'draft', status: 'pending'}]}
+  [drafts]: {drafts: [{draft_id: 'draft', status: 'pending', revision: 1, content_sha256: 'body'}]}
 };
 
 function mount() {
@@ -34,7 +34,7 @@ function mount() {
   }};
   repo.uploadArtifactDraft = path => repo.call(path, 'POST');
   page.getUIContext = () => ({getHostContext: () => ({})});
-  page.model = {connected: true, generation: 1, repo: () => repo, scope: () => 'test',
+  page.model = {connected: true, viewerRole: 'full', generation: 1, repo: () => repo, scope: () => 'test',
     connectionGeneration() { return this.generation; }, owns(gen, key) { return gen === this.generation && key === this.scope(); }};
   page.mounted = true;
   return {page, repo, calls, errors};
@@ -106,7 +106,7 @@ for (const [action, invoke] of [
   ['versions', p => p.openVersions(p.artifacts[0])],
   ['publish', p => { p.activeDraft = p.drafts[0]; return p.publishActiveDraft(); }],
   ['decline', p => { p.activeDraft = p.drafts[0]; return p.declineActiveDraft(); }],
-  ['upload', p => p.uploadLocalBundle()],
+  ['upload', p => { p.startUpload(); return p.uploadLocalBundle(); }],
   ['copy link', p => p.copyPublishedLink(p.artifacts[0])],
   ['restore', p => p.restoreVersion(p.artifacts[0], {version: 1})],
   ['auto update', p => p.toggleAutoUpdate(p.artifacts[0], false)],
@@ -140,6 +140,7 @@ test('approval while reading an uploaded draft stops the automatic refresh', asy
     return ok[path];
   };
   calls.length = 0;
+  page.startUpload();
   await page.uploadLocalBundle();
   checkBlocked(page);
   assert.deepEqual(calls, [['POST', drafts], ['GET', drafts + '/sample']]);

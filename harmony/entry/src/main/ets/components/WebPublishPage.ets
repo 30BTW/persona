@@ -4,6 +4,7 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { LengthMetrics } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import type {
+  WebPublishUpload,
   WebPublishArtifact,
   WebPublishConfig,
   WebPublishDraft,
@@ -14,6 +15,10 @@ import type {
   WebPublishWarning
 } from '../core/WebPublish';
 import {
+  canUpdateWebPage,
+  initialWebPublishLifetime,
+  webPublishHtmlBody,
+  webPublishUploadPath,
   buildPermanentDeletePayload,
   canPermanentlyDeleteArtifact,
   filterWebPublishArtifacts,
@@ -29,7 +34,7 @@ import {
   webPublishLifetimeDays
 } from '../core/WebPublish';
 import { Colors } from '../design/Colors';
-import { ButtonStyles } from '../design/Controls';
+import { ButtonStyles, ScrollStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
@@ -40,6 +45,7 @@ import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { WebPublishPreview } from './WebPublishPreview';
 import { PersonaEmptyState } from './PersonaEmptyState';
 
 type FilterKind = 'all' | WebPublishEffectiveStatus;
@@ -57,6 +63,15 @@ export struct WebPublishPage {
   @Event onClose: () => void = (): void => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
+  private pageScroll: Scroller = new Scroller();
+
+  @Monitor('model.profile', 'model.connected', 'model.viewerRole')
+  ownerChanged(): void {
+    if (!this.mounted) return;
+    this.resetOwner();
+    void this.loadAll();
+  }
+
   @Local private loading: boolean = false;
   @Local private busy: boolean = false;
   @Local private errorText: string = '';
@@ -68,6 +83,7 @@ export struct WebPublishPage {
   @Local private filter: FilterKind = 'all';
   @Local private query: string = '';
   @Local private activeDraft: WebPublishDraft | undefined = undefined;
+  @Local private draftViewRevision: number = 0;
   @Local private draftLifetime: WebPublishLifetime = '7d';
   @Local private draftAutoUpdate: boolean = false;
   @Local private versionArtifact: WebPublishArtifact | undefined = undefined;
@@ -75,6 +91,13 @@ export struct WebPublishPage {
   @Local private uploadTitle: string = '';
   @Local private uploadSummary: string = '';
   @Local private uploadOpen: boolean = false;
+  @Local private uploadTarget: WebPublishArtifact | undefined = undefined;
+  @Local private uploadDraft: WebPublishDraft | undefined = undefined;
+  @Local private uploadHtml: string = '';
+  @Local private pasting: boolean = false;
+  private currentOwner: () => boolean = (): boolean => false;
+  private reviewSeq: number = 0;
+  private actionSeq: number = 0;
   private mounted: boolean = false;
   private reqSeq: number = 0;
   private focusedInputCount: number = 0;
@@ -103,8 +126,7 @@ export struct WebPublishPage {
 
   aboutToDisappear(): void {
     this.mounted = false;
-    this.reqSeq++;
-    this.releaseTextFocus();
+    this.resetOwner();
   }
 
   private requestGuard(): () => boolean {
@@ -112,35 +134,31 @@ export struct WebPublishPage {
     const seq = this.reqSeq;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
-    return (): boolean => this.mounted && seq === this.reqSeq && owner === this.model && owner.owns(gen, scope);
+    const role = owner.viewerRole, connected = owner.connected, demo = owner.demo;
+    return (): boolean => this.mounted && seq === this.reqSeq && owner === this.model && owner.owns(gen, scope) &&
+      role === owner.viewerRole && connected === owner.connected && demo === owner.demo;
   }
 
   private canManage(): boolean {
-    return this.mounted && !this.busy && !this.loading && !!this.config?.enabled && !this.approvalRequired;
+    return this.currentOwner() && this.model.viewerRole === 'full' && this.model.connected && !this.model.demo &&
+      !this.busy && !this.loading && !!this.config?.enabled && !this.approvalRequired;
   }
 
   private showApprovalIfRequired(error: Object): boolean {
     if (mapWebPublishConflict(error) !== 'web_publish_owner_enrollment') return false;
     // Invalidate pending detail reads before hiding the old owner's controls.
-    this.reqSeq++;
-    this.releaseTextFocus();
-    this.config = undefined;
+    this.resetOwner();
     this.globallyPaused = false;
-    this.artifacts = [];
-    this.drafts = [];
-    this.activeDraft = undefined;
-    this.versionArtifact = undefined;
-    this.versions = [];
-    this.errorText = '';
-    this.loading = false;
     this.approvalRequired = true;
     return true;
   }
 
   private async loadAll(): Promise<void> {
     const owner = this.model;
-    const seq = ++this.reqSeq;
+    ++this.reqSeq;
+    const seq = this.reqSeq;
     const fresh = this.requestGuard();
+    this.currentOwner = fresh;
     this.approvalRequired = false;
     if (!owner.connected && !owner.demo) {
       this.loading = false;
@@ -195,30 +213,139 @@ export struct WebPublishPage {
     }
   }
 
-  private async openDraftReview(draft: WebPublishDraft): Promise<void> {
-    if (!this.mounted || this.loading || !this.config?.enabled) return;
+  private clearUpload(): void {
+    this.releaseTextFocus();
+    this.uploadOpen = false;
+    this.uploadTarget = undefined;
+    this.uploadDraft = undefined;
+    this.uploadTitle = '';
+    this.uploadSummary = '';
+    this.uploadHtml = '';
+    this.pasting = false;
+  }
+
+  private resetOwner(): void {
+    this.reqSeq++;
+    this.reviewSeq++;
+    this.actionSeq++;
+    this.busy = false;
+    this.loading = false;
+    this.clearUpload();
+    this.activeDraft = undefined;
+    this.versionArtifact = undefined;
+    this.versions = [];
+    this.artifacts = [];
+    this.drafts = [];
+    this.config = undefined;
+    this.query = '';
+    this.errorText = '';
+  }
+
+  private startUpload(artifact?: WebPublishArtifact): void {
+    if (!this.canManage() || this.activeDraft || this.uploadOpen) return;
+    if (artifact && (!canUpdateWebPage(artifact) || !this.artifacts.some((a: WebPublishArtifact) =>
+      a.id === artifact.id && a.revision === artifact.revision && canUpdateWebPage(a)))) return;
+    this.clearUpload();
+    this.versionArtifact = undefined;
+    this.versions = [];
+    this.uploadTarget = artifact;
+    this.uploadTitle = artifact?.title || '';
+    this.uploadSummary = artifact?.summary || '';
+    this.errorText = '';
+    this.uploadOpen = true;
+    this.toTop();
+  }
+
+  private toTop(): void {
+    if (this.pageScroll) this.pageScroll.scrollEdge(Edge.Top);
+  }
+
+  private activeTarget(id: string): WebPublishArtifact | undefined {
+    return this.artifacts.find((a: WebPublishArtifact) => a.id === id && canUpdateWebPage(a));
+  }
+
+  private draftReady(draft: WebPublishDraft): boolean {
+    return !!draft.id && draft.status === 'pending' && draft.revision > 0 && !!draft.contentSha256 &&
+      (!draft.targetArtifactId || !!this.activeTarget(draft.targetArtifactId));
+  }
+
+  private previewAddress(draft: WebPublishDraft): string {
+    if (!this.config || !this.currentOwner() || this.model.demo || this.model.viewerRole !== 'full') return '';
+    return validatedPreviewURL(draft.previewUrl, this.config, this.model.profile.baseUrl || '') || '';
+  }
+
+  private expiryText(draft: WebPublishDraft): string {
+    const target = this.activeTarget(draft.targetArtifactId);
+    const date = draft.currentExpiresAt || (draft.currentExpiryLongTerm ? '' : target?.expiresAt || '');
+    const previous = date ? new Date(date).toLocaleString() :
+      draft.currentExpiryLongTerm || target ? tr('web_publish_life_long_term') : tr('web_publish_life_keep');
+    if (this.draftLifetime === 'keep') return tr('web_publish_keep_detail').replace('{expiry}', previous);
+    return tr('web_publish_change_detail').replace('{expiry}', previous)
+      .replace('{duration}', tr('web_publish_life_' + this.draftLifetime));
+  }
+
+  private async openDraftReview(draft: WebPublishDraft, uploaded: boolean = false): Promise<void> {
+    if (!this.mounted || this.loading || !this.config?.enabled || !this.currentOwner()) return;
     const fresh = this.requestGuard();
+    const ticket = ++this.reviewSeq;
     this.activeDraft = draft;
-    this.draftLifetime = '7d';
+    this.draftViewRevision++;
+    this.draftLifetime = initialWebPublishLifetime(draft);
     this.draftAutoUpdate = false;
+    this.errorText = '';
+    this.toTop();
+    if (uploaded && draft.previewUrl) return;
     try {
       const raw = await this.model.repo().call('/api/v1/artifact-drafts/' + encodeURIComponent(draft.id));
-      if (!fresh() || this.activeDraft?.id !== draft.id) return;
+      if (!fresh() || this.reviewSeq !== ticket || this.activeDraft?.id !== draft.id) return;
       const next = parseWebPublishDraft(Wire.object(raw, 'draft'), Wire.text(raw, 'preview_url'));
-      if (next.id) {
-        this.activeDraft = next;
-        if (!next.allowAutoUpdateOptIn) this.draftAutoUpdate = false;
+      if (next.id !== draft.id || next.targetArtifactId !== draft.targetArtifactId ||
+        next.revision < draft.revision || next.status !== 'pending') return;
+      if (next.revision !== draft.revision || next.contentSha256 !== draft.contentSha256) {
+        this.draftLifetime = initialWebPublishLifetime(next);
+        this.draftAutoUpdate = false;
+        this.errorText = tr('web_publish_draft_changed');
+        this.clearUpload();
       }
+      this.activeDraft = next;
+      this.draftViewRevision++;
+      if (!next.allowAutoUpdateOptIn) this.draftAutoUpdate = false;
     } catch (err) {
-      // A missing detail can fall back to the summary, but a denied owner cannot publish it.
-      if (fresh()) this.showApprovalIfRequired(err as Object);
+      if (fresh() && this.reviewSeq === ticket) this.showApprovalIfRequired(err as Object);
+    }
+  }
+
+  private backFromReview(): void {
+    if (this.busy) return;
+    this.reviewSeq++;
+    this.activeDraft = undefined;
+    this.errorText = '';
+    this.uploadOpen = !!this.uploadDraft;
+    this.toTop();
+  }
+
+  private async inactivePage(): Promise<void> {
+    this.reviewSeq++;
+    this.clearUpload();
+    this.activeDraft = undefined;
+    this.versionArtifact = undefined;
+    this.versions = [];
+    this.artifacts = [];
+    this.drafts = [];
+    toastCenter.error(tr('web_publish_not_active'));
+    this.toTop();
+    await this.loadAll();
+    if (this.mounted && this.currentOwner() && !this.approvalRequired && !this.errorText) {
+      this.errorText = tr('web_publish_not_active');
     }
   }
 
   private async publishActiveDraft(): Promise<void> {
     const draft = this.activeDraft;
-    if (!draft || !this.canManage()) return;
+    if (!draft || !this.canManage() || !this.draftReady(draft)) return;
     const fresh = this.requestGuard();
+    this.reviewSeq++;
+    const action = ++this.actionSeq;
     this.busy = true;
     this.errorText = '';
     try {
@@ -226,36 +353,56 @@ export struct WebPublishPage {
         ['expected_revision', 'content_sha256', 'confirmed', 'expires_in_days', 'auto_update'],
         [draft.revision, draft.contentSha256, true, webPublishLifetimeDays(this.draftLifetime), draft.allowAutoUpdateOptIn && this.draftAutoUpdate]
       );
-      await this.model.repo().call(
+      const result = await this.model.repo().call(
         '/api/v1/artifact-drafts/' + encodeURIComponent(draft.id) + '/publish',
-        'POST',
-        body,
-        util.generateRandomUUID()
+        'POST', body, util.generateRandomUUID(), fresh
       );
       if (!fresh()) return;
-      Haptics.success();
-      toastCenter.success(tr('web_publish_published_toast'));
+      const published = parseWebPublishArtifact(Wire.object(result, 'artifact'));
       this.activeDraft = undefined;
+      this.clearUpload();
+      if (!published.id || (draft.targetArtifactId && published.id !== draft.targetArtifactId)) {
+        toastCenter.error(tr('web_publish_unconfirmed'));
+        await this.loadAll();
+        return;
+      }
+      Haptics.success();
+      toastCenter.success(tr(draft.targetArtifactId ? 'web_publish_updated' : 'web_publish_published_toast'));
       await this.loadAll();
+      if (action !== this.actionSeq || !this.currentOwner() || this.errorText || !draft.targetArtifactId) return;
+      const updated = this.activeTarget(draft.targetArtifactId);
+      if (updated) {
+        this.busy = false;
+        await this.openVersions(updated);
+      }
     } catch (err) {
       if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       const key = mapWebPublishConflict(err as Object);
-      this.errorText = tr(key);
-      if (key === 'web_publish_draft_changed') {
-        await this.openDraftReview(draft);
-        if (!fresh()) return;
+      if (key === 'web_publish_not_active') {
+        await this.inactivePage();
+        return;
       }
-      toastCenter.error(this.errorText);
+      if (key === 'web_publish_draft_changed') {
+        this.clearUpload();
+        this.activeDraft = undefined;
+        await this.loadAll();
+      }
+      if (this.currentOwner() && !this.approvalRequired) {
+        this.errorText = tr(key);
+        toastCenter.error(this.errorText);
+      }
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
   private async declineActiveDraft(): Promise<void> {
     const draft = this.activeDraft;
     if (!draft || !this.canManage()) return;
+    this.reviewSeq++;
     const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -266,6 +413,7 @@ export struct WebPublishPage {
       );
       if (!fresh()) return;
       Haptics.selection();
+      this.clearUpload();
       this.activeDraft = undefined;
       await this.loadAll();
     } catch (err) {
@@ -273,61 +421,107 @@ export struct WebPublishPage {
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
-  private async uploadLocalBundle(): Promise<void> {
-    if (!this.canManage()) return;
-    const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
-    if (!host) return;
+  private async cancelUpload(): Promise<void> {
+    if (this.busy) return;
+    if (this.uploadDraft) {
+      this.activeDraft = this.uploadDraft;
+      this.uploadOpen = false;
+      await this.declineActiveDraft();
+    } else {
+      this.clearUpload();
+      this.errorText = '';
+    }
+  }
+
+  private async uploadLocalBundle(paste: boolean = false): Promise<void> {
+    if (!this.canManage() || !this.uploadOpen || this.activeDraft || (paste && !this.uploadHtml.trim())) return;
+    const target = this.uploadTarget;
+    const previous = this.uploadDraft;
+    const fields: WebPublishUpload = {
+      title: this.uploadTitle, summary: this.uploadSummary,
+      targetId: target?.id || '', draftId: previous?.id || ''
+    };
+    if (target && !this.activeTarget(target.id)) {
+      await this.inactivePage();
+      return;
+    }
     const fresh = this.requestGuard();
+    const current = (): boolean => fresh() && this.currentOwner() && this.uploadOpen &&
+      (this.uploadTarget?.id || '') === fields.targetId && (this.uploadDraft?.id || '') === fields.draftId;
+    const action = ++this.actionSeq;
     this.busy = true;
+    this.errorText = '';
     try {
-      const options = new picker.DocumentSelectOptions();
-      options.maxSelectNumber = 1;
-      options.fileSuffixFilters = ['HTML (.html)|.html', 'ZIP (.zip)|.zip'];
-      const uris = await new picker.DocumentViewPicker(host).select(options);
-      if (!fresh() || !uris.length) return;
-      const uri = uris[0];
-      const lower = uri.toLowerCase();
-      const contentType = lower.endsWith('.html') ? 'text/html' : lower.endsWith('.zip') ? 'application/zip' : '';
-      if (!contentType) {
-        toastCenter.error(tr('web_publish_unsupported_bundle'));
+      let res: Record<string, Object>;
+      if (paste) {
+        res = await this.model.repo().call('/api/v1/artifact-drafts', 'POST',
+          webPublishHtmlBody(fields, this.uploadHtml), util.generateRandomUUID(), current);
+      } else {
+        const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+        if (!host) return;
+        const options = new picker.DocumentSelectOptions();
+        options.maxSelectNumber = 1;
+        options.fileSuffixFilters = ['HTML (.html)|.html', 'ZIP (.zip)|.zip'];
+        const uris = await new picker.DocumentViewPicker(host).select(options);
+        if (!current() || !uris.length) return;
+        if (target && !this.activeTarget(target.id)) {
+          await this.inactivePage();
+          return;
+        }
+        const uri = uris[0];
+        const lower = uri.split('?')[0].split('#')[0].toLowerCase();
+        const contentType = lower.endsWith('.html') ? 'text/html' : lower.endsWith('.zip') ? 'application/zip' : '';
+        if (!contentType) {
+          this.errorText = tr('web_publish_unsupported_bundle');
+          return;
+        }
+        const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+        let bytes: ArrayBuffer;
+        try {
+          const size = fileIo.statSync(file.fd).size;
+          if (size <= 0 || size > 32 * 1024 * 1024) {
+            this.errorText = tr(size <= 0 ? 'web_publish_unsupported_bundle' : 'web_publish_too_large');
+            return;
+          }
+          bytes = new ArrayBuffer(size);
+          if (fileIo.readSync(file.fd, bytes) !== size) {
+            this.errorText = tr('web_publish_action_failed');
+            return;
+          }
+        } finally {
+          fileIo.closeSync(file);
+        }
+        res = await this.model.repo().uploadArtifactDraft(webPublishUploadPath(fields), bytes, contentType);
+      }
+      if (!current()) return;
+      const draft = parseWebPublishDraft(Wire.object(res, 'draft'), Wire.text(res, 'preview_url'));
+      if (!draft.id || draft.targetArtifactId !== fields.targetId || draft.status !== 'pending' ||
+        (previous && (draft.id !== previous.id || draft.revision <= previous.revision))) {
+        this.errorText = tr('web_publish_unconfirmed');
         return;
       }
-      const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-      let bytes: ArrayBuffer;
-      try {
-        const stat = fileIo.statSync(file.fd);
-        const buf = new ArrayBuffer(Math.max(1, stat.size));
-        const readLen = fileIo.readSync(file.fd, buf);
-        bytes = buf.slice(0, readLen);
-      } finally {
-        fileIo.closeSync(file);
-      }
-      const queryParams: string[] = [];
-      if (this.uploadTitle.trim()) queryParams.push('title=' + encodeURIComponent(this.uploadTitle.trim()));
-      if (this.uploadSummary.trim()) queryParams.push('summary=' + encodeURIComponent(this.uploadSummary.trim()));
-      const path = '/api/v1/artifact-drafts' + (queryParams.length ? '?' + queryParams.join('&') : '');
-      const res = await this.model.repo().uploadArtifactDraft(path, bytes, contentType);
-      if (!fresh()) return;
-      const parsed = parseWebPublishDraft(Wire.object(res, 'draft'), Wire.text(res, 'preview_url'));
       this.releaseTextFocus();
+      this.uploadDraft = draft;
       this.uploadOpen = false;
-      this.uploadTitle = '';
-      this.uploadSummary = '';
-      if (parsed.id) {
-        await this.openDraftReview(parsed);
-        if (!fresh()) return;
-      }
-      await this.loadAll();
-    } catch (err) {
-      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
-      Haptics.error();
-      toastCenter.error(tr(mapWebPublishConflict(err as Object)));
-    } finally {
+      // Publishing depends on the draft receipt, never on the preview request or web view.
       this.busy = false;
+      await this.openDraftReview(draft, true);
+    } catch (err) {
+      if (!current() || this.showApprovalIfRequired(err as Object)) return;
+      Haptics.error();
+      const key = mapWebPublishConflict(err as Object);
+      if (key === 'web_publish_not_active') {
+        await this.inactivePage();
+        return;
+      }
+      this.errorText = tr(key);
+      toastCenter.error(this.errorText);
+    } finally {
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
@@ -351,6 +545,7 @@ export struct WebPublishPage {
   private async copyPublishedLink(artifact: WebPublishArtifact): Promise<void> {
     if (!this.canManage()) return;
     const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       let url = artifact.url;
@@ -372,15 +567,17 @@ export struct WebPublishPage {
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
   private async openVersions(artifact: WebPublishArtifact): Promise<void> {
     if (!this.canManage()) return;
+    this.toTop();
     this.versionArtifact = artifact;
     this.versions = [];
     const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       const res = await this.model.repo().call('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/versions');
@@ -390,20 +587,35 @@ export struct WebPublishPage {
       if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
-  private async restoreVersion(artifact: WebPublishArtifact, ver: WebPublishVersion): Promise<void> {
-    if (!this.canManage()) return;
+  private confirmRestore(artifact: WebPublishArtifact, ver: WebPublishVersion): void {
+    if (!this.canManage() || !canUpdateWebPage(artifact) || artifact.currentVersion === ver.version) return;
     const fresh = this.requestGuard();
+    this.getUIContext().showAlertDialog({
+      title: tr('web_publish_restore_title').replace('{version}', String(ver.version)),
+      message: tr('web_publish_restore_detail').replace('{name}', artifact.title || artifact.id),
+      primaryButton: { value: tr('cancel'), action: () => {} },
+      secondaryButton: { value: tr('web_publish_restore_action'), action: () => {
+        if (fresh() && this.versionArtifact === artifact && this.versions.includes(ver)) void this.restoreVersion(artifact, ver);
+      } }
+    });
+  }
+
+  private async restoreVersion(artifact: WebPublishArtifact, ver: WebPublishVersion): Promise<void> {
+    if (!this.canManage() || !canUpdateWebPage(artifact) || artifact.currentVersion === ver.version ||
+      this.activeTarget(artifact.id)?.revision !== artifact.revision) return;
+    const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       await this.model.repo().call(
         '/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/restore',
         'POST',
         Wire.payload(['version', 'expected_revision'], [ver.version, artifact.revision]),
-        util.generateRandomUUID()
+        util.generateRandomUUID(), fresh
       );
       if (!fresh()) return;
       Haptics.success();
@@ -413,15 +625,18 @@ export struct WebPublishPage {
     } catch (err) {
       if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
-      toastCenter.error(tr(mapWebPublishConflict(err as Object)));
+      const key = mapWebPublishConflict(err as Object);
+      if (key === 'web_publish_not_active') await this.inactivePage();
+      else toastCenter.error(tr(key));
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
   private async toggleAutoUpdate(artifact: WebPublishArtifact, nextVal: boolean): Promise<void> {
     if (!this.canManage()) return;
     const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -438,7 +653,7 @@ export struct WebPublishPage {
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
@@ -459,6 +674,7 @@ export struct WebPublishPage {
   private async revokeArtifact(artifact: WebPublishArtifact): Promise<void> {
     if (!this.canManage()) return;
     const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -476,13 +692,14 @@ export struct WebPublishPage {
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
   private async republishArtifact(artifact: WebPublishArtifact): Promise<void> {
     if (!this.canManage()) return;
     const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -500,7 +717,7 @@ export struct WebPublishPage {
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
@@ -534,6 +751,7 @@ export struct WebPublishPage {
   private async executePermanentDelete(artifact: WebPublishArtifact): Promise<void> {
     if (!this.canManage() || !canPermanentlyDeleteArtifact(artifact)) return;
     const fresh = this.requestGuard();
+    const action = ++this.actionSeq;
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -557,7 +775,7 @@ export struct WebPublishPage {
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
       await this.loadAll();
     } finally {
-      this.busy = false;
+      if (action === this.actionSeq) this.busy = false;
     }
   }
 
@@ -600,6 +818,200 @@ export struct WebPublishPage {
     }
   }
 
+  @Builder reviewDraft(draft: WebPublishDraft) {
+    Column({ space: Tokens.spaceM }) {
+      PersonaSectionLabel({ text: tr(draft.targetArtifactId ? 'web_publish_review_version' : 'web_publish_draft_review') })
+      if (draft.targetArtifactId) {
+        this.hint(tr('web_publish_same_link'))
+      }
+      if (this.errorText) {
+        this.errorHint()
+      }
+      Text(draft.title || tr('web_publish_untitled'))
+        .fontSize(Tokens.typeSize('pageTitle', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('pageTitle'))
+        .maxFontScale(Tokens.typeMaxScale('pageTitle'))
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Colors.ink)
+      if (draft.summary) {
+        Text(draft.summary)
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+      }
+      Text(tr(draft.fileCount === 1 ? 'web_publish_file_meta' : 'web_publish_files_meta')
+        .replace('{count}', String(draft.fileCount))
+        .replace('{size}', formatWebPublishBytes(draft.totalBytes)) + ' · ' + tr('web_publish_net_' + draft.networkLevel))
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .fontColor(Colors.secondary)
+      this.originBanner(draft.origin, true)
+      ForEach(draft.warnings.slice(), (w: WebPublishWarning, idx: number) => {
+        Text((w.file ? w.file + ': ' : '') + (w.message || tr('web_publish_warning_secret')))
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.danger)
+          .padding(Tokens.spaceS)
+          .backgroundColor(Colors.dangerWash)
+          .borderRadius(Tokens.radiusControl)
+          .width('100%')
+      }, (w: WebPublishWarning, idx: number) => w.kind + ':' + w.file + ':' + String(idx))
+      ForEach(draft.fallbackReasons.slice(), (reason: string, idx: number) => {
+        Text(reason)
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.working)
+          .padding(Tokens.spaceS)
+          .backgroundColor(Colors.workingWash)
+          .borderRadius(Tokens.radiusControl)
+          .width('100%')
+      }, (reason: string, idx: number) => reason + ':' + String(idx))
+      Flex({ wrap: FlexWrap.Wrap, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
+        ForEach(draft.targetArtifactId ? ['keep', '1d', '7d', '30d', 'long_term'] :
+          ['1d', '7d', '30d', 'long_term'], (lt: string) => {
+          Button(tr('web_publish_life_' + lt), { type: ButtonType.Capsule })
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+            .backgroundColor(this.draftLifetime === lt ? Colors.action : Colors.control)
+            .fontColor(this.draftLifetime === lt ? Colors.onAction : Colors.ink)
+            .enabled(!this.busy).accessibilitySelected(this.draftLifetime === lt)
+            .onClick(() => { this.draftLifetime = lt as WebPublishLifetime; })
+            .id('web_publish.draft.life.' + lt)
+        }, (lt: string) => lt)
+      }.width('100%')
+      if (draft.targetArtifactId) {
+        Text(this.expiryText(draft)).fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary).width('100%').id('web_publish.draft.expiry')
+      }
+      if (draft.allowAutoUpdateOptIn) {
+        Row({ space: Tokens.spaceS }) {
+          Text(tr('web_publish_auto_update_optin')).layoutWeight(1).fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink)
+          Toggle({ type: ToggleType.Switch, isOn: this.draftAutoUpdate })
+            .onChange((v: boolean) => { this.draftAutoUpdate = v; })
+            .id('web_publish.draft.auto_update')
+        }.width('100%').constraintSize({ minHeight: Tokens.touch })
+      }
+      Button(tr(draft.targetArtifactId ? 'web_publish_publish_version' : 'web_publish_confirm_action'),
+        { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.primary).width('100%')
+        .enabled(this.canManage() && this.draftReady(draft))
+        .onClick(() => { if (this.activeDraft === draft) void this.publishActiveDraft(); }).id('web_publish.draft.publish')
+      if (this.previewAddress(draft)) {
+        ForEach([this.previewAddress(draft)], (address: string) => {
+          WebPublishPreview({ address: address })
+        }, (address: string) => address)
+        Button(tr('web_publish_open_preview'), { type: ButtonType.Capsule })
+          .attributeModifier(ButtonStyles.secondary).width('100%').enabled(!this.busy)
+          .onClick(() => { if (this.activeDraft === draft) this.openSafeUrl(draft.previewUrl, 'preview'); })
+          .id('web_publish.draft.preview')
+      } else {
+        this.hint(tr('web_publish_preview_failed'))
+      }
+      Button(tr('web_publish_decline_action'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.quiet).fontColor(Colors.danger).width('100%').enabled(this.canManage())
+        .onClick(() => { if (this.activeDraft === draft) void this.declineActiveDraft(); }).id('web_publish.draft.decline')
+      Button(tr('back'), { type: ButtonType.Capsule })
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .constraintSize({ minHeight: Tokens.controlBar })
+        .backgroundColor(Color.Transparent)
+        .fontColor(Colors.secondary)
+        .enabled(!this.busy).onClick(() => this.backFromReview()).id('web_publish.draft.back')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding(Tokens.spaceL)
+    .backgroundColor(Colors.surface)
+    .borderRadius(PhoneStyle.cardRadius)
+  }
+
+  @Builder uploadForm() {
+    Column({ space: Tokens.spaceM }) {
+      PersonaSectionLabel({ text: tr(this.uploadTarget ? 'web_publish_new_version' : 'web_publish_upload_action') })
+      if (this.uploadTarget) {
+        Text(this.uploadTarget?.title || tr('web_publish_untitled'))
+          .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab)).fontWeight(FontWeight.Medium)
+          .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .fontColor(Colors.ink).id('web_publish.upload.target')
+        this.hint(tr('web_publish_same_link'))
+      }
+      TextInput({ text: this.uploadTitle, placeholder: tr('title') })
+        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+        .constraintSize({ minHeight: Tokens.touch }).backgroundColor(Colors.control).borderRadius(Tokens.radiusControl)
+        .enabled(!this.busy).accessibilityText(tr('title')).onChange((v: string) => { this.uploadTitle = v; })
+        .onFocus(() => this.updateTextFocus(true)).onBlur(() => this.updateTextFocus(false)).id('web_publish.upload.title')
+      TextInput({ text: this.uploadSummary, placeholder: tr('web_publish_summary_hint') })
+        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+        .constraintSize({ minHeight: Tokens.touch }).backgroundColor(Colors.control).borderRadius(Tokens.radiusControl)
+        .enabled(!this.busy).accessibilityText(tr('web_publish_summary_hint'))
+        .onChange((v: string) => { this.uploadSummary = v; })
+        .onFocus(() => this.updateTextFocus(true)).onBlur(() => this.updateTextFocus(false)).id('web_publish.upload.summary')
+      Row({ space: Tokens.spaceS }) {
+        this.sourceChoice(false)
+        this.sourceChoice(true)
+      }.width('100%')
+      if (this.pasting) {
+        TextArea({ text: this.uploadHtml, placeholder: tr('web_publish_html_hint') })
+          .width('100%').height(156).fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .backgroundColor(Colors.control).borderRadius(Tokens.radiusControl)
+          .enabled(!this.busy).accessibilityText(tr('web_publish_html_hint'))
+          .onChange((v: string) => { this.uploadHtml = v; })
+          .onFocus(() => this.updateTextFocus(true)).onBlur(() => this.updateTextFocus(false))
+          .id('web_publish.upload.html')
+      }
+      if (this.errorText) this.errorHint()
+      if (this.pasting) {
+        Button(tr('web_publish_review_html'), { type: ButtonType.Capsule })
+          .attributeModifier(ButtonStyles.primary).width('100%')
+          .enabled(this.canManage() && !!this.uploadHtml.trim())
+          .onClick(() => { void this.uploadLocalBundle(true); }).id('web_publish.upload.review')
+      } else {
+        Button(tr('web_publish_choose_bundle'), { type: ButtonType.Capsule })
+          .attributeModifier(ButtonStyles.primary).width('100%')
+          .enabled(this.canManage()).onClick(() => { void this.uploadLocalBundle(); }).id('web_publish.upload.pick')
+      }
+      Button(tr('cancel'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.quiet).width('100%').enabled(!this.busy)
+        .onClick(() => { void this.cancelUpload(); }).id('web_publish.upload.cancel')
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.inset)
+      .backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+  }
+
+  @Builder sourceChoice(paste: boolean) {
+    Button(tr(paste ? 'web_publish_paste' : 'web_publish_file'), { type: ButtonType.Normal })
+      .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+      .layoutWeight(1).constraintSize({ minHeight: Tokens.touch }).borderRadius(Tokens.radiusControl)
+      .fontColor(this.pasting === paste ? Colors.selectedFilterInk : Colors.secondary)
+      .backgroundColor(this.pasting === paste ? Colors.selectedFilterFill : Colors.control).enabled(!this.busy)
+      .accessibilitySelected(this.pasting === paste).onClick(() => { this.pasting = paste; })
+      .id(paste ? 'web_publish.upload.paste' : 'web_publish.upload.file')
+  }
+
+  @Builder errorHint() {
+    Text(this.errorText).fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+      .fontColor(Colors.danger).width('100%')
+  }
+
+  @Builder hint(value: string) {
+    Text(value).fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+      .fontColor(Colors.secondary).width('100%')
+  }
+
   build() {
     Column({ space: Tokens.spaceM }) {
       PersonaSheetHeader({
@@ -608,7 +1020,7 @@ export struct WebPublishPage {
         onClose: () => this.onClose()
       })
 
-      Scroll() {
+      Scroll(this.pageScroll) {
         Column({ space: Tokens.spaceM }) {
           if (this.loading && !this.config?.enabled) {
             Row() { LoadingProgress().width(28).height(28) }.width('100%').justifyContent(FlexAlign.Center).padding(Tokens.spaceXl)
@@ -638,126 +1050,13 @@ export struct WebPublishPage {
               actionLabel: tr('retry'),
               onAction: () => { void this.loadAll(); }
             })
+          } else if (this.uploadOpen) {
+            this.uploadForm()
           } else if (this.activeDraft) {
-            Column({ space: Tokens.spaceM }) {
-              PersonaSectionLabel({ text: tr('web_publish_draft_review') })
-              Text(this.activeDraft.title || tr('web_publish_untitled'))
-                .fontSize(Tokens.typeSize('pageTitle', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('pageTitle'))
-                .maxFontScale(Tokens.typeMaxScale('pageTitle'))
-                .fontWeight(FontWeight.Bold)
-                .fontColor(Colors.ink)
-              if (this.activeDraft.summary) {
-                Text(this.activeDraft.summary)
-                  .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('secondary'))
-                  .maxFontScale(Tokens.typeMaxScale('secondary'))
-                  .fontColor(Colors.secondary)
-              }
-              Text(tr('web_publish_files_meta')
-                .replace('{count}', String(this.activeDraft.fileCount))
-                .replace('{size}', formatWebPublishBytes(this.activeDraft.totalBytes)) + ' · ' + tr('web_publish_net_' + this.activeDraft.networkLevel))
-                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontColor(Colors.secondary)
-              this.originBanner(this.activeDraft.origin, true)
-              ForEach(this.activeDraft.warnings.slice(), (w: WebPublishWarning, idx: number) => {
-                Text((w.file ? w.file + ': ' : '') + (w.message || tr('web_publish_warning_secret')))
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.danger)
-                  .padding(Tokens.spaceS)
-                  .backgroundColor(Colors.dangerWash)
-                  .borderRadius(Tokens.radiusControl)
-                  .width('100%')
-              }, (w: WebPublishWarning, idx: number) => w.kind + ':' + w.file + ':' + String(idx))
-              ForEach(this.activeDraft.fallbackReasons.slice(), (reason: string, idx: number) => {
-                Text(reason)
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.working)
-                  .padding(Tokens.spaceS)
-                  .backgroundColor(Colors.workingWash)
-                  .borderRadius(Tokens.radiusControl)
-                  .width('100%')
-              }, (reason: string, idx: number) => reason + ':' + String(idx))
-              Flex({ wrap: FlexWrap.Wrap, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
-                ForEach(['1d', '7d', '30d', 'long_term'], (lt: string) => {
-                  Button(tr('web_publish_life_' + lt), { type: ButtonType.Capsule })
-                    .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('caption'))
-                    .maxFontScale(Tokens.typeMaxScale('caption'))
-                    .constraintSize({ minHeight: Tokens.controlBar })
-                    .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                    .backgroundColor(this.draftLifetime === lt ? Colors.action : Colors.control)
-                    .fontColor(this.draftLifetime === lt ? Colors.onAction : Colors.ink)
-                    .onClick(() => {
-                      this.draftLifetime = lt === '1d' ? '1d' : (lt === '30d' ? '30d' : (lt === 'long_term' ? 'long_term' : '7d'));
-                    })
-                    .id('web_publish.draft.life.' + lt)
-                }, (lt: string) => lt)
-              }.width('100%')
-              if (this.activeDraft.allowAutoUpdateOptIn) {
-                Row({ space: Tokens.spaceS }) {
-                  Text(tr('web_publish_auto_update_optin')).layoutWeight(1).fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink)
-                  Toggle({ type: ToggleType.Switch, isOn: this.draftAutoUpdate })
-                    .onChange((v: boolean) => { this.draftAutoUpdate = v; })
-                    .id('web_publish.draft.auto_update')
-                }.width('100%').constraintSize({ minHeight: Tokens.touch })
-              }
-              Row({ space: Tokens.spaceS }) {
-                if (this.activeDraft.previewUrl) {
-                  Button(tr('preview'), { type: ButtonType.Capsule })
-                    .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-                    .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-                    .constraintSize({ minHeight: Tokens.touch })
-                    .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                    .backgroundColor(Colors.control)
-                    .fontColor(Colors.link)
-                    .onClick(() => { if (this.activeDraft) this.openSafeUrl(this.activeDraft.previewUrl, 'preview'); })
-                    .id('web_publish.draft.preview')
-                }
-                Button(tr('web_publish_decline_action'), { type: ButtonType.Capsule })
-                  .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-                  .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-                  .constraintSize({ minHeight: Tokens.touch })
-                  .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                  .backgroundColor(Colors.control)
-                  .fontColor(Colors.danger)
-                  .enabled(!this.busy)
-                  .onClick(() => { void this.declineActiveDraft(); })
-                  .id('web_publish.draft.decline')
-                Button(tr('web_publish_confirm_action'), { type: ButtonType.Capsule })
-                  .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-                  .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-                  .constraintSize({ minHeight: Tokens.touch })
-                  .layoutWeight(1)
-                  .backgroundColor(Colors.action)
-                  .fontColor(Colors.onAction)
-                  .enabled(!this.busy)
-                  .onClick(() => { void this.publishActiveDraft(); })
-                  .id('web_publish.draft.publish')
-              }.width('100%')
-              Button(tr('back'), { type: ButtonType.Capsule })
-                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .constraintSize({ minHeight: Tokens.controlBar })
-                .backgroundColor(Color.Transparent)
-                .fontColor(Colors.secondary)
-                .onClick(() => { this.activeDraft = undefined; })
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding(Tokens.spaceL)
-            .backgroundColor(Colors.surface)
-            .borderRadius(PhoneStyle.cardRadius)
+            // ArkUI may redraw outgoing controls after activeDraft clears. Bind each review to its own receipt.
+            ForEach(this.activeDraft ? [this.activeDraft] : [], (draft: WebPublishDraft) => {
+              this.reviewDraft(draft)
+            }, (draft: WebPublishDraft) => draft.id + ':' + String(this.draftViewRevision))
           } else {
             if (this.errorText) {
               Text(this.errorText).fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.danger).width('100%')
@@ -796,52 +1095,9 @@ export struct WebPublishPage {
                 .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
                 .backgroundColor(Colors.action)
                 .fontColor(Colors.onAction)
-                .onClick(() => {
-                  if (this.uploadOpen) this.releaseTextFocus();
-                  this.uploadOpen = !this.uploadOpen;
-                })
+                .enabled(this.canManage()).onClick(() => this.startUpload())
                 .id('web_publish.upload_toggle')
             }.width('100%')
-
-            if (this.uploadOpen) {
-              Column({ space: Tokens.spaceXs }) {
-                TextInput({ text: this.uploadTitle, placeholder: tr('title') })
-                  .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('bodyUi'))
-                  .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                  .constraintSize({ minHeight: Tokens.controlBar })
-                  .backgroundColor(Colors.control)
-                  .borderRadius(Tokens.radiusControl)
-                  .onChange((v: string) => { this.uploadTitle = v; })
-                  .onFocus(() => { this.updateTextFocus(true); })
-                  .onBlur(() => { this.updateTextFocus(false); })
-                TextInput({ text: this.uploadSummary, placeholder: tr('web_publish_summary_hint') })
-                  .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('bodyUi'))
-                  .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                  .constraintSize({ minHeight: Tokens.controlBar })
-                  .backgroundColor(Colors.control)
-                  .borderRadius(Tokens.radiusControl)
-                  .onChange((v: string) => { this.uploadSummary = v; })
-                  .onFocus(() => { this.updateTextFocus(true); })
-                  .onBlur(() => { this.updateTextFocus(false); })
-                Button(tr('web_publish_choose_bundle'), { type: ButtonType.Capsule })
-                  .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-                  .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-                  .constraintSize({ minHeight: Tokens.touch })
-                  .width('100%')
-                  .backgroundColor(Colors.action)
-                  .fontColor(Colors.onAction)
-                  .enabled(!this.busy)
-                  .onClick(() => { void this.uploadLocalBundle(); })
-                  .id('web_publish.upload.pick')
-              }
-              .width('100%')
-              .padding(Tokens.spaceM)
-              .backgroundColor(Colors.surface)
-              .borderRadius(PhoneStyle.cardRadius)
-            }
 
             Flex({ wrap: FlexWrap.Wrap, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
               ForEach(['all', 'active', 'expired', 'revoked'], (fk: string) => {
@@ -889,7 +1145,7 @@ export struct WebPublishPage {
             if (this.versionArtifact) {
               Column({ space: Tokens.spaceS }) {
                 Row({ space: Tokens.spaceS }) {
-                  PersonaSectionLabel({ text: tr('web_publish_versions_heading') + ' · ' + (this.versionArtifact.title || this.versionArtifact.id) }).layoutWeight(1)
+                  PersonaSectionLabel({ text: tr('web_publish_versions_heading') + ' · ' + (this.versionArtifact?.title || this.versionArtifact?.id || '') }).layoutWeight(1)
                   Button(tr('close'), { type: ButtonType.Capsule })
                     .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('caption'))
@@ -900,26 +1156,36 @@ export struct WebPublishPage {
                     .fontColor(Colors.ink)
                     .onClick(() => { this.versionArtifact = undefined; this.versions = []; })
                 }.width('100%')
+                if (this.busy && !this.versions.length) {
+                  LoadingProgress().width(28).height(28)
+                }
                 ForEach(this.versions, (ver: WebPublishVersion) => {
                   Row({ space: Tokens.spaceS }) {
                     Column({ space: 2 }) {
                       Text('v' + String(ver.version) + ' · ' + (ver.title || tr('web_publish_untitled')))
                         .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).fontColor(Colors.ink)
+                      if (ver.kind === 'owner' || ver.kind === 'restore') {
+                        Text(tr(ver.kind === 'owner' ? 'web_publish_version_owner' : 'web_publish_version_restored'))
+                          .fontSize(Tokens.caption).minFontScale(Tokens.typeMinScale('caption'))
+                          .maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
+                          .id('web_publish.version.kind.' + String(ver.version))
+                      }
                       Text(ver.createdAt + ' · ' + formatWebPublishBytes(ver.totalBytes))
                         .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
                     }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                    Button(tr('web_publish_restore_action'), { type: ButtonType.Capsule })
-                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('caption'))
-                      .maxFontScale(Tokens.typeMaxScale('caption'))
-                      .constraintSize({ minHeight: Tokens.controlBar })
-                      .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                      .backgroundColor(Colors.control)
-                      .fontColor(Colors.link)
-                      .onClick(() => { if (this.versionArtifact) void this.restoreVersion(this.versionArtifact, ver); })
-                      .id('web_publish.version.restore.' + String(ver.version))
+                    if (this.versionArtifact && this.versionArtifact.currentVersion === ver.version) {
+                      Text(tr('web_publish_current')).fontSize(Tokens.caption).fontColor(Colors.link)
+                        .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+                        .id('web_publish.version.current.' + String(ver.version))
+                    } else if (this.versionArtifact && canUpdateWebPage(this.versionArtifact)) {
+                      Button(tr('web_publish_restore_action'), { type: ButtonType.Capsule })
+                        .attributeModifier(ButtonStyles.secondary).enabled(this.canManage())
+                        .onClick(() => { if (this.versionArtifact) this.confirmRestore(this.versionArtifact, ver); })
+                        .id('web_publish.version.restore.' + String(ver.version))
+                    }
                   }.width('100%')
-                }, (ver: WebPublishVersion) => String(ver.version))
+                }, (ver: WebPublishVersion) => (this.versionArtifact?.id || '') + ':' +
+                  String(this.versionArtifact?.revision) + ':' + String(ver.version))
               }
               .width('100%')
               .padding(Tokens.spaceM)
@@ -955,7 +1221,7 @@ export struct WebPublishPage {
                   if (item.summary) {
                     Text(item.summary).fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary).maxLines(2)
                   }
-                  Text(tr('web_publish_files_meta')
+                  Text(tr(item.fileCount === 1 ? 'web_publish_file_meta' : 'web_publish_files_meta')
                     .replace('{count}', String(item.fileCount))
                     .replace('{size}', formatWebPublishBytes(item.totalBytes)) + ' · ' + tr('web_publish_views_count').replace('{count}', String(item.views)))
                     .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -964,6 +1230,12 @@ export struct WebPublishPage {
                     .fontColor(Colors.secondary)
                   this.originBanner(item.origin, false)
 
+                  if (canUpdateWebPage(item)) {
+                    Button(tr('web_publish_new_version'), { type: ButtonType.Capsule })
+                      .attributeModifier(ButtonStyles.primary).width('100%')
+                      .enabled(this.canManage()).accessibilityText(tr('web_publish_new_version') + ' · ' + item.title)
+                      .onClick(() => this.startUpload(item)).id('web_publish.update.' + item.id)
+                  }
                   if (item.autoUpdate && item.effectiveStatus !== 'revoked') {
                     Row({ space: Tokens.spaceS }) {
                       Text(tr('web_publish_auto_update_on')).layoutWeight(1).fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
@@ -1066,6 +1338,7 @@ export struct WebPublishPage {
         .width('100%')
         .padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.spaceXl })
       }
+      .attributeModifier(ScrollStyles.form)
       .width('100%')
       .layoutWeight(1)
     }

@@ -2051,6 +2051,42 @@ items:
         - harmony/tests/interaction-decision.test.mjs
         - harmony/tests/agent-decision-queue.test.mjs
         - harmony/tests/wave34c-xiaoyi2-lockscreen-liveform.test.mjs
+  - id: published-pages-in-place-versions
+    title: Upload a new version of a published page at the same link
+    priority: P2
+    kind: feature
+    client_changes:
+      - Let an owner choose HTML, a ZIP archive or pasted HTML from an active page and review a draft bound to that page.
+      - Keep the public link and current expiry unless the owner changes the expiry. Label owner versions and offer rollback only while online.
+    impact: Uploading a replacement as a new page leaves visitors with an outdated link.
+    rollout: Available in Published Pages when publishing is configured. Reject an update if the server did not return the requested target.
+    clients:
+      server:
+        status: shipped
+        note: Accepts target_artifact_id in the query or JSON and retains the page link and expiry on update.
+      web:
+        status: shipped
+        note: PublishedPages supports owner updates and version history.
+      ios:
+        status: shipped
+        note: UploadArtifactModel carries the selected artifact through preview and publication.
+      android:
+        status: n/a
+        note: Android has no Published Pages management screen.
+      harmony:
+        status: shipped
+        note: WebPublishPage reuses the owner's active page and supports a new version through file or paste.
+    exit_bar: An update shows an owner version, keeps its original link and allows a restore while the page is active.
+    evidence:
+      issues: [26440, 26444, 26825]
+      paths:
+        - server/internal/hub/artifacts_http.go
+        - server/internal/hub/artifacts_test.go
+        - web/src/views/artifacts/PublishedPages.tsx
+        - apple/Persona/Views/WebPublishing/UploadArtifactModel.swift
+        - harmony/entry/src/main/ets/components/WebPublishPage.ets
+        - harmony/entry/src/main/ets/core/WebPublish.ts
+        - harmony/tests/web-publish-versions.test.mjs
   - id: published-pages-owner-device-enrollment
     title: Published pages enroll the owner's device on a single-owner hub and explain approval on other hubs
     priority: P2

@@ -518,7 +518,7 @@ test('WebPublish validates publishing origin, permanent deletion, and Hub web-de
   assert.equal(webPublish.parseWebPublishDraft({ draft_id: 'dr-2' }).allowAutoUpdateOptIn, false);
   assert.equal(webPublish.parseWebPublishDraft({ draft_id: 'dr-3', allow_auto_update_opt_in: true }).allowAutoUpdateOptIn, true);
   const webPublishSrc = readEts('components/WebPublishPage.ets');
-  assert.match(webPublishSrc, /if\s*\(this\.activeDraft\.allowAutoUpdateOptIn\)/);
+  assert.match(webPublishSrc, /if\s*\(draft\.allowAutoUpdateOptIn\)/);
   assert.match(webPublishSrc, /draft\.allowAutoUpdateOptIn\s*&&\s*this\.draftAutoUpdate/);
   const wireVer = webPublish.parseWebPublishVersion({ version: 2, by_kind: 'agent_auto' });
   assert.equal(wireVer.kind, 'agent_auto');
