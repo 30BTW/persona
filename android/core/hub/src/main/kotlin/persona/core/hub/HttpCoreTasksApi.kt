@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Response
 import persona.core.contracts.DecisionReview
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoDecision
@@ -21,6 +22,7 @@ import persona.core.contracts.api.CoreTaskDetail
 import persona.core.contracts.api.CoreTaskDoneCheck
 import persona.core.contracts.api.CoreTaskFilter
 import persona.core.contracts.api.CoreTaskGate
+import persona.core.contracts.api.CoreTaskHandoffInput
 import persona.core.contracts.api.CoreTaskLink
 import persona.core.contracts.api.CoreTaskLinkInput
 import persona.core.contracts.api.CoreTaskPatch
@@ -32,6 +34,7 @@ import persona.core.contracts.api.CoreTaskWrite
 import persona.core.contracts.api.CoreTasksApi
 import persona.core.contracts.api.TaskAddress
 import persona.core.contracts.api.TaskRevision
+import persona.core.contracts.api.TodoContextHandoff
 import persona.core.contracts.generated.TaskList
 import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TaskPageCursor
@@ -258,6 +261,75 @@ class HttpCoreTasksApi(connection: OkHttpHubConnection) : CoreTasksApi {
         return http.request(address.manager, path(address, "decision-undo-dismiss"), "POST", body = body) {
             it.decodeTaskBody<DecisionReview>()
         }
+    }
+
+    override suspend fun handoff(address: TaskAddress, input: CoreTaskHandoffInput): TodoContextHandoff {
+        val opId = input.operationId.trim()
+        require(opId.isNotEmpty() && opId.length <= 128) { "operation_id must be 1..128 characters" }
+        val machine = input.machine?.trim()?.takeIf(String::isNotEmpty)?.let { rawInput ->
+            GroupKeys.raw(rawInput).trim().also { normalized ->
+                require(normalized.isNotEmpty() && !normalized.startsWith(GroupKeys.SEPARATOR)) {
+                    "machine must not be blank"
+                }
+            }
+        }
+        val launcher = input.launcher?.trim()?.takeIf(String::isNotEmpty)
+        val tier = input.tier?.trim()?.takeIf(String::isNotEmpty)
+        val model = input.model?.trim()?.takeIf(String::isNotEmpty)
+        val effort = input.effort?.trim()?.takeIf(String::isNotEmpty)
+        val speed = input.speed?.trim()?.takeIf(String::isNotEmpty)
+        val prompt = input.prompt?.trim()?.takeIf(String::isNotEmpty)
+        val permission = input.permission?.trim()?.takeIf(String::isNotEmpty)
+        if (input.rerun) {
+            require(
+                tier != null &&
+                    launcher == null &&
+                    prompt == null &&
+                    !input.regenerate &&
+                    !input.deferOnMissingSources,
+            ) { "rerun requires tier and forbids launcher, prompt, regenerate, and defer_on_missing_sources" }
+        }
+        require(launcher != null || tier != null) { "launcher or tier is required" }
+        val body = buildJsonObject {
+            put("operation_id", opId)
+            machine?.let { put("machine", it) }
+            launcher?.let { put("launcher", it) }
+            tier?.let { put("tier", it) }
+            model?.let { put("model", it) }
+            effort?.let { put("effort", it) }
+            speed?.let { put("speed", it) }
+            prompt?.let { put("prompt", it) }
+            permission?.let { put("permission", it) }
+            if (input.preview) put("preview", true)
+            if (input.rerun) put("rerun", true)
+            if (input.regenerate) put("regenerate", true)
+            if (input.deferOnMissingSources) put("defer_on_missing_sources", true)
+        }
+        return http.request(
+            address.manager,
+            path(address, "handoffs"),
+            "POST",
+            body = body,
+            readTimeoutSeconds = 100,
+        ) { it.decodeTaskField<TodoContextHandoff>("handoff") }
+    }
+
+    override suspend fun bindAgent(address: TaskAddress, machineId: String, sessionId: String) {
+        val mid = GroupKeys.raw(machineId.trim()).trim()
+        val sid = sessionId.trim()
+        require(mid.isNotEmpty() && !mid.startsWith(GroupKeys.SEPARATOR) && sid.isNotEmpty()) {
+            "machineId and sessionId must not be blank"
+        }
+        http.request(address.manager, path(address, "agents", mid, sid), "PUT", consume = ::checkOK)
+    }
+
+    override suspend fun unbindAgent(address: TaskAddress, machineId: String, sessionId: String) {
+        val mid = GroupKeys.raw(machineId.trim()).trim()
+        val sid = sessionId.trim()
+        require(mid.isNotEmpty() && !mid.startsWith(GroupKeys.SEPARATOR) && sid.isNotEmpty()) {
+            "machineId and sessionId must not be blank"
+        }
+        http.request(address.manager, path(address, "agents", mid, sid), "DELETE", consume = ::checkOK)
     }
 
     private suspend inline fun <reified T> read(address: TaskAddress, vararg suffix: String): T =

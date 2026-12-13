@@ -15,6 +15,7 @@ import persona.core.contracts.api.CoreTaskDecisionInput
 import persona.core.contracts.api.CoreTaskDecisionWrite
 import persona.core.contracts.api.CoreTaskDoneCheck
 import persona.core.contracts.api.CoreTaskFilter
+import persona.core.contracts.api.CoreTaskHandoffInput
 import persona.core.contracts.api.CoreTaskLink
 import persona.core.contracts.api.CoreTaskLinkInput
 import persona.core.contracts.api.CoreTaskPatch
@@ -22,6 +23,7 @@ import persona.core.contracts.api.CoreTaskQuery
 import persona.core.contracts.api.CoreTaskRetry
 import persona.core.contracts.api.CoreTasksApi
 import persona.core.contracts.api.TaskAddress
+import persona.core.contracts.api.TodoContextHandoff
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TaskSummary
@@ -229,6 +231,25 @@ class CoreTasksController(
             val review = api.undoDismissDecision(address, reviewAt, dismissalId)
             refreshDetailAndList(address)
             review
+        }
+
+    suspend fun handoff(address: TaskAddress, input: CoreTaskHandoffInput): Result<TodoContextHandoff> =
+        guardedWrite {
+            val record = api.handoff(address, input)
+            if (!input.preview) refreshDetailAndList(address)
+            record
+        }
+
+    suspend fun bindAgent(address: TaskAddress, machineId: String, sessionId: String): Result<Unit> =
+        guardedWrite {
+            api.bindAgent(address, machineId, sessionId)
+            refreshDetailAndList(address)
+        }
+
+    suspend fun unbindAgent(address: TaskAddress, machineId: String, sessionId: String): Result<Unit> =
+        guardedWrite {
+            api.unbindAgent(address, machineId, sessionId)
+            refreshDetailAndList(address)
         }
 
     suspend fun deleteTask(address: TaskAddress): Result<Unit> =

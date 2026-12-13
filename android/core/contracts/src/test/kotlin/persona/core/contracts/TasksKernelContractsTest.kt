@@ -23,6 +23,7 @@ import persona.core.contracts.api.CoreTaskDecisionWrite
 import persona.core.contracts.api.CoreTaskDetail
 import persona.core.contracts.api.CoreTaskDoneCheck
 import persona.core.contracts.api.CoreTaskGate
+import persona.core.contracts.api.CoreTaskHandoffInput
 import persona.core.contracts.api.CoreTaskLinkInput
 import persona.core.contracts.api.CoreTaskLinkRole
 import persona.core.contracts.api.CoreTaskPatch
@@ -155,5 +156,29 @@ class TasksKernelContractsTest {
         assertTrue(runCatching { minimalApi.removeLink(address, "link-1") }.exceptionOrNull() is UnsupportedOperationException)
         assertTrue(runCatching { minimalApi.dismissDecision(address, "2026-12-12T00:00:00Z") }.exceptionOrNull() is UnsupportedOperationException)
         assertTrue(runCatching { minimalApi.undoDismissDecision(address, "2026-12-12T00:00:00Z", "dismiss_1") }.exceptionOrNull() is UnsupportedOperationException)
+        assertTrue(
+            runCatching {
+                minimalApi.handoff(address, CoreTaskHandoffInput(operationId = "op-1", launcher = "claude"))
+            }.exceptionOrNull() is UnsupportedOperationException,
+        )
+        assertTrue(runCatching { minimalApi.bindAgent(address, "studio", "sess-1") }.exceptionOrNull() is UnsupportedOperationException)
+        assertTrue(runCatching { minimalApi.unbindAgent(address, "studio", "sess-1") }.exceptionOrNull() is UnsupportedOperationException)
+
+        val handoffJson = JsonCodec.encodeToJsonElement(
+            CoreTaskHandoffInput(
+                operationId = "op-handoff-1",
+                machine = "studio",
+                launcher = "codex",
+                prompt = "Continue rollout",
+                regenerate = true,
+                deferOnMissingSources = true,
+            ),
+        ).jsonObject
+        assertEquals(JsonPrimitive("op-handoff-1"), handoffJson["operation_id"])
+        assertEquals(JsonPrimitive("studio"), handoffJson["machine"])
+        assertEquals(JsonPrimitive("codex"), handoffJson["launcher"])
+        assertEquals(JsonPrimitive("Continue rollout"), handoffJson["prompt"])
+        assertEquals(JsonPrimitive(true), handoffJson["regenerate"])
+        assertEquals(JsonPrimitive(true), handoffJson["defer_on_missing_sources"])
     }
 }

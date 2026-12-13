@@ -24,8 +24,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
+import persona.core.contracts.Machine
+import persona.core.contracts.Session
+import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoAsk
 import persona.core.contracts.TodoDecision
+import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.CoreTaskAccept
 import persona.core.contracts.api.CoreTaskDecisionInput
 import persona.core.contracts.api.CoreTaskDetail
@@ -33,6 +37,7 @@ import persona.core.contracts.api.CoreTaskGate
 import persona.core.contracts.api.CoreTaskLink
 import persona.core.contracts.api.CoreTaskLinkInput
 import persona.core.contracts.api.CoreTaskLinkRole
+import persona.core.contracts.api.HandoffDeliveryStatus
 import persona.core.contracts.api.TaskAddress
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TodoAskAnswer
@@ -68,6 +73,21 @@ import persona.feature.agents.R
 
 /** Decision form mode: null [supersedes] records a new decision; non-null revises that decision. */
 internal data class CoreTaskDecisionForm(val supersedes: TodoDecision? = null)
+
+/** Mutable overlay visibility holder to keep [CoreTaskDetailScreen] well below Compose budgets. */
+internal class CoreTaskDetailOverlayState {
+    var menuOpen by mutableStateOf(false)
+    var editOpen by mutableStateOf(false)
+    var deleteOpen by mutableStateOf(false)
+    var addBlockerOpen by mutableStateOf(false)
+    var decisionForm by mutableStateOf<CoreTaskDecisionForm?>(null)
+    var unlinkDecisionTarget by mutableStateOf<TodoDecision?>(null)
+    var addLinkOpen by mutableStateOf(false)
+    var removeLinkTarget by mutableStateOf<CoreTaskLink?>(null)
+    var handoverOpen by mutableStateOf(false)
+    var linkAgentOpen by mutableStateOf(false)
+    var unlinkAgentTarget by mutableStateOf<TodoAgent?>(null)
+}
 
 /**
  * Interactive pending ask card supporting options, quick responses, free-text reply, explicit decline,
@@ -698,20 +718,10 @@ internal fun CoreTaskDetailOverlays(
     detail: CoreTaskDetail?,
     controller: CoreTasksController,
     busy: Boolean,
-    editOpen: Boolean,
-    addBlockerOpen: Boolean,
-    deleteOpen: Boolean,
-    decisionForm: CoreTaskDecisionForm?,
-    unlinkDecisionTarget: TodoDecision?,
-    addLinkOpen: Boolean,
-    removeLinkTarget: CoreTaskLink?,
-    onDismissEdit: () -> Unit,
-    onDismissAddBlocker: () -> Unit,
-    onDismissDelete: () -> Unit,
-    onDismissDecisionForm: () -> Unit,
-    onDismissUnlinkDecision: () -> Unit,
-    onDismissAddLink: () -> Unit,
-    onDismissRemoveLink: () -> Unit,
+    machines: List<Machine>,
+    sessions: List<Session>,
+    loadLaunchers: (suspend (String) -> List<AgentLauncher>)?,
+    overlays: CoreTaskDetailOverlayState,
     onActionError: (String) -> Unit,
     onDeleted: () -> Unit,
 ) {
@@ -726,20 +736,27 @@ internal fun CoreTaskDetailOverlays(
     val decisionUnlinkedToast = stringResource(R.string.agents_tasks_kernel_decision_unlinked_toast)
     val linkAddedToast = stringResource(R.string.agents_tasks_kernel_link_added_toast)
     val linkRemovedToast = stringResource(R.string.agents_tasks_kernel_link_removed_toast)
+    val handoverDeliveredToast = stringResource(R.string.agents_tasks_kernel_hand_over_delivered_toast)
+    val handoverPendingToast = stringResource(R.string.agents_tasks_kernel_hand_over_pending_toast)
+    val handoverUnknownToast = stringResource(R.string.agents_tasks_kernel_hand_over_unknown_toast)
+    val handoverRejectedToast = stringResource(R.string.agents_tasks_kernel_hand_over_rejected_toast)
+    val handoverRecordedToast = stringResource(R.string.agents_tasks_kernel_hand_over_recorded_toast)
+    val agentLinkedToast = stringResource(R.string.agents_tasks_kernel_agent_linked_toast)
+    val agentUnlinkedToast = stringResource(R.string.agents_tasks_kernel_agent_unlinked_toast)
 
-    if (editOpen && detail != null) {
+    if (overlays.editOpen && detail != null) {
         CoreTaskEditSheet(
             address = address,
             detail = detail,
             controller = controller,
-            onDismiss = onDismissEdit,
+            onDismiss = { overlays.editOpen = false },
             onSaved = {
-                onDismissEdit()
+                overlays.editOpen = false
                 feedback?.notice(savedToast, FeedbackStyle.Success)
             },
         )
     }
-    if (addBlockerOpen && detail != null) {
+    if (overlays.addBlockerOpen && detail != null) {
         val excluding = remember(address, detail.gates) {
             buildSet {
                 add(address.id)
@@ -751,35 +768,35 @@ internal fun CoreTaskDetailOverlays(
             address = address,
             controller = controller,
             excluding = excluding,
-            onDismiss = onDismissAddBlocker,
+            onDismiss = { overlays.addBlockerOpen = false },
             onAdded = {
-                onDismissAddBlocker()
+                overlays.addBlockerOpen = false
                 feedback?.notice(blockerAddedToast, FeedbackStyle.Success)
             },
         )
     }
-    if (decisionForm != null && detail != null) {
+    overlays.decisionForm?.takeIf { detail != null }?.let { form ->
         CoreTaskDecisionSheet(
             address = address,
-            form = decisionForm,
+            form = form,
             controller = controller,
-            onDismiss = onDismissDecisionForm,
+            onDismiss = { overlays.decisionForm = null },
             onSaved = { revised ->
-                onDismissDecisionForm()
+                overlays.decisionForm = null
                 feedback?.notice(if (revised) decisionRevisedToast else decisionSavedToast, FeedbackStyle.Success)
             },
         )
     }
-    unlinkDecisionTarget?.let { target ->
+    overlays.unlinkDecisionTarget?.let { target ->
         JDialog(
-            onDismiss = { if (!busy) onDismissUnlinkDecision() },
+            onDismiss = { if (!busy) overlays.unlinkDecisionTarget = null },
             title = stringResource(R.string.agents_tasks_kernel_decision_unlink_title),
             text = stringResource(R.string.agents_tasks_kernel_decision_unlink_body),
             confirmLoading = busy,
             confirm = stringResource(R.string.agents_tasks_kernel_decision_unlink_confirm) to {
                 scope.launch {
                     val result = controller.editDecisionSupersedes(address, target.id, "")
-                    onDismissUnlinkDecision()
+                    overlays.unlinkDecisionTarget = null
                     result.onSuccess {
                         feedback?.notice(decisionUnlinkedToast, FeedbackStyle.Success)
                     }.onFailure { error ->
@@ -789,20 +806,20 @@ internal fun CoreTaskDetailOverlays(
             },
         )
     }
-    if (addLinkOpen && detail != null) {
+    if (overlays.addLinkOpen && detail != null) {
         CoreTaskAddLinkSheet(
             address = address,
             controller = controller,
-            onDismiss = onDismissAddLink,
+            onDismiss = { overlays.addLinkOpen = false },
             onAdded = {
-                onDismissAddLink()
+                overlays.addLinkOpen = false
                 feedback?.notice(linkAddedToast, FeedbackStyle.Success)
             },
         )
     }
-    removeLinkTarget?.let { target ->
+    overlays.removeLinkTarget?.let { target ->
         JDialog(
-            onDismiss = { if (!busy) onDismissRemoveLink() },
+            onDismiss = { if (!busy) overlays.removeLinkTarget = null },
             title = stringResource(R.string.agents_tasks_kernel_link_remove_title),
             text = stringResource(
                 R.string.agents_tasks_kernel_link_remove_body,
@@ -813,7 +830,7 @@ internal fun CoreTaskDetailOverlays(
             confirm = stringResource(R.string.agents_tasks_kernel_link_remove_action) to {
                 scope.launch {
                     val result = controller.removeLink(address, target.id)
-                    onDismissRemoveLink()
+                    overlays.removeLinkTarget = null
                     result.onSuccess {
                         feedback?.notice(linkRemovedToast, FeedbackStyle.Info)
                     }.onFailure { error ->
@@ -823,9 +840,63 @@ internal fun CoreTaskDetailOverlays(
             },
         )
     }
-    if (deleteOpen) {
+    if (overlays.handoverOpen && detail != null) {
+        CoreTaskHandoverSheet(
+            address = address,
+            detail = detail,
+            controller = controller,
+            machines = machines,
+            sessions = sessions,
+            loadLaunchers = loadLaunchers,
+            onDismiss = { overlays.handoverOpen = false },
+            onHandedOver = { record ->
+                overlays.handoverOpen = false
+                val (message, style) = when (record.deliveryStatus) {
+                    HandoffDeliveryStatus.Accepted -> handoverDeliveredToast to FeedbackStyle.Success
+                    HandoffDeliveryStatus.Pending -> handoverPendingToast to FeedbackStyle.Info
+                    HandoffDeliveryStatus.Unknown -> handoverUnknownToast to FeedbackStyle.Info
+                    HandoffDeliveryStatus.Rejected -> handoverRejectedToast to FeedbackStyle.Info
+                    null -> handoverRecordedToast to FeedbackStyle.Success
+                }
+                feedback?.notice(message, style)
+            },
+        )
+    }
+    if (overlays.linkAgentOpen && detail != null) {
+        CoreTaskLinkAgentSheet(
+            address = address,
+            detail = detail,
+            controller = controller,
+            machines = machines,
+            sessions = sessions,
+            onDismiss = { overlays.linkAgentOpen = false },
+            onLinked = {
+                overlays.linkAgentOpen = false
+                feedback?.notice(agentLinkedToast, FeedbackStyle.Success)
+            },
+        )
+    }
+    overlays.unlinkAgentTarget?.let { target ->
+        CoreTaskUnlinkAgentDialog(
+            agent = target,
+            busy = busy,
+            onDismiss = { overlays.unlinkAgentTarget = null },
+            onConfirm = {
+                scope.launch {
+                    val result = controller.unbindAgent(address, target.machineId, target.sessionId)
+                    overlays.unlinkAgentTarget = null
+                    result.onSuccess {
+                        feedback?.notice(agentUnlinkedToast, FeedbackStyle.Info)
+                    }.onFailure { error ->
+                        onActionError(error.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                    }
+                }
+            },
+        )
+    }
+    if (overlays.deleteOpen) {
         JDialog(
-            onDismiss = { if (!busy) onDismissDelete() },
+            onDismiss = { if (!busy) overlays.deleteOpen = false },
             title = stringResource(R.string.agents_tasks_kernel_delete_title),
             text = stringResource(R.string.agents_tasks_kernel_delete_body),
             destructive = true,
@@ -834,11 +905,11 @@ internal fun CoreTaskDetailOverlays(
                 scope.launch {
                     val result = controller.deleteTask(address)
                     result.onSuccess {
-                        onDismissDelete()
+                        overlays.deleteOpen = false
                         feedback?.notice(deletedToast, FeedbackStyle.Info)
                         onDeleted()
                     }.onFailure { error ->
-                        onDismissDelete()
+                        overlays.deleteOpen = false
                         onActionError(error.message?.takeIf(String::isNotBlank) ?: fallbackError)
                     }
                 }

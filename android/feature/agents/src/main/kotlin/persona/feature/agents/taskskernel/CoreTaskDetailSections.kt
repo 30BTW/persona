@@ -579,12 +579,25 @@ private fun CoreTaskDecisionRow(
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.coreTaskHandoffsSection(
     handoffs: List<TodoContextHandoff>,
+    canWrite: Boolean = false,
+    terminal: Boolean = false,
+    busy: Boolean = false,
+    onHandOver: (() -> Unit)? = null,
 ) {
     if (handoffs.isEmpty()) return
     item(key = "core-detail-handoffs-header") {
         JSectionHeader(
             title = stringResource(R.string.agents_tasks_kernel_context_handoffs_title),
             count = handoffs.size,
+            action = if (canWrite && !terminal && onHandOver != null) ({
+                JTextButton(
+                    text = stringResource(R.string.agents_tasks_kernel_hand_over_action),
+                    onClick = onHandOver,
+                    enabled = !busy,
+                    icon = PersonaIcons.handToAI,
+                    modifier = Modifier.testTag("core-detail-handoff-action"),
+                )
+            }) else null,
             modifier = Modifier.testTag("core-detail-handoffs-header"),
         )
     }

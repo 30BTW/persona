@@ -125,6 +125,18 @@ interface CoreTasksApi {
 
     suspend fun undoDismissDecision(address: TaskAddress, reviewAt: String, dismissalId: String): DecisionReview =
         throw UnsupportedOperationException("undoDismissDecision is not supported")
+
+    /** Start or replay an owner-approved continuation handoff (`POST /api/v1/tasks/{id}/handoffs`). */
+    suspend fun handoff(address: TaskAddress, input: CoreTaskHandoffInput): TodoContextHandoff =
+        throw UnsupportedOperationException("handoff is not supported")
+
+    /** Bind an existing Agent session to a Core Task (`PUT /api/v1/tasks/{id}/agents/{mid}/{sid}`). */
+    suspend fun bindAgent(address: TaskAddress, machineId: String, sessionId: String): Unit =
+        throw UnsupportedOperationException("bindAgent is not supported")
+
+    /** Unbind a linked Agent session from a Core Task (`DELETE /api/v1/tasks/{id}/agents/{mid}/{sid}`). */
+    suspend fun unbindAgent(address: TaskAddress, machineId: String, sessionId: String): Unit =
+        throw UnsupportedOperationException("unbindAgent is not supported")
 }
 
 @Serializable
@@ -243,4 +255,22 @@ data class CoreTaskLinkInput(
     val role: CoreTaskLinkRole = CoreTaskLinkRole.Reference,
     val label: String? = null,
     val url: String? = null,
+)
+
+/** Wire payload for `POST /api/v1/tasks/{id}/handoffs`, strictly matching `todoHandoffPostRequest`. */
+@Serializable
+data class CoreTaskHandoffInput(
+    @SerialName("operation_id") val operationId: String,
+    val machine: String? = null,
+    val launcher: String? = null,
+    val tier: String? = null,
+    val model: String? = null,
+    val effort: String? = null,
+    val speed: String? = null,
+    val prompt: String? = null,
+    val permission: String? = null,
+    val preview: Boolean = false,
+    val rerun: Boolean = false,
+    val regenerate: Boolean = false,
+    @SerialName("defer_on_missing_sources") val deferOnMissingSources: Boolean = false,
 )

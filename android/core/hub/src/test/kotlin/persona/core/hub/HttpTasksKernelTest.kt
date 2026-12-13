@@ -275,6 +275,148 @@ class HttpTasksKernelTest {
         wire.request("POST", "$task/decision-dismiss")
     }
 
+    @Test fun taskHandoffAndAgentBindingsPreserveWirePathsPayloadsAndErrors() = withHub { wire, connection, _ ->
+        val api = HttpCoreTasksApi(connection)
+
+        // 1. Local validation rejects invalid handoff/agent arguments before hitting the wire.
+        assertTrue(
+            runCatching {
+                api.handoff(address, CoreTaskHandoffInput(operationId = " ", launcher = "claude"))
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching {
+                api.handoff(address, CoreTaskHandoffInput(operationId = "op-1"))
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching {
+                api.handoff(address, CoreTaskHandoffInput(operationId = "op-1", tier = "review", launcher = "claude", rerun = true))
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(runCatching { api.bindAgent(address, " ", "sess-1") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.bindAgent(address, "studio", " ") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.unbindAgent(address, "", "sess-1") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(wire.requests.isEmpty())
+
+        // 2. POST /api/v1/tasks/{id}/handoffs: 200 accepted with strict payload keys only.
+        wire.reply(
+            """{"handoff":{"id":"ho_1","summary":"Handed to Codex","target_machine":"studio","target_model":"gpt-5.4","delivery_status":"accepted","delivered_at":"$date"}}""",
+        )
+        val accepted = api.handoff(
+            address,
+            CoreTaskHandoffInput(
+                operationId = "op-handoff-1",
+                machine = "studio",
+                launcher = "codex",
+                prompt = "Finish Android tests",
+                regenerate = true,
+                deferOnMissingSources = true,
+            ),
+        )
+        assertEquals("ho_1", accepted.id)
+        assertEquals(HandoffDeliveryStatus.Accepted, accepted.deliveryStatus)
+        val handoffReq = wire.request("POST", "$task/handoffs").json()
+        assertEquals(
+            setOf("operation_id", "machine", "launcher", "prompt", "regenerate", "defer_on_missing_sources"),
+            handoffReq.keys,
+        )
+        assertEquals(JsonPrimitive("op-handoff-1"), handoffReq["operation_id"])
+        assertEquals(JsonPrimitive("studio"), handoffReq["machine"])
+        assertEquals(JsonPrimitive("codex"), handoffReq["launcher"])
+        assertEquals(JsonPrimitive("Finish Android tests"), handoffReq["prompt"])
+        assertEquals(JsonPrimitive(true), handoffReq["regenerate"])
+        assertEquals(JsonPrimitive(true), handoffReq["defer_on_missing_sources"])
+
+        // 3. POST /api/v1/tasks/{id}/handoffs: 202 delivery_unknown decodes cleanly.
+        wire.reply(
+            """{"handoff":{"id":"ho_2","summary":"Launch unconfirmed","delivery_status":"unknown"},"code":"delivery_unknown"}""",
+            status = 202,
+        )
+        val unconfirmed = api.handoff(
+            address,
+            CoreTaskHandoffInput(operationId = "op-handoff-2", launcher = "claude"),
+        )
+        assertEquals("ho_2", unconfirmed.id)
+        assertEquals(HandoffDeliveryStatus.Unknown, unconfirmed.deliveryStatus)
+        val minimalJson = wire.request("POST", "$task/handoffs").json()
+        assertEquals(setOf("operation_id", "launcher"), minimalJson.keys)
+
+        // 4. Handoff error status/code propagation (400, 403, 404, 409 with embedded handoff, 423, 502).
+        for ((status, code, body) in listOf(
+            Triple(400, "invalid_request", """{"code":"invalid_request","error":"launcher or tier is required"}"""),
+            Triple(403, "read_only", """{"code":"read_only","error":"full credentials required to hand off a to-do"}"""),
+            Triple(404, "todo_not_found", """{"code":"todo_not_found","error":"task not found"}"""),
+            Triple(409, "missing_sources", """{"code":"missing_sources","error":"handoff deferred","handoff":{"id":"ho_3","summary":"partial"}}"""),
+            Triple(423, "task_locked", """{"code":"task_locked","error":"task locked"}"""),
+            Triple(502, "assistant_in_doubt", """{"code":"assistant_in_doubt","error":"gateway lost"}"""),
+        )) {
+            wire.reply(body, status = status)
+            val err = runCatching {
+                api.handoff(address, CoreTaskHandoffInput(operationId = "op-err-$status", launcher = "claude"))
+            }.exceptionOrNull() as HubFailure
+            assertEquals(status, err.status)
+            assertEquals(code, err.code)
+            wire.request("POST", "$task/handoffs")
+        }
+
+        // 5. PUT /api/v1/tasks/{id}/agents/{mid}/{sid}: exact segment encoding & 409 error.
+        val mid = "studio/a?"
+        val sid = "sess/1#2"
+        val encodedAgentPath = "$task/agents/studio%2Fa%3F/sess%2F1%232"
+        wire.reply("""{"ok":true}""")
+        api.bindAgent(address, mid, sid)
+        wire.request("PUT", encodedAgentPath)
+
+        wire.reply("""{"ok":false}""")
+        val badBind = runCatching { api.bindAgent(address, mid, sid) }.exceptionOrNull() as HubFailure
+        assertEquals(HubError.Protocol, badBind.kind)
+        wire.request("PUT", encodedAgentPath)
+
+        wire.reply("""{"code":"agent_not_listed","error":"agent not listed"}""", status = 409)
+        val notListed = runCatching { api.bindAgent(address, mid, sid) }.exceptionOrNull() as HubFailure
+        assertEquals(409, notListed.status)
+        assertEquals("agent_not_listed", notListed.code)
+        wire.request("PUT", encodedAgentPath)
+
+        // 6. DELETE /api/v1/tasks/{id}/agents/{mid}/{sid}: exact segment encoding & 404/403 errors.
+        wire.reply("""{"ok":true}""")
+        api.unbindAgent(address, mid, sid)
+        wire.request("DELETE", encodedAgentPath)
+
+        wire.reply("""{"error":"agent link not found"}""", status = 404)
+        val missingLink = runCatching { api.unbindAgent(address, mid, sid) }.exceptionOrNull() as HubFailure
+        assertEquals(404, missingLink.status)
+        wire.request("DELETE", encodedAgentPath)
+
+        // 7. Multi-hub secondary group suffixes (~g<8hex>) are stripped to raw machine IDs before sending.
+        val namespacedMachine = "studio~g1234abcd"
+        wire.reply("""{"handoff":{"id":"ho_ns","summary":"Secondary hub handoff","delivery_status":"accepted"}}""")
+        api.handoff(
+            address,
+            CoreTaskHandoffInput(operationId = "op-ns-1", machine = namespacedMachine, launcher = "codex"),
+        )
+        val nsHandoffJson = wire.request("POST", "$task/handoffs").json()
+        assertEquals(JsonPrimitive("studio"), nsHandoffJson["machine"])
+
+        wire.reply("""{"ok":true}""")
+        api.bindAgent(address, namespacedMachine, "sess-ns")
+        wire.request("PUT", "$task/agents/studio/sess-ns")
+
+        wire.reply("""{"ok":true}""")
+        api.unbindAgent(address, namespacedMachine, "sess-ns")
+        wire.request("DELETE", "$task/agents/studio/sess-ns")
+
+        assertTrue(
+            runCatching {
+                api.handoff(address, CoreTaskHandoffInput(operationId = "op-ns-bad", machine = "~g1234abcd", launcher = "codex"))
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(runCatching { api.bindAgent(address, "~g1234abcd", "sess-ns") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.unbindAgent(address, "~g1234abcd", "sess-ns") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(wire.requests.isEmpty())
+    }
+
     @Test fun personalTodosUseCanonicalBucketsAndKeepExplicitClearsAndHandoffReceipts() = withHub { wire, connection, _ ->
         val api = HttpPersonalTodosApi(connection)
         wire.reply("""{"items":[$personal],"due":{"groups":[{"key":"due_today","total_count":1,"visible_count":1,"todo_ids":["todo/a?"]}]}}""")

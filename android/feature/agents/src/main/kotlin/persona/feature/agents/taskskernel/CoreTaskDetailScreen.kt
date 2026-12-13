@@ -36,8 +36,12 @@ import persona.core.moduleapi.SecondaryPlacement
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.contracts.DecisionReview
+import persona.core.contracts.Machine
+import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoDecision
+import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.CoreTaskAccept
 import persona.core.contracts.api.CoreTaskDetail
 import persona.core.contracts.api.CoreTaskDoneCheck
@@ -95,19 +99,15 @@ fun CoreTaskDetailScreen(
     onOpenTask: (TaskAddress) -> Unit,
     onOpenSession: (SessionKey) -> Unit,
     modifier: Modifier = Modifier,
+    machines: List<Machine> = emptyList(),
+    sessions: List<Session> = emptyList(),
+    loadLaunchers: (suspend (String) -> List<AgentLauncher>)? = null,
 ) {
     val detailRead by controller.store.detail.collectAsStateWithLifecycle()
     val timelineRead by controller.store.timeline.collectAsStateWithLifecycle()
     val busy by controller.busy.collectAsStateWithLifecycle()
     val doneCheckPair by controller.lastDoneCheck.collectAsStateWithLifecycle()
-    var menuOpen by remember { mutableStateOf(false) }
-    var editOpen by remember { mutableStateOf(false) }
-    var deleteOpen by remember { mutableStateOf(false) }
-    var addBlockerOpen by remember { mutableStateOf(false) }
-    var decisionForm by remember { mutableStateOf<CoreTaskDecisionForm?>(null) }
-    var unlinkDecisionTarget by remember { mutableStateOf<TodoDecision?>(null) }
-    var addLinkOpen by remember { mutableStateOf(false) }
-    var removeLinkTarget by remember { mutableStateOf<CoreTaskLink?>(null) }
+    val overlays = remember(address) { CoreTaskDetailOverlayState() }
     var dismissReceipt by remember(address) { mutableStateOf<DecisionReview?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var roundsExpanded by remember(address) { mutableStateOf(false) }
@@ -178,7 +178,7 @@ fun CoreTaskDetailScreen(
     val onToggleQuiet: (Boolean) -> Unit = { quiet ->
         runAction(if (quiet) mutedToast else unmutedToast) { controller.setQuiet(address, quiet) }
     }
-    val onDelete = { deleteOpen = true }
+    val onDelete = { overlays.deleteOpen = true }
 
     fun showAnsweredFeedback(reply: TodoAskAnswered, askId: String, reviewAt: String?) {
         when (reply.outcome) {
@@ -280,25 +280,27 @@ fun CoreTaskDetailScreen(
                     JIconButton(
                         icon = PersonaIcons.moreMenu,
                         contentDescription = stringResource(R.string.agents_tasks_kernel_task_actions),
-                        onClick = { menuOpen = true },
+                        onClick = { overlays.menuOpen = true },
                         enabled = !busy,
                         modifier = Modifier.testTag("core-detail-menu"),
                     )
                     CoreTaskDetailMenu(
-                        expanded = menuOpen,
+                        expanded = overlays.menuOpen,
                         detail = detail,
                         placement = placement,
-                        onDismiss = { menuOpen = false },
-                        onEdit = { editOpen = true },
+                        onDismiss = { overlays.menuOpen = false },
+                        onEdit = { overlays.editOpen = true },
                         onToggleSeen = { seen ->
                             runAction(if (seen) seenToast else unseenToast) { controller.setSeen(address, seen) }
                         },
                         onToggleQuiet = onToggleQuiet,
                         onDoneCheck = { runAction { controller.doneCheck(address, apply = false) } },
                         onRetry = { runAction(retriedToast) { controller.retry(address) } },
-                        onAddBlocker = { addBlockerOpen = true },
-                        onRecordDecision = { decisionForm = CoreTaskDecisionForm() },
-                        onAddLink = { addLinkOpen = true },
+                        onAddBlocker = { overlays.addBlockerOpen = true },
+                        onRecordDecision = { overlays.decisionForm = CoreTaskDecisionForm() },
+                        onAddLink = { overlays.addLinkOpen = true },
+                        onHandOver = { overlays.handoverOpen = true },
+                        onLinkAgent = { overlays.linkAgentOpen = true },
                         onDelete = onDelete,
                     )
                 }
@@ -338,8 +340,9 @@ fun CoreTaskDetailScreen(
                         controller.patchTask(address, CoreTaskPatch(done = done))
                     }
                 },
-                onEdit = { editOpen = true },
+                onEdit = { overlays.editOpen = true },
                 onDoneCheck = { runAction { controller.doneCheck(address, apply = false) } },
+                onHandOver = { overlays.handoverOpen = true },
             )
         }
         CoreTaskDetailFormat.visibleStage(content.stage, content.stageKind)?.let { stage ->
@@ -455,7 +458,7 @@ fun CoreTaskDetailScreen(
             onRemoveBlocker = { gate ->
                 runAction(blockerRemovedToast) { controller.removeBlocker(address, gate.id) }
             },
-            onAddBlocker = { addBlockerOpen = true },
+            onAddBlocker = { overlays.addBlockerOpen = true },
         )
         coreTaskDetailBodySections(
             detail = detail,
@@ -467,11 +470,14 @@ fun CoreTaskDetailScreen(
             onToggleRounds = { roundsExpanded = !roundsExpanded },
             showRevisedDecisions = showRevisedDecisions,
             onToggleShowRevisedDecisions = { showRevisedDecisions = !showRevisedDecisions },
-            onAddDecision = { decisionForm = CoreTaskDecisionForm() },
-            onReviseDecision = { decision -> decisionForm = CoreTaskDecisionForm(supersedes = decision) },
-            onUnlinkDecisionRevision = { decision -> unlinkDecisionTarget = decision },
-            onAddLink = { addLinkOpen = true },
-            onRemoveLink = { link -> removeLinkTarget = link },
+            onAddDecision = { overlays.decisionForm = CoreTaskDecisionForm() },
+            onReviseDecision = { decision -> overlays.decisionForm = CoreTaskDecisionForm(supersedes = decision) },
+            onUnlinkDecisionRevision = { decision -> overlays.unlinkDecisionTarget = decision },
+            onAddLink = { overlays.addLinkOpen = true },
+            onRemoveLink = { link -> overlays.removeLinkTarget = link },
+            onHandOver = { overlays.handoverOpen = true },
+            onLinkAgent = { overlays.linkAgentOpen = true },
+            onUnlinkAgent = { agent -> overlays.unlinkAgentTarget = agent },
             timeline = timelineRead.value.takeIf { timelineRead.key == address.id },
             timelineLoading = timelineRead.load is TaskLoadState.Loading && timelineRead.key == address.id,
             onOpenSession = onOpenSession,
@@ -484,20 +490,10 @@ fun CoreTaskDetailScreen(
         detail = detail,
         controller = controller,
         busy = busy,
-        editOpen = editOpen,
-        addBlockerOpen = addBlockerOpen,
-        deleteOpen = deleteOpen,
-        decisionForm = decisionForm,
-        unlinkDecisionTarget = unlinkDecisionTarget,
-        addLinkOpen = addLinkOpen,
-        removeLinkTarget = removeLinkTarget,
-        onDismissEdit = { editOpen = false },
-        onDismissAddBlocker = { addBlockerOpen = false },
-        onDismissDelete = { deleteOpen = false },
-        onDismissDecisionForm = { decisionForm = null },
-        onDismissUnlinkDecision = { unlinkDecisionTarget = null },
-        onDismissAddLink = { addLinkOpen = false },
-        onDismissRemoveLink = { removeLinkTarget = null },
+        machines = machines,
+        sessions = sessions,
+        loadLaunchers = loadLaunchers,
+        overlays = overlays,
         onActionError = { actionError = it },
         onDeleted = onBack,
     )
@@ -517,6 +513,8 @@ private fun CoreTaskDetailMenu(
     onAddBlocker: () -> Unit,
     onRecordDecision: () -> Unit,
     onAddLink: () -> Unit,
+    onHandOver: () -> Unit,
+    onLinkAgent: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val content = detail.task.content
@@ -542,6 +540,8 @@ private fun CoreTaskDetailMenu(
         add(null to JAction(stringResource(R.string.agents_tasks_kernel_decision_add_title), PersonaIcons.add, onClick = onRecordDecision))
         add(null to JAction(stringResource(R.string.agents_tasks_kernel_link_add), PersonaIcons.link, onClick = onAddLink))
         if (!terminal) {
+            add(null to JAction(stringResource(R.string.agents_tasks_kernel_hand_over_action), PersonaIcons.handToAI, onClick = onHandOver))
+            add(null to JAction(stringResource(R.string.agents_tasks_kernel_agent_link_action), PersonaIcons.agents, onClick = onLinkAgent))
             add(TaskDoneCheck to JAction(stringResource(R.string.agents_tasks_kernel_done_check_action), PersonaIcons.success, onClick = onDoneCheck))
             add(null to JAction(stringResource(R.string.agents_tasks_kernel_retry_action), PersonaIcons.retry, onClick = onRetry))
             add(null to JAction(stringResource(R.string.agents_tasks_kernel_add_blocker), PersonaIcons.add, onClick = onAddBlocker))
@@ -608,10 +608,13 @@ private fun CoreTaskDetailHeaderCard(
     onToggleDone: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDoneCheck: () -> Unit,
+    onHandOver: () -> Unit,
 ) {
     val summary = detail.task.summary
     val content = detail.task.content
     val isDone = content.doneAt != null
+    val terminal = TasksKernelFormat.isTerminal(summary.phase)
+    val leadWithHandOver = !isDone && !terminal && !CoreTaskHandoverSupport.hasActiveLinkedAgent(content.agents)
     val status = TasksKernelFormat.phaseStatus(summary.phase)
     val activeGates = detail.gates.any { it.state == CoreTaskGate.State.Active }
     val showWait = !(summary.wait?.kind == TaskWaitKind.Dependency && activeGates)
@@ -643,15 +646,37 @@ private fun CoreTaskDetailHeaderCard(
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
                 ) {
+                    if (leadWithHandOver) {
+                        JButton(
+                            text = stringResource(R.string.agents_tasks_kernel_hand_over_action),
+                            onClick = onHandOver,
+                            kind = JButtonKind.Primary,
+                            size = JButtonSize.Medium,
+                            icon = PersonaIcons.handToAI,
+                            enabled = !busy,
+                            modifier = Modifier.testTag("core-detail-hand-over"),
+                        )
+                    }
                     JButton(
                         text = stringResource(if (isDone) R.string.agents_tasks_kernel_reopen else R.string.agents_tasks_kernel_complete),
                         onClick = { onToggleDone(!isDone) },
-                        kind = if (isDone) JButtonKind.Secondary else JButtonKind.Primary,
+                        kind = if (isDone || leadWithHandOver) JButtonKind.Secondary else JButtonKind.Primary,
                         size = JButtonSize.Medium,
                         icon = if (isDone) PersonaIcons.retry else PersonaIcons.done,
                         enabled = !busy,
                         modifier = Modifier.testTag("core-detail-toggle-done"),
                     )
+                    if (!isDone && !terminal && !leadWithHandOver) {
+                        JButton(
+                            text = stringResource(R.string.agents_tasks_kernel_hand_over_action),
+                            onClick = onHandOver,
+                            kind = JButtonKind.Secondary,
+                            size = JButtonSize.Medium,
+                            icon = PersonaIcons.handToAI,
+                            enabled = !busy,
+                            modifier = Modifier.testTag("core-detail-hand-over"),
+                        )
+                    }
                     for (action in placement.order(listOf(TaskDoneCheck, TaskQuiet, TaskDelete)).filter(placement::pinned)) {
                         when (action) {
                             TaskDoneCheck -> if (!isDone) JButton(
@@ -742,12 +767,16 @@ private fun LazyListScope.coreTaskDetailBodySections(
     onUnlinkDecisionRevision: (TodoDecision) -> Unit,
     onAddLink: () -> Unit,
     onRemoveLink: (CoreTaskLink) -> Unit,
+    onHandOver: () -> Unit,
+    onLinkAgent: () -> Unit,
+    onUnlinkAgent: (TodoAgent) -> Unit,
     timeline: CoreTaskTimeline?,
     timelineLoading: Boolean,
     onOpenSession: (SessionKey) -> Unit,
     onOpenLink: (String) -> Unit,
 ) {
     val content = detail.task.content
+    val terminal = TasksKernelFormat.isTerminal(detail.task.summary.phase)
     coreTaskResultsSection(results = detail.results, onOpenLink = onOpenLink)
     coreTaskBriefSection(
         brief = CoreTaskDetailFormat.briefView(
@@ -792,25 +821,15 @@ private fun LazyListScope.coreTaskDetailBodySections(
             }
         }
     }
-    if (content.agents.isNotEmpty()) {
-        item(key = "core-detail-agents-header") {
-            JSectionHeader(stringResource(R.string.agents_tasks_kernel_linked_agents_title), count = content.agents.size)
-        }
-        content.agents.forEachIndexed { index, agent ->
-            item(key = "core-detail-agent-${agent.machineId}-${agent.sessionId}") {
-                JGroupItem(GroupPosition.of(index, content.agents.size)) {
-                    val label = agent.title?.takeIf(String::isNotBlank) ?: agent.sessionId
-                    JRow(
-                        title = label,
-                        subtitle = TasksKernelFormat.formatTimestamp(agent.linkedAt).takeIf(String::isNotEmpty),
-                        leadingIcon = PersonaIcons.agents,
-                        onClick = { onOpenSession(SessionKey(agent.machineId, agent.sessionId)) },
-                        chevron = true,
-                    )
-                }
-            }
-        }
-    }
+    coreTaskAgentsSection(
+        agents = content.agents,
+        canWrite = canWrite,
+        terminal = terminal,
+        busy = busy,
+        onOpenSession = onOpenSession,
+        onLinkAgent = onLinkAgent,
+        onUnlinkAgent = onUnlinkAgent,
+    )
     coreTaskExternalRunSection(externalRun = content.externalRun, onOpenLink = onOpenLink)
     coreTaskDecisionsSection(
         decisions = detail.decisions,
@@ -830,7 +849,13 @@ private fun LazyListScope.coreTaskDetailBodySections(
         onAddLink = onAddLink,
         onRemoveLink = onRemoveLink,
     )
-    coreTaskHandoffsSection(handoffs = detail.handoffs)
+    coreTaskHandoffsSection(
+        handoffs = detail.handoffs,
+        canWrite = canWrite,
+        terminal = terminal,
+        busy = busy,
+        onHandOver = onHandOver,
+    )
     coreTaskRoundsSection(
         rounds = detail.rounds,
         expanded = roundsExpanded,
