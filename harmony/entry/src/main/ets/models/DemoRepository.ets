@@ -3576,6 +3576,7 @@ export class DemoRepository extends HubRepository {
           Wire.text(body, 'permission_mode'), ''
         ]
       );
+      task['tags'] = Wire.strings(body, 'tags');
       this.demoScheduledTasksData.push(task);
       return demoRecord(['task'], [cloneRecord(task)]);
     }
@@ -3604,6 +3605,7 @@ export class DemoRepository extends HubRepository {
       updated['cron_text'] = repeat === 'cron' ? ('Cron ' + cron.trim()) : '';
       if (Wire.has(body, 'enabled')) updated['enabled'] = Wire.bool(body, 'enabled', true);
       if (Wire.has(body, 'push')) updated['push'] = Wire.text(body, 'push');
+      if (Wire.has(body, 'tags')) updated['tags'] = Wire.strings(body, 'tags');
       this.demoScheduledTasksData = this.demoScheduledTasksData.map((t: DemoRecord) => t === existing ? updated : t);
       return demoRecord(['task'], [cloneRecord(updated)]);
     }

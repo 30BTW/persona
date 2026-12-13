@@ -50,6 +50,7 @@ import { isSettingsV2CategoryPage, parseSettingsV2CategoryPage } from '../core/S
 import type { HarmonySettingsConflict } from '../core/IntegrationsV2';
 import { INTEGRATIONS_MANAGER_HEADER, parseSettingsMovedConflict } from '../core/IntegrationsV2';
 import { extractCodeIntelContributionsFromExtension } from '../core/CodeIntelligence';
+import { ScheduleTagBadges, ScheduleTagEditor, ScheduleTagFilter } from './ScheduleTags';
 import { CronScheduleEditor } from './CronScheduleEditor';
 import { PostPairingNetworkSheet } from './PostPairingNetworkSheet';
 import { MeetingTapesPage } from './MeetingTapesPage';
@@ -1367,13 +1368,14 @@ export struct SettingsPage {
           .maxFontScale(Tokens.typeMaxScale('bodyUi'))
           .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.env.isCompactSlab) })
           .constraintSize({ minHeight: Tokens.controlTouch })
-          .onChange((value: string) => this.management.changeSchedule('title', value))
+          .onChange((value: string) => this.management.changeSchedule('title', value)).id('schedule.edit.title')
         TextArea({ text: this.management.scheduleDraft.prompt, placeholder: tr('task') })
           .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('bodyUi'))
           .maxFontScale(Tokens.typeMaxScale('bodyUi'))
           .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.env.isCompactSlab) })
-          .onChange((value: string) => this.management.changeSchedule('prompt', value)).height(Tokens.inputExpanded)
+          .onChange((value: string) => this.management.changeSchedule('prompt', value)).height(Tokens.inputExpanded).id('schedule.edit.prompt')
+        ScheduleTagEditor({ management: this.management })
         Select(this.selectOptions(['once', 'daily', 'interval', 'cron'].map((value: string) => tr(value === 'cron' ? 'cron_repeat_label' : value)))).attributeModifier(SelectStyles.inline)
           .selected(Math.max(0, ['once', 'daily', 'interval', 'cron'].indexOf(this.management.scheduleDraft.repeat)))
           .value(tr(this.management.scheduleDraft.repeat === 'cron' ? 'cron_repeat_label' : this.management.scheduleDraft.repeat))
@@ -1448,8 +1450,8 @@ export struct SettingsPage {
             .selectedColor(Colors.positive)
             .onChange((value: boolean) => this.management.changeSchedule('enabled', value)).accessibilityText(tr('enabled'))
         }
-        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('save')).bindTips(tr('save')).enabled(this.management.scheduleValid() && !this.management.saving).onClick(() => this.confirmScheduleSave())
-        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('cancel')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('cancel', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('cancel')).bindTips(tr('cancel')).onClick(() => { if (this.management.cancelSchedule()) this.scheduleEditOpen = false; })
+        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('save')).bindTips(tr('save')).enabled(this.management.scheduleValid() && !this.management.saving).onClick(() => this.confirmScheduleSave()).id('schedule.edit.save')
+        Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('cancel')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('cancel', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('cancel')).bindTips(tr('cancel')).onClick(() => { if (this.management.cancelSchedule()) this.scheduleEditOpen = false; }).id('schedule.edit.cancel')
         if (this.management.error) Text(trError(this.management.error))
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))
@@ -1464,7 +1466,10 @@ export struct SettingsPage {
       MenuItem({ content: tr('create') }).onClick(() => { this.management.beginSchedule(); this.scheduleEditOpen = true; })
       ForEach(listScheduleTemplates(), (template: ScheduleTemplate) => {
         MenuItem({ content: tr(template.titleKey) }).onClick(() => {
-          if (this.management.applyScheduleTemplate(template.id, tr(template.titleKey), tr(template.promptKey))) this.scheduleEditOpen = true;
+          if (!this.management.saving) {
+            this.management.beginSchedule();
+            if (this.management.applyScheduleTemplate(template.id, tr(template.titleKey), tr(template.promptKey))) this.scheduleEditOpen = true;
+          }
         })
       }, (template: ScheduleTemplate) => template.id)
     }
@@ -1483,6 +1488,12 @@ export struct SettingsPage {
       MenuItem({content:tr('delete')}).contentFontColor(Colors.danger).onClick(() => this.confirmScheduleDelete(row))
     }
   }
+  @Computed get visibleSchedules(): BoundRow<ManagementRow>[] {
+    if (!this.management.scheduleTag) return this.managementRowBindings;
+    return this.managementRowBindings.filter((binding: BoundRow<ManagementRow>) =>
+      this.management.matchesScheduleTag(binding.value));
+  }
+
   @Builder schedulesPage() {
     List({space:6}) {
       ListItem() {
@@ -1505,8 +1516,11 @@ export struct SettingsPage {
             .onClick(() => this.management.load('schedules',this.model)).id('schedules.refresh')
         }.width('100%')
       }
-      ListItem() { PhoneSectionTitle({text:tr('phone_scheduled'),trailing:String(this.management.rows.length)}) }
-      ForEach(this.managementRowBindings, (binding: BoundRow<ManagementRow>) => {
+      if (this.management.scheduleTagOptions.length) {
+        ListItem() { ScheduleTagFilter({ management: this.management }) }
+      }
+      ListItem() { PhoneSectionTitle({text:tr('phone_scheduled'),trailing:String(this.visibleSchedules.length)}) }
+      ForEach(this.visibleSchedules, (binding: BoundRow<ManagementRow>) => {
         ListItem() {
           Column() {
             Row({space:10}) {
@@ -1537,6 +1551,9 @@ export struct SettingsPage {
                 .responseRegion(ButtonStyles.touchRegion(31)).bindMenu(this.scheduleMenu(binding.value))
                 .id('schedule.menu.' + binding.value.id)
             }.width('100%')
+            if (binding.value.scheduleTags.length) {
+              ScheduleTagBadges({ tags: binding.value.scheduleTags }).margin({ top: Tokens.spaceS })
+            }
           }.width('100%').padding(12).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
             .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
             .shadow(PhoneStyle.cardElevation(this.env.dark))

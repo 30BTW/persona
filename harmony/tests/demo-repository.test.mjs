@@ -393,3 +393,19 @@ test('seeded demo starred fixtures parse cleanly via StarredMessages list and in
   }
   assert.equal(globalThis.__demoTransportCalls, 0);
 });
+
+test('offline scheduled task edits keep submitted labels through toggles and clear them explicitly', async () => {
+  const repo = new DemoRepository();
+  const path = '/api/v1/assistant/tasks';
+  const {task} = await repo.call(path, 'POST', {title: 'Label test', prompt: 'Review notes',
+    repeat: 'daily', time: '09:00', tags: ['Work', 'Weekly']});
+  const labels = async () => (await repo.call(path)).tasks.find(row => row.id === task.id).tags;
+  assert.deepEqual(await labels(), ['Work', 'Weekly']);
+  await repo.call(path + '/' + task.id, 'PUT', {enabled: false});
+  assert.deepEqual(await labels(), ['Work', 'Weekly']);
+  await repo.call(path + '/' + task.id, 'PATCH', {tags: ['旅行']});
+  assert.deepEqual(await labels(), ['旅行']);
+  await repo.call(path + '/' + task.id, 'PUT', {tags: []});
+  assert.deepEqual(await labels(), []);
+  assert.equal(globalThis.__demoTransportCalls, 0);
+});

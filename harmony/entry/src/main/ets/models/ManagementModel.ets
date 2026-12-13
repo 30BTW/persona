@@ -2,6 +2,7 @@ import { sessionModeAvailable, sessionModelLauncher, sessionModeSettingsPage } f
 import { supportedInterfaceLocale } from '../core/ClientLocale';
 import { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
+import { normalizeScheduleTags, sameScheduleTags, scheduleTagError } from '../core/ScheduleTags';
 import { HttpFailure } from '../platform/HubTransport';
 import {
   buildScheduleTaskPayload,
@@ -34,6 +35,7 @@ export class PurposeDraft {
 function jsonNull(): Object { return Wire.parse('{"value":null}')['value']; }
 
 export class ManagementRow {
+  scheduleTags: string[] = [];
   id: string = '';
   title: string = '';
   detail: string = '';
@@ -76,6 +78,9 @@ export class ScheduleDraft {
   @Trace sessionId: string = '';
   @Trace permissionMode: string = '';
   @Trace push: string = '';
+  @Trace tags: string[] = [];
+  @Trace tagInput: string = '';
+  readonly originalTags: string[];
   constructor(row: Record<string, Object> = {}) {
     this.id = Wire.text(row, 'id'); this.title = Wire.text(row, 'title'); this.prompt = Wire.text(row, 'prompt');
     this.repeat = Wire.text(row, 'repeat', 'once'); this.at = Wire.text(row, 'at'); this.time = Wire.text(row, 'time');
@@ -88,6 +93,25 @@ export class ScheduleDraft {
     this.sessionId = Wire.text(row, 'session_id');
     this.permissionMode = Wire.text(row, 'permission_mode');
     this.push = this.id || row['push'] !== undefined ? Wire.text(row, 'push') : defaultSchedulePush(this.repeat);
+    this.originalTags = normalizeScheduleTags(Wire.strings(row, 'tags'));
+    this.tags = this.originalTags.slice();
+  }
+
+  // Saving includes the last typed label even if the user did not tap Add.
+  pendingTags(): string[] {
+    return normalizeScheduleTags(this.tags.concat([this.tagInput]));
+  }
+
+  tagError(): string { return scheduleTagError(this.pendingTags()); }
+
+  addTag(): void {
+    if (this.tagError()) return;
+    this.tags = this.pendingTags();
+    this.tagInput = '';
+  }
+
+  removeTag(tag: string): void {
+    this.tags = this.tags.filter((item: string) => item !== tag);
   }
 }
 
@@ -158,6 +182,8 @@ export class ManagementModel {
   @Trace channelFields: ManagementInput[] = [];
   private pendingChannelPatch: Record<string, Object> | undefined = undefined;
   @Trace scheduleDraft: ScheduleDraft = new ScheduleDraft();
+  @Trace scheduleTag: string = '';
+  @Trace scheduleTagOptions: string[] = [];
   @Trace scheduleRuns: ManagementRow[] = [];
   @Trace lastRunReceipt: Record<string, Object> = {};
   @Trace triageUnsupported: boolean = false;
@@ -308,7 +334,11 @@ export class ManagementModel {
       this.owner === owner && this.ownerForgetEpoch === forgetEpoch && this.scope === scope && !!draftLease &&
       draftLease.group === group && draftLease.manager === owner && draftLease.forgetEpoch === forgetEpoch &&
       draftLease.scope === scope && draftLease.connectionGeneration === model.connectionGeneration();
-    if (!keepScheduleReceipt) this.clearScheduleReceipt();
+    if (!keepScheduleReceipt) {
+      this.clearScheduleReceipt();
+      this.scheduleTag = '';
+    }
+    this.scheduleTagOptions = [];
     if (!keepScheduleDraft) { this.scheduleDraft = new ScheduleDraft(); this.scheduleDraftLease = undefined; this.schedulePushTouched = false; this.scheduleOriginalPush = ''; }
     const generation = ++this.generation;
     this.connectorDetailRevision++;
@@ -380,8 +410,13 @@ export class ManagementModel {
             Wire.text(item, 'next_run'), item);
           row.group = group; row.manager = owner; row.forgetEpoch = forgetEpoch; row.scope = scope;
           row.connectionGeneration = this.clientGeneration;
+          row.scheduleTags = normalizeScheduleTags(Wire.strings(item, 'tags'));
           return row;
         });
+        const tags = new Set<string>();
+        this.rows.forEach((row: ManagementRow) => row.scheduleTags.forEach((tag: string) => { tags.add(tag); }));
+        this.scheduleTagOptions = Array.from(tags);
+        if (this.scheduleTag && !tags.has(this.scheduleTag)) this.scheduleTag = '';
         if (this.scheduleDraft.id && !this.scheduleDraftTaskIdentityCurrent()) {
           this.scheduleDraft = new ScheduleDraft(); this.scheduleDraftLease = undefined; this.schedulePushTouched = false; this.scheduleOriginalPush = ''; this.selectedId = '';
         }
@@ -640,6 +675,14 @@ export class ManagementModel {
     }
   }
 
+  selectScheduleTag(tag: string): void {
+    if (this.page === 'schedules' && (!tag || this.scheduleTagOptions.includes(tag))) this.scheduleTag = tag;
+  }
+
+  matchesScheduleTag(row: ManagementRow): boolean {
+    return !this.scheduleTag || row.scheduleTags.includes(this.scheduleTag);
+  }
+
   async setScheduleEnabled(model: ClientModel, row: ManagementRow, enabled: boolean): Promise<boolean> {
     if (!this.scheduleTaskRowCurrent(model, row)) return false;
     const generation = this.generation, scope = this.scope, owner = model.profile.manager, id = row.id;
@@ -716,6 +759,7 @@ export class ManagementModel {
     const draft = this.scheduleDraft;
     if (field === 'title' && typeof value === 'string') draft.title = value;
     else if (field === 'prompt' && typeof value === 'string') draft.prompt = value;
+    else if (field === 'tagInput' && typeof value === 'string' && !this.saving) draft.tagInput = value;
     else if (field === 'repeat' && typeof value === 'string' && (SCHEDULE_REPEAT_MODES as readonly string[]).includes(value)) {
       draft.repeat = value;
       if (value === 'cron' && !draft.cron.trim()) {
@@ -751,6 +795,7 @@ export class ManagementModel {
 
   scheduleValid(): boolean {
     const draft = this.scheduleDraft;
+    if (draft.tagError()) return false;
     if (!draft.title.trim() || !draft.prompt.trim() || !(SCHEDULE_REPEAT_MODES as readonly string[]).includes(draft.repeat)) return false;
     if (draft.id && !this.taskId(draft.id)) return false;
     if (draft.repeat === 'once' && (!draft.at.trim() || !Number.isFinite(Date.parse(draft.at)))) return false;
@@ -796,6 +841,17 @@ export class ManagementModel {
       includePush,
       push: draft.push
     });
+    const tags = draft.pendingTags();
+    // Omission preserves labels on unrelated edits, while [] is an explicit clear.
+    if (!sameScheduleTags(tags, draft.originalTags)) {
+      const latest = id ? this.rows.find((row: ManagementRow) => row.id === id) : undefined;
+      if (latest && !sameScheduleTags(latest.scheduleTags, draft.originalTags) &&
+        !sameScheduleTags(latest.scheduleTags, tags)) {
+        this.error = 'schedule_tags_changed';
+        return false;
+      }
+      body['tags'] = tags;
+    }
     const path = '/api/v1/assistant/tasks' + (id ? '/' + segment(id) : '');
     this.saving = true; this.error = '';
     try {
