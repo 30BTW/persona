@@ -72,6 +72,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "configuration-assistant-collaboration-roles-collaboration_roles",
     "configuration-assistant-agents-highlights-agents_highlights",
     "configuration-kb-topic-tree-topic_tree",
+    "configuration-assistant-health-strength-atlas-health_strength_atlas",
     "configuration-assistant-worktree-build-cache-worktree_build_cache", "configuration-terminal-renderer",
     "configuration-terminal-local-output-local_output",
     "configuration-sidebar-derived-nav-derived_nav",

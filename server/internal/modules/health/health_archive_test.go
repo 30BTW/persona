@@ -266,6 +266,9 @@ func (m *memStrengthArchiveStore) HealthStrengthExerciseSave(_ context.Context, 
 	m.exercises = append(m.exercises, e)
 	return e, true, nil
 }
+func (m *memStrengthArchiveStore) HealthStrengthExerciseLink(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
 func (m *memStrengthArchiveStore) HealthStrengthExerciseDelete(context.Context, string) (bool, error) {
 	return false, nil
 }

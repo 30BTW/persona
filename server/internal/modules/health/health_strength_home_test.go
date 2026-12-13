@@ -73,7 +73,7 @@ func TestStrengthHomeChartLocalDaysAndWorkingSets(t *testing.T) {
 						rows = append(rows, working...)
 						want = []float64{1, 2, 0, 0, 0, 1, 2}
 					}
-					view := drawStrengthPage(strengthPageState{Page: "strength.home"}, nil, rows, nil, nil, now, loc, lang, 11)
+					view := drawStrengthPage(strengthPageState{Page: "strength.home"}, nil, rows, nil, nil, now, loc, lang, 11, false)
 					if err := wire.CheckView(&view); err != nil {
 						t.Fatal(err)
 					}
@@ -94,7 +94,7 @@ func TestStrengthHomeChartLocalDaysAndWorkingSets(t *testing.T) {
 				}
 			}
 			// A new owner gets the same chart, with seven zero values and no extra empty-state text in it.
-			chart := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, nil, nil, nil, nil, now, loc, "en", 11))
+			chart := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, nil, nil, nil, nil, now, loc, "en", 11, false))
 			for _, point := range chart.Series[0].Points {
 				if point.Value != 0 {
 					t.Fatal("empty history produced a nonzero bar", point)
@@ -151,7 +151,7 @@ func TestStrengthRecentRecordsOrdersSameDayNewestFirst(t *testing.T) {
 			{ExerciseID: bench.ID, Weight: 60, Reps: 5, At: time.Date(2026, 11, 2, 10, 0, 0, 0, loc)},
 			{ExerciseID: bench.ID, Weight: 55, Reps: 5, At: yesterday},
 		}
-		view := drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rows, nil, nil, now, loc, "en", 11)
+		view := drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rows, nil, nil, now, loc, "en", 11, false)
 		var records []wire.Component
 		wantTitle := i18n.T("en", "assistant-health_strength.records")
 		for _, sec := range view.Sections {
@@ -251,7 +251,7 @@ func TestStrengthMidnightDSTAndNilLocation(t *testing.T) {
 			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 8, 1, 30, 0, 0, havana)},
 			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 1, 23, 30, 0, 0, havana)}, // 7+ days ago: excluded
 		}
-		chartOn := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rowsOn, nil, nil, onDST, havana, "en", 11))
+		chartOn := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rowsOn, nil, nil, onDST, havana, "en", 11, false))
 		wantOnLabels := []string{"03-02", "03-03", "03-04", "03-05", "03-06", "03-07", "03-08"}
 		wantOnValues := []float64{0, 0, 0, 0, 0, 0, 1}
 		for i, pt := range chartOn.Series[0].Points {
@@ -266,7 +266,7 @@ func TestStrengthMidnightDSTAndNilLocation(t *testing.T) {
 			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 8, 10, 0, 0, 0, havana)},
 			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: time.Date(2026, 3, 7, 10, 0, 0, 0, havana)},
 		}
-		chartAfter := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rowsAfter, nil, nil, afterDST, havana, "en", 11))
+		chartAfter := strengthHomeChartInView(t, drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, rowsAfter, nil, nil, afterDST, havana, "en", 11, false))
 		wantAfterLabels := []string{"03-04", "03-05", "03-06", "03-07", "03-08", "03-09", "03-10"}
 		wantAfterValues := []float64{0, 0, 0, 1, 1, 0, 0}
 		for i, pt := range chartAfter.Series[0].Points {
@@ -283,7 +283,7 @@ func TestStrengthMidnightDSTAndNilLocation(t *testing.T) {
 		rows := []assistantwire.StrengthSet{
 			{ExerciseID: bench.ID, Weight: 60, Reps: 10, At: mondayMorning},
 		}
-		view := drawStrengthPage(strengthPageState{Page: "strength.overview"}, []assistantwire.StrengthExercise{bench}, rows, nil, nil, sundayDST, havana, "en", 11)
+		view := drawStrengthPage(strengthPageState{Page: "strength.overview"}, []assistantwire.StrengthExercise{bench}, rows, nil, nil, sundayDST, havana, "en", 11, false)
 		wantMuscles := i18n.T("en", "assistant-health_strength.muscles")
 		foundChest := false
 		for _, sec := range view.Sections {
@@ -389,7 +389,7 @@ func TestStrengthMidnightDSTAndNilLocation(t *testing.T) {
 		}
 
 		// drawStrengthPage and strengthPage HTTP must also handle nil location without panicking.
-		view := drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, nil, nil, nil, time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC), nil, "en", 11)
+		view := drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench}, nil, nil, nil, time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC), nil, "en", 11, false)
 		if err := wire.CheckView(&view); err != nil {
 			t.Fatalf("drawStrengthPage(nil loc): %v", err)
 		}

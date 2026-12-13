@@ -54,6 +54,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		ExpectedVisualAnswersLane2B  *bool                             `json:"expected_visual_answers_lane2b"`
 		WorktreeBuildCache           *bool                             `json:"worktree_build_cache"`
 		ExpectedWorktreeBuildCache   *bool                             `json:"expected_worktree_build_cache"`
+		ExpectedHealthStrengthAtlas  *bool                             `json:"expected_health_strength_atlas"`
 		SidebarDerivedNav            *bool                             `json:"sidebar_derived_nav"`
 		ExpectedSidebarDerivedNav    *bool                             `json:"expected_sidebar_derived_nav"`
 		VisualAnswersDensityRaw      json.RawMessage                   `json:"visual_answers_density"`
@@ -127,8 +128,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
 		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
-		in.WorktreeBuildCache != nil || in.SidebarDerivedNav != nil ||
+		in.WorktreeBuildCache != nil || in.HealthStrengthAtlas != nil || in.SidebarDerivedNav != nil ||
 		in.MemoryDreaming != nil || in.OutboundVoiceGate != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
+		return
+	}
+	if in.HealthStrengthAtlas != nil && !s.healthOn() {
+		apierr.Write(w, http.StatusBadRequest, unavailableModuleSetting("health_strength_atlas"))
 		return
 	}
 	// The graduated fields are compatibility inputs. Keep the saved Labs values for binary rollback.
@@ -573,6 +578,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.BoolLock("collaboration_roles", in.CollaborationRoles, in.ExpectedCollaborationRoles, v.collaborationRolesOn()),
 			settings.BoolLock("intelligent_ui_v1", in.IntelligentUIV1, in.ExpectedIntelligentUIV1, settings.BoolOn(v.IntelligentUIV1)),
 			settings.BoolLock("visual_answers_lane2b", in.VisualAnswersLane2B, in.ExpectedVisualAnswersLane2B, settings.BoolOn(v.VisualAnswersLane2B)),
+			settings.BoolLock("health_strength_atlas", in.HealthStrengthAtlas, in.ExpectedHealthStrengthAtlas, settings.BoolOn(v.HealthStrengthAtlas)),
 			settings.BoolLock("worktree_build_cache", in.WorktreeBuildCache, in.ExpectedWorktreeBuildCache, settings.BoolOn(v.WorktreeBuildCache)),
 			settings.BoolLock("sidebar_derived_nav", in.SidebarDerivedNav, in.ExpectedSidebarDerivedNav, settings.BoolOn(v.SidebarDerivedNav))); err != nil {
 			return err
@@ -771,6 +777,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.CopyBool(&v.TimelineHighlights, in.TimelineHighlights),
 			settings.CopyBool(&v.ReadableWorkRows, in.ReadableWorkRows),
 			settings.CopyBool(&v.CollaborationRoles, in.CollaborationRoles),
+			settings.CopyBool(&v.HealthStrengthAtlas, in.HealthStrengthAtlas),
 			settings.CopyBool(&v.WorktreeBuildCache, in.WorktreeBuildCache),
 			settings.CopyBool(&v.SidebarDerivedNav, in.SidebarDerivedNav),
 			settings.CopyBool(&v.RecentTaskChats, in.RecentTaskChats),
@@ -1003,7 +1010,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if todoProjectionChanged {
 		s.todoRevisionChanged()
 	}
-	if retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
+	strengthAtlasChanged := settings.BoolOn(beforeTodoSettings.HealthStrengthAtlas) != settings.BoolOn(saved.HealthStrengthAtlas)
+	if strengthAtlasChanged || retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
@@ -1025,6 +1033,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		s.logf("assistant: sidebar_derived_nav changed: %t -> %t (route=PUT /api/v1/assistant client=%q)", settings.BoolOn(beforeTodoSettings.SidebarDerivedNav), settings.BoolOn(saved.SidebarDerivedNav), r.Header.Get("X-Persona-Client"))
 	}
 	s.settingsChanged(ctx)
+	if strengthAtlasChanged {
+		s.healthStrengthAtlasChanged(ctx)
+	}
 	if in.OutboundVoiceGate != nil || in.ApprovalInlinePreview != nil || in.ApprovalInlinePreviewMaxChars != nil {
 		_, _ = s.invalidateAssistantLark(ctx)
 	}

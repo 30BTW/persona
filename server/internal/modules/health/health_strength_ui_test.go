@@ -231,7 +231,7 @@ func TestStrengthPageManageChoiceCancelAndPagination(t *testing.T) {
 	p = strengthPageState{Page: "strength.overview", Manage: true, Days: 30, Metric: "weight"}
 	for _, offset := range []int{0, 30, 60, 10000} {
 		p.ExercisesOffset = offset
-		view := drawStrengthPage(p, es, rows, nil, nil, now, time.UTC, "en", 11)
+		view := drawStrengthPage(p, es, rows, nil, nil, now, time.UTC, "en", 11, false)
 		if err = wire.CheckView(&view); err != nil {
 			t.Fatal(offset, err)
 		}
@@ -276,12 +276,25 @@ func (m *memStrengthStore) HealthStrengthExerciseSave(_ context.Context, e assis
 			return assistantwire.StrengthExercise{}, false, assistantwire.ErrHealthStrengthName
 		}
 	}
-	_, exists := m.exercises[e.ID]
+	previous, exists := m.exercises[e.ID]
+	e.CatalogKey = previous.CatalogKey
 	e.Aliases = slices.Clone(e.Aliases)
 	e.Primary = slices.Clone(e.Primary)
 	e.Secondary = slices.Clone(e.Secondary)
 	m.exercises[e.ID] = e
 	return e, !exists, nil
+}
+
+func (m *memStrengthStore) HealthStrengthExerciseLink(_ context.Context, id, expected, key string) (bool, error) {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	e, ok := m.exercises[id]
+	if !ok || e.CatalogKey != expected {
+		return false, nil
+	}
+	e.CatalogKey = key
+	m.exercises[id] = e
+	return true, nil
 }
 
 func (m *memStrengthStore) HealthStrengthExerciseDelete(_ context.Context, id string) (bool, error) {

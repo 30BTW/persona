@@ -51,6 +51,7 @@ type Host interface {
 	Logf(format string, args ...any)
 	Settings() settingsStore
 	IntakeStore() healthIntakeStore
+	StrengthAtlasEnabled(context.Context) bool
 	StrengthStore() strengthStore
 	CardShown(context.Context, assistantwire.StrengthCard)
 	CardChanged(context.Context, assistantwire.StrengthCard)
@@ -139,6 +140,7 @@ func randomHex(n int) string {
 type strengthStore = interface {
 	HealthStrengthExercises(context.Context, bool) ([]assistantwire.StrengthExercise, error)
 	HealthStrengthExerciseSave(context.Context, assistantwire.StrengthExercise) (assistantwire.StrengthExercise, bool, error)
+	HealthStrengthExerciseLink(ctx context.Context, id, expected, key string) (bool, error)
 	HealthStrengthExerciseDelete(context.Context, string) (bool, error)
 	HealthStrengthSetAdd(context.Context, []assistantwire.StrengthSet) ([]assistantwire.StrengthSet, error)
 	HealthStrengthSetUndo(context.Context, string) (*assistantwire.StrengthSet, bool, error)

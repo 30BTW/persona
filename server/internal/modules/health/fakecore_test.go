@@ -86,10 +86,11 @@ type Options struct {
 
 // fakeCore is the core as the module meets it (Host).
 type fakeCore struct {
-	o        Options
-	mu       sync.Mutex
-	settings Settings
-	pageBase string
+	o             Options
+	mu            sync.Mutex
+	settings      Settings
+	pageBase      string
+	strengthAtlas bool
 }
 
 func newService(o Options) *Service { return New(&fakeCore{o: o}) }
@@ -189,6 +190,8 @@ func (c *fakeCore) Notify(ctx context.Context, n Notification) (NotifyResult, er
 
 // FitPage leaves the view as the module drew it: fitting for older apps is the core's (extension.Fit), tested there.
 func (c *fakeCore) FitPage(*wire.View, int, i18n.Lang) error { return nil }
+
+func (c *fakeCore) StrengthAtlasEnabled(context.Context) bool { return c.strengthAtlas }
 
 func (c *fakeCore) UIVersion() int { return 11 }
 

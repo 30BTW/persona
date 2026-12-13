@@ -42,6 +42,17 @@ describe("Settings › Labs copy", () => {
     expect(copy.health_workspace_preview_today).not.toBe(copy.health_workspace_preview_chat);
   });
 
+  it.each([
+    [en, "Off by default", "default assistant", "keeps"],
+    [zhHans, "默认关闭", "默认助手", "保留"],
+    [ja, "初期設定ではオフ", "既定のアシスタント", "保持"],
+  ] as const)("explains the strength trial's default, scope, activation, and rollback", (copy, off, scope, kept) => {
+    expect(copy.health_strength_atlas_hint).toContain(off);
+    expect(copy.health_strength_atlas_scope).toContain(scope);
+    expect(copy.health_strength_atlas_activation).not.toBe("");
+    expect(copy.health_strength_atlas_rollback).toContain(kept);
+  });
+
   it("keeps settings-labs locale keys identical across en, ja, and zh-Hans", () => {
     const enKeys = Object.keys(en).sort();
     expect(Object.keys(ja).sort()).toEqual(enKeys);

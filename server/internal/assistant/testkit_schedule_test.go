@@ -437,6 +437,8 @@ func (f *fakeHealthLayer) WorkoutReport(_ context.Context, id, _ string) (assist
 	return f.report, f.reportOK, f.reportErr
 }
 
+func (f *fakeHealthLayer) StrengthAtlasChanged(context.Context) {}
+
 func (f *fakeHealthLayer) Routes(func(string, http.HandlerFunc)) {}
 
 func (f *fakeHealthLayer) Tool(context.Context, healthhost.ToolCall) (string, error) { return "", nil }

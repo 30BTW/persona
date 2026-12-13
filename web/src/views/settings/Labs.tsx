@@ -25,6 +25,7 @@ import { GRAPH_NARROW_ID, graphNarrowLabsSource } from "../../lib/labs-graph-nar
 import { readableWorkRowsLabsSource } from "../../lib/labs-readable-work-rows";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
+import { healthStrengthAtlasLabsSource } from "../../lib/labs-health-strength-atlas";
 import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
 import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
@@ -114,6 +115,7 @@ function GraphNarrowLab() {
 }
 
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
+  const healthManager = useKnownDefault();
   const card = (id: LabId, source: ConfigurationSource, field: string = id) => (
     <div key={source.key} className="mb-6">
       <ConfigurationForm
@@ -142,6 +144,11 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
           </div>
         </>
       ) : <Loading />}
+      {healthManager && (
+        <div key={`labs:assistant-health-strength-atlas:${healthManager}`} className="mb-6">
+          <ConfigurationForm source={healthStrengthAtlasLabsSource(healthManager)} tocTitle={labTocTitle} />
+        </div>
+      )}
       <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={todoDetail} tocTitle={labTocTitle} /></div>
       <div data-settings-group="health-workspace-lab" className="mb-6"><HealthWorkspaceLab /></div>
       {card(TERMINAL_LABS_ID, terminal, TERMINAL_LABS_FIELD)}
