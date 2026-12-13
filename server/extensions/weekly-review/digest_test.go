@@ -1,0 +1,239 @@
+package weeklyreview
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
+)
+
+func modelAnswer(text string) wire.ModelCompleteResult {
+	return wire.ModelCompleteResult{Text: text, Model: "fixture", StopReason: "end_turn", Usage: wire.ModelUsage{Requests: 1}}
+}
+
+func TestDigestPrompts(test *testing.T) {
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	must(test, err)
+	_, now, week := weekFacts(zone)
+	for lang := range Locales {
+		test.Run(lang, func(test *testing.T) {
+			fixture := testService(test, now)
+			fixture.lang = lang
+			fixture.api.HandleFunc("GET /api/v1/todos", func(out http.ResponseWriter, req *http.Request) {
+				var result ext.TodoListResult
+				for _, item := range week.todos {
+					row := ext.Todo{ID: item.ID, Title: item.Title, Project: item.Project, CreatedAt: item.Created, UpdatedAt: item.Updated}
+					if !item.Cancelled && !item.Closed.IsZero() {
+						row.DoneAt = &item.Closed
+					}
+					if item.Cancelled {
+						row.CancelledAt = &item.Closed
+					}
+					result.Todos = append(result.Todos, row)
+				}
+				writeJSON(out, 200, result)
+			})
+			answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+				result := activityResult(query)
+				day := query.From.In(zone)
+				switch query.Selector {
+				case wire.ActivityReadParamsOwnerActivity:
+					result.Hours = week.messages
+				case wire.ActivityReadParamsOwnerWords:
+					if day.Day() == 1 || day.Day() == 3 {
+						result.Words = []wire.ActivityOwnerWord{{At: day.Add(10 * time.Hour), Conversation: "Billing", Text: "Draft the billing proposal outline"}}
+					}
+				case wire.ActivityReadParamsAgentConclusions:
+					if day.Day() == 2 {
+						result.Conclusions = []wire.ActivityConclusion{{At: day.Add(15 * time.Hour), Agent: "Design", Line: "Tests pass"}}
+					}
+				case wire.ActivityReadParamsChatDays:
+					if day.Day() == 2 {
+						result.Days = []wire.ActivityChatDay{{Date: "2026-12-02", Chat: "Design", Kind: "chat", Lines: []string{"The new mockups are ready"}}}
+					}
+				case wire.ActivityReadParamsProjectActivity:
+					if day.Day() == 2 {
+						result.Projects = []wire.ActivityProjectLine{{Project: "app", Line: "Sign-in redesign merged"}}
+					}
+				case wire.ActivityReadParamsMeetingMinutes:
+					if day.Day() == 3 {
+						result.Meetings = []wire.ActivityMinutes{{Title: "Weekly sync", At: day.Add(11 * time.Hour), Points: []string{"Proposal"}}}
+					}
+				}
+				return result, nil
+			})
+			calls := map[string]int{}
+			answer(fixture.host, "model.complete", func(input wire.ModelCompleteParams) (wire.ModelCompleteResult, error) {
+				calls[input.Label]++
+				if calls[input.Label] == 1 {
+					want, err := os.ReadFile(filepath.Join("testdata", input.Label+"."+lang+".golden"))
+					if err != nil {
+						return wire.ModelCompleteResult{}, err
+					}
+					got := input.System + "\n---\n" + input.Messages[0].Content + "\n"
+					if got != string(want) {
+						test.Errorf("%s prompt mismatch: %s", input.Label, got)
+					}
+				}
+				if input.Label == "digest" {
+					if input.MaxTokens != 900 {
+						test.Error("digest budget")
+					}
+					return modelAnswer("- Drafted the billing outline\n- Sign-in redesign done"), nil
+				}
+				if input.MaxTokens != 2500 {
+					test.Error("narrative budget")
+				}
+				return modelAnswer(digestNarrative), nil
+			})
+			ctx := test.Context()
+			record, err := fixture.begin(ctx, now, false)
+			must(test, err)
+			must(test, fixture.prepareWaiting(ctx))
+			ready, err := fixture.review(ctx, record.ID)
+			must(test, err)
+			if calls["digest"] != 3 || calls["narrative"] != 1 || len(ready.Pages) != 8 || ready.Pages[1].Kind != reviewPageKindHighlights || ready.Pages[6].Kind != reviewPageKindNext {
+				test.Fatalf("calls %v, pages %v", calls, ready.Pages)
+			}
+			_, err = fixture.begin(ctx, now, false)
+			must(test, err)
+			must(test, fixture.prepareWaiting(ctx))
+			if calls["digest"] != 3 || calls["narrative"] != 2 {
+				test.Fatalf("whole-day cache: %v", calls)
+			}
+		})
+	}
+}
+
+func TestPrepareDigestsAcrossDST(test *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	must(test, err)
+	for _, example := range []struct {
+		end      time.Time
+		duration time.Duration
+	}{
+		{time.Date(2026, 11, 7, 0, 0, 0, 0, zone), 25 * time.Hour},
+		{time.Date(2026, 3, 13, 17, 0, 0, 0, zone), 23 * time.Hour},
+	} {
+		fixture := testService(test, example.end)
+		ctx := test.Context()
+		settings := defaultSettings()
+		settings.Sources = reviewSettingsSources{Conversations: true}
+		must(test, fixture.save(ctx, settingKey, settings, ""))
+		var windows []wire.ActivityReadParams
+		answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+			windows = append(windows, query)
+			result := activityResult(query)
+			if query.To.Sub(query.From) == example.duration {
+				result.Words = []wire.ActivityOwnerWord{{At: query.To.Add(-30 * time.Minute), Conversation: "Design", Text: "Late note"}}
+			}
+			return result, nil
+		})
+		captured := ""
+		answer(fixture.host, "model.complete", func(input wire.ModelCompleteParams) (wire.ModelCompleteResult, error) {
+			if input.Label == "digest" {
+				captured = input.Messages[0].Content
+			}
+			return modelAnswer("Late note"), nil
+		})
+		_, err := fixture.begin(ctx, example.end, false)
+		must(test, err)
+		must(test, fixture.prepareWaiting(ctx))
+		if len(windows) != 7 || !strings.Contains(captured, `"at":"23:30"`) {
+			test.Fatalf("windows=%v digest=%s", windows, captured)
+		}
+		from, _, _, _ := windowAt(example.end, zone)
+		for index, query := range windows {
+			end := from.AddDate(0, 0, index+1)
+			if end.After(example.end) {
+				end = example.end
+			}
+			if !query.From.Equal(from.AddDate(0, 0, index)) || !query.To.Equal(end) {
+				test.Fatalf("day %d: %+v", index, query)
+			}
+		}
+		if _, rev, err := fixture.load(ctx, "digest."+example.end.Format(time.DateOnly)); err != nil || rev != "" {
+			test.Fatalf("partial day cached: %s %v", rev, err)
+		}
+	}
+}
+
+func TestDigestDailyRetryRetentionAndSourceChange(test *testing.T) {
+	now := time.Date(2026, 12, 4, 2, 59, 0, 0, time.UTC)
+	fixture := testService(test, now)
+	fixture.now = func() time.Time { return now }
+	ctx := test.Context()
+	settings := defaultSettings()
+	settings.Enabled = true
+	settings.Sources = reviewSettingsSources{Agents: true}
+	must(test, fixture.save(ctx, settingKey, settings, ""))
+	must(test, fixture.save(ctx, "digest.2026-10-20", digest{Date: "2026-10-20"}, ""))
+	calls := 0
+	answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+		calls++
+		if calls == 1 {
+			return wire.ActivityReadResult{}, errors.New("temporarily unavailable")
+		}
+		return activityResult(query), nil
+	})
+	fixture.digestDaily(ctx)
+	if calls != 0 {
+		test.Fatal("early daily digest")
+	}
+	now = now.Add(time.Minute)
+	fixture.digestDaily(ctx)
+	now = now.Add(59 * time.Minute)
+	fixture.digestDaily(ctx)
+	if calls != 1 {
+		test.Fatal("retry before an hour")
+	}
+	now = now.Add(time.Minute)
+	fixture.digestDaily(ctx)
+	fixture.digestDaily(ctx)
+	if calls != 3 {
+		test.Fatalf("wanted both Agent projections once after retry, got %d calls", calls)
+	}
+	var kept digest
+	_, err := fixture.read(ctx, "digest.2026-12-03", &kept)
+	must(test, err)
+	if kept.Read != "A" {
+		test.Fatalf("%+v", kept)
+	}
+	if _, rev, _ := fixture.load(ctx, "digest.2026-10-20"); rev != "" {
+		test.Fatal("expired digest retained")
+	}
+	settings.Sources = reviewSettingsSources{Knowledge: true}
+	_, err = fixture.updateSettings(ctx, storedSettings(settings))
+	must(test, err)
+	fixture.digestDaily(ctx)
+	if calls != 5 {
+		test.Fatal("stale source fingerprint reused")
+	}
+}
+
+func TestWeeklyReviewSkipsHealthInTheKnowledgeBase(test *testing.T) {
+	fixture := testService(test, time.Now())
+	var selectors []wire.ActivityReadParamsSelector
+	answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+		selectors = append(selectors, query.Selector)
+		return wire.ActivityReadResult{}, &ext.Error{Code: "kb_disabled"}
+	})
+	now := fixture.now()
+	input, _, err := fixture.evidence(test.Context(), contentOn{knowledge: true}, now.Add(-time.Hour), now)
+	must(test, err)
+	if input.any() || len(selectors) != 2 || selectors[0] != wire.ActivityReadParamsProjectActivity || selectors[1] != wire.ActivityReadParamsMeetingMinutes {
+		test.Fatalf("unexpected KB access: %v", selectors)
+	}
+	answer(fixture.host, "activity.read", func(wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+		return wire.ActivityReadResult{}, &ext.Error{Code: "permission_denied"}
+	})
+	if _, _, err = fixture.evidence(test.Context(), contentOn{knowledge: true}, now.Add(-time.Hour), now); err == nil {
+		test.Fatal("permission denied treated as empty")
+	}
+}

@@ -53,6 +53,7 @@
 /scripts/test/test_module_schema.py @chyroc @szupzj18
 /sdk/go/ @chyroc @szupzj18
 /server/ @chyroc @szupzj18
+/server/extensions/
 /server/internal/lark/
 /server/internal/orcart/
 /server/internal/protectedapps/
