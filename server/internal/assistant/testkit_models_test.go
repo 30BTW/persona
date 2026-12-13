@@ -1188,10 +1188,6 @@ func resultText(res proto.ToolResult) string {
 	}
 	return res.Content[0].Text
 }
-func jsonInt(n int64) string {
-	raw, _ := json.Marshal(n)
-	return string(raw)
-}
 
 // pickerService is an assistant on machine server, which lists claude and fast, with one profile in use.
 func pickerService(t *testing.T, tiers map[string]models.ModelTier) (*Service, *fakeHub) {

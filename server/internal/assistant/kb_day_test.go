@@ -338,6 +338,7 @@ func TestDayRecapPushAtTheRecapTime(t *testing.T) {
 func TestEveningFactsSayTodaysDayRecording(t *testing.T) {
 	needsBriefingModule(t)
 	d := newDayFixture(t)
+	d.s.backgroundComponents.briefing = d.s.newBriefing(testBriefing) // as withSettings does: this Service has no extension manager
 	ctx := context.Background()
 	if f := d.s.briefFactsAt(ctx, time.Now(), "evening"); f.Day != nil {
 		t.Fatalf("a day without a day recording: %+v", f.Day)

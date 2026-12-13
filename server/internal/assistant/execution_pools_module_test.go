@@ -37,10 +37,10 @@ func TestExecutionPoolsModuleIsOptIn(t *testing.T) {
 	if got := ReadModuleSwitch(ctx, nil, t.Logf); !slices.Equal(got, want) {
 		t.Fatalf("no store switched off %v, want %v", got, want)
 	}
-	if err := st.PutSetting(ctx, modulesKey, ModuleSwitch{Disabled: []string{"briefing"}, Enabled: []string{execpoolhost.ModuleID}}); err != nil {
+	if err := st.PutSetting(ctx, modulesKey, ModuleSwitch{Disabled: []string{"glasses"}, Enabled: []string{execpoolhost.ModuleID}}); err != nil {
 		t.Fatal(err)
 	}
-	want = slices.DeleteFunc(withOptIn("briefing"), func(id string) bool { return id == execpoolhost.ModuleID })
+	want = slices.DeleteFunc(withOptIn("glasses"), func(id string) bool { return id == execpoolhost.ModuleID })
 	if got := ReadModuleSwitch(ctx, st, t.Logf); !slices.Equal(got, want) {
 		t.Fatalf("enabled pools switched off %v, want %v", got, want)
 	}
@@ -69,8 +69,8 @@ func TestSavedPoolsKeepExecutionPoolsOn(t *testing.T) {
 	ctx := context.Background()
 	st := &memStore{}
 	otherOptIn := slices.DeleteFunc(withOptIn(), func(id string) bool { return id == execpoolhost.ModuleID })
-	want := append([]string{"briefing"}, otherOptIn...)
-	if err := st.PutSetting(ctx, modulesKey, ModuleSwitch{Disabled: []string{"briefing"}}); err != nil {
+	want := append([]string{"glasses"}, otherOptIn...)
+	if err := st.PutSetting(ctx, modulesKey, ModuleSwitch{Disabled: []string{"glasses"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PutSetting(ctx, execpoolhost.PoolsSettingKey, []map[string]any{{"id": "dev"}}); err != nil {
@@ -83,7 +83,7 @@ func TestSavedPoolsKeepExecutionPoolsOn(t *testing.T) {
 	if _, err := st.Setting(ctx, modulesKey, &sw); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(sw.Enabled, []string{execpoolhost.ModuleID}) || !slices.Equal(sw.Disabled, []string{"briefing"}) {
+	if !slices.Equal(sw.Enabled, []string{execpoolhost.ModuleID}) || !slices.Equal(sw.Disabled, []string{"glasses"}) {
 		t.Fatalf("stored switch = %+v", sw)
 	}
 	if err := st.PutSetting(ctx, execpoolhost.PoolsSettingKey, []map[string]any{}); err != nil {

@@ -327,6 +327,7 @@ func TestDayRecapPushRefPerChannel(t *testing.T) {
 func TestEveningFactsDayBoundsGapsAndParts(t *testing.T) {
 	needsBriefingModule(t)
 	d := newDayFixture(t)
+	d.s.backgroundComponents.briefing = d.s.newBriefing(testBriefing) // as withSettings does: this Service has no extension manager
 	var gaps []map[string]any
 	for i := range 500 {
 		reason := fmt.Sprintf("reason-%03d-", i)
