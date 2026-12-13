@@ -70,7 +70,7 @@ type digest struct {
 }
 
 func (svc *service) weekDigests(ctx context.Context, on contentOn, lang string, loc *time.Location, from, until time.Time) ([]digest, error) {
-	loc = zoneOrLocal(loc)
+	loc = zoneOrUTC(loc)
 	from, until = from.In(loc), until.In(loc)
 	var out []digest
 	var incomplete error
@@ -90,7 +90,7 @@ func (svc *service) weekDigests(ctx context.Context, on contentOn, lang string, 
 }
 
 func (svc *service) digestFor(ctx context.Context, on contentOn, lang string, loc *time.Location, day, until time.Time) (digest, error) {
-	loc = zoneOrLocal(loc)
+	loc = zoneOrUTC(loc)
 	day, until = day.In(loc), until.In(loc)
 	date := day.Format(time.DateOnly)
 	end := day.AddDate(0, 0, 1)

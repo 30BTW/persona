@@ -10,8 +10,10 @@ flag and open the same saved reviews during the compatibility window (#30273).
 
 The program binds its HTTP socket before answering `initialize`. It reads the current time zone and language
 for each scheduling pass and each operation that needs them, without restarting or changing an operation already
-in progress. An unset or invalid zone means the machine's local time. The appointment's availability supplies
-the time zone for quiet hours. Booking identity compares instants, not the displayed UTC offset.
+in progress. The zone is the one the manager names: the owner's, or the manager machine's own while the owner's is
+unset or invalid (`Manager.userLocation`). A name that does not load, or none from an older manager, reads UTC.
+The appointment's availability supplies the time zone for quiet hours. Booking identity compares instants, not the
+displayed UTC offset.
 
 ## What a review is
 

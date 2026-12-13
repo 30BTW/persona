@@ -15,9 +15,10 @@ import (
 )
 
 func TestRegionalSettingsWithoutRestart(test *testing.T) {
-	for _, zone := range []string{"", "Invalid/Zone"} {
-		if location(zone) != time.Local {
-			test.Fatalf("%q did not use the machine clock", zone)
+	// The manager names "Local" while the user's zone is unknown (extmgr userLocation); no name or a bad one reads UTC.
+	for zone, want := range map[string]*time.Location{"": time.UTC, "Invalid/Zone": time.UTC, "Local": time.Local} {
+		if got := location(zone); got != want {
+			test.Fatalf("%q read %v, want %v", zone, got, want)
 		}
 	}
 	fixture := testService(test, friday)
@@ -43,8 +44,12 @@ func TestRegionalSettingsWithoutRestart(test *testing.T) {
 	}
 	group.Wait()
 	fixture.host.Answer("hub.context", func(json.RawMessage) (any, error) { return wire.HubInfo{Locale: "en", Timezone: "Invalid/Zone"}, nil })
+	if current := fixture.current(ctx); current.loc != time.UTC || current.lang != "en" {
+		test.Fatal("invalid live zone did not fall back to UTC")
+	}
+	fixture.host.Answer("hub.context", func(json.RawMessage) (any, error) { return wire.HubInfo{Locale: "en", Timezone: "Local"}, nil })
 	if current := fixture.current(ctx); current.loc != time.Local || current.lang != "en" {
-		test.Fatal("invalid live zone did not fall back to local")
+		test.Fatal("the manager's local fallback was not followed")
 	}
 }
 

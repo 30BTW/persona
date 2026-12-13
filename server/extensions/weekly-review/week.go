@@ -9,24 +9,25 @@ const windowDays = 7
 
 const scheduledLate = 12 * time.Hour
 
+// location is the zone the manager names. While the user's zone is unknown or invalid, the manager names its own
+// machine's ("Local", extmgr userLocation, where tzguard allows that fallback). A name that does not load, or none
+// (a manager from before that fallback), reads UTC, the hub's zone.
 func location(name string) *time.Location {
-	if name != "" {
-		if loc, err := time.LoadLocation(name); err == nil {
-			return loc
-		}
+	if loc, err := time.LoadLocation(name); err == nil {
+		return loc
 	}
-	return time.Local
+	return time.UTC
 }
 
-func zoneOrLocal(loc *time.Location) *time.Location {
+func zoneOrUTC(loc *time.Location) *time.Location {
 	if loc == nil {
-		return time.Local
+		return time.UTC
 	}
 	return loc
 }
 
 func windowAt(end time.Time, loc *time.Location) (from, to time.Time, id reviewID, week int) {
-	loc = zoneOrLocal(loc)
+	loc = zoneOrUTC(loc)
 	to = end.In(loc).Truncate(time.Minute)
 	last := to.Add(-time.Nanosecond)
 	from = time.Date(last.Year(), last.Month(), last.Day()-(windowDays-1), 0, 0, 0, 0, loc)
@@ -35,7 +36,7 @@ func windowAt(end time.Time, loc *time.Location) (from, to time.Time, id reviewI
 }
 
 func dueIn(now time.Time, loc *time.Location, weekday, minutes int) time.Time {
-	loc = zoneOrLocal(loc)
+	loc = zoneOrUTC(loc)
 	local := now.In(loc)
 	back := (int(local.Weekday()) + 6) % 7
 	monday := time.Date(local.Year(), local.Month(), local.Day()-back, 0, 0, 0, 0, loc)
@@ -44,5 +45,5 @@ func dueIn(now time.Time, loc *time.Location, weekday, minutes int) time.Time {
 }
 
 func stamp(at time.Time, loc *time.Location) string {
-	return at.In(zoneOrLocal(loc)).Format(time.RFC3339)
+	return at.In(zoneOrUTC(loc)).Format(time.RFC3339)
 }
