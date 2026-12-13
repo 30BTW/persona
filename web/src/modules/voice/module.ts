@@ -14,8 +14,9 @@ export const voice: ModuleDescriptor = {
   title: () => t("settings-features.module_voice"),
   description: () => t("settings-features.module_voice_hint"),
   // the composer's button, the call's captions after the thread, its bar in the composer's place (and the row after a
-  // call ended by itself), and "Asking by voice" on the card the call asks about
-  chatSlots: ["composer.trailingAction", "chat.tail", "chat.bar", "interaction.asked"],
+  // call ended by itself), "Asking by voice" on the card the call asks about, and the button on the new-conversation
+  // page, which opens the conversation and calls it
+  chatSlots: ["composer.trailingAction", "chat.tail", "chat.bar", "interaction.asked", "starter.trailingAction"],
   // a call goes on while its conversation's page is away: the shell's live strip shows it on every page (#20622)
   shellSlots: ["shell.live"],
   i18nNamespaces: ["voice"],

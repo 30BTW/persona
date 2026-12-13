@@ -130,7 +130,8 @@ The same `text=` works on the hub's web links (`<public_url>/persona?text=…`) 
   a notice says why. Control characters other than line breaks and tabs, and bidirectional overrides, are removed.
 - **Once.** The text is taken off the address as soon as it is applied, so a reload, Back or a copied address does not
   fill the box again. It is applied once the conversation's box is on screen (after the main conversation is known),
-  and it lands even while sending is off (offline, a message on its way).
+  and it lands even while sending is off (offline, a message on its way). On the web the code that applies it is a small
+  chunk of its own, asked for only by an address that carries `text=` (`web/src/views/assistant/link-text-apply.ts`).
 - **Where.** Only the three paths above; on every other page `text` is dropped like any key the row does not list.
   Links the hub writes never carry it.
 

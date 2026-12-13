@@ -29808,8 +29808,11 @@ class H(BaseHTTPRequestHandler):
             mid = body.get("machine_id") or ASSISTANT_CONFIG["machine_id"]
             home = next((m.get("home") for m in MACHINES if m["id"] == mid), None)
             session.update(machine_id=mid, **({"cwd": home + "/.persona/assistant"} if home and mid != "server" else {}))
-            session.update(status="working", state="working", updated_at=now, launcher=body.get("launcher") or "claude",
-                           permission_mode=body.get("permission_mode") or "", effort=body.get("effort") or "")
+            # An empty prompt with no images opens it with no first message (a call from the new-conversation page,
+            # docs/assistant/voice.md 6.14): idle, and no first line.
+            empty = not prompt.strip() and not body.get("images")
+            session.update(status="idle" if empty else "working", state="idle" if empty else "working", updated_at=now,
+                           launcher=body.get("launcher") or "claude", permission_mode=body.get("permission_mode") or "", effort=body.get("effort") or "")
             listed = next((m for m in LAUNCHER_MODELS.get(session["launcher"], {}).get("models", [])
                            if m.get("id") == (body.get("model") or engine_default_model(session["launcher"]))), {})
             tiers = listed.get("service_tiers") or []
@@ -29835,7 +29838,10 @@ class H(BaseHTTPRequestHandler):
                     if sid in subscribed:
                         try: send({"type": "items", "machine_id": mid, "session_id": sid, "items": first, **span(first, 0)})
                         except Exception: pass
-            threading.Timer(float(os.environ.get("MOCK_ASSISTANT_TRANSCRIPT_SECONDS", "1")), written).start()
+            if empty:
+                ITEMS[sid] = []
+            else:
+                threading.Timer(float(os.environ.get("MOCK_ASSISTANT_TRANSCRIPT_SECONDS", "1")), written).start()
             return self.send_json({"session": session})
         if p.endswith("/messages") and not os.environ.get("MOCK_SEND_REFUSE"):  # sent messages, once per client_msg_id
             body = json.loads(self.last_body or b"{}")

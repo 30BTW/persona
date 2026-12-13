@@ -121,6 +121,15 @@ class NewConversationMockTests(unittest.TestCase):
         listed = self.get("/api/v1/assistant")["conversations"]
         self.assertIn(s["session_id"], [c["session_id"] for c in listed])
 
+    def test_an_empty_start_opens_it_idle_with_no_first_line(self):
+        # a call from the new-conversation page (docs/assistant/voice.md 6.14), as the hub does
+        s = self.start("")
+        self.assertEqual((s["status"], s["state"]), ("idle", "idle"))
+        listed = self.get("/api/v1/assistant")["conversations"]
+        self.assertIn(s["session_id"], [c["session_id"] for c in listed])
+        time.sleep(1)
+        self.assertEqual(self.get(f"/api/v1/sessions/{s['machine_id']}/{s['session_id']}/items")["items"], [])
+
     def test_the_session_list_is_pushed(self):
         read, _ = self.live()
         while (msg := read()) and not (msg.get("type") == "sessions" and msg["machine_id"] == "server"):

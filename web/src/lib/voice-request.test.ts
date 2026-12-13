@@ -24,6 +24,17 @@ describe("a voice call requested from outside its page", () => {
     expect(takeVoiceCall("server", "conv_2")).toBe(true);
   });
 
+  // a call pressed on the new-conversation page asks once its conversation is open, for longer (voice.md 6.14)
+  it("waits as long as it asked for", () => {
+    vi.useFakeTimers();
+    requestVoiceCall("server", "conv_1", 30_000);
+    vi.advanceTimersByTime(29_000);
+    expect(takeVoiceCall("server", "conv_1")).toBe(true);
+    requestVoiceCall("server", "conv_1", 30_000);
+    vi.advanceTimersByTime(31_000);
+    expect(takeVoiceCall("server", "conv_1")).toBe(false);
+  });
+
   it("tells its listeners", () => {
     const heard = vi.fn();
     const off = onVoiceRequest(heard);

@@ -2327,3 +2327,37 @@ items:
         - apple/Mac/Tests/PersonaMacLoomTests/ConversationSidebarTests.swift
         - android/core/data/src/test/kotlin/persona/core/data/AssistantConversationPinsTest.kt
         - harmony/tests/conversation-pins.test.mjs
+  - id: new-conversation-call
+    title: Call Persona from the new-conversation screen
+    priority: P2
+    kind: feature
+    client_changes:
+      - Offer the composer's call button where there is no conversation yet, on the same terms as in a conversation.
+      - On press show Calling at once, open the conversation with an empty prompt and the page's picks, and bind the call to it.
+    impact: People can start a voice call before typing anything, and the call lands in a listed conversation.
+    rollout: Uses the existing empty-prompt start. A slow start must not end the call; count any hand-off wait from when the conversation is open.
+    clients:
+      server:
+        status: shipped
+        note: "An empty prompt opens an idle conversation; tests pin it as the call-first start (#31271)."
+      web:
+        status: experiment
+        note: "The Starter's starter.trailingAction slot and the voice module's dialing hand-off (#31271)."
+      ios:
+        status: gap
+        note: StarterComposer passes no voice entry and VoiceAvailability answers noConversation without a session.
+      android:
+        status: gap
+        note: "NewChatPage has no call button and voice speaks protocol 1 (#31272, #31058)."
+      harmony:
+        status: gap
+        note: "The Persona tab offers no call before a main conversation exists (#31273)."
+    exit_bar: Every client calls from the new-conversation screen and the call connects in a listed conversation, also when its start takes over 20 seconds.
+    evidence:
+      issues: [31254, 31271, 31272, 31273]
+      paths:
+        - server/internal/assistant/start_voice_test.go
+        - server/internal/modules/voice/empty_target_test.go
+        - web/src/modules/voice/dialing.ts
+        - web/src/views/PersonaAssistant.tsx
+        - docs/assistant/voice.md

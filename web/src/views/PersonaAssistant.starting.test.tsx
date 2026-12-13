@@ -13,7 +13,8 @@ import { chooseManager } from "../lib/manager-choice";
 import { readAssistantLaunchers } from "../lib/session-models";
 import type { Session } from "../lib/types";
 import { panelStoreKey } from "../ui/model-panel/store";
-import { PersonaAssistant, SLOW_START_MS } from "./PersonaAssistant";
+import { PersonaAssistant } from "./PersonaAssistant";
+import { SLOW_START_MS } from "./assistant/StartPending";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

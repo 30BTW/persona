@@ -35,7 +35,8 @@ export interface VoiceBrowser {
 
 export type VoiceAvailability =
   | { kind: "available"; extensionID: string; manager?: string }
-  /** No conversation to bind (the assistant's home before there is one). */
+  /** No conversation to bind, and the page opens none for a call (a chat page whose conversation is not known, or one
+   *  that cannot send now). */
   | { kind: "noConversation" }
   /** A meeting's room conversation (origin `meeting`, #3862): it takes only the iPhone's meeting calls, and the extension
    *  refuses an ordinary call bound to it (`meeting_room`). */
@@ -85,14 +86,18 @@ export const MEETING_ROOM_ORIGIN = "meeting";
 /**
  * Whether `session`'s page offers a call. `extensions`: the hub's list (undefined while not known); `info`: the picked
  * extension's /info. A call hands things over only where typing could (the composer's own rule, `sessionCan(…, "send")`).
+ * `opens`: the page has no conversation yet and opens one for the call (the new-conversation page, and the main page
+ * before there is a main conversation, docs/assistant/voice.md 6.14): the hub's and the browser's checks are the same,
+ * and there is no conversation to check.
  * A meeting's room offers none: the room may be heard by others, and an ordinary call would bring the voice's own tools
  * (knowledge search, the agents) in front of it, so the extension refuses one (docs/assistant/meeting-minutes.md
  * "Phase 4: realtime voice in the meeting"). Its follow-up (origin `meeting_followup`) is an ordinary conversation.
  */
-export function evaluate(o: { session: Session | undefined; extensions: readonly HubExtension[] | undefined; info: VoiceInfoState | undefined; browser: VoiceBrowser; offer?: SpeechSetupOffer }): VoiceAvailability {
-  if (!o.session) return { kind: "noConversation" };
-  if (o.session.origin === MEETING_ROOM_ORIGIN) return { kind: "meetingRoom" };
-  if (!sessionCan(o.session, "send")) return { kind: "readOnly" };
+export function evaluate(o: { session: Session | undefined; opens?: boolean; extensions: readonly HubExtension[] | undefined; info: VoiceInfoState | undefined; browser: VoiceBrowser; offer?: SpeechSetupOffer }): VoiceAvailability {
+  if (o.session) {
+    if (o.session.origin === MEETING_ROOM_ORIGIN) return { kind: "meetingRoom" };
+    if (!sessionCan(o.session, "send")) return { kind: "readOnly" };
+  } else if (!o.opens) return { kind: "noConversation" };
   if (!o.extensions) return { kind: "unknown" };
   const voice = pickVoice(o.extensions);
   // The hub's offer of a speech service for calls (#23457): set up with it right here, even with the voice extension off.

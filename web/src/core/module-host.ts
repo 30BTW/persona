@@ -59,8 +59,8 @@ export { MODULES_FEATURE, moduleFeature } from "./module-flags";
 
 /** The typed chat slots a module may fill (#13430 `composer_actions`, `chat_accessories`), each drawn by the chat page
  *  where the comment on ChatSlotComponents says. */
-export type ChatSlot = "composer.trailingAction" | "chat.tail" | "chat.bar" | "interaction.asked";
-export const CHAT_SLOTS: readonly ChatSlot[] = "composer.trailingAction chat.tail chat.bar interaction.asked".split(" ") as ChatSlot[];
+export type ChatSlot = "composer.trailingAction" | "chat.tail" | "chat.bar" | "interaction.asked" | "starter.trailingAction";
+export const CHAT_SLOTS: readonly ChatSlot[] = "composer.trailingAction chat.tail chat.bar interaction.asked starter.trailingAction".split(" ") as ChatSlot[];
 
 /** The typed shell slots a module may fill: what it keeps going outside the page that started it (a voice call, #20622),
  *  drawn by the shell on every page. A shell slot never loads a module: only code already in draws (a chat page loaded
@@ -131,6 +131,28 @@ export interface ComposerAction {
   attributes?: Readonly<Record<`data-${string}`, string>>;
 }
 
+/** What the new-conversation page hands `starter.trailingAction`: there is no conversation yet, and the page opens one
+ *  for the module (docs/web/web.md "Modules"). */
+export interface StarterPageProps {
+  /** Who answers there, in words (Persona's name). */
+  label: string;
+  /** Whether the page can open a conversation now (online, set up, no first message on its way). Turning false while
+   *  `open` is still on its way (the page went offline) means the module stops wanting it. */
+  canStart: boolean;
+  /**
+   * Opens the conversation with no first message, with the page's picks (model, computer, assistant; the main
+   * conversation on the main page), and moves the page to it unless `wanted()` has turned false by then. Settles with
+   * its row, or null when it did not start (the page says why) or is no longer wanted (the page stays where it is).
+   */
+  open: (wanted: () => boolean) => Promise<{ machine_id: string; session_id: string } | null>;
+  /** How the module's call on its way to a conversation the page opens stands now, from its press on, told again to a
+   *  page that mounts while one is on its way (the user left and came back): "opening" while it waits for its
+   *  conversation, "ending" once hung up before that start is over, null with none (and as the module's part goes). The
+   *  page holds its box by this alone (`open` holds nothing): while one opens, so it sends no first message of its own
+   *  beside it, and on the main page while one ends too, since its start may still make the main conversation. */
+  calling: (state: "opening" | "ending" | null) => void;
+}
+
 /** Where a module's `chat.bar` is drawn: over the composer (last in the dock above it), or in the composer's place. */
 export type ChatBarPlace = "dock" | "composer";
 
@@ -143,12 +165,15 @@ export type ChatBarPlace = "dock" | "composer";
  * - `chat.bar`: drawn twice, with `place`: in the dock over the composer, and where the composer is. While one says
  *   `take(true)`, the composer (its draft kept) and the Assistant's action rows give it their place.
  * - `interaction.asked`: in a pending card's kicker row, after its kind: a mark about the card (or nothing).
+ * - `starter.trailingAction`: the new-conversation page's composer, with no conversation yet (`StarterPageProps`); it
+ *   offers its action as `composer.trailingAction` does, and may draw what it shows while the page opens one.
  */
 export interface ChatSlotComponents {
   "composer.trailingAction"?: ComponentType<ChatPageProps & { offer: (action: ComposerAction | undefined) => void }>;
   "chat.tail"?: ComponentType<ChatPageProps>;
   "chat.bar"?: ComponentType<ChatPageProps & { place: ChatBarPlace; take: (taken: boolean) => void }>;
   "interaction.asked"?: ComponentType<{ interaction: Interaction }>;
+  "starter.trailingAction"?: ComponentType<StarterPageProps & { offer: (action: ComposerAction | undefined) => void }>;
 }
 
 /** A page of the module (#13430 `shell_places`): every address under `/<base>` and under each alias opens it. */

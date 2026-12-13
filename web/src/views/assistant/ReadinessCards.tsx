@@ -5,7 +5,7 @@
 // "Error details" (4.6), and the help those buttons and the local example questions open in place (ReadinessHelp.tsx, a chunk of
 // its own). "Add computer" and "Confirm computer" open the
 // machines page's own flow (views/machines/AddComputer.tsx) in place where the hub has it (machines_add, machine_trust).
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { actionLabel, knownAction, runAction, stepActions, type CodedFailure, type HelpTopic, type ReadinessStep } from "../../lib/readiness";
 import { Button, cx } from "../../ui/atoms";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
@@ -94,9 +94,24 @@ export function ChatOnlyNote({ gate }: { gate: ReadinessGate }) {
 
 /** A start or a send that did not go: the hub's words, a button for its code, the original under "Error details" (4.6).
  *  A send's own Retry is its failed bubble's, in the chat above: the card has none, so there is one way to send again. */
-export function FailureCard({ failure, onClose, onHelp, onConfirm, onRetry, retrying }: { failure: CodedFailure; onClose: () => void; onHelp: (topic: HelpTopic) => void; onConfirm?: () => void; /** Re-send the failed start/send for a transient reconnect/restart code after quiet retries were exhausted. */ onRetry?: () => void; retrying?: boolean }) {
+export function FailureCard({ failure, onClose, onHelp, onConfirm, onRetry }: { failure: CodedFailure; onClose: () => void; onHelp: (topic: HelpTopic) => void; onConfirm?: () => void; /** Re-send the failed start/send for a transient reconnect/restart code after quiet retries were exhausted: the
+ *  button is busy, and presses nothing more, until what it returns settles. */ onRetry?: () => unknown }) {
   const action = failure.action && knownAction(failure.action) ? failure.action : undefined;
   const retryable = Boolean(failure.retryable && onRetry);
+  // busy from the press until what it started settles; the ref also turns away a second press before the busy state draws
+  const [retrying, setRetrying] = useState(false);
+  const pressed = useRef(false);
+  const retry = async () => {
+    if (pressed.current || !onRetry) return;
+    pressed.current = true;
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      pressed.current = false;
+      setRetrying(false);
+    }
+  };
   useEffect(() => (action ? preloadHelp() : undefined), [action]);
   const raw = [failure.detail, failure.requestId && t("assistant-readiness.request_id", { id: failure.requestId })].filter(Boolean).join("\n");
   // the same error notice as a model error over the composer (#5313): the hub's sentence, its buttons, the original
@@ -111,7 +126,7 @@ export function FailureCard({ failure, onClose, onHelp, onConfirm, onRetry, retr
       actions={
         <>
           {retryable && (
-            <Button tone="primary" size="sm" className="touch-hit" icon="retry" busy={retrying} onClick={onRetry}>
+            <Button tone="primary" size="sm" className="touch-hit" icon="retry" busy={retrying} onClick={() => void retry()}>
               {t("assistant-readiness.action_retry")}
             </Button>
           )}

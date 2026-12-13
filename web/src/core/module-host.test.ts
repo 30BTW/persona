@@ -342,7 +342,7 @@ describe("loading", () => {
 
 describe("chat slots, Settings categories and card renderers", () => {
   const Part = () => null;
-  const fills = { chat: { "composer.trailingAction": Part, "chat.tail": Part, "chat.bar": Part, "interaction.asked": Part } };
+  const fills = { chat: { "composer.trailingAction": Part, "chat.tail": Part, "chat.bar": Part, "interaction.asked": Part, "starter.trailingAction": Part } };
 
   it("refuses, by name, a slot the shell does not have, a core or foreign Settings category, and a core or taken card kind", () => {
     expect(() => registerModule(garden({ chatSlots: ["chat.footer" as never] }))).toThrow(/chat slot "chat.footer"/);

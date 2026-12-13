@@ -17,8 +17,22 @@ describe("whether a conversation offers voice", () => {
     expect(entryMode(a)).toBe("start");
   });
 
+  // docs/assistant/voice.md 6.14: no conversation yet is no reason to hide it on a page that opens one for the call (the
+  // new-conversation page, the main page before there is a main conversation); the hub's and the browser's checks stay
+  it("offers it where the page opens the conversation for the call, on the same terms as a conversation's", () => {
+    const a = evaluate({ session: undefined, opens: true, extensions: [ext("voice", "running")], info: info(2), browser: ok });
+    expect(a).toEqual({ kind: "available", extensionID: "voice" });
+    expect(entryMode(a)).toBe("start");
+    expect(evaluate({ session: undefined, opens: true, extensions: [], info: undefined, browser: ok })).toEqual({ kind: "noExtension" });
+    expect(evaluate({ session: undefined, opens: true, extensions: undefined, info: undefined, browser: ok })).toEqual({ kind: "unknown" });
+    expect(evaluate({ session: undefined, opens: true, extensions: [ext("voice", "running")], info: { kind: "forbidden" }, browser: ok })).toEqual({ kind: "limitedDevice" });
+    expect(evaluate({ session: undefined, opens: true, extensions: [ext("voice", "running")], info: info(2, ["No key"]), browser: ok })).toEqual({ kind: "needsSetup", extensionID: "voice", reasons: ["No key"] });
+    expect(evaluate({ session: undefined, opens: true, extensions: [ext("voice", "running")], info: info(2), browser: { secure: false, audio: false } })).toEqual({ kind: "insecure", extensionID: "voice" });
+  });
+
   it("hides it where nothing can be done here", () => {
-    expect(evaluate({ session: undefined, extensions: [], info: undefined, browser: ok })).toEqual({ kind: "noConversation" });
+    // a chat page whose conversation is not known yet, or that cannot send now, opens none for a call
+    expect(evaluate({ session: undefined, extensions: [ext("voice", "running")], info: info(2), browser: ok })).toEqual({ kind: "noConversation" });
     const readOnly = session({ source_kind: "codex_history", capabilities: { send: false } as Session["capabilities"] });
     expect(evaluate({ session: readOnly, extensions: [ext("voice", "running")], info: info(2), browser: ok })).toEqual({ kind: "readOnly" });
     expect(evaluate({ session: session(), extensions: [], info: undefined, browser: ok })).toEqual({ kind: "noExtension" });

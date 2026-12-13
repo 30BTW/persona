@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // A link's prefilled text (?text=, lib/link-text.ts) goes to the box the Persona page shows once it is on screen, is
-// taken off the address so a reload does not fill the box again, and never sends anything.
+// taken off the address so a reload does not fill the box again, and never sends anything. Its code is a chunk of its own,
+// asked for only when the address carries `text=`.
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -39,7 +40,11 @@ vi.mock("./assistant/Readiness", () => ({
 let host: HTMLDivElement;
 let root: Root;
 const fetchMock = vi.fn((..._args: unknown[]) => new Promise(() => {}));
-const render = (props: { sid?: string } = {}) => act(() => root.render(<PersonaAssistant {...props} onToggleSidebar={() => {}} />));
+// the page draws, and the prefill's own chunk (assistant/link-text-apply.ts, asked for only with `text=`) runs
+const render = async (props: { sid?: string } = {}) => {
+  act(() => root.render(<PersonaAssistant {...props} onToggleSidebar={() => {}} />));
+  await act(async () => { await vi.dynamicImportSettled(); });
+};
 const at = (url: string) => history.replaceState(null, "", url);
 
 beforeEach(() => {
@@ -58,53 +63,53 @@ afterEach(() => { act(() => root.unmount()); host.remove(); reset(); resetManage
 
 const sent = () => fetchMock.mock.calls.filter(([, init]) => ((init as RequestInit | undefined)?.method ?? "GET") !== "GET");
 
-it("fills the main conversation's box once it is on screen, then takes the text off the address", () => {
+it("fills the main conversation's box once it is on screen, then takes the text off the address", async () => {
   at("/persona?text=Plan%20a%20weekend%0Ain%20Kyoto");
-  render();
+  await render();
   // the main conversation is not known yet: the text waits on the address
   expect(events.list).toEqual([]);
   expect(location.search).toBe("?text=Plan%20a%20weekend%0Ain%20Kyoto");
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "main", conversations: [] } });
-  render();
+  await render();
   expect(events.list).toEqual([{ key: "hub/main", e: { type: "link", text: "Plan a weekend\nin Kyoto" } }]);
   expect(location.pathname + location.search).toBe("/persona");
-  render();
+  await render();
   expect(events.list).toHaveLength(1);
   expect(sent()).toEqual([]);
 });
 
-it("fills one conversation's box by its id, keeping the address's other keys", () => {
+it("fills one conversation's box by its id, keeping the address's other keys", async () => {
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "main", conversations: [{ session_id: "c-7f3a", machine_id: "mac" }] } });
   at("/persona/c-7f3a?at=msg-1&text=hello");
-  render({ sid: "c-7f3a" });
+  await render({ sid: "c-7f3a" });
   expect(events.list).toEqual([{ key: "mac/c-7f3a", e: { type: "link", text: "hello" } }]);
   expect(location.pathname + location.search).toBe("/persona/c-7f3a?at=msg-1");
   expect(sent()).toEqual([]);
 });
 
-it("goes into a stored draft under its words when the box is not listening, and says so", () => {
+it("goes into a stored draft under its words when the box is not listening, and says so", async () => {
   events.listen = false;
   storeDraft("hub/main", "my own words");
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "main", conversations: [] } });
   at("/persona?text=from%20the%20link");
-  render();
+  await render();
   expect(storedValue("draft:hub/main")).toBe("my own words\nfrom the link");
   expect(toast).toHaveBeenCalledWith(expect.any(String), "ok");
 });
 
-it("fills nothing past the limit, says why, and still takes the text off the address", () => {
+it("fills nothing past the limit, says why, and still takes the text off the address", async () => {
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "main", conversations: [] } });
   at(`/persona?text=${"x".repeat(LINK_TEXT_MAX + 1)}`);
-  render();
+  await render();
   expect(events.list).toEqual([]);
   expect(toast).toHaveBeenCalledWith(expect.any(String), "error");
   expect(location.search).toBe("");
 });
 
-it("reads `text` only on the Persona conversation paths", () => {
+it("reads `text` only on the Persona conversation paths", async () => {
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "main", conversations: [] } });
   at("/?text=hi");
-  render();
+  await render();
   expect(events.list).toEqual([]);
   expect(location.search).toBe("?text=hi");
 });

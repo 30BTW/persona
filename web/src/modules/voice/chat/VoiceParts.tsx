@@ -11,11 +11,14 @@ import { lazyPage, type LazyPageComponent } from "../../../lib/lazy-page";
 import { onVoiceRequest, takeVoiceCall } from "../../../lib/voice-request";
 import { browserVoice, entryMode, evaluate, httpsAddress, type VoiceAvailability } from "../availability";
 import { voiceCalls, type VoiceOwner } from "../calls";
+import { dial, hangUp, takeDialing, useDialing } from "../dialing";
 import { callsElsewhere, deviceLabel, endCallElsewhere } from "../elsewhere";
 import { helloAddresses, useVoiceProbe } from "../support";
 import { recentLines } from "../wire";
 import type { Item, Session } from "../../../lib/types";
+import type { StarterPageProps } from "../../../core/module-host";
 import { lazyDialog } from "../../../views/LazyOverlay";
+import { toast } from "../../../ui/atoms";
 
 /** What the composer offers: start a call, or say why it cannot start here. */
 export interface VoiceOffer {
@@ -55,9 +58,10 @@ const preloadCall = () => Promise.all([Bar.preload(), Tail.preload(), Ended.prel
 
 /**
  * The composer's voice entry for this page, and the dialog that explains why it cannot start (docs/assistant/voice.md 6.1).
- * `items`: the transcript as the page has it, read when the call starts (`start.recent`).
+ * `items`: the transcript as the page has it, read when the call starts (`start.recent`). `opens`: the page has no
+ * conversation yet and opens one for the call (the new-conversation page, 6.14): the press dials (dialing.ts) instead.
  */
-export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; items: () => readonly Item[]; label: string; off?: boolean }): { offer: VoiceOffer | undefined; dialog: React.ReactNode } {
+export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; items: () => readonly Item[]; label: string; off?: boolean; opens?: StarterPageProps["open"] }): { offer: VoiceOffer | undefined; dialog: React.ReactNode } {
   const probe = useVoiceProbe();
   const [why, setWhy] = useState<VoiceUnavailableWhy | null>(null);
   // a call is live with another conversation, or on another of the owner's devices (#21320): who or where it is, and
@@ -70,10 +74,13 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
   const sendable = Boolean(o.session) && !o.off;
   const sessionRef = useRef(o.session);
   sessionRef.current = o.session;
+  const opens = useRef(o.opens);
+  opens.current = o.opens;
+  const starter = Boolean(o.opens) && !o.off;
   const availability = useMemo(
-    () => evaluate({ session: sendable ? sessionRef.current : undefined, extensions: probe.extensions, info: probe.info, browser: browserVoice(), offer: probe.callsOffer }),
+    () => evaluate({ session: sendable ? sessionRef.current : undefined, opens: starter, extensions: probe.extensions, info: probe.info, browser: browserVoice(), offer: probe.callsOffer }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sendable, probe, o.session?.source_kind, o.session?.capabilities?.send, o.session?.origin],
+    [sendable, starter, probe, o.session?.source_kind, o.session?.capabilities?.send, o.session?.origin],
   );
   const mode = entryMode(availability);
   const extensionID = availability.kind === "available" ? availability.extensionID : "";
@@ -82,11 +89,23 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
   const offer = useMemo<VoiceOffer | undefined>(() => {
     if (!mode) return undefined;
     if (mode === "start") {
-      // inside the click: the call makes its audio before anything is awaited; it is on once its parts are in too
-      const start = () => void voiceCalls.start({ mid, sid, owner, extensionID, ...(manager ? { manager } : {}), label, recent: recentLines(items.current()), ui: preloadCall });
+      // inside the click: the call makes its audio before anything is awaited; it is on once its parts are in too. With
+      // no conversation yet, the press dials: the page opens the conversation, whose page starts the call with this audio
+      const start = starter
+        ? () => {
+            voiceCalls.end(); // a call live elsewhere ends now ("End and Call"), not when the conversation is open
+            dial(label, (wanted) => opens.current?.(wanted) ?? Promise.resolve(null));
+            voiceCalls.preload(preloadCall);
+          }
+        : () => {
+            // a call still on its way to a conversation being opened (dialing.ts) ends: this one replaces it, as a new
+            // press does, so that start neither moves the page away nor takes this call's place when it opens
+            hangUp();
+            void voiceCalls.start({ mid, sid, owner, extensionID, ...(manager ? { manager } : {}), label, recent: recentLines(items.current()), ui: preloadCall });
+          };
       return {
         mode,
-        label: t("voice.call_hint"),
+        label: starter ? t("voice.call_new_hint", { name: label }) : t("voice.call_hint"),
         // a call live with another conversation, or on another device, is not ended by a tap here: the question first,
         // as on the iPhone; confirmed, this call starts inside the click and the other device is asked to hang up
         onClick: () => {
@@ -103,11 +122,29 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
       label: t("voice.voice_unavailable_hint"),
       onClick: () => setWhy({ availability, https: httpsAddress(helloAddresses(), location, BASE) }),
     };
-  }, [mode, extensionID, manager, mid, sid, owner, label, availability]);
+  }, [mode, starter, extensionID, manager, mid, sid, owner, label, availability]);
   // a call asked for from outside this page (an urgent call answered, a missed one called back: lib/voice-request.ts)
   // starts once the page can call; the click that asked was the gesture
   const startHere = useRef<(() => void) | null>(null);
-  startHere.current = mode === "start" ? () => void voiceCalls.start({ mid, sid, owner, extensionID, ...(manager ? { manager } : {}), label, recent: recentLines(items.current()), ui: preloadCall }) : null;
+  // a call pressed on the new-conversation page that this conversation cannot take after all (its voice needs setting
+  // up, its session takes no messages…): it ends here and says why, rather than "Connecting…" fading after 30 s. Not
+  // while the answer is still coming (the hub's voice being asked, the new conversation's row on its way).
+  const waiting = useDialing(mid, sid || "-");
+  const cannot = Boolean(waiting && !starter && !waiting.ending) && availability.kind !== "available" && availability.kind !== "unknown" && availability.kind !== "noConversation";
+  useEffect(() => {
+    if (!cannot || !waiting) return;
+    hangUp(waiting);
+    if (mode === "explain") setWhy({ availability, https: httpsAddress(helloAddresses(), location, BASE) });
+    else toast(t("voice.end_target"), "error");
+  }, [cannot, waiting, mode, availability]);
+  // a call pressed on the new-conversation page brings the audio that press made (dialing.ts); one asked for from
+  // elsewhere (an urgent call answered, a missed one called back) ends a call still on its way, as a new press does, so
+  // that start neither moves the page away nor takes this call's place when it opens
+  startHere.current = mode === "start" && !starter ? () => {
+    const contexts = takeDialing(mid, sid);
+    if (!contexts) hangUp();
+    void voiceCalls.start({ mid, sid, owner, extensionID, ...(manager ? { manager } : {}), label, recent: recentLines(items.current()), ui: preloadCall, contexts });
+  } : null;
   useEffect(() => {
     const take = () => {
       if (startHere.current && takeVoiceCall(mid, sid)) startHere.current();

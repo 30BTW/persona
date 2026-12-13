@@ -2,7 +2,9 @@
 // draws it on every page (core/ShellSlots.tsx): in the sidebar's foot, as one button on the folded rail, and as a strip
 // over a narrow screen's page. Back opens the conversation, whose page takes the call back (and the strip goes); Mute and
 // End act on the call where it is. A call that ended by itself while away says so until it is dismissed or opened.
-// Below it, a call on another of the owner's devices (elsewhere.ts, #21320), which opens its conversation.
+// Below it, a call on another of the owner's devices (elsewhere.ts, #21320), which opens its conversation. Before them, a
+// call pressed on the new-conversation page whose conversation is still being opened while the user went elsewhere
+// (dialing.ts, docs/assistant/voice.md 6.14): "Calling Persona…" with Cancel; when it opens, its page takes the call.
 import { t } from "../../../i18n";
 import type { ShellLivePlace } from "../../../core/module-host";
 import { conversationRoute } from "../../../lib/conversation-page";
@@ -11,6 +13,7 @@ import { getState } from "../../../lib/store";
 import { Button, useNow } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { useDetachedCall, useVoiceSnapshot, voiceCalls, type DetachedCall } from "../calls";
+import { hangUp, useDialingAway, type Dialing } from "../dialing";
 import { deviceLabel, useCallsElsewhere } from "../elsewhere";
 import { liveClock } from "../live-clock";
 import type { LiveCall as CallElsewhere } from "../../../lib/live-calls-wire";
@@ -30,12 +33,34 @@ function useLiveWords(c: DetachedCall): string {
 
 export function LiveCall({ place }: { place: ShellLivePlace }) {
   const c = useDetachedCall();
+  const away = useDialingAway();
   const elsewhere = useCallsElsewhere();
   return (
     <>
+      {away && <DialingAway d={away} place={place} />}
       {c && (place === "rail" ? <RailCall c={c} /> : place === "top" ? <TopCall c={c} /> : <SidebarCall c={c} />)}
       {elsewhere.map((e) => <Elsewhere key={e.id} call={e} place={place} />)}
     </>
+  );
+}
+
+/** A call on its way while no page shows it: who it calls, and Cancel (none once it is hanging up). */
+function DialingAway({ d, place }: { d: Dialing; place: ShellLivePlace }) {
+  const words = d.ending ? t("voice.dialing_ending") : t("voice.dialing", { name: d.label });
+  const cancel = !d.ending && (
+    <button type="button" data-testid="voice-dialing-away-cancel" aria-label={t("voice.dialing_cancel")} title={t("voice.dialing_cancel")} onClick={() => hangUp(d)}
+      className="touch-hit flex size-7 shrink-0 items-center justify-center rounded-full bg-danger-fill text-white hover:brightness-105">
+      <Icon name="hangUp" size={14} stroke={1.9} />
+    </button>
+  );
+  if (place === "rail") return <div data-testid="voice-dialing-away" title={words} className="mt-2 flex shrink-0 justify-center">{cancel || <Icon name="call" size={16} stroke={2.1} className="text-ink-3" />}</div>;
+  return (
+    <div data-testid="voice-dialing-away" role="status"
+      className={place === "top" ? "flex h-9 shrink-0 items-center gap-2 border-b border-line bg-inset px-3 text-meta font-medium text-ink-2" : "mx-2.5 mb-2 flex shrink-0 items-center gap-2 rounded-card bg-surface p-2 pl-2.5 text-tree-row text-ink-2 shadow-card"}>
+      <Icon name="call" size={13} stroke={2.1} className="shrink-0 animate-pulse busy-motion text-ai" />
+      <span className="min-w-0 flex-1 truncate">{words}</span>
+      {cancel}
+    </div>
   );
 }
 

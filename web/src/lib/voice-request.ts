@@ -4,15 +4,16 @@
 // the core never imports the module. The click that asked has already happened: the call starts on the page's sticky
 // user activation, as a browser allows after any earlier gesture.
 
-/** How long a request waits for its page to show the conversation. */
+/** How long a request waits for its page to show the conversation, unless it says otherwise. */
 const REQUEST_MS = 20_000;
 
-let pending: { mid: string; sid: string; at: number } | null = null;
+let pending: { mid: string; sid: string; until: number } | null = null;
 const listeners = new Set<() => void>();
 
-/** Asks for a voice call in conversation sid on computer mid (one at a time: a newer request replaces it). */
-export function requestVoiceCall(mid: string, sid: string): void {
-  pending = { mid, sid, at: Date.now() };
+/** Asks for a voice call in conversation sid on computer mid (one at a time: a newer request replaces it), for `within`
+ *  ms from now (a call pressed where its conversation was still to be opened asks once it is open, for longer). */
+export function requestVoiceCall(mid: string, sid: string, within = REQUEST_MS): void {
+  pending = { mid, sid, until: Date.now() + within };
   listeners.forEach((l) => l());
 }
 
@@ -21,7 +22,7 @@ export function takeVoiceCall(mid: string, sid: string): boolean {
   const p = pending;
   if (!p || p.mid !== mid || p.sid !== sid) return false;
   pending = null;
-  return Date.now() - p.at <= REQUEST_MS;
+  return Date.now() <= p.until;
 }
 
 /** Tells l of each new request; returns the stop. */
