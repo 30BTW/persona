@@ -27,6 +27,8 @@
   "err_not_managed": "変更できるのはPersonaで追加したランチャーのみです。~/.zshrcのものはそのコンピューターで変更してください",
   "err_in_use": "このプロバイダーは{uses}でまだ使われています。先にモデル設定で変更してください",
   "list_sep": "、",
+  "err_gemini_key": "モデルを一覧表示するには、管理対象の Antigravity ランチャーまたはコンパニオンに GEMINI_API_KEY を設定してください。",
+  "err_gemini_http": "モデルの取得時に Gemini が HTTP {status} を返しました。ランチャーのゲートウェイアドレスと API キーを確認してください。",
   "err_node_outdated": "このコンピューターの Persona は古いため、モデルを一覧できません。再デプロイしてください",
   "err_no_models": "このプロバイダーには一覧できるモデルがありません",
   "err_api_no_models": "直接API接続には一覧できるモデルがありません",

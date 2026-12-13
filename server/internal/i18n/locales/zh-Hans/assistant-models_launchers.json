@@ -27,6 +27,8 @@
   "err_not_managed": "只能改 Persona 里加的启动器；~/.zshrc 里的请在那台电脑上改",
   "err_in_use": "这个供应商仍被 {uses} 使用，请先在模型配置中更换",
   "list_sep": "、",
+  "err_gemini_key": "请在托管的 Antigravity 启动器或配套程序中设置 GEMINI_API_KEY，再查询模型。",
+  "err_gemini_http": "查询模型时，Gemini 返回 HTTP {status}。请检查启动器的网关地址和 API 密钥。",
   "err_node_outdated": "这台电脑上的 Persona 太旧，列不出模型，需要重新部署",
   "err_no_models": "这个供应商没有可列的模型",
   "err_api_no_models": "直接 API 接入没有可列的模型",

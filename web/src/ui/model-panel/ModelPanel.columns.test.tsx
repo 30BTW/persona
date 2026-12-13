@@ -669,6 +669,24 @@ it("does not disable healthy effort variants when one AGY tier is exhausted", as
   expect(onPick).toHaveBeenCalledWith({ provider: "agy", model: "gemini-4-neon-xhigh" });
 });
 
+it("does not show another launcher's pending quota check under a failed catalog", async () => {
+  const other = { ...agy, id: "other", name: "Other", models: null, error: "Gemini HTTP 404" };
+  let finish!: () => void;
+  const onCheckQuota = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+  act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={[agy, other]} state={state} scope="assistant" onPick={async () => true} onCheckQuota={onCheckQuota} />));
+  await flush();
+  const check = () => document.body.querySelector<HTMLButtonElement>("[data-quota-recheck] button")!;
+  act(() => check().click());
+  expect(check().textContent).toContain(t("ui-modelpanel.quota_checking"));
+  act(() => side("other").click());
+  await flush();
+  expect(document.body.querySelector("[data-panel-side-note]")?.textContent).toContain(other.error);
+  expect(check().disabled).toBe(false);
+  expect(check().textContent).toContain(t("ui-modelpanel.quota_check_now"));
+  await act(async () => finish());
+  expect(document.body.textContent).not.toContain(t("ui-modelpanel.quota_check_done"));
+});
+
 it("offers an immediate quota check beside the AGY launcher while a model is exhausted", async () => {
   const onCheckQuota = vi.fn(async () => {});
   const provider = { ...agy, models: [{ id: "carbon", name: "Carbon", efforts: [], unavailable: "Quota exhausted" }] };

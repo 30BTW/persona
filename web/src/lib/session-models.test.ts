@@ -516,6 +516,25 @@ describe("reading the lists", () => {
     expect(modelList("m-fail", "gateway").list).toBeUndefined();
   });
 
+  it("settles a failed model lookup with the hub hint and clears it on retry", async () => {
+    const opts = { purpose: "assistant", refresh: true } as const;
+    const lookup = () => readModels("m-lookup", "agy", opts);
+    const result = () => modelList("m-lookup", "agy", "assistant");
+    const path = "/machines/m-lookup/launchers/agy/models";
+    const first = lookup();
+    await flush();
+    await answer(path, json({ code: "internal", error: "private detail", user_message: "Gemini HTTP 404" }, 502));
+    await first;
+    expect(result()).toEqual({ error: expect.stringContaining("Gemini HTTP 404") });
+    const retry = lookup();
+    await flush();
+    expect(result().loading).toBe(true);
+    const list = { agent: "agy", models: [{ id: "gemini", name: "Gemini" }] };
+    await answer(path, json(list));
+    await retry;
+    expect(result()).toEqual({ list });
+  });
+
   it("keeps the previous list and reports a failed manual refresh", async () => {
     void readModels("m-refresh", "gateway");
     await flush();

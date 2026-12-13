@@ -893,7 +893,7 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
             {t("ui-modelpanel.loading")}
           </div>
         )}
-        {checkQuota && <QuotaRecheckButton onCheck={() => onCheckQuota!(p.id)} />}
+        {checkQuota && <QuotaRecheckButton key={`${machineId}\n${p.id}`} onCheck={() => onCheckQuota!(p.id)} />}
         {refresh && (
           <Button
             tone="quiet"

@@ -27,6 +27,8 @@
   "err_not_managed": "Only launchers added in Persona can be changed here. Change ones in ~/.zshrc on that computer",
   "err_in_use": "This provider is still used by {uses}. Switch them in Model config first",
   "list_sep": ", ",
+  "err_gemini_key": "Set GEMINI_API_KEY on the managed Antigravity launcher or companion to list models.",
+  "err_gemini_http": "Gemini returned HTTP {status} while listing models. Check the launcher’s gateway address and API key.",
   "err_node_outdated": "Persona on this computer is too old to list models. Redeploy it",
   "err_no_models": "This provider has no models to list",
   "err_api_no_models": "A direct API connection has no models to list",
