@@ -27,7 +27,13 @@ test("file links and signed video sources give the browser the same clean subpat
   }
 });
 
-test("local actions require the installed node and a regular file without symlinks", async t => {
+// The local-file contract is POSIX-only: chat file targets are produced by a
+// Mac node and localFile deliberately rejects backslash/non-"/" paths. The
+// filesystem/symlink/mode assertions therefore run only on POSIX runners; on
+// Windows the dedicated guard test below covers the platform rejection.
+const posixOnly = process.platform === "win32" ? { skip: "POSIX-only local path contract" } : {};
+
+test("local actions require the installed node and a regular file without symlinks", posixOnly, async t => {
   const dir = await mkdtemp(join(await realpath(tmpdir()), "persona-menu-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = { ...target, path: join(dir, "sample.mp4") };
@@ -44,6 +50,22 @@ test("local actions require the installed node and a regular file without symlin
   }
   await chmod(file.path, 0o700);
   assert.equal(await localFile(file, here), false);
+});
+
+// The path guard is platform-independent even though the filesystem
+// fixture above is POSIX-only: Windows-style and relative paths are always
+// rejected, regardless of the reported node identity.
+test("localFile rejects non-POSIX and non-normalized paths on every platform", async () => {
+  const here = async () => "mac";
+  for (const path of [
+    "D:\\a\\persona-menu\\sample.mp4",
+    "C:/tmp/sample.mp4",
+    "relative/sample.mp4",
+    "/tmp/../etc/sample.mp4",
+    "/tmp/./sample.mp4",
+  ]) {
+    assert.equal(await localFile({ ...target, path }, here), false, path);
+  }
 });
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
