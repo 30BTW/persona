@@ -13,7 +13,7 @@ import { localizeModelName } from "../../lib/model-copy";
 import { AgentMark } from "../AgentMark";
 import { cx } from "../atoms";
 import { Icon } from "../icons";
-import { SpeedSwitch } from "./Columns";
+import { LevelColumn, SpeedSwitch } from "./Columns";
 import { EffortSlider } from "./EffortSlider";
 import { PriceDetails } from "./Price";
 
@@ -136,11 +136,13 @@ export function Flyout({ rowEl, panelEl, row, setup, mode, starred, disabled, fo
         {provider.name}
         {model.context ? ` · ${t("ui-modelpanel.context", { value: contextSize(model.context) })}` : ""}
       </div>
-      {slider && (
+      {slider && (model.variants?.levels.some((level) => level.unavailable) ? (
+        <LevelColumn row={row} disabled={Boolean(disabled)} onLevel={onEffort} />
+      ) : (
         <div className="pt-3.5">
           <EffortSlider stops={model.efforts} value={effort} recommended={model.variants ? undefined : model.defaultEffort} unsetLabel={t("ui-modelpanel.effort_unset")} onChange={onEffort} disabled={disabled} />
         </div>
-      )}
+      ))}
       {speeds && (
         <div className="pt-2">
           <SpeedSwitch options={speeds} speed={setup.speed} disabled={disabled} onSpeed={onSpeed} />

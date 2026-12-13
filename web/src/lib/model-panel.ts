@@ -82,7 +82,7 @@ export interface EffortVariants {
   /** The ID without its level: what the row's key and its override go by, whichever level it stands for. */
   base: string;
   /** Each level and the model ID that runs it, weakest first. */
-  levels: { effort: string; id: string }[];
+  levels: { effort: string; id: string; unavailable?: string }[];
   /** The level a pick takes when none was chosen: Medium where listed, else the one the list names first. */
   first: string;
 }
@@ -334,7 +334,10 @@ export function rowBlock(provider: PanelProvider, state: Pick<PanelState, "busy"
  *  effort and Fast); any other row only while it can be picked. */
 export function rowCustomizable(row: Pick<PanelRow, "kind" | "current" | "provider" | "model">, state: Pick<PanelState, "busy" | "pending">, live: boolean): boolean {
   if (row.kind === "recent" || row.kind === "typed" || row.kind === "preset") return false;
-  if (row.model.unavailable) return false;
+  if (row.model.unavailable) {
+    // A blocked current ID cannot be picked again, but its healthy siblings can.
+    return Boolean(row.model.variants?.levels.some((level) => !level.unavailable)) && !rowBlock(row.provider, state);
+  }
   if (row.kind === "model" && row.current && live) return true;
   return !rowBlock(row.provider, state, row.current, row.model);
 }
@@ -358,7 +361,7 @@ function variantBase(m: PanelModel): string | undefined {
  *  other model alone. Only levels the node told apart (`default_effort` naming the ID's suffix, server agyModelList)
  *  group; a model with one level listed stays as it is. */
 export function variantGroups(models: PanelModel[]): PanelModel[][] {
-  return groupVariants(models, (model) => model.unavailable ? undefined : variantBase(model));
+  return groupVariants(models, variantBase);
 }
 
 /** How many models a list has, each model's levels counted once (a launcher's "N models"). */
@@ -369,7 +372,10 @@ const levelRank = (effort: string) => {
   return i < 0 ? EFFORT_TONES.length : i;
 };
 
-const defaultLevel = (levels: PanelModel[]) => defaultVariant(levels, (m) => m.defaultEffort);
+function defaultLevel(levels: PanelModel[]): PanelModel {
+  const available = levels.filter((m) => !m.unavailable);
+  return defaultVariant(available.length ? available : levels, (m) => m.defaultEffort);
+}
 
 /** One row's model for the levels of one model (two or more, from variantGroups), standing for `chosen`: the model's
  *  name without the level ("Gemini 4 Neon (High)" → "Gemini 4 Neon"; the base ID when the names disagree), the levels
@@ -377,7 +383,7 @@ const defaultLevel = (levels: PanelModel[]) => defaultVariant(levels, (m) => m.d
 export function foldVariants(levels: PanelModel[], chosen: PanelModel): PanelModel {
   const base = variantBase(levels[0]) ?? chosen.id;
   const name = variantName(levels.map((m) => m.name), base);
-  const sorted = levels.map((m) => ({ effort: m.defaultEffort ?? "", id: m.id })).sort((a, b) => levelRank(a.effort) - levelRank(b.effort));
+  const sorted = levels.map((m) => ({ effort: m.defaultEffort ?? "", id: m.id, unavailable: m.unavailable })).sort((a, b) => levelRank(a.effort) - levelRank(b.effort));
   return {
     ...chosen,
     ...(levels.some((m) => m.currentDefault) ? { currentDefault: true } : {}),
@@ -401,16 +407,16 @@ function chosenLevel(provider: PanelProvider, levels: PanelModel[], state: Pick<
   }
   const pending = state.pending;
   const waiting = pending && pending.provider === provider.id ? levels.find((m) => isCurrentModel(m, pending.model)) : undefined;
-  if (waiting) {
+  if (waiting && !waiting.unavailable) {
     const eff = pending?.effort;
     if (eff && eff !== waiting.defaultEffort) {
       const matched = levels.find((m) => m.defaultEffort === eff);
-      if (matched) return matched;
+      if (matched && !matched.unavailable) return matched;
     }
     return waiting;
   }
   const picked = override?.effort ? levels.find((m) => m.defaultEffort === override.effort) : undefined;
-  return picked ?? defaultLevel(levels);
+  return picked && !picked.unavailable ? picked : defaultLevel(levels);
 }
 
 /** A provider's model rows (the search applied): one row per model, a model's levels folded into one (#12315). A
@@ -436,7 +442,7 @@ function modelRows(p: PanelProvider, models: PanelModel[], state: PanelState, ov
 /** What a folded row's effort control applies for `effort`: that level's model, nothing else (Fast as the row has it). */
 export function levelSetup(row: Pick<PanelRow, "provider" | "model" | "setup">, effort: string): PanelConfig | undefined {
   const level = row.model.variants?.levels.find((l) => l.effort === effort);
-  if (!level) return undefined;
+  if (!level || level.unavailable) return undefined;
   return cleanSetup({ ...row.setup, provider: row.provider.id, model: level.id, effort: undefined, speed: row.setup.speed });
 }
 
@@ -682,7 +688,7 @@ export function engineChoices(providers: PanelProvider[], row: Pick<PanelRow, "k
  *  model takes it (Cindy keeps the effort in use when only the engine changes). */
 export function engineSetup(choice: Pick<EngineChoice, "provider" | "model">, from: PanelConfig): PanelConfig {
   if (choice.model.variants) {
-    const level = from.effort ? choice.model.variants.levels.find((l) => l.effort === from.effort) : undefined;
+    const level = from.effort ? choice.model.variants.levels.find((l) => l.effort === from.effort && !l.unavailable) : undefined;
     return cleanSetup({ provider: choice.provider.id, model: level?.id ?? choice.model.id });
   }
   return cleanSetup({ provider: choice.provider.id, model: choice.model.id, effort: takes(choice.model, from.effort) });

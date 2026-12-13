@@ -275,7 +275,9 @@ export function LevelColumn({ row, disabled, onLevel, all, showPrice }: {
         )}
         {model && levels.length > 0 &&
           levels.map((e) => {
-            const off = !own.includes(e);
+            const unavailable = model.variants?.levels.find((level) => level.effort === e)?.unavailable;
+            const reason = unavailable || (!own.includes(e) ? t("ui-modelpanel.axis_effort_not_model") : undefined);
+            const off = Boolean(reason);
             return (
             <button
               key={e}
@@ -283,13 +285,12 @@ export function LevelColumn({ row, disabled, onLevel, all, showPrice }: {
               data-panel-level={e}
               aria-pressed={e === now}
               aria-disabled={off || undefined}
-              aria-description={off ? t("ui-modelpanel.axis_effort_not_model") : undefined}
-              disabled={disabled || Boolean(model.effortUnavailable)}
+              aria-description={reason}
+              disabled={disabled || Boolean(model.effortUnavailable || unavailable)}
               onClick={() => !off && onLevel(e)}
-              className={cx(ENTRY, "flex-wrap disabled:opacity-50", off && "cursor-not-allowed text-ink-3 opacity-60")}
+              className={cx(ENTRY, "flex-wrap", unavailable ? "text-ink-3" : "disabled:opacity-50", off && !unavailable && "cursor-not-allowed text-ink-3 opacity-60")}
             >
               <span className="shrink-0">{effortTitle(e)}</span>
-              {off && <span data-panel-axis-reason className="w-full text-submeta leading-[1.35] whitespace-normal text-ink-3">{t("ui-modelpanel.axis_effort_not_model")}</span>}
               {((e === model.defaultEffort && !model.variants) || e === now) && (
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
                   {e === model.defaultEffort && !model.variants && (
@@ -298,6 +299,7 @@ export function LevelColumn({ row, disabled, onLevel, all, showPrice }: {
                   {e === now && <Icon name="check" size={13} stroke={2.5} className="shrink-0 text-ink" />}
                 </span>
               )}
+              {off && <span data-panel-axis-reason className="w-full text-submeta leading-[1.35] whitespace-normal text-ink-3">{reason}</span>}
             </button>
             );
           })}

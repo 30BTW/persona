@@ -10,7 +10,12 @@ export function modelQuotaReason(list: LauncherModels | null | undefined, id: st
   if (list?.pending_quota_models?.includes(id)) return t("ui-modelpanel.quota_pending");
   const reset = limits[id];
   const exhausted = t("ui-modelpanel.quota_exhausted");
-  return reset ? `${exhausted} · ${t("ui-modelpanel.quota_reset_estimate", { reset: quotaReset(reset) })}` : exhausted;
+  if (!reset) return exhausted;
+  const at = Date.parse(reset);
+  if (!Number.isFinite(at)) return exhausted;
+  const now = Date.now();
+  if (at <= now) return t("ui-modelpanel.quota_reset_pending");
+  return `${exhausted} · ${t("ui-modelpanel.quota_reset_estimate", { reset: quotaReset(reset, now) })}`;
 }
 
 export interface QuotaWindow {

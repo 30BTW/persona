@@ -9,6 +9,7 @@ import type { LauncherModels } from "../../lib/launcher-models";
 import type { PanelModel, PanelProvider, PanelState } from "../../lib/model-panel";
 import type { Session } from "../../lib/types";
 import { t } from "../../i18n";
+import { modelQuotaReason } from "../../lib/quota";
 import { LauncherRow } from "./LauncherRow";
 
 vi.hoisted(() => {
@@ -656,17 +657,33 @@ it("keeps AGY available when only one model is quota exhausted", async () => {
   expect(onPick).toHaveBeenCalled();
 });
 
-it("does not disable healthy effort variants when one AGY tier is exhausted", async () => {
+it("keeps an elapsed quota estimate disabled in its family until the catalog confirms recovery", async () => {
   const onPick = vi.fn(async () => true);
-  const provider: PanelProvider = { ...agy, models: agy.models!.map((m) => m.defaultEffort === "high" ? { ...m, unavailable: "Quota exhausted" } : m) };
-  act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={[provider]} state={{ ...state, current: { provider: "agy", model: "gemini-4-neon-low" } }} scope="assistant" onPick={onPick} />));
+  const current = { provider: "agy", model: "gemini-4-neon-medium" };
+  const render = (limits: Record<string, string | null>) => {
+    const provider = { ...agy, models: agy.models!.map((m) => ({ ...m, unavailable: modelQuotaReason(limits, m.id) })) };
+    act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={[provider]} state={{ ...state, current }} scope="assistant" onPick={onPick} />));
+  };
+  render({ "gemini-4-neon-high": new Date(Date.now() - 3600_000).toISOString() });
   await flush();
-  const exhausted = rows().find((r) => r.dataset.panelRow === "model:agy\ngemini-4-neon-high")!;
-  expect(exhausted.getAttribute("aria-disabled")).toBe("true");
-  expect(levels().map((b) => b.dataset.panelLevel)).toEqual(["low", "medium", "xhigh"]);
-  act(() => levels().find((b) => b.dataset.panelLevel === "xhigh")!.click());
+  expect(rows().map((r) => r.dataset.panelRow)).toEqual(["model:agy\ngemini-4-neon"]);
+  expect(levels().map((b) => b.dataset.panelLevel)).toEqual(LEVELS);
+  expect(levels().map((b) => b.disabled)).toEqual([false, false, true, false]);
+  const high = levels()[2];
+  expect(high.querySelector("[data-panel-axis-reason]")?.textContent).toBe(t("ui-modelpanel.quota_reset_pending"));
+  act(() => high.click());
+  expect(onPick).not.toHaveBeenCalled();
+  act(() => levels()[3].click());
   await flush();
   expect(onPick).toHaveBeenCalledWith({ provider: "agy", model: "gemini-4-neon-xhigh" });
+
+  render({});
+  await flush();
+  expect(levels()[2].disabled).toBe(false);
+  expect(levels()[2].textContent).toBe("High");
+  act(() => levels()[2].click());
+  await flush();
+  expect(onPick).toHaveBeenCalledWith({ provider: "agy", model: "gemini-4-neon-high" });
 });
 
 it("does not show another launcher's pending quota check under a failed catalog", async () => {
