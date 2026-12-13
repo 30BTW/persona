@@ -1,6 +1,7 @@
 // How the socket comes back after a drop without the page noticing (#1574): when to retry, how long the page keeps
 // showing "online" while it does, and where the hub's broadcast stream left off (so a reconnect can replay only what
 // was missed instead of refetching everything). Pure: store.ts drives it, the tests drive it directly.
+import { CLIENT_PLATFORM, CLIENT_PROTOCOL, MIN_HUB_PROTOCOL } from "./early-contract";
 import type { Conn } from "./store";
 
 /** How long a drop stays invisible: an ordinary one, and one the hub announced (hub_restarting / close 1001). */
@@ -68,18 +69,12 @@ export interface EventCursor {
 
 export const NO_CURSOR: EventCursor = { stream: "", seq: 0 };
 
-export interface WsCompatQuery {
-  clientProtocol?: number;
-  minHubProtocol?: number;
-}
-
 /** The WebSocket's query: where to resume from once a hello gave a stream, plus capability features and protocol admission values (auth travels in Sec-WebSocket-Protocol). */
-export function wsQuery(c: EventCursor, features: string[] = [], compat?: WsCompatQuery): string {
+export function wsQuery(c: EventCursor, features: string[] = []): string {
   const parts: string[] = [];
   if (c.stream) parts.push(`event_stream=${encodeURIComponent(c.stream)}`, `event_seq=${c.seq}`);
   if (features.length) parts.push(`features=${features.map(encodeURIComponent).join(",")}`);
-  if (compat?.clientProtocol && compat.clientProtocol > 0) parts.push(`client_protocol=${compat.clientProtocol}`);
-  if (compat?.minHubProtocol && compat.minHubProtocol > 0) parts.push(`min_hub_protocol=${compat.minHubProtocol}`);
+  parts.push(`platform=${CLIENT_PLATFORM}`, `client_protocol=${CLIENT_PROTOCOL}`, `min_hub_protocol=${MIN_HUB_PROTOCOL}`);
   return parts.join("&");
 }
 

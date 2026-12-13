@@ -4611,16 +4611,19 @@ The web client's `device_id` is its notification device id (`web-<uuid>`, #7459)
 
 **App admission.** On HTTP requests and the WebSocket upgrade, send `X-Persona-Client-Protocol` (the app's protocol),
 `X-Persona-Min-Hub-Protocol` (the oldest Hub protocol it can use) and `X-Persona-App-Build` (the numeric build).
-Browsers may instead use `client_protocol`, `min_hub_protocol` and `app_build` on the WebSocket URL only. Headers
-take precedence. These numbers describe compatibility, not identity. `client_hello` can also report the two protocol
+Browsers declare `X-Persona-Client: web/1` on HTTP and `platform=web` on the WebSocket upgrade. Only the WebSocket
+URL accepts `platform=web`, `client_protocol`, `min_hub_protocol` and `app_build` in place of headers. Headers
+take precedence. These declarations describe compatibility, not identity. `client_hello` can also report the two protocol
 numbers for update preflight; it arrives too late to grant access or start replay.
 
 The Hub advertises `protocol`, `min_client_protocol` and `min_app_build` in `hello` and non-public health responses.
 If either floor is positive, both protocol numbers must be present and positive. A positive build floor also requires
-a build. With both floors zero, legacy apps can omit these declarations. An incompatible app gets HTTP 409 with
+a matching or newer app build, except for Web: the Hub serves its own bundle. With both floors zero, legacy apps
+can omit these declarations. An incompatible app gets HTTP 409 with
 `code` (`app_too_old` or `hub_too_old`) and a localized `error`. On WebSocket it gets just `hello` with the server
 version, build and protocol contract, then `error` with the same code and text, then close 1008. Neither a resume
-cursor nor a requested feature can bypass admission.
+cursor nor a requested feature can bypass admission. Authenticated clients with the necessary permissions can still
+preview backup scope (`GET /api/v1/hub/update/backup-scope`), but cannot cancel an update (`POST /api/v1/hub/update/cancel`).
 
 The seconds below are all negotiation bounds and timer settings in the code; **network latency, actual packet frequency, battery use and carrier idle timeouts have not been measured**.
 

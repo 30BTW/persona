@@ -48,6 +48,46 @@ func admissionRequest(handler http.Handler, method, path, token string, headers 
 	return response
 }
 
+func TestClientAdmissionBuildFloor(t *testing.T) {
+	hub := newTestHub(t)
+	const socket = "/api/v1/ws?platform=web&client_protocol=1&min_hub_protocol=1"
+	for _, test := range []struct {
+		name, path, header, build string
+		minClientProtocol         int
+		want                      string
+	}{
+		{"web HTTP", "/api/v1/read-settings", "Web/1", "", 0, ""},
+		{"web socket", socket, "", "", 0, ""},
+		{"old native app", "/api/v1/read-settings", "ios/1", "9", 0, "app_too_old"},
+		{"native header wins", socket, "android/1", "9", 0, "app_too_old"},
+		{"no HTTP query exemption", "/api/v1/read-settings?platform=web", "", "", 0, "app_too_old"},
+		{"old tab", socket, "", "", 2, "app_too_old"},
+		{"old hub", "/api/v1/ws?platform=web&client_protocol=1&min_hub_protocol=" + strconv.Itoa(proto.Protocol+1), "", "", 0, "hub_too_old"},
+		{"missing protocol", "/api/v1/ws?platform=web&client_protocol=1", "", "", 0, "app_too_old"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, test.path, nil)
+			if req.URL.Path != "/api/v1/ws" {
+				req.Header.Set("X-Persona-Client-Protocol", "1")
+				req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
+			}
+			if test.header != "" {
+				req.Header.Set("X-Persona-Client", test.header)
+			}
+			if test.build != "" {
+				req.Header.Set("X-Persona-App-Build", test.build)
+			}
+			logRequests(hub, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				client := declaredClient(r)
+				code, err := client.incompatibility(10, test.minClientProtocol)
+				if code != test.want || (err == nil) != (test.want == "") {
+					t.Fatalf("%+v: got %q, %v; want %q", client, code, err, test.want)
+				}
+			})).ServeHTTP(httptest.NewRecorder(), req)
+		})
+	}
+}
+
 func TestClientAdmissionHTTP(t *testing.T) {
 	hub := newTestHub(t)
 	handler := hub.routes()
@@ -274,7 +314,18 @@ func TestClientAdmissionRecovery(t *testing.T) {
 			t.Errorf("%s: %d %s", route.path, got.Code, got.Body)
 		}
 	}
-	for _, route := range []string{"POST hub/update", "POST hub/update/cancel", "POST hub/update/check", "PUT hub/update/settings", "POST hub/update/backups/fixture/apply/extra", "GET auth/tokens"} {
+	hub.upd.loaded, hub.upd.settings.Source = true, "web-dev"
+	hub.upd.target = func() (string, error) { return filepath.Join(hub.cfg.dir, "personad"), nil }
+	hub.upd.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, operation string, _ map[string]any, _ any, _ func(), _ func(update.DevelopmentProgress)) error {
+		if operation != "backup_scope" {
+			t.Fatalf("unexpected operation: %s", operation)
+		}
+		return nil
+	}
+	if got := admissionRequest(handler, "GET", "/api/v1/hub/update/backup-scope?path=data", hub.cfg.Token, headers); got.Code != http.StatusOK {
+		t.Errorf("backup scope: %d %s", got.Code, got.Body)
+	}
+	for _, route := range []string{"POST hub/update", "POST hub/update/cancel", "POST hub/update/backup-scope", "POST hub/update/check", "PUT hub/update/settings", "POST hub/update/backups/fixture/apply/extra", "GET auth/tokens"} {
 		method, path, _ := strings.Cut(route, " ")
 		got := admissionRequest(handler, method, "/api/v1/"+path, hub.cfg.Token, headers)
 		if got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "too_old") {

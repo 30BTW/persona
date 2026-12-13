@@ -324,6 +324,21 @@ export interface AppTooOldDeps {
   notify: (reloadNow: () => void, info: { draftSaved: boolean; held?: string }) => void;
 }
 
+const COMPAT_RELOAD_WINDOW_MS = 5 * 60_000;
+
+function reserveCompatReload(): boolean {
+  try {
+    const key = `persona.compatReload:${runningEntry(document) ?? "dev"}`;
+    const last = sessionStorage.getItem(key);
+    const now = Date.now();
+    if (last !== null && now - Number(last) < COMPAT_RELOAD_WINDOW_MS) return false;
+    sessionStorage.setItem(key, String(now));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Coordinates an open tab after the Hub rejects it with app_too_old: reuses mayReload() so active editors,
  *  drafts, open dialogs, and live holds are never force-reloaded, and promises saved drafts only when verified. */
 export function appTooOldCoordinator(deps: AppTooOldDeps) {
@@ -339,8 +354,8 @@ export function appTooOldCoordinator(deps: AppTooOldDeps) {
     if (!active || gone) return;
     const calm = deps.calm();
     if (mayReload(calm)) {
-      reloadNow();
-      return;
+      if (reserveCompatReload()) return reloadNow();
+      active = false;
     }
     if (!told) {
       told = true;
@@ -348,7 +363,7 @@ export function appTooOldCoordinator(deps: AppTooOldDeps) {
     }
   };
   const trigger = () => {
-    if (active || gone) return;
+    if (active || told || gone) return;
     active = true;
     tick();
   };

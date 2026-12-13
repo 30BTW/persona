@@ -1,5 +1,11 @@
 # Lessons: web UI and interactions
 
+## WebSocket admission precedes the first message (#30851)
+
+The browser cannot set the app's HTTP headers on a WebSocket. Put the Web platform and both protocols on the
+upgrade URL; `client_hello` is too late. A rejection also starts with `hello`, but carries only the version, build
+and protocol contract. Do not announce a live connection or start reads while waiting for its error or close.
+
 ## A link box belongs in a link bar (#29513)
 
 `.share-link-box` (ui/share-tokens.css) sizes itself as a flex item of a row (`flex: 1 1 16rem`). Put straight into a

@@ -18,10 +18,14 @@ import (
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
-func (client requestClient) incompatibility() (string, error) {
-	policy := installupgrade.HubPolicy{}.WithClientFloors(proto.MinAppBuild, proto.MinClientProtocol)
+func (client requestClient) incompatibility(minAppBuild, minClientProtocol int) (string, error) {
+	appFloor := minAppBuild
+	if strings.EqualFold(client.Platform, "web") {
+		appFloor = 0
+	}
+	policy := installupgrade.HubPolicy{}.WithClientFloors(appFloor, minClientProtocol)
 	result := policy.CheckClient(proto.Protocol, client.Build, client.ClientProtocol, client.MinHubProtocol)
-	if (proto.MinClientProtocol > 0 || proto.MinAppBuild > 0) && (client.ClientProtocol == 0 || client.MinHubProtocol == 0) {
+	if (minClientProtocol > 0 || minAppBuild > 0) && (client.ClientProtocol == 0 || client.MinHubProtocol == 0) {
 		result = installupgrade.ClientTooOld()
 	}
 	switch result {

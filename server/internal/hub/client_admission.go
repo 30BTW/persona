@@ -23,7 +23,7 @@ func (h *Hub) admitClient(w http.ResponseWriter, r *http.Request, who principal,
 		writeErr(w, http.StatusServiceUnavailable, i18n.Err("hub-selfupdate.err_quiesced"))
 		return false
 	}
-	code, err := client.incompatibility()
+	code, err := client.incompatibility(proto.MinAppBuild, proto.MinClientProtocol)
 	if err == nil || h.recoveryRequest(r) {
 		return true
 	}
@@ -48,7 +48,7 @@ func (h *Hub) recoveryRequest(r *http.Request) bool {
 	case "POST /api/v1/auth/tokens",
 		"GET /api/v1/app/android/latest", "GET /api/v1/app/android/apk",
 		"GET /api/v1/hub/recovery", "POST /api/v1/hub/recovery/bundles/{id}/inspect", "POST /api/v1/hub/recovery/bundles/{id}/verify",
-		"GET /api/v1/hub/update", "GET /api/v1/hub/update/history", "GET /api/v1/hub/update/backups",
+		"GET /api/v1/hub/update", "GET /api/v1/hub/update/history", "GET /api/v1/hub/update/backup-scope", "GET /api/v1/hub/update/backups",
 		"GET /api/v1/hub/update/backups/{id}/entries", "POST /api/v1/hub/update/backups/{id}/apply":
 		return true
 	}

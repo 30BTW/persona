@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
@@ -25,6 +26,9 @@ func declaredClient(r *http.Request) requestClient {
 	var query url.Values
 	if r.URL.Path == "/api/v1/ws" {
 		query = r.URL.Query()
+		if compat.Header(r.Header, "X-Persona-Client") == "" && strings.EqualFold(query.Get("platform"), "web") {
+			client.Platform = "web"
+		}
 	}
 	number := func(header, param string) int {
 		value, err := strconv.Atoi(cmp.Or(r.Header.Get(header), query.Get(param)))

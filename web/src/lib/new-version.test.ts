@@ -310,7 +310,47 @@ describe("holding the reload", () => {
 
 describe("old-tab app_too_old draft protection", () => {
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+    document.head.innerHTML = "";
     document.body.innerHTML = "";
+  });
+
+  function rejectedPage(entry: string) {
+    document.head.innerHTML = `<script type="module" src="./assets/${entry}"></script>`;
+    const reload = vi.fn();
+    const notify = vi.fn();
+    const guard = appTooOldCoordinator({
+      calm: () => ({ hidden: true, draft: false, overlay: false, quietMs: 0 }),
+      draftSaved: () => false,
+      reload, notify,
+    });
+    guard.trigger();
+    return { ...guard, reload, notify };
+  }
+
+  it("limits automatic recovery across pages of the same build and leaves manual reload available", () => {
+    vi.useFakeTimers();
+    expect(rejectedPage("index-A.js").reload).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(QUIET_MS + 1);
+    const repeated = rejectedPage("index-A.js");
+    expect(repeated.notify).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(6 * 60_000);
+    repeated.tick();
+    repeated.trigger();
+    expect(repeated.reload).not.toHaveBeenCalled();
+    repeated.notify.mock.calls[0][0]();
+    expect(repeated.reload).toHaveBeenCalledOnce();
+    expect(rejectedPage("index-A.js").reload).toHaveBeenCalledOnce();
+    expect(rejectedPage("index-B.js").reload).toHaveBeenCalledOnce();
+  });
+
+  it("offers a manual reload when the tab cannot persist a reload marker", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage blocked"); });
+    const page = rejectedPage("index-A.js");
+    expect(page.reload).not.toHaveBeenCalled();
+    expect(page.notify).toHaveBeenCalledOnce();
   });
 
   function fakeStorage(entries: Record<string, string>) {

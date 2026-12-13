@@ -4506,6 +4506,10 @@ When the build changed, the page reloads by itself if nothing would be lost: no 
 
 As soon as it finds a new build, the page asks the service worker to fetch and cache the new shell and its first-screen assets. An automatic reload waits up to 20 seconds for this preparation. The **Reload** button skips that wait. Before navigating, either path gives the browser up to 3 seconds to check for a newer service worker.
 
+When the Hub rejects a tab with `app_too_old`, the same quiet-page rules apply. The tab records the running entry
+script's last automatic recovery in session storage before clearing the cached shell. If the same build tries again
+within five minutes, or storage is unavailable, it leaves the existing **Reload** action to the user instead (#30851).
+
 ## Project source in Settings (#6570)
 
 Settings > General ends with **About Persona**, an ordinary **Source code** row linking to
