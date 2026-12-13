@@ -1749,12 +1749,17 @@ items:
         status: gap
         note: "Tracked in #26575."
       harmony:
-        status: gap
-        note: "Tracked in #26576."
+        status: experiment
+        note: "Shared model names, picked and answering models, switch and fallback attribution, effort, context usage and session details (#26576)."
     exit_bar: Every client passes the shared model-names fixture, names the picked model on its composer, labels each reply with the model that answered (loud when it differs from the pick), and draws a switch as a marker on the next reply.
     evidence:
       issues: [26534, 26575, 26576]
       paths:
+        - harmony/entry/src/main/ets/core/ModelDisplay.ts
+        - harmony/entry/src/main/ets/core/ReplyModels.ts
+        - harmony/entry/src/main/ets/components/ReplyModelLabel.ets
+        - harmony/entry/src/main/ets/components/AssistantModelSheet.ets
+        - harmony/tests/reply-model.test.mjs
         - spec/fixtures/model-names/names.json
         - server/internal/modelname/modelname.go
         - server/internal/transcript/user_text.go

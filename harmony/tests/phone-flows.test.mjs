@@ -223,9 +223,9 @@ test('the initial missing folder falls back once on its own machine and can neve
 test('model aliases keep the host title while raw GPT model IDs preserve GPT- prefix', () => {
   assert.equal(launchModelName('gpt-5.5-codex','GPT-5.5-Codex'),'GPT-5.5 Codex');
   assert.equal(launchModelName('gpt-5.5-mini','Team review'),'Team review');
-  assert.equal(launchModelName('gateway/glm-5.3','glm-5.3'),'glm-5.3');
+  assert.equal(launchModelName('gateway/glm-5.3','glm-5.3'),'GLM 5.3');
   assert.equal(launchModelName('foo/gpt-5.6-fast',''),'GPT-5.6 Fast');
-  assert.equal(launchModelName('gpt--mini',''),'gpt--mini');
+  assert.equal(launchModelName('gpt--mini',''),'GPT Mini');
   assert.equal(builtinLauncherTitle('claude'),'Claude Code');
   assert.equal(builtinLauncherTitle('codex'),'Codex');
   assert.equal(builtinLauncherTitle('claude-desktop'),'Claude Desktop');
@@ -258,13 +258,13 @@ test('model detail follows the configured launcher, explicit preset or typed mod
   ]};
   await choices.loadModels(makeOwner(async()=>catalog),'mac','claude');
   const view=(id,setting,launcher={},explicit=false)=>choices.modelPresentation(id,setting,launcher,explicit,word);
-  assert.deepEqual([view('','group/model').title,view('','group/model').detail],['phone_start_default_model','Model Settings: group/model']);
+  assert.deepEqual([view('','group/model').title,view('','group/model').detail],['phone_start_default_model','Model Settings: Model']);
   assert.deepEqual([view('chosen','group/model').title,view('chosen','group/model').detail],['Quality','chosen → remote-model']);
   assert.equal(view('local-default','group/model').detail,'local-default → launcher-model-5');
   assert.equal(view('remembered','group/model').detail,'phone_start_typed_model');
   assert.match(view('gpt-5.5','group/model').detail,/Typed model ID: gpt-5.5/);
-  assert.equal(view('','').detail,'launcher-model-5');
-  assert.equal(view('','group/model',{name:'omp',source:'path',agent:'omp'},true).detail,'launcher-model-5');
+  assert.equal(view('','').detail,'Launcher Model 5');
+  assert.equal(view('','group/model',{name:'omp',source:'path',agent:'omp'},true).detail,'Launcher Model 5');
   const offline=new AgentLaunchChoices();assert.equal(offline.modelPresentation('','',{},false,word).detail,'flow_use_default');
   choices.locked='locked by launcher';assert.equal(view('chosen','group/model').detail,'locked by launcher');
 });
@@ -432,8 +432,8 @@ test('New Agent shows the row and picker default from the current machine purpos
   await form.launchChoices.loadModels(makeOwner(async()=>({agent:'claude',models:[{id:'host',name:'Host choice',is_default:true},
     {id:'preset-id',name:'Preset choice'}]})),'mac','claude');
   assert.equal(form.launchRowTitle('model'),'phone_start_default_model');
-  assert.equal(form.launchRowDetail('model'),'Model Settings: model-chat');
-  assert.equal(form.pickerOptions()[0].detail,'claude · Model Settings: model-chat');
+  assert.equal(form.launchRowDetail('model'),'Model Settings: Model Chat');
+  assert.equal(form.pickerOptions()[0].detail,'claude · Model Settings: Model Chat');
   assert.equal(form.agentModelId,'');
   form.launcher='codex';assert.equal(form.launchRowDetail('model'),'Host choice');
   form.agentPreset='explicit';form.agentModelId='preset-id';assert.equal(form.launchRowTitle('model'),'Preset choice');
@@ -540,7 +540,7 @@ test('the New Agent footer follows an available model purpose and still loads la
     assert.deepEqual(calls.slice(0,2),[launcherPath,purposePath]); assert.ok(calls[2].includes('/launchers/'+launcher+'/models?'));
     assert.equal(form.defaultLauncherName,launcher); assert.equal(form.machineDefaultLabel,label);
     assert.equal(form.launchListReady,true); assert.equal(form.agentModelHelp(),hint);
-    assert.equal(form.launchRowDetail('model'),purpose ? 'Model Settings: picked' : 'flow_use_default');
+    assert.equal(form.launchRowDetail('model'),purpose ? 'Model Settings: Picked' : 'flow_use_default');
     form.launcherData=[{name:launcher,source:'paseo',agent:'grok'}];
     assert.equal(form.agentModelHelp(),hint.replace(' /model',''));
   }

@@ -1,3 +1,4 @@
+import { contextMeter } from '../core/ModelDisplay';
 import type { ContextUsageTier, UnifiedContextUsage } from '../core/ContextUsage';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
@@ -128,7 +129,7 @@ export struct ContextUsagePill {
           .color(tierColor(this.usage.tier))
           .backgroundColor(Colors.control)
           .accessibilityLevel('no')
-        Text(String(this.usage.usedPercent) + '%')
+        Text(contextMeter(this.usage.tokens, this.usage.window, tr))
           .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))

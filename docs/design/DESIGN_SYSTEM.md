@@ -960,6 +960,10 @@ real name stays a tap away for the people who need it (#26534, `docs/assistant/m
   the label (over it with no room): **Model**, then **Answered by** with the name and, in `font-mono text-submeta`, the
   id exactly as reported with a copy button; **You picked** with name and id where known; and an explanation when the
   reply shows a warning. A press elsewhere, Escape (focus back on the label) or a scroll closes it.
+- **HarmonyOS** ([#26576](https://github.com/nwverse/persona/issues/26576)) keeps the label above the native action bar.
+  The cost pill shows the amount. Tap the label to open a sheet with both names and copy the exact IDs. The composer
+  keeps the choice for the next message even when the last reply used a different model. Session Info stacks long IDs
+  under their labels on a phone and in the foldable inspector.
 - **In the cost card**: the card's model row names the model that wrote the reply (the `sparkles` mark, 12 px
   `--ink-2`) and, under it and in line with the name, the id as in the detail (`font-mono text-submeta` `--ink-2`) with
   its copy button (web `views/chat/ModelId.tsx`, shared with the detail).

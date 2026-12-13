@@ -81,7 +81,7 @@ test('the compact picker shortens the label but still announces the current mode
     key => key === 'model' ? 'Model' : key);
   const picker = Object.assign(new Picker(), { modes: {
     modelName: () => 'Sample model', currentEffort: () => 'high', pendingEffort: () => 'medium',
-    pendingSwitch: () => undefined, usesAssistantPicker: () => false,
+    pendingSwitch: () => undefined, usesAssistantPicker: () => false, usesLauncherDefault: () => false,
   } });
   const label = component('ComposerModelLabel');
   const fields = ['pickerLabel', 'effortLabel'].map(name => member(label, 'private ' + name + '('));
@@ -100,7 +100,7 @@ test('the compact picker shortens the label but still announces the current mode
   picker.modes.modelName = () => '';
   assert.equal(display()[0], '');
   picker.modes.usesAssistantPicker = () => true;
-  assert.equal(display()[0], 'Model');
+  assert.equal(display()[0], 'rm_default_row');
 });
 
 test('native style samples preview immediately, reconcile failed saves and reject stale or unoffered choices', async () => {

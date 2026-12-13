@@ -1,3 +1,4 @@
+import type { ReplySource } from '../core/ReplyModels';
 import type { SupervisionActivity } from '../core/SupervisionActivity';
 import type { TurnChangeSet } from '../core/WorkPresentation';
 import type { NextStepProposal, ToolTurnProjection, TranscriptItem } from '../core/Domain';
@@ -404,6 +405,7 @@ export class ChatMessage {
   unread: boolean = false;
   replyUsage: ReplyTokenUsage | null = null;
   engineSwitch?: EngineSwitchContext;
+  replySource?: ReplySource;
   replyModel: string = '';
   replySeq: number = 0;
   raw: string = '{}';
@@ -459,6 +461,7 @@ export class ChatMessage {
     copy.unread = this.unread;
     copy.replyUsage = this.replyUsage;
     copy.engineSwitch = this.engineSwitch;
+    copy.replySource = this.replySource;
     copy.replyModel = this.replyModel;
     copy.replySeq = this.replySeq;
     copy.raw = this.raw;

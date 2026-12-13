@@ -1,4 +1,6 @@
 /** Pure client behavior shared by the Harmony models. This module has no platform calls. */
+import { isModelSwitch, ReplyModelHistory, sameReplySource } from './ReplyModels.ts';
+import type { ReplySource } from './ReplyModels';
 import { collaborationHandle, standaloneCollaborationStep } from './CollaborationTranscript.ts';
 import { supervisionInput, supervisionRun } from './SupervisionActivity.ts';
 import type { SupervisionActivity } from './SupervisionActivity.ts';
@@ -174,6 +176,7 @@ export interface TranscriptFold extends JsonObject {
 }
 
 export interface TranscriptItem extends JsonObject {
+  readonly model_switch?: string;
   readonly id: string;
   readonly seq: number;
   readonly kind: string;
@@ -888,7 +891,7 @@ export function transcriptExchanges(items: readonly TranscriptItem[]): Transcrip
     }
     const input = inputBlock(item), entry = entryId(item.id);
     const newInput = input && entry !== previousInput && !steers.has(entry);
-    if (group.length && (ended || newInput || item.wake === true || item.kind === 'recap')) {
+    if (group.length && (ended || isModelSwitch(item) || newInput || item.wake === true || item.kind === 'recap')) {
       group = [];
       // A queued addition starts a display segment. Its duration can still name the original prompt.
       if (newInput && item.queued === true && !ended && item.supervision_user !== true) exchange.tail = group;
@@ -899,7 +902,7 @@ export function transcriptExchanges(items: readonly TranscriptItem[]): Transcrip
     entries.set(entry, exchange);
     if (call && item.kind === 'tool_use') calls.set(call, group);
     previousInput = input ? entry : '';
-    ended = item.kind === 'recap' || item.kind === 'turn_duration';
+    ended = isModelSwitch(item) || item.kind === 'recap' || item.kind === 'turn_duration';
   }
   return groups;
 }
@@ -1261,10 +1264,13 @@ interface ProjectedExchange {
 /** Owned by one visible transcript. Only completed exchanges from the last projection survive. */
 export interface TranscriptProjectionMemory {
   exchanges: Map<string, ProjectedExchange>;
+  replySources?: Map<string, ReplySource>;
 }
 
 /** Put each public update at its original position and keep receipts, images and reports attached to their call. */
-export function projectTranscriptRows(input: readonly TranscriptItem[], live: boolean, liveTools: readonly LiveToolCall[] = [], agent: string = '', actionLabel?: (action: string) => string, turnBeforePage?: () => number, memory?: TranscriptProjectionMemory, collaborationRoles: boolean = false): TranscriptDisplayRow[] {
+export function projectTranscriptRows(input: readonly TranscriptItem[], live: boolean, liveTools: readonly LiveToolCall[] = [], agent: string = '', actionLabel?: (action: string) => string, turnBeforePage?: () => number, memory?: TranscriptProjectionMemory, collaborationRoles: boolean = false,
+  replySources?: Map<string, ReplySource>): TranscriptDisplayRow[] {
+  const history = replySources ? new ReplyModelHistory() : undefined;
   const rows: TranscriptDisplayRow[] = [];
   const previous = memory?.exchanges;
   if (memory) memory.exchanges = new Map<string, ProjectedExchange>();
@@ -1272,12 +1278,18 @@ export function projectTranscriptRows(input: readonly TranscriptItem[], live: bo
   groups.forEach((items, index) => {
     const start = rows.length;
     const first = items[0], latestExchange = index === groups.length - 1;
+    // Only an explicit, typed system notice is structural. Legacy /model input remains rewindable.
+    if (isModelSwitch(first)) {
+      history?.switchTo(first.model_switch || '');
+      return;
+    }
     const cached = !latestExchange ? previous?.get(first.id) : undefined;
     if (cached && cached.agent === agent && cached.collaborationRoles === collaborationRoles &&
       cached.atPageStart === (index === 0) && cached.items.length === items.length &&
       items.every((item, i) => item === cached.items[i])) {
       for (const row of cached.rows) rows.push(row);
       memory!.exchanges.set(first.id, cached);
+      history?.capture(items, rows, start, false, agent);
       return;
     }
     const running = live && latestExchange && first.kind !== 'recap' && !items.some(item => item.kind === 'turn_duration');
@@ -1436,12 +1448,22 @@ export function projectTranscriptRows(input: readonly TranscriptItem[], live: bo
       const position = reply ? rows.indexOf(reply, start) : rows.length;
       rows.splice(position, 0, {kind:'work', id:work.workKey, work:{...work,latestExchange,inspectionSteps:[]}});
     }
+    history?.capture(items, rows, start, running, agent);
     // A wrap-up depends on the following prompt and the localized action label.
     // The live tail also depends on provider hints and the earlier-page clock.
     if (memory && !latestExchange && !wrap) {
       memory.exchanges.set(first.id, { agent, collaborationRoles, items, atPageStart: index === 0, rows: rows.slice(start) });
     }
   });
+  if (history && replySources) {
+    history.finish();
+    // Preserve message identity across live updates while allowing older pages to supply a switch.
+    history.sources.forEach((source: ReplySource, id: string) => {
+      const old = memory?.replySources?.get(id);
+      replySources.set(id, old && sameReplySource(old, source) ? old : source);
+    });
+    if (memory) memory.replySources = replySources;
+  }
   return rows;
 }
 

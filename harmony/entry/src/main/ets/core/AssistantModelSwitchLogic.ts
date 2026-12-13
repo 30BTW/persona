@@ -19,6 +19,7 @@ export interface AssistantPickState {
 }
 
 export interface AssistantSessionSnapshot {
+  requestedModel?: string;
   launcher: string;
   model: string;
   effort: string;
@@ -59,6 +60,7 @@ export interface AssistantModelOption {
   description: string;
   resolved: string;
   isDefault: boolean;
+  launcherDefault?: boolean;
   disabled: boolean;
   unavailableUntil: string;
   efforts: string[];
@@ -297,10 +299,14 @@ export function effectiveAssistantSetup(
     return {
       launcher: session.pick.launcher.trim(),
       model: session.pick.model.trim(),
-      effort: session.pick.effort.trim() || session.effort.trim(),
+      effort: session.pick.effort.trim(),
       source: 'pick',
       picked: true
     };
+  }
+  if (session && session.requestedModel !== undefined) {
+    return { launcher: sessionActualLauncher(session) || 'claude', model: session.requestedModel, effort: session.effort,
+      source: 'running', picked: false };
   }
   if (session && rule !== 'own') {
     const def = rule === 'supervise'
@@ -366,18 +372,21 @@ export function selectionAliases(models: readonly AssistantModelOption[]): Recor
 export function selectedModelForLauncher(
   setup: AssistantEffectiveSetup,
   launcherName: string,
-  aliases: Record<string, string>,
-  configuredModel: string = ''
+  aliases: Record<string, string>
 ): string | undefined {
   if (setup.launcher !== launcherName) return undefined;
   const model = setup.model.trim();
-  if (!model) return configuredModel.trim();
+  if (!model) return '';
   const mapped = aliases[model.toLowerCase()];
   return mapped !== undefined ? mapped : model;
 }
 
 export function visibleLauncherModels(models: readonly AssistantModelOption[], locked: boolean): AssistantModelOption[] {
-  return models.filter((item: AssistantModelOption) => !item.disabled && (!locked || item.isDefault));
+  const enabled = models.filter((item: AssistantModelOption) => !item.disabled);
+  if (!locked) return enabled;
+  const placeholder = enabled.find((item: AssistantModelOption) => item.isDefault);
+  if (placeholder) return [placeholder];
+  return enabled.filter((item: AssistantModelOption) => item.launcherDefault === true);
 }
 
 export function configuredFallback(

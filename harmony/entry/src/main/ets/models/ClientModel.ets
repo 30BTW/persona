@@ -170,6 +170,7 @@ import { ConversationPlanReplay } from '../core/ConversationPlan';
 import type { ConversationPlan } from '../core/ConversationPlan';
 import { isAgentInput, recordedDuration } from '../core/AgentEvents';
 import { collaborationCall } from '../core/CollaborationTranscript';
+import type { ReplySource } from '../core/ReplyModels';
 import { scopeKey, sessionCapabilities, projectToolTurn, TranscriptReducer, projectTranscriptRows, transcriptRecord, displayQuestionReply } from '../core/Domain';
 import type { TranscriptProjectionMemory, TranscriptDisplayRow, SessionCapabilityInput, EffectiveSessionCapabilities, TranscriptItem, TranscriptSnapshot, JsonObject, ToolTurnProjection, WorkInspectionStep } from '../core/Domain';
 import { extractPublishedModules, isRecordingModuleAllowed, parseStoredHubModules, serializeStoredHubModules } from '../core/XiaoYiActions';
@@ -5842,10 +5843,11 @@ export class ClientModel {
       this.projectedMessages = new WeakMap<TranscriptDisplayRow, ChatMessage>();
     }
     const mapped = historical ? undefined : this.projectedMessages;
+    const replySources = new Map<string, ReplySource>();
     const messages = projectTranscriptRows(visibleInputItems, !historical && (running || !!this.transcript?.liveActive), historical ? undefined : this.transcript?.liveTools, agent,
       (action: string): string => tr('next_step_' + action),
       (): number => !historical && this.connected ? this.transcript?.turnStartedBefore(visibleInputItems[0]?.seq ?? 0) ?? 0 : 0,
-      historical ? undefined : this.exchangeProjection, collaborationRoles).map((row, index, rows): ChatMessage => {
+      historical ? undefined : this.exchangeProjection, collaborationRoles, replySources).map((row, index, rows): ChatMessage => {
       // Image grouping mutates the anchor, and expanding clipped inputs can supply
       // attachments without a wire item change. Rebuild those rows even in old turns.
       let reusable = row.kind !== 'image';
@@ -5855,10 +5857,12 @@ export class ClientModel {
           before !== 'image' && before !== 'input' && after !== 'image' && after !== 'input';
       }
       const cached = reusable ? mapped?.get(row) : undefined;
-      if (cached) return cached;
+      const source = replySources.get(row.id);
+      if (cached && cached.replySource === source) return cached;
       if (row.kind === 'work') {
         const summary = new ChatMessage(row.id, 'work');
         summary.historical = historical;
+        summary.replySource = source;
         summary.work = row.work; summary.turnChanges = turnChangesFromWork(row.work, cwd); summary.ownerTarget = target;
         summary.at = row.work.userMessages.length ? this.itemTime(row.work.userMessages[0]) : 0;
         summary.running = row.work.running; summary.toolCount = row.work.toolCount; summary.thoughtCount = row.work.thoughtCount;
@@ -5985,6 +5989,7 @@ export class ClientModel {
           message.filePaths = extractAssistantReplyFiles(message.text);
         }
         message.textLang = typeof item.text_lang === 'string' ? item.text_lang.trim() : '';
+        message.replySource = source;
         message.replyModel = typeof item['model'] === 'string' ? (item['model'] as string).trim() : '';
         message.replySeq = typeof item.seq === 'number' ? item.seq : 0;
         const milliseconds = transcriptRecord(row.duration?.turn_duration)?.duration_ms;

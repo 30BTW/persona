@@ -1,3 +1,4 @@
+import { modelDisplayName } from './ModelDisplay.ts';
 // Pure logic for Agent Engine Switch (`pending_switch`, `apply_switch`, `engine_history`),
 // `<persona-context kind="engine-switch" ...>` divider parsing, read-only stretch slicing,
 // and `ModelChangeDivider` exchange boundary analysis. Strict ArkTS compatible.
@@ -330,25 +331,7 @@ export function bareModel(raw: string): string {
 }
 
 export function replyModelName(raw: string): string {
-  const id = (raw || '').trim();
-  if (!id || id === '<synthetic>') return '';
-  const base = bareModel(id);
-  const claude = /^claude-([a-z]+)((?:-\d{1,2})*)(?:\[1m\])?$/i.exec(base);
-  if (claude) {
-    const family = claude[1].charAt(0).toUpperCase() + claude[1].slice(1).toLowerCase();
-    const version = claude[2].split('-').filter((p: string) => !!p).join('.');
-    const suffix = /\[1m\]$/i.test(base) ? ' (1M)' : '';
-    return [family, version].filter((p: string) => !!p).join(' ') + suffix;
-  }
-  if (/^gpt-/i.test(base)) {
-    return 'GPT-' + base.slice(4);
-  }
-  const gemini = /^gemini-([0-9.]+)-([a-z0-9-]+)/i.exec(base);
-  if (gemini) {
-    const variant = gemini[2].split('-').map((p: string) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
-    return 'Gemini ' + gemini[1] + ' ' + variant;
-  }
-  return base;
+  return modelDisplayName(raw);
 }
 
 export function normalizeReplyModel(raw: string): string {

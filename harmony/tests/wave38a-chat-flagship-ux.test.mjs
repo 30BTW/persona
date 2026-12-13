@@ -1033,7 +1033,9 @@ test('11. Bug 5: Exchange-level ReplyUsage aggregation, firstRound array check, 
     diagnostics.bareDiagnosticModelId('eu.anthropic.claude-opus-4-5-20251101@20251101'),
     'claude-opus-4-5'
   );
-  assert.equal(diagnostics.replyCostModelDisplayName('claude-sonnet-4-5[1m]'), 'Sonnet 4.5 (1M)');
+  assert.equal(diagnostics.replyCostModelDisplayName('claude-sonnet-4-5[1m]'), 'Sonnet 4.5');
+  const {modelContextSize} = await import('../entry/src/main/ets/core/ModelDisplay.ts');
+  assert.equal(modelContextSize('claude-sonnet-4-5[1m]'), '1M');
 
   const catalog = diagnostics.parseCatalogPricesResponse({
     models: [
@@ -1044,7 +1046,7 @@ test('11. Bug 5: Exchange-level ReplyUsage aggregation, firstRound array check, 
   const multiVm = diagnostics.buildReplyCostViewModel(firstAgg, { isPersonaReply: true, catalogPrices: catalog });
   assert.ok(multiVm.totalCostLabel && multiVm.totalCostLabel.startsWith('$'));
   assert.equal(multiVm.modelCosts.length, 2);
-  assert.ok(multiVm.modelCosts.some((m) => m.displayName === 'Sonnet 4.5 (1M)'));
+  assert.ok(multiVm.modelCosts.some((m) => m.displayName === 'Sonnet 4.5'));
   assert.ok(multiVm.modelCosts.some((m) => m.displayName === 'Haiku 4.5'));
 });
 

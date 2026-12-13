@@ -1,3 +1,4 @@
+import { catalogModelName, modelDisplayName, modelRowDescription, explicitEffort } from '../core/ModelDisplay';
 import { LengthMetrics } from '@kit.ArkUI';
 import type { ClientModel } from '../models/ClientModel';
 import { ResourceRow } from '../models/Wire';
@@ -45,7 +46,8 @@ export struct AssistantModelSheet {
 
   private headerSubtitle(): string {
     const setup = this.controller.effectiveSetup;
-    const parts = [setup.launcher, setup.model || tr('default'), setup.effort].filter((v: string) => !!v);
+    const parts = [setup.launcher, modelDisplayName(setup.model) || tr('rm_default_row'),
+      explicitEffort(setup.effort) ? this.effortName(setup.effort) : ''].filter((v: string) => !!v);
     const value = parts.join(' · ');
     if (setup.source === 'pick') return tr('assistant_model_header_picked').replace('{value}', value);
     if (setup.source === 'default') return tr('assistant_model_header_default').replace('{value}', value);
@@ -79,6 +81,22 @@ export struct AssistantModelSheet {
     return !opt || this.controller.launcherEligibleForRule(opt);
   }
 
+  private effortName(key: string): string {
+    if (!explicitEffort(key)) return tr('rm_effort_default');
+    return ['low','medium','high','xhigh','max'].includes(key) ? tr(key) : key;
+  }
+
+  private rowTitle(entry: AssistantModelOption): string {
+    return entry.isDefault ? tr('rm_default_row') : catalogModelName(entry.id, entry.name);
+  }
+
+  private rowDescription(entry: AssistantModelOption): string {
+    if (entry.isDefault && entry.resolved) {
+      return tr('rm_default_row_runs').replace('{model}', () => modelDisplayName(entry.resolved));
+    }
+    return modelRowDescription(entry.description, entry.id, entry.efforts, tr);
+  }
+
   private handleModelPick(launcherName: string, modelId: string): void {
     if (!this.controller.sameConversation(this.model, this.conversationRow) ||
       !this.controller.canPickFromCatalog() || this.controller.saving) return;
@@ -88,10 +106,17 @@ export struct AssistantModelSheet {
       return;
     }
     Haptics.selection();
+    const previous = this.controller.currentEffortForSheet();
+    const lost = previous && !this.controller.carriedEffort(modelId, this.conversationRow);
+    const target = modelDisplayName(modelId) || tr('rm_default_row');
     void this.controller.chooseModelOrStageSwitch(this.model, this.conversationRow, launcherName, modelId)
       .then((saved: boolean) => {
+        if (lost && (saved || this.controller.pendingSwitchTargetLauncher === launcherName)) {
+          toastCenter.show(tr('rm_effort_not_kept').replace('{model}', () => target)
+            .replace('{effort}', () => this.effortName(previous)));
+        }
         if (saved && this.controller.notice) {
-          toastCenter.success(tr(this.controller.notice));
+          if (!lost) toastCenter.success(tr(this.controller.notice));
           this.onClose();
         }
       });
@@ -328,6 +353,11 @@ export struct AssistantModelSheet {
               .borderRadius(Tokens.radiusCard)
             }
 
+            if (this.model.eligibleLaunchComputers().length > 1 || this.controller.launchers.length > 1) {
+              Text(tr('rm_advanced_routing')).fontSize(Tokens.caption)
+                .minFontScale(Tokens.typeMinScaleFor(Tokens.caption)).maxFontScale(Tokens.interfaceScaleFor(Tokens.caption))
+                .fontColor(Colors.secondary).width('100%').id('assistant.model.advanced')
+            }
             if (this.model.eligibleLaunchComputers().length > 1) {
               Column({ space: Tokens.spaceXs }) {
                 Text(tr('launch_computer_target_label'))
@@ -448,20 +478,21 @@ export struct AssistantModelSheet {
                   Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                     Row({ space: Tokens.gap }) {
                       Column({ space: 2 }) {
-                        Text(entry.name || entry.id)
+                        Text(this.rowTitle(entry))
                           .fontSize(Tokens.typeSize('bodyUi', nativeEnvironment.isCompactSlab))
                           .minFontScale(Tokens.typeMinScale('bodyUi'))
                           .maxFontScale(Tokens.typeMaxScale('bodyUi'))
                           .fontWeight(FontWeight.Medium)
                           .fontColor(Colors.ink)
-                        if (entry.description || entry.resolved) {
-                          Text(entry.description || entry.resolved)
-                            .fontSize(Tokens.typeSize('label', nativeEnvironment.isCompactSlab))
-                            .minFontScale(Tokens.typeMinScale('label'))
-                            .maxFontScale(Tokens.typeMaxScale('label'))
-                            .fontColor(Colors.secondary)
-                            .maxLines(2)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(this.rowDescription(entry))
+                          .fontSize(Tokens.typeSize('label', nativeEnvironment.isCompactSlab))
+                          .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+                          .fontColor(Colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                        if (!entry.isDefault || entry.resolved) {
+                          Text(entry.isDefault ? entry.resolved : entry.id).fontFamily('monospace')
+                            .fontSize(Tokens.caption).minFontScale(Tokens.typeMinScaleFor(Tokens.caption))
+                            .maxFontScale(Tokens.interfaceScaleFor(Tokens.caption))
+                            .fontColor(Colors.secondary).wordBreak(WordBreak.BREAK_ALL)
                         }
                       }
                       .alignItems(HorizontalAlign.Start)
@@ -483,12 +514,12 @@ export struct AssistantModelSheet {
                   .width('100%')
                   .onClick(() => this.handleModelPick(this.controller.inspectedLauncher, entry.isDefault ? '' : entry.id))
                   .id('assistant.model.item.' + entry.id)
-                }, (entry: AssistantModelOption) => this.controller.inspectedLauncher + ':' + entry.id + ':' + entry.name + ':' + entry.description + ':' + entry.resolved + ':' + (this.controller.selectedModelIdFor(this.controller.inspectedLauncher) === (entry.isDefault ? '' : entry.id) ? '1' : '0') + ':' + (this.controller.unavailableModelMap[entry.id] ? 'u' : 'a'))
+                }, (entry: AssistantModelOption) => this.controller.inspectedLauncher + ':' + entry.id + ':' + entry.name + ':' + entry.efforts.join(',') + ':' + entry.description + ':' + entry.resolved + ':' + (this.controller.selectedModelIdFor(this.controller.inspectedLauncher) === (entry.isDefault ? '' : entry.id) ? '1' : '0') + ':' + (this.controller.unavailableModelMap[entry.id] ? 'u' : 'a'))
 
                 if (this.activeLauncherOption() && configuredFallback(this.activeLauncherOption()!, this.controller.visibleModels, this.controller.modelsLocked)) {
                   Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                     Row({ space: Tokens.gap }) {
-                      Text(configuredFallback(this.activeLauncherOption()!, this.controller.visibleModels, this.controller.modelsLocked)!.id)
+                      Text(modelDisplayName(configuredFallback(this.activeLauncherOption()!, this.controller.visibleModels, this.controller.modelsLocked)!.id))
                         .fontSize(Tokens.typeSize('bodyUi', nativeEnvironment.isCompactSlab))
                         .minFontScale(Tokens.typeMinScale('bodyUi'))
                         .maxFontScale(Tokens.typeMaxScale('bodyUi'))
@@ -515,7 +546,7 @@ export struct AssistantModelSheet {
                   .id('assistant.model.fallback')
                 }
 
-                if (this.controller.activeEffortsForSheet().length > 0) {
+                if (this.controller.effortChoices().length > 0) {
                   Column({ space: Tokens.spaceXs }) {
                     Text(tr('effort'))
                       .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
@@ -529,8 +560,8 @@ export struct AssistantModelSheet {
                       alignContent: FlexAlign.Center,
                       space: { main: LengthMetrics.vp(Tokens.gap), cross: LengthMetrics.vp(Tokens.gap) }
                     }) {
-                      ForEach(this.controller.activeEffortsForSheet(), (level: string) => {
-                        Button(level, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+                      ForEach(this.controller.effortChoices(), (level: string) => {
+                        Button(this.effortName(level), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                           .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
                           .minFontScale(Tokens.typeMinScale('caption'))
                           .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -542,7 +573,7 @@ export struct AssistantModelSheet {
                           .constraintSize({ minHeight: Tokens.touch })
                           .enabled(!this.controller.saving && this.activeLauncherEligible() && this.controller.canSwitchEffortOnRow(this.conversationRow))
                           .onClick(() => this.handleEffortPick(level))
-                          .id('assistant.model.effort.' + level)
+                          .id('assistant.model.effort.' + (level || 'default'))
                       }, (level: string) => level + ':' + (this.controller.currentEffortForSheet() === level ? '1' : '0'))
                     }
                     .width('100%')

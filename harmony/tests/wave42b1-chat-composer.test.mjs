@@ -167,10 +167,10 @@ test('#25896 Markdown parses entity links and resolves bare cached to-do titles 
 // 3. #25815, #25881, #25856 — Requested model precedence & Assistant picker
 // ============================================================================
 
-test('#25815 sessionDisplayModel respects model > requested_model (including "") > optimistic > undefined', () => {
+test('#26576 sessionDisplayModel respects requested_model (including "") > legacy echo > optimistic > undefined', () => {
   assert.equal(
     composerIdentityMod.sessionDisplayModel({ model: 'claude-sonnet-4-9', requested_model: 'relay/ark/kuka-t' }, 'opus'),
-    'claude-sonnet-4-9'
+    'relay/ark/kuka-t'
   );
   assert.equal(
     composerIdentityMod.sessionDisplayModel({ requested_model: 'relay/ark/kuka-t' }, 'opus'),

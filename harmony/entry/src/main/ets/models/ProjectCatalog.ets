@@ -1,3 +1,4 @@
+import { modelDisplayName } from '../core/ModelDisplay';
 import type { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
 import { SessionSpaceTab } from './SessionSpace';
@@ -81,7 +82,8 @@ export class ProjectAgent {
     this.runtime = runtime === 'claude' ? 'Claude' : runtime === 'codex' ? 'Codex' : runtime;
     this.sourceKind = Wire.text(data,'source_kind');
     this.markRuntime = this.sourceKind === 'codex_app_server' || this.sourceKind === 'codex_history' ? 'codex' : runtime.toLowerCase() || 'claude';
-    this.model = Wire.text(data,'model');
+    const picked = Wire.text(data, 'requested_model', Wire.text(data, 'model'));
+    this.model = modelDisplayName(picked);
     this.preview = (Wire.text(data,'last_text') || row.detail).trim();
     this.tab = Wire.text(data,'slot_name') || Wire.text(data,'space_name');
     this.spaceName = Wire.text(data,'space_name');
@@ -97,7 +99,7 @@ export class ProjectAgent {
       this.tabKey = JSON.stringify([row.group, row.manager, row.machine, Wire.text(data,'space_kind'), space, slot]);
       this.tabTitle = (Wire.text(data,'slot_name') || typeof data['slot_index'] === 'number') ? this.pane.label : slot;
     }
-    this.searchText = [row.title,this.model,this.runtime,this.tab,this.tabTitle,row.path].join(' ');
+    this.searchText = [row.title,this.model,picked,this.runtime,this.tab,this.tabTitle,row.path].join(' ');
   }
 
   get search(): string {

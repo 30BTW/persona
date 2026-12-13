@@ -1,3 +1,4 @@
+import { catalogModelName, explicitEffort } from '../core/ModelDisplay';
 import { ClientModel } from '../models/ClientModel';
 import { SessionComposerModes, validComposerModelID } from '../models/SessionComposerModes';
 import { SessionLauncher, Wire } from '../models/Wire';
@@ -82,7 +83,8 @@ export struct SessionComposerModeChip {
   }
 
   private modelLabel(): string {
-    return this.modes.modelName(this.model) || (this.modes.usesAssistantPicker(this.model) ? tr('model') : '');
+    return this.modes.modelName(this.model) ||
+      (this.modes.usesAssistantPicker(this.model) || this.modes.usesLauncherDefault(this.model) ? tr('rm_default_row') : '');
   }
 
   private description(): string {
@@ -92,7 +94,7 @@ export struct SessionComposerModeChip {
     }
     return [
       this.compact ? tr('model') : '',
-      this.modes.modelName(this.model),
+      this.modelLabel(),
       this.level(this.modes.currentEffort(this.model)),
       this.modes.pendingEffort(this.model) ? tr('pending') + ' ' + this.level(this.modes.pendingEffort(this.model)) : ''
     ].filter((v: string) => !!v).join(' ');
@@ -115,7 +117,13 @@ export struct SessionComposerModeChip {
   private change(field: string, value: string): void {
     const key = this.owner;
     if (!key || key !== this.stamp()) return;
+    const lost = field === 'model' ? this.modes.unsupportedEffort(this.model, value) : '';
     void this.modes.change(this.model, field, value, () => this.eligible() && key === this.stamp()).then((saved: boolean) => {
+      if (saved && lost && key === this.stamp()) {
+        const name = value === 'default' ? tr('rm_default_row') : catalogModelName(value, '');
+        this.getUIContext().getPromptAction().showToast({ message: tr('rm_effort_not_kept')
+          .replace('{model}', () => name).replace('{effort}', () => this.level(lost)) });
+      }
       if (saved && key === this.stamp() && field === 'custom_model') {
         this.custom = false;
         this.typed = '';
@@ -189,7 +197,8 @@ export struct SessionComposerModeChip {
         .id('chat.mode.other').onClick(() => { if (this.owner === this.stamp()) { this.typed = ''; this.custom = true; this.onMenu(true); } })
       if (this.modes.catalog.length) MenuItemGroup({ header: tr('model') }) {
         ForEach(this.modes.catalog, (m: Record<string, Object>) => {
-          MenuItem({ content: Wire.text(m, 'name') || Wire.text(m, 'id') }).selectIcon(true).selected(this.modes.chosenModel(this.model) === Wire.text(m, 'id'))
+          MenuItem({ content: Wire.text(m, 'id') === 'default' ? tr('rm_default_row') :
+            catalogModelName(Wire.text(m, 'id'), Wire.text(m, 'name')), labelInfo: Wire.text(m, 'id') === 'default' ? '' : Wire.text(m, 'id') }).selectIcon(true).selected(this.modes.chosenModel(this.model) === Wire.text(m, 'id'))
             .enabled(!this.modes.saving && this.modes.acceptsModel(this.model)).id('chat.mode.model.' + Wire.text(m, 'id')).onClick(() => this.change('model', Wire.text(m, 'id')))
         }, (m: Record<string, Object>) => Wire.text(m, 'id'))
       }
@@ -197,7 +206,7 @@ export struct SessionComposerModeChip {
       if (this.modes.error) MenuItem({ content: tr(this.modes.error) }).enabled(false)
       if (this.modes.efforts(this.model).length) MenuItemGroup({ header: tr('effort') }) {
         ForEach(this.modes.efforts(this.model), (e: string) => {
-          MenuItem({ content: this.level(e) }).selectIcon(true).selected(this.modes.currentEffort(this.model) === e)
+          MenuItem({ content: explicitEffort(e) ? this.level(e) : tr('rm_effort_default') }).selectIcon(true).selected(this.modes.currentEffort(this.model) === explicitEffort(e))
             .enabled(!this.modes.saving).id('chat.mode.effort.' + e).onClick(() => this.change('effort', e))
         }, (e: string) => e)
       }

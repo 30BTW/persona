@@ -1,3 +1,5 @@
+import type { SessionModelFacts } from '../core/ModelDisplay';
+import { sessionModelFacts } from '../core/ModelDisplay';
 import { WorkspacePlacementTabs } from './WorkspacePlacementTabs';
 import { LengthMetrics } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
@@ -492,6 +494,21 @@ export struct FoldInspectorPanel {
     } else {
       Circle().width(8).height(8).fill(Colors.tertiary)
     }
+  }
+
+  @Computed get modelFacts(): SessionModelFacts {
+    return sessionModelFacts(this.sessionData(), {}, tr);
+  }
+
+  @Builder modelInfo(label: string, value: string) {
+    Column({ space: Tokens.spaceXs }) {
+      Text(label).fontSize(Tokens.typeSize('label', this.isCompactPane))
+        .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+        .fontColor(Colors.secondary)
+      Text(value).fontSize(Tokens.typeSize('label', this.isCompactPane)).fontFamily('monospace')
+        .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+        .wordBreak(WordBreak.BREAK_ALL).fontColor(Colors.ink)
+    }.alignItems(HorizontalAlign.Start).width('100%')
   }
 
   @Builder metaRow(label: string, value: string, mono: boolean = false, startEllipsis: boolean = false) {
@@ -1070,7 +1087,11 @@ export struct FoldInspectorPanel {
             }.width('100%').alignItems(VerticalAlign.Center)
             Divider().strokeWidth(Tokens.divider).color(Colors.divider)
             this.metaRow(tr('machine'), this.activeOwner().machineName(this.selectedSession()!.machine) || this.selectedSession()!.machine)
-            this.metaRow(tr('model'), (Wire.text(this.sessionData(), 'model').split('/').pop() || Wire.text(this.sessionData(), 'launcher') || 'Claude'))
+            if (this.modelFacts.picked) this.modelInfo(tr('rm_reply_model_picked'), this.modelFacts.picked)
+            if (this.modelFacts.launcher) this.metaRow(tr('launcher'), this.modelFacts.launcher)
+            if (this.modelFacts.answered) this.modelInfo(tr('rm_reply_model_answered'), this.modelFacts.answered)
+            if (this.modelFacts.effort) this.metaRow(tr('phone_session_effort'), this.modelFacts.effort)
+            if (this.modelFacts.window) this.metaRow(tr('rm_window'), this.modelFacts.window)
             this.metaRow(tr('branch'), Wire.text(this.sessionData(), 'git_branch'), true)
             this.metaRow(tr('phone_session_folder'), Wire.text(this.sessionData(), 'cwd'), true, true)
             if (this.selectedSession()!.kind === 'session' && this.selectedSession()!.machine) {

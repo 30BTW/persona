@@ -1,3 +1,4 @@
+import { modelDisplayName } from './ModelDisplay.ts';
 /**
  * Pure diagnostics and navigation helpers for Chat Power-Reading (`#19529` / Wave 16):
  * - Session context usage & prompt cache hit-rate / expiry chip
@@ -121,25 +122,7 @@ export function bareDiagnosticModelId(raw: string): string {
 }
 
 export function replyCostModelDisplayName(raw: string): string {
-  const id = (raw || '').trim();
-  if (!id || id === '<synthetic>') return '';
-  const base = bareDiagnosticModelId(id);
-  const claude = /^claude-([a-z]+)((?:-\d{1,2})*)(?:\[1m\])?$/i.exec(base);
-  if (claude) {
-    const family = claude[1].charAt(0).toUpperCase() + claude[1].slice(1).toLowerCase();
-    const version = claude[2].split('-').filter((p: string) => !!p).join('.');
-    const suffix = /\[1m\]$/i.test(base) ? ' (1M)' : '';
-    return [family, version].filter((p: string) => !!p).join(' ') + suffix;
-  }
-  if (/^gpt-/i.test(base)) {
-    return 'GPT-' + base.slice(4);
-  }
-  const gemini = /^gemini-([0-9.]+)-([a-z0-9-]+)/i.exec(base);
-  if (gemini) {
-    const variant = gemini[2].split('-').map((p: string) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
-    return 'Gemini ' + gemini[1] + ' ' + variant;
-  }
-  return base;
+  return modelDisplayName(raw);
 }
 
 export function formatReplyCostUsd(usd: number): string {

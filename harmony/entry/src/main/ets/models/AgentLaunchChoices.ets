@@ -1,3 +1,4 @@
+import { catalogModelName } from '../core/ModelDisplay';
 import { normalizeDirectoryInput } from '../core/NewAgentStart';
 import { launcherModelLabel } from '../core/ModelLabel';
 import type { ClientModel } from './ClientModel';
@@ -66,10 +67,7 @@ export function builtinLauncherTitle(name: string, displayName: string = ''): st
 }
 
 export function launchModelName(id: string, name: string): string {
-  const raw = name.trim(), bare = id.split('/').pop() || id;
-  if (raw && raw.toLowerCase() !== id.toLowerCase() && raw.toLowerCase() !== bare.toLowerCase()) return raw;
-  if (!/^gpt-[a-z0-9.]+(?:-[a-z0-9.]+)*$/i.test(bare)) return raw || bare;
-  return 'GPT-' + bare.slice(4).split('-').map((part:string) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join(' ');
+  return catalogModelName(id, name);
 }
 
 export function recentLaunchDirectories(value: Record<string,Object>): LaunchChoice[] {

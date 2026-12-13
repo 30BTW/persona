@@ -502,7 +502,7 @@ test('EngineSwitch parses handoffs, splits A->B->A stretches, marks ModelChangeD
   assert.equal(marks.length, 1);
   assert.equal(marks[0].lineIndex, 4);
   assert.equal(marks[0].fromLabel, 'Opus 4.6');
-  assert.equal(marks[0].toLabel, 'GPT-5.3-codex');
+  assert.equal(marks[0].toLabel, 'GPT-5.3 Codex');
 
   // EngineStretchesLoader fetches prior leg
   const loader = new EngineStretchesLoader();

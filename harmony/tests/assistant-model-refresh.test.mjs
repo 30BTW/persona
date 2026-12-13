@@ -26,7 +26,7 @@ const ui = readFileSync(new URL('../entry/src/main/ets/components/AssistantModel
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function row(id = 'chat', machine = 'box', manager = 'owner') {
   const r = new ResourceRow(id, 'Example', 'conversation');
-  Object.assign(r, {session: id, machine, manager, raw: JSON.stringify({launcher: 'claude', model: 'm-1'})});
+  Object.assign(r, {session: id, machine, manager, raw: JSON.stringify({launcher: 'claude', requested_model: 'm-1', model: 'gateway/m-2'})});
   return r;
 }
 function setup() {
@@ -349,4 +349,234 @@ test('an uncertain operation reported without the original payload permits statu
   assert.equal(c.switchUncertain, false);
   assert.ok(requests.every(r => r.verb === 'GET'));
   assert.match(ui, /canRetrySwitch\(\) \? 'retry' : 'check_status'/);
+});
+
+test('the model sheet uses the requested id, carries compatible effort and sends no effort on an explicit reset', async () => {
+  const {controller: c,client,repo}=setup();
+  const current=row();
+  current.raw=JSON.stringify({launcher:'claude',requested_model:'m-7',model:'route/m-8',effort:'high'});
+  await c.load(client,current);
+  assert.equal(c.selectedModelIdFor('claude'),'m-7');
+  assert.deepEqual(c.effortChoices(),['','low','high']);
+  const writes=[];
+  repo.call=async (path, method, body)=>{
+    assert.equal(path,'/api/v1/assistant/conversations/chat/model');
+    assert.equal(method,'PUT');writes.push(body);return {model_pick:body};
+  };
+  assert.equal(await c.chooseModelOrStageSwitch(client,current,'claude','m-9'),true);
+  assert.equal(writes[0].effort,'high');
+  assert.equal(writes[0].model,'m-9');
+  assert.equal(await c.chooseEffort(client,current,''),true);
+  assert.equal(writes[1].model,'m-9');
+  assert.equal('effort' in writes[1],false);
+  assert.equal(c.currentEffortForSheet(),'');
+  assert.equal(await c.chooseEffort(client,current,'high'),true);
+  c.models.find(m=>m.id==='m-10').efforts=['low'];
+  assert.equal(c.carriedEffort('m-10',current),'');
+  assert.equal(await c.chooseModelOrStageSwitch(client,current,'claude','m-10'),true);
+  assert.equal('effort' in writes[3],false);
+  assert.equal(c.currentEffortForSheet(),'');
+});
+
+test('explicit launcher default wins over an echo, and auto has no selection of its own', async () => {
+  const {controller:c,client}=setup();
+  const current=row();
+  current.raw=JSON.stringify({launcher:'claude',requested_model:'',model:'route/m-7',effort:'auto'});
+  await c.load(client,current);
+  assert.equal(c.selectedModelIdFor('claude'),'');
+  assert.equal(c.currentEffortForSheet(),'');
+  assert.equal(c.carriedEffort('m-3',current),'');
+  assert.equal(c.selectedModelIdFor('other'),undefined);
+});
+
+test('same-chat external choice updates effort and the target of an effort-only write without reloading the catalog', async () => {
+  const {controller:c,client,requests,repo}=setup();
+  const original=row(), changed=row();
+  original.raw=JSON.stringify({launcher:'claude',model_pick:{launcher:'claude',model:'m-1',effort:'high'}});
+  changed.raw=JSON.stringify({launcher:'claude',model_pick:{launcher:'claude',model:'m-8',effort:'low'}});
+  await c.load(client,original);
+  const reads=requests.length;
+  await c.load(client,changed);
+  assert.equal(requests.length,reads);
+  const sent=[];
+  repo.call=async (path,method,body)=>{sent.push([method,body.model,body.effort]);return {model_pick:body};};
+  const observed=[c.selectedModelIdFor('claude'),c.currentEffortForSheet()];
+  assert.equal(await c.chooseEffort(client,changed,'high'),true);
+  assert.deepEqual([observed,sent],[['m-8','low'],[['PUT','m-8','high']]]);
+});
+
+test('a late catalog response uses the latest requested model and effort, including a launcher default', async () => {
+  const {controller:c,client,requests,repo}=setup();
+  const gate=repo.pause={kind:'launchers',...Promise.withResolvers()};
+  const loading=c.load(client,row());
+  const current=row();
+  current.raw=JSON.stringify({launcher:'claude',requested_model:'m-6',effort:'high'});
+  await c.load(client,current);
+  gate.resolve();
+  await loading;
+  assert.equal(c.selectedModelIdFor('claude'),'m-6');
+  assert.equal(c.currentEffortForSheet(),'high');
+  const count=requests.length;
+  const latest=row();
+  latest.raw=JSON.stringify({launcher:'claude',requested_model:'',effort:'auto'});
+  await c.load(client,latest);
+  assert.equal(c.selectedModelIdFor('claude'),'');
+  assert.equal(c.currentEffortForSheet(),'');
+  assert.equal(requests.length,count);
+});
+
+for (const operation of ['pick','clear']) {
+  test('a newer same-chat selection cannot be replaced by a late '+operation+' receipt', async () => {
+    const {controller:c,client,repo}=setup();
+    const initial=row(), next=row();
+    initial.raw=JSON.stringify({launcher:'claude',model_pick:{launcher:'claude',model:'m-1',effort:'low'}});
+    next.raw=JSON.stringify({launcher:'claude',model_pick:{launcher:'claude',model:'m-7',effort:'high'}});
+    await c.load(client,initial);
+    const delayed=repo.write=Promise.withResolvers();
+    const pending=operation==='pick' ? c.chooseModelOrStageSwitch(client,initial,'claude','m-2') : c.clearPick(client,initial);
+    assert.equal(repo.writes,1);
+    await c.load(client,next);
+    delayed.resolve({model_pick:{launcher:'claude',model:'m-2',effort:'low'}});
+    await pending;
+    assert.equal(c.selectedModelIdFor('claude'),'m-7');
+    assert.equal(c.currentEffortForSheet(),'high');
+    assert.equal(c.saving,false);
+    assert.equal(repo.writes,1);
+  });
+}
+
+test('a newer pick while a write waits for its journal entry prevents the stale dispatch', async () => {
+  const {controller:c,client,repo}=setup();
+  const initial=row(), newer=row();
+  newer.raw=JSON.stringify({launcher:'claude',model_pick:{launcher:'claude',model:'m-4',effort:'low'}});
+  await c.load(client,initial);
+  const journal=Promise.withResolvers();
+  const sent=[];
+  repo.call=async (_path, _verb, body, _id, admit)=>{
+    await journal.promise;
+    if (admit && !admit()) throw {code:'request_updated'};
+    sent.push(body);
+    return {model_pick:body};
+  };
+  const pending=c.chooseEffort(client,initial,'high');
+  await c.load(client,newer);
+  journal.resolve();
+  assert.equal(await pending,false);
+  assert.deepEqual(sent,[]);
+  assert.equal(c.selectedModelIdFor('claude'),'m-4');
+  assert.equal(c.currentEffortForSheet(),'low');
+  assert.equal(c.error,'');
+});
+
+test('an unrelated roster update leaves the acknowledged pick and catalog intact', async () => {
+  const {controller:c,client,repo,requests}=setup();
+  const initial=row();
+  await c.load(client,initial);
+  const count=requests.length, list=c.visibleModels;
+  repo.call=async (_path, _verb, body, _id, admit)=>{
+    assert.equal(admit(),true);
+    return {model_pick:body};
+  };
+  assert.equal(await c.chooseModelOrStageSwitch(client,initial,'claude','m-6','high'),true);
+  const changed=row();
+  changed.raw=JSON.stringify({...JSON.parse(changed.raw),unread:true});
+  await c.load(client,changed);
+  assert.equal(c.selectedModelIdFor('claude'),'m-6');
+  assert.equal(c.currentEffortForSheet(),'high');
+  assert.equal(c.visibleModels,list);
+  assert.equal(requests.length,count);
+});
+
+test('a remote reset during refresh wins over the submitted effort', async () => {
+  const {controller:c,client,repo}=setup();
+  const initial=row();
+  await c.load(client,initial);
+  repo.call=async (_path,_verb,body)=>({model_pick:body});
+  const reset=row();
+  reset.raw=JSON.stringify({launcher:'claude',model_pick:{launcher:'claude',model:'m-5'}});
+  client.refresh=()=>c.load(client,reset);
+  await c.chooseEffort(client,initial,'high');
+  assert.equal(c.selectedModelIdFor('claude'),'m-5');
+  assert.equal(c.currentEffortForSheet(),'');
+});
+
+test('hiding changed files keeps the attribution on a finished work-only reply', async () => {
+  const {ChatMessage} = await import('../entry/src/main/ets/models/Wire.ets');
+  const {projectTranscriptRows} = await import('../entry/src/main/ets/core/Domain.ts');
+  const {turnChangesFromWork} = await import('../entry/src/main/ets/core/WorkPresentation.ts');
+  const {canShowTurnChangesCard} = await import('../entry/src/main/ets/core/TurnChanges.ts');
+  const {replyLabel} = await import('../entry/src/main/ets/core/ReplyModels.ts');
+  const sources = new Map();
+  const rows = projectTranscriptRows([
+    {id:'question',kind:'text',role:'user',seq:1,text:'Add a note'},
+    {id:'write-note',kind:'tool_use',tool_name:'Write',tool_use_id:'call',role:'assistant',seq:2,
+      model:'route/seed-lite',tool_input:{file_path:'notes.md',content:'Water'}},
+    {id:'saved',kind:'tool_result',role:'user',seq:3,tool_use_id:'call',text:'ok'}
+  ],false,[],'claude',undefined,undefined,undefined,true,sources);
+  assert.deepEqual(rows.map(r=>r.kind),['input','work']);
+  const msg = new ChatMessage(rows[1].id,'work');
+  msg.ownerTarget='box:chat';
+  msg.work=rows[1].work;
+  msg.turnChanges=turnChangesFromWork(msg.work);
+  msg.replySource=sources.get(msg.id);
+  assert.equal(msg.turnChanges.files[0].path,'notes.md');
+  assert.equal(msg.replySource.answered,'route/seed-lite');
+  for (const args of [[true,false,'conversation',true],[false,false,'session',false],[true,true,'session',false]]) {
+    assert.equal(canShowTurnChangesCard(...args,'','chat'),false);
+    const copy=msg.withoutTurnChanges();
+    assert.equal(copy.turnChanges,undefined);
+    assert.equal(copy.work,msg.work);
+    assert.equal(copy.ownerTarget,msg.ownerTarget);
+    assert.equal(copy.replySource,msg.replySource);
+    assert.equal(replyLabel(copy.replySource,{requested_model:'other'}).mismatch,true);
+    assert.equal(msg.turnChanges.files.length,1);
+  }
+});
+
+test('a concrete default model stays selectable by its exact ID beside the launcher default', async () => {
+  const {controller:c,client,repo}=setup();
+  const current=row(), real='gpt-6.2-sol';
+  current.raw=JSON.stringify({launcher:'claude',requested_model:real,model:'proxy/echo'});
+  const original=repo.call.bind(repo), sent=[];
+  repo.call=async (path,method,body)=>{
+    if (path.includes('/models?')) return {agent:'claude',models:[
+      {id:'default',resolved:real,default:true,efforts:['low']},
+      {id:real,default:true,efforts:['medium','high']}
+    ]};
+    if (method==='PUT') {sent.push(body); return {model_pick:body};}
+    return original(path,method);
+  };
+  await c.load(client,current);
+  assert.deepEqual(c.visibleModels.map(m=>[m.id,m.isDefault]),[['default',true],[real,false]]);
+  assert.equal(c.selectedModelIdFor('claude'),real);
+  assert.deepEqual(c.effortChoices(),['','medium','high']);
+  const choose = item => c.chooseModelOrStageSwitch(client,current,'claude',item.isDefault ? '' : item.id);
+  assert.equal(await choose(c.visibleModels[0]),true);
+  assert.equal(c.selectedModelIdFor('claude'),'');
+  assert.equal('model' in sent[0],false);
+  assert.equal(await choose(c.visibleModels[1]),true);
+  assert.equal(sent[1].model,real);
+  assert.equal(c.selectedModelIdFor('claude'),real);
+});
+
+test('a locked launcher still shows its concrete model but accepts no model override', async () => {
+  const {controller:c,client,repo}=setup();
+  const current=row(), real='gpt-6.2-sol', sent=[];
+  current.raw=JSON.stringify({launcher:'claude',requested_model:''});
+  const original=repo.call.bind(repo);
+  repo.call=async (path,method,body)=>{
+    if (path.includes('/models?')) return {agent:'claude',locked:'fixed',models:[
+      {id:real,default:true,efforts:['high']},{id:'not-allowed'}
+    ]};
+    if (method==='PUT') {sent.push(body);return {model_pick:body};}
+    return original(path,method);
+  };
+  await c.load(client,current);
+  assert.deepEqual(c.visibleModels.map(m=>[m.id,m.isDefault]),[[real,false]]);
+  assert.equal(c.selectedModelIdFor('claude'),real);
+  assert.equal(await c.chooseModelOrStageSwitch(client,current,'claude','not-allowed'),false);
+  assert.equal(await c.chooseEffort(client,current,'high'),true);
+  assert.equal(sent.length,1);
+  assert.equal('model' in sent[0],false);
+  assert.equal(sent[0].effort,'high');
 });

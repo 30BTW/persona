@@ -1,3 +1,4 @@
+import { explicitEffort, modelDisplayName } from './ModelDisplay.ts';
 import type { JsonObject } from './Domain';
 
 export class ComposerIdentity {
@@ -17,23 +18,15 @@ function hasStringField(session: JsonObject | undefined, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(session, key) && typeof (session as Record<string, Object>)[key] === 'string';
 }
 
-/**
- * Display precedence before the first transcript turn confirms `session.model` (#25815):
- * 1. transcript-reported `model`
- * 2. server-reported `requested_model` (where `""` authoritatively means launcher default)
- * 3. optimistic `displayModel` only when `requested_model` is absent (`undefined`)
- * 4. `undefined` when all are unknown (never substitutes catalog default).
- */
+// A requested empty string is an explicit launcher default. Only older Agents lack the field.
 export function sessionDisplayModel(session: JsonObject | undefined, optimisticDisplayModel?: string): string | undefined {
   if (!session) {
     const cleanOptimistic = word(optimisticDisplayModel);
     return cleanOptimistic || undefined;
   }
-  const reported = word((session as Record<string, Object>)['model']);
+  if (hasStringField(session, 'requested_model')) return word(session.requested_model);
+  const reported = word(session.model);
   if (reported) return reported;
-  if (hasStringField(session, 'requested_model')) {
-    return word((session as Record<string, Object>)['requested_model']);
-  }
   const cleanOptimistic = word(optimisticDisplayModel);
   return cleanOptimistic || undefined;
 }
@@ -42,7 +35,7 @@ export function sessionDisplayModel(session: JsonObject | undefined, optimisticD
 export function shouldSkipPreTranscriptModelPick(session: JsonObject | undefined, pickedModel: string): boolean {
   const picked = (pickedModel || '').trim().toLowerCase();
   if (!session || !picked) return false;
-  const active = word((session as Record<string, Object>)['model']) || word((session as Record<string, Object>)['requested_model']);
+  const active = sessionDisplayModel(session);
   if (!active) return false;
   return active.toLowerCase() === picked;
 }
@@ -110,9 +103,9 @@ export function sessionComposerIdentity(session: JsonObject | undefined, optimis
   const names: Record<string, string> = {codex:'Codex', claude:'Claude Code', gemini:'Gemini', opencode:'OpenCode', traex:'TRAE', pi:'Pi'};
   result.agent = word(session.agent_label) || names[agent] || agent;
   const resolvedModel = sessionDisplayModel(session, optimisticDisplayModel);
-  result.model = resolvedModel !== undefined ? resolvedModel : '';
+  result.model = modelDisplayName(resolvedModel || '');
   result.brand = agent;
-  result.effort = word(session.effort);
+  result.effort = explicitEffort(word(session.effort));
   const tier = word(session.service_tier).toLowerCase();
   if (!tier || tier === 'default' || tier === 'standard') return result;
   if (['priority', 'fast', 'ultrafast'].includes(tier)) result.speed = 'fast';

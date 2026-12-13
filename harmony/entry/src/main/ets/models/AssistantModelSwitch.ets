@@ -1,3 +1,4 @@
+import { explicitEffort } from '../core/ModelDisplay';
 import { util } from '@kit.ArkTS';
 import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
@@ -88,7 +89,7 @@ function parseLauncherCatalog(raw: Record<string, Object>): AssistantLauncherCat
   };
 }
 
-function parseModelOption(raw: Record<string, Object>, isLivePiCatalog: boolean = false): AssistantModelOption {
+function parseModelOption(raw: Record<string, Object>): AssistantModelOption {
   const id = Wire.text(raw, 'id').trim();
   const unavailObj = Wire.text(raw, 'unavailable_until');
   return {
@@ -96,9 +97,9 @@ function parseModelOption(raw: Record<string, Object>, isLivePiCatalog: boolean 
     name: Wire.text(raw, 'name', id).trim(),
     description: Wire.text(raw, 'description').trim(),
     resolved: Wire.text(raw, 'resolved').trim(),
-    // Live Pi marks the currently active model with `default: true` alongside `id: "<provider>/<model>"`;
-    // only unset placeholders (`id === 'default'`) or non-Pi defaults collapse to empty model ID picks.
-    isDefault: id === 'default' || (!isLivePiCatalog && Wire.bool(raw, 'default')),
+    // A concrete ID can be the recommended model. Only the sentinel follows the launcher.
+    isDefault: id === 'default',
+    launcherDefault: Wire.bool(raw, 'default'),
     disabled: Wire.bool(raw, 'disabled'),
     unavailableUntil: unavailObj,
     efforts: Wire.strings(raw, 'efforts'),
@@ -128,7 +129,8 @@ export function sessionSnapshotFromRow(row: ResourceRow): AssistantSessionSnapsh
   const sourceInstanceId = Wire.text(data, 'source_instance_id').trim();
   return {
     launcher,
-    model: Wire.text(data, 'model').trim(),
+    model: row.kind === 'conversation' ? '' : Wire.text(data, 'model').trim(),
+    requestedModel: typeof data['requested_model'] === 'string' ? Wire.text(data, 'requested_model').trim() : undefined,
     effort: Wire.text(data, 'effort').trim(),
     agent,
     sourceKind,
@@ -169,7 +171,6 @@ export class AssistantModelSwitchController {
 
   @Trace sessionEfforts: string[] = [];
   @Trace sessionIsPi: boolean = false;
-  @Trace selectedEffort: string = '';
 
   @Trace inspectedLauncher: string = '';
   @Trace targetMachineId: string = '';
@@ -214,6 +215,7 @@ export class AssistantModelSwitchController {
   private owner: ClientModel | undefined = undefined;
   private generation: number | undefined = undefined;
   private modelRequest: number = 0;
+  private liveSession: AssistantSessionSnapshot | undefined = undefined;
   private mainCatalogCache: AssistantLauncherCatalog | undefined = undefined;
   private superviseCatalogCache: AssistantLauncherCatalog | undefined = undefined;
 
@@ -255,6 +257,7 @@ export class AssistantModelSwitchController {
     this.ownerScope = '';
     this.targetKey = '';
     this.clearModels();
+    this.liveSession = undefined;
     this.mainCatalogCache = undefined;
     this.superviseCatalogCache = undefined;
     this.launchers = [];
@@ -266,7 +269,6 @@ export class AssistantModelSwitchController {
     this.effectiveSetup = { launcher: '', model: '', effort: '', source: 'running', picked: false };
     this.sessionEfforts = [];
     this.sessionIsPi = false;
-    this.selectedEffort = '';
     this.segmentsSupported = false;
     this.segmentsEnabled = false;
     this.segmentEpoch = 1;
@@ -328,6 +330,26 @@ export class AssistantModelSwitchController {
     return this.catalogFresh && !this.loading && !this.modelsLoading && this.current(this.sequence);
   }
 
+  private showSelection(snap: AssistantSessionSnapshot): void {
+    this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, this.defaultRule, this.superviseCatalogCache);
+    const saved = snap.pick?.launcher || '';
+    this.missingSavedLauncher = saved && !this.launchers.some((l: AssistantLauncherOption) => l.name === saved) ? saved : '';
+  }
+
+  // A roster update can change the actual pick while the catalog stays open.
+  // Keep the snapshot identity across unrelated pushes so they cannot undo a local receipt.
+  private observeSelection(row: ResourceRow): void {
+    const raw = row.data() as Object as JsonObject;
+    const efforts = parseSessionEfforts(raw);
+    if (efforts.length !== this.sessionEfforts.length ||
+      efforts.some((level: string, index: number) => this.sessionEfforts[index] !== level)) this.sessionEfforts = efforts;
+    this.sessionIsPi = isPiSessionRow(raw);
+    const snap = sessionSnapshotFromRow(row);
+    if (this.liveSession && JSON.stringify(this.liveSession) === JSON.stringify(snap)) return;
+    this.liveSession = snap;
+    this.showSelection(snap);
+  }
+
   async load(
     client: ClientModel,
     row: ResourceRow,
@@ -350,7 +372,10 @@ export class AssistantModelSwitchController {
       return;
     }
     const generation = client.connectionGeneration();
-    if (!forceRefresh && this.generation === generation) return;
+    if (!forceRefresh && this.generation === generation) {
+      this.observeSelection(row);
+      return;
+    }
     if (this.generation !== undefined && this.generation !== generation) this.invalidateConnection();
     this.generation = generation;
     this.clearPoll();
@@ -371,6 +396,7 @@ export class AssistantModelSwitchController {
     const isLeader = leaders.includes(cid);
     const rule = defaultRuleForConversation(isMain, isSupervisor, isLeader, Wire.text(data, 'origin'));
     this.defaultRule = rule;
+    this.observeSelection(row);
 
     const targetMachine = (this.targetMachineId || machineId).trim();
     const refreshSuffix = forceRefresh ? '&refresh=1' : '';
@@ -397,17 +423,7 @@ export class AssistantModelSwitchController {
       this.launchers = this.mainCatalogCache.launchers;
       this.unavailableLaunchers = this.mainCatalogCache.unavailable;
 
-      const snap = sessionSnapshotFromRow(row);
-      const rawSessionObj = data as Object as JsonObject;
-      this.sessionEfforts = parseSessionEfforts(rawSessionObj);
-      this.sessionIsPi = isPiSessionRow(rawSessionObj);
-      this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, rule, this.superviseCatalogCache);
-      this.selectedEffort = this.effectiveSetup.effort || snap.effort;
-
-      const savedLauncher = snap.pick?.launcher || '';
-      this.missingSavedLauncher = savedLauncher && !this.launchers.some((l: AssistantLauncherOption) => l.name === savedLauncher)
-        ? savedLauncher
-        : '';
+      if (this.liveSession) this.showSelection(this.liveSession);
 
       await this.loadSegmentsState(repo, cid, machineId, seq);
       if (!this.current(seq)) return;
@@ -511,7 +527,7 @@ export class AssistantModelSwitchController {
           const mid = Wire.text(m, 'id').trim();
           return !!mid && mid !== 'default';
         });
-      const rawModels = rawRows.map((m: Record<string, Object>) => parseModelOption(m, isLivePiCatalog))
+      const rawModels = rawRows.map(parseModelOption)
         .filter((m: AssistantModelOption) => !!m.id);
       this.models = rawModels;
       this.visibleModels = visibleLauncherModels(rawModels, this.modelsLocked);
@@ -546,8 +562,11 @@ export class AssistantModelSwitchController {
   }
 
   selectedModelIdFor(launcherName: string): string | undefined {
-    const option = this.launchers.find((l: AssistantLauncherOption) => l.name === launcherName);
-    return selectedModelForLauncher(this.effectiveSetup, launcherName, this.aliases, option?.model || '');
+    const id = selectedModelForLauncher(this.effectiveSetup, launcherName, this.aliases);
+    if (id === '' && this.modelsLocked && this.visibleModels.length === 1 && !this.visibleModels[0].isDefault) {
+      return this.visibleModels[0].id;
+    }
+    return id;
   }
 
   private isInspectedLauncherPi(): boolean {
@@ -584,7 +603,21 @@ export class AssistantModelSwitchController {
   }
 
   currentEffortForSheet(): string {
-    return this.effectiveSetup.effort || this.selectedEffort || '';
+    return explicitEffort(this.effectiveSetup.effort);
+  }
+
+  effortChoices(): string[] {
+    const values = this.activeEffortsForSheet().filter((e: string) => !!explicitEffort(e));
+    return values.length ? [''].concat(values) : [];
+  }
+
+  carriedEffort(modelId: string, row: ResourceRow): string {
+    const current = this.currentEffortForSheet();
+    if (!current || !this.canSwitchEffortOnRow(row)) return '';
+    const target = this.models.find((item: AssistantModelOption) => item.isDefault ? !modelId : item.id === modelId);
+    const supported = target && target.efforts.length ? target.efforts :
+      (target && this.sessionIsPi && this.isInspectedLauncherPi() ? this.sessionEfforts : []);
+    return supported.includes(current) ? current : '';
   }
 
   canSwitchEffortOnRow(row: ResourceRow): boolean {
@@ -603,9 +636,7 @@ export class AssistantModelSwitchController {
     }
     const cleanEffort = (effort || '').trim();
     const activeModel = this.selectedModelIdFor(this.inspectedLauncher) || '';
-    const saved = await this.chooseModelOrStageSwitch(client, row, this.inspectedLauncher, activeModel, cleanEffort);
-    if (saved) this.selectedEffort = cleanEffort;
-    return saved;
+    return this.chooseModelOrStageSwitch(client, row, this.inspectedLauncher, activeModel, cleanEffort);
   }
 
   isOtherEngineLauncher(row: ResourceRow, option: AssistantLauncherOption): boolean {
@@ -679,13 +710,20 @@ export class AssistantModelSwitchController {
     row: ResourceRow,
     launcherName: string,
     modelId: string,
-    effort: string = ''
+    chosenEffort?: string
   ): Promise<boolean> {
     if (this.saving || !this.canPickFromCatalog() || this.targetKey !== this.conversationKey(client, row)) return false;
     const option = this.launchers.find((l: AssistantLauncherOption) => l.name === launcherName);
     if (option && !this.launcherEligibleForRule(option)) {
       this.error = 'assistant_supervision_unavailable';
       return false;
+    }
+    // Omission means a model change. An explicit empty effort is a deliberate reset.
+    const effort = chosenEffort === undefined ? this.carriedEffort(modelId, row) : explicitEffort(chosenEffort);
+    // A locked launcher rejects any explicit override, even its own concrete default ID.
+    if (this.modelsLocked && modelId) {
+      if (!this.visibleModels.some((item: AssistantModelOption) => item.id === modelId && item.launcherDefault === true)) return false;
+      modelId = '';
     }
     const snap = sessionSnapshotFromRow(row);
     const crossComputer = this.isCrossComputerSwitch(row, client);
@@ -742,7 +780,7 @@ export class AssistantModelSwitchController {
     const routeParts = executionRouteParts(launcherName);
     const effectiveRuntime = runtime || routeParts.runtime;
     const effectiveChannel = channel || routeParts.channel;
-    const seq = this.sequence;
+    const seq = this.sequence, selection = this.liveSession;
     this.saving = true;
     this.error = '';
     this.notice = '';
@@ -752,9 +790,10 @@ export class AssistantModelSwitchController {
         '/api/v1/assistant/conversations/' + segment(cid) + '/model',
         'PUT',
         body,
-        util.generateRandomUUID()
+        util.generateRandomUUID(),
+        (): boolean => this.current(seq) && this.sameConversation(client, row) && selection === this.liveSession && this.canPickFromCatalog()
       );
-      if (!this.current(seq)) return false;
+      if (!this.current(seq) || selection !== this.liveSession) return false;
       const pick = Wire.object(resp, 'model_pick');
       const snap = sessionSnapshotFromRow(row);
       snap.pick = {
@@ -764,14 +803,12 @@ export class AssistantModelSwitchController {
         runtime: Wire.text(pick, 'runtime', effectiveRuntime),
         channel: Wire.text(pick, 'channel', effectiveChannel)
       };
-      this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, this.defaultRule, this.superviseCatalogCache);
-      this.selectedEffort = this.effectiveSetup.effort || Wire.text(pick, 'effort', effort);
-      this.missingSavedLauncher = '';
+      this.showSelection(snap);
       this.notice = 'assistant_model_picked_notice';
       await client.refresh();
       return this.current(seq);
     } catch (e) {
-      if (!this.current(seq)) return false;
+      if (!this.current(seq) || selection !== this.liveSession) return false;
       const errObj = e as Object as Record<string, Object>;
       this.error = mapAssistantSwitchError(errObj);
       return false;
@@ -783,7 +820,7 @@ export class AssistantModelSwitchController {
   async clearPick(client: ClientModel, row: ResourceRow): Promise<boolean> {
     const cid = this.conversationId(row);
     if (!cid || this.saving || !this.sameConversation(client, row) || !this.current(this.sequence)) return false;
-    const seq = this.sequence;
+    const seq = this.sequence, selection = this.liveSession;
     this.saving = true;
     this.error = '';
     this.notice = '';
@@ -793,22 +830,20 @@ export class AssistantModelSwitchController {
         'DELETE',
         Wire.payload([], []),
         util.generateRandomUUID(),
-        undefined,
+        (): boolean => this.current(seq) && this.sameConversation(client, row) && selection === this.liveSession,
         false,
         undefined,
         true
       );
-      if (!this.current(seq)) return false;
+      if (!this.current(seq) || selection !== this.liveSession) return false;
       const snap = sessionSnapshotFromRow(row);
       snap.pick = undefined;
-      this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, this.defaultRule, this.superviseCatalogCache);
-      this.selectedEffort = this.effectiveSetup.effort;
-      this.missingSavedLauncher = '';
+      this.showSelection(snap);
       this.notice = 'assistant_model_picked_notice';
       await client.refresh();
       return this.current(seq);
     } catch (e) {
-      if (!this.current(seq)) return false;
+      if (!this.current(seq) || selection !== this.liveSession) return false;
       const errObj = e as Object as Record<string, Object>;
       this.error = mapModelPickError(Wire.number(errObj, 'status'), Wire.text(errObj, 'code'), Wire.text(errObj, 'userMessage'));
       return false;
