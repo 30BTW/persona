@@ -15,7 +15,7 @@ never stops the call.
 
 - **The one voice entry** is the composer's phone icon (`ShellComposerBar`'s `voice`, `ComposerVoiceButton`). + › More's
   **Call Persona** and **Voice Chat** rows are gone, and with them the iPad's + menu and the iPhone's touch-and-hold
-  twins (`AttachMoreSection.common`). CarPlay, Siri and App Shortcuts, Recents and the DEBUG switches stay. The icon
+  twins (`AttachMenuSection.common`). CarPlay, Siri and App Shortcuts, Recents and the DEBUG switches stay. The icon
   shows where a call can start (`VoiceAvailability`, as before: a read-only conversation, a meeting's room or a hub
   without a usable voice extension has none); the call asks the same rules again once the hub answered and refuses with
   the same note (`VoiceUnavailableNote.make`). While the hub has no voice service but offers one for calls (#23457,

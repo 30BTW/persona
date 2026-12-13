@@ -350,7 +350,7 @@ Each received push redraws both the Dynamic Island and the Lock Screen, so the h
 - Both are stored on the hub per device (`PUT /api/v1/devices/{id}/prefs`), with a copy in the App's UserDefaults (`LiveActivityController.settings`),
   synced from the hub on every return to the foreground. If Persona's Live Activities are disabled in system settings, this section says so and offers Open Settings.
 - Disconnecting the hub (forgetting the server) ends the activity: its buttons point to the old hub. Before that the App revokes its credential there, and the hub drops its activity and push-to-start tokens with it, so no new activity is started remotely (`docs/protocol/multi-hub.md` "Push and notifications"). A hub the App couldn't reach keeps them until this device is revoked in Settings › Devices on another device.
-- No separate "watch one Agent" activity: Fleet already includes every running Agent, and a second activity would stack two on the Lock Screen; add `kind: agent` if needed later. The only other activity is a recording's ("Recording" below), which exists only while the phone records.
+- No separate "watch one Agent" activity: Fleet already includes every running Agent, and a second activity would stack two on the Lock Screen; add `kind: agent` if needed later. Apart from Fleet, the only ActivityKit activity the app requests in normal use is a recording's ("Recording" below), which exists only while the phone records; alarms and timers are AlarmKit's own activities ("Alarms and timers" below), started and ended by AlarmKit rather than by the app.
 
 ## Recording (`RecordingActivityAttributes`)
 
