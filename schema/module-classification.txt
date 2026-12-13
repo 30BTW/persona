@@ -469,7 +469,6 @@ go server/internal/assistant/usagelimit core
 go server/internal/assistant/views core
 go server/internal/assistant/visualanswers core
 go server/internal/assistant/visualevidence core
-go server/internal/assistant/webbundlereview core
 go server/internal/assistant/webfonts core
 go server/internal/assistant/webpublishadapt core
 go server/internal/assistant/webpublishadapt/integration core

@@ -406,7 +406,7 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 	defer input.Close()
 	cmd, err := n.modelRunCodexCommand(ctx, p.Launcher, codexModelRunArgs(p), dir, input)
 	if err == nil {
-		err = prepareCodexExec(ctx, cmd, home, p, false)
+		err = prepareCodexExec(ctx, cmd, home, p)
 	}
 	if ctx.Err() != nil {
 		return proto.ModelRunAnswer{}, timedOut

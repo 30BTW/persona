@@ -36,7 +36,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/views"
-	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
@@ -52,7 +51,6 @@ import (
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Main is `personad assistant`: the assistant as its own process, on the hub's bus. The hub starts one beside itself
@@ -499,15 +497,6 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		},
 		Logf: log.New(stderr, "extensions: ", log.LstdFlags).Printf,
 		Hub:  lazyHost{c: bh.Client, b: func() *BusHub { return bh }}, Devices: devs,
-		WebBundleReviewOptions: func(ctx context.Context) []extwire.WebBundleReviewOption {
-			if !svc.hello(ctx).WebBundleReviewSelection {
-				return nil
-			}
-			return svc.models().WebBundleReviewCatalog(ctx, devs).Options()
-		},
-		WebBundleReviewer: func(ctx context.Context, selection *extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
-			return svc.models().WebBundleReviewCatalog(ctx, devs).Select(selection)
-		},
 		TranscriptionChanged: svc.transcriptionReadinessChanged,
 		TracksChanged:        svc.tracksChanged,
 		MCPToolsChanged:      svc.extensionToolsChanged,

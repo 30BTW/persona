@@ -280,7 +280,7 @@ only the prompt and the answer travel.
     `--system-prompt-file` for the system prompt, `--settings` with `{"disableAllHooks":true}`, and prompt on stdin.
     Any residual Claude project entry for the temp directory is removed on exit.
   - **Codex (`codex exec`)**: `exec --ephemeral --ignore-rules --skip-git-repo-check -s read-only --color never --json`
-    runs with an isolated `CODEX_HOME`, as does custom Web bundle review. The node preserves the launcher login and
+    runs with an isolated `CODEX_HOME`. The node preserves the launcher login and
     provider, derives a tool-free catalog from `codex debug models --bundled`, and writes the catalog path, disabled
     tools, approval policy, optional system instructions file and effort to the isolated `config.toml`. Native
     `--disable` flags turn off execution, connectors, hooks and memory. The user prompt goes through stdin (`-`).

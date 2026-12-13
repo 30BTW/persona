@@ -25,12 +25,25 @@ func (n *Node) codexRunHome(dir string) (string, error) {
 	return os.MkdirTemp(dir, launcherCheckDir)
 }
 
+func codexCatalogEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS",
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "SystemRoot", "TMP", "TEMP", "TMPDIR", "LANG":
+			return false
+		default:
+			return true
+		}
+	})
+}
+
 func writeCodexRunCatalog(ctx context.Context, run *exec.Cmd, home string) (string, error) {
 	// Codex's bundled model metadata can register tools independently of
 	// feature flags, including apply_patch and the clock. Read the installed
 	// CLI's bundled catalog without credentials or a provider request. Keep its
 	// model IDs, defaults and limits while removing those tool declarations.
-	bin, env := run.Path, webBundleReviewProcessEnv()
+	bin, env := run.Path, codexCatalogEnv()
 	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(bin), "pwsh.exe") {
 		var err error
 		bin, env, err = codexStartProgram(agentExecutableOnDisk("codex"), true, env)
@@ -80,7 +93,7 @@ func codexRunLogin(run *exec.Cmd, home string) (string, error) {
 	return profile, nil
 }
 
-func prepareCodexExec(ctx context.Context, run *exec.Cmd, home string, p proto.ModelRunParams, review bool) error {
+func prepareCodexExec(ctx context.Context, run *exec.Cmd, home string, p proto.ModelRunParams) error {
 	catalogPath, err := writeCodexRunCatalog(ctx, run, home)
 	if err != nil {
 		return err
@@ -89,7 +102,7 @@ func prepareCodexExec(ctx context.Context, run *exec.Cmd, home string, p proto.M
 	if err != nil {
 		return err
 	}
-	config, err := codexRunProvider(run, profile, review)
+	config, err := codexRunProvider(run, profile)
 	if err != nil {
 		return err
 	}
@@ -101,9 +114,6 @@ func prepareCodexExec(ctx context.Context, run *exec.Cmd, home string, p proto.M
 	config["tools"] = map[string]any{
 		"experimental_request_user_input": map[string]bool{"enabled": false},
 		"update_plan":                     map[string]bool{"enabled": false},
-	}
-	if review {
-		config["project_doc_max_bytes"] = 0
 	}
 	if p.Effort != "" && p.Effort != effortAuto {
 		config["model_reasoning_effort"] = p.Effort
@@ -123,9 +133,9 @@ func prepareCodexExec(ctx context.Context, run *exec.Cmd, home string, p proto.M
 	return os.WriteFile(filepath.Join(home, "config.toml"), raw, 0o600)
 }
 
-func codexRunProvider(run *exec.Cmd, profile string, review bool) (map[string]any, error) {
+func codexRunProvider(run *exec.Cmd, profile string) (map[string]any, error) {
 	settings := map[string]any{}
-	if !review && (envValue(run.Env, "CODEX_HOME") != "" || codexChoosesProvider(run.Args)) {
+	if envValue(run.Env, "CODEX_HOME") != "" || codexChoosesProvider(run.Args) {
 		raw, err := os.ReadFile(filepath.Join(profile, "config.toml"))
 		if !os.IsNotExist(err) && (err != nil || toml.Unmarshal(raw, &settings) != nil) {
 			return nil, errors.New("codex: cannot read launcher provider configuration")
@@ -196,8 +206,4 @@ func codexToolFreeCatalog(raw []byte) []byte {
 	}
 	data, _ := json.Marshal(catalog)
 	return data
-}
-
-func codexReviewIsolationError(text string) bool {
-	return isIsolationFlagError(text) || strings.Contains(text, "unrecognized configuration setting") || strings.Contains(text, "failed to parse model_catalog_json")
 }
