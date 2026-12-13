@@ -241,7 +241,7 @@
   "item_chrome_relation_bar": "関連セッションバー",
   "item_chrome_relation_bar_desc": "親子セッションや関連会話を結ぶパンくずバーをヘッダー下に表示します。",
   "item_chrome_running_status": "実行ステータスバー",
-  "item_chrome_running_status_desc": "入力欄の上に進行状況・経過時間・中断ボタンを表示します（非表示時も入力欄の停止ボタンは利用できます）。",
+  "item_chrome_running_status_desc": "入力欄の上に進行状況と経過時間を表示します。非表示にしても、入力欄からフォアグラウンドの処理を中断できます。",
   "item_chrome_topics_bar": "トピックバー",
   "item_chrome_topics_bar_desc": "ヘッダーの下に会話トピックの切り替えバーを表示します。",
   "item_composer_add_files": "ファイル・画像を追加",

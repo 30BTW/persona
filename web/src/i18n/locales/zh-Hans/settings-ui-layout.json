@@ -241,7 +241,7 @@
   "item_chrome_relation_bar": "关联会话条",
   "item_chrome_relation_bar_desc": "在顶栏下方显示父子会话与关联会话面包屑导航条。",
   "item_chrome_running_status": "运行状态条",
-  "item_chrome_running_status_desc": "在输入框上方显示实时进度、耗时与中断按钮（隐藏后输入框自身的停止按钮仍保持可用）。",
+  "item_chrome_running_status_desc": "在输入框上方显示实时进度和耗时。隐藏状态栏后，仍可在输入框中中断前台任务。",
   "item_chrome_topics_bar": "话题条",
   "item_chrome_topics_bar_desc": "在顶栏下方显示当前对话的话题切换条。",
   "item_composer_add_files": "添加文件或图片",

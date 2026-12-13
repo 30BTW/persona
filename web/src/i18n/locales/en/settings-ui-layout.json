@@ -244,7 +244,7 @@
   "item_chrome_relation_bar": "Session Relation Bar",
   "item_chrome_relation_bar_desc": "Show the breadcrumb bar linking parent, child, and related conversations.",
   "item_chrome_running_status": "Running Status Bar",
-  "item_chrome_running_status_desc": "Show the live progress, elapsed time, and interrupt bar above the composer (the composer's Stop button stays available when hidden).",
+  "item_chrome_running_status_desc": "Show live progress and elapsed time above the composer. You can still stop a foreground turn from the composer when the bar is hidden.",
   "item_chrome_topics_bar": "Topics Bar",
   "item_chrome_topics_bar_desc": "Show the conversation topics bar beneath the header.",
   "item_composer_add_files": "Add Files or Images",

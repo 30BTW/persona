@@ -111,7 +111,7 @@ describe("core/conversation.chrome placements (#28869 Phase 8-2)", () => {
     expect(projectConversationChrome(snap, "compact")).toEqual(DEFAULT_CONVERSATION_CHROME);
   });
 
-  it("keeps Composer's own Stop button rendered and clickable when RunningStatusBar is hidden (stopInBar=false)", async () => {
+  it("keeps Composer's own Stop button rendered and clickable when RunningStatusBar is hidden", async () => {
     const chrome = projectConversationChrome(
       makeChromeSnapshot([{ id: uIPlacementID(CONVERSATION_RUNNING_STATUS_BAR), visibility: "hidden" }]),
       "regular",
@@ -126,7 +126,6 @@ describe("core/conversation.chrome placements (#28869 Phase 8-2)", () => {
           placeholder="Message…"
           working
           onStop={onStop}
-          stopInBar={chrome.showRunningStatusBar}
           onSend={async () => true}
         />,
       );

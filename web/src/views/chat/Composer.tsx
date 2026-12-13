@@ -208,7 +208,6 @@ function ComposerBody({
   blocked,
   action,
   top,
-  stopInBar,
 }: {
   draftKey: string;
   commentImagesRef?: Ref<CommentImagePicker | null>;
@@ -272,9 +271,6 @@ function ComposerBody({
   /** A module's action (core/module-host.ts `composer.trailingAction`, ChatView useComposerAction): a primary one takes
    *  the send button's place, round, with an empty box and an idle agent; otherwise it is a plain icon before send / stop. */
   action?: ComposerAction;
-  /** The running status bar above shows its own Interrupt (Esc), on a screen wide enough for it (`sm`, 640 px): the box
-   *  then draws no stop of its own (the owner, 2026-12-02), and a narrow screen keeps it, its only stop. */
-  stopInBar?: boolean;
   /** The framed queue in a wide chat, between suggestions and the editor. */
   top?: React.ReactNode;
 }) {
@@ -364,8 +360,6 @@ function ComposerBody({
   // Cache only the measured height cap and overflow, shared by both widths; phones also offer Expand.
   const [dictating, setDictating] = useState(false);
   const compact = useMedia(COMPACT_COMPOSER);
-  // the status bar's Interrupt shows from `sm` up (RunningStatusBar)
-  const wideForBarStop = useMedia("(min-width: 640px)");
   const [grow, setGrow] = useState({ cap: 0, over: false });
   const [expanded, setExpanded] = useState(false);
   // the caret to put back in the box when the full editor closes
@@ -1084,8 +1078,7 @@ function ComposerBody({
     });
   };
   const typed = Boolean(draft.trim() || pastedBlocks.length || hasAttachments || contexts.length || quote);
-  const barStops = Boolean(stopInBar) && wideForBarStop;
-  const showStop = working && onStop && !barStops && (typed ? !blocked : !editor);
+  const showStop = working && onStop && (typed ? !blocked : !editor);
   const queues = deliveryMode === "queue";
   // an empty box and an idle agent: a primary action takes the send button's place (it would be off anyway), as on iOS
   const roundAction = Boolean(action?.primary) && !canSend && !preparingImages && !(working && onStop) && !blocked && !disabled;
@@ -1892,7 +1885,7 @@ const TOOL = "touch-hit flex size-[30px] shrink-0 items-center justify-center ro
 const ROUND = "button-press touch-hit flex size-7 shrink-0 items-center justify-center rounded-full bg-ink text-surface enabled:hover:opacity-90 enabled:active:scale-[0.94] disabled:opacity-40";
 
 /** A quiet interrupt control that keeps Send visually primary. */
-function StopButton({ stopping, onStop }: { stopping?: boolean; onStop: () => void }) {
+export function StopButton({ stopping, onStop }: { stopping?: boolean; onStop: () => void }) {
   const label = stopping ? t("chat-composer.stopping") : t("chat-composer.interrupt");
   return (
     // ui-placement-ok: stops the active turn

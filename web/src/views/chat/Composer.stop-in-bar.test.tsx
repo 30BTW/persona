@@ -1,18 +1,16 @@
 // @vitest-environment jsdom
-// The box's stop gives way to the running status bar's Interrupt (Esc) where that shows (2026-12-02): from `sm` (640 px)
-// up in an Agent chat the bar has it, so the box draws none, empty or typed; a narrow screen and a chat without the bar
-// (a Persona conversation) keep theirs. Its own file: viewport.ts keeps one media list per query, set by the first stub.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { sendDraft } from "../../lib/drafts";
+import { COMPACT_COMPOSER } from "./composer-grow";
 
 const view = vi.hoisted(() => {
   const state = { wide: true };
   (globalThis as Record<string, unknown>).matchMedia = (q: string) => ({
-    get matches() { return q === "(min-width: 640px)" ? state.wide : false; },
+    get matches() { return q === COMPACT_COMPOSER && !state.wide; },
     addEventListener() {},
     removeEventListener() {},
   });
@@ -28,6 +26,7 @@ beforeAll(async () => {
   await loadPages();
 });
 beforeEach(() => {
+  view.wide = true;
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   host = document.createElement("div");
   document.body.append(host);
@@ -49,34 +48,31 @@ const type = (text: string) => act(() => {
   box.dispatchEvent(new Event("input", { bubbles: true }));
 });
 
-describe("the box's stop and the status bar's Interrupt", () => {
-  it("draws no stop on a wide screen while the bar shows Interrupt, empty or typed", () => {
-    view.wide = true;
-    draw({ stopInBar: true });
+describe("Composer Stop and Send", () => {
+  it.each([true, false])("swaps Send for Stop only during a turn and keeps Stop beside Queue (wide: %s)", (wide) => {
+    view.wide = wide;
+    const send = () => host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]');
+    draw({ working: false });
+    expect(send()?.disabled).toBe(true);
     expect(stop()).toHaveLength(0);
-    type("one more thing");
-    expect(stop()).toHaveLength(0); // no second stop beside the queue button either
-    expect(host.querySelector('[data-testid="composer-send"]')).not.toBeNull();
-  });
 
-  it("keeps its stop on a narrow screen, where the bar hides its Interrupt", () => {
-    view.wide = false;
-    draw({ stopInBar: true });
-    expect(stop()).toHaveLength(1);
-  });
-
-  it("keeps its stops without the bar (a Persona conversation)", () => {
-    view.wide = true;
-    draw({ stopInBar: false });
+    draw({ deliveryMode: "queue" });
+    expect(send()).toBeNull();
     expect(stop()).toHaveLength(1);
     const button = stop()[0];
+    expect(button.title).toContain("Esc");
     type("one more thing");
-    expect(stop()).toHaveLength(1);
     expect(stop()[0]).toBe(button);
-  });
-});
+    expect(button.nextElementSibling).toBe(send());
+    expect(send()?.getAttribute("aria-label")).toBe(t("chat-composer.queue"));
 
-describe("Composer Stop and Send", () => {
+    type("");
+    expect(send()).toBeNull();
+    draw({ working: false });
+    expect(stop()).toHaveLength(0);
+    expect(send()?.disabled).toBe(true);
+  });
+
   it.each(["send", "queue"] as const)("puts the secondary action and dictation before Stop and %s", (deliveryMode) => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("SpeechRecognition", class {});
@@ -115,6 +111,7 @@ describe("Composer Stop and Send", () => {
     expect(button.getAttribute("aria-label")).toBe(t("chat-composer.stopping"));
     expect(button.title).toBe(t("chat-composer.stopping"));
     expect(button.disabled).toBe(true);
+    if (typed) expect(host.querySelector("textarea")?.value).toBe("one more thing");
     expect(button.querySelector('[aria-hidden="true"]')?.classList.contains("border-t-ink-2")).toBe(true);
     expect(Boolean(host.querySelector('[data-testid="composer-send"]'))).toBe(typed);
     act(() => button.click());

@@ -766,7 +766,13 @@ describe("foreground Stop and Esc are hidden when only background work remains",
     expect(fetchMock.mock.calls.slice(callsBefore).some(([url]) => String(url).includes("/interrupt"))).toBe(false);
   });
 
-  it("keeps dock interrupt, composer Stop, queue placeholder, and Esc shortcut during a foreground turn", async () => {
+  it.each([true, false])("keeps foreground Interrupt only in the composer and supports Esc (bar shown: %s)", async (shown) => {
+    media.add("(min-width: 640px)");
+    media.add(NARROW);
+    const chrome = await import("./conversation-chrome-placements");
+    const placement = vi.spyOn(chrome, "projectConversationChrome").mockReturnValue({
+      ...chrome.DEFAULT_CONVERSATION_CHROME, showRunningStatusBar: shown,
+    });
     const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     captured.session = {
@@ -785,9 +791,14 @@ describe("foreground Stop and Esc are hidden when only background work remains",
     act(() => root.render(<ChatView mid="hub" sid="c1" />));
     await flush();
 
-    expect(dockBar()).not.toBeNull();
-    expect(barInterruptBtn()).not.toBeNull();
-    expect(stopBtn()).not.toBeNull();
+    placement.mockRestore();
+    expect(Boolean(dockBar())).toBe(shown);
+    expect(barInterruptBtn() ?? null).toBeNull();
+    const expand = host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]")!;
+    expect(expand.nextElementSibling).toBe(stopBtn());
+    act(() => expand.click());
+    expect(host.querySelectorAll('[data-testid="composer-stop"]')).toHaveLength(1);
+    expect(stopBtn()?.closest('[aria-hidden="true"]')).toBeNull();
     expect(composerInput()?.getAttribute("placeholder")).toBe(t("chat-chatview.queue_placeholder"));
 
     escapeKey();

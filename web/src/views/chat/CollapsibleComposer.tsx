@@ -41,6 +41,7 @@ export interface CollapsibleComposerProps {
    * have a resolved model; the summary itself returns null when the model is unknown.
    */
   modelSummary?: ReactNode;
+  collapsedAction?: ReactNode;
   children: (ctx: { collapsed: boolean; autoFocus: boolean; top: ReactNode }) => ReactNode;
 }
 
@@ -55,6 +56,7 @@ export function CollapsibleComposer({
   top,
   hideTopWhenCollapsed,
   modelSummary,
+  collapsedAction,
   children,
 }: CollapsibleComposerProps) {
   const surfaceMode = useComposerSurfaceMode();
@@ -333,19 +335,20 @@ export function CollapsibleComposer({
       )}
       {collapsible && topSlot}
       {effectiveCollapsed && (
-        <div className="mx-auto w-full max-w-3xl py-1">
+        <div className="mx-auto flex w-full max-w-3xl items-center gap-2 py-1">
           <button
             type="button"
             data-composer-collapsed-bar
             disabled={disabled}
             onClick={() => expand(true)}
-            className="flex h-9 w-full items-center gap-2 rounded-card border border-line bg-surface px-3 text-left text-xs text-ink-3 shadow-hairline transition-colors hover:border-line-2 hover:bg-hover hover:text-ink disabled:opacity-60"
+            className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-card border border-line bg-surface px-3 text-left text-xs text-ink-3 shadow-hairline transition-colors hover:border-line-2 hover:bg-hover hover:text-ink disabled:opacity-60"
           >
             <Icon name="edit" size={13} className="shrink-0 text-ink-3" />
             <span className="min-w-0 flex-1 truncate">{placeholder?.trim() || t("chat-composer.expand_composer")}</span>
             {modelSummary}
             <Icon name="chevronUp" size={13} className="shrink-0 text-ink-3" />
           </button>
+          {collapsedAction}
         </div>
       )}
 
