@@ -458,6 +458,13 @@ var movedClusters = []struct {
 	{"assistant", "assistant/authrelay", []string{"agents_auth_relay"}, []string{"authRelayer", "authRelayWait",
 		"relayNotOwnMachine", "relayUnknownSession", "relayNotInSession", "memberKind", "commandPrinted", "commandTool",
 		"containsWhole", "relayWhy"}},
+	// Built-in GitLab (#7891, #11584): the code host of a task's merge request on gitlab.com and on the instances
+	// manager.json names, and the reader of manager.json's repository sections, a leaf with no Host. The root keeps
+	// code_host.go (which "code_host_gitlab" does not match) and its tests, which the check does not read. The row
+	// lists the file's top-level names as it left (readRepositoryConfig and gitlabHostFor were Service methods until
+	// the move's preparation), but errGitLabTokenUnreadable, which the root keeps as a forwarder.
+	{"assistant", "assistant/gitlabhost", []string{"code_host_gitlab"}, []string{"repositoryManagerConfig",
+		"gitlabInstance", "errRepositoryConfig", "gitlabReviewFunc", "readRepositoryConfig", "gitlabHostFor", "gitlabHost"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

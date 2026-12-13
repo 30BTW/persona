@@ -103,7 +103,7 @@ CIDRs cannot opt in private networks. Configure only infrastructure the operator
 or sign-in system. Public-only installations need no configuration.
 
 Built-in GitLab also reads a task's merge request when its delivery is checked (#11584,
-`server/internal/assistant/code_host_gitlab.go`): on gitlab.com, and on the self-hosted instances this manager's
+`server/internal/assistant/gitlabhost`): on gitlab.com, and on the self-hosted instances this manager's
 `manager.json` names. `token_file` (0600, read at each call, never logged or shown to a model) holds a token with
 `read_api`; without one only public projects answer. A private instance also needs its `repository_trusted_targets`
 entry above.

@@ -2428,6 +2428,19 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   stopped turn on a whole `Service` and reads a member hub's computer's kind through `hooks.go`, and
   `TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices` reads the package too; the printed link's check, the
   link's source, what the card says and the notice are the component's own tests, on a `platformtest.FakeBase`.
+- **Built-in GitLab** is `assistant/gitlabhost` (#7891, `docs/assistant/managers.md`): the code host that reads a
+  task's merge request on gitlab.com and on the self-hosted instances `manager.json` names, with that instance's
+  `token_file`, and the reader of `manager.json`'s repository sections, which the root's repository check uses too.
+  `code_host_gitlab.go` moved with the codemod (`server/scripts/assistant_extract/gitlabhost.map` has the replay
+  command, which runs after the commit that took the `Service` out of the file, and the hand edits), and the root
+  keeps no file for it. It is a leaf of functions with no `Host`, no component and no `Service` field: `codeHostFor`
+  (`code_host.go`) calls `gitlabhost.For` with `manager.json`'s path and a func that reads the `Service`'s test reader
+  `gitlabReview` when a review runs, and `checkRepository` (`repositories.go`) calls `RepositoryChecker` with that
+  path; the records `manager.json` is read into stay unexported. The root keeps `errGitLabTokenUnreadable` in
+  `code_host.go`, a forwarder of `ErrTokenUnreadable` for `pr_followup.go` and `supervise_review_delivery.go`. The
+  root's `code_host_gitlab_test.go` drives the review gate and the status sweep on a whole `Service`; reading the
+  configuration, choosing the host, reading the token and asking for the reader at each review, and the refusals are
+  the package's own tests.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

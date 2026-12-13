@@ -208,6 +208,7 @@ go server/internal/assistant/fleetstate core
 go server/internal/assistant/fleetview core
 go server/internal/assistant/foldadapt core
 go server/internal/assistant/githubdiag core
+go server/internal/assistant/gitlabhost core
 go server/internal/assistant/idleness core
 go server/internal/assistant/handoffstats core
 go server/internal/assistant/healthtell core
