@@ -498,8 +498,8 @@ func (l assistantLink) appCallFrom(ctx context.Context, from string, p assistant
 	}
 	_ = json.Unmarshal(p.Params, &named)
 	if named.MachineID != "" && h.machineOwner(named.MachineID) != from {
-		return nil, &rpc.Error{Code: devicewire.CodeNoDevice, Message: fmt.Sprintf("%s on machine %q: another manager's",
-			clip(p.Method, 64), clip(named.MachineID, 64))}
+		return nil, h.otherManagersMachine(named.MachineID, fmt.Sprintf("%s on machine %q: another manager's",
+			clip(p.Method, 64), clip(named.MachineID, 64)))
 	}
 	if out, ok, err := h.assistantAppCall(ctx, from, p); ok { // assistant_apps.go
 		return out, err

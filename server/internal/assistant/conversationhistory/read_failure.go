@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -28,13 +29,14 @@ type refusalCoder interface {
 	RefusalCode() string
 }
 
-// ClassifyReadFailure separates a missing transcript and a deterministic logical-segment refusal from offline,
-// timeout, history-changed and other transient failures. key identifies the refusal class for log throttling.
+// ClassifyReadFailure separates a missing transcript, a deterministic logical-segment refusal and a machine another
+// manager owns from offline, timeout, history-changed and other transient failures. key identifies the refusal class
+// for log throttling.
 func ClassifyReadFailure(err error) (class int, key string) {
 	var refusal refusalCoder
 	if errors.As(err, &refusal) {
 		switch refusal.RefusalCode() {
-		case "private_segment", "retired":
+		case "private_segment", "retired", devicewire.RefusalOtherManager:
 			return ReadFailurePermanent, refusal.RefusalCode()
 		}
 	}

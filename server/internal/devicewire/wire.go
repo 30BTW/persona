@@ -727,3 +727,7 @@ const (
 	// is a HeldAnswer. Nothing was written to the node.
 	CodeHeld = "held"
 )
+
+// RefusalOtherManager is the "reason" in the data of a CodeNoDevice refusal of a machine the hub knows another manager
+// owns (not one it only assumes is the carrier's): asking again changes nothing until the machine changes hands.
+const RefusalOtherManager = "another_managers_machine"

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -250,6 +251,13 @@ func (h *Hub) machineOwner(mid string) string {
 // (machines_kept.go); for hub.json's, the one it was moved to (moveMachine), else the carrier. Any other machine is the
 // carrier's, and so is one whose entry was removed while its move is still kept (forgetMachineOwner drops it).
 func (h *Hub) entryOwner(mid string) string {
+	owner, _ := h.entryOwnerKnown(mid)
+	return owner
+}
+
+// entryOwnerKnown is entryOwner, and whether the hub has a record that says so: false for a machine it has no entry,
+// keeper or connection of (the carrier's by default) and for an assignment it could not read.
+func (h *Hub) entryOwnerKnown(mid string) (string, bool) {
 	d := &h.devices
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -259,12 +267,12 @@ func (h *Hub) entryOwner(mid string) string {
 	}
 	if !slices.ContainsFunc(entries, func(mc MachineConfig) bool { return mc.ID == mid }) {
 		if k := d.kept[mid]; k != "" { // its manager keeps it out of hub.json (machines_kept.go)
-			return k
+			return k, true
 		}
 		if owner := d.transportOwners[mid]; owner != "" {
-			return owner
+			return owner, true
 		}
-		return h.devicesOwner()
+		return h.devicesOwner(), false
 	}
 	required := false
 	for _, mc := range entries {
@@ -274,15 +282,15 @@ func (h *Hub) entryOwner(mid string) string {
 		}
 	}
 	if required && d.assignFailed {
-		return unknownMachineOwner
+		return unknownMachineOwner, false
 	}
 	if o := d.assign[mid]; o != "" {
-		return o
+		return o, true
 	}
 	if required {
-		return unknownMachineOwner
+		return unknownMachineOwner, false
 	}
-	return h.devicesOwner()
+	return h.devicesOwner(), true
 }
 
 // sessionOwner is the manager session sid on machine mid belongs to: its machine's (a manager's own conversation runs
@@ -578,9 +586,20 @@ func (c *busConn) managerID() string {
 // node, its credential); else a coded refusal.
 func (h *Hub) ownsMachine(c *busConn, mid string) error {
 	if h.machineOwner(mid) != c.managerID() {
-		return &rpc.Error{Code: devicewire.CodeNoDevice, Message: fmt.Sprintf("machine %q is another manager's", clip(mid, 64))}
+		return h.otherManagersMachine(mid, fmt.Sprintf("machine %q is another manager's", clip(mid, 64)))
 	}
 	return nil
+}
+
+// otherManagersMachine is the no_device refusal of a call about machine mid, which another manager owns. When the hub
+// has a record of that owner (entryOwnerKnown) its data says so (devicewire.RefusalOtherManager), so the caller can
+// wait for the machine to change hands instead of asking again; a machine it only assumes is the carrier's says nothing.
+func (h *Hub) otherManagersMachine(mid, msg string) *rpc.Error {
+	err := &rpc.Error{Code: devicewire.CodeNoDevice, Message: msg}
+	if _, known := h.entryOwnerKnown(mid); known {
+		err.Data = json.RawMessage(`{"reason":"` + devicewire.RefusalOtherManager + `"}`)
+	}
+	return err
 }
 
 // ownsRef: what manager owner says may name machine mid and session sid (either may be ""): only a machine of its
@@ -632,5 +651,5 @@ func (h *Hub) deviceCallAllowed(id string, p assistantwire.DeviceCall) error {
 	if p.Device == assistantwire.DeviceAll || h.machineOwner(p.Device) == id {
 		return nil
 	}
-	return &rpc.Error{Code: devicewire.CodeNoDevice, Message: fmt.Sprintf("%s on machine %q: another manager's", clip(p.Method, 64), clip(p.Device, 64))}
+	return h.otherManagersMachine(p.Device, fmt.Sprintf("%s on machine %q: another manager's", clip(p.Method, 64), clip(p.Device, 64)))
 }

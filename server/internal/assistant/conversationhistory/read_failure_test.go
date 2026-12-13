@@ -28,6 +28,7 @@ func TestClassifyReadFailure(t *testing.T) {
 	}{
 		{"private segment", &classifiedRefusal{code: "private_segment"}, ReadFailurePermanent, "private_segment"},
 		{"retired segment", fmt.Errorf("history call: %w", &classifiedRefusal{code: "retired"}), ReadFailurePermanent, "retired"},
+		{"another manager's machine", fmt.Errorf("history call: %w", &classifiedRefusal{code: "another_managers_machine"}), ReadFailurePermanent, "another_managers_machine"},
 		{"rpc private segment", &rpc.Error{Code: "private_segment", Message: "private"}, ReadFailurePermanent, "private_segment"},
 		{"rpc retired", &rpc.Error{Code: "retired", Message: "retired"}, ReadFailurePermanent, "retired"},
 		{"missing transcript", &rpc.Error{Code: "not_found", Message: "missing"}, ReadFailureMissing, "missing"},

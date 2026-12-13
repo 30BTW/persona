@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/spaceborrow"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -80,6 +81,10 @@ type searchIndex struct {
 	gone    map[searchKey]time.Time            // since when it has been missing from the list
 	book    conversationhistory.Book[struct{}] // the manager's own past the live list's week (#25046)
 	wake    chan struct{}
+
+	// ownerGen counts the hub's machine-ownership changes (retryOwnershipRefusals): a read started before one does not
+	// set an ownership wait from its now stale refusal.
+	ownerGen uint64
 	// For tests: the page reader and the store, instead of the node and the database.
 	fetch func(ctx context.Context, machine, session string, afterSeq int) (searchPage, error)
 	store searchStore
@@ -97,10 +102,11 @@ func (x *searchIndex) init() {
 }
 
 // retryWait applies an existing failure wait. A conversation whose search version changed gets a fresh attempt:
-// a segment may have become readable again, so neither the old refusal backoff nor its log throttle survives.
-// The caller holds x.mu.
+// a segment may have become readable again, so neither the old refusal backoff nor its log throttle survives. A
+// machine another manager owns stays so whatever its conversations do: that wait ends when the hub's machine config
+// changes (RetryOwnershipRefusals). The caller holds x.mu.
 func (x *searchIndex) retryWait(k searchKey, version int64, now time.Time) (time.Duration, bool) {
-	if r, ok := x.refusal[k]; ok && r.version != version {
+	if r, ok := x.refusal[k]; ok && r.version != version && r.key != devicewire.RefusalOtherManager {
 		delete(x.refusal, k)
 		delete(x.retry, k)
 	}
@@ -110,10 +116,25 @@ func (x *searchIndex) retryWait(k searchKey, version int64, now time.Time) (time
 	return 0, false
 }
 
-// forgetRefusals drops deterministic-refusal backoff after a structural logical change. Ordinary transient-failure
+// retryOwnershipRefusals ends the waits of reads refused because another manager owned the machine, for the machines
+// mine says are this manager's now, keeping their backoff and log throttle: the next sweep asks once. The caller holds
+// x.mu.
+func (x *searchIndex) retryOwnershipRefusals(mine map[string]bool) {
+	for k, r := range x.refusal {
+		if r.key == devicewire.RefusalOtherManager && mine[k.machine] {
+			delete(x.retry, k)
+		}
+	}
+}
+
+// forgetRefusals drops deterministic-refusal backoff after a structural logical change. A refusal because another
+// manager owns the machine is not about logical conversations and stays (retryOwnershipRefusals ends it). Ordinary transient-failure
 // waits are untouched. The caller holds x.mu.
 func (x *searchIndex) forgetRefusals() {
-	for k := range x.refusal {
+	for k, r := range x.refusal {
+		if r.key == devicewire.RefusalOtherManager {
+			continue
+		}
 		delete(x.refusal, k)
 		delete(x.retry, k)
 	}
@@ -148,6 +169,35 @@ func (c *Component) ForgetRefusals() {
 	c.search.mu.Lock()
 	c.search.forgetRefusals()
 	c.search.mu.Unlock()
+}
+
+// RetryOwnershipRefusals reads again at once what another manager's machine refused, for each such machine owns says is
+// this manager's now (a machine may have changed hands). A machine still another manager's keeps its wait, so a
+// change that moved nothing costs nothing. owns is asked without the index's lock held.
+func (c *Component) RetryOwnershipRefusals(owns func(machine string) bool) {
+	c.search.mu.Lock()
+	c.search.ownerGen++ // a read already out brings back a refusal from before this change
+	refused := map[string]bool{}
+	for k, r := range c.search.refusal {
+		if r.key == devicewire.RefusalOtherManager {
+			refused[k.machine] = false
+		}
+	}
+	c.search.mu.Unlock()
+	mine := map[string]bool{}
+	for m := range refused {
+		if owns(m) {
+			mine[m] = true
+		}
+	}
+	if len(mine) == 0 {
+		return
+	}
+	c.search.mu.Lock()
+	c.search.init()
+	c.search.retryOwnershipRefusals(mine)
+	c.search.mu.Unlock()
+	c.Wake()
 }
 
 // Loop keeps the index current until ctx ends.
@@ -248,6 +298,7 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		c      proto.Session
 		cur    searchCursor
 		backup bool // not read yet: the backfill
+		gen    uint64
 	}
 	var todo []due
 	next := searchIdle
@@ -272,7 +323,7 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 				continue
 			}
 		}
-		todo = append(todo, due{c: c, cur: cur, backup: !read})
+		todo = append(todo, due{c: c, cur: cur, backup: !read, gen: s.search.ownerGen})
 	}
 	cursorKeys := make([]searchKey, 0, len(s.search.cursors))
 	for k := range s.search.cursors {
@@ -351,6 +402,10 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 				delete(s.search.retry, k)
 				delete(s.search.refusal, k)
 			case conversationhistory.ReadFailurePermanent:
+				if refusal == devicewire.RefusalOtherManager && d.gen != s.search.ownerGen {
+					delete(s.search.retry, k) // ownership changed while this read was out: ask again at once
+					break
+				}
 				r := s.search.refusal[k]
 				if r.key != refusal {
 					r.key, r.logged, r.delay = refusal, time.Time{}, 0
