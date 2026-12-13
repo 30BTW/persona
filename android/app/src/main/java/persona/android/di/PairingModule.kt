@@ -103,6 +103,10 @@ private class SelectedGroupAssistantSettings(
     override suspend fun undoMemoryDream(id: String) = api().undoMemoryDream(id)
     override suspend fun saveMemory(name: String, content: String) = api().saveMemory(name, content)
     override suspend fun deleteMemory(name: String) = api().deleteMemory(name)
+    override suspend fun watches() = api().watches()
+    override suspend fun pauseWatch(id: String) = api().pauseWatch(id)
+    override suspend fun resumeWatch(id: String) = api().resumeWatch(id)
+    override suspend fun deleteWatch(id: String) = api().deleteWatch(id)
 }
 
 /** Selected-group fallback [CapabilitiesCatalogApi] for standalone Settings entries outside [persona.android.ui.PersonaShell]. */

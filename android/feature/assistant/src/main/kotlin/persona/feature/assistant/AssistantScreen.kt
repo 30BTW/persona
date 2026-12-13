@@ -903,7 +903,7 @@ private fun AssistantScreenContent(inputs: AssistantScreenInputs) {
         AssistantProactiveScreen(
             onBack = { view.proactiveOpen.value = false }, onOpenConversation = openFromSchedule,
             onModelConfiguration = { purpose -> openModelConfiguration(purpose, managerChoice.shown) },
-            management = pageManagement, machines = inputs.machines,
+            management = pageManagement, machines = inputs.machines, owner = managerChoice.shown,
         )
         return
     }

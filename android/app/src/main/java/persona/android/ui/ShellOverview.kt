@@ -144,6 +144,7 @@ internal fun EntryProviderScope<NavKey>.shellOverviewAndScheduleEntries(
                 onOpenConversation = { key -> navigator.navigate(ChatRoute(key.machineId, key.sessionId, ConversationKind.Assistant)) },
                 onModelConfiguration = { purpose -> navigator.navigate(ModelPurposeRoute(purpose, currentAssistant.id)) },
                 management = scoped,
+                owner = currentAssistant.id,
             )
         }
     }

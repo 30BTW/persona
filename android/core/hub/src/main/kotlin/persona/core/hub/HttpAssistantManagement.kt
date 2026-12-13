@@ -1,6 +1,8 @@
 package persona.core.hub
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.decodeExternalWatchEnvelope
+import persona.core.contracts.decodeExternalWatchList
 import persona.core.contracts.decodeStandingAuthorizations
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
@@ -92,6 +94,54 @@ class HttpAssistantManagement private constructor(
         require(id.isNotBlank())
         // One path segment, so a slash or a question mark in an id cannot change the route.
         assistant("DELETE", "standing-authorizations", id)
+    }
+
+    override suspend fun watches(): persona.core.contracts.ExternalWatchList = try {
+        decodeExternalWatchList(assistant("GET", "watches"))
+    } catch (failure: HubFailure) {
+        when (failure.status) {
+            403 -> throw ExternalWatchesForbiddenException(failure.message)
+            404, 405, 501 -> throw ExternalWatchesUnsupportedException(failure.message)
+            else -> throw failure
+        }
+    }
+
+    override suspend fun pauseWatch(id: String): persona.core.contracts.ExternalWatch {
+        require(id.isNotBlank())
+        val answer = watchMutation(pause = true) {
+            assistant("POST", "watches", id, "pause", body = buildJsonObject { })
+        }
+        return decodeExternalWatchEnvelope(answer)
+            ?: throw HubFailure(HubError.Protocol, "watch missing", retryable = false)
+    }
+
+    override suspend fun resumeWatch(id: String): persona.core.contracts.ExternalWatch {
+        require(id.isNotBlank())
+        val answer = watchMutation(pause = false) {
+            assistant("POST", "watches", id, "resume", body = buildJsonObject { })
+        }
+        return decodeExternalWatchEnvelope(answer)
+            ?: throw HubFailure(HubError.Protocol, "watch missing", retryable = false)
+    }
+
+    override suspend fun deleteWatch(id: String) {
+        require(id.isNotBlank())
+        watchMutation(pause = false) {
+            assistant("DELETE", "watches", id)
+        }
+    }
+
+    private inline fun <T> watchMutation(pause: Boolean, block: () -> T): T = try {
+        block()
+    } catch (failure: HubFailure) {
+        when {
+            failure.status == 403 -> throw ExternalWatchesForbiddenException(failure.message)
+            failure.status == 404 -> throw ExternalWatchNotFoundException(failure.message)
+            pause && failure.status == 409 &&
+                (failure.code == "watch_already_completed" || failure.message == "watch_already_completed") ->
+                throw ExternalWatchAlreadyCompletedException(failure.message)
+            else -> throw failure
+        }
     }
 
     // Domain spaces (#13500, docs/web/web.md "Domain spaces (#13500)"): a slug or id is one path segment, so a slash in it cannot

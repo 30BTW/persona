@@ -1,8 +1,11 @@
 package persona.feature.assistant.proactive
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import persona.core.contracts.Machine
@@ -11,6 +14,7 @@ import persona.core.contracts.parseTime
 import persona.core.contracts.api.Run
 import persona.core.contracts.api.ScheduledTask
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.feature.assistant.R
 import java.time.Instant
@@ -26,6 +30,7 @@ internal class ProactiveActions(
     val openConversation: (SessionKey) -> Unit,
     val allFollowups: () -> Unit,
     val allRuns: (String?) -> Unit,
+    val openWatches: (() -> Unit)? = null,
 )
 
 /** How many one-offs and runs the overview shows before "All …". */
@@ -97,6 +102,20 @@ internal fun OverviewPage(
             }
             if (more) item("followups-more") { MoreRow(pluralStringResource(R.plurals.assistant_proactive_all_followups, oneOff.size, oneOff.size), GroupPosition(first = false, last = true), actions.allFollowups) }
             item("followups-note") { SectionNote(stringResource(R.string.assistant_proactive_followups_note)) }
+        }
+        actions.openWatches?.let { openWatches ->
+            item("watches-entry") {
+                JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.section)) {
+                    JRow(
+                        title = stringResource(R.string.assistant_watches_title),
+                        leadingIcon = PersonaIcons.view,
+                        titleLines = 2,
+                        modifier = Modifier.testTag("proactive-watches-entry"),
+                        onClick = openWatches,
+                    )
+                }
+            }
+            item("watches-note") { SectionNote(stringResource(R.string.assistant_watches_proactive_note)) }
         }
         if (!runs.isNullOrEmpty()) {
             item("runs-header") { JSectionHeader(stringResource(R.string.assistant_proactive_recent_runs)) }

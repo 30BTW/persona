@@ -1365,14 +1365,14 @@ items:
         status: shipped
         note: Watching for You page under Assistant Profile › On Its Own and a row on Scheduled Tasks (`AssistantWatchesView`).
       android:
-        status: gap
-        note: "No watches screen yet; follow-up issue linked from #21594."
+        status: shipped
+        note: "`ExternalWatch.kt`, `HttpAssistantManagement.kt`, and `AssistantWatchesScreen.kt` add the Watching for you screen under Settings › Assistant and Scheduled tasks with pinned per-manager routing and `assistant_watches` reloads."
       harmony:
         status: shipped
         note: "`AssistantWatches.ts`, `AssistantWatchesModel.ets`, and `AssistantWatchesPage.ets` add the Watching for you screen under Settings › Assistant and next to Scheduled Tasks with sticky per-manager routing and `assistant_watches` reloads."
     exit_bar: Android and HarmonyOS list, pause, resume and delete watches against the same hub routes with the same plain-language labels.
     evidence:
-      issues: [21594, 22696]
+      issues: [21594, 22694, 22696]
       paths:
         - server/internal/assistant/externalsources/external_watches_routes.go
         - server/internal/assistantwire/external_watches.go
@@ -1380,6 +1380,11 @@ items:
         - apple/Persona/Views/Assistant/AssistantWatches.swift
         - apple/Persona/Views/Assistant/AssistantWatchesView.swift
         - docs/apple/ios.md
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/ExternalWatch.kt
+        - android/core/hub/src/main/kotlin/persona/core/hub/HttpAssistantManagement.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/watches/AssistantWatchesModel.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/watches/AssistantWatchesScreen.kt
+        - android/feature/assistant/src/test/kotlin/persona/feature/assistant/watches/AssistantWatchesTest.kt
         - harmony/entry/src/main/ets/core/AssistantWatches.ts
         - harmony/entry/src/main/ets/models/AssistantWatchesModel.ets
         - harmony/entry/src/main/ets/components/AssistantWatchesPage.ets

@@ -463,6 +463,10 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
             })
         }
         override suspend fun revokeStandingAuthorization(id: String) = source.revokeStandingAuthorization(id)
+        override suspend fun watches() = source.watches()
+        override suspend fun pauseWatch(id: String) = source.pauseWatch(id)
+        override suspend fun resumeWatch(id: String) = source.resumeWatch(id)
+        override suspend fun deleteWatch(id: String) = source.deleteWatch(id)
         override suspend fun tracks() = source.tracks()
         override suspend fun trackKinds() = source.trackKinds()
         override suspend fun createTrack(track: persona.core.contracts.api.TrackCreate) = source.createTrack(track)

@@ -24,6 +24,7 @@ import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.feature.assistant.LocalAssistantHost
 import persona.feature.assistant.R
+import persona.feature.assistant.watches.AssistantWatchesScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Duration
@@ -49,6 +50,7 @@ fun AssistantProactiveScreen(
     management: AssistantManagement? = LocalAssistantHost.current?.management,
     machines: List<Machine> = LocalAssistantHost.current?.machines.orEmpty(),
     initialPage: String? = null,
+    owner: String? = null,
 ) {
     if (management == null) {
         JListPage(title = stringResource(R.string.assistant_proactive_title), modifier = modifier, onBack = onBack) {
@@ -65,10 +67,14 @@ fun AssistantProactiveScreen(
     val say = rememberProactiveText()
     // The shell's notice outlives the page: a write that fails after the page is left is still said.
     val feedback = LocalAppFeedback.current
+    val resolvedOwner = owner?.takeIf(String::isNotBlank) ?: currentAssistant().id
     val store = remember(management, hostScope, say, feedback) {
         ProactiveStore(management.proactive(), hostScope ?: pageScope, say, unheard = { feedback?.notice(it) })
     }
-    ProactiveScreen(store, onBack, onOpenConversation, modifier, machines, initialPage, onModelConfiguration)
+    ProactiveScreen(
+        store, onBack, onOpenConversation, modifier, machines, initialPage, onModelConfiguration,
+        watchesContent = { back -> AssistantWatchesScreen(onBack = back, management = management, owner = resolvedOwner) },
+    )
 }
 
 /** One page of the screen; the key is what survives rotation and process death. */
@@ -81,12 +87,14 @@ internal sealed interface ProactivePage {
     data class AddRoutine(val template: Int) : ProactivePage { override val key get() = "new:$template" }
     data object FollowupList : ProactivePage { override val key = "followups" }
     data class RunList(val ref: String?) : ProactivePage { override val key get() = ref?.let { "runs:$it" } ?: "runs" }
+    data object Watches : ProactivePage { override val key = "watches" }
 
     companion object {
         fun parse(key: String): ProactivePage? = when {
             key == "overview" -> Overview
             key == "followups" -> FollowupList
             key == "runs" -> RunList(null)
+            key == "watches" -> Watches
             key == "new" -> AddRoutine(-1)
             key.startsWith("routine:") -> key.removePrefix("routine:").takeIf { it.isNotBlank() }?.let(::EditRoutine)
             key.startsWith("new:") -> key.removePrefix("new:").toIntOrNull()?.let(::AddRoutine)
@@ -113,6 +121,7 @@ internal fun ProactiveScreen(
     machines: List<Machine> = emptyList(),
     initialPage: String? = null,
     onModelConfiguration: ((String) -> Unit)? = null,
+    watchesContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     val say = rememberProactiveText()
@@ -165,6 +174,7 @@ internal fun ProactiveScreen(
         openConversation = onOpenConversation,
         allFollowups = { push(ProactivePage.FollowupList) },
         allRuns = { push(ProactivePage.RunList(it)) },
+        openWatches = watchesContent?.let { { push(ProactivePage.Watches) } },
     )
 
     val pageTransitions = rememberPageTransitions()
@@ -190,6 +200,7 @@ internal fun ProactiveScreen(
                             onModelConfiguration = onModelConfiguration, machines = machines)
                         ProactivePage.FollowupList -> FollowupsPage(state, machines, now, zone, ::pop, actions)
                         is ProactivePage.RunList -> RunsPage(state, page.ref, now, zone, ::pop, actions)
+                        ProactivePage.Watches -> watchesContent?.invoke(::pop)
                     }
                 }
             }

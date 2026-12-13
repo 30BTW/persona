@@ -244,6 +244,33 @@ interface AssistantManagement {
     suspend fun revokeStandingAuthorization(id: String): Unit =
         throw UnsupportedOperationException("Standing authorizations unavailable")
 
+    /**
+     * Plain-language external watches for the selected assistant (`GET /api/v1/assistant/watches`, #21594).
+     * Throws [ExternalWatchesUnsupportedException] on older hubs (404/405/501) and
+     * [ExternalWatchesForbiddenException] when the device lacks full access (403).
+     */
+    suspend fun watches(): persona.core.contracts.ExternalWatchList =
+        throw ExternalWatchesUnsupportedException()
+
+    /**
+     * Pauses watch [id] (`POST /api/v1/assistant/watches/{id}/pause`). Idempotent for already-paused watches.
+     * Throws [ExternalWatchAlreadyCompletedException] on 409 `watch_already_completed`.
+     */
+    suspend fun pauseWatch(id: String): persona.core.contracts.ExternalWatch =
+        throw ExternalWatchesUnsupportedException()
+
+    /**
+     * Resumes a paused watch or re-arms a completed one-time watch (`POST /api/v1/assistant/watches/{id}/resume`).
+     */
+    suspend fun resumeWatch(id: String): persona.core.contracts.ExternalWatch =
+        throw ExternalWatchesUnsupportedException()
+
+    /**
+     * Deletes watch [id] and its paired binding (`DELETE /api/v1/assistant/watches/{id}`).
+     */
+    suspend fun deleteWatch(id: String): Unit =
+        throw ExternalWatchesUnsupportedException()
+
     // Domain spaces (#13500, docs/assistant/health.md "Tracks and kinds"): the default manager's routes, so callers use
     // forManager(null). The defaults keep transports and fakes written before them compiling.
     /** Every track, built-in and archived ones included (GET …/tracks); [TracksUnsupported] from an assistant without them. */
@@ -659,6 +686,18 @@ class ScheduleSkipUnsupportedException(message: String = "Skip next run unavaila
 
 /** Thrown when a scheduled task's skip target changed before the hub applied the request (409 `schedule_skip_changed`). */
 class ScheduleSkipConflictException(message: String = "Schedule changed") : Exception(message)
+
+/** Thrown when an older hub does not serve `/api/v1/assistant/watches` (404 / 405 / 501). */
+class ExternalWatchesUnsupportedException(message: String = "Watching for you unavailable") : Exception(message)
+
+/** Thrown when this device does not have full access to view or manage watches (403). */
+class ExternalWatchesForbiddenException(message: String = "Needs full access") : Exception(message)
+
+/** Thrown when pausing a one-time watch that has already triggered (409 `watch_already_completed`). */
+class ExternalWatchAlreadyCompletedException(message: String = "This one-time watch has already triggered.") : Exception(message)
+
+/** Thrown when a watch mutation targets an id that no longer exists on the hub (404 `watch_not_found`). */
+class ExternalWatchNotFoundException(message: String = "Watch not found") : Exception(message)
 
 /** One skill as the assistant's machine lists it: a directory with SKILL.md; [source] is `user` or `builtin`. */
 @Serializable

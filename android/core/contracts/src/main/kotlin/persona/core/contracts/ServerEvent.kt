@@ -345,6 +345,13 @@ data object AssistantPagesEvent : ServerEvent
 @Serializable
 data class AssistantSettingsChangedEvent(val manager: String? = null) : ServerEvent
 
+/**
+ * Broadcast when an external watch rule is created, paused, resumed, deleted, or matched (`assistant_watches`, #21594).
+ * An absent or blank [manager] refers to the default assistant.
+ */
+@Serializable
+data class AssistantWatchesEvent(val manager: String? = null) : ServerEvent
+
 @Serializable
 data class ModelProfileChangedEvent(val manager: String? = null) : ServerEvent
 
@@ -499,6 +506,9 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             "directions" -> DirectionsEvent
             "assistant_pages" -> AssistantPagesEvent
             "assistant_settings" -> input.json.decodeFromJsonElement<AssistantSettingsChangedEvent>(obj)
+            "assistant_watches" -> AssistantWatchesEvent(
+                manager = (obj["manager"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content,
+            )
             "model_profile" -> input.json.decodeFromJsonElement<ModelProfileChangedEvent>(obj)
             "navigation" -> NavigationEvent(NavigationWire.decode(JsonObject(obj - "type")))
             "workspace_board" -> decodeWorkspaceBoardEvent(obj)
@@ -579,6 +589,9 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             DirectionsEvent -> "directions" to JsonObject(emptyMap())
             AssistantPagesEvent -> "assistant_pages" to JsonObject(emptyMap())
             is AssistantSettingsChangedEvent -> "assistant_settings" to output.json.encodeToJsonElement(value)
+            is AssistantWatchesEvent -> "assistant_watches" to buildJsonObject {
+                value.manager?.takeIf(String::isNotBlank)?.let { put("manager", it) }
+            }
             is ModelProfileChangedEvent -> "model_profile" to output.json.encodeToJsonElement(value)
             is TaskPlanEvent -> "task_plan" to output.json.encodeToJsonElement(value)
             is AssistantViewEvent -> "assistant_view" to output.json.encodeToJsonElement(value)
