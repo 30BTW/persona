@@ -1,10 +1,9 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"slices"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -32,8 +31,6 @@ const (
 	// memoryRecallMax is the most bytes of the memory extension's entries one recall returns, the most important first; memoryInboxMax the most the Inbox's helper is given, as much as an extension's Inbox context was.
 	memoryRecallMax = 3072
 	memoryInboxMax  = 1 << 10
-	// memoryProjectRecallBoost is added to the recall score of entries matching the active project scope.
-	memoryProjectRecallBoost = 200
 )
 
 // memoryExtensionCache is the memoryExtensionSource of the extensions' manager, delegating stale-while-revalidate caching and bounded retry backoff (10s -> 20s -> 30s, 15m stale cap) to memrecall.BatchCache.
@@ -293,7 +290,7 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 	return s.recallExtensionMemoryFor(ctx, session, tag, project, "")
 }
 
-// recallExtensionMemoryFor recalls extension memory entries for session (scene 2), applying visibility checks, unified project-scope filtering/boost (memrecall.EntryProjectMatch), existing recall sort keys, unchanged memoryRecallMax byte budget, and atomic per-turn deduplication via TurnRecallLedger.
+// recallExtensionMemoryFor recalls extension memory entries for session (scene 2), applying visibility checks, unchanged memoryRecallMax byte budget, and thin delegation to memrecall (legacy linear scoring by default, or tiered SNR/quota selection when PERSONA_MEMRECALL_SNR is enabled).
 func (s *Service) recallExtensionMemoryFor(ctx context.Context, session, tag, projectSlug, projectName string) []recalledMemory {
 	b := s.extensionMemoryBatch(ctx)
 	if len(b.Entries) == 0 {
@@ -327,88 +324,24 @@ func (s *Service) recallExtensionMemoryFor(ctx context.Context, session, tag, pr
 	for _, orig := range b.Entries {
 		byID[memoryExtensionIDPrefix+orig.ID] = orig
 	}
-	type scored struct {
-		entry        proto.AssistantEntry
-		fullMatch    bool
-		matchedTerms int
-		score        int
-		rank         int
-		order        int
-	}
-	var candidates []scored
+	candidates := make([]memrecall.RecallEntry, 0, len(a.Entries))
 	for idx, e := range a.Entries {
 		orig := byID[string(e.ID)]
-		matchesProject := false
-		if hasActiveProject {
-			hasProjectScope, matchedProj := memrecall.EntryProjectMatch(orig.Tags, normSlug, projectName)
-			if hasProjectScope && !matchedProj {
-				continue
-			}
-			matchesProject = matchedProj
-		}
-		projectBoost := 0
-		if matchesProject {
-			projectBoost = memoryProjectRecallBoost
-		}
-		if len(terms) == 0 {
-			candidates = append(candidates, scored{
-				entry:     e,
-				fullMatch: true,
-				score:     orig.Rank + projectBoost,
-				rank:      orig.Rank,
-				order:     idx,
-			})
-			continue
-		}
-		matched, subjectHits, exactSubjectHits := memrecall.ScoreEntry(orig.Text, orig.Facet, orig.Tags, orig.Categories, terms)
-		if matched == 0 {
-			continue
-		}
-		candidates = append(candidates, scored{
-			entry:        e,
-			fullMatch:    matched == len(terms),
-			matchedTerms: matched,
-			score:        exactSubjectHits*40 + subjectHits*15 + matched*10 + orig.Rank + projectBoost,
-			rank:         orig.Rank,
-			order:        idx,
-		})
+		candidates = append(candidates, memrecall.NewRecallEntry(
+			string(e.ID), orig.ID, e.Text, orig.Facet, orig.Tags, orig.Categories, e.MemoryExtension, orig.Rank, idx,
+		).WithMatchText(orig.Text))
 	}
-	if len(candidates) == 0 {
+	picked := memrecall.SelectRecallWithMode(
+		memrecall.RecallSNREnabled(os.Getenv),
+		candidates, tag, projectSlug, projectName,
+		&s.live.turnRecall, session, memoryRecallMax, normalizeMemoryLine,
+	)
+	if len(picked) == 0 {
 		return nil
 	}
-	slices.SortStableFunc(candidates, func(x, y scored) int {
-		if x.fullMatch != y.fullMatch {
-			if x.fullMatch {
-				return -1
-			}
-			return 1
-		}
-		if c := cmp.Compare(y.matchedTerms, x.matchedTerms); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(y.score, x.score); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(y.rank, x.rank); c != 0 {
-			return c
-		}
-		return cmp.Compare(y.order, x.order)
-	})
-	left := memoryRecallMax
-	var out []recalledMemory
-	s.live.turnRecall.SelectAndCommit(session, func(delivered func(string, string) bool, commit func(string, string)) {
-		for _, c := range candidates {
-			id, norm := string(c.entry.ID), normalizeMemoryLine(c.entry.Text)
-			if delivered(id, norm) || len(c.entry.Text) > left {
-				continue
-			}
-			left -= len(c.entry.Text)
-			commit(id, norm)
-			out = append(out, recalledMemory{ID: id, Text: c.entry.Text, Extension: c.entry.MemoryExtension})
-			if left == 0 {
-				break
-			}
-		}
-	})
+	out := make([]recalledMemory, 0, len(picked))
+	for _, p := range picked {
+		out = append(out, recalledMemory{ID: p.ID(), Text: p.Text(), Extension: p.Extension()})
+	}
 	return out
 }

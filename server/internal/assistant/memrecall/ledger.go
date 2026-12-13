@@ -59,12 +59,13 @@ func (d *TurnDedup) Has(id, normText string) bool {
 	return false
 }
 
-// TurnRecallLedger tracks per-session turn generations and delivered memory entries
-// across Context() channels and concurrent decisions_query calls within one turn.
+// TurnRecallLedger tracks per-session turn generations, delivered memory entries, and
+// cumulative per-turn Tier 1 (weak body-only) recall bytes across Context() channels
+// and concurrent decisions_query calls within one turn.
 //
-// It performs deduplication only: per-call recall budgets stay unchanged, there is no
-// query-fingerprint reset and no TTL, and an empty ledger after a restart degrades to
-// unfiltered recall until the next normal Context() turn starts.
+// Per-call recall budgets stay unchanged, there is no query-fingerprint reset and no
+// TTL, and an empty ledger after a restart degrades to unfiltered recall until the next
+// normal Context() turn starts.
 //
 // The zero TurnRecallLedger is ready to use with DefaultMaxSessions (1,024) capacity.
 type TurnRecallLedger struct {
@@ -75,11 +76,12 @@ type TurnRecallLedger struct {
 }
 
 type sessionSlot struct {
-	mu        sync.Mutex
-	turnGen   uint64
-	delivered map[string]bool
-	normTexts map[string]bool
-	elem      *list.Element // guarded by TurnRecallLedger.mu
+	mu         sync.Mutex
+	turnGen    uint64
+	delivered  map[string]bool
+	normTexts  map[string]bool
+	tier1Bytes int
+	elem       *list.Element // guarded by TurnRecallLedger.mu
 }
 
 // NewTurnRecallLedger returns a TurnRecallLedger capped at maxSessions (defaulting to
@@ -167,6 +169,7 @@ func (l *TurnRecallLedger) BeginTurn(session string, delivered *TurnDedup) uint6
 	}
 	slot.delivered = nextIDs
 	slot.normTexts = nextTexts
+	slot.tier1Bytes = 0
 	return slot.turnGen
 }
 
@@ -187,6 +190,24 @@ func (l *TurnRecallLedger) SessionGen(session string) uint64 {
 	return slot.turnGen
 }
 
+// SessionTier1Bytes returns the cumulative Tier 1 recall bytes recorded in session's
+// active turn (0 if untracked, evicted, or not started).
+func (l *TurnRecallLedger) SessionTier1Bytes(session string) int {
+	session = strings.TrimSpace(session)
+	if l == nil || session == "" {
+		return 0
+	}
+	l.mu.Lock()
+	slot := l.slots[session]
+	l.mu.Unlock()
+	if slot == nil {
+		return 0
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	return slot.tier1Bytes
+}
+
 // SessionCount returns the number of sessions currently retained in the LRU table.
 func (l *TurnRecallLedger) SessionCount() int {
 	if l == nil {
@@ -199,6 +220,7 @@ func (l *TurnRecallLedger) SessionCount() int {
 
 func neverDelivered(_, _ string) bool { return false }
 func noopCommit(_, _ string)          {}
+func noopAddTier1(int)                {}
 
 // SelectAndCommit runs selectFn under session's fine-grained mutex so concurrent
 // decisions_query calls atomically check already-delivered entries, reserve their
@@ -211,20 +233,44 @@ func (l *TurnRecallLedger) SelectAndCommit(session string, selectFn func(deliver
 	if selectFn == nil {
 		return false
 	}
+	return l.SelectAndCommitWithTier1(session, func(delivered func(string, string) bool, commit func(string, string), _ int, _ func(int)) {
+		selectFn(delivered, commit)
+	})
+}
+
+// SelectAndCommitWithTier1 runs selectFn under session's fine-grained mutex, exposing
+// both per-turn deduplication hooks and the cumulative Tier 1 byte accounting
+// (tier1Used, addTier1Bytes) for the active turn. Non-positive increments passed to
+// addTier1Bytes are ignored.
+//
+// When session has no active turn (or l == nil), selectFn runs unlocked with no-op hooks
+// and tier1Used == 0, and SelectAndCommitWithTier1 returns false.
+func (l *TurnRecallLedger) SelectAndCommitWithTier1(
+	session string,
+	selectFn func(
+		delivered func(id, normText string) bool,
+		commit func(id, normText string),
+		tier1Used int,
+		addTier1Bytes func(n int),
+	),
+) bool {
+	if selectFn == nil {
+		return false
+	}
 	session = strings.TrimSpace(session)
 	if l == nil || session == "" {
-		selectFn(neverDelivered, noopCommit)
+		selectFn(neverDelivered, noopCommit, 0, noopAddTier1)
 		return false
 	}
 	slot := l.lookupSlot(session)
 	if slot == nil {
-		selectFn(neverDelivered, noopCommit)
+		selectFn(neverDelivered, noopCommit, 0, noopAddTier1)
 		return false
 	}
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if slot.turnGen == 0 {
-		selectFn(neverDelivered, noopCommit)
+		selectFn(neverDelivered, noopCommit, 0, noopAddTier1)
 		return false
 	}
 	delivered := func(id, normText string) bool {
@@ -244,6 +290,11 @@ func (l *TurnRecallLedger) SelectAndCommit(session string, selectFn func(deliver
 			slot.normTexts[normText] = true
 		}
 	}
-	selectFn(delivered, commit)
+	addTier1 := func(n int) {
+		if n > 0 {
+			slot.tier1Bytes += n
+		}
+	}
+	selectFn(delivered, commit, slot.tier1Bytes, addTier1)
 	return true
 }

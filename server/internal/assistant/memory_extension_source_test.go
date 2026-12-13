@@ -611,17 +611,22 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 		t.Fatalf("baseline top deploy match = %v, want qa-beta first", baseWithTag)
 	}
 
-	// 2. Non-empty project ("  AlPhA ") excludes beta and alpha-v2, boosts matching alpha entries by +200 (once per entry), preserves global and empty-scope entries unchanged, and keeps multi-tag entries matching alpha. Expected scores for tag="deploy": qa-alpha-boost: 10 + 800 + 200 = 1010 qa-multi-tag:   10 + 780 + 200 = 990 qa-global-high: 10 + 950       = 960 qa-alpha-below: 10 + 740 + 200 = 950 (duplicate matching tags do not double-boost) qa-empty-scope: 10 + 720       = 730 qa-global-low:  10 + 700       = 710
+	// 2. Non-empty project ("  AlPhA ") excludes beta/alpha-v2, boosts alpha by +200 once, preserves global/empty-scope and multi-tag matches.
 	wantTagged := []string{"qa-alpha-boost", "qa-multi-tag", "qa-global-high", "qa-alpha-below", "qa-empty-scope", "qa-global-low"}
 	if got := idsOf("deploy", "  AlPhA "); !slices.Equal(got, wantTagged) {
 		t.Fatalf("tagged project recall = %v, want %v", got, wantTagged)
 	}
-
 	// 3. Empty tag with non-empty project still filters out other projects and applies the +200 boost.
 	if got := idsOf("", "alpha"); !slices.Equal(got, wantTagged) {
 		t.Fatalf("no-tag project recall = %v, want %v", got, wantTagged)
 	}
-
+	// 3b. Opt-in PERSONA_MEMRECALL_SNR=1 routes through memrecall.SelectRecall (MatchTier 3 project match beats higher-rank Tier 1 global).
+	t.Run("snr_switch_on", func(t *testing.T) {
+		t.Setenv("PERSONA_MEMRECALL_SNR", "1")
+		if got, want := idsOf("deploy", "alpha"), []string{"qa-alpha-boost", "qa-multi-tag", "qa-alpha-below", "qa-global-high", "qa-empty-scope", "qa-global-low"}; !slices.Equal(got, want) {
+			t.Fatalf("SNR tagged project recall = %v, want %v", got, want)
+		}
+	})
 	// 4. Multi-term fullMatch/matchedTerms still take precedence over +200 score boost, while +200 breaks ties and wins budget within memoryRecallMax when term matches are equal.
 	pageMulti := wire.MemoryEntriesResult{Tagged: true, Entries: []wire.MemoryEntry{
 		{ID: "qa-global-full", Text: "qa: deploy rollback global checklist", Subjects: []string{"scope:global"}, Rank: 500, Status: "active"},
@@ -632,7 +637,6 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 	if got, want := idsOf("deploy rollback", "alpha"), []string{"qa-global-full", "qa-alpha-partial"}; !slices.Equal(got, want) {
 		t.Fatalf("multi-term project recall = %v, want %v", got, want)
 	}
-
 	// Budget packing: boosted project entry (Rank 800 -> score 1010) claims memoryRecallMax ahead of higher-rank global entry (Rank 950 -> score 960).
 	filler := strings.Repeat("a", 2000)
 	pageBudget := wire.MemoryEntriesResult{Tagged: true, Entries: []wire.MemoryEntry{
@@ -648,7 +652,6 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 // End-to-end project forwarding through params, tool schema and mcpCall without weakening visibility.
 func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	ctx := context.Background()
-
 	// Wire struct JSON round-trip and omitempty semantics.
 	emptyJSON, err := json.Marshal(proto.AssistantEntriesParams{Tag: "deploy"})
 	if err != nil {
@@ -665,7 +668,6 @@ func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(withProjectJSON, &decoded); err != nil || decoded.Project != "alpha" || decoded.Tag != "deploy" {
 		t.Fatalf("round-trip = %+v (%v) from %s", decoded, err, withProjectJSON)
 	}
-
 	// MCP tool definition exposes optional project: string and usage note.
 	tool := prompts.Tool("decisions_query")
 	if !strings.Contains(strings.ToLower(tool.Description), "project") {
@@ -683,7 +685,6 @@ func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	if schema.Properties["project"].Type != "string" || slices.Contains(schema.Required, "project") {
 		t.Fatalf("decisions_query input_schema project = %+v, required = %v", schema.Properties["project"], schema.Required)
 	}
-
 	s, _, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
 	s.setStore(func() Store { return &entriesMemStore{infoCategoryMemStore: st} })
@@ -694,7 +695,6 @@ func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 		{ID: "qa-alpha-secret", Text: "qa: deploy alpha finance rule", Subjects: []string{"scope:project:alpha"}, Categories: []string{categoryFinance}, OriginSpace: "qa-finance", Rank: 990, Status: "active"},
 	}}
 	s.memoryExtension = &memExtensionSource{batch: memoryExtensionBatchOf([]wire.MemoryEntriesResult{page})}
-
 	// Direct toolEntries with tag + project: excludes beta, boosts alpha over higher-rank global, keeps sensitive out.
 	raw, err := s.toolEntries(ctx, "qa-machine", "qa-main", "decisions_query", json.RawMessage(`{"tag":"deploy","project":"  Alpha  "}`))
 	if err != nil {
@@ -703,7 +703,6 @@ func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	if ids, omitted := parseRecalledMemoryIDs(t, raw); !slices.Equal(ids, []string{"qa-alpha", "qa-global"}) || omitted != "" {
 		t.Fatalf("toolEntries(tag+project) = %v omitted=%q (raw=%s)", ids, omitted, raw)
 	}
-
 	// Full MCP call dispatch via mcpCall -> Tool -> runTool -> toolEntries forwards project end-to-end.
 	res := s.mcpCall(ctx, "qa-machine", "qa-main", "decisions_query", json.RawMessage(`{"tag":"deploy","project":"alpha"}`), true)
 	if res.IsError || len(res.Content) == 0 {
@@ -712,7 +711,6 @@ func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	if ids, omitted := parseRecalledMemoryIDs(t, res.Content[0].Text); !slices.Equal(ids, []string{"qa-alpha", "qa-global"}) || omitted != "" {
 		t.Fatalf("mcpCall(decisions_query) = %v omitted=%q (raw=%s)", ids, omitted, res.Content[0].Text)
 	}
-
 	// Project alone (no tag) through decisions_query still filters beta and boosts alpha above global.
 	raw, err = s.toolEntries(ctx, "qa-machine", "qa-main", "decisions_query", json.RawMessage(`{"project":"alpha"}`))
 	if err != nil {
@@ -721,7 +719,6 @@ func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	if ids, omitted := parseRecalledMemoryIDs(t, raw); !slices.Equal(ids, []string{"qa-alpha", "qa-global"}) || omitted != "" {
 		t.Fatalf("toolEntries(project only) = %v omitted=%q (raw=%s)", ids, omitted, raw)
 	}
-
 	// Ledger-only filters still omit extension memory even when project is passed.
 	raw, err = s.toolEntries(ctx, "qa-machine", "qa-main", "decisions_query", json.RawMessage(`{"tag":"deploy","project":"alpha","by":"user"}`))
 	if err != nil {
