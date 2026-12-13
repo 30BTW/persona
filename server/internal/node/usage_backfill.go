@@ -292,7 +292,7 @@ func (n *Node) usageScan(ctx context.Context, files []backfillFile, queries []us
 	}
 	out := make([]proto.UsageBucket, 0, len(m.buckets))
 	for _, b := range m.buckets {
-		out = append(out, *b)
+		out = append(out, b.UsageBucket)
 	}
 	slices.SortFunc(out, func(a, b proto.UsageBucket) int {
 		return cmp.Or(cmp.Compare(a.Minute, b.Minute), cmp.Compare(a.Model, b.Model), cmp.Compare(a.Launcher, b.Launcher))

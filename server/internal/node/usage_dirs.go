@@ -465,14 +465,15 @@ func resolveUsageDir(ctx context.Context, home, dir string) (proto.UsageDir, boo
 type usageDirs struct {
 	home string
 	// temps: the manager takes temporary folders by their paths (usage.features' temp_dirs), not as UsageDirTemp.
-	temps   bool
-	resolve func(ctx context.Context, home, dir string) (proto.UsageDir, bool)
-	mu      sync.Mutex
-	asked   map[string]bool // every directory asked for: resolved, waiting, or not there
-	waiting []string
-	done    []proto.UsageDir // resolved, in order
-	sent    int              // done[:sent] went out
-	wake    chan struct{}
+	temps    bool
+	sessions bool // manager can attribute live reports by session
+	resolve  func(ctx context.Context, home, dir string) (proto.UsageDir, bool)
+	mu       sync.Mutex
+	asked    map[string]bool // every directory asked for: resolved, waiting, or not there
+	waiting  []string
+	done     []proto.UsageDir // resolved, in order
+	sent     int              // done[:sent] went out
+	wake     chan struct{}
 }
 
 func newUsageDirs(home string) *usageDirs {
@@ -548,20 +549,21 @@ func (o *usageDirsOn) get() *usageDirs { return o.p.Load() }
 // answers unknown method (the hub's), and its buckets stay summed as before, since there buckets that differ only by
 // directory would replace each other. temps: it also takes a temporary folder by its path (temp_dirs, #16827); one
 // that does not gets UsageDirTemp for them, as before.
-func (n *Node) usageKeepsDirs(ctx context.Context) (keeps, temps bool) {
+func (n *Node) usageKeepsDirs(ctx context.Context) (keeps, temps, sessions bool) {
 	if n.peer == nil {
-		return false, false
+		return false, false, false
 	}
 	var out struct {
 		Dirs     bool `json:"dirs"`
 		TempDirs bool `json:"temp_dirs"`
+		Sessions bool `json:"sessions"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, backfillCall)
 	defer cancel()
 	if n.peer.Call(cctx, "usage.features", map[string]any{}, &out) != nil || !out.Dirs {
-		return false, false
+		return false, false, false
 	}
-	return true, out.TempDirs
+	return true, out.TempDirs, out.Sessions
 }
 
 // meterDirs has m name each file's and each database row's start directory, asking dirs to resolve it.
@@ -583,6 +585,9 @@ func (n *Node) meterDirs(m *usageMeter, dirs *usageDirs) {
 // newFile is newUsageFile with the start directory of the file's session, when m keeps directories.
 func (m *usageMeter) newFile(f usagePath, off int64) *usageFile {
 	uf := newUsageFile(f, off)
+	if m.legacyCodex != "" && f.ad.agent() == tokenuse.Codex {
+		uf.session = codexUsageSource(f.path, m.legacyCodex)
+	}
 	if m.fileDir != nil {
 		uf.dir = m.fileDir(f)
 	}

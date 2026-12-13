@@ -366,6 +366,34 @@ same sum as that day in **Days** above) and each machine's and each model's part
   quota extension reads it, kept a minute), which is by key, not by machine or model, and not kept by day. A day's
   cost would have to be recorded from such reports first; it is never worked out from a price list.
 
+### Token usage by direction
+
+An owner comparing work across directions can call `GET /api/v1/usage/directions?range=8h|24h|7d` (#24058).
+The default is `24h`. The response covers `[from, to)` in Unix seconds, including the current minute for 8 and 24 hours
+or the current ten minutes for a week. As in the calendar, a row counts where it starts, including hourly backfill.
+The hub relays the request to the manager. Extension tokens and read-only sessions cannot use it.
+
+- Each direction has `total` and separate breakdowns by `roles`, `models`, `launchers` and `agents`, largest first.
+  Each breakdown sums to the same five counts (`in`, `out`, `cache_read`, `cache_write`, `req`). A model key is the
+  ID reported by the transcript. A share is the fraction of that direction's tokens across all four kinds, excluding requests.
+- With `usage.features.sessions`, a live node partitions each bucket by local session after request deduplication.
+  The manager resolves the reporting computer and session to a logical conversation. A registered leader takes priority,
+  including a separate `main` bucket for the main chat. A worker follows its task during the recorded assignment, then
+  the owner's filing if no task applies. A conflicting minute or an unknown owner counts once under `unassigned`
+  with role `unknown`. A shared repository or temporary folder gives no evidence of direction ownership.
+- The manager stores counts per direction and role in `machine_usage.directions` and discards local session keys.
+  Replaying the 26-hour file window replaces the original totals but preserves credited counts on the same key.
+  Moving a worker to another direction cannot move its past usage. One session accounting for a whole bucket can
+  fill an unclaimed balance or attribute new usage. Mixed sessions, a changed key or decreasing counts can leave
+  an ambiguous balance. The manager marks it `unassigned` permanently. If the original claims exceed any corrected
+  counter, the whole corrected bucket is ambiguous. The manager never prorates a claim.
+- Runtime deltas and the regular ten-minute and hourly rollups sum each owner and role.
+  The project view keeps its existing directory key. Pruning a row removes its partition too.
+- `not_split` is the **part of** `unassigned` with missing session evidence, including old nodes, historical backfill
+  and incomplete partitions. Never add it again. Without Postgres, `stored: false` means only the last 26 hours
+  in memory are available and all counts are `not_split`. A node sends no session breakdown to older managers
+  or to a memory-only manager.
+
 ### Token usage by project
 
 The token usage page's **By Project** (#16530): today's, the last 3 days' and the last 7 days' tokens by project, across

@@ -50,21 +50,24 @@ type usageFile struct {
 	parser  tokenuse.Parser
 	// The request of the file's latest record that was not More: skip, it was not counted (before the window, after
 	// the backfill's end, a copy counted in another file), so its More records are not either; else at, its bucket.
-	skip bool
-	at   usageKey
+	skip      bool
+	at        usageKey
+	atSession string // More belongs to the same request, even for a database row
 }
 
 type usageMeter struct {
 	files   map[string]*usageFile
-	buckets map[usageKey]*proto.UsageBucket
+	buckets map[usageKey]*proto.UsageReportBucket
 	dirty   map[usageKey]bool
 	// counted: every reply counted in the window (its record's Key: Claude's message id, Codex's timestamp and running
 	// total), and the minute it is in, so a fork's copy of it in another file is not counted again.
 	counted map[string]int64
 	// launcherOf names the launcher of a session ("" unknown); nil: none.
-	launcherOf func(session string) string
-	sent       bool // the first report (full) is out
-	sentAt     time.Time
+	launcherOf  func(session string) string
+	sessions    bool   // live reports only, negotiated once per connection
+	legacyCodex string // the only registered home whose session IDs are raw thread IDs
+	sent        bool   // the first report (full) is out
+	sentAt      time.Time
 	// The backfill's (usage_backfill.go): step, its buckets' seconds (0: a minute); until, where it stops counting
 	// (the live window's start); seen instead of counted, the replies it counted by a hash (a year of reply ids would
 	// be large).
@@ -79,7 +82,7 @@ type usageMeter struct {
 }
 
 func newUsageMeter() *usageMeter {
-	return &usageMeter{files: map[string]*usageFile{}, buckets: map[usageKey]*proto.UsageBucket{}, dirty: map[usageKey]bool{},
+	return &usageMeter{files: map[string]*usageFile{}, buckets: map[usageKey]*proto.UsageReportBucket{}, dirty: map[usageKey]bool{},
 		counted: map[string]int64{}}
 }
 
@@ -124,9 +127,13 @@ func (n *Node) meterUsage(ctx context.Context, stateLoaded <-chan struct{}) {
 		st, _ := n.state.get(session)
 		return st.Launcher
 	}
-	if keeps, temps := n.usageKeepsDirs(ctx); keeps {
+	if keeps, temps, sessions := n.usageKeepsDirs(ctx); keeps {
 		dirs := newUsageDirs(n.home)
-		dirs.temps = temps
+		dirs.temps, dirs.sessions = temps, sessions
+		m.sessions = sessions
+		if sessions && n.codices != nil {
+			m.legacyCodex = n.legacyCodexHome()
+		}
 		go dirs.run(ctx)
 		n.usageDirs.p.Store(dirs)
 		defer n.usageDirs.p.CompareAndSwap(dirs, nil)
@@ -179,9 +186,7 @@ func (m *usageMeter) scan(f usagePath, cutoff time.Time) {
 		m.files[f.path] = uf
 	}
 	if f.st.Size() < uf.off { // rewritten: read again, its session's start directory kept
-		dir := uf.dir
-		*uf = *newUsageFile(f, 0)
-		uf.dir = dir
+		*uf = usageFile{dir: uf.dir, session: uf.session, parser: f.ad.parser()}
 	}
 	if f.st.Size() == uf.off {
 		return
@@ -205,7 +210,7 @@ func (m *usageMeter) scan(f usagePath, cutoff time.Time) {
 func (m *usageMeter) add(uf *usageFile, r tokenuse.Record, cutoff time.Time) {
 	if r.More {
 		if !uf.skip {
-			m.addTo(uf.at, r.Tokens, false)
+			m.addTo(uf.at, uf.atSession, r.Tokens, false)
 		}
 		return
 	}
@@ -244,23 +249,22 @@ func (m *usageMeter) add(uf *usageFile, r tokenuse.Record, cutoff time.Time) {
 		launcher = m.launcherOf(session)
 	}
 	uf.skip, uf.at = false, usageKey{minute, model, launcher, r.Agent, uf.dir}
-	m.addTo(uf.at, r.Tokens, true)
+	uf.atSession = session
+	m.addTo(uf.at, session, r.Tokens, true)
 }
 
 // addTo adds t to bucket k, and a request with request.
-func (m *usageMeter) addTo(k usageKey, t tokenuse.Tokens, request bool) {
+func (m *usageMeter) addTo(k usageKey, session string, t tokenuse.Tokens, request bool) {
 	b := m.buckets[k]
 	if b == nil {
-		b = &proto.UsageBucket{Minute: k.minute, Model: k.model, Launcher: k.launcher, Agent: k.agent, Dir: k.dir}
+		b = &proto.UsageReportBucket{UsageBucket: proto.UsageBucket{Minute: k.minute, Model: k.model, Launcher: k.launcher, Agent: k.agent, Dir: k.dir}}
 		m.buckets[k] = b
 	}
-	b.Input += t.Input
-	b.CacheWrite += t.CacheWrite
-	b.CacheRead += t.CacheRead
-	b.Output += t.Output
+	delta := proto.UsageCounts{Input: t.Input, CacheWrite: t.CacheWrite, CacheRead: t.CacheRead, Output: t.Output}
 	if request {
-		b.Requests++
+		delta.Requests = 1
 	}
+	b.Add(session, m.sessions, delta)
 	m.dirty[k] = true
 }
 
@@ -291,7 +295,7 @@ func (m *usageMeter) report(now time.Time) (map[string]any, bool) {
 	if !full && len(m.dirty) == 0 && now.Sub(m.sentAt) < time.Minute {
 		return nil, false
 	}
-	list := []proto.UsageBucket{}
+	list := []proto.UsageReportBucket{}
 	for k, b := range m.buckets {
 		if full || m.dirty[k] {
 			list = append(list, *b)

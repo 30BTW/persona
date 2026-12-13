@@ -70,6 +70,9 @@ type Options struct {
 	Edition nodeproto.Edition
 	// ProjectState lets the owning manager retain transport identities independently of computers.
 	ProjectState func(devicewire.States) devicewire.States
+	// UsageOwners snapshots direction membership once per background write batch.
+	// Managers without the assistant never ask a node for session identities.
+	UsageOwners func(context.Context) (UsageOwnerLookup, error)
 	// PackageHub supplies the bound address, TLS transport and manager credential for confirmed development packages.
 	PackageHub func() *bus.Client
 	Hub        Host

@@ -24,6 +24,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/devupdate"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
@@ -409,6 +410,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// ConfigFile: its usage section (the account-pool gateways and their keys) is the devices', read and written there.
 	peers, devs := managerhost.New(devices.Options{Edition: build.Edition, PackageHub: func() *bus.Client { return bh.Client() }, Store: database, ConfigFile: o.ConfigFile, SecretKey: o.SecretKey, TailcatKey: o.TailcatKey, ManagerID: o.ID,
 		MachineAliases: machineAliases,
+		UsageOwners:    func(ctx context.Context) (devices.UsageOwnerLookup, error) { return svc.usageOwners(ctx) },
 		Logf:           log.New(stderr, "devices: ", log.LstdFlags).Printf,
 		ProjectState:   func(st devicewire.States) devicewire.States { return svc.logicalProjectStates(st) },
 		Answer: func(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
@@ -704,4 +706,49 @@ func managerErrorBuild(b update.Build) errreport.Build {
 		out.Build = strconv.FormatInt(b.Number, 10)
 	}
 	return out
+}
+
+// usageOwners snapshots the same books the direction tree uses, once per
+// background write batch. It never asks a node or reads a transcript.
+func (s *Service) usageOwners(ctx context.Context) (devices.UsageOwnerLookup, error) {
+	saved, ok := s.settingsLastGood(ctx)
+	if !ok {
+		return nil, errAssistantSettingsUnread
+	}
+	cfg := s.effective(ctx, saved)
+	_, index, err := s.readLogicalIndex(false, true)
+	if err != nil {
+		return nil, err
+	}
+	special, known, err := s.directionSpecialSessions(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	records, err := s.directionSessionRecords(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return nil, err
+	}
+	for key := range special {
+		if d := s.directionOf(key[1]); d != nil && d.Outside != nil {
+			delete(special, key) // registered for workers, no leader conversation
+		}
+	}
+	owners := managerhost.NewUsageMembership(cfg.Main, special, known)
+	for key, e := range s.directionEntries(records) {
+		owners.File(key, e.Direction, e.live())
+	}
+	s.todos.mu.RLock()
+	for _, t := range s.todos.todos {
+		for _, a := range t.Agents {
+			owners.Link(a.MachineID, a.SessionID, t.ID, t.DirectionID, t.directionStored, a.LinkedAt, a.ReleasedAt, a.DismissedAt)
+		}
+	}
+	s.todos.mu.RUnlock()
+	return owners.Lookup(s.canonical, conversationhistory.IndexLookup(index, s.physicalAliases), func(directions map[string]string) map[string]string {
+		items := s.treeTodos()
+		return s.directionOwners(items).resolveEffectiveDirections(items, directions)
+	}), nil
 }

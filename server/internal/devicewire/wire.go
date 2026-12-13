@@ -666,6 +666,7 @@ var MetricsRoutes = []string{
 	"GET /api/v1/usage/days",
 	"GET /api/v1/usage/day", // one day by machine and by model (usage_day.go)
 	"GET /api/v1/usage/hours",
+	"GET /api/v1/usage/directions",
 	"GET /api/v1/usage/projects",
 	"GET /api/v1/usage/projects/detail",
 }

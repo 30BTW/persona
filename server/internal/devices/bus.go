@@ -377,6 +377,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	d.usageHistoryRoutes(mux)
 	d.usageDayRoutes(mux)
 	d.usageProjectRoutes(mux)
+	d.usageDirectionRoutes(mux)
 	d.usageWindowRoutes(mux)
 	d.adminUsageRoutes(mux)
 	d.contentSearchRoutes(mux)

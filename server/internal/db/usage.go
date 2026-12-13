@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 )
@@ -23,16 +24,17 @@ const (
 )
 
 const putUsageSQL = `INSERT INTO machine_usage (machine_id, ts, step, model, launcher, agent, dir, input, cache_write,
-		cache_read, output, requests)
-	VALUES ($1, to_timestamp($2), 60, $3, $4, $5, $11, $6, $7, $8, $9, $10)
+		cache_read, output, requests, directions)
+	VALUES ($1, to_timestamp($2), 60, $3, $4, $5, $11, $6, $7, $8, $9, $10, $12)
 	ON CONFLICT (machine_id, ts, step, model, launcher, agent, dir) DO UPDATE SET input = $6, cache_write = $7,
-		cache_read = $8, output = $9, requests = $10`
+		cache_read = $8, output = $9, requests = $10, directions = excluded.directions`
 
 const addUsageSQL = `INSERT INTO machine_usage AS u (machine_id, ts, step, model, launcher, agent, dir, input, cache_write,
-cache_read, output, requests) VALUES ($1, to_timestamp($2), 60, $3, $4, $5, $11, $6, $7, $8, $9, $10)
+cache_read, output, requests, directions) VALUES ($1, to_timestamp($2), 60, $3, $4, $5, $11, $6, $7, $8, $9, $10, $12)
 ON CONFLICT (machine_id, ts, step, model, launcher, agent, dir) DO UPDATE SET input = u.input + excluded.input,
 cache_write = u.cache_write + excluded.cache_write, cache_read = u.cache_read + excluded.cache_read,
-output = u.output + excluded.output, requests = u.requests + excluded.requests`
+output = u.output + excluded.output, requests = u.requests + excluded.requests,
+directions = usage_direction_sum(ARRAY[u.directions, excluded.directions])`
 
 // putUsageDirSQL keeps a node's latest resolution of a directory (proto.UsageDir; docs/server/machines.md "Token usage
 // by project"), except that a temporary folder's "temp" never replaces another resolution (#16827: a node says it for
@@ -82,30 +84,42 @@ type UsageWrite struct {
 	Add         bool // runtime-only deltas, never reconstructed by a file scan
 	// Dirs: what the node resolved directories to (the notification's "dirs"), kept before the buckets.
 	Dirs []proto.UsageDir
+	// Directions is indexed like Buckets. An absent partition leaves the entire bucket not split.
+	Directions [][]devicewire.UsageAllocation
 }
 
-func queueUsage(b *pgx.Batch, w UsageWrite) {
+func queueUsage(b *pgx.Batch, w UsageWrite, prior usageSnapshot) {
 	for _, x := range w.Dirs {
 		b.Queue(putUsageDirSQL, w.Machine, x.Dir, x.Project, x.Name, x.Host, x.Place, x.Worktree)
 	}
-	if !w.ReplaceFrom.IsZero() {
-		b.Queue(`DELETE FROM machine_usage WHERE machine_id = $1 AND step = 60 AND ts >= to_timestamp($2) AND agent = ANY($3)`,
-			w.Machine, w.ReplaceFrom.Unix(), append(tokenuse.FileAgents(), ""))
-	}
+	moved := prior.removeMissing(b, w)
 	sql := putUsageSQL
 	if w.Add {
 		sql = addUsageSQL
 	}
-	for _, x := range w.Buckets {
+	for i, x := range w.Buckets {
+		var parts []devicewire.UsageAllocation
+		if i < len(w.Directions) {
+			parts = w.Directions[i]
+		}
+		if !w.Add {
+			key := usageKeyOf(x)
+			total := devicewire.UsageTokens{Input: x.Input, CacheWrite: x.CacheWrite, CacheRead: x.CacheRead, Output: x.Output, Requests: x.Requests}
+			old, exists := prior[key]
+			if exists || moved[x.Minute] {
+				parts = old.reconcile(total, parts, moved[x.Minute])
+			}
+			prior[key] = usageCredit{total, parts}
+		}
 		b.Queue(sql, w.Machine, x.Minute, x.Model, x.Launcher, x.Agent, x.Input, x.CacheWrite, x.CacheRead, x.Output,
-			x.Requests, x.Dir)
+			x.Requests, x.Dir, parts)
 	}
 }
 
 // PutUsage stores a node's buckets: a bucket is its minute's whole total, so it replaces what was there. With
 // replaceFrom set (the node's whole window, "full"), only the file-metered agents' minute rows and legacy
-// unknown-agent rows from then on are deleted first. Runtime-only agents survive; file records replace older
-// attribution and duplicate counting.
+// unknown-agent rows absent from the replacement are deleted. Runtime-only agents survive. Repeated file
+// records keep their previously attributed counts as long as they still fit the authoritative totals.
 func (d *DB) PutUsage(ctx context.Context, machine string, buckets []proto.UsageBucket, replaceFrom time.Time) error {
 	ctx = Background(ctx) // a batch write of the manager's own work: the background pool (#18578)
 	_, err := d.PutUsages(ctx, []UsageWrite{{Machine: machine, Buckets: buckets, ReplaceFrom: replaceFrom}})
@@ -117,7 +131,18 @@ func (d *DB) PutUsage(ctx context.Context, machine string, buckets []proto.Usage
 // (writeAll).
 func (d *DB) PutUsages(ctx context.Context, writes []UsageWrite) (rejected []error, err error) {
 	ctx = Background(ctx) // a batch write of the manager's own work: the background pool (#18578)
-	return d.writeAll(ctx, len(writes), func(b *pgx.Batch, i int) { queueUsage(b, writes[i]) })
+	return d.writeBatches(ctx, len(writes), func(tx pgx.Tx, start, end int) error {
+		batch := writes[start:end]
+		prior, err := usageSnapshots(ctx, tx, batch)
+		if err != nil {
+			return err
+		}
+		b := &pgx.Batch{}
+		for _, w := range batch {
+			queueUsage(b, w, prior[w.Machine])
+		}
+		return tx.SendBatch(ctx, b).Close()
+	})
 }
 
 // RollupUsage sums the minute rows before before (rounded down to ten minutes) into one row a machine, ten minutes,
@@ -141,13 +166,14 @@ func (d *DB) rollupUsage(ctx context.Context, from, to int, before time.Time) (i
 			DELETE FROM machine_usage WHERE step = $2 AND ts < to_timestamp($1) RETURNING *
 		)
 		INSERT INTO machine_usage AS u (machine_id, ts, step, model, launcher, agent, dir, input, cache_write, cache_read,
-			output, requests)
+			output, requests, directions)
 		SELECT machine_id, date_bin(make_interval(secs => $3), ts, timestamptz 'epoch'), $3, model, launcher, agent, dir,
-			sum(input), sum(cache_write), sum(cache_read), sum(output), sum(requests)
+			sum(input), sum(cache_write), sum(cache_read), sum(output), sum(requests), usage_direction_sum(array_agg(directions))
 		FROM moved GROUP BY 1, 2, 4, 5, 6, 7
 		ON CONFLICT (machine_id, ts, step, model, launcher, agent, dir) DO UPDATE SET input = u.input + excluded.input,
 			cache_write = u.cache_write + excluded.cache_write, cache_read = u.cache_read + excluded.cache_read,
-			output = u.output + excluded.output, requests = u.requests + excluded.requests`,
+			output = u.output + excluded.output, requests = u.requests + excluded.requests,
+			directions = usage_direction_sum(ARRAY[u.directions, excluded.directions])`,
 		before.Truncate(time.Duration(to)*time.Second).Unix(), from, to)
 	if err != nil {
 		return 0, err

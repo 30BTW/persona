@@ -11,7 +11,7 @@ import (
 func TestScopeUsesExactRegisteredPattern(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, pattern := range []string{
-		"GET /api/v1/ws", "GET /api/v1/usage", "GET /api/v1/usage/private",
+		"GET /api/v1/ws", "GET /api/v1/usage", "GET /api/v1/usage/private", "GET /api/v1/usage/directions",
 		"GET /api/v1/agents", "GET /api/v1/agents/triage", "GET /api/v1/machines/{mid}/launchers",
 		"GET /api/v1/interactions/history", "POST /api/v1/interactions/{id}/reanswer",
 	} {
@@ -34,6 +34,7 @@ func TestScopeUsesExactRegisteredPattern(t *testing.T) {
 		{"GET", "/api/v1/usage", "health", "", false, "usage"},
 		{"HEAD", "/api/v1/usage", "usage", "", true, ""},
 		{"GET", "/api/v1/usage/private", "usage", "", false, ""},
+		{"GET", "/api/v1/usage/directions?range=8h", "usage", "", false, ""},
 		{"POST", "/api/v1/usage", "usage", "", false, ""},
 	} {
 		request := httptest.NewRequest(test.method, test.path, nil)

@@ -97,7 +97,7 @@ func TestUsageMeterGolden(t *testing.T) {
 		scanFile(t, m, f.path, cutoff)
 	}
 	for _, b := range m.buckets {
-		got.Meter = append(got.Meter, *b)
+		got.Meter = append(got.Meter, b.UsageBucket)
 	}
 	got.Meter = sorted(got.Meter)
 	// The backfill over the same files, by the hour.

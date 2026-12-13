@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
@@ -10,73 +9,27 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Physical equivalence comes from authenticated devices, never node-supplied identities or the public transport projection.
 func (s *Service) physicalSameMachine(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	if d := s.physicalDevices(); d != nil {
-		return d.Canonical(a) == d.Canonical(b)
-	}
-	return a == b
+	return conversationhistory.SamePhysicalMachine(s.physicalDevices(), a, b)
 }
 
 func (s *Service) physicalAliases(machine string) []string {
-	out := []string{machine}
-	if d := s.physicalDevices(); d != nil {
-		out = append(out, d.Canonical(machine))
-		if aliases, ok := d.(interface{ PhysicalAliases(string) []string }); ok {
-			out = append(out, aliases.PhysicalAliases(machine)...)
-		}
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return conversationhistory.PhysicalAliases(s.physicalDevices(), machine)
 }
 
-// Read every alias; conflicting roots after devices are absorbed fail closed even on an exact match.
 func (s *Service) physicalLogicalConversation(ctx context.Context, st logicalConversationStore, machine, session string) (*db.LogicalConversation, error) {
-	var found *db.LogicalConversation
-	for _, alias := range s.physicalAliases(machine) {
-		c, err := st.LogicalConversation(ctx, alias, session)
-		if err != nil {
-			return nil, err
-		}
-		if c == nil {
-			continue
-		}
-		if c.Deleted {
-			return nil, db.ErrConversationDeleted
-		}
-		if found != nil && (found.MachineID != c.MachineID || found.SessionID != c.SessionID) {
-			return nil, db.ErrConversationEpoch
-		}
-		found = c
-	}
-	return found, nil
+	return conversationhistory.PhysicalConversation(ctx, st.LogicalConversation, s.physicalAliases(machine), session)
 }
 
 func (s *Service) physicalLogicalIndex(index map[[2]string]*db.LogicalConversation, machine, session string) (*db.LogicalConversation, error) {
-	var found *db.LogicalConversation
-	for _, alias := range s.physicalAliases(machine) {
-		c := index[[2]string{alias, session}]
-		if c == nil {
-			continue
-		}
-		if found != nil && (found.MachineID != c.MachineID || found.SessionID != c.SessionID) {
-			return nil, db.ErrConversationEpoch
-		}
-		found = c
-	}
-	return found, nil
+	return conversationhistory.IndexLookup(index, s.physicalAliases)(machine, session)
 }
 
 // logicalSessionRoot maps a physical segment to its public root for memory matching; ordinary or unreadable ids stay as-is.
 func (s *Service) logicalSessionRoot(ctx context.Context, session string) string {
 	_, index, err := s.readLogicalIndex(false)
 	if err == nil {
-		c, err := conversationhistory.ResolveLogicalRoot(func(machine, id string) (*db.LogicalConversation, error) {
-			return s.physicalLogicalIndex(index, machine, id)
-		}, s.physicalSameMachine, s.assistantMachines(ctx, s.settings(ctx)), session)
+		c, err := conversationhistory.ResolveLogicalRoot(conversationhistory.IndexLookup(index, s.physicalAliases), s.physicalSameMachine, s.assistantMachines(ctx, s.settings(ctx)), session)
 		if err == nil && c != nil {
 			return c.SessionID
 		}

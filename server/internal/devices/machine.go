@@ -1395,7 +1395,12 @@ func (m *Machine) onRequest(ctx context.Context, method string, params json.RawM
 		return answer, nil
 	case "usage.features": // what this manager keeps of the usage a node meters (usage_projects.go)
 		// temp_dirs: a temporary folder by its path, resolved like any directory (#16827), not only as :temp.
-		return map[string]any{"dirs": true, "temp_dirs": true}, nil
+		features := map[string]any{"dirs": true, "temp_dirs": true}
+		// The memory-only fallback keeps no membership data.
+		if _, ok := m.d.usageStore().(usageBatchStore); ok && m.d.opts.UsageOwners != nil {
+			features["sessions"] = true
+		}
+		return features, nil
 	case "usage.resplit.status": // the last week split by directory once (usage_resplit.go)
 		return m.d.usageResplitStatus(ctx, m.cfg.ID, params, time.Now())
 	case "usage.resplit":
