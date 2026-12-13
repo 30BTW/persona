@@ -28,6 +28,8 @@ var ErrNoModelProfiles = i18n.Err("assistant-model_profiles.err_no_profiles")
 // LiveTierProfileID distinguishes the live catalog from a saved profile in the settings approval flow.
 const LiveTierProfileID = "@roles"
 
+const modelTiersSettingKey = "model_profiles.tiers"
+
 var modelTierName = lazyre.New(`^[a-z0-9_-]{1,24}$`)
 
 // ValidTierName reports whether name can identify a model tier.
@@ -390,26 +392,71 @@ func (p *TierProposal) CardText(l i18n.Lang) string { return p.cardText(l) }
 // Apply saves the approved change if the catalog still matches its preview.
 func (p *TierProposal) Apply(ctx context.Context) (string, error) { return p.apply(ctx) }
 
-// PrepareTierEdit validates the edit and prepares its approval card.
-func PrepareTierEdit(ctx context.Context, h tierHost, v json.RawMessage) (*TierProposal, error) {
+type (
+	batchTierItem struct {
+		index int
+		raw   json.RawMessage
+	}
+	batchTierState struct {
+		items   []batchTierItem
+		skipped []string
+	}
+	batchTierCtxKey struct{}
+	batchItemError  struct {
+		index int
+		key   string
+		err   error
+	}
+	indexedTierEdit struct {
+		index     int
+		edit      tierEdit
+		launchers []string
+	}
+	tierSlotKey struct{ profileID, tier string }
+)
+
+func (e batchItemError) Error() string { return e.err.Error() }
+func (e batchItemError) Unwrap() error { return e.err }
+
+func withBatchTierState(ctx context.Context, st *batchTierState) context.Context {
+	return context.WithValue(ctx, batchTierCtxKey{}, st)
+}
+
+func batchTierStateFrom(ctx context.Context) *batchTierState {
+	st, _ := ctx.Value(batchTierCtxKey{}).(*batchTierState)
+	return st
+}
+
+func tierBatchErr(index int, err error) error {
+	if index <= 0 || err == nil {
+		return err
+	}
+	return batchItemError{index: index, key: modelTiersSettingKey, err: err}
+}
+
+func tierConflictErr(index int, detail string) error {
+	return tierBatchErr(index, fmt.Errorf("conflicts with an earlier change to %s in the same batch (%s)", modelTiersSettingKey, detail))
+}
+
+func decodeTierEdit(v json.RawMessage) (tierEdit, []string, error) {
 	var e tierEdit
 	dec := json.NewDecoder(bytes.NewReader(v))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&e); err != nil {
-		return nil, fmt.Errorf("value must be an object: %s (%v)", ModelTiersValue, err)
+		return tierEdit{}, nil, fmt.Errorf("value must be an object: %s (%v)", ModelTiersValue, err)
 	}
 	e.Tier = strings.TrimPrefix(strings.TrimSpace(e.Tier), "@")
 	if !ValidTierName(e.Tier) {
-		return nil, i18n.Err("assistant-model_profiles.err_tier_name", i18n.Args{"tier": e.Tier})
+		return tierEdit{}, nil, i18n.Err("assistant-model_profiles.err_tier_name", i18n.Args{"tier": e.Tier})
 	}
 	given := e.Launcher != nil || e.Model != nil || e.Effort != nil || e.Speed != nil || e.PermissionMode != nil || e.CandidatePolicy != nil ||
 		e.DelegationMode != nil || e.Readonly != nil || e.Balanced != nil || e.Host != nil || e.Description != nil || e.DisplayName != nil ||
 		e.Prompt != nil || e.Candidates != nil || e.Aliases != nil
 	switch {
 	case e.Remove && given:
-		return nil, errors.New("remove takes only tier and profiles")
+		return tierEdit{}, nil, errors.New("remove takes only tier and profiles")
 	case !e.Remove && !given:
-		return nil, errors.New("give what to set (launcher, model, effort, speed, permission_mode, candidate_policy, delegation_mode, readonly, host, display_name, description, prompt, candidates, aliases), or remove: true")
+		return tierEdit{}, nil, errors.New("give what to set (launcher, model, effort, speed, permission_mode, candidate_policy, delegation_mode, readonly, host, display_name, description, prompt, candidates, aliases), or remove: true")
 	}
 	var launchers []string
 	if e.Candidates != nil {
@@ -420,36 +467,142 @@ func PrepareTierEdit(ctx context.Context, h tierHost, v json.RawMessage) (*TierP
 	if e.Launcher != nil {
 		launchers = append(launchers, strings.TrimSpace(*e.Launcher))
 	}
-	role := e.Tier
-	if len(e.Profiles) != 0 {
-		role = ""
-	}
-	revision, profiles, err := h.ReadTierProfiles(ctx, role)
-	if err != nil {
-		return nil, err
-	}
-	changes, err := editTiers(ctx, h, profiles, e, time.Now().UTC())
-	if err != nil {
-		return nil, err
-	}
-	for _, l := range slices.Compact(slices.Sorted(slices.Values(launchers))) {
-		// Before the card, and outside models.mu: a computer may be asked for its launchers.
-		if err := CheckTierLauncher(ctx, h, l); err != nil {
-			return nil, err
+	return e, launchers, nil
+}
+
+// checkStaticBatchTierEdits rejects invalid or statically overlapping tier targets before preparation.
+func checkStaticBatchTierEdits(items []batchTierItem) error {
+	allProfiles, anyProfile := map[string]bool{}, map[string]bool{}
+	specific := map[string]map[string]bool{}
+	for _, item := range items {
+		e, _, err := decodeTierEdit(item.raw)
+		if err != nil {
+			return tierBatchErr(item.index, err)
 		}
-	}
-	for _, c := range changes {
-		if c.After == nil {
+		if len(e.Profiles) == 0 {
+			if allProfiles[e.Tier] || anyProfile[e.Tier] {
+				return tierConflictErr(item.index, "tier "+e.Tier)
+			}
+			allProfiles[e.Tier] = true
 			continue
 		}
-		for _, cand := range c.After.List() {
-			if cand.PermissionMode != "" && !slices.Contains(h.TierPermissionModes(ctx, cand.Launcher), cand.PermissionMode) {
-				return nil, fmt.Errorf("%s (%s): %w", c.Name, c.ID, i18n.Err("assistant-models.err_permission_mode_unsupported"))
+		if specific[e.Tier] == nil {
+			specific[e.Tier] = map[string]bool{}
+		}
+		seen := make(map[string]bool, len(e.Profiles))
+		for _, pid := range e.Profiles {
+			if seen[pid] {
+				continue
+			}
+			seen[pid] = true
+			if allProfiles[e.Tier] || specific[e.Tier][pid] {
+				return tierConflictErr(item.index, fmt.Sprintf("profile %s, tier %s", pid, e.Tier))
+			}
+			specific[e.Tier][pid], anyProfile[e.Tier] = true, true
+		}
+	}
+	return nil
+}
+
+func marshalBatchTierValues(items []batchTierItem) json.RawMessage {
+	raws := make([]json.RawMessage, len(items))
+	for i, it := range items {
+		raws[i] = it.raw
+	}
+	out, _ := json.Marshal(raws)
+	return out
+}
+
+func tierRoleTarget(e tierEdit) string {
+	if len(e.Profiles) != 0 {
+		return ""
+	}
+	return e.Tier
+}
+
+// PrepareTierEdit validates one edit (or a merged batch of tier edits) and prepares its approval card.
+func PrepareTierEdit(ctx context.Context, h tierHost, v json.RawMessage) (*TierProposal, error) {
+	st := batchTierStateFrom(ctx)
+	items := []batchTierItem{{raw: v}}
+	if st != nil && len(st.items) > 1 {
+		items = st.items
+	} else {
+		st = nil
+	}
+	edits := make([]indexedTierEdit, 0, len(items))
+	for _, item := range items {
+		e, launchers, err := decodeTierEdit(item.raw)
+		if err != nil {
+			return nil, tierBatchErr(item.index, err)
+		}
+		edits = append(edits, indexedTierEdit{index: item.index, edit: e, launchers: launchers})
+	}
+	firstRole := tierRoleTarget(edits[0].edit)
+	revision, profiles, err := h.ReadTierProfiles(ctx, firstRole)
+	if err != nil {
+		return nil, tierBatchErr(edits[0].index, err)
+	}
+	profiles = slices.Clone(profiles)
+	if len(edits) > 1 {
+		if len(profiles) == 0 {
+			return nil, tierBatchErr(edits[0].index, ErrNoModelProfiles)
+		}
+		baseLive := len(profiles) == 1 && profiles[0].ID == LiveTierProfileID
+		baseSupervise := baseLive && edits[0].edit.Tier == "supervise"
+		for _, it := range edits[1:] {
+			otherRole, otherLive := tierRoleTarget(it.edit), baseLive
+			if otherRole != firstRole {
+				_, otherProfiles, readErr := h.ReadTierProfiles(ctx, otherRole)
+				if readErr != nil {
+					return nil, tierBatchErr(it.index, readErr)
+				}
+				otherLive = len(otherProfiles) == 1 && otherProfiles[0].ID == LiveTierProfileID
+			}
+			if otherLive != baseLive {
+				return nil, tierConflictErr(it.index, "cannot mix live roles and saved profiles")
+			}
+			if baseLive && (it.edit.Tier == "supervise") != baseSupervise {
+				return nil, tierConflictErr(it.index, "supervise must be changed separately from other live roles")
+			}
+		}
+	}
+	changes, perEdit, skipped, err := editTiersBatch(ctx, h, profiles, edits, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	checked := map[string]bool{}
+	for _, it := range edits {
+		for _, l := range slices.Compact(slices.Sorted(slices.Values(it.launchers))) {
+			if checked[l] {
+				continue
+			}
+			if err := CheckTierLauncher(ctx, h, l); err != nil {
+				return nil, tierBatchErr(it.index, err)
+			}
+			checked[l] = true
+		}
+	}
+	for idx, itemChanges := range perEdit {
+		for _, c := range itemChanges {
+			if c.After == nil {
+				continue
+			}
+			for _, cand := range c.After.List() {
+				if cand.PermissionMode != "" && !slices.Contains(h.TierPermissionModes(ctx, cand.Launcher), cand.PermissionMode) {
+					return nil, tierBatchErr(edits[idx].index, fmt.Errorf("%s (%s): %w", c.Name, c.ID, i18n.Err("assistant-models.err_permission_mode_unsupported")))
+				}
 			}
 		}
 	}
 	if len(changes) == 0 {
-		return &TierProposal{summary: "Nothing to change: tier " + e.Tier + " already has those settings."}, nil
+		msg := "Nothing to change: requested tiers already have those settings."
+		if len(edits) == 1 {
+			msg = "Nothing to change: tier " + edits[0].edit.Tier + " already has those settings."
+		}
+		return &TierProposal{summary: msg}, nil
+	}
+	if st != nil && len(skipped) > 0 {
+		st.skipped = append(st.skipped, skipped...)
 	}
 	if h.Store() == nil {
 		return nil, errors.New("no database on this hub")
@@ -467,9 +620,76 @@ func PrepareTierEdit(ctx context.Context, h tierHost, v json.RawMessage) (*TierP
 				"before": TierCardText(l, c.Before), "after": TierCardText(l, c.After)}))
 		}
 		return strings.Join(lines, "\n")
-	},
-		apply: func(ctx context.Context) (string, error) { return saveTierEdit(ctx, h, revision, e, changes) },
-	}, nil
+	}, apply: func(ctx context.Context) (string, error) { return saveTierEdits(ctx, h, revision, edits, changes) }}, nil
+}
+
+func editTiersBatch(ctx context.Context, h tierHost, profiles []assistantwire.ModelProfile, edits []indexedTierEdit, now time.Time) ([]tierChange, [][]tierChange, []string, error) {
+	if len(edits) == 1 {
+		changes, err := editTiers(ctx, h, profiles, edits[0].edit, now)
+		return changes, [][]tierChange{changes}, nil, tierBatchErr(edits[0].index, err)
+	}
+	if len(profiles) == 0 {
+		return nil, nil, nil, tierBatchErr(edits[0].index, ErrNoModelProfiles)
+	}
+	initial := make([]assistantwire.ModelProfile, len(profiles))
+	for i, p := range profiles {
+		initial[i] = p
+		initial[i].Tiers = maps.Clone(p.Tiers)
+	}
+	claimed := map[tierSlotKey]bool{}
+	var allChanges []tierChange
+	perEdit := make([][]tierChange, len(edits))
+	var skipped []string
+	for idx, it := range edits {
+		targets := it.edit.Profiles
+		if len(targets) == 0 {
+			for _, p := range profiles {
+				targets = append(targets, p.ID)
+			}
+		}
+		var itemSlots []tierSlotKey
+		seenProfile := make(map[string]bool, len(targets))
+		for _, id := range targets {
+			if seenProfile[id] {
+				continue
+			}
+			seenProfile[id] = true
+			i := slices.IndexFunc(profiles, func(p assistantwire.ModelProfile) bool { return p.ID == id })
+			if i < 0 {
+				return nil, nil, nil, tierBatchErr(it.index, fmt.Errorf("no model profile %q (profiles: %s)", id, profileIDs(profiles)))
+			}
+			name := it.edit.Tier
+			if own, ok := profiles[i].LookupTier(it.edit.Tier); ok {
+				name = own
+			}
+			slot := tierSlotKey{profileID: id, tier: name}
+			if claimed[slot] {
+				return nil, nil, nil, tierConflictErr(it.index, fmt.Sprintf("profile %s, tier %s", id, name))
+			}
+			itemSlots = append(itemSlots, slot)
+			if ownInit, ok := initial[i].LookupTier(it.edit.Tier); ok && ownInit != name {
+				initSlot := tierSlotKey{profileID: id, tier: ownInit}
+				if claimed[initSlot] {
+					return nil, nil, nil, tierConflictErr(it.index, fmt.Sprintf("profile %s, tier %s", id, ownInit))
+				}
+				itemSlots = append(itemSlots, initSlot)
+			}
+		}
+		itemChanges, err := editTiers(ctx, h, profiles, it.edit, now)
+		if err != nil {
+			return nil, nil, nil, tierBatchErr(it.index, err)
+		}
+		for _, slot := range itemSlots {
+			claimed[slot] = true
+		}
+		perEdit[idx] = itemChanges
+		if len(itemChanges) == 0 {
+			skipped = append(skipped, "Nothing to change: tier "+it.edit.Tier+" already has those settings.")
+			continue
+		}
+		allChanges = append(allChanges, itemChanges...)
+	}
+	return allChanges, perEdit, skipped, nil
 }
 
 // TierCardText is a tier as the approval card shows it in l: every candidate, in order.
@@ -511,16 +731,16 @@ func ClipCardValue(l i18n.Lang, text string) string {
 	return textfmt.Clip(textfmt.OneLine(text), 120)
 }
 
-// saveTierEdit commits only the exact change the owner reviewed.
-func saveTierEdit(ctx context.Context, h tierHost, revision int64, e tierEdit, card []tierChange) (string, error) {
-	var done, without []string
+// saveTierEdits commits only the exact tier change(s) the owner reviewed in one atomic catalog save.
+func saveTierEdits(ctx context.Context, h tierHost, revision int64, edits []indexedTierEdit, card []tierChange) (string, error) {
+	var lines []string
 	live := card[0].ID == LiveTierProfileID
 	_, err := h.SaveTierProfiles(ctx, live, func(current int64, profiles []assistantwire.ModelProfile, now time.Time) ([]string, error) {
 		stale := fmt.Errorf("the model profiles changed after the card was shown, so nothing was saved: set it again for a new card (%w)", approvalops.ErrStale)
 		if current != revision {
 			return nil, stale
 		}
-		changes, err := editTiers(ctx, h, profiles, e, now)
+		changes, perEdit, _, err := editTiersBatch(ctx, h, profiles, edits, now)
 		if err != nil {
 			return nil, err
 		}
@@ -530,32 +750,41 @@ func saveTierEdit(ctx context.Context, h tierHost, revision int64, e tierEdit, c
 		paths := make([]string, 0, len(changes))
 		for _, c := range changes {
 			paths = append(paths, c.ID+".tiers."+c.Tier)
-			if live {
-				done = append(done, c.Name)
-			} else {
-				done = append(done, c.ID)
-			}
 		}
-		for _, p := range profiles {
-			if _, ok := p.LookupTier(e.Tier); !ok {
-				without = append(without, p.ID)
+		lines = make([]string, 0, len(edits))
+		for idx, it := range edits {
+			if len(perEdit[idx]) == 0 {
+				continue
 			}
+			var done, without []string
+			for _, c := range perEdit[idx] {
+				if live {
+					done = append(done, c.Name)
+				} else {
+					done = append(done, c.ID)
+				}
+			}
+			for _, p := range profiles {
+				if _, ok := p.LookupTier(it.edit.Tier); !ok {
+					without = append(without, p.ID)
+				}
+			}
+			verb := "Saved tier "
+			if it.edit.Remove {
+				verb = "Removed tier "
+			}
+			line := verb + it.edit.Tier + " in " + strings.Join(done, ", ") + "."
+			if len(without) > 0 && !it.edit.Remove {
+				line += " Profiles without it (a start on it fails while one of them is in use): " + strings.Join(without, ", ") + "."
+			}
+			lines = append(lines, line)
 		}
 		return paths, nil
 	})
 	if err != nil {
 		return "", err
 	}
-	verb := "Saved tier "
-	if e.Remove {
-		verb = "Removed tier "
-	}
-	text := verb + e.Tier + " in " + strings.Join(done, ", ") + "."
-	if len(without) > 0 && !e.Remove {
-		text += " Profiles without it (a start on it fails while one of them is in use): " + strings.Join(without, ", ") + "."
-	}
-
-	return text, nil
+	return strings.Join(lines, "\n"), nil
 }
 
 // ListModelTiers shows live roles and saved profiles, with the catalog in use marked.

@@ -222,7 +222,19 @@ func PrepareBatch(ctx context.Context, req BatchRequest, l i18n.Lang, hooks Batc
 	var batchClass proto.DecisionClass
 	anySensitive := false
 
-	for _, c := range req.Changes() {
+	changes := req.Changes()
+	tierSetCount := 0
+	for _, c := range changes {
+		if c.key == modelTiersSettingKey && c.action == "set" {
+			tierSetCount++
+		}
+	}
+	tiersMerged := false
+
+	for idx, c := range changes {
+		if tiersMerged && c.key == modelTiersSettingKey && c.action == "set" {
+			continue
+		}
 		if hooks.checkLocation != nil {
 			if err := hooks.checkLocation(planCtx, c.action, c.key, c.value); err != nil {
 				return nil, fmt.Errorf("change #%d (%s): %w", c.index, c.key, err)
@@ -264,9 +276,54 @@ func PrepareBatch(ctx context.Context, req BatchRequest, l i18n.Lang, hooks Batc
 			return nil, fmt.Errorf("change #%d (%s): conflicts with an earlier change to %s in the same batch", c.index, c.key, prev.key)
 		}
 		seenNonTrust[group] = struct{ key, action, value string }{c.key, c.action, c.canonicalValue}
-		prep, err := hooks.prepareSetting(planCtx, c.action, c.key, c.value, l)
+
+		prepCtx := planCtx
+		prepVal := c.value
+		var tierState *batchTierState
+		if c.key == modelTiersSettingKey && c.action == "set" && tierSetCount > 1 {
+			tiersMerged = true
+			seenCanon := map[string]bool{c.canonicalValue: true}
+			uniqueTiers := []batchTierItem{{index: c.index, raw: c.value}}
+			for _, later := range changes[idx+1:] {
+				if later.key != modelTiersSettingKey || later.action != "set" {
+					continue
+				}
+				if hooks.checkLocation != nil {
+					if err := hooks.checkLocation(planCtx, later.action, later.key, later.value); err != nil {
+						return nil, fmt.Errorf("change #%d (%s): %w", later.index, later.key, err)
+					}
+				}
+				if seenCanon[later.canonicalValue] {
+					skipped = append(skipped, fmt.Sprintf("%s: duplicate change skipped", later.key))
+					continue
+				}
+				seenCanon[later.canonicalValue] = true
+				uniqueTiers = append(uniqueTiers, batchTierItem{index: later.index, raw: later.value})
+			}
+			if len(uniqueTiers) > 1 {
+				if err := checkStaticBatchTierEdits(uniqueTiers); err != nil {
+					var itemErr batchItemError
+					if errors.As(err, &itemErr) {
+						return nil, fmt.Errorf("change #%d (%s): %w", itemErr.index, itemErr.key, itemErr.err)
+					}
+					return nil, fmt.Errorf("change #%d (%s): %w", c.index, c.key, err)
+				}
+				tierState = &batchTierState{items: uniqueTiers}
+				prepCtx = withBatchTierState(planCtx, tierState)
+				prepVal = marshalBatchTierValues(uniqueTiers)
+			}
+		}
+
+		prep, err := hooks.prepareSetting(prepCtx, c.action, c.key, prepVal, l)
 		if err != nil {
+			var itemErr batchItemError
+			if errors.As(err, &itemErr) {
+				return nil, fmt.Errorf("change #%d (%s): %w", itemErr.index, itemErr.key, itemErr.err)
+			}
 			return nil, fmt.Errorf("change #%d (%s): %w", c.index, c.key, err)
+		}
+		if tierState != nil && len(tierState.skipped) > 0 {
+			skipped = append(skipped, tierState.skipped...)
 		}
 		if !prep.changed {
 			msg := strings.TrimSpace(prep.noopSummary)

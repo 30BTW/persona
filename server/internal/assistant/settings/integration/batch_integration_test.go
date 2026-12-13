@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -732,5 +733,148 @@ func TestPersonaSettingsBatchDurableApprovalAndSingleKeyCompat(t *testing.T) {
 	})
 	if !nestedRes.IsError || hub.pendingCardCount() != 0 {
 		t.Fatalf("expected owner_action_prepare to reject nested batch call, got %+v cards=%d", nestedRes, hub.pendingCardCount())
+	}
+}
+
+func TestPersonaSettingsBatchBindingsAgentNewAndMultiTierAtomicApply(t *testing.T) {
+	ctx := t.Context()
+	store := newDurableBatchMemStore()
+	hub := newBatchTestHub("en", false, assistant.Device{ID: "server", Name: "Server", Home: "/var/server", Online: true, Reachable: true})
+	hub.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "sess_1", Assistant: true}}
+	s := newBatchService(t, hub, store)
+
+	seed := func() {
+		t.Helper()
+		for k, v := range map[string]any{
+			models.LaunchersManagedKey: []models.StoredLauncher{
+				{ManagedLauncher: proto.ManagedLauncher{Name: "gw", Kind: "launcher", Agent: "claude", Model: "gw_default"}},
+				{ManagedLauncher: proto.ManagedLauncher{Name: "gem", Kind: "launcher", Agent: "agy", Model: "gem_default"}},
+			},
+			models.ModelProfilesKey: models.ModelProfiles{Revision: 1, Profiles: []models.ModelProfile{
+				{ID: "performance", Name: "Performance",
+					Purposes: map[string]assistantwire.ModelBinding{"assistant": {Provider: "launcher.gw", Model: "old_chat"}, "agent.new": {Provider: "launcher.gw", Model: "old_agent"}},
+					Tiers:    map[string]models.ModelTier{"core": {Launcher: "gw", Model: "old_core", Aliases: []string{"strong"}}, "dev": {Launcher: "gw", Model: "old_coding", Aliases: []string{"standard"}}}},
+				{ID: "economy", Name: "Economy",
+					Purposes: map[string]assistantwire.ModelBinding{"agent.new": {Provider: "launcher.gw", Model: "eco_agent"}},
+					Tiers:    map[string]models.ModelTier{"core": {Launcher: "gw", Model: "eco_core", Aliases: []string{"strong"}}, "dev": {Launcher: "gw", Model: "eco_coding", Aliases: []string{"standard"}}}},
+			}},
+			models.ModelProfileStateKey: models.ModelProfileState{Active: "performance"},
+		} {
+			if err := store.PutSetting(ctx, k, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	readProfiles := func() models.ModelProfiles {
+		t.Helper()
+		var ps models.ModelProfiles
+		if ok, err := store.Setting(ctx, models.ModelProfilesKey, &ps); err != nil || !ok {
+			t.Fatalf("read profiles: ok=%v err=%v", ok, err)
+		}
+		return ps
+	}
+	tierSet := func(tier, model string, profiles ...string) map[string]any {
+		v := map[string]any{"tier": tier, "launcher": "gem", "model": model}
+		if len(profiles) > 0 {
+			v["profiles"] = profiles
+		}
+		return map[string]any{"action": "set", "key": "model_profiles.tiers", "value": v}
+	}
+	runBatchApproved := func(changes []map[string]any, checkCard func(proto.Interaction)) proto.ToolResult {
+		t.Helper()
+		done := make(chan proto.ToolResult, 1)
+		go func() {
+			done <- callSettingsTool(ctx, s, "sess_1", map[string]any{"action": "batch", "changes": changes})
+		}()
+		card := awaitBatchCard(t, hub)
+		if checkCard != nil {
+			checkCard(card)
+		}
+		answerCard(t, ctx, s, card.ID, true)
+		return <-done
+	}
+
+	// 1. Symmetric get + combined batch: model_profiles.bindings (agent.new) + merged core/dev tiers.
+	seed()
+	if got := callSettingsTool(ctx, s, "sess_1", map[string]any{"action": "get", "key": "model_profiles.bindings"}); got.IsError || !strings.Contains(got.Content[0].Text, `"agent.new"`) {
+		t.Fatalf("get bindings=%+v", got)
+	}
+	res := runBatchApproved([]map[string]any{
+		{"action": "set", "key": "model_profiles.bindings", "value": map[string]any{
+			"profile":  "performance",
+			"purposes": map[string]any{"assistant": map[string]any{"provider": "launcher.gem", "model": "gem_core"}, "agent.new": map[string]any{"provider": "launcher.gem", "model": "gem_coding", "effort": "high"}},
+		}},
+		tierSet("core", "gem_core", "performance"),
+		tierSet("dev", "gem_coding", "performance"),
+	}, func(card proto.Interaction) {
+		for _, want := range []string{"purposes.agent.new", "gem_core", "gem_coding", "Performance · core", "Performance · dev"} {
+			if !strings.Contains(card.Summary, want) {
+				t.Errorf("card missing %q", want)
+			}
+		}
+		var ti struct {
+			Action       string                                    `json:"action"`
+			Count        int                                       `json:"count"`
+			SettingsDiff struct{ Groups []struct{ Title string } } `json:"settings_diff"`
+		}
+		if err := json.Unmarshal(card.ToolInput, &ti); err != nil || ti.Action != "batch" || ti.Count != 2 {
+			t.Fatalf("tool_input=(%+v,%v)", ti, err)
+		}
+		var titles []string
+		for _, g := range ti.SettingsDiff.Groups {
+			titles = append(titles, g.Title)
+		}
+		for _, want := range []string{"Performance · agent.new", "Performance · core", "Performance · dev"} {
+			if !slices.Contains(titles, want) {
+				t.Errorf("diff groups %v missing %q", titles, want)
+			}
+		}
+	})
+	if res.IsError || hub.pendingCardCount() != 0 {
+		t.Fatalf("batch=%+v cards=%d", res, hub.pendingCardCount())
+	}
+	if ps := readProfiles(); ps.Revision != 3 || ps.Profiles[0].Purposes["agent.new"] != (assistantwire.ModelBinding{Provider: "launcher.gem", Model: "gem_coding", Effort: "high"}) ||
+		ps.Profiles[0].Tiers["core"].Model != "gem_core" || ps.Profiles[0].Tiers["dev"].Model != "gem_coding" {
+		t.Fatalf("saved rev=%d perf=%+v", ps.Revision, ps.Profiles[0])
+	}
+
+	// 2. Tiers before bindings + cross-profile disjoint tiers (RestoreArgs shape).
+	seed()
+	if res = runBatchApproved([]map[string]any{
+		tierSet("dev", "perf_alt", "performance"),
+		tierSet("dev", "eco_alt", "economy"),
+		{"action": "set", "key": "model_profiles.bindings", "value": map[string]any{"profile": "performance", "purposes": map[string]any{"agent.new": map[string]any{"provider": "launcher.gem", "model": "perf_alt"}}}},
+	}, nil); res.IsError {
+		t.Fatalf("tiers-before-bindings=%+v", res)
+	}
+	if ps := readProfiles(); ps.Revision != 3 || ps.Profiles[0].Tiers["dev"].Model != "perf_alt" || ps.Profiles[1].Tiers["dev"].Model != "eco_alt" || ps.Profiles[0].Purposes["agent.new"].Model != "perf_alt" {
+		t.Fatalf("reverse-order rev=%d perf=%+v eco=%+v", ps.Revision, ps.Profiles[0], ps.Profiles[1])
+	}
+
+	// 3. Conflicting same (profile, tier) edits (direct & alias) emit 0 cards and 0 writes.
+	seed()
+	for _, changes := range [][]map[string]any{
+		{tierSet("core", "model_a"), tierSet("core", "model_b")},
+		{tierSet("dev", "model_a", "performance"), tierSet("standard", "model_b", "performance")},
+	} {
+		if bad := callSettingsTool(ctx, s, "sess_1", map[string]any{"action": "batch", "changes": changes}); !bad.IsError || !strings.Contains(bad.Content[0].Text, "conflicts with an earlier change") || hub.pendingCardCount() != 0 || readProfiles().Revision != 1 {
+			t.Fatalf("bad=%+v cards=%d rev=%d", bad, hub.pendingCardCount(), readProfiles().Revision)
+		}
+	}
+
+	// 4. Stale concurrent edit while multi-tier card waits leaves all tiers unchanged.
+	res = runBatchApproved([]map[string]any{tierSet("core", "race_core", "performance"), tierSet("dev", "race_coding", "performance")}, func(proto.Interaction) {
+		cur := readProfiles()
+		cur.Revision++
+		cur.Profiles[0].Description = "edited concurrently"
+		if err := store.PutSetting(ctx, models.ModelProfilesKey, cur); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if res.IsError || !strings.Contains(res.Content[0].Text, "fresh approval") {
+		t.Fatalf("stale=%+v", res)
+	}
+	if cur := readProfiles(); cur.Profiles[0].Tiers["core"].Model != "old_core" || cur.Profiles[0].Tiers["dev"].Model != "old_coding" {
+		t.Fatalf("stale write=%+v", cur.Profiles[0].Tiers)
 	}
 }

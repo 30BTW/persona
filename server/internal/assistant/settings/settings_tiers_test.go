@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type tierTestHost struct {
@@ -216,4 +217,129 @@ func TestModelTiersSetting(t *testing.T) {
 		!strings.Contains(out, "- Performance (performance): no tiers") {
 		t.Fatalf("list: %q, %v", out, err)
 	}
+}
+
+func TestPrepareTierEditBatchAtomicMergeAliasesAndRestore(t *testing.T) {
+	h := &tierTestHost{FakeBase: platformtest.NewBase(t), revision: 1}
+	ctx := t.Context()
+	seed := func() {
+		t.Helper()
+		h.revision, h.paths = 1, nil
+		if err := h.Store().PutSetting(ctx, "model_profiles", []assistantwire.ModelProfile{
+			{ID: "economy", Name: "Economy", Tiers: map[string]assistantwire.ModelTier{
+				"core": {Launcher: "claude", Model: "old_core", Aliases: []string{"strong"}},
+				"dev":  {Launcher: "claude", Model: "old_coding", Aliases: []string{"standard"}},
+			}},
+			{ID: "performance", Name: "Performance", Tiers: map[string]assistantwire.ModelTier{
+				"core": {Launcher: "claude", Model: "perf_core", Aliases: []string{"strong"}},
+				"dev":  {Launcher: "claude", Model: "perf_coding", Aliases: []string{"standard"}},
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepBatch := func(host tierHost, raws ...string) (*TierProposal, *batchTierState, error) {
+		items := make([]batchTierItem, len(raws))
+		for i, r := range raws {
+			items[i] = batchTierItem{index: i + 1, raw: json.RawMessage(r)}
+		}
+		st := &batchTierState{items: items}
+		p, err := PrepareTierEdit(withBatchTierState(ctx, st), host, marshalBatchTierValues(items))
+		return p, st, err
+	}
+
+	// 1. Distinct tiers merge into one atomic save and revision bump.
+	seed()
+	prop, _, err := prepBatch(h, `{"tier":"core","launcher":"fast","model":"new_core","profiles":["economy"]}`, `{"tier":"dev","launcher":"codex","model":"new_coding","profiles":["economy"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card := prop.CardText(i18n.En); !strings.Contains(card, "Economy · core") || !strings.Contains(card, "Economy · dev") || len(prop.CardDiff(i18n.En).Groups) != 2 {
+		t.Fatalf("merged card/diff:\n%s", card)
+	}
+	if text, err := prop.Apply(ctx); err != nil || !strings.Contains(text, "Saved tier core in economy.") || !strings.Contains(text, "Saved tier dev in economy.") || h.revision != 2 || !slices.Equal(h.paths, []string{"economy.tiers.core", "economy.tiers.dev"}) {
+		t.Fatalf("apply=(%q,%v) rev=%d paths=%v", text, err, h.revision, h.paths)
+	}
+
+	// 2. Multi-profile RestoreArgs replays cleanly through PrepareBatch + ApplyBatch.
+	seed()
+	multi, err := PrepareTierEdit(ctx, h, json.RawMessage(`{"tier":"dev","launcher":"fast","model":"switched_coding"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreArgs := multi.RestoreArgs()
+	if _, err := multi.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restoreReq, isBatch, err := ParseBatchRequest(restoreArgs)
+	if err != nil || !isBatch || len(restoreReq.Changes()) != 2 {
+		t.Fatalf("RestoreArgs=(%v,%d,%v)", isBatch, len(restoreReq.Changes()), err)
+	}
+	restoreHooks := NewBatchHooks(nil, nil, nil, nil, nil, nil, func(callCtx context.Context, action, key string, value json.RawMessage, l i18n.Lang) (PreparedSetting, error) {
+		p, err := PrepareTierEdit(callCtx, h, value)
+		if err != nil {
+			return PreparedSetting{}, err
+		}
+		if p.Summary() != "" {
+			return NewPreparedSettingNoop(p.Summary()), nil
+		}
+		txt := p.CardText(l)
+		return NewPreparedSetting(NewBatchCardEntry("Agent presets", key, action, txt, value, WithCardDiff(nil, p.CardDiff(l), ""), false, ProposalDigest(key, action, txt, "")), proto.DecisionDirection, true, p.Apply), nil
+	})
+	plan, err := PrepareBatch(ctx, restoreReq, i18n.En, restoreHooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyBatch(ctx, restoreReq, i18n.En, restoreHooks, plan, plan.Summary(), plan.Digest()); err != nil {
+		t.Fatal(err)
+	}
+	if _, cur, err := h.ReadTierProfiles(ctx, ""); err != nil || cur[0].Tiers["dev"].Model != "old_coding" || cur[1].Tiers["dev"].Model != "perf_coding" {
+		t.Fatalf("restored=%+v %v", cur, err)
+	}
+
+	// 3. Mixed no-op + effective records skipped notice; stale revision writes nothing.
+	seed()
+	mixProp, mix, err := prepBatch(h, `{"tier":"core","launcher":"claude","model":"old_core","profiles":["economy"]}`, `{"tier":"dev","launcher":"fast","model":"mix_coding","profiles":["economy"]}`)
+	if err != nil || len(mix.skipped) != 1 || !strings.Contains(mix.skipped[0], "tier core") {
+		t.Fatalf("mix=(%v,%v)", err, mix.skipped)
+	}
+	h.revision++
+	if _, err := mixProp.Apply(ctx); !errors.Is(err, approvalops.ErrStale) {
+		t.Fatalf("want ErrStale, got %v", err)
+	}
+	if _, cur, err := h.ReadTierProfiles(ctx, ""); err != nil || cur[0].Tiers["dev"].Model != "old_coding" {
+		t.Fatalf("stale write leaked: %+v %v", cur, err)
+	}
+
+	// 4. Alias conflicts and incompatible live/saved or supervise mixes fail at change #2.
+	seed()
+	liveHost := &liveRoleSwitchTestHost{tierTestHost: h}
+	for _, tc := range []struct {
+		name, a, b, want string
+		host             tierHost
+	}{
+		{"existing alias", `{"tier":"dev","model":"a","profiles":["economy"]}`, `{"tier":"standard","model":"b","profiles":["economy"]}`, "conflicts with an earlier change", h},
+		{"dropped alias", `{"tier":"dev","aliases":[],"profiles":["economy"]}`, `{"tier":"standard","launcher":"fast","model":"b","profiles":["economy"]}`, "conflicts with an earlier change", h},
+		{"new alias", `{"tier":"review","launcher":"fast","aliases":["rev"],"profiles":["economy"]}`, `{"tier":"rev","model":"b","profiles":["economy"]}`, "conflicts with an earlier change", h},
+		{"live and saved mix", `{"tier":"dev","launcher":"fast","model":"a"}`, `{"tier":"core","launcher":"fast","model":"b","profiles":["economy"]}`, "cannot mix live roles and saved profiles", liveHost},
+		{"live supervise mix", `{"tier":"dev","launcher":"fast","model":"a"}`, `{"tier":"supervise","launcher":"fast","model":"b"}`, "supervise must be changed separately", liveHost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := prepBatch(tc.host, tc.a, tc.b)
+			var itemErr batchItemError
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !errors.As(err, &itemErr) || itemErr.index != 2 {
+				t.Fatalf("err=%v want %q at #2", err, tc.want)
+			}
+		})
+	}
+}
+
+type liveRoleSwitchTestHost struct{ *tierTestHost }
+
+func (h *liveRoleSwitchTestHost) ReadTierProfiles(ctx context.Context, target string) (int64, []assistantwire.ModelProfile, error) {
+	if target != "" {
+		return h.revision, []assistantwire.ModelProfile{{ID: LiveTierProfileID, Name: "Collaboration roles",
+			Tiers: map[string]assistantwire.ModelTier{"dev": {Launcher: "claude"}, "supervise": {Launcher: "claude"}}}}, nil
+	}
+	return h.tierTestHost.ReadTierProfiles(ctx, target)
 }

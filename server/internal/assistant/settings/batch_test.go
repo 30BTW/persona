@@ -371,3 +371,65 @@ func TestMarshalAndParseBatchDurable(t *testing.T) {
 		t.Fatal("expected unknown field in durable payload to fail")
 	}
 }
+
+func TestPrepareAndApplyBatchModelTiersMergeAndConflicts(t *testing.T) {
+	ctx := t.Context()
+	var calls []int
+	hooks := NewBatchHooks(nil, nil, nil, nil, nil, nil,
+		func(callCtx context.Context, action, key string, value json.RawMessage, _ i18n.Lang) (PreparedSetting, error) {
+			n := 1
+			if st := batchTierStateFrom(callCtx); st != nil {
+				n = len(st.items)
+			}
+			calls = append(calls, n)
+			e := NewBatchCardEntry(key, key, action, key+": "+string(value), value, nil, false, ProposalDigest(key, action, "", string(value)))
+			return NewPreparedSetting(e, proto.DecisionDirection, true, func(context.Context) (string, error) { return "applied " + key, nil }), nil
+		},
+	)
+	parseTiers := func(vals ...string) BatchRequest {
+		t.Helper()
+		parts := make([]string, len(vals))
+		for i, v := range vals {
+			parts[i] = `{"action":"set","key":"model_profiles.tiers","value":` + v + `}`
+		}
+		req, ok, err := ParseBatchRequest(json.RawMessage(`{"action":"batch","changes":[` + strings.Join(parts, ",") + `]}`))
+		if err != nil || !ok {
+			t.Fatalf("ParseBatchRequest=(%v,%v)", ok, err)
+		}
+		return req
+	}
+
+	// Distinct tiers plus exact duplicate merge into one prepareSetting call with 2 unique items.
+	req := parseTiers(`{"tier":"core","launcher":"agy","model":"core_m"}`, `{"tier":"core","launcher":"agy","model":"core_m"}`, `{"tier":"dev","launcher":"agy","model":"coding_m"}`)
+	plan, err := PrepareBatch(ctx, req, i18n.En, hooks)
+	if err != nil || !slices.Equal(calls, []int{2}) || len(plan.entries) != 1 || plan.FooterKeys() != modelTiersSettingKey {
+		t.Fatalf("PrepareBatch=(%v,%v)", calls, err)
+	}
+	if out, err := ApplyBatch(ctx, req, i18n.En, hooks, plan, plan.Summary(), plan.Digest()); err != nil || !strings.Contains(out, "duplicate change skipped") {
+		t.Fatalf("ApplyBatch=(%q,%v)", out, err)
+	}
+
+	// Same tier across disjoint profiles merges cleanly (RestoreArgs shape).
+	calls = nil
+	if _, err := PrepareBatch(ctx, parseTiers(`{"tier":"dev","launcher":"fast","profiles":["economy"]}`, `{"tier":"dev","launcher":"codex","profiles":["performance"]}`), i18n.En, hooks); err != nil || !slices.Equal(calls, []int{2}) {
+		t.Fatalf("disjoint=(%v,%v)", calls, err)
+	}
+
+	// Conflicting same (profile, tier) edits and invalid payloads fail before prepareSetting.
+	const conflict = "change #2 (model_profiles.tiers): conflicts with an earlier change"
+	for _, tc := range []struct{ name, a, b, want string }{
+		{"same default", `{"tier":"core","model":"a"}`, `{"tier":"core","model":"b"}`, conflict},
+		{"at prefix", `{"tier":"core","model":"a"}`, `{"tier":"@core","model":"b"}`, conflict},
+		{"all vs explicit", `{"tier":"dev","model":"a"}`, `{"tier":"dev","model":"b","profiles":["economy"]}`, conflict},
+		{"explicit vs all", `{"tier":"dev","model":"a","profiles":["economy"]}`, `{"tier":"dev","model":"b"}`, conflict},
+		{"overlap explicit", `{"tier":"dev","model":"a","profiles":["economy","performance"]}`, `{"tier":"dev","model":"b","profiles":["performance"]}`, conflict},
+		{"invalid item 2", `{"tier":"core","model":"a"}`, `{"tier":"dev","unknown_field":true}`, "change #2 (model_profiles.tiers):"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls = nil
+			if _, err := PrepareBatch(ctx, parseTiers(tc.a, tc.b), i18n.En, hooks); err == nil || !strings.Contains(err.Error(), tc.want) || len(calls) != 0 {
+				t.Fatalf("err=%v calls=%v want %q", err, calls, tc.want)
+			}
+		})
+	}
+}
