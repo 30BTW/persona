@@ -3087,8 +3087,8 @@ func (c *Component) runTaskAttempt(t Task, due, now time.Time, manual, retried b
 			}
 			fctx, fcancel := context.WithTimeout(db.Background(context.Background()), 30*time.Second)
 			defer fcancel()
-			if res.prepareFactsOnFail && (res.task.Facts || res.task.Report) {
-				c.host.PrepareRoutineFacts(fctx, &res.task, time.Now(), nil)
+			if res.prepareFactsOnFail {
+				c.prepareRoutineFacts(fctx, &res.task, nil)
 			}
 			return c.failTaskRun(fctx, res.task, res.run, res.err, res.unknown)
 		}
@@ -3222,7 +3222,7 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	if !hasRunIf {
 		skipQuiet = c.quietBriefingPreflight(ctx, t, run, loc)
 	}
-	if c.host.PrepareRoutineFacts(ctx, &t, time.Now(), skipQuiet) {
+	if c.prepareRoutineFacts(ctx, &t, skipQuiet) {
 		return taskAttemptResult{handled: true}
 	}
 	if t.TodoID != "" && t.Repeat != RepeatOnce {
@@ -3569,8 +3569,8 @@ func (c *Component) OneOffFailed(ctx context.Context, t Task, run ScheduleRun) {
 // retry the unchanged parameters automatically.
 func (c *Component) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRun, cause error) {
 	retry := !taskConfigurationRefusal(cause)
-	if t.PreparedBriefing {
-		c.host.BriefNotStarted(ctx, t, run, retry && !run.Retried)
+	if t.PreparedBriefing && c.briefing != nil {
+		c.briefing.NotStarted(ctx, t, run, retry && !run.Retried)
 		return
 	}
 	c.OneOffFailed(ctx, t, run)
@@ -3726,12 +3726,8 @@ func (c *Component) startScheduledRunTracked(run ScheduleRun, t Task, m *assista
 	c.sched.Mu.Lock()
 	delete(c.sched.WaitTold, t.ID) // it runs again: a later wait on the user is news again
 	c.sched.Mu.Unlock()
-	if t.PreparedBriefing {
-		c.host.BriefSent(run)
-	}
-	if t.Facts || t.Report {
-		c.host.WriteAgedDecisionBrief(run, t)
-		c.host.WriteRoutineContributionNotice(run, t)
+	if c.briefing != nil && (t.Facts || t.Report) {
+		c.briefing.Sent(run, t)
 	}
 	if !t.PushesOnlyAsked() {
 		c.host.NoteReportTurn(run.SessionID) // its answer is pushed however quick it was (#3438)
@@ -3906,8 +3902,8 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		if t.PageID != "" {
 			c.host.PageStatusChanged(t.PageID)
 		}
-		if t.Facts {
-			c.host.BriefReached(run.SessionID)
+		if t.Facts && c.briefing != nil {
+			c.briefing.Reached(run.SessionID)
 		}
 		c.FinishScheduledTodo(ctx, t, run)
 		if verifiedQuiet {
@@ -4011,8 +4007,8 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	switch {
 	case t.PageID != "":
 		c.host.PageStatusChanged(t.PageID)
-	case briefing:
-		c.host.BriefFallback(ctx, run, t, m)
+	case briefing && c.briefing != nil:
+		c.briefing.Fallback(ctx, run, t, m)
 	case failureNoticeTracked(t, run):
 		// A streak notice that already went out covers this run too; otherwise this is the first, or a changed, error.
 		c.SettleFailureNoticeFailure(ctx, t, run, text, streak)

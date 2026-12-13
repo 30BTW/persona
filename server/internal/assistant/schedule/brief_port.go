@@ -7,8 +7,28 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
+
+type Briefing interface {
+	Prepare(ctx context.Context, task *Task, at time.Time, skipIfQuiet func() bool) (skipped bool)
+	BooksQuiet(since time.Time) bool
+	SourcesQuiet(ctx context.Context, at time.Time) bool
+	AgentsQuiet(ctx context.Context, machine string, at time.Time) bool
+	Sent(run ScheduleRun, task Task)
+	Reached(session string)
+	NotStarted(ctx context.Context, task Task, run ScheduleRun, retry bool)
+	Fallback(ctx context.Context, run ScheduleRun, task Task, device assistantwire.Device)
+}
+
+func NewWithBriefing(host Host, briefing Briefing) *Component {
+	return &Component{host: host, briefing: briefing}
+}
+
+func (c *Component) prepareRoutineFacts(ctx context.Context, task *Task, skip func() bool) bool {
+	return c.briefing != nil && (task.Facts || task.Report) && c.briefing.Prepare(ctx, task, time.Now(), skip)
+}
 
 // MorningFactsDue says whether the morning routine with facts on is enabled, daily, has a valid HH:MM time and
 // runs on weekday (1 = Monday … 7 = Sunday).

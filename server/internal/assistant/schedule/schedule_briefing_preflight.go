@@ -41,7 +41,7 @@ func quietBriefingReason(lang i18n.Lang) string {
 // quietBriefingPreflight lets the briefing module gather its facts once. The callback checks the inputs outside
 // the fixed facts and permits a skip only when the existing schedule store has saved its history row.
 func (c *Component) quietBriefingPreflight(ctx context.Context, t Task, run ScheduleRun, loc *time.Location) func() bool {
-	if run.Manual || run.Retried || run.Due.IsZero() || !t.stockBriefing() {
+	if c.briefing == nil || run.Manual || run.Retried || run.Due.IsZero() || !t.stockBriefing() {
 		return nil
 	}
 	return func() bool {
@@ -50,10 +50,7 @@ func (c *Component) quietBriefingPreflight(ctx context.Context, t Task, run Sche
 }
 
 func (s *Component) otherBriefingInputsQuiet(ctx context.Context, t Task, at time.Time) bool {
-	if !s.host.AcceptLoaded() || !s.host.TodosLoaded() || !s.host.InboxBookLoaded() {
-		return false
-	}
-	if s.host.InboxHasBriefingUpdates(at.Add(-24 * time.Hour)) {
+	if !s.briefing.BooksQuiet(at.Add(-24 * time.Hour)) {
 		return false
 	}
 	// The stock prompts can query calendars, messages and mail beyond the fixed snapshot. The connector snapshot
@@ -74,7 +71,7 @@ func (s *Component) otherBriefingInputsQuiet(ctx context.Context, t Task, at tim
 		slices.ContainsFunc(phone.Tools, func(tool proto.Tool) bool { return tool.Name == "phone_calendar_events" }) {
 		return false
 	}
-	if alerts, err := s.host.ReadSourceSyncFacts(ctx, at, s.host.BotLang(ctx), true); err != nil || len(alerts) != 0 {
+	if !s.briefing.SourcesQuiet(ctx, at) {
 		return false
 	}
 	if t.ID == "evening" && s.host.KbReady(ctx) {
@@ -90,18 +87,8 @@ func (s *Component) otherBriefingInputsQuiet(ctx context.Context, t Task, at tim
 		return false
 	}
 	for _, d := range devices {
-		list, muted, err := s.host.SessionsMuted(ctx, d.ID)
-		if err != nil {
+		if !s.briefing.AgentsQuiet(ctx, d.ID, at) {
 			return false
-		}
-		for _, c := range list {
-			if c.Assistant || muted[c.SessionID] || c.HiddenByDirectory() || c.FoldedUnder() != "" || c.IsSubagent || c.IsCodexSubagent() {
-				continue
-			}
-			c.State = c.FoldedState()
-			if !s.host.AgentOutside(c, at) {
-				return false
-			}
 		}
 	}
 	return ctx.Err() == nil

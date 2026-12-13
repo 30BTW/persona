@@ -36,7 +36,7 @@ func (s *Service) schedule() *schedule.Component {
 	if c := s.backgroundComponents.schedule.Load(); c != nil {
 		return c
 	}
-	c := schedule.New(scheduleHost{s, s, s, s, s})
+	c := schedule.NewWithBriefing(scheduleHost{s, s, s, s, s}, scheduleBriefing{s})
 	c.SetParkWake(s.listParkWakeOns, s.applyParkWakeOn)
 	c.SetFleetAutonomy(
 		func(ctx context.Context, callerMachine, callerSession, targetMachine string) bool {
@@ -64,15 +64,9 @@ var _ schedule.Host = scheduleHost{}
 var _ schedule.ConclusionRelayHost = scheduleHost{}
 var _ schedule.LauncherFallbackHost = scheduleHost{}
 
-func (h scheduleHost) AcceptLoaded() bool { return h.s.acceptLoaded() }
-
 func (h scheduleHost) ActiveExternalWatchWake(machine string, session string, now time.Time) (assistantwire.ExternalWatchID, bool) {
 	mark, ok := h.s.activeExternalWatchWake(machine, session, now)
 	return mark.watchID, ok
-}
-
-func (h scheduleHost) AgentOutside(c proto.Session, now time.Time) bool {
-	return h.s.agentOutside(c, now)
 }
 
 func (h scheduleHost) ArmFanoutWake(w schedule.DelayedWait, persisted bool) {
@@ -93,20 +87,6 @@ func (h scheduleHost) Ask(ctx context.Context, ix proto.Interaction) (proto.Reso
 	}
 	return h.s.ask(ctx, ix)
 }
-
-func (h scheduleHost) BotLang(ctx context.Context) i18n.Lang { return h.s.botLang(ctx) }
-
-func (h scheduleHost) BriefFallback(ctx context.Context, scheduled schedule.ScheduleRun, t schedule.Task, m Device) {
-	h.s.briefFallback(ctx, scheduled, t, m)
-}
-
-func (h scheduleHost) BriefNotStarted(ctx context.Context, t schedule.Task, failed schedule.ScheduleRun, retry bool) {
-	h.s.briefNotStarted(ctx, t, failed, retry)
-}
-
-func (h scheduleHost) BriefReached(session string) { h.s.briefReached(session) }
-
-func (h scheduleHost) BriefSent(run schedule.ScheduleRun) { h.s.briefSent(run) }
 
 func (h scheduleHost) CleanOrphanPageRoutines(ctx context.Context) {
 	h.s.pageRoutine().CleanOrphans(ctx)
@@ -156,12 +136,6 @@ func (h scheduleHost) HumanSentFirst(session string, text string, line string) b
 
 func (h scheduleHost) HumanSentHas(session string, id string, text string, picture bool, line string) bool {
 	return h.s.humanSentHas(session, id, text, picture, line)
-}
-
-func (h scheduleHost) InboxBookLoaded() bool { return h.s.inboxBookLoaded() }
-
-func (h scheduleHost) InboxHasBriefingUpdates(since time.Time) bool {
-	return h.s.inboxHasBriefingUpdates(since)
 }
 
 func (h scheduleHost) IsGuest(ctx context.Context, machine string, session string) bool {
@@ -270,10 +244,6 @@ func (h scheduleHost) PreparePageRoutineRun(ctx context.Context, t schedule.Task
 	return h.s.pageRoutine().PrepareRun(ctx, t)
 }
 
-func (h scheduleHost) PrepareRoutineFacts(ctx context.Context, task *schedule.Task, at time.Time, skip func() bool) bool {
-	return h.s.prepareRoutineFacts(ctx, task, at, skip)
-}
-
 func (h scheduleHost) PrepareSpace(ctx context.Context, machine string, space string) (string, error) {
 	return h.s.prepareSpace(ctx, machine, space)
 }
@@ -292,10 +262,6 @@ func (h scheduleHost) QuietRowAt(rev int64, seen time.Time) func(proto.Session) 
 
 func (h scheduleHost) RaiseScheduledTodo(ctx context.Context, task schedule.Task, run schedule.ScheduleRun, result schedule.ScheduleTodoAssessment) (schedule.ScheduleTodoProgress, bool) {
 	return h.s.raiseScheduledTodo(ctx, task, run, result)
-}
-
-func (h scheduleHost) ReadSourceSyncFacts(ctx context.Context, now time.Time, lang i18n.Lang, brief bool) ([]string, error) {
-	return h.s.readSourceSyncFacts(ctx, now, lang, brief)
 }
 
 func (h scheduleHost) RedactedNotice(ctx context.Context, l i18n.Lang, space string) (string, string) {
@@ -361,10 +327,6 @@ func (h scheduleHost) SendModel(ctx context.Context, machine string, sid string,
 	return h.s.sendModel(ctx, machine, sid, p, lang)
 }
 
-func (h scheduleHost) SessionsMuted(ctx context.Context, machine string) ([]proto.Session, map[string]bool, error) {
-	return h.s.sessionsMuted(ctx, machine)
-}
-
 func (h scheduleHost) SettingsMachineID(ctx context.Context) string {
 	return h.s.settingsMachineID(ctx)
 }
@@ -404,8 +366,6 @@ func (h scheduleHost) TitleFixed(machine string, id string, started time.Time, k
 	h.s.titleFixed(machine, id, started, kind, topic)
 }
 
-func (h scheduleHost) TodosLoaded() bool { return h.s.todosLoaded() }
-
 func (h scheduleHost) TrainingChat(ctx context.Context, day string) (SessionRef, bool) {
 	return h.s.healthTell().TrainingChat(ctx, day)
 }
@@ -434,14 +394,6 @@ func (h scheduleHost) WorkEntry(k [2]string) (db.SessionWork, bool) { return h.s
 
 func (h scheduleHost) WorkoutPromptNow(ctx context.Context, t schedule.Task) (schedule.Task, string) {
 	return h.s.workouts().PromptNow(ctx, t)
-}
-
-func (h scheduleHost) WriteAgedDecisionBrief(run schedule.ScheduleRun, task schedule.Task) {
-	h.s.writeAgedDecisionBrief(run, task)
-}
-
-func (h scheduleHost) WriteRoutineContributionNotice(run schedule.ScheduleRun, task schedule.Task) {
-	h.s.writeRoutineContributionNotice(run, task)
 }
 
 // The root's rules and shared constants the schedule asks for (schedule.map's c.host ident lines).
@@ -696,13 +648,6 @@ func (s *Service) isStopping() bool { return s.stopping.Load() }
 // nodeLayer: the assistant reaches the machines through its device layer (s.devs), not only the hub's calls.
 func (s *Service) nodeLayer() bool { return s.devs != nil }
 
-// acceptLoaded: the acceptance book has been read.
-func (s *Service) acceptLoaded() bool {
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	return s.accept.loaded
-}
-
 // fanoutSenderWindow is when sender's fanout wakes went out lately, by target (sendFanout.SenderWindow).
 func (s *Service) fanoutSenderWindow(sender string, now time.Time) map[string]time.Time {
 	return s.sendFanout.SenderWindow(sender, now)
@@ -809,7 +754,56 @@ func (s *Service) quietRowAt(rev int64, seen time.Time) func(proto.Session) bool
 	return rowAt{rev: rev, seen: seen}.holds
 }
 
-// agentOutside: conversation c is in no category of the live snapshot at now (snapshotAgentGroup).
-func (s *Service) agentOutside(c proto.Session, now time.Time) bool {
-	return snapshotAgentGroup(c, now) == snapshotAgentOutside
+type scheduleBriefing struct{ s *Service }
+
+func (hook scheduleBriefing) Prepare(ctx context.Context, task *schedule.Task, at time.Time, skip func() bool) bool {
+	return hook.s.prepareRoutineFacts(ctx, task, at, skip)
+}
+
+func (hook scheduleBriefing) BooksQuiet(since time.Time) bool {
+	service := hook.s
+	service.accept.mu.Lock()
+	loaded := service.accept.loaded
+	service.accept.mu.Unlock()
+	return loaded && service.todosLoaded() && service.inboxBookLoaded() && !service.inboxHasBriefingUpdates(since)
+}
+
+func (hook scheduleBriefing) SourcesQuiet(ctx context.Context, at time.Time) bool {
+	alerts, err := hook.s.readSourceSyncFacts(ctx, at, hook.s.botLang(ctx), true)
+	return err == nil && len(alerts) == 0
+}
+
+func (hook scheduleBriefing) AgentsQuiet(ctx context.Context, machine string, at time.Time) bool {
+	list, muted, err := hook.s.sessionsMuted(ctx, machine)
+	if err != nil {
+		return false
+	}
+	for _, session := range list {
+		if session.Assistant || muted[session.SessionID] || session.HiddenByDirectory() || session.FoldedUnder() != "" || session.IsSubagent || session.IsCodexSubagent() {
+			continue
+		}
+		session.State = session.FoldedState()
+		if snapshotAgentGroup(session, at) != snapshotAgentOutside {
+			return false
+		}
+	}
+	return true
+}
+
+func (hook scheduleBriefing) Sent(run schedule.ScheduleRun, task schedule.Task) {
+	if task.PreparedBriefing {
+		hook.s.briefSent(run)
+	}
+	hook.s.writeAgedDecisionBrief(run, task)
+	hook.s.writeRoutineContributionNotice(run, task)
+}
+
+func (hook scheduleBriefing) Reached(session string) { hook.s.briefReached(session) }
+
+func (hook scheduleBriefing) NotStarted(ctx context.Context, task schedule.Task, run schedule.ScheduleRun, retry bool) {
+	hook.s.briefNotStarted(ctx, task, run, retry)
+}
+
+func (hook scheduleBriefing) Fallback(ctx context.Context, run schedule.ScheduleRun, task schedule.Task, device Device) {
+	hook.s.briefFallback(ctx, run, task, device)
 }

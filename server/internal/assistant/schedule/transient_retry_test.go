@@ -265,9 +265,6 @@ func (h *transientTestHost) ErrNotReady() error                                 
 func (h *transientTestHost) ScheduleFailureTarget(context.Context, Task) (string, bool) {
 	return "", false
 }
-func (h *transientTestHost) PrepareRoutineFacts(context.Context, *Task, time.Time, func() bool) bool {
-	return false
-}
 func (h *transientTestHost) GateRun(context.Context, Task) error                         { return nil }
 func (h *transientTestHost) RetargetFormerMainTask(context.Context, *Task, *ScheduleRun) {}
 func (h *transientTestHost) WorkoutPromptNow(_ context.Context, t Task) (Task, string)   { return t, "" }

@@ -183,9 +183,6 @@ func (h *busyScheduleHost) LastTurnItems(context.Context, string, string) ([]pro
 
 // Full-dispatch path seams: the real root Service supplies these; the focused harness uses safe defaults so the
 // RunDue -> runTaskTracked -> source-send path reaches the scripted Call without a nil embedded Host dispatch.
-func (h *busyScheduleHost) PrepareRoutineFacts(_ context.Context, _ *Task, _ time.Time, _ func() bool) bool {
-	return false // no Facts/Report handoff: continue the normal dispatch
-}
 func (h *busyScheduleHost) GateRun(context.Context, Task) error                         { return nil }
 func (h *busyScheduleHost) RetargetFormerMainTask(context.Context, *Task, *ScheduleRun) {}
 func (h *busyScheduleHost) WorkoutPromptNow(_ context.Context, t Task) (Task, string) {

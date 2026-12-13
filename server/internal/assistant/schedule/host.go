@@ -2,7 +2,7 @@
 // and follow-ups and their runs, the delayed waits that outlive a restart, a task's execution, delivery, grant and
 // consent, quiet runs, streaks and failure notices, the run_if checks, the wake-ons and the linked to-do's assessment.
 // It moved out of the root package as one component (#23799): it reaches the rest of the assistant only through its
-// Host, and the root reaches it only through its exported methods.
+// Host and optional Briefing callbacks, and the root reaches it only through its exported methods.
 //
 //persona:layer application
 package schedule
@@ -38,12 +38,8 @@ type Host interface {
 	platform.SessionLookup
 	platform.Request
 
-	// AcceptLoaded is Service.acceptLoaded (1 uses).
-	AcceptLoaded() bool
 	// ActiveExternalWatchWake is the watch of Service.activeExternalWatchWake's mark (1 uses).
 	ActiveExternalWatchWake(machine string, session string, now time.Time) (assistantwire.ExternalWatchID, bool)
-	// AgentOutside is Service.agentOutside (1 uses).
-	AgentOutside(c proto.Session, now time.Time) bool
 	// ArmFanoutWake is Service.armFanoutWake (1 uses).
 	ArmFanoutWake(w DelayedWait, persisted bool)
 	// ArmPageRoutine is the page routines' Arm (pageroutine.Component) (1 uses).
@@ -52,17 +48,6 @@ type Host interface {
 	ArmReceiptRecheck(w DelayedWait, persisted bool)
 	// Ask is Service.ask (1 uses).
 	Ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, error)
-	// BotLang is Service.botLang (2 uses).
-	BotLang(ctx context.Context) i18n.Lang
-	// BriefFallback is Service.briefFallback (1 uses).
-	BriefFallback(ctx context.Context, scheduled ScheduleRun, t Task, m assistantwire.Device)
-	// BriefNotStarted is Service.briefNotStarted (1 uses).
-	BriefNotStarted(ctx context.Context, t Task, failed ScheduleRun, retry bool)
-	// BriefReached is Service.briefReached (1 uses).
-	BriefReached(session string)
-	// BriefSent is Service.briefSent (1 uses).
-	BriefSent(run ScheduleRun)
-	// BriefingOn is Service.briefingOn (4 uses).
 	// CleanOrphanPageRoutines is the page routines' CleanOrphans (pageroutine.Component) (1 uses).
 	CleanOrphanPageRoutines(ctx context.Context)
 	// ClearConversationOriginDevice is Service.clearConversationOriginDevice (2 uses).
@@ -91,10 +76,6 @@ type Host interface {
 	HumanSentFirst(session string, text string, line string) bool
 	// HumanSentHas is Service.humanSentHas (2 uses).
 	HumanSentHas(session string, id string, text string, picture bool, line string) bool
-	// InboxBookLoaded is Service.inboxBookLoaded (1 uses).
-	InboxBookLoaded() bool
-	// InboxHasBriefingUpdates is Service.inboxHasBriefingUpdates (1 uses).
-	InboxHasBriefingUpdates(since time.Time) bool
 	// IsGuest is Service.isGuest (2 uses).
 	IsGuest(ctx context.Context, machine string, session string) bool
 	// IsInboxAgent is Service.isInboxAgent (1 uses).
@@ -164,8 +145,6 @@ type Host interface {
 	PageStatusChanged(id string)
 	// PreparePageRoutineRun is the page routines' PrepareRun (pageroutine.Component) (1 uses).
 	PreparePageRoutineRun(ctx context.Context, t Task) (string, error)
-	// PrepareRoutineFacts is Service.prepareRoutineFacts (3 uses).
-	PrepareRoutineFacts(ctx context.Context, task *Task, at time.Time, skip func() bool) bool
 	// PrepareSpace is Service.prepareSpace (3 uses).
 	PrepareSpace(ctx context.Context, machine string, space string) (string, error)
 	// PublishSessions is Service.publishSessions (1 uses).
@@ -178,8 +157,6 @@ type Host interface {
 	QuietRowAt(rev int64, seen time.Time) func(proto.Session) bool
 	// RaiseScheduledTodo is Service.raiseScheduledTodo (1 uses).
 	RaiseScheduledTodo(ctx context.Context, task Task, run ScheduleRun, result ScheduleTodoAssessment) (ScheduleTodoProgress, bool)
-	// ReadSourceSyncFacts is Service.readSourceSyncFacts (1 uses).
-	ReadSourceSyncFacts(ctx context.Context, now time.Time, lang i18n.Lang, brief bool) ([]string, error)
 	// RedactedNotice is Service.redactedNotice (4 uses).
 	RedactedNotice(ctx context.Context, l i18n.Lang, space string) (string, string)
 	// RedrawPageOffer is Service.redrawPageOffer (3 uses).
@@ -202,8 +179,6 @@ type Host interface {
 	SelfSpace(ctx context.Context, self string) (string, bool)
 	// SendModel is Service.sendModel (1 uses).
 	SendModel(ctx context.Context, machine string, sid string, p map[string]any, lang i18n.Lang) error
-	// SessionsMuted is Service.sessionsMuted (1 uses).
-	SessionsMuted(ctx context.Context, machine string) ([]proto.Session, map[string]bool, error)
 	// SettingsMachineID is Service.settingsMachineID (6 uses).
 	SettingsMachineID(ctx context.Context) string
 	// SettingsMain is Service.settings(ctx).Main with settingsLastGood fallback (1 use).
@@ -228,8 +203,6 @@ type Host interface {
 	TaskOwnOrigin(ctx context.Context, t Task) bool
 	// TitleFixed is Service.titleFixed (1 uses).
 	TitleFixed(machine string, id string, started time.Time, kind string, topic string)
-	// TodosLoaded is Service.todosLoaded (1 uses).
-	TodosLoaded() bool
 	// TrainingChat is Tell Health's TrainingChat (assistant/healthtell).
 	TrainingChat(ctx context.Context, day string) (assistantwire.SessionRef, bool)
 	// TransientTriageOn is Service.transientTriageOn (1 uses).
@@ -248,10 +221,6 @@ type Host interface {
 	WorkEntry(k [2]string) (db.SessionWork, bool)
 	// WorkoutPromptNow is the workout uploads' PromptNow (assistant/workouts) (1 uses).
 	WorkoutPromptNow(ctx context.Context, t Task) (Task, string)
-	// WriteAgedDecisionBrief is Service.writeAgedDecisionBrief (1 uses).
-	WriteAgedDecisionBrief(run ScheduleRun, task Task)
-	// WriteRoutineContributionNotice is Service.writeRoutineContributionNotice (1 uses).
-	WriteRoutineContributionNotice(run ScheduleRun, task Task)
 	// The root's rules and shared constants the schedule asks for (schedule.map's c.host ident lines).
 	// AgentState is the state a session row shows (fleet.go).
 	AgentState(sess proto.Session, seenAt time.Time) string
@@ -299,7 +268,8 @@ type Host interface {
 
 // Component is the assistant's scheduler, with the state that was the Service's.
 type Component struct {
-	host Host
+	host     Host
+	briefing Briefing
 
 	sched                    Schedule   // schedule.go
 	delayedMu                sync.Mutex // delayed_waits.go: one local writer to the durable wait backlog
@@ -353,7 +323,7 @@ func (c *Component) SetFleetAutonomy(
 }
 
 // New is the schedule component on h, its books empty as the Service's were.
-func New(h Host) *Component { return &Component{host: h} }
+func New(h Host) *Component { return NewWithBriefing(h, nil) }
 
 // logf, lang, location and store are the Host's base under the names they had as the Service's methods, which
 // schedule_todo.go still reads them by, so that git sees the file moved from the root's (#23799).

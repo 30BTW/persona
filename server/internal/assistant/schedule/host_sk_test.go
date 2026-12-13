@@ -84,15 +84,6 @@ func (hostSK) MissingAssistantMachine(context.Context) error {
 		Data: json.RawMessage(`{"delivered":"none"}`)}
 }
 
-// PrepareRoutineFacts is the root's prepareRoutineFacts (routine_contributions.go) for a task that asks for neither
-// facts nor a report: nothing to prepare. A task that asks panics.
-func (hostSK) PrepareRoutineFacts(_ context.Context, task *Task, _ time.Time, _ func() bool) bool {
-	if task.Facts || task.Report {
-		panic("hostSK: no answer for the facts of task " + task.ID + " (the root's prepareRoutineFacts)")
-	}
-	return false
-}
-
 // RetargetFormerMainTask is the root's retargetFormerMainTask (main_handover.go) for a task with no conversation of
 // its own: it is left as it is. A task with one panics (the root reads the settings' former main conversations).
 func (hostSK) RetargetFormerMainTask(_ context.Context, t *Task, _ *ScheduleRun) {
