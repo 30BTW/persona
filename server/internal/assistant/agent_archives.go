@@ -65,9 +65,10 @@ func requestArchiveSource(r *http.Request, kind proto.ArchiveSourceKind, action 
 }
 
 type agentArchive struct {
-	Session   proto.Session `json:"session"`
-	Archived  bool          `json:"archived"`
-	ChangedAt time.Time     `json:"changed_at"`
+	Session       proto.Session `json:"session"`
+	Archived      bool          `json:"archived"`
+	ReadOnlyCodex bool          `json:"read_only_codex,omitempty"`
+	ChangedAt     time.Time     `json:"changed_at"`
 	// ClosedAt: "Archive and close" closed its agent then (agent_archive_close.go). Whatever the agent wrote while it
 	// was being closed is not new activity: only activity after this moment restores the session.
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -223,6 +224,14 @@ func (svc *Service) saveAgentArchivesLocked(ctx context.Context, records map[str
 	return nil
 }
 
+func readOnlyCodexWait(s proto.Session) bool {
+	caps := s.Capabilities
+	return s.SourceKind == "codex_app_server" && strings.HasPrefix(s.SourceInstanceID, "discovered-") &&
+		s.Status == proto.StatusBlocked && s.PendingInteractions == 0 && len(s.Queued) == 0 && s.PaneID == "" &&
+		caps != nil && caps.Read && !caps.Send && !caps.Interrupt && !caps.Approve && !caps.AnswerQuestions &&
+		!caps.Terminal && !caps.Attach && !caps.PluginInput && (caps.Close == nil || !*caps.Close)
+}
+
 func agentArchiveBusy(s proto.Session) bool {
 	for _, child := range s.Subagents {
 		if child.Running {
@@ -236,7 +245,7 @@ func agentArchiveBusy(s proto.Session) bool {
 	}
 	// Awaiting the user's reply (a finished turn that ends with a question, #5096) is not busy: the agent is idle,
 	// and the user archiving it is the reply. "Delete chat" took those too, and archive replaces it.
-	unanswerable := s.IsUnanswerableClaudeBg()
+	unanswerable := s.IsUnanswerableClaudeBg() || readOnlyCodexWait(s)
 	return s.Starting || s.Status == proto.StatusWorking || s.State == proto.StateWorking ||
 		(!unanswerable && (s.Status == proto.StatusBlocked || s.State == proto.StateNeedsYou)) || s.BackgroundWorking ||
 		s.BackgroundWaiting || s.PendingInteractions > 0 || len(s.Background) > 0
@@ -845,10 +854,11 @@ func (svc *Service) noteAgentArchiveAt(ctx context.Context, s proto.Session, arc
 	prev := b.records[key]
 	changedAt := nextAgentArchiveChangedAt(prev.ChangedAt)
 	next[key] = agentArchive{
-		Session:   snapshot,
-		Archived:  archived,
-		ChangedAt: changedAt,
-		Source:    archiveSourceFrom(ctx),
+		Session:       snapshot,
+		Archived:      archived,
+		ReadOnlyCodex: archived && readOnlyCodexWait(s),
+		ChangedAt:     changedAt,
+		Source:        archiveSourceFrom(ctx),
 	}
 	if err := svc.saveAgentArchivesLocked(ctx, next); err != nil {
 		b.unlock()
@@ -856,7 +866,8 @@ func (svc *Service) noteAgentArchiveAt(ctx context.Context, s proto.Session, arc
 	}
 	delete(b.pending, key)
 	switch {
-	case next[key].personaOnly(): // the automatic pass's archive leaves the tool alone (#25036)
+	case next[key].personaOnly():
+	case !archived && prev.ReadOnlyCodex:
 	case !archived && prev.personaOnly() && !svc.nativeArchiveAsked(key): // so does lifting it, while the tool has none
 	default:
 		svc.nativeArchiveWanted(snapshot, archived) // the tool's own archive follows (agent_archive_native.go)

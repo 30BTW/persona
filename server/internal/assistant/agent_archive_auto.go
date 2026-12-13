@@ -170,11 +170,8 @@ func autoArchiveSource(kind string) bool {
 	return kind == "" || kind == "codex_history" || kind == proto.SourceRuntime
 }
 
-// personaOnly: an automatic archive (this pass's, or a finished task's automatic close, custody_release.go), which the
-// tool that owns the session is never asked to follow (#25036). The user's archive of it, or any later change, is an
-// ordinary one.
 func (a agentArchive) personaOnly() bool {
-	return a.Archived && a.Source != nil && a.Source.Kind == proto.ArchiveSourceAutoClosed
+	return a.Archived && (a.ReadOnlyCodex || a.Source != nil && a.Source.Kind == proto.ArchiveSourceAutoClosed)
 }
 
 // autoArchiveCandidates are the sessions on reachable machines that may be archived now (autoArchivable), by machine
