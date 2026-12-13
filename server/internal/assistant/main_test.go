@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/testhome"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -27,6 +28,7 @@ import (
 // ever show, so the forty tests that only pass through one of these waited out about seventy seconds for nothing. A
 // test about one of them gives itself the product's value (productionWait) or sets its own.
 func TestMain(m *testing.M) {
+	integration.RunChild()
 	testkit.LimitEachTest(5 * time.Minute) // a hung test fails by name, not the run at -timeout (#24464)
 	inboxMemoVerify = true
 	taskDoneRetryAfter, phoneToolRetry = time.Millisecond, time.Millisecond

@@ -26,10 +26,6 @@ type Ports struct {
 	Prompts  PromptPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go).
 	OwnerUtterances OwnerUtterancePort
-	// WebPublish is the web-publishing module's port (web_publish.go).
-	WebPublish WebPublishPort
-	// ReviewShares serves read-only external snapshot review queries (review_shares.go).
-	ReviewShares ReviewSharesPort
 }
 
 // TaskPort reads task/board/direction/metric state and weekly setup suggestions from the core.

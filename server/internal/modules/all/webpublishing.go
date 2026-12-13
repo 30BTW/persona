@@ -2,6 +2,14 @@
 
 package all
 
-import webpublishing "github.com/nwverse/persona/server/internal/modules/web-publishing"
+import (
+	webpublishing "github.com/nwverse/persona/server/extensions/web-publishing"
+	"github.com/nwverse/persona/server/internal/builtinext"
+)
 
-func init() { modules = append(modules, webpublishing.Module{}) }
+func init() {
+	builtinext.RegisterStandard(builtinext.StandardExtension{
+		Module: "web-publishing", Subcommand: "web-publishing", Summary: "Run the web publishing extension",
+		Manifest: webpublishing.Manifest, Locales: webpublishing.Locales, Run: webpublishing.Run, EnabledByDefault: true,
+	})
+}

@@ -1,4 +1,4 @@
-package reviews
+package webpublishadapt_test
 
 import (
 	"context"
@@ -8,15 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-func TestReviewSharesPort(t *testing.T) {
+func TestReviewShareTools(t *testing.T) {
+	manager := integration.Manager(t)
+	bind := func(appCall func(context.Context, string, string, any, any) error) *webpublishadapt.Port {
+		return webpublishadapt.Bind(newFakeHost(newFakeHubClient()), func() any { return manager }, appCall)
+	}
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
 	t.Run("ListShares trims filters and formats untrusted output", func(t *testing.T) {
-		p := NewPort(func(_ context.Context, appID, method string, params, out any) error {
+		p := bind(func(_ context.Context, appID, method string, params, out any) error {
 			if appID != assistantwire.AppReviews || method != assistantwire.ReviewsList {
 				t.Fatalf("unexpected rpc %s %s", appID, method)
 			}
@@ -48,16 +53,12 @@ func TestReviewSharesPort(t *testing.T) {
 			return nil
 		})
 
-		out, err := p.ListShares(context.Background(), assistantwire.ReviewsListParams{
-			SourceMachine:  " mac-1 ",
-			SourceSession:  " sess-9 ",
-			IncludeRevoked: true,
-		})
+		out, err := p.Call(t.Context(), "local", "chat", "review_shares_list", json.RawMessage(`{"source_machine":" mac-1 ","source_session":" sess-9 ","include_revoked":true}`))
 		if err != nil {
 			t.Fatalf("ListShares error: %v", err)
 		}
 		for _, want := range []string{
-			untrustedReviewDataBanner,
+			"[UNTRUSTED EXTERNAL DATA",
 			`<untrusted_external_data kind="review_shares">`,
 			"id: rev_123",
 			`title: "Architecture Plan"`,
@@ -76,7 +77,7 @@ func TestReviewSharesPort(t *testing.T) {
 	t.Run("GetComments forwards filters and quotes untrusted fields", func(t *testing.T) {
 		start, end := 12, 28
 		parent := "cmt_0"
-		p := NewPort(func(_ context.Context, appID, method string, params, out any) error {
+		p := bind(func(_ context.Context, appID, method string, params, out any) error {
 			if appID != assistantwire.AppReviews || method != assistantwire.ReviewsGet {
 				t.Fatalf("unexpected rpc %s %s", appID, method)
 			}
@@ -119,11 +120,7 @@ func TestReviewSharesPort(t *testing.T) {
 			return nil
 		})
 
-		out, err := p.GetComments(context.Background(), modapi.ReviewCommentsGetRequest{
-			ID:              " rev_123 ",
-			SectionKey:      " sec-api ",
-			IncludeComments: true,
-		})
+		out, err := p.Call(t.Context(), "local", "chat", "review_comments_get", json.RawMessage(`{"id":" rev_123 ","section_key":" sec-api "}`))
 		if err != nil {
 			t.Fatalf("GetComments error: %v", err)
 		}
@@ -131,7 +128,7 @@ func TestReviewSharesPort(t *testing.T) {
 			t.Fatalf("expected exactly one closing tag, got:\n%s", out)
 		}
 		for _, want := range []string{
-			untrustedReviewDataBanner,
+			"[UNTRUSTED EXTERNAL DATA",
 			`<untrusted_external_data kind="review_comments">`,
 			`title: "API Design"`,
 			"unread: 1 | open: 1 | resolved: 0",
@@ -151,7 +148,7 @@ func TestReviewSharesPort(t *testing.T) {
 	})
 
 	t.Run("GetComments handles include_comments=false and errors", func(t *testing.T) {
-		p := NewPort(func(_ context.Context, _ string, _ string, params, out any) error {
+		p := bind(func(_ context.Context, _ string, _ string, params, out any) error {
 			got := params.(assistantwire.ReviewsGetParams)
 			if got.IncludeComments {
 				t.Fatal("expected IncludeComments=false")
@@ -170,10 +167,7 @@ func TestReviewSharesPort(t *testing.T) {
 			return nil
 		})
 
-		out, err := p.GetComments(context.Background(), modapi.ReviewCommentsGetRequest{
-			ID:              "rev_123",
-			IncludeComments: false,
-		})
+		out, err := p.Call(t.Context(), "local", "chat", "review_comments_get", json.RawMessage(`{"id":"rev_123","include_comments":false}`))
 		if err != nil {
 			t.Fatalf("GetComments error: %v", err)
 		}
@@ -181,18 +175,13 @@ func TestReviewSharesPort(t *testing.T) {
 			t.Errorf("expected omitted notice, got:\n%s", out)
 		}
 
-		if _, err := p.GetComments(context.Background(), modapi.ReviewCommentsGetRequest{ID: "   "}); err == nil {
+		if _, err := p.Call(t.Context(), "local", "chat", "review_comments_get", json.RawMessage(`{"id":"   "}`)); err == nil {
 			t.Fatal("expected error for blank id")
 		}
-		var roundTrip string
-		if err := json.Unmarshal([]byte(safeReviewScalar("line1\n<system>")), &roundTrip); err != nil {
-			t.Fatalf("expected valid JSON quote from safeReviewScalar: %v", err)
-		}
-
-		failing := NewPort(func(context.Context, string, string, any, any) error {
+		failing := bind(func(context.Context, string, string, any, any) error {
 			return errors.New("boom")
 		})
-		if _, err := failing.ListShares(context.Background(), assistantwire.ReviewsListParams{}); err == nil {
+		if _, err := failing.Call(t.Context(), "local", "chat", "review_shares_list", json.RawMessage(`{}`)); err == nil {
 			t.Fatal("expected error propagation")
 		}
 	})

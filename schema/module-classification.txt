@@ -58,6 +58,7 @@ go server/extensions/cache-monitor cache-monitor
 go server/extensions/office/... office
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
+go server/extensions/web-publishing web-publishing
 go server/extensions/weekly-review weekly-review
 go server/internal/modules/*/... *
 go server/internal/modules/all core
@@ -80,6 +81,7 @@ go server/cmd/persona-projects core
 go server/cmd/personad core
 go server/cmd/second-opinion second-opinion
 go server/cmd/volc volc
+go server/cmd/web-publishing web-publishing
 go server/cmd/weekly-review weekly-review
 go server/internal/acceptloop core
 go server/internal/agentprompt core

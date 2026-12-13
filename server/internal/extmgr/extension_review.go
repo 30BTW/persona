@@ -30,32 +30,18 @@ func (slot Installation) SamePackage(other Installation) bool {
 		previous.Version == next.Version && previous.PackageDigest == next.PackageDigest && previous.MarketKey == next.MarketKey
 }
 
-func (slot Installation) reviewTool(name string) (offeredTool, bool) {
-	if !reviewGranted(slot.provider) || !slot.host.aliasLoaded(slot.provider.Record) || slot.host.extensions.reg.SettingsMoved(slot.provider.Record.ID, slot.epoch) {
-		return offeredTool{}, false
-	}
-	for _, item := range slot.provider.Manifest.MCPTools() {
-		if string(item.ID) == name && item.Access == wire.MCPToolAccessRead {
-			return offeredTool{ext: slot.provider, item: item, agents: item.Agents}, true
-		}
-	}
-	return offeredTool{}, false
-}
-
 func (slot Installation) ReviewTool(ctx context.Context, name string) (proto.Tool, bool) {
-	tool, ok := slot.reviewTool(name)
-	if !ok || ctx.Err() != nil {
+	if !reviewGranted(slot.provider) {
 		return proto.Tool{}, false
 	}
-	return slot.host.toolDef(ctx, tool), true
+	return slot.ReadTool(ctx, name)
 }
 
 func (slot Installation) CallReviewTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
-	tool, ok := slot.reviewTool(name)
-	if ok && (assistant || tool.agents) && slot.host.extensionCallAllowed(ctx, assistant) {
-		return slot.host.callMCPTool(ctx, asker{machine, session}, tool, args, assistant)
+	if !reviewGranted(slot.provider) {
+		return proto.TextResult("review unavailable", true)
 	}
-	return proto.TextResult("review unavailable", true)
+	return slot.CallReadTool(ctx, machine, session, name, args, assistant)
 }
 
 type reviewInvocation struct {

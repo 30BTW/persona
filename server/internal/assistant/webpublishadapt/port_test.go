@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -559,47 +558,47 @@ func TestPortRefusesExcludedConversations(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*fakeHost)
-		caller modapi.WebPublishCaller
+		caller assistantwire.WebPublishCaller
 	}{
 		{
 			name:   "non-builtin manager",
 			mutate: func(h *fakeHost) { h.builtin = false },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
 		},
 		{
 			name:   "missing session",
 			mutate: func(h *fakeHost) {},
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: ""},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: ""},
 		},
 		{
 			name:   "unrecognized session fails closed",
 			mutate: func(h *fakeHost) { h.sessionMissing = true },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
 		},
 		{
 			name:   "meeting or group guest",
 			mutate: func(h *fakeHost) { h.guest = true },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
 		},
 		{
 			name:   "guest lookup error fails closed",
 			mutate: func(h *fakeHost) { h.guestErr = errors.New("lookup failed") },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
 		},
 		{
 			name:   "outward reader (Inbox AI twin, Lark /agent, extension)",
 			mutate: func(h *fakeHost) { h.outward = true },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
 		},
 		{
 			name:   "page-bound dashboard routine",
 			mutate: func(h *fakeHost) { h.pageRoutine = true },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
 		},
 		{
 			name:   "sensitive space privacy refused",
 			mutate: func(h *fakeHost) { h.privacyErr = errors.New("privacy check denied") },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "s1"},
 		},
 	}
 
@@ -609,7 +608,7 @@ func TestPortRefusesExcludedConversations(t *testing.T) {
 			host := newFakeHost(hub)
 			tc.mutate(host)
 			p := webpublishadapt.NewPort(host)
-			_, err := p.Execute(context.Background(), tc.caller, modapi.WebPublishRequest{
+			_, err := p.Execute(context.Background(), tc.caller, assistantwire.WebPublishRequest{
 				Title: "Demo",
 				HTML:  "<!doctype html><html><body>hi</body></html>",
 			})
@@ -675,17 +674,17 @@ func TestPortFirstPublishBindsCardBeforeAskAndReturnsPublishedURLOnPhoneConfirm(
 		return proto.Resolution{Answers: map[string]string{q.Question: q.Options[1].Label}}, nil
 	}
 
-	res, err := p.Execute(context.Background(), modapi.WebPublishCaller{
+	res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{
 		MachineID: "mac-1",
 		SessionID: "conv-1",
-	}, modapi.WebPublishRequest{
+	}, assistantwire.WebPublishRequest{
 		Title: "Quarterly Report",
 		HTML:  "<!doctype html><html><body>ok</body></html>",
 	})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if res.Status != modapi.WebPublishOutcomePublished {
+	if res.Status != assistantwire.WebPublishOutcomePublished {
 		t.Fatalf("status = %q, want published", res.Status)
 	}
 	if res.ArtifactID != "art_01" || res.Version != 1 || !res.AutoUpdate || res.URL != "https://pages.example.com/s/pubtok01/" {
@@ -736,17 +735,17 @@ func TestPortWebAppSettlementDismissesPhoneCardAndUnblocksAsk(t *testing.T) {
 		return proto.Resolution{Dismiss: true}, nil
 	}
 
-	res, err := p.Execute(context.Background(), modapi.WebPublishCaller{
+	res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{
 		MachineID: "mac-1",
 		SessionID: "conv-1",
-	}, modapi.WebPublishRequest{
+	}, assistantwire.WebPublishRequest{
 		Title: "Web Confirmed",
 		HTML:  "<!doctype html><html><body>web</body></html>",
 	})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if res.Status != modapi.WebPublishOutcomePublished || res.URL != "https://pages.example.com/s/webpub/" {
+	if res.Status != assistantwire.WebPublishOutcomePublished || res.URL != "https://pages.example.com/s/webpub/" {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 	// Verify DismissQuestion was triggered to close the phone card.
@@ -786,14 +785,14 @@ func TestPortDeclineOrCancelNeverReturnsPublicURL(t *testing.T) {
 		return proto.Resolution{Cancel: true}, nil
 	}
 
-	res, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
+	res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
 		Title: "Declined",
 		HTML:  "<html><body>no</body></html>",
 	})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if res.Status != modapi.WebPublishOutcomeDeclined || res.URL != "" {
+	if res.Status != assistantwire.WebPublishOutcomeDeclined || res.URL != "" {
 		t.Fatalf("declined must have status=declined and empty URL, got %+v", res)
 	}
 }
@@ -827,7 +826,7 @@ func TestPortRoutineAndBackgroundAreDraftOnlyWithoutAutoUpdateOption(t *testing.
 				gotOpts = len(ix.Questions[0].Options)
 				return proto.Resolution{Cancel: true}, nil
 			}
-			_, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
+			_, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
 				Title: "Digest",
 				HTML:  "<html><body>digest</body></html>",
 			})
@@ -860,7 +859,7 @@ func TestPortAutoUpdateSkipsCardAndFallbackShowsWarnings(t *testing.T) {
 	host := newFakeHost(hub)
 	p := webpublishadapt.NewPort(host)
 
-	res, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
+	res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
 		Title:            "Dashboard v3",
 		HTML:             "<html><body>v3</body></html>",
 		TargetArtifactID: "art_auto",
@@ -869,7 +868,7 @@ func TestPortAutoUpdateSkipsCardAndFallbackShowsWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auto-update Execute: %v", err)
 	}
-	if res.Status != modapi.WebPublishOutcomeAutoUpdated || res.Version != 3 || res.URL != "https://pages.example.com/s/autotok/" {
+	if res.Status != assistantwire.WebPublishOutcomeAutoUpdated || res.Version != 3 || res.URL != "https://pages.example.com/s/autotok/" {
 		t.Fatalf("unexpected auto-update result: %+v", res)
 	}
 	if len(host.asked) != 0 || len(hub.bindCalls) != 0 {
@@ -902,7 +901,7 @@ func TestPortAutoUpdateSkipsCardAndFallbackShowsWarnings(t *testing.T) {
 		return proto.Resolution{Cancel: true}, nil
 	}
 	p2 := webpublishadapt.NewPort(host2)
-	_, err = p2.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
+	_, err = p2.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
 		Title:            "Dashboard v4",
 		HTML:             "<html><body>v4</body></html>",
 		TargetArtifactID: "art_auto",
@@ -947,14 +946,14 @@ func TestPortSourcePathDirectoryUnpacksAndAlwaysCallsFilePackDoneAndDedupsBlobs(
 	host.packBytes = zipData
 
 	p := webpublishadapt.NewPort(host)
-	res, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
+	res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
 		Title:      "Vite App",
 		SourcePath: "~/app/dist",
 	})
 	if err != nil {
 		t.Fatalf("Execute source_path: %v", err)
 	}
-	if res.Status != modapi.WebPublishOutcomeAutoUpdated {
+	if res.Status != assistantwire.WebPublishOutcomeAutoUpdated {
 		t.Fatalf("status = %q", res.Status)
 	}
 	if host.packDoneCalled != 1 {
@@ -970,7 +969,7 @@ func TestPortSourcePathDirectoryUnpacksAndAlwaysCallsFilePackDoneAndDedupsBlobs(
 	// Verify checksum mismatch fails closed and still calls file.pack.done.
 	host.pack.SHA256 = strings.Repeat("0", 64)
 	host.packDoneCalled = 0
-	if _, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
+	if _, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
 		Title:      "Corrupted",
 		SourcePath: "~/app/dist",
 	}); err == nil {
@@ -999,21 +998,21 @@ func TestPortFromViewListAndWithdraw(t *testing.T) {
 	p := webpublishadapt.NewPort(host)
 
 	// from_view wraps fragment into full HTML document.
-	res, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
-		FromView: &modapi.WebPublishFromView{ID: modapi.WebPublishViewID("view_01"), Version: 1},
+	res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
+		FromView: &assistantwire.WebPublishFromView{ID: assistantwire.WebPublishViewID("view_01"), Version: 1},
 	})
 	if err != nil {
 		t.Fatalf("from_view: %v", err)
 	}
-	if res.Status != modapi.WebPublishOutcomeAutoUpdated || hub.lastSubmit.Title != "Chart Card" {
+	if res.Status != assistantwire.WebPublishOutcomeAutoUpdated || hub.lastSubmit.Title != "Chart Card" {
 		t.Fatalf("unexpected from_view result/title: %+v / %q", res, hub.lastSubmit.Title)
 	}
 
 	// list action.
-	listRes, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
-		Action: modapi.WebPublishActionList,
+	listRes, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
+		Action: assistantwire.WebPublishActionList,
 	})
-	if err != nil || listRes.Status != modapi.WebPublishOutcomeListed || len(listRes.Artifacts) != 1 {
+	if err != nil || listRes.Status != assistantwire.WebPublishOutcomeListed || len(listRes.Artifacts) != 1 {
 		t.Fatalf("list: res=%+v err=%v", listRes, err)
 	}
 	if hub.lastList.MachineID != "m1" || hub.lastList.ConversationID != "c1" || hub.lastList.SourceKind != assistantwire.ArtifactSourceAssistantTool ||
@@ -1022,11 +1021,11 @@ func TestPortFromViewListAndWithdraw(t *testing.T) {
 	}
 
 	// withdraw action.
-	wdRes, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
-		Action:  modapi.WebPublishActionWithdraw,
+	wdRes, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
+		Action:  assistantwire.WebPublishActionWithdraw,
 		DraftID: "drf_01",
 	})
-	if err != nil || wdRes.Status != modapi.WebPublishOutcomeWithdrawn {
+	if err != nil || wdRes.Status != assistantwire.WebPublishOutcomeWithdrawn {
 		t.Fatalf("withdraw: res=%+v err=%v", wdRes, err)
 	}
 }
@@ -1053,13 +1052,13 @@ func TestWebPublishUnboundManagerLocalizedErrors(t *testing.T) {
 			host := newFakeHost(hub)
 			host.lang = tc.lang
 			p := webpublishadapt.NewPort(host)
-			caller := modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}
+			caller := assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}
 
-			reqs := []modapi.WebPublishRequest{
+			reqs := []assistantwire.WebPublishRequest{
 				{Title: "Demo", HTML: "<h1>Hi</h1>"},
-				{Action: modapi.WebPublishActionList},
-				{Action: modapi.WebPublishActionWithdraw, DraftID: "drf_1"},
-				{Action: modapi.WebPublishActionUnpublish, TargetArtifactID: "art_1"},
+				{Action: assistantwire.WebPublishActionList},
+				{Action: assistantwire.WebPublishActionWithdraw, DraftID: "drf_1"},
+				{Action: assistantwire.WebPublishActionUnpublish, TargetArtifactID: "art_1"},
 			}
 			for _, req := range reqs {
 				_, err := p.Execute(context.Background(), caller, req)
@@ -1076,32 +1075,32 @@ func TestWebPublishUnboundManagerLocalizedErrors(t *testing.T) {
 }
 
 func TestPortUnpublishActionInteractiveOnlyAndScoping(t *testing.T) {
-	caller := modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}
+	caller := assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}
 
 	// Interactive unpublish succeeds and forwards conversation + reason.
 	hub := newFakeHubClient()
 	host := newFakeHost(hub)
 	p := webpublishadapt.NewPort(host)
-	res, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionUnpublish,
+	res, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionUnpublish,
 		TargetArtifactID: "art_live_1",
 		Note:             "No longer needed",
 	})
-	if err != nil || res.Status != modapi.WebPublishOutcomeUnpublished || res.ArtifactID != "art_live_1" {
+	if err != nil || res.Status != assistantwire.WebPublishOutcomeUnpublished || res.ArtifactID != "art_live_1" {
 		t.Fatalf("interactive unpublish = (%+v, %v)", res, err)
 	}
 	if hub.lastUnpub.ArtifactID != "art_live_1" || hub.lastUnpub.MachineID != "m1" || hub.lastUnpub.ConversationID != "c1" || !hub.lastUnpub.Interactive || hub.lastUnpub.Reason != "No longer needed" {
 		t.Fatalf("unexpected unpublish params: %+v", hub.lastUnpub)
 	}
 	hub.unpublishRes = assistantwire.ArtifactUnpublishResult{ArtifactID: "art_live_1", Status: assistantwire.ArtifactStatusRevoked}
-	again, err := p.Execute(t.Context(), caller, modapi.WebPublishRequest{Action: modapi.WebPublishActionUnpublish, TargetArtifactID: "art_live_1"})
-	if err != nil || again.Status != modapi.WebPublishOutcomeUnpublished || again.Message != "This page was already unpublished." || again.URL != "" {
+	again, err := p.Execute(t.Context(), caller, assistantwire.WebPublishRequest{Action: assistantwire.WebPublishActionUnpublish, TargetArtifactID: "art_live_1"})
+	if err != nil || again.Status != assistantwire.WebPublishOutcomeUnpublished || again.Message != "This page was already unpublished." || again.URL != "" {
 		t.Fatalf("repeat unpublish = (%+v, %v)", again, err)
 	}
 
 	// Missing target_artifact_id fails cleanly.
-	if _, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
-		Action: modapi.WebPublishActionUnpublish,
+	if _, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+		Action: assistantwire.WebPublishActionUnpublish,
 	}); err == nil {
 		t.Fatal("expected error for missing target_artifact_id")
 	}
@@ -1120,8 +1119,8 @@ func TestPortUnpublishActionInteractiveOnlyAndScoping(t *testing.T) {
 			h2.routine = tc.routine
 			h2.background = tc.background
 			p2 := webpublishadapt.NewPort(h2)
-			if _, err := p2.Execute(context.Background(), caller, modapi.WebPublishRequest{
-				Action:           modapi.WebPublishActionUnpublish,
+			if _, err := p2.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+				Action:           assistantwire.WebPublishActionUnpublish,
 				TargetArtifactID: "art_live_1",
 			}); err == nil || !strings.Contains(err.Error(), "interactive") {
 				t.Fatalf("%s unpublish err = %v, want interactive refusal", tc.name, err)
@@ -1176,14 +1175,14 @@ func TestPortAgentSessionFirstPublishRecordsProvenanceAndRequiresOwnerConfirm(t 
 	host.packBytes = zipRaw
 
 	p := webpublishadapt.NewPort(host)
-	caller := modapi.WebPublishCaller{MachineID: "laptop-1", SessionID: "ag-1"}
+	caller := assistantwire.WebPublishCaller{MachineID: "laptop-1", SessionID: "ag-1"}
 	if !p.CanDraft(context.Background(), caller) {
 		t.Fatal("expected owner Agent session to be eligible for drafting")
 	}
 
 	// from_view is assistant-only.
-	if _, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
-		FromView: &modapi.WebPublishFromView{ID: "view_1", Version: 1},
+	if _, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+		FromView: &assistantwire.WebPublishFromView{ID: "view_1", Version: 1},
 	}); err == nil || !strings.Contains(err.Error(), "assistant conversations") {
 		t.Fatalf("expected from_view rejection for Agent session, got err=%v", err)
 	}
@@ -1200,7 +1199,7 @@ func TestPortAgentSessionFirstPublishRecordsProvenanceAndRequiresOwnerConfirm(t 
 		return proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: "Publish"}}, nil
 	}
 
-	res, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
+	res, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
 		Title:      "Product Preview",
 		Summary:    "Drafted from local build",
 		SourcePath: "./dist",
@@ -1208,7 +1207,7 @@ func TestPortAgentSessionFirstPublishRecordsProvenanceAndRequiresOwnerConfirm(t 
 	if err != nil {
 		t.Fatalf("Execute agent source_path: %v", err)
 	}
-	if res.Status != modapi.WebPublishOutcomePublished || res.URL != "https://pages.example.com/s/ag1/" {
+	if res.Status != assistantwire.WebPublishOutcomePublished || res.URL != "https://pages.example.com/s/ag1/" {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 	if host.lastPackDevice != "laptop-1" || host.lastPackReq.Path != "./dist" || host.lastPackReq.Cwd != "/work/site" {
@@ -1274,7 +1273,7 @@ func TestPortAgentSessionRoutineOriginIsDraftOnly(t *testing.T) {
 	host.routineBySession = map[string]bool{"conv-routine": true}
 
 	p := webpublishadapt.NewPort(host)
-	_, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "ag-rt"}, modapi.WebPublishRequest{
+	_, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "ag-rt"}, assistantwire.WebPublishRequest{
 		Title: "Nightly Report",
 		HTML:  "<!doctype html><html><body>ok</body></html>",
 	})
@@ -1299,7 +1298,7 @@ func TestPortAgentSessionRefusesExternalOriginsFailClosed(t *testing.T) {
 		name   string
 		ctx    func() context.Context
 		mutate func(*fakeHost)
-		caller modapi.WebPublishCaller
+		caller assistantwire.WebPublishCaller
 	}{
 		{
 			name:   "archived agent session",
@@ -1490,13 +1489,13 @@ func TestPortAgentSessionRefusesExternalOriginsFailClosed(t *testing.T) {
 			}
 			caller := tc.caller
 			if caller.MachineID == "" {
-				caller = modapi.WebPublishCaller{MachineID: "m1", SessionID: "ag-1"}
+				caller = assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "ag-1"}
 			}
 			p := webpublishadapt.NewPort(host)
 			if p.CanDraft(ctx, caller) {
 				t.Fatalf("CanDraft = true for %s, want false", tc.name)
 			}
-			if _, err := p.Execute(ctx, caller, modapi.WebPublishRequest{
+			if _, err := p.Execute(ctx, caller, assistantwire.WebPublishRequest{
 				Title: "Blocked",
 				HTML:  "<!doctype html><html><body>no</body></html>",
 			}); err == nil {
@@ -1520,11 +1519,11 @@ func TestPortAgentSessionAllowsOwnerSubagent(t *testing.T) {
 		"m1/ag-child":  {MachineID: "m1", SessionID: "ag-child", Assistant: false, IsSubagent: true, ParentSessionID: "ag-parent", Title: "Docs Helper"},
 	}
 	p := webpublishadapt.NewPort(host)
-	caller := modapi.WebPublishCaller{MachineID: "m1", SessionID: "ag-child"}
+	caller := assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "ag-child"}
 	if !p.CanDraft(context.Background(), caller) {
 		t.Fatal("expected subagent of owner Agent session to be eligible")
 	}
-	if _, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
+	if _, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
 		Title: "Subagent Page",
 		HTML:  "<!doctype html><html><body>hello</body></html>",
 	}); err != nil {
@@ -1591,11 +1590,11 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 
 	host := newFakeHost(hub)
 	p := webpublishadapt.NewPort(host)
-	caller := modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}
+	caller := assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}
 
 	// state_list
-	listRes, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateList,
+	listRes, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateList,
 		TargetArtifactID: "art_1",
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		Prefix:           "k",
@@ -1605,7 +1604,7 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 	if err != nil {
 		t.Fatalf("state_list: %v", err)
 	}
-	if listRes.Status != modapi.WebPublishOutcomeStateListed ||
+	if listRes.Status != assistantwire.WebPublishOutcomeStateListed ||
 		listRes.DataTrust != assistantwire.ArtifactStateDataTrust ||
 		len(listRes.StateItems) != 1 || listRes.NextCursor != "k1" {
 		t.Fatalf("unexpected state_list result: %+v", listRes)
@@ -1615,8 +1614,8 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 	}
 
 	// state_get (public-read happens directly with untrusted_page_state)
-	getRes, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateGet,
+	getRes, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateGet,
 		TargetArtifactID: "art_1",
 		Scope:            assistantwire.ArtifactStateScopePublicRead,
 		Key:              "big",
@@ -1624,7 +1623,7 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 	if err != nil {
 		t.Fatalf("state_get: %v", err)
 	}
-	if getRes.Status != modapi.WebPublishOutcomeStateRead ||
+	if getRes.Status != assistantwire.WebPublishOutcomeStateRead ||
 		getRes.DataTrust != assistantwire.ArtifactStateDataTrust ||
 		getRes.StateItem == nil || !getRes.StateItem.Truncated || getRes.StateItem.OriginalBytes != 90000 {
 		t.Fatalf("unexpected state_get result: %+v", getRes)
@@ -1632,8 +1631,8 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 
 	// state_set mine -> direct, no confirmation card, no outbound privacy card
 	ifMatchZero := int64(0)
-	setRes, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateSet,
+	setRes, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateSet,
 		TargetArtifactID: "art_1",
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		Key:              "count",
@@ -1643,7 +1642,7 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 	if err != nil {
 		t.Fatalf("state_set mine: %v", err)
 	}
-	if setRes.Status != modapi.WebPublishOutcomeStateWritten ||
+	if setRes.Status != assistantwire.WebPublishOutcomeStateWritten ||
 		setRes.DataTrust != assistantwire.ArtifactStateDataTrust ||
 		setRes.StateItem == nil || setRes.StateItem.UpdatedBy != "assistant" {
 		t.Fatalf("unexpected state_set mine result: %+v", setRes)
@@ -1656,8 +1655,8 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 	}
 
 	// state_delete mine -> direct, no confirmation card
-	delRes, err := p.Execute(context.Background(), caller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateDelete,
+	delRes, err := p.Execute(context.Background(), caller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateDelete,
 		TargetArtifactID: "art_1",
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		Key:              "count",
@@ -1665,7 +1664,7 @@ func TestPortPageStateDirectReadsMineWritesAndDataTrust(t *testing.T) {
 	if err != nil {
 		t.Fatalf("state_delete mine: %v", err)
 	}
-	if delRes.Status != modapi.WebPublishOutcomeStateDeleted ||
+	if delRes.Status != assistantwire.WebPublishOutcomeStateDeleted ||
 		delRes.DataTrust != assistantwire.ArtifactStateDataTrust {
 		t.Fatalf("unexpected state_delete mine result: %+v", delRes)
 	}
@@ -1726,8 +1725,8 @@ func TestPortPageStatePublicReadConfirmationCardAndDelegateBlock(t *testing.T) {
 			return proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: ix.Questions[0].Options[0].Label}}, nil
 		}
 
-		res, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "ag-1"}, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateSet,
+		res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "ag-1"}, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateSet,
 			TargetArtifactID: "art_pub",
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "banner",
@@ -1736,7 +1735,7 @@ func TestPortPageStatePublicReadConfirmationCardAndDelegateBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("public-read state_set: %v", err)
 		}
-		if res.Status != modapi.WebPublishOutcomeStateWritten ||
+		if res.Status != assistantwire.WebPublishOutcomeStateWritten ||
 			res.DataTrust != assistantwire.ArtifactStateDataTrust ||
 			res.StateItem == nil || res.StateItem.UpdatedBy != "assistant" {
 			t.Fatalf("unexpected settled result: %+v", res)
@@ -1802,8 +1801,8 @@ func TestPortPageStatePublicReadConfirmationCardAndDelegateBlock(t *testing.T) {
 			return proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: ix.Questions[0].Options[1].Label}}, nil
 		}
 
-		res, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateDelete,
+		res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateDelete,
 			TargetArtifactID: "art_pub",
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "banner",
@@ -1811,7 +1810,7 @@ func TestPortPageStatePublicReadConfirmationCardAndDelegateBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("public-read state_delete decline: %v", err)
 		}
-		if res.Status != modapi.WebPublishOutcomeDeclined {
+		if res.Status != assistantwire.WebPublishOutcomeDeclined {
 			t.Fatalf("status = %q, want declined", res.Status)
 		}
 	})
@@ -1835,8 +1834,8 @@ func TestPortPageStatePublicReadConfirmationCardAndDelegateBlock(t *testing.T) {
 			return proto.Resolution{Cancel: true}, nil
 		}
 
-		res, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateSet,
+		res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateSet,
 			TargetArtifactID: "art_pub",
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "banner",
@@ -1845,7 +1844,7 @@ func TestPortPageStatePublicReadConfirmationCardAndDelegateBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("cancelled state_set: %v", err)
 		}
-		if res.Status != modapi.WebPublishOutcomeCancelled {
+		if res.Status != assistantwire.WebPublishOutcomeCancelled {
 			t.Fatalf("status = %q, want cancelled", res.Status)
 		}
 		if len(hub.stCancelIDs) != 1 || hub.stCancelIDs[0] != "st_cancel_1" {
@@ -1877,8 +1876,8 @@ func TestPortPageStatePublicReadConfirmationCardAndDelegateBlock(t *testing.T) {
 			})
 			return proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: ix.Questions[0].Options[0].Label}}, nil
 		}
-		_, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateSet,
+		_, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateSet,
 			TargetArtifactID: "art_pub",
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "banner",
@@ -1895,17 +1894,17 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 	for _, tc := range []struct {
 		name   string
 		mutate func(*fakeHost)
-		caller modapi.WebPublishCaller
+		caller assistantwire.WebPublishCaller
 	}{
 		{
 			name:   "scheduled routine assistant",
 			mutate: func(h *fakeHost) { h.routine = true },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"},
 		},
 		{
 			name:   "background supervision assistant",
 			mutate: func(h *fakeHost) { h.background = true },
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"},
 		},
 		{
 			name: "routine-origin agent session",
@@ -1918,7 +1917,7 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 				}
 				h.routineBySession = map[string]bool{"conv-routine": true}
 			},
-			caller: modapi.WebPublishCaller{MachineID: "m1", SessionID: "ag-rt"},
+			caller: assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "ag-rt"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1928,8 +1927,8 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 			p := webpublishadapt.NewPort(host)
 
 			// Reads succeed (with Interactive=false).
-			if _, err := p.Execute(context.Background(), tc.caller, modapi.WebPublishRequest{
-				Action:           modapi.WebPublishActionStateList,
+			if _, err := p.Execute(context.Background(), tc.caller, assistantwire.WebPublishRequest{
+				Action:           assistantwire.WebPublishActionStateList,
 				TargetArtifactID: "art_1",
 				Scope:            assistantwire.ArtifactStateScopeMine,
 			}); err != nil {
@@ -1938,8 +1937,8 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 			if hub.lastStList.Interactive {
 				t.Fatalf("expected Interactive=false for %s state_list", tc.name)
 			}
-			if _, err := p.Execute(context.Background(), tc.caller, modapi.WebPublishRequest{
-				Action:           modapi.WebPublishActionStateGet,
+			if _, err := p.Execute(context.Background(), tc.caller, assistantwire.WebPublishRequest{
+				Action:           assistantwire.WebPublishActionStateGet,
 				TargetArtifactID: "art_1",
 				Scope:            assistantwire.ArtifactStateScopePublicRead,
 				Key:              "k1",
@@ -1949,8 +1948,8 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 
 			// Writes and deletes in BOTH scopes are refused without calling Hub or raising cards.
 			for _, scope := range []assistantwire.ArtifactStateScope{assistantwire.ArtifactStateScopeMine, assistantwire.ArtifactStateScopePublicRead} {
-				if _, err := p.Execute(context.Background(), tc.caller, modapi.WebPublishRequest{
-					Action:           modapi.WebPublishActionStateSet,
+				if _, err := p.Execute(context.Background(), tc.caller, assistantwire.WebPublishRequest{
+					Action:           assistantwire.WebPublishActionStateSet,
 					TargetArtifactID: "art_1",
 					Scope:            scope,
 					Key:              "k1",
@@ -1958,8 +1957,8 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 				}); err == nil {
 					t.Fatalf("state_set(%s) succeeded for %s, want read-only refusal", scope, tc.name)
 				}
-				if _, err := p.Execute(context.Background(), tc.caller, modapi.WebPublishRequest{
-					Action:           modapi.WebPublishActionStateDelete,
+				if _, err := p.Execute(context.Background(), tc.caller, assistantwire.WebPublishRequest{
+					Action:           assistantwire.WebPublishActionStateDelete,
 					TargetArtifactID: "art_1",
 					Scope:            scope,
 					Key:              "k1",
@@ -1986,11 +1985,11 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 		{name: "untrusted machine", mutate: func(h *fakeHost) { h.machineTrustErr = errors.New("untrusted") }},
 		{name: "node origin inbox", ctx: func() context.Context { return webpublishadapt.WithNodeOrigin(context.Background(), "inbox") }, mutate: func(*fakeHost) {}},
 	}
-	stateActions := []modapi.WebPublishRequest{
-		{Action: modapi.WebPublishActionStateList, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopeMine},
-		{Action: modapi.WebPublishActionStateGet, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopePublicRead, Key: "k1"},
-		{Action: modapi.WebPublishActionStateSet, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopeMine, Key: "k1", Value: assistantwire.ArtifactStateValue(`1`)},
-		{Action: modapi.WebPublishActionStateDelete, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopeMine, Key: "k1"},
+	stateActions := []assistantwire.WebPublishRequest{
+		{Action: assistantwire.WebPublishActionStateList, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopeMine},
+		{Action: assistantwire.WebPublishActionStateGet, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopePublicRead, Key: "k1"},
+		{Action: assistantwire.WebPublishActionStateSet, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopeMine, Key: "k1", Value: assistantwire.ArtifactStateValue(`1`)},
+		{Action: assistantwire.WebPublishActionStateDelete, TargetArtifactID: "art_1", Scope: assistantwire.ArtifactStateScopeMine, Key: "k1"},
 	}
 	for _, ec := range externalCases {
 		t.Run("external/"+ec.name, func(t *testing.T) {
@@ -2003,7 +2002,7 @@ func TestPortPageStateRoutinesBackgroundReadOnlyAndExternalOriginsRefused(t *tes
 				ctx = ec.ctx()
 			}
 			for _, req := range stateActions {
-				if _, err := p.Execute(ctx, modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, req); err == nil {
+				if _, err := p.Execute(ctx, assistantwire.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, req); err == nil {
 					t.Fatalf("external origin %q allowed %s, want refusal", ec.name, req.Action)
 				}
 			}
@@ -2043,10 +2042,10 @@ func TestPortUpdatePreservesTargetTitleSummaryAndExpiryOnCard(t *testing.T) {
 			return proto.Resolution{Cancel: true}, nil
 		}
 
-		_, err := p.Execute(context.Background(), modapi.WebPublishCaller{
+		_, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{
 			MachineID: "mac-1",
 			SessionID: "conv-1",
-		}, modapi.WebPublishRequest{
+		}, assistantwire.WebPublishRequest{
 			TargetArtifactID: "art_existing",
 			HTML:             "<!doctype html><html><body>v2</body></html>",
 		})
@@ -2111,10 +2110,10 @@ func TestPortUpdatePreservesTargetTitleSummaryAndExpiryOnCard(t *testing.T) {
 			return proto.Resolution{Cancel: true}, nil
 		}
 
-		_, err := p.Execute(context.Background(), modapi.WebPublishCaller{
+		_, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{
 			MachineID: "mac-1",
 			SessionID: "conv-1",
-		}, modapi.WebPublishRequest{
+		}, assistantwire.WebPublishRequest{
 			TargetArtifactID:    "art_existing",
 			SuggestedExpiryDays: &days30,
 			HTML:                "<!doctype html><html><body>v2</body></html>",
@@ -2167,16 +2166,16 @@ func TestEarlySettledWaiterDuplicateResolutionNoPanic(t *testing.T) {
 			return proto.Resolution{Cancel: true}, nil
 		}
 
-		res, err := p.Execute(context.Background(), modapi.WebPublishCaller{
+		res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{
 			MachineID: "mac-1",
 			SessionID: "conv-1",
-		}, modapi.WebPublishRequest{
+		}, assistantwire.WebPublishRequest{
 			HTML: "<!doctype html><html><body>hi</body></html>",
 		})
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
 		}
-		if res.Status != modapi.WebPublishOutcomePublished || res.ArtifactID != "art_early_dup" {
+		if res.Status != assistantwire.WebPublishOutcomePublished || res.ArtifactID != "art_early_dup" {
 			t.Fatalf("got status=%s artifact=%s, want published/art_early_dup", res.Status, res.ArtifactID)
 		}
 	})
@@ -2204,11 +2203,11 @@ func TestEarlySettledWaiterDuplicateResolutionNoPanic(t *testing.T) {
 		})
 
 		host.askFn = func(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
-			_, werr := p.Execute(ctx, modapi.WebPublishCaller{
+			_, werr := p.Execute(ctx, assistantwire.WebPublishCaller{
 				MachineID: "mac-1",
 				SessionID: "conv-1",
-			}, modapi.WebPublishRequest{
-				Action:  modapi.WebPublishActionWithdraw,
+			}, assistantwire.WebPublishRequest{
+				Action:  assistantwire.WebPublishActionWithdraw,
 				DraftID: "drf_early_wd",
 			})
 			if werr != nil {
@@ -2217,16 +2216,16 @@ func TestEarlySettledWaiterDuplicateResolutionNoPanic(t *testing.T) {
 			return proto.Resolution{Cancel: true}, nil
 		}
 
-		res, err := p.Execute(context.Background(), modapi.WebPublishCaller{
+		res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{
 			MachineID: "mac-1",
 			SessionID: "conv-1",
-		}, modapi.WebPublishRequest{
+		}, assistantwire.WebPublishRequest{
 			HTML: "<!doctype html><html><body>hi</body></html>",
 		})
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
 		}
-		if res.Status != modapi.WebPublishOutcomePublished {
+		if res.Status != assistantwire.WebPublishOutcomePublished {
 			t.Fatalf("got status=%s, want published", res.Status)
 		}
 	})
@@ -2268,11 +2267,11 @@ func TestEarlySettledWaiterDuplicateResolutionNoPanic(t *testing.T) {
 			return proto.Resolution{Cancel: true}, nil
 		}
 
-		res, err := p.Execute(context.Background(), modapi.WebPublishCaller{
+		res, err := p.Execute(context.Background(), assistantwire.WebPublishCaller{
 			MachineID: "mac-1",
 			SessionID: "conv-1",
-		}, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateSet,
+		}, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateSet,
 			TargetArtifactID: "art_state_early",
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "banner",
@@ -2281,7 +2280,7 @@ func TestEarlySettledWaiterDuplicateResolutionNoPanic(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
 		}
-		if res.Status != modapi.WebPublishOutcomeStateWritten {
+		if res.Status != assistantwire.WebPublishOutcomeStateWritten {
 			t.Fatalf("got status=%s, want state_written", res.Status)
 		}
 	})

@@ -3,21 +3,19 @@ package webpublishadapt_test
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"slices"
+	"os"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/kernel"
-	"github.com/nwverse/persona/server/internal/assistant/modruntime"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/modapi"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+func TestMain(main *testing.M) { integration.RunChild(); os.Exit(main.Run()) }
 
 type blockingDraftHub struct {
 	*fakeHubClient
@@ -41,20 +39,117 @@ type publishingSwitchHost struct {
 
 func (h publishingSwitchHost) HubClient() webpublishadapt.HubClient { return h.hub }
 
-func TestHotWebPublishingSettlesTheOriginalCall(t *testing.T) {
-	const moduleID = "web-publishing"
-	mods := kernel.Builtin()
-	idx := slices.IndexFunc(mods, func(m modapi.Module) bool { return m.Info().ID == moduleID })
-	if idx < 0 {
-		t.Skip("web publishing is excluded from this build")
+func TestPublishingToolArguments(test *testing.T) {
+	manager := integration.Manager(test)
+	ctx := test.Context()
+	hub := newFakeHubClient()
+	hub.stateSetRes.Status = assistantwire.ArtifactStateStatusApplied
+	hub.stateDelRes.Status = assistantwire.ArtifactStateStatusApplied
+	hub.guestRes.Status = assistantwire.ArtifactStateStatusApplied
+	port := webpublishadapt.Bind(newFakeHost(hub), func() any { return manager }, nil)
+	call := func(args string) assistantwire.WebPublishResult {
+		test.Helper()
+		text, err := port.Call(ctx, "machine", "chat", assistantwire.ArtifactToolName, json.RawMessage(args))
+		integration.Check(test, err)
+		var result assistantwire.WebPublishResult
+		integration.Check(test, json.Unmarshal([]byte(text), &result))
+		return result
 	}
+	for _, args := range []string{
+		`{"html":"<p>site</p>","auto_approve":true}`,
+		`{"action":"state_get","target_artifact_id":"art","scope":"mine","key":"flag","confirm_auto":true}`,
+		`{"action":"guest_append","target_artifact_id":"art","guest_append":"on"}`,
+		`{"action":"guest_append","target_artifact_id":"art"}`,
+		`{"action":"list"} {}`,
+	} {
+		if _, err := port.Call(ctx, "machine", "chat", assistantwire.ArtifactToolName, json.RawMessage(args)); err == nil {
+			test.Fatalf("accepted invalid call: %s", args)
+		}
+	}
+	if len(hub.order) != 0 {
+		test.Fatalf("invalid requests reached the hub: %v", hub.order)
+	}
+	call(`{"action":"state_list","target_artifact_id":"art","scope":"mine","prefix":"items/","limit":25,"cursor":"items/a","include_values":true}`)
+	if got := hub.lastStList; got.ArtifactID != "art" || got.Prefix != "items/" || got.Limit != 25 || got.Cursor != "items/a" || !got.IncludeValues {
+		test.Fatalf("list: %+v", got)
+	}
+	call(`{"action":"state_set","target_artifact_id":"art","scope":"mine","key":"flag","value":null,"if_match":0}`)
+	if got := hub.lastStSet; string(got.Value) != "null" || got.Key != "flag" || got.IfMatch == nil || *got.IfMatch != 0 {
+		test.Fatalf("set: %+v", got)
+	}
+	call(`{"action":"state_delete","target_artifact_id":"art","scope":"mine","key":"flag","if_match":3}`)
+	if got := hub.lastStDel; got.IfMatch == nil || *got.IfMatch != 3 {
+		test.Fatalf("delete: %+v", got)
+	}
+	result := call(`{"action":"guest_append","target_artifact_id":"art","enabled":false}`)
+	if result.Status != assistantwire.WebPublishOutcomeGuestAppendOff || hub.lastGuest.Enabled || hub.lastGuest.ArtifactID != "art" {
+		test.Fatalf("switch off: %+v, %+v", result, hub.lastGuest)
+	}
+	hub.guestRes.Enabled = true
+	result = call(`{"action":"guest_append","target_artifact_id":"art","enabled":true}`)
+	if result.Status != assistantwire.WebPublishOutcomeGuestAppendOn || !hub.lastGuest.Enabled {
+		test.Fatalf("switch on: %+v, %+v", result, hub.lastGuest)
+	}
+}
+
+func TestHotWebPublishingSettlesStateAndGuestAppend(test *testing.T) {
+	manager := integration.Manager(test)
+	for _, change := range []struct {
+		op    assistantwire.ArtifactStateOp
+		scope assistantwire.ArtifactStateScope
+		args  string
+		want  assistantwire.WebPublishOutcomeStatus
+	}{
+		{assistantwire.ArtifactStateOpSet, assistantwire.ArtifactStateScopePublicRead,
+			`{"action":"state_set","scope":"public-read","target_artifact_id":"page","key":"flag","value":null,"if_match":0}`, assistantwire.WebPublishOutcomeStateWritten},
+		{assistantwire.ArtifactStateOpEnableGuestAppend, assistantwire.ArtifactStateScopeGuestAppend,
+			`{"action":"guest_append","target_artifact_id":"page","enabled":true}`, assistantwire.WebPublishOutcomeGuestAppendOn},
+	} {
+		test.Run(string(change.op), func(test *testing.T) {
+			ctx := test.Context()
+			hub := newFakeHubClient()
+			hub.stateSetRes = assistantwire.ArtifactStateSetResult{
+				Status: assistantwire.ArtifactStateStatusPendingConfirmation, PendingID: "pending", ArtifactID: "page", Scope: change.scope, Key: "flag",
+			}
+			hub.guestRes = assistantwire.ArtifactGuestAppendSetResult{
+				Status: assistantwire.ArtifactStateStatusPendingConfirmation, PendingID: "pending", ArtifactID: "page", Enabled: true,
+			}
+			host := newFakeHost(hub)
+			port := webpublishadapt.Bind(host, func() any { return manager }, nil)
+			host.askFn = func(ctx context.Context, card proto.Interaction) (proto.Resolution, error) {
+				integration.Check(test, manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: webpublishadapt.ID, State: "disabled"}, "test"))
+				event, err := json.Marshal(assistantwire.ArtifactStateSettledEvent{
+					PendingID: "pending", InteractionID: wireids.InteractionID(card.ID), Status: assistantwire.ArtifactStateSettledApplied,
+					ArtifactID: "page", Scope: change.scope, Op: change.op,
+				})
+				integration.Check(test, err)
+				if !card.OutwardWrite || len(port.Tools(ctx)) != 0 || !port.OnHubEvent(assistantwire.EventArtifactStateSettled, event) {
+					test.Fatal("the disabled installation must still settle the admitted owner card")
+				}
+				return proto.Resolution{Dismiss: true}, nil
+			}
+			text, err := port.Call(ctx, "machine", "chat", assistantwire.ArtifactToolName, json.RawMessage(change.args))
+			integration.Check(test, err)
+			var result assistantwire.WebPublishResult
+			integration.Check(test, json.Unmarshal([]byte(text), &result))
+			if result.Status != change.want || len(hub.stBindCalls) != 1 {
+				test.Fatalf("unexpected settlement: %s", text)
+			}
+			integration.Check(test, manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: webpublishadapt.ID, State: "enabled"}, "test"))
+			integration.Ready(test, manager)
+		})
+	}
+}
+
+func TestHotWebPublishingSettlesTheOriginalCall(t *testing.T) {
+	manager := integration.Manager(t)
 	for _, early := range []bool{true, false} {
 		timing := "registered waiter"
 		if early {
 			timing = "early settlement"
 		}
 		t.Run(timing, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 			defer cancel()
 			const published = "https://pages.example.com/shared/"
 			hub := blockingDraftHub{newFakeHubClient(), make(chan struct{}), make(chan struct{})}
@@ -74,37 +169,24 @@ func TestHotWebPublishingSettlesTheOriginalCall(t *testing.T) {
 				}
 				return proto.Resolution{Dismiss: true}, nil
 			}
-			port := webpublishadapt.NewPort(publishingSwitchHost{host, hub})
-			var runtime modruntime.Runtime
-			runtime.Load(mods[idx:idx+1], nil, modapi.Ports{WebPublish: port}, nil,
-				func(_ string, handler http.HandlerFunc) http.HandlerFunc { return handler }, t.Logf)
-			assertTools := func(on bool) {
+			port := webpublishadapt.Bind(publishingSwitchHost{host, hub}, func() any { return manager }, nil)
+			set := func(state assistantwire.ModuleSwitchState) {
 				t.Helper()
-				for _, name := range mods[idx].Info().MCPTools {
-					if _, ok := runtime.Current().Kernel().MCPTool(name); ok != on {
-						t.Fatalf("tool %s registered = %v, want %v", name, ok, on)
-					}
+				integration.Check(t, manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: webpublishadapt.ID, State: state}, "test"))
+				if state == "enabled" {
+					integration.Ready(t, manager)
 				}
-				if runtime.Current().Kernel().WebPublish() != port {
-					t.Fatal("switch replaced the manager's web publishing port")
+				if got := len(port.Tools(ctx)); state == "enabled" && got != 3 || state == "disabled" && got != 0 {
+					t.Fatalf("%s: %d tools", state, got)
 				}
 			}
-			set := func(off []string) {
-				t.Helper()
-				if err := runtime.Publish(settings.ModuleSwitch{Disabled: off}, func(bool) {}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			assertTools(true)
-			tool, _ := runtime.Current().Kernel().MCPTool(modapi.WebPublishToolName)
 			type toolReply struct {
-				result modapi.ToolResult
+				result string
 				err    error
 			}
 			reply := make(chan toolReply, 1)
 			go func() {
-				res, err := tool.Run(ctx, modapi.ToolCall{Machine: "mac-1", Session: "conv-1",
-					Args: modapi.ToolArgs(`{"title":"Example","html":"<p>Example</p>"}`)})
+				res, err := port.Call(ctx, "mac-1", "conv-1", assistantwire.ArtifactToolName, json.RawMessage(`{"title":"Example","html":"<p>Example</p>"}`))
 				reply <- toolReply{res, err}
 			}()
 			select {
@@ -131,30 +213,28 @@ func TestHotWebPublishingSettlesTheOriginalCall(t *testing.T) {
 				close(hub.release)
 				ev.InteractionID = wireids.InteractionID(waitCard().ID)
 			}
-			set([]string{moduleID})
-			assertTools(false)
+			set("disabled")
 			raw, err := json.Marshal(ev)
-			if err != nil || !runtime.Current().Kernel().WebPublish().OnHubEvent(assistantwire.EventArtifactDraftSettled, raw) {
+			if err != nil || !port.OnHubEvent(assistantwire.EventArtifactDraftSettled, raw) {
 				t.Fatalf("hub settlement did not reach the port: %v", err)
 			}
 			if early {
-				set(nil)
+				set("enabled")
 				close(hub.release)
 				waitCard()
 				close(dismissEarly)
 			}
 			select {
 			case res := <-reply:
-				var out modapi.WebPublishResult
-				if res.err != nil || json.Unmarshal([]byte(res.result.Text), &out) != nil ||
-					out.Status != modapi.WebPublishOutcomePublished || out.URL != published {
+				var out assistantwire.WebPublishResult
+				if res.err != nil || json.Unmarshal([]byte(res.result), &out) != nil ||
+					out.Status != assistantwire.WebPublishOutcomePublished || out.URL != published {
 					t.Fatalf("original publish = %+v", res)
 				}
 			case <-ctx.Done():
 				t.Fatal("the original publishing waiter did not finish")
 			}
-			set(nil)
-			assertTools(true)
+			set("enabled")
 		})
 	}
 }

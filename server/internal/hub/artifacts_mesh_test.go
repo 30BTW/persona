@@ -26,17 +26,16 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type artifactMeshNode struct {
@@ -559,7 +558,7 @@ type busClientProvider struct{ c *bus.Client }
 
 func (p busClientProvider) Client() *bus.Client { return p.c }
 
-func TestArtifactsTwoHubManagerBusAndWebPublishPort(t *testing.T) {
+func TestArtifactsTwoHubManagerBusAndWebPublishing(t *testing.T) {
 	store := setupTestDB(t)
 	center, member, _ := startArtifactMeshPair(t, store, &ArtifactsConfig{
 		PublicOrigin: "https://pages.example.com",
@@ -676,23 +675,23 @@ func TestArtifactsTwoHubManagerBusAndWebPublishPort(t *testing.T) {
 	}
 
 	// 2. Agent session on member hub publishes via source_path (read locally on member, blobs uploaded to center, single-owner auto-bind on center).
-	agentCaller := modapi.WebPublishCaller{
+	agentCaller := assistantwire.WebPublishCaller{
 		MachineID: "machine-entry",
 		SessionID: "ag-entry-1",
 	}
 	execDone := make(chan struct {
-		res modapi.WebPublishResult
+		res assistantwire.WebPublishResult
 		err error
 	}, 1)
 	go func() {
-		res, err := p.Execute(ctx, agentCaller, modapi.WebPublishRequest{
-			Action:     modapi.WebPublishActionPublish,
+		res, err := p.Execute(ctx, agentCaller, assistantwire.WebPublishRequest{
+			Action:     assistantwire.WebPublishActionPublish,
 			Title:      "Entry Launch Site",
 			Summary:    "Drafted via member hub",
 			SourcePath: "dist",
 		})
 		execDone <- struct {
-			res modapi.WebPublishResult
+			res assistantwire.WebPublishResult
 			err error
 		}{res, err}
 	}()
@@ -762,7 +761,7 @@ func TestArtifactsTwoHubManagerBusAndWebPublishPort(t *testing.T) {
 		if out.err != nil {
 			t.Fatalf("webpublishadapt.Port.Execute error: %v", out.err)
 		}
-		if out.res.Status != modapi.WebPublishOutcomePublished || !out.res.AutoUpdate || !strings.HasPrefix(out.res.URL, "https://pages.example.com/s/") {
+		if out.res.Status != assistantwire.WebPublishOutcomePublished || !out.res.AutoUpdate || !strings.HasPrefix(out.res.URL, "https://pages.example.com/s/") {
 			t.Fatalf("unexpected publish outcome: %+v", out.res)
 		}
 		publishedID := out.res.ArtifactID
@@ -794,19 +793,19 @@ func TestArtifactsTwoHubManagerBusAndWebPublishPort(t *testing.T) {
 		}
 
 		// 4. action=list via member hub matches same session and preserves provenance.
-		listRes, err := p.Execute(ctx, agentCaller, modapi.WebPublishRequest{Action: modapi.WebPublishActionList})
+		listRes, err := p.Execute(ctx, agentCaller, assistantwire.WebPublishRequest{Action: assistantwire.WebPublishActionList})
 		if err != nil || len(listRes.Artifacts) != 1 || !listRes.Artifacts[0].SameConversation || listRes.Artifacts[0].SourceMachineName != "Entry Workstation" {
 			t.Fatalf("agent action=list via member = %+v err=%v", listRes, err)
 		}
 
 		// 5. Same-session auto-update through member hub updates v2 in place with same URL!
-		autoRes, err := p.Execute(ctx, agentCaller, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionPublish,
+		autoRes, err := p.Execute(ctx, agentCaller, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionPublish,
 			TargetArtifactID: publishedID,
 			Title:            "Entry Launch Site v2",
 			HTML:             "<!doctype html><html><body>Auto Updated From Member Agent</body></html>",
 		})
-		if err != nil || autoRes.Status != modapi.WebPublishOutcomeAutoUpdated || autoRes.Version != 2 || autoRes.URL != publishedURL {
+		if err != nil || autoRes.Status != assistantwire.WebPublishOutcomeAutoUpdated || autoRes.Version != 2 || autoRes.URL != publishedURL {
 			t.Fatalf("same-session auto-update via member = %+v err=%v", autoRes, err)
 		}
 		sResp, sRaw = doArtifactNodeReq(t, center, "pages.example.com", http.MethodGet, sitePath, "", "", nil, nil)
@@ -893,16 +892,16 @@ func TestArtifactsTwoHubManagerBusAndWebPublishPort(t *testing.T) {
 	if err != nil || wdSub.DraftID == "" {
 		t.Fatalf("submit draft to withdraw = %+v err=%v", wdSub, err)
 	}
-	wdOut, err := p.Execute(ctx, agentCaller, modapi.WebPublishRequest{
-		Action:  modapi.WebPublishActionWithdraw,
+	wdOut, err := p.Execute(ctx, agentCaller, assistantwire.WebPublishRequest{
+		Action:  assistantwire.WebPublishActionWithdraw,
 		DraftID: wdSub.DraftID,
 	})
-	if err != nil || wdOut.Status != modapi.WebPublishOutcomeWithdrawn {
+	if err != nil || wdOut.Status != assistantwire.WebPublishOutcomeWithdrawn {
 		t.Fatalf("withdraw via member = %+v err=%v", wdOut, err)
 	}
 
 	// 8. Assistant conversation publish + unpublish through member hub!
-	asstCaller := modapi.WebPublishCaller{
+	asstCaller := assistantwire.WebPublishCaller{
 		MachineID: "machine-entry",
 		SessionID: "asst-entry-1",
 	}
@@ -931,12 +930,12 @@ func TestArtifactsTwoHubManagerBusAndWebPublishPort(t *testing.T) {
 	}
 	var asstArt artifactSingleResponse
 	_ = json.Unmarshal(raw, &asstArt)
-	unpubRes, err := p.Execute(ctx, asstCaller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionUnpublish,
+	unpubRes, err := p.Execute(ctx, asstCaller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionUnpublish,
 		TargetArtifactID: assistantwire.ArtifactID(asstArt.Artifact.ArtifactID),
 		Note:             "No longer needed",
 	})
-	if err != nil || unpubRes.Status != modapi.WebPublishOutcomeUnpublished {
+	if err != nil || unpubRes.Status != assistantwire.WebPublishOutcomeUnpublished {
 		t.Fatalf("unpublish via member = %+v err=%v", unpubRes, err)
 	}
 
@@ -1105,7 +1104,8 @@ func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
 			},
 		},
 	}
-	p := webpublishadapt.NewPort(host)
+	manager := integration.Manager(t)
+	p := webpublishadapt.Bind(host, func() any { return manager }, nil)
 	portMu.Lock()
 	port = p
 	portMu.Unlock()
@@ -1138,14 +1138,8 @@ func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
 			if q.ToolSet != assistantwire.ToolSetDesktop {
 				return nil, &rpc.Error{Code: "invalid_request", Message: "expected desktop tool_set"}
 			}
-			lookup := func(lookupCtx context.Context, name string) (proto.Tool, bool) {
-				if name != assistantwire.ArtifactToolName || !p.Available(lookupCtx) {
-					return proto.Tool{}, false
-				}
-				return proto.Tool{Name: assistantwire.ArtifactToolName, Description: "Publish web pages"}, true
-			}
 			return assistantwire.MCPToolsReply{
-				Tools: webpublishadapt.AgentDiscoveryTools(reqCtx, p, lookup, assistantwire.AssistantID, "machine-entry", nil, string(q.SessionID)),
+				Tools: p.AgentDiscoveryTools(reqCtx, assistantwire.AssistantID, "machine-entry", nil, string(q.SessionID)),
 			}, nil
 		case "mcp.call":
 			var req struct {
@@ -1159,19 +1153,11 @@ func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
 			if req.Name != assistantwire.ArtifactToolName {
 				return proto.ToolResult{IsError: true, Content: []proto.Content{{Type: "text", Text: "unexpected tool: " + req.Name}}}, nil
 			}
-			var pubReq modapi.WebPublishRequest
-			if err := json.Unmarshal(req.Args, &pubReq); err != nil {
-				return proto.ToolResult{IsError: true, Content: []proto.Content{{Type: "text", Text: err.Error()}}}, nil
-			}
-			res, err := p.Execute(reqCtx, modapi.WebPublishCaller{
-				MachineID: "machine-entry",
-				SessionID: wireids.SessionID(req.SessionID),
-			}, pubReq)
+			text, err := p.Call(reqCtx, "machine-entry", req.SessionID, req.Name, req.Args)
 			if err != nil {
-				return proto.ToolResult{IsError: true, Content: []proto.Content{{Type: "text", Text: err.Error()}}}, nil
+				return proto.TextResult(err.Error(), true), nil
 			}
-			b, _ := json.Marshal(res)
-			return proto.ToolResult{Content: []proto.Content{{Type: "text", Text: string(b)}}}, nil
+			return proto.TextResult(text, false), nil
 		}
 		return map[string]any{}, nil
 	}
@@ -1439,11 +1425,11 @@ func TestArtifactsTwoHubAgyDesktopWebPublish(t *testing.T) {
 		if err := json.Unmarshal([]byte(out.raw), &toolRes); err != nil || toolRes.IsError {
 			t.Fatalf("desktop web_publish tool result = %s", out.raw)
 		}
-		var pubOut modapi.WebPublishResult
+		var pubOut assistantwire.WebPublishResult
 		if err := json.Unmarshal([]byte(toolText(toolRes)), &pubOut); err != nil {
 			t.Fatalf("unmarshal publish outcome %q: %v", toolText(toolRes), err)
 		}
-		if pubOut.Status != modapi.WebPublishOutcomePublished || !strings.HasPrefix(pubOut.URL, "https://pages.example.com/s/") {
+		if pubOut.Status != assistantwire.WebPublishOutcomePublished || !strings.HasPrefix(pubOut.URL, "https://pages.example.com/s/") {
 			t.Fatalf("unexpected desktop publish outcome: %+v", pubOut)
 		}
 		sitePath := strings.TrimPrefix(pubOut.URL, "https://pages.example.com")
@@ -1620,18 +1606,18 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 	agentArtID := publishPage(assistantwire.ArtifactSourceAgentSession, "ag-entry-1", "Habit Tracker")
 	asstArtID := publishPage(assistantwire.ArtifactSourceAssistantTool, "asst-entry-1", "Owner Notes")
 
-	agentCaller := modapi.WebPublishCaller{MachineID: "machine-entry", SessionID: "ag-entry-1"}
-	asstCaller := modapi.WebPublishCaller{MachineID: "machine-entry", SessionID: "asst-entry-1"}
+	agentCaller := assistantwire.WebPublishCaller{MachineID: "machine-entry", SessionID: "ag-entry-1"}
+	asstCaller := assistantwire.WebPublishCaller{MachineID: "machine-entry", SessionID: "asst-entry-1"}
 
 	// 1. Direct "mine" write/get/list/delete forwarded through member hub to center DB (updated_by='assistant', data_trust='untrusted_page_state').
-	setMine, err := p.Execute(ctx, agentCaller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateSet,
+	setMine, err := p.Execute(ctx, agentCaller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateSet,
 		TargetArtifactID: agentArtID,
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		Key:              "streak",
 		Value:            assistantwire.ArtifactStateValue(`{"days":7}`),
 	})
-	if err != nil || setMine.Status != modapi.WebPublishOutcomeStateWritten ||
+	if err != nil || setMine.Status != assistantwire.WebPublishOutcomeStateWritten ||
 		setMine.DataTrust != assistantwire.ArtifactStateDataTrust ||
 		setMine.StateItem == nil || setMine.StateItem.UpdatedBy != db.ArtifactStateByAssistant {
 		t.Fatalf("member agent mine state_set = (%+v, %v)", setMine, err)
@@ -1642,31 +1628,31 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 	}
 
 	// Interactive assistant on member hub can read and write the Agent's page too.
-	listMine, err := p.Execute(ctx, asstCaller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateList,
+	listMine, err := p.Execute(ctx, asstCaller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateList,
 		TargetArtifactID: agentArtID,
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		IncludeValues:    true,
 	})
-	if err != nil || listMine.Status != modapi.WebPublishOutcomeStateListed ||
+	if err != nil || listMine.Status != assistantwire.WebPublishOutcomeStateListed ||
 		listMine.DataTrust != assistantwire.ArtifactStateDataTrust || len(listMine.StateItems) != 1 {
 		t.Fatalf("member assistant state_list = (%+v, %v)", listMine, err)
 	}
-	getMine, err := p.Execute(ctx, asstCaller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateGet,
+	getMine, err := p.Execute(ctx, asstCaller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateGet,
 		TargetArtifactID: agentArtID,
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		Key:              "streak",
 	})
-	if err != nil || getMine.Status != modapi.WebPublishOutcomeStateRead ||
+	if err != nil || getMine.Status != assistantwire.WebPublishOutcomeStateRead ||
 		getMine.DataTrust != assistantwire.ArtifactStateDataTrust || getMine.StateItem == nil {
 		t.Fatalf("member assistant state_get = (%+v, %v)", getMine, err)
 	}
 
 	// 2. Agent session scoping & cross-hub manager isolation:
 	// 2a. Member Agent CANNOT access the assistant's page.
-	if _, err := p.Execute(ctx, agentCaller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateGet,
+	if _, err := p.Execute(ctx, agentCaller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateGet,
 		TargetArtifactID: asstArtID,
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		Key:              "any",
@@ -1696,7 +1682,7 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 
 	// 3. public-read state_set across two hubs: relays OutwardWrite card to center, applies only after owner confirms via member hub!
 	waitCardAndResolve := func(execDone <-chan struct {
-		res modapi.WebPublishResult
+		res assistantwire.WebPublishResult
 		err error
 	}, optionIdx int) proto.Interaction {
 		t.Helper()
@@ -1738,19 +1724,19 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 	}
 
 	pubSetDone := make(chan struct {
-		res modapi.WebPublishResult
+		res assistantwire.WebPublishResult
 		err error
 	}, 1)
 	go func() {
-		res, err := p.Execute(ctx, asstCaller, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateSet,
+		res, err := p.Execute(ctx, asstCaller, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateSet,
 			TargetArtifactID: asstArtID,
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "schedule",
 			Value:            assistantwire.ArtifactStateValue(`{"day":"Friday"}`),
 		})
 		pubSetDone <- struct {
-			res modapi.WebPublishResult
+			res assistantwire.WebPublishResult
 			err error
 		}{res, err}
 	}()
@@ -1767,7 +1753,7 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 	waitCardAndResolve(pubSetDone, 0) // Confirm
 	select {
 	case out := <-pubSetDone:
-		if out.err != nil || out.res.Status != modapi.WebPublishOutcomeStateWritten ||
+		if out.err != nil || out.res.Status != assistantwire.WebPublishOutcomeStateWritten ||
 			out.res.DataTrust != assistantwire.ArtifactStateDataTrust ||
 			out.res.StateItem == nil || out.res.StateItem.UpdatedBy != db.ArtifactStateByAssistant {
 			t.Fatalf("member public-read state_set outcome = (%+v, %v)", out.res, out.err)
@@ -1782,25 +1768,25 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 
 	// 4. public-read state_delete across two hubs: decline keeps data, confirm removes data.
 	pubDelDeclineDone := make(chan struct {
-		res modapi.WebPublishResult
+		res assistantwire.WebPublishResult
 		err error
 	}, 1)
 	go func() {
-		res, err := p.Execute(ctx, asstCaller, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateDelete,
+		res, err := p.Execute(ctx, asstCaller, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateDelete,
 			TargetArtifactID: asstArtID,
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "schedule",
 		})
 		pubDelDeclineDone <- struct {
-			res modapi.WebPublishResult
+			res assistantwire.WebPublishResult
 			err error
 		}{res, err}
 	}()
 	waitCardAndResolve(pubDelDeclineDone, 1) // Decline
 	select {
 	case out := <-pubDelDeclineDone:
-		if out.err != nil || out.res.Status != modapi.WebPublishOutcomeDeclined {
+		if out.err != nil || out.res.Status != assistantwire.WebPublishOutcomeDeclined {
 			t.Fatalf("member public-read state_delete decline = (%+v, %v)", out.res, out.err)
 		}
 	case <-time.After(15 * time.Second):
@@ -1811,25 +1797,25 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 	}
 
 	pubDelConfirmDone := make(chan struct {
-		res modapi.WebPublishResult
+		res assistantwire.WebPublishResult
 		err error
 	}, 1)
 	go func() {
-		res, err := p.Execute(ctx, asstCaller, modapi.WebPublishRequest{
-			Action:           modapi.WebPublishActionStateDelete,
+		res, err := p.Execute(ctx, asstCaller, assistantwire.WebPublishRequest{
+			Action:           assistantwire.WebPublishActionStateDelete,
 			TargetArtifactID: asstArtID,
 			Scope:            assistantwire.ArtifactStateScopePublicRead,
 			Key:              "schedule",
 		})
 		pubDelConfirmDone <- struct {
-			res modapi.WebPublishResult
+			res assistantwire.WebPublishResult
 			err error
 		}{res, err}
 	}()
 	waitCardAndResolve(pubDelConfirmDone, 0) // Confirm
 	select {
 	case out := <-pubDelConfirmDone:
-		if out.err != nil || out.res.Status != modapi.WebPublishOutcomeStateDeleted {
+		if out.err != nil || out.res.Status != assistantwire.WebPublishOutcomeStateDeleted {
 			t.Fatalf("member public-read state_delete confirm = (%+v, %v)", out.res, out.err)
 		}
 	case <-time.After(15 * time.Second):
@@ -1840,13 +1826,13 @@ func TestArtifactsTwoHubPageStateActionsAndPublicReadConfirmation(t *testing.T) 
 	}
 
 	// 5. Direct mine delete through member hub.
-	delMine, err := p.Execute(ctx, agentCaller, modapi.WebPublishRequest{
-		Action:           modapi.WebPublishActionStateDelete,
+	delMine, err := p.Execute(ctx, agentCaller, assistantwire.WebPublishRequest{
+		Action:           assistantwire.WebPublishActionStateDelete,
 		TargetArtifactID: agentArtID,
 		Scope:            assistantwire.ArtifactStateScopeMine,
 		Key:              "streak",
 	})
-	if err != nil || delMine.Status != modapi.WebPublishOutcomeStateDeleted {
+	if err != nil || delMine.Status != assistantwire.WebPublishOutcomeStateDeleted {
 		t.Fatalf("member agent mine delete = (%+v, %v)", delMine, err)
 	}
 

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/larkhost"
@@ -62,6 +63,7 @@ func (host settingsHost) CurrentModuleSnapshot() settings.ModuleSnapshot {
 
 // loadModules seals the Core route bindings and supplies the ports once per Manager.
 func (s *Service) loadModules(mods []modapi.Module, off []string) {
+	s.origins.publishing = webpublishadapt.Bind(webPublishHost{viewsHost{s, s, s, s}}, func() any { return s.ext }, s.appCall)
 	s.moduleChanges = settings.NewModuleChanges(func(_ context.Context, sw ModuleSwitch) error {
 		return s.moduleRuntime.Publish(sw, func(toolsChanged bool) {
 			if ext, ok := s.ext.(interface{ SyncModules(moduleswitch.Set) }); ok {
@@ -136,21 +138,21 @@ func (s *Service) moduleTools(ctx context.Context) []proto.Tool {
 		}
 		out = append(out, proto.Tool{Name: tool.Name, Description: tool.Description, InputSchema: json.RawMessage(tool.InputSchema)})
 	}
-	return out
-}
-
-func (s *Service) moduleToolIfAvailable(ctx context.Context, name string) (proto.Tool, bool) {
-	tool, ok := s.moduleKernel(ctx).MCPTool(name)
-	if !ok || (tool.Available != nil && !tool.Available(ctx)) {
-		return proto.Tool{}, false
-	}
-	return proto.Tool{Name: tool.Name, Description: tool.Description, InputSchema: json.RawMessage(tool.InputSchema)}, true
+	return append(out, s.origins.publishing.Tools(ctx)...)
 }
 
 // runModuleTool dispatches a loaded module's tool; ok is false for an off, unavailable, or unknown tool. The caller's bare machine
 // and session strings become the contract's ID types here, once, and the module's result becomes the text every
 // tool returns.
 func (s *Service) runModuleTool(ctx context.Context, machine, self, name string, args json.RawMessage) (out string, err error, ok bool) {
+	if webpublishadapt.IsTool(name) {
+		if _, ok := s.origins.publishing.Tool(ctx, name); !ok {
+			return "", nil, false
+		}
+		tooltelemetry.RecognizeTool(ctx, name)
+		out, err := s.origins.publishing.Call(ctx, machine, self, name, args)
+		return out, err, true
+	}
 	tool, ok := s.moduleKernel(ctx).MCPTool(name)
 	if !ok || (tool.Available != nil && !tool.Available(ctx)) {
 		return "", nil, false

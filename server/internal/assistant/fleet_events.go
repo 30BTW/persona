@@ -729,7 +729,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		}
 	case assistantwire.EventArtifactDraftSettled, assistantwire.EventArtifactStateSettled:
 		// Settlement belongs to the manager's port, including work admitted before a live switch.
-		if wp := s.moduleRuntime.Current().Kernel().WebPublish(); wp != nil {
+		if wp := s.origins.publishing; wp != nil {
 			wp.OnHubEvent(name, params)
 		}
 	default:

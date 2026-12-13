@@ -116,6 +116,38 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 	return out
 }
 
+func (slot Installation) readTool(name string) (offeredTool, *hubExtension) {
+	if slot.provider == nil || slot.provider.Manifest == nil || extension.DeclaresMemorySources(slot.provider) || !slot.provider.Record.UsesPublicRuntime() || slot.provider.Record.Remote != nil {
+		return offeredTool{}, nil
+	}
+	runtime := slot.host.aliasRuntime(slot.provider.Record)
+	if runtime == nil || slot.host.extensions.reg.SettingsMoved(slot.provider.Record.ID, slot.epoch) {
+		return offeredTool{}, nil
+	}
+	for _, item := range slot.provider.Manifest.MCPTools() {
+		if string(item.ID) == name && item.Access == wire.MCPToolAccessRead {
+			return offeredTool{ext: slot.provider, item: item, agents: item.Agents}, runtime
+		}
+	}
+	return offeredTool{}, nil
+}
+
+func (slot Installation) ReadTool(ctx context.Context, name string) (proto.Tool, bool) {
+	tool, runtime := slot.readTool(name)
+	if runtime == nil || ctx.Err() != nil {
+		return proto.Tool{}, false
+	}
+	return slot.host.toolDef(ctx, tool), true
+}
+
+func (slot Installation) CallReadTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
+	tool, runtime := slot.readTool(name)
+	if runtime != nil && (assistant || tool.agents) && slot.host.extensionCallAllowed(ctx, assistant) {
+		return runtime.invokeMCPTool(ctx, asker{machine, session}, tool, args, assistant)
+	}
+	return proto.TextResult("extension tool unavailable", true)
+}
+
 // toolDef is the proto.Tool the manager lists for an offered extension tool: the manifest name and schema and the
 // description in the caller's language through the package's own l10n chain. The later LocalizeTool pass leaves an
 // unknown tool name's description untouched; the package l10n is the only translation these tools get.
@@ -155,9 +187,11 @@ func (h *Manager) ExtensionAssistantTool(name string) bool {
 // held and woken (Hold + Wait) before the call; the call itself is bounded by mcpToolCallTimeout. Errors are mapped
 // to model-facing text with the tool name, as connector errors are; nothing here retries.
 func (h *Manager) callMCPTool(ctx context.Context, by asker, t offeredTool, args json.RawMessage, assistant bool) proto.ToolResult {
+	return h.extensions.get(t.ext.Record.ID).invokeMCPTool(ctx, by, t, args, assistant)
+}
+
+func (hp *hubExtension) invokeMCPTool(ctx context.Context, by asker, t offeredTool, args json.RawMessage, assistant bool) proto.ToolResult {
 	name := string(t.item.ID)
-	ps := h.extensions
-	hp := ps.get(t.ext.Record.ID)
 	if hp == nil || hp.proc == nil {
 		return proto.TextResult(name+": the extension's program is not running; it may be starting or switched off — check it in Settings › Extensions", true)
 	}

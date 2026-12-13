@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -166,7 +165,7 @@ func TestArtifactsTwoHubGuestAppend(t *testing.T) {
 	ctx := t.Context()
 	member, center := fx.member, fx.center
 	artID := fx.publishPage(assistantwire.ArtifactSourceAssistantTool, "asst-entry-1", "Guestbook")
-	caller := modapi.WebPublishCaller{MachineID: "machine-entry", SessionID: "asst-entry-1"}
+	caller := assistantwire.WebPublishCaller{MachineID: "machine-entry", SessionID: "asst-entry-1"}
 	art, err := fx.store.GetArtifactForOwner(ctx, fx.issuer, fx.sub.Subject, string(artID))
 	if err != nil {
 		t.Fatal(err)
@@ -208,13 +207,13 @@ func TestArtifactsTwoHubGuestAppend(t *testing.T) {
 
 	// The assistant asks; the owner confirms the relayed card on the entry hub; the center turns it on.
 	done := make(chan struct {
-		res modapi.WebPublishResult
+		res assistantwire.WebPublishResult
 		err error
 	}, 1)
 	go func() {
-		res, err := fx.port.Execute(ctx, caller, modapi.WebPublishRequest{Action: modapi.WebPublishActionGuestAppend, TargetArtifactID: artID, GuestAppend: modapi.WebPublishSwitchOn})
+		res, err := fx.port.Execute(ctx, caller, assistantwire.WebPublishRequest{Action: assistantwire.WebPublishActionGuestAppend, TargetArtifactID: artID, GuestAppend: assistantwire.WebPublishSwitchOn})
 		done <- struct {
-			res modapi.WebPublishResult
+			res assistantwire.WebPublishResult
 			err error
 		}{res, err}
 	}()
@@ -248,7 +247,7 @@ func TestArtifactsTwoHubGuestAppend(t *testing.T) {
 	}
 	select {
 	case out := <-done:
-		if out.err != nil || out.res.Status != modapi.WebPublishOutcomeGuestAppendOn {
+		if out.err != nil || out.res.Status != assistantwire.WebPublishOutcomeGuestAppendOn {
 			t.Fatalf("guest_append on = %+v %v", out.res, out.err)
 		}
 	case <-time.After(15 * time.Second):
@@ -304,14 +303,14 @@ func TestArtifactsTwoHubGuestAppend(t *testing.T) {
 	}
 
 	// The assistant on the entry hub reads and deletes entries directly, and never writes one.
-	listRes, err := fx.port.Execute(ctx, caller, modapi.WebPublishRequest{Action: modapi.WebPublishActionStateList, TargetArtifactID: artID, Scope: assistantwire.ArtifactStateScopeGuestAppend, IncludeValues: true})
+	listRes, err := fx.port.Execute(ctx, caller, assistantwire.WebPublishRequest{Action: assistantwire.WebPublishActionStateList, TargetArtifactID: artID, Scope: assistantwire.ArtifactStateScopeGuestAppend, IncludeValues: true})
 	if err != nil || listRes.DataTrust != assistantwire.ArtifactStateDataTrust || len(listRes.StateItems) != int(artifactRateGuestAppend.burst)+1 || listRes.StateItems[0].UpdatedBy != db.ArtifactStateByGuest {
 		t.Fatalf("state_list guest-append via entry = %+v %v", listRes, err)
 	}
-	if getRes, err := fx.port.Execute(ctx, caller, modapi.WebPublishRequest{Action: modapi.WebPublishActionStateGet, TargetArtifactID: artID, Scope: assistantwire.ArtifactStateScopeGuestAppend, Key: key}); err != nil || getRes.Status != modapi.WebPublishOutcomeStateRead || getRes.StateItem == nil || !strings.Contains(string(getRes.StateItem.Value), "entry") {
+	if getRes, err := fx.port.Execute(ctx, caller, assistantwire.WebPublishRequest{Action: assistantwire.WebPublishActionStateGet, TargetArtifactID: artID, Scope: assistantwire.ArtifactStateScopeGuestAppend, Key: key}); err != nil || getRes.Status != assistantwire.WebPublishOutcomeStateRead || getRes.StateItem == nil || !strings.Contains(string(getRes.StateItem.Value), "entry") {
 		t.Fatalf("state_get guest-append via entry = %+v %v", getRes, err)
 	}
-	if delRes, err := fx.port.Execute(ctx, caller, modapi.WebPublishRequest{Action: modapi.WebPublishActionStateDelete, TargetArtifactID: artID, Scope: assistantwire.ArtifactStateScopeGuestAppend, Key: key}); err != nil || delRes.Status != modapi.WebPublishOutcomeStateDeleted {
+	if delRes, err := fx.port.Execute(ctx, caller, assistantwire.WebPublishRequest{Action: assistantwire.WebPublishActionStateDelete, TargetArtifactID: artID, Scope: assistantwire.ArtifactStateScopeGuestAppend, Key: key}); err != nil || delRes.Status != assistantwire.WebPublishOutcomeStateDeleted {
 		t.Fatalf("state_delete guest-append via entry = %+v %v", delRes, err)
 	}
 	if _, found, _ := fx.store.GetArtifactState(ctx, fx.issuer, fx.sub.Subject, string(artID), db.ArtifactStateGuestAppend, key); found {
@@ -325,8 +324,8 @@ func TestArtifactsTwoHubGuestAppend(t *testing.T) {
 	}
 
 	// Turning it off applies at once; entries stay readable.
-	offRes, err := fx.port.Execute(ctx, caller, modapi.WebPublishRequest{Action: modapi.WebPublishActionGuestAppend, TargetArtifactID: artID, GuestAppend: modapi.WebPublishSwitchOff})
-	if err != nil || offRes.Status != modapi.WebPublishOutcomeGuestAppendOff {
+	offRes, err := fx.port.Execute(ctx, caller, assistantwire.WebPublishRequest{Action: assistantwire.WebPublishActionGuestAppend, TargetArtifactID: artID, GuestAppend: assistantwire.WebPublishSwitchOff})
+	if err != nil || offRes.Status != assistantwire.WebPublishOutcomeGuestAppendOff {
 		t.Fatalf("guest_append off via entry = %+v %v", offRes, err)
 	}
 	if w := visit("192.0.2.47:1000", http.MethodPost, "__state/guest-append/append", `{"value":"late"}`); w.Code != http.StatusForbidden || codeOf(w) != "GUEST_APPEND_DISABLED" {

@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
-	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -46,8 +45,6 @@ func (s *Service) modulePorts() modapi.Ports {
 		Delivery: briefDeliveryPort{s: s},
 		DayRecap: s.knowledge, Prompts: briefPromptPort{},
 		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}, ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
-		WebPublish:      webpublishadapt.NewPort(webPublishHost{viewsHost: viewsHost{s, s, s, s}}),
-		ReviewShares:    reviews.NewPort(s.appCall),
 	}
 }
 
@@ -603,8 +600,6 @@ func (briefPromptPort) Translate(lang, key string, args map[string]any) string {
 	}
 	return i18n.T(i18n.Lang(lang), key, i18n.Args(args))
 }
-
-// ---- WebPublishPort ----
 
 type webPublishHost struct{ viewsHost }
 

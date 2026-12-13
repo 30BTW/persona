@@ -104,11 +104,14 @@ func integrationExtension(p *extension.Extension, v ExtensionView) assistantwire
 	return item
 }
 
-func (h *Manager) aliasLoaded(row extension.Record) bool {
+func (h *Manager) aliasRuntime(row extension.Record) *hubExtension {
 	runtime := h.extensions.runtimeAt(row.ID)
-	return row.Enabled && runtime != nil && runtime.proc != nil && runtime.recallNotBefore.Equal(row.InstalledAt) &&
-		runtime.recordUpdatedAt.Equal(row.UpdatedAt) && runtime.proc.Ready() &&
-		(runtime.settingsEpoch == nil || !h.extensions.reg.SettingsMoved(row.ID, *runtime.settingsEpoch))
+	if !row.Enabled || runtime == nil || runtime.proc == nil || !runtime.recallNotBefore.Equal(row.InstalledAt) ||
+		!runtime.recordUpdatedAt.Equal(row.UpdatedAt) || !runtime.proc.Ready() ||
+		runtime.settingsEpoch != nil && h.extensions.reg.SettingsMoved(row.ID, *runtime.settingsEpoch) {
+		return nil
+	}
+	return runtime
 }
 
 func (h *Manager) ProjectModuleAliases(ctx context.Context, view *assistantwire.ModuleSwitchView) error {
@@ -136,7 +139,7 @@ func (h *Manager) ProjectModuleAliases(ctx context.Context, view *assistantwire.
 		}
 		view.Disabled = set(view.Disabled, !slot.Enabled())
 		view.Enabled = set(view.Enabled, slot.Enabled() && slices.Contains(view.OptIn, id))
-		view.Loaded = set(view.Loaded, h.aliasLoaded(slot.provider.Record))
+		view.Loaded = set(view.Loaded, h.aliasRuntime(slot.provider.Record) != nil)
 		view.HotReload = set(view.HotReload, true)
 	}
 	return nil
@@ -145,7 +148,7 @@ func (h *Manager) ProjectModuleAliases(ctx context.Context, view *assistantwire.
 func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Extension) assistantwire.IntegrationModuleProvider {
 	row := p.Record
 	if slices.Contains(h.opts.BuiltinModuleAliases, row.ID) && row.TrustedBuiltin() && p.Full != nil && p.Problem == "" {
-		return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(row.ID), Official: true, Loaded: h.aliasLoaded(row), HotAlias: true}
+		return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(row.ID), Official: true, Loaded: h.aliasRuntime(row) != nil, HotAlias: true}
 	}
 	switch row.Source {
 	case extension.SourceBuiltin:

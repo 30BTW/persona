@@ -1,0 +1,118 @@
+//persona:layer testkit
+package integration
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/extmgr"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
+)
+
+const id = "web-publishing"
+
+func RunChild() {
+	if len(os.Args) > 1 && os.Args[1] == id {
+		run, _ := builtinext.LookupProgram(id)
+		if err := run(context.Background(), "dev"); err != nil {
+			panic(err)
+		}
+		os.Exit(0)
+	}
+}
+
+func Check(test *testing.T, err error) {
+	test.Helper()
+	if err != nil {
+		test.Fatal(err)
+	}
+}
+
+func Database(test *testing.T) *db.DB {
+	test.Helper()
+	if _, compiled := builtinext.LookupProgram(id); !compiled {
+		test.Skip("web publishing is excluded from this build")
+	}
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		test.Skip(dbtest.Env + " not set")
+	}
+	ctx := test.Context()
+	url, drop, err := dbtest.Own(ctx, base)
+	Check(test, err)
+	test.Cleanup(drop)
+	store, err := db.Open(ctx, url, db.ManagerSet)
+	Check(test, err)
+	test.Cleanup(store.Close)
+	lease, err := store.AcquireManagerWriterLease(ctx, "publishing-test", 5*time.Minute)
+	Check(test, err)
+	store.SetWriterLease(lease)
+	Check(test, store.PutSetting(ctx, "extension_sandbox", json.RawMessage(`{"seeded":true,"on":{"web-publishing":false}}`)))
+	return store
+}
+
+func Start(test *testing.T, store *db.DB, dir, ca string) (*extmgr.Manager, func()) {
+	test.Helper()
+	config := &extmgr.Config{Listen: ":18660", Token: rand.Text(), PublicURL: "http://hub.example:18660"}
+	config.ExtensionMarket.CAFile = ca
+	var off []string
+	for _, program := range builtinext.StandardExtensions(moduleswitch.Set{}) {
+		if program.Module != id {
+			off = append(off, program.Module)
+		}
+	}
+	manager := extmgr.New(extmgr.Options{
+		Dir: dir, Store: store, Config: config, Lang: func() i18n.Lang { return i18n.En },
+		Modules: moduleswitch.Off(off...), BuiltinBootstraps: settings.BuiltinBootstraps(nil),
+		BuiltinModuleAliases: []string{id},
+	})
+	ctx, cancel := context.WithCancel(test.Context())
+	done := make(chan error, 1)
+	go func() { done <- manager.Run(ctx) }()
+	stop := sync.OnceFunc(func() { cancel(); Check(test, <-done) })
+	test.Cleanup(stop)
+	select {
+	case <-manager.Started():
+	case <-time.After(15 * time.Second):
+		test.Fatal("extension manager did not start")
+	}
+	return manager, stop
+}
+
+func Ready(test *testing.T, manager *extmgr.Manager) {
+	test.Helper()
+	ctx, cancel := context.WithTimeout(test.Context(), 15*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		slot, err := manager.BuiltinInstallation(ctx, id)
+		if err == nil {
+			if _, ok := slot.ReadTool(ctx, "webpublishing_publish"); ok {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			test.Fatalf("publishing not ready: %v (%v)", ctx.Err(), err)
+		case <-ticker.C:
+		}
+	}
+}
+
+func Manager(test *testing.T) *extmgr.Manager {
+	test.Helper()
+	manager, _ := Start(test, Database(test), test.TempDir(), "")
+	Ready(test, manager)
+	return manager
+}

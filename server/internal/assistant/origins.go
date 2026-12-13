@@ -72,10 +72,11 @@ type originBook struct {
 	m      map[string]*convOrigin // by session id
 	// checked: the sessions the backfill has seen since the hub started (an origin it could not save is tried again
 	// after a restart, not on every list).
-	checked   map[string]bool
-	running   bool
-	pending   map[string][]proto.Session // latest list needing a backfill, by machine
-	extAgents webpublishadapt.ExternalAgentOriginStore
+	checked    map[string]bool
+	running    bool
+	pending    map[string][]proto.Session // latest list needing a backfill, by machine
+	extAgents  webpublishadapt.ExternalAgentOriginStore
+	publishing *webpublishadapt.Port
 }
 
 // originsLocked reads the book once; b.mu is held. A failed read leaves it unloaded (nothing is saved over it).

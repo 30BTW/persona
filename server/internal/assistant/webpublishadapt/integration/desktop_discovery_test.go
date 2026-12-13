@@ -3,14 +3,16 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt/integration"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
+	_ "github.com/nwverse/persona/server/internal/modules/all"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -73,24 +75,7 @@ func (d *desktopDiscoveryDevices) Session(id, sid string) (proto.Session, bool) 
 	return proto.Session{}, false
 }
 
-type desktopWebPublishModule struct{}
-
-func (desktopWebPublishModule) Info() modapi.Info {
-	return modapi.Info{ID: "web-publishing", API: modapi.API, Origin: "builtin", Title: "Web publishing", MCPTools: []string{modapi.WebPublishToolName}}
-}
-
-func (desktopWebPublishModule) Register(h modapi.Host) error {
-	port := h.WebPublish()
-	return h.AddMCPTool(modapi.MCPTool{
-		Name:        modapi.WebPublishToolName,
-		Description: "Publish web page",
-		InputSchema: modapi.ToolSchema(`{"type":"object"}`),
-		Available:   func(ctx context.Context) bool { return port != nil && port.Available(ctx) },
-		Run: func(_ context.Context, _ modapi.ToolCall) (modapi.ToolResult, error) {
-			return modapi.ToolResult{Text: `{"ok":true}`}, nil
-		},
-	})
-}
+func TestMain(main *testing.M) { integration.RunChild(); os.Exit(main.Run()) }
 
 func TestDesktopToolSetDiscoveryAndNoFolding(t *testing.T) {
 	ctx := t.Context()
@@ -107,9 +92,10 @@ func TestDesktopToolSetDiscoveryAndNoFolding(t *testing.T) {
 	s := assistant.New(assistant.Options{
 		Hub:     desktopDiscoveryHub{cfg: assistantwire.ArtifactBusConfig{Enabled: true, PublicOrigin: "https://pages.example.com"}},
 		Devices: devs,
-		Modules: []modapi.Module{desktopWebPublishModule{}},
 	})
 
+	manager := integration.Manager(t)
+	s.SetExtensions(manager)
 	discover := func(svc *assistant.Service, session string) assistantwire.MCPToolsReply {
 		t.Helper()
 		raw, _ := json.Marshal(assistantwire.MCPToolsQuery{
@@ -140,8 +126,8 @@ func TestDesktopToolSetDiscoveryAndNoFolding(t *testing.T) {
 		if out.Folding {
 			t.Fatalf("desktop discovery (%q) set folding=true", sid)
 		}
-		if len(out.Tools) != 1 || out.Tools[0].Name != modapi.WebPublishToolName || out.Tools[0].DeferLoading {
-			t.Fatalf("desktop discovery (%q) tools = %+v, want only eager %s", sid, out.Tools, modapi.WebPublishToolName)
+		if len(out.Tools) != 1 || out.Tools[0].Name != assistantwire.ArtifactToolName || out.Tools[0].DeferLoading {
+			t.Fatalf("desktop discovery (%q) tools = %+v, want only eager %s", sid, out.Tools, assistantwire.ArtifactToolName)
 		}
 	}
 
@@ -154,8 +140,8 @@ func TestDesktopToolSetDiscoveryAndNoFolding(t *testing.T) {
 	sDisabled := assistant.New(assistant.Options{
 		Hub:     desktopDiscoveryHub{cfg: assistantwire.ArtifactBusConfig{Enabled: false}},
 		Devices: devs,
-		Modules: []modapi.Module{desktopWebPublishModule{}},
 	})
+	sDisabled.SetExtensions(manager)
 	if out := discover(sDisabled, ""); len(out.Tools) != 0 {
 		t.Fatalf("disabled web publishing listed tools = %+v, want empty", out.Tools)
 	}

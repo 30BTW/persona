@@ -168,10 +168,6 @@ type Host interface {
 	Prompts() PromptPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go): built-in modules only.
 	OwnerUtterances() OwnerUtterancePort
-	// WebPublish serves static web page drafting and confirmation (web_publish.go).
-	WebPublish() WebPublishPort
-	// ReviewShares serves read-only external snapshot review queries (review_shares.go).
-	ReviewShares() ReviewSharesPort
 }
 
 // FullDeviceRequest reports whether the hub relayed a request with full device credentials. An omitted role is
