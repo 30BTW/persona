@@ -8,6 +8,7 @@ import { applyCompleteSessions, getState, refreshTodos, reset, updateTodoCache }
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { DerivedChatsPopover } from "./DerivedChatsPopover";
+import { POPOVER_POINTER_LEAVE_MS } from "./usePopoverPointerLeave";
 
 const api = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>());
 vi.mock("../../lib/api", async (orig) => ({
@@ -77,19 +78,26 @@ describe("DerivedChatsPopover", () => {
   const dialog = () => document.body.querySelector<HTMLElement>("[data-derived-chats]");
   const historyButton = () => dialog()?.querySelector<HTMLButtonElement>("[data-derived-load-older]");
 
-  const render = async (conv: Session, open = true) => {
+  const render = async (
+    conv: Session,
+    open = true,
+    extra: Partial<React.ComponentProps<typeof DerivedChatsPopover>> = {},
+  ) => {
+    const onClose = extra.onClose ?? vi.fn();
     await act(async () => {
       root.render(
         <DerivedChatsPopover
           open={open}
-          onClose={() => {}}
+          onClose={onClose}
           anchor={anchor}
           target={{ kind: "conversation", conversation: conv }}
           conversations={[conv]}
           activeKey={`j:${conv.session_id}`}
+          {...extra}
         />,
       );
     });
+    return onClose;
   };
 
   it("renders localized labels without raw translation keys and clips overflowing tabs inside the popover", async () => {
@@ -308,5 +316,109 @@ describe("DerivedChatsPopover", () => {
     expect(historyButton()).toBeNull();
     await act(async () => dialog()?.querySelector<HTMLButtonElement>("[data-derived-show-all]")?.click());
     expect(dialog()?.querySelector('[data-derived-todo="older-todo"]')).not.toBeNull();
+  });
+
+  describe("closeOnPointerLeave", () => {
+    const pointer = (el: EventTarget, type: string, pointerType = "mouse", relatedTarget: EventTarget | null = null) =>
+      act(() => {
+        el.dispatchEvent(new PointerEvent(type, { pointerType, bubbles: type === "pointermove", relatedTarget }));
+      });
+
+    const typeSearch = (value: string) => {
+      const field = dialog()!.querySelector<HTMLInputElement>("input")!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("does not auto-close on mouse leave by default", async () => {
+      const onClose = await render(conversation("c1", "Direction"));
+      pointer(anchor, "pointerleave", "mouse");
+      pointer(dialog()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("auto-closes after debounce when mouse leaves anchor without entering panel even though search is focused", async () => {
+      const conv = conversation("c1", "Direction");
+      const onClose = await render(conv, true, { closeOnPointerLeave: true });
+      expect(document.activeElement).toBe(dialog()!.querySelector("input"));
+
+      pointer(anchor, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS - 10); });
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(20); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("bridges anchor to panel, keeps open across internal tab switches, and closes after leaving panel", async () => {
+      const conv = conversation("c1", "Direction");
+      updateTodoCache(() => ({ todos: [historicalTodo(conv)] }));
+      const onClose = await render(conv, true, { closeOnPointerLeave: true });
+
+      pointer(anchor, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(80); });
+      pointer(dialog()!, "pointerenter", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Clicking "Show all" removes that button from the DOM inside the panel; must not falsely close.
+      const showAll = dialog()!.querySelector<HTMLButtonElement>("[data-derived-show-all]")!;
+      await act(async () => { showAll.click(); });
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      pointer(dialog()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays open while search query is non-empty and restores close-on-leave once cleared", async () => {
+      const conv = conversation("c1", "Direction");
+      const onClose = await render(conv, true, { closeOnPointerLeave: true });
+
+      typeSearch("worker");
+      pointer(dialog()!, "pointerleave", "mouse");
+      pointer(document.body, "pointermove", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      typeSearch("");
+      pointer(dialog()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["touch", "pen"])("ignores %s pointer events", async (pointerType) => {
+      const onClose = await render(conversation("c1", "Direction"), true, { closeOnPointerLeave: true });
+      pointer(anchor, "pointerleave", pointerType);
+      pointer(dialog()!, "pointerleave", pointerType);
+      pointer(document.body, "pointermove", pointerType);
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("respects openedByKeyboard and cleans up pending timer on unmount", async () => {
+      const onClose = await render(conversation("c1", "Direction"), true, { closeOnPointerLeave: true, openedByKeyboard: true });
+      pointer(document.body, "pointermove", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      pointer(dialog()!, "pointerenter", "mouse");
+      pointer(dialog()!, "pointerleave", "mouse");
+      act(() => root.unmount());
+      root = createRoot(host);
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 });

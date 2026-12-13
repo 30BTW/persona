@@ -32,6 +32,7 @@ import { cx } from "../../ui/atoms";
 import { SidebarFilterSegments } from "../SidebarFilterSegments";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
+import { usePopoverPointerLeave } from "./usePopoverPointerLeave";
 
 const WIDTH = 340;
 const GAP = 6;
@@ -62,7 +63,7 @@ function markStateOf(state: RelatedSession["state"]): "needs_you" | "working" | 
   return "idle";
 }
 
-export function DerivedChatsPopover({ open, onClose, anchor, target, conversations, activeKey }: {
+export function DerivedChatsPopover({ open, onClose, anchor, target, conversations, activeKey, closeOnPointerLeave = false, openedByKeyboard = false, initialPointerOutside = false }: {
   open: boolean;
   onClose: () => void;
   /** The sidebar conversation or task row it opens from: panel sits flush right of the sidebar. */
@@ -71,10 +72,17 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
   conversations: Session[];
   /** Currently open route key (`s:<mid>/<sid>`, `session:<mid>/<sid>`, or `j:<sid>`), drawn lit. */
   activeKey: string;
+  /** Auto-close after a short debounce once a mouse pointer leaves both anchor and panel. */
+  closeOnPointerLeave?: boolean;
+  /** True when opened from keyboard or non-mouse input so an outside resting cursor does not dismiss it. */
+  openedByKeyboard?: boolean;
+  /** True when a mouse pointer already left the anchor before this lazy popover finished mounting. */
+  initialPointerOutside?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const [composingSearch, setComposingSearch] = useState(false);
   const [filter, setFilter] = useState<FilterKind>("active");
   const [olderOpen, setOlderOpen] = useState(false);
   const [at, setAt] = useState(0);
@@ -200,6 +208,7 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
     const top = Math.max(8, Math.min(row.top - 24, innerHeight - tall - 8));
     setPlace({ left: Math.min(side.right + GAP, innerWidth - WIDTH - 8), top, maxHeight: innerHeight - top - 8 });
     setQuery("");
+    setComposingSearch(false);
     setFilter("active");
     setOlderOpen(false);
     setAt(0);
@@ -267,6 +276,18 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
   useLayoutEffect(() => {
     if (open && positioned) input.current?.focus();
   }, [open, positioned, targetKey]);
+
+  usePopoverPointerLeave({
+    enabled: closeOnPointerLeave,
+    open,
+    anchor,
+    panelRef: panel,
+    panelReady: positioned,
+    keepOpen: query.trim().length > 0 || composingSearch,
+    onClose,
+    openedByKeyboard,
+    initialPointerOutside,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -425,6 +446,8 @@ export function DerivedChatsPopover({ open, onClose, anchor, target, conversatio
               setQuery(e.target.value);
               setAt(0);
             }}
+            onCompositionStart={() => setComposingSearch(true)}
+            onCompositionEnd={() => setComposingSearch(false)}
             aria-label={t("assistant-history.derived_search_placeholder")}
             placeholder={t("assistant-history.derived_search_placeholder")}
             className="min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3"

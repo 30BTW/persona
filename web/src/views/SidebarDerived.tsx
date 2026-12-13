@@ -5,7 +5,7 @@ import { SidebarRowDisplayButton } from "./SidebarDisplayControls";
 import { storedValue, storeValue } from "../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { NARROW, useMedia } from "../lib/viewport";
 import { reportBoundary } from "../lib/error-hook";
@@ -53,6 +53,7 @@ import { jumpHint, useBindings } from "../lib/shortcuts";
 import { DispatchedTasksPanel } from "./agents/DispatchedTasksPanel";
 import { buildDispatchedTasksModel, type DispatchedTaskItem } from "../lib/agent-task-view";
 import type { DerivedPopoverTarget } from "./assistant/DerivedChatsPopover";
+import { POPOVER_POINTER_LEAVE_MS } from "./assistant/usePopoverPointerLeave";
 import { AgentsAdd } from "./agents/AgentsAdd";
 import { hasActiveDimensionFilters } from "../lib/agent-chatlist-filter";
 import { useAgentListFilters } from "../lib/agent-list-filters";
@@ -207,27 +208,100 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     // directionNames and baseCounts re-run when direction tree / leaders metadata refreshes directionExternal.
     [leaders, assistant?.main, background, allConversations, directionNames, baseCounts],
   );
-  const [allChats, setAllChats] = useState<HTMLElement | null>(null);
-  const [derivedPopover, setDerivedPopover] = useState<{ target: DerivedPopoverTarget; anchor: HTMLElement } | null>(null);
-  const closeAllChats = useCallback(() => setAllChats(null), []);
-  const closeDerivedPopover = useCallback(() => setDerivedPopover(null), []);
-  const toggleAllChats = useCallback((el: HTMLElement) => {
-    setDerivedPopover(null);
-    setAllChats((cur) => (cur ? null : el));
+  const lastPointerType = useRef("");
+  const lastClickDetail = useRef(1);
+  const consumeNonMouseActivation = useCallback(() => {
+    const nonMouse = lastClickDetail.current === 0 || (lastPointerType.current !== "" && lastPointerType.current !== "mouse");
+    lastPointerType.current = "";
+    return nonMouse;
   }, []);
-  const onChatRowClick = useCallback((s: Session, anchor: HTMLElement) => {
+  const [allChats, setAllChats] = useState<{ anchor: HTMLElement; keyboard: boolean } | null>(null);
+  const [derivedPopover, setDerivedPopover] = useState<{ target: DerivedPopoverTarget; anchor: HTMLElement; keyboard: boolean } | null>(null);
+  const [allChatsReady, setAllChatsReady] = useState(AllChatsPopover.ready);
+  const [derivedReady, setDerivedReady] = useState(DerivedChatsPopover.ready);
+  const [preMountLeftAnchor, setPreMountLeftAnchor] = useState<HTMLElement | null>(null);
+  const closeAllChats = useCallback(() => {
     setAllChats(null);
+    setPreMountLeftAnchor(null);
+  }, []);
+  const closeDerivedPopover = useCallback(() => {
+    setDerivedPopover(null);
+    setPreMountLeftAnchor(null);
+  }, []);
+  const toggleAllChats = useCallback((el: HTMLElement) => {
+    const keyboard = consumeNonMouseActivation();
+    setDerivedPopover(null);
+    setPreMountLeftAnchor(null);
+    setAllChats((cur) => (cur ? null : { anchor: el, keyboard }));
+  }, [consumeNonMouseActivation]);
+  const onChatRowClick = useCallback((s: Session, anchor: HTMLElement) => {
+    const keyboard = consumeNonMouseActivation();
+    setAllChats(null);
+    setPreMountLeftAnchor(null);
     setDerivedPopover((cur) => (cur?.target.kind === "conversation" && cur.target.conversation.session_id === s.session_id
       ? null
-      : { target: { kind: "conversation", conversation: s }, anchor }));
-  }, []);
+      : { target: { kind: "conversation", conversation: s }, anchor, keyboard }));
+  }, [consumeNonMouseActivation]);
   const onOpenTaskPopover = useCallback((item: DispatchedTaskItem, anchor: HTMLElement) => {
+    const keyboard = consumeNonMouseActivation();
     setAllChats(null);
+    setPreMountLeftAnchor(null);
     const title = item.isFallback ? t("sidebar.other_dispatched") : item.title;
     setDerivedPopover((cur) => (cur?.target.kind === "task" && cur.target.key === item.key
       ? null
-      : { target: { kind: "task", key: item.key, title, todo: item.todo, sessions: item.sessions }, anchor }));
-  }, []);
+      : { target: { kind: "task", key: item.key, title, todo: item.todo, sessions: item.sessions }, anchor, keyboard }));
+  }, [consumeNonMouseActivation]);
+  useLayoutEffect(() => {
+    const pending = allChats && !allChatsReady
+      ? { anchor: allChats.anchor, keyboard: allChats.keyboard, close: closeAllChats, preload: AllChatsPopover.preload, markReady: () => setAllChatsReady(true) }
+      : derivedPopover && !derivedReady
+        ? { anchor: derivedPopover.anchor, keyboard: derivedPopover.keyboard, close: closeDerivedPopover, preload: DerivedChatsPopover.preload, markReady: () => setDerivedReady(true) }
+        : null;
+    if (!pending) return;
+
+    let alive = true;
+    let timer = 0;
+    const clear = () => {
+      if (timer) {
+        window.clearTimeout(timer);
+        timer = 0;
+      }
+    };
+    void pending.preload().then(() => {
+      if (!alive) return;
+      clear();
+      pending.markReady();
+    }).catch(() => {});
+
+    if (pending.keyboard) {
+      return () => { alive = false; };
+    }
+
+    const onLeave = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      setPreMountLeftAnchor(pending.anchor);
+      if (!timer) {
+        timer = window.setTimeout(() => {
+          timer = 0;
+          if (alive) pending.close();
+        }, POPOVER_POINTER_LEAVE_MS);
+      }
+    };
+    const onEnter = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      clear();
+      setPreMountLeftAnchor((cur) => (cur === pending.anchor ? null : cur));
+    };
+
+    pending.anchor.addEventListener("pointerleave", onLeave);
+    pending.anchor.addEventListener("pointerenter", onEnter);
+    return () => {
+      alive = false;
+      clear();
+      pending.anchor.removeEventListener("pointerleave", onLeave);
+      pending.anchor.removeEventListener("pointerenter", onEnter);
+    };
+  }, [allChats, allChatsReady, derivedPopover, derivedReady, closeAllChats, closeDerivedPopover]);
   const listedChats = useMemo(() => allConversations.filter((c) => c.session_id !== assistant?.main), [allConversations, assistant?.main]);
   const chatRoute = useCallback((c: Session) => conversationPage(c.session_id, c.machine_id, c.manager), []);
   const publicPlacements = usePublicUIPlacements();
@@ -479,7 +553,13 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     <SidebarLocateContext.Provider value={locate.contextValue}>
     <SidebarConversationsPlacementContext.Provider value={convPlacement}>
     <InSidebarRoot.Provider value>
-    <aside data-sidebar-root data-sidebar-hover-card={convPlacement.showHoverCard ? undefined : "off"} className="@container flex h-full w-full flex-col bg-canvas">
+    <aside
+      data-sidebar-root
+      data-sidebar-hover-card={convPlacement.showHoverCard ? undefined : "off"}
+      onPointerDownCapture={(e) => { lastPointerType.current = e.pointerType; }}
+      onClickCapture={(e) => { lastClickDetail.current = e.detail; }}
+      className="@container flex h-full w-full flex-col bg-canvas"
+    >
       <div className="px-2.5 pt-2.5">
         <div className={cx("flex items-center gap-0.5", headerPlacement.barOrder.some((id) => headerPlacement.variants[id] === "icon-label") && "flex-wrap", hideCollapse ? "mb-1" : "mb-2")}>
           <div className="min-w-0 flex-1" data-ui-placement="core/navigation.switch-assistant" data-ui-protected="true"><AssistantSwitcher phase={phase} online={online} total={total} route={route} settingsInSidebar={gridPages.some((p) => p.k === "settings")} /></div>
@@ -753,8 +833,32 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
         )}
 
         {/* kept mounted once opened (lazyDialog), so closing plays its way out instead of vanishing */}
-        <AllChatsPopover open={allChats !== null} onClose={closeAllChats} anchor={allChats} chats={listedChats} background={background} activeKey={activeKey} routeOf={chatRoute} originFilters />
-        {derivedPopover && resolvedDerivedTarget && <DerivedChatsPopover open onClose={closeDerivedPopover} anchor={derivedPopover.anchor} target={resolvedDerivedTarget} conversations={allConversations} activeKey={activeKey} />}
+        <AllChatsPopover
+          open={allChats !== null}
+          onClose={closeAllChats}
+          anchor={allChats?.anchor ?? null}
+          chats={listedChats}
+          background={background}
+          activeKey={activeKey}
+          routeOf={chatRoute}
+          originFilters
+          closeOnPointerLeave
+          openedByKeyboard={allChats?.keyboard}
+          initialPointerOutside={Boolean(allChats && preMountLeftAnchor === allChats.anchor)}
+        />
+        {derivedPopover && resolvedDerivedTarget && (
+          <DerivedChatsPopover
+            open
+            onClose={closeDerivedPopover}
+            anchor={derivedPopover.anchor}
+            target={resolvedDerivedTarget}
+            conversations={allConversations}
+            activeKey={activeKey}
+            closeOnPointerLeave
+            openedByKeyboard={derivedPopover.keyboard}
+            initialPointerOutside={preMountLeftAnchor === derivedPopover.anchor}
+          />
+        )}
 
         <PersonalAgents reg={reg} hover={hover} activeKey={activeKey} go={go} />
 

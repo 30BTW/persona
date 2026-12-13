@@ -10,6 +10,7 @@ import { togglePinnedConversation, unpinAllConversations } from "../../lib/conve
 import { getState } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { AllChatsPopover } from "./AllChatsPopover";
+import { POPOVER_POINTER_LEAVE_MS } from "./usePopoverPointerLeave";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -54,8 +55,13 @@ function search(value: string) {
   });
 }
 
-function draw(open: boolean, onClose = vi.fn(), chats: Session[] = []) {
-  act(() => root.render(<AllChatsPopover open={open} onClose={onClose} anchor={open ? row : null} chats={chats} activeKey="" routeOf={() => ({ name: "history" })} />));
+function draw(
+  open: boolean,
+  onClose = vi.fn(),
+  chats: Session[] = [],
+  extra: Partial<React.ComponentProps<typeof AllChatsPopover>> = {},
+) {
+  act(() => root.render(<AllChatsPopover open={open} onClose={onClose} anchor={open ? row : null} chats={chats} activeKey="" routeOf={() => ({ name: "history" })} {...extra} />));
   return onClose;
 }
 
@@ -188,5 +194,155 @@ describe("All Persona chats beside the sidebar", () => {
       delete (Element.prototype as { animate?: unknown }).animate;
       vi.unstubAllGlobals();
     }
+  });
+
+  describe("closeOnPointerLeave", () => {
+    const pointer = (el: EventTarget, type: string, pointerType = "mouse", relatedTarget: EventTarget | null = null) =>
+      act(() => {
+        el.dispatchEvent(new PointerEvent(type, { pointerType, bubbles: type === "pointermove", relatedTarget }));
+      });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("stays open on mouse leave by default (classic sidebar behavior)", () => {
+      const onClose = draw(true);
+      pointer(row, "pointerleave", "mouse");
+      pointer(panel()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("auto-closes after debounce when mouse leaves anchor without entering panel even though search is auto-focused", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning")], { closeOnPointerLeave: true });
+      expect(document.activeElement).toBe(input());
+
+      pointer(row, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS - 10); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      act(() => { vi.advanceTimersByTime(20); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("bridges the gap from anchor to panel, stays open during internal filter clicks, and closes after leaving panel", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning"), chat("b", "Scheduled", { origin: "task" })], {
+        closeOnPointerLeave: true,
+        originFilters: true,
+      });
+
+      pointer(row, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(Math.floor(POPOVER_POINTER_LEAVE_MS / 2)); });
+      pointer(panel()!, "pointerenter", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      const chips = [...panel()!.querySelectorAll<HTMLButtonElement>('[role="group"] button')];
+      expect(chips.length).toBeGreaterThan(1);
+      act(() => { chips[1].click(); });
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      pointer(panel()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS - 10); });
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(20); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps open when leaving panel back into anchor within the debounce window", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning")], { closeOnPointerLeave: true });
+      pointer(panel()!, "pointerenter", "mouse");
+      pointer(panel()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(50); });
+      pointer(row, "pointerenter", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("guards against accidental close while search query is non-empty and restores close-on-leave once cleared", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning"), chat("b", "Reviews")], { closeOnPointerLeave: true });
+
+      // Start leaving, then begin typing before debounce fires: timer must cancel.
+      pointer(row, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(50); });
+      search("Plan");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Leaving panel while query is non-empty must not close.
+      pointer(panel()!, "pointerleave", "mouse");
+      pointer(document.body, "pointermove", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Clearing search via the clear button keeps open while inside, then restores auto-close on leave.
+      pointer(panel()!, "pointerenter", "mouse");
+      const clearBtn = panel()!.querySelector<HTMLButtonElement>(`button[aria-label="${t("assistant-history.clear_search")}"]`)!;
+      act(() => { clearBtn.click(); });
+      expect(input().value).toBe("");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      pointer(panel()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not close during active IME composition", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning")], { closeOnPointerLeave: true });
+      act(() => { input().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+      pointer(panel()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      act(() => { input().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+      pointer(panel()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["touch", "pen"])("ignores %s pointer events", (pointerType) => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning")], { closeOnPointerLeave: true });
+      pointer(row, "pointerleave", pointerType);
+      pointer(panel()!, "pointerleave", pointerType);
+      pointer(document.body, "pointermove", pointerType);
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("does not close on stray outside pointermove when openedByKeyboard is true until pointer enters and leaves", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning")], { closeOnPointerLeave: true, openedByKeyboard: true });
+      pointer(document.body, "pointermove", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+
+      pointer(panel()!, "pointerenter", "mouse");
+      pointer(panel()!, "pointerleave", "mouse");
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes when mouse already left before lazy mount unless pointer enters panel in time", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning")], { closeOnPointerLeave: true, initialPointerOutside: true });
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS - 10); });
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(20); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels pending close timer on unmount without leaking", () => {
+      const onClose = draw(true, vi.fn(), [chat("a", "Planning")], { closeOnPointerLeave: true });
+      pointer(row, "pointerleave", "mouse");
+      act(() => root.unmount());
+      root = createRoot(host);
+      act(() => { vi.advanceTimersByTime(POPOVER_POINTER_LEAVE_MS + 100); });
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 });

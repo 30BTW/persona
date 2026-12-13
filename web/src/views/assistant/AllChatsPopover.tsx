@@ -21,6 +21,7 @@ import { Chip } from "../inbox/InboxParts";
 import { useEscapeClose } from "../../ui/overlay";
 import { SEARCH_FOCUS } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
+import { usePopoverPointerLeave } from "./usePopoverPointerLeave";
 
 const WIDTH = 340;
 const GAP = 6;
@@ -30,7 +31,7 @@ const ENTER = "pop-in 180ms var(--ease-out-strong) both";
 const OUT_MS = 140;
 const OUT: Keyframe[] = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-2px) scale(0.96)" }];
 
-export function AllChatsPopover({ open, onClose, anchor, chats, background, activeKey, routeOf, originFilters = false }: {
+export function AllChatsPopover({ open, onClose, anchor, chats, background, activeKey, routeOf, originFilters = false, closeOnPointerLeave = false, openedByKeyboard = false, initialPointerOutside = false }: {
   open: boolean;
   onClose: () => void;
   /** The sidebar row it opens from: the panel sits right of the sidebar, level with it. */
@@ -41,6 +42,12 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
   activeKey: string;
   routeOf: (s: Session) => Route;
   originFilters?: boolean;
+  /** Auto-close after a short debounce once a mouse pointer leaves both anchor and panel. */
+  closeOnPointerLeave?: boolean;
+  /** True when opened from keyboard or non-mouse input so an outside resting cursor does not dismiss it. */
+  openedByKeyboard?: boolean;
+  /** True when a mouse pointer already left the anchor before this lazy popover finished mounting. */
+  initialPointerOutside?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -49,6 +56,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
   const leaders = useStore((st) => st.assistant?.leaders);
   const pins = usePinnedConversations();
   const [query, setQuery] = useState("");
+  const [composingSearch, setComposingSearch] = useState(false);
   const [filter, setFilter] = useState<OriginFilter>("all");
   const [at, setAt] = useState(0);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number; origin: string } | null>(null);
@@ -90,12 +98,25 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     const origin = `0 ${Math.round(row.top + row.height / 2 - top)}px`;
     setPlace({ left: Math.min(side.right + GAP, innerWidth - WIDTH - 8), top, maxHeight: innerHeight - top - 8, origin });
     setQuery("");
+    setComposingSearch(false);
     setAt(0);
   }, [open, anchor]);
   // the search field takes the keys once the panel is there: on its first open it is drawn only after `place` is set
   useLayoutEffect(() => {
     if (open && place) input.current?.focus({ preventScroll: true });
   }, [open, place]);
+
+  usePopoverPointerLeave({
+    enabled: closeOnPointerLeave,
+    open,
+    anchor,
+    panelRef: panel,
+    panelReady: mounted && Boolean(place),
+    keepOpen: query.trim().length > 0 || composingSearch,
+    onClose,
+    openedByKeyboard,
+    initialPointerOutside,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -150,6 +171,8 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
               setQuery(e.target.value);
               setAt(0);
             }}
+            onCompositionStart={() => setComposingSearch(true)}
+            onCompositionEnd={() => setComposingSearch(false)}
             aria-label={t("assistant-history.search_label")}
             placeholder={t("assistant-history.search_placeholder")}
             className="min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3"
