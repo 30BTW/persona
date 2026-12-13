@@ -23,6 +23,7 @@ interface PlanEdit { id: string; title?: string; activeForm?: string; status?: s
 interface DesktopDelta { done: number[]; start?: number; advance: boolean; }
 interface PlanChange { delta?: DesktopDelta; family: string; replace: boolean; edits: PlanEdit[]; fallback?: string; }
 
+const wrapUpTool = 'mcp__ccd_turn__wrap_up';
 const planTools = new Set(['mcp__ccd_turn__update_plan', 'todowrite', 'update_plan', 'taskcreate', 'taskupdate', 'tasklist']);
 
 function object(value: JsonValue | undefined): JsonObject | undefined {
@@ -229,11 +230,16 @@ export class ConversationPlanReplay {
       }
       const id = item.tool_use_id || item.toolUseId;
       if (!id) continue;
-      if (item.kind === 'tool_use' && planTools.has(toolName(item))) this.calls.set(id, item);
+      if (item.kind === 'tool_use' && (planTools.has(toolName(item)) || toolName(item) === wrapUpTool)) this.calls.set(id, item);
       if (item.kind !== 'tool_result') continue;
       const use = this.calls.get(id);
       if (!use) continue;
       this.calls.delete(id);
+      if (toolName(use) === wrapUpTool) {
+        // The desktop app's end-of-turn call also checks off its task list; no update_plan records that last step.
+        if (item.is_error !== true) this.wrapUp(stamp(item.ts) || stamp(use.ts));
+        continue;
+      }
       const change = changeFor(use, item);
       if (change) {
         if (change.delta && this.desktopDeltas.has(id)) continue;
@@ -241,6 +247,18 @@ export class ConversationPlanReplay {
         if (change.delta && this.replaced.has('todo')) this.desktopDeltas.add(id);
       }
     }
+  }
+
+  // The card stays beside the update that recorded the list; only its state and time move on.
+  private wrapUp(at: number): void {
+    if (!this.replaced.has('todo')) return;
+    let changed = false;
+    for (const row of Array.from(this.steps.values())) {
+      if (!row.id.startsWith('todo:') || row.status === 'completed' || row.status === 'cancelled' || row.status === 'skipped') continue;
+      this.steps.set(row.id, { ...row, status: 'completed' });
+      changed = true;
+    }
+    if (changed && at) this.at = at;
   }
 
   private apply(change: PlanChange, source: string, at: number): void {
