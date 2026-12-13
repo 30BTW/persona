@@ -131,6 +131,9 @@
 
 ## Custom Web page authorization
 
+- Check the size of a page before encoding and the size of its response after encoding. Go's JSON encoder can turn
+  a single `<` into six bytes. Relative imports and `url()` belong to the file that refers to them; resolve them
+  against the seal before the stylesheet loses its directory in the sandbox. Never copy an arbitrary URL into the frame.
 - A package can return to an earlier digest after rollback or reinstall. Bind each grant to its activation and
   revision. A confirmation carries the grant that opened it, including across revocation and
   reauthorization of the same digest. Persist package lineage with the registry transaction so a disconnected manager
