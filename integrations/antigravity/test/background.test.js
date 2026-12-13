@@ -1243,3 +1243,29 @@ test('extractBackground caps running at runningLimit while exposing full running
   assert.equal(row.background[0].id, `${conversation}/task-1`)
   assert.equal(row.background[runningLimit - 1].id, `${conversation}/task-${runningLimit}`)
 })
+
+test('extractBackground allSubagents retains invoked and listed children across kill and restart without changing invokedSubagents', () => {
+  const child1 = '11111111-1111-4111-8111-111111111111'
+  const child2 = '22222222-2222-4222-8222-222222222222'
+  const t0 = '2026-12-13T04:00:00.000Z'
+  const t1 = '2026-12-13T04:00:05.000Z'
+  const t2 = '2026-12-13T04:00:10.000Z'
+  const t3 = '2026-12-13T04:00:15.000Z'
+  const res = extractBackground([
+    { step_index: 0, type: 'PLANNER_RESPONSE', created_at: t0, tool_calls: [{ name: 'invoke_subagent' }] },
+    {
+      step_index: 1, type: 'GENERIC', status: 'DONE', created_at: t0,
+      content: `Created At: ${t0}\nCompleted At: ${t0}\nCreated the following subagent:\n${JSON.stringify({ conversationId: child1 })}\nThe subagent will send you a message when done.`,
+    },
+    { step_index: 2, type: 'PLANNER_RESPONSE', created_at: t1, tool_calls: [{ name: 'manage_subagents', args: { Action: 'list' } }] },
+    {
+      step_index: 3, type: 'GENERIC', status: 'DONE', created_at: t1,
+      content: `Created At: ${t1}\nCompleted At: ${t1}\nYou have 1 active subagent(s):\n${JSON.stringify([{ conversationId: child2 }])}`,
+    },
+    { step_index: 4, type: 'PLANNER_RESPONSE', created_at: t2, tool_calls: [{ name: 'manage_subagents', args: { Action: 'kill_all' } }] },
+    { step_index: 5, type: 'GENERIC', status: 'DONE', created_at: t2, content: `Created At: ${t2}\nCompleted At: ${t2}\nKilled all subagents.` },
+    { step_index: 6, type: 'SYSTEM_MESSAGE', created_at: t3, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${t3} sender=system priority=MESSAGE_PRIORITY_HIGH content=All your subagents and background tasks have been stopped due to server restart.\n</SYSTEM_MESSAGE>` },
+  ], conversation)
+  assert.deepEqual([...res.invokedSubagents.entries()], [], 'invokedSubagents still clears on kill_all/restart')
+  assert.deepEqual([...res.allSubagents].sort(), [child1, child2], 'allSubagents retains historical child subagents')
+})

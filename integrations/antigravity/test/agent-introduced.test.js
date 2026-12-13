@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { startFakeNode, until as waitUntil } from "../../runtime-sdk/testing/fake-node.js";
 import { createAgyRuntime } from "../lib/runtime.js";
-import { createSummaryStateStore, isAgentIntroducedHead } from "../lib/summary-db.js";
+import { createSummaryStateStore, isAgentIntroducedHead, summaryMetaOf } from "../lib/summary-db.js";
 
 test("isAgentIntroducedHead and summary-db hierarchy columns with legacy fallback", () => {
   assert.equal(isAgentIntroducedHead([{ type: "USER_INPUT", source: "USER_EXPLICIT", content: "hi" }]), false);
@@ -227,4 +227,343 @@ test("agy legacy summary DB without hierarchy columns still flags assistant-dir 
   assert.equal(row.agent_introduced, true);
   assert.equal(row.is_subagent, true);
   assert.equal(row.parent_session_id, undefined);
+});
+
+const varint = (n) => {
+  const out = [];
+  for (; n >= 0x80; n = Math.floor(n / 128)) out.push((n % 128) | 0x80);
+  return [...out, n];
+};
+const bytesField = (field, bytes) => [...varint(field * 8 + 2), ...varint(bytes.length), ...bytes];
+const varintField = (field, value) => [...varint(field * 8), ...varint(value)];
+const textBytes = (s) => [...Buffer.from(s)];
+
+function rawSummaryBlob({ parentId, rootId, mode } = {}) {
+  const metadata = [
+    ...(parentId ? bytesField(5, textBytes(parentId)) : []),
+    ...(rootId ? bytesField(6, textBytes(rootId)) : []),
+    ...(mode === undefined ? [] : varintField(25, mode)),
+  ];
+  return Uint8Array.from([...bytesField(17, metadata), ...varintField(22, 4)]);
+}
+
+test("summaryMetaOf and store.lineage parse raw_summary parent/root/mode and share the read cache", () => {
+  const parentId = "562521e5-2971-4398-b69a-bffa0161fee4";
+  const childId = "719f3790-4d46-4486-86e1-9d688aad8ae5";
+  const parsed = summaryMetaOf(rawSummaryBlob({ parentId, rootId: parentId, mode: 2 }));
+  assert.deepEqual(parsed, { mode: 2, parentId, rootId: parentId });
+  assert.deepEqual(summaryMetaOf(rawSummaryBlob({ rootId: "not-a-uuid", mode: 1 })), {
+    mode: 1, parentId: "", rootId: "",
+  });
+  assert.deepEqual(summaryMetaOf(null), { mode: undefined, parentId: "", rootId: "" });
+
+  const dir = mkdtempSync(join(tmpdir(), "agy-summary-lineage-"));
+  try {
+    const dbPath = join(dir, "summaries.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`CREATE TABLE conversation_summaries (
+      conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER,
+      step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT,
+      parent_conversation_id TEXT, nesting_depth INTEGER, agent_name TEXT, raw_summary BLOB
+    )`);
+    db.prepare("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(childId, "CASCADE_RUN_STATUS_RUNNING", 0, 0, 2, "", "[]", "2026-12-13T04:29:00Z", "", 0, "image-generator",
+        rawSummaryBlob({ rootId: parentId, mode: 2 }));
+    db.close();
+
+    const store = createSummaryStateStore(dbPath);
+    const modified = store.states().get(childId).last_modified_time;
+    assert.deepEqual(store.lineage(childId, modified), { parentId: "", rootId: parentId, printMode: true });
+    assert.equal(store.printMode(childId, modified), true);
+    assert.equal(store.stats.modeReads, 1, "lineage and printMode must share one cached raw_summary read");
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow/subagent runs without parent_conversation_id or SYSTEM_MESSAGE head stay out of assistant lists while standalone agy chats stay", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agy-workflow-subagent-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const agyDir = join(home, "agy");
+  const asstDir = join(home, ".persona", "assistant");
+  const repoDir = join(home, "repo");
+  mkdirSync(agyDir, { recursive: true });
+  mkdirSync(asstDir, { recursive: true });
+  mkdirSync(repoDir, { recursive: true });
+
+  const now = new Date();
+  const iso = now.toISOString();
+  const parentId = "b4ea5df4-f2f0-4cff-8dc6-def6da08a930";
+  const workflowSubRunningId = "ccef5ae1-deef-4bc5-befa-96a6db561bad";
+  const interactiveRootSubId = "a7eb5f92-8bad-4490-bd20-201ad3df0b88";
+  const standaloneChatId = "12345678-1111-4222-8333-444444444441";
+  const customMainAgentId = "12345678-1111-4222-8333-444444444442";
+
+  const writeTranscript = (id, steps) => {
+    const logs = join(agyDir, "brain", id, ".system_generated", "logs");
+    mkdirSync(logs, { recursive: true });
+    const file = join(logs, "transcript.jsonl");
+    writeFileSync(file, steps.map((s) => JSON.stringify(s)).join("\n") + "\n");
+    utimesSync(file, now, now);
+  };
+
+  writeTranscript(parentId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Generate keyframes", created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Working on them.", created_at: iso },
+  ]);
+  writeFileSync(join(agyDir, "brain", parentId, ".persona-session.json"), JSON.stringify({
+    version: 1, raw_id: parentId, runtime: "agy", launcher: "agy", prefix: "agy-",
+    created_at: now.getTime() - 60_000, cwd: asstDir,
+    awaiting_first_message: false, assistant: true, deferred: false, closed: false,
+  }) + "\n");
+
+  // Running non-interactive workflow subagent in assistant dir: parent_conversation_id="", nesting_depth=0,
+  // USER_EXPLICIT head, agent_name="image-generator", raw_summary root_conversation_id=parentId, mode=NON_INTERACTIVE(2).
+  writeTranscript(workflowSubRunningId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "<USER_REQUEST>\nGenerate 1 image", created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "RUNNING", content: "", created_at: iso },
+  ]);
+
+  // Interactive subagent in assistant dir lacking parent_conversation_id/nesting_depth columns, only raw_summary root_conversation_id.
+  writeTranscript(interactiveRootSubId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "<USER_REQUEST>\nGenerate another image", created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Saved.", created_at: iso },
+  ]);
+
+  // Standalone user agy conversation (INTERACTIVE, rootId === selfId, no agent_name).
+  writeTranscript(standaloneChatId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Refactor parser", created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Done.", created_at: iso },
+  ]);
+
+  // Standalone top-level `agy --agent custom-main` conversation (INTERACTIVE, rootId === selfId, non-empty agent_name).
+  writeTranscript(customMainAgentId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Audit repo", created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Looks good.", created_at: iso },
+  ]);
+
+  const asstUri = JSON.stringify([pathToFileURL(asstDir).href]);
+  const repoUri = JSON.stringify([pathToFileURL(repoDir).href]);
+  const db = new DatabaseSync(join(agyDir, "conversation_summaries.db"));
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER,
+    step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT,
+    parent_conversation_id TEXT, nesting_depth INTEGER, agent_name TEXT, raw_summary BLOB
+  )`);
+  const ins = db.prepare("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
+  ins.run(parentId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Keyframes", asstUri, iso, "", 0, "", rawSummaryBlob({ rootId: parentId, mode: 1 }));
+  ins.run(workflowSubRunningId, "CASCADE_RUN_STATUS_RUNNING", 1, 0, 2, "", asstUri, iso, "", 0, "image-generator", rawSummaryBlob({ rootId: parentId, mode: 2 }));
+  ins.run(interactiveRootSubId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "", asstUri, iso, "", 0, "image-generator", rawSummaryBlob({ rootId: parentId, mode: 1 }));
+  ins.run(standaloneChatId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Refactor parser", repoUri, iso, "", 0, "", rawSummaryBlob({ rootId: standaloneChatId, mode: 1 }));
+  ins.run(customMainAgentId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Audit repo", repoUri, iso, "", 0, "custom-main", rawSummaryBlob({ rootId: customMainAgentId, mode: 1 }));
+  db.close();
+
+  const node = await startFakeNode(t);
+  const runtime = createAgyRuntime({
+    home, agyDir, socketPath: node.path, log: () => {},
+    runtime: "agy", launcher: "agy", prefix: "agy-",
+  });
+  t.after(async () => { await runtime.stop(); });
+  runtime.start();
+  await node.ready;
+  // 4 rows expected: workflowSubRunningId (NON_INTERACTIVE) is filtered out even while running.
+  await waitUntil("sessions published", () => (node.last("runtime.sessions")?.sessions?.length ?? 0) === 4);
+
+  const liveById = Object.fromEntries(node.last("runtime.sessions").sessions.map((r) => [r.session_id, r]));
+  assert.equal(liveById["agy-" + workflowSubRunningId], undefined, "running NON_INTERACTIVE workflow subagent must be filtered out");
+
+  const interactiveSub = liveById["agy-" + interactiveRootSubId];
+  assert.ok(interactiveSub);
+  assert.equal(interactiveSub.agent_introduced, true);
+  assert.equal(interactiveSub.is_subagent, true);
+  assert.equal(interactiveSub.parent_session_id, "agy-" + parentId);
+  assert.equal(interactiveSub.started_by_persona, undefined);
+
+  for (const id of [standaloneChatId, customMainAgentId]) {
+    const row = liveById["agy-" + id];
+    assert.ok(row, `standalone agy chat ${id} must remain listed`);
+    assert.equal(row.is_subagent, undefined);
+    assert.equal(row.agent_introduced, undefined);
+    assert.equal(row.parent_session_id, undefined);
+  }
+
+  const hist = await node.peer.call("sessions.history", {
+    since: new Date(now.getTime() - 86_400_000).toISOString(),
+    until: new Date(now.getTime() + 60_000).toISOString(),
+    limit: 50,
+  });
+  const histById = Object.fromEntries(hist.rows.map((r) => [r.session_id, r]));
+  assert.equal(histById["agy-" + workflowSubRunningId], undefined, "NON_INTERACTIVE workflow subagent must stay out of listHistory");
+  assert.equal(histById["agy-" + interactiveRootSubId]?.assistant, undefined);
+  assert.equal(histById["agy-" + interactiveRootSubId]?.is_subagent, true);
+  assert.equal(histById["agy-" + interactiveRootSubId]?.parent_session_id, "agy-" + parentId);
+  assert.equal(histById["agy-" + parentId]?.assistant, true);
+  assert.equal(histById["agy-" + standaloneChatId]?.is_subagent, undefined);
+  assert.equal(histById["agy-" + customMainAgentId]?.is_subagent, undefined);
+});
+
+test("parallel invoke_subagent children are classified in the same listSessions pass from parent receipts without breaking parent background tracking", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agy-parallel-invoke-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const agyDir = join(home, "agy");
+  const asstDir = join(home, ".persona", "assistant");
+  mkdirSync(agyDir, { recursive: true });
+  mkdirSync(asstDir, { recursive: true });
+
+  const now = new Date();
+  const t0 = new Date(now.getTime() - 5_000).toISOString();
+  const t1 = new Date(now.getTime() - 2_000).toISOString();
+  const tChild = now.toISOString();
+  const parentId = "aaaaaaaa-1111-4222-8333-000000000001";
+  const child1 = "bbbbbbbb-1111-4222-8333-000000000001";
+  const child2 = "bbbbbbbb-1111-4222-8333-000000000002";
+
+  const writeTranscript = (id, steps, mtime) => {
+    const logs = join(agyDir, "brain", id, ".system_generated", "logs");
+    mkdirSync(logs, { recursive: true });
+    const file = join(logs, "transcript.jsonl");
+    writeFileSync(file, steps.map((s) => JSON.stringify(s)).join("\n") + "\n");
+    utimesSync(file, mtime, mtime);
+  };
+
+  writeTranscript(parentId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Draw two scenes", created_at: t0 },
+    {
+      step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", created_at: t0,
+      tool_calls: [
+        { name: "invoke_subagent", args: { TypeName: "image-generator", Role: "Artist 1", Prompt: "Scene 1" } },
+        { name: "invoke_subagent", args: { TypeName: "image-generator", Role: "Artist 2", Prompt: "Scene 2" } },
+      ],
+    },
+    {
+      step_index: 2, type: "GENERIC", status: "DONE", created_at: t1,
+      content: `Created At: ${t1}\nCompleted At: ${t1}\nCreated the following subagent:\n${JSON.stringify({ conversationId: child1 })}\nThe subagent will send you a message when done.`,
+    },
+    {
+      step_index: 3, type: "GENERIC", status: "DONE", created_at: t1,
+      content: `Created At: ${t1}\nCompleted At: ${t1}\nCreated the following subagent:\n${JSON.stringify({ conversationId: child2 })}\nThe subagent will send you a message when done.`,
+    },
+  ], new Date(t1));
+  writeFileSync(join(agyDir, "brain", parentId, ".persona-session.json"), JSON.stringify({
+    version: 1, raw_id: parentId, runtime: "agy", launcher: "agy", prefix: "agy-",
+    created_at: now.getTime() - 60_000, cwd: asstDir,
+    awaiting_first_message: false, assistant: true, deferred: false, closed: false,
+  }) + "\n");
+
+  // Children are newer than parent and have NO parent_conversation_id, NO nesting_depth, NO agent_name,
+  // NO raw_summary, NO cache metadata, and USER_EXPLICIT head.
+  for (const cid of [child1, child2]) {
+    writeTranscript(cid, [
+      { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Draw scene", created_at: tChild },
+    ], now);
+  }
+
+  const asstUri = JSON.stringify([pathToFileURL(asstDir).href]);
+  const db = new DatabaseSync(join(agyDir, "conversation_summaries.db"));
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER,
+    step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT,
+    parent_conversation_id TEXT, nesting_depth INTEGER, agent_name TEXT
+  )`);
+  const ins = db.prepare("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+  ins.run(parentId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 4, "Draw scenes", asstUri, t1, "", 0, "");
+  // child1 has assistant workspace, child2 has no workspace yet (falls back to home).
+  ins.run(child1, "CASCADE_RUN_STATUS_RUNNING", 1, 0, 1, "", asstUri, tChild, "", 0, "");
+  ins.run(child2, "CASCADE_RUN_STATUS_RUNNING", 1, 0, 1, "", "[]", tChild, "", 0, "");
+  db.close();
+
+  const node = await startFakeNode(t);
+  const runtime = createAgyRuntime({
+    home, agyDir, socketPath: node.path, log: () => {},
+    runtime: "agy", launcher: "agy", prefix: "agy-",
+  });
+  t.after(async () => { await runtime.stop(); });
+  runtime.start();
+  await node.ready;
+  await waitUntil("parent and parallel children published", () => (node.last("runtime.sessions")?.sessions?.length ?? 0) === 3);
+
+  const liveById = Object.fromEntries(node.last("runtime.sessions").sessions.map((r) => [r.session_id, r]));
+  assert.equal(liveById["agy-" + parentId].started_by_persona, true);
+  assert.equal(liveById["agy-" + parentId].is_subagent, undefined);
+  for (const cid of [child1, child2]) {
+    const row = liveById["agy-" + cid];
+    assert.ok(row, `child ${cid} row should exist`);
+    assert.equal(row.agent_introduced, true, `child ${cid} must be flagged agent_introduced in same pass`);
+    assert.equal(row.is_subagent, true, `child ${cid} must be flagged is_subagent in same pass`);
+    assert.equal(row.parent_session_id, "agy-" + parentId, `child ${cid} must inherit parent_session_id`);
+  }
+});
+
+test("cold-start rescan without parent conversation still classifies disk-persisted subagents in listSessions and listHistory", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agy-cold-orphan-subagent-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const agyDir = join(home, "agy");
+  const asstDir = join(home, ".persona", "assistant");
+  mkdirSync(agyDir, { recursive: true });
+  mkdirSync(asstDir, { recursive: true });
+
+  const now = new Date();
+  const iso = now.toISOString();
+  const missingParentId = "cccccccc-1111-4222-8333-000000000001";
+  const subAgentNameOnlyId = "dddddddd-1111-4222-8333-000000000001";
+  const subHeadOnlyId = "dddddddd-1111-4222-8333-000000000002";
+
+  const writeTranscript = (id, steps) => {
+    const logs = join(agyDir, "brain", id, ".system_generated", "logs");
+    mkdirSync(logs, { recursive: true });
+    const file = join(logs, "transcript.jsonl");
+    writeFileSync(file, steps.map((s) => JSON.stringify(s)).join("\n") + "\n");
+    utimesSync(file, now, now);
+  };
+
+  // Parent is NOT on disk at all (simulates cold restart before parent is opened/discovered).
+  writeTranscript(subAgentNameOnlyId, [
+    { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Generate image", created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Done.", created_at: iso },
+  ]);
+  writeTranscript(subHeadOnlyId, [
+    { step_index: 0, source: "SYSTEM", type: "SYSTEM_MESSAGE", content: `[Message] sender=${missingParentId} do work`, created_at: iso },
+    { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Done.", created_at: iso },
+  ]);
+
+  const asstUri = JSON.stringify([pathToFileURL(asstDir).href]);
+  // Legacy schema without raw_summary or parent_conversation_id / nesting_depth columns, only agent_name.
+  const db = new DatabaseSync(join(agyDir, "conversation_summaries.db"));
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER,
+    step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT, agent_name TEXT
+  )`);
+  const ins = db.prepare("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?)");
+  ins.run(subAgentNameOnlyId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "", asstUri, iso, "image-generator");
+  ins.run(subHeadOnlyId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "", asstUri, iso, "");
+  db.close();
+
+  const node = await startFakeNode(t);
+  const runtime = createAgyRuntime({
+    home, agyDir, socketPath: node.path, log: () => {},
+    runtime: "agy", launcher: "agy", prefix: "agy-",
+  });
+  t.after(async () => { await runtime.stop(); });
+  runtime.start();
+  await node.ready;
+  await waitUntil("cold subagents published", () => (node.last("runtime.sessions")?.sessions?.length ?? 0) === 2);
+
+  const liveById = Object.fromEntries(node.last("runtime.sessions").sessions.map((r) => [r.session_id, r]));
+  for (const cid of [subAgentNameOnlyId, subHeadOnlyId]) {
+    assert.equal(liveById["agy-" + cid]?.is_subagent, true);
+    assert.equal(liveById["agy-" + cid]?.agent_introduced, true);
+  }
+
+  const hist = await node.peer.call("sessions.history", {
+    since: new Date(now.getTime() - 86_400_000).toISOString(),
+    until: new Date(now.getTime() + 60_000).toISOString(),
+    limit: 50,
+  });
+  const histById = Object.fromEntries(hist.rows.map((r) => [r.session_id, r]));
+  for (const cid of [subAgentNameOnlyId, subHeadOnlyId]) {
+    assert.equal(histById["agy-" + cid]?.assistant, undefined, `cold listHistory must not mark ${cid} as assistant`);
+    assert.equal(histById["agy-" + cid]?.is_subagent, true, `cold listHistory must mark ${cid} as is_subagent`);
+    assert.equal(histById["agy-" + cid]?.agent_introduced, true);
+  }
 });

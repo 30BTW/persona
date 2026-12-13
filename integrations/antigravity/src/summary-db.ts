@@ -15,11 +15,27 @@ const BASE_COLS = [
 const OPT_COLS = ["parent_conversation_id", "nesting_depth", "agent_name"] as const;
 
 // agy's summary of a conversation (the raw_summary column, a CascadeTrajectorySummary) records how agy ran it in
-// trajectory_metadata (field 17) .interaction_mode (field 25): 1 INTERACTIVE for the terminal UI and `agy acp`,
-// 2 NON_INTERACTIVE for print mode (`agy -p`).
+// trajectory_metadata (field 17): parent_conversation_id (field 5), root_conversation_id (field 6) and
+// interaction_mode (field 25: 1 INTERACTIVE for the terminal UI and `agy acp`, 2 NON_INTERACTIVE for print mode
+// `agy -p` and non-interactive workflow subagents).
 const TRAJECTORY_METADATA = 17;
+const PARENT_CONVERSATION_ID = 5;
+const ROOT_CONVERSATION_ID = 6;
 const INTERACTION_MODE = 25;
 const NON_INTERACTIVE = 2;
+const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export interface SummaryRawMeta {
+  mode: number | undefined;
+  parentId: string;
+  rootId: string;
+}
+
+export interface SummaryLineage {
+  parentId: string;
+  rootId: string;
+  printMode: boolean;
+}
 
 export interface TranscriptHeadStep {
   type?: unknown;
@@ -69,6 +85,7 @@ export interface SummaryStateStore {
   get(rawId: string): SummaryStateRow | undefined;
   point(rawId: string): SummaryStateRow | undefined;
   printMode(rawId: string, modified: unknown): boolean;
+  lineage(rawId: string, modified: unknown): SummaryLineage | undefined;
   probe(): void;
   invalidate(): void;
   close(): void;
@@ -154,14 +171,31 @@ function protoField(buf: Uint8Array, field: number): number | Uint8Array | undef
   return i === buf.length ? found : undefined;
 }
 
+function protoUuid(buf: Uint8Array, field: number): string {
+  const raw = protoField(buf, field);
+  if (!(raw instanceof Uint8Array) || raw.length === 0 || raw.length > 64) return "";
+  const text = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString("utf8").trim();
+  return UUID_RE.test(text) ? text.toLowerCase() : "";
+}
+
+// summaryMetaOf reads interaction_mode, parent_conversation_id and root_conversation_id from raw_summary's
+// trajectory_metadata (field 17). Missing or malformed fields stay empty/undefined.
+export function summaryMetaOf(rawSummary: unknown): SummaryRawMeta {
+  if (!(rawSummary instanceof Uint8Array)) return { mode: undefined, parentId: "", rootId: "" };
+  const metadata = protoField(rawSummary, TRAJECTORY_METADATA);
+  if (!(metadata instanceof Uint8Array)) return { mode: undefined, parentId: "", rootId: "" };
+  const mode = protoField(metadata, INTERACTION_MODE);
+  return {
+    mode: typeof mode === "number" ? mode : undefined,
+    parentId: protoUuid(metadata, PARENT_CONVERSATION_ID),
+    rootId: protoUuid(metadata, ROOT_CONVERSATION_ID),
+  };
+}
+
 // interactionModeOf is the interaction mode agy recorded in a conversation's raw_summary, or undefined when there is
 // none (an older agy, a summary written before the conversation's metadata, a value that does not parse).
 export function interactionModeOf(rawSummary: unknown): number | undefined {
-  if (!(rawSummary instanceof Uint8Array)) return undefined;
-  const metadata = protoField(rawSummary, TRAJECTORY_METADATA);
-  if (!(metadata instanceof Uint8Array)) return undefined;
-  const mode = protoField(metadata, INTERACTION_MODE);
-  return typeof mode === "number" ? mode : undefined;
+  return summaryMetaOf(rawSummary).mode;
 }
 
 export function summaryFileSignature(target: string): string {
@@ -232,9 +266,9 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
   let modeStmt: StatementSync | undefined;
   let snapshot: Map<string, SummaryStateRow> | undefined;
   let snapshotStamp: string | undefined;
-  // A conversation's interaction mode by its last_modified_time: the list asks for every conversation on each pass,
-  // and the summary blob is read again only for one agy has updated since.
-  const modes = new Map<string, { modified: string; mode: number | undefined }>();
+  // A conversation's raw_summary metadata by its last_modified_time: the list asks for every conversation on each
+  // pass, and the summary blob is read again only for one agy has updated since.
+  const modes = new Map<string, { modified: string; meta: SummaryRawMeta }>();
 
   function fileIdentity(): { id: string; exists: boolean } {
     try {
@@ -377,27 +411,37 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     return fresh ? fresh.get(rawId) : point(rawId);
   }
 
-  // printMode says agy ran the conversation in print mode (`agy -p`); modified is its summary row's
-  // last_modified_time, absent when it has no row. It is false whenever that is not known, including a database
-  // without raw_summary and a failed read: a conversation is never left out of the list on a guess.
-  function printMode(rawId: string, modified: unknown): boolean {
-    if (modified === undefined || modified === null) return false;
+  function readRawMeta(rawId: string, modified: unknown): SummaryRawMeta | undefined {
+    if (modified === undefined || modified === null) return undefined;
     const key = String(modified);
     let entry = modes.get(rawId);
     if (!entry || entry.modified !== key) {
       try {
         const conn = connection();
-        if (!conn || !modeStmt) return false;
+        if (!conn || !modeStmt) return undefined;
         const row = modeStmt.get(rawId) as { raw_summary?: unknown } | undefined;
         stats.modeReads++;
-        entry = { modified: key, mode: interactionModeOf(row?.raw_summary) };
+        entry = { modified: key, meta: summaryMetaOf(row?.raw_summary) };
         modes.set(rawId, entry);
       } catch {
         closeConnection();
-        return false;
+        return undefined;
       }
     }
-    return entry.mode === NON_INTERACTIVE;
+    return entry.meta;
+  }
+
+  // printMode says agy ran the conversation in print mode (`agy -p`); modified is its summary row's
+  // last_modified_time, absent when it has no row. It is false whenever that is not known, including a database
+  // without raw_summary and a failed read: a conversation is never left out of the list on a guess.
+  function printMode(rawId: string, modified: unknown): boolean {
+    return readRawMeta(rawId, modified)?.mode === NON_INTERACTIVE;
+  }
+
+  function lineage(rawId: string, modified: unknown): SummaryLineage | undefined {
+    const meta = readRawMeta(rawId, modified);
+    if (!meta) return undefined;
+    return { parentId: meta.parentId, rootId: meta.rootId, printMode: meta.mode === NON_INTERACTIVE };
   }
 
   function invalidate(): void {
@@ -419,6 +463,7 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     get,
     point,
     printMode,
+    lineage,
     probe,
     invalidate,
     close,
