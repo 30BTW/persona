@@ -113,15 +113,13 @@ func TestTriageReadsDurableAnswers(t *testing.T) {
 	}
 }
 
-type brokenTriageHistory struct{ *fleetMem }
-
-func (brokenTriageHistory) Interactions(context.Context, string, string, int) ([]db.InteractionRecord, error) {
-	return nil, errors.New("history unavailable")
-}
-
 func TestTriageHistoryFailureIsRetryable(t *testing.T) {
 	s, f := workService(t)
-	s.setStore(func() Store { return brokenTriageHistory{newFleetMem()} })
+	s.setStore(func() Store { // a store whose decision history is unavailable
+		return &fleetOver{fleetMem: newFleetMem(), interactions: func(context.Context, string, string, int) ([]db.InteractionRecord, error) {
+			return nil, errors.New("history unavailable")
+		}}
+	})
 	f.setSessions("box", stopped("s1", "Post now?"))
 	triage(t, s, "s1")
 	if _, ok := s.workEntry([2]string{"box", "s1"}); ok || len(f.triageAsked) != 0 || len(s.workCards()) != 0 {

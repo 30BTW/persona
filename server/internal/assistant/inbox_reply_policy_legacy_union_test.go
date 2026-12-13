@@ -433,15 +433,14 @@ func TestInboxReplyPolicyDraftDoesNotReturnUnpersistedText(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 	legacyUnionSetClassification(it, "ordinary_coordination", ReplyRouteOwnerDraft)
 	replyPolicyOrdinaryDraftModel(t, h, "Draft whose publication write fails")
-	st := &replyPolicyDraftFailStore{inboxMemStore: h.st}
-	st.before = func() {
+	st := replyPolicyDraftFail(h.st, func() {
 		// Another device rejects the mirror while this write is outstanding. Its newer state prevents rollback, so
 		// the exact suggestion created by this request was never persisted even though the old mirror is gone.
 		h.Service.inbox.mu.Lock()
 		it.Suggestion = nil
 		it.Agent.State, it.Agent.Draft = AgentSkipped, ""
 		h.Service.inbox.mu.Unlock()
-	}
+	})
 	h.Service.setStore(func() Store { return st })
 	text, err := h.Service.draftReply(t.Context(), it.ID, "")
 	if err == nil || text != "" {

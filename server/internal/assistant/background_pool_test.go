@@ -135,31 +135,23 @@ func TestSourceSyncLoopUsesBackgroundPoolWhenForegroundSaturated(t *testing.T) {
 	})
 }
 
-type poolSuperviseStore struct {
-	*fleetMem
-	roles *pooltest.Roles
-}
-
-func (s poolSuperviseStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if err := s.roles.Record(ctx, "Setting:"+key); err != nil {
-		return false, err
-	}
-	return s.fleetMem.Setting(ctx, key, out)
-}
-
-func (s poolSuperviseStore) PutSetting(ctx context.Context, key string, v any) error {
-	if err := s.roles.Record(ctx, "PutSetting:"+key); err != nil {
-		return err
-	}
-	return s.fleetMem.PutSetting(ctx, key, v)
-}
-
 func TestSuperviseLoopUsesBackgroundPoolWhenForegroundSaturated(t *testing.T) {
-	st := &poolSuperviseStore{fleetMem: newFleetMem(), roles: pooltest.NewRoles()}
-	st.roles.AllowForeground()
+	m, roles := newFleetMem(), pooltest.NewRoles()
+	st := &fleetOver{fleetMem: m, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if err := roles.Record(ctx, "Setting:"+key); err != nil {
+			return false, err
+		}
+		return m.Setting(ctx, key, out)
+	}, putSetting: func(ctx context.Context, key string, v any) error {
+		if err := roles.Record(ctx, "PutSetting:"+key); err != nil {
+			return err
+		}
+		return m.PutSetting(ctx, key, v)
+	}}
+	roles.AllowForeground()
 	s := newServiceOn(t, newFakeHub(), st)
-	st.roles.HoldForeground()
+	roles.HoldForeground()
 	pooltest.StartLoop(t, s.superviseLoop)
-	waitFor(t, "supervision ledger write", func() bool { return st.roles.Saw("PutSetting:" + taskTurnsKey) })
-	st.roles.Require(t, db.PoolBackground, "Setting:"+taskTurnsKey, "PutSetting:"+taskTurnsKey)
+	waitFor(t, "supervision ledger write", func() bool { return roles.Saw("PutSetting:" + taskTurnsKey) })
+	roles.Require(t, db.PoolBackground, "Setting:"+taskTurnsKey, "PutSetting:"+taskTurnsKey)
 }

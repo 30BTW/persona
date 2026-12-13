@@ -12,69 +12,55 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// orphanPlanFleetMem backs fleetMem with an in-memory task_plans table so route
+// newOrphanPlanFleetMem backs fleetMem with an in-memory task_plans table so route
 // tests that persist plans run cleanly under both core-only and full builds.
-type orphanPlanFleetMem struct {
-	*fleetMem
-	pmu   sync.Mutex
-	plans map[string]db.TaskPlanRow
-}
-
-func newOrphanPlanFleetMem() *orphanPlanFleetMem {
-	return &orphanPlanFleetMem{fleetMem: newFleetMem(), plans: map[string]db.TaskPlanRow{}}
-}
-
-func (m *orphanPlanFleetMem) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
-	m.pmu.Lock()
-	defer m.pmu.Unlock()
-	m.plans[p.ID] = p
-	return nil
-}
-
-func (m *orphanPlanFleetMem) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
-	m.pmu.Lock()
-	defer m.pmu.Unlock()
-	p, ok := m.plans[id]
-	if !ok {
-		return nil, db.ErrTaskPlanNotFound
-	}
-	return &p, nil
-}
-
-func (m *orphanPlanFleetMem) TaskPlans(_ context.Context, conversation string) ([]db.TaskPlanRow, error) {
-	m.pmu.Lock()
-	defer m.pmu.Unlock()
-	var out []db.TaskPlanRow
-	for _, p := range m.plans {
-		if p.Conversation == conversation {
-			out = append(out, p)
+func newOrphanPlanFleetMem() *fleetOver {
+	var pmu sync.Mutex
+	plans := map[string]db.TaskPlanRow{}
+	return &fleetOver{fleetMem: newFleetMem(), createTaskPlan: func(_ context.Context, p db.TaskPlanRow) error {
+		pmu.Lock()
+		defer pmu.Unlock()
+		plans[p.ID] = p
+		return nil
+	}, taskPlan: func(_ context.Context, id string) (*db.TaskPlanRow, error) {
+		pmu.Lock()
+		defer pmu.Unlock()
+		p, ok := plans[id]
+		if !ok {
+			return nil, db.ErrTaskPlanNotFound
 		}
-	}
-	return out, nil
-}
-
-func (m *orphanPlanFleetMem) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
-	m.pmu.Lock()
-	defer m.pmu.Unlock()
-	var out []db.TaskPlanRow
-	for _, id := range ids {
-		if p, ok := m.plans[id]; ok {
-			out = append(out, p)
+		return &p, nil
+	}, taskPlans: func(_ context.Context, conversation string) ([]db.TaskPlanRow, error) {
+		pmu.Lock()
+		defer pmu.Unlock()
+		var out []db.TaskPlanRow
+		for _, p := range plans {
+			if p.Conversation == conversation {
+				out = append(out, p)
+			}
 		}
-	}
-	return out, nil
-}
-
-func (m *orphanPlanFleetMem) UpdateTaskPlan(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
-	m.pmu.Lock()
-	defer m.pmu.Unlock()
-	p, ok := m.plans[id]
-	if !ok || p.State != from {
-		return false, nil
-	}
-	p.State, p.Tasks, p.UpdatedAt = to, tasks, at
-	m.plans[id] = p
-	return true, nil
+		return out, nil
+	}, taskPlansByID: func(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
+		pmu.Lock()
+		defer pmu.Unlock()
+		var out []db.TaskPlanRow
+		for _, id := range ids {
+			if p, ok := plans[id]; ok {
+				out = append(out, p)
+			}
+		}
+		return out, nil
+	}, updateTaskPlan: func(_ context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
+		pmu.Lock()
+		defer pmu.Unlock()
+		p, ok := plans[id]
+		if !ok || p.State != from {
+			return false, nil
+		}
+		p.State, p.Tasks, p.UpdatedAt = to, tasks, at
+		plans[id] = p
+		return true, nil
+	}}
 }
 
 // cardpolicy covers the prefixes and owner cases; this checks the service wiring for a background Agent question.

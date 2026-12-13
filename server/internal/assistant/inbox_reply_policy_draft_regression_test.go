@@ -107,17 +107,15 @@ func TestInboxReplyPolicyDraftPolicyExitAfterDeviceChangeIsStaleLegacySchema(t *
 	}
 }
 
-type replyPolicyDraftAfterWriteStore struct {
-	*inboxMemStore
-	after func()
-}
-
-func (s *replyPolicyDraftAfterWriteStore) PutInboxItem(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
-	err := s.inboxMemStore.PutInboxItem(ctx, id, data, updated, done)
-	if err == nil && s.after != nil {
-		s.after()
-	}
-	return err
+// replyPolicyDraftAfterWrite is st whose row writes, once they succeed, run after.
+func replyPolicyDraftAfterWrite(st *inboxMemStore, after func()) *inboxOver {
+	return &inboxOver{inboxMemStore: st, putInboxItem: func(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
+		err := st.PutInboxItem(ctx, id, data, updated, done)
+		if err == nil && after != nil {
+			after()
+		}
+		return err
+	}}
 }
 
 func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistenceLegacySchema(t *testing.T) {
@@ -135,9 +133,8 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistenceLegacySchema(t *
 			it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
 			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 			h.in.model = fakeModel(t, "Synthetic draft whose state changes after its successful write")
-			st := &replyPolicyDraftAfterWriteStore{inboxMemStore: h.st}
 			afterCalls := 0
-			st.after = func() {
+			st := replyPolicyDraftAfterWrite(h.st, func() {
 				afterCalls++
 				h.Service.inbox.mu.Lock()
 				defer h.Service.inbox.mu.Unlock()
@@ -146,7 +143,7 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistenceLegacySchema(t *
 				if mirror == nil || mirroredLegacyReply(it) != mirror {
 					t.Errorf("%s mutation did not preserve the original mirror pointer", tc.name)
 				}
-			}
+			})
 			h.Service.setStore(func() Store { return st })
 			text, err := h.Service.draftReply(t.Context(), it.ID, "")
 			if afterCalls != 1 {
@@ -259,9 +256,8 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistence(t *testing.T) {
 			it.Context = "Synthetic coordination request before post-save mutation"
 			replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 			replyPolicyOrdinaryDraftModel(t, h, "Synthetic draft whose state changes after its successful write")
-			st := &replyPolicyDraftAfterWriteStore{inboxMemStore: h.st}
 			afterCalls := 0
-			st.after = func() {
+			st := replyPolicyDraftAfterWrite(h.st, func() {
 				afterCalls++
 				h.Service.inbox.mu.Lock()
 				defer h.Service.inbox.mu.Unlock()
@@ -270,7 +266,7 @@ func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistence(t *testing.T) {
 				if mirror == nil || mirroredLegacyReply(it) != mirror {
 					t.Errorf("%s mutation did not preserve the original mirror pointer", tc.name)
 				}
-			}
+			})
 			h.Service.setStore(func() Store { return st })
 			text, err := h.Service.draftReply(t.Context(), it.ID, "")
 			if afterCalls != 1 {

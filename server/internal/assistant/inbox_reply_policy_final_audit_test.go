@@ -212,19 +212,17 @@ func TestInboxReplyPolicyWorkbenchStaleRedraftRejectedLegacySchema(t *testing.T)
 	}
 }
 
-type replyPolicyDraftOneShotFailStore struct {
-	*inboxMemStore
-	before func()
-	fail   bool
-}
-
-func (s *replyPolicyDraftOneShotFailStore) PutInboxItem(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
-	if s.fail {
-		s.fail = false
-		s.before()
-		return errors.New("controlled one-shot on-demand draft write failure")
-	}
-	return s.inboxMemStore.PutInboxItem(ctx, id, data, updated, done)
+// replyPolicyDraftOneShotFail is st whose first row write runs before, then fails.
+func replyPolicyDraftOneShotFail(st *inboxMemStore, before func()) *inboxOver {
+	fail := true
+	return &inboxOver{inboxMemStore: st, putInboxItem: func(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
+		if fail {
+			fail = false
+			before()
+			return errors.New("controlled one-shot on-demand draft write failure")
+		}
+		return st.PutInboxItem(ctx, id, data, updated, done)
+	}}
 }
 
 func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecoveryLegacySchema(t *testing.T) {
@@ -242,12 +240,11 @@ func checkFailedDraftCannotSendAfterStoreRecovery(t *testing.T, v replyPolicySch
 		v.ordinary(h, it)
 		const generated = "Draft whose only publication write fails once"
 		v.draft(t, h, generated)
-		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
-		st.before = func() {
+		st := replyPolicyDraftOneShotFail(h.st, func() {
 			h.Service.inbox.mu.Lock()
 			h.Service.inbox.touched(it.ID)
 			h.Service.inbox.mu.Unlock()
-		}
+		})
 		h.Service.setStore(func() Store { return st })
 		text, err := h.Service.draftReply(t.Context(), it.ID, "")
 		if err == nil || text != "" {
@@ -312,12 +309,11 @@ func TestInboxReplyPolicyFailedDraftReplacementIsFreshAuthorizationLegacySchema(
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 	const generated = "Republished draft whose first publication failed"
 	h.in.model = fakeModel(t, generated)
-	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
-	st.before = func() {
+	st := replyPolicyDraftOneShotFail(h.st, func() {
 		h.Service.inbox.mu.Lock()
 		h.Service.inbox.touched(it.ID)
 		h.Service.inbox.mu.Unlock()
-	}
+	})
 	h.Service.setStore(func() Store { return st })
 	if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 		t.Fatalf("failed publication returned text: text=%q err=%v", text, err)
@@ -575,12 +571,11 @@ func TestInboxReplyPolicyFailedDraftReplacementIsFreshAuthorization(t *testing.T
 	replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 	const generated = "Republished draft whose first publication failed"
 	replyPolicyOrdinaryDraftModel(t, h, generated)
-	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
-	st.before = func() {
+	st := replyPolicyDraftOneShotFail(h.st, func() {
 		h.Service.inbox.mu.Lock()
 		h.Service.inbox.touched(it.ID)
 		h.Service.inbox.mu.Unlock()
-	}
+	})
 	h.Service.setStore(func() Store { return st })
 	if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {
 		t.Fatalf("failed publication returned text: text=%q err=%v", text, err)

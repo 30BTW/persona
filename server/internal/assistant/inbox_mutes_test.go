@@ -123,30 +123,25 @@ func TestMuteFromAnItem(t *testing.T) {
 	}
 }
 
-// muteFailStore fails PutSetting for the mutes key on demand, then recovers, so a mute change can be retried.
-type muteFailStore struct {
-	*inboxMemStore
-	putMutesFail bool
-}
-
-func (s *muteFailStore) PutSetting(ctx context.Context, key string, v any) error {
-	if s.putMutesFail && key == inboxMutesKey {
-		return errMuteStoreDown
-	}
-	return s.inboxMemStore.PutSetting(ctx, key, v)
-}
-
-func newMuteFailHub(t *testing.T) (*inboxHub, *muteFailStore) {
+// newMuteFailHub is an inbox whose store fails PutSetting for the mutes key while *putMutesFail is set, then recovers,
+// so a mute change can be retried.
+func newMuteFailHub(t *testing.T) (*inboxHub, *inboxOver, *bool) {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	in := newFakeInbox()
 	f.inbox = in
-	st := &muteFailStore{inboxMemStore: newInboxMemStore()}
+	mem, putMutesFail := newInboxMemStore(), new(bool)
+	st := &inboxOver{inboxMemStore: mem, putSetting: func(ctx context.Context, key string, v any) error {
+		if *putMutesFail && key == inboxMutesKey {
+			return errMuteStoreDown
+		}
+		return mem.PutSetting(ctx, key, v)
+	}}
 	h := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 	if err := h.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return &inboxHub{Service: h, f: f, in: in, st: st.inboxMemStore}, st
+	return &inboxHub{Service: h, f: f, in: in, st: mem}, st, putMutesFail
 }
 
 // keptMutes reads the mutes the store keeps (false: no mutes were ever written).
@@ -166,7 +161,7 @@ func keptMutes(t *testing.T, st Store) []InboxMute {
 // Muting while the settings store is down reports the failure and changes nothing: the mute is not in memory, the
 // items stay open and nothing is announced; retrying after recovery files them and keeps the mute.
 func TestMutePersistFailureKeepsMemory(t *testing.T) {
-	h, st := newMuteFailHub(t)
+	h, st, putMutesFail := newMuteFailHub(t)
 	ctx := context.Background()
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items["a"] = mailItem("a", "shop@example.com", "Shop")
@@ -174,7 +169,7 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 	h.Service.inbox.mu.Unlock()
 	mute := InboxMute{Source: "mail", Tag: connector.TagSender, Value: "shop@example.com", Name: "Shop"}
 
-	st.putMutesFail = true
+	*putMutesFail = true
 	if _, _, err := h.Service.addMute(ctx, mute); !errors.Is(err, errMuteStoreDown) {
 		t.Fatalf("addMute with the store down: %v", err)
 	}
@@ -193,7 +188,7 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 		t.Fatalf("the failed mute announced %d changes, want 0", pushes)
 	}
 
-	st.putMutesFail = false
+	*putMutesFail = false
 	m, settled, err := h.Service.addMute(ctx, mute)
 	if err != nil || settled != 1 {
 		t.Fatalf("retry: settled=%d err=%v", settled, err)
@@ -226,7 +221,7 @@ func TestMutePersistFailureKeepsMemory(t *testing.T) {
 // Unmuting while the settings store is down reports the failure and leaves the mute in memory and in the store;
 // retrying after recovery removes it from both.
 func TestUnmutePersistFailureRollsBack(t *testing.T) {
-	h, st := newMuteFailHub(t)
+	h, st, putMutesFail := newMuteFailHub(t)
 	ctx := context.Background()
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items["a"] = mailItem("a", "shop@example.com", "Shop")
@@ -236,7 +231,7 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st.putMutesFail = true
+	*putMutesFail = true
 	if err := h.Service.removeMutes(ctx, func(x InboxMute) bool { return x.ID == m.ID }); !errors.Is(err, errMuteStoreDown) {
 		t.Fatalf("removeMutes with the store down: %v", err)
 	}
@@ -250,7 +245,7 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 		t.Fatalf("the failed unmute changed the store: %+v", got)
 	}
 
-	st.putMutesFail = false
+	*putMutesFail = false
 	if err := h.Service.removeMutes(ctx, func(x InboxMute) bool { return x.ID == m.ID }); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
@@ -280,7 +275,7 @@ func TestUnmutePersistFailureRollsBack(t *testing.T) {
 // An already-kept mute and a removal that matches nothing need no write: both still work while the settings store
 // is down.
 func TestMuteChangesThatNeedNoWriteIgnoreStoreFailure(t *testing.T) {
-	h, st := newMuteFailHub(t)
+	h, _, putMutesFail := newMuteFailHub(t)
 	ctx := context.Background()
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items["a"] = mailItem("a", "shop@example.com", "Shop")
@@ -290,7 +285,7 @@ func TestMuteChangesThatNeedNoWriteIgnoreStoreFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st.putMutesFail = true
+	*putMutesFail = true
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items["e"] = mailItem("e", "shop@example.com", "Shop")
 	h.Service.inbox.mu.Unlock()
@@ -313,14 +308,14 @@ func TestMuteChangesThatNeedNoWriteIgnoreStoreFailure(t *testing.T) {
 // Replacing a source's muted repositories while the settings store is down fails atomically: nothing is kept and
 // nothing enters memory; the same request after recovery works.
 func TestInboxRepoMutesPersistFailure(t *testing.T) {
-	h, st := newMuteFailHub(t)
+	h, st, putMutesFail := newMuteFailHub(t)
 	ctx := context.Background()
 	h.Service.inbox.srcMu.Lock()
 	h.Service.inbox.names["github"] = "GitHub"
 	h.Service.inbox.srcMu.Unlock()
 	p := assistantwire.InboxRepoMutes{Source: "github", Set: true, Repos: []string{"example-org/repo-a"}}
 
-	st.putMutesFail = true
+	*putMutesFail = true
 	if _, err := h.Service.InboxRepoMutes(ctx, p); !errors.Is(err, errMuteStoreDown) {
 		t.Fatalf("repo mutes with the store down: %v", err)
 	}
@@ -331,7 +326,7 @@ func TestInboxRepoMutesPersistFailure(t *testing.T) {
 		t.Fatalf("the failed request kept %+v", got)
 	}
 
-	st.putMutesFail = false
+	*putMutesFail = false
 	repos, err := h.Service.InboxRepoMutes(ctx, p)
 	if err != nil || !slices.Equal(repos, []string{"example-org/repo-a"}) {
 		t.Fatalf("retry: %v %v", repos, err)

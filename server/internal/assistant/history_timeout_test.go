@@ -16,36 +16,29 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// stuckHistoryStore is a database whose interaction history never answers: every read and write waits for its
-// context.
-type stuckHistoryStore struct{ *fleetMem }
-
-func (stuckHistoryStore) InsertInteraction(ctx context.Context, _ proto.Interaction) error {
-	<-ctx.Done()
-	return ctx.Err()
+// stuckHistory is a database whose interaction history never answers: every read and write waits for its context.
+func stuckHistory() *fleetOver {
+	return &fleetOver{fleetMem: newFleetMem(), insertInteraction: func(ctx context.Context, _ proto.Interaction) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, finishInteraction: func(ctx context.Context, _, _ string, _ *proto.Resolution) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, interactionOutcome: func(ctx context.Context, _ string) (string, *proto.Resolution, error) {
+		<-ctx.Done()
+		return "", nil, ctx.Err()
+	}}
 }
 
-func (stuckHistoryStore) FinishInteraction(ctx context.Context, _, _ string, _ *proto.Resolution) error {
-	<-ctx.Done()
-	return ctx.Err()
-}
-
-func (stuckHistoryStore) InteractionOutcome(ctx context.Context, _ string) (string, *proto.Resolution, error) {
-	<-ctx.Done()
-	return "", nil, ctx.Err()
-}
-
-// stuckAlwaysStore is a database whose assistant_always table never answers.
-type stuckAlwaysStore struct{ *fleetMem }
-
-func (stuckAlwaysStore) AllowAlways(ctx context.Context, _, _ string, _ []string) error {
-	<-ctx.Done()
-	return ctx.Err()
-}
-
-func (stuckAlwaysStore) AlwaysAllowed(ctx context.Context, _ string, _ []string) (bool, error) {
-	<-ctx.Done()
-	return false, ctx.Err()
+// stuckAlways is a database whose assistant_always table never answers.
+func stuckAlways() *fleetOver {
+	return &fleetOver{fleetMem: newFleetMem(), allowAlways: func(ctx context.Context, _, _ string, _ []string) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, alwaysAllowed: func(ctx context.Context, _ string, _ []string) (bool, error) {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}}
 }
 
 func shortHistoryTimeout(t *testing.T, d time.Duration) {
@@ -101,7 +94,7 @@ func permission(id string) proto.Interaction {
 // A database that does not answer holds a new card and its answer back by historyTimeout at most, not until it does.
 func TestInteractionHistoryStuckDatabase(t *testing.T) {
 	shortHistoryTimeout(t, 100*time.Millisecond)
-	ft := newFleetTestOn(t, stuckHistoryStore{newFleetMem()})
+	ft := newFleetTestOn(t, stuckHistory())
 	s := ft.s
 
 	start := time.Now()
@@ -129,7 +122,7 @@ func TestInteractionHistoryStuckDatabase(t *testing.T) {
 // back by historyTimeout at most, and the hook still gets the answer.
 func TestKeepAlwaysStuckDatabase(t *testing.T) {
 	shortHistoryTimeout(t, 100*time.Millisecond)
-	ft := newFleetTestOn(t, stuckAlwaysStore{newFleetMem()})
+	ft := newFleetTestOn(t, stuckAlways())
 	s := ft.s
 
 	got := make(chan proto.Resolution, 1)
@@ -158,7 +151,7 @@ func TestKeepAlwaysStuckDatabase(t *testing.T) {
 // A resolve for a card that is over answers within historyTimeout, and at once when the request is gone.
 func TestWriteEndedStuckDatabase(t *testing.T) {
 	shortHistoryTimeout(t, 100*time.Millisecond)
-	s := newFleetTestOn(t, stuckHistoryStore{newFleetMem()}).s
+	s := newFleetTestOn(t, stuckHistory()).s
 
 	start := time.Now()
 	w := httptest.NewRecorder()

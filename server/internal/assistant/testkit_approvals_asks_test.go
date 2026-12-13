@@ -136,16 +136,15 @@ type detachedTestResult struct {
 	err error
 }
 
-type relayWriteFailStore struct {
-	*fleetMem
-	fail atomic.Bool
-}
-
-func (s *relayWriteFailStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == relayKey && s.fail.Load() {
-		return errors.New("synthetic relay queue write failure")
-	}
-	return s.fleetMem.PutSetting(ctx, key, value)
+// settingWriteFail is m whose writes of setting failKey fail (errors.New(msg)) while the flag is set.
+func settingWriteFail(m *fleetMem, failKey, msg string) (*fleetOver, *atomic.Bool) {
+	fail := new(atomic.Bool)
+	return &fleetOver{fleetMem: m, putSetting: func(ctx context.Context, key string, value any) error {
+		if key == failKey && fail.Load() {
+			return errors.New(msg)
+		}
+		return m.PutSetting(ctx, key, value)
+	}}, fail
 }
 
 // Detached transport fixtures exercise owner-only approval; internal command
@@ -954,41 +953,43 @@ func postOutboundSettingsCard(t *testing.T, s *Service, body string) proto.Inter
 
 var errQuestionWrite = errors.New("question storage unavailable")
 
-type questionFaultStore struct {
-	*fleetMem
+// questionFaults are the faults of the question stores (store): failed or skipped interaction writes, and an outcome
+// write held from entered until release.
+type questionFaults struct {
 	mu                                 sync.Mutex
 	failInsert, failFinish, skipFinish bool
 	entered, release                   chan struct{}
 	finishCount                        int
 }
 
-func (m *questionFaultStore) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
-	m.mu.Lock()
-	fail := m.failInsert
-	m.mu.Unlock()
-	if fail {
-		return errQuestionWrite
-	}
-	return m.fleetMem.InsertInteraction(ctx, ix)
-}
-
-func (m *questionFaultStore) FinishInteraction(ctx context.Context, id, status string, r *proto.Resolution) error {
-	m.mu.Lock()
-	fail, skip, entered, release := m.failFinish, m.skipFinish, m.entered, m.release
-	m.entered, m.release = nil, nil
-	m.finishCount++
-	m.mu.Unlock()
-	if entered != nil {
-		close(entered)
-		<-release
-	}
-	if fail {
-		return errQuestionWrite
-	}
-	if skip {
-		return nil
-	}
-	return m.fleetMem.FinishInteraction(ctx, id, status, r)
+// store is m with q's faults.
+func (q *questionFaults) store(m *fleetMem) *fleetOver {
+	return &fleetOver{fleetMem: m, insertInteraction: func(ctx context.Context, ix proto.Interaction) error {
+		q.mu.Lock()
+		fail := q.failInsert
+		q.mu.Unlock()
+		if fail {
+			return errQuestionWrite
+		}
+		return m.InsertInteraction(ctx, ix)
+	}, finishInteraction: func(ctx context.Context, id, status string, r *proto.Resolution) error {
+		q.mu.Lock()
+		fail, skip, entered, release := q.failFinish, q.skipFinish, q.entered, q.release
+		q.entered, q.release = nil, nil
+		q.finishCount++
+		q.mu.Unlock()
+		if entered != nil {
+			close(entered)
+			<-release
+		}
+		if fail {
+			return errQuestionWrite
+		}
+		if skip {
+			return nil
+		}
+		return m.FinishInteraction(ctx, id, status, r)
+	}}
 }
 
 func requestTestPiece(t *testing.T, service *Service, root Todo, title string, after ...string) Todo {

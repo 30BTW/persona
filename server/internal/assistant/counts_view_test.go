@@ -430,34 +430,27 @@ func TestCountsViewFollowsTheToDoList(t *testing.T) {
 	last(3) // the read since changed nothing
 }
 
-// todosSlowStore holds the first read of the decision reviews' dismissals, which every whole-list read loads, until
-// release is closed: a store slow enough that a recount's read is still running when the next rounds come.
-type todosSlowStore struct {
-	*fleetMem
-	once    sync.Once
-	entered chan struct{}
-	release chan struct{}
-}
-
-func (s *todosSlowStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == taskReviewDismissalsKey {
-		s.once.Do(func() { close(s.entered) })
-		select {
-		case <-s.release:
-		case <-ctx.Done():
-			return false, ctx.Err()
-		}
-	}
-	return s.fleetMem.Setting(ctx, key, out)
-}
-
 // The manager reads its to-do list one read at a time. While a recount's read waits on a slow store, the rounds that
 // still have no count and a {"type":"todos"} that goes out start no second read; once it ends, the push has the
 // manager read the list once more, and that read, with nothing pushed since, arms nothing.
 func TestCountsViewRecountsOneReadAtATime(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
-	slow := &todosSlowStore{fleetMem: ft.st, entered: make(chan struct{}), release: make(chan struct{})}
+	// The slow store holds the reads of the decision reviews' dismissals, which every whole-list read loads, until
+	// release is closed (entered closes at the first): a recount's read is still running when the next rounds come.
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	slow := &fleetOver{fleetMem: ft.st, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == taskReviewDismissalsKey {
+			once.Do(func() { close(entered) })
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return false, ctx.Err()
+			}
+		}
+		return ft.st.Setting(ctx, key, out)
+	}}
 	s.setStore(func() Store { return slow })
 	clock := &todosClock{until: map[string][]func(){}}
 	s.tpush.SetAfter(clock.on("push"))
@@ -473,7 +466,7 @@ func TestCountsViewRecountsOneReadAtATime(t *testing.T) {
 		clock.run("recount")
 	}()
 	select {
-	case <-slow.entered:
+	case <-entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the recount did not read the list")
 	}
@@ -487,7 +480,7 @@ func TestCountsViewRecountsOneReadAtATime(t *testing.T) {
 	if n := clock.waiting("recount"); n != 0 {
 		t.Fatalf("%d recounts were armed while the first read was still running, want none", n)
 	}
-	close(slow.release)
+	close(release)
 	select {
 	case <-read:
 	case <-time.After(10 * time.Second):

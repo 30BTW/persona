@@ -165,12 +165,11 @@ func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v repl
 		h.in.mu.Unlock()
 		v.ordinary(h, it)
 		v.draft(t, h, generated)
-		st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
-		st.before = func() {
+		st := replyPolicyDraftOneShotFail(h.st, func() {
 			h.Service.inbox.mu.Lock()
 			h.Service.inbox.touched(it.ID)
 			h.Service.inbox.mu.Unlock()
-		}
+		})
 		h.Service.setStore(func() Store { return st })
 		return h, c, it
 	}
@@ -223,7 +222,7 @@ func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v repl
 				t.Errorf("persisting the intermediate row failed: %v", err)
 			}
 			h.Service.setStore(func() Store {
-				return &replyPolicyDraftFailStore{inboxMemStore: h.st, before: func() {}}
+				return replyPolicyDraftFail(h.st, func() {})
 			})
 		}
 		if text, err := h.Service.draftReply(t.Context(), it.ID, ""); err == nil || text != "" {

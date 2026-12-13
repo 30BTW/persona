@@ -191,28 +191,23 @@ func TestInboxReplyApprovalSkipsResolvedAndUnrelatedDrafts(t *testing.T) {
 
 // Block one row write after saveInbox has snapshotted it. A newer mutation can
 // arrive under inbox.mu while that write is in flight, before its failed undo.
-type approvalBlockedStore struct {
-	*inboxMemStore
-	calls   atomic.Int32
-	blockAt int32
-	entered chan struct{}
-	release chan struct{}
+type approvalBlockedWrite struct {
+	mem              *inboxMemStore // the store's rows
+	entered, release chan struct{}
 }
 
-func (st *approvalBlockedStore) PutInboxItem(ctx context.Context, id string, raw []byte, at time.Time, done *time.Time) error {
-	if st.calls.Add(1) == st.blockAt {
-		close(st.entered)
-		<-st.release
-		return errors.New("synthetic reminder row failure")
-	}
-	return st.inboxMemStore.PutInboxItem(ctx, id, raw, at, done)
-}
-
-func approvalBlockedFixture(t *testing.T, blockAt int32) (*Service, *fakeHub, *InboxItem, *approvalBlockedStore, time.Time) {
+func approvalBlockedFixture(t *testing.T, blockAt int32) (*Service, *fakeHub, *InboxItem, *approvalBlockedWrite, time.Time) {
 	t.Helper()
-	st := &approvalBlockedStore{inboxMemStore: newInboxMemStore(), blockAt: blockAt,
-		entered: make(chan struct{}), release: make(chan struct{})}
-	s, f := newQuietServiceOn(t, st)
+	st := &approvalBlockedWrite{mem: newInboxMemStore(), entered: make(chan struct{}), release: make(chan struct{})}
+	var calls atomic.Int32
+	s, f := newQuietServiceOn(t, &inboxOver{inboxMemStore: st.mem, putInboxItem: func(ctx context.Context, id string, raw []byte, at time.Time, done *time.Time) error {
+		if calls.Add(1) == blockAt {
+			close(st.entered)
+			<-st.release
+			return errors.New("synthetic reminder row failure")
+		}
+		return st.mem.PutInboxItem(ctx, id, raw, at, done)
+	}})
 	holdDigest(s)
 	if err := s.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
@@ -229,7 +224,7 @@ func approvalBlockedFixture(t *testing.T, blockAt int32) (*Service, *fakeHub, *I
 	return s, f, it, st, now
 }
 
-func approvalAwaitWrite(t *testing.T, st *approvalBlockedStore) {
+func approvalAwaitWrite(t *testing.T, st *approvalBlockedWrite) {
 	t.Helper()
 	select {
 	case <-st.entered:

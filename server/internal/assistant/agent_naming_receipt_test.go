@@ -26,60 +26,54 @@ import (
 const receiptArgs = `{"machine":"mac","session_id":"target-agent","since":"2026-11-14T08:35:48.209Z","before":"2026-11-14T08:44:17.085Z"}`
 const originalAutonameArgs = `{"machine":"mac","session_id":"target-agent"}`
 
+// receiptStore is the receipt tests' fleet store (store): it counts the card pages read (cards) and every write
+// (writes), and page, when set, answers the card pages instead.
 type receiptStore struct {
-	*fleetMem
+	store  *fleetOver
 	cards  int
 	writes *atomic.Int32
 	page   func(db.InteractionQuery) (db.InteractionPage, error)
 }
 
-func (s *receiptStore) InteractionsPage(ctx context.Context, q db.InteractionQuery) (db.InteractionPage, error) {
-	s.cards++
-	if s.page != nil {
-		return s.page(q)
-	}
-	return s.fleetMem.InteractionsPage(ctx, q)
-}
-
-func (s *receiptStore) Setting(ctx context.Context, key string, value any) (bool, error) {
-	return s.fleetMem.memStore.Setting(ctx, key, value)
-}
-
-func (s *receiptStore) PutSetting(ctx context.Context, key string, value any) error {
-	s.writes.Add(1)
-	return s.fleetMem.PutSetting(ctx, key, value)
-}
-
-func (s *receiptStore) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
-	s.writes.Add(1)
-	return s.fleetMem.InsertInteraction(ctx, ix)
-}
-
-func (s *receiptStore) FinishInteraction(ctx context.Context, id, status string, r *proto.Resolution) error {
-	s.writes.Add(1)
-	if err := s.fleetMem.FinishInteraction(ctx, id, status, r); err != nil {
-		return err
-	}
-	at := time.Now().UTC()
-	s.fmu.Lock()
-	defer s.fmu.Unlock()
-	for i := range s.recs {
-		if s.recs[i].Interaction.ID == id {
-			s.recs[i].Resolution = r
-			s.recs[i].ResolvedAt = &at
+func newReceiptStore(writes *atomic.Int32) *receiptStore {
+	m, s := newFleetMem(), &receiptStore{writes: writes}
+	s.store = &fleetOver{fleetMem: m, interactionsPage: func(ctx context.Context, q db.InteractionQuery) (db.InteractionPage, error) {
+		s.cards++
+		if s.page != nil {
+			return s.page(q)
 		}
-	}
-	return nil
-}
-
-func (s *receiptStore) AllowAlways(ctx context.Context, session, tool string, keys []string) error {
-	s.writes.Add(1)
-	return s.fleetMem.AllowAlways(ctx, session, tool, keys)
-}
-
-func (s *receiptStore) MarkSeen(ctx context.Context, machine, session string, at time.Time) error {
-	s.writes.Add(1)
-	return s.fleetMem.MarkSeen(ctx, machine, session, at)
+		return m.InteractionsPage(ctx, q)
+	}, setting: func(ctx context.Context, key string, value any) (bool, error) {
+		return m.memStore.Setting(ctx, key, value)
+	}, putSetting: func(ctx context.Context, key string, value any) error {
+		s.writes.Add(1)
+		return m.PutSetting(ctx, key, value)
+	}, insertInteraction: func(ctx context.Context, ix proto.Interaction) error {
+		s.writes.Add(1)
+		return m.InsertInteraction(ctx, ix)
+	}, finishInteraction: func(ctx context.Context, id, status string, r *proto.Resolution) error {
+		s.writes.Add(1)
+		if err := m.FinishInteraction(ctx, id, status, r); err != nil {
+			return err
+		}
+		at := time.Now().UTC()
+		m.fmu.Lock()
+		defer m.fmu.Unlock()
+		for i := range m.recs {
+			if m.recs[i].Interaction.ID == id {
+				m.recs[i].Resolution = r
+				m.recs[i].ResolvedAt = &at
+			}
+		}
+		return nil
+	}, allowAlways: func(ctx context.Context, session, tool string, keys []string) error {
+		s.writes.Add(1)
+		return m.AllowAlways(ctx, session, tool, keys)
+	}, markSeen: func(ctx context.Context, machine, session string, at time.Time) error {
+		s.writes.Add(1)
+		return m.MarkSeen(ctx, machine, session, at)
+	}}
+	return s
 }
 
 func newReceiptFleetTest(t *testing.T, st *receiptStore) *fleetTest {
@@ -87,8 +81,8 @@ func newReceiptFleetTest(t *testing.T, st *receiptStore) *fleetTest {
 	f := newFakeHub()
 	d := newFleetDevs()
 	d.add("mac", "Mac")
-	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
-	return &fleetTest{t: t, s: s, d: d, f: f, st: st.fleetMem}
+	s := New(Options{Hub: f, Store: func() Store { return st.store }, Logf: testLogf(t), Devices: d})
+	return &fleetTest{t: t, s: s, d: d, f: f, st: st.store.fleetMem}
 }
 
 func receiptFixture(t *testing.T) (*fleetTest, *receiptStore, *atomic.Int32, *atomic.Int32) {
@@ -99,7 +93,7 @@ func receiptFixture(t *testing.T) (*fleetTest, *receiptStore, *atomic.Int32, *at
 		namingReply(w, "must not be called")
 	}))
 	t.Cleanup(model.Close)
-	st := &receiptStore{fleetMem: newFleetMem(), writes: writes}
+	st := newReceiptStore(writes)
 	ft := newReceiptFleetTest(t, st)
 	ft.d.add("personal", "Personal")
 	ft.f.hello.Assistant.MachineID = "personal"
@@ -168,10 +162,10 @@ func TestAgentAutonameReceiptReadsOnlyThisCallersCardAndSnapshot(t *testing.T) {
 	allow := true
 	card := receiptRecord("personal", "assistant-conversation", "ix_original", "resolved",
 		time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC), &allow, originalAutonameArgs)
-	if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
+	if err := st.store.InsertInteraction(t.Context(), card.Interaction); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.FinishInteraction(t.Context(), card.Interaction.ID, card.Status, card.Resolution); err != nil {
+	if err := st.store.FinishInteraction(t.Context(), card.Interaction.ID, card.Status, card.Resolution); err != nil {
 		t.Fatal(err)
 	}
 	// Other callers, tools and kinds are not this call's confirmation, even with the same target JSON.
@@ -179,7 +173,7 @@ func TestAgentAutonameReceiptReadsOnlyThisCallersCardAndSnapshot(t *testing.T) {
 		receiptRecord("personal", "other-assistant", "ix_other_caller", "resolved", card.Interaction.CreatedAt, &allow, originalAutonameArgs),
 		receiptRecord("mac", "assistant-conversation", "ix_other_machine", "resolved", card.Interaction.CreatedAt, &allow, originalAutonameArgs),
 	} {
-		if err := st.InsertInteraction(t.Context(), rec.Interaction); err != nil {
+		if err := st.store.InsertInteraction(t.Context(), rec.Interaction); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +204,7 @@ func TestAgentAutonameReceiptReadsOnlyThisCallersCardAndSnapshot(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("read invoked the naming model")
 	}
-	if len(st.recs) != 3 {
+	if len(st.store.recs) != 3 {
 		t.Fatal("read changed the existing history")
 	}
 }
@@ -227,10 +221,10 @@ func TestAgentAutonameReceiptKeepsUnknownAndAmbiguous(t *testing.T) {
 			for i, status := range []string{"cancelled", "resolved"} {
 				card := receiptRecord("personal", "assistant-conversation", fmt.Sprintf("ix_%d", i), status,
 					time.Date(2026, 11, 14, 8, 35, 48, 209000000+i, time.UTC), nil, originalAutonameArgs)
-				if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
+				if err := st.store.InsertInteraction(t.Context(), card.Interaction); err != nil {
 					t.Fatal(err)
 				}
-				if err := st.FinishInteraction(t.Context(), card.Interaction.ID, card.Status, card.Resolution); err != nil {
+				if err := st.store.FinishInteraction(t.Context(), card.Interaction.ID, card.Status, card.Resolution); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -261,7 +255,7 @@ func TestAgentAutonameReceiptKeepsUnknownAndAmbiguous(t *testing.T) {
 			at := time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC)
 			for i := 0; i < agentnaming.ReceiptPage*2; i++ {
 				card := receiptRecord("personal", "assistant-conversation", fmt.Sprintf("ix_%03d", i), "cancelled", at, nil, originalAutonameArgs)
-				if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
+				if err := st.store.InsertInteraction(t.Context(), card.Interaction); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -305,7 +299,7 @@ func TestAgentAutonameReceiptSameTimestampAcrossPagesIsAmbiguous(t *testing.T) {
 	at := time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC)
 	for _, id := range []string{"ix_a", "ix_b"} {
 		card := receiptRecord("personal", "assistant-conversation", id, "cancelled", at, nil, originalAutonameArgs)
-		if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
+		if err := st.store.InsertInteraction(t.Context(), card.Interaction); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -336,7 +330,7 @@ func TestAgentAutonameReceiptSameTimestampPageCapIsNotComplete(t *testing.T) {
 	at := time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC)
 	for i := 0; i < agentnaming.ReceiptPage*2; i++ {
 		card := receiptRecord("personal", "assistant-conversation", fmt.Sprintf("ix_%03d", i), "cancelled", at, nil, originalAutonameArgs)
-		if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
+		if err := st.store.InsertInteraction(t.Context(), card.Interaction); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -360,17 +354,17 @@ func TestAgentAutonameReceiptWindowBoundsAtStoreAndLaterCardsCannotCrowdIt(t *te
 	ft, st, calls, writes := receiptFixture(t)
 	at := time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC)
 	card := receiptRecord("personal", "assistant-conversation", "ix_original", "resolved", at, nil, originalAutonameArgs)
-	if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
+	if err := st.store.InsertInteraction(t.Context(), card.Interaction); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 120; i++ {
 		later := receiptRecord("personal", "assistant-conversation", fmt.Sprintf("ix_later_%03d", i), "cancelled", at.Add(time.Hour+time.Duration(i)*time.Second), nil, originalAutonameArgs)
-		if err := st.InsertInteraction(t.Context(), later.Interaction); err != nil {
+		if err := st.store.InsertInteraction(t.Context(), later.Interaction); err != nil {
 			t.Fatal(err)
 		}
 	}
 	upper := receiptRecord("personal", "assistant-conversation", "ix_upper", "cancelled", time.Date(2026, 11, 14, 8, 44, 17, 85000000, time.UTC), nil, originalAutonameArgs)
-	if err := st.InsertInteraction(t.Context(), upper.Interaction); err != nil {
+	if err := st.store.InsertInteraction(t.Context(), upper.Interaction); err != nil {
 		t.Fatal(err)
 	}
 	res, out := receiptCall(t, ft.s, "personal", "assistant-conversation", receiptArgs)
@@ -389,7 +383,7 @@ func TestAgentAutonameReceiptWindowBoundsAtStoreAndLaterCardsCannotCrowdIt(t *te
 func TestAgentAutonameReceiptFindsARealTwoFieldAutonameCard(t *testing.T) {
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { namingReply(w, "must not run") }))
 	t.Cleanup(model.Close)
-	st := &receiptStore{fleetMem: newFleetMem(), writes: &atomic.Int32{}}
+	st := newReceiptStore(&atomic.Int32{})
 	ft := newReceiptFleetTest(t, st)
 	ft.d.add("personal", "Personal")
 	ft.f.hello.Assistant.MachineID = "personal"
@@ -441,7 +435,7 @@ func TestAgentAutonameReceiptFindsARealTwoFieldAutonameCard(t *testing.T) {
 	// Read the persisted history, not the in-memory pending status. A refusal never starts a model call.
 	var history db.InteractionRecord
 	for deadline := time.Now().Add(5 * time.Second); ; {
-		page, err := st.InteractionsPage(t.Context(), db.InteractionQuery{Machine: "personal", Session: "assistant-conversation", Limit: 10})
+		page, err := st.store.InteractionsPage(t.Context(), db.InteractionQuery{Machine: "personal", Session: "assistant-conversation", Limit: 10})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -525,15 +519,15 @@ func TestAgentAutonameReceiptCallerAndExtensionIsolation(t *testing.T) {
 				allow := true
 				card := receiptRecord("personal", "assistant-conversation", "ix_original", "resolved",
 					time.Date(2026, 11, 14, 8, 35, 48, 209000000, time.UTC), &allow, originalAutonameArgs)
-				if err := st.InsertInteraction(t.Context(), card.Interaction); err != nil {
+				if err := st.store.InsertInteraction(t.Context(), card.Interaction); err != nil {
 					t.Fatal(err)
 				}
-				if err := st.FinishInteraction(t.Context(), card.Interaction.ID, card.Status, card.Resolution); err != nil {
+				if err := st.store.FinishInteraction(t.Context(), card.Interaction.ID, card.Status, card.Resolution); err != nil {
 					t.Fatal(err)
 				}
 				writes.Store(0)
 			}
-			cardCount := len(st.recs)
+			cardCount := len(st.store.recs)
 			res := receiptRequestWithGuest(t, ft.s, tc.machine, tc.self, tc.assistant, tc.guestHint, receiptArgs)
 			if tc.name == "other assistant conversation" {
 				if res.IsError {
@@ -546,8 +540,8 @@ func TestAgentAutonameReceiptCallerAndExtensionIsolation(t *testing.T) {
 			} else if !res.IsError {
 				t.Fatalf("caller was authorized: %+v", res)
 			}
-			if len(st.recs) != cardCount {
-				t.Fatalf("a read created or resolved a card: before=%d after=%d", cardCount, len(st.recs))
+			if len(st.store.recs) != cardCount {
+				t.Fatalf("a read created or resolved a card: before=%d after=%d", cardCount, len(st.store.recs))
 			}
 			receiptAssertNoEffects(t, ft, st, calls, writes)
 		})

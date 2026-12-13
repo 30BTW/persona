@@ -380,36 +380,29 @@ func TestInboxActiveHistoricalBindingSettlesOnlyItsAliases(t *testing.T) {
 	}
 }
 
-type recoveryReservationGateStore struct {
-	*inboxMemStore
-	once, releaseOnce sync.Once
-	entered, release  chan struct{}
-	fail              bool
-}
-
-func (s *recoveryReservationGateStore) PutInboxItem(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
-	first := false
-	s.once.Do(func() {
-		first = true
-		close(s.entered)
-		select {
-		case <-s.release:
-		case <-ctx.Done():
-		}
-	})
-	if first && s.fail {
-		return errors.New("controlled reservation failure")
-	}
-	return s.inboxMemStore.PutInboxItem(ctx, id, data, updated, done)
-}
-
 func TestInboxHistoricalAliasSettlesWhenReservationCannotSend(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			c := &recoveryReplier{}
 			h, it := recoverySuggestion(t, false, c)
-			st := &recoveryReservationGateStore{inboxMemStore: h.st, entered: make(chan struct{}), release: make(chan struct{}), fail: fail}
-			release := func() { st.releaseOnce.Do(func() { close(st.release) }) }
+			var once, releaseOnce sync.Once
+			entered, gate := make(chan struct{}), make(chan struct{})
+			st := &inboxOver{inboxMemStore: h.st, putInboxItem: func(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
+				first := false
+				once.Do(func() {
+					first = true
+					close(entered)
+					select {
+					case <-gate:
+					case <-ctx.Done():
+					}
+				})
+				if first && fail {
+					return errors.New("controlled reservation failure")
+				}
+				return h.st.PutInboxItem(ctx, id, data, updated, done)
+			}}
+			release := func() { releaseOnce.Do(func() { close(gate) }) }
 			t.Cleanup(release)
 			h.Service.setStore(func() Store { return st })
 			confirmed := make(chan int, 1)
@@ -418,7 +411,7 @@ func TestInboxHistoricalAliasSettlesWhenReservationCannotSend(t *testing.T) {
 				confirmed <- code
 			}()
 			select {
-			case <-st.entered:
+			case <-entered:
 			case <-time.After(3 * time.Second):
 				t.Fatal("reservation did not enter the controlled store")
 			}
@@ -816,21 +809,19 @@ func TestInboxReplyReservationMustBeSavedBeforeSending(t *testing.T) {
 	}
 }
 
-type recoveryBeforeWriteStore struct {
-	*inboxMemStore
-	once   sync.Once
-	before func()
-}
-
-func (s *recoveryBeforeWriteStore) PutInboxItem(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
-	s.once.Do(s.before)
-	return s.inboxMemStore.PutInboxItem(ctx, id, data, updated, done)
+// recoveryBeforeWrite is st whose first row write runs before first.
+func recoveryBeforeWrite(st *inboxMemStore, before func()) *inboxOver {
+	var once sync.Once
+	return &inboxOver{inboxMemStore: st, putInboxItem: func(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
+		once.Do(before)
+		return st.PutInboxItem(ctx, id, data, updated, done)
+	}}
 }
 
 func TestInboxReplyReservationRejectsReplacedItem(t *testing.T) {
 	c := &recoveryReplier{}
 	h, it := recoverySuggestion(t, false, c)
-	st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+	st := recoveryBeforeWrite(h.st, func() {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
 		raw, _ := json.Marshal(it)
@@ -840,7 +831,7 @@ func TestInboxReplyReservationRejectsReplacedItem(t *testing.T) {
 		replacement.Suggestion.Text = "Replacement"
 		replacement.SuggestSeq = 2
 		h.Service.inbox.items[it.ID] = &replacement
-	}}
+	})
 	h.Service.setStore(func() Store { return st })
 	code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm","client_id":"`+recoveryFirstID+`"}`)
 	if code != 409 || out["code"] != "suggestion_stale" || len(c.calls()) != 0 || out["item"].(map[string]any)["suggestion"].(map[string]any)["text"] != "Replacement" {

@@ -164,29 +164,16 @@ func TestToolVisibilityPolicyRequiresFullCredentialsAndValidTargets(t *testing.T
 	}
 }
 
-type toolVisibilityTestStore struct {
-	*fleetMem
-	failRead atomic.Bool
-	onPut    func()
-}
-
-func (s *toolVisibilityTestStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == toolVisibilityKey && s.failRead.Load() {
-		return false, errors.New("settings unavailable")
-	}
-	return s.fleetMem.Setting(ctx, key, out)
-}
-
-func (s *toolVisibilityTestStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == toolVisibilityKey && s.onPut != nil {
-		s.onPut()
-	}
-	return s.fleetMem.PutSetting(ctx, key, value)
-}
-
 func TestToolVisibilityColdStartFailsClosedAndRecovers(t *testing.T) {
-	st := &toolVisibilityTestStore{fleetMem: newFleetMem()}
-	st.failRead.Store(true)
+	m := newFleetMem()
+	var failRead atomic.Bool // the store's visibility reads fail while it is set
+	st := &fleetOver{fleetMem: m, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == toolVisibilityKey && failRead.Load() {
+			return false, errors.New("settings unavailable")
+		}
+		return m.Setting(ctx, key, out)
+	}}
+	failRead.Store(true)
 	ft := newFleetTestOn(t, st)
 	s, ctx := ft.s, t.Context()
 	const query = `{"session_id":"ordinary-chat","with_visibility":true}`
@@ -205,12 +192,12 @@ func TestToolVisibilityColdStartFailsClosedAndRecovers(t *testing.T) {
 	if res := s.Tool(ctx, ToolCall{MachineID: "mac", SessionID: "ordinary-chat", Name: "resource_status"}); !res.IsError {
 		t.Fatal("a direct tool call survived a cold settings failure")
 	}
-	st.failRead.Store(false)
+	failRead.Store(false)
 	if res := visibilityDiscovery(t, s, ctx, query); len(res.Tools) == 0 || res.ToolVisibility.Mode != assistantwire.ToolVisibilityOpen {
 		t.Fatalf("settings recovery returned %+v", res)
 	}
 	putVisibility(t, s, `{"tool_visibility":{"roles":{"ordinary":{"denylist":["resource_status"]}}}}`, http.StatusOK)
-	st.failRead.Store(true)
+	failRead.Store(true)
 	s.refreshToolVisibility(ctx, func() bool { return true }, func() {})
 	if res := visibilityDiscovery(t, s, ctx, query); toolListed(res.Tools, "resource_status") || res.ToolVisibility.Mode != assistantwire.ToolVisibilityCheck {
 		t.Fatalf("failed refresh discarded the last good policy: %+v", res)
@@ -220,7 +207,14 @@ func TestToolVisibilityColdStartFailsClosedAndRecovers(t *testing.T) {
 func TestToolVisibilityInvalidatesBeforeSavingAndRejectsFailedFanout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	st := &toolVisibilityTestStore{fleetMem: newFleetMem()}
+	m := newFleetMem()
+	var onPut func() // runs before each of the store's visibility writes
+	st := &fleetOver{fleetMem: m, putSetting: func(ctx context.Context, key string, value any) error {
+		if key == toolVisibilityKey && onPut != nil {
+			onPut()
+		}
+		return m.PutSetting(ctx, key, value)
+	}}
 	ft := newFleetTestOn(t, st)
 	first := ft.d.machines["mac"]
 	first.away = true
@@ -256,7 +250,7 @@ func TestToolVisibilityInvalidatesBeforeSavingAndRejectsFailedFanout(t *testing.
 			return struct{}{}, nil
 		}
 	}
-	st.onPut = func() {
+	onPut = func() {
 		if active.Load() != 0 || finished.Load() != total {
 			t.Error("stored a policy before all connected nodes had replied")
 		}

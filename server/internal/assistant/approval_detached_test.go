@@ -22,107 +22,63 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type grantWriteFailStore struct {
-	*fleetMem
-	fail atomic.Bool
-}
-
-func (s *grantWriteFailStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == detachedGrantSetting && s.fail.Load() {
-		return errors.New("synthetic grant revocation write failure")
+// recoveryFail is m as the next manager reads it, whose outcome writes of interaction failID (setFailID) fail.
+func recoveryFail(m *fleetMem, failID string) (st *restoreOver, setFailID func(id string)) {
+	var mu sync.Mutex
+	shouldFail := func(id string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return id == failID
 	}
-	return s.fleetMem.PutSetting(ctx, key, value)
-}
-
-type recoveryFailStore struct {
-	*restoreMem
-	mu     sync.Mutex
-	failID string
-}
-
-func (s *recoveryFailStore) setFailID(id string) {
-	s.mu.Lock()
-	s.failID = id
-	s.mu.Unlock()
-}
-
-func (s *recoveryFailStore) shouldFail(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return id == s.failID
-}
-
-func (s *recoveryFailStore) FinishInteraction(ctx context.Context, id, status string, r *proto.Resolution) error {
-	if s.shouldFail(id) {
-		return errors.New("synthetic recovered interaction write failure")
+	r := &restoreMem{fleetMem: m}
+	return &restoreOver{restoreMem: r, finishInteraction: func(ctx context.Context, id, status string, res *proto.Resolution) error {
+		if shouldFail(id) {
+			return errors.New("synthetic recovered interaction write failure")
+		}
+		return r.FinishInteraction(ctx, id, status, res)
+	}, finishOccurrence: func(ctx context.Context, ix proto.Interaction, status string, res *proto.Resolution) (bool, bool, error) {
+		if shouldFail(ix.ID) {
+			return false, false, errors.New("synthetic recovered interaction write failure")
+		}
+		return r.FinishInteractionOccurrence(ctx, ix, status, res)
+	}}, func(id string) {
+		mu.Lock()
+		failID = id
+		mu.Unlock()
 	}
-	return s.restoreMem.FinishInteraction(ctx, id, status, r)
 }
 
-func (s *recoveryFailStore) FinishInteractionOccurrence(ctx context.Context, ix proto.Interaction, status string, r *proto.Resolution) (bool, bool, error) {
-	if s.shouldFail(ix.ID) {
-		return false, false, errors.New("synthetic recovered interaction write failure")
-	}
-	return s.restoreMem.FinishInteractionOccurrence(ctx, ix, status, r)
+// journalReadFail is m as the next manager reads it, whose approval journal reads fail while the flag is set.
+func journalReadFail(m *fleetMem) (*restoreOver, *atomic.Bool) {
+	fail, r := new(atomic.Bool), &restoreMem{fleetMem: m}
+	return &restoreOver{restoreMem: r, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == approvalJournalKey && fail.Load() {
+			return false, errors.New("synthetic approval journal read failure")
+		}
+		return r.Setting(ctx, key, out)
+	}}, fail
 }
 
-type journalReadFailStore struct {
-	*restoreMem
-	fail atomic.Bool
+// restoreReadFail is m as the next manager reads it, whose reads of interaction id fail while the flag is set.
+func restoreReadFail(m *fleetMem, id string) (*restoreOver, *atomic.Bool) {
+	fail, r := new(atomic.Bool), &restoreMem{fleetMem: m}
+	return &restoreOver{restoreMem: r, interactionRecord: func(ctx context.Context, read string) (*db.InteractionRecord, error) {
+		if read == id && fail.Load() {
+			return nil, errors.New("synthetic restored interaction read failure")
+		}
+		return r.InteractionRecord(ctx, read)
+	}}, fail
 }
 
-func (s *journalReadFailStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == approvalJournalKey && s.fail.Load() {
-		return false, errors.New("synthetic approval journal read failure")
-	}
-	return s.restoreMem.Setting(ctx, key, out)
-}
-
-type restoreReadFailStore struct {
-	*restoreMem
-	id   string
-	fail atomic.Bool
-}
-
-func (s *restoreReadFailStore) InteractionRecord(ctx context.Context, id string) (*db.InteractionRecord, error) {
-	if id == s.id && s.fail.Load() {
-		return nil, errors.New("synthetic restored interaction read failure")
-	}
-	return s.restoreMem.InteractionRecord(ctx, id)
-}
-
-type expireReadFailStore struct {
-	*restoreMem
-	fail atomic.Bool
-}
-
-func (s *expireReadFailStore) ExpireStaleInteractions(ctx context.Context) ([]proto.Interaction, []proto.Interaction, error) {
-	if s.fail.Load() {
-		return nil, nil, errors.New("synthetic startup expiration read failure")
-	}
-	return s.restoreMem.ExpireStaleInteractions(ctx)
-}
-
-type restoreInterleaveStore struct {
-	*restoreMem
-	snapshot     chan struct{}
-	release      chan struct{}
-	snapshotOnce sync.Once
-	releaseOnce  sync.Once
-}
-
-func (s *restoreInterleaveStore) ExpireStaleInteractions(ctx context.Context) ([]proto.Interaction, []proto.Interaction, error) {
-	resumable, cancelled, err := s.restoreMem.ExpireStaleInteractions(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	s.snapshotOnce.Do(func() { close(s.snapshot) })
-	select {
-	case <-s.release:
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	}
-	return resumable, cancelled, nil
+// expireReadFail is m as the next manager reads it, whose startup expiration reads fail while the flag is set.
+func expireReadFail(m *fleetMem) (*restoreOver, *atomic.Bool) {
+	fail, r := new(atomic.Bool), &restoreMem{fleetMem: m}
+	return &restoreOver{restoreMem: r, expireStale: func(ctx context.Context) ([]proto.Interaction, []proto.Interaction, error) {
+		if fail.Load() {
+			return nil, nil, errors.New("synthetic startup expiration read failure")
+		}
+		return r.ExpireStaleInteractions(ctx)
+	}}, fail
 }
 
 func putTerminalOccurrenceJournal(t *testing.T, ft *fleetTest, ix proto.Interaction, status, detail string) approvalJournalEntry {
@@ -514,7 +470,7 @@ func TestInterruptedApprovedGrantIsRevokedDuringRecovery(t *testing.T) {
 func TestFailedGrantRevocationKeepsRecoveryUntilAnotherRestart(t *testing.T) {
 	ft := newFleetTest(t)
 	preparedTestConversation(ft)
-	st := &grantWriteFailStore{fleetMem: ft.st}
+	st, fail := settingWriteFail(ft.st, detachedGrantSetting, "synthetic grant revocation write failure")
 	ft.s.setStore(func() Store { return st })
 	ix := detachedTestCard("ix_revocation_write_failure")
 	if err := ft.s.approvalJournalStarted(context.Background(), ix); err != nil {
@@ -526,7 +482,7 @@ func TestFailedGrantRevocationKeepsRecoveryUntilAnotherRestart(t *testing.T) {
 	if err := ft.s.putDetachedGrant(context.Background(), ix, proto.Resolution{}); err != nil {
 		t.Fatal(err)
 	}
-	st.fail.Store(true)
+	fail.Store(true)
 	restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 	restarted.recoverApprovalJournals(context.Background())
 	if got := storedApprovalJournal(t, ft); len(got) != 1 || got[0].Status != "failed" {
@@ -538,7 +494,7 @@ func TestFailedGrantRevocationKeepsRecoveryUntilAnotherRestart(t *testing.T) {
 		t.Fatalf("a non-approved persisted grant executed through a fresh retry id: %+v ok=%v err=%v", got, ok, err)
 	}
 
-	st.fail.Store(false)
+	fail.Store(false)
 	second := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 	second.recoverApprovalJournals(context.Background())
 	if got, ok, err := second.consumeDetachedGrant(context.Background(), ix); err != nil || ok || got.Allow != nil {
@@ -717,7 +673,7 @@ func TestRecoveryFinalizesWholeBatchBeforeDeliveringAnyResult(t *testing.T) {
 	if err := ft.st.PutSetting(context.Background(), approvalJournalKey, entries); err != nil {
 		t.Fatal(err)
 	}
-	st := &recoveryFailStore{restoreMem: &restoreMem{fleetMem: ft.st}, failID: b.ID}
+	st, setFailID := recoveryFail(ft.st, b.ID)
 	restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 	restarted.restoreInteractions(context.Background())
 	restarted.recoverApprovalJournals(context.Background())
@@ -740,7 +696,7 @@ func TestRecoveryFinalizesWholeBatchBeforeDeliveringAnyResult(t *testing.T) {
 		t.Fatalf("recovery delivered %d results before the whole batch was durable", sent)
 	}
 
-	st.setFailID("")
+	setFailID("")
 	restarted.recoverApprovalJournals(context.Background())
 	for _, ix := range []proto.Interaction{a, b} {
 		if status, _, _ := st.InteractionOutcome(context.Background(), ix.ID); status != "resolved" {
@@ -831,8 +787,23 @@ func TestRestoreSnapshotCannotResurrectAnInteractionAfterRecovery(t *testing.T) 
 	ix := detachedTestCard("ix_restore_recovery_interleave")
 	putTerminalOccurrenceJournal(t, ft, ix, "denied", "Nothing was executed.")
 	ft.s.record(ix)
-	st := &restoreInterleaveStore{restoreMem: &restoreMem{fleetMem: ft.st}, snapshot: make(chan struct{}), release: make(chan struct{})}
-	t.Cleanup(func() { st.releaseOnce.Do(func() { close(st.release) }) })
+	snapshot, release := make(chan struct{}), make(chan struct{})
+	var snapshotOnce, releaseOnce sync.Once
+	r := &restoreMem{fleetMem: ft.st}
+	st := &restoreOver{restoreMem: r, expireStale: func(ctx context.Context) ([]proto.Interaction, []proto.Interaction, error) {
+		resumable, cancelled, err := r.ExpireStaleInteractions(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		snapshotOnce.Do(func() { close(snapshot) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+		return resumable, cancelled, nil
+	}}
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 	restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 	restored := make(chan struct{})
 	go func() {
@@ -840,12 +811,12 @@ func TestRestoreSnapshotCannotResurrectAnInteractionAfterRecovery(t *testing.T) 
 		close(restored)
 	}()
 	select {
-	case <-st.snapshot:
+	case <-snapshot:
 	case <-time.After(5 * time.Second):
 		t.Fatal("restore did not take its pending snapshot")
 	}
 	restarted.recoverApprovalJournals(context.Background())
-	st.releaseOnce.Do(func() { close(st.release) })
+	releaseOnce.Do(func() { close(release) })
 	select {
 	case <-restored:
 	case <-time.After(5 * time.Second):
@@ -866,14 +837,14 @@ func TestLiveFinalizerRetainsItsJournalUntilHistoryIsDurable(t *testing.T) {
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
 		ix := detachedTestCard("ix_live_history_failure")
-		st := &recoveryFailStore{restoreMem: &restoreMem{fleetMem: ft.st}}
+		st, setFailID := recoveryFail(ft.st, "")
 		ft.s.setStore(func() Store { return st })
 		done := startDetachedTest(t, ft, ix)
 		elapse(30 * time.Millisecond)
 		if got := awaitDetachedTest(t, done); got.err != nil || !got.res.Pending {
 			t.Fatalf("initial result = %+v, %v", got.res, got.err)
 		}
-		st.setFailID(ix.ID)
+		setFailID(ix.ID)
 		allow := true
 		if err := ft.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
 			t.Fatal(err)
@@ -897,7 +868,7 @@ func TestLiveFinalizerRetainsItsJournalUntilHistoryIsDurable(t *testing.T) {
 		if sent != 0 {
 			t.Fatalf("result delivered without durable history: %d sends", sent)
 		}
-		st.setFailID("")
+		setFailID("")
 		ft.s.deliverApprovalResults()
 		waitFakeApprovalResult(t, ft.f, ix.ID)
 		if status, _, _ := st.InteractionOutcome(context.Background(), ix.ID); status != "resolved" {
@@ -913,8 +884,8 @@ func TestInitialJournalReadFailureRetriesRecovery(t *testing.T) {
 		ix := detachedTestCard("ix_initial_journal_read_failure")
 		putTerminalOccurrenceJournal(t, ft, ix, "denied", "Nothing was executed.")
 		ft.s.record(ix)
-		st := &journalReadFailStore{restoreMem: &restoreMem{fleetMem: ft.st}}
-		st.fail.Store(true)
+		st, fail := journalReadFail(ft.st)
+		fail.Store(true)
 		restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 		restarted.recoverApprovalJournals(context.Background())
 		restarted.approvals.mu.Lock()
@@ -923,7 +894,7 @@ func TestInitialJournalReadFailureRetriesRecovery(t *testing.T) {
 		if !recovering || done || !retry {
 			t.Fatalf("failed initial read did not retain a closed retry gate: recovering=%v done=%v retry=%v", recovering, done, retry)
 		}
-		st.fail.Store(false)
+		fail.Store(false)
 		elapse(time.Minute)
 		waitFakeApprovalResult(t, ft.f, ix.ID)
 		restarted.approvals.mu.Lock()
@@ -1057,11 +1028,11 @@ func TestInitialJournalRetryDoesNotCancelAnApprovalCreatedByThisProcess(t *testi
 		approvalWaitingWindow = time.Hour // advance past the retry, not the live card's own window
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
-		st := &journalReadFailStore{restoreMem: &restoreMem{fleetMem: ft.st}}
-		st.fail.Store(true)
+		st, fail := journalReadFail(ft.st)
+		fail.Store(true)
 		restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 		restarted.recoverApprovalJournals(context.Background())
-		st.fail.Store(false)
+		fail.Store(false)
 		live := &fleetTest{t: t, s: restarted, d: ft.d, f: ft.f, st: ft.st}
 		ix := detachedTestCard("ix_created_before_initial_retry")
 		done := startDetachedTest(t, live, ix)
@@ -1134,14 +1105,14 @@ func TestRestoreRetriesATransientOccurrenceRead(t *testing.T) {
 		preparedTestConversation(ft)
 		ix := detachedTestCard("ix_restore_transient_read")
 		ft.s.record(ix)
-		st := &restoreReadFailStore{restoreMem: &restoreMem{fleetMem: ft.st}, id: ix.ID}
-		st.fail.Store(true)
+		st, fail := restoreReadFail(ft.st, ix.ID)
+		fail.Store(true)
 		restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 		restarted.restoreInteractions(context.Background())
 		if got := restarted.pendingInteractions(); len(got) != 0 {
 			t.Fatalf("failed read installed an unvalidated card: %+v", got)
 		}
-		st.fail.Store(false)
+		fail.Store(false)
 		elapse(time.Minute)
 		got := restarted.pendingInteractions()
 		if len(got) != 1 || got[0].ID != ix.ID || !got[0].CreatedAt.Equal(ix.CreatedAt) {
@@ -1166,8 +1137,8 @@ func TestRestoreRetriesTheInitialExpirationReadWithoutCancellingLiveCards(t *tes
 		preparedTestConversation(ft)
 		ix := detachedTestCard("ix_restore_initial_read")
 		ft.s.record(ix)
-		st := &expireReadFailStore{restoreMem: &restoreMem{fleetMem: ft.st}}
-		st.fail.Store(true)
+		st, fail := expireReadFail(ft.st)
+		fail.Store(true)
 		restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
 		restarted.restoreInteractions(context.Background())
 		if got := restarted.pendingInteractions(); len(got) != 0 {
@@ -1184,7 +1155,7 @@ func TestRestoreRetriesTheInitialExpirationReadWithoutCancellingLiveCards(t *tes
 			close(liveDone)
 		}()
 		waitFor(t, "the current-process card to register", func() bool { return len(restarted.pendingInteractions()) == 1 })
-		st.fail.Store(false)
+		fail.Store(false)
 		elapse(time.Minute)
 		got := restarted.pendingInteractions()
 		if len(got) != 2 {
@@ -1674,8 +1645,8 @@ func TestQueuedLegacyContinuationKeepsItsSentIdentity(t *testing.T) {
 func TestFailedRelayWriteKeepsContinuationForRestart(t *testing.T) {
 	ft := newFleetTest(t)
 	preparedTestConversation(ft)
-	st := &relayWriteFailStore{fleetMem: ft.st}
-	st.fail.Store(true)
+	st, fail := settingWriteFail(ft.st, relayKey, "synthetic relay queue write failure")
+	fail.Store(true)
 	ft.s.setStore(func() Store { return st })
 	ix := detachedTestCard("ix_relay_write_failure")
 	working := proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking}
@@ -1688,7 +1659,7 @@ func TestFailedRelayWriteKeepsContinuationForRestart(t *testing.T) {
 		t.Fatalf("a failed relay write discarded the only durable continuation: %+v", got)
 	}
 
-	st.fail.Store(false)
+	fail.Store(false)
 	idle := working
 	idle.Status, idle.State = proto.StatusIdle, proto.StateIdle
 	ft.f.setSessions("mac", idle)

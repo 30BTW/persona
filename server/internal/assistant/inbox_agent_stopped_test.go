@@ -66,25 +66,23 @@ func inboxAgentStoppedSnapshot(t *testing.T, h *inboxHub, it *InboxItem) InboxIt
 	return snapshot
 }
 
-// inboxAgentStopFailStore rejects only the next row carrying a new stop. A buggy timeout that follows gets a working
+// inboxAgentStopFail is st rejecting only the next row carrying a new stop. A buggy timeout that follows gets a working
 // store, so the rollback test can tell "no timeout was attempted" from "the timeout write failed too".
-type inboxAgentStopFailStore struct {
-	*inboxMemStore
-	mu       sync.Mutex
-	failStop bool
-}
-
-func (s *inboxAgentStopFailStore) PutInboxItem(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error {
-	s.mu.Lock()
-	fail := s.failStop && strings.Contains(string(data), `"kind":"agent_stopped"`)
-	if fail {
-		s.failStop = false
-	}
-	s.mu.Unlock()
-	if fail {
-		return errMuteStoreDown
-	}
-	return s.inboxMemStore.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+func inboxAgentStopFail(st *inboxMemStore) *inboxOver {
+	var mu sync.Mutex
+	failStop := true
+	return &inboxOver{inboxMemStore: st, putInboxItem: func(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error {
+		mu.Lock()
+		fail := failStop && strings.Contains(string(data), `"kind":"agent_stopped"`)
+		if fail {
+			failStop = false
+		}
+		mu.Unlock()
+		if fail {
+			return errMuteStoreDown
+		}
+		return st.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+	}}
 }
 
 func TestInboxAgentStoppedRecordsAndWakesOnce(t *testing.T) {
@@ -343,7 +341,7 @@ func TestInboxAgentSweepRetriesAnUndoneStop(t *testing.T) {
 	h, it, sess := newInboxAgentStoppedHub(t)
 	started := time.Now().Add(-2 * time.Hour)
 	it.Agent.StartedAt = &started
-	store := &inboxAgentStopFailStore{inboxMemStore: h.st, failStop: true}
+	store := inboxAgentStopFail(h.st)
 	previousStore := h.Service.storeAccessor()
 	h.Service.setStore(func() Store { return store })
 	t.Cleanup(func() {

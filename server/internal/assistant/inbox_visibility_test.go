@@ -324,9 +324,9 @@ func TestInboxVisibilityRecheckAfterReservationSave(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic reply before visibility changes"}`); err != nil {
 		t.Fatal(err)
 	}
-	st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+	st := recoveryBeforeWrite(h.st, func() {
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-	}}
+	})
 	h.Service.setStore(func() Store { return st })
 	if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err == nil {
 		t.Fatal("reply was confirmed after its chat became excluded during persistence")

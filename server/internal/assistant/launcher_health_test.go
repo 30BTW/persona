@@ -425,22 +425,18 @@ func TestLauncherHealthIgnoresRefusedStarts(t *testing.T) {
 	}
 }
 
-// stuckHealthStore is a database whose launcher health setting never answers a write.
-type stuckHealthStore struct{ *fleetMem }
-
-func (s stuckHealthStore) PutSetting(ctx context.Context, key string, v any) error {
-	if key == models.LaunchersHealthKey {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	return s.fleetMem.PutSetting(ctx, key, v)
-}
-
 // A launcher health save that the database does not answer gives up at historyTimeout: the health lock, which every
 // start and readiness check takes, is not held for good (#5467).
 func TestLauncherHealthSaveIsBounded(t *testing.T) {
 	shortHistoryTimeout(t, 100*time.Millisecond)
-	ft := newFleetTestOn(t, stuckHealthStore{newFleetMem()})
+	m := newFleetMem() // a database whose launcher health setting never answers a write
+	ft := newFleetTestOn(t, &fleetOver{fleetMem: m, putSetting: func(ctx context.Context, key string, v any) error {
+		if key == models.LaunchersHealthKey {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return m.PutSetting(ctx, key, v)
+	}})
 	s := ft.s
 	done := make(chan models.LauncherHealth, 1)
 	go func() {

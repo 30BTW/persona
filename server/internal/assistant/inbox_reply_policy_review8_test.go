@@ -250,12 +250,11 @@ func checkFailedPublicationMarkerSurvivesConcurrentMetadataReload(t *testing.T, 
 	h.in.mu.Unlock()
 	v.ordinary(h, it)
 	v.draft(t, h, "Synthetic draft whose failed-publication marker must persist")
-	st := &replyPolicyDraftOneShotFailStore{inboxMemStore: h.st, fail: true}
-	st.before = func() {
+	st := replyPolicyDraftOneShotFail(h.st, func() {
 		h.Service.inbox.mu.Lock()
 		h.Service.inbox.touched(it.ID)
 		h.Service.inbox.mu.Unlock()
-	}
+	})
 	h.Service.setStore(func() Store { return st })
 	h.Service.inbox.onDemandDraftSaveHook = func() {
 		h.Service.inbox.onDemandDraftSaveHook = nil

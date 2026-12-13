@@ -71,28 +71,19 @@ func TestAgentSessionArchiveStorageFailure(t *testing.T) {
 	}
 }
 
-type archiveBlockingStore struct {
-	*fleetMem
-	read    bool
-	entered chan struct{}
-}
-
-func (s *archiveBlockingStore) wait(ctx context.Context) error {
-	close(s.entered)
-	<-ctx.Done()
-	return ctx.Err()
-}
-func (s *archiveBlockingStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == agentArchivesKey && s.read {
-		return false, s.wait(ctx)
-	}
-	return s.fleetMem.Setting(ctx, key, out)
-}
-func (s *archiveBlockingStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == agentArchivesKey && !s.read {
-		return s.wait(ctx)
-	}
-	return s.fleetMem.PutSetting(ctx, key, value)
+// archiveStall is m whose agent archive reads (read) or writes (!read) run stall instead.
+func archiveStall(m *fleetMem, read bool, stall func(ctx context.Context) error) *fleetOver {
+	return &fleetOver{fleetMem: m, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == agentArchivesKey && read {
+			return false, stall(ctx)
+		}
+		return m.Setting(ctx, key, out)
+	}, putSetting: func(ctx context.Context, key string, value any) error {
+		if key == agentArchivesKey && !read {
+			return stall(ctx)
+		}
+		return m.PutSetting(ctx, key, value)
+	}}
 }
 
 func TestAgentSessionArchiveBoundedStorageAndLock(t *testing.T) {
@@ -110,13 +101,18 @@ func TestAgentSessionArchiveBoundedStorageAndLock(t *testing.T) {
 					ft.d.setSessions(mid, rows)
 					h.decorated(mid)
 				}
-				store := &archiveBlockingStore{fleetMem: ft.st, read: read, entered: make(chan struct{})}
+				entered := make(chan struct{})
+				store := archiveStall(ft.st, read, func(ctx context.Context) error {
+					close(entered)
+					<-ctx.Done()
+					return ctx.Err()
+				})
 				h.setStore(func() Store { return store })
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				done := make(chan error, 1)
 				go func() { done <- h.noteAgentArchive(ctx, rows[0], true) }()
-				<-store.entered
+				<-entered
 				// A contending paginated/list reader can cancel its wait for the gate.
 				waiter, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 				defer stop()
@@ -140,39 +136,21 @@ func TestAgentSessionArchiveBoundedStorageAndLock(t *testing.T) {
 	}
 }
 
-type archiveDeadlineStore struct {
-	*fleetMem
-	read   bool
-	budget time.Duration
-}
-
-func (s *archiveDeadlineStore) check(ctx context.Context) error {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		s.budget = -1
-	} else {
-		s.budget = time.Until(deadline)
-	}
-	return context.DeadlineExceeded
-}
-func (s *archiveDeadlineStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == agentArchivesKey && s.read {
-		return false, s.check(ctx)
-	}
-	return s.fleetMem.Setting(ctx, key, out)
-}
-func (s *archiveDeadlineStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == agentArchivesKey && !s.read {
-		return s.check(ctx)
-	}
-	return s.fleetMem.PutSetting(ctx, key, value)
-}
 func TestAgentSessionArchiveHTTPStorageDeadline(t *testing.T) {
 	for _, read := range []bool{true, false} {
 		ft, _ := archiveTestService(t)
 		h := ft.s
 		mid := "mac"
-		store := &archiveDeadlineStore{fleetMem: ft.st, read: read}
+		var budget time.Duration
+		store := archiveStall(ft.st, read, func(ctx context.Context) error {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				budget = -1
+			} else {
+				budget = time.Until(deadline)
+			}
+			return context.DeadlineExceeded
+		})
 		h.setStore(func() Store { return store })
 		var w *httptest.ResponseRecorder
 		if read {
@@ -181,8 +159,8 @@ func TestAgentSessionArchiveHTTPStorageDeadline(t *testing.T) {
 		} else {
 			w = archiveRequest(h, mid, "codex-session", roleFull, true)
 		}
-		if w.Code != 500 || store.budget <= 0 || store.budget > agentArchiveTimeout {
-			t.Fatalf("read=%v code=%d deadline=%v", read, w.Code, store.budget)
+		if w.Code != 500 || budget <= 0 || budget > agentArchiveTimeout {
+			t.Fatalf("read=%v code=%d deadline=%v", read, w.Code, budget)
 		}
 	}
 }

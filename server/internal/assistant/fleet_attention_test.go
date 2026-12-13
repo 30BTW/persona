@@ -162,21 +162,6 @@ func TestLinkAttentionOfTheFleetsInputs(t *testing.T) {
 	}
 }
 
-// gatedMem is the fleet's in-memory store whose interaction writes wait for gate (or their deadline): a slow database.
-type gatedMem struct {
-	*fleetMem
-	gate chan struct{}
-}
-
-func (m *gatedMem) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
-	select {
-	case <-m.gate:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return m.fleetMem.InsertInteraction(ctx, ix)
-}
-
 // attentionFlow is a manager whose interaction writes wait for gate and whose assistant decides on a question when
 // told (decided), with the live loop telling its devices (d) the summary, and one blocked agent on "mac" (s1).
 type attentionFlow struct {
@@ -190,13 +175,21 @@ func newAttentionFlow(t *testing.T, delegate bool) *attentionFlow {
 	t.Helper()
 	f, d := newFakeHub(), newFleetDevs()
 	d.add("mac", "Mac")
-	st := &gatedMem{fleetMem: newFleetMem(), gate: make(chan struct{})}
+	m, gate := newFleetMem(), make(chan struct{})
+	st := &fleetOver{fleetMem: m, insertInteraction: func(ctx context.Context, ix proto.Interaction) error {
+		select { // the store's interaction writes wait for gate (or their deadline): a slow database
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return m.InsertInteraction(ctx, ix)
+	}}
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
 	f.hello.Agents.Delegate.Enabled = &delegate
 	list := []proto.Session{{SessionID: "s1", Title: "修登录", Cwd: "/code/app", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()}}
 	d.setSessions("mac", list)
 	f.setSessions("mac", list...)
-	af := &attentionFlow{s: s, d: d, gate: st.gate, decided: make(chan DelegateResult)}
+	af := &attentionFlow{s: s, d: d, gate: gate, decided: make(chan DelegateResult)}
 	s.delegateHook = func(ctx context.Context, _ DelegateParams) (DelegateResult, error) {
 		select {
 		case r := <-af.decided:
@@ -468,22 +461,6 @@ func TestLinkAttentionCodexCardListedAgain(t *testing.T) {
 	})
 }
 
-// writtenGate is the fleet's in-memory store whose interaction writes land at once but return only through gate (or
-// their deadline): the manager stops between recording a card and announcing it.
-type writtenGate struct {
-	*fleetMem
-	gate chan struct{}
-}
-
-func (m *writtenGate) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
-	err := m.fleetMem.InsertInteraction(ctx, ix)
-	select {
-	case <-m.gate:
-	case <-ctx.Done():
-	}
-	return err
-}
-
 // A manager that starts again takes back the resumable cards the last one left, but nothing it reads says whether one
 // was the user's: recorded and not announced yet, before the assistant, or pushed, each comes back listed and not
 // notified, with no push, also once its hook claims it again. (Persona Link takes the first summary of a link as its
@@ -516,11 +493,21 @@ func TestLinkAttentionAfterAManagerRestart(t *testing.T) {
 			d.add("mac", "Mac")
 			d.setSessions("mac", []proto.Session{{SessionID: "s1", Title: "修登录", Cwd: "/code/app", Status: proto.StatusBlocked,
 				UpdatedAt: time.Now().UTC()}})
-			st := &writtenGate{fleetMem: newFleetMem(), gate: make(chan struct{})}
+			// The store's interaction writes land at once but return only through gate (or their deadline): the
+			// manager stops between recording a card and announcing it.
+			m, gate := newFleetMem(), make(chan struct{})
+			st := &fleetOver{fleetMem: m, insertInteraction: func(ctx context.Context, ix proto.Interaction) error {
+				err := m.InsertInteraction(ctx, ix)
+				select {
+				case <-gate:
+				case <-ctx.Done():
+				}
+				return err
+			}}
 			if tc.held {
-				defer close(st.gate)
+				defer close(gate)
 			} else {
-				close(st.gate)
+				close(gate)
 			}
 			s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
 			f.hello.Agents.Delegate.Enabled = &tc.delegate

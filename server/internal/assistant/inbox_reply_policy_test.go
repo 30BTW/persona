@@ -599,11 +599,11 @@ func TestInboxReplySuggestionSendGateLegacySchema(t *testing.T) {
 	}
 	t.Run("policy changes while the reservation is saved", func(t *testing.T) {
 		h, lark, it := newDraft(t)
-		st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+		st := recoveryBeforeWrite(h.st, func() {
 			h.Service.inbox.mu.Lock()
 			defer h.Service.inbox.mu.Unlock()
 			it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-		}}
+		})
 		h.Service.setStore(func() Store { return st })
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err == nil {
 			t.Fatal("reply was confirmed after its policy became forbidden during persistence")
@@ -614,14 +614,14 @@ func TestInboxReplySuggestionSendGateLegacySchema(t *testing.T) {
 	})
 	t.Run("policy revision changes while the reservation is saved", func(t *testing.T) {
 		h, lark, it := newDraft(t)
-		st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+		st := recoveryBeforeWrite(h.st, func() {
 			// Deliberately keep the manager's five-second cache alive. Only the fresh outbound read may observe this.
 			h.in.mu.Lock()
 			cfg := legacyReplyPolicyTestConfig()
 			cfg.Revision = "test-v2"
 			h.in.cfg.ReplyPolicy = cfg
 			h.in.mu.Unlock()
-		}}
+		})
 		h.Service.setStore(func() Store { return st })
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err == nil {
 			t.Fatal("reply was confirmed against a superseded policy revision during persistence")
@@ -632,11 +632,11 @@ func TestInboxReplySuggestionSendGateLegacySchema(t *testing.T) {
 	})
 	t.Run("fresh configuration failure is known not sent", func(t *testing.T) {
 		h, lark, it := newDraft(t)
-		st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+		st := recoveryBeforeWrite(h.st, func() {
 			h.in.mu.Lock()
 			h.in.configErr = errors.New("synthetic configuration outage")
 			h.in.mu.Unlock()
-		}}
+		})
 		h.Service.setStore(func() Store { return st })
 		_, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true)
 		var rpcErr *rpc.Error
@@ -661,11 +661,11 @@ func TestInboxReplySuggestionSendGateLegacySchema(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				h, lark, it := newDraft(t)
-				st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+				st := recoveryBeforeWrite(h.st, func() {
 					h.in.mu.Lock()
 					h.in.configRaw = tc.raw
 					h.in.mu.Unlock()
-				}}
+				})
 				h.Service.setStore(func() Store { return st })
 				_, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true)
 				var rpcErr *rpc.Error
@@ -693,11 +693,11 @@ func TestInboxReplySuggestionSendGateLegacySchema(t *testing.T) {
 				if _, err := suggestTool(t, h, `{"kind":"reply","text":"Legacy synthetic reply"}`); err != nil {
 					t.Fatal(err)
 				}
-				st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+				st := recoveryBeforeWrite(h.st, func() {
 					h.in.mu.Lock()
 					h.in.configQueue = []assistantwire.InboxConfig{tc.before, tc.after}
 					h.in.mu.Unlock()
-				}}
+				})
 				h.Service.setStore(func() Store { return st })
 				if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err != nil {
 					t.Fatalf("inert disabled configuration rejected a legacy send: %v", err)
@@ -710,14 +710,14 @@ func TestInboxReplySuggestionSendGateLegacySchema(t *testing.T) {
 	})
 	t.Run("policy changes between the two final fresh reads", func(t *testing.T) {
 		h, lark, it := newDraft(t)
-		st := &recoveryBeforeWriteStore{inboxMemStore: h.st, before: func() {
+		st := recoveryBeforeWrite(h.st, func() {
 			oldCfg := assistantwire.InboxConfig{ReplyPolicy: legacyReplyPolicyTestConfig()}
 			newCfg := assistantwire.InboxConfig{ReplyPolicy: legacyReplyPolicyTestConfig()}
 			newCfg.ReplyPolicy.Revision = "test-v2"
 			h.in.mu.Lock()
 			h.in.configQueue = []assistantwire.InboxConfig{oldCfg, newCfg}
 			h.in.mu.Unlock()
-		}}
+		})
 		h.Service.setStore(func() Store { return st })
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err == nil {
 			t.Fatal("reply used the pre-veto policy after the final fresh read changed")
@@ -1181,15 +1181,14 @@ func TestInboxReplyPolicyDraftDoesNotReturnUnpersistedTextLegacySchema(t *testin
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 	h.in.model = fakeModel(t, "Draft whose publication write fails")
-	st := &replyPolicyDraftFailStore{inboxMemStore: h.st}
-	st.before = func() {
+	st := replyPolicyDraftFail(h.st, func() {
 		// Another device rejects the mirror while this write is outstanding. Its newer state prevents rollback, so
 		// w.undone stays false even though this request's exact suggestion was never persisted.
 		h.Service.inbox.mu.Lock()
 		it.Suggestion = nil
 		it.Agent.State, it.Agent.Draft = AgentSkipped, ""
 		h.Service.inbox.mu.Unlock()
-	}
+	})
 	h.Service.setStore(func() Store { return st })
 	text, err := h.Service.draftReply(t.Context(), it.ID, "")
 	if err == nil || text != "" {
@@ -1203,15 +1202,14 @@ func TestInboxReplyPolicyDraftFailedWriteWithoutRollbackDoesNotReturnTextLegacyS
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 	h.in.model = fakeModel(t, "Draft whose only publication write fails")
-	st := &replyPolicyDraftFailStore{inboxMemStore: h.st}
-	st.before = func() {
+	st := replyPolicyDraftFail(h.st, func() {
 		// A concurrent same-valued update advances the mutation stamp without changing the stored item. It prevents
 		// rollback while the mirror and full-state freshness checks still match, so only the failed-write result
 		// proves that this exact suggestion was not persisted.
 		h.Service.inbox.mu.Lock()
 		h.Service.inbox.touched(it.ID)
 		h.Service.inbox.mu.Unlock()
-	}
+	})
 	h.Service.setStore(func() Store { return st })
 	text, err := h.Service.draftReply(t.Context(), it.ID, "")
 	if err == nil || text != "" {
@@ -1228,13 +1226,12 @@ func TestInboxReplyPolicyDraftDoesNotReturnReplacedTextLegacySchema(t *testing.T
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 	h.in.model = fakeModel(t, "Draft replaced just after its successful write")
-	st := &replyPolicyDraftReplacementStore{inboxMemStore: h.st}
-	st.before = func() {
+	st := replyPolicyDraftReplacement(h.st, func() {
 		h.Service.inbox.mu.Lock()
 		it.Suggestion = nil
 		it.Agent.State, it.Agent.Draft = AgentSkipped, ""
 		h.Service.inbox.mu.Unlock()
-	}
+	})
 	h.Service.setStore(func() Store { return st })
 	text, err := h.Service.draftReply(t.Context(), it.ID, "")
 	if !errors.Is(err, errSuggestionStale) || text != "" {

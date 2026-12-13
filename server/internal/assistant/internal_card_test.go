@@ -567,10 +567,10 @@ func TestExtensionOwnerOperationCannotEnterMaintenanceRoute(t *testing.T) {
 }
 
 func TestInternalQueuePersistenceFailureEndsWithoutAuthorization(t *testing.T) {
-	store := &relayWriteFailStore{fleetMem: newFleetMem()}
+	store, fail := settingWriteFail(newFleetMem(), relayKey, "synthetic relay queue write failure")
 	e := newRouteEnv(t, store, true)
-	store.fail.Store(true)
-	defer store.fail.Store(false)
+	fail.Store(true)
+	defer fail.Store(false)
 	ix := askPermission("ix_internal_queue_down", "lead1")
 	ix.MachineID = "server"
 	ix.ToolInput = json.RawMessage(`{"command":"ls /tmp | head"}`)

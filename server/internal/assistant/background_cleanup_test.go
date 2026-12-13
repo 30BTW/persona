@@ -107,20 +107,15 @@ func waitFleetBackground(t *testing.T, name string, wg *sync.WaitGroup) {
 	}
 }
 
-// orphanEndMem observes the real grace callback's outcome write without closing a database under a finished test.
-type orphanEndMem struct {
-	*fleetMem
-	ended chan string
-}
-
-func (m *orphanEndMem) FinishInteraction(ctx context.Context, id, status string, r *proto.Resolution) error {
-	m.ended <- id
-	return m.fleetMem.FinishInteraction(ctx, id, status, r)
-}
-
-func orphanTimerFixture(t *testing.T) (*Service, *orphanEndMem, context.CancelFunc) {
+// orphanTimerFixture's channel observes the real grace callback's outcome write without closing a database under a
+// finished test.
+func orphanTimerFixture(t *testing.T) (*Service, chan string, context.CancelFunc) {
 	t.Helper()
-	st := &orphanEndMem{fleetMem: newFleetMem(), ended: make(chan string, 1)}
+	m, ended := newFleetMem(), make(chan string, 1)
+	st := &fleetOver{fleetMem: m, finishInteraction: func(ctx context.Context, id, status string, r *proto.Resolution) error {
+		ended <- id
+		return m.FinishInteraction(ctx, id, status, r)
+	}}
 	s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Logf: testLogf(t), Devices: newFleetDevs()})
 	runCtx, cancel := context.WithCancel(context.Background())
 	s.running.Store(&runCtx)
@@ -132,13 +127,13 @@ func orphanTimerFixture(t *testing.T) (*Service, *orphanEndMem, context.CancelFu
 		t.Fatal("the short grace did not arm")
 	}
 	s.fleet.mu.Unlock()
-	return s, st, cancel
+	return s, ended, cancel
 }
 
 func TestOrphanTimerRecordsCancellationBeforeDrain(t *testing.T) {
-	s, st, cancel := orphanTimerFixture(t)
+	s, ended, cancel := orphanTimerFixture(t)
 	select {
-	case id := <-st.ended:
+	case id := <-ended:
 		if id != "ix_drain" {
 			t.Fatalf("ended %q", id)
 		}
@@ -149,10 +144,10 @@ func TestOrphanTimerRecordsCancellationBeforeDrain(t *testing.T) {
 }
 
 func TestDrainFleetBackgroundStopsOrphanedInteractions(t *testing.T) {
-	s, st, cancel := orphanTimerFixture(t)
+	s, ended, cancel := orphanTimerFixture(t)
 	drainFleetBackground(t, s, cancel)
 	select {
-	case id := <-st.ended:
+	case id := <-ended:
 		t.Fatalf("orphan timer %q recorded an outcome after the service was drained", id)
 	case <-time.After(100 * time.Millisecond):
 	}

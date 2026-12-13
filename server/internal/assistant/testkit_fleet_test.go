@@ -850,6 +850,140 @@ func (m *fleetMem) SeenTimes(context.Context) (map[[2]string]time.Time, error) {
 
 var _ fleetStore = (*fleetMem)(nil)
 
+// fleetOver is fleetMem with some methods replaced, the shared type of the tests' slow, failing or watched fleet stores
+// (each type that embeds fleetMem costs the test binary a compiled wrapper per method): a func field set runs instead
+// of the method of its name, and passes through by calling the fleetMem itself; a nil one runs fleetMem's own.
+type fleetOver struct {
+	*fleetMem
+	setting            func(ctx context.Context, key string, out any) (bool, error)
+	putSetting         func(ctx context.Context, key string, v any) error
+	insertInteraction  func(ctx context.Context, ix proto.Interaction) error
+	finishInteraction  func(ctx context.Context, id, status string, res *proto.Resolution) error
+	finishOccurrence   func(ctx context.Context, ix proto.Interaction, status string, res *proto.Resolution) (bool, bool, error)
+	interactionOutcome func(ctx context.Context, id string) (string, *proto.Resolution, error)
+	interactionRecord  func(ctx context.Context, id string) (*db.InteractionRecord, error)
+	interactions       func(ctx context.Context, machine, session string, limit int) ([]db.InteractionRecord, error)
+	interactionsPage   func(ctx context.Context, q db.InteractionQuery) (db.InteractionPage, error)
+	allowAlways        func(ctx context.Context, session, tool string, keys []string) error
+	alwaysAllowed      func(ctx context.Context, session string, keys []string) (bool, error)
+	markSeen           func(ctx context.Context, machine, session string, at time.Time) error
+	seenTimes          func(ctx context.Context) (map[[2]string]time.Time, error)
+	createTaskPlan     func(ctx context.Context, p db.TaskPlanRow) error
+	taskPlan           func(ctx context.Context, id string) (*db.TaskPlanRow, error)
+	taskPlans          func(ctx context.Context, conversation string) ([]db.TaskPlanRow, error)
+	taskPlansByID      func(ctx context.Context, ids []string) ([]db.TaskPlanRow, error)
+	updateTaskPlan     func(ctx context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error)
+}
+
+func (o *fleetOver) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if o.setting != nil {
+		return o.setting(ctx, key, out)
+	}
+	return o.fleetMem.Setting(ctx, key, out)
+}
+func (o *fleetOver) PutSetting(ctx context.Context, key string, v any) error {
+	if o.putSetting != nil {
+		return o.putSetting(ctx, key, v)
+	}
+	return o.fleetMem.PutSetting(ctx, key, v)
+}
+func (o *fleetOver) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
+	if o.insertInteraction != nil {
+		return o.insertInteraction(ctx, ix)
+	}
+	return o.fleetMem.InsertInteraction(ctx, ix)
+}
+func (o *fleetOver) FinishInteraction(ctx context.Context, id, status string, res *proto.Resolution) error {
+	if o.finishInteraction != nil {
+		return o.finishInteraction(ctx, id, status, res)
+	}
+	return o.fleetMem.FinishInteraction(ctx, id, status, res)
+}
+func (o *fleetOver) FinishInteractionOccurrence(ctx context.Context, ix proto.Interaction, status string, res *proto.Resolution) (bool, bool, error) {
+	if o.finishOccurrence != nil {
+		return o.finishOccurrence(ctx, ix, status, res)
+	}
+	return o.fleetMem.FinishInteractionOccurrence(ctx, ix, status, res)
+}
+func (o *fleetOver) InteractionOutcome(ctx context.Context, id string) (string, *proto.Resolution, error) {
+	if o.interactionOutcome != nil {
+		return o.interactionOutcome(ctx, id)
+	}
+	return o.fleetMem.InteractionOutcome(ctx, id)
+}
+func (o *fleetOver) InteractionRecord(ctx context.Context, id string) (*db.InteractionRecord, error) {
+	if o.interactionRecord != nil {
+		return o.interactionRecord(ctx, id)
+	}
+	return o.fleetMem.InteractionRecord(ctx, id)
+}
+func (o *fleetOver) Interactions(ctx context.Context, machine, session string, limit int) ([]db.InteractionRecord, error) {
+	if o.interactions != nil {
+		return o.interactions(ctx, machine, session, limit)
+	}
+	return o.fleetMem.Interactions(ctx, machine, session, limit)
+}
+func (o *fleetOver) InteractionsPage(ctx context.Context, q db.InteractionQuery) (db.InteractionPage, error) {
+	if o.interactionsPage != nil {
+		return o.interactionsPage(ctx, q)
+	}
+	return o.fleetMem.InteractionsPage(ctx, q)
+}
+func (o *fleetOver) AllowAlways(ctx context.Context, session, tool string, keys []string) error {
+	if o.allowAlways != nil {
+		return o.allowAlways(ctx, session, tool, keys)
+	}
+	return o.fleetMem.AllowAlways(ctx, session, tool, keys)
+}
+func (o *fleetOver) AlwaysAllowed(ctx context.Context, session string, keys []string) (bool, error) {
+	if o.alwaysAllowed != nil {
+		return o.alwaysAllowed(ctx, session, keys)
+	}
+	return o.fleetMem.AlwaysAllowed(ctx, session, keys)
+}
+func (o *fleetOver) MarkSeen(ctx context.Context, machine, session string, at time.Time) error {
+	if o.markSeen != nil {
+		return o.markSeen(ctx, machine, session, at)
+	}
+	return o.fleetMem.MarkSeen(ctx, machine, session, at)
+}
+func (o *fleetOver) SeenTimes(ctx context.Context) (map[[2]string]time.Time, error) {
+	if o.seenTimes != nil {
+		return o.seenTimes(ctx)
+	}
+	return o.fleetMem.SeenTimes(ctx)
+}
+func (o *fleetOver) CreateTaskPlan(ctx context.Context, p db.TaskPlanRow) error {
+	if o.createTaskPlan != nil {
+		return o.createTaskPlan(ctx, p)
+	}
+	return o.fleetMem.CreateTaskPlan(ctx, p)
+}
+func (o *fleetOver) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
+	if o.taskPlan != nil {
+		return o.taskPlan(ctx, id)
+	}
+	return o.fleetMem.TaskPlan(ctx, id)
+}
+func (o *fleetOver) TaskPlans(ctx context.Context, conversation string) ([]db.TaskPlanRow, error) {
+	if o.taskPlans != nil {
+		return o.taskPlans(ctx, conversation)
+	}
+	return o.fleetMem.TaskPlans(ctx, conversation)
+}
+func (o *fleetOver) TaskPlansByID(ctx context.Context, ids []string) ([]db.TaskPlanRow, error) {
+	if o.taskPlansByID != nil {
+		return o.taskPlansByID(ctx, ids)
+	}
+	return o.fleetMem.TaskPlansByID(ctx, ids)
+}
+func (o *fleetOver) UpdateTaskPlan(ctx context.Context, id, from, to string, tasks json.RawMessage, at time.Time) (bool, error) {
+	if o.updateTaskPlan != nil {
+		return o.updateTaskPlan(ctx, id, from, to, tasks, at)
+	}
+	return o.fleetMem.UpdateTaskPlan(ctx, id, from, to, tasks, at)
+}
+
 // fleetTest is a manager with the fleet on: s, its devices d, its hub f, its store st.
 type fleetTest struct {
 	t      *testing.T
@@ -3090,6 +3224,48 @@ func (r *restoreMem) ResumableInteractions(context.Context) ([]proto.Interaction
 		}
 	}
 	return out, nil
+}
+
+// restoreOver is restoreMem with some methods replaced, as fleetOver is fleetMem: a func field set runs instead of the
+// method of its name, a nil one runs restoreMem's own.
+type restoreOver struct {
+	*restoreMem
+	expireStale       func(ctx context.Context) ([]proto.Interaction, []proto.Interaction, error)
+	setting           func(ctx context.Context, key string, out any) (bool, error)
+	finishInteraction func(ctx context.Context, id, status string, res *proto.Resolution) error
+	finishOccurrence  func(ctx context.Context, ix proto.Interaction, status string, res *proto.Resolution) (bool, bool, error)
+	interactionRecord func(ctx context.Context, id string) (*db.InteractionRecord, error)
+}
+
+func (o *restoreOver) ExpireStaleInteractions(ctx context.Context) ([]proto.Interaction, []proto.Interaction, error) {
+	if o.expireStale != nil {
+		return o.expireStale(ctx)
+	}
+	return o.restoreMem.ExpireStaleInteractions(ctx)
+}
+func (o *restoreOver) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if o.setting != nil {
+		return o.setting(ctx, key, out)
+	}
+	return o.restoreMem.Setting(ctx, key, out)
+}
+func (o *restoreOver) FinishInteraction(ctx context.Context, id, status string, res *proto.Resolution) error {
+	if o.finishInteraction != nil {
+		return o.finishInteraction(ctx, id, status, res)
+	}
+	return o.restoreMem.FinishInteraction(ctx, id, status, res)
+}
+func (o *restoreOver) FinishInteractionOccurrence(ctx context.Context, ix proto.Interaction, status string, res *proto.Resolution) (bool, bool, error) {
+	if o.finishOccurrence != nil {
+		return o.finishOccurrence(ctx, ix, status, res)
+	}
+	return o.restoreMem.FinishInteractionOccurrence(ctx, ix, status, res)
+}
+func (o *restoreOver) InteractionRecord(ctx context.Context, id string) (*db.InteractionRecord, error) {
+	if o.interactionRecord != nil {
+		return o.interactionRecord(ctx, id)
+	}
+	return o.restoreMem.InteractionRecord(ctx, id)
 }
 
 // slowEndMem holds the first interaction outcome write until release is closed, so a test can act inside it.
