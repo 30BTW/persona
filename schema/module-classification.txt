@@ -425,6 +425,7 @@ go server/internal/assistant/tonecard core
 go server/internal/assistant/tonecard/tonecardadapt core
 go server/internal/assistant/tonecardstore core
 go server/internal/assistant/tonecards core
+go server/internal/assistant/toolnodewait core
 go server/internal/assistant/tooltelemetry core
 go server/internal/assistant/topics core
 go server/internal/assistant/topicsnapshot core

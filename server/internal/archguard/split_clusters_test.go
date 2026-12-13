@@ -465,6 +465,16 @@ var movedClusters = []struct {
 	// the move's preparation), but errGitLabTokenUnreadable, which the root keeps as a forwarder.
 	{"assistant", "assistant/gitlabhost", []string{"code_host_gitlab"}, []string{"repositoryManagerConfig",
 		"gitlabInstance", "errRepositoryConfig", "gitlabReviewFunc", "readRepositoryConfig", "gitlabHostFor", "gitlabHost"}},
+	// The tool node bounds (#7891, #13196): a model's tool call is marked on its context, and the node calls it makes
+	// are bounded per method unless its own code chose a deadline; a call that ran out of its bound ends in an error
+	// that names the computer and its node's last report. A library with no Host. The root keeps the file's name,
+	// tool_node_wait.go, for its side (the tests' own waits, the computer's name and its resource sample, and the
+	// forwarders errNodeSilent and nodeSilentError under the old names), so the row has no prefix. It lists the root's
+	// top-level names that left: toolCallKey, isToolCall, toolNodeWait and roundAge keep their names in the package,
+	// asToolCall is its AsToolCall, and toolNodeContext, a function only a test called, is its Bound. The rest were
+	// Service methods, which the check does not read, or names the root keeps as forwarders.
+	{"assistant", "assistant/toolnodewait", nil, []string{"toolCallKey", "asToolCall", "isToolCall", "toolNodeWait",
+		"toolNodeContext", "roundAge"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

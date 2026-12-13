@@ -45,7 +45,8 @@ func connectedSilentNode(t *testing.T) *rpc.Peer {
 }
 
 // agent_read, agent_send and agent_interrupt to a computer whose node stays connected but never answers come back
-// within their bound with an error that names the computer and its last report, instead of holding the turn.
+// within their bound with an error that names the computer and its last report, instead of holding the turn. The
+// bound is the test's own (toolNodeWait), which the error rounds to 0s.
 func TestToolNodeCallsToASilentNodeEnd(t *testing.T) {
 	f := newFakeHub()
 	f.sessions["box"] = nil
@@ -79,7 +80,7 @@ func TestToolNodeCallsToASilentNodeEnd(t *testing.T) {
 			select {
 			case res := <-done:
 				text := res.Content[0].Text
-				if !res.IsError || !strings.Contains(text, "did not answer within") || !strings.Contains(text, tc.want) {
+				if !res.IsError || !strings.Contains(text, "did not answer within 0s") || !strings.Contains(text, tc.want) {
 					t.Fatalf("result: %q (error=%v)", text, res.IsError)
 				}
 				if took := time.Since(start); took > 5*time.Second {
@@ -106,36 +107,14 @@ func TestNodeSilentErrorSaysTheLastReport(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, rpc.ErrNotSent) || !sendUnknown(err) {
 		t.Fatalf("kind: %v", err)
 	}
+	// An error that alone would not count as a possible send: only the error's own type (tools.go) makes it one.
+	if !sendUnknown(s.nodeSilent("mini", DeviceSessionSend, errors.New("no answer"))) {
+		t.Fatal("a send that ran out of its bound counts as one that did not arrive")
+	}
 	if sendUnknown(s.nodeSilent("mini", DeviceSessionSend, rpc.ErrNotSent)) {
 		t.Fatal("a request that never went out counts as one that may have arrived")
 	}
 	if got := s.nodeSilent("gone", DeviceSessionItems, context.DeadlineExceeded).Error(); !strings.Contains(got, "no report from it is known") {
 		t.Fatalf("error without a sample: %q", got)
-	}
-}
-
-// Only a model's tool call is bounded, only for the methods listed, and never past a deadline its own code chose (a
-// send that resumes a closed agent waits minutes).
-func TestToolNodeContextBounds(t *testing.T) {
-	plain := context.Background()
-	if _, cancel, bounded := toolNodeContext(plain, DeviceSessionItems); bounded {
-		cancel()
-		t.Fatal("a call that is not a tool's was bounded")
-	}
-	tool := asToolCall(plain)
-	if _, cancel, bounded := toolNodeContext(tool, DeviceSessionStart); bounded {
-		cancel()
-		t.Fatal("an agent's start was bounded")
-	}
-	ctx, cancel, bounded := toolNodeContext(tool, DeviceSessionItems)
-	defer cancel()
-	if d, ok := ctx.Deadline(); !bounded || !ok || time.Until(d) > toolNodeWait[DeviceSessionItems] {
-		t.Fatalf("session.items: bounded=%v deadline=%v", bounded, d)
-	}
-	long, lcancel := context.WithTimeout(tool, 5*time.Minute)
-	defer lcancel()
-	if got, c, bounded := toolNodeContext(long, DeviceSessionSend); bounded || got != long {
-		c()
-		t.Fatal("a tool's own longer deadline was cut short")
 	}
 }

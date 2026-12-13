@@ -2441,6 +2441,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   root's `code_host_gitlab_test.go` drives the review gate and the status sweep on a whole `Service`; reading the
   configuration, choosing the host, reading the token and asking for the reader at each review, and the refusals are
   the package's own tests.
+- **The tool node bounds** are `assistant/toolnodewait` (#7891), a library with no `Host`: a model's tool call comes
+  with no deadline, so the node calls it makes are bounded per method (an agent's transcript read, a send, an
+  interrupt, a close, an archive, a rename) unless the tool's own code chose a deadline, and a call that ran out of
+  its bound ends in an error that names the computer, the wait, when its node last reported and what that leaves (a
+  transcript not read, or a change not known to be done), which unwraps to the call's own error.
+  `tool_node_wait.go` moved with the codemod (`server/scripts/assistant_extract/toolnodewait.map` has the replay
+  command, which runs after the commit that gave the bound and the error their inputs as arguments, and the hand
+  edits). The root keeps `tool_node_wait.go` for the `Service`'s side: `toolNodeContext` and `nodeSilent`, which
+  `service.go`'s `call` calls, hand the package the tests' own waits (the field `toolNodeWait`), the computer's name
+  and the time since its node's last resource sample; `errNodeSilent` and `nodeSilentError` are the package's
+  `ErrNodeSilent` and `SilentError` under the names `service.go` and `tools.go` read. `logical_authority.go` marks a
+  tool call with the package's `AsToolCall` itself. The root's tests of a silent node stay in the root (they run tool
+  calls on a whole `Service` through a hub whose node never answers, and read the devices' resource samples); the
+  bound, the tests' waits and the error's text are the package's own tests.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
