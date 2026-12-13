@@ -51,7 +51,8 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 	if !row.TrustedBuiltin() || row.Source != extension.SourceBuiltin || !row.NewInstallation || marker == "" {
 		return extension.ErrIdentity
 	}
-	return database.Transaction(ctx, func(tx pgx.Tx) error {
+	nameTaken := errors.New("built-in name held by another installation")
+	err := database.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := database.checkWriterLeaseTx(ctx, tx, lease); err != nil {
 			return err
 		}
@@ -59,13 +60,18 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 		if err != nil {
 			return err
 		}
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM plugins WHERE id=$1 OR public_id=$1)
-			OR EXISTS(SELECT 1 FROM plugin_identities WHERE name=$1)`, row.ID).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
+		owner := row
+		err = tx.QueryRow(ctx, `SELECT id, COALESCE(NULLIF(public_id,''),id), source, installed_at, origin, market_key, builtin_predecessor
+			FROM plugins WHERE id=$1 OR public_id=$1 OR id=(SELECT plugin FROM plugin_identities WHERE name=$1) FOR UPDATE`, row.ID).
+			Scan(&owner.StorageID, &owner.ID, &owner.Source, &owner.InstalledAt, &owner.Origin, &owner.MarketKey, &owner.BuiltinPredecessor)
+		if err == nil {
+			if owner.ID != row.ID || !owner.TrustedBuiltin() {
+				return nameTaken
+			}
 			return database.checkWriterLeaseTx(ctx, tx, lease)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
 		var data json.RawMessage
 		row.Enabled = false
@@ -92,6 +98,10 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 		}
 		return database.checkWriterLeaseTx(ctx, tx, lease)
 	})
+	if errors.Is(err, nameTaken) {
+		return nil
+	}
+	return err
 }
 
 func (database *DB) UnbundledBuiltinStorage(ctx context.Context, id string) (json.RawMessage, *extension.StoragePermission, error) {

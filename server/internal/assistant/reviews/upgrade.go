@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -22,9 +21,14 @@ import (
 )
 
 const (
-	WeeklyID     = "weekly-review"
-	weeklyMarker = "migrations.weekly_review.v1"
+	WeeklyID       = "weekly-review"
+	weeklyMarker   = "migrations.weekly_review.v1"
+	digestKeptDays = 35
+	fixedEntries   = 5
+	keptReviews    = min(26, storage.BlobsMost, storage.EntriesMost-digestKeptDays-fixedEntries)
 )
+
+var digestNow = time.Now
 
 type reviewBlob struct {
 	Handle string `json:"blob"`
@@ -39,7 +43,7 @@ type meetingClock struct {
 	State    assistantwire.WeeklyReviewMeetingCall `json:"state,omitempty"`
 }
 
-func WeeklyBootstrap(priorManager bool, zone *time.Location) extension.BuiltinBootstrap {
+func WeeklyBootstrap(_ bool, zone *time.Location) extension.BuiltinBootstrap {
 	if zone == nil {
 		zone = time.UTC
 	}
@@ -47,21 +51,31 @@ func WeeklyBootstrap(priorManager bool, zone *time.Location) extension.BuiltinBo
 		if row.ID != WeeklyID {
 			return false, extension.ErrIdentity
 		}
-		return importWeekly(ctx, tx, row, seed, priorManager, zone)
+		return importWeekly(ctx, tx, row, seed, zone)
 	})
 }
 
-func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *storage.Seed, priorManager bool, zone *time.Location) (bool, error) {
+func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *storage.Seed, zone *time.Location) (bool, error) {
+	today := digestNow().In(zone)
+	firstDay := today.AddDate(0, 0, 1-digestKeptDays)
 	rows, err := tx.Query(ctx, `SELECT key, CASE WHEN key='assistant' THEN value->'weekly_review' ELSE value END
 		FROM settings WHERE value <> 'null' AND (key IN ('assistant','modules','weekly_review.index','weekly_review.schedule',
-		'weekly_review.pushed','weekly_review.meeting') OR key ~ '^weekly_review\.(review\.[0-9]{4}-W[0-9]{2}|digest\.[0-9]{4}-[0-9]{2}-[0-9]{2})$')
-		ORDER BY key COLLATE "C" DESC FOR SHARE`)
+		'weekly_review.pushed','weekly_review.meeting') OR (key='extension_sandbox' AND value->'seeded'='true')
+		OR key ~ '^weekly_review\.review\.[0-9]{4}-W[0-9]{2}$' OR key BETWEEN $1 AND $2)
+		ORDER BY CASE WHEN starts_with(key,'weekly_review.digest.') THEN 4
+			WHEN NOT starts_with(key,'weekly_review.review.') THEN 0
+			WHEN key='weekly_review.review.' || (SELECT value->>'review' FROM settings WHERE key='weekly_review.meeting') THEN 1
+			WHEN value->>'state'='preparing' OR value#>>'{meeting,state}'='booked' THEN 2 ELSE 3 END,
+			key COLLATE "C" DESC FOR SHARE`, weeklyReviewKeys+"digest."+firstDay.Format(time.DateOnly), weeklyReviewKeys+"digest."+today.Format(time.DateOnly))
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
-	var switches db.ModuleSwitch
 	var clock meetingClock
+	var priorManager, disabled, invalidHistory bool
+	const indexAndClock = 2 * storage.ValueMost
+	const keysRevisionsAndBlobRefs = storage.ValueMost
+	remaining := storage.DataMost - indexAndClock - keysRevisionsAndBlobRefs
 	index := assistantwire.WeeklyReviewList{Reviews: []assistantwire.WeeklyReviewSummary{}}
 	var bookings []assistantwire.WeeklyReview
 	for rows.Next() {
@@ -70,41 +84,46 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 		if err := rows.Scan(&key, &raw); err != nil {
 			return false, err
 		}
-		if len(raw) == 0 || string(raw) == "null" {
+		if key == db.ModulesSettingKey {
+			var switches db.ModuleSwitch
+			if err := json.Unmarshal(raw, &switches); err != nil {
+				disabled = true
+				continue
+			}
+			disabled = disabled || slices.Contains(switches.Disabled, WeeklyID)
+			priorManager = priorManager || len(switches.Enabled)+len(switches.Disabled) > 0
 			continue
 		}
+		if len(raw) == 0 || key == "assistant" && string(raw) == "null" {
+			continue
+		}
+		priorManager = true
 		key = strings.TrimPrefix(key, weeklyReviewKeys)
 		kind, suffix, _ := strings.Cut(key, ".")
-		switch kind {
-		case db.ModulesSettingKey:
-			if err := json.Unmarshal(raw, &switches); err != nil {
-				return false, err
-			}
+		size := len(raw)
+		if size > remaining || kind != "review" && size > storage.ValueMost {
+			disabled = disabled || kind == "assistant"
 			continue
+		}
+		switch kind {
 		case "assistant":
 			var preferences assistantwire.WeeklyReviewSettings
 			if err := json.Unmarshal(raw, &preferences); err != nil {
-				return false, err
+				disabled = true
+				continue
 			}
 			key = "settings"
-		case "index":
-			priorManager = true
-			continue
 		case "meeting":
-			if err := json.Unmarshal(raw, &clock); err != nil {
-				return false, err
+			if json.Unmarshal(raw, &clock) != nil || !extwire.ValidReviewWeek(clock.Review.String()) {
+				clock = meetingClock{}
 			}
-			if clock.Review != "" && !extwire.ValidReviewWeek(clock.Review.String()) {
-				return false, errors.New("invalid meeting review")
-			}
-			priorManager = true
 			continue
 		case "schedule", "pushed":
 			var mark struct {
 				Week string `json:"week"`
 			}
 			if json.Unmarshal(raw, &mark) != nil || !extwire.ValidReviewWeek(mark.Week) {
-				return false, fmt.Errorf("invalid %s week", key)
+				continue
 			}
 		case "digest":
 			if _, err := time.Parse(time.DateOnly, suffix); err != nil {
@@ -114,18 +133,24 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 				Date string `json:"date"`
 			}
 			if json.Unmarshal(raw, &digest) != nil || digest.Date != suffix {
-				return false, fmt.Errorf("invalid digest %s", suffix)
+				continue
 			}
 		case "review":
-			if !extwire.ValidReviewWeek(suffix) {
+			if len(index.Reviews) >= keptReviews || !extwire.ValidReviewWeek(suffix) {
 				continue
 			}
 			var review assistantwire.WeeklyReview
 			if json.Unmarshal(raw, &review) != nil || review.ID.String() != suffix || !review.State.Valid() {
-				return false, fmt.Errorf("invalid historical review %s", suffix)
+				invalidHistory = true
+				continue
 			}
-			index.Reviews = append(index.Reviews, assistantwire.WeeklyReviewSummary{ID: review.ID, State: review.State,
+			candidate := append(index.Reviews, assistantwire.WeeklyReviewSummary{ID: review.ID, State: review.State,
 				From: review.From, To: review.To, Version: review.Version, Title: review.Title, UpdatedAt: review.UpdatedAt})
+			encoded, _ := json.Marshal(assistantwire.WeeklyReviewList{Reviews: candidate})
+			if len(encoded) > storage.ValueMost {
+				continue
+			}
+			index.Reviews = candidate
 			if review.Meeting != nil && review.Meeting.State == assistantwire.WeeklyReviewMeetingStateBooked {
 				bookings = append(bookings, review)
 			}
@@ -139,13 +164,16 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 		default:
 			continue
 		}
-		priorManager = true
+		remaining -= size
 		if err := seed.Put(key, raw); err != nil {
 			return false, err
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return false, err
+	}
+	if invalidHistory && len(index.Reviews) == 0 {
+		return false, errors.New("no readable historical review")
 	}
 	legacyCall := assistantwire.UrgentCallID(clock.Call)
 	clock.Call = ""
@@ -156,60 +184,65 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 	}
 	if clock.Review != "" {
 		raw, _ := json.Marshal(clock)
-		if err := seed.Put("meeting", raw); err != nil {
-			return false, err
+		if len(raw) <= storage.ValueMost {
+			if err := seed.Put("meeting", raw); err != nil {
+				return false, err
+			}
 		}
 	}
-	index.Reviews = index.Reviews[:min(26, len(index.Reviews))]
+	slices.SortFunc(index.Reviews, func(left, right assistantwire.WeeklyReviewSummary) int {
+		return strings.Compare(right.ID.String(), left.ID.String())
+	})
 	raw, _ := json.Marshal(index)
-	enabled := (priorManager || slices.Contains(switches.Enabled, WeeklyID)) && !slices.Contains(switches.Disabled, WeeklyID)
-	return enabled, seed.Put("index", raw)
+	return priorManager && !disabled, seed.Put("index", raw)
 }
 
 func adoptBooking(ctx context.Context, tx pgx.Tx, row extension.Record, review assistantwire.WeeklyReview, clock *meetingClock, legacyCall assistantwire.UrgentCallID, zone *time.Location) error {
-	var due *time.Time
-	var personal bool
-	err := tx.QueryRow(ctx, `SELECT due_at, COALESCE(item_type='personal' AND origin='',false) FROM todos
-		WHERE id=$1 AND done_at IS NULL FOR UPDATE`, review.Meeting.TodoID).Scan(&due, &personal)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && due == nil {
+	var due time.Time
+	err := tx.QueryRow(ctx, `SELECT due_at FROM todos WHERE id=$1 AND done_at IS NULL AND due_at IS NOT NULL
+		AND item_type='personal' AND origin='' FOR UPDATE`, review.Meeting.TodoID).Scan(&due)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if !personal || review.State != assistantwire.WeeklyReviewStateReady && review.State != assistantwire.WeeklyReviewStatePreparing {
-		return db.ErrAppointmentDenied
-	}
-	binding := wire.AppointmentBinding(rand.Text())
-	_, err = tx.Exec(ctx, `INSERT INTO todo_appointments(installation,installed_at,external_ref,binding,approval_id,todo_id)
-		VALUES($1,$2,$3,$4,$5,$6)`, row.StorageKey(), row.InstalledAt, review.ID, binding, rand.Text(), review.Meeting.TodoID)
 	if err != nil {
 		return err
 	}
 	at := due.In(zone).Format(time.RFC3339)
 	previous, _ := time.Parse(time.RFC3339, clock.At)
 	var recorded assistantwire.UrgentCallID
-	if clock.Review == review.ID && previous.Equal(due.Truncate(time.Second)) {
-		recorded, clock.At = legacyCall, at
+	sameOccurrence := clock.Review == review.ID && previous.Equal(due.Truncate(time.Second))
+	if sameOccurrence {
+		recorded = legacyCall
 	}
 	var call assistantwire.UrgentCallID
 	var state string
-	err = tx.QueryRow(ctx, `SELECT id,state FROM urgent_calls WHERE why=$1 AND matter=$2 AND
+	var claimed bool
+	err = tx.QueryRow(ctx, `SELECT id,state,EXISTS(SELECT 1 FROM appointment_call_receipts WHERE call_id=urgent_calls.id)
+		FROM urgent_calls WHERE why=$1 AND matter=$2 AND
 		(id=$3 OR (id<>$7 AND ((created_at >= $4 AND created_at < $4 + interval '10 minutes') OR state IN ($5,$6))))
-		ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`, urgentcall.WhyReview, urgentcall.ReviewMatterPrefix+review.ID.String(), recorded, *due,
-		urgentcall.CallRinging, urgentcall.CallAnswered, legacyCall).Scan(&call, &state)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if recorded != "" {
-			return db.ErrAppointmentChanged
-		}
+		ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`, urgentcall.WhyReview, urgentcall.ReviewMatterPrefix+review.ID.String(), recorded, due,
+		urgentcall.CallRinging, urgentcall.CallAnswered, legacyCall).Scan(&call, &state, &claimed)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if claimed || recorded != "" && call == "" {
 		return nil
 	}
-	if err != nil {
+	binding := wire.AppointmentBinding(rand.Text())
+	inserted, err := tx.Exec(ctx, `INSERT INTO todo_appointments(installation,installed_at,external_ref,binding,approval_id,todo_id)
+		VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (todo_id) DO NOTHING`, row.StorageKey(), row.InstalledAt, review.ID, binding, rand.Text(), review.Meeting.TodoID)
+	if err != nil || inserted.RowsAffected() == 0 {
 		return err
+	}
+	if sameOccurrence {
+		clock.At = at
+	}
+	if call == "" {
+		return nil
 	}
 	receipt := wire.AppointmentCallReceipt(rand.Text())
 	_, err = tx.Exec(ctx, `INSERT INTO appointment_call_receipts(binding,due_at,approval_id,outcome,receipt,call_id)
-		VALUES($1,$2,'','accepted',$3,$4)`, binding, *due, receipt, call)
+		VALUES($1,$2,'','accepted',$3,$4)`, binding, due, receipt, call)
 	if err != nil {
 		return err
 	}
