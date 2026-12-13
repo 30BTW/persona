@@ -408,4 +408,58 @@ class TasksContractTest {
         val switched = decoded.copy(repeats = ScheduledTask.DAILY, time = "09:00", cron = "")
         assertEquals("", switched.editable()["cron"]?.jsonPrimitive?.content)
     }
+
+    @Test fun scheduledTaskExecutionDecodesAndSerializesSparsely() {
+        val decoded = JsonCodec.decodeFromString<ScheduledTask>(
+            """{
+                "id":"exec1","title":"Repo audit","prompt":"Check diffs","repeat":"daily","time":"09:00","enabled":true,
+                "execution_machine_id":"studio","launcher":"codex","model":"gpt-5","effort":"high","cwd":"/work/app",
+                "model_revision":4,
+                "execution":{"machine_id":"studio","launcher":"codex","agent":"codex","model":"gpt-5","effort":"high","cwd":"/work/app"},
+                "execution_error":"Directory unavailable",
+                "run_execution":{"machine_id":"studio","launcher":"codex","model":"gpt-5","effort":"high","cwd":"/work/app"}
+            }"""
+        )
+        assertTrue(decoded.hasTaskExecution)
+        assertEquals("studio", decoded.executionMachineId)
+        assertEquals("codex", decoded.launcher)
+        assertEquals("gpt-5", decoded.model)
+        assertEquals("high", decoded.effort)
+        assertEquals("/work/app", decoded.cwd)
+        assertEquals(4L, decoded.modelRevision)
+        assertEquals("studio", decoded.execution?.machineId)
+        assertEquals("codex", decoded.execution?.agent)
+        assertEquals("Directory unavailable", decoded.executionError)
+        assertEquals("/work/app", decoded.runExecution?.cwd)
+
+        val editable = decoded.editable()
+        assertEquals("studio", editable["execution_machine_id"]?.jsonPrimitive?.content)
+        assertEquals("codex", editable["launcher"]?.jsonPrimitive?.content)
+        assertEquals("gpt-5", editable["model"]?.jsonPrimitive?.content)
+        assertEquals("high", editable["effort"]?.jsonPrimitive?.content)
+        assertEquals("/work/app", editable["cwd"]?.jsonPrimitive?.content)
+        assertEquals("4", editable["model_revision"]?.jsonPrimitive?.content)
+        for (readOnly in listOf("execution", "execution_error", "run_execution")) {
+            assertFalse("$readOnly is read-only and must not be written", editable.containsKey(readOnly))
+        }
+
+        // Older hubs and unchanged execution tasks omit all execution keys, including model_revision.
+        val unchanged = decoded.copy(
+            executionMachineId = null, launcher = null, model = null, effort = null, cwd = null, modelRevision = 4L,
+        )
+        val unchangedEditable = unchanged.editable()
+        for (key in listOf("execution_machine_id", "launcher", "model", "effort", "cwd", "model_revision")) {
+            assertFalse("$key must be omitted when no execution override is written", unchangedEditable.containsKey(key))
+        }
+
+        // Explicit empty strings clear overrides back to inheritance while carrying model_revision.
+        val cleared = decoded.copy(
+            executionMachineId = "", launcher = "", model = "", effort = "", cwd = "", modelRevision = 4L,
+        )
+        val clearedEditable = cleared.editable()
+        for (key in listOf("execution_machine_id", "launcher", "model", "effort", "cwd")) {
+            assertEquals("", clearedEditable[key]?.jsonPrimitive?.content)
+        }
+        assertEquals("4", clearedEditable["model_revision"]?.jsonPrimitive?.content)
+    }
 }

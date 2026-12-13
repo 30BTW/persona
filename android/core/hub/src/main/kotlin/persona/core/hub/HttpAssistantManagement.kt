@@ -36,6 +36,8 @@ class HttpAssistantManagement private constructor(
     private val compactHttp = http.newBuilder().readTimeout(70, TimeUnit.SECONDS).build()
     /** Switching or clearing a conversation's model allows up to 30 s on the hub (`model_pick.go`). */
     private val modelPickHttp = http.newBuilder().readTimeout(MODEL_PICK_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+    /** Asking a node to start a CLI and list its models allows up to 70 s on the hub (`models_launchers_routes.go`). */
+    private val modelsHttp = http.newBuilder().readTimeout(MODELS_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
 
     override fun forManager(manager: String?): AssistantManagement =
         HttpAssistantManagement(base.toString(), token, http, isCurrent, manager.orEmpty())
@@ -209,11 +211,17 @@ class HttpAssistantManagement private constructor(
         return request("GET", listOf("api", "v1", "machines", machineId, "launchers"),
             query = mapOf("purpose" to "assistant")).list("launchers")
     }
-    override suspend fun launcherModels(machineId: String, launcher: String): LauncherModels? = try {
+    override suspend fun launcherModels(machineId: String, launcher: String): LauncherModels? =
+        launcherModels(machineId, launcher, refresh = false)
+    override suspend fun launcherModels(machineId: String, launcher: String, refresh: Boolean): LauncherModels? = try {
         require(machineId.isNotBlank() && launcher.isNotBlank())
         JsonCodec.decodeFromJsonElement(request("GET",
             listOf("api", "v1", "machines", machineId, "launchers", launcher, "models"),
-            query = mapOf("purpose" to "assistant")))
+            client = modelsHttp,
+            query = buildMap {
+                put("purpose", "assistant")
+                if (refresh) put("refresh", "1")
+            }))
     } catch (failure: HubFailure) {
         if (failure.status == 404) null else throw failure
     }
@@ -246,6 +254,14 @@ class HttpAssistantManagement private constructor(
             if (failure.status == 404) return shared else throw failure
         }
         return shared.copy(default = own.default ?: shared.default)
+    }
+    override suspend fun taskLauncherList(machineId: String, refresh: Boolean): AssistantLaunchers {
+        require(machineId.isNotBlank())
+        return JsonCodec.decodeFromJsonElement(request("GET", listOf("api", "v1", "machines", machineId, "launchers"),
+            query = buildMap {
+                put("purpose", "task")
+                if (refresh) put("refresh", "1")
+            }))
     }
     override suspend fun setModelPick(session: SessionKey, pick: persona.core.contracts.ModelPick): persona.core.contracts.ModelPick {
         require(session.sessionId.isNotBlank() && pick.launcher.isNotBlank())
@@ -719,5 +735,6 @@ class HttpAssistantManagement private constructor(
 
     companion object {
         internal const val MODEL_PICK_TIMEOUT_SECONDS = 40L
+        internal const val MODELS_TIMEOUT_SECONDS = 75L
     }
 }

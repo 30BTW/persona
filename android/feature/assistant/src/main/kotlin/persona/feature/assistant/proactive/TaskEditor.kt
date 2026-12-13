@@ -30,7 +30,8 @@ private val DraftSaver = Saver<TaskDraft?, Any>(
     save = { draft ->
         draft?.let {
             arrayListOf<Any>(it.title, it.prompt, it.repeat.name, it.at?.toEpochMilli() ?: -1L, it.time, it.weekdays.joinToString(","),
-                it.everyMinutes, it.enabled, it.continues, it.permissionMode, it.push, it.inbox, it.cron)
+                it.everyMinutes, it.enabled, it.continues, it.permissionMode, it.push, it.inbox, it.cron,
+                it.executionMachineId, it.launcher, it.model, it.effort, it.cwd)
         }
     },
     restore = { saved ->
@@ -41,6 +42,9 @@ private val DraftSaver = Saver<TaskDraft?, Any>(
                 (values[5] as String).split(",").mapNotNull { it.toIntOrNull() }, values[6] as Int, values[7] as Boolean,
                 values[8] as Boolean, values[9] as String, values.getOrNull(10) as? String ?: "",
                 values.getOrNull(11) as? String ?: "", values.getOrNull(12) as? String ?: "",
+                values.getOrNull(13) as? String ?: "", values.getOrNull(14) as? String ?: "",
+                values.getOrNull(15) as? String ?: "", values.getOrNull(16) as? String ?: "",
+                values.getOrNull(17) as? String ?: "",
             )
         }
     },
@@ -99,9 +103,11 @@ internal fun TaskEditorPage(
     val scope = rememberCoroutineScope()
     val running = id != null && state.running(id)
     val busy = saving || running
+    val hasExecution = ScheduledTask.EXECUTION_FEATURE in features || task?.hasTaskExecution == true || draft.hasExecutionOverrides
+    val incompatibleOrigin = taskExecutionNeedsOwnChat(draft, editedFrom ?: baseline)
     // A one-off has to be in the future (the hub refuses one that is already due); one left from before stays savable.
     val inTime = draft.repeat != TaskRepeat.Once || draft.at?.isAfter(now) == true || (task != null && draft.at == baseline.at)
-    val canSave = draft.valid && inTime && (draft.repeat != TaskRepeat.Cron || cronHubError == null)
+    val canSave = draft.valid && inTime && (draft.repeat != TaskRepeat.Cron || cronHubError == null) && !incompatibleOrigin
     fun edit(next: TaskDraft) {
         if (edited == null) editedFrom = baseline
         edited = next
@@ -151,6 +157,14 @@ internal fun TaskEditorPage(
     }
 
     val say = rememberProactiveText()
+    val executionController = rememberTaskExecutionController(
+        enabled = hasExecution,
+        draft = draft,
+        task = task,
+        assistantMachine = state.assistantMachine,
+        store = store,
+        say = say,
+    )
     val title = when {
         isNew -> stringResource(R.string.assistant_proactive_new_routine)
         else -> task?.displayTitle(say) ?: stringResource(R.string.assistant_proactive_routine)
@@ -163,6 +177,7 @@ internal fun TaskEditorPage(
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
                     if (!canSave) Text(
                         when {
+                            incompatibleOrigin -> stringResource(R.string.assistant_proactive_execution_own_chat)
                             !inTime -> stringResource(R.string.assistant_proactive_pick_time)
                             !draft.timed && draft.repeat == TaskRepeat.Daily -> stringResource(R.string.assistant_proactive_time_format)
                             !draft.timed && draft.repeat == TaskRepeat.Cron -> stringResource(cronValidationMessage(validateCronExpression(draft.cron)))
@@ -252,13 +267,26 @@ internal fun TaskEditorPage(
                     } ?: stringResource(R.string.assistant_proactive_cron_note)
                 })
         }
+        if (hasExecution) {
+            taskExecutionSection(
+                draft = draft,
+                task = task,
+                machines = machines,
+                busy = busy,
+                incompatibleOrigin = incompatibleOrigin,
+                say = say,
+                controller = executionController,
+                onCwdChange = { edit(draft.copy(cwd = it)) },
+                onRestoreDefaults = { edit(draft.clearExecution()) },
+            )
+        }
         item("prompt-header") { JSectionHeader(stringResource(R.string.assistant_proactive_what)) }
         item("prompt") {
             JTextField(draft.prompt, { edit(draft.copy(prompt = it)) }, Modifier.fillMaxWidth(),
                 placeholder = stringResource(R.string.assistant_proactive_prompt_placeholder), minLines = 6, maxLines = Int.MAX_VALUE, enabled = !busy,
                 supportingText = stringResource(R.string.assistant_proactive_prompt_note))
         }
-        runsWithSection(draft, isNew, task, busy, onModelConfiguration, onChooseMode = { choosingMode = true })
+        runsWithSection(draft, isNew, task, busy, onModelConfiguration.takeUnless { hasExecution }, onChooseMode = { choosingMode = true })
         if (task != null) {
             val grants = parseStartGrantKinds(task.startGrant?.kinds.orEmpty())
             if (grants.isNotEmpty()) {
@@ -324,6 +352,15 @@ internal fun TaskEditorPage(
                 JRow(stringResource(R.string.assistant_proactive_delete_routine), leadingIcon = PhIcons.Trash, destructive = true, onClick = { askDelete = true }, enabled = !busy, chevron = false)
             }
         }
+    }
+    if (hasExecution) {
+        TaskExecutionSheets(
+            draft = draft,
+            machines = machines,
+            say = say,
+            controller = executionController,
+            onChange = ::edit,
+        )
     }
     if (choosingMode) JActionSheet(
         title = stringResource(R.string.assistant_proactive_permission_mode), onDismiss = { choosingMode = false },

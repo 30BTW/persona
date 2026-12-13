@@ -364,7 +364,11 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
             source.assistantLauncherList(names.rawMachine(machineId), refresh)
         override suspend fun mainAssistantLauncherList(machineId: String, refresh: Boolean) =
             source.mainAssistantLauncherList(names.rawMachine(machineId), refresh)
+        override suspend fun taskLauncherList(machineId: String, refresh: Boolean) =
+            source.taskLauncherList(names.rawMachine(machineId), refresh)
         override suspend fun launcherModels(machineId: String, launcher: String) = source.launcherModels(names.rawMachine(machineId), launcher)
+        override suspend fun launcherModels(machineId: String, launcher: String, refresh: Boolean) =
+            source.launcherModels(names.rawMachine(machineId), launcher, refresh)
         override suspend fun setModelPick(session: SessionKey, pick: persona.core.contracts.ModelPick) = source.setModelPick(names.raw(session), pick)
         override suspend fun setModelPickPinned(session: SessionKey, pinned: Boolean) = source.setModelPickPinned(names.raw(session), pinned)
         override suspend fun clearModelPick(session: SessionKey) = source.clearModelPick(names.raw(session))
@@ -403,11 +407,18 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun newMainConversation(carrySummary: Boolean, expect: String?) =
             source.newMainConversation(carrySummary, expect)
         override suspend fun clearMainConversation(expect: String?) = source.clearMainConversation(expect)
+        private fun TaskExecution.local() =
+            copy(machineId = machineId.takeIf { it.isNotBlank() }?.let(names::machineId).orEmpty())
         private fun ScheduledTask.local() =
             copy(machineId = machineId?.takeIf { it.isNotBlank() }?.let(names::machineId),
-                runMachineId = runMachineId?.takeIf { it.isNotBlank() }?.let(names::machineId))
+                runMachineId = runMachineId?.takeIf { it.isNotBlank() }?.let(names::machineId),
+                executionMachineId = executionMachineId?.takeIf { it.isNotBlank() }?.let(names::machineId),
+                execution = execution?.local(),
+                runExecution = runExecution?.local())
         override suspend fun tasks() = source.tasks().map { it.local() }
-        override suspend fun saveTask(task: ScheduledTask) = source.saveTask(task).local()
+        override suspend fun saveTask(task: ScheduledTask) = source.saveTask(
+            task.copy(executionMachineId = task.executionMachineId?.let { id -> if (id.isEmpty()) "" else names.rawMachine(id) }),
+        ).local()
         override suspend fun deleteTask(id: String) = source.deleteTask(id)
         override suspend fun runTask(id: String) = names.key(source.runTask(id))
         override suspend fun freshTask(id: String) = source.freshTask(id).local()

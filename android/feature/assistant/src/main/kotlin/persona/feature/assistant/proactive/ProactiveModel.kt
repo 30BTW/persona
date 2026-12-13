@@ -3,8 +3,10 @@ package persona.feature.assistant.proactive
 import androidx.annotation.StringRes
 import persona.core.contracts.SessionKey
 import persona.core.contracts.parseTime
+import persona.core.contracts.api.AssistantLaunchers
 import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.CronPreview
+import persona.core.contracts.api.LauncherModels
 import persona.core.contracts.api.Run
 import persona.core.contracts.api.ScheduledTask
 import persona.feature.assistant.R
@@ -51,6 +53,10 @@ internal interface ProactiveApi {
     suspend fun previewCron(expression: String): CronPreview = throw UnsupportedOperationException("Cron preview unavailable")
     suspend fun revokeTaskStartGrant(id: String, kind: String? = null): ScheduledTask =
         throw UnsupportedOperationException("Start grant unavailable")
+    /** Scheduled-task launcher catalog and computer-scoped default for [machineId]. */
+    suspend fun taskLaunchers(machineId: String, refresh: Boolean = false): AssistantLaunchers = AssistantLaunchers()
+    /** Available models for [launcher] on [machineId]; null when the hub has no list. */
+    suspend fun launcherModels(machineId: String, launcher: String, refresh: Boolean = false): LauncherModels? = null
 }
 
 internal fun AssistantManagement.proactive(): ProactiveApi = object : ProactiveApi {
@@ -71,6 +77,9 @@ internal fun AssistantManagement.proactive(): ProactiveApi = object : ProactiveA
     }
     override suspend fun previewCron(expression: String) = api.previewCron(expression)
     override suspend fun revokeTaskStartGrant(id: String, kind: String?) = api.revokeTaskStartGrant(id, kind)
+    override suspend fun taskLaunchers(machineId: String, refresh: Boolean) = api.taskLauncherList(machineId, refresh)
+    override suspend fun launcherModels(machineId: String, launcher: String, refresh: Boolean) =
+        api.launcherModels(machineId, launcher, refresh)
 }
 
 
@@ -126,8 +135,19 @@ internal data class TaskDraft(
     val push: String = defaultNewTaskPush(repeat),
     val inbox: String = "",
     val cron: String = "",
+    val executionMachineId: String = "",
+    val launcher: String = "",
+    val model: String = "",
+    val effort: String = "",
+    val cwd: String = "",
 ) {
     val pushesOnlyAsked: Boolean get() = push == ScheduledTask.PUSH_ASKED
+    /** True when any per-task execution override is explicitly set. */
+    val hasExecutionOverrides: Boolean
+        get() = executionMachineId.isNotBlank() || launcher.isNotBlank() || model.isNotBlank() ||
+            effort.isNotBlank() || cwd.isNotEmpty()
+    /** Clears every per-task execution override back to inheritance. */
+    fun clearExecution() = copy(executionMachineId = "", launcher = "", model = "", effort = "", cwd = "")
     /** "Push when done" set to [value]: only its alerts leaves "Continue the original chat" (the hub runs such a task in its own conversation). */
     fun pushing(value: String) = copy(push = value, continues = continues && value != ScheduledTask.PUSH_ASKED)
 
@@ -146,6 +166,11 @@ internal data class TaskDraft(
         time = normalizeTime(time),
         weekdays = normalizeDays(weekdays),
         cron = cron.trim(),
+        executionMachineId = executionMachineId.trim(),
+        launcher = launcher.trim(),
+        model = model.trim(),
+        effort = effort.trim(),
+        cwd = cwd,
     )
     /** Only what the rule uses counts: another rule's leftover fields do not make a change. */
     private fun key() = normalized().let {
@@ -190,12 +215,32 @@ internal val ScheduledTask.ownConversation: SessionKey? get() {
     return SessionKey(machine, session)
 }
 
+/**
+ * Source chats retain their own context, including legacy tasks whose saved launcher/effort were inert.
+ * Matches web `taskExecutionNeedsOwnChat` and server `schedule_execution.go`.
+ */
+internal fun taskExecutionNeedsOwnChat(draft: TaskDraft, baseline: TaskDraft?): Boolean {
+    if (!draft.continues) return false
+    val current = draft.normalized()
+    val saved = baseline?.normalized()
+    val legacy = saved != null && saved.continues &&
+        saved.model.isEmpty() && saved.cwd.isEmpty() && saved.executionMachineId.isEmpty() &&
+        current.launcher == saved.launcher && current.effort == saved.effort
+    return current.model.isNotEmpty() || current.executionMachineId.isNotEmpty() || current.cwd.isNotEmpty() ||
+        (!legacy && (current.launcher.isNotEmpty() || current.effort.isNotEmpty()))
+}
+
 internal fun ScheduledTask.draft() = TaskDraft(
     title = title, prompt = prompt, repeat = repeat, at = parseTime(at),
     time = normalizeTime(time?.takeIf { it.isNotBlank() } ?: "09:00"), weekdays = weekdays,
     everyMinutes = everyMinutes.takeIf { it > 0 } ?: DefaultInterval, enabled = enabled,
     continues = !sessionId.isNullOrBlank(), permissionMode = permissionMode.orEmpty(), push = push.orEmpty(), inbox = inbox.orEmpty(),
     cron = cron.orEmpty(),
+    executionMachineId = executionMachineId.orEmpty(),
+    launcher = launcher.orEmpty(),
+    model = model.orEmpty(),
+    effort = effort.orEmpty(),
+    cwd = cwd.orEmpty(),
 )
 
 /**
@@ -203,8 +248,15 @@ internal fun ScheduledTask.draft() = TaskDraft(
  * On creation (`id.isBlank()`), recurring tasks always send `push` (including explicit `""` so Every Run overrides the hub's
  * `"asked"` default), while one-offs omit `""`. On an existing task that never had "Push when done", `push` stays unset while it
  * pushes every run, so a hub without `task_push` is never sent one.
+ * Per-task execution overrides are sparse: omitted when unset on new tasks so older hubs never receive unknown keys.
  */
 internal fun ScheduledTask.applying(draft: TaskDraft): ScheduledTask = draft.normalized().let {
+    val execMachine = it.executionMachineId.takeIf { v -> if (id.isBlank()) v.isNotEmpty() else v.isNotEmpty() || executionMachineId != null }
+    val execLauncher = it.launcher.takeIf { v -> if (id.isBlank()) v.isNotEmpty() else v.isNotEmpty() || launcher != null }
+    val execModel = it.model.takeIf { v -> if (id.isBlank()) v.isNotEmpty() else v.isNotEmpty() || model != null }
+    val execEffort = it.effort.takeIf { v -> if (id.isBlank()) v.isNotEmpty() else v.isNotEmpty() || effort != null }
+    val execCwd = it.cwd.takeIf { v -> if (id.isBlank()) v.isNotEmpty() else v.isNotEmpty() || cwd != null }
+    val hasExecutionPatch = execMachine != null || execLauncher != null || execModel != null || execEffort != null || execCwd != null
     copy(
         title = it.title, prompt = it.prompt, repeats = it.repeat.wire,
         at = when (it.repeat) { TaskRepeat.Once -> it.at?.toString(); TaskRepeat.Interval -> at; TaskRepeat.Daily, TaskRepeat.Cron -> null },
@@ -221,6 +273,12 @@ internal fun ScheduledTask.applying(draft: TaskDraft): ScheduledTask = draft.nor
             repeats == ScheduledTask.CRON || cron != null -> ""
             else -> null
         },
+        executionMachineId = execMachine,
+        launcher = execLauncher,
+        model = execModel,
+        effort = execEffort,
+        cwd = execCwd,
+        modelRevision = if (hasExecutionPatch) (modelRevision ?: 0L) else null,
     )
 }
 
@@ -241,11 +299,28 @@ internal fun ScheduledTask.patched(from: TaskDraft, to: TaskDraft): ScheduledTas
         enabled = pick { it.enabled }, continues = pick { it.continues }, permissionMode = pick { it.permissionMode }, push = pick { it.push },
         inbox = pick { it.inbox },
         cron = if (ruleChanged) after.cron else pick { it.cron },
+        executionMachineId = pick { it.executionMachineId },
+        launcher = pick { it.launcher },
+        model = pick { it.model },
+        effort = pick { it.effort },
+        cwd = pick { it.cwd },
     ))
-    // Unlike the other task fields, the hub's contract is to send push and inbox only when this edit changed them.
+    val execMachineChanged = before.executionMachineId != after.executionMachineId
+    val launcherChanged = before.launcher != after.launcher
+    val modelChanged = before.model != after.model
+    val effortChanged = before.effort != after.effort
+    val cwdChanged = before.cwd != after.cwd
+    val anyExecutionChanged = execMachineChanged || launcherChanged || modelChanged || effortChanged || cwdChanged
+    // Unlike the other task fields, the hub's contract is to send push, inbox and execution overrides only when this edit changed them.
     return patched.copy(
         push = after.push.takeIf { before.push != after.push },
         inbox = patched.inbox.takeIf { before.inbox != after.inbox },
+        executionMachineId = after.executionMachineId.takeIf { execMachineChanged },
+        launcher = after.launcher.takeIf { launcherChanged },
+        model = after.model.takeIf { modelChanged },
+        effort = after.effort.takeIf { effortChanged },
+        cwd = after.cwd.takeIf { cwdChanged },
+        modelRevision = if (anyExecutionChanged) (modelRevision ?: 0L) else null,
     )
 }
 
@@ -266,10 +341,15 @@ internal sealed interface TaskChange {
             val wanted = current.patched(from, to)
             val expected = wanted.draft()
             val actual = current.draft()
-            // Null omits an unchanged push/inbox in the request, so the value the hub kept cannot contradict this edit.
+            // Null omits an unchanged push/inbox/execution field in the request, so the value the hub kept cannot contradict this edit.
             expected.copy(
                 push = actual.push.takeIf { wanted.push == null } ?: expected.push,
                 inbox = actual.inbox.takeIf { wanted.inbox == null } ?: expected.inbox,
+                executionMachineId = actual.executionMachineId.takeIf { wanted.executionMachineId == null } ?: expected.executionMachineId,
+                launcher = actual.launcher.takeIf { wanted.launcher == null } ?: expected.launcher,
+                model = actual.model.takeIf { wanted.model == null } ?: expected.model,
+                effort = actual.effort.takeIf { wanted.effort == null } ?: expected.effort,
+                cwd = actual.cwd.takeIf { wanted.cwd == null } ?: expected.cwd,
             ).sameAs(actual)
         } == true
     }
@@ -411,6 +491,14 @@ internal class ProactiveStore(
     /** Validates and previews a cron expression via the hub (`GET /api/v1/assistant/tasks/cron`). */
     suspend fun previewCron(expression: String): Result<CronPreview> = attempt { api.previewCron(expression) }
 
+    /** Reads task-eligible launchers and computer-scoped defaults for [machineId]. */
+    suspend fun taskLaunchers(machineId: String, refresh: Boolean = false): Result<AssistantLaunchers> =
+        attempt { api.taskLaunchers(machineId, refresh) }
+
+    /** Reads selectable models for [launcher] on [machineId]; null when the hub has no list. */
+    suspend fun launcherModels(machineId: String, launcher: String, refresh: Boolean = false): Result<LauncherModels?> =
+        attempt { api.launcherModels(machineId, launcher, refresh) }
+
     /** Revokes one pre-authorized start-grant kind; updates only the saved task so unsaved editor changes stay intact. */
     suspend fun revokeStartGrant(id: String, kind: String): Result<ScheduledTask> {
         val key = "grant:$id:$kind"
@@ -474,8 +562,19 @@ internal class ProactiveStore(
                         val latest = attempt { api.tasks() }.getOrNull()
                             ?.also { list -> mutable.update { it.copy(tasks = Loadable(list), readAt = clock()) } }
                         val base = (latest ?: mutable.value.tasks.value)?.firstOrNull { it.id == change.id } ?: throw TaskGoneException()
-                        val next = if (change is TaskChange.Toggle) base.copy(enabled = change.enabled, push = null, inbox = null)
-                            else (change as TaskChange.Edit).let { base.patched(it.from, it.to) }
+                        val next = if (change is TaskChange.Toggle) {
+                            base.copy(
+                                enabled = change.enabled,
+                                push = null,
+                                inbox = null,
+                                executionMachineId = null,
+                                launcher = null,
+                                model = null,
+                                effort = null,
+                                cwd = null,
+                                modelRevision = null,
+                            )
+                        } else (change as TaskChange.Edit).let { base.patched(it.from, it.to) }
                         api.saveTask(next).also(::put)
                     }
                 }

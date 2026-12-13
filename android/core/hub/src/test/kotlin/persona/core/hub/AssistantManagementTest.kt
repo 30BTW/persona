@@ -727,6 +727,96 @@ class AssistantManagementTest {
         }
     }
 
+    @Test fun scheduledTaskExecutionOverridesAndTaskLauncherCatalogMatchServerContract() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()) { true }
+
+            // POST task with explicit execution overrides + model_revision.
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"exec_1","title":"Nightly audit","prompt":"Audit repo","repeat":"daily","time":"09:00","enabled":true,"execution_machine_id":"studio","launcher":"codex","model":"gpt-5","effort":"high","cwd":"/work/repo","model_revision":1,"execution":{"machine_id":"studio","launcher":"codex","agent":"codex","model":"gpt-5","effort":"high","cwd":"/work/repo"}}}"""
+            ))
+            val created = api.saveTask(ScheduledTask(
+                title = "Nightly audit", prompt = "Audit repo", repeats = ScheduledTask.DAILY, time = "09:00", enabled = true,
+                executionMachineId = "studio", launcher = "codex", model = "gpt-5", effort = "high", cwd = "/work/repo", modelRevision = 0L,
+            ))
+            val post = server.takeRequest()
+            assertEquals("POST", post.method)
+            assertEquals("/api/v1/assistant/tasks", post.path)
+            val postBody = JsonCodec.parseToJsonElement(post.body.readUtf8()).jsonObject
+            assertEquals("studio", postBody.getValue("execution_machine_id").jsonPrimitive.content)
+            assertEquals("codex", postBody.getValue("launcher").jsonPrimitive.content)
+            assertEquals("gpt-5", postBody.getValue("model").jsonPrimitive.content)
+            assertEquals("high", postBody.getValue("effort").jsonPrimitive.content)
+            assertEquals("/work/repo", postBody.getValue("cwd").jsonPrimitive.content)
+            assertEquals(0, postBody.getValue("model_revision").jsonPrimitive.int)
+            assertFalse(postBody.containsKey("execution"))
+            assertEquals("studio", created.execution?.machineId)
+            assertEquals(1L, created.modelRevision)
+
+            // PUT clearing execution overrides sends explicit "" and current model_revision.
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"exec_1","title":"Nightly audit","prompt":"Audit repo","repeat":"daily","time":"09:00","enabled":true,"model_revision":2}}"""
+            ))
+            val cleared = api.saveTask(created.copy(
+                executionMachineId = "", launcher = "", model = "", effort = "", cwd = "", modelRevision = created.modelRevision,
+            ))
+            val putClear = server.takeRequest()
+            assertEquals("PUT", putClear.method)
+            assertEquals("/api/v1/assistant/tasks/exec_1", putClear.path)
+            val clearBody = JsonCodec.parseToJsonElement(putClear.body.readUtf8()).jsonObject
+            for (key in listOf("execution_machine_id", "launcher", "model", "effort", "cwd")) {
+                assertEquals("", clearBody.getValue(key).jsonPrimitive.content)
+            }
+            assertEquals(1, clearBody.getValue("model_revision").jsonPrimitive.int)
+            assertEquals(2L, cleared.modelRevision)
+
+            // PUT unrelated edit omits all execution keys for older-hub and offline-machine safety.
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"exec_1","title":"Renamed audit","prompt":"Audit repo","repeat":"daily","time":"09:00","enabled":true,"model_revision":2}}"""
+            ))
+            api.saveTask(cleared.copy(
+                title = "Renamed audit", executionMachineId = null, launcher = null, model = null, effort = null, cwd = null, modelRevision = null,
+            ))
+            val putUnrelated = server.takeRequest()
+            val unrelatedBody = JsonCodec.parseToJsonElement(putUnrelated.body.readUtf8()).jsonObject
+            for (key in listOf("execution_machine_id", "launcher", "model", "effort", "cwd", "model_revision")) {
+                assertFalse(unrelatedBody.containsKey(key))
+            }
+
+            // GET /api/v1/machines/{id}/launchers?purpose=task(&refresh=1)
+            server.enqueue(MockResponse().setBody(
+                """{"launchers":[{"name":"claude","display_name":"Claude Code","agent":"claude"},{"name":"codex","display_name":"Codex","agent":"codex"}],"default":{"provider":"claude","model":"sonnet","effort":"high"}}"""
+            ))
+            val catalog = api.taskLauncherList("studio", refresh = true)
+            val launchersReq = server.takeRequest()
+            assertEquals("GET", launchersReq.method)
+            assertEquals("/api/v1/machines/studio/launchers", launchersReq.requestUrl?.encodedPath)
+            assertEquals("task", launchersReq.requestUrl?.queryParameter("purpose"))
+            assertEquals("1", launchersReq.requestUrl?.queryParameter("refresh"))
+            assertEquals(listOf("claude", "codex"), catalog.launchers.map { it.name })
+            assertEquals("claude", catalog.default?.provider)
+            assertEquals("sonnet", catalog.default?.model)
+
+            // GET /api/v1/machines/{id}/launchers/{launcher}/models?purpose=assistant&refresh=1 and 404 -> null.
+            server.enqueue(MockResponse().setBody(
+                """{"agent":"codex","models":[{"id":"gpt-5","name":"GPT-5","efforts":["low","high"],"default_effort":"high"}]}"""
+            ))
+            val models = api.launcherModels("studio", "codex", refresh = true)
+            val modelsReq = server.takeRequest()
+            assertEquals("GET", modelsReq.method)
+            assertEquals("/api/v1/machines/studio/launchers/codex/models", modelsReq.requestUrl?.encodedPath)
+            assertEquals("assistant", modelsReq.requestUrl?.queryParameter("purpose"))
+            assertEquals("1", modelsReq.requestUrl?.queryParameter("refresh"))
+            assertEquals("codex", models?.agent)
+            assertEquals(listOf("low", "high"), models?.models?.single()?.efforts)
+
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"no list"}"""))
+            assertNull(api.launcherModels("studio", "codex", refresh = false))
+            val missingReq = server.takeRequest()
+            assertNull(missingReq.requestUrl?.queryParameter("refresh"))
+        }
+    }
+
     @Test fun governanceTaskTrustDirectionNotesAndRepositoriesWireContracts() = runBlocking {
         assertTrue(isCurrentAssistantPath("https://hub.invalid/api/v1/task-trust".toHttpUrl(), "GET"))
         assertTrue(isCurrentAssistantPath("https://hub.invalid/api/v1/task-trust?key=a".toHttpUrl(), "DELETE"))

@@ -35,6 +35,9 @@ interface AssistantManagement {
     suspend fun assistantLaunchers(machineId: String): List<AgentLauncher> = launchers(machineId)
     /** The models of [launcher], null on a hub without the list. */
     suspend fun launcherModels(machineId: String, launcher: String): LauncherModels? = null
+    /** The models of [launcher], optionally asking the node to refresh; null on a hub without the list. */
+    suspend fun launcherModels(machineId: String, launcher: String, refresh: Boolean): LauncherModels? =
+        launcherModels(machineId, launcher)
     /**
      * [assistantLaunchers] with the rest of the hub's answer: the main chat's default and what can't run Persona chats
      * there, with why (`GET /api/v1/machines/{id}/launchers?purpose=assistant`): the model panel's providers (#5033, #5055).
@@ -44,6 +47,12 @@ interface AssistantManagement {
     suspend fun assistantLauncherList(machineId: String, refresh: Boolean): AssistantLaunchers = assistantLauncherList(machineId)
     /** Main-only default over the ordinary Assistant catalog; old transports retain shared defaults. */
     suspend fun mainAssistantLauncherList(machineId: String, refresh: Boolean = false): AssistantLaunchers =
+        assistantLauncherList(machineId, refresh)
+    /**
+     * Scheduled-task launcher catalog and computer-scoped task default
+     * (`GET /api/v1/machines/{id}/launchers?purpose=task`). Older transports fall back to [assistantLauncherList].
+     */
+    suspend fun taskLauncherList(machineId: String, refresh: Boolean = false): AssistantLaunchers =
         assistantLauncherList(machineId, refresh)
     /**
      * Keeps [pick] as what the conversation's next messages run on (`PUT /api/v1/assistant/conversations/{id}/model`,
@@ -363,6 +372,25 @@ data class CronPreview(
 )
 
 /**
+ * Resolved execution context for a scheduled task (`server/internal/assistant/schedule/schedule_execution.go`).
+ * Read-only server view: never sent back in [ScheduledTask.editable].
+ */
+@Serializable
+data class TaskExecution(
+    @SerialName("machine_id") val machineId: String = "",
+    val launcher: String = "",
+    val agent: String? = null,
+    val model: String? = null,
+    val effort: String? = null,
+    val runtime: String? = null,
+    val cwd: String? = null,
+    @SerialName("permission_mode") val permissionMode: String? = null,
+    @SerialName("binding_fingerprint") val bindingFingerprint: String? = null,
+    val fingerprint: String? = null,
+    @SerialName("legacy_compatible") val legacyCompatible: Boolean = false,
+)
+
+/**
  * One scheduled task (docs/protocol/protocol.md `Task`). Read in full from the hub; [editable] is what the app writes back, so the
  * hub's own fields (last / next run, its own conversation, who made it) are never sent.
  */
@@ -386,7 +414,19 @@ data class ScheduledTask(
     @SerialName("session_id") val sessionId: String? = null,
     @SerialName("permission_mode") val permissionMode: String? = null,
     val launcher: String? = null,
+    val model: String? = null,
+    @SerialName("model_revision") val modelRevision: Long? = null,
     val effort: String? = null,
+    /** Per-task execution computer override, independent of [machineId] (which belongs to the source conversation). */
+    @SerialName("execution_machine_id") val executionMachineId: String? = null,
+    /** Per-task working directory override on the selected execution computer. */
+    val cwd: String? = null,
+    /** Read-only resolved execution context computed by the hub; never written back in [editable]. */
+    val execution: TaskExecution? = null,
+    /** Read-only hub error describing why execution context could not be resolved; never written back in [editable]. */
+    @SerialName("execution_error") val executionError: String? = null,
+    /** Read-only execution context used by the task's own conversation; never written back in [editable]. */
+    @SerialName("run_execution") val runExecution: TaskExecution? = null,
     @SerialName("created_by") val createdBy: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("last_run") val lastRun: String? = null,
@@ -416,10 +456,20 @@ data class ScheduledTask(
 ) {
     val pushesOnlyAsked: Boolean get() = push == PUSH_ASKED
 
+    /** True when the hub attached a resolved execution view or the task carries any per-task execution override. */
+    val hasTaskExecution: Boolean
+        get() = execution != null ||
+            !executionMachineId.isNullOrBlank() ||
+            !launcher.isNullOrBlank() ||
+            !model.isNullOrBlank() ||
+            !effort.isNullOrBlank() ||
+            !cwd.isNullOrEmpty()
+
     /**
-     * The fields `PUT /api/v1/assistant/tasks/{id}` saves; "" = the default. `cron`, `push` and `inbox` go only when set,
-     * so a hub without them is never sent them, unchanged values stay as they are, and switching a cron task to another
-     * repeat can send `cron = ""` explicitly to clear the server's legacy cron rule.
+     * The fields `PUT /api/v1/assistant/tasks/{id}` saves; "" = the default. `cron`, `push`, `inbox`, and per-task
+     * execution override fields (`execution_machine_id`, `launcher`, `model`, `effort`, `cwd`) go only when non-null,
+     * so a hub without them is never sent unknown fields, unchanged values stay untouched, and explicit `""` clears an
+     * override back to inheritance. `model_revision` is emitted only alongside execution override fields.
      */
     fun editable(): JsonObject = buildJsonObject {
         if (id.isNotBlank()) put("id", id)
@@ -436,6 +486,13 @@ data class ScheduledTask(
         put("permission_mode", permissionMode.orEmpty())
         push?.let { put("push", it) }
         inbox?.let { put("inbox", it) }
+        executionMachineId?.let { put("execution_machine_id", it) }
+        launcher?.let { put("launcher", it) }
+        model?.let { put("model", it) }
+        effort?.let { put("effort", it) }
+        cwd?.let { put("cwd", it) }
+        val hasExecutionPatch = executionMachineId != null || launcher != null || model != null || effort != null || cwd != null
+        if (hasExecutionPatch) modelRevision?.let { put("model_revision", it) }
     }
 
     companion object {
@@ -453,6 +510,8 @@ data class ScheduledTask(
         const val INBOX_EVERY = "every"
         /** The hello feature of a hub that reads and writes [inbox]. */
         const val INBOX_FEATURE = "task_inbox"
+        /** The hello feature of a hub that supports per-task execution overrides (`execution_machine_id`, `launcher`, `model`, `effort`, `cwd`). */
+        const val EXECUTION_FEATURE = "task_execution"
     }
 }
 
