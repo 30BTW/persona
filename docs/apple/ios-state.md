@@ -58,7 +58,7 @@ WebSocket ──decode (background thread)──▶ AppModel.handle(_:) (main th
 
 | Property | Views reading it (files) | Changes on every push? |
 | --- | --- | --- |
-| `allSessions` | Agents list (via `AgentsFeed` after #215), chat page, assistant page, space page, machine's space page, Inbox actions, session panel (7 files) | Yes |
+| `allSessions` | Direct Agent-listing readers under `Persona/Views` and `Persona/Features`: a space's agents (`SpaceView`), a machine's spaces and agents (`MachineSpacesView`, `MachineDetailView`), Inbox actions, the to-do list / detail / calendar / hand-off sheet, and full search's Agents scope; their exact files, read counts and reasons are registered in `AllSessionsReadersTests.allowed`. The scan does not see indirect readers in `Persona/Recording`: the meeting attendee picker and the next-meeting attendee read it through `MeetingAttendees.candidates`, and Hand to Agent through `MeetingHandoff.agents` | Yes |
 | `sessionsByMachine` | Assistant profile, machine details, port presence (`PortPresence`), `AgentSync` | Yes |
 | `pendingInteractions` / `interactions` | Agents list, Inbox, shared root-tab badges, shell home page | When someone asks / answers |
 | `machines` | Settings, Machines page, new chat, Dynamic Island settings, assistant page | Connect / disconnect / `last_seen` |
@@ -271,7 +271,7 @@ App side: `apple/Persona/App/ScreenProbe.swift`, DEBUG, mounted only with `-prob
 - Fields:
   - `seq`: increments each time content changes;
   - `at`: last change time in milliseconds. The simulator and Mac share a clock, so tests compare it directly with their push time, including changes while a finger remains down;
-  - `page`: which page this region belongs to in the new shell. Both pages are built; tests select by it.
+  - `page`: which page this region belongs to in the new shell. Only the selected page is built at launch; a page is built once it is selected or a drag into it begins (Messages, when enabled, is the optional third), and stays built; tests select regions by it.
 - Regions:
   - `agents-list`: `{states, last, asks}`;
   - `agents-scroll`: position at the top of the Agents list, read from UIKit every frame (`AgentsScrollProbe`), in window coordinates:
