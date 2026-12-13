@@ -404,18 +404,27 @@ samples live in `schema/wire/model-switch-all.schema.json` and `spec/fixtures/mo
 
 - `GET /api/v1/model-config/switch-sources` lists the sources the switch can name, grouped as `launcher` (a launcher
   on your computers), `managed` (a launcher or channel added in Persona) and `api` (a direct API or extension
-  connection), with each source's models and thinking levels. `health` comes from the provider's saved status only;
-  nothing is probed.
-- `POST /api/v1/model-config/switch-all` takes `provider`, an optional `model` and `effort`, `include_overrides`,
-  `include_tiers`, `tiers_mode`, `follow_defaults`, `clear_routine_overrides`, `dry_run` and `expected_revision`
-  from the inheritance catalog. It uses the same full device credential and `X-Persona-Manager` header as the
-  override commands. Each target is checked the way a single edit is (the model ID, the final screening binding,
-  the connection) and then with the override reset's compatibility evaluator. A target that fails is listed in
+  connection), with each source's models and thinking levels, and sets `balanced: true` when the Manager accepts
+  balanced-pool switches (`sources`). `health` comes from the provider's saved status only; nothing is probed.
+- `POST /api/v1/model-config/switch-all` takes `provider`, an optional `model` and `effort`, optional `sources`
+  (2–3 distinct `{provider, model?, effort?}` entries with at least two launcher or managed sources for a balanced
+  pool), `include_overrides`, `include_tiers`, `tiers_mode`, `follow_defaults`, `clear_routine_overrides`, `dry_run`
+  and `expected_revision` from the inheritance catalog. It uses the same full device credential and `X-Persona-Manager`
+  header as the override commands. Each target is checked the way a single edit is (the model ID, the final screening
+  binding, the connection) and then with the override reset's compatibility evaluator. A target that fails is listed in
   `skipped` with a localized reason (`already_matches`, `incompatible`, `read_only`, `triage_in_use`,
   `launcher_required`, `invalid_model`, `no_active_profile`, `balanced_kept`, `keeps_its_agent`, `pinned_direction`,
-  `pinned_conversation`). A default whose
-  change would leave an inheriting use unable to run, or break a plugin that needs information screening, is
-  skipped rather than failing the switch. A dry run writes nothing and returns the projected revision.
+  `pinned_conversation`). A default whose change would leave an inheriting use unable to run, or break a plugin that
+  needs information screening, is skipped rather than failing the switch. A dry run writes nothing and returns the
+  projected revision.
+- **Balanced pool mode (`sources`).** Omitting `sources` keeps the single-source switch unchanged. With 2–3 `sources`,
+  each default and override takes the first compatible source in `sources`, and Agent presets (`include_tiers` is always
+  included) become cross-family, remaining-quota-paced balanced pools (`ModelTier.Balanced`, `candidate_policy: pace`,
+  `after_candidates` and `balanced: true` on each preset change) using the compatible launcher sources and the lossless
+  thinking-level ladder. When no model profile is active, a dry run reports `will_create_profile: true` (seeding
+  `core`, `dev` and `economy`), and applying atomically creates and activates a unique `balanced` profile (`created_profile: true`, `active_profile_id`)
+  in the same revision-checked write. Undo checks both the profile catalog and active-state revisions, deletes the
+  auto-created profile, and restores the previous active state alongside the defaults.
 - **Thinking levels are kept.** With no `effort`, each target keeps its own level when the new model takes it, else
   gets its rung of a ladder (core deepest, dev medium or high, economy light). core, dev and economy never collapse
   into one level, and every preset level passes the tier check before it is written.
@@ -439,8 +448,10 @@ samples live in `schema/wire/model-switch-all.schema.json` and `spec/fixtures/mo
   row pinned to another model of that source changes whatever its effort, and counts as `already_matches` only when it
   already runs the source's default (or, when the default cannot be told, names no model either).
 - `GET /api/v1/model-config/conversation-picks` lists the conversations with a model of their own (`role`
-  `main`, `supervisor` or `other`, `picked_at`, `launcher_change`, `other_engine`) and the scheduled tasks with
-  their own model fields, so a client can show what following the defaults would mean before the switch.
+  `main`, `supervisor` or `other`, optional `source` — `app`, `start`, `tier`, `switch`, `chat` or `last_good` —
+  recorded at each pick write site and omitted for older picks, `picked_at`, `launcher_change`, `other_engine`) and the
+  scheduled tasks with their own model fields, so a client can show what following the defaults would mean before the
+  switch.
 - **Clients.** The web offers it on the Everyday models card (`web/e2e/switch-all-models.mjs`). Android offers it in
   Settings › Model configuration under what runs now (`ModelSwitchAllPage.kt`, shots in `ModelSwitchAllShotsTest`).
   Both show the hub's changes and skipped rows before applying, keep every option off by default, read the catalog again

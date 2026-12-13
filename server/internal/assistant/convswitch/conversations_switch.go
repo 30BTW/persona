@@ -800,10 +800,10 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, st ports.Logi
 // on the conversation as its pick does, so the next turn runs on it in the same session and epoch, and the computer
 // switches the running process or restarts it on the same session. No summary is made, so it is switched at once.
 func (c *Component) runConversationSwitchInPlace(ctx context.Context, item *ConversationSwitchItem, level proto.SwitchLevel) bool {
-	_, err := c.host.Models().PickModel(ctx, item.ConversationID, item.Machine, proto.ModelPick{
+	_, err := c.host.Models().PickModelWithSource(ctx, item.ConversationID, item.Machine, proto.ModelPick{
 		Runtime: item.Target.Runtime, Channel: item.Target.Channel, Launcher: item.Target.Launcher,
 		Model: item.Target.Model, Effort: item.Target.Effort,
-	}, c.host.Lang(ctx))
+	}, c.host.Lang(ctx), assistantwire.ModelPickSourceSwitch)
 	if conversationSwitchBusyError(err) {
 		item.Outcome, item.Phase = Queued, ""
 		return false

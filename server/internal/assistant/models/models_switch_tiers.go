@@ -5,6 +5,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,6 +105,9 @@ func balancedPool(t ModelTier) bool {
 }
 
 func (s *switchAllPlan) planTiers() error {
+	if s.balanced() {
+		return s.planBalancedTiers()
+	}
 	p, c, ctx := s.plan, s.plan.next.c, s.plan.next.ctx
 	const kind = assistantwire.ModelSwitchTargetKindPreset
 	state, err := c.ReadModelProfileState(ctx)
@@ -203,8 +207,8 @@ func (s *switchAllPlan) planTiers() error {
 	return nil
 }
 
-// planRestoreTiers puts back the presets a Switch all models changed, if the model profile catalog has not been written
-// since.
+// planRestoreTiers puts back the presets a Switch all models changed, or removes the profile a balanced switch
+// auto-created, if neither the model profile catalog nor its active state was written since.
 func (p *overridePlan) planRestoreTiers(undo overrideUndoTiers, out *assistantwire.ModelOverrideRestoreResult) error {
 	c, ctx := p.live.c, p.live.ctx
 	revision, _, err := p.store.SettingWithRevision(ctx, ModelProfilesKey, new(ModelProfiles))
@@ -222,6 +226,23 @@ func (p *overridePlan) planRestoreTiers(undo overrideUndoTiers, out *assistantwi
 	if i < 0 {
 		return ErrModelConflict
 	}
+	if undo.CreatedProfile {
+		var state ModelProfileState
+		stateRev, _, err := p.store.SettingWithRevision(ctx, ModelProfileStateKey, &state)
+		if err != nil {
+			return err
+		}
+		if stateRev != undo.StateAfterRevision || state.Active != undo.Profile {
+			return ErrModelConflict
+		}
+		profiles.Profiles = slices.Delete(slices.Clone(profiles.Profiles), i, i+1)
+		profiles.Revision++
+		state.Active = undo.PreviousActive
+		state.At = time.Now().UTC()
+		p.profiles = &overrideProfilesWrite{revision: revision, value: profiles}
+		p.profileState = &overrideProfileStateWrite{revision: stateRev, value: state}
+		return nil
+	}
 	profile := profiles.Profiles[i]
 	profile.Tiers = maps.Clone(profile.Tiers)
 	if profile.Tiers == nil {
@@ -236,5 +257,249 @@ func (p *overridePlan) planRestoreTiers(undo overrideUndoTiers, out *assistantwi
 	profiles.Profiles[i] = profile
 	profiles.Revision++
 	p.profiles = &overrideProfilesWrite{revision: revision, value: profiles}
+	return nil
+}
+
+// uniqueBalancedProfileID picks "balanced", "balanced-2", ... unused in existing.
+func uniqueBalancedProfileID(existing []ModelProfile) string {
+	used := make(map[string]bool, len(existing))
+	for _, p := range existing {
+		used[p.ID] = true
+	}
+	if !used["balanced"] {
+		return "balanced"
+	}
+	for n := 2; n < 1000; n++ {
+		if id := "balanced-" + strconv.Itoa(n); !used[id] {
+			return id
+		}
+	}
+	return "balanced-x"
+}
+
+func existingCandidateEffort(t ModelTier, launcher string) string {
+	for _, c := range t.List() {
+		if c.Launcher == launcher && c.Effort != "" {
+			return c.Effort
+		}
+	}
+	return t.Effort
+}
+
+func matchesBalancedTier(t ModelTier, want []TierCandidate) bool {
+	if !t.Balanced || t.Policy() != assistantwire.CandidatePolicyPace {
+		return false
+	}
+	got := t.List()
+	if len(got) != len(want) {
+		return false
+	}
+	for i, w := range want {
+		if got[i].Launcher != w.Launcher || got[i].Model != w.Model || got[i].Effort != w.Effort {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *switchAllPlan) catalogBinding(id string) assistantwire.ModelBinding {
+	for _, row := range s.catalog.Purposes {
+		if row.ID == id {
+			return row.Effective
+		}
+	}
+	return assistantwire.ModelBinding{}
+}
+
+// planBalancedTiers writes a cross-family, remaining-quota-paced balanced pool on every Agent preset of the active
+// profile, or auto-creates and activates a "balanced" profile (seeded with core, dev and economy) when none is active.
+func (s *switchAllPlan) planBalancedTiers() error {
+	p, c, ctx := s.plan, s.plan.next.c, s.plan.next.ctx
+	const kind = assistantwire.ModelSwitchTargetKindPreset
+	var state ModelProfileState
+	stateRev, _, err := p.store.SettingWithRevision(ctx, ModelProfileStateKey, &state)
+	if err != nil {
+		return err
+	}
+	profilesRev, _, err := p.store.SettingWithRevision(ctx, ModelProfilesKey, new(ModelProfiles))
+	if err != nil {
+		return err
+	}
+	profiles, _, err := c.ReadModelProfiles(ctx)
+	if err != nil {
+		return err
+	}
+	stored, err := c.ReadStoredLaunchers(ctx)
+	if err != nil {
+		return err
+	}
+	agentFor := func(machine, name string) string {
+		return c.LauncherAgent(ctx, cmp.Or(machine, c.host.Settings(ctx).machineID), name)
+	}
+	idx := slices.IndexFunc(profiles.Profiles, func(v ModelProfile) bool { return v.ID == state.Active })
+	willCreate := state.Active == "" || idx < 0
+	var (
+		profile    ModelProfile
+		tierNames  []string
+		tierBefore map[string]assistantwire.ModelBinding
+		createName string
+		createDesc string
+		createID   string
+	)
+	if willCreate {
+		if len(profiles.Profiles) >= maxModelProfiles {
+			return &overrideIncompatible{"", assistantwire.ModelResetReasonConnectionIncompatible, i18n.Err("assistant-model_profiles.err_profiles", i18n.Args{"max": maxModelProfiles})}
+		}
+		createID = uniqueBalancedProfileID(profiles.Profiles)
+		createName = Mc(s.lang, "switch_balanced_profile_name")
+		createDesc = Mc(s.lang, "switch_balanced_profile_desc")
+		tierNames = []string{"core", "dev", "economy"}
+		assistantCur := s.catalogBinding("assistant")
+		agentCur := s.catalogBinding("agent.new")
+		tierBefore = map[string]assistantwire.ModelBinding{"core": assistantCur, "dev": agentCur, "economy": agentCur}
+		profile = ModelProfile{ID: createID, Name: createName, Description: createDesc, Tiers: map[string]ModelTier{}}
+	} else {
+		profile = profiles.Profiles[idx]
+		s.out.ActiveProfileID, s.out.ActiveProfileName = profile.ID, profile.Name
+		tierNames = slices.Sorted(maps.Keys(profile.Tiers))
+	}
+	tiers := maps.Clone(profile.Tiers)
+	if tiers == nil {
+		tiers = map[string]ModelTier{}
+	}
+	before := map[string]ModelTier{}
+	changedCount := 0
+	for _, name := range tierNames {
+		t := profile.Tiers[name]
+		label := cmp.Or(t.DisplayName, name)
+		var cands []TierCandidate
+		var candSummaries []assistantwire.ModelSwitchBinding
+		var lastCode assistantwire.ModelSwitchSkipCode
+		var lastReason string
+		for _, target := range s.targets {
+			launcher, ok := strings.CutPrefix(target.provider.ID, "launcher.")
+			if !ok || target.provider.Kind != "launcher" {
+				lastCode = assistantwire.ModelSwitchSkipCodeLauncherRequired
+				lastReason = ""
+				continue
+			}
+			levels, none := c.switchEffortLevels(ctx, target.provider, target.req.Model)
+			efforts := []string{target.req.Effort}
+			if target.req.Effort == "" {
+				efforts = []string{""}
+				if !none {
+					efforts = append(losslessEfforts(name, existingCandidateEffort(t, launcher), levels), "")
+				}
+			}
+			var chosen TierCandidate
+			var reason error
+			for _, effort := range efforts {
+				cand := TierCandidate{Launcher: launcher, Model: target.req.Model, Effort: effort, Speed: t.Speed, PermissionMode: t.PermissionMode}
+				if checkTierCandidate(name, cand, stored, agentFor) != nil {
+					cand.PermissionMode = ""
+				}
+				if reason = checkTierCandidate(name, cand, stored, agentFor); reason != nil {
+					continue
+				}
+				chosen = cand
+				break
+			}
+			if reason != nil {
+				lastCode, lastReason = assistantwire.ModelSwitchSkipCodeIncompatible, i18n.Localize(reason, s.lang)
+				continue
+			}
+			probe := t
+			probe.Candidates, probe.CandidatePolicy, probe.Balanced = nil, "", false
+			probe.SetFirst(chosen)
+			probe.Normalize()
+			if err := CheckTierModel(name, probe, &t); err != nil {
+				lastCode, lastReason = assistantwire.ModelSwitchSkipCodeInvalidModel, i18n.Localize(err, s.lang)
+				continue
+			}
+			cands = append(cands, chosen)
+			candSummaries = append(candSummaries, s.summary(assistantwire.ModelBinding{
+				Provider: LauncherProvider(chosen.Launcher), Model: chosen.Model, Effort: chosen.Effort,
+			}))
+		}
+		if len(cands) < 2 {
+			s.skip(kind, name, label, cmp.Or(lastCode, assistantwire.ModelSwitchSkipCodeLauncherRequired), lastReason)
+			continue
+		}
+		if !willCreate && matchesBalancedTier(t, cands) {
+			s.skip(kind, name, label, assistantwire.ModelSwitchSkipCodeAlreadyMatches, "")
+			continue
+		}
+		next := t
+		next.Candidates = cands
+		next.SetFirst(cands[0])
+		next.CandidatePolicy = assistantwire.CandidatePolicyPace
+		next.Balanced = true
+		if willCreate {
+			next.Aliases = seededTierAliases(name)
+		}
+		next.Normalize()
+		if !willCreate {
+			before[name] = t
+		}
+		tiers[name] = next
+		changedCount++
+		var prevBinding assistantwire.ModelBinding
+		if willCreate {
+			prevBinding = tierBefore[name]
+		} else {
+			prevBinding = assistantwire.ModelBinding{Provider: LauncherProvider(t.Launcher), Model: t.Model, Effort: t.Effort}
+		}
+		s.out.Changes = append(s.out.Changes, assistantwire.ModelSwitchChange{
+			Kind: kind, ID: name, Name: label,
+			Before:          s.summary(prevBinding),
+			After:           candSummaries[0],
+			AfterCandidates: candSummaries,
+			Balanced:        true,
+		})
+	}
+	if changedCount == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	if willCreate {
+		s.out.WillCreateProfile = true
+		s.out.ActiveProfileID, s.out.ActiveProfileName = createID, createName
+		if s.in.DryRun {
+			return nil
+		}
+		purps, launchers, _, err := c.CaptureModels(ctx)
+		if err != nil {
+			return err
+		}
+		if purps == nil {
+			purps = map[string]assistantwire.ModelBinding{}
+		}
+		for _, id := range ModelCategoryIDs {
+			if change, ok := p.changes[id]; ok {
+				b := change.row.record.Binding
+				b.ConfigDir = ""
+				purps[id] = b
+			}
+		}
+		profile.Purposes, profile.Launchers, profile.Tiers, profile.UpdatedAt = purps, launchers, tiers, now
+		profiles.Profiles = append(slices.Clone(profiles.Profiles), profile)
+		profiles.Revision++
+		prevActive := state.Active
+		state.Active, state.At, state.By = createID, now, ProfileActor{Kind: "user"}
+		p.profiles = &overrideProfilesWrite{revision: profilesRev, value: profiles}
+		p.profileState = &overrideProfileStateWrite{revision: stateRev, value: state}
+		s.tiers = &overrideUndoTiers{
+			Profile: createID, AfterRevision: profilesRev + 1,
+			CreatedProfile: true, StateAfterRevision: stateRev + 1, PreviousActive: prevActive,
+		}
+		s.out.CreatedProfile = true
+		return nil
+	}
+	profile.Tiers, profile.UpdatedAt = tiers, now
+	profiles.Profiles = slices.Clone(profiles.Profiles)
+	profiles.Profiles[idx] = profile
+	profiles.Revision++
+	p.profiles = &overrideProfilesWrite{revision: profilesRev, value: profiles}
+	s.tiers = &overrideUndoTiers{Profile: profile.ID, AfterRevision: profilesRev + 1, Before: before}
 	return nil
 }

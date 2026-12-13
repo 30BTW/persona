@@ -1,0 +1,289 @@
+package models
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+func addCodexLauncher(r *overrideRig) {
+	list := []proto.Launcher{
+		{Name: "claude", Source: "builtin", Agent: "claude"},
+		{Name: "codex", Source: "zshrc", Agent: "codex"},
+	}
+	r.h.mu.Lock()
+	r.h.launcherList = list
+	r.h.mu.Unlock()
+	r.launchers("server", list...)
+	r.launchers("inbox", list...)
+	r.put(LaunchersZshrcKey, map[string][]proto.Launcher{"server": list, "inbox": list})
+}
+
+func TestSwitchSourcesAdvertisesBalanced(t *testing.T) {
+	r := newOverrideRig(t)
+	addCodexLauncher(r)
+	w := r.request(http.MethodGet, assistantwire.ModelSwitchSourcesPath, r.h.manager, "full", "en", nil)
+	requireOverrideStatus(t, w, http.StatusOK, "")
+	var out assistantwire.ModelSwitchSources
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Balanced {
+		t.Fatalf("switch-sources balanced = false, want true: %+v", out)
+	}
+	if len(out.Sources) < 2 {
+		t.Fatalf("sources = %+v", out.Sources)
+	}
+}
+
+// Balanced mode with no active model profile previews creating a "balanced" profile, atomically creates and activates
+// it with paced cross-family balanced pools on apply, and Undo deletes the created profile and restores the defaults.
+func TestSwitchAllBalancedCreatesProfileAndUndoesCleanly(t *testing.T) {
+	r := newOverrideRig(t)
+	addCodexLauncher(r)
+	r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-old"})
+	r.binding("agent.new", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-old", Effort: "low"})
+	beforeAssistant := r.row("assistant")
+	beforeAgent := r.row("agent.new")
+
+	catalog := r.catalog()
+	req := assistantwire.ModelSwitchAllRequest{
+		Provider: "launcher.claude",
+		Sources: []assistantwire.ModelSwitchSourceTarget{
+			{Provider: "launcher.claude", Model: "claude-new"},
+			{Provider: "launcher.codex", Model: "gpt-5.4"},
+		},
+		DryRun:           true,
+		ExpectedRevision: catalog.OverridesRevision,
+	}
+	preview := r.switchResult(r.switchAll(req))
+	if preview.Applied || preview.UndoReceipt != "" || !preview.WillCreateProfile || preview.ActiveProfileID != "balanced" || preview.CreatedProfile {
+		t.Fatalf("preview = %+v", preview)
+	}
+	if len(preview.Sources) != 2 || preview.Sources[0].Provider != "launcher.claude" || preview.Sources[1].Provider != "launcher.codex" {
+		t.Fatalf("preview sources = %+v", preview.Sources)
+	}
+	for _, tierName := range []string{"core", "dev", "economy"} {
+		ch, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindPreset, tierName)
+		if !ok || !ch.Balanced || len(ch.AfterCandidates) != 2 {
+			t.Fatalf("preview tier %s = %+v (found=%v)", tierName, ch, ok)
+		}
+		if ch.AfterCandidates[0].Provider != "launcher.claude" || ch.AfterCandidates[1].Provider != "launcher.codex" {
+			t.Fatalf("preview tier %s candidates = %+v", tierName, ch.AfterCandidates)
+		}
+	}
+	// Dry run wrote nothing.
+	if ps, _, _ := r.c.ReadModelProfiles(t.Context()); len(ps.Profiles) != 0 {
+		t.Fatalf("dry run created profiles = %+v", ps.Profiles)
+	}
+	r.unchanged("assistant", beforeAssistant)
+	r.unchanged("agent.new", beforeAgent)
+
+	// Apply creates and activates "balanced" atomically with the defaults.
+	req.DryRun = false
+	applied := r.switchResult(r.switchAll(req))
+	if !applied.Applied || applied.UndoReceipt == "" || !applied.WillCreateProfile || !applied.CreatedProfile || applied.ActiveProfileID != "balanced" {
+		t.Fatalf("applied = %+v", applied)
+	}
+	ps, _, err := r.c.ReadModelProfiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ps.Profiles) != 1 || ps.Profiles[0].ID != "balanced" {
+		t.Fatalf("profiles after apply = %+v", ps.Profiles)
+	}
+	state, err := r.c.ReadModelProfileState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Active != "balanced" {
+		t.Fatalf("active profile = %q, want balanced", state.Active)
+	}
+	for _, tierName := range []string{"core", "dev", "economy"} {
+		tier, ok := ps.Profiles[0].Tiers[tierName]
+		if !ok || !workingBalancedPool(tier) {
+			t.Fatalf("tier %s is not a working balanced pool: %+v", tierName, tier)
+		}
+		if len(tier.List()) != 2 || tier.List()[0].Launcher != "claude" || tier.List()[1].Launcher != "codex" {
+			t.Fatalf("tier %s candidates = %+v", tierName, tier.List())
+		}
+	}
+	if got := r.c.DefaultBalancedTier(t.Context()); got != "dev" {
+		t.Fatalf("DefaultBalancedTier = %q, want dev", got)
+	}
+
+	// Undo removes the auto-created profile, clears active state, and restores defaults.
+	w := r.restore(applied.UndoReceipt)
+	requireOverrideStatus(t, w, http.StatusOK, "")
+	var restored assistantwire.ModelOverrideRestoreResult
+	if err := json.Unmarshal(w.Body.Bytes(), &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.Restored == nil {
+		t.Fatalf("restored slice is nil: %s", w.Body)
+	}
+	ps, _, err = r.c.ReadModelProfiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ps.Profiles) != 0 {
+		t.Fatalf("profiles after undo = %+v, want empty", ps.Profiles)
+	}
+	state, err = r.c.ReadModelProfileState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Active != "" {
+		t.Fatalf("active profile after undo = %q, want empty", state.Active)
+	}
+	if got := r.c.DefaultBalancedTier(t.Context()); got != "" {
+		t.Fatalf("DefaultBalancedTier after undo = %q, want empty", got)
+	}
+	if b := r.row("assistant").record.Binding; b.Model != "claude-old" {
+		t.Fatalf("assistant after undo = %+v", b)
+	}
+	if b := r.row("agent.new").record.Binding; b.Model != "claude-old" || b.Effort != "low" {
+		t.Fatalf("agent.new after undo = %+v", b)
+	}
+	// Replay conflicts.
+	requireOverrideStatus(t, r.restore(applied.UndoReceipt), http.StatusConflict, "")
+}
+
+// Balanced mode with an active profile updates its existing presets into cross-family balanced pools (skipping a 3rd
+// direct-API source for tiers while allowing it for API purposes), reports already_matches on repeat, and restores
+// presets on Undo.
+func TestSwitchAllBalancedUpdatesActiveProfileAndUndoes(t *testing.T) {
+	r := newOverrideRig(t)
+	addCodexLauncher(r)
+	r.put(ModelProfilesKey, ModelProfiles{Revision: 2, Profiles: []ModelProfile{{
+		ID: "daily", Name: "Daily", UpdatedAt: time.Unix(0, 0).UTC(),
+		Tiers: map[string]ModelTier{
+			"core": {Launcher: "claude", Model: "claude-old", Effort: "xhigh"},
+			"dev":  {Launcher: "claude", Model: "claude-old", Effort: "medium"},
+		},
+	}}})
+	r.put(ModelProfileStateKey, ModelProfileState{Active: "daily"})
+	catalog := r.catalog()
+	req := assistantwire.ModelSwitchAllRequest{
+		Provider: "launcher.claude",
+		Sources: []assistantwire.ModelSwitchSourceTarget{
+			{Provider: "launcher.claude", Model: "claude-new"},
+			{Provider: "launcher.codex", Model: "gpt-5.4"},
+			{Provider: "legacy.ai", Model: "claude-configured"},
+		},
+		DryRun:           false,
+		ExpectedRevision: catalog.OverridesRevision,
+	}
+	applied := r.switchResult(r.switchAll(req))
+	if !applied.Applied || applied.WillCreateProfile || applied.CreatedProfile || applied.ActiveProfileID != "daily" {
+		t.Fatalf("applied = %+v", applied)
+	}
+	ps, _, err := r.c.ReadModelProfiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiers := ps.Profiles[0].Tiers
+	for _, name := range []string{"core", "dev"} {
+		if !workingBalancedPool(tiers[name]) || len(tiers[name].List()) != 2 {
+			t.Fatalf("tier %s after balanced switch = %+v", name, tiers[name])
+		}
+	}
+	// Repeating the same balanced switch skips presets as already_matches.
+	req.DryRun, req.ExpectedRevision = true, r.catalog().OverridesRevision
+	repeat := r.switchResult(r.switchAll(req))
+	for _, name := range []string{"core", "dev"} {
+		if skip, ok := switchSkip(repeat, assistantwire.ModelSwitchTargetKindPreset, name); !ok || skip.Code != assistantwire.ModelSwitchSkipCodeAlreadyMatches {
+			t.Fatalf("repeat preset %s skip = %+v (found=%v)", name, skip, ok)
+		}
+	}
+
+	// Undo puts the original single-model presets back.
+	w := r.restore(applied.UndoReceipt)
+	requireOverrideStatus(t, w, http.StatusOK, "")
+	var restored assistantwire.ModelOverrideRestoreResult
+	if err := json.Unmarshal(w.Body.Bytes(), &restored); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(restored.RestoredPresets, []string{"core", "dev"}) {
+		t.Fatalf("restored_presets = %+v", restored.RestoredPresets)
+	}
+	ps, _, _ = r.c.ReadModelProfiles(t.Context())
+	if core := ps.Profiles[0].Tiers["core"]; core.Balanced || len(core.Candidates) != 0 || core.Model != "claude-old" || core.Effort != "xhigh" {
+		t.Fatalf("core after undo = %+v", core)
+	}
+}
+
+// Balanced mode picks a unique ID ("balanced-2") when an inactive "balanced" profile already exists, and Undo removes
+// only the auto-created profile while conflicting if profile state changed after apply.
+func TestSwitchAllBalancedUniqueIDAndUndoConflict(t *testing.T) {
+	r := newOverrideRig(t)
+	addCodexLauncher(r)
+	r.put(ModelProfilesKey, ModelProfiles{Revision: 1, Profiles: []ModelProfile{{
+		ID: "balanced", Name: "Existing Balanced", UpdatedAt: time.Unix(0, 0).UTC(),
+		Tiers: map[string]ModelTier{"core": {Launcher: "claude", Model: "claude-old"}},
+	}}})
+	req := assistantwire.ModelSwitchAllRequest{
+		Provider: "launcher.claude",
+		Sources: []assistantwire.ModelSwitchSourceTarget{
+			{Provider: "launcher.claude", Model: "claude-new"},
+			{Provider: "launcher.codex", Model: "gpt-5.4"},
+		},
+		DryRun:           false,
+		ExpectedRevision: r.catalog().OverridesRevision,
+	}
+	applied := r.switchResult(r.switchAll(req))
+	if !applied.CreatedProfile || applied.ActiveProfileID != "balanced-2" {
+		t.Fatalf("applied = %+v, want balanced-2", applied)
+	}
+	// Changing active profile state before undo makes undo conflict (409).
+	r.put(ModelProfileStateKey, ModelProfileState{Active: "balanced"})
+	requireOverrideStatus(t, r.restore(applied.UndoReceipt), http.StatusConflict, "")
+}
+
+func TestSwitchAllBalancedValidation(t *testing.T) {
+	r := newOverrideRig(t)
+	addCodexLauncher(r)
+	rev := r.catalog().OverridesRevision
+	for name, body := range map[string]any{
+		"too few sources": map[string]any{
+			"provider": "launcher.claude", "sources": []map[string]any{{"provider": "launcher.claude"}},
+			"dry_run": true, "expected_revision": rev,
+		},
+		"too many sources": map[string]any{
+			"provider": "launcher.claude",
+			"sources": []map[string]any{
+				{"provider": "launcher.claude"}, {"provider": "launcher.codex"}, {"provider": "legacy.ai"}, {"provider": "extra"},
+			},
+			"dry_run": true, "expected_revision": rev,
+		},
+		"duplicate provider": map[string]any{
+			"provider": "launcher.claude",
+			"sources":  []map[string]any{{"provider": "launcher.claude"}, {"provider": "launcher.claude"}},
+			"dry_run":  true, "expected_revision": rev,
+		},
+		"provider mismatch": map[string]any{
+			"provider": "launcher.codex",
+			"sources":  []map[string]any{{"provider": "launcher.claude"}, {"provider": "launcher.codex"}},
+			"dry_run":  true, "expected_revision": rev,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireOverrideStatus(t, r.request(http.MethodPost, assistantwire.ModelSwitchAllPath, r.h.manager, "full", "en", body), http.StatusBadRequest, "")
+		})
+	}
+	// Fewer than 2 launcher sources (1 launcher + 1 API) is refused as incompatible (422).
+	requireOverrideStatus(t, r.switchAll(assistantwire.ModelSwitchAllRequest{
+		Provider: "launcher.claude",
+		Sources: []assistantwire.ModelSwitchSourceTarget{
+			{Provider: "launcher.claude"},
+			{Provider: "legacy.ai"},
+		},
+		DryRun:           true,
+		ExpectedRevision: rev,
+	}), http.StatusUnprocessableEntity, "")
+}

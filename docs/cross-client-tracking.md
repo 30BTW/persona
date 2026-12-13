@@ -964,8 +964,9 @@
    - Return the opaque receipt to the override restore route for Undo.
    - List a pinned direction lead (`pinned_direction`) as skipped; pins are set through `/api/v1/model-config/direction-pins`.
    - Say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen.
-   - List the preview's conversations that will follow, folded, with their role, model, `picked_at` and whether the next turn changes launcher (`launcher_change`) or hands off to another kind of agent (`other_engine`).
+   - List the preview's conversations that will follow, folded, with their role, model, `source`, `picked_at` and whether the next turn changes launcher (`launcher_change`) or hands off to another kind of agent (`other_engine`).
    - Offer `assistant.follow_defaults_across_agents` beside follow_defaults as a setting saved at once (`PUT /api/v1/assistant`), with a note when conversation segments are off (`GET /api/v1/assistant/segments`).
+   - When `GET /api/v1/model-config/switch-sources` advertises `balanced: true`, allow choosing 2–3 sources (`sources[]`, at least two launcher or managed sources) to build a cross-family, remaining-quota-paced balanced pool (auto-creating a profile when none is active, removed on Undo).
 2. **Impact**: People can move every default to another model source in one reviewed step and undo it, without a conversation silently changing its model.
 3. **Rollout**: The selected Manager advertises the route only with a supporting Hub. An older Hub or Manager hides the entry (404).
 4. **Client status**:

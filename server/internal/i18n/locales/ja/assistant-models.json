@@ -231,5 +231,10 @@
   "err_direction_pin_lead": "モデルを固定できるのは方向リードの会話だけです。",
   "err_direction_pin_provider": "このサーバーが認識している Agent ランチャーと、実行できるモデルと思考レベルを選んでください。",
   "switch_skip_pinned_direction": "この方向リードは自分のモデルを固定しています。",
-  "switch_skip_pinned_conversation": "この会話は自分のモデルを固定しています。"
+  "switch_skip_pinned_conversation": "この会話は自分のモデルを固定しています。",
+  "err_switch_all_balanced_count": "バランス使用には 2 つまたは 3 つのモデル提供元を選んでください。",
+  "err_switch_all_balanced_duplicate": "バランス使用では同じモデル提供元を重複して選べません。",
+  "err_switch_all_balanced_launchers": "バランス使用には Agent ランチャーまたはマネージド提供元を 2 つ以上選んでください。",
+  "switch_balanced_profile_name": "バランス使用",
+  "switch_balanced_profile_desc": "「すべてのモデルを切り替え」が自動作成し、残量に応じて選んだ提供元へ分散します。"
 }

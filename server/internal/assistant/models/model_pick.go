@@ -50,6 +50,8 @@ type ModelPick struct {
 	Model     string    `json:"model,omitempty"`
 	Effort    string    `json:"effort,omitempty"`
 	At        time.Time `json:"at"`
+	// Source is how the conversation came to have this pick; "" for picks saved before sources were recorded.
+	Source assistantwire.ModelPickSource `json:"source,omitempty"`
 	// Runtime and Channel are what the pick was asked for in (docs/assistant/execution-spec.md), when it was: the
 	// launcher is the alias that runs them.
 	Runtime string `json:"runtime,omitempty"`
@@ -114,7 +116,7 @@ func (s *Component) ModelPicksSet() (map[string]ModelPick, bool) {
 		for _, c := range rows {
 			if a, ok := c.Active(); ok && a.Ordinal > 1 {
 				route := c.Route(a.ID)
-				out[c.SessionID] = ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}
+				out[c.SessionID] = ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Source: assistantwire.ModelPickSourceSwitch, Runtime: route.Runtime, Channel: route.Channel}
 			}
 		}
 	}
@@ -141,7 +143,7 @@ func (s *Component) ReadModelPick(ctx context.Context, machine, sid string) (Mod
 	} else if c != nil {
 		a, _ := c.Active()
 		route := c.Route(a.ID)
-		return ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}, true, nil
+		return ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Source: assistantwire.ModelPickSourceSwitch, Runtime: route.Runtime, Channel: route.Channel}, true, nil
 	}
 	b := &s.modelPicks
 	b.mu.Lock()
@@ -386,6 +388,11 @@ func RefusePick(status int, err error) error { return &PickError{Status: status,
 // the launcher takes, the effort one a pick may carry.
 // lang is the app's, for the refusals that are worded here.
 func (c *Component) PickModel(ctx context.Context, sid, machine string, in proto.ModelPick, lang i18n.Lang) (ModelPick, error) {
+	return c.PickModelWithSource(ctx, sid, machine, in, lang, assistantwire.ModelPickSourceApp)
+}
+
+// PickModelWithSource is PickModel recording how the conversation's own model was set.
+func (c *Component) PickModelWithSource(ctx context.Context, sid, machine string, in proto.ModelPick, lang i18n.Lang, source assistantwire.ModelPickSource) (ModelPick, error) {
 	in.Launcher, in.Model, in.Effort = strings.TrimSpace(in.Launcher), strings.TrimSpace(in.Model), strings.TrimSpace(in.Effort)
 	in.Runtime, in.Channel = strings.TrimSpace(in.Runtime), strings.TrimSpace(in.Channel)
 	if in.Launcher != "" || in.Runtime != "" || in.Channel != "" {
@@ -452,7 +459,7 @@ func (c *Component) PickModel(ctx context.Context, sid, machine string, in proto
 		}
 	}
 	p := ModelPick{MachineID: machine, Launcher: in.Launcher, Model: in.Model, Effort: in.Effort, At: time.Now().UTC(),
-		Runtime: in.Runtime, Channel: in.Channel}
+		Source: source, Runtime: in.Runtime, Channel: in.Channel}
 	if err := c.SetModelPick(ctx, sid, &p); err != nil {
 		return ModelPick{}, err
 	}
@@ -905,7 +912,7 @@ func (c *Component) KeepStartRoutePick(ctx context.Context, sess *proto.Session,
 	if !ValidPickEffort(effort) {
 		effort = ""
 	}
-	pick := ModelPick{MachineID: sess.MachineID, Launcher: sess.Launcher, Runtime: runtime, Channel: channel, Model: model, Effort: effort, At: time.Now().UTC()}
+	pick := ModelPick{MachineID: sess.MachineID, Launcher: sess.Launcher, Runtime: runtime, Channel: channel, Model: model, Effort: effort, At: time.Now().UTC(), Source: assistantwire.ModelPickSourceStart}
 	if err := c.SetModelPick(ctx, sess.SessionID, &pick); err != nil {
 		c.host.Logf("[%s] %s: keep the execution route it started on: %v", sess.MachineID, textfmt.Short(sess.SessionID), err)
 		return
@@ -1000,7 +1007,7 @@ func (c *Component) KeepSendPick(ctx context.Context, machine, sid, askedLaunche
 	if !ValidPickEffort(effort) {
 		effort = ""
 	}
-	pick := ModelPick{MachineID: machine, Launcher: used, Model: model, Effort: effort, At: time.Now().UTC()}
+	pick := ModelPick{MachineID: machine, Launcher: used, Model: model, Effort: effort, At: time.Now().UTC(), Source: assistantwire.ModelPickSourceApp}
 	if err := c.SetModelPick(ctx, sid, &pick); err != nil {
 		c.host.Logf("[%s] %s: keep the message's model choice: %v", machine, textfmt.Short(sid), err)
 	}
@@ -1091,7 +1098,7 @@ func (c *Component) KeepStartPick(ctx context.Context, sess *proto.Session, laun
 		model = ranModel
 	}
 	model, effort = c.normalizeAgyVariantOn(ctx, sess.MachineID, sess.Launcher, cmp.Or(runtime, sess.Agent), model, effort, false)
-	p := ModelPick{MachineID: sess.MachineID, Launcher: sess.Launcher, Model: model, Effort: effort, Runtime: runtime, Channel: channel, At: time.Now().UTC()}
+	p := ModelPick{MachineID: sess.MachineID, Launcher: sess.Launcher, Model: model, Effort: effort, Runtime: runtime, Channel: channel, At: time.Now().UTC(), Source: assistantwire.ModelPickSourceStart}
 	if err := c.SetModelPick(ctx, sess.SessionID, &p); err != nil {
 		c.host.Logf("[%s] %s: keep the model it started on: %v", sess.MachineID, textfmt.Short(sess.SessionID), err)
 		return

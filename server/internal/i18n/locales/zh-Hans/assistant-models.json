@@ -231,5 +231,10 @@
   "err_direction_pin_lead": "只有方向主管对话可以固定模型。",
   "err_direction_pin_provider": "请选择这台服务器认识的 Agent 启动器，以及它能运行的模型和思考档位。",
   "switch_skip_pinned_direction": "这位方向主管固定了自己的模型。",
-  "switch_skip_pinned_conversation": "这个对话固定了自己的模型。"
+  "switch_skip_pinned_conversation": "这个对话固定了自己的模型。",
+  "err_switch_all_balanced_count": "平衡使用模式需要选择 2 到 3 个模型来源。",
+  "err_switch_all_balanced_duplicate": "平衡使用模式里的模型来源不能重复。",
+  "err_switch_all_balanced_launchers": "平衡使用模式至少需要 2 个 Agent 启动器或托管来源。",
+  "switch_balanced_profile_name": "平衡使用",
+  "switch_balanced_profile_desc": "由「切换全部模型」自动创建，按剩余额度在所选来源间均衡分流。"
 }

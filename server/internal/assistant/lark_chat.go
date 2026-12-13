@@ -341,7 +341,7 @@ func (h larkHost) ListsModel(res proto.LauncherModels, model string) bool {
 }
 
 func (h larkHost) PickModel(ctx context.Context, main, machine string, pick proto.ModelPick, l i18n.Lang) error {
-	_, err := h.s.models().PickModel(models.WithLauncherPurpose(ctx, "assistant"), main, machine, pick, l)
+	_, err := h.s.models().PickModelWithSource(models.WithLauncherPurpose(ctx, "assistant"), main, machine, pick, l, assistantwire.ModelPickSourceChat)
 	return err
 }
 

@@ -1,6 +1,7 @@
 {
   "ModelSwitchSources": [
     {
+      "balanced": true,
       "sources": [
         {
           "provider": "launcher.claude",
@@ -48,6 +49,16 @@
       "clear_routine_overrides": true,
       "dry_run": false,
       "expected_revision": "catalog-before"
+    },
+    {
+      "provider": "launcher.claude",
+      "sources": [
+        {"provider": "launcher.claude", "model": "claude-default"},
+        {"provider": "launcher.codex", "model": "codex-model", "effort": "high"}
+      ],
+      "include_tiers": true,
+      "dry_run": true,
+      "expected_revision": "catalog-before"
     }
   ],
   "ModelSwitchAllResult": [
@@ -56,8 +67,14 @@
       "applied": true,
       "revision": "catalog-after",
       "target": {"provider": "launcher.claude", "provider_name": "Claude Code", "model": "claude-default"},
+      "sources": [
+        {"provider": "launcher.claude", "provider_name": "Claude Code", "model": "claude-default"},
+        {"provider": "launcher.codex", "provider_name": "Codex", "model": "codex-model"}
+      ],
       "active_profile_id": "daily",
       "active_profile_name": "Daily",
+      "will_create_profile": false,
+      "created_profile": true,
       "changes": [
         {
           "kind": "default",
@@ -71,7 +88,12 @@
           "id": "core",
           "name": "core",
           "before": {"provider": "launcher.codex", "provider_name": "Codex", "model": "codex-model", "effort": "xhigh"},
-          "after": {"provider": "launcher.claude", "provider_name": "Claude Code", "model": "claude-default", "effort": "xhigh"}
+          "after": {"provider": "launcher.claude", "provider_name": "Claude Code", "model": "claude-default", "effort": "xhigh"},
+          "after_candidates": [
+            {"provider": "launcher.claude", "provider_name": "Claude Code", "model": "claude-default", "effort": "xhigh"},
+            {"provider": "launcher.codex", "provider_name": "Codex", "model": "codex-model", "effort": "xhigh"}
+          ],
+          "balanced": true
         }
       ],
       "skipped": [
@@ -86,6 +108,7 @@
           "title": "Main conversation",
           "current": {"provider": "launcher.claude", "model": "claude-small"},
           "role": "main",
+          "source": "app",
           "picked_at": "2026-12-01T08:00:00Z"
         }
       ],

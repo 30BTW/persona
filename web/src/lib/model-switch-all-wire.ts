@@ -77,6 +77,25 @@ export interface ModelSwitchSource {
 export interface ModelSwitchSources {
   /** Every source the switch can name, grouped and in display order. */
   sources: ModelSwitchSource[];
+  /**
+   * True when POST /api/v1/model-config/switch-all accepts 2–3 sources to form a cross-family, remaining-quota-paced
+   * balanced pool.
+   */
+  balanced?: boolean;
+}
+
+/**
+ * One source chosen for a balanced Switch all models request.
+ */
+export interface ModelSwitchSourceTarget {
+  provider: string;
+  /** Empty keeps the provider's own default model. */
+  model?: string;
+  /**
+   * Empty keeps each target's own thinking level where the new model takes it, else gives it its rung of the level
+   * ladder.
+   */
+  effort?: string;
 }
 
 /**
@@ -110,6 +129,11 @@ export interface ModelSwitchAllRequest {
    * ladder.
    */
   effort?: string;
+  /**
+   * 2–3 distinct sources (at least two launcher or managed sources) to form a cross-family, remaining-quota-paced
+   * balanced pool on Agent presets. Omit for a single-source switch; when set, provider names the first source.
+   */
+  sources?: ModelSwitchSourceTarget[];
   /**
    * Also switch the explicit per-use overrides under the three defaults. Uses that inherit follow without a write.
    */
@@ -166,6 +190,10 @@ export interface ModelSwitchChange {
   name: string;
   before: ModelSwitchBinding;
   after: ModelSwitchBinding;
+  /** The candidates of a balanced preset pool, in order, when this change writes one. */
+  after_candidates?: ModelSwitchBinding[];
+  /** True when this change writes a cross-family, remaining-quota-paced balanced pool. */
+  balanced?: boolean;
 }
 
 export type ModelSwitchSkipCode = "already_matches" | "incompatible" | "read_only" | "triage_in_use" | "launcher_required" | "invalid_model" | "no_active_profile" | "balanced_kept" | "keeps_its_agent" | "pinned_direction" | "pinned_conversation";
@@ -217,12 +245,35 @@ export function parseModelConversationRole(raw: string): ModelConversationRole |
   return unknown;
 }
 
+/**
+ * How a conversation came to run on a model of its own instead of the defaults.
+ */
+export type ModelPickSource = "app" | "start" | "tier" | "switch" | "chat" | "last_good";
+export const MODEL_PICK_SOURCES: readonly ModelPickSource[] = ["app", "start", "tier", "switch", "chat", "last_good"];
+
+/** A ModelPickSource this app does not know, kept as it came. */
+export interface UnknownModelPickSource {
+  unknown: string;
+}
+
+/** A raw ModelPickSource: one this app knows, or UnknownModelPickSource with the raw value. */
+export function parseModelPickSource(raw: string): ModelPickSource | UnknownModelPickSource {
+  const known = MODEL_PICK_SOURCES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownModelPickSource = { unknown: raw };
+  return unknown;
+}
+
 export interface ModelConversationPick {
   session_id: SessionID;
   machine_id: MachineID;
   title: string;
   current: ModelSwitchBinding;
   role: ModelConversationRole;
+  /** How the conversation's own model was set. Omitted for picks saved before sources were recorded. */
+  source?: ModelPickSource;
   /** When the conversation's own model was set, when it is known. */
   picked_at?: string;
   /** Following the defaults runs its next turn on another launcher of the same kind of agent. */
@@ -257,8 +308,14 @@ export interface ModelSwitchAllResult {
   /** The overrides_revision after the switch (projected in a dry run). */
   revision: string;
   target: ModelSwitchBinding;
+  /** The resolved sources of a balanced switch, in order. Absent for a single-source switch. */
+  sources?: ModelSwitchBinding[];
   active_profile_id?: string;
   active_profile_name?: string;
+  /** True when no model profile is active and a balanced switch creates and activates one. */
+  will_create_profile?: boolean;
+  /** True when applying a balanced switch created and activated the profile named by active_profile_id. */
+  created_profile?: boolean;
   changes: ModelSwitchChange[];
   skipped: ModelSwitchSkipped[];
   /**

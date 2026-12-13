@@ -85,6 +85,19 @@ type ModelSwitchSource struct {
 type ModelSwitchSources struct {
 	// Every source the switch can name, grouped and in display order.
 	Sources []ModelSwitchSource `json:"sources"`
+	// True when POST /api/v1/model-config/switch-all accepts 2–3 sources to form a cross-family, remaining-quota-paced
+	// balanced pool.
+	Balanced bool `json:"balanced,omitempty"`
+}
+
+// ModelSwitchSourceTarget: one source chosen for a balanced Switch all models request.
+type ModelSwitchSourceTarget struct {
+	Provider string `json:"provider"`
+	// Empty keeps the provider's own default model.
+	Model string `json:"model,omitempty"`
+	// Empty keeps each target's own thinking level where the new model takes it, else gives it its rung of the level
+	// ladder.
+	Effort string `json:"effort,omitempty"`
 }
 
 // ModelSwitchTiersMode: what the switch does to Agent presets with several paced candidates. keep_balanced, the
@@ -116,6 +129,9 @@ type ModelSwitchAllRequest struct {
 	// Empty keeps each target's own thinking level where the new model takes it, else gives it its rung of the level
 	// ladder.
 	Effort string `json:"effort,omitempty"`
+	// 2–3 distinct sources (at least two launcher or managed sources) to form a cross-family, remaining-quota-paced
+	// balanced pool on Agent presets. Omit for a single-source switch; when set, provider names the first source.
+	Sources []ModelSwitchSourceTarget `json:"sources,omitempty"`
 	// Also switch the explicit per-use overrides under the three defaults. Uses that inherit follow without a write.
 	IncludeOverrides bool `json:"include_overrides,omitempty"`
 	// Also switch the active model profile's Agent presets.
@@ -172,6 +188,10 @@ type ModelSwitchChange struct {
 	Name   string             `json:"name"`
 	Before ModelSwitchBinding `json:"before"`
 	After  ModelSwitchBinding `json:"after"`
+	// The candidates of a balanced preset pool, in order, when this change writes one.
+	AfterCandidates []ModelSwitchBinding `json:"after_candidates,omitempty"`
+	// True when this change writes a cross-family, remaining-quota-paced balanced pool.
+	Balanced bool `json:"balanced,omitempty"`
 }
 
 // ModelSwitchSkipCode is a closed set of values.
@@ -236,12 +256,39 @@ func (v ModelConversationRole) Valid() bool {
 	return false
 }
 
+// ModelPickSource: how a conversation came to run on a model of its own instead of the defaults.
+// A value this side does not know keeps its raw string and is not Valid.
+type ModelPickSource string
+
+const (
+	ModelPickSourceApp      ModelPickSource = "app"
+	ModelPickSourceStart    ModelPickSource = "start"
+	ModelPickSourceTier     ModelPickSource = "tier"
+	ModelPickSourceSwitch   ModelPickSource = "switch"
+	ModelPickSourceChat     ModelPickSource = "chat"
+	ModelPickSourceLastGood ModelPickSource = "last_good"
+)
+
+// ModelPickSources are the values of ModelPickSource, in order.
+var ModelPickSources = []ModelPickSource{ModelPickSourceApp, ModelPickSourceStart, ModelPickSourceTier, ModelPickSourceSwitch, ModelPickSourceChat, ModelPickSourceLastGood}
+
+// Valid reports whether v is one of ModelPickSources.
+func (v ModelPickSource) Valid() bool {
+	switch v {
+	case ModelPickSourceApp, ModelPickSourceStart, ModelPickSourceTier, ModelPickSourceSwitch, ModelPickSourceChat, ModelPickSourceLastGood:
+		return true
+	}
+	return false
+}
+
 type ModelConversationPick struct {
 	SessionID wireids.SessionID     `json:"session_id"`
 	MachineID wireids.MachineID     `json:"machine_id"`
 	Title     string                `json:"title"`
 	Current   ModelSwitchBinding    `json:"current"`
 	Role      ModelConversationRole `json:"role"`
+	// How the conversation's own model was set. Omitted for picks saved before sources were recorded.
+	Source ModelPickSource `json:"source,omitempty"`
 	// When the conversation's own model was set, when it is known.
 	PickedAt time.Time `json:"picked_at,omitzero"`
 	// Following the defaults runs its next turn on another launcher of the same kind of agent.
@@ -270,12 +317,18 @@ type ModelSwitchAllResult struct {
 	// True when this call wrote something.
 	Applied bool `json:"applied"`
 	// The overrides_revision after the switch (projected in a dry run).
-	Revision          string               `json:"revision"`
-	Target            ModelSwitchBinding   `json:"target"`
+	Revision string             `json:"revision"`
+	Target   ModelSwitchBinding `json:"target"`
+	// The resolved sources of a balanced switch, in order. Absent for a single-source switch.
+	Sources           []ModelSwitchBinding `json:"sources,omitempty"`
 	ActiveProfileID   string               `json:"active_profile_id,omitempty"`
 	ActiveProfileName string               `json:"active_profile_name,omitempty"`
-	Changes           []ModelSwitchChange  `json:"changes"`
-	Skipped           []ModelSwitchSkipped `json:"skipped"`
+	// True when no model profile is active and a balanced switch creates and activates one.
+	WillCreateProfile bool `json:"will_create_profile,omitempty"`
+	// True when applying a balanced switch created and activated the profile named by active_profile_id.
+	CreatedProfile bool                 `json:"created_profile,omitempty"`
+	Changes        []ModelSwitchChange  `json:"changes"`
+	Skipped        []ModelSwitchSkipped `json:"skipped"`
 	// With follow_defaults: the conversations that follow (will follow, in a dry run) the defaults. Conversations that
 	// keep their agent are listed in skipped.
 	Conversations []ModelConversationPick  `json:"conversations"`
@@ -322,6 +375,7 @@ var modelSwitchAllDefs = map[string]func() any{
 	"ModelSwitchSourceModel":   func() any { return new(ModelSwitchSourceModel) },
 	"ModelSwitchSource":        func() any { return new(ModelSwitchSource) },
 	"ModelSwitchSources":       func() any { return new(ModelSwitchSources) },
+	"ModelSwitchSourceTarget":  func() any { return new(ModelSwitchSourceTarget) },
 	"ModelSwitchAllRequest":    func() any { return new(ModelSwitchAllRequest) },
 	"ModelSwitchBinding":       func() any { return new(ModelSwitchBinding) },
 	"ModelSwitchChange":        func() any { return new(ModelSwitchChange) },

@@ -100,12 +100,21 @@ type overridePlan struct {
 	// profiles is a model profile catalog write that commits with the purpose rows (Switch all models' Agent presets
 	// and their undo); nil when the plan leaves the profiles alone.
 	profiles *overrideProfilesWrite
+	// profileState is the active model profile state written alongside profiles when a balanced switch auto-creates a
+	// profile or its undo removes it; nil when the active profile does not change.
+	profileState *overrideProfileStateWrite
 }
 
 // overrideProfilesWrite is the model profile catalog a plan writes, checked against its database row revision.
 type overrideProfilesWrite struct {
 	revision int64
 	value    ModelProfiles
+}
+
+// overrideProfileStateWrite is the active model profile state a plan writes, checked against its database row revision.
+type overrideProfileStateWrite struct {
+	revision int64
+	value    ModelProfileState
 }
 
 func (p *overridePlan) purpose(id string) (ModelPurpose, bool) {
@@ -162,14 +171,17 @@ func (p *overridePlan) readRow(id string) (overrideRow, error) {
 }
 
 func (p *overridePlan) write() error {
-	expected := make(map[string]int64, len(p.changes)+1)
-	values := make(map[string]any, len(p.changes)+1)
+	expected := make(map[string]int64, len(p.changes)+2)
+	values := make(map[string]any, len(p.changes)+2)
 	for id, change := range p.changes {
 		key := ModelRecordKey(id)
 		expected[key], values[key] = change.row.revision, change.row.raw
 	}
 	if p.profiles != nil {
 		expected[ModelProfilesKey], values[ModelProfilesKey] = p.profiles.revision, p.profiles.value
+	}
+	if p.profileState != nil {
+		expected[ModelProfileStateKey], values[ModelProfileStateKey] = p.profileState.revision, p.profileState.value
 	}
 	_, updated, err := p.store.CompareSettingsRevisions(p.live.ctx, expected, values)
 	if errors.Is(err, db.ErrWriterLeaseLost) || err == nil && !updated {

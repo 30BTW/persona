@@ -2273,7 +2273,7 @@ func (s *Service) prepareExternalSpace(ctx context.Context, machine string, p St
 		return ctx, p, nil, nil, err
 	}
 	p.NewSessionID = cmp.Or(p.NewSessionID, newGuestSessionID())
-	pick := models.ModelPick{MachineID: machine, Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Runtime: p.Runtime, Channel: p.Channel, At: time.Now().UTC()}
+	pick := models.ModelPick{MachineID: machine, Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Runtime: p.Runtime, Channel: p.Channel, At: time.Now().UTC(), Source: assistantwire.ModelPickSourceStart}
 	ctx = context.WithValue(ctx, externalSpaceStartKey{}, externalSpaceStart{machine: machine, session: p.NewSessionID, space: p.Space, pick: pick})
 	if err := s.models().SetModelPick(ctx, p.NewSessionID, &pick); err != nil {
 		return ctx, p, nil, nil, err

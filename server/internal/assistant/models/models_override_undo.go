@@ -30,11 +30,16 @@ type overrideUndo struct {
 }
 
 // overrideUndoTiers is what a Switch all models changed in the active profile's Agent presets: the profile, the model
-// profile catalog's database row revision after the switch, and each changed preset as it was.
+// profile catalog's database row revision after the switch, and each changed preset as it was. When a balanced switch
+// created a new profile (CreatedProfile), Undo removes that profile and restores PreviousActive after checking both the
+// catalog and state revisions.
 type overrideUndoTiers struct {
-	Profile       string               `json:"profile"`
-	AfterRevision int64                `json:"after_row_revision"`
-	Before        map[string]ModelTier `json:"before"`
+	Profile            string               `json:"profile"`
+	AfterRevision      int64                `json:"after_row_revision"`
+	Before             map[string]ModelTier `json:"before,omitempty"`
+	CreatedProfile     bool                 `json:"created_profile,omitempty"`
+	StateAfterRevision int64                `json:"state_after_row_revision,omitempty"`
+	PreviousActive     string               `json:"previous_active,omitempty"`
 }
 
 type overrideUndoRow struct {
@@ -94,7 +99,7 @@ func (c *Component) openOverrideUndo(receipt assistantwire.ModelOverrideUndoRece
 	mac.Write(raw)
 	var undo overrideUndo
 	if !hmac.Equal(tag, mac.Sum(nil)) || json.Unmarshal(raw, &undo) != nil || undo.Manager != c.overrideManager() ||
-		len(undo.Rows) == 0 && (undo.Tiers == nil || len(undo.Tiers.Before) == 0) {
+		len(undo.Rows) == 0 && (undo.Tiers == nil || len(undo.Tiers.Before) == 0 && !undo.Tiers.CreatedProfile) {
 		return overrideUndo{}, errOverrideUndoInvalid
 	}
 	if !now.Before(undo.ExpiresAt) {
@@ -129,7 +134,7 @@ func (p *overridePlan) undoForRows(ids []assistantwire.ModelPurposeID, now time.
 
 func (p *overridePlan) planRestore(undo overrideUndo) (assistantwire.ModelOverrideRestoreResult, error) {
 	c, ctx := p.next.c, p.next.ctx
-	var out assistantwire.ModelOverrideRestoreResult
+	out := assistantwire.ModelOverrideRestoreResult{Restored: []assistantwire.ModelOverrideApplied{}}
 	// Check every saved row first. A replay finds the revision advanced by the first restore, even if its fields
 	// now match the earlier value. Parent rows are re-evaluated under the lock using their current bindings.
 	for _, entry := range undo.Rows {

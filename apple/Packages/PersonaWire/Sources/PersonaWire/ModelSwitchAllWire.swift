@@ -179,18 +179,53 @@ public nonisolated struct ModelSwitchSource: Codable, Hashable, Sendable {
 public nonisolated struct ModelSwitchSources: Codable, Hashable, Sendable {
     /// Every source the switch can name, grouped and in display order.
     public var sources: [ModelSwitchSource]
+    /// True when POST /api/v1/model-config/switch-all accepts 2–3 sources to form a cross-family,
+    /// remaining-quota-paced balanced pool.
+    public var balanced: Bool?
 
-    public init(sources: [ModelSwitchSource] = []) {
+    public init(sources: [ModelSwitchSource] = [], balanced: Bool? = nil) {
         self.sources = sources
+        self.balanced = balanced
     }
 
     enum CodingKeys: String, CodingKey {
         case sources
+        case balanced
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.sources = try c.decode([ModelSwitchSource].self, forKey: .sources)
+        self.balanced = try c.decodeIfPresent(Bool.self, forKey: .balanced)
+    }
+}
+
+/// One source chosen for a balanced Switch all models request.
+public nonisolated struct ModelSwitchSourceTarget: Codable, Hashable, Sendable {
+    public var provider: String
+    /// Empty keeps the provider's own default model.
+    public var model: String?
+    /// Empty keeps each target's own thinking level where the new model takes it, else gives it its rung of the level
+    /// ladder.
+    public var effort: String?
+
+    public init(provider: String = "", model: String? = nil, effort: String? = nil) {
+        self.provider = provider
+        self.model = model
+        self.effort = effort
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case model
+        case effort
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.provider = try c.decode(String.self, forKey: .provider)
+        self.model = try c.decodeIfPresent(String.self, forKey: .model)
+        self.effort = try c.decodeIfPresent(String.self, forKey: .effort)
     }
 }
 
@@ -239,6 +274,9 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
     /// Empty keeps each target's own thinking level where the new model takes it, else gives it its rung of the level
     /// ladder.
     public var effort: String?
+    /// 2–3 distinct sources (at least two launcher or managed sources) to form a cross-family, remaining-quota-paced
+    /// balanced pool on Agent presets. Omit for a single-source switch; when set, provider names the first source.
+    public var sources: [ModelSwitchSourceTarget]?
     /// Also switch the explicit per-use overrides under the three defaults. Uses that inherit follow without a write.
     public var includeOverrides: Bool?
     /// Also switch the active model profile's Agent presets.
@@ -254,10 +292,11 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
     /// The overrides_revision from this Manager's inheritance catalog.
     public var expectedRevision: String
 
-    public init(provider: String = "", model: String? = nil, effort: String? = nil, includeOverrides: Bool? = nil, includeTiers: Bool? = nil, tiersMode: ModelSwitchTiersMode? = nil, followDefaults: Bool? = nil, clearRoutineOverrides: Bool? = nil, dryRun: Bool = false, expectedRevision: String = "") {
+    public init(provider: String = "", model: String? = nil, effort: String? = nil, sources: [ModelSwitchSourceTarget]? = nil, includeOverrides: Bool? = nil, includeTiers: Bool? = nil, tiersMode: ModelSwitchTiersMode? = nil, followDefaults: Bool? = nil, clearRoutineOverrides: Bool? = nil, dryRun: Bool = false, expectedRevision: String = "") {
         self.provider = provider
         self.model = model
         self.effort = effort
+        self.sources = sources
         self.includeOverrides = includeOverrides
         self.includeTiers = includeTiers
         self.tiersMode = tiersMode
@@ -271,6 +310,7 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
         case provider
         case model
         case effort
+        case sources
         case includeOverrides = "include_overrides"
         case includeTiers = "include_tiers"
         case tiersMode = "tiers_mode"
@@ -285,6 +325,7 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
         self.provider = try c.decode(String.self, forKey: .provider)
         self.model = try c.decodeIfPresent(String.self, forKey: .model)
         self.effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        self.sources = try c.decodeIfPresent([ModelSwitchSourceTarget].self, forKey: .sources)
         self.includeOverrides = try c.decodeIfPresent(Bool.self, forKey: .includeOverrides)
         self.includeTiers = try c.decodeIfPresent(Bool.self, forKey: .includeTiers)
         self.tiersMode = try c.decodeIfPresent(ModelSwitchTiersMode.self, forKey: .tiersMode)
@@ -378,13 +419,19 @@ public nonisolated struct ModelSwitchChange: Codable, Hashable, Sendable {
     public var name: String
     public var before: ModelSwitchBinding
     public var after: ModelSwitchBinding
+    /// The candidates of a balanced preset pool, in order, when this change writes one.
+    public var afterCandidates: [ModelSwitchBinding]?
+    /// True when this change writes a cross-family, remaining-quota-paced balanced pool.
+    public var balanced: Bool?
 
-    public init(kind: ModelSwitchTargetKind = .unknown(""), id: String = "", name: String = "", before: ModelSwitchBinding = ModelSwitchBinding(), after: ModelSwitchBinding = ModelSwitchBinding()) {
+    public init(kind: ModelSwitchTargetKind = .unknown(""), id: String = "", name: String = "", before: ModelSwitchBinding = ModelSwitchBinding(), after: ModelSwitchBinding = ModelSwitchBinding(), afterCandidates: [ModelSwitchBinding]? = nil, balanced: Bool? = nil) {
         self.kind = kind
         self.id = id
         self.name = name
         self.before = before
         self.after = after
+        self.afterCandidates = afterCandidates
+        self.balanced = balanced
     }
 
     enum CodingKeys: String, CodingKey {
@@ -393,6 +440,8 @@ public nonisolated struct ModelSwitchChange: Codable, Hashable, Sendable {
         case name
         case before
         case after
+        case afterCandidates = "after_candidates"
+        case balanced
     }
 
     public init(from decoder: Decoder) throws {
@@ -402,6 +451,8 @@ public nonisolated struct ModelSwitchChange: Codable, Hashable, Sendable {
         self.name = try c.decode(String.self, forKey: .name)
         self.before = try c.decode(ModelSwitchBinding.self, forKey: .before)
         self.after = try c.decode(ModelSwitchBinding.self, forKey: .after)
+        self.afterCandidates = try c.decodeIfPresent([ModelSwitchBinding].self, forKey: .afterCandidates)
+        self.balanced = try c.decodeIfPresent(Bool.self, forKey: .balanced)
     }
 }
 
@@ -544,12 +595,63 @@ public nonisolated enum ModelConversationRole: Codable, Hashable, Sendable {
     }
 }
 
+/// How a conversation came to run on a model of its own instead of the defaults.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ModelPickSource: Codable, Hashable, Sendable {
+    case app
+    case start
+    case tier
+    case `switch`
+    case chat
+    case lastGood
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ModelPickSource] = [.app, .start, .tier, .`switch`, .chat, .lastGood]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "app": self = .app
+        case "start": self = .start
+        case "tier": self = .tier
+        case "switch": self = .`switch`
+        case "chat": self = .chat
+        case "last_good": self = .lastGood
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .app: "app"
+        case .start: "start"
+        case .tier: "tier"
+        case .`switch`: "switch"
+        case .chat: "chat"
+        case .lastGood: "last_good"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 public nonisolated struct ModelConversationPick: Codable, Hashable, Sendable {
     public var sessionId: SessionID
     public var machineId: MachineID
     public var title: String
     public var current: ModelSwitchBinding
     public var role: ModelConversationRole
+    /// How the conversation's own model was set. Omitted for picks saved before sources were recorded.
+    public var source: ModelPickSource?
     /// When the conversation's own model was set, when it is known.
     public var pickedAt: String?
     /// Following the defaults runs its next turn on another launcher of the same kind of agent.
@@ -561,12 +663,13 @@ public nonisolated struct ModelConversationPick: Codable, Hashable, Sendable {
     /// direction lead).
     public var pinned: Bool?
 
-    public init(sessionId: SessionID = SessionID(""), machineId: MachineID = MachineID(""), title: String = "", current: ModelSwitchBinding = ModelSwitchBinding(), role: ModelConversationRole = .unknown(""), pickedAt: String? = nil, launcherChange: Bool? = nil, otherEngine: Bool? = nil, pinned: Bool? = nil) {
+    public init(sessionId: SessionID = SessionID(""), machineId: MachineID = MachineID(""), title: String = "", current: ModelSwitchBinding = ModelSwitchBinding(), role: ModelConversationRole = .unknown(""), source: ModelPickSource? = nil, pickedAt: String? = nil, launcherChange: Bool? = nil, otherEngine: Bool? = nil, pinned: Bool? = nil) {
         self.sessionId = sessionId
         self.machineId = machineId
         self.title = title
         self.current = current
         self.role = role
+        self.source = source
         self.pickedAt = pickedAt
         self.launcherChange = launcherChange
         self.otherEngine = otherEngine
@@ -579,6 +682,7 @@ public nonisolated struct ModelConversationPick: Codable, Hashable, Sendable {
         case title
         case current
         case role
+        case source
         case pickedAt = "picked_at"
         case launcherChange = "launcher_change"
         case otherEngine = "other_engine"
@@ -592,6 +696,7 @@ public nonisolated struct ModelConversationPick: Codable, Hashable, Sendable {
         self.title = try c.decode(String.self, forKey: .title)
         self.current = try c.decode(ModelSwitchBinding.self, forKey: .current)
         self.role = try c.decode(ModelConversationRole.self, forKey: .role)
+        self.source = try c.decodeIfPresent(ModelPickSource.self, forKey: .source)
         self.pickedAt = try c.decodeIfPresent(String.self, forKey: .pickedAt)
         self.launcherChange = try c.decodeIfPresent(Bool.self, forKey: .launcherChange)
         self.otherEngine = try c.decodeIfPresent(Bool.self, forKey: .otherEngine)
@@ -652,8 +757,14 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
     /// The overrides_revision after the switch (projected in a dry run).
     public var revision: String
     public var target: ModelSwitchBinding
+    /// The resolved sources of a balanced switch, in order. Absent for a single-source switch.
+    public var sources: [ModelSwitchBinding]?
     public var activeProfileId: String?
     public var activeProfileName: String?
+    /// True when no model profile is active and a balanced switch creates and activates one.
+    public var willCreateProfile: Bool?
+    /// True when applying a balanced switch created and activated the profile named by active_profile_id.
+    public var createdProfile: Bool?
     public var changes: [ModelSwitchChange]
     public var skipped: [ModelSwitchSkipped]
     /// With follow_defaults: the conversations that follow (will follow, in a dry run) the defaults. Conversations
@@ -661,13 +772,16 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
     public var conversations: [ModelConversationPick]
     public var undoReceipt: ModelOverrideUndoReceipt?
 
-    public init(dryRun: Bool = false, applied: Bool = false, revision: String = "", target: ModelSwitchBinding = ModelSwitchBinding(), activeProfileId: String? = nil, activeProfileName: String? = nil, changes: [ModelSwitchChange] = [], skipped: [ModelSwitchSkipped] = [], conversations: [ModelConversationPick] = [], undoReceipt: ModelOverrideUndoReceipt? = nil) {
+    public init(dryRun: Bool = false, applied: Bool = false, revision: String = "", target: ModelSwitchBinding = ModelSwitchBinding(), sources: [ModelSwitchBinding]? = nil, activeProfileId: String? = nil, activeProfileName: String? = nil, willCreateProfile: Bool? = nil, createdProfile: Bool? = nil, changes: [ModelSwitchChange] = [], skipped: [ModelSwitchSkipped] = [], conversations: [ModelConversationPick] = [], undoReceipt: ModelOverrideUndoReceipt? = nil) {
         self.dryRun = dryRun
         self.applied = applied
         self.revision = revision
         self.target = target
+        self.sources = sources
         self.activeProfileId = activeProfileId
         self.activeProfileName = activeProfileName
+        self.willCreateProfile = willCreateProfile
+        self.createdProfile = createdProfile
         self.changes = changes
         self.skipped = skipped
         self.conversations = conversations
@@ -679,8 +793,11 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
         case applied
         case revision
         case target
+        case sources
         case activeProfileId = "active_profile_id"
         case activeProfileName = "active_profile_name"
+        case willCreateProfile = "will_create_profile"
+        case createdProfile = "created_profile"
         case changes
         case skipped
         case conversations
@@ -693,8 +810,11 @@ public nonisolated struct ModelSwitchAllResult: Codable, Hashable, Sendable {
         self.applied = try c.decode(Bool.self, forKey: .applied)
         self.revision = try c.decode(String.self, forKey: .revision)
         self.target = try c.decode(ModelSwitchBinding.self, forKey: .target)
+        self.sources = try c.decodeIfPresent([ModelSwitchBinding].self, forKey: .sources)
         self.activeProfileId = try c.decodeIfPresent(String.self, forKey: .activeProfileId)
         self.activeProfileName = try c.decodeIfPresent(String.self, forKey: .activeProfileName)
+        self.willCreateProfile = try c.decodeIfPresent(Bool.self, forKey: .willCreateProfile)
+        self.createdProfile = try c.decodeIfPresent(Bool.self, forKey: .createdProfile)
         self.changes = try c.decode([ModelSwitchChange].self, forKey: .changes)
         self.skipped = try c.decode([ModelSwitchSkipped].self, forKey: .skipped)
         self.conversations = try c.decode([ModelConversationPick].self, forKey: .conversations)
