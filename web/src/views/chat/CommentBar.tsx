@@ -12,6 +12,9 @@ import { useComposition } from "../../lib/ime";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { enterSends, hasFinePointer, NO_HOVER, PHONE, useMedia } from "../../lib/viewport";
 import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
+import { dataSaverEnabled } from "../../lib/lazy-page";
+import { loadSideQuestionTabs } from "../../lib/side-chat";
+import { SidePanel, SidesPanel } from "../side-panel-chunks";
 import { copySelection } from "../../lib/selection-snapshot";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Icon } from "../../ui/icons";
@@ -344,6 +347,11 @@ export function CommentBar({
         return Boolean(onAddImages);
     }
   });
+  const offersSideQuestion = visibleToolbarIds.includes("core/message.selection-ask-on-side");
+  useEffect(() => {
+    if (!offersSideQuestion || dataSaverEnabled()) return;
+    void Promise.all([SidePanel.preload(), SidesPanel.preload(), loadSideQuestionTabs()]).catch(() => {});
+  }, [offersSideQuestion]);
   const hasVisibleQuickActions = visibleToolbarIds.some((id) => id !== "core/message.selection-add-image");
   // Reserve room for the selection actions without changing the width when the user starts typing.
   const floatingWidth = selectionText && (!selectionPlacements.live || hasVisibleQuickActions) ? SELECTION_BAR_MAX_W : BAR_MAX_W;

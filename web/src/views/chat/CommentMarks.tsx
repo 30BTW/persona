@@ -9,6 +9,7 @@ import { anchorOf, jumpToComment, onJumpToComment, rangeFor, readElementBounds, 
 import { textQuote, type TextAnchor } from "../../lib/comments";
 import { addQuote, cancelNote, getQuotes, removeQuote, setCommentImages, setNote, useQuotes, type CommentImage, type CommentImagePicker } from "../../lib/drafts";
 import { focusComposer } from "../../lib/card-keys";
+import { dataSaverEnabled } from "../../lib/lazy-page";
 import { useLinkManager, useShownManager } from "../../lib/manager-choice";
 import { modelPurpose } from "../../lib/model-config";
 import { focusKind } from "../../lib/shortcuts";
@@ -304,6 +305,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     const down = (e: PointerEvent) => {
       if (e.target instanceof Node && scroller.current?.contains(e.target)) {
         dragging.current = true;
+        if (can && e.button === 0 && !dataSaverEnabled()) void preloadCommentBar().catch(() => {});
         if (!draftRef.current?.focused && draftNoteRef.current === "") setDraft(null);
       }
     };
@@ -328,7 +330,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       el?.removeEventListener("scroll", soon);
       window.removeEventListener("resize", soon);
     };
-  }, [read, scroller]);
+  }, [can, read, scroller]);
 
   // C, with words picked and the keyboard not in a field: focus (or refocus after blur) the floating bar at the selection
   useEffect(() => {

@@ -11,6 +11,8 @@ import { GutterNumber, LineBox, useLinePick } from "../session/files/LineComment
 import { ChatActionsContext } from "./chat-actions";
 import { CommentBar, placeCommentBar, placePaneDockedBar, type CommentBarBounds } from "./CommentBar";
 import { preloadCommentBar } from "./CommentBarOverlay";
+import * as sideChat from "../../lib/side-chat";
+import { SidePanel, SidesPanel } from "../side-panel-chunks";
 import { CommentMarks } from "./CommentMarks";
 import { preloadCommentsPopover } from "./CommentCard";
 import { QuoteBars } from "./ComposerQuoteBars";
@@ -64,6 +66,18 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
 
   const barButton = (label: string) => document.querySelector<HTMLButtonElement>(`[data-comment-bar] button[aria-label="${label}"]`);
   const translationPreview = () => document.querySelector<HTMLElement>("[data-comment-translation]");
+
+  it.each([false, true])("warms both panels and tabs only for a visible side action (saveData=%s)", (saveData) => {
+    vi.stubGlobal("navigator", { connection: { saveData } });
+    const shell = vi.spyOn(SidePanel, "preload").mockResolvedValue(undefined);
+    const panel = vi.spyOn(SidesPanel, "preload").mockResolvedValue(undefined);
+    const tabs = vi.spyOn(sideChat, "loadSideQuestionTabs");
+    const props = { selectionText: "An excerpt", onSave: vi.fn(), onCancel: vi.fn() };
+    act(() => root.render(<CommentBar {...props} />));
+    for (const load of [shell, panel, tabs]) expect(load).not.toHaveBeenCalled();
+    act(() => root.render(<CommentBar {...props} onSideQuestion={vi.fn()} />));
+    for (const load of [shell, panel, tabs]) expect(load).toHaveBeenCalledTimes(saveData ? 0 : 1);
+  });
 
   it.each([
     ["en", "Press C to focus comment"],

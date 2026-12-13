@@ -10,6 +10,16 @@ const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf
 const valueImport = (module: string) => new RegExp(`^import\\s+(?!type\\b)[^;]*from\\s+["'][./]*(?:lib/|views/|ui/)?${module}["']`, "m");
 
 describe("first-screen code loaded on demand", () => {
+  it("keeps selection tools and side questions behind their loaders", () => {
+    for (const file of ["../views/chat/CommentMarks.tsx", "../views/chat/CommentBarOverlay.tsx"]) {
+      expect(read(file), file).not.toMatch(valueImport("CommentBar"));
+      expect(read(file), file).not.toMatch(valueImport("selection-snapshot"));
+    }
+    expect(read("../views/chat/CommentBarOverlay.tsx")).toContain('lazyPage(() => import("./CommentBar")');
+    expect(read("../views/side-panel-chunks.ts")).toContain('lazyPage(() => import("./chat/SideQuestionPanel")');
+    expect(read("./side-chat.ts")).not.toMatch(valueImport("side-question-tabs"));
+  });
+
   it("keeps the approval rules out of the Overview's and the chat's imports", () => {
     for (const file of ["../views/Home.tsx", "./quick-answers.ts", "../views/chat/Interactions.tsx", "./approval-impact-load.ts"]) {
       expect(read(file), file).not.toMatch(valueImport("approval-impact"));

@@ -10,6 +10,7 @@ import { PersonalTodosGate, TodosSplitGate } from "./views/TodosSplitGate";
 import { PageBoundary } from "./views/PageBoundary";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
+import { SidePanel } from "./views/side-panel-chunks";
 import { navigationCrumb } from "./lib/error-hook";
 import { isMainFirstScreenPending, openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
 import { needFullInbox } from "./lib/inbox";
@@ -144,7 +145,6 @@ const ScopedTasksPage = lazyPage(() => import("./views/TodosLinkPages").then((m)
 const NotFound = lazyPage(() => import("./views/NotFound").then((m) => m.NotFound));
 // Keep the shortcut palette warm. The new-agent dialog loads only when opened.
 // A closed side panel is not part of startup. Keep it mounted after first use so its hooks preserve focus and layout.
-const SidePanel = lazyPage(() => import("./views/SidePanel").then((m) => m.SidePanel));
 function SidePanelHost() {
   useSidePanelHost();
   const open = Boolean(usePanel());

@@ -2,6 +2,7 @@
 // Wide screens (lg+) get a resizable column that pushes the page; narrower ones an overlay over the page.
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
 import { closePanel, directoryPanelKey, openPanel, panelOpener, popPanel, SidePanelHeaderContext, usePanel, usePanelCanGoBack, type Panel } from "../lib/panel";
+import { SidesPanel } from "./side-panel-chunks";
 import { ComposerSurfaceContext } from "../lib/composer-collapse";
 import { activeComposer } from "../lib/links";
 import { returnFocus } from "../ui/overlay";
@@ -34,8 +35,6 @@ const AgentPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ def
 const TerminalPanel = lazy(() => import("./session/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 // a lead's Team (#5180): only on a lead's page, outside the first screen
 const TeamPanel = lazy(() => import("./chat/TeamPanel").then((m) => ({ default: m.TeamPanel })));
-// a session's Side sessions (#7944): the Team panel's layout, in the same chunk
-const SidesPanel = lazy(() => import("./chat/SideQuestionPanel").then((m) => ({ default: m.SidesPanel })));
 // an Agent's Background tasks (#5421): opened by hand, outside the first screen
 const BackgroundPanel = lazy(() => import("./chat/BackgroundPanel").then((m) => ({ default: m.BackgroundPanel })));
 // a subagent's full conversation (#14323): shares SessionOverview's lazy chunk so overview -> detail needs no extra load

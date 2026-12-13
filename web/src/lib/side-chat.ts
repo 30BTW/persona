@@ -9,13 +9,15 @@
 import { api, enc, sessionPath } from "./api";
 import { isBackgroundSupervisor } from "./background-supervisor";
 import { ASIDE_ORIGIN, isAside } from "./conversation-origins";
+import { onDemand } from "./on-demand";
 import { hubHas } from "./store";
 import type { AssistantInfo, Session } from "./types";
 import type { DraftQuote } from "./drafts";
 
-/** Load draft tabs only when an entry is used. */
+export const loadSideQuestionTabs = onDemand(() => import("./side-question-tabs")).load;
+
 export async function openSideQuestion(session: Session, quote?: DraftQuote, question?: string) {
-  return (await import("./side-question-tabs")).openSideQuestion(session, quote, question);
+  return (await loadSideQuestionTabs()).openSideQuestion(session, quote, question);
 }
 
 export function btwQuestion(text: string): string | undefined {

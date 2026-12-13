@@ -10,7 +10,7 @@ import { addQuote, getQuotes, removeQuote, setQuotes, storedQuotes } from "../..
 import { LinkManager } from "../../lib/manager-choice";
 import { revealMarkdownRange } from "../session/files/markdown-anchor";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
-import { preloadCommentBar } from "./CommentBarOverlay";
+import * as overlay from "./CommentBarOverlay";
 import { CommentMarks } from "./CommentMarks";
 import { landCommentPassage } from "./land-message";
 
@@ -215,7 +215,7 @@ describe("selected transcript text actions", () => {
   const translateButton = () => button(t("chat-comments.translate_selection"));
 
   beforeEach(async () => {
-    await preloadCommentBar();
+    await overlay.preloadCommentBar();
     setToken("mock-selection-credential");
   });
 
@@ -224,6 +224,22 @@ describe("selected transcript text actions", () => {
     setToken("");
     document.getSelection()?.removeAllRanges();
     vi.unstubAllGlobals();
+  });
+
+  it.each([false, true])("starts loading on primary pointerdown inside the pane (saveData=%s)", (saveData) => {
+    const { host } = mountPane(<ChatPane draftKey={draftKey} itemId="reply" text="Select me" />);
+    vi.stubGlobal("navigator", { connection: { saveData } });
+    const preload = vi.spyOn(overlay, "preloadCommentBar");
+    try {
+      const down = (target: Element, button: number) => target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button }));
+      down(document.body, 0);
+      down(host.querySelector("p")!, 2);
+      expect(preload).not.toHaveBeenCalled();
+      down(host.querySelector("p")!, 0);
+      expect(preload).toHaveBeenCalledTimes(saveData ? 0 : 1);
+    } finally {
+      preload.mockRestore();
+    }
   });
 
   async function select(text: string, from = 0, to = text.length, actions?: Partial<ChatActions>, quoted = false) {
@@ -757,7 +773,7 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
   });
 
   it("tracks scroller bounds only while a comment bar is open and pane-docks an off-screen pin edit", async () => {
-    await preloadCommentBar();
+    await overlay.preloadCommentBar();
     Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -806,7 +822,7 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
     }
   });
   it("hands the focus to the composer, caret at the end, once a comment is saved with a pointer", async () => {
-    await preloadCommentBar();
+    await overlay.preloadCommentBar();
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: query === "(any-pointer: fine)",
       media: query,
@@ -847,7 +863,7 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
   });
 
   it("keeps secondary pane Back-to-quote local without hijacking a mounted primary transcript", async () => {
-    await preloadCommentBar();
+    await overlay.preloadCommentBar();
     Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -911,7 +927,7 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
   });
 
   it("closes an active pin editor and ignores pin clicks when canCompose is false", async () => {
-    await preloadCommentBar();
+    await overlay.preloadCommentBar();
     const key = "test-readonly-pin-guard";
     const entry = mountPane(<ChatPane draftKey={key} itemId="m1" text="Read-only guard words." />);
     seedComment(key, "m1", "Read-only guard words.", "guard words");
