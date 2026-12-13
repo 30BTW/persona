@@ -600,6 +600,10 @@ each such store fake costs about 0.16 s and 50 MB of its test compile, and the t
 object instead (`git archive --prefix=scripts/ci/ <base>:scripts/ci`). On a depth-two PR checkout this kept the pack at
 2.2 MiB instead of 186 MiB. Check `git count-objects -vH` on a fresh clone: a warm rerun hides the fetch.
 
+The fetch filter and the checkout patterns have different jobs. `blob:none` defers downloading file contents, but
+cone mode also checks out files in each parent directory, including the repository root. Core UI Governance uses
+the non-cone pattern `/scripts/ci/` so an unrelated root file stays unfetched even after the guard runs.
+
 ## Running the hosted CI lanes on a Mac (2026-11-09)
 
 The `scripts/ci/` lanes are written for the hosted runners; on a Mac developer machine:

@@ -1010,10 +1010,12 @@ class CoreUIGovernanceTests(CommandCase):
 
         root = Path(__file__).resolve().parents[2]
         workflow = yaml.load((root / ".github/workflows/ui-governance.yml").read_text(), Loader=yaml.BaseLoader)
-        step = workflow["jobs"]["governance"]["steps"][-1]
+        checkout_step, step = workflow["jobs"]["governance"]["steps"]
+        inputs = checkout_step["with"]
 
         def seed():
             self.seed_parity()
+            self.write("unrelated.bin", "A root blob the UI gate must not fetch.\n")
             for script in (root / "scripts/ci").glob("*.py"):
                 if not script.name.startswith("test_"):
                     self.write(script.relative_to(root), script.read_text())
@@ -1025,15 +1027,23 @@ class CoreUIGovernanceTests(CommandCase):
         self.commit("Try to approve a new control with the candidate checker")
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
+        self.git("config", "uploadpack.allowFilter", "true")
+        unrelated = self.git("rev-parse", "HEAD:unrelated.bin")
         with tempfile.TemporaryDirectory() as runner:
             checkout = Path(runner) / "checkout"
-            self.git("clone", "-q", "--depth=2", self.repo.as_uri(), str(checkout))
+            self.git("clone", "-q", "--no-checkout", "--depth=" + inputs["fetch-depth"],
+                     "--filter=" + inputs["filter"], self.repo.as_uri(), str(checkout))
+            mode = "--no-cone" if inputs.get("sparse-checkout-cone-mode") == "false" else "--cone"
+            self.git("-C", str(checkout), "sparse-checkout", "set", mode, inputs["sparse-checkout"])
+            self.git("-C", str(checkout), "checkout", "-q", "--detach", "HEAD")
             env = dict(os.environ, GITHUB_WORKSPACE=str(checkout), RUNNER_TEMP=runner, GITHUB_EVENT_NAME="pull_request",
                        PR_BASE=self.git("rev-parse", "HEAD^1"), PR_HEAD=self.git("rev-parse", "HEAD^2"))
             result = subprocess.run(["bash", "-c", step["run"]], cwd=checkout, env=env, capture_output=True,
                                     text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("raw/<button>", result.stderr)
+            objects = self.git("-C", str(checkout), "rev-list", "--objects", "--missing=print", "HEAD")
+            self.assertIn("?" + unrelated, objects.splitlines(), "the gate downloaded an unrelated root blob")
 
 
 class MainTests(CommandCase):

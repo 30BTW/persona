@@ -391,6 +391,9 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertNotIn('if', job)
         checkout, check = job['steps']
         self.assertEqual(checkout['with']['fetch-depth'], '2')
+        self.assertEqual(checkout['with']['filter'], 'blob:none')
+        self.assertEqual(checkout['with']['sparse-checkout'], '/scripts/ci/')
+        self.assertEqual(checkout['with']['sparse-checkout-cone-mode'], 'false')
         self.assertEqual(checkout['with']['persist-credentials'], 'false')
         self.assertNotIn('if', check)
         self.assertNotIn('continue-on-error', check)

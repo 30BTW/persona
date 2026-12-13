@@ -22,7 +22,9 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.sha || format('refs/pull/{0}/merge', inputs.pr_number) }}
           fetch-depth: 2
-          sparse-checkout: scripts/ci
+          filter: blob:none
+          sparse-checkout: /scripts/ci/
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Check the merge tree with its base parent's guards
         env:
