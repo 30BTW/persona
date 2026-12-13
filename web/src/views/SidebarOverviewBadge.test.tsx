@@ -2,7 +2,7 @@
 // Overview and Inbox badges say what they count in their tooltip and to a screen reader in every shipped language.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -44,6 +44,23 @@ function DrawerPages() {
   const { pages } = sidebar.useNavPages();
   return <sidebar.NavGrid pages={pages} activeKey="home" go={() => () => {}} />;
 }
+
+// Cold-transform the i18n/store/Sidebar/App/lazy-Inbox graph outside the 5s per-test and 10s per-hook budgets; the original cold cost sat in beforeEach (docs/lessons/testing.md). Each test still resets modules and re-imports.
+beforeAll(async () => {
+  await Promise.all([
+    import("../i18n/test-setup"),
+    import("../i18n"),
+    import("../lib/first-screen-gate"),
+    import("../lib/store"),
+    import("../lib/inbox"),
+    import("../lib/managers"),
+    import("../lib/manager-choice"),
+    import("./Sidebar"),
+    import("../lib/api"),
+    import("../App"),
+    import("./inbox/Inbox"),
+  ]);
+}, 60_000);
 
 beforeEach(async () => {
   vi.resetModules();

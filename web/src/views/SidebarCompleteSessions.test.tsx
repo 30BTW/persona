@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagerList } from "../lib/managers";
 import type { Route } from "../lib/router";
 import type { Session } from "../lib/types";
@@ -134,6 +134,18 @@ function hub({ several = false, pinned = false, mainItems, roster }: {
     Socket.latest.onopen?.();
   });
 }
+
+// Cold-transform the i18n/store/gate/Sidebar/App graph outside the 5s per-test and 10s per-hook budgets; the original cold cost sat in beforeEach (docs/lessons/testing.md). Each test still resets modules and re-imports.
+beforeAll(async () => {
+  await Promise.all([
+    import("../i18n"),
+    import("../lib/store"),
+    import("../lib/first-screen-gate"),
+    import("../lib/agents-display"),
+    import("./Sidebar"),
+    import("../App"),
+  ]);
+}, 60_000);
 
 beforeEach(async () => {
   vi.resetModules();
