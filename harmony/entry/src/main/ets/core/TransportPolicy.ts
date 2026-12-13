@@ -103,7 +103,9 @@ export function publicMutationError(method: string, path: string, status: number
     (decisionAcceptPath.test(path) || /^\/api\/v1\/later\/[^/?]+\/handled(?:\?manager=[^&#]+)?$/.test(path));
   const planOverlap = method === "POST" && status === 409 &&
     /^\/api\/v1\/task-plans\/[^/?]+\/start(?:\?manager=[^&#]+)?$/.test(path);
-  if (!direction && !brief && !planOverlap) return "";
+  const attendance = method === "PUT" && status >= 400 && status < 500 &&
+    /^\/api\/v1\/recordings\/[^/?]+\/attendance$/.test(path);
+  if (!direction && !brief && !planOverlap && !attendance) return "";
   try {
     const response = JSON.parse(body) as Record<string, Object>;
     if (planOverlap && response["code"] !== "plan_overlap") return "";

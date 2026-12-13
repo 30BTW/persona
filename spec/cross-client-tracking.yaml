@@ -2094,8 +2094,8 @@ items:
         status: gap
         note: No role row or switch on a meeting-bot recording yet (#28521).
       harmony:
-        status: gap
-        note: No role row or switch on a meeting-bot recording yet (#28522).
+        status: experiment
+        note: "Recording facts show the meeting bot's role. MeetingAttendance follows room changes, switches while speaking is available, and rolls back refusals (#28522)."
     exit_bar: Every client that opens a meeting-bot recording shows Persona's role and offers the switch exactly while the meeting runs and the hub reports `can_speak`.
     evidence:
       issues: [27480, 28480, 28521, 28522]
@@ -2104,6 +2104,10 @@ items:
         - web/src/modules/recording/RecordingConversation.tsx
         - apple/Persona/Recording/HubMeetingAttendance.swift
         - apple/Persona/Views/Knowledge/KBRecordingDetailSections.swift
+        - harmony/entry/src/main/ets/models/MeetingAttendance.ets
+        - harmony/entry/src/main/ets/components/MeetingAttendanceRow.ets
+        - harmony/entry/src/main/ets/components/KnowledgeWorkspacePage.ets
+        - harmony/tests/meeting-attendance.test.mjs
   - id: cursor-agent-acp-runtime
     title: First-class Cursor CLI runtime via cursor-agent ACP
     priority: P1

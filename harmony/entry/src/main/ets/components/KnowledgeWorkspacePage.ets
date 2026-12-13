@@ -1,3 +1,4 @@
+import { MeetingAttendanceRow } from './MeetingAttendanceRow';
 import { ProjectMemoryCard } from './MemoryDreamingCard';
 import { phoneWhenText } from '../core/PhoneDate';
 import { isMeaningfulTime } from '../core/TimeRule';
@@ -3082,6 +3083,13 @@ export struct KnowledgeWorkspacePage {
   }
 
   @Builder recordingMetaSection() {
+    // A fast detail reply can arrive in the same render pass as the previous recording's teardown.
+    ForEach([this.workspace.selected.key()], (_key: string) => {
+      this.recordingMetaRows()
+    }, (key: string) => key)
+  }
+
+  @Builder recordingMetaRows() {
     if (this.activeRecordingMeta()) {
       Column({ space: Tokens.spaceS }) {
         PersonaSectionLabel({ text: tr('recording_meta_section') })
@@ -3145,6 +3153,10 @@ export struct KnowledgeWorkspacePage {
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
+          }
+          if (this.activeRecordingMeta()!.deviceLabelKey === 'supervision_device_lark') {
+            MeetingAttendanceRow({ model: this.model, recording: this.workspace.selected, detail: this.workspace.detail,
+              visible: this.visible })
           }
         }
         .width('100%')
