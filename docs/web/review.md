@@ -4,7 +4,7 @@ Review what an agent changed inside its session, the way you review a pull reque
 agent as its next message (#151). The idea comes from Claude Desktop's in-session review: comments become the
 agent's next message. Only the interaction is borrowed, not the code.
 
-This page covers the node call, the hub route and the web panel. The iOS / Mac version is a follow-up (see the end).
+This page covers the node call, the hub route and the web panel. The iOS version is covered below; a native Mac version is still not built (see the end).
 
 ## Scopes
 
@@ -226,7 +226,8 @@ limits, pruning and `git gc`); `web/src/lib/session-review.test.ts` (the items, 
 storage, the message and reading it back); `scripts/test/web_review_e2e.py` against the mock hub's
 `MOCK_FILES=1 MOCK_REVIEW=1` (`scripts/mock/mock_review.py`).
 
-## iOS / Mac (follow-up)
+## Mac (follow-up)
 
-The same review on Apple (UI version 5's code review there is #3280): a panel over `git/review` and the same message
-format. Left to the msg-render lane; written up in #151.
+The iOS review page above is the shipped Apple version. A native Mac panel over `git/review` with the same message
+format is still not built: the former native Mac app was frozen (`docs/archive/apple/mac.md`), and the desktop app
+uses the web panel. The earlier Apple plan was written up in #151.
