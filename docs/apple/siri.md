@@ -1,7 +1,7 @@
 # Deeper Siri integration (Ask Persona, personal Agents, calling Persona, Control Center)
 
 Building on `docs/apple/intents.md` (Ask Claude / status / approve first / open session), this adds Siri entry points for the assistant and personal Agents. Every intent connects directly to the hub in the background:
-it reads `Keychain.serverConfig` afresh each time (the hub address + device token saved during pairing). The App does not need to be in the foreground, and no WebSocket is required.
+it loads the current hub registry through `HubStore.load()` afresh each time (the hub address + device token saved during pairing; the old single-pairing keychain item migrates into the registry on first read). The App does not need to be in the foreground, and no WebSocket is required.
 
 ## Intents
 
