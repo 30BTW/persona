@@ -33,6 +33,13 @@ type overrideTestHost struct {
 
 func (h *overrideTestHost) IsDirectionLead(_ context.Context, sid string) bool { return h.leads[sid] }
 func (h *overrideTestHost) FollowAcrossAgents(context.Context) bool            { return h.acrossAgents }
+
+// LogicalExecutionMachine answers as the root does for a conversation with no logical record (the rig keeps none): the
+// machine it names. Switch all's follow plan asks it for every conversation pick (#30846).
+func (h *overrideTestHost) LogicalExecutionMachine(_ context.Context, machine, _ string) string {
+	return machine
+}
+
 func (h *overrideTestHost) DirectionLeads(context.Context) []string {
 	return slices.Sorted(maps.Keys(h.leads))
 }
