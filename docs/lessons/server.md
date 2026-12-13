@@ -1058,6 +1058,10 @@ and reads missing tracked files from Git. For a private Web development build, i
 before `npm ci`; otherwise the scan can fail on an omitted module or fetch every skipped blob. Test with filtering
 enabled on the fixture remote and inspect the object store without asking Git to fetch a missing object.
 
+A failed fetch does not prove the cache is corrupt (#30851). Check local connectivity only on failure:
+`git fsck --connectivity-only` accepts promised blobs but catches damaged shallow history that
+`git rev-parse --is-bare-repository` alone misses.
+
 ## Recheck the artifact the owner approved (#30273)
 
 A development commit is not a compatibility declaration. Read the compiled contract from the built binary,
@@ -2567,6 +2571,10 @@ The release manifest is read only during self-update, with no later fallback: `n
 "hub has no personad for `<os>/<arch>`" if absent; repeated Redeploy fails. If an old platform binary remains from the previous release, it sends that old version and mismatch persists.
 Now download every platform in the release manifest (four, matching `deploy.sh` and images); the hub platform's node binary is the same as hub itself, so reuse that download.
 For any download/build list derived from current runtime state, consider objects appearing only after update.
+
+The same applies to independent assistants in Web development builds (#30851). A live connection list misses
+offline assistants, and no computer may share their platform. Use the last handshake in `bus_identities` and
+prefer a newer live report for the same identity. Removing the identity also removes its build target.
 
 ## A hub-only update left node builds that passed for the new version (2026-11-09, #1825)
 

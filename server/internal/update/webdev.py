@@ -497,6 +497,14 @@ def checkout_candidate(cache, source, commit):
     return run(["git", "rev-list", f"--max-count={HISTORY_LIMIT}", commit], source, output=True).splitlines()
 
 
+def cache_is_intact(cache):
+    try:
+        run(["git", "--git-dir", str(cache), "fsck", "--connectivity-only", "--no-dangling"])
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 def prepare_source(root, commit):
     cache, source = root.parent / "repo-cache.git", root / "source"
     if cache.is_symlink() or cache.is_file():
@@ -506,6 +514,8 @@ def prepare_source(root, commit):
             if run(["git", "--git-dir", str(cache), "rev-parse", "--is-bare-repository"], output=True).strip() == "true":
                 return checkout_candidate(cache, source, commit)
         except subprocess.CalledProcessError:
+            if cache_is_intact(cache):
+                raise
             if source.exists():
                 shutil.rmtree(source)
         shutil.rmtree(cache)

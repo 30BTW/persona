@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -647,7 +648,23 @@ func TestDevelopmentBackupsAPIDistinguishesFailureFromEmptyList(t *testing.T) {
 }
 
 func TestDevelopmentPlatformsFollowRegisteredMachines(t *testing.T) {
+	store := newMemManagerStore()
+	previous := newTestHub(t)
+	previous.bus.idents = store
+	for _, peer := range []busPresence{
+		{ID: "offline", Role: bus.RoleManager, OS: "linux", Arch: "ppc64le"},
+		{ID: "same", Role: bus.RoleManager, OS: "windows", Arch: "amd64"},
+		{ID: "remote", Role: bus.RoleManager, OS: "linux", Arch: "386"},
+		{ID: "partial", Role: bus.RoleManager, OS: "linux"},
+		{ID: "component", Role: bus.RoleComponent, OS: "linux", Arch: "s390x"},
+		{ID: assistantwire.AssistantID, Role: bus.RoleManager, OS: "darwin", Arch: "arm64"},
+	} {
+		store.byID[peer.ID] = db.BusIdentity{ID: peer.ID, Role: peer.Role}
+		previous.busSeen(t.Context(), peer.ID, peer.where())
+		previous.busSeen(t.Context(), peer.ID, nil)
+	}
 	h := newTestHub(t)
+	h.bus.idents = store
 	own := runtime.GOOS + "-" + runtime.GOARCH
 	if got := h.upd.developmentComputerPlatforms(true); !slices.Equal(got, []string{own}) {
 		t.Fatalf("Hub-only platforms: %v", got)
@@ -684,7 +701,7 @@ func TestDevelopmentPlatformsFollowRegisteredMachines(t *testing.T) {
 	}
 	h.bus.current = map[string]*busConn{
 		"remote": {presence: busPresence{ID: "remote", Role: bus.RoleManager, OS: "windows", Arch: "amd64"}},
-		"second": {presence: busPresence{ID: "second", Role: bus.RoleManager, OS: "windows", Arch: "amd64"}},
+		"second": {presence: busPresence{ID: "second", Role: bus.RoleManager, OS: "darwin", Arch: "amd64"}},
 	}
 	var request map[string]any
 	h.upd.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, _ string, input map[string]any, _ any, _ func(), _ func(update.DevelopmentProgress)) error {
@@ -700,8 +717,21 @@ func TestDevelopmentPlatformsFollowRegisteredMachines(t *testing.T) {
 	if got := request["platforms"].([]string); !slices.Equal(got, slices.Compact(want)) {
 		t.Fatalf("platforms %v, want %v", got, want)
 	}
-	if got := request["manager_platforms"].([]string); !slices.Equal(got, []string{"windows-amd64"}) {
+	if got := request["manager_platforms"].([]string); !slices.Equal(got, []string{"darwin-amd64", "linux-ppc64le", "windows-amd64"}) {
 		t.Fatalf("independent manager platforms: %v", got)
+	}
+}
+
+func TestDevelopmentBuildStopsOnManagerRosterError(t *testing.T) {
+	h := newTestHub(t)
+	h.bus.idents = &rosterReadErrorStore{newMemManagerStore()}
+	h.upd.devRun = func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error {
+		t.Fatal("started a build without the manager roster")
+		return nil
+	}
+	candidate := &update.Published{Manifest: &update.Manifest{}, Development: &update.DevelopmentCandidate{}}
+	if err := h.upd.buildDevelopment(t.Context(), candidate); !errors.Is(err, context.Canceled) {
+		t.Fatalf("manager roster error: %v", err)
 	}
 }
 

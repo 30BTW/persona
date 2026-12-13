@@ -208,8 +208,10 @@ The Hub keeps Git objects in `update/development/repo-cache.git`, separate from 
 Each build fetches the pinned commit with up to 1,024 levels of history and checks out the Web and
 server inputs in a new detached worktree. The build holds the cache lock while it uses that worktree
 so a concurrent repair cannot remove its Git objects. The installer discards the build directory after
-staging. The next build prunes its Git registration and rebuilds an unusable cache once. Checking for
-updates still fetches only commit metadata and never waits for the build lock.
+staging. The next build prunes its Git registration. If a fetch or checkout fails, the helper
+checks the local Git object graph and rebuilds the cache once only if that check fails. A network
+failure leaves a healthy cache in place for the next attempt. Checking for updates still fetches
+only commit metadata and never waits for the build lock.
 
 The private Web build runs its usual prebuild privacy check against an index of the checked-out
 inputs, captured before dependency installation. Repository hooks, CI and release scans still check
@@ -274,12 +276,13 @@ Link/connector node updates retain their own idle and commit checks; direct SSH 
 replaces the program and restarts the node, so it can interrupt work. See [node-update.md](node-update.md).
 
 The compile gate runs `npm ci` and `npm run build:development` for Web, generates runtime packages,
-then runs tagged `go build`. Package targets include the Hub's platform, the last known
-OS and architecture of computers across all owners, and the reported platforms of connected
-independent assistants. Machines on the same platform share `personad` and `persona-node` builds.
-The Hub builds `persona-manager` only for itself and the platforms of connected independent
-assistants, and `persona-hub` only for itself. The build helper requests a nice increment of 10
-when supported. Its tools inherit that priority; the running Hub does not. Web assets
+then runs tagged `go build`. Package targets include the Hub's platform and the last known
+OS and architecture of registered computers and independent assistants across all owners.
+The Hub uses the last handshake for an offline assistant, even if no computer shares its platform.
+Machines on the same platform share `personad` and `persona-node` builds. The Hub builds
+`persona-manager` for itself and the independent assistants, and `persona-hub` only for itself.
+The build helper requests a nice increment of 10 when supported. Its tools inherit that
+priority; the running Hub does not. Web assets
 are embedded and precompressed. No full tests, vet, mobile builds, release publication or hosted
 CI are required. The development command retains TypeScript, Vite, WebAssembly, localization
 and asset-graph checks, but skips the release's first-screen/idle performance budgets. The

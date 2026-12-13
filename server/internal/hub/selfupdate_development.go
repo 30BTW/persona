@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -433,15 +434,28 @@ func (u *updater) resolveDevelopment(ctx context.Context) (*update.Published, er
 	return r, nil
 }
 
-func (u *updater) developmentManagerPlatforms() []string {
-	platforms := []string{}
-	for _, peer := range u.h.busRoster() {
-		if peer.Role == bus.RoleManager && peer.ID != assistantwire.AssistantID && peer.OS != "" && peer.Arch != "" {
-			platforms = append(platforms, peer.OS+"-"+peer.Arch)
+func (u *updater) developmentManagerPlatforms(ctx context.Context) ([]string, error) {
+	byManager := make(map[string]string)
+	record := func(id, role, goos, arch string) {
+		if role == bus.RoleManager && !u.h.builtinManager(id) && goos != "" && arch != "" {
+			byManager[id] = goos + "-" + arch
 		}
 	}
+	if store := u.h.busStore(); store != nil {
+		identities, err := u.h.busIdentities(ctx, store)
+		if err != nil {
+			return nil, err
+		}
+		for _, identity := range identities {
+			record(identity.ID, identity.Role, identity.OS, identity.Arch)
+		}
+	}
+	for _, peer := range u.h.busRoster() {
+		record(peer.ID, peer.Role, peer.OS, peer.Arch)
+	}
+	platforms := slices.AppendSeq([]string{}, maps.Values(byManager))
 	slices.Sort(platforms)
-	return slices.Compact(platforms)
+	return slices.Compact(platforms), nil
 }
 
 // Build only this Hub and the platforms its registered computers last reported.
@@ -485,8 +499,12 @@ func (u *updater) buildDevelopment(ctx context.Context, r *update.Published) err
 		"backup_id": r.Development.BackupID, "runtime": u.h.cfg.dir,
 		"platform": runtime.GOOS + "-" + runtime.GOARCH, "release_url": releaseURL}
 	if operation == "build" {
+		managers, err := u.developmentManagerPlatforms(ctx)
+		if err != nil {
+			return err
+		}
 		input["platforms"] = u.developmentComputerPlatforms(true)
-		input["manager_platforms"] = u.developmentManagerPlatforms()
+		input["manager_platforms"] = managers
 	} else if u.nodesEnabled() {
 		input["platforms"] = u.developmentComputerPlatforms(false)
 	} else {
