@@ -9,8 +9,13 @@ Lock Screen agree. This doc is the contract: what the view holds, what each coun
 **Status (#15512, #15650, #15893, #15896, #15397):** the schema, its generated types and the wire samples exist. Each
 manager tells the hub its view (step 7a, "The manager's view" below), including the To-dos and Persona counts from
 step 12. The hub relays it to clients that ask (step 7b, "The hub's relay" below, and the rows in
-`docs/protocol/protocol.md` "Counts view"). No client draws a view yet: they do from steps 8 to 10, keeping views as
-`spec/fixtures/counts/views.json` says. Until a client draws the view, every number it shows is still its own.
+`docs/protocol/protocol.md` "Counts view"). Clients are adopting the view surface by surface: the web Agents
+navigation badge and assistant switcher, Apple's navigation and To-dos badges (`CountsViewStore`), and Android's
+shell badges resolve the retained view for the ids they draw. The web and Android fall back to their local rules when
+a manager or count is missing from the scope; Apple falls back only when no hub in scope offers `counts_view`, and
+otherwise leaves the badge without a number ("Apple projection foundation" below). Surfaces that do not consume a
+count id yet, such as the web switcher's Persona-conversation cards, still count locally. Clients keep views as
+`spec/fixtures/counts/views.json` says.
 
 ## The view
 

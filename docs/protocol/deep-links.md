@@ -63,11 +63,13 @@ The `fs` subview opens Files on the addressed computer. Switching computers star
 - `at` names one message to land on (`?at=<item id>`; Claude's ids hold `#`, written `%23`).
 - `text` puts words in that conversation's message box, never sends them ("Prefilled text" below). The web and the desktop
   app apply it; the iPhone and Android drop it for now and open the page.
-- Settings tabs are the web's (`web/src/views/settings/nav.ts`): `general`, `persona`, `prompts`, `notifications`,
-  `models`, `agents`, `channels`, `connectors`, `sources`, `extensions`, `shortcuts`, `advanced`, `devices`, `hub`, `managers`,
-  `knowledge`, `avatar`, `labs`. Four have an item key: `models` → `purpose`, `channels` → `channel`, `extensions` →
-  `extension`, `connectors` → `connector`. An extension's settings are `/settings?tab=extensions&extension=<id>`. An
-  unknown tab opens Settings. The iPhone opens the page it has for a tab, else Settings.
+- Settings tabs are the web's (`web/src/views/settings/nav.ts`; `DEEP_SETTINGS_TABS` in `web/src/lib/deep-links.ts`
+  keeps the deep-link table in step with it): `general`, `appearance`, `messaging`, `persona`, `prompts`, `notifications`,
+  `models`, `agents`, `integrations`, `channels`, `connectors`, `sources`, `extensions`, `shortcuts`, `advanced`, `devices`,
+  `hub`, `managers`, `knowledge`, `avatar`, `labs`. Six have an item key: `models` → `purpose`, `channels` → `channel`,
+  `connectors` → `connector`, `sources` → `state`, `extensions` → `extension`, `integrations` → `integration`. An
+  extension's settings are `/settings?tab=extensions&extension=<id>`. An unknown tab opens Settings. The iPhone opens
+  the page it has for a tab, else Settings.
 - The assistant's pages (Dashboards, `docs/assistant/dashboards.md`) are an extension's pages under the reserved id
   `-pages`: the Dashboards index is `/extension/-pages/index`, one page `/extension/-pages/pg_0123456789abcdef`
   (`persona://open/extension/-pages/pg_0123456789abcdef`). The apps draw them over HTTP only, never the native page
