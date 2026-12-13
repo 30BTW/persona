@@ -111,6 +111,7 @@ internal fun AssistantFollowUpBehaviorRow(
         leadingIcon = PersonaIcons.message,
         value = followUpBehaviorLabel(immediate),
         enabled = enabled,
+        titleLines = 2,
         onClick = { choosing = true },
     )
     if (choosing && enabled) {
@@ -371,6 +372,7 @@ internal fun AssistantSupervisionModeRow(
         leadingIcon = PersonaIcons.notifications,
         value = autoSupervisionModeLabel(mode),
         enabled = enabled,
+        titleLines = 3,
         onClick = { choosing = true },
     )
     if (choosing && enabled) {
@@ -416,6 +418,7 @@ internal fun AssistantDigestMinutesRow(
         modifier = Modifier.testTag("assistant-digest-${field.name.lowercase()}"),
         value = stringResource(R.string.assistant_settings_supervision_digest_value, value),
         enabled = enabled,
+        titleLines = 2,
         onClick = { editing = true },
     )
     if (editing && enabled) {
@@ -464,6 +467,7 @@ internal fun AssistantStandingMemorySection(
                 leadingIcon = PersonaIcons.memory,
                 value = standingMemoryLabel(current),
                 enabled = enabled,
+                titleLines = 2,
                 onClick = { choosing = true },
             )
         }

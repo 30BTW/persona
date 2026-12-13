@@ -65,6 +65,7 @@ internal fun LazyListScope.assistantGovernanceSections(
                     value = count,
                     leadingIcon = PersonaIcons.privacy,
                     modifier = Modifier.testTag("governance-entry-task-trust"),
+                    titleLines = 2,
                     onClick = actions.onOpenTaskTrust,
                 )
             }

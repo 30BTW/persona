@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -338,6 +339,12 @@ val rowPadding: Dp @Composable get() = when (PersonaTheme.style) { AppStyle.Glas
 /** The space between a [JRow]'s leading slot and its title. */
 private val RowLeadingGap = 14.dp
 
+/** Upper bound for a [JRow] trailing [value] so long values (e.g. build versions) do not stretch across wide rows. */
+private val RowValueMaxWidth = 180.dp
+
+/** Minimum share of the body+value space reserved for a [JRow]'s title column when its content needs it. */
+private const val RowMinBodyFraction = 0.55f
+
 /**
  * Where a [JRow]'s title starts behind a leading icon of the default size. A line hung under such a row (a state and
  * its time) starts here, so it sits under the title rather than under the icon in every style.
@@ -377,13 +384,30 @@ fun JRow(
     titleLines: Int = 1,
 ) {
     val palette = PersonaTheme.palette
-    RowFrame(modifier, onClick, onLongClick, null, enabled, selected, value, trailing, chevron, changingValue, role) {
-        if (leading != null) { leading(); Spacer(Modifier.width(RowLeadingGap)) }
-        else if (leadingIcon != null) {
+    val leadingSlot: (@Composable RowScope.() -> Unit)? = when {
+        leading != null -> ({ leading(); Spacer(Modifier.width(RowLeadingGap)) })
+        leadingIcon != null -> ({
             JIcon(leadingIcon, null, size = 22.dp, tint = if (destructive) palette.danger.dot else leadingIconTint ?: palette.ink2, decorative = true)
             Spacer(Modifier.width(16.dp.dense))
-        }
-        Column(Modifier.weight(1f)) {
+        })
+        else -> null
+    }
+    RowFrame(
+        modifier = modifier,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onClickLabel = null,
+        enabled = enabled,
+        selected = selected,
+        value = value,
+        trailing = trailing,
+        chevron = chevron,
+        changingValue = changingValue,
+        role = role,
+        leading = leadingSlot,
+        measureBodyIntrinsic = titleAccessory == null,
+    ) {
+        Column {
             val titleText: @Composable (Modifier) -> Unit = { m ->
                 val ink = if (destructive) palette.danger.text else palette.ink
                 if (titleLead == null) Text(title, m, style = PersonaTheme.type.body, color = ink, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
@@ -425,10 +449,10 @@ fun JRow(
     role: Role = Role.Button,
     content: @Composable RowScope.() -> Unit,
 ) = RowFrame(modifier, onClick, onLongClick, onClickLabel, enabled, selected, value = null, trailing, chevron, role = role) {
-    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = content)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
-/** The parts every [JRow] shares; [content] is laid out first, then the value, the trailing control and the chevron. */
+/** The parts every [JRow] shares; [leading] and [content] are laid out first, then the value, the trailing control and the chevron. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RowFrame(
@@ -443,7 +467,9 @@ private fun RowFrame(
     chevron: Boolean,
     changingValue: Boolean = false,
     role: Role = Role.Button,
-    content: @Composable RowScope.() -> Unit,
+    leading: (@Composable RowScope.() -> Unit)? = null,
+    measureBodyIntrinsic: Boolean = true,
+    content: @Composable () -> Unit,
 ) {
     val palette = PersonaTheme.palette
     val style = PersonaTheme.style
@@ -457,15 +483,79 @@ private fun RowFrame(
             .stableAlpha(if (enabled) 1f else 0.45f).padding(horizontal = if (drawer) Tokens.Space.m else rowPadding, vertical = if (drawer) Tokens.Space.xs else 10.dp.dense),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        content()
-        value?.let {
-            Spacer(Modifier.width(10.dp.dense))
+        leading?.invoke(this)
+        if (value == null) {
+            Box(Modifier.weight(1f), propagateMinConstraints = true) { content() }
+        } else {
             val valueStyle = if (style == AppStyle.Board) PersonaTheme.type.micro.copy(fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp)) else PersonaTheme.type.callout
-            if (changingValue) JChangingText(it, style = valueStyle, color = palette.ink3, modifier = Modifier.widthIn(max = 180.dp))
-            else Text(it, style = valueStyle, color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+            RowBodyAndValue(
+                modifier = Modifier.weight(1f),
+                gap = 10.dp.dense,
+                maxValueWidth = RowValueMaxWidth,
+                measureBodyIntrinsic = measureBodyIntrinsic,
+                body = content,
+            ) {
+                if (changingValue) JChangingText(value, style = valueStyle, color = palette.ink3)
+                else Text(value, style = valueStyle, color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         trailing?.let { Spacer(Modifier.width(10.dp.dense)); it() }
         if (chevron) { Spacer(Modifier.width(6.dp.dense)); JIcon(PhIcons.CaretRight, null, size = 16.dp, tint = palette.ink3) }
+    }
+}
+
+/**
+ * Lays out a [JRow]'s title/subtitle [body] beside its trailing [value] so a long value cannot crush the title on narrow
+ * screens: [body] keeps at least [RowMinBodyFraction] of the shared width when its content needs it, while a short
+ * title without a subtitle still lets [value] use the remaining room up to [maxValueWidth].
+ */
+@Composable
+private fun RowBodyAndValue(
+    modifier: Modifier,
+    gap: Dp,
+    maxValueWidth: Dp,
+    measureBodyIntrinsic: Boolean,
+    body: @Composable () -> Unit,
+    value: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            body()
+            value()
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val bodyMeasurable = measurables[0]
+        val valueMeasurable = measurables[1]
+        val gapPx = gap.roundToPx()
+        val hardMaxValuePx = maxValueWidth.roundToPx()
+        if (!constraints.hasBoundedWidth) {
+            val valuePlaceable = valueMeasurable.measure(Constraints(maxWidth = hardMaxValuePx, maxHeight = constraints.maxHeight))
+            val bodyPlaceable = bodyMeasurable.measure(Constraints(maxHeight = constraints.maxHeight))
+            val width = bodyPlaceable.width + gapPx + valuePlaceable.width
+            val height = maxOf(bodyPlaceable.height, valuePlaceable.height)
+            return@Layout layout(width, height) {
+                bodyPlaceable.placeRelative(0, (height - bodyPlaceable.height) / 2)
+                valuePlaceable.placeRelative(bodyPlaceable.width + gapPx, (height - valuePlaceable.height) / 2)
+            }
+        }
+        val totalWidth = constraints.maxWidth
+        val available = (totalWidth - gapPx).coerceAtLeast(0)
+        val minBodyShare = (available * RowMinBodyFraction).roundToInt()
+        val reservedBody = if (measureBodyIntrinsic) {
+            bodyMeasurable.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(minBodyShare)
+        } else {
+            minBodyShare
+        }
+        val valueMax = (available - reservedBody).coerceIn(0, hardMaxValuePx)
+        val valuePlaceable = valueMeasurable.measure(Constraints(maxWidth = valueMax, maxHeight = constraints.maxHeight))
+        val bodyWidth = (available - valuePlaceable.width).coerceAtLeast(0)
+        val bodyPlaceable = bodyMeasurable.measure(Constraints(minWidth = bodyWidth, maxWidth = bodyWidth, maxHeight = constraints.maxHeight))
+        val height = maxOf(bodyPlaceable.height, valuePlaceable.height)
+        layout(totalWidth, height) {
+            bodyPlaceable.placeRelative(0, (height - bodyPlaceable.height) / 2)
+            valuePlaceable.placeRelative(totalWidth - valuePlaceable.width, (height - valuePlaceable.height) / 2)
+        }
     }
 }
 
@@ -480,8 +570,8 @@ fun JSwitchRow(
     enabled: Boolean = true,
     /** Lines the subtitle may take before it ends in an ellipsis; a line that must be read in full passes [Int.MAX_VALUE]. */
     subtitleLines: Int = 2,
-    /** Lines the title may take before it ends in an ellipsis; labels that must remain readable pass more than one. */
-    titleLines: Int = 1,
+    /** Lines the title may take before it ends in an ellipsis; switch rows default to two lines so narrow screens do not truncate setting labels. */
+    titleLines: Int = 2,
 ) = JRow(title, modifier, subtitle, leadingIcon, value = null, onClick = { onCheckedChange(!checked) }, chevron = false, enabled = enabled,
     subtitleLines = subtitleLines, titleLines = titleLines, trailing = { JSwitch(checked, null, enabled = enabled) }, role = Role.Switch)
 

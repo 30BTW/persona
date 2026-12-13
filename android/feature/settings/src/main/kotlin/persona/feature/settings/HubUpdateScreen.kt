@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,11 +81,42 @@ internal fun HubUpdateContent(
             if (s.autoNotice && s.hideUpdateNotice != true) item("auto-notice") {
                 // Like the web's line: "Turn off" turns auto-update off, "Got it" only hides this (both tell the hub it was seen).
                 JCard(Modifier.padding(top = Tokens.Space.m)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                        JIcon(PhIcons.Info, null, tint = PersonaTheme.palette.accent, decorative = true)
-                        Text(stringResource(R.string.settings_hub_update_auto_notice), Modifier.weight(1f), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink)
-                        JButton(stringResource(R.string.settings_hub_update_turn_off), { model?.let { m -> scope.launch { m.setAuto(false) } } }, kind = JButtonKind.Quiet, size = JButtonSize.Small, enabled = !state.sending)
-                        JButton(stringResource(R.string.settings_hub_update_got_it), { model?.let { m -> scope.launch { m.noticeSeen() } } }, kind = JButtonKind.Quiet, size = JButtonSize.Small, enabled = !state.sending)
+                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+                            JIcon(
+                                PhIcons.Info,
+                                null,
+                                tint = PersonaTheme.palette.accent,
+                                decorative = true,
+                                modifier = Modifier.padding(top = Tokens.Space.xxs),
+                            )
+                            Text(
+                                stringResource(R.string.settings_hub_update_auto_notice),
+                                Modifier.weight(1f),
+                                style = PersonaTheme.type.callout,
+                                color = PersonaTheme.palette.ink,
+                            )
+                        }
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                        ) {
+                            JButton(
+                                stringResource(R.string.settings_hub_update_turn_off),
+                                { model?.let { m -> scope.launch { m.setAuto(false) } } },
+                                kind = JButtonKind.Quiet,
+                                size = JButtonSize.Small,
+                                enabled = !state.sending,
+                            )
+                            JButton(
+                                stringResource(R.string.settings_hub_update_got_it),
+                                { model?.let { m -> scope.launch { m.noticeSeen() } } },
+                                kind = JButtonKind.Quiet,
+                                size = JButtonSize.Small,
+                                enabled = !state.sending,
+                            )
+                        }
                     }
                 }
             }

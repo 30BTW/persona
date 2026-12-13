@@ -218,6 +218,7 @@ internal fun SettingsHomePage(
                             trailing = problemSummary?.let { text -> { JStateLabel(text, Status.NeedsYou, problem = true) } },
                             chevron = true,
                             selected = settingsHomeEntrySelected(row.key, selected, searching),
+                            titleLines = 2,
                             onClick = { onOpen(SettingsPage.Integrations) },
                         )
                     }
@@ -228,6 +229,7 @@ internal fun SettingsHomePage(
                         subtitle = row.subtitleText ?: row.subtitle?.let { stringResource(it) },
                         value = row.value,
                         selected = settingsHomeEntrySelected(row.key, selected, searching),
+                        titleLines = 2,
                         onClick = {
                             when {
                                 row.onClick != null -> row.onClick.invoke()
