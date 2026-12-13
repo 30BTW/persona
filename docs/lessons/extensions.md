@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- Exercise the first forwarded request immediately after enabling a program (#30447). `BeginHTTP` admits the
+  request but waits only for on-demand programs. A startup program can still be initializing, with no socket yet.
+  Wait for readiness inside the admitted request and keep the installation pinned through the response.
+
 - A fresh built-in row is not a package reinstall (#30447). After a keep-data uninstall, restart the host and
   check both providers: the compiled program starts with its own defaults and fresh storage, and only a verified
   package handoff can claim retained preferences. Settings the owner saved on the replacement built-in take priority.

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -737,15 +738,28 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", errNoExtension)
 			return
 		}
-		end, err := hp.proc.BeginHTTP(r.Context())
-		if err != nil {
+		if err := h.dispatchHTTP(hp, w, r); err != nil {
 			writeExtensionResponseErr(w, r, http.StatusBadGateway, fmt.Errorf("plugin %s is not answering: %w", id, err))
-			return
 		}
-		defer end()
-		h.setCallerHeaders(r) // who is calling, as the hub found it (extension_caller.go)
-		hp.serveExtensionHTTP(w, r)
 	})
+}
+
+func (manager *Manager) dispatchHTTP(runtime *hubExtension, out http.ResponseWriter, req *http.Request) error {
+	end, err := runtime.proc.BeginHTTP(req.Context())
+	if err != nil {
+		return err
+	}
+	defer end()
+	if req.Context().Value(installationHTTP{}) != nil {
+		ctx, cancel := context.WithTimeout(req.Context(), host.ReadyWithin)
+		defer cancel()
+		if err := runtime.proc.Wait(ctx); err != nil {
+			return err
+		}
+	}
+	manager.setCallerHeaders(req)
+	runtime.serveExtensionHTTP(out, req)
+	return nil
 }
 
 // listCtx is list with the request's context (for what needs the database).

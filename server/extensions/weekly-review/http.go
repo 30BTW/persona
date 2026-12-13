@@ -17,6 +17,7 @@ const (
 )
 
 var errInvalidSettings = errors.New("bad_request")
+var errSettingsMoved = errors.New("settings moved")
 var weekPattern = regexp.MustCompile(`^[0-9]{4}-W[0-9]{2}$`)
 
 func validWeek(id string) bool {
@@ -64,7 +65,7 @@ func problem(err error) (int, string) {
 		return 403, "forbidden"
 	case rpcCode(err) == "appointment_conflict", rpcCode(err) == "quiet_hours":
 		return 409, "meeting_slot_gone"
-	case rpcCode(err) == "storage_conflict":
+	case errors.Is(err, errSettingsMoved), rpcCode(err) == "storage_conflict":
 		return 409, "conflict"
 	case errors.Is(err, errCallUnavailable):
 		return 503, "call_unavailable"
@@ -151,6 +152,31 @@ func (svc *service) putSettingsRoute(out http.ResponseWriter, req *http.Request)
 	if !ok {
 		return
 	}
-	settings, err := svc.updateSettings(req.Context(), raw)
+	settings, err := svc.writeSettings(req.Context(), raw, req.Header.Get("If-Match"))
 	respond(out, req, 200, settings, err)
+}
+
+func (svc *service) previewSettingsRoute(out http.ResponseWriter, req *http.Request) {
+	raw, ok := bodyBytes(out, req, settingsBodyMax)
+	if !ok {
+		return
+	}
+	before, revision, err := svc.settings(req.Context())
+	if err != nil {
+		respond(out, req, 200, nil, err)
+		return
+	}
+	after := defaultSettings()
+	if !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		after, err = parseSettings(raw, after)
+		if err != nil {
+			failure(out, req, 400, "bad_request")
+			return
+		}
+	}
+	out.Header().Set("ETag", strconv.Quote(revision))
+	writeJSON(out, 200, struct {
+		Before reviewSettings `json:"before"`
+		After  reviewSettings `json:"after"`
+	}{before, after})
 }

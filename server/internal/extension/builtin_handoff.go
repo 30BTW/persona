@@ -22,7 +22,7 @@ func (r *Registry) CanHandoffBuiltin(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.extensions[id]
-	return r.handoffs[id] && p != nil && p.Record.Source == SourceBuiltin && r.keptOff[id] == nil
+	return r.handoffs[id] && p != nil && !p.bootstrapFailed && p.Record.Source == SourceBuiltin && r.keptOff[id] == nil
 }
 
 func builtinOrigin(id string) string { return "builtin:" + id }
@@ -43,7 +43,7 @@ func (r *Registry) checkHandoffPreview(old *Extension, pv *Preview, requested st
 		return ErrIdentity
 	}
 	if pv.builtinHandoff {
-		if old.Record.Source != SourceBuiltin || !r.handoffs[old.Record.ID] || r.keptOff[old.Record.ID] != nil {
+		if old.Record.Source != SourceBuiltin || old.bootstrapFailed || !r.handoffs[old.Record.ID] || r.keptOff[old.Record.ID] != nil {
 			return ErrIdentity
 		}
 		if requested == "" || requested != pv.Digest {

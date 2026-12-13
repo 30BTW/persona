@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,11 +79,18 @@ func (svc *service) settings(ctx context.Context) (reviewSettings, string, error
 }
 
 func (svc *service) updateSettings(ctx context.Context, raw []byte) (reviewSettings, error) {
+	return svc.writeSettings(ctx, raw, "")
+}
+
+func (svc *service) writeSettings(ctx context.Context, raw []byte, condition string) (reviewSettings, error) {
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	current, rev, err := svc.settings(ctx)
 	if err != nil {
 		return current, err
+	}
+	if condition != "" && condition != strconv.Quote(rev) {
+		return current, errSettingsMoved
 	}
 	next, err := parseSettings(raw, current)
 	if err != nil {

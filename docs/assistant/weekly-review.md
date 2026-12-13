@@ -280,3 +280,26 @@ the week the schedule last prepared one for, the day digests, and what the meeti
 meeting: the review and time it is about, whether it reminded, the call and what came of it), written and read only
 through the port. A review that leaves the
 index has its row cleared. Switching the module off keeps them; switching it back on finds them again.
+
+### Staged extension migration (#30447)
+
+People upgrading should keep their reviews, preferences and booked meetings, including when using an older app.
+The P2-2b adapter is **not registered**. The module and its two jobs remain the only producers. P2-2c must drain
+the previous writer, retire both jobs and register the standard program and its adapters together, never dual-write.
+
+- Give the extension manager `WeeklyBootstrap` for the trusted slot before registry load. Supply the manager's
+  pre-cutover installation provenance and its time zone. A missing preference is not evidence of a fresh install.
+  Existing managers keep the default-on module unless disabled; a fresh install with no prior choice stays off.
+  The separate automatic preparation preference still defaults to off.
+- Under the manager writer lease, the first import rebuilds the newest 26 index entries from live weekly records,
+  stores large reviews as complete key-bound blobs, and adopts open personal appointments and their calls in place.
+  The installation, activation, storage and `migrations.weekly_review.v1` commit together. The marker outlives purge;
+  a later install starts empty. A failed import leaves the source untouched and the slot unavailable until a retry
+  on registry load. An existing installation wins without replaying the old settings.
+- Retire the N-1 adapters together under #30273. `WeeklyCompat.Bind` forwards only the six existing routes to the
+  exact installation. Disabled history reads its stored index and pages without starting the program or showing
+  meeting controls. No request reads the old settings rows after migration. `Setting` and `ChangeSetting` keep
+  `assistant.weekly_review` in `persona_settings`: the extension previews the effective change (including reset),
+  and an approved write must still match the installation and storage revision. `Project` and `Switch` use the
+  trusted capability alias for `module.weekly-review` and `/api/v1/assistant/modules`, not a second saved switch.
+  Notification taps keep the Hub-validated review destination `/reviews/<id>`; the guest cannot choose a URL.

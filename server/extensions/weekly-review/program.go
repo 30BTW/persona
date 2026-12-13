@@ -118,6 +118,7 @@ func (svc *service) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/weekly-reviews/{id}/meeting", svc.meetingRoute)
 	mux.HandleFunc("GET /api/v1/weekly-review/settings", svc.settingsRoute)
 	mux.HandleFunc("PUT /api/v1/weekly-review/settings", svc.putSettingsRoute)
+	mux.HandleFunc("POST /api/v1/weekly-review/settings/preview", svc.previewSettingsRoute)
 	return http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 		select {
 		case <-svc.ready:

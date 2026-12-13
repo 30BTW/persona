@@ -1,14 +1,42 @@
 package extmgr
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
+
+type SeedImporter func(context.Context, pgx.Tx, extension.Record, *storage.Seed) (bool, error)
+
+func BuiltinSeed(marker string, importer SeedImporter) extension.BuiltinBootstrap {
+	return func(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) error {
+		database, ok := store.(*db.DB)
+		if !ok {
+			return storage.ErrUnavailable
+		}
+		return database.BootstrapBuiltin(ctx, row, marker, func(tx pgx.Tx) (bool, json.RawMessage, error) {
+			seed := storage.NewSeed(row.Granted.Storage)
+			enabled, err := importer(ctx, tx, row, seed)
+			if err == nil && enabled {
+				err = checkEnable()
+			}
+			if err != nil {
+				return false, nil, err
+			}
+			data, err := seed.Encode()
+			return enabled, data, err
+		})
+	}
+}
 
 func (h *Manager) addStandardBuiltins(reg *extension.Registry) {
 	for _, desc := range builtinext.StandardExtensions(moduleswitch.Set{}) {

@@ -103,6 +103,9 @@ func integrationExtension(p *extension.Extension, v ExtensionView) assistantwire
 
 func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Extension) assistantwire.IntegrationModuleProvider {
 	row := p.Record
+	if slices.Contains(h.opts.BuiltinModuleAliases, row.ID) && row.TrustedBuiltin() && p.Full != nil && p.Problem == "" {
+		return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(row.ID), Official: true, Loaded: row.Enabled, HotAlias: true}
+	}
 	switch row.Source {
 	case extension.SourceBuiltin:
 		switch {

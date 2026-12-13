@@ -115,6 +115,7 @@ type Sealer interface {
 // Extension is one registered extension.
 type Extension struct {
 	Record                Record
+	bootstrapFailed       bool
 	builtinDefaultEnabled bool // the compiled default to restore after explicit uninstall
 	// Manifest is what takes effect: the manifest without the contributions the user switched off (Without). Full is
 	// the manifest as installed: what the extension may do (permissions, the ids it holds) and every contribution the
@@ -142,7 +143,7 @@ func (p *Extension) WebBundleSnapshot(pageID string) *WebBundleSnapshot { return
 
 // ReadOnly: hub.json's, changed there only.
 func (p *Extension) ReadOnly() bool {
-	return p.Record.Source == SourceHubJSON || errors.Is(p.problemErr, ErrIdentity)
+	return p.bootstrapFailed || p.Record.Source == SourceHubJSON || errors.Is(p.problemErr, ErrIdentity)
 }
 
 // ProblemText is the compatibility problem in the client's language, when a translation is available.
@@ -163,11 +164,12 @@ type Change struct {
 
 // Registry is every plugin the hub knows: built-in, from hub.json and installed.
 type Registry struct {
-	dir      string // <data dir>/plugins
-	store    Store  // nil: nothing is kept (no database), nothing installs
-	seal     Sealer
-	build    int64
-	platform string
+	Bootstraps map[string]BuiltinBootstrap
+	dir        string // <data dir>/plugins
+	store      Store  // nil: nothing is kept (no database), nothing installs
+	seal       Sealer
+	build      int64
+	platform   string
 
 	// OnChange is called after each change, outside the registry's lock.
 	OnChange func(Change)
@@ -372,6 +374,7 @@ func (r *Registry) Load(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
+	r.bootstrapBuiltins(ctx)
 	if r.store == nil {
 		return nil
 	}
@@ -385,6 +388,9 @@ func (r *Registry) Load(ctx context.Context) error {
 	clear(r.dormant)
 	for _, row := range rows {
 		cur := r.extensions[row.ID]
+		if cur != nil && cur.bootstrapFailed {
+			continue
+		}
 		if r.holdsDormant(row, cur) {
 			r.dormant[row.ID] = row
 			continue

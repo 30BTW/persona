@@ -162,6 +162,9 @@ func (c *Capabilities) attachModule(key Key, m ModuleState, provider assistantwi
 	}
 	if provider.Official {
 		lifecycle.Loaded = provider.Loaded
+		if provider.HotAlias {
+			lifecycle.HotReload, lifecycle.Enabled = true, provider.Loaded
+		}
 	}
 	lifecycle.RestartRequired = compiled && !lifecycle.HotReload && !m.rejected && m.enabled == m.appliedOff
 	switch {

@@ -663,6 +663,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 		reg.HoldModule(string(m.ID), !h.modules().On(string(m.ID)))
 	}
 	h.addStandardBuiltins(reg)
+	reg.Bootstraps = h.opts.BuiltinBootstraps
 	loadErr := reg.Load(ctx)
 	ps.loadFailed.Store(loadErr != nil)
 	if loadErr != nil {
@@ -1151,6 +1152,10 @@ func (hp *hubExtension) setProxy(id string) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Cache-Control", "no-store")
+			if r.Context().Value(installationHTTP{}) != nil {
+				writeExtensionResponseErr(w, r, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
+				return
+			}
 			writeErr(w, http.StatusBadGateway, fmt.Errorf("plugin %s is not answering: %w", id, err))
 		},
 	}

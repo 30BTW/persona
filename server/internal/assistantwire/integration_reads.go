@@ -6,6 +6,7 @@ import "context"
 // The HTTP contract is defined separately by the integrations projection schema.
 // IntegrationModuleProvider is the host's verified association of an extension with a module.
 type IntegrationModuleProvider struct {
+	HotAlias bool
 	Module   CapabilityModuleID
 	Official bool
 	Loaded   bool

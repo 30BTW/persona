@@ -80,7 +80,11 @@ func (r *Registry) prepareEnable(ctx context.Context, p *Extension) (webBundleSn
 
 // SetEnabled switches a plugin on or off; on only when CanEnable lets it.
 func (r *Registry) SetEnabled(ctx context.Context, id string, on bool, actor string) error {
-	return r.setEnabled(ctx, id, on, nil, actor)
+	return r.setEnabled(ctx, id, on, nil, actor, nil)
+}
+
+func (registry *Registry) SetBuiltinEnabled(ctx context.Context, expected Record, on bool, actor string) error {
+	return registry.setEnabled(ctx, expected.ID, on, nil, actor, &expected)
 }
 
 // SetPackEnabled switches extension pack id on or off and records, in the same write, the members switching it off
@@ -89,11 +93,11 @@ func (r *Registry) SetPackEnabled(ctx context.Context, id string, on bool, packO
 	if packOff == nil {
 		packOff = []string{}
 	}
-	return r.setEnabled(ctx, id, on, packOff, actor)
+	return r.setEnabled(ctx, id, on, packOff, actor, nil)
 }
 
 // setEnabled is SetEnabled; a non-nil packOff replaces the record's PackOff.
-func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff []string, actor string) error {
+func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff []string, actor string, expected *Record) error {
 	unlock, err := r.beginOperation()
 	if err != nil {
 		return err
@@ -102,6 +106,9 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 	p, err := r.editable(id)
 	if err != nil {
 		return err
+	}
+	if expected != nil && (!p.Record.TrustedBuiltin() || p.Record.ID != expected.ID || !p.Record.InstalledAt.Equal(expected.InstalledAt) || !p.Record.UpdatedAt.Equal(expected.UpdatedAt)) {
+		return ErrSettingsMoved
 	}
 	id = p.Record.ID
 	r.mu.Lock()
@@ -118,6 +125,9 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 	}
 	r.mu.Lock()
 	row := p.Record
+	if expected != nil {
+		row.ExpectedID, row.ExpectedVersion, row.ExpectedUpdatedAt = expected.ID, expected.Version, expected.UpdatedAt
+	}
 	row.Enabled = on
 	if on && !p.Record.Enabled {
 		row.WebBundleLineage = nextWebBundleLineage(p, row.MarketKey, sealed)

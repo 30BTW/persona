@@ -43,6 +43,69 @@ func checkStorageBudget(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build func(pgx.Tx) (bool, json.RawMessage, error)) error {
+	lease := database.WriterLease()
+	if lease == nil || database.sets == HubSet {
+		return ErrWriterLeaseLost
+	}
+	if !row.TrustedBuiltin() || row.Source != extension.SourceBuiltin || !row.NewInstallation || marker == "" {
+		return extension.ErrIdentity
+	}
+	return database.Transaction(ctx, func(tx pgx.Tx) error {
+		if err := database.checkWriterLeaseTx(ctx, tx, lease); err != nil {
+			return err
+		}
+		first, err := tx.Exec(ctx, `INSERT INTO settings(key,value) VALUES($1,'true') ON CONFLICT DO NOTHING`, marker)
+		if err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM plugins WHERE id=$1 OR public_id=$1)
+			OR EXISTS(SELECT 1 FROM plugin_identities WHERE name=$1)`, row.ID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return database.checkWriterLeaseTx(ctx, tx, lease)
+		}
+		var data json.RawMessage
+		row.Enabled = false
+		if first.RowsAffected() != 0 {
+			row.Enabled, data, err = build(tx)
+			if err != nil {
+				return err
+			}
+		}
+		if err := putExtension(ctx, tx, row); err != nil {
+			return err
+		}
+		if data != nil {
+			if err := storageBudget(ctx, tx); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state)
+				VALUES($1,$2,$2,$3,$4)`, rand.Text(), row.ID, row.InstalledAt, []byte(data)); err != nil {
+				return err
+			}
+			if err := checkStorageBudget(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return database.checkWriterLeaseTx(ctx, tx, lease)
+	})
+}
+
+func (database *DB) DormantBuiltinStorage(ctx context.Context, row extension.Record) (json.RawMessage, error) {
+	if !row.TrustedBuiltin() || row.Enabled {
+		return nil, extension.ErrStorageDenied
+	}
+	var raw json.RawMessage
+	err := database.QueryRow(ctx, `SELECT s.state FROM plugins p LEFT JOIN extension_storage_spaces s
+		ON s.plugin=p.id AND s.installed_at=p.installed_at AND NOT s.retained
+		WHERE p.id=$1 AND COALESCE(NULLIF(p.public_id,''),p.id)=$1 AND p.installed_at=$2 AND p.updated_at=$3
+		AND NOT p.enabled AND p.source=$4 AND p.granted_digest=$5`, row.ID, row.InstalledAt, row.UpdatedAt, row.Source, row.GrantedDigest).Scan(&raw)
+	return raw, err
+}
+
 // StorageUpdate is a detached business-data transformation supplied only by the
 // manager. The DB layer does not depend on manager implementations or accept SQL
 // from an extension. The plugin row lock fences disable/uninstall and changes in
