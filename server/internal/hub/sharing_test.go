@@ -530,13 +530,8 @@ type fakeReviewHubStore struct {
 func newTestReviewHub(t *testing.T) (*Hub, reviewtest.Fixture) {
 	t.Helper()
 	mem := reviewtest.NewMemory()
-	cfg := &Config{
-		dir:       reviewtest.SiteDir(t),
-		PublicURL: "https://hub.example.test",
-		Token:     "master-secret-token",
-	}
 	h := &Hub{
-		cfg:    cfg,
+		cfg:    &Config{dir: reviewtest.SiteDir(t), PublicURL: "https://hub.example.test", Token: "master-secret-token"},
 		store:  &fakeReviewHubStore{Memory: mem},
 		logger: log.New(io.Discard, "", 0),
 	}
@@ -663,15 +658,19 @@ func TestAssistantAppReviewsSecondaryManagerIsolationAndPreLimitScope(t *testing
 func TestReviewSectionLabelsSeenAndPersistentEcho(t *testing.T) {
 	h, fixture := newTestReviewHub(t)
 	h.store = &fakeReviewHubStore{Store: newPairStore(), Memory: fixture.Store}
+	h.devices.assign = map[string]string{"m-1": assistantwire.AssistantID}
 	messages := reviewNotifications(t, h)
 	mgr, _ := connectInboxManager(t, h)
 	var gotQuiet assistantwire.HTTPRequest
+	mgr.mu.Lock()
 	mgr.http = func(_ context.Context, r assistantwire.HTTPRequest) (any, error) {
+		mgr.mu.Lock()
 		gotQuiet = r
+		mgr.mu.Unlock()
 		return assistantwire.HTTPResponse{Status: http.StatusAccepted, Body: json.RawMessage(`{"kept":true}`)}, nil
 	}
+	mgr.mu.Unlock()
 
-	h.devices.assign = map[string]string{"m-1": assistantwire.AssistantID}
 	reviewtest.CheckEcho(t, fixture, reviewSectionLabels, messages, func() (assistantwire.InboxRound, assistantwire.HTTPRequest) {
 		mgr.mu.Lock()
 		defer mgr.mu.Unlock()

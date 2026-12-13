@@ -21,7 +21,7 @@ var Platforms = []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/a
 // password WASM) is the hub's too, as is a push to a browser (webpush, the hub's Web Push) and the script the hub
 // injects into published pages (pageruntime). publicpage renders the visitor-facing public share/unavailable HTML
 // pages, their CSP policies and the embedded favicons for the public share surface (#26551); internal/hub serves it.
-var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/clientop", "internal/hub/federation", "internal/hub/httpauth", "internal/hub/publicshare", "internal/hub/transcripttext", "internal/hubcli", "internal/hubedge", "internal/apns",
+var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/clientop", "internal/hub/federation", "internal/hub/httpauth", "internal/hub/publicshare", "internal/hub/reviewshares", "internal/hub/transcripttext", "internal/hubcli", "internal/hubedge", "internal/apns",
 	"internal/lookmedia", "internal/mdns", "internal/operations/recovery", "internal/pageruntime", "internal/passwordpake", "internal/proxyproto", "internal/pushcrypto", "internal/relay",
 	"internal/relayproto", "internal/publicpage", "internal/shareproof", "internal/updatelayers", "internal/webasset", "internal/webpush"}
 
