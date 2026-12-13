@@ -73919,19 +73919,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't sign out of %1$@. Revoke this device in Devices settings on another device (under Advanced › Devices & Pairing on Apple, or Advanced on Web)."
+            "value": "Couldn't sign out of %1$@. Revoke this device in Devices settings on another device (under Devices & Persona Server › Devices & Pairing on Apple, or directly in Settings on the web)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ のサインアウトに失敗しました。別のデバイスのデバイス設定で本機を取り消してください（Apple デバイスでは「設定 › 詳細設定 › デバイスとペアリング › デバイス」、Web では「設定 › 詳細 › デバイス」、Android では「設定 › デバイス」）。"
+            "value": "%1$@ のサインアウトに失敗しました。別のデバイスのデバイス設定で本機を取り消してください（Apple デバイスでは「デバイスと Persona サーバー › デバイスとペアリング › デバイス」、Web では「デバイス」、Android では「詳細 › デバイス」）。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没能退出 %1$@。请在另一台设备的设备设置里撤销本机（Apple 设备在「设置 › 高级 › 设备与配对 › 设备」，网页端在「设置 › 高级 › 设备」，Android 在「设置 › 设备」）。"
+            "value": "没能退出 %1$@。请在另一台设备的设备设置里撤销本机（Apple 设备在「设备与 Persona 服务器 › 设备与配对 › 设备」，网页端在「设备」，Android 在「高级 › 设备」）。"
           }
         }
       }
@@ -103462,13 +103462,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona サーバーのセットアップ画面、または接続済みデバイスの設定で「デバイス › 新しいデバイスを接続」（Apple デバイスでは「デバイスと Persona サーバー › デバイスとペアリング › デバイス」、Web では「デバイス」、Android では「デバイス」）から新しいコードを出してください。"
+            "value": "Persona サーバーのセットアップ画面、または接続済みデバイスの設定で「デバイス › 新しいデバイスを接続」（Apple デバイスでは「デバイスと Persona サーバー › デバイスとペアリング › デバイス」、Web では「デバイス」、Android では「詳細 › デバイス」）から新しいコードを出してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 Persona 服务器装好时的屏幕上，或在已连接设备的设置里打开「设备 › 连接新设备」（Apple 设备在「设备与 Persona 服务器 › 设备与配对 › 设备」，网页端在「设备」，Android 在「设备」）再生成一个码。"
+            "value": "在 Persona 服务器装好时的屏幕上，或在已连接设备的设置里打开「设备 › 连接新设备」（Apple 设备在「设备与 Persona 服务器 › 设备与配对 › 设备」，网页端在「设备」，Android 在「高级 › 设备」）再生成一个码。"
           }
         }
       }
@@ -206239,13 +206239,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona サーバーのセットアップ時に表示された QR コード、または接続済みデバイスの設定の「デバイス › 新しいデバイスを接続」（Apple デバイスでは「デバイスと Persona サーバー › デバイスとペアリング › デバイス」、Web では「デバイス」、Android では「デバイス」）のコードを読み取ってください。"
+            "value": "Persona サーバーのセットアップ時に表示された QR コード、または接続済みデバイスの設定の「デバイス › 新しいデバイスを接続」（Apple デバイスでは「デバイスと Persona サーバー › デバイスとペアリング › デバイス」、Web では「デバイス」、Android では「詳細 › デバイス」）のコードを読み取ってください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扫 Persona 服务器装好时屏幕上的二维码，或已连接设备设置里「设备 › 连接新设备」出的码（Apple 设备在「设备与 Persona 服务器 › 设备与配对 › 设备」，网页端在「设备」，Android 在「设备」）。"
+            "value": "扫 Persona 服务器装好时屏幕上的二维码，或已连接设备设置里「设备 › 连接新设备」出的码（Apple 设备在「设备与 Persona 服务器 › 设备与配对 › 设备」，网页端在「设备」，Android 在「高级 › 设备」）。"
           }
         }
       }
@@ -214065,13 +214065,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona サーバーをセットアップすると画面に QR コードが出ます。接続済みのデバイスで設定からデバイスを開き（Apple デバイスでは「デバイスと Persona サーバー › デバイスとペアリング › デバイス」、Web では「デバイス」、Android では「デバイス」）、「新しいデバイスを接続」を選ぶこともできます。"
+            "value": "Persona サーバーをセットアップすると画面に QR コードが出ます。接続済みのデバイスで設定からデバイスを開き（Apple デバイスでは「デバイスと Persona サーバー › デバイスとペアリング › デバイス」、Web では「デバイス」、Android では「詳細 › デバイス」）、「新しいデバイスを接続」を選ぶこともできます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "装好 Persona 服务器时屏幕上会出二维码；也可以在已连接的设备上打开设置中的设备页（Apple 设备在「设备与 Persona 服务器 › 设备与配对 › 设备」，网页端在「设备」，Android 在「设备」），选择「连接新设备」。"
+            "value": "装好 Persona 服务器时屏幕上会出二维码；也可以在已连接的设备上打开设置中的设备页（Apple 设备在「设备与 Persona 服务器 › 设备与配对 › 设备」，网页端在「设备」，Android 在「高级 › 设备」），选择「连接新设备」。"
           }
         }
       }
