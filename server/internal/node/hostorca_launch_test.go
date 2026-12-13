@@ -230,8 +230,8 @@ func TestOrcaStartOpensGitBashOnWindows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := o.Params("terminal.create")[0]["shell"]; windowsShellName(fmt.Sprint(got)) != "pwsh" {
-				t.Fatalf("shell=%v", got)
+			if got := o.Params("terminal.create")[0]["shell"]; got != orcart.PowerShell7 {
+				t.Fatalf("shell=%v, want %q", got, orcart.PowerShell7)
 			}
 			if created.Shell != "pwsh" {
 				t.Fatal(created.Shell)

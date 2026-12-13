@@ -83,7 +83,7 @@ func (h *Host) createTerminal(ctx context.Context, space, cwd, label string, how
 	}
 
 	shell, typed := h.launchShell(ctx)
-	if runtime.GOOS == "windows" && (shell == "" || typed != "pwsh") {
+	if h.onWindows() && (shell == "" || typed != "pwsh") {
 		return nil, host.Mark(fmt.Errorf("Orca must support selecting PowerShell 7 (pwsh.exe) for Windows terminals"), host.ErrNotDelivered)
 	}
 	var opts []orcart.CreateOption
@@ -140,10 +140,18 @@ func (h *Host) cdLine(cwd, root string) string {
 	return "cd " + h.local.Quote(cwd)
 }
 
-// launchShell explicitly selects verified PowerShell 7 on Windows. Runtimes
-// without shell selection are refused before terminal creation.
+func (h *Host) onWindows() bool {
+	if h.goos != "" {
+		return h.goos == "windows"
+	}
+	return runtime.GOOS == "windows"
+}
+
+// launchShell explicitly selects verified PowerShell 7 on Windows, returning
+// Orca's short shell name (orcart.PowerShell7) rather than the verified executable path.
+// Runtimes without shell selection are refused before terminal creation.
 func (h *Host) launchShell(ctx context.Context) (shell, typed string) {
-	if runtime.GOOS != "windows" {
+	if !h.onWindows() {
 		return "", ""
 	}
 	st, err := h.c.Probe(ctx)
@@ -154,7 +162,22 @@ func (h *Host) launchShell(ctx context.Context) (shell, typed string) {
 	if err != nil {
 		return "", ""
 	}
-	return ps, "pwsh"
+	return orcaWindowsShell(ps)
+}
+
+// orcaWindowsShell maps a verified PowerShell 7 executable path or name from
+// Local.WindowsShell to Orca's terminal.create short shell name ("pwsh.exe").
+func orcaWindowsShell(ps string) (shell, typed string) {
+	ps = strings.TrimSpace(ps)
+	if i := strings.LastIndexAny(ps, `/\`); i >= 0 {
+		ps = ps[i+1:]
+	}
+	switch strings.ToLower(ps) {
+	case "pwsh", "pwsh.exe":
+		return orcart.PowerShell7, "pwsh"
+	default:
+		return "", ""
+	}
 }
 
 // resolveWorktree locates the best-matching local Orca worktree for cwd.
@@ -362,7 +385,7 @@ func (h *Host) Run(ctx context.Context, pane host.PaneRef, command string) error
 			}
 		}
 		line := "cd -- " + h.local.Quote(launch.cwd) + " && " + command
-		if runtime.GOOS == "windows" {
+		if h.onWindows() {
 			line = h.local.DirectoryCommand(launch.cwd, command)
 		}
 		return orcaInputErr(h.c.Send(ctx, launch.terminal.Target(), line+"\r"))

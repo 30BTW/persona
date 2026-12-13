@@ -35,6 +35,7 @@ import (
 type Host struct {
 	c        *orcart.Client
 	local    Local
+	goos     string // "" uses runtime.GOOS; tests set "windows" or "linux" to exercise platform branches anywhere
 	mu       sync.Mutex
 	terms    map[string]orcart.Terminal    // pane key -> terminal, from the last terminal.list
 	termsAt  time.Time                     // when that list came

@@ -19,9 +19,12 @@ const orcaShellPID = 7001
 
 type testLocal struct {
 	Local
-	table  map[string][]Process
-	scans  int
-	maxAge time.Duration
+	table           map[string][]Process
+	scans           int
+	maxAge          time.Duration
+	windowsShell    string
+	windowsShellSet bool
+	windowsShellErr error
 }
 
 func (local *testLocal) Processes(maxAge time.Duration) (map[string][]Process, error) {
@@ -42,7 +45,15 @@ func (*testLocal) BackendLaunch(context.Context) bool   { return false }
 func (*testLocal) NewID() string                        { return "0e000000-0000-4000-8000-000000000001" }
 func (*testLocal) Quote(value string) string            { return shellQuote(value) }
 func (*testLocal) RealPath(value string) string         { return realPath(value) }
-func (*testLocal) WindowsShell() (string, error)        { return "pwsh.exe", nil }
+func (local *testLocal) WindowsShell() (string, error) {
+	if local.windowsShellErr != nil {
+		return "", local.windowsShellErr
+	}
+	if local.windowsShellSet {
+		return local.windowsShell, nil
+	}
+	return `C:\Program Files\PowerShell\7\pwsh.exe`, nil
+}
 func (*testLocal) DirectoryCommand(dir, command string) string {
 	return "Set-Location -LiteralPath '" + strings.ReplaceAll(dir, "'", "''") + "'; " + command
 }

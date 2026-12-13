@@ -71,6 +71,12 @@ type fakeFit struct {
 // fakeSize is a terminal's size until a test sets another (the size an isolated Orca gives a new terminal).
 var fakeSize = [2]int{120, 40}
 
+// createShells is Orca's terminal.create shell enum: short names only, never an executable path.
+var createShells = []string{
+	"bash", "bash.exe", "cmd", "cmd.exe", "git-bash",
+	"powershell", "powershell.exe", "pwsh", "pwsh.exe", "wsl", "wsl.exe",
+}
+
 // Call is one request the fake got (status.get included).
 type Call struct {
 	Method string
@@ -109,7 +115,7 @@ func New(t testing.TB) *Fake {
 		token: "test-token-1", runtimeID: "rt-1", screens: map[string]map[string]any{}, outputs: map[string]*output{},
 		on: map[string]func(map[string]any) any{}, agentStatus: map[string]map[string]any{}, revisions: map[string]int{},
 		status: map[string]any{"appVersion": "1.4.245", "runtimeProtocolVersion": 3, "minCompatibleRuntimeClientVersion": 2,
-			"protocolVersion": 3, "capabilities": []string{"terminal.prompt-delivery.v1"}},
+			"protocolVersion": 3, "capabilities": []string{"terminal.prompt-delivery.v1", "terminal.create-shell-selection.v1"}},
 	}
 	if err := f.Start(); err != nil {
 		t.Fatal(err)
@@ -846,7 +852,12 @@ func validate(method string, p map[string]any) string {
 		if v, ok := p["startupCommandDelivery"]; ok && v != "fast" && v != "shell-ready" {
 			return "startupCommandDelivery must be fast or shell-ready"
 		}
-		return first(str("worktree", true), str("title", true), str("shell", false), str("command", false))
+		if v, ok := p["shell"]; ok {
+			if s, isStr := v.(string); !isStr || !slices.Contains(createShells, s) {
+				return "shell must be one of: " + strings.Join(createShells, ", ")
+			}
+		}
+		return first(str("worktree", true), str("title", true), str("command", false))
 	case "terminal.send":
 		if r := first(handle(), literalTrue("agentPrompt"), literalTrue("requireWriteSettlement"),
 			literalTrue("claimViewport")); r != "" {

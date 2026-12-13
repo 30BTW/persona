@@ -140,8 +140,12 @@ func TestOrcaAdoptedRunIsGuarded(t *testing.T) {
 			if tc.types {
 				want = 1
 			}
-			if w := o.Writes(); len(w) != want || want == 1 && w[0].Text != "cd -- "+shellQuote(orcaCwd)+" && claude\r" {
-				t.Fatalf("typed %v", w)
+			wantLine := "cd -- " + shellQuote(orcaCwd) + " && claude\r"
+			if h.onWindows() {
+				wantLine = (&testLocal{}).DirectoryCommand(orcaCwd, "claude") + "\r"
+			}
+			if w := o.Writes(); len(w) != want || want == 1 && w[0].Text != wantLine {
+				t.Fatalf("typed %v, want %q", w, wantLine)
 			}
 			if err := h.Run(ctx, pane, "claude"); err == nil || len(o.Writes()) != want {
 				t.Fatalf("a second Run: %v, %v", err, o.Writes())

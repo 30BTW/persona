@@ -59,7 +59,10 @@ func TestOrcaRefusesADirectoryItCannotType(t *testing.T) {
 	fake.SetWorktrees(orcarttest.Worktree("wt-1", root, "refs/heads/main"))
 	h := testHost(fake)
 	for _, name := range []string{"a\tb", "a\nb", "a\x1bb", "a\x7fb"} {
-		dir := mkdir(t, filepath.Join(root, name))
+		dir := filepath.Join(root, name)
+		if runtime.GOOS != "windows" {
+			mkdir(t, dir)
+		}
 		if created, err := h.CreateSpace(context.Background(), dir, "tab1"); created != nil || !errors.Is(err, host.ErrNotDelivered) || refusalCode(err) != proto.CodeDirectoryUntypable {
 			t.Errorf("CreateSpace(%q) = %v, %v", name, created, err)
 		}
@@ -71,7 +74,11 @@ func TestOrcaRefusesADirectoryItCannotType(t *testing.T) {
 		t.Errorf("Orca was asked %v", c)
 	}
 
-	dir := mkdir(t, filepath.Join(root, `it's a \dir`))
+	sub := `it's a \dir`
+	if runtime.GOOS == "windows" {
+		sub = filepath.Join("it's a", "dir")
+	}
+	dir := mkdir(t, filepath.Join(root, sub))
 	created, err := h.CreateSpace(context.Background(), dir, "tab1")
 	if err != nil {
 		t.Fatalf("CreateSpace: %v", err)
@@ -79,8 +86,12 @@ func TestOrcaRefusesADirectoryItCannotType(t *testing.T) {
 	if err := h.Run(context.Background(), created.Pane, "echo hello"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if w := fake.Writes(); len(w) != 1 || !strings.HasPrefix(w[0].Text, "cd -- "+shellQuote(dir)+" && echo hello") {
-		t.Errorf("typed %v", w)
+	wantPrefix := "cd -- " + shellQuote(dir) + " && echo hello"
+	if runtime.GOOS == "windows" {
+		wantPrefix = (&testLocal{}).DirectoryCommand(dir, "echo hello")
+	}
+	if w := fake.Writes(); len(w) != 1 || !strings.HasPrefix(w[0].Text, wantPrefix) {
+		t.Errorf("typed %v, want prefix %q", w, wantPrefix)
 	}
 }
 
@@ -236,12 +247,129 @@ func TestOrcaCdLine(t *testing.T) {
 	for _, tc := range []struct{ cwd, want string }{
 		{root, ""},
 		{root + "/", ""},
-		{filepath.Join(root, "a b"), "cd '" + filepath.Join(root, "a b") + "'"},
+		{filepath.Join(root, "a b"), "cd " + shellQuote(filepath.Join(root, "a b"))},
 		{"relative/dir", ""},
-		{filepath.Join(root, "it's"), "cd '" + filepath.Join(root, `it'\''s`) + "'"},
+		{filepath.Join(root, "it's"), "cd " + shellQuote(filepath.Join(root, "it's"))},
 	} {
 		if got := h.cdLine(tc.cwd, root); got != tc.want {
 			t.Errorf("orcaCdLine(%q) = %q, want %q", tc.cwd, got, tc.want)
 		}
 	}
+}
+
+func TestOrcaLaunchShellNormalizesWindowsPowerShell(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+
+	for _, ps := range []string{
+		`C:\Program Files\PowerShell\7\pwsh.exe`,
+		`C:/Program Files/PowerShell/7/PWSH.EXE`,
+		`D:\Users\Example User\AppData\Local\Microsoft\PowerShell\7\pwsh.exe`,
+		`pwsh.exe`,
+		`pwsh`,
+	} {
+		t.Run("valid/"+ps, func(t *testing.T) {
+			fake := orcarttest.New(t)
+			fake.SetWorktrees(orcarttest.Worktree("wt-1", root, "refs/heads/main"))
+			local := &testLocal{windowsShell: ps, windowsShellSet: true}
+			h := New(&orcart.Client{MetaPath: fake.MetaPath}, local)
+			h.goos = "windows"
+
+			opens := []struct {
+				name string
+				call func() (*host.Created, error)
+			}{
+				{"CreateSpace", func() (*host.Created, error) { return h.CreateSpace(ctx, root, "space") }},
+				{"CreateSlot", func() (*host.Created, error) { return h.CreateSlot(ctx, "wt-1", root, "slot") }},
+				{"CreateSpaceEnv", func() (*host.Created, error) {
+					return h.CreateSpaceEnv(ctx, root, "space-env", []string{"PERSONA_AGENT=1"})
+				}},
+				{"CreateSlotEnv", func() (*host.Created, error) {
+					return h.CreateSlotEnv(ctx, "wt-1", root, "slot-env", []string{"PERSONA_AGENT=1"})
+				}},
+				{"OpenShell", func() (*host.Created, error) { return h.OpenShell(ctx, "wt-1", root, "shell") }},
+			}
+			for _, op := range opens {
+				fake.Reset()
+				created, err := op.call()
+				if err != nil {
+					t.Fatalf("%s(%q): %v (invalid=%v)", op.name, ps, err, fake.Invalid())
+				}
+				if got := fake.Params("terminal.create")[0]["shell"]; got != orcart.PowerShell7 {
+					t.Fatalf("%s(%q): terminal.create shell = %v, want %q", op.name, ps, got, orcart.PowerShell7)
+				}
+				if created.Shell != "pwsh" {
+					t.Fatalf("%s(%q): created.Shell = %q, want pwsh", op.name, ps, created.Shell)
+				}
+				if inv := fake.Invalid(); len(inv) != 0 {
+					t.Fatalf("%s(%q): fake recorded invalid params %v", op.name, ps, inv)
+				}
+			}
+		})
+	}
+
+	for _, bad := range []struct {
+		name string
+		ps   string
+		err  error
+	}{
+		{"lookup-error", "", errors.New("PowerShell 7 missing")},
+		{"empty", "", nil},
+		{"windows-powershell-path", `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, nil},
+		{"windows-powershell-short", "powershell.exe", nil},
+		{"cmd", "cmd.exe", nil},
+		{"git-bash", "git-bash", nil},
+		{"trailing-separator", `C:\Program Files\PowerShell\7\pwsh.exe\`, nil},
+		{"drive-relative", `C:pwsh.exe`, nil},
+	} {
+		t.Run("refused/"+bad.name, func(t *testing.T) {
+			fake := orcarttest.New(t)
+			fake.SetWorktrees(orcarttest.Worktree("wt-1", root, "refs/heads/main"))
+			local := &testLocal{windowsShell: bad.ps, windowsShellSet: true, windowsShellErr: bad.err}
+			h := New(&orcart.Client{MetaPath: fake.MetaPath}, local)
+			h.goos = "windows"
+
+			created, err := h.CreateSpace(ctx, root, "tab")
+			if err == nil || !errors.Is(err, host.ErrNotDelivered) || created != nil {
+				t.Fatalf("CreateSpace(%q, %v) = %+v, %v; want ErrNotDelivered", bad.ps, bad.err, created, err)
+			}
+			if c := fake.Count("terminal.create"); c != 0 {
+				t.Fatalf("terminal.create called %d times on invalid shell %q", c, bad.ps)
+			}
+		})
+	}
+
+	t.Run("refused/without-shell-selection-capability", func(t *testing.T) {
+		fake := orcarttest.New(t)
+		fake.SetStatus(map[string]any{"capabilities": []string{"terminal.prompt-delivery.v1"}})
+		fake.SetWorktrees(orcarttest.Worktree("wt-1", root, "refs/heads/main"))
+		h := New(&orcart.Client{MetaPath: fake.MetaPath}, &testLocal{})
+		h.goos = "windows"
+
+		created, err := h.CreateSpace(ctx, root, "tab")
+		if err == nil || !errors.Is(err, host.ErrNotDelivered) || created != nil {
+			t.Fatalf("unsupported Orca = %+v, %v; want ErrNotDelivered", created, err)
+		}
+		if c := fake.Count("terminal.create"); c != 0 {
+			t.Fatalf("terminal.create called %d times without CapShellSelection", c)
+		}
+	})
+
+	t.Run("unix-omits-shell", func(t *testing.T) {
+		fake := orcarttest.New(t)
+		fake.SetWorktrees(orcarttest.Worktree("wt-1", root, "refs/heads/main"))
+		h := New(&orcart.Client{MetaPath: fake.MetaPath}, &testLocal{})
+		h.goos = "linux"
+
+		created, err := h.CreateSpace(ctx, root, "tab")
+		if err != nil {
+			t.Fatalf("CreateSpace on linux: %v", err)
+		}
+		if _, hasShell := fake.Params("terminal.create")[0]["shell"]; hasShell {
+			t.Fatalf("linux terminal.create unexpectedly sent shell: %v", fake.Params("terminal.create")[0])
+		}
+		if created.Shell != "" {
+			t.Fatalf("created.Shell = %q, want empty", created.Shell)
+		}
+	})
 }
