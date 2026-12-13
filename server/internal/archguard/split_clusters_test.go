@@ -531,6 +531,15 @@ var movedClusters = []struct {
 		"captureBatch", "capturePoll", "captureTitleMax", "captureActions", "captureSortInput", "captureSpace",
 		"captureSortAnswer", "captureNote", "sortCaptureWith", "captureSortOf", "errNoTrackInbox", "captureFileName",
 		"captureFileContent", "captureLine", "captureBriefRows"}},
+	// The attention mode (#7891, #13503): the mode the user sets for a while, its cache and end, the mode the profile
+	// reports, whether immersive mode lets a task's question wait, and its routes, a component whose Host embeds
+	// platform.Routes. The root keeps the file's name, attention.go, for its side (attentionClock, the Service field's
+	// type, now an alias of the component's Clock; the accessor; the Host adapter; and the forwarders under the old
+	// names), so the row has no prefix: attention_preferences.go and attentionmetrics are other things. It lists the
+	// set's own top-level names that left, which the package keeps unexported; the rest were Service methods, which
+	// the check does not read.
+	{"assistant", "assistant/attentionmode", nil, []string{"attentionSettingsKey", "attentionCacheTTL", "attentionIdle",
+		"attentionFieldMax", "newAttention", "questionInFocus", "errAttentionStore", "attentionErr", "writeAttention"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

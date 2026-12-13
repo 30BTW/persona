@@ -2532,6 +2532,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   quick capture tests run it through a whole `Service` and reach a round and its limits through `hooks.go`, as the
   storage checks test reaches the kinds and statuses; the prompt's golden stays in the root, and the sorting call is
   the component's own test.
+- **The attention mode** is `assistant/attentionmode` (#7891, #13503, `docs/server/server.md` "Attention modes"): the
+  mode the user sets for a while (fragment, immersive, quiet) under the `assistant.attention` setting, its cache, its
+  end by itself (stored as normal again by the system), the mode in force that the hub reads in the profile, whether
+  immersive mode lets a task's question wait, and `GET` and `PUT /api/v1/assistant/attention`. `attention.go`'s body
+  moved with the codemod (`server/scripts/assistant_extract/attentionmode.map` has the replay command and the hand
+  edits). Its state is the `Service`'s `attention` field, whose type `attentionClock` is an alias of the component's
+  `Clock`, so the `Service` gains no field: the root makes the component at each use on that field through
+  `s.attentionMode()`, and every use reads one cache. The root keeps `attention.go` for its side: the alias, the
+  accessor, the `Host` adapter, and one-line forwarders that keep `agent_control.go`, `profile.go`, `push_quiet.go`,
+  `notifygate_wire.go`, `service.go` and `service_run.go` unchanged; `attentionDefersQuestion` reads the task's origin
+  and supervising conversation from the `Todo` and hands the component those two. Its `Host` embeds `platform.Routes`
+  and names the store, the log, the profile's report, a conversation's space, the assistant's machine and whether a
+  track is known, so `Settings` stays out of it. The root's attention tests run the routes, the profile and
+  `phone_notify` on a whole `Service` and set the mode's clock, store a mode, read the stored one and run one turn of
+  the loop through `hooks.go`; the validation, the focus, the cache, the routes, the end and the loop are the
+  component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

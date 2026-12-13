@@ -100,6 +100,9 @@ var componentHooks = []struct {
 	// the root's quick capture tests: a sorting round on a store, a round's batch and the tries a capture gets; the
 	// root's storage checks test: the kinds and statuses a capture may have (#7891)
 	{"internal/assistant/captures/hooks.go", 5},
+	// the root's attention mode tests: the mode's clock, a stored write, the stored mode and one turn of the loop
+	// (#7891)
+	{"internal/assistant/attentionmode/hooks.go", 4},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

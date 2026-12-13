@@ -449,7 +449,7 @@ func TestPhoneNotifyQuietModeForwardsServerHush(t *testing.T) {
 	s := newServiceOn(t, f, newPhoneNotifyGateStore())
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server"; v.Main = "main-chat" })
 	now := time.Now().UTC()
-	s.setAttentionClockForTest(func() time.Time { return now })
+	s.attentionMode().UseModeClock(func() time.Time { return now })
 	for i, tc := range []struct {
 		mode, title, modelHush string
 		wantHush               bool
@@ -461,7 +461,7 @@ func TestPhoneNotifyQuietModeForwardsServerHush(t *testing.T) {
 		if tc.mode != assistantwire.AttentionNormal {
 			until = now.Add(time.Hour)
 		}
-		if err := s.putAttention(ctx, assistantwire.Attention{Mode: tc.mode, Until: until, SetBy: assistantwire.AttentionByUser, SetAt: now}); err != nil {
+		if err := s.attentionMode().PutMode(ctx, assistantwire.Attention{Mode: tc.mode, Until: until, SetBy: assistantwire.AttentionByUser, SetAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		raw := json.RawMessage(`{"title":"` + tc.title + `","body":"Delivery","push_level":"P0","hush":` + tc.modelHush + `}`)
