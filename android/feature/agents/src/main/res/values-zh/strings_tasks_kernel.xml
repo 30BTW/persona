@@ -266,4 +266,135 @@
     <string name="agents_tasks_kernel_handoff_empty">当前没有可移交的对话或 Agent。</string>
     <string name="agents_tasks_kernel_handoff_sent_toast">已移交 AI 处理</string>
     <string name="agents_tasks_kernel_handoffs_history_title">移交记录</string>
+
+    <string name="agents_tasks_kernel_start_failed_title">无法启动 Agent</string>
+    <string name="agents_tasks_kernel_start_failed_with_reason">启动失败：%1$s</string>
+    <string name="agents_tasks_kernel_start_signed_in_again">%2$s 上的 %1$s 已重新登录</string>
+    <string name="agents_tasks_kernel_start_signed_in_again_unnamed">%1$s 已重新登录</string>
+    <string name="agents_tasks_kernel_start_signed_in_again_help">现在可以重新尝试启动。</string>
+    <string name="agents_tasks_kernel_start_code_directory_missing">%1$s 上不存在启动目录</string>
+    <string name="agents_tasks_kernel_start_code_directory_missing_unnamed">启动目录不存在</string>
+    <string name="agents_tasks_kernel_start_code_signed_out">%2$s 上的 %1$s 未登录</string>
+    <string name="agents_tasks_kernel_start_code_signed_out_unnamed">%1$s 未登录</string>
+    <string name="agents_tasks_kernel_start_help_directory_missing">请更换其他目录或电脑，或先创建该目录后再重试。</string>
+    <string name="agents_tasks_kernel_start_help_signed_out">请先在该电脑上完成登录，或切换其他启动器。</string>
+    <string name="agents_tasks_kernel_start_help_launcher_missing">请切换其他启动器，或检查终端中是否已安装并配置该启动器。</string>
+    <string name="agents_tasks_kernel_start_cause_connection_lost">与电脑的连接已断开</string>
+    <string name="agents_tasks_kernel_start_cause_offline">电脑当前离线</string>
+    <string name="agents_tasks_kernel_start_cause_timed_out">启动超时</string>
+    <string name="agents_tasks_kernel_start_cause_not_allowed">权限被拒绝</string>
+    <string name="agents_tasks_kernel_start_cause_needs_update">电脑端需要更新</string>
+    <string name="agents_tasks_kernel_start_detail_computer">电脑</string>
+    <string name="agents_tasks_kernel_start_detail_launcher">启动器</string>
+    <string name="agents_tasks_kernel_start_detail_folder">目录</string>
+    <string name="agents_tasks_kernel_start_retry_action">重新启动</string>
+
+    <string name="agents_tasks_kernel_brief_title">任务简报</string>
+    <string name="agents_tasks_kernel_brief_goal">目标</string>
+    <string name="agents_tasks_kernel_brief_expect">预计 %1$d 分钟</string>
+    <string name="agents_tasks_kernel_brief_reconstructed">自动还原</string>
+    <string name="agents_tasks_kernel_brief_context">原始诉求</string>
+    <string name="agents_tasks_kernel_brief_reason">背景原因</string>
+    <string name="agents_tasks_kernel_brief_constraints">边界约束</string>
+    <string name="agents_tasks_kernel_brief_handover">交接说明</string>
+    <string name="agents_tasks_kernel_brief_scope_criteria">验收范围</string>
+
+    <string name="agents_tasks_kernel_recap_title">上次查看后的进展</string>
+    <string name="agents_tasks_kernel_recap_since">自 %1$s 起</string>
+    <string name="agents_tasks_kernel_recap_jump_rounds">查看评审轮次</string>
+    <string name="agents_tasks_kernel_recap_count_format">%1$d 条%2$s</string>
+
+    <string name="agents_tasks_kernel_results_title">交付产物</string>
+    <string name="agents_tasks_kernel_result_kind_change">代码变更</string>
+    <string name="agents_tasks_kernel_result_kind_deploy">部署发布</string>
+    <string name="agents_tasks_kernel_result_kind_report">结论报告</string>
+    <string name="agents_tasks_kernel_result_kind_doc">文档</string>
+    <string name="agents_tasks_kernel_result_kind_file">文件</string>
+    <string name="agents_tasks_kernel_result_kind_link">链接</string>
+    <string name="agents_tasks_kernel_result_kind_booking">预约</string>
+    <string name="agents_tasks_kernel_result_kind_other">交付结果</string>
+    <string name="agents_tasks_kernel_change_state_open">打开中</string>
+    <string name="agents_tasks_kernel_change_state_draft">草稿</string>
+    <string name="agents_tasks_kernel_change_state_merged">已合并</string>
+    <string name="agents_tasks_kernel_change_state_closed">已关闭</string>
+
+    <string name="agents_tasks_kernel_rounds_title">监督评审轮次</string>
+    <string name="agents_tasks_kernel_round_kind_start">启动</string>
+    <string name="agents_tasks_kernel_round_kind_owner">用户介入</string>
+    <string name="agents_tasks_kernel_round_kind_background">后台监督</string>
+    <string name="agents_tasks_kernel_round_number">第 %1$d 轮</string>
+    <plurals name="agents_tasks_kernel_round_entries_count">
+        <item quantity="other">%1$d 条记录</item>
+    </plurals>
+    <plurals name="agents_tasks_kernel_round_turns">
+        <item quantity="other">%1$d 轮执行</item>
+    </plurals>
+    <string name="agents_tasks_kernel_round_live">进行中</string>
+    <string name="agents_tasks_kernel_round_entry_instruction">指令</string>
+    <string name="agents_tasks_kernel_round_entry_answer">回复</string>
+    <string name="agents_tasks_kernel_round_entry_relay">转达</string>
+    <string name="agents_tasks_kernel_round_entry_run">执行</string>
+    <string name="agents_tasks_kernel_round_entry_run_started">启动执行</string>
+    <string name="agents_tasks_kernel_round_entry_run_ended">执行结束</string>
+    <string name="agents_tasks_kernel_round_entry_run_failed">启动失败</string>
+    <string name="agents_tasks_kernel_round_entry_interrupted">已中断</string>
+    <string name="agents_tasks_kernel_round_entry_ask">提问</string>
+    <string name="agents_tasks_kernel_round_entry_decision">决策</string>
+    <string name="agents_tasks_kernel_round_entry_result">结果</string>
+    <string name="agents_tasks_kernel_round_entry_closed">已结项</string>
+    <string name="agents_tasks_kernel_round_entry_scope">范围变更</string>
+    <string name="agents_tasks_kernel_round_entry_review">评审</string>
+    <string name="agents_tasks_kernel_round_entry_parked">暂放</string>
+    <string name="agents_tasks_kernel_round_entry_report">汇报</string>
+    <string name="agents_tasks_kernel_round_entry_overdue">已超时</string>
+    <string name="agents_tasks_kernel_round_entry_other">动态</string>
+    <string name="agents_tasks_kernel_actor_owner">你</string>
+    <string name="agents_tasks_kernel_actor_persona">Persona</string>
+    <string name="agents_tasks_kernel_actor_lead">负责人</string>
+    <string name="agents_tasks_kernel_actor_run">执行 Agent</string>
+    <string name="agents_tasks_kernel_actor_hub">服务端</string>
+    <string name="agents_tasks_kernel_actor_extension">扩展</string>
+
+    <string name="agents_tasks_kernel_decisions_title">决策记录</string>
+    <string name="agents_tasks_kernel_decision_chose">决定：%1$s</string>
+    <string name="agents_tasks_kernel_decision_reason">原因：%1$s</string>
+    <string name="agents_tasks_kernel_decision_revised_tag">已修订</string>
+    <string name="agents_tasks_kernel_decision_revises">替代：%1$s</string>
+    <string name="agents_tasks_kernel_decision_show_revised">展开 %1$d 条已修订</string>
+    <string name="agents_tasks_kernel_decision_hide_revised">仅看当前有效</string>
+    <string name="agents_tasks_kernel_decision_source_manual">手动记录</string>
+    <string name="agents_tasks_kernel_decision_source_card">卡片确认</string>
+    <string name="agents_tasks_kernel_decision_source_outcome">结项沉淀</string>
+    <string name="agents_tasks_kernel_decision_source_agent">Agent 记录</string>
+    <string name="agents_tasks_kernel_decision_source_thread">话题回复</string>
+
+    <string name="agents_tasks_kernel_external_run_title">外部运行</string>
+    <string name="agents_tasks_kernel_external_run_running">运行中</string>
+    <string name="agents_tasks_kernel_external_run_waiting">等待中</string>
+    <string name="agents_tasks_kernel_external_run_done">已完成</string>
+    <string name="agents_tasks_kernel_external_run_failed">已失败</string>
+    <string name="agents_tasks_kernel_external_run_cancelled">已取消</string>
+    <string name="agents_tasks_kernel_external_run_unknown">未知状态</string>
+    <string name="agents_tasks_kernel_external_run_updated">更新于 %1$s</string>
+    <string name="agents_tasks_kernel_open_link">打开链接</string>
+
+    <string name="agents_tasks_kernel_context_handoffs_title">上下文交接</string>
+    <string name="agents_tasks_kernel_handoff_status_pending">待接收</string>
+    <string name="agents_tasks_kernel_handoff_status_accepted">已接收</string>
+    <string name="agents_tasks_kernel_handoff_status_rejected">已拒绝</string>
+    <string name="agents_tasks_kernel_handoff_status_unknown">未知</string>
+    <string name="agents_tasks_kernel_handoff_budget">保留 %1$d / %2$d tokens</string>
+    <string name="agents_tasks_kernel_handoff_budget_omitted">保留 %1$d / %2$d tokens · 已省略 %3$d 项</string>
+    <string name="agents_tasks_kernel_handoff_delivered_at">交接于 %1$s</string>
+    <plurals name="agents_tasks_kernel_handoff_ranges">
+        <item quantity="other">%1$d 段来源上下文</item>
+    </plurals>
+    <string name="agents_tasks_kernel_handoff_target_machine">目标电脑：%1$s</string>
+
+    <string name="agents_tasks_kernel_images_title">附件图片</string>
+    <string name="agents_tasks_kernel_images_loading">正在加载图片…</string>
+    <string name="agents_tasks_kernel_image_label">图片 %1$d</string>
+    <string name="agents_tasks_kernel_image_open">预览 %1$s</string>
+    <string name="agents_tasks_kernel_image_retry">重试 %1$s</string>
+    <string name="agents_tasks_kernel_image_failed_short">失败</string>
 </resources>

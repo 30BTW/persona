@@ -41,6 +41,7 @@ import persona.core.contracts.api.CoreTaskDetail
 import persona.core.contracts.api.CoreTaskDoneCheck
 import persona.core.contracts.api.CoreTaskGate
 import persona.core.contracts.api.CoreTaskPatch
+import persona.core.contracts.api.CoreTaskRetry
 import persona.core.contracts.api.CoreTaskTimeline
 import persona.core.contracts.api.TaskAddress
 import persona.core.contracts.generated.CoreTaskPhase
@@ -76,6 +77,7 @@ import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.text
 import persona.core.domain.tasks.TaskLoadState
 import persona.feature.agents.R
+import persona.feature.agents.TodoStageBar
 
 /** Cold-read Core Task detail screen addressed by [TaskAddress]. */
 @Composable
@@ -97,6 +99,8 @@ fun CoreTaskDetailScreen(
     var deleteOpen by remember { mutableStateOf(false) }
     var addBlockerOpen by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var roundsExpanded by remember(address) { mutableStateOf(false) }
+    var showRevisedDecisions by remember(address) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
     val uriHandler = LocalUriHandler.current
@@ -110,6 +114,11 @@ fun CoreTaskDetailScreen(
     val detail = detailRead.value.takeIf { detailRead.key == address.id }
     val title = detail?.task?.summary?.title?.raw ?: stringResource(R.string.agents_tasks_kernel_detail_title)
     val doneCheck = doneCheckPair?.takeIf { it.first == address.id }?.second
+    val imagesState = rememberCoreTaskImagesState(
+        address = address,
+        images = detail?.task?.content?.images.orEmpty(),
+        api = controller.api,
+    )
 
     fun runAction(successToast: String? = null, block: suspend () -> Result<*>) {
         actionError = null
@@ -183,6 +192,9 @@ fun CoreTaskDetailScreen(
             }
             return@JListPage
         }
+        val content = detail.task.content
+        val terminal = TasksKernelFormat.isTerminal(detail.task.summary.phase)
+        val openLink: (String) -> Unit = { link -> try { uriHandler.openUri(link) } catch (_: Exception) {} }
         actionError?.let { error ->
             item(key = "core-detail-action-error") {
                 JNotice(text = error, status = Status.NeedsYou, icon = PersonaIcons.error)
@@ -204,10 +216,34 @@ fun CoreTaskDetailScreen(
                 },
                 onEdit = { editOpen = true },
                 onDoneCheck = { runAction { controller.doneCheck(address, apply = false) } },
-                onRetry = { runAction(retriedToast) { controller.retry(address) } },
             )
         }
-        detail.task.content.ask?.let { ask ->
+        CoreTaskDetailFormat.visibleStage(content.stage, content.stageKind)?.let { stage ->
+            item(key = "core-detail-stage") {
+                Spacer(Modifier.height(Tokens.Space.m))
+                JCard(modifier = Modifier.fillMaxWidth().testTag("core-detail-stage-card")) {
+                    TodoStageBar(stage = stage, done = terminal || content.doneAt != null)
+                }
+            }
+        }
+        if (CoreTaskDetailFormat.hasStartFailure(content, terminal)) {
+            item(key = "core-detail-start-failure") {
+                Spacer(Modifier.height(Tokens.Space.m))
+                CoreTaskStartFailureCard(
+                    startError = content.startError,
+                    failure = content.startFailure,
+                    retryWith = content.retryWith,
+                    canWrite = canWrite,
+                    busy = busy,
+                    onRetry = { launcher ->
+                        runAction(retriedToast) {
+                            controller.retry(address, CoreTaskRetry(launcher = launcher))
+                        }
+                    },
+                )
+            }
+        }
+        content.ask?.let { ask ->
             item(key = "core-detail-ask") {
                 Spacer(Modifier.height(Tokens.Space.m))
                 CoreTaskAskCard(
@@ -229,14 +265,19 @@ fun CoreTaskDetailScreen(
                 )
             }
         }
+        coreTaskRecapSection(
+            recap = detail.recap,
+            hasRounds = detail.rounds.isNotEmpty(),
+            onJumpToRounds = { roundsExpanded = true },
+        )
         coreTaskDependencySections(
             gates = detail.gates,
             blocks = detail.blocks,
             canWrite = canWrite,
-            terminal = TasksKernelFormat.isTerminal(detail.task.summary.phase),
+            terminal = terminal,
             busy = busy,
             onOpenTask = { targetId -> onOpenTask(TaskAddress(address.manager, targetId)) },
-            onOpenLink = { link -> try { uriHandler.openUri(link) } catch (_: Exception) {} },
+            onOpenLink = openLink,
             onMarkManualDone = { gate ->
                 runAction(blockerDoneToast) { controller.satisfyBlocker(address, gate.id) }
             },
@@ -247,9 +288,16 @@ fun CoreTaskDetailScreen(
         )
         coreTaskDetailBodySections(
             detail = detail,
+            imagesState = imagesState,
+            imagesScope = scope,
+            roundsExpanded = roundsExpanded,
+            onToggleRounds = { roundsExpanded = !roundsExpanded },
+            showRevisedDecisions = showRevisedDecisions,
+            onToggleShowRevisedDecisions = { showRevisedDecisions = !showRevisedDecisions },
             timeline = timelineRead.value.takeIf { timelineRead.key == address.id },
             timelineLoading = timelineRead.load is TaskLoadState.Loading && timelineRead.key == address.id,
             onOpenSession = onOpenSession,
+            onOpenLink = openLink,
         )
     }
 
@@ -410,7 +458,6 @@ private fun CoreTaskDetailHeaderCard(
     onToggleDone: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDoneCheck: () -> Unit,
-    onRetry: () -> Unit,
 ) {
     val summary = detail.task.summary
     val content = detail.task.content
@@ -419,7 +466,6 @@ private fun CoreTaskDetailHeaderCard(
     val activeGates = detail.gates.any { it.state == CoreTaskGate.State.Active }
     val showWait = !(summary.wait?.kind == TaskWaitKind.Dependency && activeGates)
     val waitText = if (showWait) TasksKernelFormat.waitSummary(summary.wait)?.text() else null
-    val showRetry = canWrite && !isDone && (!content.startError.isNullOrBlank() || content.startFailure?.retry == true)
 
     JCard(status = status) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
@@ -441,9 +487,6 @@ private fun CoreTaskDetailHeaderCard(
                     JIcon(PersonaIcons.time, null, tint = PersonaTheme.palette.ink2)
                     Text(text = waitText, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
                 }
-            }
-            content.startError?.takeIf(String::isNotBlank)?.let { startError ->
-                JNotice(text = startError, status = Status.Error, icon = PersonaIcons.error)
             }
             if (canWrite) {
                 FlowRow(
@@ -483,17 +526,6 @@ private fun CoreTaskDetailHeaderCard(
                             )
                             else -> Unit
                         }
-                    }
-                    if (showRetry) {
-                        JButton(
-                            text = stringResource(R.string.agents_tasks_kernel_retry_action),
-                            onClick = onRetry,
-                            kind = JButtonKind.Secondary,
-                            size = JButtonSize.Medium,
-                            icon = PersonaIcons.retry,
-                            enabled = !busy,
-                            modifier = Modifier.testTag("core-detail-retry"),
-                        )
                     }
                     JButton(
                         text = stringResource(R.string.agents_tasks_kernel_edit_action),
@@ -623,11 +655,26 @@ private fun CoreTaskDoneCheckCard(
 
 private fun LazyListScope.coreTaskDetailBodySections(
     detail: CoreTaskDetail,
+    imagesState: CoreTaskImagesState,
+    imagesScope: kotlinx.coroutines.CoroutineScope,
+    roundsExpanded: Boolean,
+    onToggleRounds: () -> Unit,
+    showRevisedDecisions: Boolean,
+    onToggleShowRevisedDecisions: () -> Unit,
     timeline: CoreTaskTimeline?,
     timelineLoading: Boolean,
     onOpenSession: (SessionKey) -> Unit,
+    onOpenLink: (String) -> Unit,
 ) {
     val content = detail.task.content
+    coreTaskResultsSection(results = detail.results, onOpenLink = onOpenLink)
+    coreTaskBriefSection(
+        brief = CoreTaskDetailFormat.briefView(
+            brief = content.brief,
+            taskTitle = detail.task.summary.title.raw,
+            hasDetailCriteria = detail.criteria.isNotEmpty(),
+        ),
+    )
     if (content.notes.isNotBlank()) {
         item(key = "core-detail-notes-header") {
             JSectionHeader(stringResource(R.string.agents_tasks_kernel_notes_title))
@@ -640,6 +687,7 @@ private fun LazyListScope.coreTaskDetailBodySections(
             }
         }
     }
+    coreTaskImagesSection(state = imagesState, scope = imagesScope)
     if (detail.criteria.isNotEmpty()) {
         item(key = "core-detail-criteria-header") {
             JSectionHeader(stringResource(R.string.agents_tasks_kernel_criteria_title), count = detail.criteria.size)
@@ -682,6 +730,18 @@ private fun LazyListScope.coreTaskDetailBodySections(
             }
         }
     }
+    coreTaskExternalRunSection(externalRun = content.externalRun, onOpenLink = onOpenLink)
+    coreTaskDecisionsSection(
+        decisions = detail.decisions,
+        showRevised = showRevisedDecisions,
+        onToggleShowRevised = onToggleShowRevisedDecisions,
+    )
+    coreTaskHandoffsSection(handoffs = detail.handoffs)
+    coreTaskRoundsSection(
+        rounds = detail.rounds,
+        expanded = roundsExpanded,
+        onToggle = onToggleRounds,
+    )
     if (timelineLoading && timeline == null) {
         item(key = "core-detail-timeline-loading") {
             JSectionHeader(stringResource(R.string.agents_tasks_kernel_timeline_title))
@@ -711,7 +771,6 @@ private fun LazyListScope.coreTaskDetailBodySections(
         add(R.string.agents_tasks_kernel_meta_created to TasksKernelFormat.formatTimestamp(content.createdAt))
         content.doneAt?.let { add(R.string.agents_tasks_kernel_meta_completed to TasksKernelFormat.formatTimestamp(it)) }
         content.seenAt?.let { add(R.string.agents_tasks_kernel_meta_seen to TasksKernelFormat.formatTimestamp(it)) }
-        content.stage?.takeIf(String::isNotBlank)?.let { add(R.string.agents_tasks_kernel_meta_stage to it) }
     }
     item(key = "core-detail-meta-header") {
         JSectionHeader(stringResource(R.string.agents_tasks_kernel_meta_title))

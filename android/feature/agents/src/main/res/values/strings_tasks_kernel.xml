@@ -266,4 +266,138 @@
     <string name="agents_tasks_kernel_handoff_empty">No active chat or Agent is available for handoff right now.</string>
     <string name="agents_tasks_kernel_handoff_sent_toast">Handed off to AI</string>
     <string name="agents_tasks_kernel_handoffs_history_title">Handoffs</string>
+
+    <string name="agents_tasks_kernel_start_failed_title">Could not start Agent</string>
+    <string name="agents_tasks_kernel_start_failed_with_reason">Could not start: %1$s</string>
+    <string name="agents_tasks_kernel_start_signed_in_again">%1$s is signed in again on %2$s</string>
+    <string name="agents_tasks_kernel_start_signed_in_again_unnamed">%1$s is signed in again</string>
+    <string name="agents_tasks_kernel_start_signed_in_again_help">Try starting again now.</string>
+    <string name="agents_tasks_kernel_start_code_directory_missing">Start folder does not exist on %1$s</string>
+    <string name="agents_tasks_kernel_start_code_directory_missing_unnamed">Start folder does not exist</string>
+    <string name="agents_tasks_kernel_start_code_signed_out">%1$s is signed out on %2$s</string>
+    <string name="agents_tasks_kernel_start_code_signed_out_unnamed">%1$s is signed out</string>
+    <string name="agents_tasks_kernel_start_help_directory_missing">Pick another folder or computer, or create the folder before retrying.</string>
+    <string name="agents_tasks_kernel_start_help_signed_out">Sign in on that computer, or try another launcher.</string>
+    <string name="agents_tasks_kernel_start_help_launcher_missing">Try another launcher, or check that this launcher is available in the terminal.</string>
+    <string name="agents_tasks_kernel_start_cause_connection_lost">Connection to the computer was lost</string>
+    <string name="agents_tasks_kernel_start_cause_offline">Computer is offline</string>
+    <string name="agents_tasks_kernel_start_cause_timed_out">Starting timed out</string>
+    <string name="agents_tasks_kernel_start_cause_not_allowed">Permission was denied</string>
+    <string name="agents_tasks_kernel_start_cause_needs_update">Computer needs an update</string>
+    <string name="agents_tasks_kernel_start_detail_computer">Computer</string>
+    <string name="agents_tasks_kernel_start_detail_launcher">Launcher</string>
+    <string name="agents_tasks_kernel_start_detail_folder">Folder</string>
+    <string name="agents_tasks_kernel_start_retry_action">Retry start</string>
+
+    <string name="agents_tasks_kernel_brief_title">Brief</string>
+    <string name="agents_tasks_kernel_brief_goal">Goal</string>
+    <string name="agents_tasks_kernel_brief_expect">Est. %1$d min</string>
+    <string name="agents_tasks_kernel_brief_reconstructed">Reconstructed</string>
+    <string name="agents_tasks_kernel_brief_context">Original request</string>
+    <string name="agents_tasks_kernel_brief_reason">Why</string>
+    <string name="agents_tasks_kernel_brief_constraints">Out of bounds</string>
+    <string name="agents_tasks_kernel_brief_handover">Handover</string>
+    <string name="agents_tasks_kernel_brief_scope_criteria">Acceptance scope</string>
+
+    <string name="agents_tasks_kernel_recap_title">Since you looked</string>
+    <string name="agents_tasks_kernel_recap_since">Since %1$s</string>
+    <string name="agents_tasks_kernel_recap_jump_rounds">View rounds</string>
+    <string name="agents_tasks_kernel_recap_count_format">%1$d %2$s</string>
+
+    <string name="agents_tasks_kernel_results_title">Deliverables</string>
+    <string name="agents_tasks_kernel_result_kind_change">Code change</string>
+    <string name="agents_tasks_kernel_result_kind_deploy">Deployment</string>
+    <string name="agents_tasks_kernel_result_kind_report">Report</string>
+    <string name="agents_tasks_kernel_result_kind_doc">Document</string>
+    <string name="agents_tasks_kernel_result_kind_file">File</string>
+    <string name="agents_tasks_kernel_result_kind_link">Link</string>
+    <string name="agents_tasks_kernel_result_kind_booking">Booking</string>
+    <string name="agents_tasks_kernel_result_kind_other">Result</string>
+    <string name="agents_tasks_kernel_change_state_open">Open</string>
+    <string name="agents_tasks_kernel_change_state_draft">Draft</string>
+    <string name="agents_tasks_kernel_change_state_merged">Merged</string>
+    <string name="agents_tasks_kernel_change_state_closed">Closed</string>
+
+    <string name="agents_tasks_kernel_rounds_title">Supervision rounds</string>
+    <string name="agents_tasks_kernel_round_kind_start">Start</string>
+    <string name="agents_tasks_kernel_round_kind_owner">Owner</string>
+    <string name="agents_tasks_kernel_round_kind_background">Background</string>
+    <string name="agents_tasks_kernel_round_number">Round %1$d</string>
+    <plurals name="agents_tasks_kernel_round_entries_count">
+        <item quantity="one">%1$d update</item>
+        <item quantity="other">%1$d updates</item>
+    </plurals>
+    <plurals name="agents_tasks_kernel_round_turns">
+        <item quantity="one">%1$d turn</item>
+        <item quantity="other">%1$d turns</item>
+    </plurals>
+    <string name="agents_tasks_kernel_round_live">Live</string>
+    <string name="agents_tasks_kernel_round_entry_instruction">Instruction</string>
+    <string name="agents_tasks_kernel_round_entry_answer">Answer</string>
+    <string name="agents_tasks_kernel_round_entry_relay">Relay</string>
+    <string name="agents_tasks_kernel_round_entry_run">Run</string>
+    <string name="agents_tasks_kernel_round_entry_run_started">Run started</string>
+    <string name="agents_tasks_kernel_round_entry_run_ended">Run ended</string>
+    <string name="agents_tasks_kernel_round_entry_run_failed">Run failed</string>
+    <string name="agents_tasks_kernel_round_entry_interrupted">Interrupted</string>
+    <string name="agents_tasks_kernel_round_entry_ask">Question</string>
+    <string name="agents_tasks_kernel_round_entry_decision">Decision</string>
+    <string name="agents_tasks_kernel_round_entry_result">Result</string>
+    <string name="agents_tasks_kernel_round_entry_closed">Closed</string>
+    <string name="agents_tasks_kernel_round_entry_scope">Scope</string>
+    <string name="agents_tasks_kernel_round_entry_review">Review</string>
+    <string name="agents_tasks_kernel_round_entry_parked">Parked</string>
+    <string name="agents_tasks_kernel_round_entry_report">Report</string>
+    <string name="agents_tasks_kernel_round_entry_overdue">Overdue</string>
+    <string name="agents_tasks_kernel_round_entry_other">Update</string>
+    <string name="agents_tasks_kernel_actor_owner">You</string>
+    <string name="agents_tasks_kernel_actor_persona">Persona</string>
+    <string name="agents_tasks_kernel_actor_lead">Lead</string>
+    <string name="agents_tasks_kernel_actor_run">Agent</string>
+    <string name="agents_tasks_kernel_actor_hub">Server</string>
+    <string name="agents_tasks_kernel_actor_extension">Extension</string>
+
+    <string name="agents_tasks_kernel_decisions_title">Decisions</string>
+    <string name="agents_tasks_kernel_decision_chose">Chose: %1$s</string>
+    <string name="agents_tasks_kernel_decision_reason">Reason: %1$s</string>
+    <string name="agents_tasks_kernel_decision_revised_tag">Revised</string>
+    <string name="agents_tasks_kernel_decision_revises">Revises: %1$s</string>
+    <string name="agents_tasks_kernel_decision_show_revised">Show %1$d revised</string>
+    <string name="agents_tasks_kernel_decision_hide_revised">Current only</string>
+    <string name="agents_tasks_kernel_decision_source_manual">Recorded</string>
+    <string name="agents_tasks_kernel_decision_source_card">Card</string>
+    <string name="agents_tasks_kernel_decision_source_outcome">Outcome</string>
+    <string name="agents_tasks_kernel_decision_source_agent">Agent</string>
+    <string name="agents_tasks_kernel_decision_source_thread">Thread</string>
+
+    <string name="agents_tasks_kernel_external_run_title">External run</string>
+    <string name="agents_tasks_kernel_external_run_running">Running</string>
+    <string name="agents_tasks_kernel_external_run_waiting">Waiting</string>
+    <string name="agents_tasks_kernel_external_run_done">Done</string>
+    <string name="agents_tasks_kernel_external_run_failed">Failed</string>
+    <string name="agents_tasks_kernel_external_run_cancelled">Cancelled</string>
+    <string name="agents_tasks_kernel_external_run_unknown">Unknown</string>
+    <string name="agents_tasks_kernel_external_run_updated">Updated %1$s</string>
+    <string name="agents_tasks_kernel_open_link">Open link</string>
+
+    <string name="agents_tasks_kernel_context_handoffs_title">Context handoffs</string>
+    <string name="agents_tasks_kernel_handoff_status_pending">Pending</string>
+    <string name="agents_tasks_kernel_handoff_status_accepted">Accepted</string>
+    <string name="agents_tasks_kernel_handoff_status_rejected">Rejected</string>
+    <string name="agents_tasks_kernel_handoff_status_unknown">Unknown</string>
+    <string name="agents_tasks_kernel_handoff_budget">%1$d / %2$d tokens</string>
+    <string name="agents_tasks_kernel_handoff_budget_omitted">%1$d / %2$d tokens · %3$d omitted</string>
+    <string name="agents_tasks_kernel_handoff_delivered_at">Delivered %1$s</string>
+    <plurals name="agents_tasks_kernel_handoff_ranges">
+        <item quantity="one">%1$d source segment</item>
+        <item quantity="other">%1$d source segments</item>
+    </plurals>
+    <string name="agents_tasks_kernel_handoff_target_machine">Target: %1$s</string>
+
+    <string name="agents_tasks_kernel_images_title">Images</string>
+    <string name="agents_tasks_kernel_images_loading">Loading images…</string>
+    <string name="agents_tasks_kernel_image_label">Image %1$d</string>
+    <string name="agents_tasks_kernel_image_open">Preview %1$s</string>
+    <string name="agents_tasks_kernel_image_retry">Retry %1$s</string>
+    <string name="agents_tasks_kernel_image_failed_short">Failed</string>
 </resources>

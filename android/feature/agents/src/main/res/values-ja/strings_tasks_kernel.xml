@@ -266,4 +266,135 @@
     <string name="agents_tasks_kernel_handoff_empty">現在引き継げる会話や Agent はありません。</string>
     <string name="agents_tasks_kernel_handoff_sent_toast">AI に引き継ぎました</string>
     <string name="agents_tasks_kernel_handoffs_history_title">引き継ぎ履歴</string>
+
+    <string name="agents_tasks_kernel_start_failed_title">Agent を起動できませんでした</string>
+    <string name="agents_tasks_kernel_start_failed_with_reason">起動に失敗しました：%1$s</string>
+    <string name="agents_tasks_kernel_start_signed_in_again">%2$s の %1$s は再サインイン済みです</string>
+    <string name="agents_tasks_kernel_start_signed_in_again_unnamed">%1$s は再サインイン済みです</string>
+    <string name="agents_tasks_kernel_start_signed_in_again_help">今すぐ起動を再試行できます。</string>
+    <string name="agents_tasks_kernel_start_code_directory_missing">%1$s に起動フォルダが見つかりません</string>
+    <string name="agents_tasks_kernel_start_code_directory_missing_unnamed">起動フォルダが見つかりません</string>
+    <string name="agents_tasks_kernel_start_code_signed_out">%2$s の %1$s がサインアウトしています</string>
+    <string name="agents_tasks_kernel_start_code_signed_out_unnamed">%1$s がサインアウトしています</string>
+    <string name="agents_tasks_kernel_start_help_directory_missing">別のフォルダやコンピュータを選ぶか、フォルダを作成してから再試行してください。</string>
+    <string name="agents_tasks_kernel_start_help_signed_out">そのコンピュータでサインインするか、別のランチャーをお試しください。</string>
+    <string name="agents_tasks_kernel_start_help_launcher_missing">別のランチャーを使うか、ターミナルでこのランチャーが利用可能か確認してください。</string>
+    <string name="agents_tasks_kernel_start_cause_connection_lost">コンピュータとの接続が切れました</string>
+    <string name="agents_tasks_kernel_start_cause_offline">コンピュータがオフラインです</string>
+    <string name="agents_tasks_kernel_start_cause_timed_out">起動がタイムアウトしました</string>
+    <string name="agents_tasks_kernel_start_cause_not_allowed">権限が拒否されました</string>
+    <string name="agents_tasks_kernel_start_cause_needs_update">コンピュータの更新が必要です</string>
+    <string name="agents_tasks_kernel_start_detail_computer">コンピュータ</string>
+    <string name="agents_tasks_kernel_start_detail_launcher">ランチャー</string>
+    <string name="agents_tasks_kernel_start_detail_folder">フォルダ</string>
+    <string name="agents_tasks_kernel_start_retry_action">起動を再試行</string>
+
+    <string name="agents_tasks_kernel_brief_title">ブリーフ</string>
+    <string name="agents_tasks_kernel_brief_goal">目標</string>
+    <string name="agents_tasks_kernel_brief_expect">目安 %1$d 分</string>
+    <string name="agents_tasks_kernel_brief_reconstructed">復元済み</string>
+    <string name="agents_tasks_kernel_brief_context">元の依頼</string>
+    <string name="agents_tasks_kernel_brief_reason">背景・理由</string>
+    <string name="agents_tasks_kernel_brief_constraints">対象外・制約</string>
+    <string name="agents_tasks_kernel_brief_handover">引き継ぎメモ</string>
+    <string name="agents_tasks_kernel_brief_scope_criteria">完了条件</string>
+
+    <string name="agents_tasks_kernel_recap_title">前回の確認以降</string>
+    <string name="agents_tasks_kernel_recap_since">%1$s 以降</string>
+    <string name="agents_tasks_kernel_recap_jump_rounds">ラウンドを見る</string>
+    <string name="agents_tasks_kernel_recap_count_format">%2$s %1$d 件</string>
+
+    <string name="agents_tasks_kernel_results_title">成果物</string>
+    <string name="agents_tasks_kernel_result_kind_change">コード変更</string>
+    <string name="agents_tasks_kernel_result_kind_deploy">デプロイ</string>
+    <string name="agents_tasks_kernel_result_kind_report">レポート</string>
+    <string name="agents_tasks_kernel_result_kind_doc">ドキュメント</string>
+    <string name="agents_tasks_kernel_result_kind_file">ファイル</string>
+    <string name="agents_tasks_kernel_result_kind_link">リンク</string>
+    <string name="agents_tasks_kernel_result_kind_booking">予約</string>
+    <string name="agents_tasks_kernel_result_kind_other">成果</string>
+    <string name="agents_tasks_kernel_change_state_open">オープン</string>
+    <string name="agents_tasks_kernel_change_state_draft">ドラフト</string>
+    <string name="agents_tasks_kernel_change_state_merged">マージ済み</string>
+    <string name="agents_tasks_kernel_change_state_closed">クローズ</string>
+
+    <string name="agents_tasks_kernel_rounds_title">監督・レビューラウンド</string>
+    <string name="agents_tasks_kernel_round_kind_start">開始</string>
+    <string name="agents_tasks_kernel_round_kind_owner">オーナー</string>
+    <string name="agents_tasks_kernel_round_kind_background">バックグラウンド</string>
+    <string name="agents_tasks_kernel_round_number">ラウンド %1$d</string>
+    <plurals name="agents_tasks_kernel_round_entries_count">
+        <item quantity="other">%1$d 件の更新</item>
+    </plurals>
+    <plurals name="agents_tasks_kernel_round_turns">
+        <item quantity="other">%1$d ターン</item>
+    </plurals>
+    <string name="agents_tasks_kernel_round_live">実行中</string>
+    <string name="agents_tasks_kernel_round_entry_instruction">指示</string>
+    <string name="agents_tasks_kernel_round_entry_answer">回答</string>
+    <string name="agents_tasks_kernel_round_entry_relay">中継</string>
+    <string name="agents_tasks_kernel_round_entry_run">実行</string>
+    <string name="agents_tasks_kernel_round_entry_run_started">実行開始</string>
+    <string name="agents_tasks_kernel_round_entry_run_ended">実行終了</string>
+    <string name="agents_tasks_kernel_round_entry_run_failed">実行失敗</string>
+    <string name="agents_tasks_kernel_round_entry_interrupted">中断</string>
+    <string name="agents_tasks_kernel_round_entry_ask">質問</string>
+    <string name="agents_tasks_kernel_round_entry_decision">決定</string>
+    <string name="agents_tasks_kernel_round_entry_result">成果</string>
+    <string name="agents_tasks_kernel_round_entry_closed">完了</string>
+    <string name="agents_tasks_kernel_round_entry_scope">スコープ変更</string>
+    <string name="agents_tasks_kernel_round_entry_review">レビュー</string>
+    <string name="agents_tasks_kernel_round_entry_parked">保留</string>
+    <string name="agents_tasks_kernel_round_entry_report">報告</string>
+    <string name="agents_tasks_kernel_round_entry_overdue">期限超過</string>
+    <string name="agents_tasks_kernel_round_entry_other">更新</string>
+    <string name="agents_tasks_kernel_actor_owner">あなた</string>
+    <string name="agents_tasks_kernel_actor_persona">Persona</string>
+    <string name="agents_tasks_kernel_actor_lead">リード</string>
+    <string name="agents_tasks_kernel_actor_run">実行エージェント</string>
+    <string name="agents_tasks_kernel_actor_hub">サーバー</string>
+    <string name="agents_tasks_kernel_actor_extension">拡張機能</string>
+
+    <string name="agents_tasks_kernel_decisions_title">決定事項</string>
+    <string name="agents_tasks_kernel_decision_chose">選択：%1$s</string>
+    <string name="agents_tasks_kernel_decision_reason">理由：%1$s</string>
+    <string name="agents_tasks_kernel_decision_revised_tag">改定済み</string>
+    <string name="agents_tasks_kernel_decision_revises">改定前：%1$s</string>
+    <string name="agents_tasks_kernel_decision_show_revised">改定済み %1$d 件を表示</string>
+    <string name="agents_tasks_kernel_decision_hide_revised">現行のみ表示</string>
+    <string name="agents_tasks_kernel_decision_source_manual">手動記録</string>
+    <string name="agents_tasks_kernel_decision_source_card">カード</string>
+    <string name="agents_tasks_kernel_decision_source_outcome">完了時記録</string>
+    <string name="agents_tasks_kernel_decision_source_agent">エージェント記録</string>
+    <string name="agents_tasks_kernel_decision_source_thread">スレッド</string>
+
+    <string name="agents_tasks_kernel_external_run_title">外部実行</string>
+    <string name="agents_tasks_kernel_external_run_running">実行中</string>
+    <string name="agents_tasks_kernel_external_run_waiting">待機中</string>
+    <string name="agents_tasks_kernel_external_run_done">完了</string>
+    <string name="agents_tasks_kernel_external_run_failed">失敗</string>
+    <string name="agents_tasks_kernel_external_run_cancelled">キャンセル</string>
+    <string name="agents_tasks_kernel_external_run_unknown">不明</string>
+    <string name="agents_tasks_kernel_external_run_updated">更新：%1$s</string>
+    <string name="agents_tasks_kernel_open_link">リンクを開く</string>
+
+    <string name="agents_tasks_kernel_context_handoffs_title">コンテキスト引き継ぎ</string>
+    <string name="agents_tasks_kernel_handoff_status_pending">保留中</string>
+    <string name="agents_tasks_kernel_handoff_status_accepted">受理済み</string>
+    <string name="agents_tasks_kernel_handoff_status_rejected">拒否</string>
+    <string name="agents_tasks_kernel_handoff_status_unknown">不明</string>
+    <string name="agents_tasks_kernel_handoff_budget">%1$d / %2$d トークン</string>
+    <string name="agents_tasks_kernel_handoff_budget_omitted">%1$d / %2$d トークン・%3$d 件省略</string>
+    <string name="agents_tasks_kernel_handoff_delivered_at">引き継ぎ日時：%1$s</string>
+    <plurals name="agents_tasks_kernel_handoff_ranges">
+        <item quantity="other">ソース区間 %1$d 件</item>
+    </plurals>
+    <string name="agents_tasks_kernel_handoff_target_machine">対象コンピュータ：%1$s</string>
+
+    <string name="agents_tasks_kernel_images_title">画像</string>
+    <string name="agents_tasks_kernel_images_loading">画像を読み込み中…</string>
+    <string name="agents_tasks_kernel_image_label">画像 %1$d</string>
+    <string name="agents_tasks_kernel_image_open">%1$s をプレビュー</string>
+    <string name="agents_tasks_kernel_image_retry">%1$s を再試行</string>
+    <string name="agents_tasks_kernel_image_failed_short">失敗</string>
 </resources>
