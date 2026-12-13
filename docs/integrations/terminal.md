@@ -656,8 +656,8 @@ pane terminal's control; the hub and the node have nothing of their own for it.
 
 - **Who sees it**: a full device (`GET /api/v1/auth/tokens` answers it; the pane routes are full devices' only), a hub with
   `pane_home_space`, a computer online with `abilities.home_space` (in an Agent's chat, the Agent's own: its command goes
-  nowhere else), and the browser's switch on (Settings › General › Agent preferences; Settings › Agents in the new
-  settings). Never while the reply is still being written; only on a shell's fences.
+  nowhere else), and the browser's switch on (Settings › Agents › Agent preferences). Never while the reply is still
+  being written; only on a shell's fences.
 - **Where it goes**: an Agent's chat opens a new tab in the Agent's folder (`cwd`, which the node takes with `pane_cwd`; a
   node that became older since the listing was read answers 409 `node_outdated`, said as "update Persona on <computer>"); Persona's chat uses the shell this
   browser used last (`persona.terminal.home`) while a shell is in front of it, else a new tab there, else the only

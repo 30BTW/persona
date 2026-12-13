@@ -1,6 +1,6 @@
 # Workspace board (#1646)
 
-Off by default. Only after you turn on **Workflow board** under Settings › General › Agents in the web app does the sidebar show an entry, which opens `/workspace-board` (see "Toggle" below). A card binds one real code folder on one computer and can link several Agents in that folder; folders with no running Agent can keep their cards too.
+Off by default. Only after you turn on **Workflow board** under Settings › Agents › Agent preferences in the web app does the sidebar show an entry, which opens `/workspace-board` (see "Toggle" below). A card binds one real code folder on one computer and can link several Agents in that folder; folders with no running Agent can keep their cards too.
 
 ## Usage
 
@@ -93,7 +93,7 @@ The board belongs to the manager (`personad assistant`) (moved from the hub on 2
 
 ## Toggle (#2475)
 
-Not everyone needs this feature, so it is off by default and the user turns it on under Settings › General › Agents.
+Not everyone needs this feature, so it is off by default and the user turns it on under Settings › Agents › Agent preferences.
 
 - **Where it is stored**: the `settings` table in Postgres on the hub machine (read and written by the manager), key `workspace_board.settings`, value `{"enabled": bool}`. A hub belongs to one person, so the toggle follows the hub: it is the same across browsers and devices, and a change in another browser syncs instantly via the WS `workspace_board_settings` event. Endpoints are in [the protocol](../protocol/protocol.md#workspace-board).
 - **When off**: the sidebar shows no entry. Opening `/workspace-board` directly shows "Workflow board is off" and an **Open settings** button. The web app does not read the board or poll `/api/v1/workspaces` (the board component is not mounted at all). The board and workspace snapshots are not deleted and the endpoints keep working; turning it back on restores everything as it was.

@@ -20,7 +20,7 @@ Each call goes to one of them (`callPhoneWithWait` in `server/internal/hub/hub.g
   before a simulator, then the one that sent a message last. With none connected, the hub wakes the iOS device that
   registered the tool most recently (silent push, at most one per device every 30 seconds) and waits up to 20 seconds
   for a phone that offers it.
-- **A primary device** (#12019): the owner picks one in Settings › Advanced › Devices & Pairing › Devices on iPhone or iPad (`PUT /api/v1/phone/primary`,
+- **A primary device** (#12019): the owner picks one in Settings › Devices & Persona Server › Devices & Pairing › Devices on iPhone or iPad (`PUT /api/v1/phone/primary`,
   `docs/protocol/protocol.md` "Authentication"). The hub keeps it in its own settings (`phone.primary`), one value for
   every client. While the primary device offers the tool (connected: what its app offers now; away: its latest
   registration):
@@ -43,7 +43,7 @@ Each call goes to one of them (`callPhoneWithWait` in `server/internal/hub/hub.g
   answer came from, a location above all. A result that is one JSON object gets the note as its `device_note` field,
   because the map and quick-result cards read that object from the result's text blocks joined into one; any other
   result gets the note as a text block of its own.
-- Revoking the primary device's credential ends the choice: Settings › Advanced › Devices & Pairing › Devices shows Automatic again, and calls follow
+- Revoking the primary device's credential ends the choice: Settings › Devices & Persona Server › Devices & Pairing › Devices shows Automatic again, and calls follow
   the automatic order.
 - **Connected without the tool** (#18121): when a phone is connected but its app does not offer the tool called (the
   data source is off or not allowed there, for instance Apple Health never turned on since a reinstall), the hub

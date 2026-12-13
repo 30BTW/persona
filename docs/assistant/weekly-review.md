@@ -265,7 +265,7 @@ requests are unavailable. The manager withdraws `module.weekly-review` from its 
   review again every 5 seconds while one does. **Review Meeting** in the integration detail offers Persona Calls You or
   Notification Only only when the hub's settings carry `call` (#19127). A review call rings the web too where the
   owner lets urgent calls ring computers (`docs/assistant/urgent-call.md` "Who rings").
-- **iPhone and iPad** (`apple/Modules/WeeklyReview`): Settings › Advanced › Weekly
+- **iPhone and iPad** (`apple/Modules/WeeklyReview`): Settings › General & Features › Weekly
   Review holds the same switches, Review My Week and the kept reviews; a review opens full screen, swiped a page at a
   time, its title, week and page in the header. `docs/apple/ios.md` "Modules".
 - **Android**: #19128.

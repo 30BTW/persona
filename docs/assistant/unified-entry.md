@@ -570,7 +570,7 @@ page one setting away (#5424):
 - **Before an Agent is up.** The card stands for the task. Its second line says the Agent is starting, why it didn't start (red), that the task closed before an Agent started, or that the task no longer exists.
   - While the to-do exists, the card opens the task (its side panel, or the to-do's page).
   - A task that didn't start has **Retry** and **Remove** on its Needs you row, where it waits on the user.
-- **Where everything opens** (#5424). Settings › General › Agent preferences › **How Agents open** picks it, for this
+- **Where everything opens** (#5424). Settings › Agents › Agent preferences › **How Agents open** picks it, for this
   browser only (`web/src/lib/agent-open.ts`, localStorage `agent.open`; nothing is written for the default). Every entry
   goes through `openTask` / `openAgent` in `web/src/lib/handoff.ts`: the hand-off cards, the dock's pills, Needs you and
   In progress rows, task lines, the board, decisions, the Today card, injected task lines, the workspace board and links.
