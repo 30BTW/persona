@@ -4,7 +4,9 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime, interactionId, light, page, RpcError } from '../../runtime-sdk/index.js'
+import { extractShellGates, matchShellGate } from '../../runtime-sdk/lib/shell-gates.js'
 import { KiroAcp } from './acp.js'
+import { assistantMcpServers, isAssistantCwd, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, personadBinary, shellCommand } from './assistant.js'
 import { listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
@@ -16,6 +18,7 @@ const CANCEL_TIMEOUT = 15_000
 const USAGE_COMMAND = '_kiro.dev/commands/execute'
 const USAGE_INTERVAL = 60_000
 const USAGE_FRESH = 5 * 60_000
+const ASSISTANT_IDLE_MS = 5 * 60_000
 const now = () => new Date().toISOString()
 const cancelled = { outcome: 'cancelled' }
 const SESSION_VARS = [
@@ -67,19 +70,22 @@ function imageBlocks(images) {
 
 // Kiro asks for every tool approval itself, so the launcher offers its own
 // default and a bypass that answers each request with Allow once. Models come
-// from `kiro-cli chat --list-models`.
+// from `kiro-cli chat --list-models`. Assistant conversations additionally take
+// Persona's full permission-mode set.
 const PERMISSION_MODES = ['default', 'bypassPermissions']
+const ASSISTANT_MODES = ['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions']
+const READ_ONLY_REASON = 'This assistant conversation is read-only.'
 
 function launcherList(models) {
   return [{
-    name: RUNTIME, agent: RUNTIME, display_name: LABEL, prompt_optional: true,
+    name: RUNTIME, agent: RUNTIME, display_name: LABEL, prompt_optional: true, assistant: true,
     permission_modes: PERMISSION_MODES, models,
   }]
 }
 
 export function createKiroRuntime({
   bin = 'kiro-cli', env = process.env, socketPath, instance, log = () => {},
-  scanMs = 10_000, idleMs = 60_000, retryMs, sessionsDir,
+  scanMs = 10_000, idleMs = 60_000, assistantIdleMs = ASSISTANT_IDLE_MS, retryMs, sessionsDir, personadBin,
 } = {}) {
   const executable = bin.includes('/') || bin.includes('\\') ? resolve(bin) : bin
   const home = stateHome(env)
@@ -102,13 +108,73 @@ export function createKiroRuntime({
   let usageSample
   let usageFlight
   let usageAt = 0
+  let warnedPersonad = false
+  // Assistant shell gates: the hub's tools with a `shell` declaration. The list is
+  // cached, dropped when the hub reconnects, and fetched again after a failure.
+  const gates = { shell: [], ready: false, epoch: 0, promise: undefined }
+
+  function resetShellGates() {
+    gates.epoch++
+    gates.shell = []
+    gates.ready = false
+    gates.promise = undefined
+  }
+
+  function refreshShellGates() {
+    if (!rt.connected || !rt.hubConnected) {
+      resetShellGates()
+      return Promise.resolve(null)
+    }
+    if (gates.promise) return gates.promise
+    const epoch = gates.epoch
+    const done = rt.tools({ assistant: true }).then((tools) => {
+      if (!rt.hubConnected || gates.epoch !== epoch) return null
+      gates.shell = extractShellGates(tools)
+      gates.ready = true
+      return gates.shell
+    }, (error) => {
+      if (gates.epoch === epoch) {
+        gates.shell = []
+        gates.ready = false
+      }
+      log(`Kiro could not load the hub's assistant tools: ${error?.message || String(error)}`)
+      return null
+    })
+    const tracked = done.finally(() => {
+      if (gates.promise === tracked) gates.promise = undefined
+    })
+    gates.promise = tracked
+    return tracked
+  }
+
+  async function shellGatesReady() {
+    if (gates.ready) return true
+    await refreshShellGates()
+    return gates.ready
+  }
+
+  function requirePersonad() {
+    const binary = personadBinary(env, { personadBin })
+    if (binary) return binary
+    if (!warnedPersonad) {
+      warnedPersonad = true
+      log('Kiro cannot run the Persona assistant: the personad binary was not found')
+    }
+    throw new RpcError('Persona\'s personad binary was not found, so the assistant cannot use Persona tools', 'unsupported')
+  }
+
+  function mcpServersFor(s) {
+    return s.assistant ? assistantMcpServers(s.id, requirePersonad()) : []
+  }
 
   const rt = createRuntime({ listSessions, listHistory, items, item, image, cursor, start, send, interrupt, modes, models }, {
     runtime: RUNTIME, name: LABEL, launcher: RUNTIME,
     launchers: launcherList(catalog),
-    modelSwitch: true, socketPath, retryMs, log, instance,
+    modelSwitch: true, assistant: true, socketPath, retryMs, log, instance,
     onHub: (connected) => {
+      resetShellGates()
       if (!connected || stopped) return
+      void refreshShellGates()
       if (usageSample && Date.now() - Date.parse(usageSample.sampled_at) < USAGE_FRESH) {
         sendUsage(usageSample)
         return
@@ -216,6 +282,7 @@ export function createKiroRuntime({
         if (s.acp === acp) {
           keepWorker(s)
           s.acp = undefined
+          if (s.assistant && s.id) rt.assistantPid(s.id, 0)
           s.turn?.abort.abort()
           if (!s.turn && !s.persisted && sessions.has(s.id)) {
             s.status = 'offline'
@@ -226,6 +293,11 @@ export function createKiroRuntime({
       },
     })
     workers.add(acp)
+    // Only an assistant conversation's own dedicated worker is reported, never an
+    // ordinary Agent's. The node verifies it is a descendant of this runtime process.
+    if (s.assistant && s.id && Number.isSafeInteger(acp.child?.pid) && acp.child.pid > 0) {
+      rt.assistantPid(s.id, acp.child.pid)
+    }
     return acp
   }
 
@@ -235,6 +307,7 @@ export function createKiroRuntime({
       updated: timestamp(info.updatedAt), status: 'idle', history: randomUUID(), rev: 0,
       seen: new Set(), failures: [], startedHere: false, persisted: false, model: '',
       mode: 'default', available: new Set(), wantedModel: '',
+      assistant: false, memoryDir: '', pendingPermissions: 0,
     }
   }
 
@@ -244,7 +317,7 @@ export function createKiroRuntime({
       ...(s.updated ? { updated_at: s.updated } : {}), history: s.history, rev: s.rev, last_text: s.content?.lastText,
       model: s.model, started_by_persona: s.startedHere, turn_error: s.turnError,
       permission_mode: s.mode, launcher: RUNTIME,
-      capabilities: { permission_modes: PERMISSION_MODES },
+      capabilities: { permission_modes: s.assistant ? ASSISTANT_MODES : PERMISSION_MODES },
     }
   }
 
@@ -277,9 +350,15 @@ export function createKiroRuntime({
         let s = nativeSessions.get(info.sessionId)
         if (!s) {
           s = state(info.sessionId, cwd, info)
-          const id = saved.get(s.raw)
-          s.startedHere = Boolean(id && !sessions.has(id))
-          s.id = s.startedHere ? id : `${RUNTIME}-${s.raw}`
+          // The transcript's directory and the persisted identity both say whether this is
+          // an assistant conversation, so a companion restart keeps passing Persona's MCP.
+          s.assistant = isAssistantCwd(cwd, env)
+          const savedRecord = saved.get(s.raw)
+          if (savedRecord) {
+            s.assistant ||= savedRecord.assistant === true
+            s.startedHere = !sessions.has(savedRecord.id)
+          }
+          s.id = s.startedHere ? savedRecord.id : `${RUNTIME}-${s.raw}`
           if (sessions.has(s.id)) continue
           nativeSessions.set(s.raw, s)
           sessions.set(s.id, s)
@@ -309,12 +388,15 @@ export function createKiroRuntime({
   }
 
   function scheduleIdle(s) {
-    if (!s.acp || !s.persisted || s.turn || s.loading || s.starting || s.idleTimer || stopped) return
+    if (!s.acp || !s.persisted || s.turn || s.pendingPermissions || s.loading || s.starting || s.idleTimer || stopped) return
     const target = s.acp
+    // An assistant conversation keeps its dedicated worker warm for five minutes; an
+    // active turn or an unanswered permission keeps it alive regardless.
+    const wait = s.assistant ? assistantIdleMs : idleMs
     s.idleTimer = setTimeout(() => {
       s.idleTimer = undefined
-      if (s.acp === target && !s.turn && !s.loading && !s.starting && !stopped) discardWorker(s, target)
-    }, idleMs)
+      if (s.acp === target && !s.turn && !s.pendingPermissions && !s.loading && !s.starting && !stopped) discardWorker(s, target)
+    }, wait)
     s.idleTimer.unref()
   }
 
@@ -327,6 +409,7 @@ export function createKiroRuntime({
     if (s.acp === acp) {
       keepWorker(s)
       s.acp = undefined
+      if (s.assistant && s.id) rt.assistantPid(s.id, 0)
     }
     void acp.stop().catch(() => log('Could not stop a retired Kiro worker'))
   }
@@ -370,9 +453,14 @@ export function createKiroRuntime({
       if (!s.persisted) await scan()
       if (stopped) throw new Error('Kiro runtime has stopped')
       if (!s.persisted) throw new RpcError('Kiro has no saved transcript for this session', 'not_found')
+      // Resolve Persona's MCP before spawning: a missing server must fail the assistant
+      // conversation rather than silently run it without tools.
+      const mcpServers = mcpServersFor(s)
       const acp = worker(s.cwd, s)
       s.acp = acp
       s.replay = transcript()
+      // An assistant prompt carries the node's private context block; replay must hide it.
+      s.replay.stripContext = s.assistant === true
       // The catalog's persisted updatedAt is the stable fallback stamp for replayed items whose
       // ACP events carry no timestamp; replay must never stamp items with the load moment.
       const fallbackMs = Date.parse(s.updated)
@@ -381,7 +469,7 @@ export function createKiroRuntime({
         await acp.initialize()
         let result
         try {
-          result = await acp.call('session/load', { sessionId: s.raw, cwd: s.cwd, mcpServers: [] })
+          result = await acp.call('session/load', { sessionId: s.raw, cwd: s.cwd, mcpServers })
           if (!result) throw new RpcError('Kiro could not load this session', 'not_found')
         } catch (error) {
           // Kiro refuses a session another kiro-cli process still holds; the raw
@@ -494,26 +582,101 @@ export function createKiroRuntime({
     if (s.content.items.length !== before) publish(s, before)
   }
 
+  function permissionInput(call, tracked) {
+    const input = {}
+    for (const value of [tracked?.item?.tool_input, call?.rawInput]) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) Object.assign(input, value)
+    }
+    return input
+  }
+
+  function allowOnce(options) {
+    const allowed = options.find((option) => option.kind === 'allow_once')
+    return allowed ? { outcome: 'selected', optionId: allowed.optionId } : cancelled
+  }
+
+  function denyOnce(options, reason) {
+    const denied = options.find((option) => option.kind === 'reject_once') ??
+      options.find((option) => option.kind === 'reject_always')
+    if (!denied) return cancelled
+    // ACP carries no model-visible denial text; the reason travels in the protocol's
+    // extension field and in the companion log, while the reject option is the signal.
+    return {
+      outcome: 'selected', optionId: denied.optionId,
+      ...(reason ? { _meta: { 'persona/reason': reason } } : {}),
+    }
+  }
+
+  async function askPermission(s, turn, named, call, input, options) {
+    s.pendingPermissions++
+    keepWorker(s)
+    try {
+      const response = await rt.ask({
+        id: interactionId(RUNTIME, s.id, 'permission', `${turn.key}:${call.toolCallId}`), kind: 'permission', session_id: s.id,
+        tool_name: toolName(named),
+        tool_input: Object.keys(input).length ? toolInput({ ...call, rawInput: input }) : toolInput(call),
+        summary: call.title,
+      }, { signal: turn.abort.signal })
+      if (turn.abort.signal.aborted || response?.dismiss) return cancelled
+      return response?.allow ? allowOnce(options) : denyOnce(options)
+    } finally {
+      s.pendingPermissions = Math.max(0, s.pendingPermissions - 1)
+      if (!s.turn) scheduleIdle(s)
+    }
+  }
+
   async function permission(s, params) {
     const turn = s.turn
     const call = params?.toolCall
     const options = params?.options
     if (params?.sessionId !== s.raw || !turn || !call?.toolCallId || !Array.isArray(options)) return cancelled
     // Allow all never grants Kiro's Always: each request is answered once.
-    if (s.mode === 'bypassPermissions') {
-      const allowed = options.find((option) => option.kind === 'allow_once')
-      return allowed ? { outcome: 'selected', optionId: allowed.optionId } : cancelled
+    if (!s.assistant) {
+      if (s.mode === 'bypassPermissions') return allowOnce(options)
+      // Kiro's permission toolCall omits `kind`; the preceding tool_call update carries it.
+      const named = call.kind ? call : { ...call, kind: s.content?.activeTools.get(call.toolCallId)?.kind }
+      return askPermission(s, turn, named, call, {}, options)
     }
-    // Kiro's permission toolCall omits `kind`; the preceding tool_call update carries it.
-    const named = call.kind ? call : { ...call, kind: s.content?.activeTools.get(call.toolCallId)?.kind }
-    const response = await rt.ask({
-      id: interactionId(RUNTIME, s.id, 'permission', `${turn.key}:${call.toolCallId}`), kind: 'permission', session_id: s.id,
-      tool_name: toolName(named), tool_input: toolInput(call), summary: call.title,
-    }, { signal: turn.abort.signal })
-    if (turn.abort.signal.aborted || response?.dismiss) return cancelled
-    const kinds = response?.allow ? ['allow_once'] : ['reject_once', 'reject_always']
-    const selected = options.find((option) => kinds.includes(option.kind))
-    return selected ? { outcome: 'selected', optionId: selected.optionId } : cancelled
+    if (turn.abort.signal.aborted) return cancelled
+    const tracked = s.content?.activeTools.get(call.toolCallId)
+    const kind = typeof call.kind === 'string' && call.kind ? call.kind : tracked?.kind
+    const named = kind ? { ...call, kind } : call
+    const input = permissionInput(call, tracked)
+    const shell = isShellKind(kind)
+    const command = shell ? shellCommand(input) : undefined
+    // Persona command gates deny first, in every mode, so a gated Lark command can never
+    // be run through the shell. If the tool list is unavailable the command is not
+    // auto-approved; it falls through to the phone.
+    if (shell && await shellGatesReady() && command) {
+      const gate = matchShellGate(command, gates.shell)
+      if (gate) {
+        const reason = `Use the Persona tool ${gate.name} for this command instead of the shell.`
+        log(`Kiro assistant denied a gated shell command: ${reason}`)
+        return denyOnce(options, reason)
+      }
+    }
+    if (s.mode === 'plan') {
+      // Kinds mapped read-only here: read, search, web_extract, fetch, think.
+      if (isReadOnlyKind(kind)) return allowOnce(options)
+      const reason = `${READ_ONLY_REASON} ${toolName(named)} may not run.`
+      log(`Kiro assistant denied a non-read-only tool: ${reason}`)
+      return denyOnce(options, reason)
+    }
+    // Writes inside the memory directory are the assistant's own notes: never asked
+    // about outside plan mode.
+    if (isMemoryWrite(kind, input, s.memoryDir, s.cwd)) return allowOnce(options)
+    if (s.mode === 'acceptEdits' && isWriteKind(kind)) return allowOnce(options)
+    if (s.mode === 'auto' || s.mode === 'bypassPermissions') {
+      // A shell command the gate list could not inspect is never auto-approved.
+      if (!shell || (command && gates.ready)) return allowOnce(options)
+    }
+    return askPermission(s, turn, named, call, input, options)
+  }
+
+  function newPersonaID() {
+    let id
+    do { id = `${RUNTIME}-${randomUUID()}` } while (sessions.has(id))
+    return id
   }
 
   async function createSession(params, text, markDriven) {
@@ -524,36 +687,43 @@ export function createKiroRuntime({
     }
     const cwd = resolve(params.cwd)
     if (stopped) throw new Error('Kiro runtime has stopped')
+    const assistant = params.assistant === true || isAssistantCwd(cwd, env)
+    const proposed = params.session_id
+    if (proposed !== undefined && (typeof proposed !== 'string' || !personaID.test(proposed))) {
+      throw new RpcError('Invalid Kiro session ID', 'invalid_params')
+    }
+    if (proposed !== undefined && sessions.has(proposed)) {
+      throw new RpcError('The requested session ID is already in use', 'invalid_params')
+    }
+    // An assistant conversation's Persona ID must exist before session/new so Persona's
+    // MCP server can be told which conversation it serves.
+    const personaId = proposed ?? (assistant ? newPersonaID() : undefined)
     // Bind handlers when session/new gives us the worker's native session ID.
     const s = state('', cwd, { updatedAt: now() })
-    s.mode = params.permission_mode === 'bypassPermissions' ? 'bypassPermissions' : 'default'
+    s.assistant = assistant
+    s.id = personaId
+    const requestedMode = typeof params.mode === 'string' ? params.mode : params.permission_mode
+    if (assistant && ASSISTANT_MODES.includes(requestedMode)) s.mode = requestedMode
+    else if (!assistant && requestedMode === 'bypassPermissions') s.mode = 'bypassPermissions'
+    if (assistant && typeof params.memory_dir === 'string' && params.memory_dir) s.memoryDir = params.memory_dir
+    // Resolved before the worker exists: a missing personad fails the start clearly.
+    const mcpServers = mcpServersFor(s)
     const acp = worker(cwd, s)
     s.acp = acp
     try {
       await acp.initialize()
-      const result = await acp.call('session/new', { cwd, mcpServers: [] })
+      const result = await acp.call('session/new', { cwd, mcpServers })
       if (typeof result?.sessionId !== 'string' || !nativeID.test(result.sessionId) || nativeSessions.has(result.sessionId)) {
         throw new Error('Kiro ACP returned an invalid or duplicate session ID')
       }
       s.raw = result.sessionId
-      const proposed = params.session_id
-      if (proposed !== undefined) {
-        if (typeof proposed !== 'string' || !personaID.test(proposed)) {
-          throw new RpcError('Invalid Kiro session ID', 'invalid_params')
-        }
-        if (sessions.has(proposed)) {
-          throw new RpcError('The requested session ID is already in use', 'invalid_params')
-        }
-        s.id = proposed
-      } else {
-        s.id = `${RUNTIME}-${s.raw}`
-      }
+      s.id = personaId ?? `${RUNTIME}-${s.raw}`
       if (sessions.has(s.id)) throw new Error('Kiro ACP returned a conflicting session ID')
       // Reserve the binding before the async write, but publish the row only after it is durable.
       s.starting = true
       nativeSessions.set(s.raw, s)
       sessions.set(s.id, s)
-      await saved.save(s.raw, s.id)
+      await saved.save(s.raw, s.id, { assistant: s.assistant })
       if (stopped || acp.closed) throw new Error('Kiro ACP disconnected during startup')
       s.content = transcript()
       adoptModels(s, result.models)
@@ -565,7 +735,11 @@ export function createKiroRuntime({
       s.startedHere = true
       s.starting = false
       markDriven?.(s.id)
-      if (text || imageBlocks(params.images).length) await begin(s, text, params.client_msg_id, params.images)
+      if (text || imageBlocks(params.images).length) {
+        await begin(s, text, params.client_msg_id, params.images, {
+          context: s.assistant ? params.context : undefined,
+        })
+      }
       if (params.client_msg_id) {
         startClients.set(params.client_msg_id, s.id)
         if (startClients.size > 500) startClients.delete(startClients.keys().next().value)
@@ -576,6 +750,7 @@ export function createKiroRuntime({
       keepWorker(s)
       if (sessions.get(s.id) === s) sessions.delete(s.id)
       if (nativeSessions.get(s.raw) === s) nativeSessions.delete(s.raw)
+      if (s.assistant && s.id) rt.assistantPid(s.id, 0)
       await acp.stop()
       throw error
     }
@@ -618,8 +793,13 @@ export function createKiroRuntime({
     const s = await requireSession(session_id)
     if (s.turn) throw new RpcError('Kiro is processing a message', 'turn_running')
     // Validate everything before changing anything, so a refused request leaves the session as it was.
-    if (permission_mode && permission_mode !== 'default' && permission_mode !== 'bypassPermissions') {
-      throw new RpcError('Kiro supports Launcher default and Allow all only', 'unsupported')
+    if (permission_mode) {
+      const allowed = s.assistant ? ASSISTANT_MODES : PERMISSION_MODES
+      if (!allowed.includes(permission_mode)) {
+        throw new RpcError(s.assistant
+          ? 'Kiro assistant supports default, acceptEdits, auto, plan and bypassPermissions only'
+          : 'Kiro supports Launcher default and Allow all only', 'unsupported')
+      }
     }
     if (typeof model === 'string' && model) {
       const acp = await loaded(s)
@@ -651,19 +831,43 @@ export function createKiroRuntime({
   async function send(params) {
     const images = imageBlocks(params.images)
     const text = promptText(params.text, images.length > 0)
-    await begin(await requireSession(params.session_id), text, params.client_msg_id, params.images)
+    const s = await requireSession(params.session_id)
+    let mode
+    let memoryDir
+    if (s.assistant) {
+      const requested = typeof params.mode === 'string' ? params.mode : params.permission_mode
+      if (typeof requested === 'string' && requested) {
+        if (!ASSISTANT_MODES.includes(requested)) {
+          throw new RpcError('Kiro assistant does not support this permission mode', 'invalid_params')
+        }
+        mode = requested
+      }
+      if (typeof params.memory_dir === 'string' && params.memory_dir) memoryDir = params.memory_dir
+    }
+    await begin(s, text, params.client_msg_id, params.images, {
+      context: s.assistant ? params.context : undefined, mode, memoryDir,
+    })
   }
 
   function seen(s, key) {
     return key && (s.seen.has(key) || s.content?.items.some((item) => item.client_msg_id === key))
   }
 
-  async function begin(s, text, key, images) {
+  async function begin(s, text, key, images, options = {}) {
     if (seen(s, key)) return
     const blocks = imageBlocks(images)
-    const prompt = [...(text ? [{ type: 'text', text }] : []), ...blocks]
+    const context = typeof options.context === 'string' && options.context.trim() ? options.context : ''
+    // Persona sends the user's text first, then images, then one separate context block.
+    const prompt = [...(text ? [{ type: 'text', text }] : []), ...blocks, ...(context ? [{ type: 'text', text: context }] : [])]
     if (prompt.length === 0) throw new RpcError('A message is required', 'invalid_params')
     if (s.turn) throw new RpcError('Kiro is already processing a message', 'turn_running', { delivered: 'none' })
+    if (options.mode) {
+      if (!(s.assistant ? ASSISTANT_MODES : PERMISSION_MODES).includes(options.mode)) {
+        throw new RpcError('Kiro does not support this permission mode', 'invalid_params')
+      }
+      s.mode = options.mode
+    }
+    if (options.memoryDir) s.memoryDir = options.memoryDir
     keepWorker(s)
     let settle
     const turn = { key: key || randomUUID(), abort: new AbortController(), livePrefix: '',
@@ -697,8 +901,8 @@ export function createKiroRuntime({
       if (s.seen.size > 500) s.seen.delete(s.seen.values().next().value)
       const from = s.content.items.length
       turn.from = from
-      // Images render before the text they arrived with; the first user item carries
-      // the client message ID so a resend is still recognized as already delivered.
+      // Images render before the text they arrived with; the message's client ID sits on
+      // its leading item (the first image, else the text), so a replay can restore it.
       const entries = [
         ...blocks.map((block) => ({ role: 'user', kind: 'image', image: { mime: block.mimeType, data: block.data } })),
         ...(text ? [{ role: 'user', kind: 'text', text }] : []),
