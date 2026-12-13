@@ -7,9 +7,11 @@ import (
 	"os/signal"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/manager"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/testhome"
@@ -44,6 +46,10 @@ func TestMain(m *testing.M) {
 		}
 		return
 	}
+	// An extension the tests start answers its first /health after host.HealthFirst, 1 s in production; at 50 ms, as
+	// in the host's own tests, a test that waits for a local extension to run waits ~1 s less each time (#30835). Set
+	// before any test runs; the helper processes above keep the production timings.
+	host.HealthFirst = 50 * time.Millisecond
 	os.Exit(testhome.Main(func() int { return dbtest.Main(m) }))
 }
 
