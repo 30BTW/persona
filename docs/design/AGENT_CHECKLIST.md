@@ -28,7 +28,10 @@ Read this before changing a UI, interaction, setting or default. The product pri
 
 ## Design spec for UI changes
 
-- **Optional Core UI**: for Web, Apple, Android and HarmonyOS, register each component in `server/internal/assistant/uiplacements/uiplacementshttp/recommendation.go` and the matching client placement registry, then run `python3 scripts/ci/ui_placement_ratchet.py` and fix any mismatch (#28869).
+- **[Core UI governance](../architecture/core-ui-governance.md)** (#28869): classify each new independent entry
+  and identify its owner, even in `pending` regions. Exclude plugin- and extension-maintained pages. New optional entries
+  start `hidden`, never in More. Ordinary settings must not change behavior or advertise themselves by default;
+  Labs graduation must not switch existing users on upgrade or rollout. Run `python3 scripts/ci/ui_placement_ratchet.py`.
 - **Design principles**: `docs/design/PRINCIPLES.md` holds the seven product principles (defaults first, progressive disclosure,
   user control, consistency first, model and product separate, checkable rules, fast/local-first/stateful), each with how to check it. They apply to UI,
   settings and defaults, and how numbers are counted; acceptance criteria and the PR template's self-check are written against them.

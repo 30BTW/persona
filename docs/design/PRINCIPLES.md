@@ -23,7 +23,10 @@ Where they apply: requirements (the issue's acceptance criteria), development (t
 Common tasks work out of the box, with no setup, and the defaults suit most people.
 
 - A new install with only a hub paired can do the frequent tasks: chat with Persona, start an Agent, answer its question, approve a plan or tool.
-- A default is stable and fits in one plain sentence. It never changes silently between versions; a change is announced and the old behavior stays reachable.
+- A default is stable and fits in one plain sentence. An upgrade announcement is not consent. Follow
+  [Core UI governance](../architecture/core-ui-governance.md) for Core-owned experiences, not pages maintained by
+  plugins or extensions. New optional entries start `hidden`, never in More. Ordinary settings belong in their
+  category without changing behavior, adding badges or prompting people on the home screen.
 - A default the user already set elsewhere wins over a new built-in one (for example the permission mode in the computer's own Agent settings).
 
 **How to check**: the PR states the default in one plain sentence; the change works on a fresh install with untouched settings (screenshot or test on a clean profile / mock hub).
@@ -76,7 +79,9 @@ Start with the familiar behavior as the default and require explicit opt-in. Nam
 accounts, when the trial takes effect, and how to restore the previous behavior with one switch. Switching back
 preserves saved data and drafts. Define exit criteria in the tracking issue and use evidence from actual use to
 confirm stability before considering a default change or switch removal. Keep a lossless opt-out if the default changes.
-Follow the [three-stage Labs lifecycle](../web/web.md#labs).
+Follow the [three-stage Labs lifecycle](../web/web.md#labs). Graduation may set an approved default for new users;
+an upgrade or rollout alone must never switch existing users. Preserve the distinction between no choice and an
+explicit choice in either direction.
 
 **Explicit exemptions (do not add toggles for these):**
 - **Bugfixes restoring prior commitments**: fixes that restore documented or tested behavior; the PR cites the original spec, test, or acceptance criterion.

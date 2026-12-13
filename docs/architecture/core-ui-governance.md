@@ -1,0 +1,113 @@
+# Core UI governance
+
+**A normal upgrade must not silently change an existing user's experience without their explicit choice.**
+This applies to additions, modifications, moves and removals. Compare what the same person sees and can do
+before and after upgrading, with the same data and preferences. An unchanged list of IDs is not proof:
+moving Share from More to the toolbar changes the experience too.
+
+This is the policy for contributors and reviewers of Core UI on every client ([#28869](https://github.com/nwverse/persona/issues/28869)).
+Name the people a change serves. Keep Assistant approachable for everyday users and specialist workflows in
+Agents or advanced settings. [Super rules](../SUPER_RULES.md) take precedence, including on rollback paths.
+
+## What to register
+
+Govern the entry a person can independently use, not every widget that draws it. Cover all Core-owned surfaces,
+including routes outside the main shell and native system integrations. **Pages maintained by plugins or
+extensions are out of scope.** A shortcut Core adds to its own toolbar is still in scope, even if it opens one.
+
+`classification` describes the purpose of an entry. `owner` names the one runtime authority for the decision,
+not the team or the wire's `UIPlacementOwnerRef`. Registration does not imply a layout switch. For example,
+hiding a shortcut to a setting must not reset the setting.
+
+| Core surface or action | `classification` | `owner` and what it controls |
+| --- | --- | --- |
+| Send, Stop, approval, Back, recovery, Assistant and Agents home destinations, Settings access | `required` | `page`: the host keeps the path reachable; test reachability, not a visibility preference |
+| Shell, top bar, sidebar, bottom bar, Composer, message or card shortcuts | `optional` | `ui_placements`: where and whether the action appears |
+| Independent route, standalone window or Core-owned external page | `page` | `page`: destination and access rules; classify each independent launcher separately |
+| Configurable top-level navigation, start page, tabs and Overview cards | `optional` | `navprefs`: existing navigation and Overview choices, not a second layout record |
+| Ordinary Settings or SettingsV2 row | `preference` | `settings`: the value, independent of any shortcut to it |
+| Labs trial of a different workflow or presentation | `experiment` | `labs`: participation and rollback, not menu placement |
+| Native system entry such as a widget, app shortcut or share action | `optional` | `page`: native host activation; use `ui_placements` for a separate in-app shortcut |
+| Jump to a related record that exists only for specific business data | `contextual` | `page`: the local relationship, not a general command |
+
+**No separate registration** for dialog confirm, cancel or close buttons, form controls, in-card expand, copy
+or source inspection, or genuine contextual links. For example, `TaskCoveredByBanner` opens the covering task
+only when that relationship exists. A general command behind a capability check is still an independent entry.
+Layout-only, copy and accessibility fixes need no entry. Mandatory safety and permission fixes must apply on
+every path; do not put them behind an opt-in.
+
+## Upgrade decisions
+
+1. **New optional Core entries start `hidden`, never in More.** More is visible. This holds on fresh installs,
+   before adoption and on older-hub fallback. Do not inject new entries through legacy feeds, overflow or host
+   defaults. Only a user choice can surface them. Preserve the accepted layout and explicit overrides across
+   upgrades; a new recommendation is not consent. Keep stable IDs across moves and never reuse retired IDs.
+2. **Ordinary settings are discoverable in their existing category.** People can find a row by opening that
+   category. Leave behavior unchanged by default, with no automatic badge, red dot or home recommendation.
+   A new top-level category or a default-on setting needs separate approval.
+3. **Labs graduation is not consent.** Neither an upgrade nor rollout eligibility switches existing users.
+   An approved new default can apply to new users. Keep existing users on their current experience until they
+   accept the change or a separate product decision explicitly approves migration. If a default can flip, store
+   `unset`, `explicit_on` and `explicit_off` separately. Resolve `unset` against the user's applicable baseline,
+   not the latest release default. Preserve explicit choices and a lossless way back. Follow the
+   [reversible rollout rules](../design/PRINCIPLES.md#reversible-rollout-for-existing-ui-interaction-changes)
+   for significant changes to familiar interactions.
+
+## Adding to a `pending` region
+
+`pending` describes legacy coverage, not a freeze or a waiver. Pick the existing authority first:
+
+1. **Placement region exists** (for example `core/conversation.header`): add one stable entry with default
+   `hidden` and bind it on the clients that implement it. Leave the region and its neighbors alone.
+2. **Another owner exists**: register a navigation item with `navprefs`, a setting in its category, or a trial
+   in Labs. Use that owner's native representation and the defaults above. Do not mirror it into placements.
+3. **Legacy host with no placement region**: declare the region ID and just the new `hidden` entry. Bind that
+   entry only. Do not migrate the other actions in the file or mark the whole region migrated.
+
+Today, placement declarations live in the [Go recommendation catalog](../../server/internal/assistant/uiplacements/uiplacementshttp/)
+and matching client registries. Check the [host inventory](../../scripts/ci/ui_placement_regions.json) and run
+`python3 scripts/ci/ui_placement_ratchet.py`. Test the effective host output as well as ID parity.
+
+## Target architecture
+
+The target is one logical build-time registry, split by domain and host. The paths below describe the destination,
+not a requirement to create parallel catalogs during migration.
+
+```text
+spec/ui-governance/
+  registry.schema.json       Record shape, identity, classification and owner
+  core/*.json                Stable entries, regions and default policy by domain
+  hosts/*.json               Platform bindings, entry boundaries and migration status
+  exemptions.json            Existing local exclusions bound to their original targets; shrink only
+  exceptions.json            Approved policy deviations with scope, reason, decision link and expiry
+scripts/ci/ui_governance/    Registry validation, host extraction, semantic comparison and diagnostics
+scripts/ci/ui_placement_ratchet.py  Thin compatibility CLI for the same engine
+scripts/gen/ui_governance.py        Deterministic projections for runtime owners and Studio
+spec/fixtures/ui-placements/        Independent behavior contracts, not generated expectations
+```
+
+The registry is the source of governance facts. Generate projections rather than editing copies. Runtime owners
+remain authoritative for user state. Keep `UIPlacementEntry` in the [wire schema](../../schema/wire/ui-placements.schema.json)
+at five fields: `id`, `binding`, `visibility`, `slot`, `variant`. No governance metadata belongs on the wire.
+Replay the [behavior fixtures](../../spec/fixtures/ui-placements/README.md) across versions and clients.
+
+**Web budget: 0 additional bytes of governance metadata on the first screen or in `client-early`.** Validate and
+generate at build time. Load Studio-only descriptions, previews and translations lazily when Studio opens;
+startup must neither import the ledger nor fetch it.
+
+## Incremental enforcement
+
+Compare the base and candidate at declared host boundaries by stable identity and effective exposure, not by
+changed lines or a repository-wide button count. Block newly unregistered independent entries, new or retargeted
+self-approved `ui-placement-ok:` markers and new non-`hidden` optional defaults. Count a newly exposed host
+binding even when the ID already exists. Removing an old exemption is not credit for another one.
+
+Editing existing code, formatting, behavior-preserving refactors and data-dependent jumps do not trigger a
+migration or a finding. Review actual changes to visibility, order, reachability and behavior, including moves
+and deletions. For example, extracting an unchanged menu is safe; pinning one of its actions is not equivalent.
+Check an existing profile before and after upgrade, an unadopted recommendation, an older hub and explicit
+opt-in and rollback. Report a concrete difference, not the presence of legacy code.
+
+PR checks, `guards.sh`, `changed_ratchets.py`, the merge hook, PR watcher and main verification must share the
+same trusted comparison. A candidate cannot authorize its own exception or weaken its own check. If relevant
+inputs cannot be verified, block or retry rather than reporting zero violations.

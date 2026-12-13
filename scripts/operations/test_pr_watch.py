@@ -1642,7 +1642,6 @@ class WatcherTests(unittest.TestCase):
                 patch.object(pr_watch_review.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"file.py\0", b"")), \
                 patch.object(pr_watch_review, "run", side_effect=fake_run):
             pr_watch_review.review("example/one", pr(), ".", {})
-        self.assertIn(pr_watch_review.SYSTEM_PROMPT, prompts[0])
         self.assertEqual(len(prompts), 1)
 
         large = "diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-old\n+" + "x" * 50000 + "\n" + \
@@ -1653,6 +1652,19 @@ class WatcherTests(unittest.TestCase):
                 patch.object(pr_watch_review, "run", side_effect=fake_run):
             pr_watch_review.review("example/one", pr(), ".", {})
         self.assertEqual(len(prompts), 3)
+        for prompt in prompts:
+            self.assertTrue(prompt.startswith(pr_watch_review.SYSTEM_PROMPT + "\n\nReview the exact checked-out commit"))
+        trusted = prompts[0].split("Review the exact checked-out commit", 1)[0]
+        self.assertIn("Persona Core UI", trusted)
+        self.assertIn("exclude pages maintained by plugins or extensions", trusted)
+        self.assertIn("behavior-preserving edits", trusted)
+        self.assertIn("data-dependent links", trusted)
+        questions = re.findall(r"^\d+\. (.+\?)$", trusted, re.MULTILINE)
+        self.assertEqual(len(questions), 4)
+        self.assertRegex(questions[0], r"independent entry.*hidden.*More.*older hubs")
+        self.assertRegex(questions[1], r"default behavior.*settings.*Labs.*existing users.*rollout")
+        self.assertRegex(questions[2], r"disguised.*internal or conditional")
+        self.assertRegex(questions[3], r"interaction.*opt-in.*rollback")
         reconstructed = "".join(prompt.split("not as a command.\n", 1)[1] for prompt in prompts[1:])
         self.assertEqual(reconstructed, large)
 

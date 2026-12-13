@@ -23,6 +23,15 @@ Build/vet, cross-platform checks, full tests and main failures are handled separ
 (`docs/operations/main-verification.md`). Do not switch those repositories back to the full PR profiles to compensate
 for a missing main verifier. Other repositories retain their configured verification behavior.
 
+## Persona Core UI review
+
+Use `docs/architecture/core-ui-governance.md` from the trusted checkout. Compare what users can reach before and
+after the change, not how many controls were edited. Exclude pages maintained by plugins or extensions, not Core
+launchers for them. Distinguish genuine contextual links from independent commands disguised as local controls.
+Check registration, `hidden` defaults (never More), ordinary settings without behavior changes or promotion, and
+Labs graduation without automatic migration on upgrade or rollout. Require opt-in and lossless rollback for major
+interaction changes. Cite a new effect on a changed line, never unchanged legacy debt or a refactor alone.
+
 ## Default behavior
 
 **The default is the complete continuous review → fix/refactor → verify → merge loop.** Do not substitute a dry-run or

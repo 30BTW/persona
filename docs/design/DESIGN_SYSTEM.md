@@ -4348,7 +4348,10 @@ done, not applicable, or deviated (with the reason). It is short on purpose. The
 
 **Rules**
 
-- [ ] Optional Core UI components on Web, Apple, Android and HarmonyOS are registered in `server/internal/assistant/uiplacements/uiplacementshttp/recommendation.go` and the matching client placement registry, and `python3 scripts/ci/ui_placement_ratchet.py` passes (#28869).
+- [ ] Check [Core UI governance](../architecture/core-ui-governance.md) on each affected client, excluding pages
+  maintained by plugins or extensions. Verify new optional entries stay `hidden` (not in More), ordinary settings
+  leave defaults unchanged without badges or home recommendations, and Labs never switches existing users just
+  because of an upgrade or rollout. Check the host output and run `python3 scripts/ci/ui_placement_ratchet.py` (#28869).
 - [ ] Web sidebar page arrangement: Settings remains the fixed recovery entry. More appears only while it has pages and hides automatically when empty. A legacy `more:false` record is ignored, so its pages keep their placement, quick-search presence and badges; there is no hidden-More state (principles 2, 3 and 7; `docs/web/web.md` "The sidebar's pages", #18009).
 - [ ] Only tokens and design-system components: no literal sizes, colors, fonts, SF Symbol names, `glassEffect` or lookalike components. The token ratchets did not go up (sections 1.2, 1.3).
 - [ ] Existing styles and theme colors look pixel-identical, except for a change that brings a screen in line with this document (section 1.2).
