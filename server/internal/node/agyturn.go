@@ -91,7 +91,7 @@ func classifyAgyTurnErrorKind(text string) string {
 // It also keeps the newest landed tool call the row shows as its activity, in transcript.Activity's wording.
 func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 	var input, reply, final, turnErrStep *agyStep
-	var afterWork, turnErrAfterWork bool
+	var afterWork, turnErrAfterWork, inCompactTurn bool
 	var out agyTurnEvidence
 	// activity is the newest tool call no assistant text or new prompt came after (as transcript.trackActivity keeps
 	// LastTool): a reported step lands within the list's next pass, without any polling of its own. Only the call
@@ -107,6 +107,16 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 		switch step.Type {
 		case "USER_INPUT":
 			// A system wake or a new input invalidates earlier terminal turn evidence.
+			// A standalone /compact command keeps the prior reply preview intact, including if agy emits a
+			// post-checkpoint PLANNER_RESPONSE inside the /compact turn.
+			if (step.Source == "" || step.Source == "USER_EXPLICIT") && isAgyCompactCommand(agyUserText(step.Content)) {
+				inCompactTurn = true
+				input, final, turnErrStep = step, nil, nil
+				afterWork, turnErrAfterWork = false, false
+				clearActivity()
+				continue
+			}
+			inCompactTurn = false
 			input, reply, final, turnErrStep = nil, nil, nil, nil
 			afterWork, turnErrAfterWork = false, false
 			clearActivity()
@@ -116,10 +126,12 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 		case "PLANNER_RESPONSE":
 			final, turnErrStep, turnErrAfterWork = nil, nil, false
 			if strings.TrimSpace(step.Content) != "" {
-				reply = step
+				if !inCompactTurn {
+					reply = step
+				}
 				afterWork = true
 				clearActivity() // the reply's words came after the tool call
-				if step.Status == "DONE" && len(step.ToolCalls) == 0 {
+				if !inCompactTurn && step.Status == "DONE" && len(step.ToolCalls) == 0 {
 					final = step
 				}
 			}
@@ -146,7 +158,12 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			turnErrStep = step
 			turnErrAfterWork = afterWork
 			clearActivity() // an error's words came after the call
-		case "SYSTEM_MESSAGE", "CHECKPOINT":
+		case "SYSTEM_MESSAGE":
+			final = nil
+		case "CHECKPOINT":
+			if final != nil {
+				inCompactTurn = true
+			}
 			final = nil
 		}
 	}

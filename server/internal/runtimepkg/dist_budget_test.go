@@ -530,7 +530,10 @@ func TestDistBudget(t *testing.T) {
 	// (469,252 B -> 470,416 B, measured with Go 1.27.1 on upstream/main ce6ae5e448).
 	// Checking only the 12-byte image magic header before reading the full file in
 	// `integrations/antigravity/lib/media-guard.js` adds 157 B packed (470,416 B -> 470,573 B, measured on 1938d50c0a).
-	const budget = 470_573
+	// Preserving prior lastText across standalone /compact post-checkpoint PLANNER_RESPONSE steps in
+	// `integrations/antigravity/lib/map.js` (#30951) adds 82 B packed (470,573 B -> 470,655 B, measured on
+	// 87ac53e553 with Go 1.27.1).
+	const budget = 470_655
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

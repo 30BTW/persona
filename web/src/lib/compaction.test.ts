@@ -150,6 +150,62 @@ describe("the divider", () => {
     expect(seg?.answer?.text).toBe("done");
   });
 
+  it("keeps bare mid-turn auto-compaction (without command notice or manual/idle trigger) inside the exchange", () => {
+    const ls = chatLines([u(1, "do"), tool(2, "x"), res(3, "x"), notice(4, COMPACTED_TEXT), tool(5, "y"), res(6, "y"), a(7, "done")]);
+    expect(ls.map((l) => l.kind)).toEqual(["segment"]);
+    const seg = ls[0].kind === "segment" ? ls[0].seg : undefined;
+    expect(seg?.steps.filter((s) => s.kind === "notice").map((s) => s.id)).toEqual(["n4#0"]);
+    expect(seg?.answer?.text).toBe("done");
+  });
+
+  it("closes the prior turn on standalone /compact even when post-checkpoint continuation follows", () => {
+    const t1 = "2026-12-13T07:00:00Z";
+    const t2 = "2026-12-13T07:00:10Z";
+    const t3 = "2026-12-13T07:08:00Z";
+    const t4 = "2026-12-13T07:08:05Z";
+    const usage1 = [{ model: "gemini-4-neon-high", in: 4000, out: 150, cache_read: 200000 }];
+    const usage2 = [{ model: "gemini-4-neon-high", in: 1200, out: 20, cache_read: 15000 }];
+    const ls = chatLines([
+      { ...u(1, "summarize the plan"), ts: t1 },
+      { ...tool(2, "t1"), ts: t1 },
+      { ...res(3, "t1"), ts: t1 },
+      { ...a(4, "Here is the real answer."), ts: t2, usage: usage1 },
+      { ...notice(5, COMMAND_TEXT), ts: t3 },
+      { ...boundary(6, { pre_tokens: 482775 }), ts: t3 },
+      { id: "k7#0", seq: 7, role: "assistant", kind: "thinking", text: "Checking checkpoint", ts: t4 },
+      { ...tool(8, "t2"), ts: t4 },
+      { ...res(9, "t2"), ts: t4 },
+      { ...a(10, "Context compaction completed."), ts: t4, usage: usage2 },
+    ]);
+    expect(ls.map((l) => l.kind)).toEqual(["segment", "compact", "segment"]);
+    const first = ls[0].kind === "segment" ? ls[0].seg : undefined;
+    const second = ls[2].kind === "segment" ? ls[2].seg : undefined;
+    expect(first?.answer?.text).toBe("Here is the real answer.");
+    expect(first?.replies).toBe(0);
+    expect(first?.tools).toBe(1);
+    expect(first?.end).toBe(t2);
+    expect(first?.usage?.entries).toEqual(usage1);
+    expect(ls[1].kind === "compact" && ls[1].item.id).toBe("n6#0");
+    expect(second?.user).toBeUndefined();
+    expect(second?.answer?.text).toBe("Context compaction completed.");
+    expect(second?.tools).toBe(1);
+    expect(second?.usage?.entries).toEqual(usage2);
+  });
+
+  it("closes the prior turn on manual or idle triggered compaction when continuation follows", () => {
+    for (const trigger of ["manual", "idle"] as const) {
+      const ls = chatLines([
+        u(1, "question"),
+        a(2, "Real reply."),
+        boundary(3, { trigger, pre_tokens: 180000 }),
+        a(4, "Compaction completed."),
+      ]);
+      expect(ls.map((l) => l.kind)).toEqual(["segment", "compact", "segment"]);
+      expect(ls[0].kind === "segment" && ls[0].seg.answer?.text).toBe("Real reply.");
+      expect(ls[2].kind === "segment" && ls[2].seg.answer?.text).toBe("Compaction completed.");
+    }
+  });
+
   it("opens the chat when the page starts with it", () => {
     const ls = chatLines([notice(1, "已从压缩的上下文继续"), u(2, "go"), a(3, "ok")]);
     expect(ls.map((l) => l.kind)).toEqual(["compact", "segment"]);

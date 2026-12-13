@@ -7,7 +7,7 @@ import { splitInlineTrailer } from "./inline-mentions";
 
 import { t } from "../i18n";
 import { errorSignature, CONTEXT_TOO_LONG_CODE, IMAGE_LIMIT_CODE, isRetryText, parseAPIError, parseRetryAPIError, type APIErrorInfo } from "./api-errors";
-import { foldCompactions, isCompaction, isCompactionCommand } from "./compaction";
+import { foldCompactions, isCompaction, isCompactionCommand, isStandaloneCompaction } from "./compaction";
 import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
@@ -989,10 +989,11 @@ export function buildBlocks(items: readonly Item[], background = false, wide = f
       continue;
     }
     // a compaction is a divider of its own after the exchange; in the middle of work (more of it follows) it stays a
-    // step of that work, so an auto-compaction does not split the exchange
+    // step of that work, so an auto-compaction does not split the exchange. A standalone compaction (/compact, manual,
+    // or idle) always closes the exchange before it so post-checkpoint continuation never swallows the prior answer.
     if (isCompaction(it)) {
       const next = items[i + 1];
-      if (cur && next && !isUserInput(next)) {
+      if (cur && next && !isUserInput(next) && !isStandaloneCompaction(it)) {
         add(cur, it);
         continue;
       }

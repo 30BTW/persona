@@ -312,6 +312,11 @@ internal fun buildBlocks(rows: List<ChatRow>): List<Block> {
                     current!!.trailing += row
                 } else if (row.isWake) {
                     wake(row)
+                } else if (row.isStandaloneCompaction || row.isCompactionCommand) {
+                    // A standalone compaction (/compact, manual, or idle) closes the exchange before it so any
+                    // post-checkpoint continuation starts its own exchange instead of swallowing the prior answer.
+                    close(row.item)
+                    blocks += Block.Row(row)
                 } else if (current == null) {
                     current = RawTurn(row.id).also { it.process += row; it.ordered += row }
                 } else if (item.task == null && isInterruptNoticeText(item.text)) {
@@ -351,6 +356,8 @@ private fun segments(ordered: List<ChatRow>): List<Segment> {
 }
 
 private val ChatRow.isCompaction get() = type == "notice" && item?.compaction != null
+private val ChatRow.isStandaloneCompaction get() = type == "notice" && item?.compaction?.isStandalone == true
+private val ChatRow.isCompactionCommand get() = type == "notice" && item?.isCompactionCommand() == true
 
 private fun ChatRow.hasItemAfter(stop: LineItem, nextOpening: LineItem?): Boolean {
     // Tool results stay attached to their call even when another turn has started.

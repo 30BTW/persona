@@ -9,6 +9,10 @@ import persona.core.contracts.CoreText
  * are the notices folded into it, in transcript order.
  */
 data class Compaction(val trigger: String? = null, val preTokens: Long? = null, val notes: List<String> = emptyList()) {
+    /** True when started on its own (`/compact` command, manual or idle trigger), not mid-turn auto-compaction. */
+    val isStandalone: Boolean
+        get() = trigger == "manual" || trigger == "idle" || notes.any { it.trim() == CompactCommandNotice }
+
     /** "Compacted above · manual · 181K tokens before", leaving out what is not known. */
     val label: CoreText get() = CoreText.joined(" · ", listOfNotNull(
         CoreText.of(Key.CompactedAbove),
@@ -28,6 +32,7 @@ fun tokenCount(tokens: Long): CoreText = CoreText.of(Key.Verbatim, persona.core.
 
 private fun LineItem.isNotice(text: String) =
     kind == "notice" && task == null && item.task == null && item.wake != true && this.text == text
+internal fun LineItem.isCompactionCommand(): Boolean = isNotice(CompactCommandNotice)
 private fun LineItem.isBoundary() = kind == "notice" && (item.compact != null || isNotice(CompactedNotice))
 /** Claude Code's own line after a compaction ("Compacted …", "Compacted while idle …"). */
 private fun LineItem.isCompactedNote() = kind == "notice" && task == null && item.wake != true &&

@@ -102,6 +102,14 @@ export function isCompaction(it: Item): boolean {
   return it.kind === "notice" && Boolean(it.compact);
 }
 
+/** A compaction started on its own (/compact command, manual or idle trigger), not mid-turn auto-compaction. */
+export function isStandaloneCompaction(it: Item): boolean {
+  if (!isCompaction(it)) return false;
+  const trigger = it.compact?.trigger;
+  if (trigger === "manual" || trigger === "idle") return true;
+  return Boolean(it.compact?.notes?.some((n) => n.trim() === COMMAND_TEXT));
+}
+
 /**
  * One compaction is one item: the /compact that asked for it (before the boundary, or after it as claude -p writes it), the boundary, the summary after it and Claude Code's idle
  * note fold into the boundary (its `compact`, the texts in `notes`). A summary whose boundary is on an older page
