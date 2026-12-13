@@ -1,4 +1,4 @@
-import { entryIn, harmonyPlacementRows, harmonyPlacementScope, nativePlacementActions, placementBindingOperations,
+import { resolveUIPlacementBuckets, entryIn, harmonyPlacementRows, harmonyPlacementScope, nativePlacementActions, placementBindingOperations,
   placementResetPatch, placementVisibilityPatch, projectUIPlacements, scopedOverride } from './UIPlacementProjection';
 import type { NativePlacementActions, UIPlacementChoice, UIPlacementFormFactor, UIPlacementOption, UIPlacementRegion, UIPlacementRow } from './UIPlacementProjection';
 import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
@@ -50,7 +50,8 @@ export interface ConversationHeaderLayout {
   limit: number;
 }
 
-export function conversationHeaderLayout(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor): ConversationHeaderLayout {
+export function conversationHeaderLayout(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor,
+  persona: boolean = false): ConversationHeaderLayout {
   const actions = headerActions(formFactor);
   const projection = read ? projectUIPlacements(read.layout, read.recommendation, headerRegion(actions), formFactor) : undefined;
   const visibility = new Map<ConversationHeaderAction, UIPlacementVisibility>();
@@ -65,6 +66,13 @@ export function conversationHeaderLayout(read: UIPlacementRead | undefined, form
   }
   if (visibility.get(NEW_CHAT_PLACEMENT) === 'pinned' && !pinned.includes(NEW_CHAT_PLACEMENT)) {
     pinned.unshift(NEW_CHAT_PLACEMENT);
+  }
+  // Keep the default Persona shortcut in the available title space. Agent sessions use More
+  // unless pinned, and an explicit visibility choice always takes precedence.
+  const share = 'core/conversation.share';
+  if (persona && visibility.get(share) === 'more' &&
+    (!read || !entryIn(resolveUIPlacementBuckets(headerRegion(actions), formFactor, [], read.layout.overrides), share)?.visibility)) {
+    pinned.push(share);
   }
   // These are the additional native title slots available alongside navigation and More.
   const capacity = formFactor === 'compact' ? 1 : 2;

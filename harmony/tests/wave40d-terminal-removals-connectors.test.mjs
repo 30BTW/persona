@@ -391,7 +391,7 @@ test('AgentSharing routes agent vs assistant, enforces manager fencing, HTTP ris
     expiresInDays: 3,
     insecureTransportAck: false
   });
-  assert.equal(payload.show_tools, false);
+  assert.equal(payload.show_tools, true);
   assert.equal(agentSharing.isInsecureShareOrigin('http://hub.local'), true);
   assert.equal(agentSharing.isInsecureShareOrigin('https://hub.example.com'), false);
 

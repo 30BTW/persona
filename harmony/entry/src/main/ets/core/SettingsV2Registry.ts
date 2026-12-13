@@ -351,6 +351,8 @@ const ENTRIES: SettingsV2EntryMeta[] = [
   // System > Hub
   { id: 'phone_hubs', category: 'hub', titleKey: 'phone_hubs', assistantScoped: false, requiresPairedHub: true,
     searchTerms: ['hub connection', 'saved hubs', 'hub', '连接', '接続'] },
+  { id: 'sharing_links', category: 'hub', titleKey: 'sharing_links', assistantScoped: false, requiresPairedHub: true,
+    searchTerms: ['share', 'sharing address', 'share links', '分享链接', '分享地址', '共有リンク', '共有アドレス'] },
   { id: 'hub_update', category: 'hub', titleKey: 'admin_hub_update', assistantScoped: false, requiresPairedHub: true,
     searchTerms: ['hub update', 'update hub', 'hub 更新', 'アップデート'] },
   { id: 'ssh', category: 'hub', titleKey: 'ssh_settings', assistantScoped: false, requiresPairedHub: true,

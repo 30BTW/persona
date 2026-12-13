@@ -190,6 +190,7 @@ function entryIcon(id: string): Resource {
     case 'push_intercepts': return Symbols.muted;
     case 'urgent_calls': return $r('sys.symbol.waveform_circle');
     case 'integrations': return Symbols.apps;
+    case 'sharing_links':
     case 'phone_hubs':
     case 'ssh':
       return $r('sys.symbol.link');

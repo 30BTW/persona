@@ -38,6 +38,7 @@ import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
 import { phoneAppearancePage, phoneSettingsLink, pushPhoneSetting } from '../core/PhoneSettingsNavigation';
 import type { AssistantLaunchComputer } from '../core/MultiComputerLaunch';
 import { SettingsDirectory, PhoneSettingsOptions } from '../components/SettingsDirectory';
+import { SharingAddressSettings } from '../components/SharingAddress';
 import { SettingsV2Home, SettingsV2View } from '../components/SettingsV2View';
 import { isSettingsV2CategoryPage, parseSettingsV2CategoryPage } from '../core/SettingsV2Registry';
 import { settingsV2StateStore, SettingsV2StateStore } from '../models/SettingsV2State';
@@ -4463,7 +4464,7 @@ struct Index {
     return { onDisappear: () => this.closeChatActions(revision) };
   }
   @Computed get chatHeaderLayout(): ConversationHeaderLayout {
-    return conversationHeaderLayout(this.detailModel.publicPlacementRead, this.placementFormFactor());
+    return conversationHeaderLayout(this.detailModel.publicPlacementRead, this.placementFormFactor(), this.detailModel.selected.kind === 'conversation');
   }
   private startActionInTitle(): boolean {
     if (this.model.section === 0) return this.newChatInTitle();
@@ -5034,6 +5035,8 @@ struct Index {
             }
           }
         }).layoutWeight(1)
+      } else if (this.phoneSettingsPage === 'sharing_links') {
+        SharingAddressSettings({ model: this.model, active: this.phoneSettingsShown }).layoutWeight(1)
       } else if (['phone_hubs','phone_pairing','about','storage','phone_live_screen','phone_health_reports'].includes(this.phoneSettingsPage)) {
         PhoneSettingsDevicePages({model:this.model,elevated:true,page:this.phoneSettingsPage,
           onOpen:(key:string)=>this.openFromPhoneSettings(key),onPair:()=>this.pairFromSettings()}).layoutWeight(1)
@@ -6760,6 +6763,8 @@ struct Index {
         PhoneAlarmsSettings({active:this.activeChild===this.childKey(name,param)})
       } else if (name==='settings' && this.settingsKind(param)==='phone_xiaoyi') {
         XiaoYiSettingsPage({model:this.settingsModel(param)})
+      } else if (name === 'settings' && this.settingsKind(param) === 'sharing_links') {
+        SharingAddressSettings({ model: this.settingsModel(param), active: this.activeChild === this.childKey(name, param) })
       } else if (name==='settings' && ['phone_hubs','phone_pairing','about','storage','phone_live_screen','phone_health_reports'].includes(this.settingsKind(param))) {
         PhoneSettingsDevicePages({model:this.settingsModel(param),page:this.settingsKind(param),onOpen:(key:string)=>this.openSettings(key),onPair:()=>this.pairFromSettings()})
       } else if (name === 'settings' && ['phone_agent_options','phone_language_options'].includes(this.settingsKind(param))) {
@@ -7387,7 +7392,7 @@ struct Index {
       look: this.look,
       homeTerminalOpen: this.homeTerminalSheetOpen,
       homeTerminalMachineId: this.homeTerminalMachineId,
-      agentShareOpen: this.agentSharingSheetOpen,
+      agentShareOwner: this.detailModel, agentShareOpen: this.agentSharingSheetOpen,
       agentShareRow: this.agentSharingRow,
       webPublishOpen: this.webPublishSheetOpen,
       speechSetupOpen: this.speechSetupSheetOpen,

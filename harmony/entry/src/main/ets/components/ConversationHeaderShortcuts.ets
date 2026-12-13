@@ -25,7 +25,8 @@ export function overflowConversationActions(actions: ChatActionEntry[], layout: 
     const binding = conversationHeaderBinding(item.identity || '');
     if (!binding) return true;
     const visibility = layout.visibility.get(binding.id);
-    if (binding.id === NEW_CHAT_PLACEMENT) return visibility === 'more';
+    if (binding.id === NEW_CHAT_PLACEMENT || binding.id === 'core/conversation.share') return visibility === 'more' ||
+      (binding.id !== NEW_CHAT_PLACEMENT && visibility === 'pinned' && !pinned.some((entry: ChatActionEntry) => entry.identity === item.identity));
     return visibility !== undefined && visibility !== 'hidden' &&
       !pinned.some((action: ChatActionEntry) => action.identity === item.identity);
   });

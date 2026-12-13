@@ -8,6 +8,8 @@ import type {
   PublicShareExecution,
   PublicShareMessage,
   ShareCatalog,
+  SharingSite,
+  ShareRequirement,
   ShareDetailResponse,
   ShareGuidance,
   ShareLifetimeDays,
@@ -21,6 +23,12 @@ import type {
 } from '../core/AgentSharing';
 import {
   appendShareCatalogPage,
+  readShareOpening,
+  shareSnapshotProblem,
+  shareRequirement,
+  shareExpiry,
+  sharingSiteHeaders,
+  copyableShareUrl,
   buildOwnershipClaimConfirmPayload,
   withSharePublicUrl,
   buildShareCreatePayload,
@@ -31,7 +39,6 @@ import {
   compactShareSnippet,
   compactSummaryRecentMessages,
   effectiveShareOpenAt,
-  effectiveShareTransportWarning,
   formatShareTimeRange,
   isListPreservingShareError,
   isMissingShareEndpointError,
@@ -53,7 +60,6 @@ import {
   parseShareMessagePage,
   parseShareMetadata,
   parseSharePreview,
-  redactedCreateSummary,
   requiresShareTransportAck,
   resolveShareGuidance,
   resolveSharingManager,
@@ -64,7 +70,6 @@ import {
   shareCatalogPath,
   shareDetailPath,
   shareIssueLinkPath,
-  shareListPath,
   shareMessagesPath,
   sharePreviewPath
 } from '../core/AgentSharing';
@@ -80,7 +85,7 @@ import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { MarkdownText } from './MarkdownText';
-import { PersonaEmptyState } from './PersonaEmptyState';
+import { SharingAddress } from './SharingAddress';
 
 const SHARE_OPEN_AT_PREFS_KEY: string = 'open_at';
 
@@ -97,7 +102,7 @@ export struct AgentSharingSheet {
   @Event onClose: () => void = (): void => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
-  @Local private phase: 'loading' | 'list' | 'form' | 'created' | 'claim' | 'edit' = 'loading';
+  @Local private phase: 'loading' | 'list' | 'form' | 'edit' = 'loading';
   @Local private busy: boolean = false;
   @Local private previewBusy: boolean = false;
   @Local private previewLoadingMore: boolean = false;
@@ -119,9 +124,14 @@ export struct AgentSharingSheet {
   @Local private openAt: ShareOpenAt = 'start';
   @Local private defaultOpenAt: ShareOpenAt = 'start';
   @Local private lifetimeDays: ShareLifetimeDays = 3;
-  @Local private httpRiskAck: boolean = false;
-  @Local private createdUrl: string = '';
-  @Local private createdShare: ShareMetadata | undefined = undefined;
+  @Local private site: SharingSite | undefined = undefined;
+  @Local private missing: ShareRequirement[] = [];
+  @Local private siteSaving: boolean = false;
+  @Local private linkSettings: boolean = false;
+  @Local private showOld: boolean = false;
+  @Local private createdId: string = '';
+  @Local private editDays: number = 0;
+  @Local private editExpiry: string = '';
   @Local private editingShare: ShareMetadata | undefined = undefined;
   @Local private editingDetail: ShareDetailResponse | undefined = undefined;
   @Local private editingAgentLabel: string = '';
@@ -129,10 +139,10 @@ export struct AgentSharingSheet {
   @Local private editingNextCursor: string | null = null;
   @Local private editingRemovedIds: string[] = [];
   @Local private editingReplacingSelection: boolean = false;
-  @Local private claimFeedbackKind: '' | 'not_primary_hub' | 'conflict' | 'failed' = '';
   private openAtPrefs: preferences.Preferences | undefined = undefined;
   private readonly previewScroller: Scroller = new Scroller();
   private mounted: boolean = false;
+  private sameDestination: () => boolean = (): boolean => false;
   private reqSeq: number = 0;
   private previewSeq: number = 0;
 
@@ -171,21 +181,24 @@ export struct AgentSharingSheet {
   }
 
   aboutToAppear(): void {
+    this.sameDestination = this.captureDestination();
     this.mounted = true;
     void this.initAndLoad();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.sameDestination = (): boolean => false;
     this.reqSeq++;
     this.previewSheetOpen = false;
-    this.createdUrl = '';
+    this.shares = [];
+    this.createdId = '';
   }
 
   private async initAndLoad(): Promise<void> {
+    const ticket = this.reqSeq;
     await this.loadStoredOpenAt();
-    if (!this.mounted) return;
-    await this.loadInitial();
+    if (this.mounted && ticket === this.reqSeq) await this.loadInitial();
   }
 
   private async loadStoredOpenAt(): Promise<void> {
@@ -222,82 +235,90 @@ export struct AgentSharingSheet {
     }
   }
 
-  private shareReadGuard(): () => boolean {
+  // A newly selected owner can have a conversation with the very same key.
+  // Bind displayed links and subsequent actions to the original destination.
+  private captureDestination(): () => boolean {
     const owner = this.model;
-    const seq = this.reqSeq;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
     const kind = this.targetKind();
     const machine = this.machineId();
     const session = this.sessionId();
     const manager = this.resolvedManager();
-    return (): boolean => this.mounted && this.reqSeq === seq && this.model === owner &&
-      owner.owns(gen, scope) && this.targetKind() === kind && this.machineId() === machine &&
-      this.sessionId() === session && this.resolvedManager() === manager;
+    return (): boolean => this.model === owner && owner.owns(gen, scope) && this.targetKind() === kind &&
+      this.machineId() === machine && this.sessionId() === session && this.resolvedManager() === manager;
+  }
+
+  private shareReadGuard(): () => boolean {
+    const seq = this.reqSeq;
+    return (): boolean => this.reqSeq === seq && this.inScope();
+  }
+
+  private inScope(): boolean {
+    const row = this.sessionRow, owner = this.model;
+    return this.mounted && this.sameDestination() && owner.connected && !owner.demo && owner.viewerRole === 'full' && !!this.resolvedManager() &&
+      (!row.group || row.group === owner.profile.id) && (!owner.selected || owner.selected.key() === row.key());
   }
 
   private async loadInitial(): Promise<void> {
-    const owner = this.model;
     this.reqSeq++;
-    const mgr = this.resolvedManager();
-    if (!mgr || !owner.connected || owner.demo) {
+    this.busy = false;
+    this.siteSaving = false;
+    this.issuingLinkShareId = '';
+    this.previewBusy = false;
+    this.previewSheetOpen = false;
+    this.preview = undefined;
+    this.catalog = undefined;
+    this.site = undefined;
+    this.missing = [];
+    this.shares = [];
+    this.createdId = '';
+    this.editingShare = undefined;
+    this.editingDetail = undefined;
+    this.showOld = false;
+    this.errorCode = '';
+    this.freshPreviewRequired = false;
+    if (!this.inScope() || !this.machineId() || !this.sessionId()) {
       this.phase = 'list';
-      this.errorCode = owner.demo ? 'source_unsupported' : (!mgr ? 'manager_unsupported' : 'unavailable');
+      this.missing = [{ code: !this.model.connected ? 'offline' : this.model.viewerRole !== 'full' ? 'device' : 'unsupported' }];
       return;
     }
     const fresh = this.shareReadGuard();
     this.phase = 'loading';
-    this.errorCode = '';
-    this.freshPreviewRequired = false;
-    this.claimFeedbackKind = '';
-    try {
-      const catRaw = await owner.repo().call(
-        shareCatalogPath(this.targetKind(), this.machineId(), this.sessionId()),
-        'GET',
-        {},
-        '',
-        undefined,
-        false,
-        undefined,
-        false,
-        undefined,
-        this.shareHeaders()
-      );
-      if (!fresh()) return;
-      this.catalog = parseShareCatalog(catRaw);
-      try {
-        const listRaw = await owner.repo().call(
-          shareListPath(this.targetKind(), this.machineId(), this.sessionId()),
-          'GET',
-          {},
-          '',
-          undefined,
-          false,
-          undefined,
-          false,
-          undefined,
-          this.shareHeaders()
-        );
-        if (!fresh()) return;
-        this.shares = parseShareListResponse(listRaw);
-      } catch (_) {
-        if (!fresh()) return;
-        this.shares = [];
-      }
-      if (!this.catalog.can_share && this.catalog.can_claim && !this.isAssistantMode()) {
-        this.phase = 'claim';
-      } else if (this.shares.length > 0) {
-        this.phase = 'list';
-      } else if (this.catalog.can_share) {
-        this.resetFormForCreate();
-      } else {
-        this.phase = 'list';
-      }
-    } catch (err) {
-      if (!fresh()) return;
-      this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
+    const repo = this.model.repo(), headers = this.shareHeaders();
+    const result = await readShareOpening(this.targetKind(), this.machineId(), this.sessionId(),
+      (path: string, site: boolean): Promise<Record<string, Object>> => repo.call(path, 'GET', {}, '', fresh,
+        false, undefined, false, undefined, site ? sharingSiteHeaders() : headers));
+    if (!fresh()) return;
+    this.catalog = result.catalog;
+    this.shares = result.shares;
+    this.site = result.site;
+    this.missing = result.missing;
+    if (!this.missing.length && this.catalog?.can_share && !this.activeLinks().length) {
+      this.resetFormForCreate();
+    } else {
       this.phase = 'list';
     }
+  }
+
+  private activeLinks(): ShareMetadata[] {
+    return this.shares.filter((item: ShareMetadata) => item.status === 'active');
+  }
+
+  private oldLinks(): ShareMetadata[] {
+    return this.shares.filter((item: ShareMetadata) => item.status !== 'active');
+  }
+
+  private recordBlock(code: string): void {
+    const reason = shareRequirement(code);
+    if (!reason) return;
+    if (!this.missing.some((item: ShareRequirement) => item.code === reason)) {
+      const item: ShareRequirement = { code: reason };
+      this.missing = this.missing.concat([item]);
+    }
+    this.errorCode = '';
+    this.previewSheetOpen = false;
+    this.phase = 'list';
   }
 
   private resetFormForCreate(): void {
@@ -313,7 +334,9 @@ export struct AgentSharingSheet {
     this.showTools = false;
     this.lifetimeDays = 3;
     this.openAt = this.defaultOpenAt;
-    this.httpRiskAck = false;
+    this.linkSettings = false;
+    this.editDays = 0;
+    this.editExpiry = '';
     this.editingShare = undefined;
     this.editingDetail = undefined;
     this.editingAgentLabel = '';
@@ -325,39 +348,24 @@ export struct AgentSharingSheet {
   }
 
   private async confirmOwnershipClaim(): Promise<void> {
-    if (this.busy || this.isAssistantMode()) return;
+    if (this.busy || this.siteSaving || !this.inScope() || this.isAssistantMode() ||
+      !this.catalog?.can_claim || this.catalog.reason !== 'ownership_unbound') return;
+    const current = this.shareReadGuard();
     this.busy = true;
     this.errorCode = '';
-    this.claimFeedbackKind = '';
     try {
-      await this.model.repo().call(
-        ownershipClaimPath(this.machineId(), this.sessionId()),
-        'POST',
-        buildOwnershipClaimConfirmPayload(),
-        util.generateRandomUUID(),
-        undefined,
-        false,
-        undefined,
-        false,
-        undefined,
-        this.shareHeaders()
-      );
+      await this.model.repo().call(ownershipClaimPath(this.machineId(), this.sessionId()), 'POST',
+        buildOwnershipClaimConfirmPayload(), util.generateRandomUUID(), current, false, undefined, false, undefined, this.shareHeaders());
+      if (!current()) return;
       Haptics.success();
-      toastCenter.success(tr('share_claim_confirmed_toast'));
+      toastCenter.success(tr('sharing_claim_done'));
       await this.loadInitial();
     } catch (err) {
+      if (!current()) return;
+      this.errorCode = mapShareHttpCode(err as Object, false);
       Haptics.error();
-      const code = mapShareHttpCode(err as Object, false);
-      if (code === 'not_primary_hub' || code === 'hub_not_primary') {
-        this.claimFeedbackKind = 'not_primary_hub';
-      } else if (code === 'ownership_conflict' || code === 'revision_conflict') {
-        this.claimFeedbackKind = 'conflict';
-      } else {
-        this.errorCode = code;
-        this.claimFeedbackKind = 'failed';
-      }
     } finally {
-      this.busy = false;
+      if (current()) this.busy = false;
     }
   }
 
@@ -378,13 +386,14 @@ export struct AgentSharingSheet {
       replacingSelection: this.editingReplacingSelection,
       includeFuture: this.includeFuture,
       showTools: this.showTools,
-      targetKind: this.targetKind()
+      targetKind: this.targetKind(),
+      expiresAt: this.editExpiry || undefined
     });
   }
 
   private needsHttpRiskAck(): boolean {
     return requiresShareTransportAck({
-      catalogRequiresAck: !!this.catalog?.requires_insecure_transport_ack,
+      catalogRequiresAck: !!this.site?.http || !!this.catalog?.requires_insecure_transport_ack,
       detailRequiresAck: !!this.editingDetail?.requires_insecure_transport_ack,
       previewRequiresAck: !!this.preview?.requires_insecure_transport_ack,
       isCreate: this.phase !== 'edit',
@@ -392,21 +401,40 @@ export struct AgentSharingSheet {
     });
   }
 
-  private transportWarningText(): string {
-    return effectiveShareTransportWarning({
-      previewWarning: this.preview?.transport_warning,
-      detailWarning: this.editingDetail?.transport_warning,
-      catalogWarning: this.catalog?.transport_warning
-    }) || tr('share_transport_http_warning');
+  private selectExpiry(days: number): void {
+    if (!this.editingShare || this.busy) return;
+    const next = shareExpiry(this.editingShare.created_at, days);
+    if (days && !next) return;
+    this.editExpiry = next;
+    this.editDays = days;
+    this.invalidateSanitizedPreview();
+  }
+
+  private blocker(): string {
+    if (this.busy) return '';
+    const selecting = this.phase === 'form' || this.editingReplacingSelection;
+    if (selecting && this.catalog && shareSnapshotProblem(this.catalog)) return 'share_stale_refresh_notice';
+    if (selecting && !this.hasValidSelection()) {
+      return this.selectionMode === 'from' ? 'sharing_pick_start' : 'sharing_pick_messages';
+    }
+    if (this.freshPreviewRequired && !this.preview) return 'sharing_preview_required';
+    if (this.phase === 'edit') {
+      if (this.isEditingWidening() && (!this.editingDetail?.can_widen || this.editingRemovedIds.length > 0 ||
+        this.missing.length > 0)) return 'sharing_cannot_expand';
+      if (!this.hasPendingEditChanges()) return 'sharing_unchanged';
+    }
+    return '';
   }
 
   private hasValidSelection(): boolean {
-    if (this.selectionMode === 'individual') return this.pickedMessageIds.length > 0;
+    if (this.selectionMode === 'individual') return this.pickedMessageIds.length > 0 && this.pickedMessageIds.length <= 1000;
     if (this.selectionMode === 'from') return !!this.fromMessageId;
     return true;
   }
 
   private canCreateNow(): boolean {
+    if (!this.inScope() || this.missing.length || !this.catalog || shareSnapshotProblem(this.catalog) ||
+      this.phase !== 'form' || this.previewBusy || this.siteSaving) return false;
     return canSubmitShareCreate({
       busy: this.busy,
       canShare: !!this.catalog?.can_share,
@@ -414,7 +442,7 @@ export struct AgentSharingSheet {
       freshPreviewRequired: this.freshPreviewRequired,
       hasValidSelection: this.hasValidSelection(),
       needsHttpAck: this.needsHttpRiskAck(),
-      httpRiskAck: this.httpRiskAck
+      httpRiskAck: this.needsHttpRiskAck()
     });
   }
 
@@ -422,7 +450,8 @@ export struct AgentSharingSheet {
     const target = this.editingShare;
     if (!target) return false;
     if (this.includeFuture !== target.include_future) return true;
-    if (!this.isAssistantMode() && this.showTools !== target.show_tools) return true;
+    if (this.showTools !== target.show_tools || this.editExpiry) return true;
+    if (this.includeFuture && target.publication_status === 'paused') return true;
     if (this.openAt !== effectiveShareOpenAt(target)) return true;
     if (this.editingRemovedIds.length > 0) return true;
     if (this.editingReplacingSelection && this.hasValidSelection()) return true;
@@ -430,21 +459,22 @@ export struct AgentSharingSheet {
   }
 
   private canSaveEditedNow(): boolean {
-    if (this.busy || !this.editingShare) return false;
+    if (this.busy || this.previewBusy || !this.inScope() || !this.editingShare || this.editingShare.status !== 'active') return false;
+    if (this.editExpiry && Date.parse(this.editExpiry) <= Date.now()) return false;
     if (!this.hasPendingEditChanges()) return false;
     if (this.freshPreviewRequired && !this.preview) return false;
     if (this.preview && !this.preview.can_create) return false;
     if (this.isEditingWidening()) {
-      if (this.editingDetail && !this.editingDetail.can_widen) return false;
+      if (!this.editingDetail?.can_widen || this.missing.length > 0) return false;
+      if (this.editingReplacingSelection && (!this.catalog?.can_share || shareSnapshotProblem(this.catalog))) return false;
       if (this.editingRemovedIds.length > 0) return false;
       if (this.editingReplacingSelection && !this.hasValidSelection()) return false;
     }
-    if (this.needsHttpRiskAck() && !this.httpRiskAck) return false;
     return true;
   }
 
   private canRequestPreview(): boolean {
-    if (this.busy || this.previewBusy || !this.catalog) return false;
+    if (this.busy || this.previewBusy || !this.catalog || !this.inScope()) return false;
     if (this.phase === 'edit') {
       if (!this.editingShare || this.editingRemovedIds.length > 0) return false;
       if (this.editingReplacingSelection && !this.hasValidSelection()) return false;
@@ -482,7 +512,7 @@ export struct AgentSharingSheet {
         showTools: this.showTools,
         targetKind: this.targetKind(),
         expiresInDays: isEdit ? undefined : this.lifetimeDays,
-        expiresAt: target?.expires_at
+        expiresAt: this.editExpiry || target?.expires_at
       });
       const raw = await this.model.repo().call(
         sharePreviewPath(this.targetKind(), this.machineId(), this.sessionId(), '', '', SHARE_PAGE_LIMIT, 'desc'),
@@ -506,7 +536,7 @@ export struct AgentSharingSheet {
       if (!fresh()) return;
       this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
     } finally {
-      this.previewBusy = false;
+      if (current()) this.previewBusy = false;
     }
   }
 
@@ -582,6 +612,7 @@ export struct AgentSharingSheet {
 
   private async createShareLink(): Promise<void> {
     if (!this.catalog || !this.canCreateNow()) return;
+    const current = this.shareReadGuard();
     this.busy = true;
     this.errorCode = '';
     try {
@@ -597,7 +628,7 @@ export struct AgentSharingSheet {
         openAt: this.openAt,
         targetKind: this.targetKind(),
         expiresInDays: this.lifetimeDays,
-        insecureTransportAck: this.needsHttpRiskAck() ? this.httpRiskAck : false,
+        insecureTransportAck: this.needsHttpRiskAck(),
         previewId: this.preview?.preview_id,
         policyVersion: this.preview?.policy_version
       });
@@ -607,45 +638,47 @@ export struct AgentSharingSheet {
         'POST',
         payload,
         util.generateRandomUUID(),
-        undefined,
+        current,
         false,
         undefined,
         false,
         undefined,
         this.shareHeaders()
       );
+      if (!current()) return;
       const parsed = parseShareMetadata(Wire.object(res, 'share'));
-      const url = Wire.text(res, 'public_url', Wire.text(res, 'url', parsed.public_url || ''));
+      const url = copyableShareUrl(Wire.text(res, 'public_url', Wire.text(res, 'url', parsed.public_url || '')), parsed.status);
       const share: ShareMetadata = withSharePublicUrl(parsed, url);
-      const redactedLog = redactedCreateSummary(share.share_id, url);
-      if (!url && redactedLog) {
+      if (!url || !share.share_id) {
         this.errorCode = 'invalid_response';
         return;
       }
-      this.createdShare = share;
-      this.createdUrl = url;
+      this.createdId = share.share_id;
       this.freshPreviewRequired = false;
       this.previewSheetOpen = false;
       this.shares = [share].concat(this.shares.filter((item: ShareMetadata) => item.share_id !== share.share_id));
-      this.phase = 'created';
+      this.phase = 'list';
+      this.copyUrlText(url);
       Haptics.success();
     } catch (err) {
+      if (!current()) return;
       Haptics.error();
       const errObj = err as Object;
       const code = mapShareHttpCode(errObj, this.isAssistantMode());
       this.errorCode = code;
+      this.recordBlock(code);
       if (isPreCommitShareRefusal(errObj, this.isAssistantMode())) {
         this.freshPreviewRequired = true;
         this.preview = undefined;
-        this.httpRiskAck = false;
         this.previewSheetOpen = false;
       }
     } finally {
-      this.busy = false;
+      if (current()) this.busy = false;
     }
   }
 
   private async openEditShare(item: ShareMetadata): Promise<void> {
+    if (this.busy || this.siteSaving || !this.inScope() || item.status !== 'active') return;
     this.editingShare = item;
     this.editingDetail = undefined;
     this.editingAgentLabel = '';
@@ -659,7 +692,9 @@ export struct AgentSharingSheet {
     this.includeFuture = item.include_future;
     this.showTools = item.show_tools;
     this.openAt = effectiveShareOpenAt(item);
-    this.httpRiskAck = false;
+    this.linkSettings = false;
+    this.editDays = 0;
+    this.editExpiry = '';
     this.freshPreviewRequired = false;
     this.preview = undefined;
     this.errorCode = '';
@@ -763,6 +798,7 @@ export struct AgentSharingSheet {
   private async saveEditedShare(): Promise<void> {
     const share = this.editingShare;
     if (!share || !this.canSaveEditedNow()) return;
+    const current = this.shareReadGuard();
     this.busy = true;
     this.errorCode = '';
     try {
@@ -779,7 +815,8 @@ export struct AgentSharingSheet {
         snapshotId: replacing ? this.catalog!.snapshot_id : undefined,
         snapshotVersion: replacing ? this.catalog!.snapshot_version : undefined,
         selection: replacing ? this.currentSelection() : undefined,
-        insecureTransportAck: this.needsHttpRiskAck() && this.httpRiskAck,
+        expiresAt: this.editExpiry || undefined,
+        insecureTransportAck: this.needsHttpRiskAck(),
         previewId: this.preview?.preview_id,
         policyVersion: this.preview?.policy_version
       });
@@ -788,14 +825,16 @@ export struct AgentSharingSheet {
         'PATCH',
         body,
         util.generateRandomUUID(),
-        undefined,
+        current,
         false,
         undefined,
         false,
         undefined,
         this.shareHeaders()
       );
+      if (!current()) return;
       const parsed = parseShareMetadata(Wire.object(res, 'share'));
+      if (parsed.share_id !== share.share_id) { this.errorCode = 'invalid_response'; return; }
       const updated: ShareMetadata = withSharePublicUrl(parsed, share.public_url);
       this.shares = this.shares.map((item: ShareMetadata) => item.share_id === updated.share_id ? updated : item);
       this.editingShare = undefined;
@@ -806,22 +845,23 @@ export struct AgentSharingSheet {
       Haptics.success();
       toastCenter.success(tr('share_saved_toast'));
     } catch (err) {
+      if (!current()) return;
       Haptics.error();
       const errObj = err as Object;
       this.errorCode = mapShareHttpCode(errObj, this.isAssistantMode());
       if (isPreCommitShareRefusal(errObj, this.isAssistantMode())) {
         this.freshPreviewRequired = true;
         this.preview = undefined;
-        this.httpRiskAck = false;
         this.previewSheetOpen = false;
       }
     } finally {
-      this.busy = false;
+      if (current()) this.busy = false;
     }
   }
 
   private async issueCopyableLink(share: ShareMetadata): Promise<void> {
-    if (this.issuingLinkShareId || share.status !== 'active') return;
+    if (this.busy || this.issuingLinkShareId || !this.inScope() || share.status !== 'active') return;
+    const current = this.shareReadGuard();
     this.issuingLinkShareId = share.share_id;
     this.errorCode = '';
     try {
@@ -830,14 +870,19 @@ export struct AgentSharingSheet {
         'POST',
         {},
         util.generateRandomUUID(),
-        undefined,
+        current,
         false,
         undefined,
         false,
         undefined,
         this.shareHeaders()
       );
+      if (!current()) return;
       const issued = parseShareIssueLinkResponse(raw);
+      if (issued.share.share_id !== share.share_id || !copyableShareUrl(issued.public_url, issued.share.status)) {
+        this.errorCode = 'invalid_response';
+        return;
+      }
       this.shares = mergeExistingShareLink(this.shares, share.share_id, issued);
       if (this.editingShare && this.editingShare.share_id === share.share_id) {
         const nextEditing = this.shares.find((item: ShareMetadata) => item.share_id === share.share_id);
@@ -846,6 +891,7 @@ export struct AgentSharingSheet {
       this.copyableReadyShareId = share.share_id;
       Haptics.success();
     } catch (err) {
+      if (!current()) return;
       if (isMissingShareEndpointError(err as Object)) {
         // Older Hub without `POST .../{id}/link` degrades quietly without an error banner.
         this.linkRecoveryUnsupported = true;
@@ -854,25 +900,27 @@ export struct AgentSharingSheet {
         this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
       }
     } finally {
-      this.issuingLinkShareId = '';
+      if (current()) this.issuingLinkShareId = '';
     }
   }
 
   private confirmRevokeShare(share: ShareMetadata): void {
+    const current = this.shareReadGuard();
     this.getUIContext().showAlertDialog({
-      title: tr('share_revoke_confirm_title'),
-      message: tr('share_revoke_confirm_body'),
+      title: tr('sharing_stop_title'),
+      message: tr('sharing_stop_body'),
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: {
-        value: tr('share_revoke_action'),
+        value: tr('sharing_stop'),
         fontColor: Colors.danger,
-        action: () => { void this.revokeShare(share); }
+        action: () => { if (current()) void this.revokeShare(share); }
       }
     });
   }
 
   private async revokeShare(share: ShareMetadata): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.issuingLinkShareId || share.status !== 'active' || !this.inScope()) return;
+    const current = this.shareReadGuard();
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -880,40 +928,45 @@ export struct AgentSharingSheet {
         'DELETE',
         Wire.payload(['expected_revision'], [share.revision]),
         util.generateRandomUUID(),
-        undefined,
+        current,
         false,
         undefined,
         false,
         undefined,
         this.shareHeaders()
       );
+      if (!current()) return;
       Haptics.success();
-      toastCenter.success(tr('share_revoked_toast'));
+      toastCenter.success(tr('sharing_stopped'));
       await this.loadInitial();
     } catch (err) {
+      if (!current()) return;
       Haptics.error();
       this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
     } finally {
-      this.busy = false;
+      if (current()) this.busy = false;
     }
   }
 
   private copyUrlText(url: string): void {
-    const clean = (url || '').trim();
-    if (!clean) return;
+    const clean = copyableShareUrl(url, 'active');
+    if (!clean || !this.inScope()) return;
+    const current = this.shareReadGuard();
     try {
       pasteboard.getSystemPasteboard().setData(
         pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, clean)
       ).then(() => {
+        if (!current()) return;
         Haptics.success();
         toastCenter.success(tr('share_link_copied'));
-      }).catch(() => {});
-    } catch (_) {}
+      }).catch(() => { if (current()) toastCenter.error(tr('sharing_copy_failed')); });
+    } catch (_) { toastCenter.error(tr('sharing_copy_failed')); }
   }
 
   private async shareUrlViaSystem(url: string): Promise<void> {
-    const clean = (url || '').trim();
-    if (!clean) return;
+    const clean = copyableShareUrl(url, 'active');
+    if (!clean || !this.inScope()) return;
+    const current = this.shareReadGuard();
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!context) {
       this.copyUrlText(clean);
@@ -925,9 +978,9 @@ export struct AgentSharingSheet {
         content: clean
       };
       await new systemShare.ShareController(new systemShare.SharedData(record)).show(context, {});
-      Haptics.success();
+      if (current()) Haptics.success();
     } catch (_) {
-      this.copyUrlText(clean);
+      if (current()) this.copyUrlText(clean);
     }
   }
 
@@ -996,9 +1049,6 @@ export struct AgentSharingSheet {
 
   private invalidateSanitizedPreview(): void {
     this.previewSeq++;
-    if (this.preview !== undefined) {
-      this.freshPreviewRequired = true;
-    }
     this.preview = undefined;
   }
 
@@ -1070,6 +1120,7 @@ export struct AgentSharingSheet {
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .fontColor(Colors.link)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .copyOption(CopyOptions.LocalDevice)
           .padding(Tokens.spaceM)
           .backgroundColor(Colors.control)
@@ -1084,7 +1135,7 @@ export struct AgentSharingSheet {
             .fontColor(Colors.positive)
             .width('100%')
         }
-        Row({ space: Tokens.spaceS }) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
           Button(tr('share_copy_link'), { type: ButtonType.Capsule })
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
@@ -1105,7 +1156,17 @@ export struct AgentSharingSheet {
             .fontColor(Colors.ink)
             .onClick(() => { void this.shareUrlViaSystem(url); })
             .id('agent_share.share.' + shareId)
-        }
+          if (this.phase === 'list') {
+            Button(tr('sharing_stop')).constraintSize({ minHeight: Tokens.touch })
+              .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).fontColor(Colors.danger)
+              .backgroundColor(Colors.dangerWash).enabled(!this.busy && !this.siteSaving && !this.issuingLinkShareId)
+              .onClick(() => {
+                const link = this.shares.find((row: ShareMetadata) => row.share_id === shareId);
+                if (link) this.confirmRevokeShare(link);
+              }).id('agent_share.revoke.' + shareId)
+          }
+        }.width('100%')
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
@@ -1174,26 +1235,194 @@ export struct AgentSharingSheet {
     .alignItems(HorizontalAlign.Start)
   }
 
-  @Builder httpRiskBanner() {
-    if (this.needsHttpRiskAck()) {
+  @Monitor('model', 'model.profile', 'model.connected', 'model.viewerRole', 'model.selected',
+    'model.rosterDefaultId', 'model.machines', 'model.managers', 'sessionRow')
+  shareContextChanged(): void {
+    if (!this.mounted) return;
+    if (!this.inScope()) {
+      this.reqSeq++;
+      this.previewSheetOpen = false;
+      this.shares = [];
+      this.onClose();
+    }
+  }
+
+  @Builder prerequisites() {
+    Column({ space: Tokens.spaceM }) {
+      Text(tr('sharing_before'))
+        .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+        .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab)).fontColor(Colors.ink).fontWeight(FontWeight.Medium)
+      ForEach(this.missing, (step: ShareRequirement, index: number) => {
+        Column({ space: Tokens.spaceS }) {
+          Text(String(index + 1) + '. ' + tr('sharing_need_' + step.code))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).fontColor(Colors.ink)
+            .id('agent_share.need.' + step.code)
+          if (step.code === 'site' && this.site) {
+            SharingAddress({ model: this.model, initial: this.site, disabled: this.busy,
+              onSaving: (value: boolean) => { this.siteSaving = value; },
+              onSaved: () => { void this.loadInitial(); } })
+          }
+          if (step.code === 'claim' && !this.isAssistantMode() && this.catalog?.can_claim) {
+            Button(tr('sharing_mine')).constraintSize({ minHeight: Tokens.touch })
+              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+              .enabled(!this.busy && !this.siteSaving)
+              .onClick(() => { void this.confirmOwnershipClaim(); }).id('agent_share.claim.confirm')
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      }, (step: ShareRequirement, index: number) => step.code + String(index))
+      Button(tr('sharing_check_again')).constraintSize({ minHeight: Tokens.touch })
+        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+        .backgroundColor(Colors.control).fontColor(Colors.ink)
+        .enabled(!this.busy && !this.siteSaving).onClick(() => { void this.loadInitial(); })
+        .id('agent_share.check')
+    }
+    .width('100%').padding(Tokens.spaceL).alignItems(HorizontalAlign.Start)
+    .backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius).id('agent_share.requirements')
+  }
+
+  @Builder linkSettingsCard() {
+    Button({ type: ButtonType.Normal }) {
       Row({ space: Tokens.spaceS }) {
-        Toggle({ type: ToggleType.Checkbox, isOn: this.httpRiskAck })
-          .onChange((v: boolean) => { this.httpRiskAck = v; })
-          .id('agent_share.http_ack')
-        Text(this.transportWarningText())
+        Text(tr('sharing_options')).fontColor(Colors.ink)
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+        Text((this.editingShare && !this.editDays ? tr('sharing_keep') :
+          tr('share_days_' + String(this.editingShare ? this.editDays : this.lifetimeDays))) + ' · ' +
+          tr('share_open_at_' + this.openAt))
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).fontColor(Colors.secondary)
+          .layoutWeight(1).textAlign(TextAlign.End)
+        SymbolGlyph(Symbols.down).fontColor([Colors.secondary]).fontSize(String(Tokens.meta) + 'vp')
+          .rotate({ angle: this.linkSettings ? 180 : 0 })
+      }.width('100%')
+    }
+    .width('100%').backgroundColor(Color.Transparent).padding(0).constraintSize({ minHeight: Tokens.touch })
+    .accessibilityText(tr('sharing_options') + ' ' + tr(this.linkSettings ? 'collapse' : 'expand'))
+    .onClick(() => { this.linkSettings = !this.linkSettings; }).id('agent_share.options')
+    if (this.linkSettings) {
+      PersonaSectionLabel({ text: tr('share_lifetime_heading') })
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
+        if (this.editingShare) {
+          Button(tr('sharing_keep')).constraintSize({ minHeight: Tokens.touch })
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .backgroundColor(!this.editDays ? Colors.action : Colors.control)
+            .fontColor(!this.editDays ? Colors.onAction : Colors.ink)
+            .onClick(() => this.selectExpiry(0)).id('agent_share.days.keep')
+        }
+        ForEach([1, 3, 7, 30] as ShareLifetimeDays[], (days: ShareLifetimeDays) => {
+          Button(tr('share_days_' + String(days)))
+            .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .constraintSize({ minHeight: Tokens.touch }).flexGrow(1)
+            .backgroundColor((this.editingShare ? this.editDays : this.lifetimeDays) === days ? Colors.action : Colors.control)
+            .fontColor((this.editingShare ? this.editDays : this.lifetimeDays) === days ? Colors.onAction : Colors.ink)
+            .enabled(!this.editingShare || !!shareExpiry(this.editingShare.created_at, days))
+            .onClick(() => {
+              if (this.editingShare) this.selectExpiry(days);
+              else { this.lifetimeDays = days; this.invalidateSanitizedPreview(); }
+            }).id('agent_share.days.' + String(days))
+        }, (days: ShareLifetimeDays) => String(days))
+      }.width('100%')
+      this.openAtPicker()
+    }
+  }
+
+  @Builder shareChoices() {
+    Row({ space: Tokens.spaceS }) {
+      Text(tr('sharing_details')).fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontColor(Colors.ink).layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: this.showTools })
+        .accessibilityText(tr('sharing_details')).enabled(!this.busy)
+        .onChange((value: boolean) => { this.showTools = value; this.invalidateSanitizedPreview(); })
+        .id(this.editingShare ? 'agent_share.edit.show_tools' : 'agent_share.show_tools')
+    }.width('100%').constraintSize({ minHeight: Tokens.touch })
+    if (this.catalog?.can_include_future || this.editingShare?.include_future) {
+      Row({ space: Tokens.spaceS }) {
+        Text(tr('sharing_future')).fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.ink).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.includeFuture })
+          .accessibilityText(tr('sharing_future')).enabled(!this.busy)
+          .onChange((value: boolean) => { this.includeFuture = value; this.invalidateSanitizedPreview(); })
+          .id(this.editingShare ? 'agent_share.edit.include_future' : 'agent_share.include_future')
+      }.width('100%').constraintSize({ minHeight: Tokens.touch })
+    }
+    this.linkSettingsCard()
+  }
+
+  @Builder submitNote() {
+    if (this.needsHttpRiskAck()) {
+      Text(tr('sharing_http_notice'))
+        .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).fontColor(Colors.working)
+        .padding({ left: Tokens.page, right: Tokens.page }).width('100%')
+        .constraintSize({ minHeight: Tokens.touch }).id('agent_share.http_warning')
+    }
+    if (this.blocker()) {
+      Text(tr(this.blocker())).fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).fontColor(Colors.secondary)
+        .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+        .padding({ left: Tokens.page, right: Tokens.page }).width('100%').id('agent_share.blocker')
+    }
+  }
+
+  @Builder activeLink(item: ShareMetadata) {
+    Column({ space: Tokens.spaceS }) {
+      if (this.createdId === item.share_id) {
+        Text(tr('share_created_heading')).fontColor(Colors.positive).fontWeight(FontWeight.Medium)
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).id('agent_share.created')
+        Text(tr('share_created_recoverable_notice')).fontColor(Colors.secondary)
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
           .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
-          .fontColor(Colors.working)
-          .layoutWeight(1)
       }
-      .width('100%')
-      .constraintSize({ minHeight: Tokens.touch })
-      .padding(Tokens.spaceM)
-      .backgroundColor(Colors.workingWash)
-      .borderRadius(Tokens.radiusControl)
-      .id('agent_share.http_warning')
+      this.shareLinkControl(item.share_id, copyableShareUrl(item.public_url, item.status), item.status, true)
+      Row({ space: Tokens.spaceS }) {
+        Text(tr('share_item_messages').replace('{count}', String(item.selection.count)) +
+          (item.expires_at ? ' · ' + tr('sharing_until').replace('{date}', item.expires_at.slice(0, 10)) : ''))
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).fontColor(Colors.secondary).layoutWeight(1)
+        Button(tr('edit')).constraintSize({ minHeight: Tokens.touch })
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab)).fontColor(Colors.ink).backgroundColor(Colors.control)
+          .enabled(!this.busy && !this.siteSaving && !this.issuingLinkShareId)
+          .onClick(() => { void this.openEditShare(item); }).id('agent_share.edit.' + item.share_id)
+      }.width('100%')
+      if (!copyableShareUrl(item.public_url, item.status)) { this.stopButton(item) }
+    }
+    .width('100%').padding(Tokens.spaceL).alignItems(HorizontalAlign.Start)
+    .backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius).id('agent_share.link.' + item.share_id)
+  }
+
+  @Builder stopButton(item: ShareMetadata) {
+    Button(tr('sharing_stop')).constraintSize({ minHeight: Tokens.touch })
+      .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+      .backgroundColor(Colors.dangerWash).fontColor(Colors.danger)
+      .enabled(!this.busy && !this.siteSaving && !this.issuingLinkShareId)
+      .onClick(() => this.confirmRevokeShare(item)).id('agent_share.revoke.' + item.share_id)
+  }
+
+  @Builder stoppedLinks() {
+    if (this.oldLinks().length) {
+      Button(tr('sharing_older').replace('{count}', String(this.oldLinks().length)))
+        .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).backgroundColor(Colors.control)
+        .fontColor(Colors.secondary).constraintSize({ minHeight: Tokens.touch })
+        .onClick(() => { this.showOld = !this.showOld; }).id('agent_share.history')
+      if (this.showOld) {
+        ForEach(this.oldLinks(), (item: ShareMetadata) => {
+          Text(tr('share_status_' + item.status) + ' · ' +
+            tr('share_item_messages').replace('{count}', String(item.selection.count)) + ' · ' + item.expires_at.slice(0, 10))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).fontColor(Colors.secondary)
+            .id('agent_share.past.' + item.share_id)
+        }, (item: ShareMetadata) => item.share_id + ':' + String(item.revision) + ':' + item.status)
+      }
     }
   }
 
@@ -1242,14 +1471,16 @@ export struct AgentSharingSheet {
                 .maxFontScale(Tokens.typeMaxScale('badge'))
                 .fontColor(Colors.secondary)
               Column() {
-                MarkdownText({
-                  text: compactShareExcerpt(m.text),
-                  compact: true,
-                  fixedType: true,
-                  nativeTextSelection: false,
-                  outward: true,
-                  linksEnabled: false
-                })
+                if (m.role === 'user') {
+                  Text(m.text).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+                    .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).fontColor(Colors.ink)
+                } else {
+                  MarkdownText({ text: compactShareExcerpt(m.text), compact: true, fixedType: true,
+                    nativeTextSelection: false, outward: true, linksEnabled: false })
+                    .constraintSize({ maxHeight: Number.parseFloat(Tokens.typeLineHeightVp('secondary',
+                      this.env.fontScale, this.env.isCompactSlab)) * 3 }).clip(true)
+                }
               }
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
@@ -1295,10 +1526,10 @@ export struct AgentSharingSheet {
 
   @Builder selectionScopeCard() {
     Column({ space: Tokens.spaceS }) {
-      PersonaSectionLabel({ text: tr('share_selection_heading') })
+      PersonaSectionLabel({ text: tr('sharing_messages') })
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
         ForEach(['all', 'from', 'individual'] as ShareSelectionMode[], (mode: ShareSelectionMode) => {
-          Button(tr('share_mode_' + mode), { type: ButtonType.Capsule })
+          Button(tr('sharing_mode_' + mode), { type: ButtonType.Capsule })
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1402,7 +1633,12 @@ export struct AgentSharingSheet {
                       .fontColor(Colors.tertiary)
                   }
                 }.width('100%')
-                if (m.text) {
+                if (m.text && m.role === 'user') {
+                  Text(m.text).width('100%').fontColor(Colors.ink)
+                    .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                    .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                    .copyOption(CopyOptions.LocalDevice)
+                } else if (m.text) {
                   MarkdownText({
                     text: sanitizeShareMarkdown(m.text),
                     compact: false,
@@ -1472,81 +1708,6 @@ export struct AgentSharingSheet {
         Column({ space: Tokens.spaceM }) {
           if (this.phase === 'loading') {
             Row() { LoadingProgress().width(28).height(28) }.width('100%').justifyContent(FlexAlign.Center).padding(Tokens.spaceXl)
-          } else if (this.phase === 'created' && this.createdUrl) {
-            Column({ space: Tokens.spaceM }) {
-              PersonaSectionLabel({ text: tr('share_created_heading') })
-              Text(tr('share_created_recoverable_notice'))
-                .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('secondary'))
-                .maxFontScale(Tokens.typeMaxScale('secondary'))
-                .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
-                .fontColor(Colors.secondary)
-              this.shareLinkControl(this.createdShare?.share_id || 'created', this.createdUrl, 'active', false)
-              Button(tr('done'), { type: ButtonType.Capsule })
-                .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-                .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-                .constraintSize({ minHeight: Tokens.touch })
-                .width('100%')
-                .backgroundColor(Colors.control)
-                .fontColor(Colors.ink)
-                .onClick(() => { this.createdUrl = ''; this.errorCode = ''; this.phase = 'list'; })
-                .id('agent_share.created_done')
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding(Tokens.spaceL)
-            .backgroundColor(Colors.surface)
-            .borderRadius(PhoneStyle.cardRadius)
-          } else if (this.phase === 'claim' && !this.isAssistantMode()) {
-            Column({ space: Tokens.spaceM }) {
-              Column({ space: Tokens.spaceS }) {
-                Text(tr('share_claim_candidate_title'))
-                  .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('cardTitle'))
-                  .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Colors.ink)
-                Text(tr('share_claim_candidate_body'))
-                  .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('secondary'))
-                  .maxFontScale(Tokens.typeMaxScale('secondary'))
-                  .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
-                  .fontColor(Colors.secondary)
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Start)
-              .padding(Tokens.spaceL)
-              .backgroundColor(Colors.surface)
-              .borderRadius(PhoneStyle.cardRadius)
-              .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
-              if (this.claimFeedbackKind === 'not_primary_hub') {
-                Text(tr('share_claim_primary_hub_notice'))
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.working)
-              } else if (this.claimFeedbackKind === 'conflict') {
-                Text(tr('share_claim_conflict_notice'))
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.danger)
-              } else if (this.guidance().blocking && this.errorCode) {
-                this.guidanceCard(this.guidance())
-              }
-              Button(tr('share_claim_candidate_action'), { type: ButtonType.Capsule })
-                .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-                .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-                .constraintSize({ minHeight: Tokens.touch })
-                .width('100%')
-                .backgroundColor(Colors.action)
-                .fontColor(Colors.onAction)
-                .enabled(!this.busy)
-                .onClick(() => { void this.confirmOwnershipClaim(); })
-                .id('agent_share.claim.confirm')
-            }
           } else if (this.phase === 'form' && this.catalog) {
             if (this.isStaleSnapshotError()) {
               Column({ space: Tokens.spaceS }) {
@@ -1573,130 +1734,89 @@ export struct AgentSharingSheet {
               this.guidanceCard(this.guidance())
             }
 
-            // Compact one-screen summary card (#25560)
-            Column({ space: Tokens.spaceS }) {
-              PersonaSectionLabel({
-                text: tr('share_summary_heading'),
-                trailing: tr('share_item_messages').replace('{count}', String(this.catalog.total_messages))
-              })
-              if (this.summaryTimeRangeText()) {
-                Text(this.summaryTimeRangeText())
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.secondary)
-                  .id('agent_share.summary.range')
-              }
-              Text(tr(this.isAssistantMode() ? 'share_privacy_notice_with_tools' : 'share_privacy_notice_compact'))
-                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
-                .fontColor(Colors.secondary)
-              if (this.catalog.automated_summary_warning) {
-                Text(tr('share_automated_summary_warning'))
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.working)
-              }
-              if (this.recentSummaryMessages().length > 0) {
-                Column({ space: Tokens.spaceXs }) {
-                  Text(tr('share_summary_recent_heading'))
-                    .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('badge'))
-                    .maxFontScale(Tokens.typeMaxScale('badge'))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(Colors.secondary)
-                  ForEach(this.recentSummaryMessages(), (m: PublicShareMessage) => {
-                    Row({ space: Tokens.spaceXs }) {
-                      Text(this.roleLabel(m.role, this.catalog?.agent_label))
-                        .constraintSize({ maxWidth: '45%' })
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
-                        .minFontScale(Tokens.typeMinScale('badge'))
-                        .maxFontScale(Tokens.typeMaxScale('badge'))
-                        .fontColor(m.role === 'user' ? Colors.link : Colors.secondary)
-                      Text(compactShareSnippet(m.text))
-                        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                        .minFontScale(Tokens.typeMinScale('caption'))
-                        .maxFontScale(Tokens.typeMaxScale('caption'))
-                        .fontColor(Colors.ink)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                    }.width('100%').alignItems(VerticalAlign.Center)
-                  }, (m: PublicShareMessage) => 'recent:' + m.message_id)
-                }
-                .width('100%')
-                .padding(Tokens.spaceS)
-                .backgroundColor(Colors.control)
-                .borderRadius(Tokens.radiusControl)
-                .id('agent_share.summary.recent')
-              }
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding(Tokens.spaceL)
-            .backgroundColor(Colors.surface)
-            .borderRadius(PhoneStyle.cardRadius)
-            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
-            .id('agent_share.summary')
-
-            this.omissionsSummaryCard()
-
-            // Selection scope
             this.selectionScopeCard()
-
-            // Policy, open_at (#25568), and inline HTTP warning (#25543)
-            Column({ space: Tokens.spaceS }) {
-              PersonaSectionLabel({ text: tr('share_lifetime_heading') })
-              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
-                ForEach([1, 3, 7, 30] as ShareLifetimeDays[], (days: ShareLifetimeDays) => {
-                  Button(tr('share_days_' + String(days)), { type: ButtonType.Capsule })
+            if (this.selectionMode === 'all') {
+              Column({ space: Tokens.spaceS }) {
+                Text(this.sessionRow.title || tr(this.isAssistantMode() ? 'assistant_share_title' : 'agent_share_title'))
+                  .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                  .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab)).fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.ink).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                PersonaSectionLabel({
+                  text: tr('share_summary_heading'),
+                  trailing: tr('share_item_messages').replace('{count}', String(this.catalog.total_messages))
+                })
+                if (this.summaryTimeRangeText()) {
+                  Text(this.summaryTimeRangeText())
                     .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('caption'))
                     .maxFontScale(Tokens.typeMaxScale('caption'))
-                    .constraintSize({ minHeight: Tokens.controlBar })
-                    .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
-                    .flexGrow(1)
-                    .backgroundColor(this.lifetimeDays === days ? Colors.action : Colors.control)
-                    .fontColor(this.lifetimeDays === days ? Colors.onAction : Colors.ink)
-                    .onClick(() => { this.lifetimeDays = days; this.invalidateSanitizedPreview(); })
-                    .id('agent_share.days.' + String(days))
-                }, (days: ShareLifetimeDays) => String(days))
-              }.width('100%')
-
-              this.openAtPicker()
-
-              if (this.catalog.can_include_future) {
-                Row() {
-                  Text(tr('share_include_future'))
-                    .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('secondary'))
-                    .maxFontScale(Tokens.typeMaxScale('secondary'))
-                    .fontColor(Colors.ink)
-                    .layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.includeFuture })
-                    .onChange((v: boolean) => { this.includeFuture = v; this.invalidateSanitizedPreview(); })
-                    .id('agent_share.include_future')
-                }.width('100%').constraintSize({ minHeight: Tokens.touch })
+                    .fontColor(Colors.secondary)
+                    .id('agent_share.summary.range')
+                }
+                Text(tr('sharing_privacy'))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                  .fontColor(Colors.secondary)
+                if (this.catalog.automated_summary_warning) {
+                  Text(tr('share_automated_summary_warning'))
+                    .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontColor(Colors.working)
+                }
+                if (this.recentSummaryMessages().length > 0) {
+                  Column({ space: Tokens.spaceXs }) {
+                    Text(tr('share_summary_recent_heading'))
+                      .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('badge'))
+                      .maxFontScale(Tokens.typeMaxScale('badge'))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Colors.secondary)
+                    ForEach(this.recentSummaryMessages(), (m: PublicShareMessage) => {
+                      Row({ space: Tokens.spaceXs }) {
+                        Text(this.roleLabel(m.role, this.catalog?.agent_label))
+                          .constraintSize({ maxWidth: '45%' })
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
+                          .minFontScale(Tokens.typeMinScale('badge'))
+                          .maxFontScale(Tokens.typeMaxScale('badge'))
+                          .fontColor(m.role === 'user' ? Colors.link : Colors.secondary)
+                        Column() {
+                          if (m.role === 'user') {
+                            Text(m.text).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+                              .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+                              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).fontColor(Colors.ink)
+                          } else {
+                            MarkdownText({ text: compactShareExcerpt(m.text), compact: true, fixedType: true,
+                              nativeTextSelection: false, outward: true, linksEnabled: false })
+                              .constraintSize({ maxHeight: Number.parseFloat(Tokens.typeLineHeightVp('secondary',
+                                this.env.fontScale, this.env.isCompactSlab)) * 3 }).clip(true)
+                          }
+                        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                      }.width('100%').alignItems(VerticalAlign.Center)
+                    }, (m: PublicShareMessage) => 'recent:' + m.message_id)
+                  }
+                  .width('100%')
+                  .padding(Tokens.spaceS)
+                  .backgroundColor(Colors.control)
+                  .borderRadius(Tokens.radiusControl)
+                  .id('agent_share.summary.recent')
+                }
               }
-              if (!this.isAssistantMode()) {
-                Row() {
-                  Text(tr('share_show_tools'))
-                    .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('secondary'))
-                    .maxFontScale(Tokens.typeMaxScale('secondary'))
-                    .fontColor(Colors.ink)
-                    .layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.showTools })
-                    .onChange((v: boolean) => { this.showTools = v; this.invalidateSanitizedPreview(); })
-                    .id('agent_share.show_tools')
-                }.width('100%').constraintSize({ minHeight: Tokens.touch })
-              }
-              this.httpRiskBanner()
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .padding(Tokens.spaceL)
+              .backgroundColor(Colors.surface)
+              .borderRadius(PhoneStyle.cardRadius)
+              .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+              .id('agent_share.summary')
+            }
+            this.omissionsSummaryCard()
+            Column({ space: Tokens.spaceS }) {
+              this.shareChoices()
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
@@ -1704,7 +1824,8 @@ export struct AgentSharingSheet {
             .backgroundColor(Colors.surface)
             .borderRadius(PhoneStyle.cardRadius)
 
-            if (this.shares.length > 0) {
+            this.stoppedLinks()
+            if (this.activeLinks().length > 0) {
               Button(tr('share_existing_links_heading'), { type: ButtonType.Capsule })
                 .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
@@ -1744,7 +1865,7 @@ export struct AgentSharingSheet {
                 }
                 this.shareLinkControl(
                   this.editingShare.share_id,
-                  this.editingShare.public_url,
+                  copyableShareUrl(this.editingShare.public_url, this.editingShare.status),
                   this.editingShare.status,
                   true
                 )
@@ -1756,34 +1877,7 @@ export struct AgentSharingSheet {
               .borderRadius(PhoneStyle.cardRadius)
 
               Column({ space: Tokens.spaceS }) {
-                this.openAtPicker()
-                if (this.catalog?.can_include_future || this.editingShare.include_future) {
-                  Row() {
-                    Text(tr('share_include_future'))
-                      .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('secondary'))
-                      .maxFontScale(Tokens.typeMaxScale('secondary'))
-                      .fontColor(Colors.ink)
-                      .layoutWeight(1)
-                    Toggle({ type: ToggleType.Switch, isOn: this.includeFuture })
-                      .onChange((v: boolean) => { this.includeFuture = v; this.invalidateSanitizedPreview(); })
-                      .id('agent_share.edit.include_future')
-                  }.width('100%').constraintSize({ minHeight: Tokens.touch })
-                }
-                if (!this.isAssistantMode()) {
-                  Row() {
-                    Text(tr('share_show_tools'))
-                      .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('secondary'))
-                      .maxFontScale(Tokens.typeMaxScale('secondary'))
-                      .fontColor(Colors.ink)
-                      .layoutWeight(1)
-                    Toggle({ type: ToggleType.Switch, isOn: this.showTools })
-                      .onChange((v: boolean) => { this.showTools = v; this.invalidateSanitizedPreview(); })
-                      .id('agent_share.edit.show_tools')
-                  }.width('100%').constraintSize({ minHeight: Tokens.touch })
-                }
-                this.httpRiskBanner()
+                this.shareChoices()
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
@@ -1839,14 +1933,16 @@ export struct AgentSharingSheet {
                           .maxFontScale(Tokens.typeMaxScale('badge'))
                           .fontColor(Colors.secondary)
                         Column() {
-                          MarkdownText({
-                            text: compactShareExcerpt(m.text),
-                            compact: true,
-                            fixedType: true,
-                            nativeTextSelection: false,
-                            outward: true,
-                            linksEnabled: false
-                          })
+                          if (m.role === 'user') {
+                            Text(m.text).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+                              .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+                              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).fontColor(Colors.ink)
+                          } else {
+                            MarkdownText({ text: compactShareExcerpt(m.text), compact: true, fixedType: true,
+                              nativeTextSelection: false, outward: true, linksEnabled: false })
+                              .constraintSize({ maxHeight: Number.parseFloat(Tokens.typeLineHeightVp('secondary',
+                                this.env.fontScale, this.env.isCompactSlab)) * 3 }).clip(true)
+                          }
                         }
                         .layoutWeight(1)
                         .alignItems(HorizontalAlign.Start)
@@ -1900,7 +1996,7 @@ export struct AgentSharingSheet {
               }
 
               if (this.editingShare.status === 'active') {
-                Button(tr('share_revoke_action'), { type: ButtonType.Capsule })
+                Button(tr('sharing_stop'), { type: ButtonType.Capsule })
                   .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('caption'))
                   .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1913,95 +2009,43 @@ export struct AgentSharingSheet {
               }
             }
           } else {
-            if (this.guidance().kind !== 'none' && (this.guidance().blocking || !!this.errorCode)) {
+            if (this.missing.length > 0) {
+              this.prerequisites()
+            }
+            if (this.errorCode && this.guidance().kind !== 'none') {
               this.guidanceCard(this.guidance())
             }
-            if (!this.guidance().blocking || this.shares.length > 0 || isListPreservingShareError(this.errorCode)) {
-              if (this.catalog?.can_share) {
-                Button(tr('share_new_link_action'), { type: ButtonType.Capsule })
-                  .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-                  .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-                  .constraintSize({ minHeight: Tokens.touch })
-                  .width('100%')
-                  .backgroundColor(Colors.action)
-                  .fontColor(Colors.onAction)
-                  .onClick(() => { this.resetFormForCreate(); })
-                  .id('agent_share.new_link')
-              }
-              if (this.shares.length === 0) {
-                PersonaEmptyState({
-                  symbol: $r('sys.symbol.share'),
-                  title: tr('share_list_empty_title'),
-                  message: tr('share_list_empty_body'),
-                  identity: 'agent_share.empty'
-                })
-              } else {
-                ForEach(this.shares, (item: ShareMetadata) => {
-                  Column({ space: Tokens.spaceS }) {
-                    Row({ space: Tokens.spaceS }) {
-                      Text(tr('share_item_messages').replace('{count}', String(item.selection.count)))
-                        .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
-                        .minFontScale(Tokens.typeMinScale('cardTitle'))
-                        .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(Colors.ink)
-                        .layoutWeight(1)
-                      PersonaStatusPill({
-                        label: tr('share_status_' + item.status),
-                        tone: this.shareTone(item.status)
-                      })
-                    }.width('100%')
-                    Text(tr('share_pub_' + item.publication_status) + (item.expires_at ? ' · ' + item.expires_at : ''))
-                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('caption'))
-                      .maxFontScale(Tokens.typeMaxScale('caption'))
-                      .fontColor(Colors.secondary)
-                    this.shareLinkControl(item.share_id, item.public_url, item.status, true)
-                    if (item.status === 'active') {
-                      Row({ space: Tokens.spaceS }) {
-                        Button(tr('edit'), { type: ButtonType.Capsule })
-                          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                          .minFontScale(Tokens.typeMinScale('caption'))
-                          .maxFontScale(Tokens.typeMaxScale('caption'))
-                          .constraintSize({ minHeight: Tokens.controlBar })
-                          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                          .backgroundColor(Colors.control)
-                          .fontColor(Colors.ink)
-                          .onClick(() => { this.openEditShare(item); })
-                          .id('agent_share.edit.' + item.share_id)
-                        Button(tr('share_revoke_action'), { type: ButtonType.Capsule })
-                          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                          .minFontScale(Tokens.typeMinScale('caption'))
-                          .maxFontScale(Tokens.typeMaxScale('caption'))
-                          .constraintSize({ minHeight: Tokens.controlBar })
-                          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                          .backgroundColor(Colors.dangerWash)
-                          .fontColor(Colors.danger)
-                          .onClick(() => this.confirmRevokeShare(item))
-                          .id('agent_share.revoke.' + item.share_id)
-                      }
-                    }
-                  }
-                  .width('100%')
-                  .alignItems(HorizontalAlign.Start)
-                  .padding(Tokens.spaceL)
-                  .backgroundColor(Colors.surface)
-                  .borderRadius(PhoneStyle.cardRadius)
-                  .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
-                }, (item: ShareMetadata) => item.share_id + ':' + String(item.revision) + ':' + item.status + ':' + (item.public_url || '') + ':' + (item.open_at || ''))
-              }
+            if (this.shares.length > 0 || isListPreservingShareError(this.errorCode)) {
+              ForEach(this.activeLinks(), (item: ShareMetadata) => {
+                this.activeLink(item)
+              }, (item: ShareMetadata) => item.share_id + ':' + String(item.revision) + ':' +
+                String(!!item.public_url) + ':' + String(item.content_version))
+              this.stoppedLinks()
+            }
+            if (!this.missing.length && this.catalog?.can_share) {
+              Button(tr('share_new_link_action'), { type: ButtonType.Capsule })
+                .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+                .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+                .constraintSize({ minHeight: Tokens.touch })
+                .width('100%')
+                .backgroundColor(Colors.action)
+                .fontColor(Colors.onAction)
+                .onClick(() => { this.resetFormForCreate(); })
+                .id('agent_share.new_link')
             }
           }
         }
         .width('100%')
+        .enabled(!this.busy)
         .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceS, bottom: Tokens.spaceXl })
       }
       .width('100%')
       .layoutWeight(1)
 
-      if (this.phase === 'form' && this.catalog && (!this.guidance().blocking || this.freshPreviewRequired || isPreviewRecoverableShareCode(this.errorCode))) {
+      if (this.phase === 'form' && this.catalog && !this.missing.length && (!this.guidance().blocking || this.freshPreviewRequired || isPreviewRecoverableShareCode(this.errorCode))) {
         Divider().strokeWidth(Tokens.divider).color(Colors.divider)
+        this.submitNote()
         Row({ space: Tokens.spaceS }) {
           Button(tr('share_preview_action'), { type: ButtonType.Capsule })
             .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
@@ -2032,6 +2076,7 @@ export struct AgentSharingSheet {
         .id('agent_share.footer')
       } else if (this.phase === 'edit' && this.editingShare) {
         Divider().strokeWidth(Tokens.divider).color(Colors.divider)
+        this.submitNote()
         Row({ space: Tokens.spaceS }) {
           Button(tr('share_preview_action'), { type: ButtonType.Capsule })
             .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
@@ -2052,6 +2097,7 @@ export struct AgentSharingSheet {
             .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
             .backgroundColor(Colors.control)
             .fontColor(Colors.ink)
+            .enabled(!this.busy)
             .onClick(() => { this.editingShare = undefined; this.editingDetail = undefined; this.errorCode = ''; this.freshPreviewRequired = false; this.phase = 'list'; })
           Button(tr(this.busy ? 'share_saving_action' : 'share_save_action'), { type: ButtonType.Capsule })
             .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))

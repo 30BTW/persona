@@ -11,7 +11,7 @@ const methods = ui.slice(ui.indexOf('  @Local private phase:'), ui.indexOf('  @B
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const raw = (id, name) => ({agent_label: name, messages: [{role: 'assistant', message_id: id, text: 'Hello'}]});
 const catalog = name => share.parseShareCatalog({...raw('catalog', name), snapshot_id: 'snap', snapshot_version: 'v',
-  can_share: true, next_cursor: 'next'});
+  can_share: true, expires_at: '2099-01-01T00:00:00Z', next_cursor: 'next'});
 const target = (id = 'saved') => share.parseShareMetadata({share_id: id, revision: 3, content_version: 4});
 const page = (name, id = 'first') => ({...raw(id, name), revision: 3, content_version: 4, next_cursor: 'more'});
 const preview = (id, name) => ({...raw('preview', name), preview_id: id, can_create: true, next_cursor: 'next'});
@@ -29,10 +29,11 @@ function mount(kind = 'conversation', locale = 'en_US') {
     calls.push({path, method, body});
     return repo.reply(path, body);
   }};
-  sheet.model = {repo: () => repo, machines: [], managers: [], profile: {manager: 'owner'}, connected: true,
+  sheet.model = {viewerRole: 'full', repo: () => repo, machines: [], managers: [], profile: {manager: 'owner'}, connected: true,
     scope: () => 'owner', connectionGeneration: () => 9, owns: (gen, key) => gen === 9 && key === 'owner'};
   sheet.sessionRow = {kind, machine: 'test', session: 'chat', manager: 'owner'};
   sheet.mounted = true;
+  sheet.sameDestination = sheet.captureDestination();
   sheet.catalog = catalog('Today');
   sheet.phase = 'form';
   return {sheet, strings, repo, calls};
@@ -146,6 +147,7 @@ test('a late catalog page or edit detail from a previous manager cannot change t
   late.resolve({...raw('other', 'Other'), snapshot_id: 'snap', snapshot_version: 'v'});
   await more;
   assert.deepEqual(sheet.catalog.messages.map(m => m.message_id), ['catalog']);
+  sheet.sessionRow.manager = 'owner';
   const oldDetail = Promise.withResolvers();
   repo.reply = () => oldDetail.promise;
   await sheet.openEditShare(target());

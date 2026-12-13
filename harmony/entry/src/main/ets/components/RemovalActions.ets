@@ -28,6 +28,7 @@ import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { conversationDeveloperMenu } from './ConversationDeveloper';
 import { AgentSharingSheet } from './AgentSharingSheet';
 import { HomeTerminalPage } from './HomeTerminalPage';
 import { SpeechSetupSheet } from './SpeechSetupSheet';
@@ -100,7 +101,7 @@ export function buildWave40ChatActions(
 ): void {
   const sid = owner.selected.session || owner.selected.id;
   const selectedData = owner.selected.data();
-  if (canOfferChatShare({
+  if (owner.viewerRole === 'full' && canOfferChatShare({
     connected: owner.connected,
     isDemo: owner.demo,
     kind: owner.selected.kind,
@@ -109,13 +110,18 @@ export function buildWave40ChatActions(
     space: Wire.text(selectedData, 'space'),
     isSubagent: isSubagentChat
   })) {
-    sheets.push({
-      title: tr(owner.selected.kind === 'conversation' ? 'assistant_share_title' : 'agent_share_title'),
+    sheets.unshift({
+      title: tr('share_action_share'),
       identity: 'chat.actions.share',
       group: 'chat',
       symbol: $r('sys.symbol.share'),
-      action: () => { if (valid()) onOpenShare(owner.selected); }
+      action: () => { if (valid() && owner.connected && !owner.demo && owner.viewerRole === 'full') onOpenShare(owner.selected); }
     });
+  }
+  if (owner.selected.kind === 'conversation' && !isSubagentChat && owner.viewerRole === 'full' &&
+    !owner.demo && Wire.text(selectedData, 'space') !== 'health') {
+    sheets.push({ title: tr('sharing_developer'), identity: 'chat.actions.developer', group: 'chat',
+      symbol: $r('sys.symbol.code'), action: () => conversationDeveloperMenu(ui, owner, valid) });
   }
   if (canDeleteConversationRecord(owner, owner.selected)) {
     sheets.push({
@@ -427,6 +433,7 @@ export struct Wave40SheetHost {
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Param homeTerminalOpen: boolean = false;
   @Param homeTerminalMachineId: string = '';
+  @Param agentShareOwner: ClientModel | undefined = undefined;
   @Param agentShareOpen: boolean = false;
   @Param agentShareRow: ResourceRow | undefined = undefined;
   @Param webPublishOpen: boolean = false;
@@ -460,10 +467,10 @@ export struct Wave40SheetHost {
   }
 
   @Builder agentShareBuilder() {
-    if (this.agentShareRow) {
-      LookSheetScope({ model: this.model, look: this.look, env: this.env }) {
+    if (this.agentShareRow && this.agentShareOwner) {
+      LookSheetScope({ model: this.agentShareOwner, look: this.look, env: this.env }) {
         AgentSharingSheet({
-          model: this.model,
+          model: this.agentShareOwner,
           sessionRow: this.agentShareRow,
           onClose: () => this.onCloseAgentShare()
         })
