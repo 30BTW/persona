@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,6 +242,60 @@ func isolatedExtensionStore(t *testing.T) *db.DB {
 	return store
 }
 
+// recycledExtensionStore is a store like isolatedExtensionStore's for a test that changes rows but not the schema: a
+// copy of a template migrated once per test binary (dbtest.Copy), given back when the test ends (dbtest.Return), which
+// reuses it only once it finds it the same as a fresh copy. TestRetainedRecoveryPostgres's 20 subtests each created and
+// migrated a database of their own, 18-27 s in all on the test machine (#31015).
+func recycledExtensionStore(t *testing.T) *db.DB {
+	t.Helper()
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip(dbtest.Env + " not set")
+	}
+	ctx := t.Context()
+	extensionTemplate.Lock()
+	if extensionTemplate.name == "" {
+		address, err := dbtest.Template(ctx, base)
+		if err != nil {
+			extensionTemplate.Unlock()
+			t.Fatal(err)
+		}
+		migrated, err := db.Open(ctx, address, db.ManagerSet)
+		if err != nil {
+			extensionTemplate.Unlock()
+			t.Fatal(err)
+		}
+		migrated.Close()
+		extensionTemplate.name = db.DatabaseName(address)
+	}
+	template := extensionTemplate.name
+	extensionTemplate.Unlock()
+	address, err := dbtest.Copy(ctx, base, template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := db.Open(ctx, address, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cleanups run last-registered first: the store closes before the database goes back.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := dbtest.Return(dbtest.ForTest(ctx, t.Name()), base, address); err != nil {
+			t.Logf("dbtest: database not reused: %v", err)
+		}
+	})
+	t.Cleanup(store.Close)
+	return store
+}
+
+// extensionTemplate is recycledExtensionStore's template, migrated by the binary's first test that asks for it.
+var extensionTemplate struct {
+	sync.Mutex
+	name string
+}
+
 func runRetentionCLI(t *testing.T, manager *Manager, args ...string) {
 	t.Helper()
 	server := httptest.NewServer(manager.routes())
@@ -339,7 +395,7 @@ func TestRetainedRecoveryBoundariesPostgres(t *testing.T) {
 
 func testRetainedRecovery(t *testing.T, cohort, action string) {
 	ctx := t.Context()
-	store := isolatedExtensionStore(t)
+	store := recycledExtensionStore(t)
 	manager := newTestManager(t)
 	manager.store, manager.opts.Store = store, store
 	startTestExtensions(t, manager)
