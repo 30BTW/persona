@@ -247,7 +247,9 @@ private fun PersonaRootContent(
                                     OverviewPreferencesHost(displayed.savedPromptsConnection, displayed.identity) {
                                         WorkspaceBoardHost(displayed.savedPromptsConnection, displayed.identity) {
                                             CompareRunsHost(displayed) {
-                                                PersonaShell(displayed, openNavigation, services.copy(connection = displayed.connection, sessions = displayed.sessions, demo = displayed.demo != null), remember(shell) { AppShellHost(shell) })
+                                                ShellExtensionConversationHost(displayed) {
+                                                    PersonaShell(displayed, openNavigation, services.copy(connection = displayed.connection, sessions = displayed.sessions, demo = displayed.demo != null), remember(shell) { AppShellHost(shell) })
+                                                }
                                             }
                                         }
                                     }
