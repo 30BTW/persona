@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"slices"
 	"sort"
 	"strconv"
@@ -349,6 +350,9 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			}
 			a.ID = usageRowID(a.Provider, "extension|"+a.Origin)
 			a.Provider = canonicalUsageProvider(a.Provider)
+			if len(a.Sources) > 0 && !a.Local {
+				normalizeGatewayUsageTitle(&a, "")
+			}
 			staleAt := a.SampledAt.Add(usageGatewayStaleAfter)
 			a.StaleAt = &staleAt
 			a.Stale = a.Stale || now.After(staleAt)
@@ -652,7 +656,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		}
 		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, AccountLabel: newest.AccountLabel, SampledAt: newest.SampledAt,
 			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance, ReadingSource: newest.ReadingSource}
-		// A gateway's name is one somebody gave the account; the machines only know "Codex Pro".
+		// Gateway names take precedence. A bare email can become the label once the plan is known.
 		provider := canonicalUsageProvider(newest.Provider)
 		naming := -1
 		namedLocal := -1
@@ -757,6 +761,9 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		// Row IDs predate provider aliases and are stored by clients that pin accounts.
 		acct.ID = usageAccountID(acct)
 		acct.Provider = canonicalUsageProvider(acct.Provider)
+		if naming >= 0 {
+			normalizeGatewayUsageTitle(&acct, "")
+		}
 		setUsageAccountStaleness(&acct, newest, now)
 		out = append(out, acct)
 	}
@@ -806,6 +813,38 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 	}
 	sortUsageAccounts(out)
 	return append(out, passed...) // an extension's rows last, in the order it gave them
+}
+
+// normalizeGatewayUsageTitle changes display metadata after account identity has been determined.
+func normalizeGatewayUsageTitle(a *proto.UsageAccount, localPlan string) {
+	plan := strings.TrimSpace(cmp.Or(a.Plan, localPlan))
+	if plan == "" {
+		return
+	}
+	email := strings.TrimSpace(a.Name)
+	at := strings.LastIndexByte(email, '@')
+	if at < 1 || !strings.Contains(email[at+1:], ".") {
+		return
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || addr.Name != "" {
+		return
+	}
+	words := strings.FieldsFunc(plan, func(r rune) bool { return unicode.IsSpace(r) || r == '_' || r == '-' })
+	if len(words) == 0 {
+		return
+	}
+	if a.Provider == antigravityUsageProvider && len(words) >= 2 && strings.EqualFold(words[0], "Google") && strings.EqualFold(words[1], "AI") {
+		words[0], words[1] = "Google", "AI"
+	} else if !strings.EqualFold(words[0], a.Provider) {
+		words = append([]string{a.Provider}, words...)
+	}
+	for i, word := range words {
+		r, size := utf8.DecodeRuneInString(word)
+		words[i] = string(unicode.ToUpper(r)) + word[size:]
+	}
+	a.Name, a.Plan = strings.Join(words, " "), plan
+	a.AccountLabel = cmp.Or(a.AccountLabel, email)
 }
 
 func setUsageAccountStaleness(account *proto.UsageAccount, newest proto.UsageAccount, now time.Time) {
@@ -1047,6 +1086,9 @@ func mergeLocalIntoPassed(out, passed []proto.UsageAccount, now time.Time) []pro
 		machineIDs := slices.Clone(p.MachineIDs)
 		for _, li := range matchedLocals {
 			consumed[li] = true
+			if len(p.Sources) > 0 && !p.Local && p.Plan == "" {
+				normalizeGatewayUsageTitle(p, out[li].Plan)
+			}
 			p.LocalReadings = append(p.LocalReadings, out[li].LocalReadings...)
 			machines = append(machines, out[li].Machines...)
 			machineIDs = append(machineIDs, out[li].MachineIDs...)
