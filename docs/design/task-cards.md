@@ -1,41 +1,41 @@
-# 任务卡：iOS 与 Web 的对比和统一设计稿
+# Task cards: a comparison and merged design for iOS and Web
 
-状态：P1–P7 已定（2026-11-12，全部按推荐，见 §5），按本稿实现（#5569）。Web 一侧已实现，逐项状态见 §7；iOS 一侧见 §7 的 iOS 行。
+Status: P1–P7 are decided (2026-11-12, all as recommended; see §5) and implementation follows this draft (#5569). The Web side is implemented; the per-item status is in §7. For iOS, see the iOS line at the end of §7.
 
 **P3 replaced on 2026-11-15** (#8237): a task has one card in the chat, its hand-off card from when it was handed out; how it ended (done, stopped, failed, interrupted) is no longer a card but its row in In Progress, Needs You or, once finished, Finished (#10922; In Progress's Just Finished group until then). See `docs/design/DESIGN_SYSTEM.md` 4.8.0 and `docs/design/DECISIONS.md`. §3.3's conclusion cards and P3 below are kept as history.
-对比基线：`origin/main` @ `d6b446fcea`（2026-11-12）。截图在 [`task-cards/`](task-cards/)，数据来自 `scripts/mock/mock_hub.py`
-（`MOCK_TASKS=1 MOCK_TASKS_CUT=1 MOCK_USAGE_LIMIT=1 MOCK_TODO_ASKS=1 MOCK_TASK_DECISION=1`），iOS 是 iPhone 17 Pro 模拟器（iOS 26.0，英文），
-Web 是本地 vite 页面，视口 430 px 宽（手机宽度，和 iPhone 可比），深浅色各一张。
+Comparison baseline: `origin/main` @ `d6b446fcea` (2026-11-12). Screenshots live in [`task-cards/`](task-cards/); the data comes from `scripts/mock/mock_hub.py`
+(`MOCK_TASKS=1 MOCK_TASKS_CUT=1 MOCK_USAGE_LIMIT=1 MOCK_TODO_ASKS=1 MOCK_TASK_DECISION=1`); iOS is the iPhone 17 Pro simulator (iOS 26.0, English),
+Web is a local vite page at a 430 px viewport width (phone width, comparable with the iPhone), one screenshot each in light and dark.
 
-## 0. 先更正：两端「任务卡」现在画在哪
+## 0. A correction first: where the two ends draw "task cards" now
 
-上一轮对比把 `TaskCard`、`ReceiptCard` 当成聊天里的主要卡片。这一轮读调用点后发现并不是（下表是 #5569 之前的现状；Web 的结论卡已恢复，死代码已删，见 §7）：
+The previous comparison took `TaskCard` and `ReceiptCard` to be the main cards in the chat. Reading the call sites this round shows that is not so (the table below is the state before #5569; Web's conclusion cards have been restored and the dead code removed, see §7):
 
-| 要看的东西 | Web 现在画在哪 | iOS 现在画在哪 |
+| What to look at | Where Web draws it now | Where iOS draws it now |
 | --- | --- | --- |
-| 计划卡（待开始） | **Needs you 托盘**里的 `PlanCard`（`NeedsYouRow`）；聊天里 `simplified` 时 open 的计划不画 | Needs You 托盘（`AssistantActionBar`）和聊天（`FeedLine` → `PlanCard`） |
-| 已开始的任务 / 计划 | 聊天里一张「交接卡」（`TaskHandoffs` / `PlanHandoffs`：箭头图标、标题、NEW、时间、状态，点开去 Agent 页） | 聊天里 `DispatchedTaskLinks`（`TaskOpenButton`，「Dispatched: 标题」） |
-| 执行中进度 | **In progress 托盘**的行 | In Progress 托盘的行 |
-| 结论（做完了 / 停了 / 失败） | 聊天里**不画**，只画「被模型服务打断」的那种（`interruptLook`）；其余靠交接卡的状态字（#5569 起四态都画，见 §3.3） | 聊天里 `ReceiptCard`，四种：done / stopped / failed / interrupted |
-| 要你拍板 | Needs you 托盘的 `TaskDecision`，早报卡的 `AcceptRow` | 托盘的 `BriefAcceptRow`（早报卡同一个组件） |
+| Plan card (waiting to start) | `PlanCard` in the **Needs you tray** (`NeedsYouRow`); in chat, an open plan is not drawn when `simplified` | The Needs You tray (`AssistantActionBar`) and chat (`FeedLine` → `PlanCard`) |
+| Started tasks / plans | A "hand-off card" in chat (`TaskHandoffs` / `PlanHandoffs`: arrow icon, title, NEW, time and status; tapping it opens the Agent page) | `DispatchedTaskLinks` in chat (`TaskOpenButton`, "Dispatched: <title>") |
+| Progress while running | Rows in the **In progress tray** | Rows in the In Progress tray |
+| Conclusion (done / stopped / failed) | **Not drawn** in chat, except the "interrupted by the model service" kind (`interruptLook`); the rest rely on the hand-off card's status word (since #5569 all four states are drawn, see §3.3) | `ReceiptCard` in chat, four kinds: done / stopped / failed / interrupted |
+| Needs your decision | `TaskDecision` in the Needs you tray; `AcceptRow` on the morning briefing card | `BriefAcceptRow` in the tray (the same component the morning briefing card uses) |
 
-`web/src/views/assistant/Tasks.tsx` 里的 `TaskCard`、`TaskLine`，和 iOS `TaskViews.swift` 里的 `TaskCard`、`TaskLine`
-在生产路径上没有调用点（Web 要 `FeedLineView` 不带 `simplified` 才走到，`ChatView` 恒带；iOS 全仓没有 `TaskCard(` 的实例化），
-只有测试在用。上一轮清单里「失败卡缺 Retry」「Web 的计划进度行 / 孤儿行」等条目比较的是这些**死代码**，本稿不再把它们当作差异；
-P7 已定，Web 一侧已删（§7）。**更正**：`OutcomeReceipt`、`ReceiptCard`、`InterruptedReceipt` 不是死代码：`ReceiptCard` 一直是活的，
-只是 `simplified` 时对非打断的回执直接返回空；#5569 起它画四态。
+`TaskCard` and `TaskLine` in `web/src/views/assistant/Tasks.tsx`, and `TaskCard` and `TaskLine` in iOS `TaskViews.swift`,
+have no call sites on the production path (Web reaches them only when `FeedLineView` runs without `simplified`, while `ChatView` always passes `simplified`; iOS has no `TaskCard(` instantiation anywhere in the repo);
+only tests use them. Items in the previous checklist such as "failure card is missing Retry" and "Web plan progress row / orphan row" compared these **dead-code** paths; this draft no longer counts them as differences;
+P7 is decided and the Web side has deleted them (§7). **Correction**: `OutcomeReceipt`, `ReceiptCard` and `InterruptedReceipt` are not dead code: `ReceiptCard` has always been live;
+it only returned nothing for non-interrupted receipts under `simplified`; since #5569 it draws all four states.
 
-下面逐项对比的是**线上真正可见的面**。
+What follows compares item by item the surfaces that are **actually visible in production**.
 
-## 1. 已查实的上一轮「需要核对」
+## 1. The previous round's "needs verification" items, checked
 
-| 项 | 结果 |
+| Item | Finding |
 | --- | --- |
-| 目录 chip | 两端一致：都只显示目录最后一段（Web `cwd.split("/").at(-1)`，iOS `task.project`），截图里都是 `weather`（`web-plan-open-*`、`ios-plan-open-*`） |
-| 权限 chip 是否常显 | **两端都常显**（截图里都是「Can edit files」）。上一轮「iOS 只在只读时显示」说错了；只读时两端都把它换成「Read-only」。不再是差异 |
-| Web 失败文案 | 「Didn't start: <原因>」，红色，在交接卡下面（`web-handoff-failed-*`） |
-| Web 绿 / 红 / 橙取值 | 见 §4 token 表。注意 Web 浅色的 `--red-tint` 是 `#f7f8f9`，几乎是中性灰，失败结论卡在浅色下看不出红 |
-| iOS 有没有 Later / Don't handle（Web 叫「Dismiss」的那个，实际用词是 Don't handle） | 任务拍板行没有：`apple/Persona/Views/Assistant/Tasks` 和 `TasksStore` 里没有对应的写接口调用；Web 的 `TaskDecision` 有 Later（只在本浏览器会话里推迟）和 Dismiss（落库，可撤销）。「Actions」菜单里的项我没有逐个展开看 |
+| Directory chip | Both ends agree: each shows only the last segment of the directory path (Web `cwd.split("/").at(-1)`, iOS `task.project`); the screenshots all show `weather` (`web-plan-open-*`, `ios-plan-open-*`) |
+| Whether the permission chip is always shown | **Always shown on both ends** (the screenshots all show "Can edit files"). The previous round's "iOS shows it only in read-only mode" claim was wrong; in read-only mode both ends replace it with "Read-only". It is no longer a difference |
+| Web failure copy | "Didn't start: <reason>", in red, below the hand-off card (`web-handoff-failed-*`) |
+| Web green / red / orange values | See the §4 token table. Note that Web light mode's `--red-tint` is `#f7f8f9`, almost neutral gray, so the failure conclusion card shows no visible red in light mode |
+| Whether iOS has Later / Don't handle (the Web action referred to as "Dismiss"; its actual wording is Don't handle) | The task decision row does not: there is no corresponding write-API call in `apple/Persona/Views/Assistant/Tasks` or `TasksStore`; Web's `TaskDecision` has Later (defers only for this browser session) and Dismiss (persisted, undoable). I did not expand and inspect every item in the "Actions" menu one by one |
 
 ## 2. 差异、取舍和理由
 
