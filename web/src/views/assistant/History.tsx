@@ -10,7 +10,7 @@ import { conversationChannel, useChannels } from "../../lib/channels";
 import { ChannelMark, OriginMark } from "../../ui/ChannelMark";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, credentialOwner, enc, errorText, subscribeCredentialOwner } from "../../lib/api";
-import { ago, activityOf } from "../../lib/format";
+import { ago, copyableSessionId, activityOf } from "../../lib/format";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { conversationPage } from "../../lib/conversation-page";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
@@ -571,7 +571,7 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
     ...(own ? [{ key: "rename", label: t("assistant-history.rename_ellipsis"), icon: "pencil" as const, onSelect: () => onRename(s) }] : []),
     // tags are user labels the main chat carries too; only the built-in supervisor keeps its copy-id-only menu
     ...(!builtIn ? [{ key: "tags", label: t("assistant-history.edit_tags_ellipsis"), icon: "tag" as const, onSelect: () => onEditTags(s) }] : []),
-    { key: "copy", label: t("assistant-history.copy_session_id"), icon: "copy", onSelect: () => void copyText(s.session_id) },
+    { key: "copy", label: t("assistant-history.copy_session_id"), icon: "copy", onSelect: () => void copyText(copyableSessionId(s)) },
     ...(own
       ? [s.archived
           ? { key: "unarchive", label: t("assistant-history.unarchive"), icon: "archive" as const, onSelect: () => onArchive(s, false) }

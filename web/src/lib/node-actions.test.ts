@@ -486,6 +486,21 @@ describe("the nodes of the two trees", () => {
   };
   const [sp] = buildTerminalTree(res, []);
 
+  it("copies a bound AGY UUID from the sidebar, tab and pane without changing the route", () => {
+    const uuid = "aaaaaaaa-0000-4000-8000-000000000001";
+    const session = { ...s, agent: "agy", session_id: "agy-w1-p1", aliases: [`agy-${uuid}`] };
+    const host = res.hosts[0];
+    const pane = { ...host.panes![0], session_id: session.session_id, agent: "agy" };
+    const [space] = buildTerminalTree({ hosts: [{ ...host, panes: [pane] }] }, [session]);
+    const tab = space.tabs[0];
+    for (const node of [sessionNode(session, true), termTabNode("m1", space, tab, true), termPaneNode("m1", space, tab, tab.panes[0], true)]) {
+      const d = deps();
+      by(nodeActions(node, d), "node-copy-session").onSelect();
+      expect(d.copy).toHaveBeenCalledWith(uuid);
+      expect(node.sessionId).toBe(session.session_id);
+    }
+  });
+
   it("a workspace carries whether its host makes worktrees", () => {
     expect(termSpaceNode("m1", sp, true).canWorktree).toBe(false);
     const [withWt] = buildTerminalTree({ hosts: [{ ...res.hosts[0], worktree: true }] }, []);

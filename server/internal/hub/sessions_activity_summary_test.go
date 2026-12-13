@@ -94,3 +94,23 @@ func TestRuntimeSummaryKeepsUnseenResultWithCards(t *testing.T) {
 		t.Fatalf("summary: %s (%v)", data, err)
 	}
 }
+
+// Web uses the same conversation identity in the sidebar summary and in the full chat.
+func TestRuntimeSummaryAgyConversationID(t *testing.T) {
+	const conversation = "agy-aaaaaaaa-0000-4000-8000-000000000001"
+	pane := proto.Session{Agent: "agy", SessionID: "agy-w6g-p6", PaneID: "w6g:p6"}
+	pane.SetAliases([]string{conversation, "agy-w1-p1"})
+	for _, row := range []any{pane, runtimeSummary(pane)} {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got proto.Session
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.SessionID != pane.SessionID || got.ConversationID() != conversation || !proto.SessionNamesID(got, "agy-w1-p1") || got.SourceThreadID != "" {
+			t.Fatalf("lost AGY routing or conversation identity in %T: %s", row, raw)
+		}
+	}
+}

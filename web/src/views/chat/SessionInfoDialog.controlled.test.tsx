@@ -177,6 +177,19 @@ describe("SessionInfoDialog with controlled props", () => {
     expectNoDefaultSingletons();
   });
 
+  it("copies the native conversation ID and resume command for an AGY pane", async () => {
+    const uuid = "aaaaaaaa-0000-4000-8000-000000000001";
+    const onCopy = vi.fn();
+    await mount({
+      session: { ...agentSession, agent: "agy", cwd: "", session_id: "agy-w6g-p6", pane_id: "w6g:p6", aliases: [`agy-${uuid}`] },
+      machineName: "Workstation", open: true, onClose: vi.fn(), info: sampleInfo, onCopy,
+    });
+    act(() => button(t("chat-sessioninfo.copy_session_id"))!.click());
+    expect(onCopy).toHaveBeenCalledWith(uuid, "session_id");
+    act(() => button(t("chat-sessioninfo.copy_resume_command"))!.click());
+    expect(onCopy).toHaveBeenCalledWith(`agy --conversation ${uuid}`, "resume_command");
+  });
+
   it("renders controlled delegated section, copy resume command, controlled loading, and controlled error states", async () => {
     const onCopy = vi.fn();
     const renderDelegated = vi.fn((s: Session) => <div data-custom-delegated={s.session_id} />);

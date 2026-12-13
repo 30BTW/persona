@@ -355,6 +355,8 @@ export interface Session {
   agent_name?: string;
   source_kind?: string;
   source_thread_id?: string;
+  /** For a bound AGY pane the server lists its conversation first, followed by former pane IDs. */
+  aliases?: string[];
   source_instance_id?: string;
   parent_thread_id?: string;
   read_only_reason?: string;

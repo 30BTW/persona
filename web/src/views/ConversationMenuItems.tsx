@@ -4,7 +4,7 @@ import { errorText } from "../lib/api";
 import { conversationPage } from "../lib/conversation-page";
 import { openInNewTabItems } from "../lib/open-in-tab";
 import { href, mainChatHref } from "../lib/router";
-import { activityOf, sessionTitle } from "../lib/format";
+import { activityOf, copyableSessionId, sessionTitle } from "../lib/format";
 import { manualRead } from "../lib/manual-read";
 import { markRead } from "../lib/store";
 import type { Session } from "../lib/types";
@@ -58,7 +58,7 @@ export function leaderItem(s: Session, leader: boolean, deps: ConversationMenuDe
 export function conversationMenuItems(s: Session, o: ConversationMenuOptions, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem[] {
   const copyBase: MenuItem =
     // ui-placement-ok: projected through core/navigation.conversation-copy-id
-    { key: "copy", label: t("conversation-menu.copy_id"), icon: "copy", accel: "c", onSelect: () => void deps.copy(s.session_id) };
+    { key: "copy", label: t("conversation-menu.copy_id"), icon: "copy", accel: "c", onSelect: () => void deps.copy(copyableSessionId(s)) };
   // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's header
   const read: MenuItem[] = manualRead() && activityOf(s) === "unread"
     ? [

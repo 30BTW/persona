@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText, sessionPath } from "../../lib/api";
 import { formatArchiveSource } from "../../lib/archive-source";
-import { ago, externalLink, resumeCommand, shortPath } from "../../lib/format";
+import { ago, copyableSessionId, externalLink, resumeCommand, shortPath } from "../../lib/format";
 import { openLink } from "../../lib/links";
 import { effortTitle, listedModeOption, listedModesOf, modeTitle } from "../../lib/session-actions";
 import { formatTokens } from "../../lib/tokens";
@@ -223,7 +223,7 @@ function SessionInfoDialogView({
       width={480}
       footer={
         <>
-          <Button tone="quiet" icon="copy" onClick={() => handleCopy(session.session_id, "session_id")}>
+          <Button tone="quiet" icon="copy" onClick={() => handleCopy(copyableSessionId(session), "session_id")}>
             {t("chat-sessioninfo.copy_session_id")}
           </Button>
           {externalUrl && (

@@ -101,14 +101,26 @@ export function sourceSubtitle(s?: Session): string {
   return t("lib-format.read_only", { source: label + detail, reason: reason || t("lib-format.read_only_default_reason") });
 }
 
+/** Clipboard only. Keep session_id for routing, including when a pane changes conversations. */
+export function copyableSessionId(s: Session): string {
+  if (s.agent !== "agy") return s.session_id;
+  // The server's ConversationID names the first alias for a bound pane and the row itself otherwise.
+  const id = (s.pane_id && s.aliases?.[0]) || s.session_id;
+  const native = id.replace(/^agy-/, "");
+  return isUUID(native) ? native : s.session_id;
+}
+
 /** The command that resumes the session in a terminal; none ("") for a runtime's session, which its runtime keeps: a
  *  Paseo provider such as Grok has no such command, an id of the runtime's making (`paseo-…`) is no Claude session's,
  *  and a Claude Code conversation Paseo runs would get a second writer (#8142). */
 export function resumeCommand(s: Session): string {
   if (s.source_kind === "runtime") return "";
   const codex = s.agent === "codex" || s.source_kind === "codex_app_server" || s.source_kind === "codex_history";
-  const command = codex ? "codex resume" : s.agent === "traex" ? "traex resume" : "claude --resume";
-  const resume = `${command} ${s.source_thread_id || s.session_id}`;
+  const agy = s.agent === "agy";
+  const id = agy ? copyableSessionId(s) : s.source_thread_id || s.session_id;
+  if (agy && !isUUID(id)) return "";
+  const command = agy ? "agy --conversation" : codex ? "codex resume" : s.agent === "traex" ? "traex resume" : "claude --resume";
+  const resume = `${command} ${id}`;
   // Without a folder `cd  && …` would resume in the home folder instead.
   return s.cwd ? `cd ${shellPath(s.cwd)} && ${resume}` : resume;
 }
@@ -126,7 +138,7 @@ export function sessionMenuActions(s: Session): string[] {
   return [
     ...(sessionCan(s, "attach") ? ["attach"] : []),
     ...(stateOf(s) === "working" && foreground && sessionCan(s, "interrupt") ? ["stop"] : []),
-    ...(sessionCan(s, "terminal") ? ["resume"] : []),
+    ...(sessionCan(s, "terminal") && resumeCommand(s) ? ["resume"] : []),
     ...(!s.assistant && activityOf(s) !== "offline" && sessionCan(s, "close") ? ["close"] : []),
   ];
 }

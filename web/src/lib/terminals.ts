@@ -2,7 +2,7 @@
 // workspaces, tabs and panes of its terminal host, agent or plain shell) turned into the rows the page shows, plus the
 // Jump-To filter and which terminals the page keeps alive. Pure, so it is tested without a DOM.
 import { t } from "../i18n";
-import { baseName, sessionTitle, shortPath, activityOf } from "./format";
+import { baseName, copyableSessionId, sessionTitle, shortPath, activityOf } from "./format";
 import { agentSurface, type AgentSurface } from "./agent-kind";
 import type { AgentState, Session } from "./types";
 import { abilitiesOf, type HostAbilities, type PaneAbilitiesDTO } from "./host-abilities";
@@ -89,6 +89,7 @@ export interface TermPane {
   pane: string;
   /** The agent session in the pane, "" for a plain shell. */
   sessionId: string;
+  copySessionId?: string;
   /** The stopped Agent whose terminal this plain pane is (#4754), "" for any other pane. */
   agentSession: string;
   /** What the filter matches: everything the row shows, and the names around it. */
@@ -197,6 +198,7 @@ export function buildTerminalTree(res: PanesResponse | undefined, sessions: read
                 state: paneState(p, session),
                 pane: p.pane,
                 sessionId: p.session_id ?? "",
+                copySessionId: session && copyableSessionId(session),
                 agentSession: p.agent_session ?? "",
                 haystack: [row.title, row.detail, p.cwd, label, space, w.branch].join(" ").toLowerCase(),
               };

@@ -267,6 +267,21 @@ afterEach(() => {
 });
 
 describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)", () => {
+  it("copies the bound AGY conversation from the header menu", async () => {
+    const uuid = "aaaaaaaa-0000-4000-8000-000000000001";
+    const writeText = vi.fn();
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const session = { ...agentSession, agent: "agy", session_id: "agy-w6g-p6", pane_id: "w6g:p6", aliases: [`agy-${uuid}`] };
+    applyCompleteSessions([session], [], { features: [AGENT_ARCHIVES_FEATURE] });
+    act(() => root.render(<ChatView mid="mac" sid={session.session_id} inPage />));
+    await flush();
+    await openMoreMenu();
+    allMenuLabels(true);
+    const copy = menuRows().find((row) => row.textContent?.includes(t("chat-chatview.copy_session_id")));
+    await act(async () => copy!.click());
+    expect(writeText).toHaveBeenCalledWith(uuid);
+  });
+
   it("preserves exact online defaults on old Hub (no placements) and pre-Phase-3 frozen baseline", async () => {
     applyCompleteSessions([agentSession], [], { features: [AGENT_ARCHIVES_FEATURE, ASSISTANT_ASIDE_FEATURE] });
 
