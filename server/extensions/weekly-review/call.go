@@ -37,7 +37,9 @@ type meetingRecord struct {
 }
 
 func (clock meetingRecord) forBooking(id reviewID, at string) meetingRecord {
-	if clock.Week != id || clock.At != at {
+	prior, priorErr := time.Parse(time.RFC3339, clock.At)
+	due, dueErr := time.Parse(time.RFC3339, at)
+	if clock.Week != id || priorErr != nil || dueErr != nil || !prior.Equal(due) {
 		return meetingRecord{Week: id, At: at, Pending: clock.Pending}
 	}
 	return clock
@@ -51,7 +53,7 @@ func (svc *service) meetingLoop(ctx context.Context) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for ctx.Err() == nil {
-		if err := svc.meetingClock(ctx); err != nil && !errors.Is(err, errPending) {
+		if err := svc.current(ctx).meetingClock(ctx); err != nil && !errors.Is(err, errPending) {
 			log.Printf("meeting: %v", err)
 		}
 		select {
@@ -71,23 +73,22 @@ func weekOf(review reviewData, loc *time.Location) int {
 	return week
 }
 
-func (svc *service) push(ctx context.Context, review reviewData, kind, at, title, body string, alert bool) error {
+func (svc *service) push(ctx context.Context, review reviewData, kind string, at time.Time, title, body string, alert bool) error {
 	if svc.client == nil {
 		return errHTTPUnavailable
 	}
 	key := kind + ":" + review.ID.String()
-	if at != "" {
-		key += ":" + at
+	if !at.IsZero() {
+		key += ":" + at.UTC().Format(time.RFC3339Nano)
 	}
 	level := wire.NotificationPriorityP2
 	if alert {
 		level = wire.NotificationPriorityP1
 	}
-	_, err := svc.client.SendNotify(ctx, ext.NotifyRequest{
+	return svc.client.SendOccurrence(ctx, svc.hub, ext.NotifyRequest{
 		OccurrenceKey: wire.NotifyOccurrenceKey(key), Destination: &wire.NotifyDestination{Review: review.ID.String()},
 		PushLevel: string(level), Title: textFor(svc.lang, title, arguments{"week": strconv.Itoa(weekOf(review, svc.loc))}), Body: textFor(svc.lang, body),
 	})
-	return err
 }
 
 func (svc *service) meetingClock(ctx context.Context) error {
@@ -107,6 +108,7 @@ func (svc *service) meetingClock(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	svc = svc.inZone(available.Timezone)
 	booking := available.Booking
 	if pending := clock.Pending; pending != nil && pending.ExternalRef == wire.AppointmentRef(id.String()) {
 		if booking.State == wire.AppointmentStateBooked && booking.DueAt.Equal(pending.DueAt) {
@@ -150,7 +152,7 @@ func (svc *service) meetingClock(ctx context.Context) error {
 		if ring {
 			title = "remind_call_title"
 		}
-		if err = svc.push(ctx, record.reviewData, "remind", clock.At, title, "remind_push_body", false); err != nil {
+		if err = svc.push(ctx, record.reviewData, "remind", due, title, "remind_push_body", false); err != nil {
 			return err
 		}
 		clock.Reminded = true
@@ -172,7 +174,7 @@ func (svc *service) meetingClock(ctx context.Context) error {
 			return errCallUnavailable
 		}
 	}
-	if err = svc.push(ctx, record.reviewData, "time", clock.At, "time_push_title", "time_push_body", alert); err != nil {
+	if err = svc.push(ctx, record.reviewData, "time", due, "time_push_title", "time_push_body", alert); err != nil {
 		return err
 	}
 	clock.State = reviewMeetingCallNotified
@@ -227,7 +229,7 @@ func (svc *service) follow(ctx context.Context, review reviewData, booking wire.
 	}
 	switch state {
 	case reviewMeetingCallMissed:
-		err = svc.push(ctx, review, "missed", clock.At, "missed_push_title", "missed_push_body", true)
+		err = svc.push(ctx, review, "missed", booking.DueAt, "missed_push_title", "missed_push_body", true)
 	case reviewMeetingCallEnded:
 		_, err = svc.hub.AppointmentsFinish(ctx, occurrence(review.ID, booking))
 	}
@@ -239,6 +241,7 @@ func (svc *service) follow(ctx context.Context, review reviewData, booking wire.
 }
 
 func (svc *service) callNow(ctx context.Context, review reviewData, available wire.AppointmentAvailability, clock meetingRecord, rev string) error {
+	svc = svc.inZone(available.Timezone)
 	if clock.on() {
 		if err := svc.follow(ctx, review, available.Booking, clock, rev); err != nil {
 			return err

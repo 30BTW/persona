@@ -9,15 +9,24 @@ const windowDays = 7
 
 const scheduledLate = 12 * time.Hour
 
-func zoneOrUTC(loc *time.Location) *time.Location {
+func location(name string) *time.Location {
+	if name != "" {
+		if loc, err := time.LoadLocation(name); err == nil {
+			return loc
+		}
+	}
+	return time.Local
+}
+
+func zoneOrLocal(loc *time.Location) *time.Location {
 	if loc == nil {
-		return time.UTC
+		return time.Local
 	}
 	return loc
 }
 
 func windowAt(end time.Time, loc *time.Location) (from, to time.Time, id reviewID, week int) {
-	loc = zoneOrUTC(loc)
+	loc = zoneOrLocal(loc)
 	to = end.In(loc).Truncate(time.Minute)
 	last := to.Add(-time.Nanosecond)
 	from = time.Date(last.Year(), last.Month(), last.Day()-(windowDays-1), 0, 0, 0, 0, loc)
@@ -26,7 +35,7 @@ func windowAt(end time.Time, loc *time.Location) (from, to time.Time, id reviewI
 }
 
 func dueIn(now time.Time, loc *time.Location, weekday, minutes int) time.Time {
-	loc = zoneOrUTC(loc)
+	loc = zoneOrLocal(loc)
 	local := now.In(loc)
 	back := (int(local.Weekday()) + 6) % 7
 	monday := time.Date(local.Year(), local.Month(), local.Day()-back, 0, 0, 0, 0, loc)
@@ -35,5 +44,5 @@ func dueIn(now time.Time, loc *time.Location, weekday, minutes int) time.Time {
 }
 
 func stamp(at time.Time, loc *time.Location) string {
-	return at.In(zoneOrUTC(loc)).Format(time.RFC3339)
+	return at.In(zoneOrLocal(loc)).Format(time.RFC3339)
 }

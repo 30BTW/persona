@@ -497,7 +497,7 @@ func (ps *extensions) nodeInit(ctx context.Context, p *extension.Extension) (jso
 		Active: map[string][]string{}}
 	if ps.h != nil {
 		params.Hub.Build = ps.h.build.Number
-		params.Hub.Timezone = ps.h.userTZName()
+		params.Hub.Timezone = ps.h.userLocation().String()
 	}
 	return json.Marshal(params)
 }

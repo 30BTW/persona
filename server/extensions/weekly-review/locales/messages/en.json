@@ -49,6 +49,7 @@
   "source_knowledge_detail": "Project updates: {lines} · Meetings: {meetings}",
   "source_off": "Switched off in the review's settings",
   "source_failed": "Could not be read this time",
+  "source_incomplete": "Some activity was missing, so the totals may be incomplete.",
   "source_unsummarized": "Read, but the summary could not be written. Check that a model is set up.",
   "problem_window": "This review's dates could not be read. Prepare it again.",
   "problem_unreadable": "None of the review's sources could be read. Try again later.",

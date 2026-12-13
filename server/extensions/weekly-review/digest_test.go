@@ -17,6 +17,72 @@ func modelAnswer(text string) wire.ModelCompleteResult {
 	return wire.ModelCompleteResult{Text: text, Model: "fixture", StopReason: "end_turn", Usage: wire.ModelUsage{Requests: 1}}
 }
 
+func TestTruncatedActivityIsNotACompleteDay(test *testing.T) {
+	for _, selector := range wire.ActivityReadParamsSelectors {
+		test.Run(string(selector), func(test *testing.T) {
+			fixture := testService(test, friday)
+			ctx := test.Context()
+			day := friday.Truncate(24*time.Hour).AddDate(0, 0, -1)
+			answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+				result := activityResult(query)
+				result.Truncated = query.Selector == selector
+				return result, nil
+			})
+			if selector == wire.ActivityReadParamsOwnerActivity {
+				if fixture.gather(ctx, reviewSettingsSources{Assistant: true}, day, friday).messagesRead() {
+					test.Fatal("counted partial hours as complete")
+				}
+				return
+			}
+			on := contentOn{true, true, true, true}
+			if _, err := fixture.digestFor(ctx, on, "en", time.UTC, day, friday); err == nil {
+				test.Fatal("truncated day reported complete")
+			}
+			raw, _, err := fixture.load(ctx, digestKey+day.Format(time.DateOnly))
+			must(test, err)
+			if len(raw) != 0 {
+				test.Fatal("cached a partial day")
+			}
+			answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+				return activityResult(query), nil
+			})
+			_, err = fixture.digestFor(ctx, on, "en", time.UTC, day, friday)
+			must(test, err)
+			raw, _, err = fixture.load(ctx, digestKey+day.Format(time.DateOnly))
+			must(test, err)
+			if len(raw) == 0 {
+				test.Fatal("did not cache the complete retry")
+			}
+		})
+	}
+}
+
+func TestPartialWeekShowsIncompleteCoverage(test *testing.T) {
+	fixture := testService(test, friday)
+	ctx := test.Context()
+	end := friday.Truncate(24 * time.Hour)
+	start := end.AddDate(0, 0, -2)
+	answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+		result := activityResult(query)
+		if query.From.Equal(start) {
+			result.Words = []wire.ActivityOwnerWord{{At: start.Add(time.Hour), Text: "Partial evidence"}}
+			result.Truncated = true
+		}
+		return result, nil
+	})
+	inputs := fixture.gather(ctx, reviewSettingsSources{Conversations: true}, start, end)
+	if !errors.Is(inputs.digestErr, errIncompleteActivity) || len(inputs.digests) != 1 || inputs.digests[0].Date != start.AddDate(0, 0, 1).Format(time.DateOnly) {
+		test.Fatalf("lost the complete day or counted partial evidence: %+v", inputs)
+	}
+	for _, lang := range []string{"en", "ja", "zh-Hans"} {
+		pages, uses := pagesOf(lang, time.UTC, start, end, inputs)
+		note := textFor(lang, "source_incomplete")
+		if note == "" || !uses[2].Used || uses[2].Count != 0 || uses[2].Note != note || pages[len(pages)-1].Items[2].Detail != note {
+			test.Errorf("%s: missing coverage note: %+v", lang, uses[2])
+		}
+	}
+}
+
 func TestReviewAssistantIdentity(test *testing.T) {
 	for _, name := range []string{"narrative", "meeting"} {
 		original := renderPrompt(name, promptData{Language: "en"})

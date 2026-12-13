@@ -289,9 +289,6 @@ func (h *Hub) notifyRoutes(api *http.ServeMux) {
 				return
 			}
 			in.CategoryOff = off
-			if in.Destination != nil {
-				in.Link = "/reviews/" + in.Destination.Review
-			}
 			if !explicitLevel && priority != "" {
 				in.PushLevel = priority
 			}

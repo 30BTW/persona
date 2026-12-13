@@ -40,6 +40,7 @@
   "source_knowledge_detail": "プロジェクトの更新 {lines} 件・会議 {meetings} 件",
   "source_off": "レビューの設定でオフになっています",
   "source_failed": "今回は読み取れませんでした",
+  "source_incomplete": "一部の活動を読み取れなかったため、集計に漏れがある可能性があります。",
   "source_unsummarized": "読み取りましたが、要約を作れませんでした。モデルが設定されているか確認してください。",
   "problem_window": "このレビューの期間を読み取れません。もう一度作成してください。",
   "problem_unreadable": "レビューのソースをどれも読み取れませんでした。しばらくしてからもう一度お試しください。",

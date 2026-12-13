@@ -1,8 +1,14 @@
 # Lessons: extension settings lifecycle
 
 - An RPC initialization reply does not prove that a program's HTTP listener has bound its socket (#30447).
+  Call `ext.BindHTTP` before starting RPC, then run the returned serve function. Test a single dial on the
+  first `initialize` reply, not a loop that eventually sees the socket.
   For an installation request, allow the first health interval for a missing or refusing Unix socket to appear.
   Retry only the dial, never a request that might already have reached the program.
+
+- A successful POST does not prove that an older hub understood a new field (#30447). Negotiate before sending,
+  not after a timeout. Test a lost reply followed by a hub upgrade: a stable key alone is insufficient when the
+  two transports look in different receipt tables.
 
 - Revoke appointment bindings on deletion of the exact installation, not on disable or a change of provider
   (#30447). The binding owns the call receipts, not the personal to-do or call history. A check that only tries

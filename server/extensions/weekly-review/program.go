@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -26,10 +25,14 @@ var Manifest []byte
 var resources embed.FS
 
 type service struct {
+	*runState
+	lang string
+	loc  *time.Location
+}
+
+type runState struct {
 	hub           *ext.Hub
 	client        *ext.HubHTTPClient
-	lang          string
-	loc           *time.Location
 	now           func() time.Time
 	ready         chan struct{}
 	wake          chan struct{}
@@ -42,7 +45,22 @@ type service struct {
 }
 
 func newService() *service {
-	return &service{now: time.Now, ready: make(chan struct{}), wake: make(chan struct{}, 1)}
+	return &service{runState: &runState{now: time.Now, ready: make(chan struct{}), wake: make(chan struct{}, 1)}}
+}
+
+func (svc *service) current(ctx context.Context) *service {
+	info, err := svc.hub.RuntimeInfo(ctx)
+	if err != nil {
+		return svc
+	}
+	return &service{runState: svc.runState, loc: location(info.Timezone), lang: language(info.Locale)}
+}
+
+func (svc *service) inZone(name string) *service {
+	if name == "" || name == svc.loc.String() {
+		return svc
+	}
+	return &service{runState: svc.runState, loc: location(name), lang: svc.lang}
 }
 
 func Program() ext.Program { return newService().program() }
@@ -60,11 +78,7 @@ func (svc *service) initialize(ctx context.Context, init *ext.Init, hub *ext.Hub
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	loc, err := time.LoadLocation(init.Hub.Timezone)
-	if err != nil {
-		return nil, err
-	}
-	svc.loc, svc.lang, svc.hub = loc, language(init.Hub.Locale), hub
+	svc.loc, svc.lang, svc.hub = location(init.Hub.Timezone), language(init.Hub.Locale), hub
 	svc.client, _ = init.HubHTTPClient()
 	svc.workers.Go(func() { svc.run(ctx) })
 	svc.workers.Go(func() { svc.meetingLoop(ctx) })
@@ -85,14 +99,17 @@ func Run(ctx context.Context, _ string) error {
 	program := svc.program()
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	serveHTTP, err := ext.BindHTTP(ctx, socket, program.HTTP)
+	if err != nil {
+		return err
+	}
 	httpDone := make(chan error, 1)
 	go func() {
-		httpDone <- ext.ServeHTTP(ctx, socket, program.HTTP)
+		httpDone <- serveHTTP()
 		stop()
 	}()
 	rpcDone := make(chan error, 1)
 	go func() { rpcDone <- ext.Serve(ctx, os.Stdin, os.Stdout, program) }()
-	var err error
 	select {
 	case <-ctx.Done():
 	case err = <-rpcDone:
@@ -123,11 +140,9 @@ func (svc *service) routes() http.Handler {
 			failure(out, req, http.StatusServiceUnavailable, "unavailable")
 			return
 		}
-		if req.Method == http.MethodPost || req.Method == http.MethodPut {
-			if roles := req.Header.Values("X-Persona-Role"); len(roles) > 0 && (len(roles) != 1 || strings.TrimSpace(roles[0]) != "full") {
-				failure(out, req, http.StatusForbidden, "forbidden")
-				return
-			}
+		if !allowedCaller(req) {
+			failure(out, req, http.StatusForbidden, "forbidden")
+			return
 		}
 		mux.ServeHTTP(out, req)
 	})
@@ -145,6 +160,9 @@ func (svc *service) activity(ctx context.Context, selector wire.ActivityReadPara
 	result, err := svc.hub.ActivityRead(ctx, wire.ActivityReadParams{Selector: selector, From: from, To: to})
 	if rpcCode(err) == "kb_disabled" {
 		return wire.ActivityReadResult{}, nil
+	}
+	if err == nil && result.Truncated {
+		return wire.ActivityReadResult{}, errIncompleteActivity
 	}
 	return result, err
 }

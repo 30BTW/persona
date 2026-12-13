@@ -83,6 +83,70 @@ func TestWeeklyReviewArchiveWorksWithoutAnyModules(test *testing.T) {
 	}
 }
 
+func TestPrivateHTTPCallerMatrix(test *testing.T) {
+	for _, caller := range []struct {
+		name        string
+		roles       []string
+		read, write bool
+	}{
+		{"owner", []string{"full"}, true, true},
+		{"legacy device", []string{"answer"}, true, false},
+		{"extension", []string{"extension"}, false, false},
+		{"call scope only", []string{"extension"}, false, false},
+		{"missing", nil, false, false},
+		{"blank", []string{""}, false, false},
+		{"duplicate", []string{"full", "full"}, false, false},
+		{"conflict", []string{"answer", "full"}, false, false},
+		{"joined", []string{"full, extension"}, false, false},
+		{"extension identity", []string{"full"}, false, false},
+		{"extension device", []string{"full"}, false, false},
+		{"joined device", []string{"answer"}, false, false},
+		{"duplicate device", []string{"full"}, false, false},
+	} {
+		test.Run(caller.name, func(test *testing.T) {
+			fixture := testService(test, friday)
+			must(test, fixture.saveReview(test.Context(), storedReview{reviewData: sampleReview()}))
+			for _, route := range []struct {
+				method, path string
+				status       int
+			}{
+				{"GET", collection, 200}, {"HEAD", collection, 200},
+				{"GET", detailPath, 200}, {"HEAD", detailPath, 200},
+				{"GET", settingsPath, 200}, {"HEAD", settingsPath, 200},
+				{"POST", settingsPath + "/preview", 400}, {"PUT", settingsPath, 400},
+				{"POST", meetingPath, 400}, {"POST", collection, 202},
+			} {
+				req := httptest.NewRequest(route.method, route.path, nil)
+				for _, role := range caller.roles {
+					req.Header.Add(wire.HeaderRole, role)
+				}
+				switch caller.name {
+				case "call scope only":
+					req.Header.Set("X-Persona-Scopes", "extensions.call:weekly-review")
+				case "extension identity":
+					req.Header.Set("X-Persona-Extension", "other")
+				case "extension device":
+					req.Header.Set("X-Persona-Device", "extension:other")
+				case "joined device":
+					req.Header.Set("X-Persona-Device", "dev_phone, extension:other")
+				case "duplicate device":
+					req.Header.Add("X-Persona-Device", "first")
+					req.Header.Add("X-Persona-Device", "second")
+				}
+				recorder := httptest.NewRecorder()
+				fixture.handler.ServeHTTP(recorder, req)
+				want := route.status
+				if !caller.read || !caller.write && route.method != "GET" && route.method != "HEAD" {
+					want = 403
+				}
+				if recorder.Code != want || want == 403 && strings.Contains(recorder.Body.String(), "Week 49") {
+					test.Errorf("%s %s: got %d, want %d", route.method, route.path, recorder.Code, want)
+				}
+			}
+		})
+	}
+}
+
 func TestHTTPCompatibility(test *testing.T) {
 	fixture := testService(test, friday)
 	if got := fixture.send(test, "GET", collection, "", 200, "answer"); string(bytes.TrimSpace(got)) != `{"reviews":[]}` {

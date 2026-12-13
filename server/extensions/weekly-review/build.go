@@ -225,6 +225,8 @@ func sourcesOf(translate func(string, ...arguments) string, loc *time.Location, 
 		switch {
 		case !on:
 			usage.Note = translate("source_off")
+		case errors.Is(err, errIncompleteActivity):
+			usage.Note = translate("source_incomplete")
 		case err != nil:
 			usage.Note = translate("source_failed")
 		default:
@@ -249,7 +251,10 @@ func sourcesOf(translate func(string, ...arguments) string, loc *time.Location, 
 	}
 	content := func(source reviewSource, on bool, total int, name, detail string) reviewSourceUse {
 		usage := use(source, on, digestErr, total, name, detail)
-		if on && errors.Is(inputs.digestErr, errSummarize) {
+		if on && errors.Is(inputs.digestErr, errIncompleteActivity) {
+			usage.Note = translate("source_incomplete")
+			page.Items[len(page.Items)-1].Detail = usage.Note
+		} else if on && errors.Is(inputs.digestErr, errSummarize) {
 			usage.Note = translate("source_unsummarized")
 			page.Items[len(page.Items)-1].Detail = usage.Note
 		}

@@ -2,6 +2,9 @@ package weeklyreview
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -32,22 +35,42 @@ func TestRunStopsWithStdinOpen(test *testing.T) {
 	stdin, err := child.StdinPipe()
 	must(test, err)
 	defer stdin.Close()
+	stdout, err := child.StdoutPipe()
+	must(test, err)
 	must(test, child.Start())
-	// The socket answers once Run has installed its SIGTERM handler, so the signal stops Run instead of killing the
-	// child. Poll on a ticker that also gives up when ctx ends; ctx ending kills the child and Wait reports it.
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		conn, err := net.DialTimeout("unix", socket, 100*time.Millisecond)
-		if err == nil {
-			conn.Close()
-			must(test, child.Process.Signal(syscall.SIGTERM))
+	_, err = io.WriteString(stdin, `{"id":"init","method":"initialize","params":{"protocol":1,"hub":{"timezone":"Invalid/Zone"}}}`+"\n")
+	must(test, err)
+	decoder := json.NewDecoder(stdout)
+	for {
+		var frame struct {
+			ID     string          `json:"id"`
+			Result json.RawMessage `json:"result"`
+		}
+		must(test, decoder.Decode(&frame))
+		if frame.ID == "init" {
+			if len(frame.Result) == 0 {
+				test.Fatal("initialization failed")
+			}
 			break
 		}
-		select {
-		case <-ctx.Done():
-		case <-tick.C:
-		}
 	}
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	must(test, err)
+	conn.Close()
+	must(test, child.Process.Signal(syscall.SIGTERM))
 	must(test, child.Wait())
+}
+
+func TestRunRefusesOccupiedSocket(test *testing.T) {
+	dir, err := os.MkdirTemp("", "weekly-")
+	must(test, err)
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "http.sock")
+	listener, err := net.Listen("unix", socket)
+	must(test, err)
+	defer listener.Close()
+	test.Setenv("PERSONA_EXTENSION_SOCKET", socket)
+	if err := Run(test.Context(), ""); !errors.Is(err, syscall.EADDRINUSE) {
+		test.Fatalf("bind: %v", err)
+	}
 }

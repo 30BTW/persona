@@ -27,6 +27,7 @@ const (
 )
 
 var errSummarize = errors.New("the model could not condense the day")
+var errIncompleteActivity = errors.New("incomplete activity")
 
 type contentOn struct {
 	conversations, agents, chats, knowledge bool
@@ -54,6 +55,8 @@ func (sources contentOn) key() string {
 }
 
 type digest struct {
+	Timezone   string `json:"timezone"`
+	Language   string `json:"language"`
 	Date       string `json:"date"`
 	Text       string `json:"text"`
 	Read       string `json:"read"`
@@ -67,10 +70,10 @@ type digest struct {
 }
 
 func (svc *service) weekDigests(ctx context.Context, on contentOn, lang string, loc *time.Location, from, until time.Time) ([]digest, error) {
-	loc = zoneOrUTC(loc)
+	loc = zoneOrLocal(loc)
 	from, until = from.In(loc), until.In(loc)
 	var out []digest
-	var last error
+	var incomplete error
 	for day := from; day.Before(until); day = day.AddDate(0, 0, 1) {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -78,16 +81,16 @@ func (svc *service) weekDigests(ctx context.Context, on contentOn, lang string, 
 		entry, err := svc.digestFor(ctx, on, lang, loc, day, until)
 		if err != nil {
 			log.Printf("digest %s: %v", day.Format(time.DateOnly), err)
-			last = err
+			incomplete = errors.Join(incomplete, err)
 			continue
 		}
 		out = append(out, entry)
 	}
-	return out, last
+	return out, incomplete
 }
 
 func (svc *service) digestFor(ctx context.Context, on contentOn, lang string, loc *time.Location, day, until time.Time) (digest, error) {
-	loc = zoneOrUTC(loc)
+	loc = zoneOrLocal(loc)
 	day, until = day.In(loc), until.In(loc)
 	date := day.Format(time.DateOnly)
 	end := day.AddDate(0, 0, 1)
@@ -95,7 +98,7 @@ func (svc *service) digestFor(ctx context.Context, on contentOn, lang string, lo
 	if whole {
 		if raw, _, err := svc.load(ctx, digestKey+date); err == nil && len(raw) > 0 && string(raw) != "null" {
 			var kept digest
-			if json.Unmarshal(raw, &kept) == nil && kept.Read == on.key() {
+			if json.Unmarshal(raw, &kept) == nil && kept.Read == on.key() && kept.Timezone == loc.String() && kept.Language == lang {
 				return kept, nil
 			}
 		}
@@ -107,6 +110,7 @@ func (svc *service) digestFor(ctx context.Context, on contentOn, lang string, lo
 		return entry, err
 	}
 	entry.Date, entry.Read = date, on.key()
+	entry.Timezone, entry.Language = loc.String(), lang
 	if ev.any() {
 		user, _ := json.Marshal(ev)
 		cctx, cancel := context.WithTimeout(ctx, digestTimeout)
@@ -141,7 +145,8 @@ func (svc *service) digestDaily(ctx context.Context) {
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	day := today.AddDate(0, 0, -1)
 	date := day.Format(time.DateOnly)
-	if now.Sub(today) < digestAfter || svc.digested == date+on.key() || now.Before(svc.digestRetryAt) {
+	key := date + on.key() + ":" + loc.String() + ":" + svc.lang
+	if now.Sub(today) < digestAfter || svc.digested == key || now.Before(svc.digestRetryAt) {
 		return
 	}
 	if _, err := svc.digestFor(ctx, on, svc.lang, loc, day, today); err != nil {
@@ -151,7 +156,7 @@ func (svc *service) digestDaily(ctx context.Context) {
 		}
 		return
 	}
-	svc.digested = date + on.key()
+	svc.digested = key
 }
 
 type evidence struct {

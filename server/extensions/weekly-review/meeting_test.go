@@ -30,6 +30,49 @@ func bookedWeek(test *testing.T) *fixture {
 	return fixture
 }
 
+func TestClockKeepsSameInstantAcrossZones(test *testing.T) {
+	review := sampleReview()
+	clock := meetingRecord{Week: review.ID, At: "2026-12-05T01:00:00+08:00", Reminded: true, Call: "receipt", State: reviewMeetingCallRinging, Manual: "approval"}
+	got := clock.forBooking(review.ID, "2026-12-04T17:00:00Z")
+	if !got.Reminded || got.Call != clock.Call || got.State != clock.State || got.Manual != clock.Manual {
+		test.Fatalf("forgot active call: %+v", got)
+	}
+	for _, at := range []string{"2026-12-04T17:01:00Z", "invalid"} {
+		if moved := clock.forBooking(review.ID, at); moved.Reminded || moved.on() || moved.Call != "" {
+			test.Fatalf("kept stale clock: %+v", moved)
+		}
+	}
+	fixture := bookedWeek(test)
+	clock.Call, clock.State, clock.Manual = "", reviewMeetingCall{}, ""
+	must(test, fixture.save(test.Context(), meetingKey, clock, ""))
+	fixture.now = func() time.Time { return friday.Add(-time.Minute) }
+	must(test, fixture.meetingClock(test.Context()))
+	if len(fixture.pushes) != 0 {
+		test.Fatal("duplicate reminder")
+	}
+}
+
+func TestAvailabilityRefreshesQuietHoursAndOccurrence(test *testing.T) {
+	for _, zone := range []string{"Asia/Shanghai", "UTC"} {
+		fixture := bookedWeek(test)
+		loc, err := time.LoadLocation(zone)
+		must(test, err)
+		available := appointment(friday.In(loc))
+		available.Timezone = zone
+		available.QuietHours = &wire.AppointmentQuietHours{StartMinute: 0, EndMinute: 120}
+		answer(fixture.host, "appointments.availability", func(wire.AppointmentQuery) (wire.AppointmentAvailability, error) { return available, nil })
+		settings := defaultSettings()
+		settings.Call = reviewCallModeNotify
+		must(test, fixture.save(test.Context(), settingKey, settings, ""))
+		must(test, fixture.meetingClock(test.Context()))
+		priority := "P1"
+		if zone == "Asia/Shanghai" {
+			priority = "P2"
+		}
+		fixture.checkPush(test, "time:2026-W49:2026-12-04T17:00:00Z", priority)
+	}
+}
+
 func TestBookingApprovalMoveCancelAndExternalEdits(test *testing.T) {
 	fixture := testService(test, friday)
 	ctx := test.Context()

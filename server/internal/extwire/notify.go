@@ -1,6 +1,8 @@
 package extwire
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"regexp"
@@ -17,6 +19,11 @@ import (
 
 type NotifyCollapseID string
 type NotifyActionState string
+
+func NotifyHandOverID(installation string, key wire.NotifyOccurrenceKey) string {
+	digest := sha256.Sum256([]byte(installation + "\x00" + string(key)))
+	return "notify-ext:" + hex.EncodeToString(digest[:])
+}
 
 func ValidReviewWeek(ref string) bool {
 	if len(ref) != 8 || ref[4:6] != "-W" {
@@ -170,6 +177,9 @@ func (r *NotifyRequest) Validate() error {
 		if a.Input != nil && utf8.RuneCountInString(a.Input.Placeholder) > notifyActionInputPlaceholderMost {
 			return errors.New("action input placeholder is too long")
 		}
+	}
+	if r.Destination != nil {
+		r.Link = "/reviews/" + r.Destination.Review
 	}
 	return nil
 }

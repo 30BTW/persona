@@ -22,16 +22,17 @@ func (svc *service) run(ctx context.Context) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for ctx.Err() == nil {
-		if err := svc.schedule(ctx); err != nil {
+		current := svc.current(ctx)
+		if err := current.schedule(ctx); err != nil {
 			log.Printf("schedule: %v", err)
 		}
-		if err := svc.prepareWaiting(ctx); err != nil {
+		if err := current.prepareWaiting(ctx); err != nil {
 			log.Printf("prepare: %v", err)
 		}
-		if err := svc.announce(ctx); err != nil {
+		if err := current.announce(ctx); err != nil {
 			log.Printf("announce: %v", err)
 		}
-		svc.digestDaily(ctx)
+		current.digestDaily(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -170,7 +171,7 @@ func (svc *service) announce(ctx context.Context) error {
 	if err != nil || record.State != reviewStateReady {
 		return err
 	}
-	if err = svc.push(ctx, record.reviewData, "ready", "", "ready_push_title", "ready_push_body", false); err != nil {
+	if err = svc.push(ctx, record.reviewData, "ready", time.Time{}, "ready_push_title", "ready_push_body", false); err != nil {
 		return err
 	}
 	return svc.save(ctx, pushedKey, scheduled, rev)

@@ -1427,13 +1427,11 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		if ps.h != nil {
 			build = ps.h.build.Number
 		}
-		role, tz, locale := "center", "", ""
+		role := "center"
 		if ps.h != nil && ps.h.isMember() {
 			role = "member"
 		}
-		if ps.h != nil {
-			tz, locale = ps.h.userTZName(), string(ps.h.userLang())
-		}
+		current := ps.h.runtimeInfo()
 		var inboxVisibility json.RawMessage
 		if ps.h != nil && ps.h.cfg != nil {
 			visibility := ps.h.cfg.Inbox.Visibility
@@ -1446,9 +1444,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		if err != nil {
 			return extension.InitializeParams{}, err
 		}
-		params := extension.InitializeParams{Hub: extension.HubInfo{Build: build, ExtensionPoints: extension.PointVersions(), Role: role, Timezone: tz,
-			Locale:       locale,
-			Capabilities: extension.HubCapabilities()}, Extension: info,
+		params := extension.InitializeParams{Hub: extension.HubInfo{Build: build, ExtensionPoints: extension.PointVersions(), Role: role, Timezone: current.Timezone,
+			Locale:       current.Locale,
+			Capabilities: append(extension.HubCapabilities(), current.Capabilities...)}, Extension: info,
 			Config: config, InboxVisibility: inboxVisibility, Secrets: secrets, Granted: p.Record.Granted, Active: map[string][]string{}}
 		if ps.h != nil && !ps.h.builtin() {
 			params.Hub.Manager = ps.h.opts.ManagerID
@@ -1524,6 +1522,10 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			return ps.storageCall(ctx, p, method, params)
 		}
 		switch method {
+		case "hub.context":
+			return ps.h.runtimeInfo(), nil
+		case "notify.compat":
+			return ps.notifyCompat(ctx, p, hubToken.current(), params)
 		case assistantwire.MethodAppointmentsAvailability, assistantwire.MethodAppointmentsBook,
 			assistantwire.MethodAppointmentsCancel, assistantwire.MethodAppointmentsFinish,
 			assistantwire.MethodAppointmentsRing, assistantwire.MethodAppointmentsStatus:

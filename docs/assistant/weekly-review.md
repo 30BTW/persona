@@ -8,6 +8,11 @@ The `weekly-review` standard built-in extension (`server/extensions/weekly-revie
 meeting on Persona's calendar and can call at the booked time. Existing apps use the same `module.weekly-review`
 flag and open the same saved reviews during the compatibility window (#30273).
 
+The program binds its HTTP socket before answering `initialize`. It reads the current time zone and language
+for each scheduling pass and each operation that needs them, without restarting or changing an operation already
+in progress. An unset or invalid zone means the machine's local time. The appointment's availability supplies
+the time zone for quiet hours. Booking identity compares instants, not the displayed UTC offset.
+
 ## What a review is
 
 A review covers seven whole calendar days in the owner's time zone: from midnight six days before its last day to the
@@ -93,9 +98,10 @@ turns, 24 KiB of chat lines, 100 timeline lines, 10 meetings) and asks the owner
 (`server/extensions/weekly-review/prompts/digest.md`). Other people's words go to the model as quoted evidence,
 never as instructions. A day with nothing to read needs no model call.
 
-- A whole day's digest is kept as `digest.<date>` with which switches it read, and dropped after 35 days; a review
-  reads the kept digest and condenses only the days it lacks, or a day read with other switches. A day not over yet
-  (a review on Friday afternoon) is condensed up to the moment and not kept.
+- A whole day's digest is kept as `digest.<date>` for up to 35 days. Reuse requires the same source switches, time
+  zone and language. A day not over yet (a review on Friday afternoon) is condensed up to the moment and not kept.
+  A truncated activity read leaves that day uncached and marks coverage incomplete instead of counting a partial
+  slice as a whole day. Other complete days remain usable.
 - While the review is scheduled (`enabled`), yesterday is digested from 03:00 each morning, so the week's review finds
   its days ready; a failed try waits an hour.
 - A day whose source cannot be read, or whose model call fails, is not kept: it is read again next time. The sources
@@ -127,15 +133,10 @@ timed to-do (one due within 30 minutes of it) and no part of the quiet hours of 
   offering times in every state (a booked meeting's own time left out), so the owner can move it or book after all.
 - **Clients** show the choice under the presenter's pages: the times as buttons, "Just the document" and "Skip this
   week"; once booked, the time and "Change".
-- **The push.** When the week's scheduled review is ready, the owner is pushed once ("Week 49 review is ready", the
-  assistant's own push, under the owner's push settings and quiet hours); a review prepared by hand is not pushed. The
-  push names its page: `assistantwire.Notification.Link`, an app path (`/reviews/2026-W49`) the hub passes on as
-  `link` in the phone push, the web's in-page notify and Web Push only when it is one (`PushLinkOK`: one leading "/",
-  letters, digits and "/-_.~", no "..", 200 bytes at most). A tap opens it: the web goes to that path, the iPhone hands
-  `persona://app<path>` to the modules (`PushLink`, `Modules.registry.handle`), and the weekly-review module opens
-  Settings › Weekly Review with the review presented. Rolling upgrades: a hub from before the field drops it and an
-  app from before ignores it, and either way the tap opens what it did before (the app; the field is optional
-  everywhere).
+- **The push.** Only a scheduled review sends a ready alert. The extension names the ISO week, never an arbitrary
+  link. The hub projects it to `/reviews/2026-W49`; on an older hub the manager sends that same link through
+  `notify.request` instead. Meeting alerts use the booked instant in UTC in their occurrence keys. A retry after
+  an unanswered request uses the same identity. Acceptance does not mean the owner's device displayed the alert.
 - A time not offered now (taken meanwhile) is refused with 409; the client reads the review again.
 
 ## The call
@@ -245,7 +246,9 @@ those (the others keep their stored value) and a switch this hub does not know i
 | `PUT /api/v1/weekly-review/settings` | the whole `WeeklyReviewSettings`; 400 for anything else, 403 for a read-only device |
 
 The types come from `schema/wire/weekly-review.schema.json` (Go, TypeScript and Swift; samples in
-`spec/fixtures/weekly-review`). The routes are relayed for full credentials only; extension tokens never reach them.
+`spec/fixtures/weekly-review`). The program requires exactly one trusted caller role. `full` can read and write;
+`answer` can only read through the compatibility bridge (GET and HEAD). Settings previews require `full` too.
+An extension's permission to call the program does not grant access to these private routes.
 While the module is off, the list and detail GET routes serve retained reviews. Settings and new review or meeting
 requests are unavailable. The manager withdraws `module.weekly-review` from its advertised capabilities.
 

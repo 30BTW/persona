@@ -40,6 +40,7 @@
   "source_knowledge_detail": "项目动态 {lines} 条 · 会议 {meetings} 场",
   "source_off": "在回顾设置里关掉了",
   "source_failed": "这次没能读到",
+  "source_incomplete": "部分活动未能读到，统计可能不完整。",
   "source_unsummarized": "读到了，但没能整理成摘要。请检查是否设好了模型。",
   "problem_window": "读不出这份回顾的时间范围。请重新生成。",
   "problem_unreadable": "回顾的来源一个都没读到。请稍后再试。",

@@ -77,6 +77,9 @@ func testService(test *testing.T, now time.Time) *fixture {
 	})
 	test.Cleanup(func() { fixture.stop(); fixture.workers.Wait() })
 	fixture.storage.install(fixture.host)
+	fixture.host.Answer("hub.context", func(json.RawMessage) (any, error) {
+		return wire.HubInfo{Timezone: now.Location().String(), Locale: "en", Capabilities: []string{"notify_occurrences"}}, nil
+	})
 	answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
 		return activityResult(query), nil
 	})
@@ -215,6 +218,9 @@ func must(test *testing.T, err error) {
 func (fixture *fixture) send(test *testing.T, method, path, body string, status int, roles ...string) []byte {
 	test.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	if len(roles) == 0 {
+		roles = []string{"full"}
+	}
 	for _, role := range roles {
 		request.Header.Add("X-Persona-Role", role)
 	}

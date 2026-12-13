@@ -45,7 +45,7 @@ func (svc *service) render(ctx context.Context, request *ext.UIRequest) (*wire.V
 		if !validWeek(request.State) {
 			return nil, errReviewNotFound
 		}
-		review, err := svc.detail(ctx, weekID(request.State))
+		review, err := svc.current(ctx).detail(ctx, weekID(request.State))
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +154,7 @@ func (svc *service) action(ctx context.Context, request *ext.UIRequest) (*wire.A
 		return &wire.ActionResult{Push: &wire.Push{State: value}}, nil
 	case "prepare":
 		var review reviewData
-		review, err = svc.begin(ctx, svc.now(), false)
+		review, err = svc.current(ctx).begin(ctx, svc.now(), false)
 		if err == nil {
 			return &wire.ActionResult{Push: &wire.Push{State: review.ID.String()}}, nil
 		}
@@ -177,7 +177,7 @@ func (svc *service) action(ctx context.Context, request *ext.UIRequest) (*wire.A
 			return nil, errReviewNotFound
 		}
 		var review reviewData
-		review, err = svc.pick(ctx, weekID(request.State), reviewMeetingPick{Choice: reviewMeetingChoice{wireText{action}}, At: value})
+		review, err = svc.current(ctx).pick(ctx, weekID(request.State), reviewMeetingPick{Choice: reviewMeetingChoice{wireText{action}}, At: value})
 		if err == nil {
 			return &wire.ActionResult{View: reviewView(lang, review)}, nil
 		}

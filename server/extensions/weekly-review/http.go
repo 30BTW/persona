@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 const (
@@ -19,6 +22,19 @@ const (
 var errInvalidSettings = errors.New("bad_request")
 var errSettingsMoved = errors.New("settings moved")
 var weekPattern = regexp.MustCompile(`^[0-9]{4}-W[0-9]{2}$`)
+
+func allowedCaller(req *http.Request) bool {
+	roles := req.Header.Values(wire.HeaderRole)
+	if len(roles) != 1 || len(req.Header.Values("X-Persona-Extension")) != 0 || len(req.Header.Values("X-Persona-Device")) > 1 {
+		return false
+	}
+	device := strings.TrimSpace(req.Header.Get("X-Persona-Device"))
+	if strings.HasPrefix(device, "extension:") || strings.Contains(device, ",") {
+		return false
+	}
+	role := strings.TrimSpace(roles[0])
+	return role == "full" || role == "answer" && (req.Method == http.MethodGet || req.Method == http.MethodHead)
+}
 
 func validWeek(id string) bool {
 	if !weekPattern.MatchString(id) {
@@ -112,12 +128,12 @@ func (svc *service) getRoute(out http.ResponseWriter, req *http.Request) {
 		failure(out, req, 404, "not_found")
 		return
 	}
-	review, err := svc.detail(req.Context(), weekID(id))
+	review, err := svc.current(req.Context()).detail(req.Context(), weekID(id))
 	respond(out, req, 200, review, err)
 }
 
 func (svc *service) startRoute(out http.ResponseWriter, req *http.Request) {
-	review, err := svc.begin(req.Context(), svc.now(), false)
+	review, err := svc.current(req.Context()).begin(req.Context(), svc.now(), false)
 	respond(out, req, 202, review, err)
 }
 
@@ -138,7 +154,7 @@ func (svc *service) meetingRoute(out http.ResponseWriter, req *http.Request) {
 		failure(out, req, 400, "bad_request")
 		return
 	}
-	review, err := svc.pick(req.Context(), weekID(id), pick)
+	review, err := svc.current(req.Context()).pick(req.Context(), weekID(id), pick)
 	respond(out, req, 200, review, err)
 }
 

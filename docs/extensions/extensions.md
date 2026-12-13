@@ -5273,7 +5273,14 @@ grading still apply. `id` independently replaces a previous alert on a device; i
 
 For older clients, `destination: {"review":"2026-W53"}` selects a review by a real ISO week. The host alone builds
 the `/reviews/2026-W53` link. Do not supply a URL, path, session, UI target or state. This compatibility projection
-retires with #30273. An older hub can ignore new notification fields; upgrade the hub before relying on receipts.
+retires with #30273. An older hub can ignore new notification fields. For an alert with both an occurrence and a
+destination, use `HubHTTPClient.SendOccurrence`. It asks the manager which transport the connected hub supports
+before sending. `notify_occurrences` selects the scoped HTTP request. With `notify_compat` the manager checks the
+same live installation grant and sends a single `notify.request` on its trusted connection. The bridge accepts
+only title, body, push priority, occurrence key and structured destination. It derives the link and handover ID.
+No negotiated transport means no send; a lost response never triggers a second transport. A retry uses the same
+installation and occurrence key. The two transports share the older hub's bounded handover deduplication window;
+only the newer hub keeps a durable occurrence receipt beyond it.
 
 ### Notification buttons
 
@@ -5960,10 +5967,12 @@ events `{"event","params"}`. Hub-started extensions use stdin / stdout, remote o
 `active` lists contributions used in this run, one entry per extension point (disabled connectors and individually disabled contributions omitted; see "Contribution switches"); extensions exporting points also get `contributions_to_me` (see "Dependencies, exports and bundles"). `hub.role` (#1503) is this hub's role in its linked-hub group: `center` (alone or primary hub: serving apps, driving computers), or
 `member` (another hub is primary: group work such as reacting to chat-service events, running /agent and full crawling is handed to the primary). Role changes restart extensions contributing `connectors` or `api`;
 switching one of an extension's connectors on or off restarts that extension, so `active` is never older than the toggles.
-`hub.timezone` is the user's time zone (IANA, as reported by devices), used for displayed times ("today", message timestamps); empty when only the hub's own clock is known, read at each start.
+`hub.timezone` is the user's time zone (IANA, as reported by devices), used for displayed times ("today", message timestamps). The manager uses its local zone when the setting is empty or invalid. Treat an empty or unrecognized name from an older manager as local time, not UTC.
 `hub.locale` is the user's language (`zh-Hans` / `en` / `ja`, `docs/protocol/i18n.md` ("Protocol")); extensions use it for human-facing text (status, sign-in prompts, bot replies), read at each start, defaulting to `zh-Hans` if absent.
 `hub.capabilities` (#1680) lists what this hub can do so extensions can adapt: `inbox_group` (associate batches of new connector messages with Inbox events, `docs/assistant/inbox.md` ("Event grouping")); `inbox_group_state` (a grouping connector may report the events the user read or replied to in the source, and its fallback plan may assign messages to an already handled event, which the hub accepts and reopens; `docs/assistant/inbox.md` ("Following up")); `tool_images` (a connector's `tools.call` answer may carry pictures for the model, `docs/protocol/connector-protocol.md` ("Pictures in a tool's answer"), #8484); `tool_views` (a connector's `tools.call` answer may carry out-of-band declarative views rendered inline alongside the turn without entering model context, `docs/protocol/connector-protocol.md` ("Tool views in a tool's answer"), #14730); `memory_applicability` (the hub accepts and independently validates the optional `where` / `who` / `when` memory-entry dimensions and ignores only an invalid dimension); `memory_applicability_reincluded` (the hub also accepts `where.reincluded` and its deepest-cover precedence; advertised together with the first marker because it extends that contract); `assistant_session_places` (`assistant.session_places` resolves a bounded batch of known session ids to logical roots and authoritative `main` / `space` / `project` coordinates, `assistant.read`); `style_cards` (the tone-card calls `style.resolve`, `style.current`, `style.propose` and `style.proposal`, "Tone cards (style.*)"); `appointments` (see "Owner-approved appointments"); `model_candidate_effort` (`model.complete` accepts `candidates: [{model, effort?}]`, a per-candidate reasoning level, and reports the effective level when one was requested and took effect).
 `appointment_calls` advertises `appointments.ring` and `appointments.status` independently of basic `appointments` support.
+`hub.context` (`Hub.RuntimeInfo` in Go) returns the current time zone, locale and negotiated notification capabilities
+without credentials. Call it at operation boundaries to pick up settings changes or a hub reconnection after startup.
 Missing field or entry means the hub does not do it.
 `hub.manager` is the id of the manager running the extension when it is not the built-in one (also `PERSONA_MANAGER` for a program it starts; `docs/assistant/managers.md`, "Extensions and the hub's API"); absent for the built-in manager.
 The program returns `{"protocol": 1, "id", "version", "contributes"?}`: protocol mismatch returns `wrong_protocol`
