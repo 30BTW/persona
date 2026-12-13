@@ -12,7 +12,9 @@ import {
   AVATAR_OFFER, AVATAR_VIDEO_KEYFRAME_FLAG, h264AnnexBCodecFromSPS,
   parseAvatarAudioFrame, parseAvatarVideoFrame, type AvatarMediaStamp,
 } from "./avatar-wire";
-import { AVATAR_CLEAR_IDLE_MS, AVATAR_FADE_MS, AVATAR_STALL_MS, drawPictureAspectFit, type AvatarSocketLike } from "./avatar";
+import {
+  AVATAR_CLEAR_IDLE_MS, AVATAR_FADE_MS, AVATAR_STALL_MS, AVATAR_VIEW_WAIT_MS, drawPictureAspectFit, type AvatarSocketLike,
+} from "./avatar";
 import type { AvatarDisplayMode } from "./avatar-layout";
 import { resetAvatarPosterCache, type AvatarPosterFetch } from "./avatar-poster";
 import { VoiceConversation, type VoiceAudio, type VoiceAudioEvent, type VoiceDeps, type VoiceSocket } from "./conversation";
@@ -891,9 +893,11 @@ describe("VoiceConversation avatar negotiation, sync, clear, stall fallback, and
       type: "ready", protocol: 2, features: ["target", "reply", AVATAR_FEATURE], input_rate: 16000, output_rate: 24000,
       avatar: { state: "starting", token: "calltok123" },
     });
+    // the mode is known at ready: off at once, without waiting for the page
+    expect(ws.texts().at(-1)).toEqual({ type: "avatar_view", on: false });
     env.call.setAvatarSurface("main", true, null, null);
     expect(env.call.getSnapshot().avatarMode).toBe("voice");
-    expect(ws.texts().at(-1)).toEqual({ type: "avatar_view", on: false });
+    expect(ws.texts().filter((m) => m.type === "avatar_view")).toEqual([{ type: "avatar_view", on: false }]);
     expect(env.videoSockets).toHaveLength(0);
     // Side by side shows it again; another mode that shows it changes nothing on the wire
     env.call.setAvatarMode("side");
@@ -905,6 +909,97 @@ describe("VoiceConversation avatar negotiation, sync, clear, stall fallback, and
     expect(env.videoSockets).toHaveLength(1);
     expect(env.persistedMode).toBe("full");
     env.call.end({ kind: "user" });
+  });
+
+  it("starts a shown call with avatar_view on only: no off before the stage first reports, so one avatar session", async () => {
+    const env = makeConversation({ canAvatar: true });
+    await env.call.begin();
+    const ws = env.mainSocket();
+    ws.open();
+    const views = () => ws.texts().filter((m) => m.type === "avatar_view").map((m) => m.on);
+    ws.json({
+      type: "ready", protocol: 2, features: ["target", "reply", AVATAR_FEATURE], input_rate: 16000, output_rate: 24000,
+      avatar: { state: "starting", token: "calltok123", video: { width: 448, height: 768 } },
+    });
+    // ready came before the stage was drawn: nothing is said yet (an off would end the avatar's first session)
+    expect(views()).toEqual([]);
+    expect(env.videoSockets).toHaveLength(0);
+    // the stage mounts a moment later and shows the video
+    env.clock.advance(18);
+    env.call.setAvatarSurface("main", true, null, null);
+    expect(views()).toEqual([true]);
+    expect(env.videoSockets).toHaveLength(1);
+    // the wait's end says nothing more
+    env.clock.advance(AVATAR_VIEW_WAIT_MS * 2);
+    expect(views()).toEqual([true]);
+    // Voice only still turns the video off, and showing it again turns it on
+    env.call.setAvatarMode("voice");
+    expect(views()).toEqual([true, false]);
+    expect(env.videoSockets[0]!.closed).toBe(true);
+    env.call.setAvatarMode("full");
+    expect(views()).toEqual([true, false, true]);
+    expect(env.videoSockets).toHaveLength(2);
+    // the stage hidden (another tab) says off at once once something was said
+    env.call.setAvatarSurface("main", false, null, null);
+    expect(views()).toEqual([true, false, true, false]);
+    env.call.end({ kind: "user" });
+    env.clock.advance(AVATAR_VIEW_WAIT_MS * 2);
+    expect(views()).toEqual([true, false, true, false]);
+  });
+
+  it("says off when the page does not show the stage within AVATAR_VIEW_WAIT_MS, and at once when the mode, reduced motion or the avatar explain it", async () => {
+    const ready = (ws: FakeSocket, state = "starting") =>
+      ws.json({
+        type: "ready", protocol: 2, features: ["target", "reply", AVATAR_FEATURE], input_rate: 16000, output_rate: 24000,
+        avatar: { state, token: "calltok123" },
+      });
+    const views = (ws: FakeSocket) => ws.texts().filter((m) => m.type === "avatar_view").map((m) => m.on);
+
+    // a page that never shows the stage (hidden tab): off once the wait is over, on when it shows
+    const hidden = makeConversation({ canAvatar: true });
+    await hidden.call.begin();
+    const ws = hidden.mainSocket();
+    ws.open();
+    ready(ws);
+    hidden.call.setAvatarSurface("main", false, null, null);
+    hidden.clock.advance(AVATAR_VIEW_WAIT_MS - 1);
+    expect(views(ws)).toEqual([]);
+    hidden.clock.advance(1);
+    expect(views(ws)).toEqual([false]);
+    expect(hidden.videoSockets).toHaveLength(0);
+    hidden.call.setAvatarSurface("main", true, null, null);
+    expect(views(ws)).toEqual([false, true]);
+    expect(hidden.videoSockets).toHaveLength(1);
+    hidden.call.end({ kind: "user" });
+
+    // Voice only chosen during the wait: off at once
+    const switched = makeConversation({ canAvatar: true });
+    await switched.call.begin();
+    const ws2 = switched.mainSocket();
+    ws2.open();
+    ready(ws2);
+    switched.call.setAvatarMode("voice");
+    expect(views(ws2)).toEqual([false]);
+    switched.clock.advance(AVATAR_VIEW_WAIT_MS * 2);
+    expect(views(ws2)).toEqual([false]);
+    switched.call.end({ kind: "user" });
+
+    // reduced motion, or an avatar that is off, is known at ready: off at once
+    const reduced = makeConversation({ canAvatar: true, reducedMotion: true });
+    await reduced.call.begin();
+    const ws3 = reduced.mainSocket();
+    ws3.open();
+    ready(ws3);
+    expect(views(ws3)).toEqual([false]);
+    reduced.call.end({ kind: "user" });
+
+    const off = makeConversation({ canAvatar: true });
+    await off.call.begin();
+    const ws4 = off.mainSocket();
+    ws4.open();
+    ready(ws4, "off");
+    expect(views(ws4)).toEqual([false]);
+    off.call.end({ kind: "user" });
   });
 
   it("opens /avatar/ws only while visible, syncs frames by audio clock, logs first-frame offset, clears cleanly within 300 ms, and falls back after >1s stall", async () => {
@@ -922,10 +1017,10 @@ describe("VoiceConversation avatar negotiation, sync, clear, stall fallback, and
       avatar: { state: "starting", token: "calltok123" },
     });
 
-    // Not visible yet -> avatar_view{on:false}, no video socket open.
+    // Not visible yet -> nothing said until the stage reports (or AVATAR_VIEW_WAIT_MS), no video socket open.
     expect(env.call.getSnapshot().avatarNegotiated).toBe(true);
     expect(env.videoSockets).toHaveLength(0);
-    expect(ws.texts().at(-1)).toEqual({ type: "avatar_view", on: false });
+    expect(ws.texts().filter((m) => m.type === "avatar_view")).toHaveLength(0);
 
     // Surface becomes visible -> sends avatar_view{on:true} and opens /avatar/ws?call=calltok123.
     env.call.setAvatarSurface("main", true, null, null);
@@ -1034,7 +1129,7 @@ describe("VoiceConversation avatar negotiation, sync, clear, stall fallback, and
     env.call.setAvatarSurface("main", false, null, null);
     // Still open because PiP is visible!
     expect(env.videoSockets[0]!.closed).toBe(false);
-    expect(ws.texts().filter((m) => m.type === "avatar_view")).toEqual([{ type: "avatar_view", on: false }, { type: "avatar_view", on: true }]);
+    expect(ws.texts().filter((m) => m.type === "avatar_view")).toEqual([{ type: "avatar_view", on: true }]);
 
     // Closing PiP sends avatar_view{on:false} and closes /avatar/ws.
     env.call.setAvatarSurface("pip", false, null, null);

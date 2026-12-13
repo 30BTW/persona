@@ -27,6 +27,10 @@ export const AVATAR_FADE_MS = 240;
 export const AVATAR_BACKDROP_EVERY_MS = 2000;
 /** Reconnect backoff for `/avatar/ws` while the avatar view is wanted. */
 export const AVATAR_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
+/** How long a call's first `avatar_view` waits for the page when only the page keeps it `off`: the stage says whether
+ *  it shows the video once it is drawn, which comes after `ready`. A shown call so says `on` first, never `off` then
+ *  `on`, which would end the avatar's first session and start another (docs/assistant/voice.md 5.13 "Shown or not"). */
+export const AVATAR_VIEW_WAIT_MS = 1000;
 
 export type AvatarSurfaceKind = "main" | "pip";
 
@@ -156,7 +160,12 @@ export class VoiceAvatarController {
   private announced: AvatarVideoSize | null = null;
   private decoded: AvatarVideoSize | null = null;
   private token: string | null = null;
+  /** What the last `avatar_view` said (null: none on this connection yet). */
   private viewSent: boolean | null = null;
+  /** The first `avatar_view` waits for the page (AVATAR_VIEW_WAIT_MS); `viewWaited`: that wait is over on this
+   *  connection. */
+  private viewWait: unknown = undefined;
+  private viewWaited = false;
   private socket: AvatarSocketLike | null = null;
   private socketEpoch = 0;
   private socketOpened = false;
@@ -233,9 +242,12 @@ export class VoiceAvatarController {
     return this.mode !== "voice";
   }
 
+  private get reducedMotion(): boolean {
+    return this.deps.reducedMotion ? this.deps.reducedMotion() : browserReducedMotion();
+  }
+
   private get seen(): boolean {
-    const reduced = this.deps.reducedMotion ? this.deps.reducedMotion() : browserReducedMotion();
-    if (reduced) return false;
+    if (this.reducedMotion) return false;
     return this.surfaces.main.visible || this.surfaces.pip.visible;
   }
 
@@ -248,6 +260,7 @@ export class VoiceAvatarController {
   onReady(ready: VoiceReady): void {
     this.connected = true;
     this.viewSent = null;
+    this.stopViewWait();
     const has = ready.features.includes(AVATAR_FEATURE);
     const prevNegotiated = this.negotiated;
     this.negotiated = has;
@@ -352,6 +365,7 @@ export class VoiceAvatarController {
   onDisconnected(): void {
     this.connected = false;
     this.viewSent = null;
+    this.stopViewWait();
     this.voiceAsPCM = false;
     this.pcmReplyEnded = false;
     this.closeSocket("call disconnected");
@@ -491,9 +505,17 @@ export class VoiceAvatarController {
 
   private syncSocket(): void {
     const want = this.wanted;
+    // Said as soon as it is known after `ready`, `off` too: the extension routes the replies by it (5.13 "Shown or
+    // not"). The display mode, reduced motion and the avatar's state are known now; whether the page shows the video
+    // is not until the stage first reports, so a first `off` that only the page explains waits for it a moment.
     if (this.connected && this.negotiated && this.viewSent !== want) {
-      this.deps.sendControl(avatarViewFrame(want));
-      this.viewSent = want;
+      if (this.viewSent === null && !want && this.enabled && !this.reducedMotion && this.state !== "off" && !this.viewWaited) {
+        this.waitForView();
+      } else {
+        this.stopViewWait();
+        this.deps.sendControl(avatarViewFrame(want));
+        this.viewSent = want;
+      }
     }
     if (want) {
       if (!this.socket && this.retryTimer === undefined) this.openSocket();
@@ -648,6 +670,24 @@ export class VoiceAvatarController {
       this.cancelStallTimer();
     }
     this.deps.onChange();
+  }
+
+  private waitForView(): void {
+    if (this.viewWait !== undefined) return;
+    this.viewWait = this.deps.setTimer(() => {
+      this.viewWait = undefined;
+      this.viewWaited = true;
+      this.syncSocket();
+    }, AVATAR_VIEW_WAIT_MS);
+  }
+
+  /** Something was said, or a connection came or went: its wait for the page goes with it. */
+  private stopViewWait(): void {
+    if (this.viewWait !== undefined) {
+      this.deps.clearTimer(this.viewWait);
+      this.viewWait = undefined;
+    }
+    this.viewWaited = false;
   }
 
   private scheduleRetry(): void {

@@ -1470,7 +1470,9 @@ avatar. It follows the service by itself: whatever portrait the service is switc
 and nobody uploads a picture. A service without it gives no poster, and every call is exactly as before.
 
 - **At the service** (`generic`): `GET <avatar_url>/poster` (`avatar_url` without its trailing `/`, then `/poster`),
-  with `?avatar_id=<avatar_id>` when one is set, `Authorization: Bearer <avatar_key>` when set,
+  with `?avatar_id=<avatar_id>` when one is set, `width=<width>&height=<height>` when `avatar_video` names the video's
+  width and height (so a portrait video gets a portrait poster; with only its longer side the service picks the
+  poster's shape), `Authorization: Bearer <avatar_key>` when set,
   `Accept: image/png, image/jpeg, image/webp`, and `If-None-Match: <the ETag it last answered>` when it gave one. The
   same client as the dialect's start: no redirect is followed, so the key goes to `avatar_url`'s origin only.
 
@@ -1561,9 +1563,14 @@ calls while the avatar is off.
   answered (`voice/tool_result`): done; no such look (`unknown_look`, with the looks there are); not now
   (`unavailable`: no session up, or its controls stopped); or not changed (`failed`, also when no answer came in 3 s).
   The extension keeps no look of its own and asks for none at a session's start: the service keeps the last one as its
-  current variant, which its later sessions begin with and its poster shows. Looks are learnt from a session's start
-  answer, which a call's first upstream session usually starts before: the first avatar call after the extension starts
-  declares `change_look` only from its next session (a reconnect, a wake); later calls declare it from the start.
+  current variant, which its later sessions begin with and its poster shows. Looks are learnt from an avatar
+  session's start answer and offered only to the upstream sessions that start after it, and a call's first upstream
+  session starts beside its avatar session, nearly always before that answer: it declares the looks of the avatar's
+  session before (an earlier call's). So on the first avatar call after the extension starts, and on the first call
+  after the service is switched to a character with more than one look, the model cannot change looks: `change_look`
+  is declared only from that call's next session (a reconnect, a wake). From the second call it is declared from the
+  start. A switch from one character with several looks to another offers the earlier character's looks on that
+  first call; a look the current session did not declare is answered `unknown_look`, with the looks it did.
 - **Poster**: a look's answer naming a `poster` ETag other than the poster's the extension keeps asks for the poster
   again, as at a call's start ("Poster" above), and the `avatar` frame then carries its new version.
 - **Log** (names and numbers only, never the reply's words): `avatar: session N takes controls: E expressions, L
@@ -1611,8 +1618,11 @@ calls while the avatar is off.
   - **None yet**: as if shown. The apps send their first after `ready`, so nothing at `start` says whether a call will
     be shown: the session is dialed then, beside the upstream's (above), and a call shown from the start keeps its
     first reply on the avatar. Both apps say right after `ready`, on or off, so a call that starts hidden drops the
-    dial it began and speaks its replies as voice. The iPhone app's `off` comes up to 1 s after `ready` when only the
-    call page's visibility explains it, so that a shown call never says `off` first. An iPhone app from before #30338
+    dial it began and speaks its replies as voice. An `off` that only the call page's visibility explains comes up to
+    1 s after `ready` (the iPhone app's call screen and the web page's stage both say whether they show the video only
+    after `ready`), so that a shown call never says `off` first: an `off` and then `on` would end the call's first
+    session and dial another. Voice only, Reduce Motion and an avatar that is `off` are known at `ready` and say `off`
+    at once. An iPhone app from before #30338
     says nothing until it shows the video: on its calls that start with Show Avatar off, Reduce Motion or the call page
     hidden, the avatar speaks as before until the app first shows it.
   - **`off`** (hidden): every reply that begins from then on is voice (PCM, `0x01`) straight to the app, and the call

@@ -14,6 +14,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +62,7 @@ type avatarPosters struct {
 	url      string // <avatar_url>/poster
 	avatarID string
 	key      string
-	video    avatarVideoSize // avatar_video's <W>x<H> (zero: none): a poster of another aspect is logged as such
+	video    avatarVideoSize // avatar_video's <W>x<H> (zero: none): asked for, and a poster of another aspect is logged as such
 	client   *http.Client
 	logf     func(string, ...any)
 	changed  func() // after the poster's version changed, never with mu held
@@ -181,8 +182,18 @@ func (a *avatarPoster) versionOr() string {
 // (never an address or a key).
 func (p *avatarPosters) fetch(ctx context.Context, etag string) (what int, img *avatarPoster, why string) {
 	u := p.url
+	q := url.Values{}
 	if p.avatarID != "" {
-		u += "?avatar_id=" + url.QueryEscape(p.avatarID)
+		q.Set("avatar_id", p.avatarID)
+	}
+	if v := p.video; v.known() {
+		// The video's own size, so the service frames the poster as it does the video (a portrait video, a portrait
+		// poster); with only avatar_video's longer side, the service picks the poster's shape as before.
+		q.Set("width", strconv.Itoa(v.width))
+		q.Set("height", strconv.Itoa(v.height))
+	}
+	if len(q) > 0 {
+		u += "?" + q.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
