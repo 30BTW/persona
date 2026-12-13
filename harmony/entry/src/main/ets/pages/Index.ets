@@ -55,7 +55,7 @@ import { WorktreeChange, WorktreeActions } from '../models/WorktreeActions';
 import { ProjectCatalog, ProjectWorktree, PersonaProject } from '../models/ProjectCatalog';
 import { ProjectsPage } from '../components/ProjectsPage';
 import { IconActions } from '../design/IconActions';
-import { ThemeScope } from '../design/ThemeScope';
+import { SystemThemeScope, ThemeScope } from '../design/ThemeScope';
 import { util } from '@kit.ArkTS';
 import { PhoneAgentSettingsPage } from '../components/PhoneAgentSettingsPage';
 import { PhoneMeetingSettings } from '../components/PhoneMeetingSettings';
@@ -106,7 +106,7 @@ import { SessionTools } from '../components/SessionTools';
 import { SessionWorkspace } from '../models/SessionWorkspace';
 import { sessionModeAvailable } from '../models/SessionModes';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ComposeListItemV2, ContentItemV2, KeyboardAvoidMode, TextModifier, SymbolGlyphModifier, CapsuleSegmentButtonV2, SegmentButtonV2Items, ColorMetrics, LengthMetrics, uiMaterial, window, IconTypeV2 } from '@kit.ArkUI';
+import { ComposeListItemV2, ContentItemV2, KeyboardAvoidMode, TextModifier, SymbolGlyphModifier, CapsuleSegmentButtonV2, SegmentButtonV2Items, ColorMetrics, LengthMetrics, uiMaterial, window, IconTypeV2, ThemeControl } from '@kit.ArkUI';
 import { ClientModel, client, SideLandingTarget } from '../models/ClientModel';
 import { pickerAvailable } from '../core/AssistantModelSwitchLogic';
 import { parseMemoryDreamSource } from '../core/MemoryDreaming';
@@ -696,7 +696,7 @@ struct Index {
     this.activityRow = row;
     this.activityVisible = true;
   }
-  @Builder backgroundActivitySheet() {
+  @Builder backgroundActivitySheet() { SystemThemeScope() {
     if (this.activityRow) {
       PhoneBackgroundActivity({ model: this.model, placementFormFactor: this.placementFormFactor(), row: this.activityRow,
         onClose: () => { this.activityVisible = false; },
@@ -707,14 +707,14 @@ struct Index {
         onLink: (address: string) => this.openReader(address), onScopedLink: (address: string, manager: string) => this.openReader(address, manager),
         onCreateAgent: (row: ResourceRow) => { this.activityVisible = false; this.prepareAgent(row); } })
     }
-  }
-  @Builder allChatsSheet() {
+  } }
+  @Builder allChatsSheet() { SystemThemeScope() {
     PhoneAllChats({model:this.model,history:this.sidebarTaskHistory,
       keyboardCommand: this.chatSearchShown && !this.startSearchInAgents ? this.listKeyboardCommand : '',
       keyboardSeq: this.chatSearchShown && !this.startSearchInAgents ? this.listKeyboardSeq : 0,
       onClose:() => this.chatSearchShown = false,
       onOpen:(row:ResourceRow) => this.openPickedChat(row)})
-  }
+  } }
   @Builder phoneSearch() {
     PhoneConversationSearch({model:this.model,initialAgents:this.startSearchInAgents,
       onCancel:() => this.chatSearchShown = false, onOpen:(row:ResourceRow,hit:string) => this.openPickedChat(row,hit)})
@@ -2504,7 +2504,9 @@ struct Index {
     const safe = readerLink(address);
     if (safe) { this.readerAddress = safe; this.readerTitle = readerHost(safe); this.readerShown = true; }
   }
-  @Builder readerContent() { LinkReader({ address: this.readerAddress, onHost: (host: string) => this.readerTitle = host }) }
+  @Builder spacesSheetContentSystem() { SystemThemeScope() { this.spacesContent() } }
+  @Builder inChatScreenSheetSystem() { SystemThemeScope() { this.inChatScreenPanelContent(true) } }
+  @Builder readerContent() { SystemThemeScope() { LinkReader({ address: this.readerAddress, onHost: (host: string) => this.readerTitle = host }) } }
   private openSheet(kind: string, connectionStart: string = 'password', pairingAddress: string = ''): void {
     this.navigationIntent++;
     if (kind === 'connect') {
@@ -2528,7 +2530,7 @@ struct Index {
   private compactPairing(): boolean { return isCompactPairingSheet(this.sheetKind, this.wide()); }
   private usesCustomSheetHeader(): boolean { return usesCustomSheetHeader(this.sheetKind, this.wide()); }
   private sheetTitle(): string { return tr(resolveSheetTitleKey(this.sheetKind)); }
-  @Builder sheetContent() {
+  @Builder sheetContent() { SystemThemeScope() {
     if (this.sheetKind === 'tour') HubDemoVideo({ onDemo: () => { this.showSheet = false; this.model.useDemo(); }, onClose: () => { this.showSheet = false; } })
     else if (this.sheetKind === 'hub') this.workspaceSheet()
     else if (this.sheetKind === 'newagent') this.newAgentForm()
@@ -2556,7 +2558,7 @@ struct Index {
         onClose: () => { this.showSheet = false; },
         onConnect: () => { if (this.pairByPassword) this.passwordConnect(); else this.connect(); } })
     } else this.pairingForm()
-  }
+  } }
   @Monitor('environment.foldStatus', 'environment.foldDisplayMode', 'environment.windowWidthPx', 'environment.windowHeightPx')
   foldEnvironmentChanged(): void {
     this.updateBreakpoint();
@@ -2676,7 +2678,7 @@ struct Index {
       this.finishDocScan([], scanGen);
     };
   }
-  @Builder docScannerSheet() {
+  @Builder docScannerSheet() { SystemThemeScope() {
     Column() {
       if (NativeVisionTools.isDocScanSupported()) {
         DocumentScanner({
@@ -2691,7 +2693,7 @@ struct Index {
     .height('100%')
     .backgroundColor(Colors.canvas)
     .onDisAppear(this.makeDocScanDisappearHandler(this.docScanGeneration))
-  }
+  } }
   private async handleClipboardOfferSend(): Promise<void> {
     const machineName = this.clipboardOffer.activeOffer?.machineName || '';
     const sent = await this.clipboardOffer.sendOfferToMachine(this.model);
@@ -2708,7 +2710,12 @@ struct Index {
       toastCenter.success(tr('clipboard_offer_inserted_toast'));
     }
   }
+  // The app's look is ArkUI's default theme, not a WithTheme around the page: a scope records every component first
+  // rendered inside it until the scope is destroyed, so one around the app grew until the JS heap ran out (#30971).
+  @Computed get rootTheme(): CustomTheme { return nativeLookTheme(this.look, this.model.style, this.environment.dark); }
+  @Monitor('rootTheme') rootThemeChanged(): void { ThemeControl.setDefaultTheme(this.rootTheme); }
   aboutToAppear(): void {
+    ThemeControl.setDefaultTheme(this.rootTheme);
     this.sidebarMounted = true;
     this.derivedSidebar = isSidebarDerivedNavEnabled();
     this.unsubscribeSidebar = subscribeSidebarDerivedNav((enabled: boolean) => { this.derivedSidebar = enabled; this.derivedFilter = 0; });
@@ -4122,7 +4129,7 @@ struct Index {
       .id(create ? 'spaces.new_assistant' : 'spaces.manage_assistants')
   }
   private toggleNarrowFullscreen(scope: string): void { if (!scope || this.assistantMenuScope !== scope || this.model.scope() !== scope || !this.drawerAcceptsTap()) return; this.assistantMenuScope = ''; this.narrowFullscreen = !this.narrowFullscreen; this.environment.setComputerImmersive(this.narrowFullscreen); }
-  @Builder drawerManagerMenu(scope: string) {
+  @Builder drawerManagerMenu(scope: string) { SystemThemeScope() {
     Column() {
       if (this.drawerManagers.length) {
         Scroll() { Column() { ForEach(this.drawerManagers,(row:ResourceRow) => { this.managerChoice(row,scope); },(row:ResourceRow) => row.key()) }.width('100%') }
@@ -4137,7 +4144,7 @@ struct Index {
         }.width('100%').padding({left:8,right:8}).constraintSize({minHeight:PhoneStyle.sidebarMetric(44,this.environment.fontScale)})
       }.width('100%').padding(0).backgroundColor(Color.Transparent).accessibilityText(tr(this.narrowFullscreen ? 'sidebar_exit_fullscreen' : 'sidebar_enter_fullscreen')).onClick(() => this.toggleNarrowFullscreen(scope)).id('spaces.narrow_fullscreen')
     }.width(this.assistantMenuWidth()).padding(8).backgroundColor($r('app.color.persona_switcher_surface')).id('spaces.assistant_panel')
-  }
+  } }
   private assistantMenuOptions(scope: string, epoch: number): CustomPopupOptions {
     return { builder: (): void => this.drawerManagerMenu(scope), placement: Placement.Bottom, width: this.assistantMenuWidth(),
       offset:{x:3,y:PhoneStyle.formSize(0,-1/3,this.environment.fontScale)}, enableArrow:true, arrowHeight:13, arrowWidth:26, targetSpace:0, radius:16, popupColor:$r('app.color.persona_switcher_surface'),
@@ -4672,10 +4679,10 @@ struct Index {
     if (drawer && !this.wide()) this.drawerNarrowTile(binding, showState)
     else SidebarConversationLabel({ model: this.model, row: binding.value, compact: Tokens.isCompactWidth(this.foldLayout.masterWidth), showDetail: drawer })
   }
-  @Builder groupEditorSheet() {
+  @Builder groupEditorSheet() { SystemThemeScope() {
     if (this.conversationGroupActions.editor) ConversationGroupEditorSheet({ actions: this.conversationGroupActions,
       target: this.conversationGroupActions.editor, choices: this.sidebarGroups.choices })
-  }
+  } }
   private syncConversationRows(): void {
     if (!this.sidebarMounted) return;
     const scope = JSON.stringify([this.model.scope(), this.model.profile.id, this.model.profile.manager]);
@@ -4887,11 +4894,11 @@ struct Index {
       this.directionPermissionRoutes.bind(owner);
     else this.directionPermissionRoutes.close();
   }
-  @Builder directionPermissionsSheet() {
+  @Builder directionPermissionsSheet() { SystemThemeScope() {
     List() { PhoneDefaultPermissionSection({model:this.detailModel,elevated:true}) }
       .width('100%').height('100%').padding({left:16,right:16,top:20,bottom:24}).backgroundColor(Colors.sheetBackground)
       .id('settings.direction.default_permissions')
-  }
+  } }
   private pairFromSettings():void {
     if (this.phoneSettingsShown) {
       this.pairingSettingsOwner=this.model.scope();this.phoneSettingsShown=false;this.spacesShown=false;
@@ -4968,7 +4975,7 @@ struct Index {
       },
       onRemoved:(machineId:string) => { this.onMachineRemoved(machineId); }})
   }
-  @Builder phoneSettings() {
+  @Builder phoneSettings() { SystemThemeScope() {
     Column() {
       if (this.phoneSettingsPage || !this.phoneSettingsQuery.trim()) Row() {
         if (this.phoneSettingsPage) PhoneIconButton({symbol:'navigationBack',
@@ -5047,7 +5054,7 @@ struct Index {
           onOpen:(key:string) => this.openFromPhoneSettings(key)}).layoutWeight(1)
       } else Column() { this.settingsRoot(true) }.width('100%').layoutWeight(1)
     }.width('100%').height('100%').backgroundColor(Colors.sheetBackground).id('settings.sheet')
-  }
+  } }
   @Builder private settingsRoot(elevated: boolean) {
     SettingsV2Home({ elevated, model: this.model, initialQuery: elevated ? this.phoneSettingsQuery : '', showDismissSearch: elevated, onQueryChange: (v: string) => { if (elevated) this.phoneSettingsQuery = v; }, onDismissSearch: () => { if (elevated) { this.phoneSettingsQuery = ''; this.phoneSettingsShown = false; } }, onStartFirstChat: () => { this.phoneSettingsShown = false; this.openSpace('persona'); }, onPair: () => this.pairFromSettings(), onDemo: () => { this.phoneSettingsQuery = ''; this.phoneSettingsShown = false; this.model.useDemo(); }, onExitDemo: () => { this.phoneSettingsQuery = ''; this.phoneSettingsShown = false; void this.exitDemoMode(); }, label: (k: string): string => this.settingsLabel(k), onOpen: (k: string) => { if (elevated) this.openFromPhoneSettings(k); else this.openSettings(k); } })
   }
@@ -6822,10 +6829,10 @@ struct Index {
     const visible=change.value<boolean>('showSheet');
     if (visible && visible.before && !visible.now && this.sheetKind==='newagent') this.chatForward.clearNew();
   }
-  @Builder forwardPickerContent() {
+  @Builder forwardPickerContent() { SystemThemeScope() {
     PhoneChatForwardPicker({source:this.forwardSourceModel(),state:this.chatForward,onTarget:(row:ResourceRow):void => this.openPickedChat(row),
       onNewAgent:():void => { if (this.chatForward.newFor(this.model)) void this.prepareAgent(undefined,undefined,true); }})
-  }
+  } }
   onBackPress(): boolean {
     return this.dismissTopOverlay();
   }
@@ -7091,7 +7098,6 @@ struct Index {
         }.layoutWeight(1).height('100%')
       }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
     }
-    WithTheme({ theme: nativeLookTheme(this.look, this.model.style, this.environment.dark), colorMode: this.environment.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
     ThemeScope({ systemControls: this.look.accentId === 'style' && usesSystemStyleColors(this.model.style),
       styleID: phoneInterfaceStyleID(this.model.style),
       interfaceAccent: deviceLookInterfaceTint(this.look.accentId,this.model.style,this.environment.dark,
@@ -7290,9 +7296,8 @@ struct Index {
         .onActionCancel(() => this.endPhonePan(0,0)))
       .onGestureRecognizerJudgeBegin((event: BaseGestureEvent, current: GestureRecognizer, peers: GestureRecognizer[]) =>
         this.judgePhonePan(event, current, peers), true)
-      .bindSheet(this.wide() && this.spacesShown, this.spacesContent(), { title: { title: tr('conversation_spaces') }, height: SheetSize.LARGE, showClose: true,
+      .bindSheet(this.wide() && this.spacesShown, this.spacesSheetContentSystem(), { title: { title: tr('conversation_spaces') }, height: SheetSize.LARGE, showClose: true,
         onAppear: () => { this.spacesLayoutReady = true; this.measureSpaces(); }, onDisappear: () => { this.spacesLayoutReady = false; if (this.wide()) this.spacesShown = false; } })
-    }
     }
     Column().width(0).height(0).bindSheet($$this.quickPaletteOpen, this.quickPaletteSheet(), this.modalSheetOptions(() => { this.quickPaletteOpen = false; }))
     Column().width(0).height(0).bindSheet($$this.starredSheetShown, this.starredSheetContent(), this.modalSheetOptions(() => { this.starredSheetShown = false; }))
@@ -7367,7 +7372,7 @@ struct Index {
       detentSelection:this.chatForward.expanded ? SheetSize.LARGE : forwardRestingDetent,
       preferType:SheetType.BOTTOM,dragBar:true,showClose:false,
       onDisappear:():void => { if (this.isForwardChoosing()) this.chatForward.cancelPicker(); }})
-    Column().width(0).height(0).bindSheet(this.inChatScreenOpen && !this.wide() && !!this.inChatScreenRow && (this.shownName === 'session' || this.shownName === 'conversation'), this.inChatScreenPanelContent(true), {
+    Column().width(0).height(0).bindSheet(this.inChatScreenOpen && !this.wide() && !!this.inChatScreenRow && (this.shownName === 'session' || this.shownName === 'conversation'), this.inChatScreenSheetSystem(), {
       height: SheetSize.LARGE,
       preferType: SheetType.BOTTOM,
       showClose: false,

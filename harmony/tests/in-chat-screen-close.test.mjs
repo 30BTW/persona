@@ -24,7 +24,7 @@ function panel(wide) {
 }
 
 function sheetOptions() {
-  const start = indexSrc.indexOf('this.inChatScreenPanelContent(true), {');
+  const start = indexSrc.indexOf('this.inChatScreenSheetSystem(), {');
   assert.ok(start >= 0, 'the phone presents the in-chat screen as a sheet');
   return indexSrc.slice(start, indexSrc.indexOf('\n    })', start));
 }

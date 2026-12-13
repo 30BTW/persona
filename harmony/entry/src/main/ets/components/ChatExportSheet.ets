@@ -1,4 +1,5 @@
 import type { WorkInspectionStep } from '../core/Domain';
+import { systemEmphasisColors } from '../design/LookTheme';
 import { workExportText } from '../core/WorkPresentation';
 import { common } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
@@ -233,20 +234,13 @@ export struct ChatExportSheet {
     const secondary = dark ? Colors.exportCardDarkSecondary : Colors.exportCardLightSecondary;
     const bubble = dark ? Colors.exportCardDarkBubble : Colors.exportCardLightBubble;
     const bg = dark ? Colors.exportCardDarkBg : Colors.exportCardLightBg;
-    return {
-      colors: {
-        fontPrimary: ink,
-        fontSecondary: secondary,
-        fontEmphasize: bubble,
-        compBackgroundTertiary: bg
-      },
-      darkColors: {
-        fontPrimary: Colors.exportCardDarkInk,
-        fontSecondary: Colors.exportCardDarkSecondary,
-        fontEmphasize: Colors.exportCardDarkBubble,
-        compBackgroundTertiary: Colors.exportCardDarkBg
-      }
-    };
+    // Built on the system emphasis, as before the app's look became the default theme (#30971).
+    const colors = systemEmphasisColors();
+    colors.fontPrimary = ink; colors.fontSecondary = secondary; colors.fontEmphasize = bubble; colors.compBackgroundTertiary = bg;
+    const darkColors = systemEmphasisColors();
+    darkColors.fontPrimary = Colors.exportCardDarkInk; darkColors.fontSecondary = Colors.exportCardDarkSecondary;
+    darkColors.fontEmphasize = Colors.exportCardDarkBubble; darkColors.compBackgroundTertiary = Colors.exportCardDarkBg;
+    return { colors, darkColors };
   }
 
   @Builder bottomScrollFade(fadeStart: ResourceColor, fadeEnd: ResourceColor) {
