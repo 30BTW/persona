@@ -263,6 +263,7 @@ export function buildDirectionSections({
   uncategorizedLabel,
   normalizedQuery,
   activeDirectionId,
+  endedIds,
 }: {
   board: TodoBoardProjection | null;
   openTaskById: ReadonlyMap<string, WorkspaceSidebarTask>;
@@ -270,6 +271,7 @@ export function buildDirectionSections({
   uncategorizedLabel: string;
   normalizedQuery: string;
   activeDirectionId: string;
+  endedIds?: ReadonlySet<string>;
 }): WorkspaceDirectionSectionModel[] {
   if (!board) return [];
 
@@ -310,7 +312,7 @@ export function buildDirectionSections({
     const openCount = visibleOpenIds.size;
     const doneCount = normalizedQuery ? 0 : dg.counts.done;
 
-    if (openCount === 0 && doneCount === 0 && rawId !== activeDirectionId) {
+    if (openCount === 0 && doneCount === 0 && rawId !== activeDirectionId && !endedIds?.has(rawId)) {
       continue;
     }
     if (normalizedQuery && openCount === 0) {
@@ -377,6 +379,43 @@ export function buildDirectionSections({
   }
 
   return uncatSection ? [uncatSection, ...namedSections] : namedSections;
+}
+
+/** Reorder only the direction rail. The board, Kanban and history filters keep hub order. */
+export function focusDirectionSections(
+  sections: readonly WorkspaceDirectionSectionModel[],
+  openTasks: ReadonlyMap<string, WorkspaceSidebarTask>,
+  ended: ReadonlySet<string>,
+  leaders: readonly string[],
+) {
+  const pins = new Map(leaders.map((id, index) => [id, index]));
+  const history: WorkspaceDirectionSectionModel[] = [];
+  const active: WorkspaceDirectionSectionModel[] = [];
+  const latest = new Map<string, number>();
+  let loose: WorkspaceDirectionSectionModel | undefined;
+  for (const section of sections) {
+    if (section.uncategorized) {
+      loose = section;
+    } else if (!section.openCount) {
+      history.push(section);
+    } else {
+      active.push(section);
+      let time = 0;
+      for (const id of section.openTaskIds) {
+        const updated = openTasks.get(id)?.updatedAt;
+        if (updated) time = Math.max(time, Date.parse(updated) || 0);
+      }
+      latest.set(section.id, time);
+    }
+  }
+  active.sort((a, b) =>
+    Number(ended.has(a.id)) - Number(ended.has(b.id)) ||
+    (pins.get(a.id) ?? pins.size) - (pins.get(b.id) ?? pins.size) ||
+    b.needsYouCount - a.needsYouCount ||
+    latest.get(b.id)! - latest.get(a.id)! ||
+    a.label.localeCompare(b.label),
+  );
+  return { active, loose, history };
 }
 
 /**

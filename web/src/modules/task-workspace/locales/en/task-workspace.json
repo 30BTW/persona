@@ -1,4 +1,7 @@
 {
+  "past_directions": "Past directions · {count}",
+  "more_tools": "More",
+  "active_directions": "Active directions",
   "title": "Tasks",
   "refresh": "Refresh",
   "new_task": "New task",

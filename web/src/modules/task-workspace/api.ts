@@ -1261,6 +1261,10 @@ export function filterWriteConflictsByTasks(
   return conflicts.filter((c) => scopedTaskIds.has(c.task_a) || scopedTaskIds.has(c.task_b));
 }
 
+export function mergeTrainItemCount(snapshot: WorkspaceMergeTrainSnapshot): number {
+  return snapshot.repos.reduce((total, repo) => total + (repo.head ? 1 : 0) + repo.queue.length, 0);
+}
+
 /** Filters the read-only merge train snapshot to pull requests belonging to tasks in the active scope. */
 export function filterMergeTrainByTasks(
   snapshot: WorkspaceMergeTrainSnapshot,

@@ -37,6 +37,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in struct {
 		Settings
+		ExpectedUILabs               map[string]*bool                  `json:"expected_ui_labs"`
 		CacheKeepaliveCloudCode      *assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code"`
 		AutoFreshSegmentPatch        json.RawMessage                   `json:"auto_fresh_segment"`
 		ConversationTagFilters       json.RawMessage                   `json:"conversation_tag_filters"`
@@ -127,7 +128,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
-		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.IntegrationsV2 != nil || in.FocusedDirections != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil || in.HealthStrengthAtlas != nil || in.SidebarDerivedNav != nil ||
 		in.MemoryDreaming != nil || in.OutboundVoiceGate != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
@@ -562,6 +563,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := s.updateSettingsSave(ctx, func(v *Settings) error {
 		beforeTodoSettings = *v
+		if err := settings.PatchUILabs(&v.UILabs, in.UILabs, in.ExpectedUILabs); err != nil {
+			return err
+		}
 		if in.OwnerWordsTriagePatch != nil {
 			v.OwnerWordsTriageEnabled = in.OwnerWordsTriageEnabled
 		}
@@ -1015,6 +1019,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if strengthAtlasChanged || retentionTouched || todoProjectionChanged || leadersReordered || saved.todosV2AutoSeenMode() != beforeTodoSettings.todosV2AutoSeenMode() ||
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
+		settings.UILabsChanged(beforeTodoSettings.UILabs, saved.UILabs) ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||
 		saved.collaborationRolesOn() != beforeTodoSettings.collaborationRolesOn() ||

@@ -369,6 +369,26 @@ describe("Settings › Labs", () => {
     ]);
   });
 
+  it("previews focused directions and keeps the switch local on an older manager", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
+      return Response.json({ manager: "example" });
+    });
+    chooseManager("example");
+    await render();
+    const row = host.querySelector<HTMLElement>('[data-configuration-field="focused_directions"]')!;
+    const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const current = () => row.querySelector('[data-settings-preview] [aria-current="true"]')?.textContent;
+    expect(row.textContent).toContain(t("settings-labs.scope_browser"));
+    expect(current()).toContain(t("settings-labs.graph_preview_before"));
+    await click(toggle);
+    expect(current()).toContain(t("settings-labs.graph_preview_after"));
+    expect(localStorage.getItem("persona.labs.focused_directions")).toBe("1");
+    await click(toggle);
+    expect(localStorage.getItem("persona.labs.focused_directions")).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
   it("shows the Agents Highlights tab off by default and toggles it with expected_agents_highlights", async () => {
     let enabled = false;
     const writes: unknown[] = [];

@@ -1,18 +1,20 @@
 import type { AssistantInfo } from "./types";
 
 export const ASSISTANT_LABS = ["timeline_highlights", "collaboration_roles", "agents_highlights"] as const;
+export const UI_LABS = ["focused_directions"] as const;
+export type UILabId = (typeof UI_LABS)[number];
 export const TERMINAL_LABS_ID = "terminal";
 export const TERMINAL_LOCAL_OUTPUT_LABS_ID = "terminal-local-output";
-export const LABS_CATALOG = [...ASSISTANT_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID] as const;
+export const LABS_CATALOG = [...ASSISTANT_LABS, ...UI_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID] as const;
 export type LabId = (typeof LABS_CATALOG)[number];
-export type LabSettings = Pick<AssistantInfo, (typeof ASSISTANT_LABS)[number]>;
+export type LabSettings = Pick<AssistantInfo, (typeof ASSISTANT_LABS)[number] | UILabId>;
 export interface TerminalLabsSettings {
   webgl: boolean;
   localOutput: boolean;
 }
 
 function isAvailable(id: LabId, settings: LabSettings): boolean {
-  return id === TERMINAL_LABS_ID || id === TERMINAL_LOCAL_OUTPUT_LABS_ID || typeof settings[id] === "boolean";
+  return id === TERMINAL_LABS_ID || id === TERMINAL_LOCAL_OUTPUT_LABS_ID || settings[id] !== undefined;
 }
 
 export function visibleLabs(settings: LabSettings): LabId[] {

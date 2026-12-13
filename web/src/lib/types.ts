@@ -1597,6 +1597,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   collaboration_roles?: boolean;
   /** Experimental Agents Highlights tab Labs toggle (#18803, #18807); off by default and absent from older hubs. */
   agents_highlights?: boolean;
+  /** null until saved, absent on managers without this UI lab. */
+  focused_directions?: boolean | null;
   /** Visual answer density preference: "auto" (default), "compact", or "text_only". */
   visual_answers_density?: "auto" | "compact" | "text_only";
   /** Phase 1 borderless container & semantic `--p-*` theme injection Lab toggle; off by default. */

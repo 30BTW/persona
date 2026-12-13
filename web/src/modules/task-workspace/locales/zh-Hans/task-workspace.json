@@ -1,4 +1,7 @@
 {
+  "past_directions": "历史 / 已归档方向 · {count}",
+  "more_tools": "更多",
+  "active_directions": "活跃方向",
   "title": "任务",
   "refresh": "刷新",
   "new_task": "新建任务",

@@ -181,6 +181,61 @@ afterEach(() => {
 });
 
 describe("TaskWorkspaceBoard", () => {
+  it("folds loose tasks and history and keeps the direction tools reachable through More", async () => {
+    localStorage.setItem("persona.labs.focused_directions", "1");
+    const group = FULL_BOARD.direction_groups[0];
+    const empty = { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done: 0, total: 1 };
+    const board = {
+      ...FULL_BOARD,
+      direction_groups: [
+        { ...group, direction_id: "past", label: "Old plan", counts: { ...empty, done: 1 }, todo_ids: ["todo_closed"] },
+        { ...group, counts: { ...empty, needs_you: 1 }, todo_ids: ["todo_release"] },
+        { ...group, direction_id: "verify", label: "Quality", counts: { ...empty, in_progress: 1 }, todo_ids: ["todo_verify"] },
+      ],
+      status_groups: [...FULL_BOARD.status_groups, { key: "todo", entries: [{ todo_id: "loose" }] }],
+    };
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      const path = new URL(input, location.href).pathname;
+      if (path.endsWith("/board")) return json(board);
+      if (path.endsWith("/write-conflicts")) return json({ conflicts: [{ task_a: "todo_release", task_b: "other" }] });
+      if (path.endsWith("/mergetrain")) return json({ repos: [{ head: { todo_id: "todo_release" }, queue: [{ todo_id: "other" }] }] });
+      return json({});
+    }));
+    act(() => root.render(
+      <TaskWorkspaceBoard manager="team-mgr" detailManager="team-mgr" tasks={SAMPLE_TASKS} canWrite narrow={false} refreshTick={0}
+        onSelectTask={vi.fn()} onSwitchToBasic={vi.fn()} onRefresh={vi.fn()} detailPane={null} />,
+    ));
+    await flush();
+    const button = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+    const click = async (el: HTMLElement) => {
+      act(() => el.click());
+      await flush();
+    };
+    const tabs = () => [...host.querySelectorAll('[data-testid^="tw-tab-"]')].map((el) => el.getAttribute("data-testid"));
+    expect([...host.querySelectorAll('[data-testid="tw-direction-section"]')].map((el) => el.getAttribute("data-direction-id")))
+      .toEqual(["dir_release", "verify", "__uncategorized__"]);
+    const loose = button("tw-direction-uncategorized");
+    const toggle = loose.parentElement!.querySelector("[aria-expanded]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await click(loose);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(button("tw-scope-dir-past")).toBeNull();
+    await click(button("tw-history-directions"));
+    expect(button("tw-scope-dir-past").textContent).toContain("Old plan");
+    await click(button("tw-scope-dir-dir_release"));
+    expect(tabs()).toEqual(["tw-tab-overview", "tw-tab-decisions", "tw-tab-conflicts", "tw-tab-mergetrain"]);
+    expect(button("tw-tab-mergetrain").textContent).toContain("1");
+    await click(button("tw-scope-dir-verify"));
+    expect(tabs()).toEqual(["tw-tab-overview"]);
+    await click(button("tw-more-tools"));
+    const tools = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(tools).toHaveLength(4);
+    await click(tools.find((item) => item.textContent?.includes(t("task-workspace.tab_maintenance")))!);
+    expect(button("tw-maintenance-panel")).not.toBeNull();
+    await click(button("tw-tab-overview"));
+    expect(tabs()).toEqual(["tw-tab-overview"]);
+  });
+
   it("requests include_open_children=true by default, renders v2 direction tree with indented parent/child expansion, bottom folded history, and filter popover", async () => {
     const boardRequests: { search: string; manager: string | null }[] = [];
     const catalogRequests: { method: string; search: string; manager: string | null }[] = [];

@@ -2,18 +2,19 @@
 // Shown whenever no specific task is selected (default, "All workspace", or any direction scope).
 // Houses the 5 governance tabs (Overview | Decisions | Conflicts | Merge train | Organize) in a
 // breathable top tab bar and automatically scopes every tab to the selected direction.
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
-import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
+import { Button, cx, IconButton, Menu, PageLoading, useMenu } from "../../ui/atoms";
 import { Empty } from "../../ui/Empty";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
-import { TabPanel, Tabs } from "../../ui/Tabs";
+import { TabPanel, Tabs, type TabItem } from "../../ui/Tabs";
 import { Segmented, Tag } from "../../views/assistant/parts";
 import { When } from "../../ui/When";
 import { TasksRailToggle } from "../../views/tasks/TasksRailToggle";
+import { fetchWorkspaceMergeTrain, filterMergeTrainByTasks, mergeTrainItemCount } from "./api";
 import type {
   WorkspaceFilterOption,
   WorkspaceWriteConflict,
@@ -93,6 +94,7 @@ export interface TaskWorkspaceCanvasProps {
   canWrite: boolean;
   loading: boolean;
   board: TodoBoardProjection | null;
+  focused?: boolean;
   activeTab: WorkspaceCanvasTab;
   onSelectTab: (tab: WorkspaceCanvasTab) => void;
   directionFilter: string;
@@ -130,6 +132,7 @@ export function TaskWorkspaceCanvas({
   canWrite,
   loading,
   board,
+  focused,
   activeTab,
   onSelectTab,
   directionFilter,
@@ -244,6 +247,32 @@ export function TaskWorkspaceCanvas({
   };
   const attentionCount = Math.max(counts.needs_you + counts.can_wait, pendingDecisionCount);
 
+  const compact = focused && isDirectionScoped;
+  const more = useMenu();
+  // The queue otherwise loads only once its panel opens. Read it for the scoped
+  // header too, so a nonempty train is discoverable before opening More.
+  const readQueue = compact && activeTab !== "mergetrain";
+  useEffect(() => {
+    if (!readQueue || !scopedTaskIds) return;
+    const ac = new AbortController();
+    fetchWorkspaceMergeTrain({ manager, owner, signal: ac.signal }).then((snapshot) => {
+      if (!ac.signal.aborted) onMergeTrainCountChange(mergeTrainItemCount(filterMergeTrainByTasks(snapshot, scopedTaskIds)));
+    }).catch(() => {
+      // The panel remains available in More and owns errors and retry.
+    });
+    return () => ac.abort();
+  }, [readQueue, manager, owner, scopedTaskIds, refreshTick, onMergeTrainCountChange]);
+
+  const tabs: TabItem<WorkspaceCanvasTab>[] = [
+    { id: "overview", label: t("task-workspace.tab_overview"), icon: "grid", testId: "tw-tab-overview" },
+    { id: "decisions", label: t("task-workspace.tab_decisions"), icon: "checklist", count: pendingDecisionCount, countTone: "needs", testId: "tw-tab-decisions" },
+    { id: "conflicts", label: t("task-workspace.tab_conflicts"), icon: "warning", count: scopedConflicts.length, testId: "tw-tab-conflicts" },
+    { id: "mergetrain", label: t("task-workspace.tab_mergetrain"), icon: "merge", count: mergeTrainCount ?? 0, testId: "tw-tab-mergetrain" },
+    ...(canWrite ? [{ id: "maintenance" as const, label: t("task-workspace.tab_maintenance"), icon: "sliders" as const, testId: "tw-tab-maintenance" }] : []),
+  ];
+  // A view opened from More keeps its selected tab for keyboard and panel labelling.
+  const overflow = compact ? tabs.filter((tab) => tab.id !== "overview" && tab.id !== activeTab && !tab.count) : [];
+
   return (
     <section
       className="tw-canvas-pane tw-pane-enter @container"
@@ -312,14 +341,20 @@ export function TaskWorkspaceCanvas({
             data-testid="tw-cockpit-bar"
             value={activeTab}
             onChange={onSelectTab}
-            items={[
-              { id: "overview", label: t("task-workspace.tab_overview"), icon: "grid", testId: "tw-tab-overview" },
-              { id: "decisions", label: t("task-workspace.tab_decisions"), icon: "checklist", count: pendingDecisionCount, countTone: "needs", testId: "tw-tab-decisions" },
-              { id: "conflicts", label: t("task-workspace.tab_conflicts"), icon: "warning", count: scopedConflicts.length, testId: "tw-tab-conflicts" },
-              { id: "mergetrain", label: t("task-workspace.tab_mergetrain"), icon: "merge", count: mergeTrainCount ?? 0, testId: "tw-tab-mergetrain" },
-              ...(canWrite ? [{ id: "maintenance" as const, label: t("task-workspace.tab_maintenance"), icon: "sliders" as const, testId: "tw-tab-maintenance" }] : []),
-            ]}
+            items={tabs.filter((tab) => !overflow.includes(tab))}
             end={
+              overflow.length > 0 ? (
+                <>
+                  <Button tone="quiet" size="sm" icon="more" testId="tw-more-tools"
+                    aria-haspopup="menu" aria-expanded={Boolean(more.anchor)} onClick={more.open}>
+                    {t("task-workspace.more_tools")}
+                  </Button>
+                  {more.anchor && (
+                    <Menu anchor={more.anchor} onClose={more.close} align="right"
+                      items={overflow.map(({ id, label, icon }) => ({ key: id, label, icon, onSelect: () => onSelectTab(id) }))} />
+                  )}
+                </>
+              ) :
               // the Overview's view switch and the board's controls: only under the whole workspace's Overview
               !isDirectionScoped && activeTab === "overview" ? (
                 <>

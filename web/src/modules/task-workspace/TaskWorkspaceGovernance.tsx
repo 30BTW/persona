@@ -22,6 +22,7 @@ import {
   fetchWorkspaceMergeTrain,
   filterDecisionGroupsByTasks,
   filterMergeTrainByTasks,
+  mergeTrainItemCount,
   reorganizeWorkspaceTasks,
   retitleWorkspaceTasks,
   submitWorkspaceDecisionBatch,
@@ -1292,8 +1293,7 @@ export function WorkspaceMergeTrainPanel({
 
   useEffect(() => {
     if (!scopedSnapshot) return;
-    const total = scopedSnapshot.repos.reduce((acc, r) => acc + (r.head ? 1 : 0) + r.queue.length, 0);
-    onCountChange?.(total);
+    onCountChange?.(mergeTrainItemCount(scopedSnapshot));
   }, [scopedSnapshot, onCountChange]);
 
   const trainTaskIds = useMemo(() => {
