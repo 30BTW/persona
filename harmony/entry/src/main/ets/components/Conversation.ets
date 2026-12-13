@@ -3599,8 +3599,10 @@ export struct Conversation {
       press:Math.max(0,(point ?? y+height/2)-top),fontScale:this.environment.fontScale};
     this.liftMessage=message; this.liftSelectOnOpen=select; this.liftGeneration=this.model.connectionGeneration();
     this.liftScope=this.model.scope();
+    // The lifted content keeps its message and frame after dismissal: its bound props are re-read while it
+    // animates away, and an undefined message there crashed the app. liftOpen=false already stops every action.
     const presentation: PhoneLiftPresentation={content:():void => this.liftedContent(),didDismiss:():void => {
-      this.liftOpen=false; this.liftMessage=undefined; this.liftFrame=undefined; this.ownedLift=undefined;
+      this.liftOpen=false; this.ownedLift=undefined;
     }};
     this.liftHost.present(presentation); this.ownedLift=presentation; this.liftOpen=true;
     Haptics.tap();
