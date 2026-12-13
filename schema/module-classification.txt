@@ -300,6 +300,7 @@ go server/internal/assistant/modruntime core
 go server/internal/assistant/modruntime/integration core
 go server/internal/assistant/navprefs core
 go server/internal/assistant/navprefs/navprefshttp core
+go server/internal/assistant/nodeadapters core
 go server/internal/assistant/noderecovery core
 go server/internal/assistant/nodeupdate core
 go server/internal/assistant/northstar core

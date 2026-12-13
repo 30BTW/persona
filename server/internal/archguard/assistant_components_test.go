@@ -93,6 +93,8 @@ var componentHooks = []struct {
 	{"internal/assistant/authrelay/hooks.go", 1},
 	// the root's attachment copy test: the most one attachment may weigh, which it goes one past (#7891)
 	{"internal/assistant/attachments/hooks.go", 1},
+	// the root's adapter inventory test: an inventory's expiry, so the next listing asks the computer again (#7891)
+	{"internal/assistant/nodeadapters/hooks.go", 1},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

@@ -2481,6 +2481,25 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   cluster's files and `visual_evidence.go` unchanged. The root's `attachments_*test.go` hand attachments through a whole
   `Service`, and one of them reads the most an attachment may weigh through `hooks.go`. The path rules, the computer
   and messages the rules read, and the hand-off are the component's own tests, on a `platformtest.FakeBase`.
+- **The computers' repository adapters** are `assistant/nodeadapters` (#7891), application code with no `Host`: the
+  cache of the adapters each computer declares (its node's `repo.adapter.inventory`, kept for that node connection and
+  30 seconds, without an adapter id the node lists twice or an invalid registration), the node adapter providers it
+  lists (a computer gone offline keeps its registration only to say why its provider is off), and the routing of an
+  adapter call to an online computer that declares the adapter, the operation and every host, the tool caller's
+  computer first and the task's next. The part that moved went with the codemod
+  (`server/scripts/assistant_extract/nodeadapters.map` has the replay command, which runs after the commit that took
+  the `Service` out of it, and the hand edits). The root keeps `node_repo_adapters.go` for the `Service`'s side: the
+  field type `nodeRepoInventoryCache`, an alias of the package's `Cache`, so `service.go` and the `Service`'s fields
+  are unchanged; the struct `nodeRepositoryAdapters` that `repository_providers.go` and the task links hand
+  `repository.Registry` by value, with its short forwarders, because `todo_repository_providers.go` sets its
+  `cachedOnly` and calls its `connections` and `missingInventory`; and `withTaskRepoMachine`, whose context key
+  `CallAdapter` reads, with the tool caller's computer, to hand the package. The package reads only the
+  `ports.Devices` methods (the root hands it the physical devices) and asserts no capability on them;
+  `TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices` reads the package too. The root's
+  `node_repo_adapters_test.go` drives the providers listing, the preview, the save and a task's links through a whole
+  `Service`, and makes an inventory expire through `hooks.go`; the duplicate ids, a connection that ended while its
+  node answered, the TTL, one inventory call per connection at a time, the offline registrations and the order a call
+  tries the computers in are the package's own tests, on a fake `ports.Devices`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

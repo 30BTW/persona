@@ -494,6 +494,13 @@ var movedClusters = []struct {
 	// the package; the root's route test integrations_compat_test.go stays.
 	{"assistant", "assistant/integrationscompat", []string{"integrations_compat"}, []string{"integrationsV2CompatibilityValue",
 		"acceptIntegrationsV2Write", "channelExpectedRevision"}},
+	// The computers' repository adapters (#7891): the cache of each computer's adapter inventory, the providers it lists
+	// and the routing of an adapter call to a computer, a leaf with no Host. The root keeps node_repo_adapters.go for the
+	// Service's side (the field type nodeRepoInventoryCache as an alias, the struct the registry holds and its
+	// forwarders, the task's computer on the context), so the row has no prefix. It lists the root's top-level names
+	// that left under their names; the rest were methods, which the check does not read.
+	{"assistant", "assistant/nodeadapters", nil, []string{"nodeRepoInventory", "nodeRepoRegistration", "nodeRepoInventoryTTL",
+		"nodeRepoInventoryTimeout"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
