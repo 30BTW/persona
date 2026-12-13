@@ -1084,8 +1084,8 @@ Apps built with older Xcode do not extend under the status bar and camera on Duo
   over the status bar) and 124 pt on the inner one, and a page's search at its foot (its top 38 pt over the safe area's foot),
   at every text size (iOS 27.2, `Theme.Shell.systemBar…`; the safe area's top is 0 on both). Our rail stands from the foot.
   - Each rail with the tab bar reports the bar's top (from the safe area's) to a `SideColumn` in the environment, which a scope gives
-    the pages under that rail (`SideColumnScope`: the open Duo's tabs in `TabSwitchPlaced`, the shell's Agents page in
-    `ShellView`); it is the room for the page's buttons from the system's first item (`TabSwitchLayout.systemBarTop`).
+    the pages under that rail (`SideColumnScope` around the shell's Agents page in `ShellView`, whose Duo rail holds the vertical
+    tabs in `AgentsTopBar`); it is the room for the page's buttons from the system's first item (`TabSwitchLayout.systemBarTop`).
   - An Agent's chat keeps Back, ⋯ and the leading ones of the chat / terminal / Git / Files buttons that stand
     `Theme.Space.s` clear of the bar (`TabSwitchLayout.pageButtons`, `ChatView.sideButtons`); the rest are only in ⋯,
     which has them all. Measured: on its side terminal, Git and ⋯ (Files in ⋯); under the outer display's rail only ⋯
@@ -2087,7 +2087,7 @@ iOS, Mac, visionOS, watch and extensions support Simplified Chinese, English and
   are source assets; `scripts/assets/make_icon.py` derives `icon-tinted.png` (grayscale, outer background pure black), watch light icon (system circular crop),
   Mac sizes and a temporary icon preview; replace both sources and run it plus `make_alt_icons.py` for Settings previews.
 - **形象与 App 图标**（#6220；iPhone / iPad 可切换图标，手表和 Mac 保持一个图标）：
-  - 只保留团子（`persona`，`AvatarDesign.mochi`，默认）和奶蛙（`nwverse`，hub 自带形象包）。`PersonaSelection` 在读取选择时把旧形象和未知 ID 归一为团子；`PersonaStore` 对本地缓存和 hub 列表使用同一白名单。
+  - 只保留团子（`persona`，`AssistantAvatar.Design.mochi`，默认）和奶蛙（`nwverse`，hub 自带形象包）。`PersonaSelection` 在读取选择时把旧形象和未知 ID 归一为团子；`PersonaStore` 对本地缓存和 hub 列表使用同一白名单。
   - 团子和奶蛙都使用默认 Paper 图标。面罩、汇流、像素、晶面、软糖的绘制、备用图标和预览资源已删除；未上架的 Spark、Halo 绘制也不保留。
   - 旧偏好不因显示回落而删除，供回装旧版使用。原生迁移由 #6152 独立处理；迁移后的旧形象 ID 仍须经过这层白名单再显示，不能绕过回落策略。
   - `scripts/assets/make_alt_icons.py` 只生成 `AppIcon-PaperLight` / `AppIcon-PaperDark` 和 `AppIcons/app-icon-default` 预览，不再编译形象渲染器。
@@ -2505,7 +2505,7 @@ What the hub says about stopped work, drawn on iPhone, iPad and Vision. The wire
 web's `CloseoutCard.tsx`, `lib/closeout.ts` and `DecisionRow.tsx` are the reference for behavior and wording. The native
 Mac app is frozen: it decodes the same models and draws none of this (`#if os(macOS)` at each entry).
 
-- **Models** (`Shared/Closeout.swift`, `Shared/TodoAsk.swift`, `Shared/Tasks.swift`): `WorkState.closeout` and
+- **Models** (`Packages/PersonaWire/Sources/PersonaWire/Closeout.swift`, `Shared/TodoAsk.swift`, `Shared/Tasks.swift`): `WorkState.closeout` and
   `WorkState.artifacts`, `TodoItem.orphaned`, and the decision's fields on `TodoAsk` (`question`, `background`,
   `why_owner`, `options`, `cost_of_waiting`, `default`, `deadline`, `responses`, `response`). Every new field is optional
   and decoded on its own: one an older hub leaves out, or one in a shape this build does not know, is as if it were
@@ -3193,8 +3193,11 @@ Mac and Vision Pro. Nothing here shows on a hub from before it.
   drawn under its name in the list, above the model (`ModelPurpose.purposeNote`). A use without one, and every use
   of a hub from before #5086, has the row it had.
 - **Its reviews in the main chat**: a review is the feed kind `review` in the conversation that planned the task,
-  whoever reviewed, so `ChatLines.mergeFeed` places it and `ReviewFeedLine` draws it as one line that opens the task.
-  Nothing marks the reviewer in the feed item, and the line does not name one.
+  whoever reviewed; the hub keeps writing it, but the chat does not draw it as a line. `ChatLines.drawnFeed` filters
+  `.review` out with `.receipt` and `.report` (and `TaskViews` renders those kinds as `EmptyView`), so a review's
+  progress belongs to the task's row in Needs You / In Progress, which opens the task (#8237). A review the
+  background supervisor wrote is marked `by: "background"` on the wire (`reviewFeedBody.By`;
+  `docs/assistant/unified-entry.md`, "Background supervisor"); the iOS chat draws no review either way.
 
 Mock hub: `MOCK_BACKGROUND_SUPERVISOR=1` adds the conversation (with `MOCK_ORIGINS=1` for the other sources); the
 switch and the model use are there without it, and `MOCK_LEGACY_HUB=1` has none of the three.
@@ -3442,8 +3445,9 @@ Like Telegram: network trouble shows no banner; **the page title becomes "small 
 When a device cannot reach the hub address, connect through an SSH server. For the mechanism, server setup and security, see [network.md, "Connecting to hub through SSH"](../operations/network.md#经-ssh-隧道连-hub直连不通时的后备); this section covers the App side.
 
 - **Code**: the tunnel itself is in the shared package `apple/Packages/PersonaSSH` (swift-nio-ssh + Network.framework, shared by iOS and Mac, not linked into the watch);
-  App-side `Persona/App/SSHTunnels.swift` (one tunnel per hub, `SSHKeys`, routing `AppModel.sshRoute`),
-  `Shared/HubTransport.swift` (maps hub addresses to tunnel loopback addresses, `SSHRoute` configuration), `Persona/Views/Settings/SSHTunnelView.swift`.
+  App-side `Persona/App/SSHTunnels.swift` (one tunnel per hub, `SSHKeys`; routing via `AppModel.routePicker(_:)` in
+  `Persona/App/HubLinks.swift`, called from `SSHTunnels.swift`),
+  `Packages/PersonaWire/Sources/PersonaWire/HubTransport.swift` (maps hub addresses to tunnel loopback addresses, `SSHRoute` configuration), `Persona/Views/Settings/SSHTunnelView.swift`.
 - **Only outgoing URLs change**: `APIClient.url`, chat-item URLs, `LiveConnection` sockets, port-forwarding address construction and the Feishu video and voice player's stream URL (`LarkMedia.streamURL`) pass through `HubTransport.resolve`;
   `ServerConfig`, the pairing registry, `currentConfig` and all comparisons still use the hub's own address, so multi-hub grouping, routing and credential upgrades need no tunnel awareness.
   `HubRoute.healthProbe` uses `direct: true`, always probing the direct route.
@@ -3801,7 +3805,7 @@ group's. With one installed manager, or a hub without a roster, nothing below sh
   device. Tests `ExtensionAlertsModelTests` (feature gate, load, optimistic toggle, revert with FakeHub, 404, credential
   gating, read-only row detail in zh-Hans, and stable `rowKey` identity).
 - **Automatic runs on an extension's page** (#13402): the extension detail page (`ExtensionDetailView`) draws an
-  **Automatic runs** section (`ExtensionsViews.schedules(_:)`) immediately after **Provides** when the details carry
+  **Automatic runs** section (`ExtensionDetailView.schedules(_:)`) immediately after **Provides** when the details carry
   `schedules: [ExtensionScheduleView]` (`HubExtensionDetail.schedules`, generated PersonaWire `ExtensionSchedulesWire`); an
   older hub or an extension with no jobs omits the field and the section stays hidden. Each row shows the translated job
   title on the first line and, on the second, the server's `rule_text` verbatim, then the Next component, the state word
