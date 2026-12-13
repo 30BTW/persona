@@ -494,16 +494,6 @@ func (h *Hub) browserLoginHandler() http.Handler {
 	})
 }
 
-func (h *Hub) centerBrowserLogin(handler, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/browser-login/") {
-			handler.ServeHTTP(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func (h *Hub) registerBrowserLoginRoutes(mux *http.ServeMux, handler http.Handler) {
 	// Transport as link sign-in has it (gate): plaintext is refused only from the internet, so a hub on plain LAN HTTP
 	// and one behind an HTTPS proxy both work. The credential this hands out is the same kind POST /auth/tokens does.

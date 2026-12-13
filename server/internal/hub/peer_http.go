@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
 )
@@ -409,10 +410,10 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 			compat.SetHeader(forward.Header, hdrPeerLocal, h.hubID())
 			forward.Header.Del("Authorization")
 		} else {
-			forward, to.protocol = wsAuthForCenter(forward)
+			forward, to.protocol = httpauth.WSAuthForCenter(forward)
 		}
 		// What the center will read, after the member's own changes: only that decides how a blocked source is met.
-		cred := presentedCredential(forward)
+		cred := httpauth.PresentedCredential(forward)
 		ext := strings.HasPrefix(cred, extTokenPrefix)
 		if public && h.refuseBlockedSource(w, r, cred, ext) {
 			return
@@ -444,53 +445,6 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 			h.forwardToCenter(cw, forward)
 		}
 	})
-}
-
-// Credentials are long runs of visible ASCII (hex, base64url, a prefix); a signed URL's sig carries its claims.
-const (
-	minCredentialLen = 32
-	maxCredentialLen = 8 << 10
-)
-
-// presentedCredential is the credential r presents, read as the center's auth layer reads one (http.go auth: the
-// Authorization header, then a persona-auth. subprotocol, then ?sig=, then ?token=), or "" when there is none in a
-// credential's shape: an empty or one-letter value, a bare ?sig or control bytes is nothing a hub issued, and nothing
-// worth a center's lookup for a blocked source (#28863).
-func presentedCredential(r *http.Request) string {
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	sub, _, hasSub := extractWSSubprotocolToken(r)
-	if tok == "" {
-		tok = sub
-	}
-	switch {
-	case tok != "":
-		return credentialShaped(tok)
-	case hasQueryParam(r.URL.RawQuery, urlSignParam):
-		sigs := r.URL.Query()[urlSignParam]
-		if len(sigs) != 1 {
-			return ""
-		}
-		if parts := strings.Split(sigs[0], "."); len(parts) != 3 || parts[0] != urlSignVersion || parts[1] == "" || parts[2] == "" {
-			return ""
-		}
-		return credentialShaped(sigs[0])
-	case !hasSub:
-		return credentialShaped(r.URL.Query().Get("token"))
-	}
-	return ""
-}
-
-// credentialShaped is s when it could be a credential a hub issued, else "".
-func credentialShaped(s string) string {
-	if len(s) < minCredentialLen || len(s) > maxCredentialLen {
-		return ""
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] > '~' {
-			return ""
-		}
-	}
-	return s
 }
 
 // keepCredentials takes the headers that carry a credential out of the hop-by-hop list a client may give in
@@ -588,7 +542,7 @@ func (h *Hub) chargeRefusal(w http.ResponseWriter, r *http.Request, ext bool) bo
 }
 
 // toClient marks a request memberForward passes on for a client of this hub (not one an intermediate hub relays):
-// protocol is the WebSocket subprotocol wsAuthForCenter kept for the browser, which the 101 must name, and verdict
+// protocol is the WebSocket subprotocol httpauth.WSAuthForCenter kept for the browser, which the 101 must name, and verdict
 // takes the center's hdrPeerAuth on the 101 before it comes off (finishUpgrade).
 type toClient struct {
 	protocol string
@@ -597,33 +551,8 @@ type toClient struct {
 
 type toClientKey struct{}
 
-// wsAuthForCenter moves the token of a persona-auth. subprotocol (url_sign.go) on /api/v1/ws into the Authorization
-// header, which every center version reads. A web app as new as this member sends its token only in the subprotocol,
-// and a center older than that (#27877) refused the socket with 401 although the token was valid (#28863). Such a
-// center also names no subprotocol in its 101, and a browser that offered one fails the handshake without it: the
-// request returns the one to name. A request with an Authorization header of its own goes as it is, and so does a
-// token no hub issued (control bytes would not go in a header): the center refuses it with 401.
-func wsAuthForCenter(r *http.Request) (*http.Request, string) {
-	if r.URL.Path != "/api/v1/ws" || r.Header.Get("Authorization") != "" {
-		return r, ""
-	}
-	tok, moved, ok := extractWSSubprotocolToken(r)
-	if !ok || credentialShaped(tok) == "" {
-		return r, ""
-	}
-	moved.Header.Set("Authorization", "Bearer "+tok)
-	for _, offered := range moved.Header.Values("Sec-WebSocket-Protocol") {
-		for item := range strings.SplitSeq(offered, ",") {
-			if strings.TrimSpace(item) == wsAuthSubprotocol {
-				return moved, wsAuthSubprotocol
-			}
-		}
-	}
-	return moved, ""
-}
-
 // finishUpgrade completes a 101 on its way to a client of this hub. ReverseProxy writes an upgrade's answer without
-// WriteHeader, so codeWriter never sees it: the peer-only verdict comes off here, and the subprotocol wsAuthForCenter
+// WriteHeader, so codeWriter never sees it: the peer-only verdict comes off here, and the subprotocol httpauth.WSAuthForCenter
 // kept for the browser is named when the center named none.
 func finishUpgrade(res *http.Response) error {
 	if res.StatusCode != http.StatusSwitchingProtocols || res.Request == nil {

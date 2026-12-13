@@ -1,4 +1,4 @@
-package hub
+package httpauth
 
 import (
 	"maps"
@@ -57,8 +57,8 @@ var loggedQueryValueNames = map[string]bool{
 	"with_space_order":        true,
 }
 
-// loggedQueryShape summarizes decoded query parameters. It sorts by name and lists repeated values in request order.
-func loggedQueryShape(rawQuery string) string {
+// LoggedQueryShape summarizes decoded query parameters. It sorts by name and lists repeated values in request order.
+func LoggedQueryShape(rawQuery string) string {
 	if rawQuery == "" {
 		return ""
 	}

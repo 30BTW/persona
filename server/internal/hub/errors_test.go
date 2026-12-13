@@ -181,6 +181,16 @@ func TestRouteErrorsJSON(t *testing.T) {
 		{"GET", "/api/v1/machines/example/dirs", 404, "not_found", ""},
 	} {
 		t.Run(tt.method+tt.path, func(t *testing.T) {
+			for _, authorization := range []string{"", "Bearer invalid"} {
+				request := localRequest(tt.method, tt.path)
+				request.Header.Set("Authorization", authorization)
+				refusal := httptest.NewRecorder()
+				mux.ServeHTTP(refusal, request)
+				body := errorResponse(t, refusal)
+				if refusal.Code != http.StatusUnauthorized || body["code"] != "invalid_token" || body["scope"] != nil || refusal.Header().Get("Allow") != "" {
+					t.Fatalf("route disclosed before authentication: %d %v %v", refusal.Code, body, refusal.Header())
+				}
+			}
 			r := localRequest(tt.method, tt.path)
 			r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
 			w := httptest.NewRecorder()

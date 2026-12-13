@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 // Short-lived, single-resource-scoped signed URLs (`POST /api/v1/auth/url-sign`, query `?sig=v1.<claims>.<mac>`).
@@ -25,17 +26,17 @@ import (
 // query, bound to the caller's principal and method-restricted to GET/HEAD. Long-lived device tokens never need to
 // appear in any URL, DOM attribute, copied link, browser history, or access log.
 const (
-	urlSignParam        = "sig"
-	urlSignVersion      = "v1"
+	urlSignParam        = httpauth.URLSignParam
+	urlSignVersion      = httpauth.URLSignVersion
 	urlSignDomain       = "persona-url-sign-v1"
 	urlSignTTL          = 5 * time.Minute
 	urlSignMaxBatch     = 64
 	urlSignMaxURLLen    = 4096
 	urlSignMaxBody      = 64 << 10
 	urlSignCacheFor     = 15 * time.Second
-	signedNoStoreHeader = "private, no-store"
-	wsAuthSubprotocol   = "persona"
-	wsAuthTokenPrefix   = "persona-auth."
+	signedNoStoreHeader = httpauth.SignedNoStoreHeader
+	wsAuthSubprotocol   = httpauth.WSAuthSubprotocol
+	wsAuthTokenPrefix   = httpauth.WSAuthTokenPrefix
 )
 
 type signedURLKey struct{}
@@ -44,42 +45,6 @@ func signedURLOf(ctx context.Context) bool {
 	v, _ := ctx.Value(signedURLKey{}).(bool)
 	return v
 }
-
-// signedNoStoreWriter enforces Cache-Control: private, no-store on responses authenticated by a short-lived signed URL
-// so browser caches cannot continue serving a signed URL after it or its view link expires.
-type signedNoStoreWriter struct {
-	http.ResponseWriter
-	wroteHeader bool
-}
-
-func (w *signedNoStoreWriter) enforce() {
-	if !w.wroteHeader {
-		w.wroteHeader = true
-		w.Header().Set("Cache-Control", signedNoStoreHeader)
-	}
-}
-
-func (w *signedNoStoreWriter) WriteHeader(code int) {
-	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
-		w.ResponseWriter.WriteHeader(code)
-		return
-	}
-	w.enforce()
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *signedNoStoreWriter) Write(b []byte) (int, error) {
-	w.enforce()
-	return w.ResponseWriter.Write(b)
-}
-
-// Flush delegates through ResponseController so streaming handlers that type-assert http.Flusher continue working.
-func (w *signedNoStoreWriter) Flush() {
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
-}
-
-// Unwrap lets ResponseController and middleware reach the underlying Hijacker, Flusher, and NoteError.
-func (w *signedNoStoreWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // hasSignedDisallowedHeader reports whether a signed request carries a resource-selecting header (such as
 // X-Persona-Manager or its legacy alias) that is not covered by the path+query MAC. Signed requests must select a
@@ -347,26 +312,6 @@ func (h *Hub) signURLForPrincipal(p principal, raw string, now time.Time) (strin
 	return raw + sep + urlSignParam + "=" + sig, exp, nil
 }
 
-// hasQueryParam reports whether rawQuery contains a key matching name (decoded).
-func hasQueryParam(rawQuery, name string) bool {
-	if rawQuery == "" {
-		return false
-	}
-	for _, part := range strings.Split(rawQuery, "&") {
-		if part == "" {
-			continue
-		}
-		k, _, _ := strings.Cut(part, "=")
-		if k == name {
-			return true
-		}
-		if decoded, err := url.QueryUnescape(k); err == nil && decoded == name {
-			return true
-		}
-	}
-	return false
-}
-
 func (h *Hub) verifySignedURL(r *http.Request) (principal, bool, error) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return principal{}, false, nil
@@ -445,58 +390,6 @@ func (h *Hub) verifySignedURL(r *http.Request) (principal, bool, error) {
 		p.ExpiresAt = time.Unix(claims.CE, 0).UTC()
 	}
 	return p, true, nil
-}
-
-// extractWSSubprotocolToken reads an auth credential carried via `Sec-WebSocket-Protocol: persona, persona-auth.<b64url>`
-// on WebSocket upgrade requests and returns a cloned request with the `persona-auth.*` token stripped so downstream
-// handlers and Accept never see or echo the credential.
-func extractWSSubprotocolToken(r *http.Request) (string, *http.Request, bool) {
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		return "", r, false
-	}
-	rawVals := r.Header.Values("Sec-WebSocket-Protocol")
-	if len(rawVals) == 0 {
-		return "", r, false
-	}
-	var kept []string
-	var encoded string
-	found := false
-	invalid := false
-	for _, header := range rawVals {
-		for _, item := range strings.Split(header, ",") {
-			proto := strings.TrimSpace(item)
-			if proto == "" {
-				continue
-			}
-			if rest, ok := strings.CutPrefix(proto, wsAuthTokenPrefix); ok {
-				if found || rest == "" {
-					invalid = true
-				} else {
-					encoded = rest
-					found = true
-				}
-				continue
-			}
-			kept = append(kept, proto)
-		}
-	}
-	if !found {
-		return "", r, false
-	}
-	r2 := r.Clone(r.Context())
-	if len(kept) > 0 {
-		r2.Header.Set("Sec-WebSocket-Protocol", strings.Join(kept, ", "))
-	} else {
-		r2.Header.Del("Sec-WebSocket-Protocol")
-	}
-	if invalid {
-		return "", r2, true
-	}
-	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil || len(decoded) == 0 {
-		return "", r2, true
-	}
-	return string(decoded), r2, true
 }
 
 type urlSignRequest struct {

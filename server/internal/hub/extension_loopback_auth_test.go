@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"net"
@@ -134,6 +135,16 @@ func TestHubExtensionLoopbackCallbackSecurityAndCSP(t *testing.T) {
 		t.Fatalf("TLS callback: status = %d, want 403", tlsRec.Code)
 	}
 	checkStaticCSP(t, tlsRec, validToken)
+
+	forwarded := localRequest(http.MethodGet, extwire.LoopbackCallbackPrefix+validToken+"?code=x&state=y")
+	forwarded.Host = "localhost:7777"
+	forwarded = forwarded.WithContext(context.WithValue(forwarded.Context(), forwardedKey{}, forwardedSource{src: sourceLoopback}))
+	forwardedRec := httptest.NewRecorder()
+	routes.ServeHTTP(forwardedRec, forwarded)
+	if forwardedRec.Code != http.StatusForbidden {
+		t.Fatalf("forwarded loopback callback: status = %d, want 403", forwardedRec.Code)
+	}
+	checkStaticCSP(t, forwardedRec, validToken)
 }
 
 func TestHubRelayForwardsLoopbackOriginOnlyForLocalPlaintext(t *testing.T) {

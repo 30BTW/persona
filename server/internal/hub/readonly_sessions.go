@@ -15,8 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,95 +33,13 @@ const (
 	readOnlyMaxActive   = 8
 	readOnlyDefaultName = "Read-only verification"
 
-	readOnlyScopeHealth = "health"
-	readOnlyScopeUsage  = "usage"
+	readOnlyScopeHealth = httpauth.ReadOnlyScopeHealth
+	readOnlyScopeUsage  = httpauth.ReadOnlyScopeUsage
 
 	wsCloseReadOnlyExpired = websocket.StatusCode(4001)
 )
 
 type readOnlyAdminAuthKey struct{}
-
-// readOnlyAllowedRoutes is the default-deny exact Go 1.22 ServeMux pattern allowlist for roleReadOnly
-// (GET / HEAD only, with GET /api/v1/ws restricted to GET).
-var readOnlyAllowedRoutes = map[string]bool{
-	// A. Shell bootstrap
-	"GET /api/v1/machines":   true,
-	"GET /api/v1/managers":   true,
-	"GET /api/v1/endpoints":  true,
-	"GET /api/v1/navigation": true,
-	"GET /api/v1/mutes":      true,
-	"GET /api/v1/pins":       true,
-	"GET /api/v1/fleet":      true,
-	"GET /api/v1/ws":         true,
-
-	// B. Core views — assistant
-	"GET /api/v1/assistant":                         true,
-	"GET /api/v1/assistant/capabilities":            true, // The legacy guest probe only.
-	"GET /api/v1/assistant/availability":            true,
-	"GET /api/v1/assistant/attention":               true,
-	"GET /api/v1/assistant/conversations/{id}/feed": true,
-	"GET /api/v1/assistant/directions/tree":         true,
-	"GET /api/v1/assistant/directions/{id}":         true,
-	assistantwire.RouteHandoffLatency:               true,
-	"GET /api/v1/assistant/leaders":                 true,
-	"GET /api/v1/assistant/north-star":              true,
-	"GET /api/v1/assistant/tracks":                  true,
-	"GET /api/v1/assistant/track-kinds":             true,
-
-	// B. Core views — todos
-	"GET /api/v1/todos":                true,
-	"GET /api/v1/todos/{id}":           true,
-	"GET /api/v1/todos/revision":       true,
-	"GET /api/v1/todos/{id}/decisions": true,
-	"GET /api/v1/todos/{id}/timeline":  true,
-
-	assistantwire.RouteTaskList:          true,
-	assistantwire.RouteTaskDetail:        true,
-	assistantwire.RouteTaskRevision:      true,
-	assistantwire.RouteTaskTimeline:      true,
-	assistantwire.RouteTaskListDecisions: true,
-
-	// B. Core views — inbox
-	"GET /api/v1/inbox":         true,
-	"GET /api/v1/inbox/folders": true,
-	"GET /api/v1/inbox/{id}":    true,
-
-	// B. Core views — sessions
-	"GET /api/v1/sessions":                                       true,
-	"GET /api/v1/sessions/{mid}/{sid}/info":                      true,
-	"GET /api/v1/sessions/{mid}/{sid}/items":                     true,
-	"GET /api/v1/sessions/{mid}/{sid}/items/{iid}/full":          true,
-	"GET /api/v1/sessions/{mid}/{sid}/items/{iid}/image":         true,
-	"GET /api/v1/sessions/{mid}/{sid}/items/{iid}/visualization": true,
-
-	// B. Core views — agents
-	"GET /api/v1/agents": true,
-	"GET /api/v1/agents/accounts/{source}/{accountId}/avatar": true,
-	"GET /api/v1/agents/display-settings":                     true,
-	"GET /api/v1/agents/sessions":                             true,
-	"GET /api/v1/agents/sessions/{id}":                        true,
-	"GET /api/v1/agents/sessions/{id}/avatar":                 true,
-	"GET /api/v1/agents/sessions/{id}/messages":               true,
-	"GET /api/v1/agents/triage":                               true,
-
-	// B. Core views — interactions
-	"GET /api/v1/interactions": true,
-}
-
-// readOnlyScopedRoutes maps sensitive opt-in read-only routes to the explicit scope required at issuance.
-var readOnlyScopedRoutes = map[string]string{
-	// C. Opt-in health scope
-	"GET /api/v1/assistant/health/intake":         readOnlyScopeHealth,
-	"GET /api/v1/assistant/health/intake/changes": readOnlyScopeHealth,
-	"GET /api/v1/assistant/health/items":          readOnlyScopeHealth,
-
-	// C. Opt-in usage scope
-	"GET /api/v1/usage":                  readOnlyScopeUsage,
-	"GET /api/v1/usage/days":             readOnlyScopeUsage,
-	"GET /api/v1/usage/hours":            readOnlyScopeUsage,
-	"GET /api/v1/usage/windows":          readOnlyScopeUsage,
-	"GET /api/v1/launchers/{name}/quota": readOnlyScopeUsage,
-}
 
 type readOnlySessionCreateRequest struct {
 	Label      string   `json:"label"`
@@ -568,20 +486,8 @@ func (h *Hub) disconnectReadOnlyClients() {
 
 // readOnlyAllowsTarget checks whether a GET/HEAD target request is permitted for roleReadOnly.
 func (h *Hub) readOnlyAllowsTarget(r *http.Request, p principal) bool {
-	if h.apiMux == nil {
-		return false
-	}
-	_, pattern := h.apiMux.Handler(r)
-	if pattern == "GET /api/v1/ws" && r.Method != http.MethodGet {
-		return false
-	}
-	if readOnlyAllowedRoutes[pattern] {
-		return true
-	}
-	if scope, ok := readOnlyScopedRoutes[pattern]; ok {
-		return slices.Contains(p.Scopes, scope)
-	}
-	return false
+	allowed, _ := httpauth.ReadOnlyAccess(h.apiMux, r, p.Scopes)
+	return allowed
 }
 
 // authorizeReadOnly enforces default-deny GET/HEAD + exact ServeMux pattern matching for roleReadOnly.
@@ -593,26 +499,15 @@ func (h *Hub) authorizeReadOnly(w http.ResponseWriter, r *http.Request, p princi
 		writeReadOnlyError(w, http.StatusForbidden, "readonly_forbidden", "this read-only session allows GET and HEAD only", "")
 		return false
 	}
-	if h.apiMux == nil {
-		writeReadOnlyError(w, http.StatusForbidden, "readonly_forbidden", "this read-only session cannot access this route", "")
-		return false
-	}
-	_, pattern := h.apiMux.Handler(r)
-	if pattern == "GET /api/v1/ws" && r.Method != http.MethodGet {
-		writeReadOnlyError(w, http.StatusForbidden, "readonly_forbidden", "this read-only session cannot access this route", "")
-		return false
-	}
-	if readOnlyAllowedRoutes[pattern] {
+	allowed, missing := httpauth.ReadOnlyAccess(h.apiMux, r, p.Scopes)
+	if allowed {
 		return true
 	}
-	if scope, ok := readOnlyScopedRoutes[pattern]; ok {
-		if slices.Contains(p.Scopes, scope) {
-			return true
-		}
-		writeReadOnlyError(w, http.StatusForbidden, "readonly_scope_required", "this read-only session lacks the required scope", scope)
-		return false
+	if missing != "" {
+		writeReadOnlyError(w, http.StatusForbidden, "readonly_scope_required", "this read-only session lacks the required scope", missing)
+	} else {
+		writeReadOnlyError(w, http.StatusForbidden, "readonly_forbidden", "this read-only session cannot access this route", "")
 	}
-	writeReadOnlyError(w, http.StatusForbidden, "readonly_forbidden", "this read-only session cannot access this route", "")
 	return false
 }
 

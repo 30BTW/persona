@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -466,7 +467,7 @@ func TestReadOnlyRouteMatrixScopesAndRelayHeaders(t *testing.T) {
 		return nil, fmt.Errorf("test manager does not open stream for %s", method)
 	})
 
-	// 1. Every pattern in readOnlyAllowedRoutes and readOnlyScopedRoutes must match a real route registered on h.apiMux.
+	// 1. Every pattern in the read-only policy must match a real route registered on h.apiMux.
 	samplePathForPattern := func(pattern string) string {
 		path := strings.TrimPrefix(pattern, "GET ")
 		r := strings.NewReplacer(
@@ -478,18 +479,11 @@ func TestReadOnlyRouteMatrixScopesAndRelayHeaders(t *testing.T) {
 		)
 		return r.Replace(path)
 	}
-	for pattern := range readOnlyAllowedRoutes {
+	for pattern := range httpauth.ReadOnlyRoutes() {
 		req := httptest.NewRequest(http.MethodGet, samplePathForPattern(pattern), nil)
 		_, matched := h.apiMux.Handler(req)
 		if matched != pattern {
 			t.Fatalf("allowlist pattern %q matched %q on h.apiMux", pattern, matched)
-		}
-	}
-	for pattern := range readOnlyScopedRoutes {
-		req := httptest.NewRequest(http.MethodGet, samplePathForPattern(pattern), nil)
-		_, matched := h.apiMux.Handler(req)
-		if matched != pattern {
-			t.Fatalf("scoped allowlist pattern %q matched %q on h.apiMux", pattern, matched)
 		}
 	}
 
@@ -498,7 +492,10 @@ func TestReadOnlyRouteMatrixScopesAndRelayHeaders(t *testing.T) {
 	usageRO := mintReadOnlySession(t, mux, h.cfg.Token, `{"label":"usage-ro","scopes":["usage"]}`)
 
 	// 2. All Group A & Group B routes pass h.auth on GET (and HEAD except /api/v1/ws).
-	for pattern := range readOnlyAllowedRoutes {
+	for pattern, scope := range httpauth.ReadOnlyRoutes() {
+		if scope != "" {
+			continue
+		}
 		path := samplePathForPattern(pattern)
 		if pattern == "GET /api/v1/ws" {
 			// HEAD on /api/v1/ws must be rejected with 403.

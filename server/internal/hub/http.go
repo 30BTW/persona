@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/transcripttext"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -66,6 +67,29 @@ func (h *Hub) routes() http.Handler {
 	h.extensionLoopbackAuthRoutes(mux)
 	api := http.NewServeMux()
 	h.apiMux = api
+	h.registerAPIRoutes(api)
+	// Members check ingress before forwarding to the center's shared API.
+	authedAPI := h.quiesceGate(h.extensionAPIs(jsonRouteErrors(api), api))
+	h.mesh.localAuthedAPI.Store(authedAPI)
+	protected := h.centerArtifacts(h.centerSharing(h.auth(authedAPI)))
+	centerAPI := h.centerSignInIdentity(httpauth.CenterLogins(browserAPI, passwordAPI, protected))
+	h.mesh.centerAPI.Store(centerAPI)
+	appAPI := h.gate(h.memberForward(centerAPI))
+	h.busRoutes(mux)
+	h.managerJoinRoutes(mux)
+	h.managerInstallRoutes(mux) // GET /i/<code>: the install script (managers_install.go)
+	h.reviewPageRoutes(mux)
+	mux.Handle("/api/", appAPI)
+	mux.Handle("/", h.adminRoutes(mux, appAPI, h.webHandler(filepath.Join(h.cfg.dir, "web"))))
+	local := h.plaintextLoopbackOnly(h.linkTunnelDispatcher(jsonRouteErrors(mux)))
+	shared := h.artifactsDispatcher(h.sharingDispatcher(local))
+	root := h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(shared)))
+	tunnelBase := idleBodies(root)
+	h.tunnel.handler.Store(&tunnelBase)
+	return root
+}
+
+func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	if h.upd != nil {
 		h.upd.routes(api)
 	}
@@ -107,70 +131,11 @@ func (h *Hub) routes() http.Handler {
 	register(h.tokenRoutes, h.readOnlySessionRoutes, h.portRoutes, h.previewRoutes, h.pairRoutes)
 	register(h.managerRoutes, h.linkRoutes, h.publicRoutes, h.androidAppRoutes, h.peerRoutes, h.runtimeCLIRoutes)
 	register(h.componentRoutes)
-	// Members check ingress before forwarding to the center's shared API.
-	authedAPI := h.quiesceGate(h.extensionAPIs(jsonRouteErrors(api), api))
-	h.mesh.localAuthedAPI.Store(authedAPI)
-	centerAPI := h.centerSignInIdentity(h.centerBrowserLogin(browserAPI, h.centerPasswordLogin(passwordAPI, h.centerArtifacts(h.centerSharing(h.auth(authedAPI))))))
-	h.mesh.centerAPI.Store(centerAPI)
-	appAPI := h.gate(h.memberForward(centerAPI))
-	h.busRoutes(mux)
-	h.managerJoinRoutes(mux)
-	h.managerInstallRoutes(mux) // GET /i/<code>: the install script (managers_install.go)
-	h.reviewPageRoutes(mux)
-	mux.Handle("/api/", appAPI)
-	mux.Handle("/", h.adminRoutes(mux, appAPI, h.webHandler(filepath.Join(h.cfg.dir, "web"))))
-	root := h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(h.artifactsDispatcher(h.sharingDispatcher(h.plaintextLoopbackOnly(h.linkTunnelDispatcher(jsonRouteErrors(mux))))))))
-	tunnelBase := idleBodies(root)
-	h.tunnel.handler.Store(&tunnelBase)
-	return root
 }
 
 func (h *Hub) outerLayers(routes http.Handler) http.Handler {
-	return authMarks(compatibilityRequests(gzipResponses(h.logf, logRequests(h, recoverPanics(h, routes)))))
+	return httpauth.AuthMarks(compatibilityRequests(gzipResponses(h.logf, logRequests(h, recoverPanics(h, routes)))))
 }
-
-// authMarks removes forged auth-refusal headers when the final headers actually leave gzip.
-func authMarks(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mark := &authRefusal{}
-		next.ServeHTTP(&markedWriter{ResponseWriter: w, mark: mark},
-			r.WithContext(context.WithValue(r.Context(), authRefusalKey{}, mark)))
-	})
-}
-
-type markedWriter struct {
-	http.ResponseWriter
-	mark *authRefusal
-	sent bool // the final head is out
-}
-
-func (m *markedWriter) head(final bool) {
-	if m.sent {
-		return
-	}
-	if !m.mark.refused.Load() {
-		m.ResponseWriter.Header().Del(extwire.HeaderAuthRefused) // a manager's or an extension's: never the hub's word
-	}
-	m.sent = final
-}
-
-func (m *markedWriter) WriteHeader(code int) {
-	m.head(code >= 200) // (an informational answer goes, and the final head is still to come)
-	m.ResponseWriter.WriteHeader(code)
-}
-
-func (m *markedWriter) Write(p []byte) (int, error) {
-	m.head(true)
-	return m.ResponseWriter.Write(p)
-}
-
-func (m *markedWriter) FlushError() error {
-	m.head(true)
-	return http.NewResponseController(m.ResponseWriter).Flush()
-}
-
-// Unwrap lets the handlers reach the underlying writer's Hijacker and deadlines.
-func (m *markedWriter) Unwrap() http.ResponseWriter { return m.ResponseWriter }
 
 func (h *Hub) authRateLimited(w http.ResponseWriter, r *http.Request, extension bool) bool {
 	key, now := authSourceKey(r), time.Now()
@@ -239,20 +204,7 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 			return
 		}
 		public := h.sourceOf(r) == sourcePublic
-		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		wsSubTok, r2, hasWSSubTok := extractWSSubprotocolToken(r)
-		if hasWSSubTok {
-			r = r2
-			if tok == "" {
-				tok = wsSubTok
-			}
-		}
-		signedAuth := false
-		if tok == "" && hasQueryParam(r.URL.RawQuery, urlSignParam) {
-			signedAuth = true
-		} else if tok == "" && !hasWSSubTok {
-			tok = r.URL.Query().Get("token")
-		}
+		tok, signedAuth, r := httpauth.Credential(r)
 		if tok == "" && isReadOnlySessionsRoute(r.URL.Path) {
 			if r2, handled, authorized := h.tryAdminReadOnlyAuth(w, r); handled {
 				if !authorized {
@@ -271,15 +223,11 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 			return
 		}
 		// A manager's proof is read here and goes no further: not to a manager, a log or anything that copies headers.
-		proof := r.Header.Get(extwire.HeaderManagerProof)
-		if _, there := r.Header[http.CanonicalHeaderKey(extwire.HeaderManagerProof)]; there {
-			r = r.Clone(r.Context())
-			r.Header.Del(extwire.HeaderManagerProof)
-		}
+		proof, r := httpauth.TakeManagerProof(r)
 		// An offline manager cannot verify its extension proof. Return a retryable result without charging the address.
 		if ext && public && h.proofOfAManagerAway(r.Context(), proof) {
 			retryAfter(w, 5*time.Second)
-			authRefused(w, r, extwire.RefusedManagerOffline)
+			httpauth.MarkRefused(w, r, extwire.RefusedManagerOffline)
 			h.securityError(w, r, http.StatusServiceUnavailable, codeManagerOffline, 0)
 			return
 		}
@@ -320,9 +268,9 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 				if h.proofNamesAnAwayManager(r.Context(), proof) {
 					// Still enrolled but unreachable: the relay may turn the 401 into a retryable 503. Revocation
 					// removes the roster identity first, so its token refusal stays terminal.
-					authRefused(w, r, extwire.RefusedManagerOffline)
+					httpauth.MarkRefused(w, r, extwire.RefusedManagerOffline)
 				} else {
-					authRefused(w, r, extwire.RefusedToken)
+					httpauth.MarkRefused(w, r, extwire.RefusedToken)
 				}
 			}
 			h.securityError(w, r, http.StatusUnauthorized, "", failures)
@@ -428,12 +376,7 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 			r = r.WithContext(ctx)
 		}
 		// Live responses default to no-store. Media can opt back into caching unless authenticated by a short-lived signed URL.
-		if signedAuth {
-			w.Header().Set("Cache-Control", signedNoStoreHeader)
-			w = &signedNoStoreWriter{ResponseWriter: w}
-		} else {
-			w.Header().Set("Cache-Control", "no-store")
-		}
+		w = httpauth.AuthenticatedWriter(w, signedAuth)
 		h.observeClientRequest(next, w, r, p)
 	})
 }
@@ -453,19 +396,6 @@ func (s *statusWriter) NoteError(status int, body map[string]any) {
 	if status >= 500 {
 		s.why = loggedError(body)
 	}
-}
-
-// authRefusal is a request's mark that the hub's own auth layer refused it (authMarks puts it in the context).
-type authRefusal struct{ refused atomic.Bool }
-
-type authRefusalKey struct{}
-
-// authRefused marks a refusal as originating in the hub's auth layer.
-func authRefused(w http.ResponseWriter, r *http.Request, what string) {
-	if m, ok := r.Context().Value(authRefusalKey{}).(*authRefusal); ok {
-		m.refused.Store(true)
-	}
-	w.Header().Set(extwire.HeaderAuthRefused, what)
 }
 
 // Lang is the request's language: apierr writes an i18n.Message error in it.
@@ -495,7 +425,7 @@ func logRequests(h *Hub, next http.Handler) http.Handler {
 		if !sw.securityFailure && (sw.status >= 400 || (!longLived(r) && time.Since(start) > 2*time.Second)) {
 			path, hideQuery := requestLogPath(r.URL.Path)
 			if !hideQuery {
-				path = r.URL.EscapedPath() + loggedQueryShape(r.URL.RawQuery)
+				path = r.URL.EscapedPath() + httpauth.LoggedQueryShape(r.URL.RawQuery)
 			}
 			why := ""
 			if sw.status >= 500 {

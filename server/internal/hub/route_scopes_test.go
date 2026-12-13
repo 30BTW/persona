@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 // routePatterns are every route the apps reach through the hub: the hub's own as registered, the manager's it relays
@@ -275,7 +276,12 @@ func TestApprovalExplanationRequiresFullCredentials(t *testing.T) {
 	if !slices.Contains(routePatterns(t), pattern) {
 		t.Fatalf("missing approval explanation route: %s", pattern)
 	}
-	if scope := extwire.RouteScopes[pattern]; scope != "" || readOnlyAllowedRoutes[pattern] || allowed(principal{Role: roleAnswer}, "POST", "/api/v1/assistant/approvals/example/explanation") {
+	for guestRoute := range httpauth.ReadOnlyRoutes() {
+		if guestRoute == pattern {
+			t.Fatalf("approval explanations must not open to read-only credentials: %s", pattern)
+		}
+	}
+	if scope := extwire.RouteScopes[pattern]; scope != "" || allowed(principal{Role: roleAnswer}, "POST", "/api/v1/assistant/approvals/example/explanation") {
 		t.Fatalf("approval explanations must require full credentials: %s", pattern)
 	}
 }
