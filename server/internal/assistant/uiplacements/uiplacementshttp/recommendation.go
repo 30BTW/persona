@@ -32,7 +32,7 @@ func publicRecommendation() assistantwire.UIPlacementRecommendation {
 		globalSecondaryPageBuckets(),
 		globalLinkPreviewBuckets(),
 
-		compactHeaderDefaults(),
+		scopedHeaderDefaults(),
 		// The Agents directory and Inbox detail move these buttons into menus at phone widths.
 		webCompactAgentDefaults(),
 		webCompactInboxDefaults(),

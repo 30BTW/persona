@@ -64,7 +64,7 @@ import {
   COMPOSER_SAVED_PROMPTS_REGION,
   savedPromptPlacementID,
 } from "../chat/composer-saved-prompt-placements";
-import { CONVERSATION_TASKS } from "../chat/conversation-header-placements";
+import { CONVERSATION_CHAT_WIDTH, CONVERSATION_TASKS } from "../chat/conversation-header-placements";
 import {
   SIDEBAR_PAGE_MANAGEMENT,
   WORKBENCH_REGIONS,
@@ -947,6 +947,39 @@ describe("InterfaceLayoutPage runtime behavior", () => {
 
     expect(host.querySelector('[data-testid="uil-conflict-banner"]')).not.toBeNull();
     expect(publicPlacementsSnapshot()?.layout.revision).toBe("rev-9");
+  });
+
+  it("adopts chat width only on regular Web and previews the saved header action", async () => {
+    const initial = makeSnapshot();
+    const id = uIPlacementID(CONVERSATION_CHAT_WIDTH);
+    const region = { scope: uIPlacementScope("web:regular"), region_id: uIPlacementRegionID("core/conversation.header") };
+    const bucket: UIPlacementBucket = { ...region, entries: [{ id, visibility: "hidden", binding: { hosts: ["web"] } }] };
+    initial.recommendation.baseline.push(bucket);
+    const saved = makeSnapshot({ revision: "rev-2", headerRegularOverrides: [{ ...region, entries: [{ id, visibility: "pinned" }] }] });
+    saved.recommendation = initial.recommendation;
+    saved.layout.baseline.push(bucket);
+    const seeded = await seedLivePlacements(initial, () => {
+      seeded.setCurrent(saved);
+      return Response.json(saved);
+    });
+    await act(async () => root.render(<InterfaceLayoutPage />));
+    await flush();
+    const row = `[data-deck-row="${id}"]`;
+    const preview = `[data-testid="uil-preview-chat-header"] [data-ui-placement="${id}"]:not([data-ui-ghost]) button`;
+    expect(host.querySelector(row)?.getAttribute("data-entry-source")).toBe("adoptable");
+    expect(host.querySelector(`[data-vis-btn="${id}:hidden"]`)?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(preview)).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(`[data-vis-btn="${id}:pinned"]`)!.click());
+    await flush();
+    expect(seeded.patches[0].operations).toMatchObject([
+      { op: "adopt_recommendation", confirmed: [{ target: { ...region, id }, leaf: "binding" }] },
+      { op: "set_visibility", target: { ...region, id }, visibility: "pinned" },
+    ]);
+    expect(host.querySelector(preview)?.getAttribute("aria-label")).toBe("Chat width");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-form-btn="compact"]')!.click());
+    await flush();
+    expect(host.querySelector(preview)).toBeNull();
+    expect(host.querySelector(row)).toBeNull();
   });
 
   it("supports adoptable recommendations, keyboard ArrowDown reorder, and real sidebar-pages.ts grouped nav with zero double write", async () => {
@@ -2242,9 +2275,9 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     });
     await flush();
 
-    // Topbar Hidden count only counts the 4 genuinely hidden controls (fullscreen, phone-messages, preview-reload, preview-history) — NOT 50+ adoptable visible items!
     const hiddenToggle = host.querySelector<HTMLButtonElement>('[data-testid="uil-show-hidden-toggle"]')!;
-    expect(hiddenToggle.textContent).toContain("(4)");
+    expect(hiddenToggle.textContent).toContain("(5)");
+    expect(host.querySelector(`[data-vis-btn="${CONVERSATION_CHAT_WIDTH}:hidden"]`)?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-default-hidden-badge="core/navigation.fullscreen"]')).not.toBeNull();
     expect(host.querySelector('[data-default-hidden-badge="core/files.preview-reload"]')).not.toBeNull();
     expect(host.querySelector('[data-default-hidden-badge="core/agents.directory-search"]')).toBeNull();

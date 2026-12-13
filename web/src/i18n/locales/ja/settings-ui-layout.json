@@ -364,6 +364,8 @@
   "item_header_back_desc": "サイドバー開閉または前画面へ戻る。",
   "item_header_background_activity": "バックグラウンド活動",
   "item_header_background_activity_desc": "この会話のバックグラウンド処理や静かな活動の履歴を開きます。",
+  "item_header_chat_width": "チャット幅",
+  "item_header_chat_width_desc": "クリックするたびに、このブラウザでのチャットの幅が切り替わります。",
   "item_header_clear": "コンテキストをクリア",
   "item_header_clear_desc": "会話を開いたままコンテキストを初期化します。",
   "item_header_compact": "コンテキストを圧縮",

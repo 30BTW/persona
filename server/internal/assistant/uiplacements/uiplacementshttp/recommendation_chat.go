@@ -1,6 +1,8 @@
 package uiplacementshttp
 
 import (
+	"slices"
+
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementsadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -187,9 +189,15 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 
 		footer := assistantwire.UIPlacementBucket{Scope: scope, RegionID: messageFooter}
 		add(&footer, "core/message.turn-usage", "", menu, "summary", "compact")
-		header := assistantwire.UIPlacementBucket{Scope: scope, RegionID: ConversationHeader}
+		header := slices.IndexFunc(rec.Baseline, func(bucket assistantwire.UIPlacementBucket) bool {
+			return bucket.Scope == scope && bucket.RegionID == ConversationHeader
+		})
+		if header < 0 {
+			header = len(rec.Baseline)
+			rec.Baseline = append(rec.Baseline, assistantwire.UIPlacementBucket{Scope: scope, RegionID: ConversationHeader})
+		}
 		for _, id := range []assistantwire.UIPlacementID{ConversationTasks, conversationLocate, conversationOverview, conversationFiles, conversationNewChat, conversationTerminal} {
-			add(&header, id, "", menu, "icon", "icon-label")
+			add(&rec.Baseline[header], id, "", menu, "icon", "icon-label")
 		}
 		sidebarHeader := assistantwire.UIPlacementBucket{Scope: scope, RegionID: "core/navigation.sidebar-header"}
 		add(&sidebarHeader, "core/navigation.search-chats", "", toggle, "icon", "icon-label")
@@ -199,7 +207,7 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 		sidebarFooter := assistantwire.UIPlacementBucket{Scope: scope, RegionID: "core/navigation.sidebar-footer"}
 		add(&sidebarFooter, "core/navigation.sidebar-spaces", "", toggle, "icon-label", "icon", "icon-badge")
 		add(&sidebarFooter, "core/navigation.sidebar-usage", "", toggle, "summary", "compact", "icon")
-		rec.Baseline = append(rec.Baseline, composer, footer, header, sidebarHeader, sidebarFooter)
+		rec.Baseline = append(rec.Baseline, composer, footer, sidebarHeader, sidebarFooter)
 	}
 	for _, scope := range []assistantwire.UIPlacementScope{
 		"android:compact", "android:regular", "harmony:compact", "harmony:regular", "ios:compact", "ios:regular",
@@ -213,7 +221,7 @@ func presentationRecommendation(public assistantwire.UIPlacementRecommendation) 
 	return withDigest(rec)
 }
 
-func compactHeaderDefaults() []assistantwire.UIPlacementBucket {
+func scopedHeaderDefaults() []assistantwire.UIPlacementBucket {
 	return []assistantwire.UIPlacementBucket{
 		{
 			Scope: "compact", RegionID: ConversationHeader,
@@ -224,6 +232,10 @@ func compactHeaderDefaults() []assistantwire.UIPlacementBucket {
 				{ID: conversationFiles, Visibility: more},
 				{ID: conversationNewChat, Visibility: more},
 			},
+		},
+		{
+			Scope: "web:regular", RegionID: ConversationHeader,
+			Entries: []assistantwire.UIPlacementEntry{web("core/conversation.chat-width", hidden)},
 		},
 	}
 }

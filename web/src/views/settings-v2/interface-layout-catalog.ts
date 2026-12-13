@@ -971,6 +971,14 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         defaultVisibility: "more",
       },
       {
+        id: "core/conversation.chat-width",
+        titleKey: "settings-ui-layout.item_header_chat_width",
+        descKey: "settings-ui-layout.item_header_chat_width_desc",
+        icon: "columns",
+        defaultVisibility: "hidden",
+        formFactors: ["regular"],
+      },
+      {
         id: "protected/header.more",
         hostProtected: true,
         protectedReasonKey: "settings-ui-layout.protected_more_reason",

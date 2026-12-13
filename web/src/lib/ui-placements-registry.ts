@@ -228,6 +228,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/conversation.delete",
         "core/conversation.move-direction",
         "core/conversation.background-activity",
+        "core/conversation.chat-width",
       ),
       migratedHosts: ["web/src/views/chat/ChatHeaderActions.tsx"],
     },

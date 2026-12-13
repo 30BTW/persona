@@ -3,6 +3,7 @@ package uiplacementshttp
 import (
 	"crypto/sha256"
 	"fmt"
+	"net/http"
 	"os"
 	"reflect"
 	"slices"
@@ -65,6 +66,34 @@ func TestPublicRecommendationProjections(t *testing.T) {
 	if snapshot.String() != string(want) {
 		t.Fatalf("public recommendation or projection changed (digest %s); review the diff with UPDATE_GOLDEN=1", rec.Digest)
 	}
+}
+
+func TestChatWidthIsOptInOnRegularWebOnly(t *testing.T) {
+	target := assistantwire.UIPlacementTarget{Scope: "web:regular", RegionID: ConversationHeader, ID: "core/conversation.chat-width"}
+	check := func(state assistantwire.UIPlacementState, visibility assistantwire.UIPlacementVisibility) {
+		t.Helper()
+		for _, scope := range publicScopes {
+			var want assistantwire.UIPlacementEntry
+			if scope == target.Scope && visibility != "" {
+				want = web(target.ID, visibility)
+			}
+			if got := composerEntry(composerBucket(state.Effective, scope, ConversationHeader), target.ID); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: got %+v, want %+v", scope, got, want)
+			}
+		}
+	}
+	check(composerFixture(t).get(t, presentationPath), hidden)
+	client := composerFixture(t, []assistantwire.UIPlacementBucket{}...)
+	before := client.get(t, presentationPath)
+	check(before, "")
+	adopt := assistantwire.UIPlacementOp{Op: "adopt_recommendation", Revision: before.Layout.Revision, RecommendationDigest: before.Recommendation.Digest,
+		Confirmed: []assistantwire.UIPlacementConfirmation{{Target: target, Leaf: "binding"}}}
+	set := assistantwire.UIPlacementOp{Op: "set_visibility", Target: &target, Visibility: pinned}
+	edited := client.patch(t, presentationPath, before.Layout.Revision, http.StatusOK, adopt, set)
+	check(client.get(t, presentationPath), pinned)
+	set.Visibility = more
+	client.patch(t, presentationPath, edited.Revision, http.StatusOK, set)
+	check(client.get(t, legacyPath), more)
 }
 
 func TestPublicRecommendationPreservesAcceptedLayouts(t *testing.T) {

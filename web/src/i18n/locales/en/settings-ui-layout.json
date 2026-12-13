@@ -367,6 +367,8 @@
   "item_header_back_desc": "Toggle the sidebar or return to the previous list.",
   "item_header_background_activity": "Background Activity",
   "item_header_background_activity_desc": "Open background rounds and quiet activity for this conversation.",
+  "item_header_chat_width": "Chat width",
+  "item_header_chat_width_desc": "Click to cycle through chat widths in this browser.",
   "item_header_clear": "Clear Context",
   "item_header_clear_desc": "Start fresh in this thread while keeping the conversation open.",
   "item_header_compact": "Compact Context",
