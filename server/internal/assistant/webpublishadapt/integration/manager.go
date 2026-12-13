@@ -21,9 +21,15 @@ import (
 
 const id = "web-publishing"
 
+// RunChild runs the built-in program the test binary was started as, as personad does for `personad <program>`. In a
+// test the extension manager starts a built-in (web-publishing, and the other default-on standard extensions such as
+// second-opinion and briefing) with os.Executable, the test binary; one it did not run here would be a copy of the
+// package's tests that never reads its stdin, so stopping the manager would wait out the host's StopGrace.
 func RunChild() {
-	if len(os.Args) > 1 && os.Args[1] == id {
-		run, _ := builtinext.LookupProgram(id)
+	if len(os.Args) < 2 {
+		return
+	}
+	if run, ok := builtinext.LookupProgram(os.Args[1]); ok {
 		if err := run(context.Background(), "dev"); err != nil {
 			panic(err)
 		}
