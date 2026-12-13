@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -118,7 +119,22 @@ func Ready(test *testing.T, manager *extmgr.Manager) {
 
 func Manager(test *testing.T) *extmgr.Manager {
 	test.Helper()
-	manager, _ := Start(test, Database(test), test.TempDir(), "")
+	manager, _ := Start(test, Database(test), shortTempDir(test), "")
 	Ready(test, manager)
 	return manager
+}
+
+// shortTempDir is a temporary directory short enough for the Unix socket the manager makes under it
+// (<dir>/extensions/web-publishing.sock). sun_path holds 107 bytes on Linux and 103 on macOS; test.TempDir() under the
+// test runner's TMPDIR (/tmp/pst-…/tmp, or /var/folders/…/T/) plus a long test name takes more, and web publishing
+// then never starts.
+func shortTempDir(test *testing.T) string {
+	test.Helper()
+	if runtime.GOOS == "windows" {
+		return test.TempDir()
+	}
+	dir, err := os.MkdirTemp("/tmp", "wp")
+	Check(test, err)
+	test.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
