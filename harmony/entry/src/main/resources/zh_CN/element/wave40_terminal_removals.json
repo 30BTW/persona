@@ -501,6 +501,14 @@
       "value": "网页发布"
     },
     {
+      "name": "web_publish_owner_enrollment_title",
+      "value": "这台设备需要批准"
+    },
+    {
+      "name": "web_publish_owner_enrollment",
+      "value": "这台服务器有多位主人，每台新设备都需要获批才能管理已发布的网页。请让管理员在「服务器管理 › 设备」中允许这台设备，然后点「重试」。"
+    },
+    {
       "name": "web_publish_disabled_title",
       "value": "网页发布未开启"
     },

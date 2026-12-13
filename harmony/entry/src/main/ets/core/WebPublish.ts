@@ -370,6 +370,7 @@ export function buildPermanentDeletePayload(expectedRevision: number): Record<st
 export function mapWebPublishConflict(rawError: Object | undefined | null): string {
   const rec = asRecord(rawError);
   const status = readNumber(rec, 'status');
+  if (status === 403 && readText(rec, 'code') === 'owner_enrollment_required') return 'web_publish_owner_enrollment';
   const code = readText(rec, 'code', readText(rec, 'message')).toLowerCase();
   if (code === 'draft_changed') return 'web_publish_draft_changed';
   if (code === 'revision_conflict' || (status === 409 && code.includes('revision'))) return 'web_publish_revision_conflict';

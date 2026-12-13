@@ -60,6 +60,7 @@ export struct WebPublishPage {
   @Local private loading: boolean = false;
   @Local private busy: boolean = false;
   @Local private errorText: string = '';
+  @Local private approvalRequired: boolean = false;
   @Local private config: WebPublishConfig | undefined = undefined;
   @Local private globallyPaused: boolean = false;
   @Local private artifacts: WebPublishArtifact[] = [];
@@ -106,77 +107,118 @@ export struct WebPublishPage {
     this.releaseTextFocus();
   }
 
+  private requestGuard(): () => boolean {
+    const owner = this.model;
+    const seq = this.reqSeq;
+    const gen = owner.connectionGeneration();
+    const scope = owner.scope();
+    return (): boolean => this.mounted && seq === this.reqSeq && owner === this.model && owner.owns(gen, scope);
+  }
+
+  private canManage(): boolean {
+    return this.mounted && !this.busy && !this.loading && !!this.config?.enabled && !this.approvalRequired;
+  }
+
+  private showApprovalIfRequired(error: Object): boolean {
+    if (mapWebPublishConflict(error) !== 'web_publish_owner_enrollment') return false;
+    // Invalidate pending detail reads before hiding the old owner's controls.
+    this.reqSeq++;
+    this.releaseTextFocus();
+    this.config = undefined;
+    this.globallyPaused = false;
+    this.artifacts = [];
+    this.drafts = [];
+    this.activeDraft = undefined;
+    this.versionArtifact = undefined;
+    this.versions = [];
+    this.errorText = '';
+    this.loading = false;
+    this.approvalRequired = true;
+    return true;
+  }
+
   private async loadAll(): Promise<void> {
     const owner = this.model;
     const seq = ++this.reqSeq;
-    const gen = owner.connectionGeneration();
-    const scope = owner.scope();
+    const fresh = this.requestGuard();
+    this.approvalRequired = false;
     if (!owner.connected && !owner.demo) {
+      this.loading = false;
       this.errorText = tr('offline');
       return;
     }
-    const fresh = (): boolean => this.mounted && seq === this.reqSeq && owner === this.model && owner.owns(gen, scope);
     this.loading = true;
     this.errorText = '';
     try {
       const cfgRaw = await owner.repo().call('/api/v1/artifacts/config');
       if (!fresh()) return;
       const cfg = parseWebPublishConfig(cfgRaw);
-      this.config = cfg;
       if (!cfg.enabled) {
+        this.config = cfg;
         this.artifacts = [];
         this.drafts = [];
         return;
       }
       const listRaw = await owner.repo().call('/api/v1/artifacts');
       if (!fresh()) return;
+      let drafts: WebPublishDraft[] = [];
+      try {
+        const draftsRaw = await owner.repo().call('/api/v1/artifact-drafts');
+        if (!fresh()) return;
+        drafts = Wire.rows(draftsRaw, 'drafts')
+          .map((row: Record<string, Object>) => parseWebPublishDraft(row as Object))
+          .filter((d: WebPublishDraft) => !!d.id && d.status === 'pending');
+      } catch (err) {
+        // Older servers may lack the optional draft list. An approval refusal covers the whole page.
+        if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
+      }
+      this.config = cfg;
       this.globallyPaused = Wire.bool(listRaw, 'globally_paused');
       this.artifacts = Wire.rows(listRaw, 'artifacts')
         .map((row: Record<string, Object>) => parseWebPublishArtifact(row as Object))
         .filter((item: WebPublishArtifact) => !!item.id);
-
-      try {
-        const draftsRaw = await owner.repo().call('/api/v1/artifact-drafts');
-        if (!fresh()) return;
-        this.drafts = Wire.rows(draftsRaw, 'drafts')
-          .map((row: Record<string, Object>) => parseWebPublishDraft(row as Object))
-          .filter((d: WebPublishDraft) => !!d.id && d.status === 'pending');
-      } catch (_) {
-        if (!fresh()) return;
-        this.drafts = [];
-      }
+      this.drafts = drafts;
     } catch (err) {
-      if (!fresh()) return;
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       const msgKey = mapWebPublishConflict(err as Object);
       if (msgKey === 'web_publish_not_found' || msgKey === 'web_publish_disabled') {
         this.config = parseWebPublishConfig(Wire.payload(['enabled'], [false]));
       } else {
+        if (!this.config?.enabled) this.config = undefined;
         this.errorText = tr(msgKey);
       }
     } finally {
-      if (fresh()) this.loading = false;
+      if (this.mounted && seq === this.reqSeq) {
+        this.loading = false;
+        if (!fresh() && !this.config) this.errorText = tr('offline');
+      }
     }
   }
 
   private async openDraftReview(draft: WebPublishDraft): Promise<void> {
+    if (!this.mounted || this.loading || !this.config?.enabled) return;
+    const fresh = this.requestGuard();
     this.activeDraft = draft;
     this.draftLifetime = '7d';
     this.draftAutoUpdate = false;
     try {
       const raw = await this.model.repo().call('/api/v1/artifact-drafts/' + encodeURIComponent(draft.id));
+      if (!fresh() || this.activeDraft?.id !== draft.id) return;
       const next = parseWebPublishDraft(Wire.object(raw, 'draft'), Wire.text(raw, 'preview_url'));
       if (next.id) {
         this.activeDraft = next;
         if (!next.allowAutoUpdateOptIn) this.draftAutoUpdate = false;
       }
-    } catch (_) {
-      // Keep summary row if detail refresh is unavailable.
+    } catch (err) {
+      // A missing detail can fall back to the summary, but a denied owner cannot publish it.
+      if (fresh()) this.showApprovalIfRequired(err as Object);
     }
   }
 
   private async publishActiveDraft(): Promise<void> {
     const draft = this.activeDraft;
-    if (!draft || this.busy) return;
+    if (!draft || !this.canManage()) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     this.errorText = '';
     try {
@@ -190,16 +232,19 @@ export struct WebPublishPage {
         body,
         util.generateRandomUUID()
       );
+      if (!fresh()) return;
       Haptics.success();
       toastCenter.success(tr('web_publish_published_toast'));
       this.activeDraft = undefined;
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       const key = mapWebPublishConflict(err as Object);
       this.errorText = tr(key);
       if (key === 'web_publish_draft_changed') {
         await this.openDraftReview(draft);
+        if (!fresh()) return;
       }
       toastCenter.error(this.errorText);
     } finally {
@@ -209,7 +254,8 @@ export struct WebPublishPage {
 
   private async declineActiveDraft(): Promise<void> {
     const draft = this.activeDraft;
-    if (!draft || this.busy) return;
+    if (!draft || !this.canManage()) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -218,10 +264,12 @@ export struct WebPublishPage {
         Wire.payload(['expected_revision'], [draft.revision]),
         util.generateRandomUUID()
       );
+      if (!fresh()) return;
       Haptics.selection();
       this.activeDraft = undefined;
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
@@ -230,15 +278,17 @@ export struct WebPublishPage {
   }
 
   private async uploadLocalBundle(): Promise<void> {
-    if (this.busy) return;
+    if (!this.canManage()) return;
     const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!host) return;
+    const fresh = this.requestGuard();
+    this.busy = true;
     try {
       const options = new picker.DocumentSelectOptions();
       options.maxSelectNumber = 1;
       options.fileSuffixFilters = ['HTML (.html)|.html', 'ZIP (.zip)|.zip'];
       const uris = await new picker.DocumentViewPicker(host).select(options);
-      if (!uris.length) return;
+      if (!fresh() || !uris.length) return;
       const uri = uris[0];
       const lower = uri.toLowerCase();
       const contentType = lower.endsWith('.html') ? 'text/html' : lower.endsWith('.zip') ? 'application/zip' : '';
@@ -246,7 +296,6 @@ export struct WebPublishPage {
         toastCenter.error(tr('web_publish_unsupported_bundle'));
         return;
       }
-      this.busy = true;
       const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       let bytes: ArrayBuffer;
       try {
@@ -262,6 +311,7 @@ export struct WebPublishPage {
       if (this.uploadSummary.trim()) queryParams.push('summary=' + encodeURIComponent(this.uploadSummary.trim()));
       const path = '/api/v1/artifact-drafts' + (queryParams.length ? '?' + queryParams.join('&') : '');
       const res = await this.model.repo().uploadArtifactDraft(path, bytes, contentType);
+      if (!fresh()) return;
       const parsed = parseWebPublishDraft(Wire.object(res, 'draft'), Wire.text(res, 'preview_url'));
       this.releaseTextFocus();
       this.uploadOpen = false;
@@ -269,9 +319,11 @@ export struct WebPublishPage {
       this.uploadSummary = '';
       if (parsed.id) {
         await this.openDraftReview(parsed);
+        if (!fresh()) return;
       }
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
@@ -297,15 +349,17 @@ export struct WebPublishPage {
   }
 
   private async copyPublishedLink(artifact: WebPublishArtifact): Promise<void> {
-    if (this.busy) return;
+    if (!this.canManage()) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       let url = artifact.url;
       if (!url) {
         const res = await this.model.repo().call('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/link');
+        if (!fresh()) return;
         url = Wire.text(res, 'url');
       }
-      const safe = this.config ? validatedPublishedURL(url, this.config, this.model.profile.baseUrl || '') : url;
+      const safe = this.config ? validatedPublishedURL(url, this.config, this.model.profile.baseUrl || '') : undefined;
       if (!safe) {
         toastCenter.error(tr('web_publish_origin_rejected'));
         return;
@@ -314,6 +368,7 @@ export struct WebPublishPage {
       Haptics.success();
       toastCenter.success(tr('share_link_copied'));
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
@@ -322,13 +377,17 @@ export struct WebPublishPage {
   }
 
   private async openVersions(artifact: WebPublishArtifact): Promise<void> {
+    if (!this.canManage()) return;
     this.versionArtifact = artifact;
     this.versions = [];
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       const res = await this.model.repo().call('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/versions');
+      if (!fresh() || this.versionArtifact?.id !== artifact.id) return;
       this.versions = Wire.rows(res, 'versions').map((v: Record<string, Object>) => parseWebPublishVersion(v as Object));
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
       this.busy = false;
@@ -336,7 +395,8 @@ export struct WebPublishPage {
   }
 
   private async restoreVersion(artifact: WebPublishArtifact, ver: WebPublishVersion): Promise<void> {
-    if (this.busy) return;
+    if (!this.canManage()) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -345,11 +405,13 @@ export struct WebPublishPage {
         Wire.payload(['version', 'expected_revision'], [ver.version, artifact.revision]),
         util.generateRandomUUID()
       );
+      if (!fresh()) return;
       Haptics.success();
       toastCenter.success(tr('web_publish_restored_toast'));
       this.versionArtifact = undefined;
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
@@ -358,7 +420,8 @@ export struct WebPublishPage {
   }
 
   private async toggleAutoUpdate(artifact: WebPublishArtifact, nextVal: boolean): Promise<void> {
-    if (this.busy) return;
+    if (!this.canManage()) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -367,9 +430,11 @@ export struct WebPublishPage {
         Wire.payload(['expected_revision', 'auto_update_enabled'], [artifact.revision, nextVal]),
         util.generateRandomUUID()
       );
+      if (!fresh()) return;
       Haptics.selection();
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
@@ -378,6 +443,7 @@ export struct WebPublishPage {
   }
 
   private confirmRevokeArtifact(artifact: WebPublishArtifact): void {
+    const fresh = this.requestGuard();
     this.getUIContext().showAlertDialog({
       title: tr('web_publish_revoke_title'),
       message: tr('web_publish_revoke_body').replace('{name}', artifact.title || artifact.id),
@@ -385,13 +451,14 @@ export struct WebPublishPage {
       secondaryButton: {
         value: tr('web_publish_revoke_action'),
         fontColor: Colors.danger,
-        action: () => { void this.revokeArtifact(artifact); }
+        action: () => { if (fresh()) void this.revokeArtifact(artifact); }
       }
     });
   }
 
   private async revokeArtifact(artifact: WebPublishArtifact): Promise<void> {
-    if (this.busy) return;
+    if (!this.canManage()) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -400,10 +467,12 @@ export struct WebPublishPage {
         Wire.payload(['expected_revision'], [artifact.revision]),
         util.generateRandomUUID()
       );
+      if (!fresh()) return;
       Haptics.success();
       toastCenter.success(tr('web_publish_revoked_toast'));
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
@@ -412,7 +481,8 @@ export struct WebPublishPage {
   }
 
   private async republishArtifact(artifact: WebPublishArtifact): Promise<void> {
-    if (this.busy) return;
+    if (!this.canManage()) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -421,10 +491,12 @@ export struct WebPublishPage {
         Wire.payload(['expected_revision', 'expires_in_days'], [artifact.revision, 7]),
         util.generateRandomUUID()
       );
+      if (!fresh()) return;
       Haptics.success();
       toastCenter.success(tr('web_publish_published_toast'));
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
@@ -434,6 +506,7 @@ export struct WebPublishPage {
 
   private confirmPermanentDelete(artifact: WebPublishArtifact): void {
     if (!canPermanentlyDeleteArtifact(artifact)) return;
+    const fresh = this.requestGuard();
     this.getUIContext().showAlertDialog({
       title: tr('web_publish_perm_delete_title'),
       message: tr('web_publish_perm_delete_body').replace('{name}', artifact.title || artifact.id),
@@ -442,6 +515,7 @@ export struct WebPublishPage {
         value: tr('web_publish_perm_delete_action'),
         fontColor: Colors.danger,
         action: () => {
+          if (!fresh()) return;
           this.getUIContext().showAlertDialog({
             title: tr('web_publish_perm_delete_second_title'),
             message: tr('web_publish_perm_delete_second_body').replace('{name}', artifact.title || artifact.id),
@@ -449,7 +523,7 @@ export struct WebPublishPage {
             secondaryButton: {
               value: tr('web_publish_perm_delete_confirm_verb'),
               fontColor: Colors.danger,
-              action: () => { void this.executePermanentDelete(artifact); }
+              action: () => { if (fresh()) void this.executePermanentDelete(artifact); }
             }
           });
         }
@@ -458,7 +532,8 @@ export struct WebPublishPage {
   }
 
   private async executePermanentDelete(artifact: WebPublishArtifact): Promise<void> {
-    if (this.busy || !canPermanentlyDeleteArtifact(artifact)) return;
+    if (!this.canManage() || !canPermanentlyDeleteArtifact(artifact)) return;
+    const fresh = this.requestGuard();
     this.busy = true;
     try {
       await this.model.repo().call(
@@ -467,6 +542,7 @@ export struct WebPublishPage {
         buildPermanentDeletePayload(artifact.revision),
         util.generateRandomUUID()
       );
+      if (!fresh()) return;
       this.artifacts = this.artifacts.filter((item: WebPublishArtifact) => item.id !== artifact.id);
       if (this.versionArtifact?.id === artifact.id) {
         this.versionArtifact = undefined;
@@ -476,6 +552,7 @@ export struct WebPublishPage {
       toastCenter.success(tr('web_publish_perm_deleted_toast'));
       await this.loadAll();
     } catch (err) {
+      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
       Haptics.error();
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
       await this.loadAll();
@@ -533,8 +610,25 @@ export struct WebPublishPage {
 
       Scroll() {
         Column({ space: Tokens.spaceM }) {
-          if (this.loading && !this.config) {
+          if (this.loading && !this.config?.enabled) {
             Row() { LoadingProgress().width(28).height(28) }.width('100%').justifyContent(FlexAlign.Center).padding(Tokens.spaceXl)
+          } else if (this.approvalRequired) {
+            PersonaEmptyState({
+              symbol: Symbols.device,
+              title: tr('web_publish_owner_enrollment_title'),
+              message: tr('web_publish_owner_enrollment'),
+              identity: 'web_publish.approval',
+              actionLabel: tr('retry'),
+              onAction: () => { void this.loadAll(); }
+            })
+          } else if (!this.config && this.errorText) {
+            PersonaEmptyState({
+              symbol: Symbols.refresh,
+              title: this.errorText,
+              identity: 'web_publish.error',
+              actionLabel: tr('retry'),
+              onAction: () => { void this.loadAll(); }
+            })
           } else if (this.config && !this.config.enabled) {
             PersonaEmptyState({
               symbol: $r('sys.symbol.globe_badge_heart'),

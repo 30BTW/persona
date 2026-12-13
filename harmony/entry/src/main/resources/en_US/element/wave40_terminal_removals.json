@@ -501,6 +501,14 @@
       "value": "Published Pages"
     },
     {
+      "name": "web_publish_owner_enrollment_title",
+      "value": "This device needs approval"
+    },
+    {
+      "name": "web_publish_owner_enrollment",
+      "value": "This server has multiple owners, so each new device needs approval to manage published pages. Ask the server administrator to allow this device under Server admin › Devices, then tap Retry."
+    },
+    {
       "name": "web_publish_disabled_title",
       "value": "Web publishing is off"
     },

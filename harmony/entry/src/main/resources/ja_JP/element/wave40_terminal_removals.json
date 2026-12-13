@@ -501,6 +501,14 @@
       "value": "公開ページ"
     },
     {
+      "name": "web_publish_owner_enrollment_title",
+      "value": "このデバイスには承認が必要です"
+    },
+    {
+      "name": "web_publish_owner_enrollment",
+      "value": "このサーバーには複数の所有者がいるため、公開ページの管理には新しいデバイスごとに承認が必要です。管理者に「サーバー管理 › デバイス」でこのデバイスを許可してもらい、「再試行」をタップしてください。"
+    },
+    {
       "name": "web_publish_disabled_title",
       "value": "ウェブ公開は無効です"
     },
