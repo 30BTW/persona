@@ -1,5 +1,7 @@
 import { QuestionOptionPreview } from './QuestionOptionPreview';
 import { IconActions } from '../design/IconActions';
+import { ApprovalQuestion } from './ApprovalQuestion';
+import { approvalCanClarify } from '../core/ApprovalQuestion';
 import { composerReadingSize } from '../core/ComposerSize';
 import { agentReplyBodySize } from '../core/Markdown';
 import { CraftDualShadowUnderlay, CraftSpecularTopRim, PhoneStyle } from '../design/PhoneStyle';
@@ -3323,9 +3325,17 @@ export struct InteractionDecisionForm {
     return this.questionPresentation.bodies.size > 0 || field.kind==='multi_choice' || !this.questionChoices(field).length ||
       this.otherQuestion===field.key || !!this.textValues[field.key+':other'];
   }
+  /** "Have a question" on an assistant-owned approval (`can_clarify`): asks without answering. */
+  private canClarify(): boolean {
+    return !this.readOnly && this.request.kind === 'permission' && this.request.status !== 'resolved' &&
+      !this.denyExplaining && approvalCanClarify(interactionRawData(this.request));
+  }
+  @Builder approvalQuestion() {
+    if (this.canClarify()) ApprovalQuestion({ model: this.model, request: this.request, busy: !this.canRespond() })
+  }
   @Builder agentFooter() {
     if (this.isSessionReviewCard()) this.sessionReviewActions()
-    else if (this.request.kind==='permission') this.agentPermissionActions()
+    else if (this.request.kind==='permission') { this.agentPermissionActions(); this.approvalQuestion() }
     else if (this.request.kind==='plan') this.taskPlanActions()
     else if (this.request.kind==='question') this.agentQuestionActions()
     else this.responseFooter()
@@ -3430,6 +3440,7 @@ export struct InteractionDecisionForm {
         Text(trError(this.taskQueue ? this.taskQueue.error : this.model.error))
           .fontSize(Tokens.meta).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontColor(Colors.needs).width('100%')
+      this.approvalQuestion()
     }.width('100%').padding({ top: Tokens.gap })
 
   }
