@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/steam/internal/guide"
-	"github.com/nwverse/persona-extensions/extensions/steam/internal/local"
 	"github.com/nwverse/persona-extensions/extensions/steam/internal/workspace"
 	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -95,6 +93,8 @@ type guideUIText struct {
 	customAppIDHint     string
 	customSubmitBtn     string
 	invalidAppID        string
+	accountUnavailable  string
+	migrationFailed     string
 	storeUnavailable    string
 	guideNotFound       string
 	conflictToast       string
@@ -296,6 +296,8 @@ func chineseGuideUI() guideUIText {
 		customAppIDHint:     "例如 646570 或 https://store.steampowered.com/app/646570/",
 		customSubmitBtn:     "进入新建向导",
 		invalidAppID:        "请输入有效的正整数 Steam AppID 或商店链接。",
+		accountUnavailable:  "暂时无法确认 Steam 账号，攻略未更改。请检查网络和账号设置后刷新重试。",
+		migrationFailed:     "部分经典专题暂时未能导入。原内容仍保留在「经典专题与练习」中，请刷新重试。",
 		storeUnavailable:    "暂时无法访问本地活攻略存储。",
 		guideNotFound:       "当前进度下未找到该条目，或已被剧透保护隐藏。",
 		conflictToast:       "攻略内容已更新，请刷新后重试。",
@@ -490,6 +492,8 @@ func englishGuideUI() guideUIText {
 		customAppIDHint:     "e.g. 646570 or https://store.steampowered.com/app/646570/",
 		customSubmitBtn:     "Continue to setup",
 		invalidAppID:        "Enter a valid positive Steam AppID or Store URL.",
+		accountUnavailable:  "Could not verify your Steam account. Your guides are unchanged. Check your connection and account settings, then refresh to retry.",
+		migrationFailed:     "Some classic topics could not be imported. The originals are unchanged. Refresh to retry.",
 		storeUnavailable:    "Local living guide storage is unavailable right now.",
 		guideNotFound:       "This item is unavailable at your current spoiler progress.",
 		conflictToast:       "Guide content changed elsewhere. Refresh and try again.",
@@ -708,31 +712,9 @@ func (a *app) guideStore() *GuideStore {
 	return a.guides
 }
 
-func (a *app) guideScope(ctx context.Context) workspace.Scope {
-	if a == nil || a.steamData == nil || a.steamData.setup == problemSetup {
-		return workspace.PublicScope()
-	}
-	d := a.steamData
-	if validSteamID(d.config.SteamID) {
-		if scope, err := workspace.AccountScope(d.config.SteamID); err == nil {
-			return scope
-		}
-	}
-	if d.config.steamIDIsVanity {
-		if resolved := d.vanity.Peek(d.config.SteamID, maxStaleAge); resolved != nil && validSteamID(*resolved) {
-			if scope, err := workspace.AccountScope(*resolved); err == nil {
-				return scope
-			}
-		}
-		if ctx != nil {
-			if account, issue := d.confirmedAccountID(ctx, false); issue == "" {
-				if scope, err := workspace.AccountScope(account); err == nil {
-					return scope
-				}
-			}
-		}
-	}
-	return workspace.PublicScope()
+func (a *app) guideScope(ctx context.Context, refresh bool) (workspace.Scope, error) {
+	scope, _, err := a.collectionCaller(ctx, refresh)
+	return scope, err
 }
 
 func guideRequestID(prefix string) string {
@@ -741,49 +723,43 @@ func guideRequestID(prefix string) string {
 	return prefix + "_" + hex.EncodeToString(raw[:])
 }
 
-func (a *app) ensureLegacyGuideImported(scope workspace.Scope, appID uint32) {
-	if a == nil || a.steamData == nil || a.stores.topics == nil || appID == 0 {
-		return
-	}
-	store := a.guideStore()
-	ref, err := guideRef(scope, appID)
-	if err != nil {
-		return
-	}
-	if _, _, err := store.Read(scope, ref); err == nil {
-		return
+func (a *app) importLegacyGuide(scope workspace.Scope, appID uint32) (bool, error) {
+	if a.stores.topics == nil {
+		return false, nil
 	}
 	topic, err := a.stores.topics.Get(appID, "")
 	if err != nil || topic == nil {
-		return
+		return false, err
 	}
-	_, _ = store.ImportLegacy(*topic, scope)
+	_, err = a.guideStore().ImportLegacy(*topic, scope)
+	return err == nil, err
 }
 
-func (a *app) importAllLegacyGuides(scope workspace.Scope) {
-	if a == nil || a.steamData == nil || a.stores.topics == nil {
-		return
+func (a *app) importAllLegacyGuides(scope workspace.Scope, existing []guideHubSummary) (bool, error) {
+	if a.stores.topics == nil {
+		return false, nil
 	}
 	summaries, err := a.stores.topics.List()
 	if err != nil || len(summaries) == 0 {
-		return
+		return false, err
 	}
-	store := a.guideStore()
+	saved := make(map[uint32]bool, len(existing))
+	for _, item := range existing {
+		saved[item.AppID] = true
+	}
+	var failures []error
+	var changed bool
 	for _, summary := range summaries {
-		if summary.AppID == 0 {
+		if saved[summary.AppID] {
 			continue
 		}
-		ref, err := guideRef(scope, summary.AppID)
+		imported, err := a.importLegacyGuide(scope, summary.AppID)
 		if err != nil {
-			continue
+			failures = append(failures, err)
 		}
-		if _, _, err := store.Read(scope, ref); err == nil {
-			continue
-		}
-		if topic, err := a.stores.topics.Get(summary.AppID, ""); err == nil && topic != nil {
-			_, _ = store.ImportLegacy(*topic, scope)
-		}
+		changed = changed || imported
 	}
+	return changed, errors.Join(failures...)
 }
 
 type guideHubSummary struct {
@@ -807,68 +783,14 @@ type guideHubSummary struct {
 	HasPatchNews    bool
 }
 
-func (a *app) listScopeGuides(scope workspace.Scope) []guideHubSummary {
-	store := a.guideStore()
-	appIDs := make(map[uint32]bool)
-	if a.dataDir != "" {
-		snapshot := local.New[json.RawMessage](a.dataDir, "guides-v2")
-		_ = snapshot.View(func(entries map[string]json.RawMessage) {
-			for key := range entries {
-				target, err := workspace.ParseObjectRef(scope, key)
-				if err != nil || checkGuideRef(scope, target) != nil {
-					continue
-				}
-				if id, err := strconv.ParseUint(string(target.ID()), 10, 32); err == nil && id > 0 {
-					appIDs[uint32(id)] = true
-				}
-			}
-		})
-	} else {
-		// In-memory store fallback (unit tests with empty dataDir): probe known app IDs.
-		if a.steamData != nil {
-			recent, library := a.steamData.cachedAccountGames()
-			for _, list := range [][]game{recent, library} {
-				for _, g := range list {
-					if g.AppID != 0 {
-						appIDs[g.AppID] = true
-					}
-				}
-			}
-			if a.stores.topics != nil {
-				if summaries, err := a.stores.topics.List(); err == nil {
-					for _, s := range summaries {
-						if s.AppID != 0 {
-							appIDs[s.AppID] = true
-						}
-					}
-				}
-			}
-		}
-		for _, sc := range topicShowcaseGames {
-			appIDs[sc.appID] = true
-		}
-		a.guideKnownApps.Range(func(k, _ any) bool {
-			if id, ok := k.(uint32); ok && id > 0 {
-				appIDs[id] = true
-			}
-			return true
-		})
+func (a *app) listScopeGuides(scope workspace.Scope) ([]guideHubSummary, error) {
+	guides, err := a.guideStore().List(scope)
+	if err != nil {
+		return nil, err
 	}
-
-	out := make([]guideHubSummary, 0, len(appIDs))
-	for appID := range appIDs {
-		ref, err := guideRef(scope, appID)
-		if err != nil {
-			continue
-		}
-		queries, err := store.Queries(scope, ref)
-		if err != nil {
-			continue
-		}
-		book, _, err := store.Read(scope, ref)
-		if err != nil {
-			continue
-		}
+	out := make([]guideHubSummary, 0, len(guides))
+	for _, snapshot := range guides {
+		book, queries := snapshot.book, snapshot.queries
 		view := queries.view
 		stageIdx := max(0, slices.IndexFunc(book.Stages, func(s guide.Stage) bool { return s.ID == view.CurrentStage }))
 		stageTitle := stageTitleInView(view, view.CurrentStage)
@@ -915,7 +837,7 @@ func (a *app) listScopeGuides(scope workspace.Scope) []guideHubSummary {
 		}
 		return cmp.Compare(left.AppID, right.AppID)
 	})
-	return out
+	return out, nil
 }
 
 func stageTitleInView(view guide.View, stageID string) string {
@@ -972,50 +894,46 @@ func guideSpoilerTone(policy guide.SpoilerPolicy) string {
 	}
 }
 
-func (a *app) guideWorkspacePage(ctx context.Context, d *steamData, t *text, st pageState, _ bool) *wire.View {
+func guideUnavailablePage(t *text, gt guideUIText, st pageState, message string) *wire.View {
+	return &wire.View{
+		Title: gt.hubTitle,
+		State: ext.EncodeState(st),
+		Sections: []wire.Section{{
+			Link:  &wire.SectionLink{Title: t.back, Action: wire.Action{ID: "back"}},
+			Items: []wire.Component{emptyWithIcon(message, wire.NavIconWarning), button(t.refresh, "refresh")},
+		}},
+	}
+}
+
+func (a *app) guideWorkspacePage(ctx context.Context, d *steamData, t *text, st pageState, refresh bool) *wire.View {
 	gt := guideTextFor(t)
-	scope := a.guideScope(ctx)
+	scope, err := a.guideScope(ctx, refresh)
+	if err != nil {
+		return guideUnavailablePage(t, gt, st, gt.accountUnavailable)
+	}
 	if st.GuideHub {
 		return a.guideHubPage(d, t, gt, scope, st)
 	}
 	if st.GuideAppID != 0 {
-		a.ensureLegacyGuideImported(scope, st.GuideAppID)
 		ref, err := guideRef(scope, st.GuideAppID)
 		if err != nil {
-			return &wire.View{
-				Title: gt.hubTitle,
-				State: ext.EncodeState(st),
-				Sections: []wire.Section{{
-					Link:  &wire.SectionLink{Title: t.back, Action: wire.Action{ID: "back"}},
-					Items: []wire.Component{emptyWithIcon(gt.invalidAppID, wire.NavIconInfo)},
-				}},
-			}
-		}
-		queries, qErr := a.guideStore().Queries(scope, ref)
-		if errors.Is(qErr, workspace.ErrNotFound) {
-			return a.guideCreatePage(ctx, d, t, gt, st)
-		}
-		if qErr != nil {
-			return &wire.View{
-				Title: gt.hubTitle,
-				State: ext.EncodeState(st),
-				Sections: []wire.Section{{
-					Link:  &wire.SectionLink{Title: t.back, Action: wire.Action{ID: "back"}},
-					Items: []wire.Component{emptyWithIcon(gt.storeUnavailable, wire.NavIconInfo)},
-				}},
-			}
+			return guideUnavailablePage(t, gt, st, gt.invalidAppID)
 		}
 		book, _, err := a.guideStore().Read(scope, ref)
-		if err != nil {
-			return &wire.View{
-				Title: gt.hubTitle,
-				State: ext.EncodeState(st),
-				Sections: []wire.Section{{
-					Link:  &wire.SectionLink{Title: t.back, Action: wire.Action{ID: "back"}},
-					Items: []wire.Component{emptyWithIcon(gt.storeUnavailable, wire.NavIconInfo)},
-				}},
+		if errors.Is(err, workspace.ErrNotFound) {
+			imported, importErr := a.importLegacyGuide(scope, st.GuideAppID)
+			if importErr != nil {
+				return guideUnavailablePage(t, gt, st, gt.migrationFailed)
 			}
+			if !imported {
+				return a.guideCreatePage(ctx, d, t, gt, st)
+			}
+			book, _, err = a.guideStore().Read(scope, ref)
 		}
+		if err != nil {
+			return guideUnavailablePage(t, gt, st, gt.storeUnavailable)
+		}
+		queries := queriesForGuide(book)
 		if st.GuideEntryID != "" {
 			return a.guideEntryDetailPage(ctx, d, t, gt, queries, book, st)
 		}
@@ -1029,8 +947,17 @@ func (a *app) guideWorkspacePage(ctx context.Context, d *steamData, t *text, st 
 
 func (a *app) guideHubPage(d *steamData, t *text, gt guideUIText, scope workspace.Scope, st pageState) *wire.View {
 	epoch := d.cache.disk.Generation()
-	a.importAllLegacyGuides(scope)
-	guides := a.listScopeGuides(scope)
+	guides, err := a.listScopeGuides(scope)
+	if err != nil {
+		return guideUnavailablePage(t, gt, st, gt.storeUnavailable)
+	}
+	changed, importErr := a.importAllLegacyGuides(scope, guides)
+	if changed {
+		guides, err = a.listScopeGuides(scope)
+		if err != nil {
+			return guideUnavailablePage(t, gt, st, gt.storeUnavailable)
+		}
+	}
 
 	patchAlerts := 0
 	savedIDs := make(map[uint32]bool, len(guides))
@@ -1063,6 +990,13 @@ func (a *app) guideHubPage(d *steamData, t *text, gt guideUIText, scope workspac
 			Badges:   badges,
 		}},
 	}}
+	if importErr != nil {
+		sections = append(sections, wire.Section{
+			Key:   "guides-import-warning",
+			Link:  &wire.SectionLink{Title: t.refresh, Action: wire.Action{ID: "refresh"}},
+			Items: []wire.Component{emptyWithIcon(gt.migrationFailed, wire.NavIconWarning)},
+		})
+	}
 
 	if len(guides) > 0 {
 		rows := make([]wire.Component, 0, len(guides))
@@ -1620,22 +1554,10 @@ func (a *app) countLocalGuides(d *steamData) int {
 	}
 	scope, _, ok := d.collectionScopeLocal()
 	if !ok {
-		scope = workspace.PublicScope()
+		return 0
 	}
-	if a.dataDir != "" {
-		count := 0
-		snapshot := local.New[json.RawMessage](a.dataDir, "guides-v2")
-		_ = snapshot.View(func(entries map[string]json.RawMessage) {
-			for key := range entries {
-				target, err := workspace.ParseObjectRef(scope, key)
-				if err == nil && checkGuideRef(scope, target) == nil {
-					count++
-				}
-			}
-		})
-		return count
-	}
-	return len(a.listScopeGuides(scope))
+	guides, _ := a.guideStore().List(scope)
+	return len(guides)
 }
 
 func (a *app) guideAchievementRouteSection(d *steamData, t *text, gt guideUIText, appID uint32, ownedFrom string, isOwned bool) *wire.Section {
@@ -1820,8 +1742,24 @@ func (a *app) guideReadingSections(
 }
 
 func (a *app) handleGuideAction(ctx context.Context, r *ext.UIRequest, t *text, st *pageState) (*wire.ActionResult, bool, error) {
+	if r.Action == guideHubAction {
+		return pushPage(pageState{GuideHub: true}), true, nil
+	}
+	if !strings.HasPrefix(r.Action, "guide-") {
+		return nil, false, nil
+	}
+	if rawID, ok := strings.CutPrefix(r.Action, guideOpenPrefix); ok {
+		id, parseErr := strconv.ParseUint(rawID, 10, 32)
+		if parseErr != nil || id == 0 {
+			return nil, true, invalid(t.invalidAction)
+		}
+		return pushPage(pageState{GuideAppID: uint32(id)}), true, nil
+	}
 	gt := guideTextFor(t)
-	scope := a.guideScope(ctx)
+	scope, err := a.guideScope(ctx, false)
+	if err != nil {
+		return nil, true, &ext.Error{Code: "unavailable", Message: gt.accountUnavailable}
+	}
 
 	switch r.Action {
 	case guideDiscussAction:
@@ -1846,9 +1784,6 @@ func (a *app) handleGuideAction(ctx context.Context, r *ext.UIRequest, t *text, 
 			focus = guideEntryKey("chapter", st.GuideChapterID)
 		}
 		return a.openWorkspace(r, ref, workspace.ObjectID(focus))
-	case guideHubAction:
-		return pushPage(pageState{GuideHub: true}), true, nil
-
 	case guideStartCustomAction:
 		if !st.GuideHub {
 			return nil, true, invalid(t.invalidAction)
@@ -1881,7 +1816,6 @@ func (a *app) handleGuideAction(ctx context.Context, r *ext.UIRequest, t *text, 
 		if _, _, err := a.guideStore().Create(scope, ref, guideRequestID("create"), book); err != nil {
 			return nil, true, &ext.Error{Code: "internal", Message: gt.storeUnavailable}
 		}
-		a.guideKnownApps.Store(st.GuideAppID, struct{}{})
 		st.GuideTab = guideTabGuide
 		st.GuideChapterID = book.ReaderState.LastChapterID
 		return &wire.ActionResult{
@@ -1979,13 +1913,6 @@ func (a *app) handleGuideAction(ctx context.Context, r *ext.UIRequest, t *text, 
 		return a.handleGuideReviewAll(ctx, t, gt, scope, st)
 	}
 
-	if rawID, ok := strings.CutPrefix(r.Action, guideOpenPrefix); ok {
-		id, parseErr := strconv.ParseUint(rawID, 10, 32)
-		if parseErr != nil || id == 0 {
-			return nil, true, invalid(t.invalidAction)
-		}
-		return pushPage(pageState{GuideAppID: uint32(id)}), true, nil
-	}
 	if chapterID, ok := strings.CutPrefix(r.Action, guideChapterSelectPrefix); ok {
 		if st.GuideAppID == 0 || chapterID == "" {
 			return nil, true, invalid(t.invalidAction)

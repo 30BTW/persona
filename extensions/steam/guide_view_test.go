@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -338,6 +340,48 @@ func TestGuideAIFreeCreationAndResumeFlow(t *testing.T) {
 	}
 }
 
+func TestGuideOfflineVanityDoesNotImportOrWritePublic(t *testing.T) {
+	fake := newFakeSteam(t, time.Second)
+	fake.reply(vanityPath, http.StatusServiceUnavailable, "offline")
+	application := &app{}
+	startCacheHost(t, application, fake.http, fake.key, t.TempDir(), fmt.Sprintf(`{"steam_id":%q}`, fixtureVanity), time.Now)
+	_, err := application.stores.topics.Upsert(exampleTopicUpdate(42), time.Now())
+	requireStoreOK(t, err)
+	nav := dslNav(15, "en")
+	nav.State = ext.EncodeState(pageState{GuideHub: true})
+	hub := guideRender(t, application, nav)
+	if !hasAction(hub, "refresh") || findComponentByKey(hub, "guide-hub-item-42") != nil {
+		t.Error("unresolved account should show a retry instead of importing guides")
+	}
+	nav.State = ext.EncodeState(pageState{GuideAppID: 43})
+	detail := guideRender(t, application, nav)
+	if !hasAction(detail, "refresh") || hasAction(detail, guideCreateSubmitAction) {
+		t.Error("unresolved account offered a new guide")
+	}
+	nav.Action = guideCreateSubmitAction
+	if _, err := application.action(t.Context(), &ext.UIRequest{UIParams: nav}); err == nil || !strings.Contains(err.Error(), "Steam account") {
+		t.Errorf("offline submit: %v", err)
+	}
+	for _, appID := range []uint32{42, 43} {
+		ref, err := guideRef(workspace.PublicScope(), appID)
+		requireStoreOK(t, err)
+		if _, _, err := application.guideStore().Read(ref.Scope(), ref); !errors.Is(err, workspace.ErrNotFound) {
+			t.Errorf("unexpected public guide %d: %v", appID, err)
+		}
+	}
+	fake.reply(vanityPath, http.StatusOK, fmt.Sprintf(`{"response":{"success":1,"steamid":%q}}`, fixtureID))
+	recovered := guideAct(t, application, nav, hub, "refresh", nil)
+	if findComponentByKey(recovered, "guide-hub-item-42") == nil {
+		t.Fatal("retry did not recover the legacy guide")
+	}
+	owner, err := workspace.AccountScope(fixtureID)
+	requireStoreOK(t, err)
+	ref, err := guideRef(owner, 42)
+	requireStoreOK(t, err)
+	_, _, err = application.guideStore().Read(owner, ref)
+	requireStoreOK(t, err)
+}
+
 func TestGuideLegacyTopicsMigrationIsLossless(t *testing.T) {
 	fake := newFakeSteam(t, time.Second)
 	application := &app{}
@@ -362,6 +406,33 @@ func TestGuideLegacyTopicsMigrationIsLossless(t *testing.T) {
 	raw, _ := json.Marshal(detail)
 	if !strings.Contains(string(raw), "Slay the Spire") {
 		t.Fatalf("expected migrated guide content to render cleanly: %s", raw)
+	}
+}
+
+func TestGuideMigrationWarningPreservesOtherGuides(t *testing.T) {
+	application := workspaceFixture(t, t.TempDir(), fixtureID)
+	_, err := application.stores.topics.Upsert(exampleTopicUpdate(42), time.Now())
+	requireStoreOK(t, err)
+	requireStoreOK(t, application.stores.topics.file.Update(func(entries map[string]gameTopicRecord) (bool, error) {
+		entries["43"] = gameTopicRecord{Topic: &GameTopic{AppID: 43}}
+		entries["44"] = gameTopicRecord{Topic: &GameTopic{AppID: 44}}
+		return true, nil
+	}))
+	nav := dslNav(15, "en")
+	nav.State = ext.EncodeState(pageState{GuideHub: true})
+	hub := guideRender(t, application, nav)
+	raw, err := json.Marshal(hub)
+	requireStoreOK(t, err)
+	if strings.Count(string(raw), "could not be imported") != 1 || findComponentByKey(hub, "guide-hub-item-42") == nil {
+		t.Error("expected one migration warning alongside the successfully imported guide")
+	}
+	nav.State = ext.EncodeState(pageState{GuideAppID: 43})
+	detail := guideRender(t, application, nav)
+	raw, err = json.Marshal(detail)
+	requireStoreOK(t, err)
+	contains(t, string(raw), "could not be imported")
+	if hasAction(detail, guideCreateSubmitAction) || !hasAction(detail, "refresh") {
+		t.Fatal("failed migration must offer retry, not a new guide")
 	}
 }
 
