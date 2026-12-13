@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
+	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1164,16 +1165,16 @@ func escalateLevel(why string, p0 bool) string {
 // askEscalateArgs is what ask_escalate is called with, checked and trimmed (parseAskEscalateArgs).
 type askEscalateArgs struct {
 	// RawTodoID is todo_id as the model wrote it: the unknown-task error names it so, with its spaces.
-	RawTodoID             string
-	TodoID, InteractionID string
-	Reason, Recommend     string
-	Links                 []visualLink
-	WhyOwner              string
-	P0                    bool
+	RawTodoID                 string
+	TodoID, InteractionID     string
+	Reason, Recommend         string
+	PriorDecision, NewContext string
+	Links                     []visualLink
+	WhyOwner                  string
+	P0                        bool
 }
 
-// parseAskEscalateArgs reads and checks an ask_escalate call: exactly one of todo_id and interaction_id, a known
-// why_owner and a reason. The notify judgment evaluation reads the model's calls with it too.
+// parseAskEscalateArgs checks exactly one of todo_id and interaction_id, a known why_owner and a reason; the judgment evaluation reads calls with it too.
 func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 	var a struct {
 		Link          string       `json:"link"`
@@ -1182,6 +1183,8 @@ func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 		InteractionID string       `json:"interaction_id"`
 		Reason        string       `json:"reason"`
 		Recommend     string       `json:"recommend"`
+		PriorDecision string       `json:"prior_decision"`
+		NewContext    string       `json:"new_context"`
 		WhyOwner      string       `json:"why_owner"`
 		P0            bool         `json:"p0"`
 	}
@@ -1198,10 +1201,12 @@ func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 	}
 	const escalateReasonMaxRunes = 600
 	reason, recommend := clip(cleanDecisionText(a.Reason), escalateReasonMaxRunes), clip(oneLine(a.Recommend), 120)
+	priorDecision := clip(cleanDecisionText(a.PriorDecision), 1000)
+	newContext := clip(cleanDecisionText(a.NewContext), 1000)
 	if reason == "" {
 		return askEscalateArgs{}, errors.New("reason is required: in a sentence, what the user is to decide")
 	}
-	return askEscalateArgs{RawTodoID: a.TodoID, TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, Links: normalizedCardLinks(a.Link, a.Links), WhyOwner: a.WhyOwner, P0: a.P0}, nil
+	return askEscalateArgs{RawTodoID: a.TodoID, TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, PriorDecision: priorDecision, NewContext: newContext, Links: normalizedCardLinks(a.Link, a.Links), WhyOwner: a.WhyOwner, P0: a.P0}, nil
 }
 
 // toolAskEscalate hands the user a task's waiting cards or one taskless card held by the caller.
@@ -1212,11 +1217,11 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	}
 	todoID, interactionID, reason, recommend := p.TodoID, p.InteractionID, p.Reason, p.Recommend
 	a := p
-	d := proto.Delegate{Reason: reason, Recommend: recommend, Links: p.Links}
+	d := proto.Delegate{Reason: reason, Recommend: recommend, Links: p.Links, WhyNow: decisionbrief.ContextText(s.lang(ctx), p.PriorDecision, p.NewContext)}
 	esc := escalation{level: escalateLevel(a.WhyOwner, a.P0), whyOwner: a.WhyOwner}
 	esc.held = esc.level != assistantwire.LevelP0 && s.quietModeOn(ctx)
 	if _, card := s.pendingIx(todoID); card || interactionID != "" { // a card's id passed as todo_id escalates that card
-		return s.escalateStandaloneAsk(ctx, self, interactionID+todoID, d, esc) // parseAskEscalateArgs keeps one of the two
+		return s.escalateStandaloneAsk(ctx, self, interactionID+todoID, d, esc, p.PriorDecision, p.NewContext) // parseAskEscalateArgs keeps one of the two
 	}
 	if s.ensureTodosLoaded(ctx) != nil {
 		return "", errTodosUnavailable
@@ -1240,6 +1245,15 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	}
 	if !main && !terminalOnly && a.WhyOwner == "" && s.conversationSpaces(ctx, []string{self})[self].space != "" {
 		return s.climbTaskAsks(ctx, t.ID, self, ids, d) // M4: a space's conversation hands them up its chain, not to the owner
+	}
+	targets := make([]proto.Interaction, 0, len(ids))
+	for _, id := range ids {
+		if ix, ok := s.pendingIx(id); ok {
+			targets = append(targets, ix)
+		}
+	}
+	if err := decisionbrief.CheckEscalation(targets, p.PriorDecision, p.NewContext, recommend); err != nil {
+		return "", err
 	}
 	rung := s.ringAsks(t.ID, ids, &d, esc)
 	if len(rung) == 0 {
@@ -1279,7 +1293,7 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 		"recommendation. Their answers go to the agents and are kept as the task's decisions; don't ask them the same again.", len(rung), t.ID), nil
 }
 
-func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d proto.Delegate, esc escalation) (string, error) {
+func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d proto.Delegate, esc escalation, priorDecision, newContext string) (string, error) {
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[id]
 	if self == "" || p == nil || p.claimed || p.told || !p.answerDelivery.IsOpen() || p.route == nil || !time.Now().Before(p.ix.ExpiresAt) ||
@@ -1293,6 +1307,10 @@ func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d 
 	}
 	if text, handled, err := s.escalateChainAskLocked(ctx, p, self, esc); handled {
 		return text, err // a chain card climbs its custody chain; it stops at the main conversation (card_route.go)
+	}
+	if err := decisionbrief.CheckEscalation([]proto.Interaction{p.ix}, priorDecision, newContext, d.Recommend); err != nil {
+		s.fleet.mu.Unlock()
+		return "", err
 	}
 	route := *p.route
 	ix := p.ix

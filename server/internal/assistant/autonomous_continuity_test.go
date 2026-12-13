@@ -679,7 +679,8 @@ func validNeedsUserReviewArgs(todoID, reason string, canWait bool) map[string]an
 		"reason":          reason,
 		"recommend":       "Proceed with option A",
 		"cost_of_waiting": "Delays next release window",
-		"can_wait":        canWait,
+		"prior_decision":  "none", "new_context": "new case",
+		"can_wait": canWait,
 		"options": []map[string]string{
 			{"label": "Proceed with option A", "leads_to": "Ships fix in current milestone"},
 			{"label": "Defer to next cycle", "leads_to": "Keeps current behavior unchanged"},

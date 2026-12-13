@@ -1005,7 +1005,7 @@ func TestAsksOfMainSupervisedTasksUseMainLadder(t *testing.T) {
 	if _, ok := e.s.routedTo("ix1", "lead1", false); ok {
 		t.Fatal("a leader may answer a card of a task that is not its own")
 	}
-	res, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "要推到远端分支，需要你同意", "recommend": "允许"})
+	res, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "todo_id": e.todo.ID, "reason": "要推到远端分支，需要你同意", "recommend": "允许"})
 	if err != nil || !strings.Contains(res, "1 card(s)") {
 		t.Fatalf("escalate: %s %v", res, err)
 	}

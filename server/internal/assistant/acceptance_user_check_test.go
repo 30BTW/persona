@@ -330,7 +330,7 @@ func TestUserCheckReworkInvalidatesTheOldPass(t *testing.T) {
 func TestUserCheckReplacesAnEarlierDecision(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "The owner needs to choose a layout.")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "Choose the layout", "recommend": "Use the compact layout"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Choose the layout", "recommend": "Use the compact layout"})
 	// The result now permits personal verification, while the earlier decision
 	// still exists and must be retired when the verification request opens.
 	f.setItems(proto.Item{Role: "assistant", Kind: proto.KindText, Text: "I applied the compact layout and verified the task page."})

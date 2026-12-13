@@ -448,7 +448,7 @@ func TestFailedTakeoverDoesNotOwnConcurrentScopeInAfterSnapshot(t *testing.T) {
 // A concurrent review is preserved, but it does not entitle the failed takeover's criteria to stay on the sibling.
 func TestFailedTakeoverRestoresCriteriaAcrossConcurrentReview(t *testing.T) {
 	s, failed, sibling, brief, rollback := continuationRollbackFixture(t)
-	reviewTask(t, s, sibling.ID, map[string]any{"verdict": "needs_user", "reason": "Choose the rollout", "recommend": "Option A"})
+	reviewTask(t, s, sibling.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Choose the rollout", "recommend": "Option A"})
 	s.dropContinuation(context.Background(), failed.ID, rollback, errors.New("injected Agent link failure"))
 	got := todoNow(s, sibling.ID).Supervision
 	if got == nil || !slices.Equal(got.DoneWhen, brief.Criteria) || got.ExpectMinutes != brief.ExpectNow {

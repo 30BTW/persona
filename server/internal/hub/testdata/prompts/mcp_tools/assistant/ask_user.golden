@@ -1,6 +1,6 @@
 {
   "name": "ask_user",
-  "description": "Ask multiple-choice questions. decision_scope=internal is for execution choices; its supervisor answers, and unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock means the owner acts in their app. Never ask for credentials. Owners may type answers. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Receipts survive restart. Wait up to 2h or until deadline; never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; linked output-inspection asks are refused.",
+  "description": "Ask multiple-choice questions. internal scope leaves execution choices to the supervisor; unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision (or none), new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -16,7 +16,7 @@
           "internal",
           "owner"
         ],
-        "description": "Decision rights for this call."
+        "description": "internal or owner"
       },
       "why_owner": {
         "type": "string",
@@ -27,7 +27,7 @@
           "visible_to_others",
           "irreversible"
         ],
-        "description": "Owner-only reason; omit for internal."
+        "description": "Why the owner decides."
       },
       "owner_action": {
         "type": "string",
@@ -38,23 +38,31 @@
           "experience_check",
           "spending"
         ],
-        "description": "Owner-only action; omit for internal. No credentials."
+        "description": "Personal owner action; no credentials."
+      },
+      "prior_decision": {
+        "type": "string",
+        "description": "Owner decisions: earlier owner position and date, or \"none\"."
+      },
+      "new_context": {
+        "type": "string",
+        "description": "Owner decisions: what changed or why that decision does not cover this."
       },
       "wait": {
         "type": "boolean",
-        "description": "False returns now and sends the receipt here."
+        "description": "False returns immediately."
       },
       "deadline": {
         "type": "string",
-        "description": "Duration or RFC 3339, 1 minute–30 days ahead; needs reversible and recommend per question."
+        "description": "Duration or RFC3339, 1m–30d; needs reversible and recommend."
       },
       "reversible": {
         "type": "boolean",
-        "description": "True permits the default; false for deletion, external sends, spending or production changes."
+        "description": "True allows the recommended default; false for irreversible or outward actions."
       },
       "context_view": {
         "type": "object",
-        "description": "Read-only UI v14 View (≤32 KiB) for tables, metrics, charts or formulas. Include a plain-text fallback and self-contained question. No html, pages, inputs, model or actions.",
+        "description": "Read-only view (≤32 KiB) with plain-text fallback; no HTML or inputs.",
         "required": [
           "fallback"
         ],
@@ -92,14 +100,14 @@
             },
             "header": {
               "type": "string",
-              "description": "short label, ≤12 chars"
+              "description": "≤12 chars"
             },
             "multiSelect": {
               "type": "boolean"
             },
             "recommend": {
               "type": "string",
-              "description": "Recommended option label. Required with deadline."
+              "description": "Option label; required for owner decisions."
             },
             "options": {
               "type": "array",

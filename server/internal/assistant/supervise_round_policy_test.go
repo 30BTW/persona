@@ -121,7 +121,7 @@ func TestBackgroundRoundAsksTheOwnerWithNeedsUser(t *testing.T) {
 			wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-review"})
 			waitFor(t, "the background supervisor's message", func() bool { return len(f.noticesTo(bg)) == 1 })
 
-			raw, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": "needs_user",
+			raw, _ := json.Marshal(map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "todo_id": todo.ID, "verdict": "needs_user",
 				"why_owner": "priority", "reason": "Roll out to 10% first or to everyone", "recommend": "10% first",
 				"options": []map[string]string{{"label": "10% first", "leads_to": "a day of watching before everyone gets it"},
 					{"label": "Everyone now", "leads_to": "ships today, a bad build reaches everyone"}},

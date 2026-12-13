@@ -401,7 +401,7 @@ func TestLarkSaysTheRecommendationMayHaveArrived(t *testing.T) {
 	s, f, todo, _, notes := conclusionService(t, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami"})
 	a := askOf(s, todo.ID)
 	failSends(f, context.DeadlineExceeded)
 	pending := i18n.T(s.botLang(ctx), "assistant-reports.decision_chosen_pending_delivery", i18n.Args{"option": "Ryokan Hanami"})
@@ -425,7 +425,7 @@ func TestOwnerOKInDoubtTakesNoDefaultAtTheDeadline(t *testing.T) {
 	for _, fail := range []error{context.DeadlineExceeded, errors.New("the link dropped")} {
 		s, f, todo, _, _ := conclusionService(t, false)
 		waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
-		reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami",
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami",
 			"deadline": "2h", "reversible": true})
 		failSends(f, fail)
 		result, err := s.acceptTry(context.Background(), todo.ID, "")
@@ -610,7 +610,7 @@ func TestDecisionRelaySendsStableClientMsgIDAndReconcilesEchoSeen(t *testing.T) 
 	t.Run("echo_unknown_keeps_send_in_doubt_and_deadline_handled", func(t *testing.T) {
 		s, f, todo, _, _ := conclusionService(t, false)
 		waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
-		reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami",
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami",
 			"deadline": "2h", "reversible": true})
 		failSends(f, context.DeadlineExceeded)
 		f.answerNode(proto.MethodSessionEchoStatus, func(string, json.RawMessage) (any, error) {

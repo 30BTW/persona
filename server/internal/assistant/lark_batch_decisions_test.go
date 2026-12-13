@@ -225,7 +225,7 @@ func safePriorityDecision(headline, detail, recommend, alt, link, cost string) m
 	if cost == "" {
 		cost = "Delays the next step until confirmed."
 	}
-	d := map[string]any{
+	d := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyPriority,
 		"headline":        headline,
@@ -288,7 +288,7 @@ func TestLarkBatchDecisionGroupingAndSafetyIsolation(t *testing.T) {
 	))
 
 	// 2: P0 irreversible (even with a recommend + shared PR URL) -> MUST NEVER be batched!
-	raiseDecision(t, s, f, todos[2], todos, map[string]any{
+	raiseDecision(t, s, f, todos[2], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyIrreversible,
 		"headline":        "Drop legacy migration table in production?",
@@ -302,7 +302,7 @@ func TestLarkBatchDecisionGroupingAndSafetyIsolation(t *testing.T) {
 	})
 
 	// 3: P0 visible_to_others (even with a recommend) -> MUST NEVER be batched!
-	raiseDecision(t, s, f, todos[3], todos, map[string]any{
+	raiseDecision(t, s, f, todos[3], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyVisible,
 		"headline":        "Post incident postmortem summary to the partner channel?",
@@ -316,7 +316,7 @@ func TestLarkBatchDecisionGroupingAndSafetyIsolation(t *testing.T) {
 	})
 
 	// 4: P0 only_owner_knows -> MUST NEVER be batched!
-	raiseDecision(t, s, f, todos[4], todos, map[string]any{
+	raiseDecision(t, s, f, todos[4], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyOnlyOwnerKnow,
 		"headline":        "Which billing account should own the sandbox budget?",
@@ -329,7 +329,7 @@ func TestLarkBatchDecisionGroupingAndSafetyIsolation(t *testing.T) {
 	})
 
 	// 5: P0 acceptance -> MUST NEVER be batched!
-	raiseDecision(t, s, f, todos[5], todos, map[string]any{
+	raiseDecision(t, s, f, todos[5], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyAcceptance,
 		"headline":        "Accept the final deliverable for Milestone A?",
@@ -342,7 +342,7 @@ func TestLarkBatchDecisionGroupingAndSafetyIsolation(t *testing.T) {
 	})
 
 	// 6: priority but explicitly reversible=false -> MUST NEVER be batched!
-	raiseDecision(t, s, f, todos[6], todos, map[string]any{
+	raiseDecision(t, s, f, todos[6], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyPriority,
 		"headline":        "Rotate legacy signing key immediately?",
@@ -469,7 +469,7 @@ func TestLarkBatchDecisionCallbackHappyPathAndRedraw(t *testing.T) {
 	raiseDecision(t, s, f, todos[1], todos, safePriorityDecision(
 		"Enable parallel doc checks in CI?", "", "Parallelize", "Keep serial", sharedPR, "",
 	))
-	raiseDecision(t, s, f, todos[2], todos, map[string]any{
+	raiseDecision(t, s, f, todos[2], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyIrreversible,
 		"headline":        "Delete archived snapshots permanently?",
@@ -641,31 +641,31 @@ func TestLarkBatchDecisionCallbackServerSideTamperRejection(t *testing.T) {
 	ctx := context.Background()
 
 	// 0: irreversible
-	raiseDecision(t, s, f, todos[0], todos, map[string]any{
+	raiseDecision(t, s, f, todos[0], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": "needs_user", "why_owner": whyIrreversible, "headline": "Purge production cache?",
 		"recommend": "Purge", "cost_of_waiting": "Old cache entries stay warm.",
 		"options": []map[string]string{{"label": "Purge", "leads_to": "Purges"}, {"label": "Keep", "leads_to": "Keeps"}},
 	})
 	// 1: visible_to_others
-	raiseDecision(t, s, f, todos[1], todos, map[string]any{
+	raiseDecision(t, s, f, todos[1], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": "needs_user", "why_owner": whyVisible, "headline": "Publish release notes externally?",
 		"recommend": "Publish", "cost_of_waiting": "Release notes stay unpublished.",
 		"options": []map[string]string{{"label": "Publish", "leads_to": "Publishes"}, {"label": "Wait", "leads_to": "Waits"}},
 	})
 	// 2: only_owner_knows
-	raiseDecision(t, s, f, todos[2], todos, map[string]any{
+	raiseDecision(t, s, f, todos[2], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": "needs_user", "why_owner": whyOnlyOwnerKnow, "headline": "Which owner owns this service?",
 		"recommend": "Team A", "cost_of_waiting": "Ownership stays unassigned.",
 		"options": []map[string]string{{"label": "Team A", "leads_to": "Team A"}, {"label": "Team B", "leads_to": "Team B"}},
 	})
 	// 3: acceptance
-	raiseDecision(t, s, f, todos[3], todos, map[string]any{
+	raiseDecision(t, s, f, todos[3], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": "needs_user", "why_owner": whyAcceptance, "headline": "Accept final audit?",
 		"recommend": "Accept", "cost_of_waiting": "Audit remains open.",
 		"options": []map[string]string{{"label": "Accept", "leads_to": "Accepts"}, {"label": "Reject", "leads_to": "Rejects"}},
 	})
 	// 4: priority + reversible=false
-	raiseDecision(t, s, f, todos[4], todos, map[string]any{
+	raiseDecision(t, s, f, todos[4], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": "needs_user", "why_owner": whyPriority, "headline": "Force-overwrite branch?",
 		"recommend": "Overwrite", "reversible": false, "cost_of_waiting": "Branch update waits.",
 		"options": []map[string]string{{"label": "Overwrite", "leads_to": "Overwrites"}, {"label": "Abort", "leads_to": "Aborts"}},
@@ -888,7 +888,7 @@ func TestLarkBatchDecisionCommandRoutingEmptyAndLocales(t *testing.T) {
 	s, f, todos := newLarkBatchDecisionEnv(t, 3)
 	raiseDecision(t, s, f, todos[0], todos, safePriorityDecision("Enable retry jitter?", "Detailed evidence note.", "Enable", "Keep fixed", sharedPR, ""))
 	raiseDecision(t, s, f, todos[1], todos, safePriorityDecision("Enable structured JSON logs?", "", "JSON logs", "Plain text", sharedPR, ""))
-	raiseDecision(t, s, f, todos[2], todos, map[string]any{
+	raiseDecision(t, s, f, todos[2], todos, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": "needs_user", "why_owner": whyIrreversible, "headline": "Delete staging database?",
 		"recommend": "Keep DB", "cost_of_waiting": "Staging database stays provisioned.",
 		"options": []map[string]string{{"label": "Keep DB", "leads_to": "Keeps DB"}, {"label": "Drop DB", "leads_to": "Drops DB"}},

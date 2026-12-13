@@ -110,10 +110,10 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 		"interaction_id": "ix1", "allow": true}); err == nil || !strings.Contains(err.Error(), "only the user") || !strings.Contains(err.Error(), "ask_escalate") {
 		t.Fatalf("the leader allowed a comment in the user's name: %v", err)
 	}
-	if _, err := runJSON(t, e.s, "conv2", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "x"}); err == nil {
+	if _, err := runJSON(t, e.s, "conv2", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": e.todo.ID, "reason": "x"}); err == nil {
 		t.Fatal("a conversation not supervising the task escalated its cards")
 	}
-	res, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": e.todo.ID,
+	res, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "todo_id": e.todo.ID,
 		"reason": "要以你的名义在 PR 上评论", "recommend": "允许"})
 	if err != nil || !strings.Contains(res, "1 card(s)") {
 		t.Fatalf("escalate: %s %v", res, err)
@@ -129,7 +129,7 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 			t.Errorf("the main conversation's message lacks %q:\n%s", want, m)
 		}
 	}
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "again"}); err == nil {
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": e.todo.ID, "reason": "again"}); err == nil {
 		t.Fatal("escalated again what the user was told of")
 	}
 
@@ -163,7 +163,7 @@ func TestAsksOfOneTaskRingAsOne(t *testing.T) {
 	if !strings.Contains(n, "interaction_id=ix1") || strings.Count(n, "任务「修登录崩溃」") != 1 {
 		t.Fatalf("not one entry with both cards:\n%s", n)
 	}
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "两件事要你定"}); err != nil {
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": e.todo.ID, "reason": "两件事要你定"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the push", func() bool { return e.pushesOf("ix1", "ix2") == 1 })
@@ -590,7 +590,7 @@ func TestRestoredAskFindsItsSupervisorAgain(t *testing.T) {
 		t.Fatalf("decision = %+v", d)
 	}
 	// ...and escalates the approval it cannot give.
-	if _, err := runJSON(t, s2, "lead1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "要推到远端", "recommend": "允许"}); err != nil {
+	if _, err := runJSON(t, s2, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "todo_id": e.todo.ID, "reason": "要推到远端", "recommend": "允许"}); err != nil {
 		t.Fatalf("the leader could not escalate the restored card: %v", err)
 	}
 	waitFor(t, "the push", func() bool { return e.pushesOf("ix2") == 1 })
@@ -774,7 +774,7 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 				}
 				return false
 			})
-			if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{
+			if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"todo_id": e.todo.ID, "reason": "Need owner choice on branch", "recommend": "feat/x",
 			}); err != nil {
 				t.Fatalf("main could not escalate routed question without leaders: %v", err)
@@ -1136,7 +1136,7 @@ func TestEscalateLeavesADelegatedCard(t *testing.T) {
 	}
 	e.raise(askQuestion("ix1", "worker-1"))
 	waitFor(t, "the delegation", func() bool { ix, ok := e.shown("ix1"); return ok && ix.Delegating })
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "x"}); err == nil {
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": e.todo.ID, "reason": "x"}); err == nil {
 		t.Fatal("escalated a card the assistant is deciding on")
 	}
 	close(release)
@@ -1160,7 +1160,7 @@ func TestAskEscalatePreservesLongMultiParagraphReason(t *testing.T) {
 	rawReason := "  " + para1 + "\r\n\r\n\r\n  " + para2 + "  \n"
 	wantReason := para1 + "\n\n" + para2
 
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"todo_id":   e.todo.ID,
 		"reason":    rawReason,
 		"recommend": "Allow",
@@ -1321,7 +1321,7 @@ func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 		escPerm := remoteAskPermission("ix_side_esc", "remote-worker-1")
 		escDone := e.raise(escPerm)
 		e.noticeWith("side1", "interaction_id="+escPerm.ID)
-		if _, err := runJSON(t, e.s, "side1", "ask_escalate", map[string]any{
+		if _, err := runJSON(t, e.s, "side1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"todo_id": todo.ID, "reason": "Owner sign-off required", "recommend": "Allow",
 		}); err != nil {
 			t.Fatalf("side1 could not escalate card: %v", err)
@@ -1602,11 +1602,11 @@ func TestAskSideConversationFallbacksAndEdgeCases(t *testing.T) {
 // trimmed, and the error keeps its spaces (the same words as before the arguments were parsed on their own).
 func TestAskEscalateUnknownTaskEchoesTheRawID(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
-	_, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": " missing ", "reason": "x"})
+	_, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": " missing ", "reason": "x"})
 	if err == nil || err.Error() != "no open supervised task  missing " {
 		t.Fatalf("got %v", err)
 	}
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": "a", "interaction_id": "b", "reason": "x"}); err == nil ||
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": "a", "interaction_id": "b", "reason": "x"}); err == nil ||
 		err.Error() != "provide exactly one of todo_id and interaction_id" {
 		t.Fatalf("got %v", err)
 	}

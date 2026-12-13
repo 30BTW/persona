@@ -62,7 +62,7 @@ func TestParkedIsRefusedWithoutEachRequiredField(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "cancelled", "until": "3d"}); err == nil || !strings.Contains(err.Error(), "parked only") {
 		t.Fatalf("until on another verdict: %v", err)
 	}
-	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "needs_user", "note": "waits for the experiment's scope"}); err == nil {
+	if _, err := reviewErr(s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "note": "waits for the experiment's scope"}); err == nil {
 		t.Fatal("a needs_user that is no decision was not refused")
 	}
 	args := waitingPark()

@@ -97,7 +97,7 @@ func TestAssistantStatementLeavingTheDecisionToOthersNeverCards(t *testing.T) {
 func TestAssistantStructuredAskStillReachesTheUser(t *testing.T) {
 	s, _ := proseReplyRig(t, "Here is what I found.")
 	ctx := context.Background()
-	if _, err := s.toolAskUser(ctx, "box", "brief", json.RawMessage(`{"questions":[{"question":"Publish the update?"}],"why_owner":"irreversible","wait":false}`)); err != nil {
+	if _, err := s.toolAskUser(ctx, "box", "brief", json.RawMessage(`{"prior_decision":"none","new_context":"new case","questions":[{"recommend":"Yes","question":"Publish the update?"}],"why_owner":"irreversible","wait":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	asks := s.pendingQuestions()

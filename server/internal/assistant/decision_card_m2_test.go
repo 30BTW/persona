@@ -120,7 +120,7 @@ func TestDecisionCardM2WorstCaseFirstScreenAndCollapsible(t *testing.T) {
 
 			waitsForReview(t, s, f, todo.ID, "Ready for owner decision.")
 			before := len(posts())
-			reviewTask(t, s, todo.ID, map[string]any{
+			reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"verdict":         "needs_user",
 				"why_owner":       whyVisible,
 				"headline":        tc.headline,
@@ -309,7 +309,7 @@ func TestDecisionSchemaHeadlineAndEvidenceDetailSplit(t *testing.T) {
 			detail = "Stage-1 verification: build 1.0.0.29 processed 1,516 rows with 0 duplicates on cluster-b."
 		)
 		before := len(posts())
-		reviewTask(t, s, todo.ID, map[string]any{
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"verdict":         "needs_user",
 			"why_owner":       whyPriority,
 			"headline":        head,
@@ -342,7 +342,7 @@ func TestDecisionSchemaHeadlineAndEvidenceDetailSplit(t *testing.T) {
 		waitsForReview(t, s, f, todo.ID, "Long legacy rationale.")
 		legacyReason := "Stage-1 backfill verified 1,516 rows on build 1.0.0.29 at 13:17 with zero duplicates across service-alpha. Should we enable the daily cluster-b sync schedule and submit the 365-day read-only access request via https://code.example.com/team/service-alpha/-/merge_requests/102 now?"
 		before := len(posts())
-		reviewTask(t, s, todo.ID, map[string]any{
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"verdict":         "needs_user",
 			"why_owner":       whyVisible,
 			"reason":          legacyReason,
@@ -527,7 +527,7 @@ func TestDecisionTightOptionAndCostBudgets(t *testing.T) {
 	)
 	nearCapEvidence := strings.Repeat("Verification line for build 1.0.0.29 on cluster-b passed. ", 33) // ~1914 runes
 	before := len(posts())
-	reviewTask(t, s, todo.ID, map[string]any{
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"why_owner":       whyPriority,
 		"headline":        "Approve Region-B daily schedule?",
@@ -629,7 +629,7 @@ func TestDecisionM2InvestigationFindingsLongNextClosure(t *testing.T) {
 			}
 			r := reportFindings(t, s, todo, []investigationFinding{finding})
 			child := createRequestAndPiece(t, s, "conv1", "Decide Region-B schedule", "", todo.ID, nil)
-			reviewArgs := map[string]any{
+			reviewArgs := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"verdict":         "needs_user",
 				"why_owner":       "irreversible",
 				"recommend":       "Enable nightly",
@@ -677,7 +677,7 @@ func TestDecisionM2FullQuestionPreservesEvidenceAndNoDuplicate(t *testing.T) {
 		explicitDetail := "Verification metrics: build 1.0.0.29 read 1,516/1,516 rows with zero tmp_* leftovers."
 		longLeads := "Enables the automated 13:17 schedule on cluster-b, opens audit alerts for service-alpha, and archives stage-1 logs."
 		longCost := "Waiting past 13:17 skips tomorrow's Region-B release slot and pushes downstream smoke tests by 24 hours."
-		reviewTask(t, s, todo.ID, map[string]any{
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"verdict":         "needs_user",
 			"why_owner":       whyPriority,
 			"reason":          longReason,
@@ -714,7 +714,7 @@ func TestDecisionM2FullQuestionPreservesEvidenceAndNoDuplicate(t *testing.T) {
 		waitsForReview(t, s, f, todo.ID, "Ready for review.")
 		longHead := "Should we proceed with activating the Region-B automated nightly pipeline on cluster-b for service-alpha while keeping the read-only permission ticket queued until Monday"
 		extraDetail := "Audit checklist: zero schema drift across 1,516 rows."
-		reviewTask(t, s, todo.ID, map[string]any{
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"verdict":         "needs_user",
 			"why_owner":       whyPriority,
 			"headline":        longHead,
@@ -757,7 +757,7 @@ func TestDecisionM2FullQuestionPreservesEvidenceAndNoDuplicate(t *testing.T) {
 			reason   = "Backfill verified 1,516/1,516 rows with zero duplicates on cluster-b."
 			detail   = "Audit checklist: build 1.0.0.29 left zero tmp_* tables."
 		)
-		reviewTask(t, s, todo.ID, map[string]any{
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"verdict":         "needs_user",
 			"why_owner":       whyPriority,
 			"headline":        headline,
@@ -804,7 +804,7 @@ func TestDecisionM2PriorDecisionReplyLongSingleSentence(t *testing.T) {
 					},
 				}, nil
 			})
-			args := map[string]any{
+			args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"verdict":         "needs_user",
 				"why_owner":       whyPriority,
 				field:             longQuestion,
@@ -1582,7 +1582,7 @@ func TestDecisionCardDecoupledBudgetRealisticChineseAndMixedOptions(t *testing.T
 
 			waitsForReview(t, s, f, todo.ID, "Ready for decision.")
 			before := len(posts())
-			reviewTask(t, s, todo.ID, map[string]any{
+			reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"verdict":         "needs_user",
 				"why_owner":       whyVisible,
 				"headline":        tc.headline,

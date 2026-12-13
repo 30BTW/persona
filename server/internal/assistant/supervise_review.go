@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
@@ -98,6 +99,8 @@ type taskReviewArgs struct {
 	Links          []visualLink    `json:"links"`
 	Link           string          `json:"link"`
 	Recommend      string          `json:"recommend"`
+	PriorDecision  string          `json:"prior_decision"`
+	NewContext     string          `json:"new_context"`
 	// needs_user's deadline and whether its recommendation can be undone (#3127, decision_deadline.go).
 	Deadline   string `json:"deadline"`
 	Reversible *bool  `json:"reversible"`
@@ -236,6 +239,9 @@ func readTaskReviewArgs(args json.RawMessage, modelLed bool, now time.Time) (tas
 			Reason:          a.Reason,
 			EvidenceDetail:  a.EvidenceDetail,
 			Recommend:       a.Recommend,
+			PriorDecision:   a.PriorDecision,
+			NewContext:      a.NewContext,
+			RequireBrief:    true,
 			CostOfWaiting:   a.CostOfWaiting,
 			Options:         options,
 			OptionFollowUps: followUps,
@@ -291,6 +297,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	rc, err := readTaskReviewArgs(args, modelLed, time.Now())
 	if err != nil {
 		return "", err
+	}
+	if rc.decided {
+		rc.decision.EvidenceDetail = decisionbrief.WithContext(s.lang(ctx), rc.decision.EvidenceDetail, rc.args.PriorDecision, rc.args.NewContext)
 	}
 	a, decision, decided, withdraw, park, deadline, recommendedHasFollowUp := rc.args, rc.decision, rc.decided, rc.withdraw, rc.park, rc.deadline, rc.recommendedHasFollowUp
 	if err := s.ensureTodosLoaded(ctx); err != nil {

@@ -24,7 +24,7 @@ func TestAssistantAskUserCancelReturnsNoAnswer(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		text, err := s.toolAskUser(ctx, "mac", "conversation", json.RawMessage(`{"why_owner":"priority","questions":[{"question":"Which color?"}]}`))
+		text, err := s.toolAskUser(ctx, "mac", "conversation", json.RawMessage(`{"prior_decision":"none","new_context":"new case","why_owner":"priority","questions":[{"recommend":"Yes","question":"Which color?"}]}`))
 		done <- result{text, err}
 	}()
 	var ix proto.Interaction

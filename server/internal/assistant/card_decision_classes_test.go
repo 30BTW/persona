@@ -372,11 +372,12 @@ func TestAskEscalateWhyOwnerSplitsLedgerCategories(t *testing.T) {
 				return p != nil && p.route != nil
 			})
 			raw, _ := json.Marshal(map[string]any{
-				"todo_id":   e.todo.ID,
-				"reason":    "Needs owner decision",
-				"recommend": "A",
-				"why_owner": tc.whyOwner,
-				"p0":        true,
+				"todo_id":        e.todo.ID,
+				"reason":         "Needs owner decision",
+				"recommend":      "A",
+				"why_owner":      tc.whyOwner,
+				"p0":             true,
+				"prior_decision": "none", "new_context": "new case",
 			})
 			if _, err := e.s.toolAskEscalate(context.Background(), "lead1", raw); err != nil {
 				t.Fatalf("toolAskEscalate(%s): %v", tc.whyOwner, err)

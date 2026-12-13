@@ -253,7 +253,7 @@ func toldCard(ft *fleetTest, id string) (proto.Interaction, int) {
 	return last, n
 }
 
-const askLaterArgs = `{"why_owner":"priority","wait":false,"questions":[{"question":"Merge the release PR now?","header":"Merge","options":[` +
+const askLaterArgs = `{"why_owner":"priority","prior_decision":"none","new_context":"new fixture context","wait":false,"questions":[{"question":"Merge the release PR now?","header":"Merge","recommend":"Merge (Recommended)","options":[` +
 	`{"label":"Merge (Recommended)","description":"CI is green"},{"label":"Wait","description":"until the review is in"}]}]}`
 
 // askLater has c1x1x1 ask without waiting and returns the card it put up and what the tool said. The call must not
@@ -606,7 +606,7 @@ func (e *routeEnv) supervisorState(main, lead string) {
 	e.listed("server", convs...)
 }
 
-const askUserArgs = `{"why_owner":"priority","questions":[{"question":"Push it to beta?","options":[{"label":"Yes"},{"label":"No"}]}]}`
+const askUserArgs = `{"why_owner":"priority","prior_decision":"none","new_context":"new fixture context","questions":[{"question":"Push it to beta?","recommend":"Yes","options":[{"label":"Yes"},{"label":"No"}]}]}`
 
 // askRig is a manager with the Lark bot paired and its interaction history kept (fleetMem), as nudgeRig sets up
 // the rest. closed() is what the bot's card updates said so far.

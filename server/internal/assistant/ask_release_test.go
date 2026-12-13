@@ -92,7 +92,7 @@ func TestAWaitingQuestionLetsGoOfItsTurnForAMessageFromAnotherConversation(t *te
 	if card.ID != ix.ID || !card.Resumable || len(card.Questions) != 1 {
 		t.Fatalf("saved released card = %+v", card)
 	}
-	if q := card.Questions[0]; q.Question != "Merge the release PR now?" || q.Body != askLaterBody || q.BodyFormat != "markdown" {
+	if q := card.Questions[0]; q.Question != "Merge the release PR now?" || !strings.HasPrefix(q.Body, askLaterBody) || q.BodyFormat != "markdown" {
 		t.Fatalf("saved released question = %+v", q)
 	}
 	if got := e.told("c1x1x1"); len(got) != 0 {

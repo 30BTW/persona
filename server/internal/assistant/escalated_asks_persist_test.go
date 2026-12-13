@@ -24,9 +24,10 @@ func TestEscalatedAsksPersistAcrossRestartAndSuppressNeedsYou(t *testing.T) {
 	waitFor(t, "supervised question marked delegating", func() bool { return e.lastShown(supQ.ID).Delegating })
 
 	args, err := json.Marshal(map[string]any{
-		"todo_id":   e.todo.ID,
-		"reason":    "Need owner decision on target branch",
-		"recommend": "Use main",
+		"todo_id":        e.todo.ID,
+		"reason":         "Need owner decision on target branch",
+		"recommend":      "Use main",
+		"prior_decision": "none", "new_context": "new case",
 		"why_owner": whyOnlyOwnerKnow,
 		"p0":        true,
 	})

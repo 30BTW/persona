@@ -22,8 +22,7 @@ import (
 
 func en() i18n.Lang { return i18n.Lang("en") }
 
-// needs_user is refused without each part of a decision: the refusal names what is missing and what to do when nothing
-// needs the owner, and the task is left as it was.
+// needs_user is refused without each decision part, naming what is missing; the task stays unchanged.
 func TestNeedsUserIsRefusedWithoutEachPartOfADecision(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
@@ -39,7 +38,15 @@ func TestNeedsUserIsRefusedWithoutEachPartOfADecision(t *testing.T) {
 		{"a why_owner that is none of them", func(a map[string]any) { a["why_owner"] = "blocked" }, "why_owner"},
 		{"no reason", func(a map[string]any) { delete(a, "reason") }, "reason (one sentence"},
 		{"the matter only in note", func(a map[string]any) { delete(a, "reason"); a["note"] = "要你选方案" }, "reason (one sentence"},
-		{"no recommend", func(a map[string]any) { delete(a, "recommend") }, "recommend (the option"},
+		{"no recommend", func(a map[string]any) { delete(a, "recommend") }, "recommend (exact option label"},
+		{"no prior decision", func(a map[string]any) { delete(a, "prior_decision") }, "prior_decision"},
+		{"blank prior decision", func(a map[string]any) { a["prior_decision"] = "  \n" }, "prior_decision"},
+		{"no new context", func(a map[string]any) { delete(a, "new_context") }, "new_context"},
+		{"rework carrying a decision also needs the brief", func(a map[string]any) {
+			a["verdict"], a["rework_kind"], a["note"] = reviewRework, "repeated_error", "missing evidence"
+			delete(a, "prior_decision")
+		}, "prior_decision"},
+		{"blank new context", func(a map[string]any) { a["new_context"] = "   " }, "new_context"},
 		{"no options", func(a map[string]any) { delete(a, "options") }, "options (2 to 4"},
 		{"one option", func(a map[string]any) { a["options"] = one }, "options (2 to 4"},
 		{"five options", func(a map[string]any) { a["options"] = five }, "options (2 to 4"},
@@ -59,7 +66,7 @@ func TestNeedsUserIsRefusedWithoutEachPartOfADecision(t *testing.T) {
 	}
 	// Everything missing is named at once, so one retry is enough.
 	_, err := reviewErr(s, todo.ID, map[string]any{"verdict": "needs_user", "note": "等用户恢复工具权限"})
-	for _, want := range []string{"why_owner", "reason (", "recommend (", "options (", "cost_of_waiting ("} {
+	for _, want := range []string{"why_owner", "reason (", "prior_decision", "new_context", "recommend (", "options (", "cost_of_waiting ("} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("a bare needs_user: %v, want %q named", err, want)
 		}
@@ -78,9 +85,7 @@ func TestNeedsUserIsRefusedWithoutEachPartOfADecision(t *testing.T) {
 	}
 }
 
-// With no Lark bot, a needs_user review leaves its decision on GET /api/v1/todos with everything that answers it: the
-// question, the options with what each leads to, why the owner, the cost of waiting, the background the hub filled in,
-// the default and its time, and the fixed answers.
+// With no Lark bot, a needs_user review leaves its decision on GET /api/v1/todos with everything that answers it: the question, the options with what each leads to, why the owner, the cost of waiting, the background the hub filled in, the default and its time, and the fixed answers.
 func TestDecisionIsOnTheTodoWithoutTheBot(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	ctx := context.Background()
@@ -137,8 +142,7 @@ func TestDecisionIsOnTheTodoWithoutTheBot(t *testing.T) {
 	}
 }
 
-// A to-do that records no message of the owner's is told as started by the assistant on its date, not guessed; with
-// no closeout the work line says where it stands, and with neither nothing does.
+// A to-do that records no message of the owner's is told as started by the assistant on its date, not guessed; with no closeout the work line says where it stands, and with neither nothing does.
 func TestDecisionBackgroundDoesNotGuess(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	ctx := context.Background()
@@ -151,8 +155,7 @@ func TestDecisionBackgroundDoesNotGuess(t *testing.T) {
 	if _, stands := s.decisionBackground(ctx, todoNow(s, todo.ID)); stands != "等灰度方案" {
 		t.Fatalf("stands %q", stands)
 	}
-	// What Persona wrote to the agent, an answer the hub worded for the owner, and anything routed after the task's
-	// first review are not the owner's message that started it.
+	// What Persona wrote to the agent, an answer the hub worded for the owner, and anything routed after the task's first review are not the owner's message that started it.
 	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
 		t.Fatal(err)
 	}
@@ -187,8 +190,7 @@ func TestDecisionBackgroundDoesNotGuess(t *testing.T) {
 	}
 }
 
-// A task with a brief (#3822) comes from what its brief froze at dispatch: the owner's message and its time, or who
-// started the work when it was not them; what was routed to the task later does not change that.
+// A task with a brief (#3822) comes from what its brief froze at dispatch: the owner's message and its time, or who started the work when it was not them; what was routed to the task later does not change that.
 func TestDecisionBackgroundReadsTheBrief(t *testing.T) {
 	asked := time.Date(2026, 11, 5, 8, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

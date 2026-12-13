@@ -73,7 +73,7 @@ func TestAcceptedReviewDeferredScope(t *testing.T) {
 			case "user_check":
 				fields["user_check"] = true
 			case "existing_decide":
-				decision := reviewRaw(t, todo.ID, map[string]any{
+				decision := reviewRaw(t, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 					"verdict": "needs_user", "why_owner": "irreversible",
 					"reason": deferred, "recommend": "Approve",
 					"options": []map[string]string{

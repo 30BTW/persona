@@ -58,3 +58,24 @@ func TestMarkRecommended(t *testing.T) {
 		t.Fatalf("options %+v", qs[0].Options)
 	}
 }
+
+// A recommend is kept when it names one of the question's options, with or without a deadline; reversible as the
+// asker said it.
+func TestRecommendAndKeepDecision(t *testing.T) {
+	opts := []proto.QuestionOption{{Label: "A"}, {Label: "B"}}
+	var a askround.DeadlineArgs
+	_ = json.Unmarshal([]byte(`{"reversible":false,"questions":[{"recommend":" B "},{"recommend":"C"},{}]}`), &a)
+	if got := []string{askround.Recommend(a, 0, opts), askround.Recommend(a, 1, opts), askround.Recommend(a, 2, opts), askround.Recommend(a, 3, opts)}; strings.Join(got, ",") != "B,,," {
+		t.Fatalf("recommends %q", got)
+	}
+	var ix proto.Interaction
+	askround.KeepDecision(&ix, a, askround.Deadline{})
+	if ix.Deadline != nil || ix.Reversible == nil || *ix.Reversible {
+		t.Fatalf("no deadline, reversible false: %+v %+v", ix.Deadline, ix.Reversible)
+	}
+	ix = proto.Interaction{}
+	askround.KeepDecision(&ix, askround.DeadlineArgs{}, askround.Deadline{})
+	if ix.Deadline != nil || ix.Reversible != nil {
+		t.Fatalf("nothing said: %+v %+v", ix.Deadline, ix.Reversible)
+	}
+}

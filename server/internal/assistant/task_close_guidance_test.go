@@ -85,7 +85,7 @@ func TestTaskCloseNeedsUserRecovery(t *testing.T) {
 			row.Loop = closeTestLoop(t, time.Now(), "cron")
 			ft.d.setSessions("mac", []proto.Session{row})
 			const closeLabel = "Close the task"
-			_, err := runJSON(t, s, "conv1", "task_review", map[string]any{
+			_, err := runJSON(t, s, "conv1", "task_review", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"todo_id": todo.ID, "verdict": reviewNeedsUser,
 				"why_owner": "acceptance", "reason": "Should the task close despite its active follow-up?",
 				"recommend": "Keep the task open", "cost_of_waiting": "The task remains supervised",

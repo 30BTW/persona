@@ -198,9 +198,11 @@ func (s *Service) raiseScheduledTodo(ctx context.Context, task schedule.Task, ru
 		wait := i18n.T(lang, "assistant-schedule.todo_wait")
 		args, _ := json.Marshal(map[string]any{
 			"todo_id": t.ID, "verdict": reviewNeedsUser, "why_owner": whyPriority,
-			"note":      detail + "\n" + progress.EscalationRun,
-			"reason":    i18n.T(lang, "assistant-schedule.todo_decide", i18n.Args{"reason": result.Reason}),
-			"recommend": change, "cost_of_waiting": i18n.T(lang, "assistant-schedule.todo_wait_cost"),
+			"note":           detail + "\n" + progress.EscalationRun,
+			"reason":         i18n.T(lang, "assistant-schedule.todo_decide", i18n.Args{"reason": result.Reason}),
+			"prior_decision": i18n.T(lang, "assistant-decision_brief.none_recorded"),
+			"new_context":    detail,
+			"recommend":      change, "cost_of_waiting": i18n.T(lang, "assistant-schedule.todo_wait_cost"),
 			"options": []DecisionOption{
 				{Label: change, LeadsTo: i18n.T(lang, "assistant-schedule.todo_change_result")},
 				{Label: wait, LeadsTo: i18n.T(lang, "assistant-schedule.todo_wait_result")},

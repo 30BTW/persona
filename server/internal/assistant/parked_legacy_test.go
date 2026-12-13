@@ -37,7 +37,7 @@ func requireLegacyNeedsYou(t *testing.T, s *Service, id string) Todo {
 func legacyPastQuestion(t *testing.T, s *Service, id string, reversible bool) acceptAsk {
 	t.Helper()
 	ctx := context.Background()
-	args := map[string]any{
+	args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": reviewNeedsUser, "why_owner": "only_owner_knows", "reason": "Which rollout should be used?",
 		"recommend": "Option A", "cost_of_waiting": "The rollout stays pending",
 		"options": []map[string]string{
@@ -143,10 +143,10 @@ func TestLegacyOwnerPriorityRestatementBuildsARealDecision(t *testing.T) {
 	before := legacyOwnerPark(t, s, task.ID)
 	s.superviseWatch(ctx, time.Now())
 	requireLegacyNeedsYou(t, s, task.ID)
-	if _, err := reviewErr(s, task.ID, map[string]any{"verdict": reviewNeedsUser, "reason": before.Reason}); err == nil {
+	if _, err := reviewErr(s, task.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser, "reason": before.Reason}); err == nil {
 		t.Fatal("migration weakened admission to let an incomplete new decision through")
 	}
-	args := map[string]any{
+	args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": reviewNeedsUser, "why_owner": whyVisible, "reason": before.Reason,
 		"recommend": "Keep private", "cost_of_waiting": "The prepared update stays unpublished",
 		"options": []map[string]string{

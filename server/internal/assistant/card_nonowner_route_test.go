@@ -992,7 +992,7 @@ func TestHandNonOwnerCardEscalationPromotesHoldAndBlocksSilentFinish(t *testing.
 		t.Fatal("handNonOwnerCard did not install supervisionHold")
 	}
 
-	if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{
+	if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"interaction_id": ix.ID,
 		"reason":         "Need owner confirmation before proceeding",
 		"recommend":      "Deny unless intended",
@@ -1932,7 +1932,7 @@ func TestSpaceChainTaskAskEscalateStaysInternalAndFoldable(t *testing.T) {
 			t.Fatalf("install supervision hold: %v", err)
 		}
 
-		escOut, err := runJSON(t, s, "writing", "ask_escalate", map[string]any{
+		escOut, err := runJSON(t, s, "writing", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed",
 			"todo_id": "todo_w",
 			"reason":  "Needs space lead input before allowing.",
 		})
@@ -1989,7 +1989,7 @@ func TestSpaceChainTaskAskEscalateStaysInternalAndFoldable(t *testing.T) {
 			t.Fatalf("install supervision hold: %v", err)
 		}
 
-		escOut, err := runJSON(t, s, "writing", "ask_escalate", map[string]any{
+		escOut, err := runJSON(t, s, "writing", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"todo_id":   "todo_w",
 			"why_owner": "only_owner_knows",
 			"reason":    "Requires owner choice.",

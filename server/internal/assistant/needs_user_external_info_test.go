@@ -515,7 +515,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 		},
 		{
 			name: "updated_needs_user",
-			args: map[string]any{
+			args: map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"verdict":         "needs_user",
 				"why_owner":       whyIrreversible,
 				"reason":          "PR #42 approved; confirm production deploy window?",

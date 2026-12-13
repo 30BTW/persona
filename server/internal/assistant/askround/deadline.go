@@ -64,6 +64,31 @@ func ReadDeadline(a DeadlineArgs, now time.Time) (Deadline, error) {
 	return d, nil
 }
 
+// Recommend is question i's recommended option when it is one of its options' labels; "" for none.
+func Recommend(a DeadlineArgs, i int, options []proto.QuestionOption) string {
+	if i >= len(a.Questions) {
+		return ""
+	}
+	rec := strings.TrimSpace(a.Questions[i].Recommend)
+	if rec == "" || !slices.ContainsFunc(options, func(o proto.QuestionOption) bool { return strings.TrimSpace(o.Label) == rec }) {
+		return ""
+	}
+	return rec
+}
+
+// KeepDecision records the deadline and reversibility on an ask_user card for its history,
+// leaving them unset when the caller gave none and never guessing.
+func KeepDecision(ix *proto.Interaction, a DeadlineArgs, d Deadline) {
+	if !d.At.IsZero() {
+		at := d.At.UTC()
+		ix.Deadline = &at
+	}
+	if a.Reversible.Known() {
+		r := a.Reversible.Bool()
+		ix.Reversible = &r
+	}
+}
+
 // DeadlineOf reads back the deadline stored on an ask_user interaction.
 func DeadlineOf(ix proto.Interaction) (Deadline, bool) {
 	var a DeadlineArgs

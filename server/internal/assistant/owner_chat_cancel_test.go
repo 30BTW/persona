@@ -30,7 +30,7 @@ func ownerChatCancelFixture(t *testing.T) (*Service, *fakeHub, *db.DB, Todo, Tod
 	if _, err := confirmTestFindings(s, parent.ID, report.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: receiver.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reviewErr(s, receiver.ID, map[string]any{"verdict": reviewNeedsUser, "why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": "Continue", "options": []map[string]string{{"label": "Stop work", "leads_to": "Abandon recovery"}, {"label": "Continue", "leads_to": "Keep investigating"}}, "cost_of_waiting": "No dependent work is blocked"}); err != nil {
+	if _, err := reviewErr(s, receiver.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser, "why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": "Continue", "options": []map[string]string{{"label": "Stop work", "leads_to": "Abandon recovery"}, {"label": "Continue", "leads_to": "Keep investigating"}}, "cost_of_waiting": "No dependent work is blocked"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "owner question", func() bool { return askOf(s, receiver.ID) != nil })

@@ -15,7 +15,7 @@
   },
   {
     "name": "ask_user",
-    "description": "Ask multiple-choice questions. decision_scope=internal is for execution choices; its supervisor answers, and unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock means the owner acts in their app. Never ask for credentials. Owners may type answers. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Receipts survive restart. Wait up to 2h or until deadline; never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; linked output-inspection asks are refused.",
+    "description": "Ask multiple-choice questions. internal scope leaves execution choices to the supervisor; unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision (or none), new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -31,7 +31,7 @@
             "internal",
             "owner"
           ],
-          "description": "Decision rights for this call."
+          "description": "internal or owner"
         },
         "why_owner": {
           "type": "string",
@@ -42,7 +42,7 @@
             "visible_to_others",
             "irreversible"
           ],
-          "description": "Owner-only reason; omit for internal."
+          "description": "Why the owner decides."
         },
         "owner_action": {
           "type": "string",
@@ -53,23 +53,31 @@
             "experience_check",
             "spending"
           ],
-          "description": "Owner-only action; omit for internal. No credentials."
+          "description": "Personal owner action; no credentials."
+        },
+        "prior_decision": {
+          "type": "string",
+          "description": "Owner decisions: earlier owner position and date, or \"none\"."
+        },
+        "new_context": {
+          "type": "string",
+          "description": "Owner decisions: what changed or why that decision does not cover this."
         },
         "wait": {
           "type": "boolean",
-          "description": "False returns now and sends the receipt here."
+          "description": "False returns immediately."
         },
         "deadline": {
           "type": "string",
-          "description": "Duration or RFC 3339, 1 minute–30 days ahead; needs reversible and recommend per question."
+          "description": "Duration or RFC3339, 1m–30d; needs reversible and recommend."
         },
         "reversible": {
           "type": "boolean",
-          "description": "True permits the default; false for deletion, external sends, spending or production changes."
+          "description": "True allows the recommended default; false for irreversible or outward actions."
         },
         "context_view": {
           "type": "object",
-          "description": "Read-only UI v14 View (≤32 KiB) for tables, metrics, charts or formulas. Include a plain-text fallback and self-contained question. No html, pages, inputs, model or actions.",
+          "description": "Read-only view (≤32 KiB) with plain-text fallback; no HTML or inputs.",
           "required": [
             "fallback"
           ],
@@ -107,14 +115,14 @@
               },
               "header": {
                 "type": "string",
-                "description": "short label, ≤12 chars"
+                "description": "≤12 chars"
               },
               "multiSelect": {
                 "type": "boolean"
               },
               "recommend": {
                 "type": "string",
-                "description": "Recommended option label. Required with deadline."
+                "description": "Option label; required for owner decisions."
               },
               "options": {
                 "type": "array",
@@ -1555,7 +1563,7 @@
   },
   {
     "name": "ask_escalate",
-    "description": "Hand routed cards to the owner only for owner-only decisions (secrets, spending, deletion, outward messages, irreversible or goal changes); otherwise use interaction_answer. Exactly one ID: todo_id (supervisor/main, all waiting cards), or interaction_id (reviewer, taskless card). Give reason/recommend; do not ask twice.",
+    "description": "Hand routed cards to the owner only for owner-only decisions (secrets, spending, deletion, outward messages, irreversible or goal changes); otherwise use interaction_answer. Exactly one of todo_id or interaction_id. Ordinary owner decisions need reason, recommend, prior_decision (or none) and new_context; personal action, secret and form cards are exempt. Do not ask twice.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1582,24 +1590,29 @@
           }
         },
         "link": {
-          "type": "string",
-          "description": "Legacy URL"
+          "type": "string"
         },
         "todo_id": {
-          "type": "string",
-          "description": "task ID from the supervision message"
+          "type": "string"
         },
         "interaction_id": {
-          "type": "string",
-          "description": "routed card ID for a card without a task"
+          "type": "string"
         },
         "reason": {
           "type": "string",
-          "description": "what the user must decide and why, in their language"
+          "description": "what the owner must decide"
         },
         "recommend": {
           "type": "string",
-          "description": "recommended option label or short advice"
+          "description": "recommended choice; required for ordinary decisions"
+        },
+        "prior_decision": {
+          "type": "string",
+          "description": "earlier owner position and date, or \"none\""
+        },
+        "new_context": {
+          "type": "string",
+          "description": "what changed or why the prior decision does not cover this"
         },
         "why_owner": {
           "type": "string",
@@ -1609,12 +1622,11 @@
             "priority",
             "acceptance",
             "only_owner_knows"
-          ],
-          "description": "with push grading, irreversible, visible_to_others and only_owner_knows push; others wait in Needs you"
+          ]
         },
         "p0": {
           "type": "boolean",
-          "description": "true if the user must act now; pushes even with push grading"
+          "description": "act now"
         }
       }
     },
@@ -3870,7 +3882,7 @@
   },
   {
     "name": "task_review",
-    "description": "Review criteria/findings/scope; evidence.wake_on for replies. Park CI, release, approval or batch waits with evidence.watch (hub checks without a model); use changed, match_any or match_regex. Avoid Monitor/sleep polling; Monitor only for \u003c=10m with changes-only output. Rules: persona-work references/task-review.md. 方案/建议：开落地子待办或发卡问是否落地。",
+    "description": "Review criteria/findings/scope; evidence.wake_on for replies. Park external waits with evidence.watch. Avoid Monitor/sleep polling. Rules: persona-work references/task-review.md. needs_user also needs prior_decision (or none) and new_context. 方案/建议：开落地子待办或发卡问是否落地。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3980,7 +3992,7 @@
             "properties": {
               "criterion": {
                 "type": "string",
-                "description": "Exact text or unique prefix + …/..."
+                "description": "done_when text or unique prefix"
               },
               "index": {
                 "type": "integer",
@@ -4045,8 +4057,7 @@
           "enum": [
             "done",
             "cannot"
-          ],
-          "description": "default done"
+          ]
         },
         "headline": {
           "type": "string",
@@ -4097,17 +4108,25 @@
         },
         "until": {
           "type": "string",
-          "description": "duration/RFC3339; default 2h for unobserved external URLs, otherwise 24h"
+          "description": "duration/RFC3339; default 2h for URLs, else 24h"
         },
         "recheck_url_if_approval_required": {
           "type": "string",
-          "description": "Job URL for timed recheck if watch needs approval. Give until."
+          "description": "Job URL for recheck; requires until."
         },
         "link": {
           "type": "string"
         },
         "recommend": {
           "type": "string"
+        },
+        "prior_decision": {
+          "type": "string",
+          "description": "needs_user: earlier owner decision and date, or \"none\""
+        },
+        "new_context": {
+          "type": "string",
+          "description": "needs_user: what changed or why the prior decision does not cover this"
         },
         "why_owner": {
           "type": "string",
@@ -4139,7 +4158,7 @@
               },
               "grants_execute": {
                 "type": "boolean",
-                "description": "Owner card choice allows default writes."
+                "description": "choice allows default writes."
               },
               "follow_up_message": {
                 "type": "object",
@@ -4211,7 +4230,7 @@
         "deferred_scope": {
           "type": "string",
           "maxLength": 600,
-          "description": "Accepted only. No follow-up: leave needs_user unless user_check. Guided rejects; model-led advises."
+          "description": "Accepted only; no follow-up unless user_check."
         },
         "follow_up_todo_id": {
           "type": "string"
@@ -4251,7 +4270,7 @@
                 "internal",
                 "owner"
               ],
-              "description": "internal date needs consent; owner: link card by ID or use needs_user"
+              "description": "date needs consent; owner: card or needs_user"
             },
             "url": {
               "type": "string",
@@ -4438,7 +4457,7 @@
                   }
                 }
               },
-              "description": "someone_else: wake on reply (from req in groups)"
+              "description": "wake on reply (from req in groups)"
             },
             "reply": {
               "type": "object",

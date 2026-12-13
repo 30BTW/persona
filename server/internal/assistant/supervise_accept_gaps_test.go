@@ -479,7 +479,7 @@ func TestAcceptanceGapsPreserveUnmetCheckAudit(t *testing.T) {
 
 func TestAcceptanceGapsAllowOwnerDecision(t *testing.T) {
 	s, _, todo := acceptanceGapTask(t, gapReport("Missing", "Production validation"))
-	fields := map[string]any{
+	fields := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict": reviewNeedsUser, "why_owner": "only_owner_knows",
 		"reason": "Should production validation continue?", "recommend": "Retire the experiment",
 		"options": []DecisionOption{

@@ -226,7 +226,7 @@ func TestTaskReviewOverallSafetyValve(t *testing.T) {
 
 	// With a full owner decision, the 11th rework escalates cleanly to needs_user (its answer names the safety cap:
 	// testdata/prompts/tool_results/task_review.golden).
-	reviewTask(t, s, todo.ID, map[string]any{
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "rework",
 		"rework_kind":     reworkExternalInput,
 		"note":            "yet another PR review cycle",

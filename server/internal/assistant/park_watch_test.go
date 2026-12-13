@@ -479,7 +479,7 @@ func TestParkWatchOwnerOnlyCommandIsEscalatedByTheReviewer(t *testing.T) {
 	if st.grants() != 0 {
 		t.Fatal("refused allow granted the command")
 	}
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"interaction_id": ix.ID, "why_owner": "priority",
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "interaction_id": ix.ID, "why_owner": "priority",
 		"reason": "The watch pipes its output and only the owner allows that", "recommend": "Allow"}); err != nil {
 		t.Fatal(err)
 	}

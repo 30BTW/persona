@@ -24,7 +24,7 @@ import (
 func TestReversibleDecisionTakesTheDefaultAtTheDeadline(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
 		"deadline": "2h", "reversible": true})
 	a := askOf(s, todo.ID)
 	if d := time.Until(a.Deadline); d < 119*time.Minute || d > 2*time.Hour || !a.Reversible {
@@ -60,7 +60,7 @@ func TestDefaultTakenAtTheDeadlineIsADecisionOnTheTodo(t *testing.T) {
 	database := todoTestDB(t)
 	s, f, todo, _, _ := conclusionServiceOn(t, database, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
 		"deadline": "30m", "reversible": true})
 	pastDeadline(t, s, todo.ID)
 	s.sweepDecisionDeadlines(time.Now())
@@ -79,7 +79,7 @@ func TestDefaultTakenAtTheDeadlineIsADecisionOnTheTodo(t *testing.T) {
 func TestIrreversibleDecisionIsOnlyRemindedAtTheDeadline(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "要删掉旧的生产库表吗？")
-	res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "删不删旧表", "recommend": "删掉旧表",
+	res := reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "删不删旧表", "recommend": "删掉旧表",
 		"deadline": "1h", "reversible": false})
 	if !strings.Contains(res, "cannot be undone") {
 		t.Fatalf("task_review does not say it is only reminded: %q", res)
@@ -116,7 +116,7 @@ func TestIrreversibleDecisionIsOnlyRemindedAtTheDeadline(t *testing.T) {
 	}
 	// A day later the old round is back for rechecking, not reminded again. Re-issue it with current facts; then the
 	// owner can still take it.
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "删不删旧表", "recommend": "删掉旧表",
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "删不删旧表", "recommend": "删掉旧表",
 		"deadline": "1h", "reversible": false})
 	a = askOf(s, todo.ID)
 	asked, _ := json.Marshal(a.AskedAt)
@@ -143,7 +143,7 @@ func TestNeedsUserDoesNotDefaultWhenRecommendationCannotBeUndone(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, todo, _, _ := conclusionService(t, false)
 			waitsForReview(t, s, f, todo.ID, "The rollout is ready for a decision.")
-			args := map[string]any{
+			args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"verdict": "needs_user", "reason": "Choose the rollout", "recommend": "Proceed",
 				"why_owner": tc.whyOwner, "reversible": false,
 				"options": []map[string]string{{"label": "Proceed", "leads_to": "The recommendation runs"},
@@ -181,7 +181,7 @@ func TestNeedsUserDoesNotDefaultWhenRecommendationCannotBeUndone(t *testing.T) {
 func TestDecisionWithoutDeadlineWaits(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	sent, pushes := len(sentToAgent(f)), deadlinePushes(f, todo.ID)
 	s.sweepDecisionDeadlines(time.Now().Add(400 * 24 * time.Hour))
 	a := askOf(s, todo.ID)
@@ -201,15 +201,15 @@ func TestTaskReviewDeadlineArguments(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{map[string]any{"verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "2h"}, "reversible"},
-		{map[string]any{"verdict": "needs_user", "reason": "A 还是 B", "deadline": "2h", "reversible": true}, "recommend"},
+		{map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "2h"}, "reversible"},
+		{map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "A 还是 B", "deadline": "2h", "reversible": true}, "recommend"},
 		{map[string]any{"verdict": "accepted", "deadline": "2h", "reversible": true}, "needs_user only"},
-		{map[string]any{"verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "soon", "reversible": true}, "duration"},
-		{map[string]any{"verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "10s", "reversible": true}, "between"},
+		{map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "soon", "reversible": true}, "duration"},
+		{map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "10s", "reversible": true}, "between"},
 		// One that cannot be undone, or that others will see, is never taken by default (#3804).
-		{map[string]any{"verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "2h", "reversible": true,
+		{map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "2h", "reversible": true,
 			"why_owner": "irreversible"}, "never taken by default"},
-		{map[string]any{"verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "2h", "reversible": true,
+		{map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "A 还是 B", "recommend": "A", "deadline": "2h", "reversible": true,
 			"why_owner": "visible_to_others"}, "never taken by default"},
 	} {
 		tc.args["todo_id"] = todo.ID
@@ -341,7 +341,7 @@ func TestOwnersOwnAnswerEndsTheDeadline(t *testing.T) {
 		t.Run(fmt.Sprintf("send fails %v", fail), func(t *testing.T) {
 			s, f, todo, _, _ := conclusionService(t, false)
 			waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-			reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
+			reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
 				"deadline": "2h", "reversible": true})
 			a := askOf(s, todo.ID)
 			if fail {
@@ -376,7 +376,7 @@ func TestOwnersOwnAnswerEndsTheDeadline(t *testing.T) {
 func TestFailedDefaultRemindsInsteadOfRetrying(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
 		"deadline": "2h", "reversible": true})
 	pastDeadline(t, s, todo.ID)
 	pushes := deadlinePushes(f, todo.ID)

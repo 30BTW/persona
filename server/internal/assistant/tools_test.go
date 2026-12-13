@@ -1431,19 +1431,28 @@ func TestParseAskUserQuestionBody(t *testing.T) {
 	}
 }
 
-// ask_user's answers come back keyed by question text: two questions worded alike (after trimming) are refused before
-// any card goes on the phone, instead of one answer silently overwriting the other (#4517). Distinct wording still asks.
+func TestOwnerAskUserRefusesMissingDecisionBrief(t *testing.T) {
+	raw := []byte(`{"why_owner":"priority","questions":[{"question":"Proceed?","options":[{"label":"Yes"},{"label":"No"}]}]}`)
+	_, err := (&Service{}).toolAskUser(context.Background(), "server", "s", raw)
+	for _, want := range []string{"prior_decision", "new_context", "questions[0].recommend"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %v, want %s", err, want)
+		}
+	}
+}
+
+// Duplicate question text is refused before a card reaches the phone because answers are keyed by that text (#4517).
 func TestAskUserRefusesDuplicateQuestionText(t *testing.T) {
 	s := newTestService(t, newFakeHub())
 	q := func(text string) map[string]any {
-		return map[string]any{"question": text, "options": []map[string]any{{"label": "好"}, {"label": "不好"}}}
+		return map[string]any{"question": text, "recommend": "好", "options": []map[string]any{{"label": "好"}, {"label": "不好"}}}
 	}
 	call := func(texts ...string) (proto.ToolResult, bool) {
 		var qs []map[string]any
 		for _, x := range texts {
 			qs = append(qs, q(x))
 		}
-		raw, _ := json.Marshal(map[string]any{"why_owner": "priority", "questions": qs})
+		raw, _ := json.Marshal(map[string]any{"why_owner": "priority", "prior_decision": "none", "new_context": "new case", "questions": qs})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		carded := make(chan bool, 1)

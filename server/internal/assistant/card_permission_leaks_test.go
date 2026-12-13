@@ -180,7 +180,7 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 			return ok && got.Delegating
 		})
 
-		if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{
+		if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"todo_id":   e.todo.ID,
 			"reason":    "Rewrites shared history",
 			"recommend": "Confirm before force-pushing",
@@ -237,7 +237,7 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 		done := e.raise(ix)
 		e.noticeWith("conv1", "interaction_id="+ix.ID)
 
-		if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{
+		if _, err := runJSON(t, e.s, "conv1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 			"interaction_id": ix.ID,
 			"reason":         "Publishes a public release tag",
 			"recommend":      "Confirm release notes",

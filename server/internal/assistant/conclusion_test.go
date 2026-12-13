@@ -135,7 +135,7 @@ func TestReworkOverAsksTheOwnerHowToGoOn(t *testing.T) {
 	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || len(v.Reviews) != 0 || askOf(s, todo.ID) != nil {
 		t.Fatalf("the refused rework changed the task: %+v, ask %+v", v, askOf(s, todo.ID))
 	}
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "note": "把深色截图补上，再跑一遍 CI",
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "rework", "note": "把深色截图补上，再跑一遍 CI",
 		"why_owner": "priority", "reason": "返工了 2 轮还没做完，接下来怎么办", "recommend": "再返工一轮",
 		"options":         []map[string]string{{"label": "就这样收下", "leads_to": "缺深色截图，直接合并"}, {"label": "再返工一轮", "leads_to": "再等大约半小时"}},
 		"cost_of_waiting": "PR 一直开着"})
@@ -155,7 +155,7 @@ func TestDecisionCarriesTheRecommendationAndOKTakesIt(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todo, posts, notes := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
+	res := reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
 		"note": "要用户定上线方式"})
 	if !strings.Contains(res, `"OK" takes the recommendation`) {
 		t.Fatalf("answer: %s", res)
@@ -255,7 +255,7 @@ func TestRecommendationCannotReachTheAgentStillRecordsTheAnswer(t *testing.T) {
 	s, f, todo, _, _ := conclusionServiceOn(t, database, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	a := askOf(s, todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("node down")
@@ -310,7 +310,7 @@ func TestLateTaskDecisionDoesNotSendAfterCompletion(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				s, f, todo := newSupervisedService(t)
 				f.setSessions("box", idleAgent(time.Now().Add(-time.Hour)))
-				reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "Choose a rollout", "recommend": "Use staged rollout"})
+				reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Choose a rollout", "recommend": "Use staged rollout"})
 				a := askOf(s, todo.ID)
 				h := &conclusionLookupHub{fakeHub: f, entered: make(chan struct{}), release: make(chan struct{})}
 				setHub(s, h)
@@ -447,7 +447,7 @@ func TestAcceptRouteRecordsRecommendationBeforeDeliveryFailure(t *testing.T) {
 	s, f, todo, _, _ := conclusionServiceOn(t, database, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	a := askOf(s, todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("node down")
@@ -483,7 +483,7 @@ func TestAcceptRouteReasonReadsInTheRequestLanguage(t *testing.T) {
 			f.hello.Locale = tc.bot
 			f.mu.Unlock()
 			waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-			reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+			reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 			a := askOf(s, todo.ID)
 			f.mu.Lock()
 			f.failSend = errors.New("node down")
@@ -514,7 +514,7 @@ func TestDecisionAnsweredInWordsStaysDecidedWhenTheSendFails(t *testing.T) {
 	s, f, todo, _, notes := conclusionService(t, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	a := askOf(s, todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("a dialog is open")
@@ -557,7 +557,7 @@ func TestFeishuConclusionQuestionGoesToSupervisorWithoutAnswering(t *testing.T) 
 	needsLarkLayer(t)
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "Two options: start with ten percent or defer the rollout.")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "Which rollout do you want?", "recommend": "Start with ten percent"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Which rollout do you want?", "recommend": "Start with ten percent"})
 	a := askOf(s, todo.ID)
 	before := len(sentToAgent(f))
 	var ev botcard.MessageEvent
@@ -711,7 +711,7 @@ func TestAskConclusionPreservesLongDecisionTextAndCompactSummary(t *testing.T) {
 	wantReason := para1 + "\n\n" + para2
 	longLeads := "Assigns service-alpha reviewers now and enables automated checks across every release branch immediately without waiting."
 	longCost := "Leaving the release train paused delays downstream verification and extends the freeze window across two cycles."
-	reviewTask(t, s, todo.ID, map[string]any{
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":         "needs_user",
 		"reason":          rawReason,
 		"recommend":       "Assign reviewers now",
@@ -766,7 +766,7 @@ func TestAskConclusionPreservesLongDecisionTextAndCompactSummary(t *testing.T) {
 
 	// Over-limit values still clip cleanly at decisionReasonMaxRunes.
 	overLimit := strings.Repeat("x", decisionReasonMaxRunes+100)
-	reviewTask(t, s, todo.ID, map[string]any{
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":   "needs_user",
 		"reason":    overLimit,
 		"recommend": "Assign reviewers now",
@@ -878,7 +878,7 @@ func TestBoardRowsAndBriefAskKeepLongDecisionSummaryCompactSingleLine(t *testing
 	para1 := "Background: " + strings.Repeat("a", 280)
 	para2 := "Decision needed: " + strings.Repeat("b", 280)
 	fullReason := para1 + "\n\n" + para2
-	reviewTask(t, s, todo.ID, map[string]any{
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 		"verdict":   "needs_user",
 		"reason":    fullReason,
 		"recommend": "Ship today",

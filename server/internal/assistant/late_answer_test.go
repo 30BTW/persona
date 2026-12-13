@@ -132,27 +132,6 @@ func TestLateAnswerLeavesAnsweredCards(t *testing.T) {
 	}
 }
 
-// A recommend is kept when it names one of the question's options, with or without a deadline; reversible as the
-// asker said it.
-func TestAskRecommendAndReversible(t *testing.T) {
-	opts := []proto.QuestionOption{{Label: "A"}, {Label: "B"}}
-	var a askDeadlineArgs
-	_ = json.Unmarshal([]byte(`{"reversible":false,"questions":[{"recommend":" B "},{"recommend":"C"},{}]}`), &a)
-	if got := []string{askRecommend(a, 0, opts), askRecommend(a, 1, opts), askRecommend(a, 2, opts), askRecommend(a, 3, opts)}; strings.Join(got, ",") != "B,,," {
-		t.Fatalf("recommends %q", got)
-	}
-	var ix proto.Interaction
-	keepAskDecision(&ix, a, askDeadline{})
-	if ix.Deadline != nil || ix.Reversible == nil || *ix.Reversible {
-		t.Fatalf("no deadline, reversible false: %+v %+v", ix.Deadline, ix.Reversible)
-	}
-	ix = proto.Interaction{}
-	keepAskDecision(&ix, askDeadlineArgs{}, askDeadline{})
-	if ix.Deadline != nil || ix.Reversible != nil {
-		t.Fatalf("nothing said: %+v %+v", ix.Deadline, ix.Reversible)
-	}
-}
-
 // A task's needs_user decision is no card: its review on the to-do keeps the recommendation, the deadline and whether it
 // can be undone, so they can still be read once it is decided.
 func TestNeedsUserReviewKeepsTheDecisionFields(t *testing.T) {
@@ -167,7 +146,7 @@ func TestNeedsUserReviewKeepsTheDecisionFields(t *testing.T) {
 	} {
 		s, f, todo, _, _ := conclusionService(t, false)
 		waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-		args := map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"}
+		args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"}
 		for k, v := range c.args {
 			args[k] = v
 		}

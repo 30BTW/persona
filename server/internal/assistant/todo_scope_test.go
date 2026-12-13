@@ -101,7 +101,7 @@ func TestTodoRowsToAnExtension(t *testing.T) {
 		}
 		e.s.putWork(ctx, db.SessionWork{MachineID: "server", SessionID: "h6", TurnAt: time.Now().UTC(),
 			Work: proto.WorkState{Line: did, Closeout: &proto.Closeout{Status: "not_done", Did: []string{did}}}})
-		if out, err := reviewErr(e.s, deciding, map[string]any{"verdict": "needs_user", "why_owner": "priority",
+		if out, err := reviewErr(e.s, deciding, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": "priority",
 			"reason": "Which dose schedule to chart", "recommend": "Morning", "cost_of_waiting": "a day",
 			"options": []map[string]string{{"label": "Morning", "leads_to": "a"}, {"label": "Night", "leads_to": "b"}}}); err != nil {
 			t.Fatalf("review: %v %s", err, out)

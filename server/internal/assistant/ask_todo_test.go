@@ -55,7 +55,7 @@ func TestExpiredAskUserKeepsBoundedBodyInNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.expireWith(`{"why_owner":"priority","questions":[{"question":"Approve the draft?","body_format":"markdown","body":` +
+	e.expireWith(`{"why_owner":"priority","prior_decision":"none","new_context":"new case","questions":[{"question":"Approve the draft?","recommend":"Approve","body_format":"markdown","body":` +
 		string(bodyJSON) + `,"options":[{"label":"Approve"},{"label":"Wait"}]}]}`)
 	todo := e.onlyAskTodo()
 	if todo.Title != "Approve the draft?" {

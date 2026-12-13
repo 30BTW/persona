@@ -79,7 +79,7 @@ func TestCardLinksEscalatePropagation(t *testing.T) {
 			e, ix := unattendedPermissionEnv(t, OriginTask)
 			e.raise(ix)
 			t.Cleanup(func() { _ = e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}) })
-			args := map[string]any{"interaction_id": ix.ID, "reason": "Owner must decide", "recommend": "Allow"}
+			args := map[string]any{"interaction_id": ix.ID, "reason": "Owner must decide", "recommend": "Allow", "prior_decision": "none", "new_context": "new case"}
 			want := []visualLink{{Label: "Search", URL: "https://example.com/search"}, {Label: "API", URL: "https://example.com/api"}}
 			if legacy {
 				args["link"] = want[0].URL
@@ -120,7 +120,7 @@ func TestCardLinksTaskEscalation(t *testing.T) {
 	e.raise(ix)
 	e.noticeWith("lead1", "interaction_id="+ix.ID)
 	links := []visualLink{{Label: "Search", URL: "https://example.com/search"}, {Label: "API", URL: "https://example.com/api"}}
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "Owner choice", "recommend": "Allow", "links": links}); err != nil {
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "todo_id": e.todo.ID, "reason": "Owner choice", "recommend": "Allow", "links": links}); err != nil {
 		t.Fatal(err)
 	}
 	shown := e.lastShown(ix.ID)

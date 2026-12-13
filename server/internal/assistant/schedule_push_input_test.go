@@ -120,7 +120,7 @@ func TestQuietFollowupEscalatedAskStillDelivers(t *testing.T) {
 	e.f.mu.Unlock()
 	got := e.raise(askPermission("ix-patrol", "worker-1"))
 	e.noticeWith("lead1", "interaction_id=ix-patrol")
-	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"todo_id": e.todo.ID, "reason": "User approval required", "recommend": "Approve"}); err != nil {
+	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "todo_id": e.todo.ID, "reason": "User approval required", "recommend": "Approve"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the escalated push", func() bool { return e.pushesOf("ix-patrol") == 1 })
