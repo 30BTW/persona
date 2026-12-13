@@ -4,7 +4,7 @@ import { whenFirstMessages } from "./first-screen-gate";
 import { onDefaultManager, onManagerChoice, shownManager } from "./manager-choice";
 import { currentRoster, managerOf, onRoster } from "./managers";
 import { onAppSocket, onHubEvent, onUIPlacementMessage } from "./store";
-import { canReplayPlacementEdits, scopePlacementEdit, type UIPlacementEdit } from "./ui-placements-edits";
+import type { UIPlacementEdit } from "./ui-placements-edits";
 import { privatePlacementOwner, publicPlacementOwner, publicPlacementSource } from "./ui-placements-legacy-compat";
 import { webUIPlacementScope, type UIPlacementFormFactor } from "./ui-placements-projection";
 import {
@@ -217,7 +217,11 @@ function createPlacementStore(config: PlacementStoreConfig) {
     if (Boolean(base.effective) !== Boolean(connection.view)) return blocked("owner_changed");
 
     const target = scope === undefined ? webUIPlacementScope(formFactor) : uIPlacementScope(scope);
-    const scoped = operations.map((edit) => scopePlacementEdit(edit, target));
+    const scoped: UIPlacementOp[] = operations.map((edit) =>
+      edit.op === "adopt_recommendation"
+        ? { ...edit, confirmed: edit.confirmed.map((row) => ({ ...row, target: { ...row.target, scope: target } })) }
+        : { ...edit, target: { ...edit.target, scope: target } },
+    );
     const req = { owner: connection.owner, revision: base.layout.revision, operations: scoped };
     let result = previewConflict(base, snapshot, scoped) ?? await sendPatch(connection, req);
     for (let replays = 0; result.status === "conflict"; replays++) {
@@ -232,8 +236,13 @@ function createPlacementStore(config: PlacementStoreConfig) {
       }
       if (!isCurrent(connection)) return blocked("owner_changed");
       if (readOnly || !latest) return blocked(readOnly ?? "not_ready");
-      if (replays > 0 || result.reason === "outcome_unknown" || result.reason === "recommendation_conflict"
-        || !canReplayPlacementEdits(base, latest, scoped)) return { ...result, latest };
+      if (replays > 0 || result.reason === "outcome_unknown" || result.reason === "recommendation_conflict") {
+        return { ...result, latest };
+      }
+      const { canReplayPlacementEdits } = await import("./ui-placements-edits");
+      if (!isCurrent(connection)) return blocked("owner_changed");
+      if (readOnly) return blocked(readOnly);
+      if (!canReplayPlacementEdits(base, latest, scoped)) return { ...result, latest };
       result = await sendPatch(connection, { ...req, revision: latest.layout.revision });
     }
     return result;

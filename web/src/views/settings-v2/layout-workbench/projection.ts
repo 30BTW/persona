@@ -21,7 +21,7 @@ function partitionSnapshot({ layout, recommendation, effective }: PublicPlacemen
     if (!part) {
       part = {
         layout: { ...layout, baseline: [], overrides: [] },
-        recommendation: { ...recommendation, baseline: [], variant_choices: [], entry_choices: [] },
+        recommendation: { ...recommendation, baseline: [], variant_choices: [], entry_choices: [], indent_choices: [] },
         effective,
       };
       partitions.set(regionId, part);
@@ -36,6 +36,9 @@ function partitionSnapshot({ layout, recommendation, effective }: PublicPlacemen
   }
   for (const choice of recommendation.entry_choices ?? []) {
     partition(choice.region_id).recommendation.entry_choices!.push(choice);
+  }
+  for (const choice of recommendation.indent_choices ?? []) {
+    partition(choice.region_id).recommendation.indent_choices!.push(choice);
   }
   if (effective) {
     partition("core/composer.actions");

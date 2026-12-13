@@ -9,6 +9,7 @@ import {
   EntryVisibilityPicker,
   hasEntryPresentationChoices,
 } from "./EntryPresentationControls";
+import { RegionIndentControls } from "./RegionIndentControls";
 import { SidebarPagesEditor } from "./SidebarPagesEditor";
 import type { WorkbenchController } from "./useWorkbenchController";
 import {
@@ -496,6 +497,11 @@ export function RegionEditorBody({
           <span className="uil-limit-row-label">{t(region.limitConfig.labelKey)}</span>
           <RegionLimitStepper resolved={resolved} controller={controller} />
         </div>
+      )}
+
+      {/* Scoped list indentation controls (shown only when Hub declares indent_choices for this scope & region) */}
+      {!onlyHidden && resolved.indentChoices && resolved.indent && (
+        <RegionIndentControls resolved={resolved} controller={controller} />
       )}
 
       {/* Archetype 1: Grouped Navigation (`core/navigation.sidebar-pages`) */}

@@ -225,7 +225,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
 const SUB_HEADING_TYPE = "text-[11px] font-semibold text-ink-3";
 export function SubHeading({ label, folded, onToggle, help, tally }: { label: string; folded?: boolean; onToggle?: () => void; help?: string; tally?: ReactNode }) {
   return (
-    <div className="flex items-center gap-1 px-2 py-0.5">
+    <div data-conv-heading="" className="flex items-center gap-1 px-2 py-0.5">
       <div role="heading" aria-level={3} className={cx("min-w-0 flex-1", !onToggle && "truncate", SUB_HEADING_TYPE)}>
         {onToggle ? (
           <button type="button" aria-expanded={!folded} onClick={onToggle} className="touch-hit relative flex w-full min-w-0 items-center gap-1 whitespace-nowrap rounded-[5px] text-left hover:text-ink-2 [@media(pointer:coarse)]:min-h-11">
@@ -1044,6 +1044,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       <div
         ref={regRow}
         data-row-key={k}
+        data-conv-leading={leading ? "" : undefined}
         data-sidebar-trailing={keepTrailing ? (onMenu ? "menu" : "plain") : undefined}
         onMouseEnter={() => hover(k)}
         onFocus={() => hover(k)}

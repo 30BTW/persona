@@ -22,6 +22,9 @@ import {
   type UIPlacementEntryChoices,
   type UIPlacementEntryVariantID,
   type UIPlacementID,
+  type UIPlacementIndent,
+  type UIPlacementIndentAnchor,
+  type UIPlacementIndentChoices,
   type UIPlacementRegionID,
   type UIPlacementScope,
   type UIPlacementSlotID,
@@ -57,6 +60,7 @@ export interface LayoutHistoryRegionState {
   order?: string[];
   limit?: number;
   variant?: string;
+  indent?: UIPlacementIndent;
 }
 
 export interface LayoutHistoryPrivateState {
@@ -154,7 +158,60 @@ function isVisibility(value: unknown): value is UIPlacementVisibility {
   return typeof value === "string" && (UIPLACEMENT_VISIBILITIES as readonly string[]).includes(value);
 }
 
-/** Deterministic 64-bit FNV-1a hex fingerprint for canonical content deduplication. */
+function isIndentAnchor(value: unknown): value is UIPlacementIndentAnchor {
+  return value === "disclosure" || value === "dot";
+}
+
+function canonicalizeIndent(raw: UIPlacementIndent | undefined): UIPlacementIndent | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: UIPlacementIndent = {};
+  if (typeof raw.heading_units === "number" && Number.isInteger(raw.heading_units) && raw.heading_units >= 0 && raw.heading_units <= 12) {
+    out.heading_units = raw.heading_units;
+  }
+  if (typeof raw.row_units === "number" && Number.isInteger(raw.row_units) && raw.row_units >= 0 && raw.row_units <= 16) {
+    out.row_units = raw.row_units;
+  }
+  if (isIndentAnchor(raw.anchor)) {
+    out.anchor = raw.anchor;
+  }
+  return out.heading_units !== undefined || out.row_units !== undefined || out.anchor !== undefined ? out : undefined;
+}
+
+function sameIndent(a: UIPlacementIndent | null | undefined, b: UIPlacementIndent | null | undefined): boolean {
+  return (
+    a?.heading_units === b?.heading_units &&
+    a?.row_units === b?.row_units &&
+    a?.anchor === b?.anchor
+  );
+}
+
+function indentAllowedByChoices(indent: UIPlacementIndent, choice: UIPlacementIndentChoices): boolean {
+  if (
+    indent.heading_units !== undefined &&
+    (indent.heading_units < choice.min_heading_units || indent.heading_units > choice.max_heading_units)
+  ) {
+    return false;
+  }
+  if (
+    indent.row_units !== undefined &&
+    (indent.row_units < choice.min_row_units || indent.row_units > choice.max_row_units)
+  ) {
+    return false;
+  }
+  if (indent.anchor !== undefined && !choice.anchors.includes(indent.anchor)) {
+    return false;
+  }
+  return true;
+}
+
+function indentHasRemovedField(cur: UIPlacementIndent | null | undefined, tgt: UIPlacementIndent): boolean {
+  if (!cur) return false;
+  return (
+    (cur.heading_units !== undefined && tgt.heading_units === undefined) ||
+    (cur.row_units !== undefined && tgt.row_units === undefined) ||
+    (cur.anchor !== undefined && tgt.anchor === undefined)
+  );
+}
 export function fnv1a64Hex(input: string): string {
   let hash = 0xcbf29ce484222325n;
   for (const byte of textEncoder.encode(input)) {
@@ -199,8 +256,9 @@ function canonicalizeRegionState(raw: LayoutHistoryRegionState | null | undefine
 
   const limit = typeof raw.limit === "number" && Number.isFinite(raw.limit) ? raw.limit : undefined;
   const variant = typeof raw.variant === "string" && raw.variant.length > 0 ? raw.variant : undefined;
+  const indent = canonicalizeIndent(raw.indent);
 
-  if (!entries.length && !order.length && limit === undefined && variant === undefined) {
+  if (!entries.length && !order.length && limit === undefined && variant === undefined && !indent) {
     return null;
   }
 
@@ -209,6 +267,7 @@ function canonicalizeRegionState(raw: LayoutHistoryRegionState | null | undefine
   if (order.length) out.order = order;
   if (limit !== undefined) out.limit = limit;
   if (variant !== undefined) out.variant = variant;
+  if (indent) out.indent = indent;
   return out;
 }
 
@@ -314,6 +373,7 @@ function countRegionLeaves(region: LayoutHistoryRegionState): number {
   if (region.order?.length) count += 1;
   if (region.limit !== undefined) count += 1;
   if (region.variant !== undefined) count += 1;
+  if (region.indent) count += 1;
   return count;
 }
 
@@ -356,6 +416,7 @@ export function extractScopeOverrides(
       ...(bucket.order?.length ? { order: [...bucket.order] } : prev?.order ? { order: prev.order } : {}),
       ...(bucket.limit !== undefined ? { limit: bucket.limit } : prev?.limit !== undefined ? { limit: prev.limit } : {}),
       ...(bucket.variant !== undefined ? { variant: bucket.variant } : prev?.variant !== undefined ? { variant: prev.variant } : {}),
+      ...(bucket.indent ? { indent: { ...prev?.indent, ...bucket.indent } } : prev?.indent ? { indent: prev.indent } : {}),
     };
     const clean = canonicalizeRegionState(next);
     if (clean) merged.set(clean.region_id, clean);
@@ -523,7 +584,10 @@ export function buildRollbackOps(
     const cur = currentByRegion.get(rawRegionId);
     const tgt = targetByRegion.get(rawRegionId);
     const { activeEntries, allowedVariants } = activeEntriesAndVariantsAt(current, regionId, scope);
-    if (activeEntries.size === 0 && allowedVariants.size === 0) continue;
+    const indentChoice = current.recommendation.indent_choices?.find(
+      (choice) => choice.scope === scope && choice.region_id === regionId,
+    );
+    if (activeEntries.size === 0 && allowedVariants.size === 0 && !indentChoice) continue;
 
     const projected = projectedByRegion.get(rawRegionId);
     const liveIds = new Set<string>(
@@ -590,6 +654,20 @@ export function buildRollbackOps(
       }
     } else if (cur?.variant !== undefined && allowedVariants.has(cur.variant)) {
       ops.push({ op: "clear_override", target: { region_id: regionId }, leaf: "variant" });
+    }
+
+    // 5. Indentation overrides
+    if (indentChoice) {
+      if (tgt?.indent) {
+        if (indentAllowedByChoices(tgt.indent, indentChoice) && !sameIndent(cur?.indent, tgt.indent)) {
+          if (indentHasRemovedField(cur?.indent, tgt.indent)) {
+            ops.push({ op: "clear_override", target: { region_id: regionId }, leaf: "indent" });
+          }
+          ops.push({ op: "set_indent", target: { region_id: regionId }, indent: { ...tgt.indent } });
+        }
+      } else if (cur?.indent) {
+        ops.push({ op: "clear_override", target: { region_id: regionId }, leaf: "indent" });
+      }
     }
   }
 
@@ -697,12 +775,25 @@ export type LayoutLeafChange =
   | LeafChange<"entry_variant", UIPlacementEntryVariantID>
   | LeafChange<"limit", number, RegionTarget>
   | LeafChange<"variant", UIPlacementVariantID, RegionTarget>
+  | LeafChange<"indent", UIPlacementIndent, RegionTarget>
   | LeafChange<"order", readonly UIPlacementID[], RegionTarget>;
 
 export function buildSingleEditUndo(scope: UIPlacementScope, owner: LayoutHistoryOwner, changes: readonly LayoutLeafChange[]) {
   const operations: UIPlacementEdit[] = [];
   for (const change of changes) {
     const { leaf, before, after, target } = change;
+    if (leaf === "indent") {
+      if (sameIndent(before, after)) continue;
+      if (before === null) {
+        operations.push({ op: "clear_override", target, leaf });
+      } else {
+        if (indentHasRemovedField(after, before)) {
+          operations.push({ op: "clear_override", target, leaf });
+        }
+        operations.push({ op: "set_indent", target, indent: { ...before } });
+      }
+      continue;
+    }
     if (before === after) continue;
     if (leaf === "order") {
       if (before) operations.push(...placementOrderEdits(target.region_id, after ?? [], before));

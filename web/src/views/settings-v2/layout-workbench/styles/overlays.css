@@ -379,6 +379,50 @@
   white-space: nowrap;
 }
 
+.uil-rpop-indent-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.uil-rpop-indent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.uil-rpop-indent-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.uil-rpop-indent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 26px;
+}
+
+.uil-rpop-indent-label {
+  font-size: var(--text-submeta);
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.uil-rpop-indent-anchor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .uil-rpop-body {
   max-height: 280px;
   overflow-y: auto;

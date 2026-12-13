@@ -17,7 +17,7 @@ import { contextMenuProps } from "../ui/context-menu";
 import type { MenuAt } from "../ui/menu-model";
 import { StateTally } from "../ui/StatusMark";
 import { GroupCount } from "./SidebarParts";
-import { unreadShown } from "./SidebarRows";
+import { unreadShown, useSidebarConversationsPlacement } from "./SidebarRows";
 
 export interface SidebarTagGroupsProps {
   groups: readonly ConversationTagGroup<Session>[];
@@ -36,11 +36,20 @@ const GROUP_DRAG_MIME = "application/x-persona-conversation-group";
 // Inline, as the pinned directions' drop line (SidebarDirections.tsx): no new classes in the first-screen stylesheet.
 const DROP_LINE: CSSProperties = { position: "absolute", left: 8, right: 8, height: 2, borderRadius: 1, background: "var(--color-accent)", zIndex: 2, pointerEvents: "none" };
 const capsuleStyle = (color: string): CSSProperties => ({ background: `color-mix(in srgb, ${hue(color)} 18%, transparent)` });
-const barStyle = (color: string): CSSProperties => ({ position: "absolute", left: 5, top: 3, bottom: 3, width: 2, borderRadius: 1, background: hue(color) });
+const barStyle = (color: string, offset: number): CSSProperties => ({
+  position: "absolute",
+  left: `max(1px, calc(var(--conv-row-indent, 12px) - ${offset}px))`,
+  top: 3,
+  bottom: 3,
+  width: 2,
+  borderRadius: 1,
+  background: hue(color),
+});
 
 const groupWrites = () => import("../lib/conversation-groups-save");
 
 export function SidebarTagGroups({ groups, isGroupFolded, onToggleGroup, counts, isExpandable, renderRow, editable = false, capture, onEdit }: SidebarTagGroupsProps) {
+  const { indent } = useSidebarConversationsPlacement();
   const [menu, setMenu] = useState<{ tag: string; at: MenuAt; anchor: HTMLElement; action: GroupWriteContext } | null>(null);
   const [drop, setDrop] = useState<{ from: string; over: string | null; after: boolean; action: GroupWriteContext } | null>(null);
   const dropRef = useRef(drop);
@@ -102,7 +111,7 @@ export function SidebarTagGroups({ groups, isGroupFolded, onToggleGroup, counts,
             } : undefined}
           >
             {line && <span aria-hidden data-group-drop-line={line} style={{ ...DROP_LINE, [line === "after" ? "bottom" : "top"]: -1.5 }} />}
-            <div className="group/row flex items-center gap-1 px-1 py-0.5">
+            <div data-conv-heading="" className="group/row flex items-center gap-1 px-1 py-0.5">
               <div role="heading" aria-level={3} className="flex min-w-0 flex-1">
                 <button
                   type="button"
@@ -144,8 +153,8 @@ export function SidebarTagGroups({ groups, isGroupFolded, onToggleGroup, counts,
               )}
             </div>
             <Collapse open={!folded} sidebarFold>
-              <div className="sidebar-indent relative" inert={folded || undefined}>
-                <span aria-hidden style={barStyle(group.color)} />
+              <div className="sidebar-indent relative" data-conv-rows="" inert={folded || undefined}>
+                <span aria-hidden style={barStyle(group.color, indent.anchor === "dot" && reserveSlot ? 15 : 7)} />
                 {group.items.length > 0
                   ? group.items.map((session) => renderRow(session, reserveSlot))
                   : <p className="px-2 py-1 text-submeta text-ink-3">{t("conversation-groups.drop_here")}</p>}

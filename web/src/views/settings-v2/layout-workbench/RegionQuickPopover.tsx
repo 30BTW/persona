@@ -14,6 +14,7 @@ import {
 } from "./EntryPresentationControls";
 import { reorderableOrderOf } from "./projection";
 import { RegionLimitStepper } from "./RegionEditorBody";
+import { RegionIndentControls } from "./RegionIndentControls";
 import { useRegionPopoverPosition } from "./useAnchorPosition";
 import {
   isOverviewEntryDragSubject,
@@ -90,6 +91,7 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
   const canResetPopover = popoverIsPrivate ? canResetPrivate : canResetRegion(popoverResolved!);
 
   const limitConfig = popoverResolved?.region.limitConfig;
+  const showIndentControl = Boolean(!popoverIsPrivate && popoverResolved?.indentChoices && popoverResolved?.indent);
 
   const offeredVariants = !popoverIsPrivate ? popoverResolved!.offeredVariants : [];
   const showVariantsControl = Boolean(
@@ -180,14 +182,18 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
         </div>
       </div>
 
-      {/* High-frequency region-level controls (display limit / server-offered style variants) */}
-      {!popoverIsPrivate && popoverResolved && (limitConfig || showVariantsControl) && (
+      {/* High-frequency region-level controls (display limit / indentation / server-offered style variants) */}
+      {!popoverIsPrivate && popoverResolved && (limitConfig || showIndentControl || showVariantsControl) && (
         <div className="uil-rpop-controls">
           {limitConfig && (
             <div className="uil-rpop-control-row flex-wrap" data-testid="uil-rpop-limit">
               <span className="uil-rpop-control-label">{t(limitConfig.labelKey)}</span>
               <RegionLimitStepper resolved={popoverResolved} controller={controller} popover />
             </div>
+          )}
+
+          {showIndentControl && (
+            <RegionIndentControls resolved={popoverResolved} controller={controller} popover />
           )}
 
           {showVariantsControl && (

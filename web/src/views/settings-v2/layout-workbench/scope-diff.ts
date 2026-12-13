@@ -17,9 +17,12 @@ import {
 } from "../../../lib/ui-placements-wire";
 import type { IconName } from "../../../ui/icons";
 import { COMPOSER_STATUS_BAR_REGION } from "../../chat/composer-status-bar-placements";
+import { resolveSidebarConversationIndent } from "../../sidebar-placements";
 import type { WorkbenchItemDef } from "../interface-layout-catalog";
 import {
   entryChoicesAt,
+  hasIndentFields,
+  indentChoicesAt,
   supportsWorkbenchReorder,
   type ResolvedWorkbenchRegion,
 } from "../interface-layout-model";
@@ -28,7 +31,7 @@ export const MAX_ATOMIC_PATCH_OPS = 64;
 
 export type CopyDiffCategory = "syncable" | "unsupported" | "native_style" | "target_customized";
 
-export type CopyDiffLeaf = "visibility" | "slot" | "entry_variant" | "order" | "limit" | "variant";
+export type CopyDiffLeaf = "visibility" | "slot" | "entry_variant" | "order" | "limit" | "variant" | "indent";
 
 export interface CopyDiffItem {
   key: string;
@@ -79,11 +82,13 @@ function targetOverrideLeavesAt(
   const order = new Set<string>();
   let limit = false;
   let variant = false;
+  let indent = false;
 
   for (const bucket of snapshot.layout.overrides) {
     if (bucket.region_id !== regionId || bucket.scope !== scope) continue;
     if (bucket.limit !== undefined) limit = true;
     if (bucket.variant !== undefined) variant = true;
+    if (hasIndentFields(bucket.indent)) indent = true;
     for (const id of bucket.order ?? []) order.add(id);
     for (const entry of bucket.entries ?? []) {
       if (entry.visibility !== undefined && UIPLACEMENT_VISIBILITIES.includes(entry.visibility)) {
@@ -93,7 +98,7 @@ function targetOverrideLeavesAt(
       if (entry.variant) entryVariant.add(entry.id);
     }
   }
-  return { visibility, slot, entryVariant, order, limit, variant };
+  return { visibility, slot, entryVariant, order, limit, variant, indent };
 }
 
 function indexBucketsByRegion(buckets: readonly UIPlacementBucket[]): Map<UIPlacementRegionID, UIPlacementBucket> {
@@ -150,7 +155,14 @@ export function planCopyScopeDiff(
     const sourceEntries = (sourceBucket.entries ?? []).filter(
       ({ id, binding }) => selected.has(id) && binding && placementHostsMatchScope(from, binding.hosts),
     );
-    if (!sourceEntries.length && sourceBucket.limit === undefined && sourceBucket.variant === undefined) continue;
+    if (
+      !sourceEntries.length &&
+      sourceBucket.limit === undefined &&
+      sourceBucket.variant === undefined &&
+      !hasIndentFields(sourceBucket.indent)
+    ) {
+      continue;
+    }
 
     const targetRecBuckets = targetScopes.flatMap((layer) =>
       snapshot.recommendation.baseline.filter((bucket) => bucket.region_id === regionId && bucket.scope === layer),
@@ -393,6 +405,74 @@ export function planCopyScopeDiff(
           fromValue: variant,
           toValue: targetBucket.variant,
         });
+      }
+    }
+
+    // 5b. Region list indentation (only copy when target scope also declares indent_choices)
+    const sourceIndentChoice = indentChoicesAt(snapshot, regionId, from);
+    const targetIndentChoice = indentChoicesAt(snapshot, regionId, to);
+    if (sourceIndentChoice || hasIndentFields(sourceBucket.indent)) {
+      const srcIndent = resolveSidebarConversationIndent(sourceBucket.indent, sourceIndentChoice);
+      const srcLabel = `${srcIndent.heading_units}:${srcIndent.row_units}:${srcIndent.anchor}`;
+      const srcDiffersFromDefault =
+        hasIndentFields(sourceBucket.indent) ||
+        (sourceIndentChoice !== undefined &&
+          (srcIndent.heading_units !== sourceIndentChoice.default_heading_units ||
+            srcIndent.row_units !== sourceIndentChoice.default_row_units ||
+            srcIndent.anchor !== sourceIndentChoice.default_anchor));
+      if (!targetIndentChoice) {
+        if (srcDiffersFromDefault) {
+          nativeStyle.push({
+            key: `native:${regionId}:indent`,
+            category: "native_style",
+            regionId,
+            regionTitleKey: resolved.region.titleKey,
+            entryIcon: resolved.region.icon,
+            leaf: "indent",
+            fromValue: srcLabel,
+          });
+        }
+      } else {
+        const dstIndent = resolveSidebarConversationIndent(targetBucket.indent, targetIndentChoice);
+        const dstLabel = `${dstIndent.heading_units}:${dstIndent.row_units}:${dstIndent.anchor}`;
+        if (srcLabel !== dstLabel) {
+          const allowed =
+            srcIndent.heading_units >= targetIndentChoice.min_heading_units &&
+            srcIndent.heading_units <= targetIndentChoice.max_heading_units &&
+            srcIndent.row_units >= targetIndentChoice.min_row_units &&
+            srcIndent.row_units <= targetIndentChoice.max_row_units &&
+            targetIndentChoice.anchors.includes(srcIndent.anchor);
+          if (allowed) {
+            operations.push({ op: "set_indent", target: { region_id: regionId }, indent: { ...srcIndent } });
+            const overwritesTargetCustom = targetOverrides.indent;
+            const item: CopyDiffItem = {
+              key: `sync:${regionId}:indent`,
+              category: "syncable",
+              regionId,
+              regionTitleKey: resolved.region.titleKey,
+              entryIcon: resolved.region.icon,
+              leaf: "indent",
+              fromValue: dstLabel,
+              toValue: srcLabel,
+              overwritesTargetCustom,
+            };
+            syncable.push(item);
+            if (overwritesTargetCustom) {
+              targetCustomized.push({ ...item, key: `custom:${regionId}:indent`, category: "target_customized" });
+            }
+          } else {
+            nativeStyle.push({
+              key: `native:${regionId}:indent`,
+              category: "native_style",
+              regionId,
+              regionTitleKey: resolved.region.titleKey,
+              entryIcon: resolved.region.icon,
+              leaf: "indent",
+              fromValue: srcLabel,
+              toValue: dstLabel,
+            });
+          }
+        }
       }
     }
 

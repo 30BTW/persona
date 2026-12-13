@@ -709,6 +709,62 @@
   font-variant-numeric: tabular-nums;
 }
 
+.uil-indent-val {
+  min-width: 66px;
+}
+
+/* Scoped List Indentation Group (Editor & Inspector) */
+.uil-indent-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.uil-indent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.uil-indent-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.uil-indent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-height: 28px;
+}
+
+.uil-indent-row-label {
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.uil-indent-anchor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.uil-indent-hint {
+  margin: 0;
+  font-size: var(--text-submeta);
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
 /* Linear 40px Flat Reorderable List */
 .uil-list-section {
   display: flex;

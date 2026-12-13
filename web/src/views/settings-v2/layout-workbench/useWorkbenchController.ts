@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { getOverviewPrefs, saveOverview } from "../../../lib/overview-cards";
 import { getSidebarPrefs, resetSidebarPrefs, restoreSidebarPrefs } from "../../../lib/sidebar-pages";
 import {
   uIPlacementID,
   uIPlacementRegionID,
+  type UIPlacementIndent,
   type UIPlacementScope,
   type UIPlacementVisibility,
 } from "../../../lib/ui-placements-wire";
@@ -14,6 +15,7 @@ import { COMPOSER_SAVED_PROMPTS_REGION } from "../../chat/composer-saved-prompt-
 import { OVERVIEW_SECTION_BY_PLACEMENT_ID, type WorkbenchRegionDef } from "../interface-layout-catalog";
 import { captureTargetBeforeCopy, layoutHistoryStore } from "../interface-layout-history";
 import {
+  applyOptimisticPlacementEdits,
   buildAdoptAndReorderOps,
   buildAdoptEntryOps,
   buildEntryDestinationOps,
@@ -24,7 +26,9 @@ import {
   buildOverviewVisibilityPrefs,
   buildReorderOps,
   buildResetEntryOps,
+  buildResetIndentOps,
   buildResetRegionOps,
+  buildSetIndentOp,
   buildSetVariantOp,
   type ComposerDestination,
   type ResolvedSavedPromptPlacement,
@@ -46,6 +50,12 @@ import { useWorkbenchSidebar } from "./useWorkbenchSidebar";
 
 export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   const [pendingPreview, setPendingPreview] = useState<PendingPublicPreview | null>(null);
+  const indentDebounceRef = useRef<{
+    timer: ReturnType<typeof setTimeout>;
+    regionId: string;
+    scope: UIPlacementScope;
+    indent: UIPlacementIndent;
+  } | null>(null);
   const navigation = useWorkbenchNavigation(props);
   const layout = useWorkbenchLayout(navigation, pendingPreview);
   const persistence = useWorkbenchPersistence(layout, setPendingPreview);
@@ -64,6 +74,16 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   const canWritePrivate = privateWritable && !privateSaving && !restoring;
   const canResetRegion = ({ region, modified }: ResolvedWorkbenchRegion) =>
     modified && (region.owner === "navigation" || canWritePlacements);
+  const canResetIndent = (resolved: ResolvedWorkbenchRegion) =>
+    Boolean(
+      canWritePlacements &&
+        resolved.indentChoices &&
+        (resolved.indentOverridden ||
+          (resolved.indent &&
+            (resolved.indent.heading_units !== resolved.indentChoices.default_heading_units ||
+              resolved.indent.row_units !== resolved.indentChoices.default_row_units ||
+              resolved.indent.anchor !== resolved.indentChoices.default_anchor))),
+    );
   const canResetEntry = (region: WorkbenchRegionDef, entry: ResolvedWorkbenchItem) =>
     Boolean(
       canWritePlacements &&
@@ -240,6 +260,18 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     [runPlacementPatch],
   );
 
+  const cancelIndentDebounce = useCallback(() => {
+    if (indentDebounceRef.current) {
+      clearTimeout(indentDebounceRef.current.timer);
+      indentDebounceRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    cancelIndentDebounce();
+    return cancelIndentDebounce;
+  }, [cancelIndentDebounce, effectiveScope]);
+
   const handleVariantChange = useCallback(
     (region: WorkbenchRegionDef, variantId: string) => {
       void runPlacementPatch([buildSetVariantOp(uIPlacementRegionID(region.id), variantId)], {
@@ -247,6 +279,51 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       });
     },
     [runPlacementPatch],
+  );
+
+  const handleIndentChange = useCallback(
+    (region: WorkbenchRegionDef, patch: UIPlacementIndent) => {
+      if (!snapshot || !publicWritable || restoring) return;
+      const regionId = uIPlacementRegionID(region.id);
+      const pending = indentDebounceRef.current;
+      const merged: UIPlacementIndent =
+        pending && pending.regionId === region.id && pending.scope === effectiveScope
+          ? { ...pending.indent, ...patch }
+          : { ...patch };
+      cancelIndentDebounce();
+      const op = buildSetIndentOp(regionId, merged);
+      setPendingPreview({
+        baseSnapshot: snapshot,
+        scope: effectiveScope,
+        snapshot: applyOptimisticPlacementEdits(snapshot, effectiveScope, [op]),
+      });
+      const timer = setTimeout(() => {
+        indentDebounceRef.current = null;
+        void runPlacementPatch([op], {
+          undoLabel: t("settings-ui-layout.undo_saved_area", { area: t(region.titleKey) }),
+        });
+      }, 180);
+      indentDebounceRef.current = { timer, regionId: region.id, scope: effectiveScope, indent: merged };
+    },
+    [cancelIndentDebounce, effectiveScope, publicWritable, restoring, runPlacementPatch, snapshot],
+  );
+
+  const handleResetIndent = useCallback(
+    (region: WorkbenchRegionDef) => {
+      if (!snapshot || !canWritePlacements) return;
+      cancelIndentDebounce();
+      const ops = buildResetIndentOps(uIPlacementRegionID(region.id), snapshot, effectiveScope);
+      if (!ops.length) {
+        setPendingPreview(null);
+        return;
+      }
+      const label = t("settings-ui-layout.reset_indent_done");
+      void runPlacementPatch(ops, {
+        successToast: label,
+        undoLabel: label,
+      });
+    },
+    [canWritePlacements, cancelIndentDebounce, effectiveScope, runPlacementPatch, snapshot],
   );
 
   // Overview cards single-writer handlers (exclusively delegates to overview-cards.ts / `/navigation.overview`, zero ui_placements writes).
@@ -327,6 +404,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
         return;
       }
       if (!snapshot) return;
+      cancelIndentDebounce();
       const recognized = new Set(region.items.filter((i) => !i.hostProtected).map((i) => i.id as string));
       const ops = buildResetRegionOps(uIPlacementRegionID(region.id), snapshot, effectiveScope, recognized);
       if (!ops.length) return;
@@ -336,7 +414,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
         undoLabel: label,
       });
     },
-    [effectiveScope, applyLocalEdit, runPlacementPatch, snapshot],
+    [effectiveScope, applyLocalEdit, cancelIndentDebounce, runPlacementPatch, snapshot],
   );
 
   const copyDiffPlan = useMemo<CopyScopeDiffPlan | null>(() => {
@@ -478,7 +556,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   return {
     navigation, layout, sidebar, restore,
     status: {
-      canWritePlacements, canWritePrivate, canResetRegion, canResetEntry,
+      canWritePlacements, canWritePrivate, canResetRegion, canResetIndent, canResetEntry,
       canResetPrivate: canWritePrivate && privateResolved.modified,
       busy: saving || privateSaving || restoring || persistence.undoing,
       conflictNotice: persistence.conflictNotice,
@@ -510,7 +588,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     edits: {
       handleVisibilityChange, handleEntryDestinationChange, handleEntryVariantChange, handleResetEntry,
       handleReorder, handleMoveItem, handleCanvasComposerDrop, handleComposerStepOrder, handleComposerSwitchSlot,
-      handleLimitChange, handleVariantChange,
+      handleLimitChange, handleVariantChange, handleIndentChange, handleResetIndent,
       handleOverviewVisibilityChange, handleOverviewReorder, handleOverviewMoveItem, handleResetRegion, handleCopyToScope,
       handlePrivateVisibilityChange, handlePrivateReorder, handlePrivateMoveItem, handleResetPrivateSavedPrompts,
     },

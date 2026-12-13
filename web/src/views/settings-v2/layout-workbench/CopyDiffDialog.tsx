@@ -6,6 +6,7 @@ import { t } from "../../../i18n";
 import { DisclosureButton } from "../../../ui/Disclosure";
 import { Icon } from "../../../ui/icons";
 import { entryVariantLabelFor } from "./EntryPresentationControls";
+import { indentAnchorLabel } from "./RegionIndentControls";
 import { MAX_ATOMIC_PATCH_OPS, type CopyDiffItem, type CopyScopeDiffPlan } from "./scope-diff";
 import { scopeLabelFor } from "./useWorkbenchNavigation";
 
@@ -39,6 +40,16 @@ function formatLeafValue(leaf: CopyDiffItem["leaf"], value: string | undefined, 
       ? t("settings-ui-layout.limit_unlimited")
       : t("settings-ui-layout.limit_unit", { count: Number(value) });
   }
+  if (leaf === "indent") {
+    const [heading, row, anchor] = value.split(":");
+    if (heading !== undefined && row !== undefined && (anchor === "disclosure" || anchor === "dot")) {
+      return t("settings-ui-layout.indent_summary", {
+        heading,
+        row,
+        anchor: indentAnchorLabel(anchor),
+      });
+    }
+  }
   return value;
 }
 
@@ -55,6 +66,11 @@ function describeDiffItem(item: CopyDiffItem): string {
   if (item.leaf === "limit") {
     return t("settings-ui-layout.copy_diff_item_limit", {
       value: formatLeafValue("limit", item.toValue),
+    });
+  }
+  if (item.leaf === "indent") {
+    return t("settings-ui-layout.copy_diff_item_indent", {
+      value: formatLeafValue("indent", item.toValue),
     });
   }
   if (item.leaf === "slot") {

@@ -23,7 +23,7 @@ import { launchDisplayEngine } from "../lib/new-agent";
 import { storedValue, storeValue } from "../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
-import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { t } from "../i18n";
 import { NARROW, useMedia } from "../lib/viewport";
 import { AGENT_FILTERS, agentFilter, applyFilter, arrangeSpaces, extendKept, filterCounts, isAgentIntroduced, isBotmux, isSpaceMuted, matchesFilter, matchingKeys, removeKept, shownFilters, unreadOf, withoutBotmux, type AgentFilter, type FilterCounts } from "../lib/agent-filter";
@@ -136,6 +136,7 @@ import { SidebarOrderMark, SidebarOrderScope } from "./SidebarOrderMark";
 import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../lib/ui-placements-client";
 import {
   DEFAULT_SIDEBAR_AGENTS,
+  DEFAULT_SIDEBAR_CONVERSATION_INDENT,
   NAV_CONVERSATION_DISPLAY,
   NAV_CONVERSATION_PINNED_SECTION,
   NAV_CONVERSATION_RECENT_SECTION,
@@ -427,6 +428,12 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const showWaitingSection = convPlacement.showWaitingSection && waitingChats.length > 0;
   const showRecentSection = convPlacement.showRecentSection;
   const indented = showPinnedSection || showTagGroupsSection;
+  const convIndent = convPlacement.indent;
+  const customIndent = convIndent !== DEFAULT_SIDEBAR_CONVERSATION_INDENT;
+  const useConvIndent = indented || customIndent;
+  const convIndentStyle = useConvIndent
+    ? ({ "--conv-heading-u": convIndent.heading_units, "--conv-row-u": convIndent.row_units } as CSSProperties)
+    : undefined;
   const hasSubgroups = indented || showWaitingSection;
   const hasRecentGroup = showRecentSection && hasSubgroups && (!codeProjects || Boolean(activeOffWindow));
   const [agentBrowser, setAgentBrowser] = useState(false);
@@ -730,7 +737,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
           >
             {/* A flat list starts at the title's edge. Pinned directions, tags and Recent sit a level in; 等你回复 alone moves nothing in.
                 Keep {...arrange} on the shared container so hold-arrange drag-and-drop works across tag groups and Recent (#25940). */}
-            <div className={indented ? "sidebar-indent" : undefined} {...arrange}>
+            <div className={indented ? "sidebar-indent" : undefined} data-conv-indent={useConvIndent ? convIndent.anchor : undefined} style={convIndentStyle} {...arrange}>
               {convPlacement.sectionOrder.map((sectionId) => {
                 if (sectionId === NAV_CONVERSATION_PINNED_SECTION) {
                   return showPinnedSection ? (
@@ -761,7 +768,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   return showWaitingSection ? (
                     <div key={sectionId} data-ui-placement={sectionId} data-waiting-chats>
                       <SubHeading label={t("sidebar.waiting_chats")} />
-                      <div className={indented ? "sidebar-indent" : undefined}>
+                      <div className={indented ? "sidebar-indent" : undefined} data-conv-rows="">
                         {waitingChats.map((c) => conversationRow(c, waitingSlots, true))}
                         {plan.foldAt === "waiting" && alwaysFold}
                       </div>
@@ -783,7 +790,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                           />
                         </div>
                         <Collapse open={!recentFolded} sidebarFold>
-                          <div className={indented ? "sidebar-indent" : undefined} inert={recentFolded || undefined} data-arrange-group="">
+                          <div className={indented ? "sidebar-indent" : undefined} data-conv-rows="" inert={recentFolded || undefined} data-arrange-group="">
                             {recentContent}
                           </div>
                         </Collapse>
@@ -794,7 +801,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                     return (
                       <div key={sectionId} data-ui-placement={sectionId}>
                         <InGroupFill.Provider value>
-                          <div className={GROUP_FILL} data-arrange-group="">
+                          <div className={GROUP_FILL} data-conv-rows={customIndent ? "" : undefined} data-arrange-group="">
                             {recentContent}
                           </div>
                         </InGroupFill.Provider>

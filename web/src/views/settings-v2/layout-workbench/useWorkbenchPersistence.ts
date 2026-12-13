@@ -174,6 +174,17 @@ export function extractLeafChangesFromOps(
         before,
         after: op.variant,
       });
+    } else if (op.op === "set_indent") {
+      const key = `${regionId}::indent`;
+      const existing = leafMap.get(key);
+      const before = existing && existing.leaf === "indent" ? existing.before : (prevRegion?.indent ? { ...prevRegion.indent } : null);
+      const prevAfter = existing && existing.leaf === "indent" ? existing.after : prevRegion?.indent;
+      leafMap.set(key, {
+        target: { region_id: regionId },
+        leaf: "indent",
+        before,
+        after: { ...prevAfter, ...op.indent },
+      });
     } else if (op.op === "move_before" && op.target.id) {
       ensureOrderTrack(regionId);
       const order = orderCurrentByRegion.get(regionId)!;
@@ -200,6 +211,11 @@ export function extractLeafChangesFromOps(
               ? uIPlacementVariantID(prevRegion.variant)
               : null;
         leafMap.set(key, { target: { region_id: regionId }, leaf: "variant", before, after: null });
+      } else if (op.leaf === "indent") {
+        const key = `${regionId}::indent`;
+        const existing = leafMap.get(key);
+        const before = existing && existing.leaf === "indent" ? existing.before : (prevRegion?.indent ? { ...prevRegion.indent } : null);
+        leafMap.set(key, { target: { region_id: regionId }, leaf: "indent", before, after: null });
       } else if (op.leaf === "order" && op.target.id) {
         ensureOrderTrack(regionId);
         const order = orderCurrentByRegion.get(regionId)!;

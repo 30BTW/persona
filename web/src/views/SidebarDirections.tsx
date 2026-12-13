@@ -169,6 +169,7 @@ export function SidebarDirectionsSection({
       <SubHeading label={label} />
       <div
         className="sidebar-indent"
+        data-conv-rows=""
         onDragLeave={canReorder ? (e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropRef.current) {
             updateDrop({ ...dropRef.current, over: null });

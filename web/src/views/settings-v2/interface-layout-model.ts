@@ -36,6 +36,8 @@ import {
   type UIPlacementEntryChoices,
   type UIPlacementEntryVariantID,
   type UIPlacementID,
+  type UIPlacementIndent,
+  type UIPlacementIndentChoices,
   type UIPlacementRegionID,
   type UIPlacementScope,
   type UIPlacementSlotID,
@@ -54,7 +56,14 @@ import {
   CONVERSATION_HEADER_REGION, CONVERSATION_TASKS, projectHeaderBucket, type ProjectedConversationHeader,
 } from "../chat/conversation-header-placements";
 import { DEFAULT_SIDEBAR_HOVER_CARD, SIDEBAR_HOVER_CARD_REGION } from "../sidebar-hover-card-placements";
-import { CONVERSATION_ACTION_IDS, CONVERSATION_SECTION_IDS, orderPlacementGroup, SIDEBAR_CONVERSATIONS_REGION } from "../sidebar-placements";
+import {
+  CONVERSATION_ACTION_IDS,
+  CONVERSATION_SECTION_IDS,
+  orderPlacementGroup,
+  resolveSidebarConversationIndent,
+  SIDEBAR_CONVERSATIONS_REGION,
+  type SidebarConversationIndent,
+} from "../sidebar-placements";
 import { DEFAULT_USAGE_POPOVER, USAGE_POPOVER_REGION } from "../usage-popover-placements";
 import {
   OVERVIEW_PLACEMENT_ID_BY_SECTION,
@@ -125,8 +134,32 @@ export interface ResolvedWorkbenchRegion {
   modified: boolean;
   /** Live entry IDs in projected order (anchors valid for move_before and copyUIPlacementRegion). */
   liveEntryIds: readonly UIPlacementID[];
+  /** Allowed indentation bounds & defaults when declared for this exact scope and region. */
+  indentChoices?: UIPlacementIndentChoices;
+  /** Effective resolved indentation when `indentChoices` is declared for this scope and region. */
+  indent?: SidebarConversationIndent;
+  /** True when the region has an explicit `indent` override in the active scope. */
+  indentOverridden?: boolean;
   headerPlacements?: ProjectedConversationHeader;
   composerLayout?: ComposerLayoutPlan;
+}
+
+export function hasIndentFields(indent: UIPlacementIndent | undefined): boolean {
+  return Boolean(
+    indent &&
+      (indent.heading_units !== undefined || indent.row_units !== undefined || indent.anchor !== undefined),
+  );
+}
+
+/** Resolve exact-location indentation choices declared for `(scope, regionId)`. */
+export function indentChoicesAt(
+  snapshot: PublicPlacements | undefined,
+  regionId: UIPlacementRegionID,
+  scope: UIPlacementScope,
+): UIPlacementIndentChoices | undefined {
+  return snapshot?.recommendation.indent_choices?.find(
+    (choice) => choice.scope === scope && choice.region_id === regionId,
+  );
 }
 
 export function supportsWorkbenchReorder(regionId: string): boolean {
@@ -311,9 +344,10 @@ function overrideState(buckets: readonly UIPlacementBucket[]) {
       if (slot || variant || (visibility !== undefined && UIPLACEMENT_VISIBILITIES.includes(visibility))) overriddenEntryIds.add(id);
     }
   }
-  const modified = overriddenEntryIds.size > 0 || buckets.some((bucket) =>
+  const indentOverridden = buckets.some((bucket) => hasIndentFields(bucket.indent));
+  const modified = overriddenEntryIds.size > 0 || indentOverridden || buckets.some((bucket) =>
     bucket.order?.length || bucket.limit !== undefined || bucket.variant !== undefined);
-  return { overriddenEntryIds, modified };
+  return { overriddenEntryIds, indentOverridden, modified };
 }
 
 function workbenchOrderGroups(regionId: string, ids: string[]): string[][] {
@@ -373,7 +407,8 @@ export function resolveWorkbenchRegion(
   const recommended = recommendedEntriesAt(snapshot, regionId, scope);
   const entryChoices = entryChoicesAt(snapshot, regionId, scope);
   const offeredVariants = offeredVariantsAt(snapshot, regionId, scope);
-  const { overriddenEntryIds, modified } = overrideState(overrideBucketsAt(snapshot, regionId, scope));
+  const indentChoices = indentChoicesAt(snapshot, regionId, scope);
+  const { overriddenEntryIds, indentOverridden, modified } = overrideState(overrideBucketsAt(snapshot, regionId, scope));
   const composerLayout = regionId === COMPOSER_ACTIONS_REGION ? planComposerBuckets(sheet, "agent", unified) : undefined;
   const composerEntrySlot = new Map<string, UIPlacementSlotID>();
   if (composerLayout) {
@@ -458,7 +493,7 @@ export function resolveWorkbenchRegion(
   const hubBacked =
     region.owner === "ui_placements" &&
     Boolean(snapshot) &&
-    (liveOrder.length > 0 || hasAdoptable || offeredVariants.length > 0);
+    (liveOrder.length > 0 || hasAdoptable || offeredVariants.length > 0 || Boolean(indentChoices));
 
   let headerPlacements: ProjectedConversationHeader | undefined;
   if (region.id === CONVERSATION_HEADER_REGION) {
@@ -470,6 +505,7 @@ export function resolveWorkbenchRegion(
   }
   const limit = projectedBucket?.limit ?? (headerPlacements ? undefined : region.limitConfig?.defaultLimit);
   const variant = projectedBucket?.variant ?? region.variants[0]?.id ?? "default";
+  const indent = indentChoices ? resolveSidebarConversationIndent(projectedBucket?.indent, indentChoices) : undefined;
 
   return {
     region: supportsReorder ? region : { ...region, containerKind: "content_surface" },
@@ -480,6 +516,9 @@ export function resolveWorkbenchRegion(
     hubBacked,
     modified,
     liveEntryIds: liveOrder,
+    indentChoices,
+    indent,
+    indentOverridden,
     headerPlacements,
     composerLayout,
   };
@@ -537,6 +576,7 @@ export function buildResetRegionOps(
   }
   const allowedVariants = new Set(offeredVariantsAt(snapshot, regionId, scope));
   const choicesByEntry = entryChoicesAt(snapshot, regionId, scope);
+  const indentChoice = indentChoicesAt(snapshot, regionId, scope);
 
   const ops: UIPlacementEdit[] = [];
   const overrides = overrideBucketsAt(snapshot, regionId, scope);
@@ -546,6 +586,7 @@ export function buildResetRegionOps(
   const clearedOrder = new Set<string>();
   let clearedLimit = false;
   let clearedVariant = false;
+  let clearedIndent = false;
 
   for (const bucket of overrides) {
     for (const entry of bucket.entries ?? []) {
@@ -582,8 +623,23 @@ export function buildResetRegionOps(
       clearedVariant = true;
       ops.push({ op: "clear_override", target: { region_id: regionId }, leaf: "variant" });
     }
+    if (indentChoice && hasIndentFields(bucket.indent) && !clearedIndent) {
+      clearedIndent = true;
+      ops.push({ op: "clear_override", target: { region_id: regionId }, leaf: "indent" });
+    }
   }
   return ops;
+}
+
+/** Build `clear_override` for a region's scoped indentation override when declared and overridden at `scope`. */
+export function buildResetIndentOps(
+  regionId: UIPlacementRegionID,
+  snapshot: PublicPlacements,
+  scope: UIPlacementScope,
+): UIPlacementEdit[] {
+  if (!indentChoicesAt(snapshot, regionId, scope)) return [];
+  const hasOverride = overrideBucketsAt(snapshot, regionId, scope).some((bucket) => hasIndentFields(bucket.indent));
+  return hasOverride ? [{ op: "clear_override", target: { region_id: regionId }, leaf: "indent" }] : [];
 }
 
 /** Build `clear_override` operations for one entry's resettable presentation overrides (`visibility`, `slot`, `entry_variant`). */
@@ -748,6 +804,11 @@ export function buildSetVariantOp(regionId: UIPlacementRegionID, variant: string
   return { op: "set_variant", target: { region_id: regionId }, variant: uIPlacementVariantID(variant) };
 }
 
+/** Build a `set_indent` edit for a region with declared indentation choices. */
+export function buildSetIndentOp(regionId: UIPlacementRegionID, indent: UIPlacementIndent): UIPlacementEdit {
+  return { op: "set_indent", target: { region_id: regionId }, indent };
+}
+
 /**
  * Build one minimal atomic PATCH batch for a 4-destination Composer control switch.
  * - `in-composer` / `bottom-bar`: ensures `visibility=pinned` and `slot=<dest>` (minimal binding adoption if unadopted).
@@ -822,6 +883,7 @@ function cloneBucket(bucket: UIPlacementBucket): UIPlacementBucket {
       ...(entry.binding ? { binding: { ...entry.binding, hosts: [...entry.binding.hosts] } } : {}),
     })),
     ...(bucket.order ? { order: [...bucket.order] } : {}),
+    ...(bucket.indent ? { indent: { ...bucket.indent } } : {}),
   };
 }
 
@@ -872,6 +934,24 @@ function inheritedLeafValue(
     }
   }
   return value;
+}
+
+function inheritedIndentValue(
+  baseline: readonly UIPlacementBucket[],
+  overrides: readonly UIPlacementBucket[],
+  regionId: UIPlacementRegionID,
+  scope: UIPlacementScope,
+): UIPlacementIndent | undefined {
+  const layers = scopeLayers(scope);
+  const buckets = [
+    ...layers.flatMap((layer) => baseline.filter((b) => b.region_id === regionId && b.scope === layer)),
+    ...layers.flatMap((layer) => overrides.filter((b) => b.region_id === regionId && b.scope === layer)),
+  ];
+  let merged: UIPlacementIndent | undefined;
+  for (const bucket of buckets) {
+    if (bucket.indent) merged = { ...merged, ...bucket.indent };
+  }
+  return hasIndentFields(merged) ? merged : undefined;
 }
 
 /**
@@ -939,6 +1019,13 @@ export function applyOptimisticPlacementEdits(
     } else if (op.op === "set_variant") {
       ensureBucket(overrides, scope, op.target.region_id).variant = op.variant;
       if (effective) ensureBucket(effective, scope, op.target.region_id).variant = op.variant;
+    } else if (op.op === "set_indent") {
+      const ovBucket = ensureBucket(overrides, scope, op.target.region_id);
+      ovBucket.indent = { ...ovBucket.indent, ...op.indent };
+      if (effective) {
+        const effBucket = ensureBucket(effective, scope, op.target.region_id);
+        effBucket.indent = { ...effBucket.indent, ...op.indent };
+      }
     } else if (op.op === "move_before" && op.target.id) {
       const { region_id, id } = op.target;
       const effBucket = effective?.find((b) => b.scope === scope && b.region_id === region_id);
@@ -957,6 +1044,7 @@ export function applyOptimisticPlacementEdits(
       if (ovBucket) {
         if (op.leaf === "limit") delete ovBucket.limit;
         else if (op.leaf === "variant") delete ovBucket.variant;
+        else if (op.leaf === "indent") delete ovBucket.indent;
         else if (op.leaf === "order" && id && ovBucket.order) {
           ovBucket.order = ovBucket.order.filter((item) => item !== id);
           if (!ovBucket.order.length) delete ovBucket.order;
@@ -984,6 +1072,10 @@ export function applyOptimisticPlacementEdits(
             const nextVal = inheritedLeafValue(baseline, overrides, region_id, scope, undefined, "variant") as UIPlacementBucket["variant"];
             if (nextVal !== undefined) effBucket.variant = nextVal;
             else delete effBucket.variant;
+          } else if (op.leaf === "indent") {
+            const nextVal = inheritedIndentValue(baseline, overrides, region_id, scope);
+            if (nextVal) effBucket.indent = nextVal;
+            else delete effBucket.indent;
           } else if (id && (op.leaf === "visibility" || op.leaf === "slot" || op.leaf === "entry_variant")) {
             const effEntry = effBucket.entries?.find((e) => e.id === id);
             if (effEntry) {

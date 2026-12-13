@@ -1,5 +1,5 @@
 // Pure Sidebar / Rail 1:1 visual preview for InterfaceLayoutPreview (#28869 Phase 10-5, 10-7 & 11-9).
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { t } from "../../../../i18n";
 import { ApiError } from "../../../../lib/api";
 import {
@@ -25,6 +25,7 @@ import { pageIconStyle, type NavPage } from "../../../SidebarParts";
 import {
   CONVERSATION_ACTION_IDS,
   CONVERSATION_SECTION_IDS,
+  DEFAULT_SIDEBAR_CONVERSATION_INDENT,
   NAV_FULLSCREEN,
   NAV_OPEN_SPLIT,
   NAV_SEARCH_CHATS,
@@ -268,6 +269,16 @@ export function PreviewSidebar({
   ];
   const convLimit = sidebarConvRegion.limit ?? 5;
   const shownChats = convLimit > 0 ? sampleRecentChats.slice(0, convLimit) : sampleRecentChats;
+  const convIndent = sidebarConvRegion.indent ?? DEFAULT_SIDEBAR_CONVERSATION_INDENT;
+  const convIndentStyle = {
+    "--conv-heading-u": convIndent.heading_units,
+    "--conv-row-u": convIndent.row_units,
+  } as CSSProperties;
+  const previewDotSlot = (toneClass: string) => (
+    <span className="flex size-3.5 shrink-0 items-center justify-center" data-preview-conv-dot="">
+      <span className={cx("uil-preview-dot", toneClass)} aria-hidden="true" />
+    </span>
+  );
 
   if (sidebarAsRail) {
     return (
@@ -669,87 +680,113 @@ export function PreviewSidebar({
             </button>
 
             {/* Ordered conversation subsections: Pinned, Tag Groups, Waiting, Recent */}
+            <div
+              data-conv-indent={convIndent.anchor}
+              data-preview-conv-indent={`${convIndent.heading_units}:${convIndent.row_units}:${convIndent.anchor}`}
+              style={convIndentStyle}
+              className="flex flex-col gap-1"
+            >
             {convSectionEntries.map((sectionEntry) => {
               const isSectionGhost = showHidden && sectionEntry.visibility === "hidden";
 
               if (sectionEntry.item.id === "core/navigation.conversation-pinned-section") {
+                const showDirTodos = shown(convDirectionTodosEntry);
                 return (
                   <div
                     key={sectionEntry.item.id}
-                    className="flex flex-col gap-px pl-1.5"
+                    className="flex flex-col gap-px"
                     data-ui-placement={sectionEntry.item.id}
                     data-ui-focused={focusedItemId === sectionEntry.item.id ? "true" : undefined}
                     data-ui-ghost={isSectionGhost ? "true" : undefined}
                     onClick={pickItem("core/navigation.sidebar-conversations", sectionEntry.item.id)}
                   >
-                    <div className="flex items-center gap-1 px-1.5 py-0.5 text-submeta font-semibold text-ink-3">
+                    <div data-conv-heading="" className="flex items-center gap-1 px-2 py-0.5 text-submeta font-semibold text-ink-3">
                       <span className="truncate">{t("sidebar.pinned_section")}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-1 rounded-row px-1.5 py-1 text-label text-ink-2">
-                      {shown(convDirectionTodosEntry) && (
-                        <button
-                          type="button"
-                          className="uil-preview-micro-icon"
-                          data-ui-placement="core/navigation.conversation-direction-todos"
-                          data-ui-focused={focusedItemId === "core/navigation.conversation-direction-todos" ? "true" : undefined}
-                          data-ui-ghost={showHidden && convDirectionTodosEntry?.visibility === "hidden" ? "true" : undefined}
-                          aria-label={t("settings-ui-layout.item_sidebar_conv_direction_todos")}
-                          onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-direction-todos")}
+                    <div data-conv-rows="" className="flex flex-col gap-px">
+                      <div className="sidebar-direction">
+                        <div
+                          data-conv-leading={showDirTodos ? "" : undefined}
+                          data-preview-conv-row="pinned-direction"
+                          className={cx("flex items-center rounded-row", showDirTodos ? "pl-1.5 pr-1.5" : "pl-2 pr-1.5")}
                         >
-                          <SidebarFoldChevron open size={8} stroke={2.4} />
-                        </button>
-                      )}
-                      <span className="uil-preview-dot uil-preview-dot-working" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_pinned_chat")}</span>
-                      {shownRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints) && (
-                        <button
-                          type="button"
-                          className="uil-preview-inline-chip text-status-needs-ink"
-                          data-ui-placement="core/navigation.conversation-row-secondary-hints"
-                          data-ui-focused={focusedItemId === "core/navigation.conversation-row-secondary-hints" ? "true" : undefined}
-                          data-ui-ghost={ghostRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints) ? "true" : undefined}
-                          data-local-masked={localMaskedRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints) ? "true" : undefined}
-                          title={
-                            localMaskedRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints)
-                              ? t("settings-ui-layout.preview_local_row_masked_title")
-                              : undefined
-                          }
-                          onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-row-secondary-hints")}
-                        >
-                          {t("settings-ui-layout.sample_pinned_hint")}
-                        </button>
-                      )}
-                    </div>
-                    {shown(convDirectionTodosEntry) && (
-                      <div
-                        className="ml-3.5 flex flex-col gap-px border-l border-line pl-2"
-                        data-ui-ghost={showHidden && convDirectionTodosEntry?.visibility === "hidden" ? "true" : undefined}
-                      >
-                        <button
-                          type="button"
-                          className="uil-preview-subrow"
-                          data-ui-placement="core/navigation.conversation-direction-todos"
-                          data-ui-focused={focusedItemId === "core/navigation.conversation-direction-todos" ? "true" : undefined}
-                          onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-direction-todos")}
-                        >
-                          <span className="uil-preview-dot uil-preview-dot-needs" aria-hidden="true" />
-                          <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_direction_todo")}</span>
-                        </button>
-                        {shown(convDirectionDetailsEntry) && (
-                          <button
-                            type="button"
-                            className="uil-preview-view-all py-0.5 pl-1"
-                            data-ui-placement="core/navigation.conversation-direction-details"
-                            data-ui-focused={focusedItemId === "core/navigation.conversation-direction-details" ? "true" : undefined}
-                            data-ui-ghost={showHidden && convDirectionDetailsEntry?.visibility === "hidden" ? "true" : undefined}
-                            onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-direction-details")}
+                          {showDirTodos && (
+                            <button
+                              type="button"
+                              className="sidebar-conversation-disclosure flex h-5 shrink-0 items-center justify-center rounded-chip text-ink-3 hover:bg-hover-2 hover:text-ink"
+                              data-ui-placement="core/navigation.conversation-direction-todos"
+                              data-ui-focused={focusedItemId === "core/navigation.conversation-direction-todos" ? "true" : undefined}
+                              data-ui-ghost={showHidden && convDirectionTodosEntry?.visibility === "hidden" ? "true" : undefined}
+                              aria-label={t("settings-ui-layout.item_sidebar_conv_direction_todos")}
+                              onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-direction-todos")}
+                            >
+                              <SidebarFoldChevron open size={9} stroke={2.4} />
+                            </button>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <div className={cx("flex items-center gap-2 py-1 text-label text-ink-2", showDirTodos ? "pl-1" : "pl-0")}>
+                              {previewDotSlot("uil-preview-dot-working")}
+                              <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_pinned_chat")}</span>
+                              {shownRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints) && (
+                                <button
+                                  type="button"
+                                  className="uil-preview-inline-chip text-status-needs-ink"
+                                  data-ui-placement="core/navigation.conversation-row-secondary-hints"
+                                  data-ui-focused={focusedItemId === "core/navigation.conversation-row-secondary-hints" ? "true" : undefined}
+                                  data-ui-ghost={ghostRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints) ? "true" : undefined}
+                                  data-local-masked={localMaskedRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints) ? "true" : undefined}
+                                  title={
+                                    localMaskedRowMeta(convRowSecondaryHintsEntry, localRowDisplay.secondaryHints)
+                                      ? t("settings-ui-layout.preview_local_row_masked_title")
+                                      : undefined
+                                  }
+                                  onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-row-secondary-hints")}
+                                >
+                                  {t("settings-ui-layout.sample_pinned_hint")}
+                                </button>
+                              )}
+                            </div>
+                          </span>
+                        </div>
+                        {showDirTodos && (
+                          <div
+                            className="sidebar-conversation-children flex flex-col gap-px"
+                            data-ui-ghost={showHidden && convDirectionTodosEntry?.visibility === "hidden" ? "true" : undefined}
                           >
-                            <span className="truncate">{t("external-sources.direction_details")}</span>
-                            <Icon name="chevronRight" size={9} stroke={2.2} className="shrink-0" />
-                          </button>
+                            <button
+                              type="button"
+                              className="uil-preview-subrow"
+                              data-ui-placement="core/navigation.conversation-direction-todos"
+                              data-ui-focused={focusedItemId === "core/navigation.conversation-direction-todos" ? "true" : undefined}
+                              onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-direction-todos")}
+                            >
+                              <span className="uil-preview-dot uil-preview-dot-needs" aria-hidden="true" />
+                              <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_direction_todo")}</span>
+                            </button>
+                            {shown(convDirectionDetailsEntry) && (
+                              <button
+                                type="button"
+                                className="uil-preview-view-all py-0.5 pl-1"
+                                data-ui-placement="core/navigation.conversation-direction-details"
+                                data-ui-focused={focusedItemId === "core/navigation.conversation-direction-details" ? "true" : undefined}
+                                data-ui-ghost={showHidden && convDirectionDetailsEntry?.visibility === "hidden" ? "true" : undefined}
+                                onClick={pickItem("core/navigation.sidebar-conversations", "core/navigation.conversation-direction-details")}
+                              >
+                                <span className="truncate">{t("external-sources.direction_details")}</span>
+                                <Icon name="chevronRight" size={9} stroke={2.2} className="shrink-0" />
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
-                    )}
+                      <div
+                        data-preview-conv-row="pinned-plain"
+                        className="flex items-center gap-2 rounded-row px-2 py-1 text-label text-ink-2"
+                      >
+                        {previewDotSlot("uil-preview-dot-muted")}
+                        <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_pinned_plain_chat")}</span>
+                      </div>
+                    </div>
                   </div>
                 );
               }
@@ -758,20 +795,38 @@ export function PreviewSidebar({
                 return (
                   <div
                     key={sectionEntry.item.id}
-                    className="flex flex-col gap-px pl-1.5"
+                    className="flex flex-col gap-px"
                     data-ui-placement={sectionEntry.item.id}
                     data-ui-focused={focusedItemId === sectionEntry.item.id ? "true" : undefined}
                     data-ui-ghost={isSectionGhost ? "true" : undefined}
                     onClick={pickItem("core/navigation.sidebar-conversations", sectionEntry.item.id)}
                   >
-                    <div className="flex items-center gap-1 px-1.5 py-0.5">
+                    <div data-conv-heading="" className="flex items-center gap-1 px-1 py-0.5">
                       <span className="uil-preview-tag-pill">
                         <span>{t("settings-ui-layout.sample_tag_group_name")}</span>
                         <SidebarFoldChevron open size={8} stroke={2.2} />
                       </span>
                     </div>
-                    <div className="ml-2 flex items-center gap-1.5 border-l-2 border-accent pl-2 py-0.5 text-label text-ink-2">
-                      <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_tag_group_chat")}</span>
+                    <div data-conv-rows="" className="relative flex flex-col gap-px">
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          position: "absolute",
+                          left: "max(1px, calc(var(--conv-row-indent, 12px) - 7px))",
+                          top: 3,
+                          bottom: 3,
+                          width: 2,
+                          borderRadius: 1,
+                          background: "var(--accent)",
+                        }}
+                      />
+                      <div
+                        data-preview-conv-row="tag-group"
+                        className="flex items-center gap-2 rounded-row px-2 py-1 text-label text-ink-2"
+                      >
+                        {previewDotSlot("uil-preview-dot-muted")}
+                        <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_tag_group_chat")}</span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -781,18 +836,23 @@ export function PreviewSidebar({
                 return (
                   <div
                     key={sectionEntry.item.id}
-                    className="flex flex-col gap-px pl-1.5"
+                    className="flex flex-col gap-px"
                     data-ui-placement={sectionEntry.item.id}
                     data-ui-focused={focusedItemId === sectionEntry.item.id ? "true" : undefined}
                     data-ui-ghost={isSectionGhost ? "true" : undefined}
                     onClick={pickItem("core/navigation.sidebar-conversations", sectionEntry.item.id)}
                   >
-                    <div className="flex items-center gap-1 px-1.5 py-0.5 text-submeta font-semibold text-ink-3">
+                    <div data-conv-heading="" className="flex items-center gap-1 px-2 py-0.5 text-submeta font-semibold text-ink-3">
                       <span className="truncate">{t("sidebar.waiting_chats")}</span>
                     </div>
-                    <div className="flex items-center gap-1.5 rounded-row px-2 py-0.5 text-label text-ink-2">
-                      <span className="uil-preview-dot uil-preview-dot-needs" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_waiting_chat")}</span>
+                    <div data-conv-rows="" className="flex flex-col gap-px">
+                      <div
+                        data-preview-conv-row="waiting"
+                        className="flex items-center gap-2 rounded-row px-2 py-1 text-label text-ink-2"
+                      >
+                        {previewDotSlot("uil-preview-dot-needs")}
+                        <span className="min-w-0 flex-1 truncate">{t("settings-ui-layout.sample_waiting_chat")}</span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -802,13 +862,13 @@ export function PreviewSidebar({
                 return (
                   <div
                     key={sectionEntry.item.id}
-                    className="flex flex-col gap-px pl-1.5"
+                    className="flex flex-col gap-px"
                     data-ui-placement={sectionEntry.item.id}
                     data-ui-focused={focusedItemId === sectionEntry.item.id ? "true" : undefined}
                     data-ui-ghost={isSectionGhost ? "true" : undefined}
                     onClick={pickItem("core/navigation.sidebar-conversations", sectionEntry.item.id)}
                   >
-                    <div className="flex items-center justify-between gap-1 px-1.5 py-0.5">
+                    <div data-conv-heading="" className="flex items-center justify-between gap-1 px-2 py-0.5">
                       <span className="flex min-w-0 items-center gap-1 text-submeta font-semibold text-ink-3">
                         <span className="truncate">{t("sidebar.recent_chats")}</span>
                         <SidebarFoldChevron open size={9} stroke={2.2} />
@@ -844,16 +904,18 @@ export function PreviewSidebar({
                         </button>
                       </div>
                     </div>
-                    <div className="flex flex-col gap-px">
+                    <div data-conv-rows="" className="flex flex-col gap-px">
                       {shownChats.map((chat, idx) => (
                         <div
                           key={chat.id}
+                          data-preview-conv-row={`recent-${chat.id}`}
                           className={cx(
-                            "flex items-center justify-between gap-1 rounded-row px-2 text-label text-ink-2",
+                            "flex items-center gap-2 rounded-row px-2 text-label text-ink-2",
                             sidebarConvRegion.variant === "compact" ? "py-0.5" : "py-1",
                             chat.active && "bg-hover-2 text-ink",
                           )}
                         >
+                          {previewDotSlot("uil-preview-dot-muted")}
                           <span className="min-w-0 flex-1 truncate">{chat.title}</span>
                           {idx === 1 && shown(convRowTodoTagEntry) && (
                             <button
@@ -968,7 +1030,7 @@ export function PreviewSidebar({
             )}
 
             {shown(convViewAllEntry) && (
-              <div className="pl-1.5">
+              <div data-conv-rows="">
                 <button
                   type="button"
                   className="uil-preview-view-all"
@@ -983,6 +1045,7 @@ export function PreviewSidebar({
                 </button>
               </div>
             )}
+            </div>
           </PreviewZone>
 
           {/* Sidebar Agents + History + Terminal */}
