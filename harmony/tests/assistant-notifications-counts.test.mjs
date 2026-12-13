@@ -19,7 +19,7 @@ registerHooks({
       if ([
         './Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
         './HubRepository', './MutationStore', './Compatibility', './InteractionDecision',
-        '../core/ClientLocale', '../core/Domain', '../core/AgentEvents', '../core/ConversationPlan',
+        '../core/RequestSource', '../core/ClientLocale', '../core/Domain', '../core/AgentEvents', '../core/ConversationPlan',
         '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',
         '../core/MessageImageGallery', '../core/TranscriptCache', '../core/BackgroundActivity',
         '../core/ChatSendFeedback', '../core/DictationLanguage', './AgentAttention',

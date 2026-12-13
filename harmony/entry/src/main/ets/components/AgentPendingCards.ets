@@ -21,6 +21,8 @@ export struct AgentPendingCards {
   @Require @Param model: ClientModel;
   @Require @Param room: number;
   @Param keyboard: boolean = false;
+  /** A side session whose own panel is open beside this chat: its requests are shown there, not here too. */
+  @Param shownSide: string = '';
   @Event onCountHeight:(height:number)=>void = (_height:number):void => {};
   @Event admission: () => boolean = () => false;
   @Event onLink: (address: string) => void = (_address: string) => {};
@@ -32,7 +34,10 @@ export struct AgentPendingCards {
   private drafts: DecisionDrafts = new DecisionDrafts();
   private previousIds: string[] = [];
 
-  @Computed get cards(): Decision[] { return agentPendingCards(this.model.pendingDecisions, this.model.decision); }
+  @Computed get cards(): Decision[] {
+    const cards = agentPendingCards(this.model.pendingDecisions, this.model.decision);
+    return this.shownSide ? cards.filter((request: Decision) => request.session !== this.shownSide) : cards;
+  }
   @Computed get owner(): string { return JSON.stringify([this.model.scope(), this.model.connectionGeneration(), this.model.target()]); }
   @Computed get overRoom(): boolean { return this.keyboard || this.contentHeight > this.room + 1; }
   @Computed get showCount(): boolean { return this.cards.length > 1 && this.overRoom; }

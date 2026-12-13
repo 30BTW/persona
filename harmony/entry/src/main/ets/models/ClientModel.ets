@@ -1,3 +1,4 @@
+import { requestHome } from '../core/RequestSource';
 import { turnChangesFromWork } from '../core/WorkPresentation';
 import type { HarmonyManagerCapabilitiesEntry } from '../core/IntegrationsV2';
 import { extractHarmonyManagerCapabilitiesEntry, supportsHarmonyCapabilitiesCatalog } from '../core/IntegrationsV2';
@@ -2169,13 +2170,16 @@ export class ClientModel {
     generation: number, scope: string, sequence: number): void {
     if (!this.owns(generation, scope) || this.target() !== target || sequence !== this.decisionRefreshSequence) return;
     const next: Decision[] = [], seen = new Set<string>(), previous = this.pendingDecisions;
-    const session = row.session || row.id;
+    const session = row.session || row.id, sideFold = this.features.includes('sessions_side_fold');
     for (const data of interactions) {
       const nested = Wire.object(data, 'interaction');
       const machine = Wire.text(data, 'machine_id', Wire.text(nested, 'machine_id'));
       const sessionId = Wire.text(data, 'session_id', Wire.text(nested, 'session_id'));
       const manager = Wire.text(data, 'manager', Wire.text(data, 'manager_id'));
-      if (machine !== row.machine || sessionId !== session || manager && manager !== this.profile.manager) continue;
+      // A folded child's, worker's or side's request is answered in the chat it folds under (web requestHome), and
+      // keeps its own machine and session as its write target.
+      const home = machine === row.machine && sessionId === session ? undefined : requestHome(data, sideFold);
+      if (home && (home.machine !== row.machine || home.session !== session) || manager && manager !== this.profile.manager) continue;
       let request = this.decodeDecision(data);
       request.machine = machine; request.session = sessionId;
       if (!request.id || seen.has(request.id)) continue;

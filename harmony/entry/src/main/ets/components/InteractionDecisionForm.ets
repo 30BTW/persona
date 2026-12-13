@@ -55,6 +55,7 @@ import {
   shouldShowApprovalGatedReferences
 } from '../core/ApprovalExplanation';
 import { describeAnsweredBy, describeAnsweredVia, extractCardProvenance } from '../core/SupervisionFleet';
+import { requestCardFrom } from '../core/RequestSource';
 import {
   heldBodyText,
   heldDisplaySender,
@@ -2296,6 +2297,20 @@ export struct InteractionDecisionForm {
       }, (dot: number) => String(dot))
     }.accessibilityLevel('no')
   }
+  /** Who asks, when it is not the open chat itself: a subagent, a worker or a side session (core/RequestSource.ts). */
+  private fromLabel(): string {
+    const open = this.model.selected;
+    return requestCardFrom(Wire.parse(this.request.raw), this.model.features.includes('sessions_side_fold'),
+      { machine: open.machine, session: open.session || open.id }, tr);
+  }
+  @Builder fromLine() {
+    if (this.fromLabel()) {
+      Text(this.fromLabel())
+        .fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption))
+        .fontColor(this.systemDockHeader ? $r('app.color.decision_header_secondary') : Colors.secondary)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%').id('interaction.from')
+    }
+  }
   @Builder taskHeader() {
     Column({space:4}) {
       Row({space:this.docked ? 6 : 5}) {
@@ -2355,6 +2370,7 @@ export struct InteractionDecisionForm {
           .accessibilityText(tr(this.cardFolded ? 'agent_expand' : 'agent_collapse'))
           .accessibilityDescription(tr(this.cardFolded ? 'control_collapsed' : 'control_expanded')).onClick(() => this.toggleCard()).id('interaction.task.fold')
       }.width('100%')
+      if (!this.cardFolded) this.fromLine()
       if (this.docked && !this.cardFolded && (this.taskAgent || (!this.supervisorHeld && (!!this.cardActions().skip || !!interactionSkipReason(this.request))))) {
         Row({space:Tokens.spaceM}) {
           if (this.taskAgent) Button(tr('decision_view_in_chat'),{type:ButtonType.Normal})
@@ -3660,6 +3676,7 @@ export struct InteractionDecisionForm {
             Text(this.cardHeading())
               .fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption)).fontWeight(600).fontColor(this.headerTitleColor())
           }
+          if (!this.docked && !this.taskQueue) this.fromLine()
           if (this.taskQueue && this.request.kind==='plan') this.dockPlanWords()
           else this.formBody()
         }.width('100%').alignItems(HorizontalAlign.Start).onAreaChange((_before: Area, area: Area) => {
@@ -3691,6 +3708,7 @@ export struct InteractionDecisionForm {
         .shadow(PhoneStyle.floatingElevation(this.headerEnvironment.dark)).id('interaction.card.limited')
         .bindSheet($$this.fullPlan,this.planReader(),{height:SheetSize.LARGE,showClose:false,dragBar:false,preferType:SheetType.BOTTOM})
       else Column({ space: Tokens.gap }) {
+        this.fromLine()
         Column({ space: Tokens.gap }) { this.formBody() }
           .width('100%').alignItems(HorizontalAlign.Start).id('interaction.body.full')
         if (!this.usesBeautifulQuestionStepper()) this.responseFooter()
