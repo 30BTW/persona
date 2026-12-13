@@ -101,6 +101,12 @@ func TestFailedRedeployIsNotTold(t *testing.T) {
 	if err := d.Redeploy(ctx, "laptop"); err == nil {
 		t.Fatal("a Redeploy to an unreachable machine succeeded")
 	}
+	// Redeploy returns when the run ends, and the run's outcome is saved just after (deploy.go): wait until it has
+	// replaced the seeded record.
+	eventually(t, 5*time.Second, "the Redeploy's record saved", func() bool {
+		record, _ := readDeployRecord(t, d, m)
+		return record.Target != "older-build"
+	})
 	if record, _ := readDeployRecord(t, d, m); record.State != "failed" || record.Auto || record.From != "old-build" {
 		t.Fatalf("record of the Redeploy: %+v", record)
 	}
