@@ -20,11 +20,13 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
   const card = pager.card;
   if (!card) return null;
   const task = card.taskTitle !== undefined;
-  const otherConversation = Boolean(conversation && card.interaction.session_id && card.interaction.session_id !== conversation);
-  const permCtx = card.interaction.kind === "permission" && !task && !otherConversation ? permissionContext(card.interaction, items) : undefined;
-  const target = task || otherConversation ? undefined
-    : card.interaction.kind === "permission" ? permCtx?.sourceItemId
-    : decisionSource(card.interaction, items, false);
+  const ix = card.interaction;
+  const otherConversation = Boolean(conversation && ix.session_id && ix.session_id !== conversation);
+  const local = !task && conversation && ix.session_id === conversation && !ix.folded_under && !ix.folded_side;
+  const permCtx = local && ix.kind === "permission" ? permissionContext(ix, items) : undefined;
+  const target = !local ? undefined
+    : ix.kind === "permission" ? permCtx?.sourceItemId
+    : decisionSource(ix, items, false);
   const blocked = blockedDecisionSkip(card.interaction);
   const skipHint = blocked && blocked !== "permission" ? t(`chat-interactions.decision_skip_${blocked}`) : undefined;
   const viewSource = (task || target || otherConversation) ? () => openSource(card, target) : undefined;

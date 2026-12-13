@@ -24,6 +24,8 @@ export interface PermissionContext {
 
 /** Items scanned backwards from the call: a long turn still keeps the search bounded. */
 const WINDOW = 400;
+// Older cards without a call ID or command can only use the recent turn that was waiting when the card arrived.
+const LEGACY_CONTEXT_MS = 60_000;
 
 function isVisibleText(item: Item | undefined): item is Item & { text: string } {
   return Boolean(item && item.kind === "text" && item.role && item.text?.trim() && !item.withdrawn);
@@ -57,68 +59,51 @@ export function permissionExcerpt(text: string, max = 240): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-/** Locate the transcript call that raised the card. ID cards match exactly; command-only cards pick the latest
- *  matching call at or before the card, then the latest overall, mirroring resolveAwaitingCall's deterministic rule. */
-function findCallIndex(ix: Interaction, items: readonly Item[]): number {
-  const lo = Math.max(0, items.length - WINDOW);
-  if (ix.tool_use_id) {
-    for (let i = items.length - 1; i >= lo; i--) {
-      if (items[i]!.kind === "tool_use" && items[i]!.tool_use_id === ix.tool_use_id) return i;
-    }
-    return -1;
-  }
-  const command = commandFromToolInput(ix.tool_input ?? {});
-  if (!command) return -1;
-  const matches: number[] = [];
-  for (let i = items.length - 1; i >= lo; i--) {
+/** An ID pins the exact call. A command can match only in the card's own turn and never after the card. */
+function findCallIndex(id: string | undefined, command: string | undefined, cardAt: number, items: readonly Item[]): number {
+  for (let i = items.length - 1; i >= Math.max(0, items.length - WINDOW); i--) {
     const item = items[i]!;
-    if (item.kind === "tool_use" && commandFromToolInput(item.tool_input ?? {}) === command) matches.push(i);
+    if (id) {
+      if (item.kind === "tool_use" && item.tool_use_id === id) return i;
+      continue;
+    }
+    if (Date.parse(item.ts ?? "") > cardAt) continue;
+    if (item.kind === "tool_use" && commandFromToolInput(item.tool_input ?? {}) === command) return i;
+    if (item.role === "user" && !item.tool_use_id && isVisibleText(item) && stripPermissionProtocol(item.text)) break;
   }
-  if (matches.length === 0) return -1;
-  const cardAt = Date.parse(ix.created_at ?? "") || 0;
-  if (cardAt) {
-    const atOrBefore = matches.filter((i) => (Date.parse(items[i]!.ts ?? "") || 0) <= cardAt);
-    if (atOrBefore.length) return atOrBefore[0]!; // matches are reverse order, [0] is the latest
-  }
-  return matches[0]!;
+  return -1;
 }
 
-/** Extract the motivating messages around a permission card. Returns an empty object when the transcript does not
- *  contain the call or any usable text (older hubs, folded summaries, other machines). */
+/** Extract the motivating messages from the permission card's own transcript. */
 export function permissionContext(ix: Interaction, items: readonly Item[]): PermissionContext {
-  if (ix.kind !== "permission" || items.length === 0) return {};
-  const call = findCallIndex(ix, items);
-  // A call we cannot pin: fall back to the last assistant explanation before the card's creation time within the
-  // window, so id-less/non-command cards still gain context in the common single-turn case.
-  let rationaleIndex = -1;
-  let requestIndex = -1;
+  // A mirror can carry the current chat's IDs. Prepared operations and settings cards need no local runtime call.
+  if (ix.kind !== "permission" || !ix.machine_id?.trim() || ix.machine_id === "server" || !ix.session_id?.trim() ||
+      ix.mirror_of || ix.can_clarify || ix.owner_proposal || ix.tool_name === "persona_settings") return {};
+  const id = ix.tool_use_id?.trim();
+  const command = commandFromToolInput(ix.tool_input ?? {});
+  const cardAt = Date.parse(ix.created_at ?? "");
+  const call = id || command ? findCallIndex(id, command, cardAt, items) : -1;
+  if (call < 0 && (id || command || !Number.isFinite(cardAt))) return {};
+
+  const out: PermissionContext = {};
   const scanFrom = call >= 0 ? call - 1 : items.length - 1;
   for (let i = scanFrom; i >= Math.max(0, items.length - WINDOW); i--) {
     const item = items[i]!;
-    if (!isVisibleText(item) || !stripPermissionProtocol(item.text)) continue;
-    if (rationaleIndex < 0 && item.role === "assistant") rationaleIndex = i;
-    if (requestIndex < 0 && item.role === "user" && !item.tool_use_id) {
-      requestIndex = i;
+    if (!isVisibleText(item)) continue;
+    const text = stripPermissionProtocol(item.text);
+    if (!text) continue;
+    if (call < 0) {
+      const at = Date.parse(item.ts ?? "");
+      if (!(at < cardAt && at >= cardAt - LEGACY_CONTEXT_MS)) break;
     }
-    if (rationaleIndex >= 0 && requestIndex >= 0) break;
+    if (item.role === "assistant" && !out.rationale) {
+      out.rationale = { id: item.id, text: permissionExcerpt(text) };
+      out.sourceItemId = item.id;
+    } else if (item.role === "user" && !item.tool_use_id) {
+      out.request = { id: item.id, text: permissionExcerpt(text) };
+      out.sourceItemId ??= item.id;
+      break;
+    }
   }
-  // Without a pinned call, only trust a rationale that predates the card; otherwise the last text may belong to a later turn.
-  if (call < 0 && rationaleIndex >= 0) {
-    const cardAt = Date.parse(ix.created_at ?? "") || 0;
-    const at = Date.parse(items[rationaleIndex]!.ts ?? "") || 0;
-    if (cardAt && at > cardAt) rationaleIndex = -1;
-  }
-  const out: PermissionContext = {};
-  if (rationaleIndex >= 0) {
-    const item = items[rationaleIndex]!;
-    // Bounded excerpt, not the whole message: the card is a short background cue, and the jump opens the full one.
-    out.rationale = { id: item.id, text: permissionExcerpt(stripPermissionProtocol(item.text!)) };
-    out.sourceItemId = item.id;
-  }
-  if (requestIndex >= 0) {
-    const item = items[requestIndex]!;
-    out.request = { id: item.id, text: permissionExcerpt(stripPermissionProtocol(item.text!)) };
-    out.sourceItemId ??= item.id;
-  }
-  return out;
+  return call >= 0 || out.request ? out : {};
 }

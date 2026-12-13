@@ -35,9 +35,11 @@ let host: HTMLDivElement;
 let root: Root;
 const openSource = vi.fn<(card: DecisionCard, target?: string) => void>();
 
-function Pager() {
-  const pager = useDecisionPager([{ interaction: approval }]);
-  return <DecisionPager pager={pager} id="test-pager" conversation="agent" items={items} openSource={openSource} />;
+function Pager({ card = approval, conversation = "agent", transcript = items }: {
+  card?: Interaction; conversation?: string; transcript?: Item[];
+}) {
+  const pager = useDecisionPager([{ interaction: card }]);
+  return <DecisionPager pager={pager} id="test-pager" conversation={conversation} items={transcript} openSource={openSource} />;
 }
 
 beforeEach(async () => {
@@ -64,4 +66,36 @@ it("shows the preceding assistant message as context and jumps to it", () => {
   expect(jump.textContent).toContain(t("chat-interactions.permission_context_jump"));
   act(() => jump.click());
   expect(openSource).toHaveBeenCalledWith(expect.objectContaining({ interaction: approval }), "a1");
+});
+
+it.each([
+  { machine_id: "server", session_id: "main" },
+  { machine_id: "server", session_id: "" },
+  { machine_id: "box", session_id: "main", mirror_of: "original" },
+  { machine_id: "box", session_id: "main", can_clarify: true },
+  { machine_id: "box", session_id: "another" },
+])("shows a settings change without borrowing the main conversation's reply (%j)", (source) => {
+  const settings: Interaction = {
+    id: "settings", kind: "permission", created_at: "2026-12-10T03:00:00Z",
+    tool_name: "persona_settings", summary: "Change the display preference.", ...source,
+  };
+  const transcript: Item[] = [
+    { id: "old", seq: 1, role: "assistant", kind: "text", text: "The sample report is ready.", ts: "2026-12-10T02:59:55Z" },
+  ];
+  act(() => root.render(<Pager card={settings} conversation="main" transcript={transcript} />));
+  expect(host.textContent).toContain("Change the display preference.");
+  expect(host.querySelector("[data-permission-context]")).toBeNull();
+  expect(host.querySelector("[data-permission-context-jump]")).toBeNull();
+});
+
+it("does not infer a transcript binding when the pager has no current conversation", () => {
+  act(() => root.render(<Pager conversation="" />));
+  expect(host.querySelector("[data-permission-context]")).toBeNull();
+});
+
+it("keeps card-supplied background when a display copy has no local transcript source", () => {
+  const card = { ...approval, mirror_of: "original", context_text: "The request checks the sample folder." };
+  act(() => root.render(<Pager card={card} />));
+  expect(host.querySelector("[data-permission-context]")?.textContent).toContain(card.context_text);
+  expect(host.querySelector("[data-permission-context-jump]")).toBeNull();
 });

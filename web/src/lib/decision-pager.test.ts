@@ -146,5 +146,16 @@ describe("assistant decisions", () => {
     });
     expect(decisionSource(fallback, items, false)).toBe("a2");
     expect(decisionSource(fallback, items, true)).toBe("a2");
+    expect(decisionSource(fallback, items.slice(0, 2), false)).toBeUndefined();
+    expect(decisionSource(fallback, items.slice(0, 2), true)).toBeUndefined();
+    expect(decisionSource(fallback, [...items.slice(0, 2), { ...items[2]!, withdrawn: true }], true)).toBeUndefined();
+  });
+
+  it("does not send an unanchored task permission to the task's last question", () => {
+    const items: Item[] = [
+      { id: "reply", role: "assistant", kind: "text", text: "The report is ready.", seq: 1 },
+      { id: "ask", role: "assistant", kind: "tool_use", tool_name: "ask_user", seq: 2 },
+    ];
+    expect(decisionSource(question("permission", { kind: "permission" }), items, true)).toBeUndefined();
   });
 });

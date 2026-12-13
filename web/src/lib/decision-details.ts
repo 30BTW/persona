@@ -1,4 +1,5 @@
 import { isCommandPrompt } from "./command-prompt";
+import { isConversationReplyCard } from "./conversation-reply-card";
 import { readPersonaToolCall } from "./persona-tool-call";
 import type { Interaction, Item } from "./types";
 
@@ -9,18 +10,6 @@ export function blockedDecisionSkip(ix: Interaction): "terminal" | "terminal_cha
     return ix.dialog?.options?.some((option) => option.kind === "chat") ? "terminal_chat" : "terminal";
   }
   return undefined;
-}
-
-export function isConversationReplyCard(
-  ix: Pick<Interaction, "kind" | "tool_name" | "tool_use_id" | "folded_as" | "folded_side" | "questions">,
-): boolean {
-  return ix.kind === "question" &&
-    ix.tool_name === "persona_triage" &&
-    !ix.tool_use_id &&
-    !ix.folded_as &&
-    !ix.folded_side &&
-    Boolean(ix.questions?.length) &&
-    (ix.questions?.[0]?.options?.length ?? 0) === 0;
 }
 
 function normalizeProseSnippet(text: string): string {
@@ -37,14 +26,15 @@ function conversationReplyExcerpt(question: string | undefined): string {
 
 function conversationReplySource(ix: Interaction, items: readonly Item[]): string | undefined {
   const excerpt = conversationReplyExcerpt(ix.questions?.[0]?.question);
-  let fallback: string | undefined;
+  if (!excerpt) return undefined;
+  const cardAt = Date.parse(ix.created_at ?? "");
   for (let i = items.length - 1; i >= Math.max(0, items.length - 400); i--) {
     const item = items[i];
-    if (item.kind !== "text" || item.role !== "assistant" || !item.text?.trim()) continue;
-    fallback ??= item.id;
-    if (excerpt && normalizeProseSnippet(item.text).includes(excerpt)) return item.id;
+    if (item.withdrawn || item.kind !== "text" || item.role !== "assistant" || !item.text ||
+        Date.parse(item.ts ?? "") > cardAt) continue;
+    if (normalizeProseSnippet(item.text).includes(excerpt)) return item.id;
   }
-  return fallback;
+  return undefined;
 }
 
 function firstQuestion(input: unknown): unknown {
@@ -58,6 +48,8 @@ export function decisionSource(ix: Interaction, items: readonly Item[], task: bo
   if (!task && ix.kind !== "question") return undefined;
   if (isConversationReplyCard(ix)) return conversationReplySource(ix, items);
   const question = ix.questions?.[0]?.question;
+  const terminalRead = task && ix.kind === "screen" && !isCommandPrompt(ix.dialog);
+  if (!ix.tool_use_id && !question && !terminalRead) return undefined;
   let call = items.length - 1;
   for (; call >= Math.max(0, items.length - 400); call--) {
     const item = items[call];
@@ -67,9 +59,9 @@ export function decisionSource(ix: Interaction, items: readonly Item[], task: bo
       continue;
     }
     const { name, bareName, input } = readPersonaToolCall(item);
-    const asksUser = bareName === "ask_user" || name?.endsWith("__ask_user");
-    if (task ? asksUser || name === "AskUserQuestion" || name === "request_user_input"
-      : question && asksUser && firstQuestion(input) === question) break;
+    const asksUser = bareName === "ask_user" || name?.endsWith("__ask_user") ||
+      (task && (name === "AskUserQuestion" || name === "request_user_input"));
+    if (asksUser && (terminalRead || firstQuestion(input) === question)) break;
   }
   if (call < Math.max(0, items.length - 400)) return undefined;
   for (let i = call - 1; i >= 0; i--) {

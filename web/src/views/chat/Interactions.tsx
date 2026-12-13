@@ -63,7 +63,7 @@ import { isChunkError } from "../PageBoundary";
 import { OverlayBoundary } from "../LazyOverlay";
 import { useChatCardTapGuard, useChatTapGuardView } from "./card-tap-guard";
 import { decisionKey } from "../../lib/decision-pager";
-import { isConversationReplyCard } from "../../lib/decision-details";
+import { isConversationReplyCard } from "../../lib/conversation-reply-card";
 import { ApprovalHostChat } from "./chat-context";
 import { DecisionCardContext, editorVersion, useDecisionEditor } from "./decision-card";
 import { underCard } from "./under-card";

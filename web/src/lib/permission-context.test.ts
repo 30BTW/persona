@@ -89,13 +89,77 @@ describe("permissionContext", () => {
     expect(permissionContext(permission(), [])).toEqual({});
   });
 
-  it("falls back to the last assistant text for an uncorrelated card", () => {
-    const ix = permission({ tool_use_id: "call_missing", created_at: "2026-12-10T03:00:00Z" });
+  it.each([
+    { tool_use_id: "call_missing", tool_input: { command: "echo example" } },
+    { tool_use_id: undefined, tool_input: { command: "echo other" } },
+    { machine_id: "server" },
+    { session_id: "" },
+    { mirror_of: "original" },
+    { tool_use_id: undefined, can_clarify: true },
+    { tool_use_id: undefined, tool_name: "persona_settings" },
+  ])("ignores transcript text for a card without a matching local source (%j)", (fields) => {
     const items: Item[] = [
-      item({ id: "a1", role: "assistant", kind: "text", text: "没有对应调用的理由", ts: "2026-12-10T02:59:00Z" }),
+      item({ id: "u1", role: "user", kind: "text", text: "Check the sample report", ts: "2026-12-10T02:59:50Z" }),
+      item({ id: "a1", role: "assistant", kind: "text", text: "The report is ready.", ts: "2026-12-10T02:59:55Z" }),
+      item({ id: "t1", role: "assistant", kind: "tool_use", tool_use_id: "call_1", tool_input: { command: "echo example" }, ts: "2026-12-10T02:59:59Z" }),
     ];
-    const ctx = permissionContext(ix, items);
-    expect(ctx.rationale?.id).toBe("a1");
+    expect(permissionContext(permission(fields), items)).toEqual({});
+  });
+
+  it("does not match an id-less command to a later invocation of the same command", () => {
+    const ix = permission({ tool_use_id: undefined, tool_input: { command: "echo example" } });
+    const items: Item[] = [
+      item({ id: "a1", role: "assistant", kind: "text", text: "A later explanation", ts: "2026-12-10T03:00:01Z" }),
+      item({ id: "t1", role: "assistant", kind: "tool_use", tool_input: { command: "echo example" }, ts: "2026-12-10T03:00:02Z" }),
+    ];
+    expect(permissionContext(ix, items)).toEqual({});
+  });
+
+  it("does not match an id-less command across a newer request", () => {
+    const ix = permission({ tool_use_id: undefined, tool_input: { command: "echo example" } });
+    const items: Item[] = [
+      item({ id: "a1", role: "assistant", kind: "text", text: "The earlier explanation", ts: "2026-12-10T02:59:30Z" }),
+      item({ id: "t1", role: "assistant", kind: "tool_use", tool_input: { command: "echo example" }, ts: "2026-12-10T02:59:40Z" }),
+      item({ id: "u2", role: "user", kind: "text", text: "Now save the sample", ts: "2026-12-10T02:59:50Z" }),
+    ];
+    expect(permissionContext(ix, items)).toEqual({});
+  });
+
+  it("uses the latest turn's recent text for a legacy card with no call ID or command", () => {
+    const ix = permission({ tool_use_id: undefined, tool_name: "Write" });
+    const items: Item[] = [
+      item({ id: "old", role: "assistant", kind: "text", text: "The old report is ready.", ts: "2026-12-10T02:59:30Z" }),
+      item({ id: "u1", role: "user", kind: "text", text: "Save the sample", ts: "2026-12-10T02:59:50Z" }),
+      item({ id: "a1", role: "assistant", kind: "text", text: "I will save a copy.", ts: "2026-12-10T02:59:55Z" }),
+    ];
+    expect(permissionContext(ix, items)).toEqual({
+      request: { id: "u1", text: "Save the sample" }, rationale: { id: "a1", text: "I will save a copy." }, sourceItemId: "a1",
+    });
+    expect(permissionContext(ix, items.slice(0, 2))).toEqual({
+      request: { id: "u1", text: "Save the sample" }, sourceItemId: "u1",
+    });
+  });
+
+  it.each(["2026-12-10T01:00:00Z", "2026-12-10T03:00:00Z", "2026-12-10T04:00:00Z", undefined])(
+    "ignores stale, simultaneous, future, or undated text for a legacy card (%s)", (ts) => {
+      const ix = permission({ tool_use_id: undefined, tool_name: "Write" });
+      const items: Item[] = [
+        item({ id: "u1", role: "user", kind: "text", text: "Save the sample", ts }),
+        item({ id: "a1", role: "assistant", kind: "text", text: "I will save a copy.", ts }),
+      ];
+      expect(permissionContext(ix, items)).toEqual({});
+    },
+  );
+
+  it("does not pair an anchored call with a reply from before its own request", () => {
+    const items: Item[] = [
+      item({ id: "old", role: "assistant", kind: "text", text: "The old report is ready." }),
+      item({ id: "u1", role: "user", kind: "text", text: "Save the sample" }),
+      item({ id: "t1", role: "assistant", kind: "tool_use", tool_use_id: "call_1" }),
+    ];
+    expect(permissionContext(permission(), items)).toEqual({
+      request: { id: "u1", text: "Save the sample" }, sourceItemId: "u1",
+    });
   });
 
   it("bounds long messages to an excerpt instead of carrying the whole text", () => {
