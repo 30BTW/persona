@@ -24,14 +24,16 @@ describe("a restore from Shelved (#25810 D4)", () => {
     getState().todos = [];
   });
 
-  it("is told to a hub that keeps restores, once, and kept here either way", async () => {
+  it("notifies a supporting hub once per distinct restore and keeps the latest time locally", async () => {
     getState().features = ["todo_view"];
     getState().todos = [todo("old")];
-    restoreTodo("old");
-    restoreTodo("old", Date.now() - 1); // an older moment: no second call for the same to-do is needed
+    const first = Date.parse(at);
+    restoreTodo("old", first);
+    restoreTodo("old", first); // Replaying the same restore must not notify the hub twice.
+    restoreTodo("old", first + 1);
     await vi.waitFor(() => expect(puts).toHaveLength(2));
     expect(puts.every((url) => url.endsWith("/todos/old/restored"))).toBe(true);
-    expect(JSON.parse(localStorage.getItem("persona.todos.restored")!)).toHaveProperty("old");
+    expect(JSON.parse(localStorage.getItem("persona.todos.restored")!)).toHaveProperty("old", first + 1);
   });
 
   it("stays this browser's on a hub without restores", async () => {
