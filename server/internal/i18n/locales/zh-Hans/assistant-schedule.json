@@ -80,6 +80,8 @@
   "watch_control_round": "请刷新待办后再操作监视。",
   "watch_control_inactive": "这条监视已到期或已停止。",
   "watch_control_unavailable": "暂时无法读取监视记录，请稍后重试。",
+  "watch_control_approval_required": "当前策略下，这条监视命令需要批准后才能执行。",
+  "watch_control_forbidden": "当前策略不允许执行这条监视命令。",
   "watch_review_reviewer": "监视请求 · 方向「{direction}」\n任务：{task}\n电脑：{computer}\n命令：{command}\n在等：{waiting}\n这是只读查询，先由内部审核方核对。允许后，这台电脑上的这条命令可用于本次及以后的监视。命令输出只是证据，不代表任务完成。",
   "watch_review_owner": "监视请求 · 方向「{direction}」\n任务：{task}\n电脑：{computer}\n命令：{command}\n在等：{waiting}\n这不是已知的只读查询，只有你能允许；内部审核方会先核对。允许后，这台电脑上的这条命令可用于本次及以后的监视。命令输出只是证据，不代表任务完成。",
   "watch_review_direct": "监视请求 · 方向「{direction}」\n任务：{task}\n电脑：{computer}\n命令：{command}\n在等：{waiting}\n只有你能允许。允许后，这台电脑上的这条命令可用于本次及以后的监视。命令输出只是证据，不代表任务完成。",

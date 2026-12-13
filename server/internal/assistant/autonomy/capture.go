@@ -121,6 +121,79 @@ func ExecuteParkWatch(ctx context.Context, engine *Engine, st SettingStore, call
 	return true
 }
 
+// ParseParkWatchRequester recovers the server-attested requester (machine, session) of a parked
+// watch from AgentWait or Evidence.RecordedBy. Returns ok=false when no requester is recorded.
+func ParseParkWatchRequester(agentWaitMachine, agentWaitSession, recordedBy string, agentMachine func(session string) string) (machine, session string, ok bool) {
+	if s := strings.TrimSpace(agentWaitSession); s != "" {
+		m := strings.TrimSpace(agentWaitMachine)
+		if m == "" && agentMachine != nil {
+			m = strings.TrimSpace(agentMachine(s))
+		}
+		return m, s, true
+	}
+	rb := strings.TrimSpace(recordedBy)
+	if rb == "" {
+		return "", "", false
+	}
+	if s, isAgent := strings.CutPrefix(rb, "agent:"); isAgent {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return "", "", false
+		}
+		m := ""
+		if agentMachine != nil {
+			m = strings.TrimSpace(agentMachine(s))
+		}
+		return m, s, true
+	}
+	return "", rb, true
+}
+
+// AuthorizeParkWatchExecution evaluates whether a parked watch command may execute now without
+// writing a new audit entry. Callers must reclassify risk immediately before calling this.
+// Low-risk commands execute directly; high-risk commands require the opt-in auto-approve setting,
+// an exact durable approval, or a live autonomous caller evaluation. Forbidden or unknown risks
+// are always denied.
+func AuthorizeParkWatchExecution(
+	ctx context.Context,
+	risk, machine, command string,
+	settingAllowed bool,
+	approvedFn func(context.Context, string, string) (bool, error),
+	autonomousCaller func() (TrustDecision, bool),
+) (allowed bool, reason string, err error) {
+	switch strings.ToLower(strings.TrimSpace(risk)) {
+	case "low":
+		return true, "low_risk", nil
+	case "high":
+	case "forbidden":
+		return false, "forbidden_park_watch_command", nil
+	default:
+		return false, "unknown_park_watch_risk", nil
+	}
+	if settingAllowed {
+		return true, "park_watch_auto_approve", nil
+	}
+	if approvedFn == nil {
+		return false, "approval_store_unavailable", nil
+	}
+	approved, err := approvedFn(ctx, machine, command)
+	if err != nil {
+		return false, "approval_store_error", err
+	}
+	if approved {
+		return true, "exact_approval", nil
+	}
+	if autonomousCaller == nil {
+		return false, "approval_required", nil
+	}
+	caller, ok := autonomousCaller()
+	if !ok {
+		return false, "missing_watch_requester", nil
+	}
+	gate := EvaluateParkWatch(caller, risk, machine, command)
+	return gate.Allowed(), gate.Reason(), nil
+}
+
 // ExecuteRoutineCheck evaluates a schedule_routine run_if command card and records its audit entry when allowed.
 func ExecuteRoutineCheck(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, riskFn func(string) string) (proto.Resolution, bool) {
 	if ix.ToolName != "schedule_routine" {

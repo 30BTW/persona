@@ -80,6 +80,8 @@
   "watch_control_round": "Refresh this task before controlling its watch.",
   "watch_control_inactive": "This watch has expired or stopped.",
   "watch_control_unavailable": "Watch storage is unavailable. Try again later.",
+  "watch_control_approval_required": "This watch command requires approval under the current policy.",
+  "watch_control_forbidden": "This watch command is not allowed by the current policy.",
   "watch_review_reviewer": "Watch request · direction “{direction}”\nTask: {task}\nComputer: {computer}\nCommand: {command}\nWaiting for: {waiting}\nThis is a read-only query, so an internal reviewer checks it first. Allowing it lets this exact command run on this computer for this and later watches. Its output is only evidence, not proof the task is done.",
   "watch_review_owner": "Watch request · direction “{direction}”\nTask: {task}\nComputer: {computer}\nCommand: {command}\nWaiting for: {waiting}\nThis is not a recognized read-only query, so only you can allow it; an internal reviewer checks it first. Allowing it lets this exact command run on this computer for this and later watches. Its output is only evidence, not proof the task is done.",
   "watch_review_direct": "Watch request · direction “{direction}”\nTask: {task}\nComputer: {computer}\nCommand: {command}\nWaiting for: {waiting}\nOnly you can allow it. Allowing it lets this exact command run on this computer for this and later watches. Its output is only evidence, not proof the task is done.",

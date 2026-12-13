@@ -2,14 +2,18 @@ package routinecheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -165,4 +169,147 @@ func FailureAlertDetail(o db.ParkWatchObservation, threshold int, limit int) str
 	return textfmt.Clip(fmt.Sprintf(
 		"Watch command failed %d consecutive times and cannot satisfy the wait; the command may be broken. Last diagnostic: %s",
 		o.Failures, o.FailureMessage()), limit)
+}
+
+// DecodeStoredWatch unmarshals and validates a persisted park watch condition and prior observation.
+func DecodeStoredWatch(condRaw, obsRaw json.RawMessage) (db.ParkWatchCondition, db.ParkWatchObservation, error) {
+	var w db.ParkWatchCondition
+	var prev db.ParkWatchObservation
+	if err := json.Unmarshal(condRaw, &w); err != nil {
+		return w, prev, fmt.Errorf("%w: stored condition: %v", errInvalidWatchResult, err)
+	}
+	if err := json.Unmarshal(obsRaw, &prev); err != nil {
+		return w, prev, fmt.Errorf("%w: stored observation: %v", errInvalidWatchResult, err)
+	}
+	if err := ValidateStoredWatch(&w); err != nil {
+		return w, prev, fmt.Errorf("%w: %v", errInvalidWatchResult, err)
+	}
+	return w, prev, nil
+}
+
+// PendingWatchError formats the admission error when a watch command waits on an approval card.
+func PendingWatchError(id string, agent bool) error {
+	if agent {
+		return fmt.Errorf("watch pending approval %s by your supervisor; not parked; retry after approval", id)
+	}
+	return fmt.Errorf("watch pending approval %s; not parked; retry after approval, or withdraw it with ask_user_withdraw (interaction_id %s) if it is no longer needed", id, id)
+}
+
+// SameWatchRound compares two parking round timestamps at PostgreSQL microsecond resolution.
+func SameWatchRound(a, b time.Time) bool {
+	return !a.IsZero() && a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
+}
+
+// ParseWatchControlRequest checks owner access and decodes the park_at round for watch control routes.
+func ParseWatchControlRequest(w http.ResponseWriter, r *http.Request, lang i18n.Lang, isFull bool) (time.Time, bool) {
+	if !isFull {
+		apierr.Write(w, http.StatusForbidden, errors.New(i18n.T(lang, "assistant-schedule.watch_control_owner")))
+		return time.Time{}, false
+	}
+	var input struct {
+		ParkAt time.Time `json:"park_at"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil || input.ParkAt.IsZero() {
+		apierr.Write(w, http.StatusBadRequest, errors.New(i18n.T(lang, "assistant-schedule.watch_control_round")))
+		return time.Time{}, false
+	}
+	return input.ParkAt, true
+}
+
+// WriteWatchControlError writes a localized watch-control HTTP error response.
+func WriteWatchControlError(w http.ResponseWriter, status int, lang i18n.Lang, key string) {
+	apierr.Write(w, status, errors.New(i18n.T(lang, key)))
+}
+
+// WatchControlHost supplies the service callbacks for POST /api/v1/todos/{id}/watch/{check,stop}.
+type WatchControlHost interface {
+	Lang(context.Context) i18n.Lang
+	IsFull(*http.Request) bool
+	LoadTodos(context.Context) error
+	LockWrite() func()
+	LookupWatch(id string, parkAt time.Time) (todoID string, watch *db.ParkWatchCondition, until time.Time, ok bool)
+	HasStore() bool
+	AuthorizeCheck(ctx context.Context, id string, parkAt time.Time, watch *db.ParkWatchCondition) (allowed bool, risk, reason string, err error)
+	PutWatch(ctx context.Context, row db.ParkWatchRow) error
+	StopLedger(ctx context.Context, id string, parkAt time.Time) error
+	ControlWatch(ctx context.Context, id string, parkAt time.Time, stop bool, now time.Time) (bool, error)
+	StartSweep(ctx context.Context, now time.Time)
+	Logf(string, ...any)
+}
+
+// ServeWatchControl handles POST /api/v1/todos/{id}/watch/{check,stop}.
+func ServeWatchControl(w http.ResponseWriter, r *http.Request, action string, h WatchControlHost) {
+	lang := h.Lang(r.Context())
+	parkAt, ok := ParseWatchControlRequest(w, r, lang, h.IsFull(r))
+	if !ok {
+		return
+	}
+	if err := h.LoadTodos(r.Context()); err != nil {
+		apierr.Write(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	stopped := action == "stop"
+	if stopped {
+		defer h.LockWrite()()
+	}
+	todoID, watch, until, found := h.LookupWatch(r.PathValue("id"), parkAt)
+	if !found || watch == nil {
+		WriteWatchControlError(w, http.StatusConflict, lang, "assistant-schedule.watch_control_inactive")
+		return
+	}
+	if !h.HasStore() {
+		WriteWatchControlError(w, http.StatusServiceUnavailable, lang, "assistant-schedule.watch_control_unavailable")
+		return
+	}
+	now := time.Now().UTC()
+	if !stopped {
+		if !now.Before(until) {
+			WriteWatchControlError(w, http.StatusConflict, lang, "assistant-schedule.watch_control_inactive")
+			return
+		}
+		allowed, risk, reason, authErr := h.AuthorizeCheck(r.Context(), todoID, parkAt, watch)
+		if authErr != nil {
+			h.Logf("task %s: manual watch check authorization failed (%s): %v", todoID, reason, authErr)
+			apierr.Write(w, http.StatusInternalServerError, authErr)
+			return
+		}
+		if !allowed {
+			h.Logf("task %s: manual watch check refused (%s): computer %s, command %q", todoID, reason, watch.Machine, textfmt.Clip(watch.Command, 500))
+			key := "assistant-schedule.watch_control_approval_required"
+			if risk == "forbidden" {
+				key = "assistant-schedule.watch_control_forbidden"
+			}
+			WriteWatchControlError(w, http.StatusForbidden, lang, key)
+			return
+		}
+	}
+	condition, _ := json.Marshal(watch)
+	if err := h.PutWatch(r.Context(), db.ParkWatchRow{TodoID: todoID, ParkAt: parkAt, Machine: watch.Machine, Command: watch.Command, Condition: condition, Until: until, NextAt: now}); err != nil {
+		apierr.Write(w, http.StatusInternalServerError, err)
+		return
+	}
+	if stopped {
+		if err := h.StopLedger(r.Context(), todoID, parkAt); err != nil {
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		// The ledger revokes the watch first. A failed job-row update is repaired
+		// when the scheduler sees WatchStopped; it must never revive the watch.
+		if _, err := h.ControlWatch(r.Context(), todoID, parkAt, true, now); err != nil {
+			h.Logf("task %s: stop watch job: %v", todoID, err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	changed, err := h.ControlWatch(r.Context(), todoID, parkAt, false, now)
+	if err != nil {
+		apierr.Write(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !changed {
+		WriteWatchControlError(w, http.StatusConflict, lang, "assistant-schedule.watch_control_inactive")
+		return
+	}
+	h.StartSweep(context.WithoutCancel(r.Context()), now)
+	w.WriteHeader(http.StatusAccepted)
 }

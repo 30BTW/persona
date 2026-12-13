@@ -80,6 +80,8 @@
   "watch_control_round": "タスクを更新してから監視を操作してください。",
   "watch_control_inactive": "この監視は期限切れ、または停止済みです。",
   "watch_control_unavailable": "監視の記録を読み込めません。後でもう一度お試しください。",
+  "watch_control_approval_required": "現在のポリシーでは、この監視コマンドを実行するには承認が必要です。",
+  "watch_control_forbidden": "現在のポリシーでは、この監視コマンドは許可されていません。",
   "watch_review_reviewer": "監視リクエスト · 方向「{direction}」\nタスク：{task}\nコンピューター：{computer}\nコマンド：{command}\n待っていること：{waiting}\n読み取り専用の照会のため、まず内部レビュアーが確認します。許可すると、このコンピューターでこのコマンドを今回と今後の監視に使えます。出力は証拠にすぎず、タスクの完了を意味しません。",
   "watch_review_owner": "監視リクエスト · 方向「{direction}」\nタスク：{task}\nコンピューター：{computer}\nコマンド：{command}\n待っていること：{waiting}\n既知の読み取り専用の照会ではないため、許可できるのはあなただけです。まず内部レビュアーが確認します。許可すると、このコンピューターでこのコマンドを今回と今後の監視に使えます。出力は証拠にすぎず、タスクの完了を意味しません。",
   "watch_review_direct": "監視リクエスト · 方向「{direction}」\nタスク：{task}\nコンピューター：{computer}\nコマンド：{command}\n待っていること：{waiting}\n許可できるのはあなただけです。許可すると、このコンピューターでこのコマンドを今回と今後の監視に使えます。出力は証拠にすぎず、タスクの完了を意味しません。",

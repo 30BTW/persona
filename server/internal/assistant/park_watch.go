@@ -137,7 +137,7 @@ func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *par
 			// its asker may withdraw.
 			return fmt.Errorf("watch pending approval %s, asked for the same command on this computer elsewhere; not parked; retry after it is approved", pending)
 		}
-		return parkWatchPendingError(pending, ask.Agent)
+		return routinecheck.PendingWatchError(pending, ask.Agent)
 	}
 	input := parkWatchPermission{Machine: w.Machine, Command: w.Command}
 	id := "ix_" + randomHex(6)
@@ -165,7 +165,7 @@ func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *par
 		return fmt.Errorf("watch approval could not be published; not parked: %w", err)
 	}
 	s.logf("watch approval %s: asked by %s on computer %s, reviewer %q, scope %s", id, short(ask.Session), ix.MachineID, reviewer, input.Scope)
-	return parkWatchPendingError(id, ask.Agent)
+	return routinecheck.PendingWatchError(id, ask.Agent)
 }
 
 // runParkWatchCheck executes once through the same capability and node path as polling. It never runs on the hub.
@@ -212,13 +212,41 @@ func (s *Service) approveParkWatchOrRecheck(ctx context.Context, ask parkWatchAs
 	return nil
 }
 
-// parkWatchPendingError says the watch waits on card id. A supervising conversation may withdraw its own card; an
-// Agent's card is its supervisor's to decline, as the Agent has no withdraw tool.
-func parkWatchPendingError(id string, agent bool) error {
-	if agent {
-		return fmt.Errorf("watch pending approval %s by your supervisor; not parked; retry after approval", id)
+// authorizeParkWatchExecution re-evaluates live watch execution policy (low risk, opt-in setting,
+// exact grant, or live read-only autonomous gate check) without writing duplicate audit entries.
+func (s *Service) authorizeParkWatchExecution(ctx context.Context, st parkWatchStore, t Todo, p *TaskReview, w *parkWatch) (bool, string, error) {
+	settingAllowed := w.Risk != "low" && s.parkWatchAllowedBySetting(ctx, w)
+	allowed, reason, err := autonomy.AuthorizeParkWatchExecution(ctx, w.Risk, w.Machine, w.Command, settingAllowed, st.ParkWatchApproved, func() (autonomy.TrustDecision, bool) {
+		waitM, waitS, recordedBy := "", "", ""
+		if p != nil && p.AgentWait != nil {
+			waitM, waitS = p.AgentWait.Machine, p.AgentWait.Session
+		}
+		if p != nil && p.Evidence != nil {
+			recordedBy = p.Evidence.RecordedBy
+		}
+		m, sid, ok := autonomy.ParseParkWatchRequester(waitM, waitS, recordedBy, func(session string) string {
+			fallback := ""
+			for _, a := range t.Agents {
+				if a.SessionID == session && a.MachineID != "" {
+					if a.active() {
+						return a.MachineID
+					}
+					if fallback == "" {
+						fallback = a.MachineID
+					}
+				}
+			}
+			return fallback
+		})
+		if !ok {
+			return autonomy.TrustDecision{}, false
+		}
+		return s.autonomousCaller(ctx, firstNonEmpty(m, s.conversationMachine(ctx, sid, "")), sid), true
+	})
+	if allowed && settingAllowed {
+		s.logf("task %s: watch execution automatically allowed by %s: computer %s, command %q", t.ID, parkWatchAutoApproveKey, w.Machine, clip(w.Command, 500))
 	}
-	return fmt.Errorf("watch pending approval %s; not parked; retry after approval, or withdraw it with ask_user_withdraw (interaction_id %s) if it is no longer needed", id, id)
+	return allowed, reason, err
 }
 
 // sweepParkWatches reconstructs jobs from the review ledger and claims due jobs from durable storage.
@@ -255,21 +283,12 @@ func (s *Service) sweepParkWatches(ctx context.Context, now time.Time) {
 func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.ParkWatchRow, now time.Time) {
 	t, ok := s.todoNow(row.TodoID)
 	p := t.Supervision.parking()
-	if !ok || t.DoneAt != nil || p == nil || p.WatchStopped || !sameWatchRound(p.At, row.ParkAt) || !now.Before(p.Until) {
+	if !ok || t.DoneAt != nil || p == nil || p.WatchStopped || !routinecheck.SameWatchRound(p.At, row.ParkAt) || !now.Before(p.Until) {
 		row.Stopped = true
 		_, _ = st.FinishParkWatch(ctx, row)
 		return
 	}
-	var w parkWatch
-	var prev parkWatchObservation
-	var configErr error
-	if err := json.Unmarshal(row.Condition, &w); err != nil {
-		configErr = fmt.Errorf("%w: stored condition: %v", errInvalidWatchResult, err)
-	} else if err := json.Unmarshal(row.Observation, &prev); err != nil {
-		configErr = fmt.Errorf("%w: stored observation: %v", errInvalidWatchResult, err)
-	} else if err := routinecheck.ValidateStoredWatch(&w); err != nil {
-		configErr = fmt.Errorf("%w: %v", errInvalidWatchResult, err)
-	}
+	w, prev, configErr := routinecheck.DecodeStoredWatch(row.Condition, row.Observation)
 	if configErr == nil {
 		s.parkWatchApprovedRisk(&w)
 		if w.Risk == "forbidden" {
@@ -281,15 +300,16 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 		return
 	}
 	if configErr == nil {
-		settingAllowed := w.Risk != "low" && s.parkWatchAllowedBySetting(ctx, &w)
-		if settingAllowed {
-			s.logf("task %s: watch execution automatically allowed by %s: computer %s, command %q", row.TodoID, parkWatchAutoApproveKey, w.Machine, clip(w.Command, 500))
+		allowed, reason, authErr := s.authorizeParkWatchExecution(ctx, st, t, p, &w)
+		if authErr != nil {
+			s.logf("task %s: watch execution skipped (%s): %v", row.TodoID, reason, authErr)
+			return
 		}
-		if w.Risk != "low" && !settingAllowed {
-			approved, err := st.ParkWatchApproved(ctx, w.Machine, w.Command)
-			if err != nil || !approved {
-				return
-			}
+		if !allowed {
+			s.logf("task %s: watch execution skipped (%s): computer %s, command %q", row.TodoID, reason, w.Machine, clip(w.Command, 500))
+			row.NextAt = time.Now().UTC().Add(time.Duration(max(60, w.Interval)) * time.Second)
+			_, _ = st.FinishParkWatch(ctx, row)
+			return
 		}
 	}
 	var result proto.RoutineCheckResult
@@ -318,7 +338,7 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 		_, _, publishErr := s.updateSupervision(ctx, row.TodoID, func(v *Supervision) bool {
 			p := v.parking()
 			current, exists := s.todoNow(row.TodoID)
-			if !exists || current.DoneAt != nil || p == nil || p.WatchStopped || !sameWatchRound(p.At, row.ParkAt) {
+			if !exists || current.DoneAt != nil || p == nil || p.WatchStopped || !routinecheck.SameWatchRound(p.At, row.ParkAt) {
 				return false
 			}
 			p.WatchObservation = &next
@@ -346,7 +366,7 @@ func (s *Service) checkParkWatch(ctx context.Context, st parkWatchStore, row db.
 	_, _, publishErr := s.updateSupervision(ctx, row.TodoID, func(v *Supervision) bool {
 		p := v.parking()
 		current, exists := s.todoNow(row.TodoID)
-		if !exists || current.DoneAt != nil || p == nil || p.WatchStopped || !sameWatchRound(p.At, row.ParkAt) {
+		if !exists || current.DoneAt != nil || p == nil || p.WatchStopped || !routinecheck.SameWatchRound(p.At, row.ParkAt) {
 			return false
 		}
 		p.WatchObservation = &next
@@ -367,7 +387,7 @@ func (s *Service) wakeParkWatch(ctx context.Context, row db.ParkWatchRow, o park
 	v, changed, err := s.updateSupervision(ctx, row.TodoID, func(v *Supervision) bool {
 		p := v.parking()
 		current, exists := s.todoNow(row.TodoID)
-		if !exists || current.DoneAt != nil || p == nil || p.WatchStopped || !sameWatchRound(p.At, row.ParkAt) {
+		if !exists || current.DoneAt != nil || p == nil || p.WatchStopped || !routinecheck.SameWatchRound(p.At, row.ParkAt) {
 			return false
 		}
 		p.WatchObservation = &o
@@ -449,11 +469,6 @@ func (s *Service) parkAgentWatch(ctx context.Context, t Todo, machine, session s
 		return "", errors.New("task changed or consecutive parking limit reached")
 	}
 	return parkedAnswer(t.ID, p, s.location(ctx)), nil
-}
-
-// PostgreSQL timestamps keep microseconds; reviews are JSON and can retain nanoseconds.
-func sameWatchRound(a, b time.Time) bool {
-	return !a.IsZero() && a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
 }
 
 type parkWatchPermission = assistantwire.WatchPermission
