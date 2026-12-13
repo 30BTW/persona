@@ -172,13 +172,12 @@ type hubExtension struct {
 	// proxyTransport is proxy's: closeIdle closes its idle connections.
 	proxyTransport *http.Transport
 
-	pending   bool // made before the plugins start (newExtensions): startExtensions runs it
-	builtinUI func(context.Context, extension.UIParams) *extension.View
-	proc      *host.Proc   // nil while it does not run (disabled, needs setup, incompatible, nothing to run)
-	conns     []*proc.Conn // its connectors
-	links     []*proc.Link // theirs, to proc
-	status    string       // when proc is nil
-	err       string
+	pending bool         // made before the plugins start (newExtensions): startExtensions runs it
+	proc    *host.Proc   // nil while it does not run (disabled, needs setup, incompatible, nothing to run)
+	conns   []*proc.Conn // its connectors
+	links   []*proc.Link // theirs, to proc
+	status  string       // when proc is nil
+	err     string
 
 	// standIn: its program is the built-in voice standing in for an outdated official voice package (voice_standin.go),
 	// decided when the program was started; it runs outside any sandbox and is restarted as the built-in is. Atomic:
@@ -654,7 +653,6 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 			reg.AllowBuiltinHandoff(imessageExtensionID)
 		}
 	}
-	h.addCacheMonitor(reg)
 	h.addVoiceExtension(ctx, reg, store) // `personad voice`, taking hub.json's entry of it over (voice_extension.go)
 	h.addVolcExtension(ctx, reg, store)  // `personad volc`, off until the owner turns it on (volc_extension.go)
 	// The rows of a module an installed extension may supply wait unread while nothing may serve them: a built-in's
@@ -774,6 +772,9 @@ func (ps *extensions) changed(c extension.Change) {
 		rollbackFrom = c.Old
 	}
 	p, hp := ps.applyRuntime(ctx, c.ID, rollbackFrom)
+	if ps.h != nil && (hasUIPlaces(c.Old) || hasUIPlaces(p)) {
+		ps.h.broadcast(assistantwire.ChangedEvent{Type: assistantwire.AssistantPagesChanged})
+	}
 	ps.notifyAssistantGateChange(ctx, c, p, hp)
 	ps.notifyModelChannelsLifecycle(ctx, c, p, hp)
 	if vid := ps.voiceUpstreamsID(); vid != "" && c.ID != vid {
@@ -1057,7 +1058,6 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		l := ps.h.contextLang(ctx)
 		hp.status, hp.err = extensionNeedsSetup, i18n.T(l, "hub-extensions.missing", i18n.Args{"fields": strings.Join(missing, i18n.T(l, "hub-extensions.list_separator"))})
 	case p.Manifest.Runtime == nil:
-		hp.builtinUI = ps.cacheMonitorUI(p)
 		hp.status = host.StateRunning // nothing to run: its declarations are in effect
 	default:
 		spec, err := ps.spec(ctx, p, hp)
@@ -1437,6 +1437,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			return extension.InitializeParams{}, extension.ErrSettingsMoved
 		}
 		info := extension.ExtensionInfo{ID: id, Version: p.Record.Version}
+		if p.PendingBuiltin != nil {
+			info.Version = p.PendingBuiltin.Version
+		}
 		if p.Record.Remote == nil { // paths on the manager's machine, for the program it runs
 			info.Dir, info.DataDir = p.Dir, ps.reg.DataDir(id)
 		}

@@ -94,7 +94,8 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 		})
 	})
 	s.moduleChanges.BindAliases(s.projectModuleAliases, func(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
-		return s.weeklyReviews().Switch(ctx, change, actor)
+		host, _ := s.ext.(*extmgr.Manager)
+		return host.SwitchModuleAlias(ctx, change, actor)
 	})
 }
 

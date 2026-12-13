@@ -5,9 +5,9 @@
   "by_engine": "Token usage by engine",
   "cache_read": "Cache read",
   "cache_write": "Cache write",
+  "choose_machine": "Choose the local computer in Cache monitor settings.",
   "cold_definition": "A cold wake follows an earlier step in the same session and reads zero cached tokens with at least 50,000 uncached input tokens.",
   "cold_wakes": "Cold wakes",
-  "description": "See prompt cache hits and cold wakes on the computer running the Persona server.",
   "details": "Step intervals and cold wakes",
   "empty": "No metered steps in this window.",
   "engine": "Engine",
@@ -22,9 +22,11 @@
   "other_models": "Other models",
   "overview": "Prompt cache · 24h",
   "progress": "{hit} · Steps: {steps}",
+  "review_access": "Review the usage permission in Cache monitor settings.",
   "step_count": "Steps",
   "steps": "Steps: {count}",
   "summary": "Steps: {steps} · Cold wakes: {cold}",
   "target": "90% cache hit target",
+  "truncated": "Only the most recent steps are shown.",
   "unavailable": "Local cache usage is unavailable."
 }

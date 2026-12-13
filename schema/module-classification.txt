@@ -54,6 +54,7 @@ module second-opinion
 module web-publishing
 
 # Module roots and independently packaged standard extensions.
+go server/extensions/cache-monitor cache-monitor
 go server/extensions/weekly-review weekly-review
 go server/internal/modules/*/... *
 go server/internal/modules/all core

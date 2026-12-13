@@ -180,7 +180,7 @@ func TestCapabilityCatalogProjectHosts(t *testing.T) {
 			Availability: integrationAvailable(), Provider: assistantwire.IntegrationModuleProvider{Module: module}}
 	}
 	input := NewInput(Read([]assistantwire.IntegrationExtensionRead{
-		ext("imessage", "imessage"), ext("iphone", "phone-extra"), ext("custom-voice", "voice"), ext("volc", "volc"), ext("cache-monitor", "cache-monitor"),
+		ext("imessage", "imessage"), ext("iphone", "phone-extra"), ext("custom-voice", "voice"), ext("volc", "volc"),
 	}, nil), Read([]channel.View{{ID: "voice", Source: channel.SourcePlugin, Plugin: "custom-voice", State: channel.StateConnected}}, nil),
 		Read([]assistantwire.IntegrationConnectorRead{
 			{ID: "imessage", OwnerExtension: "imessage", Availability: integrationAvailable()},
@@ -200,7 +200,7 @@ func TestCapabilityCatalogProjectHosts(t *testing.T) {
 	}{
 		{"lark", "service", "feishu-bot"}, {"imessage", "extension", "imessage"}, {"mail", "service", "mail"},
 		{"github", "connector", "github"}, {"phone-extra", "extension", "iphone"}, {"voice", "extension", "custom-voice"},
-		{"volc", "extension", "volc"}, {"cache-monitor", "extension", "cache-monitor"}, {"recording", builtinModuleKind, "recording"},
+		{"volc", "extension", "volc"}, {"recording", builtinModuleKind, "recording"},
 	}
 	var modules []ModuleState
 	for _, host := range hosts {
@@ -345,14 +345,14 @@ func TestCapabilityCatalogDormantAndUncompiled(t *testing.T) {
 	mods := []ModuleState{
 		NewModuleState(manifestFor(t, "mail"), true, false, true, false),
 		NewModuleState(manifestFor(t, "github"), false, false, true, false),
-		NewModuleState(manifestFor(t, "cache-monitor"), false, false, true, false),
+		NewModuleState(manifestFor(t, "imessage"), false, false, true, false),
 	}
-	c := NewCapabilities("assistant", input, mods, []string{"cache-monitor", "github"}, i18n.En)
+	c := NewCapabilities("assistant", input, mods, []string{"imessage", "github"}, i18n.En)
 	for _, target := range []struct {
 		kind    assistantwire.IntegrationKind
 		id      assistantwire.IntegrationResourceID
 		restart bool
-	}{{"service", "mail", true}, {"extension", "cache-monitor", false}, {"connector", "github", false}} {
+	}{{"service", "mail", true}, {"extension", "imessage", false}, {"connector", "github", false}} {
 		detail := capabilityDetail(t, c, target.kind, target.id)
 		if m := detail.Item.ModuleLifecycle; m == nil || m.Enabled != target.restart || m.Loaded || m.RestartRequired != target.restart ||
 			detail.Item.Availability.State != assistantwire.CapabilityStateModuleOff || len(detail.Sections) != 0 {

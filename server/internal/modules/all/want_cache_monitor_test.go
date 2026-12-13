@@ -2,4 +2,4 @@
 
 package all
 
-func init() { wantModules = append(wantModules, "cache-monitor") }
+func init() { wantStandards = append(wantStandards, "cache-monitor") }

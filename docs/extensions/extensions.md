@@ -1036,6 +1036,8 @@ Code: `extmgr/extension_transcription.go`, `assistant/exttranscribe/extension_tr
 
 ### Local model usage
 
+Cache monitor is an opt-in standard built-in for people checking prompt cache efficiency. Its `cache` page and `summary` overview card use the same snapshot. Upgrading keeps the effective module and extension choice, hidden contributions and saved computer selection. It never selects a computer for you. If the previous installation did not grant the new permission, review the permission change before selecting a computer. Disabling the installation removes both views and stops the process.
+
 For diagnostics extensions, `machines.usage_snapshot` reads model request counts and timing on the computer running the manager. Ask for `machines.usage.read` in `permissions.hub` and declare a top-level `usage_machine` setting of type `string`, format `machine`, **without a default**. The owner must save that computer's ID. No selection means no access. Names, aliases, remote computers, `machines.read` and legacy `hub_api` do not qualify.
 
 Call only from the installed program's current process, with the named grant in `initialize`. Older managers reject the unknown scope. In Go use `hub.MachineUsageSnapshot(ctx, wire.MachineUsageParams{MachineID: wire.UsageMachineID(selected)})`; in TypeScript use `await hub.machineUsageSnapshot({ machine_id: usageMachineID(selected) })`. The ID is the only input. The host checks the selection and live grant again before returning. A missing grant or a different computer returns `permission_denied` without disclosing which computers exist. Invalid input returns `invalid_params`; a failed or busy source returns `usage_unavailable`, not an empty measurement.

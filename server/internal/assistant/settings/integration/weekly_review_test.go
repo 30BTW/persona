@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
@@ -24,9 +25,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
-	if _, ok := builtinext.LookupProgram(reviews.WeeklyID); !ok || os.Getenv(dbtest.Env) == "" {
-		test.Skip("requires the weekly review program and a test database")
+func startBuiltinSettings(test *testing.T, initial db.ModuleSwitch, aliases []string) (*assistant.Service, *batchTestHub, *db.DB, func()) {
+	test.Helper()
+	if os.Getenv(dbtest.Env) == "" {
+		test.Skip("requires a test database")
 	}
 	ctx := test.Context()
 	store, err := db.Open(ctx, os.Getenv(dbtest.Env), db.ManagerSet)
@@ -42,12 +44,12 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 		test.Fatalf("writer lease: %v", err)
 	}
 	store.SetWriterLease(lease)
-	if err := store.PutSetting(ctx, db.ModulesSettingKey, db.ModuleSwitch{Disabled: []string{reviews.WeeklyID}}); err != nil {
+	if err := store.PutSetting(ctx, db.ModulesSettingKey, initial); err != nil {
 		test.Fatal(err)
 	}
 	hub := newBatchTestHub("en", false, assistant.Device{ID: "server", Online: true})
 	service := newBatchService(test, hub, store)
-	dir, err := os.MkdirTemp("", "review-")
+	dir, err := os.MkdirTemp("", "settings-")
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -58,8 +60,8 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 	host := extmgr.New(extmgr.Options{
 		Dir: dir, Store: store, Config: &extmgr.Config{Listen: ":18660", Token: rand.Text(), PublicURL: "http://hub.example:18660"},
 		Modules:              moduleswitch.Off(assistant.ReadModuleSwitch(ctx, store, test.Logf)...),
-		BuiltinBootstraps:    map[string]extension.BuiltinBootstrap{reviews.WeeklyID: reviews.WeeklyBootstrap(true, time.UTC)},
-		BuiltinModuleAliases: []string{reviews.WeeklyID},
+		BuiltinBootstraps:    settings.BuiltinBootstraps(reviews.WeeklyBootstrap(true, time.UTC)),
+		BuiltinModuleAliases: aliases,
 	})
 	service.SetExtensions(host)
 	run, cancel := context.WithCancel(ctx)
@@ -76,6 +78,15 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 	case <-time.After(15 * time.Second):
 		test.Fatal("extension host did not start")
 	}
+	return service, hub, store, func() { cancel(); <-host.Stopped() }
+}
+
+func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
+	if _, ok := builtinext.LookupProgram(reviews.WeeklyID); !ok {
+		test.Skip("requires the weekly review program")
+	}
+	ctx := test.Context()
+	service, hub, store, stop := startBuiltinSettings(test, db.ModuleSwitch{Disabled: []string{reviews.WeeklyID}}, []string{reviews.WeeklyID})
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 		req.Header.Set(assistant.RoleHeader, "full")
@@ -190,8 +201,7 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 		}
 		checkSetting(step.after)
 	}
-	cancel()
-	<-host.Stopped()
+	stop()
 	if response := request("GET", assistantwire.ModulesPath, ""); response.Code != http.StatusServiceUnavailable {
 		test.Fatalf("projection failure presented as a module list: %d %s", response.Code, response.Body)
 	}

@@ -43,9 +43,7 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
             if data.get("default") == "off":
                 manifest_off.add(data["id"])
         self.assertEqual(opt_in, manifest_off)
-        # The three opt-in modules that existed when this oracle was fixed, plus cache-monitor (#24935); the equality
-        # above is the live contract.
-        self.assertEqual(opt_in, {"cache-monitor", "execution-pools", "personal-todos", "task-workspace"})
+        self.assertEqual(opt_in, {"execution-pools", "personal-todos", "task-workspace"})
 
     def test_full_edition_expected_set_excludes_opt_in(self):
         manifest = set(smoke.module_ids())

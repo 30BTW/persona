@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -20,11 +21,17 @@ import (
 // ModuleSwitch is the saved choice of which modules to run.
 type ModuleSwitch db.ModuleSwitch
 
-func BuiltinModuleAliases() []string { return []string{"weekly-review"} }
+const cacheMonitorAlias = "cache-monitor"
+
+func BuiltinModuleAliases() []string { return []string{"weekly-review", cacheMonitorAlias} }
+
+func BuiltinBootstraps(weekly extension.BuiltinBootstrap) map[string]extension.BuiltinBootstrap {
+	return map[string]extension.BuiltinBootstrap{"weekly-review": weekly, cacheMonitorAlias: db.BootstrapOptInBuiltin}
+}
 
 // ModuleOptIns combines the opt-ins known by every build with those declared by its modules.
 func ModuleOptIns(extra []string) []string {
-	out := slices.Clone(modapi.OptInModules())
+	out := append([]string{cacheMonitorAlias}, modapi.OptInModules()...)
 	for _, id := range extra {
 		if id != "" && !slices.Contains(out, id) {
 			out = append(out, id)
@@ -47,13 +54,12 @@ func (sw ModuleSwitch) Off(mods []modapi.Module) []string {
 // OffFor expands choices that imply other modules are off and includes opt-ins the owner did not enable.
 func (sw ModuleSwitch) OffFor(optIn []string) []string {
 	off := modapi.WithImpliedOff(sw.Disabled)
-	off = slices.DeleteFunc(off, func(id string) bool { return slices.Contains(BuiltinModuleAliases(), id) })
 	for _, id := range optIn {
 		if !slices.Contains(sw.Enabled, id) && !slices.Contains(off, id) {
 			off = append(off, id)
 		}
 	}
-	return off
+	return slices.DeleteFunc(off, func(id string) bool { return slices.Contains(BuiltinModuleAliases(), id) })
 }
 
 func (sw ModuleSwitch) canonical() ModuleSwitch {
@@ -190,7 +196,7 @@ func (c *ModuleChanges) projected(ctx context.Context, sw ModuleSwitch) (ModuleS
 	if c.project == nil {
 		return sw, nil, nil
 	}
-	view := assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled}
+	view := assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled, OptIn: ModuleOptIns(nil)}
 	if err := c.project(ctx, &view); err != nil {
 		return ModuleSwitch{}, nil, err
 	}
@@ -259,8 +265,8 @@ func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal
 	next := proposal.SavedSwitch()
 	var changes []assistantwire.ModuleSwitchUpdate
 	for _, id := range BuiltinModuleAliases() {
-		off := slices.Contains(next.Disabled, id)
-		if off != slices.Contains(current.Disabled, id) {
+		off := next.aliasOff(id)
+		if off != current.aliasOff(id) {
 			if c.changeAlias == nil || !slices.Contains(aliases, id) {
 				return ErrModuleSwitchUnavailable
 			}
@@ -272,6 +278,7 @@ func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal
 		}
 	}
 	next.Disabled = slices.DeleteFunc(next.Disabled, func(id string) bool { return slices.Contains(aliases, id) })
+	next.Enabled = slices.DeleteFunc(next.Enabled, func(id string) bool { return slices.Contains(aliases, id) })
 	for _, id := range BuiltinModuleAliases() {
 		if slices.Contains(aliases, id) && slices.Contains(proposal.stored.Disabled, id) {
 			next.Disabled = append(next.Disabled, id)
@@ -292,6 +299,10 @@ func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal
 		}
 	}
 	return nil
+}
+
+func (sw ModuleSwitch) aliasOff(id string) bool {
+	return slices.Contains(sw.Disabled, id) || slices.Contains(ModuleOptIns(nil), id) && !slices.Contains(sw.Enabled, id)
 }
 
 func (c *ModuleChanges) update(ctx context.Context, st platform.Store, edit func(ModuleSwitch) (ModuleSwitch, error)) (ModuleSwitch, error) {

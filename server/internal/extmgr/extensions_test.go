@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/extension/sourcevalidate"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // TestMain doubles as a plugin: re-run with PERSONA_TEST_PLUGIN=1 the test binary serves on PERSONA_PLUGIN_SOCKET.
@@ -31,15 +32,21 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "run-fixture" {
 		builtinext.RegisterStandard(standardFixture())
-		run, _ := builtinext.LookupProgram(os.Args[1])
-		version := "1.0.0"
-		if len(os.Args) == 3 {
-			version = os.Args[2]
+	}
+	if len(os.Args) > 1 {
+		for _, program := range builtinext.StandardExtensions(moduleswitch.Set{}) {
+			if program.Subcommand != os.Args[1] {
+				continue
+			}
+			version := "1.0.0"
+			if len(os.Args) == 3 {
+				version = os.Args[2]
+			}
+			if err := program.Run(context.Background(), version); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
-		if err := run(context.Background(), version); err != nil {
-			log.Fatal(err)
-		}
-		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == sandbox.ValidationRunCommand {
 		os.Exit(sandbox.RunValidation(os.Args[2:]))

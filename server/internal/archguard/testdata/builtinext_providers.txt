@@ -1,13 +1,8 @@
 # Legacy builtinext package exports. Remove entries as modules migrate.
-const CacheMonitorID
-func CacheMonitorExtension
-func ProvideCacheMonitor
 func ProvideVoice
 func ProvideVolc
 func VoiceExtension
 func VolcSpeech
-struct CacheMonitor
 struct Voice
 struct VoiceSources
 struct Volc
-type CacheMonitorView

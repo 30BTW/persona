@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extmgr/githubport"
@@ -135,15 +134,6 @@ func TestCapabilityCatalogFollowsPublishedModuleSwitch(t *testing.T) {
 	check(false, assistantwire.CapabilityStateModuleOff)
 	request(http.MethodPut, assistantwire.ModulesPath, `{"module":"status-test","state":"enabled"}`)
 	check(true, assistantwire.CapabilityStateAvailable)
-}
-
-func TestCacheMonitorCapabilityLifecycleFollowsTheManagerSwitch(t *testing.T) {
-	id := builtinext.CacheMonitorID
-	if _, compiled := builtinext.CacheMonitorExtension(moduleswitch.Set{}); !compiled {
-		t.Skip("cache monitor not linked in this build")
-	}
-	checkHostedCapabilityLifecycle(t, id, "extension", assistant.ModuleSwitch{Enabled: []string{id}},
-		assistant.ModuleSwitch{}, false, assistantwire.CapabilityStateAvailable)
 }
 
 func TestGitHubCapabilityLifecycleFollowsTheManagerSwitch(t *testing.T) {

@@ -3,13 +3,13 @@
 package all
 
 import (
+	cachemonitor "github.com/nwverse/persona/server/extensions/cache-monitor"
 	"github.com/nwverse/persona/server/internal/builtinext"
-	"github.com/nwverse/persona/server/internal/modules/cache-monitor"
-	"github.com/nwverse/persona/server/internal/node"
 )
 
 func init() {
-	modules = append(modules, cachemonitor.Module{})
-	builtinext.ProvideCacheMonitor(cachemonitor.PageID, cachemonitor.OverviewID,
-		func() builtinext.CacheMonitorView { return cachemonitor.NewView(node.PrepareLocalUsage) })
+	builtinext.RegisterStandard(builtinext.StandardExtension{
+		Module: "cache-monitor", Subcommand: "cache-monitor", Summary: "Run the cache monitor extension",
+		Manifest: cachemonitor.Manifest, Locales: cachemonitor.Locales, Run: cachemonitor.Run,
+	})
 }

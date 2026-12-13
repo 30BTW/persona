@@ -201,11 +201,12 @@ Because a missing flag means off, every flag a client gates on has to be announc
   the same choices. For built-ins that declare `"hot_reload": true`, the settings coordinator applies subsequent
   choices in commit order after the database releases the row lock. It refreshes MCP discovery and the manager's
   advertised capabilities after publication. Second opinion, briefing, web publishing, personal to-dos,
-  Task Workspace, Cache Monitor, and GitHub accept live changes. Second opinion retains its per-manager quota, briefing finishes
+  Task Workspace, and GitHub accept live changes. Second opinion retains its per-manager quota, briefing finishes
   admitted runs with the same runner, and publishing confirms work through the same port. Core owns the single to-do
-  reminder job. Task Workspace cancels and joins its jobs on disable. The extension host reconciles
-  Cache Monitor's registry entry and UI with the published switch before the settings write returns. Its extension
-  preferences survive withdrawal. Cold choices apply at the next manager start.
+  reminder job. Task Workspace cancels and joins its jobs on disable. Cold choices apply at the next manager start.
+  Cache Monitor is now a standard built-in extension. The manager imports the old opt-in once and retires the old
+  producer in the same transaction. The legacy switch reads and changes the installation, not the kernel. A missing
+  computer selection grants no access. See [Local model usage](../extensions/extensions.md#local-model-usage).
   A built-in module switched off withdraws its contributions. Core still serves retained data and settles admitted work.
   A client-only module loses its hub flag, so the clients hide it. An id in
   `modapi.ImpliedOff` switches off the modules it names with it (`disabled: ["knowledge-ui"]` is the history import

@@ -90,7 +90,11 @@ func (ps *extensions) localizeUI(l i18n.Lang, places []UIPlace) []UIPlace {
 	return places
 }
 
-func (hp *hubExtension) hasUI() bool { return hp != nil && (hp.proc != nil || hp.builtinUI != nil) }
+func (hp *hubExtension) hasUI() bool { return hp != nil && hp.proc != nil }
+
+func hasUIPlaces(provider *extension.Extension) bool {
+	return provider != nil && provider.Full != nil && len(provider.Full.Contributes["ui"]) != 0
+}
 
 func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 	out := []UIPlace{}
@@ -347,7 +351,7 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 	var res extension.ActionResult
 	p := h.extensions.reg.Get(id)
 	hp := h.extensions.get(id)
-	if p == nil || !p.Record.Enabled || !hp.hasUI() || hp.builtinUI != nil && principalOf(ctx).Extension != "" {
+	if p == nil || !p.Record.Enabled || !hp.hasUI() || principalOf(ctx).Extension != "" && slices.Contains(p.Record.Granted.Hub, extension.ScopeMachineUsageRead) {
 		return res, errNoExtension
 	}
 	items := p.Manifest.UIs()
@@ -464,9 +468,7 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		if in.Action != "" {
 			method = "ui.action"
 			// The owner acts on a full-access device: a write this action makes may be stored as theirs.
-			if hp.builtinUI == nil {
-				params.OwnerUIToken = h.ownerUITokenFor(id)
-			}
+			params.OwnerUIToken = h.ownerUITokenFor(id)
 		}
 		budget := uiTimeout
 		if in.Action != "" {
@@ -475,20 +477,7 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		cctx, cancel := context.WithTimeout(ctx, budget)
 		defer cancel()
 		var out json.RawMessage
-		var err error
-		if hp.builtinUI != nil {
-			// The built-in renderer only receives the public UI parameters.
-			params.OwnerUIToken = ""
-			view := hp.builtinUI(cctx, params)
-			if method == "ui.render" {
-				out, err = json.Marshal(view)
-			} else {
-				out, err = json.Marshal(extension.ActionResult{View: view})
-			}
-		} else {
-			err = hp.proc.Call(cctx, method, params, &out)
-		}
-		if err != nil {
+		if err := hp.proc.Call(cctx, method, params, &out); err != nil {
 			var re *rpc.Error
 			if errors.As(err, &re) {
 				if re.Code == extension.CodeUnsupported {
@@ -525,7 +514,7 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 			res.View = &v
 			return res, nil
 		}
-		res, _, err = h.decodeUIActionResult(origin, params, out)
+		res, _, err := h.decodeUIActionResult(origin, params, out)
 		if err != nil {
 			return extension.ActionResult{}, err
 		}

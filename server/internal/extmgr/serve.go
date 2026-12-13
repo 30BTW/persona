@@ -125,7 +125,6 @@ func (h *Manager) Run(ctx context.Context) error {
 func (h *Manager) publishReady() {
 	h.moduleUpdates.Lock()
 	defer h.moduleUpdates.Unlock()
-	h.syncCacheMonitor()
 	h.syncGitHubConnector()
 	close(h.started)
 }

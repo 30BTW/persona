@@ -135,7 +135,7 @@ func (h *Manager) ProjectModuleAliases(ctx context.Context, view *assistantwire.
 			return values
 		}
 		view.Disabled = set(view.Disabled, !slot.Enabled())
-		view.Enabled = set(view.Enabled, false)
+		view.Enabled = set(view.Enabled, slot.Enabled() && slices.Contains(view.OptIn, id))
 		view.Loaded = set(view.Loaded, h.aliasLoaded(slot.provider.Record))
 		view.HotReload = set(view.HotReload, true)
 	}
@@ -158,8 +158,6 @@ func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Ex
 			return assistantwire.IntegrationModuleProvider{Module: "phone-extra"}
 		case isVolc(h.modules(), p):
 			return assistantwire.IntegrationModuleProvider{Module: "volc"}
-		case row.ID == builtinext.CacheMonitorID:
-			return assistantwire.IntegrationModuleProvider{Module: "cache-monitor"}
 		}
 	case extension.SourceHubJSON:
 		if row.ID == h.extensions.voiceConfigID {

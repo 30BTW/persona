@@ -46,6 +46,10 @@ func checkStorageBudget(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build func(pgx.Tx) (bool, json.RawMessage, error), retire func(context.Context, pgx.Tx) error) error {
+	return database.bootstrapBuiltin(ctx, row, marker, build, retire, nil)
+}
+
+func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build func(pgx.Tx) (bool, json.RawMessage, error), retire func(context.Context, pgx.Tx) error, adopt func(pgx.Tx) error) error {
 	lease := database.WriterLease()
 	if lease == nil || database.sets == HubSet {
 		return ErrWriterLeaseLost
@@ -75,6 +79,11 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 		if err == nil {
 			if owner.ID != row.ID || !owner.TrustedBuiltin() {
 				return nameTaken
+			}
+			if first.RowsAffected() != 0 && owner.Source == extension.SourceBuiltin && adopt != nil {
+				if err := adopt(tx); err != nil {
+					return err
+				}
 			}
 			return finish(tx)
 		}

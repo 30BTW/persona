@@ -2,15 +2,6 @@
   "server/internal/assistant/views/pages_overview.go": {
     "overview_card/OverviewCardID(p.ID)": 1
   },
-  "server/internal/builtinext/cache_monitor.go": {
-    "CacheMonitorID/cache-monitor": 1
-  },
-  "server/internal/extmgr/cache_monitor_ui.go": {
-    "overview_card/overviewID": 1
-  },
-  "server/internal/modules/cache-monitor/view.go": {
-    "OverviewID/summary": 1
-  },
   "web/src/lib/overview-cards.ts": {
     "SECTIONS/computers": 1,
     "SECTIONS/knowledge": 1,

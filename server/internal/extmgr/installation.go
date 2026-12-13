@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -35,6 +36,17 @@ func (manager *Manager) BuiltinInstallation(ctx context.Context, id string) (Ins
 }
 
 func (slot Installation) Enabled() bool { return slot.provider.Record.Enabled }
+
+func (manager *Manager) SwitchModuleAlias(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
+	if manager == nil || !slices.Contains(manager.opts.BuiltinModuleAliases, change.Module) || !change.State.Valid() {
+		return extension.ErrIdentity
+	}
+	slot, err := manager.BuiltinInstallation(ctx, change.Module)
+	if err != nil {
+		return err
+	}
+	return slot.SetEnabled(ctx, change.State == assistantwire.ModuleSwitchStateEnabled, actor)
+}
 
 func (slot Installation) SetEnabled(ctx context.Context, enabled bool, actor string) error {
 	programs := slot.host.extensions
