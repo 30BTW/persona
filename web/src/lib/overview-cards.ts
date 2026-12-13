@@ -76,7 +76,8 @@ export function arrangeOverview<T extends { extension: string; id: string }>(car
     placed.add(key);
   }
   const customized = prefs.length > 0;
-  const hasSections = prefs.some(isSection);
+  // Only this web's sections count: a newer web's, kept after Reset, does not make it an arrangement of sections.
+  const hasSections = out.some((i) => "section" in i);
   SECTIONS.forEach((id, i) => {
     const key = sectionKey(id);
     if (placed.has(key)) return;
