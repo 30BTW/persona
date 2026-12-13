@@ -1,4 +1,5 @@
 """Compare effective public Core placements and client declarations by device scope (#28869)."""
+from __future__ import annotations
 from collections import defaultdict
 import json
 import re
