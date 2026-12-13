@@ -62,6 +62,10 @@ type historyDriver struct {
 	timeout   time.Duration
 
 	// The run.
+	// Only the source writer drains requests, including while it sleeps.
+	inAnchorStep bool
+	pollDeferred func(context.Context) (bool, error)
+
 	lock        *historyLock
 	key         []byte
 	zone        *time.Location

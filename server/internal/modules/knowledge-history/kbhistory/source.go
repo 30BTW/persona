@@ -316,8 +316,7 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 	name := src.Name
 	d.running.Store(&name)
 	status := d.status(src.Name)
-	// A changed read mode releases every conversation deferred under the old one. A manual requeue is consumed
-	// once here; per-chat modes are also compared below when the source reports them on the state itself.
+	// A changed read mode releases every conversation deferred under the old one. Later requests are drained by the same writer.
 	fillChanged := info.HistoryFill != "" && status.HistoryFill != "" && status.HistoryFill != info.HistoryFill
 	requeueAll := status.RequeueDeferred || fillChanged
 	if info.HistoryFill == "" && status.HistoryFill != "" {
@@ -332,6 +331,7 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 	d.droppedMentions = map[string]map[int64]bool{}
 	d.unreadableDuringSearch = map[string]bool{}
 	defer func() {
+		d.pollDeferred = nil
 		d.localAnchorSeedDisabled = false
 		d.dualTrack = false
 		d.verifiedChats = nil
@@ -391,12 +391,17 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 	// Every deferred chat that was due has been saved as running. Only now is it safe to consume the release marker
 	// and record the new source mode; dying before this point leaves both for the next round.
 	if info.HistoryFill != "" || status.RequeueDeferred {
-		d.setStatus(src.Name, func(st *SourceStatus) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := updateStatus(d.data, src.Name, func(st *SourceStatus) {
 			if info.HistoryFill != "" {
 				st.HistoryFill = info.HistoryFill
 			}
-			st.RequeueDeferred = false
-		})
+			st.acknowledgeRequeue(status)
+		}); err != nil {
+			return failed(ctx, "state_save_failed", err)
+		}
 	}
 	var search *historyAnchorSearch
 	if anchors != nil && days > 0 {
@@ -454,8 +459,15 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 		}
 		return activatePersonalDuringSearch()
 	}
+
 	advanceAnchors := func() error {
-		if err := d.stepAnchors(ctx, search); err != nil {
+		d.inAnchorStep = true
+		err := d.stepAnchors(ctx, search)
+		d.inAnchorStep = false
+		if errors.Is(err, errLocalWorkReady) {
+			return activatePersonalDuringSearch()
+		}
+		if err != nil {
 			return err
 		}
 		if search.cache.Done {
@@ -469,7 +481,61 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 		}
 		return activatePersonalDuringSearch()
 	}
-	for len(work) > 0 || search != nil {
+	// A wait can occur inside a step that holds a pointer into work. Stage released
+	// chats separately until that step has committed its own cursor and yielded.
+	var pending []historyWork
+	d.pollDeferred = func(ctx context.Context) (bool, error) {
+		observed := d.status(name)
+		if !observed.RequeueDeferred {
+			return false, nil
+		}
+		if err := d.gate(ctx); err != nil {
+			return false, err
+		}
+		p, ok, err := LoadPlan(d.data, name)
+		if err != nil || !ok || p.ApprovedAt == nil {
+			return false, halt(false, "plan_gone")
+		}
+		sel, ret := Selection(e)
+		released, err := releaseDeferredChats(ctx, e, name, *p, sel, ret, d.now().UTC())
+		if err != nil {
+			return false, failed(ctx, "state_save_failed", err)
+		}
+		for _, w := range released {
+			if search == nil || w.need.Whole || d.personalReadyDuringSearch(e, w, anchors) {
+				pending = append(pending, w)
+			}
+		}
+		if err := d.gate(ctx); err != nil {
+			return false, err
+		}
+		if err := updateStatus(d.data, name, func(st *SourceStatus) { st.acknowledgeRequeue(observed) }); err != nil {
+			return false, failed(ctx, "state_save_failed", err)
+		}
+		return len(pending) > 0, nil
+	}
+	for {
+		if _, err := d.pollDeferred(ctx); err != nil {
+			return err
+		}
+		if len(pending) > 0 {
+			// Search completion or a touched anchor may already have restored a released chat.
+			queued := make(map[string]bool, len(work))
+			for _, w := range work {
+				queued[w.id] = true
+			}
+			for _, w := range pending {
+				if !queued[w.id] {
+					work = append(work, w)
+					queued[w.id] = true
+				}
+			}
+			pending = nil
+		}
+		if len(work) == 0 && search == nil {
+			break
+		}
+
 		// Dual-track scheduling: when local work (fast local anchor seeding or local archive.history) and remote
 		// anchor search run side by side, each track runs on its own pacer so remote rests/quiet periods never
 		// stall local reads, and local rests never stall remote anchor searches.
@@ -613,7 +679,7 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 				return err
 			}
 			gone = done
-			if w.retrying || d.useLocalHistoryPace() != wasLocal {
+			if w.retrying || d.useLocalHistoryPace() != wasLocal || len(pending) > 0 || n+1 < pages && d.status(name).RequeueDeferred {
 				break
 			}
 		}
@@ -653,7 +719,7 @@ func carriedPauseUntil(status SourceStatus, now time.Time) time.Time {
 }
 
 // sourceWork restores the queue and its status mirror from authoritative chat
-// checkpoints. Only the initial load can consume deferred releases.
+// checkpoints. Live releases are merged separately between steps.
 func (d *historyDriver) sourceWork(ctx context.Context, e *kb.Engine, anchors *historyAnchorsCache, requeueAll bool, fill string) ([]historyWork, int, error) {
 	p, _, err := LoadPlan(d.data, d.source)
 	if err != nil || p == nil {

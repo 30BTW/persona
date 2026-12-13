@@ -85,6 +85,12 @@ func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *hi
 	return d.stepBackwards(ctx, e, w, &st)
 }
 
+var errCheckpointOwner = errors.New("history: checkpoint belongs to another conversation")
+
+func (d *historyDriver) matchesCheckpoint(st kb.HistoryState, chat planChat) bool {
+	return st.Source == chat.FiledAs && (st.Connector == "" || st.Connector == d.source) && (st.SourceID == "" || st.SourceID == chat.ID)
+}
+
 // loadState is the chat's state for what it reads now: a new one when there is none, or when the selection reads more
 // of the chat than the state's read covers (it starts over; what was written stays, and a page read twice adds
 // nothing). A read that goes on under a narrower selection covers only that from then on (State.Plan).
@@ -93,9 +99,8 @@ func (d *historyDriver) loadState(e *kb.Engine, w historyWork) (kb.HistoryState,
 	if err != nil {
 		return kb.HistoryState{}, err
 	}
-	if ok && (st.Source != w.chat.FiledAs || st.Connector != "" && st.Connector != d.source ||
-		st.SourceID != "" && st.SourceID != w.chat.ID) {
-		return kb.HistoryState{}, errors.New("history: checkpoint belongs to another conversation")
+	if ok && !d.matchesCheckpoint(st, w.chat) {
+		return kb.HistoryState{}, errCheckpointOwner
 	}
 	mode := historyMode(w.need)
 	if !ok || !Covers(st.Plan, w.need) {
@@ -244,9 +249,9 @@ func (d *historyDriver) page(ctx context.Context, w historyWork, q connectorwire
 			if d.info.HistoryFill != "" && p.Fill != d.info.HistoryFill {
 				// A page-reported mode changed while other chats were still reading. Persist the new mode together
 				// with the pending-release marker (never one without the other) so a restart cannot strand deferred
-				// chats. The next scheduler round releases them; subsequent calls immediately route to the new track.
+				// chats. The writer releases them at its next checkpoint; subsequent calls immediately route to the new track.
 				d.setStatus(d.source, func(st *SourceStatus) {
-					st.RequeueDeferred = true
+					st.requestRequeue()
 					st.HistoryFill = p.Fill
 				})
 				d.log(LogLine{Event: "fill_changed", historyReason: NewReason("fill_changed")})

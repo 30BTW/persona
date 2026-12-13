@@ -548,3 +548,43 @@ func TestInactivePersonalReadsDoNotExtendCompletedSearch(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryLiveRequeueDuringRemoteAnchorRest(t *testing.T) {
+	ht := interleavedHistory(t)
+	ht.src.info.HistoryFill = "local"
+	end := ht.clock.Now().Add(10 * time.Minute)
+	ht.d.setStatus(testSource, func(st *SourceStatus) {
+		st.Pace = &historyPaceState{Waiting: "resting", NotBefore: end}
+	})
+	requested, resumed := false, false
+	ht.d.sleep = func(ctx context.Context, d time.Duration) error {
+		if !requested && ht.d.status(testSource).State == "resting" && ht.state("a").State == kb.HistoryDeferred {
+			requestLiveRequeue(t, ht)
+			requested = true
+		}
+		return ht.clock.Sleep(ctx, d)
+	}
+	ht.src.hook = func(n int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
+		if n == 2 {
+			return connectorwire.HistoryPage{Deferred: true, DeferredReason: "local_gap"}, nil, true
+		}
+		if n == 3 {
+			resumed = true
+			if !requested || q.Chat != "a" || q.Before != "30" || !ht.clock.Now().Before(end) || ht.d.status(testSource).RequeueDeferred {
+				t.Fatalf("local work did not resume during remote rest: %+v", q)
+			}
+		}
+		return connectorwire.HistoryPage{}, nil, false
+	}
+	answer := ht.src.anchorHook
+	ht.src.anchorHook = func(q connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error, bool) {
+		if ht.clock.Now().Before(end) {
+			t.Fatal("remote rest was cut short")
+		}
+		return answer(q)
+	}
+	ht.run()
+	if !resumed || ht.src.count("anchors") != 3 || ht.src.most.Load() != 1 || ht.d.status(testSource).State != "done" || !slices.Equal(ht.kept("a"), span(0, 44)) {
+		t.Fatalf("unexpected import %v", ht.src.calls)
+	}
+}

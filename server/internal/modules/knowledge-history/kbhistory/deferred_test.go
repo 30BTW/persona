@@ -2,6 +2,7 @@ package kbhistory
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -298,7 +299,7 @@ func TestHistoryDeferredReleaseChecksChatFill(t *testing.T) {
 }
 
 // When a page switches from local to ephemeral mid-run, the next page immediately routes to remotePacer (careful)
-// instead of staying on localPacer, while recording the mode change and pending requeue for deferred chats.
+// instead of staying on localPacer, and consumes the mode change in the same run.
 func TestHistoryLocalSwitchesToRemoteWhenFillChanges(t *testing.T) {
 	msgs := historyConv("a", 60, recentStart(60, time.Hour), time.Hour)
 	var pageTimes []time.Time
@@ -338,7 +339,135 @@ func TestHistoryLocalSwitchesToRemoteWhenFillChanges(t *testing.T) {
 	if pageLimits[1] != historyPageLimit {
 		t.Fatalf("second page limit after switch to ephemeral = %d, want %d", pageLimits[1], historyPageLimit)
 	}
-	if st := ReadStatus(ht.data)[testSource]; !st.RequeueDeferred || st.HistoryFill != "ephemeral" {
+	if st := ReadStatus(ht.data)[testSource]; st.RequeueDeferred || st.HistoryFill != "ephemeral" {
 		t.Fatalf("status %+v", st)
+	}
+}
+
+func requestLiveRequeue(t *testing.T, ht *historyTest) {
+	t.Helper()
+	if _, err := historyToolsForDeferredTest(ht).Call(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !ht.d.status(testSource).RequeueDeferred || ht.state("a").State != kb.HistoryDeferred {
+		t.Fatal("resume must leave the checkpoint to the active writer")
+	}
+}
+
+func TestHistoryLiveRequeue(t *testing.T) {
+	for _, mode := range []string{"page", "retry_wait", "fill", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ht, src := deferredHistory(t)
+			before := ht.state("a")
+			src.chats = append(src.chats, connectorwire.HistoryChat{ID: "b", Kind: "dm"})
+			src.convs["b"] = historyConv("b", 20, recentStart(20, time.Minute), time.Minute)
+			ht.plan(true, nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var deadline time.Time
+			requested, resumed := false, false
+			ht.d.sleep = func(ctx context.Context, d time.Duration) error {
+				if mode == "retry_wait" && !requested && ht.d.status(testSource).State == "retry_wait" {
+					deadline = ht.state("b").RetryAt
+					requestLiveRequeue(t, ht)
+					requested = true
+				}
+				return ht.clock.Sleep(ctx, d)
+			}
+			src.hook = func(n int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
+				if n == 3 {
+					if q.Chat != "b" {
+						t.Fatalf("unexpected initial query %+v", q)
+					}
+					switch mode {
+					case "retry_wait":
+						return retryPage(7), nil, true
+					case "fill":
+						return connectorwire.HistoryPage{Messages: src.convs["b"][5:], More: true, Older: "5", Fill: "ephemeral"}, nil, true
+					default:
+						requestLiveRequeue(t, ht)
+						requestLiveRequeue(t, ht)
+						if mode == "cancel" {
+							cancel()
+						}
+					}
+				} else if q.Chat == "a" && !resumed {
+					resumed = true
+					if q.Before != before.Cursor || ht.d.status(testSource).RequeueDeferred || ht.state("a").Written != before.Written {
+						t.Fatalf("bad resume %+v, checkpoint %+v", q, ht.state("a"))
+					}
+					if mode == "retry_wait" && !ht.clock.Now().Before(deadline) {
+						t.Fatal("deferred chat waited for an unrelated retry")
+					}
+				} else if q.Chat == "b" && ht.clock.Now().Before(deadline) {
+					t.Fatal("retry deadline skipped")
+				}
+				return connectorwire.HistoryPage{}, nil, false
+			}
+			err := ht.d.runOnce(ctx)
+			if mode == "cancel" {
+				if err != context.Canceled || !ht.d.status(testSource).RequeueDeferred || ht.state("a").Cursor != before.Cursor {
+					t.Fatalf("lost request on cancellation: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st := ht.d.status(testSource); !resumed || st.State != "done" || st.RequeueDeferred || st.DeferredChats != 0 || st.Read != 80 || st.Written != 80 || src.most.Load() != 1 || ht.state("a").Deferred != 1 {
+				t.Fatalf("incomplete live release %+v calls %v", st, src.calls)
+			}
+		})
+	}
+}
+
+func TestHistoryRequeueAcknowledgesOnlyObservedRequest(t *testing.T) {
+	var st SourceStatus
+	st.requestRequeue()
+	observed := st
+	st.requestRequeue()
+	st.acknowledgeRequeue(observed)
+	if !st.RequeueDeferred {
+		t.Fatal("acknowledged a request received during the scan")
+	}
+	st.acknowledgeRequeue(st)
+	if st.RequeueDeferred {
+		t.Fatal("current request was not consumed")
+	}
+}
+
+func TestHistoryLiveRequeueRetainsRequestOnCheckpointFailure(t *testing.T) {
+	ht, src := deferredHistory(t)
+	src.chats = append(src.chats, connectorwire.HistoryChat{ID: "b", Kind: "dm"})
+	src.convs["b"] = historyConv("b", 5, recentStart(5, time.Minute), time.Minute)
+	ht.plan(true, nil)
+	path := StatePathFor(ht.data, kb.ChatID(testSource, "a"))
+	src.hook = func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
+		requestLiveRequeue(t, ht)
+		if err := os.Rename(path, path+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return connectorwire.HistoryPage{}, nil, false
+	}
+	ht.run()
+	if st := ht.d.status(testSource); !st.RequeueDeferred || st.State != "stopped" {
+		t.Fatalf("lost failed release: %+v", st)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveStop(ht.data); err != nil {
+		t.Fatal(err)
+	}
+	src.hook = nil
+	ht.run()
+	if st := ht.d.status(testSource); st.RequeueDeferred || st.State != "done" || st.Written != 65 {
+		t.Fatalf("failed to recover: %+v", st)
 	}
 }

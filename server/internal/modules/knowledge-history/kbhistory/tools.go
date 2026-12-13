@@ -550,7 +550,7 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 	}
 	requeued := 0
 	requeueRequested := len(requeue) > 0 && requeue[0]
-	requeueDirect, requeuePending := false, false
+	requeuePending := false
 	if requeueRequested {
 		// Never write chat state files while the driver holds its single-writer lock. A busy import consumes the
 		// marker at its next safe requeue point; only a free lock lets this call requeue directly.
@@ -558,15 +558,20 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 		switch {
 		case errors.Is(lerr, errHistoryLocked), errors.Is(lerr, errHistoryLeased):
 			requeuePending = true
-			UpdateStatus(data, src.Name, func(st *SourceStatus) { st.RequeueDeferred = true })
+			if err := updateStatus(data, src.Name, (*SourceStatus).requestRequeue); err != nil {
+				return "", err
+			}
 		case lerr != nil:
 			return "", lerr
 		default:
-			requeueDirect = true
+			observed := ReadStatus(data)[src.Name]
 			_ = lock.beat(now, src.Name)
 			func() {
 				defer lock.release()
 				requeued, err = requeueDeferredChats(e, src.Name, *p, sel, ret, now)
+				if err == nil && observed.RequeueDeferred {
+					err = updateStatus(data, src.Name, func(st *SourceStatus) { st.acknowledgeRequeue(observed) })
+				}
 			}()
 			if err != nil {
 				return "", err
@@ -579,12 +584,6 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 	UpdateStatus(data, src.Name, func(st *SourceStatus) {
 		// slow: the slowest pace for two hours from the first call (it may come later: a quiet period, a rest).
 		st.SlowUntil, st.SlowPending = time.Time{}, slow
-		if requeueDirect {
-			st.RequeueDeferred = false
-		}
-		if requeuePending {
-			st.RequeueDeferred = true
-		}
 		if st.Pace != nil { // a person looked: the two hours of pausing count from now; rests asked for still hold
 			st.Pace.PausedSince = time.Time{}
 		}
@@ -619,30 +618,41 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 // requeueDeferredChats returns deferred conversations of the approved plan to running with the read/write counters intact. Only a deferred state whose saved plan still covers what the
 // selection reads now is requeued; a widened selection already starts over on its own.
 func requeueDeferredChats(e *kb.Engine, source string, p Plan, sel *kb.Selection, ret kb.Retention, now time.Time) (int, error) {
-	n := 0
+	released, err := releaseDeferredChats(context.Background(), e, source, p, sel, ret, now)
+	return len(released), err
+}
+
+func releaseDeferredChats(ctx context.Context, e *kb.Engine, source string, p Plan, sel *kb.Selection, ret kb.Retention, now time.Time) ([]historyWork, error) {
+	var released []historyWork
 	key, err := LogKey(e.Store.Dir)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	d := &historyDriver{data: e.Store.Dir, source: source, key: key}
 	for _, r := range planReading(p, sel, ret) {
+		if err := ctx.Err(); err != nil {
+			return released, err
+		}
 		id := kb.ChatID(r.chat.FiledAs, r.chat.ID)
 		st, ok, err := e.Store.HistoryState(id)
 		if err != nil {
-			return n, err
+			return released, err
 		}
 		if !ok || st.State != kb.HistoryDeferred || !Covers(st.Plan, r.need) {
 			continue
 		}
+		if !d.matchesCheckpoint(st, r.chat) {
+			return released, errCheckpointOwner
+		}
 		releaseDeferred(&st)
 		st.UpdatedAt = now
 		if err := e.Store.PutHistoryState(id, st); err != nil {
-			return n, err
+			return released, err
 		}
 		d.recordChatProgress(r.chat.FiledAs, r.chat.ID, st)
-		n++
+		released = append(released, historyWork{chat: r.chat, id: id, need: r.need})
 	}
-	return n, nil
+	return released, nil
 }
 
 // historyStatusText is each configured source's state, progress, pace and last events.
