@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -34,11 +35,14 @@ type ModelProfileCandidatesView struct {
 
 // modelCandidateStatus is one candidate's current quota headroom and 14-day measured efficiency.
 type modelCandidateStatus struct {
-	Index    int                    `json:"index"`
-	Launcher string                 `json:"launcher"`
-	Model    string                 `json:"model,omitempty"`
-	Headroom modelCandidateHeadroom `json:"headroom"`
-	Stats    modelCandidateStats    `json:"stats"`
+	Score     *float64               `json:"score,omitempty"`
+	Skip      string                 `json:"skip,omitempty"`
+	WouldPick bool                   `json:"would_pick,omitempty"`
+	Index     int                    `json:"index"`
+	Launcher  string                 `json:"launcher"`
+	Model     string                 `json:"model,omitempty"`
+	Headroom  modelCandidateHeadroom `json:"headroom"`
+	Stats     modelCandidateStats    `json:"stats"`
 }
 
 // modelCandidateStats is a candidate's last 14 days: minutes_p50 and first_pass are present exactly when n > 0, so a
@@ -173,9 +177,13 @@ func (c *Component) ModelProfileTrialSummaries(ctx context.Context, now time.Tim
 	return out, true
 }
 
+func headroomView(h candidateHeadroom) modelCandidateHeadroom {
+	return modelCandidateHeadroom{Known: h.Known, Percent: roundScore(h.Percent), Stale: h.Stale, RecoversAt: h.RecoversAt}
+}
+
 // ModelProfileCandidates builds GET /api/v1/model-profiles/{id}/candidates: per tier, per candidate in 0-based order,
 // current pace-based headroom and 14-day measured efficiency. Returns errModelProfileNotFound for an unknown id.
-func (s *Component) ModelProfileCandidates(ctx context.Context, id string) (ModelProfileCandidatesView, error) {
+func (s *Component) ModelProfileCandidates(ctx context.Context, id string, machines ...string) (ModelProfileCandidatesView, error) {
 	s.models.Mu.Lock()
 	ps, err := s.ModelProfilesLocked(ctx)
 	s.models.Mu.Unlock()
@@ -187,9 +195,15 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string) (Mode
 		return ModelProfileCandidatesView{}, ErrModelProfileNotFound
 	}
 	tiersCopy := maps.Clone(ps.Profiles[idx].Tiers)
-	now := time.Now().UTC()
-	accounts := s.UsageAccounts(ctx)
-	machine := s.host.Settings(ctx).machineID
+	var machine string
+	if len(machines) > 0 {
+		machine = strings.TrimSpace(machines[0])
+	}
+	if machine == "" {
+		machine = s.host.Settings(ctx).machineID
+	}
+	avail := s.dispatchAvailability(ctx, machine, false)
+	seen, _ := s.ZshrcLaunchersLastSeen(ctx)
 	view := ModelProfileCandidatesView{
 		Days:  candidateStatsDays,
 		Tiers: make(map[string][]modelCandidateStatus, len(tiersCopy)),
@@ -197,21 +211,31 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string) (Mode
 	for _, tierName := range slices.Sorted(maps.Keys(tiersCopy)) {
 		t := tiersCopy[tierName]
 		list := t.List()
-		stats := s.CandidateTierStats(ctx, tierName, now)
-		items := make([]modelCandidateStatus, len(list))
+		// Use cached inventory and health only. A preview must never probe a node or record a quota event.
+		checks := make([]TierCandidateCheck, len(list))
 		for i, c := range list {
-			h := s.CandidateHeadroomAtFor(ctx, accounts, machine, c.Launcher, c.Model, now, t.Policy())
+			target, _ := launcherInSnapshot(seen, machine, c.Launcher)
+			agent := cmp.Or(target.Agent, s.LauncherProvider(ctx, machine, c.Launcher))
+			health, known := s.LauncherHealth(ctx, machine, c.Launcher)
+			bad := known && health.Unusable() && !health.AgyQuota()
+			_, limited := s.ModelQuotaUnavailable(ctx, machine, c.Launcher, c.Model)
+			_, cooling := s.ModelCapacityCooldown(ctx, machine, c.Launcher, target.QuotaScope, c.Model, avail.now)
+			checks[i] = TierCandidateCheck{
+				Available: !bad && !limited && !cooling && s.LauncherScopeErr(ctx, machine, c.Launcher) == nil,
+				agent:     agent,
+				headroom:  avail.headroom(ctx, c, launcherAvailabilityResult{agent: agent, target: target}, t.Policy()),
+			}
+		}
+		choice := s.scoreTier(ctx, TierRankInput{
+			Tier: tierName, Description: t.Description, Policy: t.Policy(),
+			Balanced: t.Balanced && t.Policy() == CandidatePolicyPace, List: list, Checks: checks,
+		})
+		items := make([]modelCandidateStatus, len(list))
+		for i, line := range choice.Scores {
 			items[i] = modelCandidateStatus{
-				Index:    i,
-				Launcher: c.Launcher,
-				Model:    c.Model,
-				Headroom: modelCandidateHeadroom{
-					Known:      h.Known,
-					Percent:    roundScore(h.Percent),
-					Stale:      h.Stale,
-					RecoversAt: h.RecoversAt,
-				},
-				Stats: candidateStatsView(stats.By[CandidateStatsKey{c.Launcher, c.Model}]),
+				Index: i, Launcher: line.Launcher, Model: line.Model,
+				Headroom: headroomView(line.Headroom), Stats: candidateStatsView(line.Stats),
+				Score: line.Score, Skip: line.Skip, WouldPick: i == choice.Index,
 			}
 		}
 		view.Tiers[tierName] = items

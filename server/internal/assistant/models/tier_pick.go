@@ -60,6 +60,7 @@ type TierFacts struct {
 
 // TierPick is the candidate chosen for a start on a tier, and why.
 type TierPick struct {
+	headroom     *modelCandidateHeadroom
 	Profile      string    // the profile's id
 	Active       bool      // the profile is the one in use (a trial's is not)
 	Name         string    // the tier's own name (an alias resolved)
@@ -237,12 +238,36 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	if pick.Candidate < 0 || pick.Candidate >= len(list) {
 		return TierPick{}, s.tierCandidatesRejected(ctx, name, pick.Checks)
 	}
-	if avail.taskDispatch && len(list) == 1 {
-		candidate := list[0]
-		check := avail.candidateCheck(ctx, candidate, avail.CheckQuota(ctx, candidate.Launcher, candidate.Model), pick.Policy)
-		if !check.QuotaReset.IsZero() {
-			pick.Checks = []TierCandidateCheck{check}
+	if len(list) == 1 || pick.Reason == DispatchKept {
+		candidate := list[pick.Candidate]
+		var status launcherAvailabilityResult
+		var snapshot candidateHeadroom
+		if avail.taskDispatch && len(list) == 1 {
+			status = avail.CheckQuota(ctx, candidate.Launcher, candidate.Model)
+			check := avail.candidateCheck(ctx, candidate, status, pick.Policy)
+			snapshot = check.headroom
+			if !check.QuotaReset.IsZero() {
+				pick.Checks = []TierCandidateCheck{check}
+			}
+		} else if avail.loaded {
+			// A retained candidate already passed the launcher check. Reuse its inventory without probing again.
+			status.agent = avail.agentOf(candidate.Launcher)
+			for _, l := range avail.list {
+				if l.Name == candidate.Launcher {
+					status.target = l
+					break
+				}
+			}
+			if row, ok := avail.hiddenRows[candidate.Launcher]; ok && row.usable {
+				status.target, status.agent = row.launcher, row.agent
+			}
 		}
+		// Role lookups without a target machine have no local usage context.
+		if avail.machine != "" && !snapshot.Known && !snapshot.Stale {
+			snapshot = avail.headroom(ctx, candidate, status, pick.Policy)
+		}
+		h := headroomView(snapshot)
+		pick.headroom = &h
 	}
 	pick.QuotaNote, pick.QuotaBlocked = pick.QuotaExplanation(s.host.Lang(ctx), avail.now)
 	if pick.QuotaBlocked {
@@ -532,9 +557,10 @@ func (p TierPick) Dispatch() *TaskDispatch {
 
 // ModelRoutingDetail is a model_routing row's detail: every candidate as the pick judged it.
 type ModelRoutingDetail struct {
-	Machine    string               `json:"machine,omitempty"`
-	Policy     string               `json:"policy,omitempty"`
-	Candidates []TierCandidateCheck `json:"candidates,omitempty"`
+	Headroom   *modelCandidateHeadroom `json:"headroom,omitempty"`
+	Machine    string                  `json:"machine,omitempty"`
+	Policy     string                  `json:"policy,omitempty"`
+	Candidates []TierCandidateCheck    `json:"candidates,omitempty"`
 	// Scores is every candidate's score, headroom and efficiency when the scorer chose (#14701).
 	Scores []candidateScore `json:"scores,omitempty"`
 	// Args are the dispatch reason's arguments (kept, switched).
@@ -547,7 +573,7 @@ func ModelRoutingOf(pick TierPick, machine string) db.ModelRoutingRow {
 	if pick.Policy == CandidatePolicyOrdered {
 		policy = CandidatePolicyOrdered
 	}
-	raw, _ := json.Marshal(ModelRoutingDetail{Machine: machine, Policy: policy, Candidates: pick.Checks, Scores: pick.Scores, Args: pick.Args})
+	raw, _ := json.Marshal(ModelRoutingDetail{Machine: machine, Headroom: pick.headroom, Policy: policy, Candidates: pick.Checks, Scores: pick.Scores, Args: pick.Args})
 	return db.ModelRoutingRow{At: time.Now().UTC(), ProfileID: pick.Profile, Active: pick.Active, Tier: pick.Name,
 		Candidate: pick.Candidate, Of: pick.Of, Launcher: pick.Tier.Launcher, Model: pick.Tier.Model, Effort: pick.Tier.Effort,
 		Reason: pick.Reason, Detail: raw}

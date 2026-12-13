@@ -232,7 +232,7 @@ func AntigravityModelScope(name string) string {
 	switch name {
 	case "gemini models":
 		return "gemini"
-	case "claude and gpt models", "claude gpt", "claude_gpt", "third party", "third-party":
+	case "claude and gpt models", "claude gpt", "claude_gpt", "third party", "third-party", "partner", "partner models":
 		return "claude/gpt"
 	}
 	return name

@@ -536,7 +536,7 @@ func (c *Component) ModelProfileRoutes() {
 	}
 	c.host.Handle("GET /api/v1/model-profiles", view)
 	c.host.Handle("GET /api/v1/model-profiles/{id}/candidates", func(w http.ResponseWriter, r *http.Request) {
-		v, err := c.ModelProfileCandidates(r.Context(), r.PathValue("id"))
+		v, err := c.ModelProfileCandidates(r.Context(), r.PathValue("id"), r.URL.Query().Get("machine"))
 		if err != nil {
 			apierr.Write(w, modelProfileStatus(err), err)
 			return

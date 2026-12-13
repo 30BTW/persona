@@ -120,3 +120,26 @@ func TestPoolExhaustionRequiresAllInventorySeats(t *testing.T) {
 		t.Fatal("a schedulable seat has no window")
 	}
 }
+
+func TestHeadroomPartnerIsolation(t *testing.T) {
+	now := time.Now()
+	for _, scope := range []string{"partner", "partner models"} {
+		for _, exhaustPartner := range []bool{true, false} {
+			partner, gemini := 100., 0.
+			if !exhaustPartner {
+				partner, gemini = gemini, partner
+			}
+			accounts := []proto.UsageAccount{{Provider: "antigravity", Windows: []proto.UsageWindow{
+				paceAt(now, "5h", 300, time.Hour, partner, scope), paceAt(now, "5h", 300, time.Hour, gemini, "gemini"),
+			}}}
+			for model, empty := range map[string]bool{"claude-opus-5-5": exhaustPartner, "gpt-5": exhaustPartner, "gemini-4-neon": !exhaustPartner} {
+				for _, policy := range []string{CandidatePolicyOrdered, CandidatePolicyPace} {
+					h := headroomOfFor(accounts, "agy", model, now, policy)
+					if !h.Known || (h.H == 0) != empty {
+						t.Errorf("%s %s %s empty=%v: %+v", scope, model, policy, empty, h)
+					}
+				}
+			}
+		}
+	}
+}

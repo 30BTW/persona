@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // trialTestStore wraps memStore with programmable failure on trial writes and summaries, and optional 14-day
@@ -338,5 +339,93 @@ func TestTrialSummariesUnknownWhenTheStoreFails(t *testing.T) {
 	s = newServiceOn(t, newFakeHub(), ok)
 	if got, known := s.ModelProfileTrialSummaries(context.Background(), time.Now().UTC()); !known || len(got) != 0 {
 		t.Fatalf("summaries on an empty store = %v, %v; want empty, true", got, known)
+	}
+}
+
+type trialUsageReads struct {
+	*fleetDevsL3
+	reads int
+}
+
+func (d *trialUsageReads) UsageAccounts(ctx context.Context) []proto.UsageAccount {
+	d.reads++
+	return d.fleetDevsL3.UsageAccounts(ctx)
+}
+
+func TestProfileTrialDispatchSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceOn(t, newFakeHub().withMachine(), newMemStoreL3())
+	putLaunchers(t, s,
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "claude", Agent: "claude"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex"}},
+	)
+	now := time.Now()
+	devs := &trialUsageReads{fleetDevsL3: &fleetDevsL3{accounts: []proto.UsageAccount{{ID: "sample", Provider: "claude", SampledAt: now, Windows: []proto.UsageWindow{paceAt(now, "5h", 300, time.Hour, 0, "")}}}}}
+	s.host.(*serviceHost).devs = devs
+	p := ModelProfile{ID: "sample", Tiers: map[string]ModelTier{"dev": {Launcher: "claude", Model: "m-a"}}}
+	facts := TierFacts{Machine: "server"}
+	for _, reason := range []string{TierReasonOnly, DispatchKept} {
+		devs.reads = 0
+		pick, err := s.pickTierCandidateKeeping(ctx, &p, true, "dev", facts)
+		if err != nil || pick.Reason != reason || devs.reads != 1 {
+			t.Fatalf("want %s with one usage read, got %s reads=%d err=%v", reason, pick.Reason, devs.reads, err)
+		}
+		var detail ModelRoutingDetail
+		if err := json.Unmarshal(ModelRoutingOf(pick, "server").Detail, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if h := detail.Headroom; h == nil || !h.Known || h.Stale || (reason == TierReasonOnly && math.Abs(h.Percent-17) > 0.2) ||
+			(reason == DispatchKept && (h.Percent != 0 || h.RecoversAt == nil || !h.RecoversAt.Equal(*devs.accounts[0].Windows[0].ResetsAt))) {
+			t.Fatalf("%s snapshot = %+v", reason, h)
+		}
+		if reason == TierReasonOnly {
+			devs.accounts[0].Windows[0].UsedPercent = 100
+		}
+		facts.Keep = &TierKeep{Prev: TaskDispatch{Tier: "dev", Candidate: 0, Of: 1, Launcher: "claude", Model: "m-a", Reason: DispatchFirst}}
+	}
+}
+
+func TestModelProfileMachinePreview(t *testing.T) {
+	ctx := context.Background()
+	st := newMemStoreL3()
+	s := newServiceOn(t, newFakeHub().withMachine(), st)
+	setSettings(t, s, func(v *rootSettings) { v.MachineID = "server" })
+	putLaunchers(t, s,
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "claude", Agent: "claude"}},
+		StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "codex", Agent: "codex"}},
+	)
+	now := time.Now()
+	account := func(id, provider string, used float64) proto.UsageAccount {
+		return proto.UsageAccount{ID: id + "-" + provider, Provider: provider, MachineIDs: []wireids.MachineID{wireids.MachineID(id)}, SampledAt: now, Windows: []proto.UsageWindow{paceAt(now, "5h", 300, 4*time.Hour, used, "")}}
+	}
+	s.host.(*serviceHost).devs = &fleetDevsL3{accounts: []proto.UsageAccount{account("server", "claude", 60), account("server", "codex", 0), account("other", "claude", 100), account("other", "codex", 0)}}
+	tier := ModelTier{Launcher: "claude", Model: "m-a", Candidates: []TierCandidate{{Launcher: "claude", Model: "m-a"}, {Launcher: "codex", Model: "m-b"}}}
+	balanced := tier
+	balanced.Balanced = true
+	ps := ModelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "sample", Name: "Sample", Tiers: map[string]ModelTier{"dev": tier, "fast": balanced}}}}
+	if err := st.PutSetting(ctx, ModelProfilesKey, ps); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", "?machine=", "?machine=other"} {
+		w := request(s, http.MethodGet, "/api/v1/model-profiles/sample/candidates"+query, "")
+		var view ModelProfileCandidatesView
+		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", query, w.Code, w.Body.String())
+		}
+		for name, tier := range ps.Profiles[0].Tiers {
+			rows := view.Tiers[name]
+			other := query == "?machine=other"
+			wantSecond := tier.Balanced || other
+			if len(rows) != 2 || rows[0].WouldPick == wantSecond || rows[1].WouldPick != wantSecond || !rows[0].Headroom.Known || rows[1].Score == nil {
+				t.Fatalf("%s %s: %+v", query, name, rows)
+			}
+			if other {
+				if rows[0].Skip != DispatchQuota || rows[0].Score != nil || rows[0].Headroom.Percent != 0 {
+					t.Fatalf("exhausted: %+v", rows)
+				}
+			} else if rows[0].Score == nil || *rows[0].Score <= *rows[1].Score || rows[0].Skip != "" {
+				t.Fatalf("default scores: %+v", rows)
+			}
+		}
 	}
 }
