@@ -775,12 +775,13 @@ func needsRehydration(r *LedgerRule, st *store.State, e *entry.Entry) bool {
 			if dp := dayPrefix(ev.Day); dp != "" && !slices.Contains(r.HydratedDays, dp) {
 				return true
 			}
-			if entry.IsNonS6UserQuoteEvidence(ev) {
+			hint := st.QuoteHint(ev.Ref)
+			if entry.IsOwnerQuote(ev, hint, entry.ProfileDefault) {
 				if w := entry.ISOWeekOfDay(ev.Day); w != "" && !slices.Contains(r.HydratedWeeks, w) {
 					return true
 				}
 			}
-			if sc := entry.SceneTypeOfEvidence(ev); sc != "" && !slices.Contains(r.HydratedSceneTypes, sc) {
+			if sc := entry.SceneTypeOfEvidenceWithHint(ev, hint); sc != "" && !slices.Contains(r.HydratedSceneTypes, sc) {
 				return true
 			}
 		}
@@ -1086,7 +1087,7 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 	foundLatestEv := false
 	for i := len(e.Evidence) - 1; i >= 0; i-- {
 		ev := e.Evidence[i]
-		if !foundLatestEv && entry.IsNonS6UserQuoteEvidence(ev) {
+		if !foundLatestEv && entry.IsOwnerQuote(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault) {
 			latestEv = ev
 			foundLatestEv = true
 		}
@@ -1134,6 +1135,9 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 		SessionClass:       latestEv.SessionClass,
 		Authority:          latestEv.Authority,
 		Role:               latestEv.Role,
+		Who:                latestEv.Who,
+		Reported:           latestEv.Reported,
+		SessionHint:        st.QuoteHint(latestEv.Ref),
 		Workspace:          latestEv.Workspace,
 		Domain:             e.Domain,
 		MemoryClassV06:     entry.ClassifyMemoryClassV06(e),

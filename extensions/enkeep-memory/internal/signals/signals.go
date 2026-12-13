@@ -83,10 +83,11 @@ type Result struct {
 	FoldBytes      int             `json:"fold_bytes"`
 	Mined          []string        `json:"mined"` // entries the digs made or saw again
 	Missing        []string        `json:"missing,omitempty"`
-	RefusedBatches int             `json:"refused_batches,omitempty"` // correction-judge batches refused by the model (split + skipped)
-	RefusedSkipped int             `json:"refused_skipped,omitempty"` // single correction candidates still refused after splitting
-	SplitCalls     int             `json:"split_calls,omitempty"`     // total model calls made inside split trees on refusal/unreadable batches
-	Refusals       []store.Refusal `json:"refusals,omitempty"`        // content-free refusal/unreadable records for run.Refusals
+	RefusedBatches             int             `json:"refused_batches,omitempty"`               // correction-judge batches refused by the model (split + skipped)
+	RefusedSkipped             int             `json:"refused_skipped,omitempty"`               // single correction candidates still refused after splitting
+	SplitCalls                 int             `json:"split_calls,omitempty"`                   // total model calls made inside split trees on refusal/unreadable batches
+	Refusals                   []store.Refusal `json:"refusals,omitempty"`                      // content-free refusal/unreadable records for run.Refusals
+	DemotedCorrectionsByReason map[string]int  `json:"demoted_corrections_by_reason,omitempty"` // non-owner/relayed/automated corrections downgraded to normal observations, counted by reason
 }
 
 // Run does a day: gather, ledger, screen, dig. Call it with the store's lock held.
@@ -125,7 +126,11 @@ func Run(ctx context.Context, st *store.State, day string, o Options) (res *Resu
 		return nil, err
 	}
 	if o.Logf != nil {
-		o.logf("signals diag ledger: user_msgs=%d user_own_bytes=%d", res.UserMsgs, led.userOwnBytes)
+		if len(res.DemotedCorrectionsByReason) > 0 {
+			o.logf("signals diag ledger: user_msgs=%d user_own_bytes=%d demoted_corrections_by_reason=%v", res.UserMsgs, led.userOwnBytes, res.DemotedCorrectionsByReason)
+		} else {
+			o.logf("signals diag ledger: user_msgs=%d user_own_bytes=%d", res.UserMsgs, led.userOwnBytes)
+		}
 	}
 	stats.UserMsgs, stats.Screened = res.UserMsgs, res.Screened
 	stats.RefusedBatches, stats.RefusedSkipped = res.RefusedBatches, res.RefusedSkipped

@@ -461,6 +461,12 @@ type State struct {
 	ForgetEpoch             uint64            `json:"forget_epoch,omitempty"`
 	ForgottenSources        map[string]uint64 `json:"forgotten_sources,omitempty"`
 	AuthoritativeReadEpochs map[string]uint64 `json:"authoritative_read_epochs,omitempty"`
+	// Independent migration/cache versions (never bump State.Version):
+	// SessionBackfillVersion tracks historical SeenSessions backfill passes;
+	// ProvenanceCacheVersion tracks one-shot recomputation of
+	// Entry.ObservedUserWeeks, Entry.ObservedSceneTypes, and MemberSummary.
+	SessionBackfillVersion int `json:"session_backfill_version,omitempty"`
+	ProvenanceCacheVersion int `json:"provenance_cache_version,omitempty"`
 
 	// quotes resolves externalized entry.Evidence.QuoteRef on demand from quotes-v3.jsonl (never serialized).
 	quotes *QuoteSidecar
@@ -561,6 +567,11 @@ type SeenSession struct {
 	ItemsRead    int                `json:"items_read,omitempty"`
 	Truncated    bool               `json:"truncated,omitempty"`
 	EmptyReason  string             `json:"empty_reason,omitempty"`
+	// Session provenance metadata (all optional/omitempty for backward JSON compatibility).
+	Cwd                string `json:"cwd,omitempty"`
+	FirstMsgOrigin     string `json:"first_msg_origin,omitempty"`     // "user" | "notice" | ""
+	FirstMsgRelay      string `json:"first_msg_relay,omitempty"`      // "persona_strong" | "persona_weak" | ""
+	SessionClassReason string `json:"session_class_reason,omitempty"` // sticky_by / classification reason code
 }
 
 // HasReadIssue reports whether this session recorded a read error, page truncation, or an empty-content read
