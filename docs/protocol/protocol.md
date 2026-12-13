@@ -5622,6 +5622,9 @@ Now the node recognizes that line and tags each of its items with `client_msg_id
   - **Which split wins**: the split that ties the most sends and covers every item. An item with no words between two messages, such as the live snapshot, goes with the message after it.
   - **What each part carries**: when two or more sends fit, each record keeps the ids of its items (`parts`), and only those items carry its `client_msg_id`. Otherwise the line goes to one send, as before.
   - **Why it matters**: before this, only one of the merged messages was tied. The apps' bubbles for the others stayed pending, and a channel run that folded them never saw all of its messages, so it asked for a resend instead of answering.
+- **T3 Code's sender note** (#31309): T3 Code writes `[T3 Code: …]` and a blank line in front of every message the node sends a thread
+  (`t3 thread send`), so a thread's Claude transcript has it before the sent words. Matching reads a line's words without it, and the
+  user text of a line tied to a send is served without it; the transcript keeps it ([engines.md](../integrations/engines.md), "T3 Code").
 - **Didn't land as a user line**: apart from `/compact`, sends with no corresponding line (other commands, discarded input) aren't matched, the items carry no field, and the App falls back as before; with two identical messages
   where the first didn't land as a user line, the second one's line gets claimed by the first (the bubble just collapses early).
 - **Node restart**: the node tells the hub what it recorded and matched (event `session.echo`), and the hub stores it with the send in `sent_messages.echo`; on reconnect, it returns only the last day's echoes;

@@ -598,8 +598,11 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   `t3 thread send` comes with it, so in the thread's Claude transcript Persona's provenance block was no longer the message's leading
   block: an A2A request's relay id went unread, and its task stayed `working` after the thread had answered; a relayed message read
   as the owner's words. The node's transcript reader drops the note on lines T3 Code wrote (entrypoint `t3-code`) where a Persona
-  context block follows it, and on reads, so transcripts written before this read the same way. Anywhere else the note stays: before
-  another agent's own words it is the only sign that the owner did not write them.
+  context block follows it, and on reads, so transcripts written before this read the same way. The note also kept the line of a
+  message sent from the app from fitting what was sent, so the line was tied to no send (no `client_msg_id`) and the owner saw the
+  note in front of their own words (#31309). The node's echo matching reads a line's words without the note, and the line it ties to
+  a send Persona made is served without it: the send's record says who sent it (the owner, or its `message_source`). The transcript
+  keeps the note. Anywhere else the note stays: before another agent's own words it is the only sign that the owner did not write them.
 - **Waiting on the user**: a run that asks a question or wants an approval keeps running in T3 Code, and its thread's status says only
   `running`; T3 Code's `waiting` means background work the run still holds. So for each live thread the bridge reads `pendingRequestCount`
   (`t3_thread_read`, as T3 Code's own command line does), and a thread with one or more is Needs you; `waiting` with none is working. A server

@@ -332,7 +332,9 @@ func (l *echoLog) match(id, in string, items []proto.Item) []echoRecord {
 }
 
 // tag puts the client_msg_id of records found among items from in on their lines' items (a copy when anything
-// changes): on all of a line's items, or on the record's parts of a line several sends share.
+// changes): on all of a line's items, or on the record's parts of a line several sends share. The user's words of a
+// line it ties lose T3 Code's sender note (transcript/t3code.go), once, as the line is tied: the note says only that
+// a tool sent the message, and the send's record says which (#31309). The transcript keeps it.
 func (l *echoLog) tag(id, in string, items []proto.Item) []proto.Item {
 	l.mu.Lock()
 	type metadata struct {
@@ -372,13 +374,17 @@ func (l *echoLog) tag(id, in string, items []proto.Item) []proto.Item {
 		if it.Role == "user" && r.source != nil && (source == nil || *source != *r.source) {
 			source = r.source
 		}
-		if it.ClientMsgID == r.id && it.Source == source {
+		text := it.Text
+		if it.ClientMsgID != r.id && it.Role == "user" && it.Kind == proto.KindText {
+			text, _ = transcript.CutT3CodeNote(text)
+		}
+		if it.ClientMsgID == r.id && it.Source == source && it.Text == text {
 			continue
 		}
 		if out == nil {
 			out = slices.Clone(items)
 		}
-		out[i].ClientMsgID, out[i].Source = r.id, source
+		out[i].ClientMsgID, out[i].Source, out[i].Text = r.id, source, text
 	}
 	if out == nil {
 		return items
@@ -446,11 +452,16 @@ func echoLineKey(id string) string {
 }
 
 // echoLines groups items into the lines that can be a message's copy: ones with something the user wrote (not
-// another session's message, not a tool's result), or the notice a /compact became.
+// another session's message, not a tool's result), or the notice a /compact became. A line's words are read without
+// T3 Code's sender note: T3 Code writes it in front of every message the node sends a thread (transcript/t3code.go),
+// which the sent words never had.
 func echoLines(items []proto.Item) []echoLine {
 	var out []echoLine
 	at := map[string]int{}
 	for _, it := range items {
+		if it.Role == "user" && it.Kind == proto.KindText {
+			it.Text, _ = transcript.CutT3CodeNote(it.Text)
+		}
 		k := echoLineKey(it.ID)
 		i, ok := at[k]
 		if !ok {

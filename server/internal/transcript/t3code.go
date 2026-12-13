@@ -20,8 +20,10 @@ import (
 // answered, and a relayed message read as the owner's own words.
 //
 // The note goes where a Persona context block follows it: that block says who sent the message, the note only that
-// some tool did. Anywhere else it stays as written: before another agent's words it is the only sign that the owner
-// did not write them, and in a transcript T3 Code did not write someone typed it.
+// some tool did. It goes too from the line of a message Persona sent itself, which the node ties to that send
+// (CutT3CodeNote, node/echo.go): Persona's own record of the send says who sent it. Anywhere else it stays as written:
+// before another agent's words it is the only sign that the owner did not write them, and in a transcript T3 Code did
+// not write someone typed it.
 
 // t3codeEntrypoint is the entrypoint of the transcript lines T3 Code writes.
 const t3codeEntrypoint = "t3-code"
@@ -32,19 +34,29 @@ var t3codeNoteRe = lazyre.New(`^\[T3 Code: [^\r\n]*\](?:\r?\n){2}`)
 // withoutT3CodeNote is s without T3 Code's sender note when T3 Code wrote it (entrypoint) and a Persona context block
 // follows it; s as it is otherwise.
 func withoutT3CodeNote(s, entrypoint string) string {
-	if entrypoint != t3codeEntrypoint || !strings.HasPrefix(s, "[T3 Code: ") {
+	if entrypoint != t3codeEntrypoint {
 		return s
 	}
-	m := t3codeNoteRe.FindStringIndex(s)
-	if m == nil {
-		return s
-	}
-	rest := s[m[1]:]
-	if !strings.HasPrefix(rest, "<") {
+	rest, ok := CutT3CodeNote(s)
+	if !ok || !strings.HasPrefix(rest, "<") {
 		return s
 	}
 	if blocks, _ := compat.FindLeadingContextBlocks(rest); len(blocks) == 0 {
 		return s
 	}
 	return rest
+}
+
+// CutT3CodeNote is s without T3 Code's sender note at its very start, whatever follows it, and whether it had one. It
+// is for a reader that knows who sent the line from somewhere else: the node, for the line of a message it sent a
+// thread itself (node/echo.go).
+func CutT3CodeNote(s string) (string, bool) {
+	if !strings.HasPrefix(s, "[T3 Code: ") {
+		return s, false
+	}
+	m := t3codeNoteRe.FindStringIndex(s)
+	if m == nil {
+		return s, false
+	}
+	return s[m[1]:], true
 }
