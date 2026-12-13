@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../i18n";
 import { autoAllowChoice, autoAllowDetail, autoAllowLabel, autoAllowRuleDuration, autoAllowRuleScope, type AutoAllowRule } from "./auto-allow";
+import { whenText } from "./sent";
 
 const rule = (over: Partial<AutoAllowRule>): AutoAllowRule => ({
   id: "cr_1", connector: "ext", action: "ext_update", scope: "conversation", duration: "conversation", active: true, ...over,
@@ -33,5 +34,8 @@ describe("auto-allow words", () => {
     expect(autoAllowRuleDuration(rule({ duration: "forever" }))).toBe(t("settings-sent.auto_rule_until_revoked"));
     expect(autoAllowRuleDuration(rule({}))).toBe(t("settings-sent.auto_rule_while_conversation"));
     expect(autoAllowRuleDuration(rule({ active: false, duration: "forever" }))).toBe(t("settings-sent.auto_rule_expired"));
+    const expires = "2026-12-14T01:30:00Z";
+    expect(autoAllowRuleDuration(rule({ scope: "tool_target", duration: "24h", expires_at: expires })))
+      .toBe(t("settings-sent.auto_rule_until", { when: whenText(expires) }));
   });
 });

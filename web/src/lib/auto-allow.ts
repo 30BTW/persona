@@ -2,6 +2,7 @@
 // decides which choices a card offers and makes every rule; nothing here infers eligibility.
 import { t } from "../i18n";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
+import { whenText } from "./sent";
 import type { AutoAllowOption } from "./types";
 
 export const AUTO_ALLOW_RULES = "/connectors/sent/auto-allow-rules";
@@ -55,5 +56,6 @@ export function autoAllowRuleDuration(rule: AutoAllowRule): string {
   if (!rule.active) return t("settings-sent.auto_rule_expired");
   if (rule.duration === "forever") return t("settings-sent.auto_rule_until_revoked");
   if (rule.duration === "conversation") return t("settings-sent.auto_rule_while_conversation");
-  return t("settings-sent.auto_rule_until", { when: rule.expires_at ? new Date(rule.expires_at).toLocaleString() : "" });
+  // In full, the way the page writes the moment the rule was made just below, in the app's language (never the browser's).
+  return t("settings-sent.auto_rule_until", { when: rule.expires_at ? whenText(rule.expires_at) : "" });
 }
