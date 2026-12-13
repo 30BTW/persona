@@ -806,6 +806,7 @@ struct HubUpdateTests {
             Issue.record("expected 6-field diagnostic hello"); return
         }
         #expect(diagnostic.build == 99 && diagnostic.protocolVersion == 2 && diagnostic.minClientProtocol == 2 && diagnostic.minAppBuild == 0)
+        #expect(HubCompat.of(diagnostic, appBuild: 100) == .ok)
         #expect(HubCompat.of(diagnostic, appBuild: 100, clientProtocol: 1) == .appTooOld)
 
         // 6-field diagnostic hello with positive min_app_build rejects appBuild == 0 directly as .appTooOld.

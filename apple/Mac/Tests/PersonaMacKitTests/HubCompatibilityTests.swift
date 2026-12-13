@@ -19,8 +19,12 @@ final class HubCompatibilityTests: XCTestCase {
 
     func testDefaultProtocolContractKeepsMinHubProtocolAtOneForNMinusOneHubs() {
         XCTAssertEqual(HubClientIdentity.defaultPlatform, "macos-app")
-        XCTAssertEqual(HubClientIdentity.defaultClientProtocol, 1)
+        XCTAssertEqual(HubClientIdentity.defaultClientProtocol, 2)
         XCTAssertEqual(HubClientIdentity.defaultMinHubProtocol, 1)
+        XCTAssertNil(HubCompatibility.evaluate(
+            hello: HubHelloContract(protocolVersion: 2, minClientProtocol: 2),
+            identity: .current
+        ))
     }
 
     func testIdentitySanitizesVersionAndParsesNumericBuild() {
@@ -41,19 +45,19 @@ final class HubCompatibilityTests: XCTestCase {
     }
 
     func testHTTPAndWebSocketRequestsCarryCompletePlatformVersionBuildAndProtocolHeaders() throws {
-        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88", clientProtocol: 1, minHubProtocol: 1, osVersion: "15.4")
+        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88", osVersion: "15.4")
         let client = HubClient(base: URL(string: "https://hub.example.com:18663")!, token: "jd_secret",
                                transport: MockTransport([]), language: "zh-Hans-CN", identity: identity)
 
         let httpReq = try client.request(.get, "/api/v1/sessions")
         XCTAssertEqual(httpReq.value(forHTTPHeaderField: "X-Persona-Client"), "macos-app/1.5.0+88")
-        XCTAssertEqual(httpReq.value(forHTTPHeaderField: "X-Persona-Client-Protocol"), "1")
+        XCTAssertEqual(httpReq.value(forHTTPHeaderField: "X-Persona-Client-Protocol"), "2")
         XCTAssertEqual(httpReq.value(forHTTPHeaderField: "X-Persona-Min-Hub-Protocol"), "1")
         XCTAssertEqual(httpReq.value(forHTTPHeaderField: "X-Persona-App-Build"), "88")
 
         let wsReq = try XCTUnwrap(client.socketRequest(features: ["counts_view", "managers"]))
         XCTAssertEqual(wsReq.value(forHTTPHeaderField: "X-Persona-Client"), "macos-app/1.5.0+88")
-        XCTAssertEqual(wsReq.value(forHTTPHeaderField: "X-Persona-Client-Protocol"), "1")
+        XCTAssertEqual(wsReq.value(forHTTPHeaderField: "X-Persona-Client-Protocol"), "2")
         XCTAssertEqual(wsReq.value(forHTTPHeaderField: "X-Persona-Min-Hub-Protocol"), "1")
         XCTAssertEqual(wsReq.value(forHTTPHeaderField: "X-Persona-App-Build"), "88")
         XCTAssertEqual(wsReq.value(forHTTPHeaderField: "Authorization"), "Bearer jd_secret")
@@ -61,20 +65,20 @@ final class HubCompatibilityTests: XCTestCase {
 
         let params = try queryMap(wsReq.url)
         XCTAssertEqual(params["features"], "counts_view,managers")
-        XCTAssertEqual(params["client_protocol"], "1")
+        XCTAssertEqual(params["client_protocol"], "2")
         XCTAssertEqual(params["min_hub_protocol"], "1")
         XCTAssertEqual(params["app_build"], "88")
     }
 
     func testClientHelloFrameCarriesMacOSPlatformVersionProtocolLocaleOSAndFeatures() throws {
-        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88", clientProtocol: 1, minHubProtocol: 1, osVersion: "15.4.1")
+        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88", osVersion: "15.4.1")
         let frame = try XCTUnwrap(identity.clientHelloFrame(language: "zh-Hans-CN", features: MacClientFeatures.socket))
         let object = try jsonObject(frame)
         XCTAssertEqual(object["type"] as? String, "client_hello")
         XCTAssertEqual(object["platform"] as? String, "macos-app")
         XCTAssertEqual(object["version"] as? String, "1.5.0+88")
         XCTAssertNil(object["build"], "Apple apps carry build after '+' in version so REST X-Persona-Client matches client_hello")
-        XCTAssertEqual(object["client_protocol"] as? Int, 1)
+        XCTAssertEqual(object["client_protocol"] as? Int, 2)
         XCTAssertEqual(object["min_hub_protocol"] as? Int, 1)
         XCTAssertEqual(object["locale"] as? String, "zh-Hans")
         let os = try XCTUnwrap(object["os"] as? [String: String])
@@ -98,7 +102,7 @@ final class HubCompatibilityTests: XCTestCase {
         XCTAssertNil(nMinusOne.minClientProtocol)
         XCTAssertNil(nMinusOne.minAppBuild)
 
-        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88", clientProtocol: 1, minHubProtocol: 1)
+        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88")
         XCTAssertNil(HubCompatibility.evaluate(hello: nMinusOne, identity: identity),
                      "N-1 Hub omitting min_client_protocol must stay compatible")
 
@@ -189,7 +193,7 @@ final class HubCompatibilityTests: XCTestCase {
     // MARK: - HubSocket Admission Before Subscribe & Reconnect Stop
 
     func testSocketAdmitsHelloBeforeSendingClientHelloAndSubscribing() throws {
-        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88", clientProtocol: 1, minHubProtocol: 1, osVersion: "15.4")
+        let identity = HubClientIdentity(shortVersion: "1.5.0", build: "88", osVersion: "15.4")
         let client = HubClient(base: URL(string: "https://hub.example.com")!, token: "t",
                                transport: MockTransport([]), language: "en", identity: identity)
         let socket = HubSocket(client: client, pin: nil)
@@ -216,7 +220,7 @@ final class HubCompatibilityTests: XCTestCase {
         XCTAssertEqual(first["type"] as? String, "client_hello")
         XCTAssertEqual(first["platform"] as? String, "macos-app")
         XCTAssertEqual(first["version"] as? String, "1.5.0+88")
-        XCTAssertEqual(first["client_protocol"] as? Int, 1)
+        XCTAssertEqual(first["client_protocol"] as? Int, 2)
         XCTAssertEqual(first["min_hub_protocol"] as? Int, 1)
 
         let second = try jsonObject(sent[1])

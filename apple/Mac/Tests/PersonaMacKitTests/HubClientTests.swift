@@ -162,28 +162,28 @@ final class HubClientTests: XCTestCase {
     }
 
     func testSocketURLCarriesNoToken() {
-        let identity = HubClientIdentity(shortVersion: "1.4.0", build: "52", clientProtocol: 1, minHubProtocol: 1)
+        let identity = HubClientIdentity(shortVersion: "1.4.0", build: "52")
         let client = HubClient(base: URL(string: "https://hub.example.com:18663")!, token: "jd_1", transport: MockTransport([]), identity: identity)
         XCTAssertEqual(client.socketURL(features: ["counts_view", "managers"])?.absoluteString,
-                       "wss://hub.example.com:18663/api/v1/ws?features=counts_view,managers&client_protocol=1&min_hub_protocol=1&app_build=52")
+                       "wss://hub.example.com:18663/api/v1/ws?features=counts_view,managers&client_protocol=2&min_hub_protocol=1&app_build=52")
         XCTAssertEqual(client.socketURL(features: [])?.absoluteString,
-                       "wss://hub.example.com:18663/api/v1/ws?client_protocol=1&min_hub_protocol=1&app_build=52")
+                       "wss://hub.example.com:18663/api/v1/ws?client_protocol=2&min_hub_protocol=1&app_build=52")
         let plain = HubClient(base: URL(string: "http://192.0.2.10:18662/persona/")!, token: "jd_1", transport: MockTransport([]), identity: identity)
         XCTAssertEqual(plain.socketURL(features: ["managers"])?.absoluteString,
-                       "ws://192.0.2.10:18662/persona/api/v1/ws?features=managers&client_protocol=1&min_hub_protocol=1&app_build=52")
+                       "ws://192.0.2.10:18662/persona/api/v1/ws?features=managers&client_protocol=2&min_hub_protocol=1&app_build=52")
     }
 
     func testSocketRequestSendsTheTokenInAHeader() throws {
-        let identity = HubClientIdentity(shortVersion: "1.4.0", build: "52", clientProtocol: 1, minHubProtocol: 1)
+        let identity = HubClientIdentity(shortVersion: "1.4.0", build: "52")
         let client = HubClient(base: URL(string: "https://hub.example.com:18663")!, token: "jd_1+/=",
                                transport: MockTransport([]), language: "ja", identity: identity)
         let request = try XCTUnwrap(client.socketRequest(features: ["counts_view"]))
         XCTAssertEqual(request.url?.absoluteString,
-                       "wss://hub.example.com:18663/api/v1/ws?features=counts_view&client_protocol=1&min_hub_protocol=1&app_build=52")
+                       "wss://hub.example.com:18663/api/v1/ws?features=counts_view&client_protocol=2&min_hub_protocol=1&app_build=52")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer jd_1+/=")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Language"), "ja")
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Persona-Client"), "macos-app/1.4.0+52")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Persona-Client-Protocol"), "1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Persona-Client-Protocol"), "2")
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Persona-Min-Hub-Protocol"), "1")
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Persona-App-Build"), "52")
         XCTAssertNil(request.value(forHTTPHeaderField: "Sec-WebSocket-Protocol"), "the header alone authenticates, on hubs old and new")
@@ -192,7 +192,7 @@ final class HubClientTests: XCTestCase {
         client.replaceToken("jd_2")
         let next = try XCTUnwrap(client.socketRequest(features: []))
         XCTAssertEqual(next.value(forHTTPHeaderField: "Authorization"), "Bearer jd_2", "a reconnect uses the current credential")
-        XCTAssertEqual(next.url?.query, "client_protocol=1&min_hub_protocol=1&app_build=52")
+        XCTAssertEqual(next.url?.query, "client_protocol=2&min_hub_protocol=1&app_build=52")
     }
 
     func testWebURLKeepsTheQuery() {

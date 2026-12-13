@@ -155,7 +155,7 @@ final class HubSocketOpenTests: XCTestCase {
     func testTheSocketOpensWithTheTokenInAHeaderAndNoneInItsAddress() throws {
         let hub = try LoopbackHTTPServer { _ in .webSocket(frame: #"{"type":"hello","protocol":1}"#) }
         defer { hub.stop() }
-        let identity = HubClientIdentity(shortVersion: "1.4.0", build: "52", clientProtocol: 1, minHubProtocol: 1)
+        let identity = HubClientIdentity(shortVersion: "1.4.0", build: "52")
         let socket = HubSocket(client: HubClient(base: hub.base, token: "jd_sample", transport: MockTransport([]), identity: identity), pin: nil)
         let hello = expectation(description: "the hub's hello arrives")
         socket.onEvent = { event in if event.type == "hello" { hello.fulfill() } }
@@ -167,12 +167,12 @@ final class HubSocketOpenTests: XCTestCase {
         XCTAssertEqual(hub.received.count, 1)
         XCTAssertEqual(head.target,
                        "/api/v1/ws?features=" + MacClientFeatures.socket.joined(separator: ",")
-                           + "&client_protocol=1&min_hub_protocol=1&app_build=52")
+                           + "&client_protocol=2&min_hub_protocol=1&app_build=52")
         XCTAssertFalse(head.target.contains("jd_sample"), "the token stays out of the address")
         XCTAssertFalse(head.target.contains("token="))
         XCTAssertEqual(head.headers["authorization"], "Bearer jd_sample")
         XCTAssertEqual(head.headers["x-persona-client"], "macos-app/1.4.0+52")
-        XCTAssertEqual(head.headers["x-persona-client-protocol"], "1")
+        XCTAssertEqual(head.headers["x-persona-client-protocol"], "2")
         XCTAssertEqual(head.headers["x-persona-min-hub-protocol"], "1")
         XCTAssertEqual(head.headers["x-persona-app-build"], "52")
         XCTAssertEqual(head.headers["upgrade"]?.lowercased(), "websocket")
