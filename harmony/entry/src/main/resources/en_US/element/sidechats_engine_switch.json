@@ -75,6 +75,11 @@
     { "name": "engine_earlier_failed", "value": "Couldn't load earlier {engine} messages" },
     { "name": "engine_earlier_loading", "value": "Loading earlier {engine} messages…" },
     { "name": "engine_load_more_earlier", "value": "Load earlier {engine} messages" },
-    { "name": "model_change_divider", "value": "{from} → {to}" }
+    { "name": "model_change_divider", "value": "{from} → {to}" },
+    { "name": "ultracode_subtitle", "value": "Runs every task as a multi-agent workflow · uses a lot of quota · this session only" },
+    { "name": "ultracode_pending", "value": "Applies next turn" },
+    { "name": "ultracode_pending_other", "value": "A change is queued for the next turn" },
+    { "name": "ultracode_node_outdated", "value": "Persona on this computer is too old for ultracode. Update it first" },
+    { "name": "ultracode_unsupported", "value": "This session can't use ultracode" }
   ]
 }

@@ -75,6 +75,12 @@ export struct SessionComposerModeChip {
     return ['auto', 'low', 'medium', 'high', 'xhigh', 'max'].includes(key) ? tr(key) : key;
   }
 
+  private ultracodeLine(): string {
+    const sw = this.modes.ultracodeSwitch(this.model);
+    if (!sw.lineKey) return sw.note;
+    return sw.pending && sw.note ? tr(sw.lineKey) + ' · ' + sw.note : tr(sw.lineKey);
+  }
+
   private modelLabel(): string {
     return this.modes.modelName(this.model) || (this.modes.usesAssistantPicker(this.model) ? tr('model') : '');
   }
@@ -229,6 +235,12 @@ export struct SessionComposerModeChip {
         }
       }
       if (this.modes.modeValues(this.model).length) MenuItem({ content: tr('permission_mode'), builder: this.permissions }).id('chat.mode.permissions')
+      if (this.modes.ultracodeOffered(this.model)) MenuItemGroup({ header: 'ultracode' }) {
+        MenuItem({ content: 'ultracode' }).selectIcon(true).selected(this.modes.ultracodeSwitch(this.model).on)
+          .enabled(!this.modes.saving).id('chat.mode.ultracode')
+          .onClick(() => this.change('ultracode', this.modes.ultracodeSwitch(this.model).on ? 'off' : 'on'))
+        MenuItem({ content: this.ultracodeLine() }).enabled(false).id('chat.mode.ultracode.line')
+      }
     }
   }
 

@@ -75,6 +75,11 @@
     { "name": "engine_earlier_failed", "value": "无法加载更早的 {engine} 消息" },
     { "name": "engine_earlier_loading", "value": "正在加载更早的 {engine} 消息…" },
     { "name": "engine_load_more_earlier", "value": "加载更早的 {engine} 消息" },
-    { "name": "model_change_divider", "value": "{from} → {to}" }
+    { "name": "model_change_divider", "value": "{from} → {to}" },
+    { "name": "ultracode_subtitle", "value": "每个任务都将以多 Agent 工作流运行 · 消耗较多额度 · 仅对当前会话生效" },
+    { "name": "ultracode_pending", "value": "下一轮生效" },
+    { "name": "ultracode_pending_other", "value": "已有切换请求正在等待，将于本轮结束后生效" },
+    { "name": "ultracode_node_outdated", "value": "这台电脑上的 Persona 版本过旧，暂不支持 ultracode，请先更新" },
+    { "name": "ultracode_unsupported", "value": "当前会话无法使用 ultracode" }
   ]
 }

@@ -15,6 +15,8 @@ import {
 } from '../core/ModelSpeed';
 import type { JsonObject } from '../core/Domain';
 import type { PendingSwitchInfo } from '../core/EngineSwitch';
+import type { UltracodeAsk, UltracodeSwitch } from '../core/Ultracode';
+import { ultracodeOffered, ultracodeRefusalKey, ultracodeSwitch } from '../core/Ultracode';
 import {
   isPiEffortSwitchingAllowed,
   isPiSessionRow,
@@ -166,6 +168,8 @@ function mapSessionModeSwitchError(err: Fields): string {
   if (Wire.bool(err, 'resultUnknown')) return 'result_unknown';
   if (Wire.number(err, 'status') === 403) return 'permission_denied';
   const code = Wire.text(err, 'code').trim().toLowerCase();
+  const refusal = ultracodeRefusalKey(code);
+  if (refusal) return refusal;
   if (code === 'busy') return 'pi_mode_busy';
   if (code === 'not_running') return 'pi_session_not_running';
   if (code === 'unsupported') return 'pi_mode_unsupported';
@@ -192,6 +196,8 @@ export class SessionComposerModes {
   @Trace error: string = '';
   @Trace pending: string = '';
   @Trace stagedSwitch: PendingSwitchInfo | undefined = undefined;
+  /** What this device asked of the ultracode switch while its request is out. */
+  @Trace ultracodeAsk: UltracodeAsk | undefined = undefined;
   private sequence: number = 0;
   private key: string = '';
   private owner: ClientModel | undefined;
@@ -259,6 +265,17 @@ export class SessionComposerModes {
   }
 
   data(client: ClientModel): Fields { return liveRow(client)?.data() || {}; }
+
+  /** Claude Code's ultracode switch for the running Agent (core/Ultracode.ts). */
+  ultracodeOffered(client: ClientModel): boolean {
+    const row = liveRow(client);
+    return !!row && !this.isAssistantRow(client, row) && ultracodeOffered(row.data(), client.features || [], modes(row.data()));
+  }
+  /** This device's ask counts while its request is out and while the node says the change waits for the turn. */
+  ultracodeSwitch(client: ClientModel): UltracodeSwitch {
+    const d = this.data(client);
+    return ultracodeSwitch(d, this.saving || Wire.bool(d, 'ultracode_pending') ? this.ultracodeAsk : undefined);
+  }
 
   pendingSwitch(client: ClientModel): PendingSwitchInfo | undefined {
     return this.stagedSwitch || readPendingSwitch(this.data(client));
@@ -494,6 +511,7 @@ export class SessionComposerModes {
     if (field === 'effort') return this.efforts(client).includes(value) && (value !== this.currentEffort(client) || !!this.pendingEffort(client));
     if (field === 'service_tier') return speedOptionsForSession(actual.data()).some((opt: SpeedOption) => opt.id === value) &&
       !speedUnavailableReason(actual.data()) && readCurrentServiceTier(actual.data()) !== value;
+    if (field === 'ultracode') return this.ultracodeOffered(client) && (value === 'on') !== ultracodeSwitch(actual.data()).on;
     if (field === 'header_permission') return new SessionHeaderPermissions(actual).permits(value);
     if (field === 'permission_mode') return this.modeValues(client).includes(value) && Wire.text(actual.data(), 'permission_mode') !== value;
     if (field === 'custom_model') return this.allowsTypedModel(client) && validComposerModelID(value) && this.currentModel(client) !== value && this.chosenModel(client) !== value && !shouldSkipPreTranscriptPick(actual.data() as Object as JsonObject, value);
@@ -506,10 +524,12 @@ export class SessionComposerModes {
     const seq = this.sequence, op = util.generateRandomUUID(), path = modePath(row);
     const body = field === 'service_tier'
       ? buildServiceTierPayload(value)
+      : field === 'ultracode' ? Wire.payload(['ultracode'], [value === 'on'])
       : Wire.payload([field === 'custom_model' ? 'model' : field === 'header_permission' ? 'permission_mode' : field], [value]);
     if (field === 'effort') body['queue_effort'] = true;
     this.saving = true;
     this.error = '';
+    if (field === 'ultracode') this.ultracodeAsk = { on: value === 'on' };
     const admit = (): boolean => this.sequence === seq && showing() && this.allowed(client, field, value, op);
     try {
       const result = await repo.call(path, 'POST', body, op, admit);
@@ -523,6 +543,7 @@ export class SessionComposerModes {
       if (this.current(client) && this.sequence === seq) {
         this.error = mapSessionModeSwitchError(e as Object as Fields);
       }
+      if (field === 'ultracode') this.ultracodeAsk = undefined;
       return false;
     } finally {
       if (this.current(client) && seq === this.sequence) this.saving = false;
