@@ -70,7 +70,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		approval, sandbox := codexPolicy(mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
 	}
-	writeBoundary := c.p.agent == "codex" && c.p.model.IsMain && c.p.origin != originInbox && !n.assistantLark(ctx).WriteBoundary.IsZero()
+	writeBoundary := c.p.agent == "codex" && c.p.model.IsMain && c.p.origin != originInbox && n.codexBoundaryApplies(ctx, c.p.writeLaunchPolicy)
 	if writeBoundary {
 		if err := c.trustBoundaryHook(ctx, cwd, params); err != nil {
 			return err
@@ -78,7 +78,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	}
 	if writeBoundary && !codexModeIsReadOnly(mode) {
 		params["approvalPolicy"], params["approvalsReviewer"] = "on-request", "user"
-		roots, err := n.codexBoundaryRoots(ctx, true, cwd)
+		roots, err := n.codexBoundaryRoots(ctx, true, cwd, c.p.writeLaunchPolicy)
 		if err != nil {
 			return err
 		}
@@ -330,7 +330,7 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	thread, turn := c.threadID, c.turnID
 	c.mu.Unlock()
 	_, main := n.writeBoundaryMain(sessionID)
-	writeBoundary := c.p.agent == "codex" && (main || isMain) && c.p.origin != originInbox && !n.assistantLark(ctx).WriteBoundary.IsZero()
+	writeBoundary := c.p.agent == "codex" && (main || isMain) && c.p.origin != originInbox && n.codexBoundaryApplies(ctx, c.p.writeLaunchPolicy)
 	if writeBoundary {
 		if err := c.attestBoundaryHook(ctx, thread); err != nil {
 			return err
@@ -363,15 +363,13 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 		approval, _ := codexPolicy(mode)
 		params["approvalPolicy"], params["sandboxPolicy"] = approval, codexSandboxPolicy(mode, c.memDir)
 	}
-	if writeBoundary {
-		if !codexModeIsReadOnly(mode) {
-			params["approvalPolicy"], params["approvalsReviewer"] = "on-request", "user"
-		}
-		roots, err := n.codexBoundaryRoots(ctx, true, c.p.cwd)
+	if writeBoundary && !codexModeIsReadOnly(mode) { // a read-only turn writes nothing: no roots to look up
+		params["approvalPolicy"], params["approvalsReviewer"] = "on-request", "user"
+		roots, err := n.codexBoundaryRoots(ctx, true, c.p.cwd, c.p.writeLaunchPolicy)
 		if err != nil {
 			return err
 		}
-		if len(roots) > 0 && !codexModeIsReadOnly(mode) {
+		if len(roots) > 0 {
 			params["approvalPolicy"], params["sandboxPolicy"] = "on-request", codexBoundaryPolicy(roots)
 		}
 	}

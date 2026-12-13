@@ -103,6 +103,7 @@ func (c *codexConn) finishInterrupt(err error) {
 		p.forgetTaskInventoryLocked()
 		if err != nil {
 			if kept {
+				n.keeper.writeLaunchKept = keptWriteLaunchPolicy(n.keeper.writeLaunchKept, p) // for its replacement
 				delete(n.keeper.procs, p.id)
 				delete(n.keeper.recoveryOwners, p.id)
 			} else if current {

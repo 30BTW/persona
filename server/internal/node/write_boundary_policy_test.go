@@ -107,8 +107,8 @@ func TestWriteLaunchPolicyWithoutAPolicy(t *testing.T) {
 			t.Fatalf("replacement of a protected process without a policy starts with %+v, want %+v", got, enforced)
 		}
 	}
-	if got := n.launchWritePolicy(ctx, "codex-conv", main); !got.IsZero() {
-		t.Fatalf("a Codex process's boundary was kept: %+v", got)
+	if got := n.launchWritePolicy(ctx, "codex-conv", main); !got.Equal(enforced) { // Codex's is kept as Claude's
+		t.Fatalf("replacement of a protected Codex process without a policy starts with %+v, want %+v", got, enforced)
 	}
 	if got := n.launchWritePolicy(ctx, "conv", modelExecution{}); !got.IsZero() { // not started as the main conversation
 		t.Fatalf("a start that is not the main conversation's took the kept boundary %+v", got)

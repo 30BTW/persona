@@ -1465,7 +1465,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	writePolicyStale := false
 	if p != nil && (p.agent == "claude" || p.agent == "codex") {
 		launchPolicy, policyKnown := n.assistantWriteLaunchPolicyKnown(ctx, execution)
-		if p.agent == "claude" && !policyKnown && launchPolicy.IsZero() {
+		if !policyKnown && launchPolicy.IsZero() {
 			// No policy to go by (none fetched, or invalidated): the process keeps the boundary it was started with,
 			// never restarted without it (a replacement started for another reason gets it through launchWritePolicy).
 			launchPolicy = p.writeLaunchPolicy

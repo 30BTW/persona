@@ -111,6 +111,9 @@ type codexRequest struct {
 func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	n, p := c.p.ownerOr(c.n), c.p
 	ctx = context.WithValue(ctx, codexApprovalOwner{}, c)
+	if !p.writeLaunchPolicy.IsZero() {
+		ctx = withWriteBoundaryVouched(ctx) // started with the write boundary: checked as the main conversation's
+	}
 	var r codexRequest
 	_ = json.Unmarshal(raw, &r)
 	mode, _ := n.modesOf(p.id)
@@ -129,8 +132,10 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 	switch method {
 	case "item/commandExecution/requestApproval":
 		command := r.Command
-		if c.hasBoundaryApprovals() && !codexModeIsReadOnly(mode) && c.takeBoundaryApproval(r.ItemID, r.TurnID, cwd, unwrapShell(command), nil) {
-			return map[string]any{"decision": "accept"}, nil
+		if c.hasBoundaryApprovals() && !codexModeIsReadOnly(mode) {
+			if policy, generation, known := n.currentWritePolicy(ctx); known && c.takeBoundaryApproval(r.ItemID, r.TurnID, cwd, unwrapShell(command), nil, policy, generation) {
+				return map[string]any{"decision": "accept"}, nil
+			}
 		}
 		ix.ToolName = "Bash"
 		ix.ToolInput, _ = json.Marshal(map[string]any{"command": command})
@@ -170,8 +175,10 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 			targets = append(targets, r.GrantRoot)
 		}
 		ix.ToolInput, _ = json.Marshal(map[string]any{"paths": targets})
-		if r.GrantRoot == "" && !codexModeIsReadOnly(mode) && c.takeBoundaryApproval(r.ItemID, r.TurnID, cwd, "", targets) {
-			return map[string]any{"decision": "accept"}, nil
+		if r.GrantRoot == "" && !codexModeIsReadOnly(mode) && c.hasBoundaryApprovals() {
+			if policy, generation, known := n.currentWritePolicy(ctx); known && c.takeBoundaryApproval(r.ItemID, r.TurnID, cwd, "", targets, policy, generation) {
+				return map[string]any{"decision": "accept"}, nil
+			}
 		}
 		boundary := n.fileBoundaryDecision(ctx, p.id, cwd, ix.ToolName, ix.ToolInput, targets)
 		if res, handled, _ := n.resolveWriteBoundary(ctx, ix, boundary); handled {
@@ -229,7 +236,7 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 
 	case "item/permissions/requestApproval":
 		deny := map[string]any{"permissions": map[string]any{}, "scope": "turn"}
-		if _, main := n.writeBoundaryMain(p.id); main && !n.assistantLark(ctx).WriteBoundary.IsZero() {
+		if _, main := n.writeBoundaryMain(p.id); (main || !p.writeLaunchPolicy.IsZero()) && n.codexBoundaryApplies(ctx, p.writeLaunchPolicy) {
 			return deny, nil
 		}
 		if traex {

@@ -147,8 +147,8 @@ type assistantKeeper struct {
 	fallbacks      map[string]*assistantFallback // the conversations' holds on a fallback (assistant_fallback_hold.go)
 	unavailable    map[string]time.Time          // models a recovery found the gateway does not serve, by launcher
 
-	// writeLaunchKept is the boundaries kept for replacements of the Claude processes that ended (Node.writeLaunchKept),
-	// handed to the next connection's Node.
+	// writeLaunchKept is the boundaries kept for replacements of the Claude and Codex processes that ended
+	// (Node.writeLaunchKept), handed to the next connection's Node.
 	writeLaunchKept map[string]proto.AssistantWriteBoundary
 
 	// gp is the process's gate proxy: the conversations kept hold their addresses at it (Node.gates, gateproxy.go).

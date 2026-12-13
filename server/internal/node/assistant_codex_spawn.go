@@ -225,7 +225,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	args, personaMCPOnly := n.codexAssistantArgs(key, n.dir, cwd, compaction.codexLimit())
 	var writePolicy proto.AssistantWriteBoundary
 	if agent == "codex" && procOrigin != originInbox {
-		writePolicy = n.assistantWriteLaunchPolicy(context.Background(), execution)
+		writePolicy = n.launchWritePolicy(context.Background(), id, execution)
 		if !writePolicy.IsZero() {
 			args = append(args, n.codexBoundaryArgs(key)...)
 		}

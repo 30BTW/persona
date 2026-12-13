@@ -432,6 +432,9 @@ type fakeHub struct {
 	pushedSessions map[string]proto.Session
 	// onApproval observes a Codex parent hint and can supply an extended resolution.
 	onApproval func(proto.Interaction, string) any
+
+	// larkErr, when set, is assistant.lark's error: a manager that cannot answer it.
+	larkErr error
 }
 
 // pushRow is a row's status in one sessions.changed push, and when it came.
@@ -473,6 +476,12 @@ func withFakeHub(t *testing.T, n *Node) *fakeHub {
 	hub.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
 		case "assistant.lark":
+			fh.mu.Lock()
+			err := fh.larkErr
+			fh.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
 			return proto.AssistantLark{}, nil
 		case "state.load":
 			fh.mu.Lock()
