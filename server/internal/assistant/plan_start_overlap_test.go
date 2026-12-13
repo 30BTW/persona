@@ -460,6 +460,58 @@ func TestParentTodoWithRunningSubtaskRollsUpInBoardAndDetailInMemory(t *testing.
 	}
 }
 
+func TestPlanOverlapSameRequestFanOut(t *testing.T) {
+	ctx := t.Context()
+	service, _ := newQuietService(t)
+	origin := briefRecord{Request: &BriefRequest{Conversation: "main", MessageID: "owner-turn", Via: []string{"main"}}}
+	add := func(id, title, direction string) {
+		t.Helper()
+		todo, err := service.createTaskTodoAs(ctx, id, title, "", direction, "", "", "inbox_"+id, "", direction)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := service.briefFor(ctx, origin, todo, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("todo_guide", "Update the guide", "docs")
+	plan := &TaskPlan{ID: "plan_fanout", Conversation: "app", State: planOpen, Tasks: []PlanTask{{
+		Title: "Fix login", DirectionID: "app", Brief: &TaskBrief{briefRecord: origin},
+	}}}
+	if _, _, err := service.resolvePlanStartOverlaps(ctx, plan, planOpen, nil, planStartOptions{}); err != nil || plan.Tasks[0].Skipped {
+		t.Errorf("an independent direction blocked the start: %v", err)
+	}
+	linked := plan.Tasks[0]
+	linked.InboxItem = "inbox_todo_guide"
+	match := service.deterministicTaskOverlap(ctx, plan.Conversation, plan.ID, 0, linked, service.overlapCandidateTodos(ctx))
+	if match == nil || !match.hardIdentity || match.overlap.Certainty != assistantwire.PlanOverlapCertaintyConfirmed {
+		t.Fatal("the same Inbox item must still confirm a cross-direction overlap")
+	}
+
+	add("todo_tests", "Add regression tests", "app")
+	add("todo_trace", "Trace the crash", "app")
+	add("todo_build", "Check the build", "app")
+	appendDistinctFrom(&plan.Tasks[0], "todo_build", "Separate build check")
+	_, _, err := service.resolvePlanStartOverlaps(ctx, plan, planOpen, nil, planStartOptions{})
+	if err == nil || !strings.Contains(err.Error(), "todo_tests") || !strings.Contains(err.Error(), "todo_trace") ||
+		strings.Contains(err.Error(), "todo_build") || strings.Contains(err.Error(), "todo_guide") {
+		t.Errorf("expected just the two missing IDs in one refusal: %v", err)
+	}
+	owner := context.WithValue(ctx, ownerStartKey{}, true)
+	if _, _, err := service.resolvePlanStartOverlaps(owner, plan, planOpen, nil, planStartOptions{allowOverlapIndices: []int{0}}); err != nil {
+		t.Fatal(err)
+	}
+	reasons := distinctReasonMap(plan.Tasks[0])
+	if len(reasons) != 3 || reasons["todo_tests"] != ownerOverlapOverrideReason || reasons["todo_trace"] != ownerOverlapOverrideReason || reasons["todo_build"] != "Separate build check" {
+		t.Errorf("owner override did not cover exactly the missing IDs: %v", reasons)
+	}
+	plan.Tasks[0].Title = "  UPDATE the  guide "
+	plan.Tasks[0].DistinctFrom = nil
+	if overlaps := service.planOverlaps(ctx, plan); len(overlaps) != 1 || overlaps[0].TodoID != "todo_guide" || overlaps[0].Certainty != assistantwire.PlanOverlapCertaintyConfirmed {
+		t.Fatalf("matching title across directions must take precedence: %+v", overlaps)
+	}
+}
+
 func TestPlanOverlapConfirmedActiveWorkingAndCrossRepoSuspected(t *testing.T) {
 	ctx := t.Context()
 	confirmOutbound := false
@@ -473,29 +525,18 @@ func TestPlanOverlapConfirmedActiveWorkingAndCrossRepoSuspected(t *testing.T) {
 		if err := s.linkTodoAgent(ctx, existing.ID, "box", "sess-working", "Fix 7 SSTD bugs", "/code/app", "claude"); err != nil {
 			t.Fatal(err)
 		}
-		f.setSessions("box", proto.Session{
-			SessionID: "sess-working",
-			MachineID: "box",
-			Status:    proto.StatusWorking,
-			State:     proto.StateWorking,
-		})
-
-		sameScopePlan := &TaskPlan{
-			ID:           "plan_same_scope",
-			Conversation: "conv1",
-			State:        planOpen,
-			Tasks: []PlanTask{{
-				Title:           "  fix  7 SSTD bugs ",
-				Prompt:          "Fix the 7 bugs",
-				Machine:         "box",
-				Cwd:             "/code/app",
-				ConfirmOutbound: &confirmOutbound,
-			}},
+		f.setSessions("box", proto.Session{SessionID: "sess-working", MachineID: "box", Status: proto.StatusWorking, State: proto.StateWorking})
+		planFor := func(id, title, prompt, cwd string) *TaskPlan {
+			t.Helper()
+			plan := &TaskPlan{ID: id, Conversation: "conv1", State: planOpen, Tasks: []PlanTask{{
+				Title: title, Prompt: prompt, Machine: "box", Cwd: cwd, ConfirmOutbound: &confirmOutbound,
+			}}}
+			if err := s.savePlan(ctx, plan); err != nil {
+				t.Fatal(err)
+			}
+			return s.planWithSpace(ctx, plan)
 		}
-		if err := s.savePlan(ctx, sameScopePlan); err != nil {
-			t.Fatal(err)
-		}
-		gotSame := s.planWithSpace(ctx, sameScopePlan)
+		gotSame := planFor("plan_same_scope", "  fix  7 SSTD bugs ", "Fix the 7 bugs", "/code/app")
 		if gotSame.Start == nil || len(gotSame.Start.Overlaps) != 1 {
 			t.Fatalf("expected 1 overlap on same-scope plan, got %+v", gotSame.Start)
 		}
@@ -507,22 +548,7 @@ func TestPlanOverlapConfirmedActiveWorkingAndCrossRepoSuspected(t *testing.T) {
 			t.Fatalf("confirmed task must be excluded from Remember, got %+v", gotSame.Start.Remember)
 		}
 
-		crossScopePlan := &TaskPlan{
-			ID:           "plan_cross_scope",
-			Conversation: "conv1",
-			State:        planOpen,
-			Tasks: []PlanTask{{
-				Title:           "Fix 7 SSTD bugs",
-				Prompt:          "Fix in another folder",
-				Machine:         "box",
-				Cwd:             "/code/other-repo",
-				ConfirmOutbound: &confirmOutbound,
-			}},
-		}
-		if err := s.savePlan(ctx, crossScopePlan); err != nil {
-			t.Fatal(err)
-		}
-		gotCross := s.planWithSpace(ctx, crossScopePlan)
+		gotCross := planFor("plan_cross_scope", "Fix 7 SSTD bugs", "Fix in another folder", "/code/other-repo")
 		if gotCross.Start == nil || len(gotCross.Start.Overlaps) != 1 || gotCross.Start.Overlaps[0].Certainty != assistantwire.PlanOverlapCertaintySuspected {
 			t.Fatalf("expected suspected overlap on cross-scope plan, got %+v", gotCross.Start)
 		}

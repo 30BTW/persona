@@ -956,19 +956,18 @@ func canReusePendingCard(t PlanTask) bool {
 
 func samePendingWork(pending, release PlanTask) bool {
 	retry := pending.automaticStartFailed
-	if !canReusePendingCard(pending) ||
-		slices.ContainsFunc(release.DistinctFrom, func(d TaskDistinctFrom) bool { return d.TodoID == pending.ReservedTodoID }) {
+	exclusions := distinctReasonMap(release)
+	if _, excluded := exclusions[pending.ReservedTodoID]; !canReusePendingCard(pending) || excluded {
 		return false
 	}
 	a, b := pending.Brief, release.Brief
 	if retry {
 		// Rewriting the explanation for an existing overlap or changing an exclusion can be part of retrying.
 		// A plan that was waiting for the owner still requires the original scope and the stricter distinct-work guard.
-		if len(pending.DistinctFrom) != len(release.DistinctFrom) ||
-			slices.ContainsFunc(pending.DistinctFrom, func(old TaskDistinctFrom) bool {
-				return !slices.ContainsFunc(release.DistinctFrom, func(next TaskDistinctFrom) bool { return old.TodoID == next.TodoID })
-			}) {
-			return false
+		for _, old := range pending.DistinctFrom {
+			if _, retained := exclusions[old.TodoID]; !retained {
+				return false
+			}
 		}
 	} else if len(pending.DistinctFrom) != 0 || !slices.Equal(a.OutOfBounds, b.OutOfBounds) {
 		return false
