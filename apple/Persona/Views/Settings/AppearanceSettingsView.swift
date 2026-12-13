@@ -2,7 +2,7 @@ import BeautifulUI
 import SwiftUI
 
 // Settings › Appearance (2026-11-01): laid out like Connectors, one row per thing that changes how the app looks
-// (Avatar, Theme Color, Interface Style, Light & Dark on iPhone and iPad), each opening its own page; the first three are apart (docs/apple/ios.md「设计语言」).
+// (Avatar, Theme Color, Interface Style, Light & Dark on iPhone and iPad), each opening its own page; the first three are apart (docs/apple/ios.md「Design language」).
 // Glow While Replying is a switch in place, not a page: it is one on/off choice (iOS only, `ComposerGlow`); so are
 // Reply Animation after it (`ReplyMotion`, #26224) and Return Key Sends, the composer's other choice (iOS only,
 // `ReturnSends`, #8178).

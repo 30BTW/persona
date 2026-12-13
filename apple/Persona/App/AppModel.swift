@@ -3395,7 +3395,7 @@ final class AppModel {
     /// (`DesktopDevice`, the banner in DesktopPresence.swift).
     var desktops: [DesktopDevice] { hub?.desktops ?? [] }
     /// What the hub-level group's hub said it is in its hello: build and protocol, for the compatibility notices
-    /// (docs/operations/hub-update.md「兼容」); nil until it said anything.
+    /// (docs/operations/hub-update.md「Compatibility」); nil until it said anything.
     var hubHello: HubHello? {
         guard let hello = hub?.hello, hello != HubHello() else { return nil }
         return hello
@@ -3524,7 +3524,7 @@ final class AppModel {
         hubNoticeDismissed = Array((hubNoticeDismissed.filter { $0 != key } + [key]).suffix(8))
         UserDefaults.standard.set(hubNoticeDismissed, forKey: "hubNotice.dismissed")
     }
-    /// The one line about the hub over the Agents list, if any (docs/operations/hub-update.md「App 里」).
+    /// The one line about the hub over the Agents list, if any (docs/operations/hub-update.md「In the App」).
     var hubNotice: HubNotice? { isDemo ? nil : HubNotice.of(hubUpdate, compat: hubCompat, dismissed: hubNoticeDismissed) }
     /// Phone Muted: this device's NotifyPrefs.muteWhileDesktop, shown on that banner.
     private(set) var muteWhileDesktop = false

@@ -49,7 +49,7 @@ export interface HubExtension {
   needs_setup?: string[];
   warnings?: string[];
   /** An extension from a market (a hub with plugin_auto_upgrade): its own auto-upgrade switch, its newer version and what
-   *  happened last with an upgrade (docs/extensions/extensions.md "Automatic upgrades"). */
+   *  happened last with an upgrade (docs/extensions/extensions.md "Auto-upgrade"). */
   auto_upgrade?: boolean;
   /** Why its own switch does not apply now (the switch is kept either way): "market_removed" once its market is no longer
    *  registered, "disabled" while the extension is off. */

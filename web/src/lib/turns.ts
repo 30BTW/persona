@@ -83,7 +83,7 @@ export interface SideRequest {
 export const SIDE_REQUEST_KIND = "side-conversation";
 const SIDE_MARKER = /<persona-side-conversation\s*\/>[^\S\n]*\n?/g;
 
-/** A <persona-file kind="video" path="…" name="…" size="…" duration="…"/> in a message (docs/protocol/protocol.md "Sending video"). */
+/** A <persona-file kind="video" path="…" name="…" size="…" duration="…"/> in a message (docs/protocol/protocol.md "Sending videos"). */
 export interface AttachedFile {
   kind: string; // video | audio | image | file
   path: string; // on the session's machine

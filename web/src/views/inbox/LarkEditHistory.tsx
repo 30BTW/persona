@@ -1,4 +1,4 @@
-// "Edit history" of a Feishu message (iOS LarkEditHistoryView, docs/extensions/lark-migration.md "Message display"): the earlier
+// "Edit history" of a Feishu message (iOS LarkEditHistoryView, docs/extensions/lark-migration.md "Message Tweaks display"): the earlier
 // versions the Lark gateway kept, oldest first, each with when it was replaced. An encrypted version shows the public face
 // the hub sent (never the version's text); with "Edit history" turned off meanwhile the list says it is hidden.
 import type { ReactNode } from "react";

@@ -293,7 +293,7 @@ struct ShellPageSlide: ViewModifier {
             : (shown ? CGFloat(1) : CGFloat(0)))
         content
             // The page behind is never taken out of the window, so `onDisappear` does not fire for it: `tabIsActive`
-            // tells its polling and read reports to stop (docs/apple/ios.md「只在前台做的事」). The page in front, so a drag
+            // tells its polling and read reports to stop (docs/apple/ios.md「Foreground-only work」). The page in front, so a drag
             // that does not settle on the other page does not restart them.
             .environment(\.tabIsActive, index == shell.page)
             .offset(x: offset)

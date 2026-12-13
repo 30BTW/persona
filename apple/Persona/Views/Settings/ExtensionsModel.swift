@@ -788,7 +788,7 @@ enum ExtensionText {
         return String(localized: "Switches in \(names) take effect right away. For the rest, tap Save when you're done; the extension restarts after saving. Empty fields use the extension's defaults.")
     }
 
-    /// The Update section's line for a newer version: what happens to it (docs/extensions/extensions.md「自动升级」).
+    /// The Update section's line for a newer version: what happens to it (docs/extensions/extensions.md「Auto-upgrade」).
     static func upgradeDetail(_ u: ExtensionUpgrade) -> String {
         let why = u.detail.flatMap { $0.isEmpty ? nil : $0 }
         switch u.state {

@@ -93,7 +93,7 @@ nonisolated struct APIError: LocalizedError, Sendable {
     var status: Int
     var message: String
     /// The response's other string fields: a refused send (409) has code (dialog_open / input_draft), delivered
-    /// (none / unknown), draft and clearable (docs/protocol/protocol.md「发消息」).
+    /// (none / unknown), draft and clearable (docs/protocol/protocol.md「Sending messages」).
     var fields: [String: String] = [:]
     /// The hub logs failed requests under this id (X-Request-Id): a server error shows it, to find that line.
     var requestID: String?
@@ -423,7 +423,7 @@ nonisolated struct APIClient: Sendable {
         return q
     }
 
-    /// `opID`: the write's op id (`X-Persona-Op-Id`, docs/protocol/protocol.md「操作回执」): the hub does it once however often
+    /// `opID`: the write's op id (`X-Persona-Op-Id`, docs/protocol/protocol.md「Operation receipts」): the hub does it once however often
     /// it arrives. A repeat it cannot answer yet comes back `202 {"state":"pending" | "unknown"}`: thrown as an
     /// APIError with `OpReceipt.pendingCode` / `unknownCode`, so no caller takes it for done.
     /// `extraHeaders`: what this one request says besides (a hand-off card's approval declares its feature).
