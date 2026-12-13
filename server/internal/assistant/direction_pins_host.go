@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 var (
@@ -89,13 +89,27 @@ func (s *Service) leadPinPick(ctx context.Context, machine, sid string) (models.
 		return models.ModelPick{}, false
 	}
 	row, known := s.session(ctx, machine, sid)
-	if !known || row.SourceKind == proto.SourceRuntime || proto.IsExternalLauncher(row.Launcher) {
+	return convswitch.PlanLeadPin(machine, s.logicalExecutionMachine(ctx, machine, sid), row, known, l, model, effort,
+		func(on, name string) string {
+			return s.models().LauncherAgent(models.WithUnhidden(ctx, name), on, name)
+		},
+		func() bool { return s.logicalAdapterPick(ctx, machine, row, l) == nil })
+}
+
+func (s *Service) logicalLeadPinPick(ctx context.Context, machine, sid, execMachine, curLauncher, curEngine, curModel string) (models.ModelPick, bool) {
+	if !s.isLeader(ctx, sid) {
 		return models.ModelPick{}, false
 	}
-	own := models.AssistantKind(sessionEngineAgent(row))
-	pinned := models.AssistantKind(s.models().LauncherAgent(ctx, s.logicalExecutionMachine(ctx, machine, sid), l))
-	if own == "" || own != pinned {
+	l, model, effort, ok := s.models().DirectionPinLauncher(ctx, sid)
+	if !ok {
 		return models.ModelPick{}, false
 	}
-	return models.ModelPick{MachineID: machine, Launcher: l, Model: model, Effort: effort}, true
+	return convswitch.PlanLogicalLeadPin(machine, execMachine, curLauncher, curEngine, curModel, l, model, effort,
+		func(on, name string) string {
+			return s.models().LauncherAgent(models.WithUnhidden(ctx, name), on, name)
+		},
+		func(on, name string) (string, error) {
+			t, err := s.logicalTarget(ctx, on, name)
+			return t.Engine, err
+		})
 }

@@ -711,6 +711,10 @@ func logicalNotTaken(err error) bool {
 // A switched conversation has an explicit execution choice. Global new-chat
 // defaults cannot silently select its retired engine on the next internal send.
 func (s *Service) logicalSendModel(ctx context.Context, machine, session string, p map[string]any) (bool, error) {
+	return s.resolveLogicalSendModel(ctx, machine, session, p, i18n.From(ctx), false, false)
+}
+
+func (s *Service) resolveLogicalSendModel(ctx context.Context, machine, session string, p map[string]any, lang i18n.Lang, supervisor, followsSetting bool) (bool, error) {
 	st, ok := s.store().(logicalConversationStore)
 	if !ok {
 		return false, nil
@@ -734,6 +738,19 @@ func (s *Service) logicalSendModel(ctx context.Context, machine, session string,
 	askedLauncher, _ := p["launcher"].(string)
 	askedModel, _ := p["model"].(string)
 	askedModel = strings.TrimSpace(askedModel)
+	if askedLauncher == "" && askedModel == "" && !inherited {
+		hasLeadPin := false
+		if supervisor {
+			if _, hasLeadPin = s.models().DirectionModelPin(ctx, session); hasLeadPin {
+				if pin, ok := s.logicalLeadPinPick(ctx, machine, session, a.MachineID, a.Launcher, a.Engine, a.Model); ok {
+					return true, s.sendOnLogicalPin(ctx, machine, session, p, a, pin, lang)
+				}
+			}
+		}
+		if followsSetting && !hasLeadPin && (strings.TrimSpace(a.Model) == "" || s.models().FollowsDefaults(ctx, machine, session)) {
+			_ = s.followHandoff(ctx, machine, session, p)
+		}
+	}
 	launcher := askedLauncher
 	if launcher != "" {
 		target, err := s.logicalTarget(ctx, a.MachineID, launcher)
@@ -791,6 +808,18 @@ func (s *Service) logicalSendModel(ctx context.Context, machine, session string,
 		return true, err
 	}
 	return true, nil
+}
+
+func (s *Service) sendOnLogicalPin(ctx context.Context, machine, sid string, p map[string]any, a conversationlog.Segment, pin models.ModelPick, lang i18n.Lang) error {
+	if err := s.models().ModelPickRefusal(ctx, pin.MachineID, pin.Launcher, lang, true); err != nil {
+		return err
+	}
+	if mode, _ := p["permission_mode"].(string); mode == "" {
+		p["permission_mode"] = a.PermissionMode
+	}
+	return preservePermissionMode(p, func() error {
+		return s.models().ApplyAndCheckPickFor(ctx, pin.MachineID, s.conversationModelPurpose(ctx, machine, sid), p, pin)
+	})
 }
 
 // finishLogicalSendModel checks and fingerprints the active segment's choice like a pick on a conversation that never

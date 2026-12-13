@@ -1287,7 +1287,16 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		s.withSwitchExec(ctx, queued.Params, logicalSwitchRequest{Runtime: route.Runtime, Channel: route.Channel, Model: a.Model, Effort: a.Effort})
 		// Fingerprinted like the preparation and a direct send: a choice that no longer checks goes on as before
 		// rather than holding the queue.
-		if err := s.fingerprintSegmentTurn(ctx, queued.Params); err != nil {
+		if a.Model == "" && !proto.IsExternalLauncher(a.Launcher) {
+			delete(queued.Params, "model")
+			purpose := s.conversationModelPurpose(ctx, c.MachineID, c.SessionID)
+			if err := preservePermissionMode(queued.Params, func() error { return s.models().ApplyModel(ctx, purpose, queued.Params) }); err != nil {
+				s.logf("[%s] %s: queued input's segment model: %v", c.MachineID, short(c.SessionID), err)
+			}
+			if _, set := queued.Params["model"]; !set {
+				queued.Params["model"] = ""
+			}
+		} else if err := s.fingerprintSegmentTurn(ctx, queued.Params); err != nil {
 			s.logf("[%s] %s: queued input's segment model: %v", c.MachineID, short(c.SessionID), err)
 		}
 		// The active segment's mode is inherited state, not the queued caller's explicit choice. A Claude segment uses

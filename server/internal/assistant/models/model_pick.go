@@ -114,6 +114,9 @@ func (s *Component) ModelPicksSet() (map[string]ModelPick, bool) {
 			return out, false
 		}
 		for _, c := range rows {
+			if c.Deleted {
+				continue
+			}
 			if a, ok := c.Active(); ok && a.Ordinal > 1 {
 				route := c.Route(a.ID)
 				out[c.SessionID] = ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Source: assistantwire.ModelPickSourceSwitch, Runtime: route.Runtime, Channel: route.Channel}

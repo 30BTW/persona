@@ -64,7 +64,7 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		picked := next != nil
 		if next == nil {
 			cfg := s.settings(ctx)
-			follows := cfg.Main != "" && session == cfg.Main && cfg.mainRouteMachine() == c.MachineID || s.isLeader(ctx, session) || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session)
+			follows := cfg.Main != "" && session == cfg.Main && cfg.mainRouteMachine() == c.MachineID || s.isLeader(ctx, session) || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session) || s.models().FollowsDefaults(ctx, c.MachineID, session) || models.FollowDefaultsReset(ctx)
 			r := s.models().ResetLogicalPick(ctx, s.conversationModelPurpose(ctx, c.MachineID, session), follows, c.MachineID, a.MachineID, a.Launcher, a.Engine, route.Runtime, route.Channel, func(l string) (string, error) {
 				t, err := s.logicalTarget(ctx, a.MachineID, l)
 				return t.Engine, err
@@ -74,13 +74,14 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		if next.MachineID != c.MachineID {
 			return true, db.ErrConversationEpoch
 		}
-		target, err := s.logicalTarget(ctx, a.MachineID, next.Launcher)
-		if err != nil {
-			return true, err
-		}
-		engine := target.Engine
-		if engine != a.Engine {
-			return true, logicalRefusal(ctx, "explicit_switch_required")
+		if picked || next.Launcher != a.Launcher {
+			target, err := s.logicalTarget(ctx, a.MachineID, next.Launcher)
+			if err != nil {
+				return true, err
+			}
+			if target.Engine != a.Engine {
+				return true, logicalRefusal(ctx, "explicit_switch_required")
+			}
 		}
 		if err = st.SetConversationPick(ctx, c.MachineID, session, c.Epoch, db.ConversationPick{Launcher: next.Launcher, Runtime: next.Runtime, Channel: next.Channel, Model: next.Model, Effort: next.Effort}); err != nil {
 			return true, err

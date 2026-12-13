@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
@@ -35,7 +36,7 @@ type logicalDeviceState struct {
 	sweepAfter [2]string
 	watches    map[[2]string]json.RawMessage
 	// handoffs holds back, for a while, a handoff for the defaults that failed (follow_handoff.go).
-	handoffs followHandoffs
+	handoffs convswitch.FollowHandoffs
 }
 
 // logicalIndex is for display projections. Callers that act on the index or make a
