@@ -113,12 +113,10 @@ export function isHeaderPlacementID(id: string): id is PlacementID {
 
 /**
  * Shipped online placement fallback for entries absent from the accepted Hub layout (old Hub, disconnected, or
- * pre-Phase-3 frozen baseline). Preserves exact pre-migration toolbar and overflow behavior without upgrade surprise.
- * `both` matches the pre-migration Share entry that appeared both as a header icon and at the top of More.
+ * pre-Phase-3 frozen baseline). Preserves exact pre-migration toolbar and overflow behavior without upgrade surprise,
+ * keeping Share in More by default unless explicitly pinned in Interface Layout.
  */
-type BundledVisibility = UIPlacementVisibility | "both";
-
-function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFactor): BundledVisibility {
+function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFactor): UIPlacementVisibility {
   switch (id) {
     case CONVERSATION_TASKS:
       return bundledConversationTasks(formFactor);
@@ -129,7 +127,6 @@ function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFac
     case CONVERSATION_NEW_CHAT:
       return "pinned";
     case CONVERSATION_SHARE:
-      return "both";
     case CONVERSATION_FIND:
     case CONVERSATION_KNOWLEDGE:
     case CONVERSATION_ASK_ON_SIDE:
@@ -360,11 +357,7 @@ export function resolveConversationHeaderPlacements(
       hiddenIds.add(id);
     } else if (fallback === "pinned") {
       bundledToolbar.push(action);
-    } else if (fallback === "more") {
-      bundledOverflow.push(action);
     } else {
-      // `both`: preserves pre-migration Share (toolbar icon + More menu entry) until adopted into layout.
-      bundledToolbar.push(action);
       bundledOverflow.push(action);
     }
   }

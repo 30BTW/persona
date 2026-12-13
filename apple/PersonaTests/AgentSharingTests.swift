@@ -1649,9 +1649,19 @@ struct AgentSharingTests {
             contentsOf: Self.repoRoot.appending(path: "apple/Persona/Views/Chat/ChatView.swift"),
             encoding: .utf8
         )
-        #expect(chatViewSource.contains("chat.share"))
+        #expect(!chatViewSource.contains("chat.share"))
+        #expect(!chatViewSource.contains("chat.compactShare"))
+        #expect(chatViewSource.contains("agent-share"))
+        #expect(chatViewSource.contains("case .share:"))
         #expect(chatViewSource.contains("if let s = session, !s.assistant"))
         #expect(chatViewSource.contains("AgentSharingSheet(session: s)"))
+
+        let agentMenuSource = try String(
+            contentsOf: Self.repoRoot.appending(path: "apple/Persona/Views/Chats/AgentActionMenu.swift"),
+            encoding: .utf8
+        )
+        #expect(agentMenuSource.contains("agent-share"))
+        #expect(agentMenuSource.contains("case .share:"))
     }
 
     @Test func decodesAssistantCatalogAndPreviewOmissionCountsAndWarnings() throws {

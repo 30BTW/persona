@@ -97,7 +97,7 @@ describe("chat placement fidelity", () => {
     expect(header.querySelector(`[data-ui-placement="${CONVERSATION_FILES}"]`) !== null).toBe(limit !== 0);
   });
 
-  it("keeps bundled Share in both hosts and hidden previews out of a zero-capacity toolbar", async () => {
+  it("keeps bundled Share in More and hidden previews out of a zero-capacity toolbar", async () => {
     const { onSelectItem } = renderChat([{
       region_id: uIPlacementRegionID(CONVERSATION_HEADER_REGION), scope: uIPlacementScope("global"), limit: 0,
       entries: [
@@ -106,7 +106,7 @@ describe("chat placement fidelity", () => {
       ],
     }], [], "regular", 996, true);
     const header = host.querySelector<HTMLElement>('[data-testid="uil-preview-chat-header"]')!;
-    expect(header.dataset.headerExposedIds?.split(",")).toContain(CONVERSATION_SHARE);
+    expect(header.dataset.headerExposedIds?.split(",")).not.toContain(CONVERSATION_SHARE);
     expect(header.dataset.headerOverflowIds?.split(",").slice(0, 2)).toEqual([CONVERSATION_TASKS, CONVERSATION_SHARE]);
     expect(header.querySelector(`[data-ui-placement="${CONVERSATION_FILES}"][data-ui-ghost]`)).not.toBeNull();
     expect(header.dataset.headerExposedIds).not.toContain(CONVERSATION_FILES);

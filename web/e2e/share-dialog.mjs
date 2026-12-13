@@ -133,7 +133,6 @@ async function openShare(page) {
   await page.waitForTimeout(900);
 }
 async function openShareFromAgent(page) {
-  if (side === "after") return openShare(page);
   await more(page);
   await page.getByRole("menuitem", { name: /^More/ }).first().hover();
   await page.waitForTimeout(300);

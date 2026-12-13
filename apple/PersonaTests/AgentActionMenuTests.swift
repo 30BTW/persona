@@ -133,6 +133,22 @@ import PersonaWire
         #expect(edited.items.map(\.id) == original.items.map(\.id).filter { !removed.contains($0) })
     }
 
+    @Test func shareAppearsFirstInMoreMenuForAgentSessionsOnly() throws {
+        let agent = try session()
+        let withShare = AgentActionFacts(session: agent, canShare: true)
+        #expect(withShare.items.contains { $0.id == .share })
+        #expect(!withShare.layout.top.contains { $0.id == .share })
+        #expect(withShare.layout.more.first?.id == .share)
+
+        let demo = AgentActionFacts(session: agent, canShare: false)
+        #expect(!demo.items.contains { $0.id == .share })
+
+        var assistantSession = try session()
+        assistantSession.assistant = true
+        let assistantFacts = AgentActionFacts(session: assistantSession, canShare: true)
+        #expect(!assistantFacts.items.contains { $0.id == .share })
+    }
+
     @Test func publicLayoutNegotiatesTheSameViewForReadsAndWrites() async throws {
         let base = UIPlacementHello.feature
         let view = UIPlacementHello.entryPresentationFeature

@@ -93,6 +93,8 @@ final class ChatHeaderTests: XCTestCase {
         XCTAssertTrue(place.exists, "no folded bar")
         let mores = app.buttons.matching(identifier: "chat.more").allElementsBoundByIndex
         XCTAssertEqual(mores.count, 1, "\(mores.count) ⋯ in the accessibility tree with the header folded: \(mores.map(\.frame))")
+        XCTAssertFalse(app.buttons["chat.compactShare"].exists, "the folded Agent header must not render a standalone Share button")
+        XCTAssertFalse(app.buttons["chat.share"].exists, "the Agent header must not render a standalone Share button")
         guard let more = mores.first else { return }
         XCTAssertTrue(more.isHittable, "the folded ⋯ is not hittable")
         XCTAssertGreaterThanOrEqual(min(more.frame.width, more.frame.height), 44, "the folded ⋯ is smaller than a finger: \(more.frame)")
