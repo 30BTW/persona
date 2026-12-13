@@ -33,6 +33,10 @@ func TestRunStopsWithStdinOpen(test *testing.T) {
 	must(test, err)
 	defer stdin.Close()
 	must(test, child.Start())
+	// The socket answers once Run has installed its SIGTERM handler, so the signal stops Run instead of killing the
+	// child. Poll on a ticker that also gives up when ctx ends; ctx ending kills the child and Wait reports it.
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
 	for ctx.Err() == nil {
 		conn, err := net.DialTimeout("unix", socket, 100*time.Millisecond)
 		if err == nil {
@@ -40,7 +44,10 @@ func TestRunStopsWithStdinOpen(test *testing.T) {
 			must(test, child.Process.Signal(syscall.SIGTERM))
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
 	}
 	must(test, child.Wait())
 }
