@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/hub/transcripttext"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -211,7 +212,7 @@ func paseoUIView(l i18n.Lang, raw json.RawMessage) *wire.View {
 		fallback = string([]rune(fallback)[:1999]) + "…"
 	}
 	if strings.TrimSpace(fallback) == "" {
-		fallback = tt(l, "paseo_ui_card")
+		fallback = transcripttext.T(l, "paseo_ui_card")
 	}
 	return &wire.View{Sections: []wire.Section{c.section}, Fallback: fallback}
 }
@@ -289,14 +290,14 @@ func (c *paseoCard) table() bool {
 	}
 	var notes []string
 	if len(cols) > 8 {
-		notes = append(notes, tt(c.l, "paseo_ui_columns_cut", i18n.Args{"shown": 8, "total": len(cols)}))
+		notes = append(notes, transcripttext.T(c.l, "paseo_ui_columns_cut", i18n.Args{"shown": 8, "total": len(cols)}))
 		cols = cols[:8]
 		for i := range cells {
 			cells[i] = cells[i][:8]
 		}
 	}
 	if len(cells) > 100 {
-		notes = append(notes, tt(c.l, "paseo_ui_rows_cut", i18n.Args{"shown": 100, "total": len(cells)}))
+		notes = append(notes, transcripttext.T(c.l, "paseo_ui_rows_cut", i18n.Args{"shown": 100, "total": len(cells)}))
 		cells = cells[:100]
 	}
 	if cells == nil {
@@ -338,7 +339,7 @@ func (c *paseoCard) chart(kind string) bool {
 	}
 	var notes []string
 	if len(series) > 4 {
-		notes = append(notes, tt(c.l, "paseo_ui_series_cut", i18n.Args{"shown": 4, "total": len(series)}))
+		notes = append(notes, transcripttext.T(c.l, "paseo_ui_series_cut", i18n.Args{"shown": 4, "total": len(series)}))
 		series = series[:4]
 	}
 	// A point any series leaves out (null) is left out of all of them: every series has the same labels.
@@ -355,7 +356,7 @@ func (c *paseoCard) chart(kind string) bool {
 		}
 	}
 	if len(keep) > 120 {
-		notes = append(notes, tt(c.l, "paseo_ui_points_cut", i18n.Args{"shown": 120, "total": len(keep)}))
+		notes = append(notes, transcripttext.T(c.l, "paseo_ui_points_cut", i18n.Args{"shown": 120, "total": len(keep)}))
 		keep = keep[:120]
 	}
 	if len(keep) == 0 {
@@ -366,7 +367,7 @@ func (c *paseoCard) chart(kind string) bool {
 	for n, s := range series {
 		name := s.Name.String()
 		if name == "" && len(series) > 1 {
-			name = tt(c.l, "paseo_ui_series", i18n.Args{"n": n + 1})
+			name = transcripttext.T(c.l, "paseo_ui_series", i18n.Args{"n": n + 1})
 		}
 		cs := wire.ChartSeries{Name: cut(name, 40)}
 		cs.Tone, cs.Color = paseoTone(s.Tone)
@@ -435,7 +436,7 @@ func (c *paseoCard) pie(kind string) bool {
 		for _, d := range slices[7:] {
 			other += d.Value.value
 		}
-		slices = append(append([]paseoPoint{}, slices[:7]...), paseoPoint{Label: paseoText(tt(c.l, "card_other")), Value: paseoNum{value: other, ok: true}})
+		slices = append(append([]paseoPoint{}, slices[:7]...), paseoPoint{Label: paseoText(transcripttext.T(c.l, "card_other")), Value: paseoNum{value: other, ok: true}})
 	}
 	s := wire.ChartSeries{}
 	for _, d := range slices {
@@ -637,7 +638,7 @@ func (c *paseoCard) stateRow(title, note, value, state string) {
 		"todo": wire.ToneNeutral, "skipped": wire.ToneNeutral}
 	words := ""
 	if tone, ok := tones[state]; ok {
-		words = tt(c.l, "paseo_ui_state_"+state)
+		words = transcripttext.T(c.l, "paseo_ui_state_"+state)
 		row.Badge = &wire.Badge{Text: words, Tone: tone}
 	}
 	c.add(row)
@@ -671,7 +672,7 @@ func (c *paseoCard) buttons() bool {
 	if len(rows) == 0 {
 		return false
 	}
-	reply := tt(c.l, "paseo_ui_reply_with")
+	reply := transcripttext.T(c.l, "paseo_ui_reply_with")
 	c.add(wire.Component{Type: wire.ComponentText, Text: reply, Style: wire.TextStyleSecondary})
 	c.add(rows...)
 	c.words = append(append(c.words, reply), words...)

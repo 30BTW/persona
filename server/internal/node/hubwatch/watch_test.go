@@ -1,4 +1,4 @@
-package node
+package hubwatch
 
 import (
 	"bytes"
@@ -46,7 +46,7 @@ func TestReadUntilDoneEndsAStuckReadWithTheContext(t *testing.T) {
 	in := newStuckReader(t, sent)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r, release := readUntilDone(ctx, in)
+	r, release := ReadUntilDone(ctx, in)
 	defer release()
 
 	got := make([]byte, len(sent))
@@ -78,7 +78,7 @@ func TestReadUntilDoneEndsAStuckReadWithTheContext(t *testing.T) {
 func TestReadUntilDoneKeepsEOF(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r, release := readUntilDone(ctx, bytes.NewBufferString("last\n"))
+	r, release := ReadUntilDone(ctx, bytes.NewBufferString("last\n"))
 	defer release()
 	if b, err := io.ReadAll(r); err != nil || string(b) != "last\n" {
 		t.Fatalf("read %q, %v", b, err)
@@ -89,7 +89,7 @@ func TestReadUntilDoneKeepsEOF(t *testing.T) {
 	}
 }
 
-// What the extra reader costs a stdio node on the way in: a pipe as sshd's, read direct and through readUntilDone,
+// What the extra reader costs a stdio node on the way in: a pipe as sshd's, read direct and through ReadUntilDone,
 // in 32 KiB pieces (file chunks) and in 200-byte lines (events, answers).
 func BenchmarkStdioRead(b *testing.B) {
 	for _, size := range []struct {
@@ -119,7 +119,7 @@ func BenchmarkStdioRead(b *testing.B) {
 				var r io.Reader = pr
 				if through {
 					var release func() bool
-					r, release = readUntilDone(context.Background(), pr)
+					r, release = ReadUntilDone(context.Background(), pr)
 					defer release()
 				}
 				b.SetBytes(int64(size.n))
@@ -143,7 +143,7 @@ func BenchmarkStdioRead(b *testing.B) {
 	}
 }
 
-// testClock is a hubWatch's clock that the test moves.
+// testClock is a Watch's clock that the test moves.
 type testClock struct {
 	start time.Time
 	off   atomic.Int64
@@ -153,10 +153,10 @@ func (c *testClock) now() time.Time               { return c.start.Add(time.Dura
 func (c *testClock) at(d time.Duration) time.Time { return c.start.Add(d) }
 func (c *testClock) set(d time.Duration)          { c.off.Store(int64(d)) }
 
-// watchedHub is a hubWatch over in, read through readUntilDone as serveStandalone does, and run on ticks the test
+// watchedHub is a Watch over in, read through ReadUntilDone as serveStandalone does, and run on ticks the test
 // sends. ended gets the silence the watch ended the connection for; done closes when run returns.
 type watchedHub struct {
-	w     *hubWatch
+	w     *Watch
 	r     io.Reader
 	src   *io.PipeWriter // the hub's side of in, for a test that sends more
 	ctx   context.Context
@@ -175,15 +175,15 @@ func watchHubOn(t *testing.T, in io.Reader, clock *testClock) *watchedHub {
 		t.Cleanup(func() { _ = h.src.Close() })
 		in = pr
 	}
-	h.w = newHubWatch(in, clock.now)
+	h.w = New(in, clock.now)
 	h.ctx, h.stop = context.WithCancelCause(context.Background())
 	var release func() bool
-	h.r, release = readUntilDone(h.ctx, h.w)
+	h.r, release = ReadUntilDone(h.ctx, h.w)
 	go func() {
 		defer close(h.done)
-		h.w.run(h.ctx, hubSilence, h.ticks, func(idle time.Duration) {
+		h.w.Run(h.ctx, DefaultSilence, h.ticks, func(idle time.Duration) {
 			h.ended <- idle
-			h.stop(errHubSilent)
+			h.stop(ErrSilent)
 		})
 	}()
 	t.Cleanup(func() {
@@ -235,29 +235,29 @@ func (h *watchedHub) finish() (time.Duration, bool) {
 var hubPing = rpc.FrameObservation{Inbound: true, Kind: rpc.FrameRequest, Name: "ping"}
 
 // A hub that pinged and then sent nothing more, its stdin still open and the read on it never returning (a half-open
-// link, #30255), loses the connection once hubSilence has passed since its last byte, not a moment earlier; the read
-// that waited fails with errHubSilent, so Serve returns and the process frees its sockets.
+// link, #30255), loses the connection once DefaultSilence has passed since its last byte, not a moment earlier; the read
+// that waited fails with ErrSilent, so Serve returns and the process frees its sockets.
 func TestHubWatchEndsTheConnectionOnceAHubThatPingedFallsSilent(t *testing.T) {
 	clock := &testClock{start: time.Now()}
 	in := newStuckReader(t, "ping\n")
 	h := watchHubOn(t, in, clock) // the ping's bytes are read and stamped at the start
 	h.read(t, "ping\n")
-	h.w.observe(hubPing)
+	h.w.Observe(hubPing)
 	<-in.reading // nothing more comes, and the read waiting for it never returns
 
-	h.tick(t, clock.at(hubSilence-time.Nanosecond))
-	h.tick(t, clock.at(hubSilence))
+	h.tick(t, clock.at(DefaultSilence-time.Nanosecond))
+	h.tick(t, clock.at(DefaultSilence))
 	<-h.done
 	select {
 	case idle := <-h.ended:
-		if idle != hubSilence {
-			t.Errorf("ended after %s of silence, want %s", idle, hubSilence)
+		if idle != DefaultSilence {
+			t.Errorf("ended after %s of silence, want %s", idle, DefaultSilence)
 		}
 	default:
 		t.Fatalf("the watch returned without ending the connection: %v", context.Cause(h.ctx))
 	}
-	if n, err := h.r.Read(make([]byte, 16)); n != 0 || !errors.Is(err, errHubSilent) {
-		t.Fatalf("the read that waited: %d bytes, %v; want %v", n, err, errHubSilent)
+	if n, err := h.r.Read(make([]byte, 16)); n != 0 || !errors.Is(err, ErrSilent) {
+		t.Fatalf("the read that waited: %d bytes, %v; want %v", n, err, ErrSilent)
 	}
 }
 
@@ -273,9 +273,9 @@ func TestHubWatchNeverCutsAHubThatDoesNotPing(t *testing.T) {
 		{Inbound: true, Kind: rpc.FrameEvent, Name: "ping"},   // not a request
 		{Inbound: true, Kind: rpc.FrameRequest, Name: "info"}, // a call, not a ping
 	} {
-		h.w.observe(f)
+		h.w.Observe(f)
 	}
-	for _, at := range []time.Duration{hubSilence, time.Hour, 24 * time.Hour} {
+	for _, at := range []time.Duration{DefaultSilence, time.Hour, 24 * time.Hour} {
 		h.tick(t, clock.at(at))
 	}
 	if idle, ended := h.finish(); ended {
@@ -284,12 +284,12 @@ func TestHubWatchNeverCutsAHubThatDoesNotPing(t *testing.T) {
 }
 
 // A hub that pings and goes on sending is kept for as long as it does, its frames 30s apart for ten minutes and the
-// watch checking every 10s; once it stops, the connection ends hubSilence after its last frame.
+// watch checking every 10s; once it stops, the connection ends DefaultSilence after its last frame.
 func TestHubWatchKeepsAHubThatGoesOnSending(t *testing.T) {
 	clock := &testClock{start: time.Now()}
 	h := watchHubOn(t, nil, clock)
 	h.send(t, "ping\n")
-	h.w.observe(hubPing)
+	h.w.Observe(hubPing)
 	var last time.Duration
 	for at := 10 * time.Second; at <= 10*time.Minute; at += 10 * time.Second {
 		clock.set(at)
@@ -299,9 +299,9 @@ func TestHubWatchKeepsAHubThatGoesOnSending(t *testing.T) {
 		}
 		h.tick(t, clock.at(at))
 	}
-	h.tick(t, clock.at(last+hubSilence-time.Nanosecond))
-	h.tick(t, clock.at(last+hubSilence))
-	if idle, ended := h.finish(); !ended || idle != hubSilence {
-		t.Fatalf("after the hub stopped sending: ended %v after %s, want after %s", ended, idle, hubSilence)
+	h.tick(t, clock.at(last+DefaultSilence-time.Nanosecond))
+	h.tick(t, clock.at(last+DefaultSilence))
+	if idle, ended := h.finish(); !ended || idle != DefaultSilence {
+		t.Fatalf("after the hub stopped sending: ended %v after %s, want after %s", ended, idle, DefaultSilence)
 	}
 }

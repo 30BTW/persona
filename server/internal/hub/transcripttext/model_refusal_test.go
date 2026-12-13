@@ -1,4 +1,4 @@
-package hub
+package transcripttext
 
 import (
 	"encoding/json"
@@ -21,7 +21,7 @@ func TestModelRefusalNoticeLocalization(t *testing.T) {
 			}
 			original := items[0]
 			for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-				got := localizedItems(lang, items)[0]
+				got := Items(lang, items)[0]
 				if !strings.HasSuffix(got.Text, "\nUpstream refused the request\nSynthetic refusal words") {
 					t.Fatalf("%s: missing explanation or the refusal's words: %q", lang, got.Text)
 				}
@@ -42,7 +42,7 @@ func TestModelRefusalNoticeLocalization(t *testing.T) {
 			if items[0].Text != original.Text || items[0].ModelRefusal.Raw != raw {
 				t.Fatal("localization mutated the shared transcript")
 			}
-			if got := localizedItems(i18n.Lang("unknown"), items)[0]; got.Text != localizedItems(i18n.ZhHans, items)[0].Text {
+			if got := Items(i18n.Lang("unknown"), items)[0]; got.Text != Items(i18n.ZhHans, items)[0].Text {
 				t.Fatal("an unknown language must use the default")
 			}
 		})
@@ -64,7 +64,7 @@ func TestModelRefusalFromOlderNodeLeavesNothingHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		got := localizedItems(lang, []proto.Item{it})[0]
+		got := Items(lang, []proto.Item{it})[0]
 		b, _ := json.Marshal(got)
 		if strings.Contains(string(b), hiddenMarker) || strings.Contains(string(b), `"raw"`) {
 			t.Fatalf("%s: %s", lang, b)

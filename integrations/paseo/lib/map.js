@@ -74,7 +74,7 @@ export function permissionModesOf(root, autoAccept) {
 /**
  * The bridge's own words in items and in a row's last words. Like the node's own lines they are Chinese, since neither
  * knows the reader's language, and the hub rewrites each of them, word for word, in the reader's: in items
- * (hub/transcript_text.go) and in a runtime row's last words (assistant/fleet_text.go). The Go side names them
+ * (hub/transcripttext/text.go) and in a runtime row's last words (assistant/fleet_text.go). The Go side names them
  * transcript.RuntimeError… (docs/protocol/i18n.md, "Follow-up work"): change both sides together.
  */
 export const ERROR_TEXT = '出错了' // a failure Paseo says nothing more of

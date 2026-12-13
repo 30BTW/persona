@@ -527,6 +527,7 @@ go server/internal/herdr core
 go server/internal/herdrcore core
 go server/internal/host core
 go server/internal/hub core
+go server/internal/hub/transcripttext core
 go server/internal/hubcli core
 go server/internal/hubclient core
 go server/internal/hubedge core
@@ -574,6 +575,7 @@ go server/internal/node core
 go server/internal/node/clipshare core
 go server/internal/node/diskmap core
 go server/internal/node/engineport core
+go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
 go server/internal/node/larkgateport core

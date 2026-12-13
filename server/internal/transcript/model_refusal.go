@@ -82,7 +82,7 @@ func refusalWords(line []byte) string {
 }
 
 // refusalNoticeText is a refusal notice's text: its words, else its explanation, else its subtype. Clients draw the
-// fields; the hub writes the text again in the reader's language (hub/transcript_text.go).
+// fields; the hub writes the text again in the reader's language (hub/transcripttext/text.go).
 func refusalNoticeText(r *proto.ModelRefusal) string {
 	switch {
 	case r.Text != "":

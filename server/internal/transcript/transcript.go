@@ -546,7 +546,7 @@ var tagRe = lazyre.New(`(?s)<(command-name|command-message|command-args|local-co
 const APIRetrying = "（正在重试）"
 
 // OmpStoppedNotice is what a stopped omp session (listed from omp's own session files, node/ompdisk.go) shows in
-// place of its conversation. The hub puts it into the reader's language (hub/transcript_text.go noticeText).
+// place of its conversation. The hub puts it into the reader's language (hub/transcripttext/text.go noticeText).
 const OmpStoppedNotice = "这个 omp 会话已停止。发一条消息会在电脑上新开一个终端标签页，用 omp --resume 接着它。"
 
 // InterruptedNotice is the notice a turn stopped by the user becomes (Claude Code and Codex); APIErrorPrefix starts
@@ -570,7 +570,7 @@ const CompactNotice = "压缩上下文"
 // (RuntimeErrorLead, then the cause; RuntimeError alone when nothing was said of it); after a failed command's output,
 // its exit code (RuntimeExitHead, the code, RuntimeExitTail); a tool call cancelled before it gave anything back
 // (RuntimeCanceled); and agy's refused Auto mode falling back to Persona-side automatic approval. The hub rewrites them
-// in the reader's language (hub/transcript_text.go, assistant/fleet_text.go).
+// in the reader's language (hub/transcripttext/text.go, assistant/fleet_text.go).
 // The bridges write them word for word: change both sides together.
 const (
 	RuntimeError                = "出错了"

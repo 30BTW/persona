@@ -1,4 +1,4 @@
-package hub
+package transcripttext
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ func TestAgyPaneNoticeLocalization(t *testing.T) {
 			if lang == i18n.ZhHans && text == legacyAgyPaneNotice {
 				continue // Chinese items pass through as written: an older node's notice stays until it updates
 			}
-			got := localizedItems(lang, []proto.Item{notice})[0].Text
+			got := Items(lang, []proto.Item{notice})[0].Text
 			if got != i18n.T(lang, key) || !strings.Contains(got, "personad node doctor") || !strings.Contains(got, "agy-hooks") {
 				t.Errorf("%s: unexpected pane notice %q", lang, got)
 			}
@@ -67,11 +67,11 @@ func TestLocalizedTranscriptItems(t *testing.T) {
 	for _, c := range cases {
 		items := userLine(t, c.in)
 		zh := items[0].Text
-		if got := localizedItems(i18n.ZhHans, items); got[0].Text != zh {
+		if got := Items(i18n.ZhHans, items); got[0].Text != zh {
 			t.Fatalf("zh-Hans changed %q into %q", zh, got[0].Text)
 		}
 		for l, want := range map[i18n.Lang]string{i18n.En: c.en, i18n.Ja: c.ja} {
-			got := localizedItems(l, items)
+			got := Items(l, items)
 			if got[0].Text != want {
 				t.Errorf("%s: %q → %q, want %q", l, zh, got[0].Text, want)
 			}
@@ -104,7 +104,7 @@ func TestLocalizedCodexHeartbeatAnswer(t *testing.T) {
 		i18n.En:     "Heartbeat check complete. No updates.",
 		i18n.Ja:     "ハートビートチェックが完了しました。新着情報はありません",
 	} {
-		got := localizedItems(lang, received)
+		got := Items(lang, received)
 		if got[0].Text != want || got[1].Text != zh {
 			t.Errorf("%s: heartbeat %q, ordinary %q; want %q and %q", lang, got[0].Text, got[1].Text, want, zh)
 		}
@@ -132,11 +132,11 @@ func TestTaskNoteHeadsMatchTheNode(t *testing.T) {
 				t.Fatalf("%s: not a task note: %+v", xml, items[0])
 			}
 			key, zh := mustHead(t, items[0].Task), items[0].Text
-			if want := tt(i18n.ZhHans, key) + " · the title"; zh != want {
+			if want := T(i18n.ZhHans, key) + " · the title"; zh != want {
 				t.Errorf("%s/%s: the node writes %q, the hub's zh-Hans %q is %q", items[0].Task.Kind, items[0].Task.Status, zh, key, want)
 			}
 			for _, l := range []i18n.Lang{i18n.En, i18n.Ja} {
-				if got, want := localizedItems(l, items)[0].Text, tt(l, key)+" · the title"; got != want {
+				if got, want := Items(l, items)[0].Text, T(l, key)+" · the title"; got != want {
 					t.Errorf("%s %s/%s: %q → %q, want %q", l, items[0].Task.Kind, items[0].Task.Status, zh, got, want)
 				}
 			}
@@ -165,7 +165,7 @@ func TestLocalizedNotices(t *testing.T) {
 		{"something else", "something else"},
 	} {
 		it := proto.Item{Role: "system", Kind: proto.KindNotice, Text: c.zh}
-		if got := localizedItems(i18n.En, []proto.Item{it})[0].Text; got != c.en {
+		if got := Items(i18n.En, []proto.Item{it})[0].Text; got != c.en {
 			t.Errorf("%q → %q, want %q", c.zh, got, c.en)
 		}
 	}
@@ -180,7 +180,7 @@ func TestLocalizedTeammateAndLinks(t *testing.T) {
 		{Role: "assistant", Kind: proto.KindText, Text: "Done: [打开新建的对话](persona://session/m1/abc)"},
 		{Role: "user", Kind: proto.KindToolResult, Text: "已加载工具 Read\n已加载工具 Grep"},
 	}
-	got := localizedItems(i18n.En, items)
+	got := Items(i18n.En, items)
 	want := []proto.Item{
 		{Role: "user", Kind: proto.KindText, From: "Teammate", Text: "**Stopped on an error**: tests failed"},
 		{Role: "user", Kind: proto.KindText, From: "docs", Text: "**Task #3 assigned**: Write the docs\n\nDetails here"},
@@ -220,11 +220,11 @@ func TestLocalizedRuntimeBridgeLines(t *testing.T) {
 	}
 	for _, c := range cases {
 		items := []proto.Item{c.it}
-		if got := localizedItems(i18n.ZhHans, items)[0].Text; got != c.it.Text {
+		if got := Items(i18n.ZhHans, items)[0].Text; got != c.it.Text {
 			t.Errorf("zh-Hans changed %q into %q", c.it.Text, got)
 		}
 		for l, want := range map[i18n.Lang]string{i18n.En: c.en, i18n.Ja: c.ja} {
-			if got := localizedItems(l, items)[0].Text; got != want {
+			if got := Items(l, items)[0].Text; got != want {
 				t.Errorf("%s: %q → %q, want %q", l, c.it.Text, got, want)
 			}
 		}
@@ -235,7 +235,7 @@ func TestLocalizedRuntimeBridgeLines(t *testing.T) {
 	// The hub's zh-Hans words are the bridges' own, so a reader in zh-Hans gets the same either way.
 	for key, zh := range map[string]string{"runtime_error": transcript.RuntimeError, "runtime_error_cause": transcript.RuntimeErrorLead + "x",
 		"runtime_canceled": transcript.RuntimeCanceled, "runtime_exit_code": transcript.RuntimeExitHead + "3" + transcript.RuntimeExitTail} {
-		if got := tt(i18n.ZhHans, key, i18n.Args{"error": "x", "code": "3"}); got != zh {
+		if got := T(i18n.ZhHans, key, i18n.Args{"error": "x", "code": "3"}); got != zh {
 			t.Errorf("%s: zh-Hans %q, the bridges write %q", key, got, zh)
 		}
 	}
@@ -249,7 +249,7 @@ func TestLocalizedAgyWakeNotice(t *testing.T) {
 	for lang, want := range map[i18n.Lang]string{
 		i18n.En: "A background task has an update", i18n.Ja: "バックグラウンドタスクに更新があります", i18n.ZhHans: transcript.BackgroundTaskUpdate,
 	} {
-		got := localizedItems(lang, items)
+		got := Items(lang, items)
 		if got[0].Text != want || !got[0].Wake || got[1].Text != transcript.BackgroundTaskUpdate {
 			t.Errorf("%s: %+v", lang, got)
 		}
@@ -264,7 +264,7 @@ func TestLocalizedAgyAutoRefusalNotice(t *testing.T) {
 		i18n.En:     "agy refused Auto mode; Persona is automatically approving permission requests instead",
 		i18n.Ja:     "agy が Auto モードを拒否したため、Persona が権限リクエストを自動承認します",
 	} {
-		if got := localizedItems(lang, items)[0].Text; got != want {
+		if got := Items(lang, items)[0].Text; got != want {
 			t.Errorf("%s: %q, want %q", lang, got, want)
 		}
 	}
@@ -279,7 +279,7 @@ func TestStoppedFromPhoneLocalized(t *testing.T) {
 	stop := proto.Item{Role: "user", Kind: proto.KindText, From: transcript.PersonaPeer, Text: transcript.StoppedFromPhone}
 	words := proto.Item{Role: "user", Kind: proto.KindText, From: transcript.PersonaPeer, Text: transcript.StoppedFromPhone + "?"}
 	for l, want := range map[i18n.Lang]string{i18n.En: "Stopped from the phone", i18n.Ja: "スマホから停止しました", i18n.ZhHans: transcript.StoppedFromPhone} {
-		got := localizedItems(l, []proto.Item{stop, words})
+		got := Items(l, []proto.Item{stop, words})
 		if got[0].Text != want || got[0].From != transcript.PersonaPeer || got[1].Text != words.Text {
 			t.Errorf("%s: %+v", l, got)
 		}
@@ -290,7 +290,7 @@ func TestStoppedFromPhoneLocalized(t *testing.T) {
 func TestStoppedByPersonaLocalized(t *testing.T) {
 	stop := proto.Item{Role: "user", Kind: proto.KindText, From: transcript.PersonaPeer, Text: transcript.StoppedByPersona}
 	for l, want := range map[i18n.Lang]string{i18n.En: "Stopped by Persona", i18n.Ja: "Persona が停止しました", i18n.ZhHans: transcript.StoppedByPersona} {
-		if got := localizedItems(l, []proto.Item{stop}); got[0].Text != want || got[0].From != transcript.PersonaPeer {
+		if got := Items(l, []proto.Item{stop}); got[0].Text != want || got[0].From != transcript.PersonaPeer {
 			t.Errorf("%s: %+v", l, got)
 		}
 	}
@@ -317,18 +317,18 @@ func TestLocalizedPaseoLines(t *testing.T) {
 	for _, c := range cases {
 		items := userLine(t, c.in)
 		zh := items[0].Text
-		if got := localizedItems(i18n.ZhHans, items); got[0].Text != zh {
+		if got := Items(i18n.ZhHans, items); got[0].Text != zh {
 			t.Fatalf("zh-Hans changed %q into %q", zh, got[0].Text)
 		}
 		for l, want := range map[i18n.Lang]string{i18n.En: c.en, i18n.Ja: c.ja} {
-			if got := localizedItems(l, items)[0].Text; got != want {
+			if got := Items(l, items)[0].Text; got != want {
 				t.Errorf("%s: %q → %q, want %q", l, zh, got, want)
 			}
 		}
 	}
 	untitled := userLine(t, env(`kind="agent-message" source-agent-id="c1" message-id="m1"`, "Found it."))
 	for l, want := range map[i18n.Lang]string{i18n.En: "Another session", i18n.Ja: "別のセッション", i18n.ZhHans: transcript.FromSession} {
-		if got := localizedItems(l, untitled)[0]; got.From != want || got.Text != "Found it." {
+		if got := Items(l, untitled)[0]; got.From != want || got.Text != "Found it." {
 			t.Errorf("%s: %+v", l, got)
 		}
 	}

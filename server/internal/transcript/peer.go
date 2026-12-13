@@ -59,7 +59,7 @@ func attachmentOrigin(line []byte) json.RawMessage {
 }
 
 // FromSession is who a message another Claude session sent is from when it does not say (the apps and the hub put it
-// in the reader's language: hub/transcript_text.go, assistant/fleet_text.go).
+// in the reader's language: hub/transcripttext/text.go, assistant/fleet_text.go).
 const FromSession = "另一个会话"
 
 // peerItem is a message another Claude session sent, as the chat shows it: the body the origin carries (the tagged one
@@ -110,11 +110,11 @@ func personaWords(body string) string {
 
 // StoppedFromPhone is how the chat shows the phone's Stop of a session outside Persona's terminals: a message through
 // its peer inbox asking the model to stop (prompts.PeerStop, node/claudebg.go interruptOutside) reads as the stop it
-// is, not as those words (the hub puts it in the reader's language, hub/transcript_text.go).
+// is, not as those words (the hub puts it in the reader's language, hub/transcripttext/text.go).
 const StoppedFromPhone = "在手机上点了停止"
 
 // StoppedByPersona is how the chat shows a Stop the owner did not press (a manager's session.interrupt): the relay
-// head's request to stop (prompts.PeerRelayStop) reads as the stop it is, not as the user's (hub/transcript_text.go).
+// head's request to stop (prompts.PeerRelayStop) reads as the stop it is, not as the user's (hub/transcripttext/text.go).
 const StoppedByPersona = "Persona 让它停下了"
 
 // PersonaPeer is the sender name node signs the messages it sends through a claude's peer inbox with (the user's

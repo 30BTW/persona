@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
+	"github.com/nwverse/persona/server/internal/node/hubwatch"
 	"github.com/nwverse/persona/server/internal/node/machdiag"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -744,19 +745,19 @@ func serveStandalone(ctx context.Context, n *Node, config LocalConfig, in io.Rea
 	services, stopLocal := owner.startLocal(ctx, config, rh, nil, n.logf)
 	defer stopLocal()
 	// A hub that pings and then falls silent is gone (a half-open link, #30255): the connection ends so that this
-	// process exits and frees the sockets the hub's next node needs (hubWatch, stdio_stop.go).
-	hub, moves := newHubWatch(in, time.Now), n.ResidentSocket != ""
+	// process exits and frees the sockets the hub's next node needs (hubwatch.Watch).
+	hub, moves := hubwatch.New(in, time.Now), n.ResidentSocket != ""
 	n.onPeer = func(p *rpc.Peer) {
-		p.ObserveFrame = hub.observe
+		p.ObserveFrame = hub.Observe
 		if moves {
 			go n.moveToResident(ctx, p, func() { end(errMovedToResident) })
 		}
 	}
 	go n.watchHub(ctx, hub, hubSilence, end)
-	r, release := readUntilDone(ctx, hub)
+	r, release := hubwatch.ReadUntilDone(ctx, hub)
 	defer release()
 	err := n.Serve(ctx, r, out, services)
-	if cause := context.Cause(ctx); errors.Is(cause, errMovedToResident) || errors.Is(cause, errHubSilent) {
+	if cause := context.Cause(ctx); errors.Is(cause, errMovedToResident) || errors.Is(cause, hubwatch.ErrSilent) {
 		return nil
 	}
 	return err
