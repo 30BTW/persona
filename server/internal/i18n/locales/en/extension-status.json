@@ -128,5 +128,7 @@
   "secret_value_or_reference": "Give either a value or a reference, not both",
   "plan_transaction": "The database cannot commit the whole installation plan atomically",
   "entry_migration_moved": "The fixed configuration or secrets changed after the migration preview. Preview again",
-  "saved_config_json": "The saved configuration is not valid JSON"
+  "saved_config_json": "The saved configuration is not valid JSON",
+  "tool_gone": "The command-line program {name} this extension uses from this machine is no longer at {path}. To set it up again, uninstall the extension (keeping its data) and install it again",
+  "tool_outside_sandbox": "The command-line program {name} this extension uses from this machine can't run in its sandbox: {path} is outside the system folders the sandbox can see. To get the extension's own copy instead, uninstall the extension (keeping its data) and install it again"
 }

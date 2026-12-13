@@ -393,6 +393,17 @@ func Linux(bwrap string, plan Plan) (string, []string, []string) {
 	return "systemd-run", append(scope, args...), env
 }
 
+// systemMounts are the namespaces and mounts every (not strict) Linux start makes before its own directories: the
+// system directories read-only, procfs, devices, and an empty /tmp and /run. ToolCheckArgs runs a machine's program
+// under the same ones before the hub reuses it (#31218).
+func systemMounts() []string {
+	args := bwrapNamespaces()
+	for _, d := range sandboxSystemDirs() {
+		args = append(args, "--ro-bind-try", d, d)
+	}
+	return append(args, "--ro-bind", "/proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run")
+}
+
 // linuxSetup is bwrap's options for plan, everything before the program: Linux runs the program after them, probe
 // runs true after them, so the probe tries what a start does.
 func linuxSetup(plan Plan) []string {
@@ -410,11 +421,7 @@ func linuxSetup(plan Plan) []string {
 		}
 		return append(args, "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "XDG_RUNTIME_DIR", "--remount-ro", "/", "--chdir", "/tmp")
 	}
-	args = append(args, bwrapNamespaces()...)
-	for _, d := range sandboxSystemDirs() {
-		args = append(args, "--ro-bind-try", d, d)
-	}
-	args = append(args, "--ro-bind", "/proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run")
+	args = append(args, systemMounts()...)
 	workDir := plan.Data
 	if plan.Pkg != "" {
 		args = append(args, "--ro-bind", plan.Pkg, plan.Pkg)

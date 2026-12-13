@@ -128,5 +128,7 @@
   "secret_value_or_reference": "填值或填引用，二选一",
   "plan_transaction": "数据库无法以原子事务提交整份安装计划",
   "entry_migration_moved": "固定配置或密钥在迁移预览之后变了，请重新预览",
-  "saved_config_json": "已保存的配置不是有效的 JSON"
+  "saved_config_json": "已保存的配置不是有效的 JSON",
+  "tool_gone": "这个扩展用的本机命令行程序 {name} 已经不在 {path} 了。要重新装好，请卸载扩展（保留数据）后再安装一次",
+  "tool_outside_sandbox": "这个扩展用的本机命令行程序 {name} 在沙箱里跑不起来：{path} 不在沙箱能看到的系统目录里。要改用扩展自带的那份，请卸载扩展（保留数据）后再安装一次"
 }
