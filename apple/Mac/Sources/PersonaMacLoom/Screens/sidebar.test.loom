@@ -23,7 +23,7 @@ test "conversation work opens in place and a single agent opens directly" {
     set(conversations: ["main": ["id": "main", "path": "/persona/main", "running": true, "needsYou": 2,
         "stuck": 0, "review": 0, "userCheck": 0, "agents": [], "tasks": [["id": "task", "title": "Plan a picnic",
             "path": "/todos/task", "state": "working", "agents": [["path": "/s/node/agent", "title": "Find a park"]]]]],
-        "pinned": [], "recent": []])
+        "directions": [], "pinned": [], "recent": []])
     expect(!element("nav-persona").exists && element("chat-main").exists)
     set(sidebarOmitted: ["persona"])
     expect(!element("nav-persona").exists && !element("chat-main").exists)
@@ -35,8 +35,24 @@ test "conversation work opens in place and a single agent opens directly" {
     expectEvent("openPath", args: ["/s/node/agent"])
     tap("todo-chat-main-task")
     expectEvent("openPath", args: ["/todos/task"])
-    set(conversations: ["main": nil, "pinned": [], "recent": []])
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": []])
     expect(element("nav-persona").exists && !element("chat-main").exists)
+}
+
+test "directions and ordinary pinned conversations render in separate sections" {
+    set(conversations: [
+        "main": nil,
+        "directions": [["id": "dir-1", "path": "/persona/dir-1", "title": "Product direction", "running": false,
+            "needsYou": 1, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]],
+        "pinned": [["id": "pin-1", "path": "/persona/pin-1", "title": "Trip checklist", "running": false,
+            "needsYou": 0, "stuck": 0, "review": 0, "userCheck": 0, "tasks": [], "agents": []]],
+        "recent": []
+    ])
+    expect(element("chat-dir-1").exists && element("chat-pin-1").exists)
+    tap("chat-pin-1")
+    expectEvent("openPath", args: ["/persona/pin-1"])
+    set(conversations: ["main": nil, "directions": [], "pinned": [], "recent": []])
+    expect(!element("chat-dir-1").exists && !element("chat-pin-1").exists)
 }
 
 test "incompatible link status opens the compatibility guide on tap" {

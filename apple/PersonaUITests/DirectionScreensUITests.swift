@@ -420,7 +420,7 @@ final class DirectionScreensUITests: XCTestCase {
         let lead = chat("Persona 产品")
         XCTAssertTrue(lead.waitForExistence(timeout: 10))
         lead.press(forDuration: 1.2)
-        let unpin = app.buttons.matching(NSPredicate(format: "label IN %@", ["Unpin", "取消常驻", "常駐をやめる"])).firstMatch
+        let unpin = app.buttons.matching(NSPredicate(format: "label IN %@", ["End Direction…", "结束方向…", "方向を終了…"])).firstMatch
         XCTAssertTrue(unpin.waitForExistence(timeout: 5), "no Unpin:\n\(app.debugDescription)")
         // A lead conversation files nowhere (`offers` with the model's leaders): its open menu has no Move To….
         XCTAssertFalse(app.buttons["move-to"].exists, "Move To… on a lead conversation")

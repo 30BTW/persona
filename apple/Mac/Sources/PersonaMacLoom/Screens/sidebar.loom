@@ -8,7 +8,7 @@ state currentChat = ""
 state needsYou = 0
 state link = "connecting"
 state hubName = ""
-state conversations = ["main": nil, "pinned": [], "recent": []]
+state conversations = ["main": nil, "directions": [], "pinned": [], "recent": []]
 state openWork = []
 state sidebarOmitted = []
 state sidebarVisible = false
@@ -150,12 +150,20 @@ VStack(spacing: 2, alignment: .leading) {
             NavItem(route: "kb", title: l10n("Nav.Knowledge"), symbol: "books.vertical")
             NavItem(route: "starred", title: l10n("Nav.Starred"), symbol: "star")
             NavItem(route: "routines", title: l10n("Nav.Routines"), symbol: "clock.arrow.circlepath")
+            if count(conversations.directions) > 0 {
+                let reserve = count(filter(conversations.directions, row => hasWork(row))) > 0
+                SectionTitle(text: l10n("Sidebar.Directions"))
+                for row in conversations.directions key row.id {
+                    ConversationRow(row: row, title: named(row.title, "Sidebar.UntitledChat"), symbol: "arrow.triangle.turn.up.right.diamond",
+                                    active: currentChat == row.id, shortcut: false, reserveSlot: reserve)
+                }
+            }
             if count(conversations.pinned) > 0 {
                 let reserve = count(filter(conversations.pinned, row => hasWork(row))) > 0
                 SectionTitle(text: l10n("Sidebar.Pinned"))
                 for row in conversations.pinned key row.id {
                     ConversationRow(row: row, title: named(row.title, "Sidebar.UntitledChat"), symbol: "pin",
-                                    active: currentChat == row.id, shortcut: false, reserveSlot: reserve)
+                                    active: currentChat == row.id, shortcut: true, reserveSlot: reserve)
                 }
             }
             if count(conversations.recent) > 0 {

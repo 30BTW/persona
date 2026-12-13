@@ -1,10 +1,12 @@
 import SwiftUI
 
-// The sidebar's Pinned group (the leader directions), opened up (#4352, docs/apple/sidebar.md "Pinned directions"):
+// The sidebar's Directions group (the leader directions), opened up (#4352, docs/apple/sidebar.md "Pinned directions"):
 // each lead's row (#4331's, with its "N working · N need you") gets a chevron that folds open its to-dos, each with
 // its state; a to-do folds open to its Agents, an Agent to its sub-Agents. All of it is the hub's direction tree
 // (`AppModel.directionTree`, the one the counts come from too). Kept apart from AssistantSidebar.swift, which only
 // places these rows. The secretary group has no row here: the main conversation's row stands for it.
+// Ordinary pinned conversations (#31269) are not directions: when the sidebar conversation tree is enabled, they use
+// `home == .conversation` like other ordinary chats and never enter `DirectionFiledRows`.
 // With the hub's `direction_sessions` (#11516) the open row also lists the live sessions filed there, then All ›,
 // which opens the page of everything under it (DirectionPage.swift).
 

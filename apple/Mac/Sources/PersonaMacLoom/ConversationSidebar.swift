@@ -15,12 +15,16 @@ public enum ConversationSidebar {
     @concurrent
     public static func decode(_ data: Data) async throws -> sending Value { try ValueJSON.value(data: data) }
 
-    /// The manager's roster also includes idle logical chats absent from the machine's kept list.
+    /// The manager's roster also includes idle logical chats absent from the machine's kept list,
+    /// plus ordinary conversation pins and direction leader identities (#31269).
     public struct AssistantRoster {
         fileprivate let chats: [String: LoomRecord]?
         fileprivate let main: String?
         fileprivate let backgroundSupervisor: String?
         fileprivate let manager: String?
+        fileprivate let leaders: [String]
+        fileprivate let conversationPinsSupported: Bool
+        fileprivate let pinnedConversations: [(id: String, machineID: String?)]
 
         public init(_ value: Value) {
             let fields = value.sidebarFields
@@ -28,6 +32,19 @@ public enum ConversationSidebar {
             main = ConversationSidebar.nonblank(fields["main"])
             backgroundSupervisor = ConversationSidebar.nonblank(fields["background_supervisor"])
             manager = ConversationSidebar.nonblank(fields["manager"])
+            var seenLeaders = Set<String>()
+            leaders = (fields["leaders"]?.asList ?? []).compactMap { entry in
+                guard let id = ConversationSidebar.nonblank(entry), seenLeaders.insert(id).inserted else { return nil }
+                return id
+            }
+            conversationPinsSupported = fields["conversation_pins_supported"] == .bool(true)
+            var seenPins = Set<String>()
+            pinnedConversations = (fields["pinned_conversations"]?.asList ?? []).compactMap { entry in
+                let record = entry.sidebarFields
+                guard let id = ConversationSidebar.nonblank(record["conversation_id"]),
+                      seenPins.insert(id).inserted else { return nil }
+                return (id, ConversationSidebar.nonblank(record["machine_id"]))
+            }
             chats = fields["conversations"]?.asList.map { rows in
                 let conversations = rows.compactMap { value -> (String, LoomRecord)? in
                     var row = value.sidebarFields
@@ -50,47 +67,60 @@ public enum ConversationSidebar {
         current: String?, assistant: AssistantRoster?
     ) -> Value {
         let unified = enabled ? expanded : nil
-        guard let tree = (unified ?? classic ?? expanded)?.sidebarFields else {
-            return .record(["main": .null, "pinned": .list([]), "recent": .list([])])
-        }
+        let tree = (unified ?? classic ?? expanded)?.sidebarFields ?? [:]
         let directions = tree["directions"]?.asList?.map(\.sidebarFields) ?? []
         let main = directions.first { $0["secretary"] == .bool(true) }
-        let pinned = directions.filter { $0["secretary"] != .bool(true) }
-        let chatByID = sidebarChats(sessions, assistant: unified == nil ? nil : assistant)
+        let directionHomes = directions.filter { $0["secretary"] != .bool(true) }
+        let chatByID = sidebarChats(sessions, assistant: assistant)
         let mainID = nonblank(main?["id"]) ?? assistant?.main
         let mainRow = unified.flatMap { _ in
             main.flatMap { home in
                 row(home, chat: mainID.flatMap { chatByID[$0] }, kind: .main)
             }
         }
-        let pinnedRows = pinned.compactMap { home in
-            row(home, chat: home["id"]?.asString.flatMap { chatByID[$0] }, kind: .pinned)
+        let directionRows = directionHomes.compactMap { home in
+            row(home, chat: home["id"]?.asString.flatMap { chatByID[$0] }, kind: .direction)
+        }
+        let groups = unified != nil ? (tree["conversations"]?.asList?.map(\.sidebarFields) ?? []) : []
+        let groupByID = Dictionary(groups.compactMap { group in group["id"]?.asString.map { ($0, group) } },
+                                   uniquingKeysWith: { first, _ in first })
+        let directionIDs = Set(directionHomes.compactMap { $0["id"]?.asString }).union(assistant?.leaders ?? [])
+        var pinnedRows: [Value] = []
+        var pinnedIDs = Set<String>()
+        if let assistant, assistant.conversationPinsSupported {
+            for pin in assistant.pinnedConversations {
+                guard pin.id != mainID, pin.id != assistant.backgroundSupervisor, !directionIDs.contains(pin.id),
+                      let chat = chatByID[pin.id], pinnedIDs.insert(pin.id).inserted else { continue }
+                let group = groupByID[pin.id] ?? ["id": .string(pin.id)]
+                if let value = row(group, chat: chat, kind: .pinned) { pinnedRows.append(value) }
+            }
         }
         var recentRows: [Value] = []
         if unified != nil {
-            let groups = tree["conversations"]?.asList?.map(\.sidebarFields) ?? []
-            let byID = Dictionary(groups.compactMap { group in group["id"]?.asString.map { ($0, group) } },
-                                  uniquingKeysWith: { first, _ in first })
-            let pinnedIDs = Set(pinned.compactMap { $0["id"]?.asString })
             let recent = chatByID.compactMap { id, chat -> (id: String, chat: Fields, updated: Date)? in
-                guard id != mainID, id != assistant?.backgroundSupervisor, !pinnedIDs.contains(id),
-                      chat["origin"]?.asString != "task" else { return nil }
+                guard id != mainID, id != assistant?.backgroundSupervisor, !directionIDs.contains(id),
+                      !pinnedIDs.contains(id), chat["origin"]?.asString != "task" else { return nil }
                 return (id, chat, activityDate(chat))
             }.sorted { lhs, rhs in
                 lhs.updated == rhs.updated ? lhs.id < rhs.id : lhs.updated > rhs.updated
             }
             for (index, item) in recent.enumerated() {
-                let group = byID[item.id] ?? ["id": .string(item.id)]
+                let group = groupByID[item.id] ?? ["id": .string(item.id)]
                 if index < 5 || item.id == current || running(group) || item.chat["state"]?.asString == "working" {
                     if let value = row(group, chat: item.chat, kind: .recent) { recentRows.append(value) }
                 }
             }
         }
-        return .record(["main": mainRow ?? .null, "pinned": .list(pinnedRows), "recent": .list(recentRows)])
+        return .record([
+            "main": mainRow ?? .null,
+            "directions": .list(directionRows),
+            "pinned": .list(pinnedRows),
+            "recent": .list(recentRows),
+        ])
     }
 
     private typealias Fields = LoomRecord
-    private enum Kind { case main, pinned, recent }
+    private enum Kind { case main, direction, pinned, recent }
 
     private static func available(_ chat: Fields) -> Bool {
         chat["assistant"] == .bool(true) && chat["deleted"] != .bool(true) && chat["archived"] != .bool(true) &&
@@ -135,7 +165,7 @@ public enum ConversationSidebar {
             let record = agent.sidebarFields
             return record["state"]?.asString == "needs_you" ? record["id"]?.asString : nil
         }).count
-        let treeNeedsYou = count(counts["needs_you"]) + (kind == .pinned ? 0 : otherRequests)
+        let treeNeedsYou = count(counts["needs_you"]) + (kind == .direction ? 0 : otherRequests)
         let direct = count(chat?["pending_interactions"])
         // Session metadata exposes only a scalar. Its anonymous requests may already be counted in the tree.
         let needsYou = kind == .main ? max(treeNeedsYou, direct) : treeNeedsYou
@@ -143,7 +173,7 @@ public enum ConversationSidebar {
         let userCheck = count(counts["user_check"])
         let chatTitle = nonblank(chat?["title"])
         let treeTitle = nonblank(home["name"])
-        let title = kind == .recent ? chatTitle ?? treeTitle : treeTitle ?? chatTitle
+        let title = (kind == .recent || kind == .pinned) ? chatTitle ?? treeTitle : treeTitle ?? chatTitle
         return .record([
             "id": .string(id), "path": .string(path),
             "title": .string(title ?? ""),

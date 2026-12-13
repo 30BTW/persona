@@ -322,4 +322,26 @@ struct ForwardTests {
         #expect(MessageActionBar.count(id: "u1", isUser: true, menu: menu) == 5)
         #expect(MessageActionBar.count(id: "a1", isUser: false, menu: menu) == 4)
     }
+
+    @Test func ordinaryPinnedChatsAppearAfterDirectionsAndBeforeRecentWithoutDuplication() {
+        let extra = Self.all + [
+            Self.session("server", "dir-1", updated: 350, #","assistant":true"#),
+            Self.session("server", "pin-1", updated: 150, #","assistant":true"#),
+        ]
+        let s = Self.sections(
+            persona: [("Directions", ["dir-1"]), ("Pinned", ["pin-1"]), ("Recent", ["notes", "pin-1"])],
+            agents: [("MacBook Pro", ["tests"])],
+            sessions: extra
+        )
+        #expect(s.map(\.title) == ["Directions", "Pinned", "Recent", "MacBook Pro", "Mac Studio"])
+        #expect(Self.ids(s) == ["dir-1", "pin-1", "notes", "tests", "photos"])
+        #expect(Self.ids(s).filter { $0 == "pin-1" }.count == 1)
+
+        // Empty Pinned section is omitted.
+        let withoutPins = Self.sections(
+            persona: [("Directions", ["dir-1"]), ("Pinned", []), ("Recent", ["notes"])],
+            sessions: extra
+        )
+        #expect(withoutPins.map(\.title) == ["Directions", "Recent", "MacBook Pro", "Mac Studio", String(localized: "Other Persona Chats")])
+    }
 }

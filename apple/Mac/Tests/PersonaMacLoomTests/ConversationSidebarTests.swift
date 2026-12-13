@@ -14,11 +14,13 @@ final class ConversationSidebarTests: XCTestCase {
         XCTAssertEqual(fields(on["main"])["running"], .bool(true))
         XCTAssertEqual(rows(fields(on["main"])["tasks"]).map { $0["id"] }, [.string("main-task")])
         XCTAssertEqual(rows(rows(on["recent"]).first?["tasks"]).map { $0["id"] }, [.string("ordinary-task")])
-        XCTAssertEqual(rows(rows(on["pinned"]).first?["tasks"]).map { $0["id"] }, [.string("expanded")])
+        XCTAssertEqual(rows(rows(on["directions"]).first?["tasks"]).map { $0["id"] }, [.string("expanded")])
+        XCTAssertEqual(rows(on["pinned"]), [])
         let off = fields(project(classic: classic, expanded: expanded, enabled: false, sessions: [ordinary]))
         XCTAssertEqual(off["main"], .null)
         XCTAssertEqual(rows(off["recent"]), [])
-        XCTAssertEqual(rows(rows(off["pinned"]).first?["tasks"]).map { $0["id"] }, [.string("classic")])
+        XCTAssertEqual(rows(rows(off["directions"]).first?["tasks"]).map { $0["id"] }, [.string("classic")])
+        XCTAssertEqual(rows(off["pinned"]), [])
     }
 
     func testAnOlderTreeKeepsPinnedAndOmitsMissingConversationHomes() throws {
@@ -27,11 +29,12 @@ final class ConversationSidebarTests: XCTestCase {
         XCTAssertFalse(ConversationSidebar.isTree(.record([:])))
         let projection = fields(project(classic: legacy, expanded: legacy, enabled: true))
         XCTAssertEqual(rows(projection["recent"]), [])
-        let pinned = try XCTUnwrap(rows(projection["pinned"]).first)
-        XCTAssertEqual(pinned["path"], .string("/s/box/work"))
-        XCTAssertEqual(pinned["running"], .bool(false))
-        XCTAssertEqual(rows(pinned["tasks"]).map { $0["id"] }, [.string("keep")])
-        XCTAssertEqual(rows(pinned["agents"]).map { $0["path"] }, [.string("/persona/chat")])
+        XCTAssertEqual(rows(projection["pinned"]), [])
+        let direction = try XCTUnwrap(rows(projection["directions"]).first)
+        XCTAssertEqual(direction["path"], .string("/s/box/work"))
+        XCTAssertEqual(direction["running"], .bool(false))
+        XCTAssertEqual(rows(direction["tasks"]).map { $0["id"] }, [.string("keep")])
+        XCTAssertEqual(rows(direction["agents"]).map { $0["path"] }, [.string("/persona/chat")])
     }
 
     func testAttentionUsesScalarFallbackAndDoesNotCountUserChecksTwice() throws {
@@ -83,6 +86,76 @@ final class ConversationSidebarTests: XCTestCase {
         XCTAssertEqual(rows(recent.last?["tasks"]).first?["id"], .string("work"))
         let fallback = ConversationSidebar.AssistantRoster(metadata).conversation("older")
         XCTAssertEqual(fields(fallback)["machine_id"], .string("hub"))
+    }
+
+    func testOrdinaryPinsSeparateFromDirectionsWorkWithConversationTreeOffAndRespectCapability() throws {
+        let classic = try value(#"{"directions":[{"id":"main","secretary":true},{"id":"lead","name":"Product","tasks":[{"id":"dir-task"}]}]}"#)
+        let expanded = try value(#"{"directions":[{"id":"main","secretary":true},{"id":"lead","name":"Product","tasks":[{"id":"dir-task"}]}],"conversations":[{"id":"pin-a","running":true,"tasks":[{"id":"pin-task"}]}]}"#)
+        let conversations = [
+            try value(#"{"session_id":"main","assistant":true,"title":"Main"}"#),
+            try value(#"{"session_id":"lead","assistant":true,"title":"Lead chat"}"#),
+            try value(#"{"session_id":"bg","assistant":true,"title":"Background"}"#),
+            try value(#"{"session_id":"pin-a","assistant":true,"title":"Pinned A","updated_at":"2026-01-01T10:00:00Z"}"#),
+            try value(#"{"session_id":"pin-b","assistant":true,"title":"Pinned B","updated_at":"2026-01-02T10:00:00Z"}"#),
+            try value(#"{"session_id":"recent-1","assistant":true,"title":"Recent 1","updated_at":"2026-01-03T10:00:00Z"}"#),
+        ]
+        // Roster includes conflicting pin entries for main, background_supervisor, and active direction:
+        // only ordinary chats pin-b then pin-a (server pin order) survive into `pinned`.
+        let supportedRoster = Value.record([
+            "machine_id": .string("hub"),
+            "main": .string("main"),
+            "background_supervisor": .string("bg"),
+            "leaders": .list([.string("lead")]),
+            "conversation_pins_supported": .bool(true),
+            "pinned_conversations": .list([
+                .record(["conversation_id": .string("main"), "machine_id": .string("hub")]),
+                .record(["conversation_id": .string("bg"), "machine_id": .string("hub")]),
+                .record(["conversation_id": .string("lead"), "machine_id": .string("hub")]),
+                .record(["conversation_id": .string("pin-b"), "machine_id": .string("hub")]),
+                .record(["conversation_id": .string("pin-a"), "machine_id": .string("hub")]),
+            ]),
+            "conversations": .list(conversations),
+        ])
+
+        // Conversation tree OFF: ordinary pins still project from roster (without tree task children),
+        // separate from directions.
+        let treeOff = fields(project(classic: classic, expanded: expanded, enabled: false, assistant: supportedRoster))
+        XCTAssertEqual(rows(treeOff["directions"]).compactMap { $0["id"]?.asString }, ["lead"])
+        XCTAssertEqual(rows(treeOff["pinned"]).compactMap { $0["id"]?.asString }, ["pin-b", "pin-a"])
+        XCTAssertEqual(rows(treeOff["pinned"]).compactMap { $0["title"]?.asString }, ["Pinned B", "Pinned A"])
+        XCTAssertEqual(rows(rows(treeOff["pinned"]).last?["tasks"]), [])
+        XCTAssertEqual(rows(treeOff["recent"]), [])
+
+        // Conversation tree ON: ordinary pins stay in `pinned`, expand conversation-home tasks,
+        // and never duplicate into `recent`.
+        let treeOn = fields(project(classic: classic, expanded: expanded, enabled: true, assistant: supportedRoster))
+        XCTAssertEqual(rows(treeOn["directions"]).compactMap { $0["id"]?.asString }, ["lead"])
+        XCTAssertEqual(rows(treeOn["pinned"]).compactMap { $0["id"]?.asString }, ["pin-b", "pin-a"])
+        XCTAssertEqual(rows(rows(treeOn["pinned"]).last?["tasks"]).map { $0["id"] }, [.string("pin-task")])
+        XCTAssertEqual(rows(treeOn["recent"]).compactMap { $0["id"]?.asString }, ["recent-1"])
+
+        // No direction tree at all (e.g. tree 404 or before load): ordinary pins still project.
+        let treeNil = fields(project(classic: nil, expanded: nil, enabled: false, assistant: supportedRoster))
+        XCTAssertEqual(rows(treeNil["directions"]), [])
+        XCTAssertEqual(rows(treeNil["pinned"]).compactMap { $0["id"]?.asString }, ["pin-b", "pin-a"])
+
+        // Unsupported hub/manager (`conversation_pins_supported` omitted or false): `pinned` is hidden,
+        // directions stay intact, and chats stay in `recent`.
+        let unsupportedRoster = Value.record([
+            "machine_id": .string("hub"),
+            "main": .string("main"),
+            "background_supervisor": .string("bg"),
+            "leaders": .list([.string("lead")]),
+            "conversation_pins_supported": .bool(false),
+            "pinned_conversations": .list([
+                .record(["conversation_id": .string("pin-b"), "machine_id": .string("hub")]),
+            ]),
+            "conversations": .list(conversations),
+        ])
+        let legacy = fields(project(classic: classic, expanded: expanded, enabled: true, assistant: unsupportedRoster))
+        XCTAssertEqual(rows(legacy["directions"]).compactMap { $0["id"]?.asString }, ["lead"])
+        XCTAssertEqual(rows(legacy["pinned"]), [])
+        XCTAssertEqual(rows(legacy["recent"]).compactMap { $0["id"]?.asString }, ["recent-1", "pin-b", "pin-a"])
     }
 
     private func value(_ json: String) throws -> Value { try ValueJSON.value(data: Data(json.utf8)) }

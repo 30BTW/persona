@@ -92,7 +92,8 @@ nonisolated enum ServerEvent: Sendable {
     case pushGrading(enabled: Bool?)
     /// Content-free invalidation for one logical conversation's Conversation Topics board.
     case conversationTopics(conversation: String, version: Int64)
-    /// An assistant's settings or Labs switches changed on another device (`assistant_settings`): re-read `GET /api/v1/assistant`.
+    /// An assistant's settings, Labs switches, or ordinary conversation pins changed (`assistant_settings`, with or
+    /// without `sidebar`): re-read `GET /api/v1/assistant` for the named manager.
     case assistantSettings(manager: String?)
     /// A role or model profile changed; the current assistant's role catalog can be read again.
     case modelProfile(manager: String?)

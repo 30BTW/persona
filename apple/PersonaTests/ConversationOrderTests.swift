@@ -91,6 +91,9 @@ struct ConversationOrderTests {
         }
         #expect(recent([]) == ["n1", "n2", "n3", "n4", "n5"])
         #expect(recent(["old", "n3", "main", "lead", "task"]) == ["old", "n3", "n1", "n2", "n4"])
+        // Ordinary pinned conversations leave Recent while keeping their slot in `conversation_order` when unpinned (#31269).
+        let withPinned = AssistantSidebarGroups.recent(all, leaders: ["lead"], pinned: ["n3"], main: main, background: nil, order: ["old", "n3", "n1"]).map(\.sessionID)
+        #expect(withPinned == ["old", "n1", "n2", "n4", "n5"])
     }
 
     /// GET /api/v1/assistant's `conversation_order` (left out when empty, and by a hub before it); PUT sends only the

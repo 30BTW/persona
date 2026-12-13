@@ -593,9 +593,9 @@ struct DirectionPageMenuItem: View {
     }
 }
 
-/// The Unpin confirmation's words (#6214's), and while the hub files sessions one more sentence of its own: what was
-/// added to the direction stays, and comes back if the same chat is pinned again (#11516,
-/// docs/assistant/unified-entry.md "The direction tree"). #11394's sentence about its open tasks is left as it is.
+/// The End Direction confirmation's words (#6214, #31269): expresses ending a direction (whether returning to Recent
+/// or converting to an ordinary pin). While the hub files sessions, adds one sentence saying what was filed under the
+/// direction stays.
 enum UnpinWords {
     @MainActor static func message(_ base: String, model: AppModel) -> String {
         guard DirectionFilings.shared.shows(model) else { return base }

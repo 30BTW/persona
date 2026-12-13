@@ -66,6 +66,59 @@ nonisolated struct ConversationOrderUnsupported: LocalizedError {
             throw error
         }
     }
+    /// Computes the next `conversation_order` after moving `from` onto `to` within `shown`, preserving the exact slot
+    /// index of any ordinary pinned conversation temporarily hidden from `shown` (e.g. shown in Pinned rather than
+    /// Recent, #31269). When no pinned conversation is hidden from `shown`, matches `ConversationOrder.afterMove`.
+    nonisolated static func orderAfterMove(
+        arranged: [String],
+        shown: [String],
+        saved: [String],
+        pinnedHidden: Set<String>,
+        from: String,
+        to: String
+    ) -> [String] {
+        let hiddenPins = pinnedHidden.subtracting(shown)
+        guard !hiddenPins.isEmpty else {
+            return ConversationOrder.afterMove(arranged, saved: saved, from: from, to: to)
+        }
+        var seen = Set<String>()
+        var baseline: [String] = []
+        for id in arranged + saved where !id.isEmpty && seen.insert(id).inserted {
+            baseline.append(id)
+        }
+        let movable = baseline.filter { !hiddenPins.contains($0) }
+        let reordered = ConversationOrder.afterMove(movable, saved: [], from: from, to: to)
+        var out: [String] = []
+        out.reserveCapacity(baseline.count)
+        var movableIndex = 0
+        for id in baseline {
+            if hiddenPins.contains(id) {
+                out.append(id)
+            } else if movableIndex < reordered.count {
+                out.append(reordered[movableIndex])
+                movableIndex += 1
+            }
+        }
+        while movableIndex < reordered.count {
+            out.append(reordered[movableIndex])
+            movableIndex += 1
+        }
+        return out
+    }
+
+    /// Computes the next `conversation_order` after Move Up / Move Down in `shown`, preserving hidden pinned slots.
+    nonisolated static func orderAfterStep(
+        arranged: [String],
+        shown: [String],
+        saved: [String],
+        pinnedHidden: Set<String>,
+        id: String,
+        by step: Int
+    ) -> [String]? {
+        guard let at = shown.firstIndex(of: id), shown.indices.contains(at + step) else { return nil }
+        return orderAfterMove(arranged: arranged, shown: shown, saved: saved,
+                              pinnedHidden: pinnedHidden, from: id, to: shown[at + step])
+    }
 }
 
 extension AppModel {
@@ -87,17 +140,22 @@ extension AppModel {
     }
 
     /// A row dropped in a list (`List`'s `onMove` over `shown`, the ids the list shows): it takes the place of the row
-    /// it landed on, and the whole order is saved.
+    /// it landed on, and the whole order is saved while preserving temporarily pinned slots (#31269).
     func moveConversation(in shown: [String], from offsets: IndexSet, to destination: Int) {
         guard let move = ConversationOrder.move(in: shown, from: offsets, to: destination) else { return }
-        let order = ConversationOrder.afterMove(arrangedConversationIDs, saved: conversationOrder, from: move.from, to: move.to)
+        let hiddenPins = Set(conversationPinsSupported ? pinnedConversationIDs : [])
+        let order = ConversationArrange.orderAfterMove(arranged: arrangedConversationIDs, shown: shown,
+                                                       saved: conversationOrder, pinnedHidden: hiddenPins,
+                                                       from: move.from, to: move.to)
         Task { await saveConversationOrder(order) }
     }
 
     /// Move Up (`by` -1) / Move Down (1) from a row's menu, past the row beside it in `shown`.
     func stepConversation(_ id: String, by step: Int, in shown: [String]) {
-        guard let order = ConversationOrder.afterStep(arrangedConversationIDs, shown: shown, saved: conversationOrder,
-                                                      id: id, by: step) else { return }
+        let hiddenPins = Set(conversationPinsSupported ? pinnedConversationIDs : [])
+        guard let order = ConversationArrange.orderAfterStep(arranged: arrangedConversationIDs, shown: shown,
+                                                             saved: conversationOrder, pinnedHidden: hiddenPins,
+                                                             id: id, by: step) else { return }
         Task { await saveConversationOrder(order) }
     }
 

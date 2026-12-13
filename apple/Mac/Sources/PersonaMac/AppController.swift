@@ -123,7 +123,7 @@ final class AppController {
             if setting == MacSettings.conversationTreeSetting {
                 self.updateConversationSidebar()
                 self.refreshSidebarTree(replaceInFlight: true)
-                self.refreshSidebarAssistant()
+                if self.sidebarAssistant == nil { self.refreshSidebarAssistant() }
             } else {
                 self.applySettings()
             }
@@ -393,7 +393,7 @@ final class AppController {
 
     private func refreshSidebarAssistant() {
         sidebarAssistantRead?.cancel()
-        guard let client, settings.conversationTree else { return }
+        guard let client else { return }
         sidebarAssistantRead = Task { [weak self] in
             guard let data = try? await client.get("/api/v1/assistant"),
                   let metadata = try? await ConversationSidebar.decode(data), case .record = metadata,
@@ -404,7 +404,7 @@ final class AppController {
     }
 
     func sidebarConversation(_ id: String) -> Value? {
-        settings.conversationTree ? sidebarAssistant?.conversation(id) : nil
+        sidebarAssistant?.conversation(id)
     }
 
     func updateConversationSidebar() {

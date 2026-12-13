@@ -113,6 +113,11 @@ nonisolated enum LeaderOrder {
         return saved ?? []
     }
 
+    /// Drops any pending optimistic direction order in `scope` when a direction role change replaces the roster.
+    func clearPending(in scope: String) {
+        if pending?.scope == scope { pending = nil }
+    }
+
     /// Shows `order` optimistically and persists it via `put` after any earlier in-flight writes settle.
     /// `currentSaved` reads the last hub-acknowledged leader list right before `put` runs so an older hub
     /// that ignores `leader_order` and returns the unchanged list is detected cleanly.

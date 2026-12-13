@@ -366,19 +366,71 @@ extension AppModel {
 
     private func homeConversationChoices() -> [HomeSnapshot.Conversation] {
         let main = assistantMain
-        let directions = Set(assistantLeaders)
-        var choices: [HomeSnapshot.Conversation] = assistantConversations.compactMap { conversation in
+        return HomeWidgetWriter.conversationChoices(
+            main: main,
+            mainTitle: assistantShownName,
+            mainUpdatedAt: main.flatMap { latest($0)?.updatedAt?.timeIntervalSince1970 },
+            conversations: assistantConversations,
+            leaders: assistantLeaders,
+            pinnedIDs: conversationPinsSupported ? pinnedConversationIDs : [],
+            backgroundSupervisor: assistantConfig?.backgroundSupervisor,
+            directionNames: directionNames
+        )
+    }
+}
+
+extension HomeWidgetWriter {
+    /// Builds the Home widget's conversation picker list while preserving the existing `.main`, `.direction`, and
+    /// `.recent` wire roles. Ordinary pinned conversations stay `.recent` and are prioritized ahead of non-pinned
+    /// recent chats so the cap never evicts them.
+    nonisolated static func conversationChoices(
+        main: SessionKey?,
+        mainTitle: String,
+        mainUpdatedAt: Double?,
+        conversations: [Session],
+        leaders: [String],
+        pinnedIDs: [String],
+        backgroundSupervisor: String?,
+        directionNames: [String: String]
+    ) -> [HomeSnapshot.Conversation] {
+        let mainID = main?.sessionID
+        let directionSet = Set(leaders)
+        var byID: [String: Session] = [:]
+        for conversation in conversations where !conversation.sessionID.isEmpty && byID[conversation.sessionID] == nil {
+            byID[conversation.sessionID] = conversation
+        }
+        var out: [HomeSnapshot.Conversation] = []
+        if let mainID, !mainID.isEmpty {
+            out.append(.init(id: mainID, title: mainTitle, role: .main, updatedAt: mainUpdatedAt))
+        }
+        let directions: [HomeSnapshot.Conversation] = conversations.compactMap { conversation in
             let id = conversation.sessionID
-            guard !id.isEmpty, id != main?.sessionID else { return nil }
-            return .init(id: id, title: directionNames[id] ?? conversation.displayTitle,
-                         role: directions.contains(id) ? .direction : .recent,
+            guard !id.isEmpty, id != mainID, directionSet.contains(id) else { return nil }
+            return .init(id: id, title: directionNames[id] ?? conversation.displayTitle, role: .direction,
                          updatedAt: conversation.updatedAt?.timeIntervalSince1970)
+        }.sorted {
+            if $0.updatedAt != $1.updatedAt { return ($0.updatedAt ?? -.infinity) > ($1.updatedAt ?? -.infinity) }
+            return $0.id < $1.id
         }
-        if let main {
-            choices.append(.init(id: main.sessionID, title: assistantShownName, role: .main,
-                                 updatedAt: latest(main)?.updatedAt?.timeIntervalSince1970))
+        out.append(contentsOf: directions)
+        var placed = Set(out.map(\.id))
+        for id in pinnedIDs {
+            guard !id.isEmpty, id != mainID, id != backgroundSupervisor, !directionSet.contains(id),
+                  placed.insert(id).inserted, let conversation = byID[id] else { continue }
+            out.append(.init(id: id, title: conversation.displayTitle, role: .recent,
+                             updatedAt: conversation.updatedAt?.timeIntervalSince1970))
         }
-        return HomeSnapshot.Conversation.pickerOrder(choices)
+        let rest: [HomeSnapshot.Conversation] = conversations.compactMap { conversation in
+            let id = conversation.sessionID
+            guard !id.isEmpty, placed.insert(id).inserted else { return nil }
+            return .init(id: id, title: conversation.displayTitle, role: .recent,
+                         updatedAt: conversation.updatedAt?.timeIntervalSince1970)
+        }.sorted {
+            if $0.updatedAt != $1.updatedAt { return ($0.updatedAt ?? -.infinity) > ($1.updatedAt ?? -.infinity) }
+            return $0.id < $1.id
+        }
+        out.append(contentsOf: rest)
+        return Array(out.prefix(HomeSnapshot.Conversation.cap))
     }
 }
 

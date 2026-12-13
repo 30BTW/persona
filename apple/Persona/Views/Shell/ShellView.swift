@@ -79,6 +79,9 @@ struct ShellView: View {
                     shell.select(1, animated: false)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { shell.pager.hold(at: at) }
                 }
+                if UserDefaults.standard.bool(forKey: "openSidebar") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { shell.drawer.open() }
+                }
                 #endif
             }
             .onDisappear { shell.detach(from: model) }
