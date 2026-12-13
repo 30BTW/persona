@@ -1,14 +1,16 @@
-package node
+package orcahost
 
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // A chat's controls (#17046, docs/integrations/orca.md "Structured sessions"): its permission mode, plan mode
@@ -44,7 +46,7 @@ func orcaTakesPlan(agent string, o *orcart.Options) bool {
 }
 
 // status is the runtime's status.get, read again at most every orcaStatusMaxAge; nil while it cannot be read.
-func (b *orcaBridge) status(ctx context.Context) *orcart.Status {
+func (b *Bridge) status(ctx context.Context) *orcart.Status {
 	b.mu.Lock()
 	st, at := b.st, b.stAt
 	b.mu.Unlock()
@@ -114,7 +116,7 @@ func orcaRowMode(o *orcart.Options) string {
 // setModes is session.modes on chat orca of provider agent: the model first (the effort chosen with it is the new
 // model's), then the effort, then the permission mode. Plan is Orca's interaction mode; any other mode leaves plan
 // first. A mode Orca does not take for the chat is refused before anything changes.
-func (b *orcaBridge) setModes(ctx context.Context, orca, agent, mode, effort, model string) error {
+func (b *Bridge) setModes(ctx context.Context, orca, agent, mode, effort, model string) error {
 	var o *orcart.Options
 	b.mu.Lock()
 	if h := b.heads[orca]; h != nil {
@@ -158,7 +160,7 @@ func (b *orcaBridge) setModes(ctx context.Context, orca, agent, mode, effort, mo
 
 // reread has the next refresh read a chat's options again (a change from Persona shows at once), and its head too when
 // head is set (a rewind moves a Claude chat to another Claude session). What was read stays meanwhile.
-func (b *orcaBridge) reread(orca string, head bool) {
+func (b *Bridge) reread(orca string, head bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if h := b.heads[orca]; h != nil {
@@ -172,7 +174,7 @@ func (b *orcaBridge) reread(orca string, head bool) {
 }
 
 // rename is session.rename: agentSession.rename, on an Orca that has it.
-func (b *orcaBridge) rename(ctx context.Context, orca, title string) error {
+func (b *Bridge) rename(ctx context.Context, orca, title string) error {
 	if !b.status(ctx).Has(orcart.CapChatRename) {
 		return orcaChatErr("unsupported", "orca_rename_unsupported", nil, "")
 	}
@@ -192,11 +194,11 @@ const orcaRewindPages = 10
 // from the end and how many of the user's messages came after it (when given), and the chat goes back to before it
 // (agentSession.rewind, by its item and the journal's epoch). A message not where the app saw it, or a journal that
 // moved on meanwhile, is refused (rewind_mismatch) with nothing changed. Orca puts back the conversation only.
-func (b *orcaBridge) rewind(ctx context.Context, orca, prompt string, occurrence int, after *int, restore string) (any, error) {
+func (b *Bridge) rewind(ctx context.Context, orca, prompt string, occurrence int, after *int, restore string) (any, error) {
 	if !b.status(ctx).Has(orcart.CapChatRewind) {
 		return nil, rewindError(rewindUnsupported, "This Orca cannot rewind chats.")
 	}
-	if restore != "" && restore != RestoreConversation {
+	if restore != "" && restore != restoreConversation {
 		return nil, rewindError(rewindUnsupported, "Orca rewinds the conversation only.")
 	}
 	want := orcaSquash(prompt)
@@ -247,7 +249,7 @@ func (b *orcaBridge) rewind(ctx context.Context, orca, prompt string, occurrence
 			b.reread(orca, true)
 			// The app puts the message back in its own input box: nothing of it is left in one the next message
 			// from Persona goes through.
-			return map[string]any{"prompt": prompt, "restore": RestoreConversation, "code_restored": false,
+			return map[string]any{"prompt": prompt, "restore": restoreConversation, "code_restored": false,
 				"input_cleared": true}, nil
 		case reason == "stale-epoch":
 			return nil, rewindError(rewindMismatch, "The conversation changed meanwhile. Nothing was changed.")
@@ -280,7 +282,7 @@ func orcaSquash(text string) string {
 
 // seen is session.seen: Orca clears the chat's unread mark up to its journal's end (agentSession.acknowledgeAttention),
 // on an Orca that has it; nothing on one that does not.
-func (b *orcaBridge) seen(ctx context.Context, orca string) error {
+func (b *Bridge) seen(ctx context.Context, orca string) error {
 	if !b.status(ctx).Has(orcart.CapAttentionAck) {
 		return nil
 	}
@@ -299,4 +301,16 @@ type orcaControlParams struct {
 	Occurrence   int    `json:"occurrence"`
 	PromptsAfter *int   `json:"prompts_after"`
 	Restore      string `json:"restore"`
+}
+
+const (
+	restoreConversation = "conversation"
+	rewindBusy          = "rewind_busy"
+	rewindUnsupported   = "rewind_unsupported"
+	rewindMismatch      = "rewind_mismatch"
+	rewindFailed        = "rewind_failed"
+)
+
+func rewindError(code, format string, args ...any) error {
+	return &rpc.Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }

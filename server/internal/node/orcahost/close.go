@@ -2,6 +2,7 @@ package orcahost
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/orcart"
@@ -88,4 +89,31 @@ func orcaTaskTabInBackground(list *orcart.TerminalList, terminal orcart.Terminal
 		}
 	}
 	return panes == 1
+}
+
+type CloseTerminal = orcart.Terminal
+
+func (h *Host) CloseVerified(ctx context.Context, terminal CloseTerminal) error {
+	return h.c.CloseVerified(ctx, terminal.Target())
+}
+
+func RuntimeReplied(err error) bool {
+	var remote *orcart.Error
+	return errors.As(err, &remote)
+}
+
+func (h *Host) IdleShellPID(ctx context.Context, terminal CloseTerminal) (int, bool) {
+	process, err := h.c.InspectProcess(ctx, terminal.Target())
+	if err != nil || !IdleShell(process) {
+		return 0, false
+	}
+	return process.ShellPID(), true
+}
+
+func (h *Host) ForegroundShellPID(ctx context.Context, terminal CloseTerminal) (int, string) {
+	process, err := h.c.InspectProcess(ctx, terminal.Target())
+	if err != nil || !process.Known() || process.IdleShell() {
+		return 0, ""
+	}
+	return process.ShellPID(), process.Foreground()
 }

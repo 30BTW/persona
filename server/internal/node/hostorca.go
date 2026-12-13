@@ -9,13 +9,12 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/nodeclient"
-	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type orcaHost struct {
 	*orcahost.Host
-	c                 *orcart.Client
+	c                 *orcahost.Runtime
 	scan              func() (map[string][]orcaProc, error)
 	inspectCloseShell func(context.Context, orcaTerminalOwner, int) (orcaShell, bool)
 	termSize          func(context.Context, int) (int, int, error)
@@ -32,7 +31,7 @@ func newOrcaEngineHost(logf engineLog) host.Host {
 	return newOrcaHost(orcahost.Client(logf))
 }
 
-func newOrcaHost(client *orcart.Client) *orcaHost {
+func newOrcaHost(client *orcahost.Runtime) *orcaHost {
 	h := &orcaHost{c: client, scan: orcaScan, inspectCloseShell: inspectOrcaCloseShell}
 	h.Host = orcahost.New(client, orcaLocal{h})
 	return h
@@ -42,16 +41,16 @@ func probeOrcaEngine(_ *Node, ctx context.Context) proto.Engine {
 	return orcaEngine(ctx, orcaClient())
 }
 
-func orcaEngine(ctx context.Context, client *orcart.Client) proto.Engine {
+func orcaEngine(ctx context.Context, client *orcahost.Runtime) proto.Engine {
 	return orcahost.Probe(ctx, client, orcaInstalled)
 }
 
 // orcaClient is the Orca runtime node.info asks; tests point it at a fake one.
-var orcaClient = orcart.New
+var orcaClient = orcahost.NewRuntime
 
 // orcaInstalled says whether Orca is on this machine though it may not run, and the version its install says
-// (orcart.Installed); tests point it elsewhere.
-var orcaInstalled = orcart.Installed
+// (orcahost.Installed); tests point it elsewhere.
+var orcaInstalled = orcahost.Installed
 
 // orcaScan is how a new Orca host lists agent processes (tests swap in a fake process table).
 var orcaScan = scanOrcaProcs
@@ -65,11 +64,10 @@ const (
 const orcaProcsMaxAge = orcahost.ProcessesMaxAge
 
 var (
-	_                  shellOpener  = (*orcaHost)(nil)
-	_                  boxProbeHost = (*orcaHost)(nil)
-	errNoOrcaTerminal               = orcahost.ErrNoTerminal
-	errBoxUnfenced                  = orcahost.ErrBoxUnfenced
-	orcaGeneratedNames              = orcahost.GeneratedNames
+	_                 shellOpener  = (*orcaHost)(nil)
+	_                 boxProbeHost = (*orcaHost)(nil)
+	errNoOrcaTerminal              = orcahost.ErrNoTerminal
+	errBoxUnfenced                 = orcahost.ErrBoxUnfenced
 )
 
 func (orcaLocal) Foreground(pid int) bool                        { return orcaCloseForeground(pid) }
@@ -80,13 +78,13 @@ func (orcaLocal) Refusal(code, message string, data map[string]any) error {
 }
 func (orcaLocal) Missing(err error) error { return orcaMissing(err) }
 
-func (h *orcaHost) agentWorktreeAt(ctx context.Context, path string) *orcart.Worktree {
+func (h *orcaHost) agentWorktreeAt(ctx context.Context, path string) *orcahost.Worktree {
 	return h.AgentWorktreeAt(ctx, path)
 }
-func (h *orcaHost) orcaProjectRootAt(ctx context.Context, worktree *orcart.Worktree) string {
+func (h *orcaHost) orcaProjectRootAt(ctx context.Context, worktree *orcahost.Worktree) string {
 	return h.ProjectRootAt(ctx, worktree)
 }
-func (n *Node) orcaAgentWorktreeRemove(ctx context.Context, h *orcaHost, tree *orcart.Worktree, deleteBranch, force bool) (proto.WorktreeRemoved, bool, error) {
+func (n *Node) orcaAgentWorktreeRemove(ctx context.Context, h *orcaHost, tree *orcahost.Worktree, deleteBranch, force bool) (proto.WorktreeRemoved, bool, error) {
 	return h.RemoveAgentWorktree(ctx, tree, deleteBranch, force, func() { _ = n.refreshHosts(ctx, h) })
 }
 

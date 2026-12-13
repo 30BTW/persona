@@ -46,3 +46,10 @@ func Client(logf func(string, ...any)) *orcart.Client {
 	client.Log = logf
 	return client
 }
+
+type Runtime = orcart.Client
+type Worktree = orcart.Worktree
+
+func NewRuntime() *Runtime      { return orcart.New() }
+func Installed() (bool, string) { return orcart.Installed() }
+func NoScreen(err error) bool   { return errors.Is(err, orcart.ErrNoScreen) }

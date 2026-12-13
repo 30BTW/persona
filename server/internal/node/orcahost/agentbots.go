@@ -1,4 +1,4 @@
-package node
+package orcahost
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 // session ID, or a bot ID whose open Home Chat this node resolves (bots.chats) on every call; this node never selects a
 // first/default bot or another chat, and the manager never dials Orca. agentbot.roster and agentbot.items list the
 // computer's bots and a bot's open items for the manager's discovery and the assistant's tools (#16891).
-func (n *Node) handleAgentBot(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+func HandleAgentBot(ctx context.Context, method string, raw json.RawMessage, orcaClient func() *Runtime) (any, error) {
 	switch method {
 	case "agentbot.roster":
 		return agentBotRoster(ctx, orcaClient())

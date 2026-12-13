@@ -1,4 +1,4 @@
-package node
+package orcahost
 
 import (
 	"cmp"
@@ -31,7 +31,7 @@ type orcaItemsParams struct {
 
 // items answers session.items from the chat's journal: the newest rows, the ones before before_seq, or the ones
 // written since after_seq.
-func (b *orcaBridge) items(ctx context.Context, orca string, p orcaItemsParams) (any, error) {
+func (b *Bridge) items(ctx context.Context, orca string, p orcaItemsParams) (any, error) {
 	limit := p.Limit
 	if limit <= 0 {
 		limit = max(p.Turns*8, 60)

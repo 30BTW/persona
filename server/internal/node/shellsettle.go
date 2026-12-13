@@ -9,7 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/orcart"
+	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -236,7 +236,7 @@ func (n *Node) settleShell(ctx context.Context, pane string) error {
 	var asked time.Time // since when a question has been on screen
 	for {
 		screen, err := n.readPane(ctx, pane, "visible", 60)
-		if err != nil && !errors.Is(err, orcart.ErrNoScreen) {
+		if err != nil && !orcahost.NoScreen(err) {
 			return nil
 		}
 		now := time.Now()

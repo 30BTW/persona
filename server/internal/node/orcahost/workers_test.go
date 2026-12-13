@@ -1,10 +1,7 @@
-package node
+package orcahost
 
 import (
-	"encoding/json"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -34,9 +31,9 @@ func TestOrcaDispatchOf(t *testing.T) {
 		{"Polish the draft.", "", false},
 		{"", "", false},
 	} {
-		got, ok := orcaDispatchOf(c.first)
+		got, ok := DispatchOf(c.first)
 		if got != c.coordinator || ok != c.ok {
-			t.Errorf("orcaDispatchOf(%.40q) = %q, %v; want %q, %v", c.first, got, ok, c.coordinator, c.ok)
+			t.Errorf("DispatchOf(%.40q) = %q, %v; want %q, %v", c.first, got, ok, c.coordinator, c.ok)
 		}
 	}
 }
@@ -90,16 +87,12 @@ func TestLinkOrcaWorkers(t *testing.T) {
 		"herdr-child":   {PaneID: herdr("t15"), ParentPaneID: herdr("t1")},
 	}
 	heads := map[string]string{"closed-worker": "orca-chat-1", "gone-coordinator": "orca-chat-2"}
-	linkOrcaWorkers(list, orcaWorkerSigns{
-		agents: agents,
-		chats:  map[string]string{"orca-chat-1": "chat", "orca-chat-2": "unlisted"},
-		dispatched: func(s *proto.Session) (string, bool) {
-			if s.SessionID == "runtime-worker" {
-				return "", true
-			}
-			c, ok := heads[s.SessionID]
-			return c, ok
-		},
+	LinkWorkers(list, agents, map[string]string{"orca-chat-1": "chat", "orca-chat-2": "unlisted"}, func(s *proto.Session) (string, bool) {
+		if s.SessionID == "runtime-worker" {
+			return "", true
+		}
+		c, ok := heads[s.SessionID]
+		return c, ok
 	})
 	type place struct {
 		subagent       bool
@@ -138,46 +131,4 @@ func TestLinkOrcaWorkers(t *testing.T) {
 	if list[13].ParentAgentID() != "lead" {
 		t.Errorf("placed lost its side link: %q", list[13].ParentAgentID())
 	}
-}
-
-// A Claude transcript that opens with Orca's dispatch preamble is a worker's after its terminal closed too: listed
-// stopped, it is an orphan subagent. A fork the user branched off a worker (its records name forkedFrom) is the user's
-// own conversation, and an ordinary session is left alone.
-func TestOrcaWorkerTranscriptListsAsSubagent(t *testing.T) {
-	n, _, _, _, home := orcaNode(t)
-	user := func(text string, extra map[string]any) string {
-		line := map[string]any{"type": "user", "cwd": orcaCwd, "message": map[string]any{"role": "user", "content": text}}
-		for k, v := range extra {
-			line[k] = v
-		}
-		b, _ := json.Marshal(line)
-		return string(b)
-	}
-	// A reply long enough for the stopped list, which leaves out transcripts that say next to nothing.
-	reply, _ := json.Marshal(map[string]any{"type": "assistant", "cwd": orcaCwd,
-		"message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": strings.Repeat("Polished. ", 300)}}}})
-	at := time.Now().Add(-time.Hour)
-	writeTranscript(t, home, orcaCwd, sidA, at, user(orcaPreamble("4f000000-0000-4000-8000-000000000001"), nil), string(reply))
-	writeTranscript(t, home, orcaCwd, sidB, at, user(orcaPreamble("4f000000-0000-4000-8000-000000000001"),
-		map[string]any{"forkedFrom": map[string]any{"sessionId": sidA}}), string(reply))
-	writeTranscript(t, home, orcaCwd, sidC, at, user("Polish the draft.", nil), string(reply))
-	m := byID(listSessions(t, n))
-	for id, worker := range map[string]bool{sidA: true, sidB: false, sidC: false} {
-		s, ok := m[id]
-		if !ok {
-			t.Fatalf("%s not listed", id)
-		}
-		if s.IsSubagent != worker || s.ParentSessionID != "" || s.AgentIntroduced() != worker {
-			t.Errorf("%s: is_subagent %v, parent %q, agent_introduced %v; want worker %v", id, s.IsSubagent, s.ParentSessionID, s.AgentIntroduced(), worker)
-		}
-	}
-}
-
-// The bridge publishes the Orca chats it lists, Orca session id → Persona session id, for the workers they dispatch,
-// and takes them back when it stops.
-func TestOrcaBridgePublishesItsChats(t *testing.T) {
-	n, _, _ := orcaBotsBridge(t, nil)
-	waitFor(t, "the chats published", func() bool { return n.orcaChatSessions()[fakeBotHome] == fakeBotHomeUUID })
-	n.runtimeHost.setOrcaBridge(false)
-	waitFor(t, "the chats taken back", func() bool { return n.orcaChatSessions() == nil })
 }

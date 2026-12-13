@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type Local interface {
@@ -30,6 +31,9 @@ type Local interface {
 	Git(context.Context, string, ...string) (string, error)
 	AddWorktree(context.Context, string, ...string) (string, error)
 	WorktreeError(context.Context, string, ...i18n.Args) error
+	ComposerRepo(context.Context, string) (proto.WorktreePrepare, error)
+	CheckBranch(context.Context, string, string) error
+	BranchExists(context.Context, string, string) bool
 	Refusal(string, string, map[string]any) error
 	Missing(error) error
 }

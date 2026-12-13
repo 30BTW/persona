@@ -1307,27 +1307,6 @@ func TestOrcaChildWorktreeNamesItsParent(t *testing.T) {
 	}
 }
 
-// #3828: a row blocked by a subagent waiting on the user is blocked, though its main agent works on (it waits for the
-// subagent) or has settled: the pane needs the user. A row working only because of its background subagents is not.
-func TestOrcaChatSubagentWaitingNeedsYou(t *testing.T) {
-	for _, c := range []struct{ row, main, want string }{
-		{"blocked", "working", proto.StatusBlocked},
-		{"waiting", "done", proto.StatusBlocked},
-		{"working", "done", proto.StatusDone},
-		{"blocked", "", proto.StatusBlocked},
-	} {
-		row := orcart.AgentRow{AgentType: "claude", State: c.row}
-		if c.main != "" {
-			row.MainAgent = &struct {
-				State string `json:"state"`
-			}{State: c.main}
-		}
-		if got := orcaChatStatus(row); got != c.want {
-			t.Errorf("chat: row %s, main %s: %s, want %s", c.row, c.main, got, c.want)
-		}
-	}
-}
-
 func TestOrcaEngineRegistration(t *testing.T) {
 	if hs := engineHosts(proto.EngineOrca, nil); len(hs) != 1 || hs[0].Kind() != host.Orca {
 		t.Errorf("orca hosts %v", hs)

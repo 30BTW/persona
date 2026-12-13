@@ -1,4 +1,4 @@
-package node
+package orcahost
 
 import (
 	"context"
@@ -21,9 +21,7 @@ const (
 )
 
 type agentBotFake struct {
-	f *orcarttest.Fake
-	n *Node
-
+	f        *orcarttest.Fake
 	mu       sync.Mutex
 	accepted map[string]string
 	writes   int
@@ -34,10 +32,6 @@ func newAgentBotFake(t *testing.T) *agentBotFake {
 	t.Helper()
 	t.Setenv("ORCA_USER_DATA_PATH", t.TempDir())
 	b := &agentBotFake{f: orcarttest.New(t), accepted: map[string]string{}, unknown: true}
-	saved := orcaClient
-	orcaClient = func() *orcart.Client { return &orcart.Client{MetaPath: b.f.MetaPath} }
-	t.Cleanup(func() { orcaClient = saved })
-	b.n = &Node{}
 	b.f.SetWorktrees(orcarttest.Worktree("workspace", "/workspace", "main",
 		orcarttest.Agent("structured-agent-session-"+botSessionA+":a", "claude", "done"),
 		orcarttest.Agent("structured-agent-session-"+botSessionB+":b", "codex", "done")))
@@ -91,10 +85,10 @@ func newAgentBotFake(t *testing.T) *agentBotFake {
 	return b
 }
 
-func agentBotCall(t *testing.T, n *Node, method string, params, out any) error {
+func agentBotCall(t *testing.T, bot *orcarttest.Fake, method string, params, out any) error {
 	t.Helper()
 	raw, _ := json.Marshal(params)
-	res, err := n.handleMethod(context.Background(), method, raw)
+	res, err := HandleAgentBot(context.Background(), method, raw, func() *Runtime { return &Runtime{MetaPath: bot.MetaPath} })
 	if err != nil {
 		return err
 	}
@@ -116,7 +110,7 @@ func agentBotErrorCode(err error) string {
 func TestAgentBotHistoryMapsExactSessionAndRealReplies(t *testing.T) {
 	b := newAgentBotFake(t)
 	var page agents.BotPage
-	if err := agentBotCall(t, b.n, "agentbot.history", agents.BotHistoryRequest{SessionID: botSessionB, Limit: 40}, &page); err != nil {
+	if err := agentBotCall(t, b.f, "agentbot.history", agents.BotHistoryRequest{SessionID: botSessionB, Limit: 40}, &page); err != nil {
 		t.Fatal(err)
 	}
 	if !page.CanSend || page.RankTimeMs != 2000 || len(page.Messages) != 2 || !page.HasMore || page.NextCursor == "" {
@@ -140,14 +134,14 @@ func TestAgentBotHistoryMapsExactSessionAndRealReplies(t *testing.T) {
 func TestAgentBotSendExactRoutingReplayAndPayloadConflict(t *testing.T) {
 	b := newAgentBotFake(t)
 	req := agents.BotSendRequest{SessionID: botSessionB, OperationID: "1793850000000-0123456789abcdef0123456789abcdef", Text: "Use the second bot"}
-	if err := agentBotCall(t, b.n, "agentbot.send", req, nil); err == nil || agentBotErrorCode(err) != "unknown" {
+	if err := agentBotCall(t, b.f, "agentbot.send", req, nil); err == nil || agentBotErrorCode(err) != "unknown" {
 		t.Fatalf("first unknown outcome %v", err)
 	}
 	if b.writes != 1 || b.f.Count("agentSession.send") != 1 {
 		t.Fatalf("unknown outcome auto-reposted: writes=%d calls=%d", b.writes, b.f.Count("agentSession.send"))
 	}
 	// The explicit retry is the same operation and replays without another accepted write.
-	if err := agentBotCall(t, b.n, "agentbot.send", req, nil); err != nil {
+	if err := agentBotCall(t, b.f, "agentbot.send", req, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b.writes != 1 || b.f.Count("agentSession.send") != 2 {
@@ -162,7 +156,7 @@ func TestAgentBotSendExactRoutingReplayAndPayloadConflict(t *testing.T) {
 	}
 	changed := req
 	changed.Text = "Same operation, different payload"
-	if err := agentBotCall(t, b.n, "agentbot.send", changed, nil); err == nil || agentBotErrorCode(err) != "conflict" {
+	if err := agentBotCall(t, b.f, "agentbot.send", changed, nil); err == nil || agentBotErrorCode(err) != "conflict" {
 		t.Fatalf("payload mismatch %v", err)
 	}
 	if b.writes != 1 || b.f.Count("agentSession.send") != 3 {
@@ -174,7 +168,7 @@ func TestAgentBotUnknownAndStaleBindingsNeverFallBack(t *testing.T) {
 	b := newAgentBotFake(t)
 	for _, session := range []string{"claude_unknown", botSessionStale} {
 		before := b.f.Count("agentSession.send")
-		err := agentBotCall(t, b.n, "agentbot.send", agents.BotSendRequest{
+		err := agentBotCall(t, b.f, "agentbot.send", agents.BotSendRequest{
 			SessionID: session, OperationID: "1793850000000-0123456789abcdef0123456789abcdef", Text: "must not send",
 		}, nil)
 		if err == nil || agentBotErrorCode(err) != "not_found" {
@@ -192,7 +186,7 @@ func TestAgentBotDuplicateBindingFailsWithoutWrite(t *testing.T) {
 		orcarttest.Agent("structured-agent-session-"+botSessionB+":one", "claude", "done"),
 		orcarttest.Agent("structured-agent-session-"+botSessionB+":two", "codex", "done")))
 	before := b.f.Count("agentSession.send")
-	err := agentBotCall(t, b.n, "agentbot.send", agents.BotSendRequest{
+	err := agentBotCall(t, b.f, "agentbot.send", agents.BotSendRequest{
 		SessionID: botSessionB, OperationID: "1793850000000-0123456789abcdef0123456789abcdef", Text: "must not send",
 	}, nil)
 	if err == nil || agentBotErrorCode(err) != "conflict" {
@@ -205,7 +199,7 @@ func TestAgentBotDuplicateBindingFailsWithoutWrite(t *testing.T) {
 
 func TestAgentBotErrorsNeverExposeRuntimeSecretsOrPayloads(t *testing.T) {
 	b := newAgentBotFake(t)
-	err := agentBotCall(t, b.n, "agentbot.send", agents.BotSendRequest{
+	err := agentBotCall(t, b.f, "agentbot.send", agents.BotSendRequest{
 		SessionID: botSessionB, OperationID: "1793850000000-0123456789abcdef0123456789abcdef", Text: "sensitive assignment",
 	}, nil)
 	if err == nil {

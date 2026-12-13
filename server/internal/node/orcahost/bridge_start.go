@@ -1,4 +1,4 @@
-package node
+package orcahost
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -63,7 +64,7 @@ func orcaProviderName(agent string) string {
 // installed is the agents Orca found installed (preflight.installedAgents) that it runs as chats on this computer
 // (agentSession.agents; every one while that can't be read, as on an Orca without it), read again at most every
 // orcaAgentsMaxAge; the last ones while the installed agents can't be read, none from an Orca without the method.
-func (b *orcaBridge) installed(ctx context.Context) []string {
+func (b *Bridge) installed(ctx context.Context) []string {
 	b.mu.Lock()
 	agents, at := b.agents, b.agentsAt
 	b.mu.Unlock()
@@ -99,7 +100,7 @@ func orcaNoMethod(err error) bool {
 // have changed: Orca shows a chat of it that was not open then, or one of those changes (the person installed the
 // runtime from a new chat tab in Orca, as the refusal says, and used it), and every one once Orca is not running (it may
 // come back updated, or with the runtime installed). It keeps the open chats (chats) by provider for noteNoChat.
-func (b *orcaBridge) chatsOffered(running bool, agents []string, chats []orcaChat) []string {
+func (b *Bridge) chatsOffered(running bool, agents []string, chats []orcaChat) []string {
 	revs := map[string]map[string]int64{}
 	for _, c := range chats {
 		if revs[c.agent] == nil {
@@ -134,7 +135,7 @@ func (b *orcaBridge) chatsOffered(running bool, agents []string, chats []orcaCha
 // chats of it open now are kept, so that a new one, or one of them changing, offers it again (chatsOffered); the next
 // refresh pushes the launchers without it, and New Agent's default start stays in a terminal (#17650 routes only to an
 // offered launcher).
-func (b *orcaBridge) noteNoChat(agent string) {
+func (b *Bridge) noteNoChat(agent string) {
 	b.mu.Lock()
 	if b.noChat == nil {
 		b.noChat = map[string]map[string]int64{}
@@ -149,7 +150,7 @@ func (b *orcaBridge) noteNoChat(agent string) {
 // takes the chat surface; none on any other. A provider that is not Claude Code's lists the permission modes a start
 // takes (plan aside: the bridge promises no read-only start), and each lists the models its open chats' options name
 // (opts: the options of each provider's open chats), with the efforts Persona can send.
-func orcaLaunchers(agents []string, st *orcart.Status, opts map[string][]*orcart.Options) []map[string]any {
+func orcaLaunchers(agents []string, st *orcart.Status, opts map[string][]*orcart.Options, maxModels int) []map[string]any {
 	if !st.Has(orcart.CapChatLaunch) {
 		return nil
 	}
@@ -171,7 +172,7 @@ func orcaLaunchers(agents []string, st *orcart.Status, opts map[string][]*orcart
 				l["permission_modes"] = modes
 			}
 		}
-		if models := orcaLauncherModels(opts[agent]); len(models) > 0 {
+		if models := orcaLauncherModels(opts[agent], maxModels); len(models) > 0 {
 			l["models"] = models
 		}
 		out = append(out, l)
@@ -181,7 +182,7 @@ func orcaLaunchers(agents []string, st *orcart.Status, opts map[string][]*orcart
 
 // orcaLauncherModels are the models a provider's open chats list (each once, in the order they come, the first one a
 // chat runs when none is picked as the default), with the efforts among Persona's levels (proto.EffortLevels).
-func orcaLauncherModels(opts []*orcart.Options) []proto.AgentModel {
+func orcaLauncherModels(opts []*orcart.Options, maxModels int) []proto.AgentModel {
 	var out []proto.AgentModel
 	seen, def := map[string]bool{}, false
 	for _, o := range opts {
@@ -189,7 +190,7 @@ func orcaLauncherModels(opts []*orcart.Options) []proto.AgentModel {
 			continue
 		}
 		for _, id := range o.Models {
-			if seen[id] || len(out) >= maxLauncherModels {
+			if seen[id] || len(out) >= maxModels {
 				continue
 			}
 			seen[id] = true
@@ -207,7 +208,7 @@ func orcaLauncherModels(opts []*orcart.Options) []proto.AgentModel {
 }
 
 // pushLaunchers tells the node the bridge's launchers when they changed (runtime.launchers).
-func (b *orcaBridge) pushLaunchers(launchers []map[string]any) {
+func (b *Bridge) pushLaunchers(launchers []map[string]any) {
 	raw, err := json.Marshal(launchers)
 	if err != nil || string(raw) == b.launches {
 		return
@@ -238,7 +239,7 @@ type orcaStartParams struct {
 // Orca's own New chat), or agentSession.create for a first message with pictures or on an Orca whose agent.launch
 // has no chat surface. A chat Orca already has under the id (a start asked for again) is answered with, not made
 // again. Its answer is the chat's row, listed until Orca lists the chat.
-func (b *orcaBridge) start(ctx context.Context, params json.RawMessage) (any, error) {
+func (b *Bridge) start(ctx context.Context, params json.RawMessage) (any, error) {
 	var p orcaStartParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err
@@ -251,7 +252,7 @@ func (b *orcaBridge) start(ctx context.Context, params json.RawMessage) (any, er
 	options := map[string]string{}
 	switch mode := p.PermissionMode; {
 	case mode == "plan":
-		return nil, readonlyStartUnsupported() // the node refuses it first: the bridge declares no caps.readonly
+		return nil, b.local.ReadonlyStartUnsupported() // the node refuses it first: the bridge declares no caps.readonly
 	case mode != "":
 		if !orcaTakes(agent, orcaModes[mode]) {
 			return nil, orcaChatErr("unsupported", "orca_mode_unsupported", none(), mode)
@@ -264,11 +265,8 @@ func (b *orcaBridge) start(ctx context.Context, params json.RawMessage) (any, er
 	if p.Effort != "" {
 		options["effort"] = p.Effort
 	}
-	persona := p.SessionID
-	if !runtimeIDRe.MatchString(persona) || !orcaSessionIDRe.MatchString(orcaStartPrefix+persona) {
-		persona = strings.ReplaceAll(newUUID(), "-", "") // the hub named none Orca takes: one of the bridge's own
-	}
-	orca := orcaStartPrefix + persona
+	persona := b.local.StartID(p.SessionID)
+	orca := b.local.StartPrefix() + persona
 	if row := b.startedRow(orca); row != nil {
 		return map[string]any{"session": row}, nil // asked for again before Orca lists it
 	}
@@ -282,7 +280,7 @@ func (b *orcaBridge) start(ctx context.Context, params json.RawMessage) (any, er
 		// Orca has it already: a start asked for again after its answer was lost. The row is the chat's own
 		// once Orca lists it; meanwhile the one it was started with, idle, since its first message already went.
 		row["status"] = proto.StatusIdle
-		b.noteStarted(orca, persona, agent, row, tree, now)
+		b.noteStarted(orca, agent, row, tree, now)
 		return map[string]any{"session": row}, nil
 	}
 	selector := "id:" + tree.WorktreeID
@@ -290,7 +288,7 @@ func (b *orcaBridge) start(ctx context.Context, params json.RawMessage) (any, er
 		err = b.c.LaunchChat(ctx, orca, orcart.OperationID(now, "launch:"+orca), selector, agent, p.Prompt, options)
 	} else {
 		var paths []string
-		if paths, err = orcaImages(p.Images); err == nil {
+		if paths, err = b.local.Images(p.Images); err == nil {
 			err = b.c.CreateChat(ctx, orca, p.ClientMsgID, selector, agent, p.Prompt, paths, options)
 		}
 	}
@@ -302,7 +300,7 @@ func (b *orcaBridge) start(ctx context.Context, params json.RawMessage) (any, er
 			return nil, orcaStartErr(err, agent)
 		}
 	}
-	b.noteStarted(orca, persona, agent, row, tree, now)
+	b.noteStarted(orca, agent, row, tree, now)
 	return map[string]any{"session": row}, nil
 }
 
@@ -333,13 +331,13 @@ func orcaStartRow(persona, agent string, p orcaStartParams, tree *orcart.Worktre
 	if strings.TrimSpace(p.Prompt) != "" || len(p.Images) > 0 {
 		status = proto.StatusWorking
 	}
-	row := map[string]any{"session_id": persona, "title": firstOf(firstLine(p.Prompt), filepath.Base(tree.Path)),
+	row := map[string]any{"session_id": persona, "title": firstOf(nodekit.FirstLine(p.Prompt), filepath.Base(tree.Path)),
 		"cwd": tree.Path, "status": status, "updated_at": now.UTC(), "rev": now.UnixMilli(), "space_id": tree.WorktreeID,
-		"space_name": orcaSpaceLabel(tree.Branch, tree.Path), "launcher": p.Launcher, "started_by_persona": true}
-	if parent := orcaParent(tree.WorktreeID, tree.ParentWorktreeID); parent != "" {
+		"space_name": SpaceLabel(tree.Branch, tree.Path), "launcher": p.Launcher, "started_by_persona": true}
+	if parent := Parent(tree.WorktreeID, tree.ParentWorktreeID); parent != "" {
 		row["parent_space_id"] = parent
 	}
-	orcaAgentFields(row, agent, "")
+	AgentFields(row, agent, "")
 	for k, v := range map[string]string{"model": p.Model, "permission_mode": p.PermissionMode, "effort": p.Effort} {
 		if v != "" {
 			row[k] = v
@@ -350,10 +348,8 @@ func orcaStartRow(persona, agent string, p orcaStartParams, tree *orcart.Worktre
 
 // noteStarted keeps a started chat's row listed until Orca lists the chat (orcaStartKeep), puts it in the book under
 // its id, and has the next refresh read the chat tabs (where Orca shows it first).
-func (b *orcaBridge) noteStarted(orca, persona, agent string, row map[string]any, tree *orcart.Worktree, now time.Time) {
-	b.book.note(orcaBookEntry{Orca: orca, Persona: persona, Agent: agent, Cwd: tree.Path, Space: tree.WorktreeID,
-		Branch: tree.Branch, Parent: orcaParent(tree.WorktreeID, tree.ParentWorktreeID), Title: firstLine(row["title"].(string)),
-		Updated: now.UnixMilli()}, now)
+func (b *Bridge) noteStarted(orca, agent string, row map[string]any, tree *orcart.Worktree, now time.Time) {
+	b.local.NoteChat(orca, agent, "", nodekit.FirstLine(row["title"].(string)), *tree, now.UnixMilli(), now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.starts == nil {
@@ -365,7 +361,7 @@ func (b *orcaBridge) noteStarted(orca, persona, agent string, row map[string]any
 
 // startedRow is the row of a chat Persona started that Orca does not list yet; nil for any other. The rows go to the
 // node again on the next refresh: the answer stands in for the chat's listed row until then.
-func (b *orcaBridge) startedRow(orca string) map[string]any {
+func (b *Bridge) startedRow(orca string) map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if s, ok := b.starts[orca]; ok && time.Now().Before(s.until) {
@@ -377,7 +373,7 @@ func (b *orcaBridge) startedRow(orca string) map[string]any {
 
 // startedRows are the rows of the chats Persona started that the bridge does not list yet from Orca (taken: the
 // Persona ids it lists); the ones it lists now, or that stood orcaStartKeep, go.
-func (b *orcaBridge) startedRows(taken map[string]string, now time.Time) (rows []map[string]any, orcas []string) {
+func (b *Bridge) startedRows(taken map[string]string, now time.Time) (rows []map[string]any, orcas []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for orca, s := range b.starts {
@@ -394,17 +390,17 @@ func (b *orcaBridge) startedRows(taken map[string]string, now time.Time) (rows [
 // chatWorktree is the Orca worktree a chat for folder cwd starts in: the deepest local one holding it; else, for a
 // folder in a Git repository Orca does not have (not the home folder, the root or a temporary folder), the repository
 // added to Orca (repo.add), as a terminal start adds it. Never an unrelated one: a folder no worktree holds is refused.
-func (b *orcaBridge) chatWorktree(ctx context.Context, cwd string) (*orcart.Worktree, error) {
+func (b *Bridge) chatWorktree(ctx context.Context, cwd string) (*orcart.Worktree, error) {
 	trees, _, _, err := b.c.Worktrees(ctx, "")
 	if err != nil {
 		return nil, orcaWriteErr(err)
 	}
-	path := orcaLaunchPath(cwd)
+	path := LaunchPath(cwd)
 	if w := orcaDeepest(trees, path); w != nil {
 		return w, nil
 	}
-	if strings.TrimSpace(cwd) != "" && orcaCanAutoRegister(path) {
-		if root, err := findGitRoot(path); err == nil && root != "" && b.c.RepoAdd(ctx, root, "git") == nil {
+	if strings.TrimSpace(cwd) != "" && CanAutoRegister(path, b.local.RealPath) {
+		if root, err := FindGitRoot(path); err == nil && root != "" && b.c.RepoAdd(ctx, root, "git") == nil {
 			if trees, _, _, err = b.c.Worktrees(ctx, ""); err == nil {
 				if w := orcaDeepest(trees, path); w != nil {
 					return w, nil
@@ -423,9 +419,11 @@ func orcaDeepest(trees []orcart.Worktree, path string) *orcart.Worktree {
 		if w.HostID != "" && w.HostID != "local" || w.Removing || w.Path == "" {
 			continue
 		}
-		if wp := orcaLaunchPath(w.Path); isInsideOrEqual(path, wp) && (best == nil || len(wp) > len(orcaLaunchPath(best.Path))) {
+		if wp := LaunchPath(w.Path); IsInsideOrEqual(path, wp) && (best == nil || len(wp) > len(LaunchPath(best.Path))) {
 			best = w
 		}
 	}
 	return best
 }
+
+func ValidChatID(id string) bool { return orcaSessionIDRe.MatchString(id) }

@@ -6,18 +6,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/orcart"
+	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,7 +28,7 @@ var composerDeletions = struct {
 
 type composerDeletion struct {
 	node       *Node
-	workspace  orcart.Worktree
+	workspace  orcahost.Worktree
 	herdr      *herdrWorkspaceDeletion
 	runtime    *runtimeWorkspaceDeletion // an engine runtime's worktree (runtimeworkspaces_manage.go)
 	pathInfo   os.FileInfo
@@ -89,42 +87,18 @@ func (n *Node) worktreeDelete(ctx context.Context, kind, id string, raw json.Raw
 			return nil, composerError(ctx, "delete_dispatched")
 		}
 	}
-	o, w, trees, err := n.orcaWorkspace(ctx, kind, id)
+	o, w, trees, refresh, err := n.orcaWorkspace(ctx, kind, id)
 	if err != nil {
 		return nil, err
 	}
 	if err := n.guardBackendDeletion(w.Path); err != nil {
 		return nil, err
 	}
-	if prior != nil && !sameComposerWorkspace(prior.workspace, w) {
+	if prior != nil && !orcahost.SameWorkspace(prior.workspace, w) {
 		return nil, composerError(ctx, "preview_stale")
 	}
-	st, err := o.c.Probe(ctx)
-	if err != nil {
-		return nil, orcaErr(err)
-	}
-	if !slices.Contains(st.Capabilities, "worktree.remove-branch-policy.v1") ||
-		!slices.Contains(st.Capabilities, "worktree.archive-failure-blocking.v1") ||
-		folderComposerWorkspace(w) && !slices.Contains(st.Capabilities, "folder-workspace.unique-id-mutation.v1") {
-		return nil, composerError(ctx, "update_delete")
-	}
-	if w.InstanceID == "" || w.HostID != "local" || w.Removing {
-		return nil, composerError(ctx, "identity_unavailable")
-	}
-	if w.IsMain == nil || *w.IsMain {
-		return nil, composerError(ctx, "main_workspace")
-	}
-	if len(w.ChildWorktreeIDs) > 0 {
-		return nil, composerError(ctx, "children")
-	}
-	for _, child := range trees {
-		parentKey := "worktree:" + id
-		if strings.HasPrefix(id, "folder:") {
-			parentKey = id
-		}
-		if localComposerWorkspace(child) && (child.ParentWorktreeID == id || child.WorkspaceLineage != nil && child.WorkspaceLineage.ParentWorkspaceKey == parentKey) {
-			return nil, composerError(ctx, "children")
-		}
+	if err := o.CheckDeletion(ctx, w, trees); err != nil {
+		return nil, err
 	}
 	current, dirty, err := inspectComposerDeletion(ctx, w)
 	if err != nil {
@@ -138,7 +112,7 @@ func (n *Node) worktreeDelete(ctx context.Context, kind, id string, raw json.Raw
 		}
 		return proto.WorktreeDeletePreview{WorkspaceID: proto.PaneWorkspaceID(id), Kind: proto.WorktreeDeletePreviewKind(kind), HostID: "local",
 			InstanceID: proto.WorktreeInstanceID(w.InstanceID), Path: w.Path, Branch: strings.TrimPrefix(w.Branch, "refs/heads/"), Dirty: dirty,
-			Folder: folderComposerWorkspace(w), PreviewToken: key}, nil
+			Folder: orcahost.FolderWorkspace(w), PreviewToken: key}, nil
 	}
 	if time.Since(prior.created) > 10*time.Minute || !os.SameFile(prior.pathInfo, current.pathInfo) ||
 		prior.gitInfo != nil && (current.gitInfo == nil || !os.SameFile(prior.gitInfo, current.gitInfo)) ||
@@ -148,7 +122,7 @@ func (n *Node) worktreeDelete(ctx context.Context, kind, id string, raw json.Raw
 	if dirty > 0 && !in.Force {
 		return nil, refusal("worktree_dirty", i18n.T(i18n.From(ctx), "worktree-composer.dirty"), map[string]any{"dirty": dirty})
 	}
-	if folderComposerWorkspace(w) && in.DeleteBranch {
+	if orcahost.FolderWorkspace(w) && in.DeleteBranch {
 		return nil, composerError(ctx, "folder_branch")
 	}
 	composerDeletions.Lock()
@@ -159,54 +133,41 @@ func (n *Node) worktreeDelete(ctx context.Context, kind, id string, raw json.Raw
 	prior.dispatched = true
 	composerDeletions.Unlock()
 
-	var result struct {
-		Removed       bool `json:"removed"`
-		Removing      bool `json:"removing"`
-		BranchDeleted bool `json:"branchDeleted"`
-	}
 	var removedCommonDir string
-	if folderComposerWorkspace(w) && strings.HasPrefix(id, "folder:") {
-		err = o.c.Call(ctx, 2*time.Minute, "folderWorkspace.delete", map[string]any{
-			"folderWorkspaceId": strings.TrimPrefix(id, "folder:"), "requireUniqueId": true}, &result)
-	} else if o.orcaProjectRootAt(ctx, &w) != "" {
+	var removed, removing, branchDeleted bool
+	folder := orcahost.FolderWorkspace(w) && strings.HasPrefix(id, "folder:")
+	if !folder && o.ProjectRootAt(ctx, &w) != "" {
 		// A project's own folder (a folder project's worktree Persona made with Git, #13363): Orca's worktree.rm
 		// refuses it, so it goes the way worktree.remove takes it (git, then Orca forgets the project).
-		removed, rerr := n.worktreeRemove(ctx, kind, w.Path, in.DeleteBranch, in.Force)
+		result, rerr := n.worktreeRemove(ctx, kind, w.Path, in.DeleteBranch, in.Force)
 		if rerr != nil {
 			return nil, rerr
 		}
-		result.Removed, result.BranchDeleted = removed.Removed, removed.BranchDeleted
+		removed, branchDeleted = result.Removed, result.BranchDeleted
 	} else {
-		n.harvestWorktreeTargetCache(ctx, w.Path)
-		removedCommonDir, _, _ = resolveWorktreeGitInfo(ctx, w.Path)
-		seeded := prepareSeededWorktreeRemoval(w.Path)
-		callRM := func() error {
-			return o.c.Call(ctx, 2*time.Minute, "worktree.rm", map[string]any{"worktree": "id:" + id, "hostId": "local",
-				"deleteBranch": in.DeleteBranch, "force": in.Force, "runHooks": true, "waitForBackgroundRemoval": true}, &result)
+		var clearSeeded func() bool
+		if !folder {
+			n.harvestWorktreeTargetCache(ctx, w.Path)
+			removedCommonDir, _, _ = resolveWorktreeGitInfo(ctx, w.Path)
+			seeded := prepareSeededWorktreeRemoval(w.Path)
+			clearSeeded = func() bool { return removeSeededPaths(seeded) }
 		}
-		err = callRM()
+		result, err := o.DeleteWorkspace(ctx, id, folder, in.DeleteBranch, in.Force, clearSeeded)
 		if err != nil {
-			var rpcErr *orcart.Error
-			if errors.As(err, &rpcErr) && rpcErr.Code != "runtime_timeout" && removeSeededPaths(seeded) {
-				err = callRM()
-			}
+			return nil, err
 		}
-	}
-	if err != nil {
-		// A transport error after dispatch cannot establish whether the runtime mutated anything.
-		var rpcErr *orcart.Error
-		if errors.As(err, &rpcErr) && rpcErr.Code != "runtime_timeout" {
-			return nil, orcaErr(err)
+		if result.Unknown {
+			return proto.WorktreeDeleteResult{WorkspaceID: proto.PaneWorkspaceID(id), State: proto.WorktreeDeleteResultStateUnknown}, nil
 		}
-		return proto.WorktreeDeleteResult{WorkspaceID: proto.PaneWorkspaceID(id), State: proto.WorktreeDeleteResultStateUnknown}, nil
+		removed, removing, branchDeleted = result.Removed, result.Removing, result.BranchDeleted
 	}
-	if result.Removing || !result.Removed {
+	if removing || !removed {
 		state := proto.WorktreeDeleteResultStateUnknown
-		if result.Removing {
+		if removing {
 			state = proto.WorktreeDeleteResultStateRemoving
 		}
 		// Folder unregister replies may omit removed; catalog reconciliation is authoritative for folders.
-		if folderComposerWorkspace(w) {
+		if orcahost.FolderWorkspace(w) {
 			return n.reconcileComposerDeletion(ctx, prior), nil
 		}
 		return proto.WorktreeDeleteResult{WorkspaceID: proto.PaneWorkspaceID(id), State: state}, nil
@@ -216,8 +177,8 @@ func (n *Node) worktreeDelete(ctx context.Context, kind, id string, raw json.Raw
 	if completed.Removed && removedCommonDir != "" {
 		n.pruneOrphanWorktreeCacheByCommon(ctx, removedCommonDir)
 	}
-	completed.BranchDeleted = result.BranchDeleted
-	_ = n.refreshHosts(ctx, o)
+	completed.BranchDeleted = branchDeleted
+	refresh()
 	return completed, nil
 }
 
@@ -238,12 +199,6 @@ func rememberWorkspaceDeletion(entry *composerDeletion) (string, error) {
 	return key, nil
 }
 
-func sameComposerWorkspace(a, b orcart.Worktree) bool {
-	return a.WorktreeID == b.WorktreeID && a.InstanceID == b.InstanceID && a.RepoID == b.RepoID &&
-		localComposerWorkspace(a) && localComposerWorkspace(b) && a.Path == b.Path && a.Branch == b.Branch &&
-		a.WorkspaceKind == b.WorkspaceKind && a.ParentWorktreeID == b.ParentWorktreeID
-}
-
 func (n *Node) reconcileComposerDeletion(ctx context.Context, prior *composerDeletion) proto.WorktreeDeleteResult {
 	w := prior.workspace
 	res := proto.WorktreeDeleteResult{WorkspaceID: proto.PaneWorkspaceID(w.WorktreeID), State: proto.WorktreeDeleteResultStateUnknown}
@@ -255,38 +210,11 @@ func (n *Node) reconcileComposerDeletion(ctx context.Context, prior *composerDel
 	if !ok {
 		return res
 	}
-	trees, err := composerCatalog(ctx, o)
-	if err != nil {
-		return res
-	}
-	for _, current := range trees {
-		if current.WorktreeID != w.WorktreeID || !localComposerWorkspace(current) {
-			continue
-		}
-		current, err = classifyComposerWorkspace(ctx, o, current)
-		if err != nil {
-			return res
-		}
-		if !sameComposerWorkspace(w, current) {
-			return res
-		}
-		res.State = proto.WorktreeDeleteResultStatePresent
-		if current.Removing {
-			res.State = proto.WorktreeDeleteResultStateRemoving
-		}
-		return res
-	}
-	if !folderComposerWorkspace(w) {
-		if _, err := os.Lstat(w.Path); !os.IsNotExist(err) {
-			return res
-		}
-	}
-	res.Removed, res.State = true, proto.WorktreeDeleteResultStateRemoved
-	return res
+	return o.ReconcileDeletion(ctx, w)
 }
 
-func inspectComposerDeletion(ctx context.Context, w orcart.Worktree) (*composerDeletion, int, error) {
-	entry, dirty, err := inspectWorktreeDeletion(ctx, w.Path, folderComposerWorkspace(w))
+func inspectComposerDeletion(ctx context.Context, w orcahost.Worktree) (*composerDeletion, int, error) {
+	entry, dirty, err := inspectWorktreeDeletion(ctx, w.Path, orcahost.FolderWorkspace(w))
 	if entry != nil {
 		entry.workspace = w
 	}

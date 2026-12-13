@@ -1,4 +1,4 @@
-package node
+package orcahost
 
 import (
 	"context"
@@ -24,15 +24,12 @@ import (
 //     refusal ("Only your owner changes items this way, in Orca.") is not: the local socket is a local CLI, and
 //     Orca does not take an owner comment from it;
 //   - the sessions a bot runs on its own in its home folder (Look around, Tidy-up, and its earlier Home Chats) fold under
-//     its open Home Chat as side sessions (parent_agent_id, linkOrcaBotRuns). The bot's other open chats stay rows of
+//     its open Home Chat as side sessions (parent_agent_id, LinkBotRuns). The bot's other open chats stay rows of
 //     their own.
 
-// orcaBotsPoll is how often the bridge reads the bots: an item is answered by a person, so seconds do not matter.
-var orcaBotsPoll = 20 * time.Second
-
-// orcaBotHomes is what the bridge last learned of the computer's bots for the session list: each bot's home folder and
+// BotHomes is what the bridge last learned of the computer's bots for the session list: each bot's home folder and
 // the Persona session of its open Home Chat, and the Persona sessions of every bot's open chats, which never fold.
-type orcaBotHomes struct {
+type BotHomes struct {
 	homes []orcaBotHome
 	keep  map[string]bool
 }
@@ -43,8 +40,16 @@ type orcaBotHome struct {
 	session string
 }
 
-// same: h and o fold the same sessions.
-func (h *orcaBotHomes) same(o *orcaBotHomes) bool {
+func (h *BotHomes) All(yield func(session, folder string) bool) {
+	for _, home := range h.homes {
+		if !yield(home.session, home.folder) {
+			return
+		}
+	}
+}
+
+// Same: h and o fold the same sessions.
+func (h *BotHomes) Same(o *BotHomes) bool {
 	if h == nil || o == nil {
 		return h == o
 	}
@@ -59,11 +64,11 @@ func (h *orcaBotHomes) same(o *orcaBotHomes) bool {
 	return true
 }
 
-// linkOrcaBotRuns folds the sessions a bot ran in its home folder (or below it) under that bot's open Home Chat as side
+// LinkBotRuns folds the sessions a bot ran in its home folder (or below it) under that bot's open Home Chat as side
 // sessions (parent_agent_id): each keeps its own state, unread and sends, and the manager folds it under the Home
 // Chat's row. The Home Chat must be a row of list too, and a session that already names a parent, a subagent, an
 // assistant conversation and one of a bot's open chats are left alone.
-func linkOrcaBotRuns(list []proto.Session, homes *orcaBotHomes) {
+func LinkBotRuns(list []proto.Session, homes *BotHomes) {
 	if homes == nil || len(homes.homes) == 0 || len(list) == 0 {
 		return
 	}
@@ -76,12 +81,12 @@ func linkOrcaBotRuns(list []proto.Session, homes *orcaBotHomes) {
 		if s.ParentAgentID() != "" || s.IsSubagent || s.Assistant || homes.keep[s.SessionID] {
 			continue
 		}
-		for _, h := range homes.homes {
-			if h.session == s.SessionID || !listed[h.session] {
+		for session, folder := range homes.All {
+			if session == s.SessionID || !listed[session] {
 				continue
 			}
-			if underFolder(s.Cwd, h.folder) || underFolder(s.WorkspaceCwd, h.folder) {
-				s.SetParentAgentID(h.session)
+			if underFolder(s.Cwd, folder) || underFolder(s.WorkspaceCwd, folder) {
+				s.SetParentAgentID(session)
 				break
 			}
 		}
@@ -112,17 +117,17 @@ type orcaBotsState struct {
 	at      time.Time // when the bots were last read
 	running bool      // a read is under way
 	asks    map[string]*orcaItemAsk
-	homes   *orcaBotHomes
+	homes   *BotHomes
 	logged  bool // a failed read was logged (one line until a read works again)
 }
 
 // botsTick starts a read of the bots when orcaBotsPoll has passed since the last one and none runs: off the refresh
 // goroutine, so a slow Orca never holds the 1.5 s session list. chats are the chats open in Orca (orcaOpenChats),
 // orcaOf and closed the refresh's (never written once it has handed them over).
-func (b *orcaBridge) botsTick(ctx context.Context, chats []orcaChat, orcaOf map[string]string, closed map[string]bool) {
+func (b *Bridge) botsTick(ctx context.Context, chats []orcaChat, orcaOf map[string]string, closed map[string]bool) {
 	st := &b.bots
 	st.mu.Lock()
-	if st.running || time.Since(st.at) < orcaBotsPoll {
+	if st.running || time.Since(st.at) < b.botsPoll {
 		st.mu.Unlock()
 		return
 	}
@@ -139,7 +144,7 @@ func (b *orcaBridge) botsTick(ctx context.Context, chats []orcaChat, orcaOf map[
 }
 
 // readBots reads the bots once and brings the cards and the fold in step with them.
-func (b *orcaBridge) readBots(ctx context.Context, chats []orcaChat, orcaOf map[string]string, closed map[string]bool) {
+func (b *Bridge) readBots(ctx context.Context, chats []orcaChat, orcaOf map[string]string, closed map[string]bool) {
 	bots, err := b.c.Bots(ctx)
 	switch {
 	case errors.Is(err, orcart.ErrNotRunning), orcart.IsCode(err, "method_not_found"), orcart.IsCode(err, "method_not_supported"):
@@ -163,7 +168,7 @@ func (b *orcaBridge) readBots(ctx context.Context, chats []orcaChat, orcaOf map[
 			folderOf[c.orca] = filepath.Clean(c.tree.Path)
 		}
 	}
-	homes := &orcaBotHomes{keep: map[string]bool{}}
+	homes := &BotHomes{keep: map[string]bool{}}
 	live := map[string]bool{} // the cards wanted now
 	read := map[string]bool{} // the bots whose items were read
 	for i := range bots {
@@ -206,7 +211,7 @@ func (b *orcaBridge) readBots(ctx context.Context, chats []orcaChat, orcaOf map[
 }
 
 // noteBotsFailure logs a failed read once until one works again.
-func (b *orcaBridge) noteBotsFailure(err error) {
+func (b *Bridge) noteBotsFailure(err error) {
 	b.bots.mu.Lock()
 	defer b.bots.mu.Unlock()
 	if !b.bots.logged {
@@ -216,16 +221,16 @@ func (b *orcaBridge) noteBotsFailure(err error) {
 }
 
 // publishBotHomes keeps homes for the session list and has the list pushed again when the fold changed.
-func (b *orcaBridge) publishBotHomes(homes *orcaBotHomes) {
+func (b *Bridge) publishBotHomes(homes *BotHomes) {
 	if homes != nil && len(homes.homes) == 0 {
 		homes = nil
 	}
 	b.bots.mu.Lock()
-	changed := !b.bots.homes.same(homes)
+	changed := !b.bots.homes.Same(homes)
 	b.bots.homes = homes
 	b.bots.mu.Unlock()
-	if changed && b.onBotHomes != nil {
-		b.onBotHomes(homes)
+	if changed {
+		b.local.PublishBotHomes(homes)
 	}
 }
 
@@ -236,7 +241,7 @@ func orcaItemKey(it proto.OrcaBotItem) string {
 
 // settleItemCards takes down the cards of questions no longer waiting: of a bot whose items were read (read; nil: Orca
 // is gone, all of them) and not among live.
-func (b *orcaBridge) settleItemCards(live, read map[string]bool) {
+func (b *Bridge) settleItemCards(live, read map[string]bool) {
 	b.bots.mu.Lock()
 	defer b.bots.mu.Unlock()
 	for key, a := range b.bots.asks {
@@ -253,7 +258,7 @@ func (b *orcaBridge) settleItemCards(live, read map[string]bool) {
 // offerItem puts one item question on the phone unless it is there already, or was answered, handed back or expired.
 // An answer Orca did not take, other than the owner-only refusal below, is never dropped: while the item still waits
 // on the question, the next read puts it on the phone again as a new card.
-func (b *orcaBridge) offerItem(ctx context.Context, key, bot, persona string, it proto.OrcaBotItem) {
+func (b *Bridge) offerItem(ctx context.Context, key, bot, persona string, it proto.OrcaBotItem) {
 	b.bots.mu.Lock()
 	if b.bots.asks == nil {
 		b.bots.asks = map[string]*orcaItemAsk{}
@@ -330,7 +335,7 @@ func orcaOwnerItemWriteRefused(err error) bool {
 
 // retryItem has the item question's card a offered again at at, as its attempt-th time on the phone; attempt -1: it is
 // done (answered, handed back, expired, or left with the owner), not offered again while the item waits on the question.
-func (b *orcaBridge) retryItem(key string, a *orcaItemAsk, attempt int, at time.Time) {
+func (b *Bridge) retryItem(key string, a *orcaItemAsk, attempt int, at time.Time) {
 	b.bots.mu.Lock()
 	defer b.bots.mu.Unlock()
 	if b.bots.asks[key] != a {
@@ -464,22 +469,4 @@ func orcaQuestionLine(question string) string {
 		}
 	}
 	return ""
-}
-
-// setOrcaBotHomes keeps what folds under the bots' Home Chats and has the session list pushed again.
-func (rh *RuntimeHost) setOrcaBotHomes(homes *orcaBotHomes) {
-	if old := rh.orcaBots.Swap(homes); old.same(homes) {
-		return
-	}
-	if n := rh.current(); n != nil {
-		n.notifySessionsSoon()
-	}
-}
-
-// orcaBotHomes is what folds under the bots' Home Chats on this computer now; nil without an Orca bridge.
-func (n *Node) orcaBotHomes() *orcaBotHomes {
-	if n.runtimeHost == nil {
-		return nil
-	}
-	return n.runtimeHost.orcaBots.Load()
 }
