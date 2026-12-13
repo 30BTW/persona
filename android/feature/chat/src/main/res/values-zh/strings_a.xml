@@ -7,6 +7,8 @@
     <string name="chat_connection_local_network">需要本地网络权限</string>
     <string name="chat_connection_certificate">hub 的证书变了</string>
     <string name="chat_connection_revoked">配对已失效</string>
+    <string name="chat_connection_app_too_old">需要更新 App</string>
+    <string name="chat_connection_hub_too_old">需要更新服务器</string>
     <string name="chat_action_renamed">已重命名</string>
     <string name="chat_action_info_unavailable">还看不了会话信息</string>
     <string name="chat_action_interrupt_sent">已发出中断，等电脑确认</string>

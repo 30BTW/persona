@@ -523,6 +523,8 @@ internal fun ChatHeader(
             ConnectionState.CertificateMismatch -> R.string.chat_chrome_conn_cert
             ConnectionState.Revoked -> R.string.chat_chrome_conn_revoked
             ConnectionState.NeedsLocalNetworkPermission -> R.string.chat_chrome_conn_local_network
+            ConnectionState.AppTooOld -> R.string.chat_chrome_conn_app_too_old
+            ConnectionState.HubTooOld -> R.string.chat_chrome_conn_hub_too_old
             else -> R.string.chat_chrome_conn_other
         }), confirm = stringResource(if (onConnectionDetails != null) R.string.chat_chrome_conn_details else R.string.chat_chrome_got_it) to { dialog = null; onConnectionDetails?.invoke() }, dismiss = null)
     }

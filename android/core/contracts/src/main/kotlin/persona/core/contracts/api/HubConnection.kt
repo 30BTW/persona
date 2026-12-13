@@ -12,7 +12,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 enum class ConnectionState {
-    Online, Connecting, Updating, WaitingForNetwork, NeedsLocalNetworkPermission, CertificateMismatch, Revoked,
+    Online,
+    Connecting,
+    Updating,
+    WaitingForNetwork,
+    NeedsLocalNetworkPermission,
+    CertificateMismatch,
+    Revoked,
+    AppTooOld,
+    HubTooOld,
 }
 
 /** Local authenticated socket identity, distinct even when two hellos have equal payloads. */

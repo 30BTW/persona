@@ -213,6 +213,8 @@
     <string name="settings_connection_needs_local_network">需要本地网络权限</string>
     <string name="settings_connection_certificate_changed">Hub 的证书变了</string>
     <string name="settings_connection_revoked">配对已失效</string>
+    <string name="settings_connection_app_too_old">需要更新 App</string>
+    <string name="settings_connection_hub_too_old">需要更新服务器</string>
     <string name="settings_install_confirm_failed">无法打开安装确认页，请回到更新页面重试。</string>
     <string name="settings_install_no_confirm">安装器没有提供确认页面，请重试。</string>
     <string name="settings_install_done">更新已安装</string>

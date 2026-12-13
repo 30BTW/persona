@@ -747,6 +747,8 @@ class AssistOverlayControllerTest {
         assertEquals(AssistHubStatus.Connecting, mapConnectionStateToHubStatus(ConnectionState.Connecting, hasBinding = true))
         assertEquals(AssistHubStatus.Offline, mapConnectionStateToHubStatus(ConnectionState.WaitingForNetwork, hasBinding = true))
         assertEquals(AssistHubStatus.Offline, mapConnectionStateToHubStatus(ConnectionState.Revoked, hasBinding = true))
+        assertEquals(AssistHubStatus.Offline, mapConnectionStateToHubStatus(ConnectionState.AppTooOld, hasBinding = true))
+        assertEquals(AssistHubStatus.Offline, mapConnectionStateToHubStatus(ConnectionState.HubTooOld, hasBinding = true))
     }
 
     @Test

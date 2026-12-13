@@ -214,6 +214,8 @@
     <string name="settings_connection_needs_local_network">Needs local network permission</string>
     <string name="settings_connection_certificate_changed">The hub\'s certificate changed</string>
     <string name="settings_connection_revoked">Pairing no longer valid</string>
+    <string name="settings_connection_app_too_old">App update required</string>
+    <string name="settings_connection_hub_too_old">Hub update required</string>
     <string name="settings_install_confirm_failed">Couldn\'t open the install confirmation. Go back to the update and try again.</string>
     <string name="settings_install_no_confirm">The installer didn\'t provide a confirmation page. Try again.</string>
     <string name="settings_install_done">Update installed</string>

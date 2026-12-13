@@ -131,6 +131,8 @@
     <string name="inbox_conn_local_network">Needs local network access</string>
     <string name="inbox_conn_certificate">The hub\'s certificate changed</string>
     <string name="inbox_conn_revoked">Pairing is no longer valid</string>
+    <string name="inbox_conn_app_too_old">App update required</string>
+    <string name="inbox_conn_hub_too_old">Hub update required</string>
     <string name="inbox_section_folded">Collapsed</string>
     <string name="inbox_folded_loading">Loading collapsed items</string>
     <string name="inbox_folded_failed">Couldn\'t load collapsed items.</string>

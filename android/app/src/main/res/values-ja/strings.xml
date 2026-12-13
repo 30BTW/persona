@@ -27,6 +27,8 @@
     <string name="app_connection_local_network">ローカルネットワークの許可が必要です</string>
     <string name="app_connection_certificate">ハブの証明書が変わりました</string>
     <string name="app_connection_revoked">ペアリングが無効になりました</string>
+    <string name="app_connection_app_too_old">アプリのアップデートが必要</string>
+    <string name="app_connection_hub_too_old">サーバーのアップデートが必要</string>
     <string name="app_pairing_unreadable">ペアリング情報を読み込めません。元のデータは保持されています。</string>
     <string name="app_password_login_in_progress">別のパスワードログインが進行中です</string>
     <string name="app_password_login_unavailable">パスワードログインを開けません。HTTPS アドレスと証明書が有効か確認してください</string>

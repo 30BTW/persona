@@ -111,4 +111,27 @@ class HubUpdateContractTest {
         assertTrue(clients[1].collapsed)
         assertTrue(clients[1].previouslyIncompatible)
     }
+
+    @Test fun unknownFutureUpgradeRiskFailsClosedAsHardBlock() {
+        val raw = """{
+            "version":"0.17.0","build":170,"channel":"release","can_update":true,"state":"available","auto":true,
+            "latest":{"version":"0.18.0","build":180,"newer":true},
+            "confirm_client_compat":"token-ignored",
+            "upgrade":{
+                "epoch":"11111111111111111111111111111111","revision":4,
+                "risk":"future_database_lock"
+            }
+        }"""
+        val status = JsonCodec.decodeFromString<HubUpdateStatus>(raw)
+        assertEquals(persona.core.contracts.generated.HubUpgradeRisk.Unknown("future_database_lock"), status.upgrade?.risk)
+        assertTrue(status.isHardBlocked)
+        assertFalse(status.isClientCompatWarning)
+        assertFalse(status.isAutoPausedForClientCompat)
+        assertNull(persona.core.contracts.api.HubNotice.of(status))
+
+        val blankRisk = status.copy(
+            upgrade = status.upgrade!!.copy(risk = persona.core.contracts.generated.HubUpgradeRisk.Unknown("")),
+        )
+        assertFalse(blankRisk.isHardBlocked)
+    }
 }

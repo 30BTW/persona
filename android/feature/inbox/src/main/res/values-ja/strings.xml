@@ -124,6 +124,8 @@
     <string name="inbox_conn_local_network">ローカルネットワークの許可が必要</string>
     <string name="inbox_conn_certificate">ハブの証明書が変わりました</string>
     <string name="inbox_conn_revoked">ペアリングが無効になりました</string>
+    <string name="inbox_conn_app_too_old">アプリのアップデートが必要</string>
+    <string name="inbox_conn_hub_too_old">サーバーのアップデートが必要</string>
     <string name="inbox_section_folded">折りたたみ済み</string>
     <string name="inbox_folded_loading">折りたたまれた項目を読み込み中</string>
     <string name="inbox_folded_failed">折りたたまれた項目を読み込めませんでした。</string>

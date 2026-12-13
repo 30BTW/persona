@@ -1237,6 +1237,8 @@ internal fun inboxTitle(state: ConnectionState): String = stringResource(when (s
     ConnectionState.NeedsLocalNetworkPermission -> R.string.inbox_conn_local_network
     ConnectionState.CertificateMismatch -> R.string.inbox_conn_certificate
     ConnectionState.Revoked -> R.string.inbox_conn_revoked
+    ConnectionState.AppTooOld -> R.string.inbox_conn_app_too_old
+    ConnectionState.HubTooOld -> R.string.inbox_conn_hub_too_old
 })
 
 /** [InboxRecord.localStatus] tokens the repositories write (`RealInboxRepository`, [InboxExperienceRepository]). */

@@ -1691,6 +1691,8 @@ private val ConnectionState.title: String @Composable get() = when (this) {
     ConnectionState.NeedsLocalNetworkPermission -> stringResource(R.string.agents_connection_local_network)
     ConnectionState.CertificateMismatch -> stringResource(R.string.agents_connection_certificate)
     ConnectionState.Revoked -> stringResource(R.string.agents_connection_revoked)
+    ConnectionState.AppTooOld -> stringResource(R.string.agents_connection_app_too_old)
+    ConnectionState.HubTooOld -> stringResource(R.string.agents_connection_hub_too_old)
 }
 /** What TalkBack calls the level (iOS WorktreeRow: "Main worktree" / "Worktree"). */
 internal val RepoLevel.kind: String @Composable get() = stringResource(when (this) {

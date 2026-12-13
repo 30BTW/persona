@@ -205,7 +205,7 @@ class GroupRuntime internal constructor(
                 if (state == ConnectionState.Online && syncing && !connection.resumed) ConnectionState.Updating else state
             }.collect { state ->
                 if (live !== connection) return@collect
-                if (state !in setOf(ConnectionState.Online, ConnectionState.Updating, ConnectionState.Connecting)) {
+                if (shouldCancelReconciliation(state)) {
                     reconciliationJob?.cancel()
                     reconciling.value = false
                 }
@@ -277,6 +277,10 @@ class GroupRuntime internal constructor(
         mutableState.value = ConnectionState.WaitingForNetwork
     }
 }
+
+/** States that stop active sync/reconciliation, including incompatible admission stops. */
+internal fun shouldCancelReconciliation(state: ConnectionState): Boolean =
+    state !in setOf(ConnectionState.Online, ConnectionState.Updating, ConnectionState.Connecting)
 
 /** The pairing's own candidates (the pairing address and its alternatives), before the hub sends its list. */
 internal fun pairingEndpoints(credentials: HubCredentials) =

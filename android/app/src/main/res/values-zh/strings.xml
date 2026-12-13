@@ -27,6 +27,8 @@
     <string name="app_connection_local_network">需要本地网络权限</string>
     <string name="app_connection_certificate">hub 的证书变了</string>
     <string name="app_connection_revoked">配对已失效</string>
+    <string name="app_connection_app_too_old">需要更新 App</string>
+    <string name="app_connection_hub_too_old">需要更新服务器</string>
     <string name="app_pairing_unreadable">现在读不出配对信息。原来的数据还在，没有删。</string>
     <string name="app_password_login_in_progress">已有密码登录正在进行</string>
     <string name="app_password_login_unavailable">无法打开密码登录，请确认 HTTPS 地址和证书有效</string>

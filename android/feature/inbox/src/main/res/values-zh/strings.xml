@@ -124,6 +124,8 @@
     <string name="inbox_conn_local_network">需要本地网络权限</string>
     <string name="inbox_conn_certificate">hub 的证书变了</string>
     <string name="inbox_conn_revoked">配对已失效</string>
+    <string name="inbox_conn_app_too_old">需要更新 App</string>
+    <string name="inbox_conn_hub_too_old">需要更新服务器</string>
     <string name="inbox_section_folded">已折叠</string>
     <string name="inbox_folded_loading">正在加载已折叠的条目</string>
     <string name="inbox_folded_failed">无法加载已折叠的条目。</string>

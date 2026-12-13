@@ -54,6 +54,8 @@ internal fun connectionTitle(res: Resources, state: ConnectionState?): String? =
     ConnectionState.NeedsLocalNetworkPermission -> res.getString(R.string.chat_connection_local_network)
     ConnectionState.CertificateMismatch -> res.getString(R.string.chat_connection_certificate)
     ConnectionState.Revoked -> res.getString(R.string.chat_connection_revoked)
+    ConnectionState.AppTooOld -> res.getString(R.string.chat_connection_app_too_old)
+    ConnectionState.HubTooOld -> res.getString(R.string.chat_connection_hub_too_old)
 }
 
 /** The header's word for a connection that is not online, in the page's language. */

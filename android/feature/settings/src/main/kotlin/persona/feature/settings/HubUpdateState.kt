@@ -109,7 +109,7 @@ internal class HubUpdateModel(private val api: HubUpdates) {
 
     /** Starts the update; [now] is the confirmation's "Update now" (it does not wait for idle). */
     suspend fun update(now: Boolean, confirmClientCompat: String? = null) {
-        if (state.value.sending) return
+        if (state.value.sending || state.value.status?.isHardBlocked == true) return
         mutable.update { it.copy(sending = true, actionError = null) }
         try {
             val updated = if (confirmClientCompat.isNullOrBlank()) api.start(now) else api.start(now, confirmClientCompat)

@@ -649,6 +649,8 @@ internal fun mapConnectionStateToHubStatus(
     ConnectionState.NeedsLocalNetworkPermission,
     ConnectionState.CertificateMismatch,
     ConnectionState.Revoked,
+    ConnectionState.AppTooOld,
+    ConnectionState.HubTooOld,
     -> AssistHubStatus.Offline
 }
 

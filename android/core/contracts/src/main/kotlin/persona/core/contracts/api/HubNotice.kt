@@ -127,7 +127,7 @@ sealed interface HubNotice {
                     out.add(NewImage(latest.version))
                 } else if (status.canUpdate && status.isAutoPausedForClientCompat && !latest.bad) {
                     out.add(AutoPaused(latest.version, latest.build))
-                } else if (status.canUpdate && (!status.auto || latest.held != null) && !latest.bad) {
+                } else if (status.canUpdate && !status.isHardBlocked && (!status.auto || latest.held != null) && !latest.bad) {
                     out.add(Available(latest.version, latest.build))
                 }
             }

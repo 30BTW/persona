@@ -7,6 +7,8 @@
     <string name="chat_connection_local_network">ローカルネットワークの許可が必要</string>
     <string name="chat_connection_certificate">ハブの証明書が変わりました</string>
     <string name="chat_connection_revoked">ペアリングが無効になりました</string>
+    <string name="chat_connection_app_too_old">アプリのアップデートが必要</string>
+    <string name="chat_connection_hub_too_old">サーバーのアップデートが必要</string>
     <string name="chat_action_renamed">名前を変更しました</string>
     <string name="chat_action_info_unavailable">セッション情報はまだ利用できません</string>
     <string name="chat_action_interrupt_sent">中断を送信しました。コンピューターの確認を待っています</string>

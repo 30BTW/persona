@@ -83,6 +83,8 @@
     <string name="chat_chrome_connected">接続済み</string>
     <string name="chat_chrome_conn_cert">ハブの証明書を確認し、もう一度コードをスキャンしてペアリングしてください。</string>
     <string name="chat_chrome_conn_revoked">もう一度コードをスキャンしてペアリングしてください。</string>
+    <string name="chat_chrome_conn_app_too_old">このアプリはサーバーに対して古すぎます。Android アプリをアップデートして再接続してください。</string>
+    <string name="chat_chrome_conn_hub_too_old">サーバーがこのアプリに対して古すぎます。サーバーをアップデートして再接続してください。</string>
     <string name="chat_chrome_conn_local_network">システム設定でローカルネットワークへのアクセスを許可してください。</string>
     <string name="chat_chrome_conn_other">接続が戻るとチャットは自動で更新されます。表示中の内容はまだ同期されていない可能性があります。</string>
     <string name="chat_chrome_conn_details">接続診断</string>

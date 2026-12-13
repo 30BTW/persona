@@ -792,14 +792,8 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
         val uriHandler = LocalUriHandler.current
         // Each page shows the connection state in its own title, so the shell adds no banner above it.
         val style = PersonaTheme.style
-        val connected = connection == ConnectionState.Online
         val working = sessions.any { it.agentState == AgentState.Working && currentAssistant.ownsOn(it.machineId, it.manager) }
-        val ambience = when {
-            !connected && connection != ConnectionState.Connecting && connection != ConnectionState.Updating -> Ambience.Alert
-            agentNeeds + inboxNeeds > 0 -> Ambience.NeedsYou
-            working -> Ambience.Working
-            else -> Ambience.Calm
-        }
+        val ambience = shellAmbience(connection, agentNeeds + inboxNeeds, working)
         val demoBadge = if (session.demo != null) stringResource(R.string.app_demo_badge) else null
         val items = navigationItems(badges)
         val extensionPages = slotsState?.navPages.orEmpty()
@@ -1868,6 +1862,13 @@ internal fun UnavailablePage(message: String, navigator: Navigator) {
         Text(message)
         TextButton(onClick = navigator::back) { Text(stringResource(R.string.app_back), maxLines = 1) }
     }
+}
+
+internal fun shellAmbience(connection: ConnectionState, needsYouCount: Int, working: Boolean): Ambience = when {
+    connection != ConnectionState.Online && connection != ConnectionState.Connecting && connection != ConnectionState.Updating -> Ambience.Alert
+    needsYouCount > 0 -> Ambience.NeedsYou
+    working -> Ambience.Working
+    else -> Ambience.Calm
 }
 
 /** The link pill under the home bar ([JLinkPill]) while the hub isn't connected; it appears and goes without moving the page. */

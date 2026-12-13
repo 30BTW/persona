@@ -83,6 +83,8 @@
     <string name="chat_chrome_connected">已连接</string>
     <string name="chat_chrome_conn_cert">请检查 hub 的证书，并重新扫码配对。</string>
     <string name="chat_chrome_conn_revoked">请重新扫码配对。</string>
+    <string name="chat_chrome_conn_app_too_old">当前 App 版本过旧，请更新 Android App 后重新连接。</string>
+    <string name="chat_chrome_conn_hub_too_old">当前服务器版本过旧，请更新服务器后重新连接。</string>
     <string name="chat_chrome_conn_local_network">请在系统设置中允许本地网络访问。</string>
     <string name="chat_chrome_conn_other">连上以后对话会自己更新。现在看到的可能不是最新的。</string>
     <string name="chat_chrome_conn_details">连接诊断</string>

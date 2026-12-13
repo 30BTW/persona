@@ -119,6 +119,8 @@
     <string name="agents_connection_local_network">需要本地网络权限</string>
     <string name="agents_connection_certificate">hub 的证书变了</string>
     <string name="agents_connection_revoked">配对已失效</string>
+    <string name="agents_connection_app_too_old">需要更新 App</string>
+    <string name="agents_connection_hub_too_old">需要更新服务器</string>
     <string name="agents_row_view_only">仅查看</string>
     <string name="agents_row_todo">待办 · %1$s</string>
     <plurals name="agents_row_requests">

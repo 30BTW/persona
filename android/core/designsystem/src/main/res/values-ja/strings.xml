@@ -306,6 +306,8 @@
     <string name="designsystem_connection_local_network">ローカルネットワークの許可が必要</string>
     <string name="designsystem_connection_certificate">ハブの証明書が変わりました</string>
     <string name="designsystem_connection_revoked">ペアリングが無効になりました</string>
+    <string name="designsystem_connection_app_too_old">アプリのアップデートが必要</string>
+    <string name="designsystem_connection_hub_too_old">サーバーのアップデートが必要</string>
     <string name="designsystem_connection_online_text">メッセージと状態は最新です。</string>
     <string name="designsystem_connection_connecting_text">ネットワークはありますが、ハブにつながりません（ハブのコンピューターが電源オフ、スリープ、オフラインの可能性があります）。自動で再試行を続けます。</string>
     <string name="designsystem_connection_updating_text">再接続しました。切断中のメッセージと保留中のリクエストを取り込んでいます。</string>
@@ -313,6 +315,8 @@
     <string name="designsystem_connection_local_network_text">同じネットワークのハブに接続するには、ローカルネットワークの許可が必要です。接続設定で許可してください。</string>
     <string name="designsystem_connection_certificate_text">ハブの証明書がペアリング時と一致しないため、安全のため接続しません。接続設定で確認してください。</string>
     <string name="designsystem_connection_revoked_text">この端末のペアリングは取り消されました。接続設定で再度ペアリングしてください。</string>
+    <string name="designsystem_connection_app_too_old_text">このアプリのバージョンが古いためサーバーに接続できず、再接続を停止しました。Android アプリをアップデートしてください。</string>
+    <string name="designsystem_connection_hub_too_old_text">サーバーのバージョンが古いためこのアプリと互換性がなく、再接続を停止しました。サーバーをアップデートしてください。</string>
     <string name="designsystem_connection_retry">今すぐ再試行</string>
     <string name="designsystem_connection_settings">接続設定</string>
     <string name="designsystem_connection_last_failure">前回の失敗：%1$s</string>

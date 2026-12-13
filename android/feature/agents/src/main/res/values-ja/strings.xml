@@ -119,6 +119,8 @@
     <string name="agents_connection_local_network">ローカルネットワークへのアクセスが必要</string>
     <string name="agents_connection_certificate">ハブの証明書が変わりました</string>
     <string name="agents_connection_revoked">ペアリングが無効です</string>
+    <string name="agents_connection_app_too_old">アプリのアップデートが必要</string>
+    <string name="agents_connection_hub_too_old">サーバーのアップデートが必要</string>
     <string name="agents_row_view_only">閲覧のみ</string>
     <string name="agents_row_todo">ToDo・%1$s</string>
     <plurals name="agents_row_requests">

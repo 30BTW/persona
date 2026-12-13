@@ -87,6 +87,8 @@
     <string name="chat_chrome_connected">Connected</string>
     <string name="chat_chrome_conn_cert">Check the hub\'s certificate, then scan the code to pair again.</string>
     <string name="chat_chrome_conn_revoked">Scan the code to pair again.</string>
+    <string name="chat_chrome_conn_app_too_old">This app is too old for the hub. Update the Android app to reconnect.</string>
+    <string name="chat_chrome_conn_hub_too_old">The hub is too old for this app. Update the hub to reconnect.</string>
     <string name="chat_chrome_conn_local_network">Allow local network access in system settings.</string>
     <string name="chat_chrome_conn_other">The chat updates on its own once the connection is back. What you see may not be in sync yet.</string>
     <string name="chat_chrome_conn_details">Diagnostics</string>

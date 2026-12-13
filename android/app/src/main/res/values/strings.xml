@@ -27,6 +27,8 @@
     <string name="app_connection_local_network">Local network permission needed</string>
     <string name="app_connection_certificate">The hub\'s certificate changed</string>
     <string name="app_connection_revoked">Pairing is no longer valid</string>
+    <string name="app_connection_app_too_old">App update required</string>
+    <string name="app_connection_hub_too_old">Hub update required</string>
     <string name="app_pairing_unreadable">Pairing info can\'t be read right now. The original data is kept.</string>
     <string name="app_password_login_in_progress">A password sign-in is already in progress</string>
     <string name="app_password_login_unavailable">Password sign-in couldn\'t open. Check that the HTTPS address and certificate are valid</string>

@@ -89,10 +89,13 @@ data class HubUpdateStatus(
     /** Doing something the page shows progress for (no buttons meanwhile). */
     val working: Boolean get() = state in WorkingStates
 
-    /** A hard block or recovery lock forbids installation and can never be confirmed away. */
+    /** A hard block, recovery lock, or unrecognized future risk value forbids installation and can never be confirmed away. */
     val isHardBlocked: Boolean
-        get() = upgrade?.risk == HubUpgradeRisk.HardBlock ||
-            upgrade?.attempt?.phase == HubUpgradePhase.RecoveryBlocked
+        get() = when (val risk = upgrade?.risk) {
+            HubUpgradeRisk.HardBlock -> true
+            is HubUpgradeRisk.Unknown -> risk.raw.isNotBlank()
+            HubUpgradeRisk.ClientCompatWarning, null -> false
+        } || upgrade?.attempt?.phase == HubUpgradePhase.RecoveryBlocked
 
     /** Candidate would disconnect incompatible apps: pauses auto-update and requires explicit manual confirmation. */
     val isClientCompatWarning: Boolean
