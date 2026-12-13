@@ -645,13 +645,14 @@ func TestCodexRemoteChildApprovalRequiresSupervisorDecision(t *testing.T) {
 			marked: true, wantParent: true, decision: "decline"},
 		{name: "rollout-parent", method: command, parent: "parent-managed", answeredBy: proto.AnsweredByAssistant,
 			rollout: true, marked: true, allow: true, wantParent: true, decision: "accept"},
-		{name: "unmarked", method: command, parent: remoteOther, answeredBy: proto.AnsweredByAssistant,
-			allow: true, wantParent: true},
+		{name: "unmarked", method: command, parent: remoteOther, answeredBy: proto.AnsweredByAssistant, allow: true, wantParent: true},
 		{name: "standalone", method: command, answeredBy: proto.AnsweredByAssistant, marked: true, allow: true},
+		{name: "standalone-deny", method: edit, answeredBy: proto.AnsweredByAssistant, marked: true},
+		{name: "owner-file-allow", method: edit, allow: true, decision: "accept"},
+		{name: "owner-file-deny", method: edit, decision: "decline"},
 		{name: "parent-unknown", method: command, parent: "parent-managed", answeredBy: proto.AnsweredByAssistant,
 			marked: true, allow: true},
-		{name: "self-parent", method: command, parent: remoteRaw, answeredBy: proto.AnsweredByAssistant,
-			marked: true, allow: true},
+		{name: "self-parent", method: command, parent: remoteRaw, answeredBy: proto.AnsweredByAssistant, marked: true, allow: true},
 		{name: "terminal-actor", method: command, parent: remoteOther, answeredBy: proto.AnsweredByTerminal,
 			marked: true, allow: true, wantParent: true},
 		{name: "no-standing-grant", method: command, parent: remoteOther, answeredBy: proto.AnsweredByAssistant,
@@ -706,9 +707,8 @@ func TestCodexRemoteChildApprovalRequiresSupervisorDecision(t *testing.T) {
 				}{proto.Resolution{Allow: &tc.allow, AnsweredBy: tc.answeredBy, Always: tc.always}, tc.marked}
 			}
 			hub.mu.Unlock()
-			f.push(map[string]any{"id": 71, "method": tc.method, "params": map[string]any{
-				"threadId": remoteRaw, "itemId": "change-1", "command": "printf synthetic",
-			}})
+			params := map[string]any{"threadId": remoteRaw, "itemId": "change-1", "command": "printf synthetic"}
+			f.push(map[string]any{"id": 71, "method": tc.method, "params": params})
 			wantParent := ""
 			if tc.wantParent {
 				wantParent = parentID
@@ -731,11 +731,11 @@ func TestCodexRemoteChildApprovalRequiresSupervisorDecision(t *testing.T) {
 			})
 			if tc.decision == "" {
 				if finished || f.replyCount() != 0 {
-					t.Fatal("observer answered without a live supervisor decision for a verified child")
+					t.Fatal("observer answered without a valid owner or supervisor decision")
 				}
 				return
 			}
-			waitFor(t, "app-server receives the supervisor's decision", func() bool { return f.replyCount() == 1 })
+			waitFor(t, "app-server receives the decision", func() bool { return f.replyCount() == 1 })
 			f.mu.Lock()
 			result := f.replies[0]
 			f.mu.Unlock()

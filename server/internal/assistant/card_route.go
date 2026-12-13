@@ -164,9 +164,6 @@ func (s *Service) cardDispatch(ctx context.Context, ix proto.Interaction) string
 // dispatchForCard reports the recorded dispatch and whether the Node requires an owner answer.
 func (s *Service) dispatchForCard(ctx context.Context, ix proto.Interaction) (dispatch string, ownerOnly bool) {
 	machine, session := s.canonical(ix.MachineID), ix.SessionID
-	if s.dispatchedAgent(ctx, machine, session) {
-		return session, false
-	}
 	if session == "" || s.settings(ctx).supervisorConversation(session) {
 		return "", false
 	}
@@ -175,7 +172,10 @@ func (s *Service) dispatchForCard(ctx context.Context, ix proto.Interaction) (di
 	unverifiedObserver := parent == "" && ix.Agent == "codex" && (strings.HasPrefix(ix.ID, "codex-") ||
 		ix.Kind == proto.IxPlan && ix.ToolName == "ExitPlanMode" && strings.HasPrefix(ix.ID, "ix_"))
 	if unverifiedObserver && ix.Kind == proto.IxPermission {
-		return "", false // Preserve the observer permission boundary for Nodes that omit the parent.
+		return "", true // Even a direct dispatch cannot deliver a supervisor decision without a native parent.
+	}
+	if s.dispatchedAgent(ctx, machine, session) {
+		return session, false
 	}
 	dispatch = cardpolicy.CodexDispatchAncestor(session, parent, custodyDepth, func(id string) (proto.Session, bool) {
 		return s.nodeSession(machine, id)
@@ -192,8 +192,7 @@ func (s *Service) dispatchForCard(ctx context.Context, ix proto.Interaction) (di
 
 type nativeCodexCardKey struct{}
 
-// nativeCodexCard binds the node's native parent to the original request and records whether the pending card
-// was claimed by interaction_answer. This provenance stays outside the app and history Resolution contract.
+// nativeCodexCard binds the parent and supervisor decision to one node request, outside the public Resolution.
 type nativeCodexCard struct {
 	parent     string
 	supervised atomic.Bool

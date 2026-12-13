@@ -1574,6 +1574,9 @@ conversation started with `task_plan` or `agent_start`) has its cards climb its 
 card"): the scope never sends them straight to the owner. Without configured leaders, a dispatched Agent's plan still
 goes to its to-do's supervisor. A space's conversation is told by its directory (`tracks/<slug>`), as its node lists it.
 
+For shared Codex app-server approvals, the owner decides when the node reports no native parent, including on
+directly dispatched tasks. The session's read-only restrictions still apply before a card is raised.
+
 A native Codex child thread can use its dispatched ancestor's card route even when the child has no direct to-do
 link. Persona uses the node's same-machine parent identity, including a parent the inventory identifies by its
 runtime session ID. The leader answers with the child's full session ID and the card's interaction ID. The owner's

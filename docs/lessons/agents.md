@@ -241,6 +241,8 @@ that card's recipient is a separate decision from whether the shell command was 
 For native Codex children, test the reply at the app-server boundary too (#26078). Approval can arrive before the
 first inventory update. The same-home parent can identify the dispatch, while the original child and card occurrence
 identify the reply. An assistant-attributed resolution alone cannot prove that a routed supervisor decided it.
+Check whether the observer can deliver the decision before using the task's dispatch record (#31107). Direct dispatch
+can establish custody even when the observer has no native parent. Test both allow and deny through the owner card.
 
 ## A stopped Agent's row is a contract beyond the node (#17809)
 

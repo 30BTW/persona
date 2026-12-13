@@ -576,10 +576,7 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 	if r, closed := inboxClosedSessionInteraction(s, ix); closed {
 		return r, nil
 	}
-	// Step 1 of a card's route (card_route.go): the level of the session that raised it decides first. Within it a
-	// report, a read, a web read and a strictly read-only inspection command run without a card; past a read-only
-	// level a write or leaving plan mode is refused with the reason. Neither registers a card or grants permissions;
-	// an ambiguous, credential-touching or inbox-origin command still asks.
+	// Session capabilities decide first, including read-only restrictions. Ambiguous commands still ask.
 	if r, decided, err := s.capabilityDecide(ctx, ix); decided || err != nil {
 		return r, err
 	}
@@ -640,6 +637,9 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 		} else if ok {
 			return r, nil
 		}
+	}
+	if screencard.NativePermission(ix) && s.nativeCodexParent(ctx, ix) == "" {
+		return s.waitInteraction(ctx, ix) // The observer cannot apply an autonomous or remembered answer.
 	}
 	if r, ok := s.tryAutonomousAgentCard(ctx, ix, confirms); ok {
 		return r, nil
@@ -1671,7 +1671,8 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		return errCodexTerminalOnly
 	}
 
-	if p != nil && p.handedToOwner && r.AnsweredBy == proto.AnsweredByAssistant {
+	// A custody-chain denial can bypass routing. Reject it before claiming an owner-only observer request.
+	if p != nil && r.AnsweredBy == proto.AnsweredByAssistant && (p.handedToOwner || p.nativeCodex == nil && screencard.NativePermission(p.ix)) {
 		s.fleet.mu.Unlock()
 		return errCardHandedToOwner
 	}

@@ -362,52 +362,53 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	if todo, routed := e.s.routedTo(ix.ID, "lead1", false); !routed || todo != e.todo.ID {
 		t.Fatalf("route to the leader = (%q, %v), want task %s", todo, routed, e.todo.ID)
 	}
-	if err := answer("conv2", ix, child.SessionID); err == nil {
-		t.Fatal("an unrelated conversation answered the child's approval")
+	if answer("conv2", ix, child.SessionID) == nil || answer("lead1", ix, parent.SessionID) == nil {
+		t.Fatal("the child accepted an unrelated conversation or the parent's session ID")
 	}
-	if err := answer("lead1", ix, parent.SessionID); err == nil {
-		t.Fatal("the child card accepted the parent's session ID")
-	}
-	if err := answer("lead1", ix, child.SessionID); err != nil {
-		t.Fatalf("the direction leader could not answer the child: %v", err)
-	}
+	mustDo(t, answer("lead1", ix, child.SessionID))
 	if res := answerOf(t, done); res.Allow == nil || !*res.Allow || res.AnsweredBy != proto.AnsweredByAssistant {
 		t.Fatalf("the child did not receive the leader's approval: %+v", res)
 	}
 	early := ix
 	early.ID, early.SessionID = "codex-early-child", "0190abcd-0002-7000-8000-000000000002"
 	raiseNative := func(ix proto.Interaction) <-chan []byte {
-		payload, _ := json.Marshal(map[string]any{"interaction": ix, "codex_parent_session_id": parent.SessionID})
+		payload := mustJSON(map[string]any{"interaction": ix, "codex_parent_session_id": parent.SessionID})
 		reply := make(chan []byte, 1)
 		e.raiseWG.Go(func() {
 			result, _, _ := e.s.NodeRequest(e.raiseCtx, ix.MachineID, "interaction.create", payload)
-			raw, _ := json.Marshal(result)
-			reply <- raw
+			reply <- mustJSON(result)
 		})
 		e.noticeWith("lead1", "interaction_id="+ix.ID)
 		return reply
 	}
 	reply := raiseNative(early)
-	if err := answer("lead1", early, early.SessionID); err != nil {
-		t.Fatalf("the leader could not answer before the child was listed: %v", err)
+	mustDo(t, answer("lead1", early, early.SessionID))
+	got := string(recvWithin(t, reply, 5*time.Second, "missing supervisor decision"))
+	if !strings.Contains(got, `"supervisor_decision":true`) || !strings.Contains(got, `"allow":true`) {
+		t.Fatalf("missing supervisor approval in node reply: %s", got)
 	}
-	select {
-	case got := <-reply:
-		if !strings.Contains(string(got), `"supervisor_decision":true`) || !strings.Contains(string(got), `"allow":true`) {
-			t.Fatalf("missing supervisor approval in node reply: %s", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the Node did not receive the supervisor's approval")
-	}
-	assertOwner := func(t *testing.T, ix proto.Interaction) {
+	assertOwner := func(t *testing.T, ix proto.Interaction) <-chan proto.Resolution {
 		t.Helper()
-		e.raise(ix)
-		if shown, ok := e.shown(ix.ID); !ok || shown.Delegating || heldBySupervisor(e.s, ix.ID) {
-			t.Fatalf("card %s was not shown on the owner route", ix.ID)
+		done := e.raise(ix)
+		if e.lastShown(ix.ID).Delegating || heldBySupervisor(e.s, ix.ID) || answer("lead1", ix, ix.SessionID) == nil {
+			t.Fatalf("card %s was not restricted to the owner", ix.ID)
 		}
-		if err := answer("lead1", ix, ix.SessionID); err == nil {
-			t.Fatalf("the leader approved an owner card %s", ix.ID)
-		}
+		return done
+	}
+	for tool, input := range map[string]string{"Bash": `{"command":"touch sample"}`, "Edit": `{"file_path":"sample"}`} {
+		t.Run("direct/"+tool, func(t *testing.T) {
+			direct := askPermission("codex-direct-"+tool, parent.SessionID)
+			direct.Agent, direct.ToolName, direct.ToolInput = "codex", tool, json.RawMessage(input)
+			done := assertOwner(t, direct)
+			if e.s.resolve(direct.ID, proto.Resolution{Allow: ptr(false), AnsweredBy: proto.AnsweredByAssistant}) == nil {
+				t.Fatal("an assistant denial consumed the owner's card")
+			}
+			allow := tool == "Bash"
+			mustDo(t, e.s.resolve(direct.ID, proto.Resolution{Allow: &allow}))
+			if r := answerOf(t, done); r.Allow == nil || *r.Allow != allow || r.AnsweredBy != "" {
+				t.Fatalf("owner decision = %+v, want allow=%v", r, allow)
+			}
+		})
 	}
 	assertOwner(t, askPermission("ix_native_manual", manual.SessionID))
 	for _, class := range []proto.DecisionClass{proto.DecisionDirection, proto.DecisionOwnerKnows, proto.DecisionOutward,
@@ -432,10 +433,8 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	task.Origin, task.PlanID = "conv1", "plan-shared"
 	task.Supervision = &Supervision{Supervisor: "conv1", SupervisorSource: "plan"}
 	putTodo(e.s, task)
-	if err := e.s.savePlan(t.Context(), &TaskPlan{ID: task.PlanID, Conversation: task.Origin, State: planStarted,
-		Tasks: []PlanTask{{TodoID: task.ID, Machine: child.MachineID, Cwd: child.Cwd, Workspace: &TaskWorkspace{Mode: workspaceNew}}}}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.savePlan(t.Context(), &TaskPlan{ID: task.PlanID, Conversation: task.Origin, State: planStarted,
+		Tasks: []PlanTask{{TodoID: task.ID, Machine: child.MachineID, Cwd: child.Cwd, Workspace: &TaskWorkspace{Mode: workspaceNew}}}}))
 	choice := askQuestion("codex-child-choice", child.SessionID)
 	choice.Agent, choice.ToolName, choice.CanCancel, choice.Cwd = "codex", "request_user_input", true, child.Cwd
 	plan := proto.Interaction{ID: "ix_eee38421e86f011b", MachineID: child.MachineID, SessionID: child.SessionID, Cwd: child.Cwd,
@@ -446,9 +445,7 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	}
 	t.Run("request_user_input", func(t *testing.T) { assertOwner(t, choice) })
 	t.Run("confirmPlan", func(t *testing.T) { assertOwner(t, plan) })
-	if err := e.s.patchPlanTask(t.Context(), task.PlanID, 0, func(pt *PlanTask) { pt.Readonly = true }); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.patchPlanTask(t.Context(), task.PlanID, 0, func(pt *PlanTask) { pt.Readonly = true }))
 	if res, decided, err := e.s.capabilityDecide(t.Context(), plan); err != nil || !decided || res.Approve == nil || *res.Approve {
 		t.Fatalf("read-only child plan must be denied by policy: %+v, decided=%v, err=%v", res, decided, err)
 	}
@@ -458,6 +455,9 @@ func TestNativeCodexChildCardFollowsDirectionTask(t *testing.T) {
 	plan.ID, plan.ToolUseID = "ix_cb386a613077a2c8", "plan-2"
 	t.Run("unmapped_parent/request_user_input", func(t *testing.T) { assertOwner(t, choice) })
 	t.Run("unmapped_parent/confirmPlan", func(t *testing.T) { assertOwner(t, plan) })
+	cardSupervisionScope(t, e.s, agentCardSupervisionAll)
+	ix.ID, ix.SessionID = "codex-manual-approval", manual.SessionID
+	assertOwner(t, ix)
 }
 
 // Supervised tasks route to their supervisor; standalone Agents route to the owner.
