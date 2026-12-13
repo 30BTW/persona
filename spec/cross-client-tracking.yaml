@@ -79,7 +79,7 @@ items:
       - Attribute only loaded transcript data; private runtime prompts, schemas and cache boundaries remain unavailable.
       - Bound previews and support message navigation when the client provides a locator.
     impact: People can inspect large visible calls and injected context before compacting a conversation.
-    rollout: Web presentation only; no wire changes. Not deployed.
+    rollout: Web and HarmonyOS presentation over loaded items. No wire changes or deployment.
     clients:
       server:
         status: gap
@@ -94,15 +94,19 @@ items:
         status: gap
         note: Progressive context inspection is not implemented.
       harmony:
-        status: gap
-        note: Progressive context inspection is not implemented.
-    exit_bar: Verify Web; add authoritative runtime attribution and native client inspection in follow-up work.
+        status: experiment
+        note: Inspect loaded context from the usage meter, preview bounded text and jump to a visible chat row.
+    exit_bar: Verify Web and HarmonyOS. Add runtime attribution and inspection on iOS and Android.
     evidence:
-      issues: [28760]
+      issues: [28760, 31280]
       paths:
         - web/src/lib/context-inspector.ts
         - web/src/views/chat/ContextInspector.tsx
         - web/src/views/chat/SessionInsightsPopover.tsx
+        - harmony/entry/src/main/ets/core/ContextInspector.ts
+        - harmony/entry/src/main/ets/components/ContextInspectorSheet.ets
+        - harmony/entry/src/main/ets/components/Conversation.ets
+        - harmony/tests/context-inspector.test.mjs
   - id: persona-chat-total
     title: Server-owned View All Chats total
     priority: P2

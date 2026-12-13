@@ -65,7 +65,8 @@ import { MentionDraftChips, MentionHistorySources } from './MentionReferences';
 import { MentionMenuOverlay } from './MentionMenuOverlay';
 import { computeContextUsage } from '../core/ContextUsage';
 import type { UnifiedContextUsage } from '../core/ContextUsage';
-import { ContextUsagePill } from './ContextUsageGauge';
+import { ContextUsagePill, contextLocations } from './ContextUsageGauge';
+import type { ContextLine } from './ContextUsageGauge';
 import { InPlaceEditBubble } from './InPlaceEditBubble';
 import {
   classifyClaudeTakeoverError,
@@ -6253,16 +6254,18 @@ export struct Conversation {
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
       } else { Blank().layoutWeight(1) }
       if (this.sessionIdentity.effort || this.sessionIdentity.speed) this.identityOptions()
-      if (this.unifiedContextUsage !== null) ContextUsagePill({
-        usage: this.unifiedContextUsage,
-        language: this.displayLanguage(),
-        reduceMotion: this.environment.reduceMotion
-      })
-      else if (this.contextWithoutWindow) Text(this.contextWithoutWindow)
-        .fontSize(Tokens.caption).minFontScale(Tokens.typeMinScaleFor(Tokens.caption)).maxFontScale(Tokens.interfaceScaleFor(Tokens.caption))
-        .fontColor(Colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).id('chat.context.tokens')
+      if (this.unifiedContextUsage || this.contextWithoutWindow) {
+        ContextUsagePill({
+          model: this.model, active: this.active && !this.viewingHistory, usage: this.unifiedContextUsage,
+          fallback: this.contextWithoutWindow, language: this.displayLanguage(), reduceMotion: this.environment.reduceMotion,
+          onLocations: (): Map<string, string> => contextLocations(this.model, this.lines.map((line: ConversationLine): ContextLine => {
+            return { id: line.id, message: line.message, workBatch: line.workBatch };
+          }), this.hiddenProcessAnchors),
+          onLocate: (id: string): void => this.jumpToCardLine(id)
+        })
+      }
     }.width('100%').alignItems(VerticalAlign.Center).padding({left:Tokens.gap,right:Tokens.gap})
-      .accessibilityGroup(this.unifiedContextUsage === null).accessibilityText([this.sessionIdentity.agent, this.sessionIdentity.model,
+      .accessibilityGroup(this.unifiedContextUsage === null && !this.contextWithoutWindow).accessibilityText([this.sessionIdentity.agent, this.sessionIdentity.model,
         this.sessionIdentity.effort ? tr('effort') + ' ' + this.sessionIdentity.effort : '',
         this.sessionIdentity.speed ? tr('composer_speed') + ' ' + this.sessionIdentity.speed : '', this.contextWithoutWindow].filter(s => !!s).join(', '))
       .id('chat.composer.identity')

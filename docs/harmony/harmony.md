@@ -90,6 +90,18 @@ Persistent sidebar and Spaces labels resolve their translation inside the render
 
 ## Conversation and operation lifecycle
 
+People who want to know what fills a conversation can open **Inspect context** from the usage meter (#31280,
+[shared scope](../cross-client-tracking.md)). A token count without a known window opens the same overview directly.
+The four categories lead to sources and then a plain-text preview. The five largest loaded messages or tool calls
+are also available from the overview. The source action scrolls to an existing message, work row or collapsed process
+header. It leaves work collapsed and never loads another page.
+
+The inspector uses a snapshot of the current chat. It distinguishes omitted counts from zero and labels allocations
+as estimates, including when the Hub reports exact totals. Tools seen in the chat only supply their names. Private
+runtime prompts and tool definitions remain unavailable. Previews stop at 6,000 characters and structured inputs
+at 256 values or eight levels. Each category lists up to 80 entries and groups the remainder. Changing the chat,
+connection or transcript revision retires the snapshot and its jump targets.
+
 The Topics item in the conversation's More menu uses the Hub's read-only UI placements when the accepted layout
 binds it to HarmonyOS. Compact and regular follow the native shell's layout mode. Both visible placements use the
 existing More item. Older Hubs and cold offline starts use the bundled menu immediately. During the session the

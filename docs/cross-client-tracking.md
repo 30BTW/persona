@@ -21,7 +21,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [scheduled-task-tags](#scheduled-task-tags) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
-| [progressive-context-inspector](#progressive-context-inspector) | `P2` | `feature` | `gap` | `experiment` | `gap` | `gap` | `gap` |
+| [progressive-context-inspector](#progressive-context-inspector) | `P2` | `feature` | `gap` | `experiment` | `gap` | `gap` | `experiment` |
 | [persona-chat-total](#persona-chat-total) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [subscription-quota-account-label](#subscription-quota-account-label) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [quiet-relay-deliver-now](#quiet-relay-deliver-now) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
@@ -124,17 +124,17 @@
    - Attribute only loaded transcript data; private runtime prompts, schemas and cache boundaries remain unavailable.
    - Bound previews and support message navigation when the client provides a locator.
 2. **Impact**: People can inspect large visible calls and injected context before compacting a conversation.
-3. **Rollout**: Web presentation only; no wire changes. Not deployed.
+3. **Rollout**: Web and HarmonyOS presentation over loaded items. No wire changes or deployment.
 4. **Client status**:
    - **Server** (`gap`): Does not expose private runtime payloads, schema catalogs or cache and delta boundaries.
    - **Web** (`experiment`): Three-layer inspector over loaded messages with explicit estimates and bounded previews.
    - **iOS** (`gap`): Progressive context inspection is not implemented.
    - **Android** (`gap`): Progressive context inspection is not implemented.
-   - **Harmony** (`gap`): Progressive context inspection is not implemented.
-5. **Exit bar**: Verify Web; add authoritative runtime attribution and native client inspection in follow-up work.
+   - **Harmony** (`experiment`): Inspect loaded context from the usage meter, preview bounded text and jump to a visible chat row.
+5. **Exit bar**: Verify Web and HarmonyOS. Add runtime attribution and inspection on iOS and Android.
 6. **Evidence**:
-   - Issues: [#28760](https://github.com/nwverse/persona/issues/28760)
-   - Paths: `web/src/lib/context-inspector.ts`, `web/src/views/chat/ContextInspector.tsx`, `web/src/views/chat/SessionInsightsPopover.tsx`
+   - Issues: [#28760](https://github.com/nwverse/persona/issues/28760), [#31280](https://github.com/nwverse/persona/issues/31280)
+   - Paths: `web/src/lib/context-inspector.ts`, `web/src/views/chat/ContextInspector.tsx`, `web/src/views/chat/SessionInsightsPopover.tsx`, `harmony/entry/src/main/ets/core/ContextInspector.ts`, `harmony/entry/src/main/ets/components/ContextInspectorSheet.ets`, `harmony/entry/src/main/ets/components/Conversation.ets`, `harmony/tests/context-inspector.test.mjs`
 
 ### persona-chat-total
 
