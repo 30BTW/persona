@@ -269,7 +269,7 @@ func TestV040OnDemandVisionTriggersAndHistoryStripping(t *testing.T) {
 		}
 	}
 
-	rec, ok, err := a.runner.export("dev_demo_2", taskID)
+	rec, ok, err := a.runner.export("dev_demo_2", taskID, "")
 	if !ok || err != nil {
 		t.Fatalf("export: ok=%t err=%v", ok, err)
 	}
@@ -471,7 +471,7 @@ func TestV040GracefulFallbackWhenModelDoesNotSupportImageInput(t *testing.T) {
 				t.Fatalf("imageCounts = %v, want [1 0 0]", gotImgCounts)
 			}
 
-			rec, ok, err := a.runner.export("dev_demo_2", taskID)
+			rec, ok, err := a.runner.export("dev_demo_2", taskID, "")
 			if !ok || err != nil {
 				t.Fatalf("export: ok=%t err=%v", ok, err)
 			}

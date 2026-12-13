@@ -43,6 +43,10 @@ const (
 	hubModelRetryMaxTokens       = 8192
 	hubModelTextTimeoutSeconds   = 45
 	hubModelVisionTimeoutSeconds = 60
+	// hubTerminalNotifyGrace covers one standard 25s wait_task poll plus scheduling
+	// slack, so a task that finishes between two polls is read silently by its origin
+	// conversation instead of waking it with a stale terminal event.
+	hubTerminalNotifyGrace = 30 * time.Second
 )
 
 var (
@@ -215,8 +219,11 @@ type hubManagedTask struct {
 	hub                   hubClient
 	originConversationID  string
 	activeWaiters         atomic.Int32
+	originWaiters         atomic.Int32
 	hadPhoneWait          atomic.Bool
-	terminalNotified      atomic.Bool
+	terminalRead          bool        // the origin conversation successfully read a terminal snapshot
+	terminalNotified      bool        // the terminal wake event was dispatched (at most once)
+	terminalTimer         notifyTimer // pending normal-done wake grace; nil when none
 	handbackNotifiedSteps map[int]bool
 	bridge                *phoneControlBridge
 	onDeviceError         func(string, error)
@@ -336,6 +343,40 @@ type hubRunner struct {
 	handoverReminder time.Duration
 	preferredModels  []string
 	locale           string // the hub user's language (initialize's hub.locale)
+	terminalGrace    time.Duration
+	notifyScheduler  notifyScheduler // nil uses real timers; tests inject a fake
+}
+
+// notifyTimer is the part of *time.Timer the terminal wake grace needs.
+type notifyTimer interface {
+	Stop() bool
+}
+
+// notifyScheduler schedules delayed terminal wake checks. Tests inject a fake so
+// the acknowledgement races are deterministic and no real timer is waited on.
+type notifyScheduler interface {
+	AfterFunc(time.Duration, func()) notifyTimer
+}
+
+type realNotifyScheduler struct{}
+
+func (realNotifyScheduler) AfterFunc(d time.Duration, f func()) notifyTimer {
+	return time.AfterFunc(d, f)
+}
+
+func (r *hubRunner) scheduler() notifyScheduler {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.notifyScheduler != nil {
+		return r.notifyScheduler
+	}
+	return realNotifyScheduler{}
+}
+
+func (r *hubRunner) terminalGracePeriod() time.Duration {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.terminalGrace
 }
 
 func (r *hubRunner) setLocale(locale string) {
@@ -425,6 +466,7 @@ func newHubRunner() *hubRunner {
 		busyRetryBase:    250 * time.Millisecond,
 		handoverTimeout:  hubDefaultHandoverTimeout,
 		handoverReminder: hubHandoverReminderAfter,
+		terminalGrace:    hubTerminalNotifyGrace,
 	}
 }
 
@@ -664,18 +706,26 @@ func (r *hubRunner) wait(ctx context.Context, deviceID, taskID string, timeoutS 
 	if mt == nil {
 		return remoteTask{}, false, errNotFound
 	}
+	readerConversationID := originConversationIDFrom(ctx)
 	mt.activeWaiters.Add(1)
 	defer mt.activeWaiters.Add(-1)
+	if readerConversationID != "" && readerConversationID == mt.originConversationID {
+		mt.originWaiters.Add(1)
+		defer mt.originWaiters.Add(-1)
+	}
 	mt.mu.Lock()
 	initial := mt.snapshotLocked()
-	if isTerminalStatus(initial.Status) {
-		mt.mu.Unlock()
-		ch := false
-		initial.Changed = &ch
+	initialTerminal := isTerminalStatus(initial.Status)
+	ch := mt.notifyCh
+	if initialTerminal {
+		mt.ackTerminalReadLocked(readerConversationID)
+	}
+	mt.mu.Unlock()
+	if initialTerminal {
+		changed := false
+		initial.Changed = &changed
 		return initial, true, nil
 	}
-	ch := mt.notifyCh
-	mt.mu.Unlock()
 
 	timer := time.NewTimer(time.Duration(timeoutS) * time.Second)
 	defer timer.Stop()
@@ -685,19 +735,27 @@ func (r *hubRunner) wait(ctx context.Context, deviceID, taskID string, timeoutS 
 		case <-ch:
 			mt.mu.Lock()
 			cur := mt.snapshotLocked()
-			if cur.Status != initial.Status || isTerminalStatus(cur.Status) {
-				mt.mu.Unlock()
-				changed := cur.Status != initial.Status
+			nextCh := mt.notifyCh
+			changed := cur.Status != initial.Status
+			terminal := isTerminalStatus(cur.Status)
+			if terminal {
+				mt.ackTerminalReadLocked(readerConversationID)
+			}
+			mt.mu.Unlock()
+			if changed || terminal {
 				cur.Changed = &changed
 				return cur, true, nil
 			}
-			ch = mt.notifyCh
-			mt.mu.Unlock()
+			ch = nextCh
 		case <-timer.C:
 			mt.mu.Lock()
 			cur := mt.snapshotLocked()
-			mt.mu.Unlock()
+			terminal := isTerminalStatus(cur.Status)
+			if terminal {
+				mt.ackTerminalReadLocked(readerConversationID)
+			}
 			changed := cur.Status != initial.Status
+			mt.mu.Unlock()
 			cur.Changed = &changed
 			return cur, true, nil
 		case <-ctx.Done():
@@ -792,13 +850,12 @@ func (r *hubRunner) cancel(deviceID, taskID string) (cancelResponse, bool, error
 	return cancelResponse{TaskID: taskID, Accepted: true}, true, nil
 }
 
-func (r *hubRunner) export(deviceID, taskOrRunID string) (exportRecord, bool, error) {
+func (r *hubRunner) export(deviceID, taskOrRunID, readerConversationID string) (exportRecord, bool, error) {
 	mt := r.find(deviceID, taskOrRunID)
 	if mt == nil {
 		return exportRecord{}, false, nil
 	}
 	mt.mu.Lock()
-	defer mt.mu.Unlock()
 
 	secrets := slices.Clone(mt.extraSecrets)
 	runSummary := map[string]any{
@@ -851,7 +908,7 @@ func (r *hubRunner) export(deviceID, taskOrRunID string) (exportRecord, bool, er
 		events = append(events, b)
 	}
 
-	return exportRecord{
+	rec := exportRecord{
 		ExportFormat:        1,
 		Partial:             !isTerminalStatus(mt.task.Status),
 		IncludesScreenshots: false,
@@ -860,7 +917,30 @@ func (r *hubRunner) export(deviceID, taskOrRunID string) (exportRecord, bool, er
 		RunID:               mt.task.RunID,
 		Run:                 runBytes,
 		Events:              events,
-	}, true, nil
+	}
+	// A complete terminal export with the final answer counts as reading the result.
+	// Partial exports and other internal reads never acknowledge.
+	if !rec.Partial && mt.task.Status == "done" && strings.TrimSpace(mt.task.Answer) != "" {
+		mt.ackTerminalReadLocked(readerConversationID)
+	}
+	mt.mu.Unlock()
+	return rec, true, nil
+}
+
+// readStatus returns a task snapshot for the status tool and acknowledges a
+// terminal snapshot successfully read by the origin conversation.
+func (r *hubRunner) readStatus(deviceID, taskID, readerConversationID string) (remoteTask, bool) {
+	mt := r.find(deviceID, taskID)
+	if mt == nil {
+		return remoteTask{}, false
+	}
+	mt.mu.Lock()
+	snap := mt.snapshotLocked()
+	if isTerminalStatus(snap.Status) {
+		mt.ackTerminalReadLocked(readerConversationID)
+	}
+	mt.mu.Unlock()
+	return snap, true
 }
 
 func (r *hubRunner) runWithBusyRetry(ctx context.Context, mt *hubManagedTask, fn func(callID string) error) error {
@@ -2042,7 +2122,7 @@ func (r *hubRunner) maybeNotifyHandback(mt *hubManagedTask, step int) {
 	if mt == nil || mt.hub == nil || mt.originConversationID == "" {
 		return
 	}
-	if mt.activeWaiters.Load() > 0 {
+	if mt.originWaiters.Load() > 0 {
 		return
 	}
 	mt.mu.Lock()
@@ -2093,21 +2173,87 @@ func (r *hubRunner) maybeNotifyHandback(mt *hubManagedTask, step int) {
 	}()
 }
 
+// ackTerminalReadLocked records that readerConversationID (the origin) successfully
+// read a terminal snapshot. It cancels a pending normal-done wake and returns true
+// when this call acknowledged the read. The caller holds mt.mu.
+func (mt *hubManagedTask) ackTerminalReadLocked(readerConversationID string) bool {
+	reader := strings.TrimSpace(readerConversationID)
+	if reader == "" || reader != mt.originConversationID || !isTerminalStatus(mt.task.Status) {
+		return false
+	}
+	if mt.terminalRead {
+		return false
+	}
+	mt.terminalRead = true
+	if mt.terminalTimer != nil {
+		mt.terminalTimer.Stop()
+		mt.terminalTimer = nil
+	}
+	return true
+}
+
+// maybeNotifyTerminal schedules the terminal wake. A normal done result waits a
+// bounded grace that covers one standard poll cycle; any successful read by the
+// origin cancels it. Failures are dispatched immediately (no grace) so they stay
+// prompt, and every path dispatches at most once.
 func (r *hubRunner) maybeNotifyTerminal(mt *hubManagedTask, step int) {
 	if mt == nil || mt.hub == nil || mt.originConversationID == "" {
 		return
 	}
-	if mt.activeWaiters.Load() > 0 {
-		return
-	}
-	if !mt.terminalNotified.CompareAndSwap(false, true) {
-		return
-	}
+	// Read runner settings before taking mt.mu: the lock order is r.mu then mt.mu.
+	scheduler := r.scheduler()
+	grace := r.terminalGracePeriod()
+
 	mt.mu.Lock()
 	status := mt.task.Status
 	if status != "done" && status != "failed" {
 		mt.mu.Unlock()
 		return
+	}
+	if mt.terminalNotified || mt.terminalTimer != nil || mt.terminalRead {
+		mt.mu.Unlock()
+		return
+	}
+	if status == "failed" && mt.originWaiters.Load() > 0 {
+		// The origin is blocked in wait_task; its returned snapshot carries the failure.
+		mt.mu.Unlock()
+		return
+	}
+	if status == "done" && grace > 0 {
+		mt.terminalTimer = scheduler.AfterFunc(grace, func() {
+			r.dispatchTerminalNotification(mt, step)
+		})
+		mt.mu.Unlock()
+		return
+	}
+	mt.mu.Unlock()
+	r.dispatchTerminalNotification(mt, step)
+}
+
+// dispatchTerminalNotification sends the one terminal assistant.event for the task.
+func (r *hubRunner) dispatchTerminalNotification(mt *hubManagedTask, step int) {
+	mt.mu.Lock()
+	if mt.terminalNotified {
+		mt.mu.Unlock()
+		return
+	}
+	status := mt.task.Status
+	if status != "done" && status != "failed" {
+		mt.mu.Unlock()
+		return
+	}
+	if mt.terminalRead || (status == "failed" && mt.originWaiters.Load() > 0) {
+		if mt.terminalTimer != nil {
+			mt.terminalTimer.Stop()
+			mt.terminalTimer = nil
+		}
+		mt.mu.Unlock()
+		return
+	}
+	mt.terminalNotified = true
+	if mt.terminalTimer != nil {
+		mt.terminalTimer.Stop()
+		mt.terminalTimer = nil
 	}
 	taskID := mt.task.TaskID
 	devName := firstNonEmpty(mt.deviceName, mt.deviceModel, mt.deviceID)
