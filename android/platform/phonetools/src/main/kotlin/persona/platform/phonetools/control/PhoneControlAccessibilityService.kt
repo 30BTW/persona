@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Display
@@ -40,7 +41,22 @@ class PhoneControlAccessibilityService : AccessibilityService() {
             }
         }
         _instance.value = this
+        syncEditorFlag()
         TaskStatusOverlay.recheckActiveWindow()
+    }
+
+    // Dynamic flag only while remote control is enabled. This does not replace the user's keyboard.
+    internal fun syncEditorFlag() {
+        if (Build.VERSION.SDK_INT < 33 || instance.value !== this) return
+        val _ = runCatching {
+            val info = serviceInfo ?: return
+            val flag = AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
+            val flags = if (PhoneControlGateState.isMasterEnabled()) info.flags or flag else info.flags and flag.inv()
+            if (flags != info.flags) {
+                info.flags = flags
+                serviceInfo = info
+            }
+        }
     }
 
     // Screens are read on demand when a call asks. The only event used is a change in the window list, after which the
@@ -80,14 +96,23 @@ class PhoneControlAccessibilityService : AccessibilityService() {
         return windowsOnAllDisplays[displayId].orEmpty()
     }
 
-    suspend fun tap(displayId: Int, x: Float, y: Float, durationMs: Long = 60L): Boolean {
+    // The keyboard can appear or move between observe and gesture dispatch.
+    internal fun tapOutsideIme(displayId: Int, x: Int, y: Int): Boolean {
         if (!PhoneControlGateState.isMasterEnabled()) return false
+        return runCatching {
+            val bounds = ScreenTreeCollector.imeBounds(windowsOnDisplay(displayId))
+            bounds.isEmpty() || !bounds.blocksImeTap(x, y)
+        }.getOrDefault(false)
+    }
+
+    suspend fun tap(displayId: Int, x: Float, y: Float, durationMs: Long = 60L): Boolean {
+        if (!tapOutsideIme(displayId, x.toInt(), y.toInt())) return false
         val path = Path().apply { moveTo(x, y) }
         return dispatchStrokes(displayId, listOf(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(1L))))
     }
 
     suspend fun doubleTap(displayId: Int, x: Float, y: Float): Boolean {
-        if (!PhoneControlGateState.isMasterEnabled()) return false
+        if (!tapOutsideIme(displayId, x.toInt(), y.toInt())) return false
         val path = Path().apply { moveTo(x, y) }
         val first = GestureDescription.StrokeDescription(path, 0L, 45L)
         val second = GestureDescription.StrokeDescription(path, 110L, 45L)
@@ -95,7 +120,7 @@ class PhoneControlAccessibilityService : AccessibilityService() {
     }
 
     suspend fun longPress(displayId: Int, x: Float, y: Float, durationMs: Long = 650L): Boolean {
-        if (!PhoneControlGateState.isMasterEnabled()) return false
+        if (!tapOutsideIme(displayId, x.toInt(), y.toInt())) return false
         val path = Path().apply { moveTo(x, y) }
         return dispatchStrokes(displayId, listOf(GestureDescription.StrokeDescription(path, 0L, durationMs)))
     }
@@ -112,9 +137,10 @@ class PhoneControlAccessibilityService : AccessibilityService() {
         )
     }
 
-    fun setNodeText(node: AccessibilityNodeInfo, text: String, clearFirst: Boolean): Boolean {
+    fun setNodeText(node: AccessibilityNodeInfo, text: String, clearFirst: Boolean, canWrite: () -> Boolean = { true }): Boolean {
         if (!PhoneControlGateState.isMasterEnabled()) return false
-        val _ = node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        if (!node.isFocused) { val _ = node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        if (!canWrite()) return false
         if (clearFirst) {
             val clearArgs = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
@@ -124,7 +150,7 @@ class PhoneControlAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return PhoneControlGateState.isMasterEnabled() && canWrite() && node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     /** A global action (Back, Home, Recents); refused while the switch is off. */

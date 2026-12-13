@@ -37,14 +37,16 @@ internal object ScreenTreeCollector {
         AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER,
     )
 
-    fun isImeWindowVisible(windows: List<AccessibilityWindowInfo>): Boolean {
+    fun imeBounds(windows: List<AccessibilityWindowInfo>): List<List<Int>> = windows.mapNotNull { w ->
+        if (w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) return@mapNotNull null
         val bounds = Rect()
-        return windows.any { w ->
-            if (w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) return@any false
-            w.getBoundsInScreen(bounds)
-            !bounds.isEmpty || w.root != null || w.isActive || w.isFocused
-        }
+        w.getBoundsInScreen(bounds)
+        if (bounds.isEmpty && w.root == null && !w.isActive && !w.isFocused) return@mapNotNull null
+        // Keep an empty rectangle for a visible window of unknown size. Never infer a keyboard height.
+        listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)
     }
+
+    fun isImeWindowVisible(windows: List<AccessibilityWindowInfo>): Boolean = imeBounds(windows).isNotEmpty()
 
     private fun filterContentWindows(
         windows: List<AccessibilityWindowInfo>,
@@ -88,8 +90,8 @@ internal object ScreenTreeCollector {
         width: Int,
         height: Int,
         ownPackage: String,
+        imeVisible: Boolean = isImeWindowVisible(windows),
     ): CollectedScreen {
-        val imeVisible = isImeWindowVisible(windows)
         val contentWindows = filterContentWindows(windows, ownPackage)
 
         val topPkg = contentWindows

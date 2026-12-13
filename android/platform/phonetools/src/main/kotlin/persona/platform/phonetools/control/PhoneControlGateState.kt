@@ -25,7 +25,11 @@ object PhoneControlGateState {
     }
 
     fun update(master: Boolean, otp: Boolean) {
-        masterEnabled.set(master)
+        if (masterEnabled.getAndSet(master) != master) {
+            PhoneControlAccessibilityService.instance.value?.let { service ->
+                service.mainExecutor.execute { service.syncEditorFlag() }
+            }
+        }
         otpAllowed.set(otp)
         if (!master || !otp) {
             notificationBuffer.clear()
@@ -33,8 +37,6 @@ object PhoneControlGateState {
     }
 
     fun resetForShutdown() {
-        masterEnabled.set(false)
-        otpAllowed.set(true)
-        notificationBuffer.clear()
+        update(master = false, otp = true)
     }
 }

@@ -3,9 +3,13 @@ package persona.platform.phonetools.control
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -25,6 +29,9 @@ internal class AndroidScreenController(
 
     private val nodeCache = ConcurrentHashMap<String, List<CollectedNode>>()
 
+    @Volatile
+    private var textTarget: TextObservation? = null
+
     private fun requireA11y(): PhoneControlAccessibilityService =
         serviceProvider() ?: throw PhoneControlException("accessibility_offline", "Accessibility service is not connected")
 
@@ -34,17 +41,25 @@ internal class AndroidScreenController(
         screenshotQuality: Int,
     ): ScreenSnapshot = withContext(Dispatchers.IO) {
         val a11y = requireA11y()
+        textTarget = null
+        val observedAt = SystemClock.elapsedRealtime()
+        val editor = a11y.activeEditor()
         val width = context.resources.displayMetrics.widthPixels
         val height = context.resources.displayMetrics.heightPixels
         var collected: CollectedScreen
         var topPkg: String?
         var attempt = 0
+        var windowId: Int?
+        var imeBounds: List<List<Int>>
         while (true) {
+            val windows = a11y.windowsOnDisplay(Display.DEFAULT_DISPLAY)
+            imeBounds = ScreenTreeCollector.imeBounds(windows)
             collected = ScreenTreeCollector.collect(
-                windows = a11y.windowsOnDisplay(Display.DEFAULT_DISPLAY),
+                windows = windows,
                 width = width,
                 height = height,
                 ownPackage = context.packageName,
+                imeVisible = imeBounds.isNotEmpty(),
             )
             // Some launchers and system screens expose no interactive window list; fall back to the active root.
             if (collected.nodes.isEmpty()) {
@@ -58,6 +73,7 @@ internal class AndroidScreenController(
             }
             topPkg = collected.topPackage
                 ?: runCatching { a11y.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+            windowId = topPkg?.let { windows.textWindow(it) }
             // A screen in transition can briefly report nothing: retry a couple of times before answering empty.
             if (collected.nodes.isNotEmpty() || !topPkg.isNullOrBlank() || attempt >= EMPTY_TREE_RETRY_COUNT) break
             attempt++
@@ -65,6 +81,10 @@ internal class AndroidScreenController(
         }
 
         val snapshotId = "snap_${UUID.randomUUID().toString().take(8)}"
+        if (!topPkg.isNullOrBlank() && topPkg != context.packageName && windowId != null) {
+            val searchEditor = editor?.takeIf { collected.safeForSearch() }
+            textTarget = TextObservation(snapshotId, topPkg, windowId, collected.uiHash, searchEditor, observedAt)
+        }
         nodeCache.clear()
         val _ = nodeCache.put(snapshotId, collected.nodes)
 
@@ -85,6 +105,7 @@ internal class AndroidScreenController(
             hasPasswordField = collected.hasPasswordField,
             uiHash = collected.uiHash,
             imeVisible = collected.imeVisible,
+            imeBounds = imeBounds,
             windowDiagnostics = collected.diagnostics,
             screenshot = capture.payload,
             screenshotOmittedReason = capture.omittedReason,
@@ -94,6 +115,9 @@ internal class AndroidScreenController(
     override suspend fun tapRef(ref: String, snapshotId: String): ActionOutcome = withContext(Dispatchers.IO) {
         val a11y = requireA11y()
         val entry = resolveNode(ref, snapshotId) ?: return@withContext ActionOutcome.Failed("ref_expired:$ref")
+        if (!a11y.tapOutsideIme(Display.DEFAULT_DISPLAY, entry.element.centerX, entry.element.centerY)) {
+            return@withContext ActionOutcome.Failed("Keyboard may cover this target; re-observe")
+        }
         val route = tapRoute(entry, ancestorChain(entry.node))
         if (route is TapRoute.Click && route.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             delay(ACTION_SETTLE_MS)
@@ -160,13 +184,66 @@ internal class AndroidScreenController(
         snapshotId: String?,
         text: String,
         clearFirst: Boolean,
+        authorize: (ActionRiskContext) -> Boolean,
     ): ActionOutcome = withContext(Dispatchers.IO) {
+        val failed = ActionOutcome.Failed("Text target unavailable or changed; hand to user")
+        val target = textTarget?.takeIf { it.snapshotId == snapshotId } ?: return@withContext failed
+        val nodes = nodeCache[snapshotId] ?: return@withContext failed
         val a11y = requireA11y()
-        val node = resolveEditableNode(ref, snapshotId)
-            ?: return@withContext ActionOutcome.Failed("No editable field found")
-        val ok = a11y.setNodeText(node, text, clearFirst)
-        delay(TEXT_SETTLE_MS)
-        if (ok) ActionOutcome.Ok("Entered text (${text.length} chars)") else ActionOutcome.Failed("Failed to set text on target field")
+        val actionContext = coroutineContext
+        fun allowed(risk: ActionRiskContext) = actionContext.isActive && textTarget === target &&
+            target.fresh(SystemClock.elapsedRealtime()) &&
+            serviceProvider() === a11y && PhoneControlGateState.isMasterEnabled() && authorize(risk)
+        fun freshScreen(): CollectedScreen? {
+            val windows = a11y.windowsOnDisplay(Display.DEFAULT_DISPLAY)
+            if (windows.textWindow(target.owner) != target.windowId) return null
+            val metrics = context.resources.displayMetrics
+            return ScreenTreeCollector.collect(windows, metrics.widthPixels, metrics.heightPixels, context.packageName)
+                .takeIf { it.topPackage == target.owner && it.uiHash == target.uiHash }
+        }
+        try {
+            val node = if (ref != null) {
+                editableTarget(nodes, ref, { it.acceptsDirectText() }, ::findEditableDescendant)
+                    ?: return@withContext failed
+            } else {
+                nodes.singleOrNull { it.element.editable && it.element.focused }?.node
+            }
+            val outcome = if (node != null) {
+                val screen = freshScreen() ?: return@withContext failed
+                val wasFocused = node.isFocused
+                if (!node.refresh() || wasFocused != node.isFocused ||
+                    (!wasFocused && screen.nodes.any { it.element.focused && it.element.editable })
+                ) return@withContext failed
+                fun valid(): Boolean {
+                    if (!node.refresh() || node.windowId != target.windowId || node.packageName?.toString() != target.owner ||
+                        !node.isEnabled || !node.isVisibleToUser || !node.acceptsDirectText() || node.isSensitiveField() ||
+                        !safeTextTarget(node.inputType, node.targetLabel()) ||
+                        a11y.windowsOnDisplay(Display.DEFAULT_DISPLAY).textWindow(target.owner) != target.windowId
+                    ) return false
+                    return allowed(ActionRiskContext("input_text", node.targetLabel(), node.viewIdResourceName.orEmpty(),
+                        target.owner, screen.visibleTexts, screen.hasPasswordField))
+                }
+                // ACTION_SET_TEXT already replaces the entire value. Do not clear separately:
+                // a failed second action would leave the original field empty.
+                if (!valid() || wasFocused != node.isFocused ||
+                    !a11y.setNodeText(node, text, clearFirst = false) { valid() && node.isFocused }
+                ) return@withContext failed
+                ActionOutcome.Ok("Entered text")
+            } else {
+                if (Build.VERSION.SDK_INT < 33 || ref != null || nodes.any { it.element.editable } ||
+                    !a11y.commitSearch(target, text, ::allowed, ::freshScreen)
+                ) return@withContext failed
+                ActionOutcome.Ok("Text entry verified")
+            }
+            delay(TEXT_SETTLE_MS)
+            outcome
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            failed
+        } finally {
+            if (textTarget === target) textTarget = null
+        }
     }
 
     override suspend fun fillVerificationCode(
@@ -268,11 +345,12 @@ internal class AndroidScreenController(
     }
 
     override fun clearCaches() {
+        textTarget = null
         nodeCache.clear()
     }
 
     private fun nodesFor(snapshotId: String?): List<CollectedNode>? =
-        snapshotId?.let { nodeCache[it] } ?: nodeCache.values.firstOrNull()
+        if (snapshotId == null) nodeCache.values.firstOrNull() else nodeCache[snapshotId]
 
     private fun resolveNode(ref: String, snapshotId: String): CollectedNode? =
         nodesFor(snapshotId)?.let { findNodeByRef(it, ref) }

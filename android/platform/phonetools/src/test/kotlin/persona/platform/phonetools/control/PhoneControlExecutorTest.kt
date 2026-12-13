@@ -26,6 +26,8 @@ class PhoneControlExecutorTest {
     ) : ScreenPort {
         var tapRefCount = 0
         var tapXYCount = 0
+        var beforeInput: () -> Unit = {}
+        var currentRisk = ActionRiskContext("input_text", currentPackage = "com.example.shop")
         var inputTextCalls = mutableListOf<String>()
         var filledCodes = mutableListOf<String>()
         var launchedApps = mutableListOf<String>()
@@ -57,7 +59,9 @@ class PhoneControlExecutorTest {
         override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) = ActionOutcome.Ok("Swiped")
         override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean) = ActionOutcome.Ok("Scrolled")
 
-        override suspend fun inputText(ref: String?, snapshotId: String?, text: String, clearFirst: Boolean): ActionOutcome {
+        override suspend fun inputText(ref: String?, snapshotId: String?, text: String, clearFirst: Boolean, authorize: (ActionRiskContext) -> Boolean): ActionOutcome {
+            beforeInput()
+            if (!authorize(currentRisk)) return ActionOutcome.Failed("refused")
             val _ = inputTextCalls.add(text)
             return ActionOutcome.Ok("Entered text")
         }
@@ -143,6 +147,37 @@ class PhoneControlExecutorTest {
         assertFalse(res.ok)
         assertEquals("control_disabled", res.error?.code)
         assertFalse(factoryCalled)
+    }
+
+    @Test
+    fun keyboardBoundsProtectUnderlyingRefsButAllowUnindexedWebContent() = runTest {
+        val fake = FakeScreenPort(sampleSnapshot().copy(
+            imeVisible = true,
+            imeBounds = listOf(listOf(120, 250, 700, 600), listOf(800, 400, 1080, 600)),
+        ))
+        val executor = PhoneControlExecutor({ fake }, { true }, { SafetyGateConfig() }, sampleDeviceState())
+        val observed = executor.execute(testCall("observe", "observe")).result!!
+        assertEquals("[[120,250,700,600],[800,400,1080,600]]", observed["ime_bounds"].toString())
+        suspend fun tap(id: String, x: Int, y: Int, byRef: Boolean = false) =
+            executor.execute(testCall(id, "action", buildJsonObject {
+                put("action", if (byRef) "tap" else "tap_xy")
+                putJsonObject("params") {
+                    put("x", x)
+                    put("y", y)
+                    if (byRef) put("ref", "@e1")
+                }
+            })).result!!["ok"]!!.jsonPrimitive.boolean
+        assertTrue(tap("suggestion", 500, 249))
+        assertTrue(tap("gap", 700, 400))
+        assertFalse(tap("edge", 120, 250))
+        assertFalse(tap("covered", 200, 300))
+        assertFalse(tap("underlying", 10, 10, byRef = true))
+        assertFalse(tap("second", 900, 420))
+        fake.snapshot = fake.snapshot.copy(imeBounds = emptyList())
+        val _ = executor.execute(testCall("again", "observe"))
+        assertFalse(tap("unknown", 10, 10))
+        assertEquals(2, fake.tapXYCount)
+        assertEquals(0, fake.tapRefCount)
     }
 
     @Test
@@ -379,6 +414,71 @@ class PhoneControlExecutorTest {
     }
 
     @Test
+    fun textRequiresCurrentOwnerAndSnapshotAndOnlyOneAttempt() = runTest {
+        val fake = FakeScreenPort()
+        val executor = PhoneControlExecutor({ fake }, { true }, { SafetyGateConfig() }, sampleDeviceState())
+        suspend fun observe() = executor.execute(testCall("observe", "observe", buildJsonObject { put("task_id", "t") }))
+        suspend fun write(key: String, task: String = "t", sid: String = "snap-1", ref: String? = null) =
+            executor.execute(testCall(key, "action", buildJsonObject {
+                put("task_id", task)
+                put("snapshot_id", sid)
+                put("action", "input_text")
+                putJsonObject("params") {
+                    if (ref != null) put("ref", ref)
+                    put("text", "fixture")
+                }
+            })).result!!["ok"]!!.jsonPrimitive.boolean
+
+        assertFalse(write("missing"))
+        observe()
+        assertFalse(write("wrong-owner", task = "other"))
+        assertEquals("t", executor.activeTaskId)
+        observe()
+        assertFalse(write("stale", sid = "old"))
+        observe()
+        assertFalse(write("empty", sid = ""))
+        observe()
+        assertFalse(write("blank", ref = " "))
+        observe()
+        assertTrue(write("once"))
+        assertTrue(write("once")) // idempotency replay returns the original result without another write
+        assertFalse(write("twice"))
+        assertEquals(listOf("fixture"), fake.inputTextCalls)
+    }
+
+    @Test
+    fun rechecksOwnerDeviceAndGateImmediatelyBeforeWrite() = runTest {
+        for (change in listOf("pause", "takeover", "stop", "disconnect", "package", "captcha", "payment", "lock", "disabled")) {
+            val fake = FakeScreenPort()
+            var state = sampleDeviceState().snapshot()
+            val executor = PhoneControlExecutor({ fake }, { true }, { SafetyGateConfig() }, DeviceControlStateProvider { state })
+            val _ = executor.execute(testCall("o", "observe", buildJsonObject { put("task_id", "t") }))
+            fake.beforeInput = {
+                when (change) {
+                    "pause" -> { val _ = executor.togglePauseFromPhone() }
+                    "takeover" -> { val _ = executor.takeOverFromPhone() }
+                    "stop" -> { val _ = executor.stopFromPhone() }
+                    "disconnect" -> executor.resetSession()
+                    "package" -> fake.currentRisk = fake.currentRisk.copy(currentPackage = "other")
+                    "captcha" -> fake.currentRisk = fake.currentRisk.copy(visibleTexts = listOf("slide to verify"))
+                    "payment" -> fake.currentRisk = fake.currentRisk.copy(targetLabel = "pay now")
+                    "lock" -> state = state.copy(deviceLocked = true)
+                    "disabled" -> state = state.copy(masterEnabled = false)
+                }
+            }
+            val result = executor.execute(testCall("a", "action", buildJsonObject {
+                put("task_id", "t")
+                put("action", "input_text")
+                put("snapshot_id", "snap-1")
+                putJsonObject("params") { put("text", "fixture") }
+            }))
+            assertFalse(change, result.result!!["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(change, fake.inputTextCalls.isEmpty())
+            assertFalse(change, result.result.toString().contains("fixture"))
+        }
+    }
+
+    @Test
     fun inputTextDoesNotFalseTriggerPaymentGateOnSearchBox() = runTest {
         val fake = FakeScreenPort(
             snapshot = ScreenSnapshot(
@@ -409,7 +509,7 @@ class PhoneControlExecutorTest {
             safetyPolicyProvider = { SafetyGateConfig(blockRealPayment = true) },
             deviceStateProvider = sampleDeviceState(),
         )
-        val _ = executor.execute(testCall("obs-2", "observe"))
+        val _ = executor.execute(testCall("obs-2", "observe", buildJsonObject { put("task_id", "search") }))
 
         val typed = executor.execute(
             testCall(
@@ -417,9 +517,10 @@ class PhoneControlExecutorTest {
                 op = "action",
                 args = buildJsonObject {
                     put("action", "input_text")
+                    put("task_id", "search")
+                    put("snapshot_id", "snap-search")
                     putJsonObject("params") {
                         put("ref", "@e1")
-                        put("snapshot_id", "snap-search")
                         put("text", "立即支付教程") // i18n-ignore: test search query containing payment word
                     }
                 },

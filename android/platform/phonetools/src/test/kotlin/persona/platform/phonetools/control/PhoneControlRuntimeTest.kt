@@ -101,7 +101,7 @@ class PhoneControlRuntimeTest {
         override suspend fun longPressRef(ref: String, snapshotId: String) = ActionOutcome.Ok("press")
         override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) = ActionOutcome.Ok("swipe")
         override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean) = ActionOutcome.Ok("scroll")
-        override suspend fun inputText(ref: String?, snapshotId: String?, text: String, clearFirst: Boolean) = ActionOutcome.Ok("text")
+        override suspend fun inputText(ref: String?, snapshotId: String?, text: String, clearFirst: Boolean, authorize: (ActionRiskContext) -> Boolean) = ActionOutcome.Ok("text")
         override suspend fun pressBack() = ActionOutcome.Ok("back")
         override suspend fun pressHome() = ActionOutcome.Ok("home")
         override suspend fun pressRecents() = ActionOutcome.Ok("recents")

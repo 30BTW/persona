@@ -51,6 +51,8 @@ data class ScreenSnapshot(
     val screenshotOmittedReason: String? = null,
     /** Parts of [screenshot] were covered because they showed a verification code already handed out. */
     val screenshotRedacted: Boolean = false,
+    /** Physical display coordinates, one [left, top, right, bottom) rectangle per visible IME window. */
+    val imeBounds: List<List<Int>> = emptyList(),
 ) {
     fun findRef(ref: String): UiElement? = elements.firstOrNull { it.ref == ref }
 
@@ -92,6 +94,13 @@ data class ScreenSnapshot(
     }
 }
 
+/** Unknown or incomplete geometry must not expose a key through an app node underneath it. */
+internal fun List<List<Int>>.blocksImeTap(x: Int, y: Int): Boolean =
+    isEmpty() || any { r ->
+        r.size != 4 || r[0] >= r[2] || r[1] >= r[3] ||
+            (x in r[0] until r[2] && y in r[1] until r[3])
+    }
+
 sealed interface ActionOutcome {
     data class Ok(val detail: String, val uiChanged: Boolean = true) : ActionOutcome
     data class Failed(val error: String) : ActionOutcome
@@ -119,7 +128,7 @@ interface ScreenPort {
     suspend fun longPressRef(ref: String, snapshotId: String): ActionOutcome
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 320L): ActionOutcome
     suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionOutcome
-    suspend fun inputText(ref: String?, snapshotId: String?, text: String, clearFirst: Boolean = true): ActionOutcome
+    suspend fun inputText(ref: String?, snapshotId: String?, text: String, clearFirst: Boolean = true, authorize: (ActionRiskContext) -> Boolean): ActionOutcome
     suspend fun pressBack(): ActionOutcome
     suspend fun pressHome(): ActionOutcome
     suspend fun pressRecents(): ActionOutcome
