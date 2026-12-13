@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -119,7 +120,10 @@ fun JModelPanel(
                 extra = if (open.current) currentExtra else null, onBack = { customizing = null })
             return@JSheet
         }
-        header?.invoke()
+        if (header != null) {
+            header()
+            Spacer(Modifier.height(Tokens.Space.s))
+        }
         Column(Modifier.padding(horizontal = pagePadding), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             JSearchField(query, { query = it }, stringResource(R.string.designsystem_modelpanel_search))
             state.note?.let { note ->
@@ -135,7 +139,7 @@ fun JModelPanel(
             }
         }
         Spacer(Modifier.height(Tokens.Space.s))
-        Row(Modifier.fillMaxWidth().height(Tokens.Size.box150 * 3)) {
+        Row(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = Tokens.Size.box150 * 3)) {
             Rail(providers, view, query.isNotBlank(), onView = { view = it; query = "" })
             Box(Modifier.width(Tokens.Size.line).fillMaxHeight().background(PersonaTheme.palette.line))
             ModelList(sections, view, query, state, prefs, onPrefs, words, picking, onPick,
@@ -145,8 +149,10 @@ fun JModelPanel(
         }
         if (onConfigure != null) {
             JDivider()
-            JTextButton(stringResource(R.string.designsystem_modelpanel_configure), { onDismiss(); onConfigure() },
-                Modifier.padding(horizontal = pagePadding), icon = PhIcons.GearSix)
+            Box(Modifier.fillMaxWidth().padding(horizontal = pagePadding, vertical = Tokens.Space.xs)) {
+                JTextButton(stringResource(R.string.designsystem_modelpanel_configure), { onDismiss(); onConfigure() },
+                    icon = PhIcons.GearSix)
+            }
         }
     }
 }
@@ -177,6 +183,7 @@ private fun Rail(providers: List<PanelProvider>, view: PanelView, searching: Boo
         providers.distinctBy { it.id }.forEach { p ->
             Cell(p.name, shown == PanelView.Provider(p.id), { onView(PanelView.Provider(p.id)) }) { JProviderTile(p.name, size = Tokens.Size.iconXS) }
         }
+        Spacer(Modifier.height(Tokens.Space.s))
     }
 }
 
@@ -227,7 +234,11 @@ private fun ModelList(
         }
     }
     val loadingText = stringResource(R.string.designsystem_modelpanel_loading)
-    LazyColumn(modifier.fillMaxHeight().testTag("model-panel-list"), list) {
+    LazyColumn(
+        modifier.fillMaxHeight().testTag("model-panel-list"),
+        list,
+        contentPadding = PaddingValues(bottom = Tokens.Space.m),
+    ) {
         if (catalog == null) content()
         else jLoadableContent(catalog, onRetryCatalog, loadingText, isEmpty = { sections.isEmpty() }, empty = content) { content() }
     }
@@ -302,15 +313,48 @@ private fun ModelRow(
         verticalAlignment = Alignment.CenterVertically) {
         JProviderTile(row.provider.name)
         Spacer(Modifier.width(Tokens.Space.s))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = PersonaTheme.type.callout.copy(fontWeight = FontWeight.Medium), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            second?.takeIf(String::isNotBlank)?.let { Text(it, style = PersonaTheme.type.micro, color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
-            modifier = Modifier.semantics { contentDescription = setupWords }) {
-            words.mark(row.provider.engine)?.let { JAgentMark(it, size = Tokens.Size.markXS) }
-            effort?.let { Text(it, style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1, softWrap = false) }
-            rowSpeed?.let { JSpeedMark(it, size = Tokens.Size.markXS, tint = palette.ink2) }
+        val subtitle = second?.takeIf(String::isNotBlank)
+        val mark = words.mark(row.provider.engine)
+        val hasMeta = mark != null || effort != null || rowSpeed != null
+        Column(
+            Modifier.weight(1f).padding(end = Tokens.Space.xs),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+        ) {
+            Text(
+                name,
+                style = PersonaTheme.type.callout.copy(fontWeight = FontWeight.Medium),
+                color = palette.ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null || hasMeta) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                ) {
+                    if (subtitle != null) {
+                        Text(
+                            subtitle,
+                            Modifier.weight(1f, fill = false),
+                            style = PersonaTheme.type.micro,
+                            color = palette.ink2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (hasMeta) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                            modifier = Modifier.semantics { contentDescription = setupWords },
+                        ) {
+                            mark?.let { JAgentMark(it, size = Tokens.Size.markXS) }
+                            effort?.let { Text(it, style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1, softWrap = false) }
+                            rowSpeed?.let { JSpeedMark(it, size = Tokens.Size.markXS, tint = palette.ink2) }
+                        }
+                    }
+                }
+            }
         }
         if (row.kind != PanelRow.Kind.Typed) JIconButton(PhIcons.Star,
             stringResource(if (starred) R.string.designsystem_modelpanel_remove_favorite else R.string.designsystem_modelpanel_save_favorite),
