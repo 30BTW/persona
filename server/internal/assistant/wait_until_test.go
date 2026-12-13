@@ -71,7 +71,7 @@ func enableWaitUntilForTest(t *testing.T, s *Service) {
 
 func waitUntilTestArgs(until string) json.RawMessage {
 	b, _ := json.Marshal(until)
-	return json.RawMessage(`{"reason":"PR 42 merges","until":` + string(b) + `,"url":"https://github.com/acme/widgets/pull/42","pr_event":"merged"}`)
+	return json.RawMessage(`{"reason":"PR 12 merges","until":` + string(b) + `,"url":"` + externalPRSource + `","pr_event":"merged"}`)
 }
 
 func TestWaitUntilDisabledAndCallerBound(t *testing.T) {
@@ -391,6 +391,7 @@ func TestWaitUntilAfterTimeoutRegistersANewRound(t *testing.T) {
 	if got := todoNow(s, task.ID).Supervision.parking(); got.AgentWait.WakeSentAt.IsZero() {
 		t.Fatalf("timeout wake was not committed: %+v", got.AgentWait)
 	}
+	s.deploy.forge = &externalPRForge{terminal: "closed"} // re-registering the wait on the now closed PR is not refused (#30524)
 	if res := s.agentTool(ctx, "box", "s1", "wait_until", waitUntilTestArgs("2h")); res.IsError {
 		t.Fatalf("new wait after timeout: %s", resultText(res))
 	}
@@ -448,8 +449,7 @@ func TestWaitUntilWorkerAdoptsSupervisorPark(t *testing.T) {
 	if old == nil || old.ParkEndedAt.IsZero() {
 		t.Fatalf("supervisor park was not closed: %+v", old)
 	}
-	p := cur.Supervision.parking()
-	if p == nil || p.AgentWait == nil || p.AgentWait.Session != "s1" || !p.AgentWait.NotifySupervisor {
+	if p := cur.Supervision.parking(); p == nil || p.AgentWait == nil || p.AgentWait.Session != "s1" || !p.AgentWait.NotifySupervisor {
 		t.Fatalf("adopted wait = %+v", p)
 	}
 }

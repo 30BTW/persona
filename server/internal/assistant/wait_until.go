@@ -184,7 +184,7 @@ func (s *Service) toolWaitUntil(ctx context.Context, machine, session string, ra
 	if err != nil {
 		return "", waitUntilArgumentError(a, err)
 	}
-	prWarn, err := s.admitPRWait(ctx, p.Evidence)
+	prWarn, err := s.admitPRWait(ctx, p.Evidence, t.Supervision.parking()) // the same PR: a takeover or a re-registration
 	if err != nil {
 		return "", err
 	}

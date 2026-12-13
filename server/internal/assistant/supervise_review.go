@@ -340,7 +340,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	// Only a brand-new wait gets the draft/closed admission fact check. Reparking an existing round is the
 	// supervisor correcting a captured wait; the PR sweep fence owns terminal facts there and must not be refused.
 	if parkRequested && park.Evidence != nil && t.Supervision.parking() == nil {
-		warn, admitErr := s.admitPRWait(ctx, park.Evidence)
+		warn, admitErr := s.admitPRWait(ctx, park.Evidence, nil)
 		if admitErr != nil {
 			return "", admitErr
 		}
