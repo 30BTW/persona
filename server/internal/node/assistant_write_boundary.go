@@ -116,16 +116,18 @@ func (n *Node) fileBoundaryDecision(ctx context.Context, session, cwd, tool stri
 		return writeboundary.Decision{}
 	}
 	cfg, known := n.assistantLarkKnown(ctx)
-	if cfg.WriteBoundary.IsZero() {
-		if known || !protectedHook(ctx) {
-			return writeboundary.Decision{}
-		}
+	// No current policy, and one held (invalidated, kept, or taken from the record) or a hook that says the
+	// conversation was started with the boundary: its writes are refused as unverifiable.
+	if !known && (!cfg.WriteBoundary.IsZero() || protectedHook(ctx)) {
 		return tighten(n.unknownPolicyBoundary(ctx, func(b writeboundary.Boundary) writeboundary.Decision {
 			if explicitPaths != nil {
 				return b.CheckPaths(cwd, explicitPaths)
 			}
 			return b.CheckTool(tool, cwd, raw)
 		}), vouched)
+	}
+	if cfg.WriteBoundary.IsZero() {
+		return writeboundary.Decision{}
 	}
 	boundary := n.mainWriteBoundaryKnown(cfg, convCwd, known)
 	if explicitPaths != nil {
@@ -166,11 +168,11 @@ func (n *Node) writeBoundaryBash(ctx context.Context, cfg proto.AssistantLark, k
 	if !ok {
 		return writeboundary.Decision{}
 	}
-	if cfg.WriteBoundary.IsZero() {
-		if known || !protectedHook(ctx) {
-			return writeboundary.Decision{}
-		}
+	if !known && (!cfg.WriteBoundary.IsZero() || protectedHook(ctx)) { // as fileBoundaryDecision
 		return tighten(n.unknownPolicyBoundary(ctx, func(b writeboundary.Boundary) writeboundary.Decision { return b.CheckCommand(cwd, command) }), vouched)
+	}
+	if cfg.WriteBoundary.IsZero() {
+		return writeboundary.Decision{}
 	}
 	return tighten(n.mainWriteBoundaryKnown(cfg, convCwd, known).CheckCommand(cwd, command), vouched)
 }
@@ -326,13 +328,22 @@ func (n *Node) assistantWriteLaunchPolicy(ctx context.Context, execution modelEx
 // assistantWriteLaunchPolicyKnown is assistantWriteLaunchPolicy, and whether it comes from a fetched, current policy
 // (assistantLarkKnown): an empty one that does not is "no policy to go by", not "the boundary is off".
 func (n *Node) assistantWriteLaunchPolicyKnown(ctx context.Context, execution modelExecution) (proto.AssistantWriteBoundary, bool) {
+	policy, known, _ := n.assistantWriteLaunchPolicyCurrent(ctx, execution)
+	return policy, known
+}
+
+// assistantWriteLaunchPolicyCurrent is assistantWriteLaunchPolicyKnown, and whether the node's policy is current
+// (assistantLarkKnown), from the same read: a non-empty one that is not (invalidated, handed over from an earlier
+// connection, or taken from the record, write_boundary_seed.go) counts as the policy, but no process is started or
+// kept with less OS confinement than it had because of it (sandboxKeptWhileUnverified).
+func (n *Node) assistantWriteLaunchPolicyCurrent(ctx context.Context, execution modelExecution) (policy proto.AssistantWriteBoundary, known, current bool) {
 	if !execution.IsMain || execution.Origin == originInbox {
-		return proto.AssistantWriteBoundary{}, true
+		return proto.AssistantWriteBoundary{}, true, true
 	}
-	lark, known := n.assistantLarkKnown(ctx)
+	lark, current := n.assistantLarkKnown(ctx)
 	cfg := lark.WriteBoundary
 	if cfg.IsZero() {
-		return proto.AssistantWriteBoundary{}, known
+		return proto.AssistantWriteBoundary{}, current, current
 	}
 	// Confirm, enforce and the L1 allowlist are all read by the hook on use.
 	// Restart only for changes to the registered hooks or the OS profile.
@@ -340,7 +351,13 @@ func (n *Node) assistantWriteLaunchPolicyKnown(ctx context.Context, execution mo
 	if !cfg.OSSandbox {
 		cfg.WritableRoots = nil
 	}
-	return cfg, true
+	return cfg, true, current
+}
+
+// sandboxKeptWhileUnverified says own, the boundary a process was started with, goes first over held, a policy the
+// node holds but cannot verify: held would drop the OS sandbox own has.
+func sandboxKeptWhileUnverified(own, held proto.AssistantWriteBoundary) bool {
+	return own.OSSandbox && !held.OSSandbox
 }
 
 // keptWriteLaunchPolicy records in kept, and returns, the boundary p was started with when p is a conversation's Claude
@@ -374,24 +391,27 @@ func mergeWriteLaunchKept(into, from map[string]proto.AssistantWriteBoundary) ma
 }
 
 // launchWritePolicy is the write boundary a new process of conversation id starts with: the policy's when the node has
-// one to go by (and what was kept for id is then forgotten), else the one its previous Claude or Codex process was
-// started with, kept until a main start with a known policy; empty when neither says so. A start that is not the main
-// conversation's own takes no boundary and leaves what is kept for the conversation's next main start.
+// one to go by (and what was kept for id is then forgotten once that policy is current), else the one its previous
+// Claude or Codex process was started with, kept until a main start with a current policy; empty when neither says so.
+// A policy that cannot be verified does not take away the OS sandbox the previous process had. A start that is not the
+// main conversation's own takes no boundary and leaves what is kept for the conversation's next main start.
 func (n *Node) launchWritePolicy(ctx context.Context, id string, execution modelExecution) proto.AssistantWriteBoundary {
 	if !execution.IsMain || execution.Origin == originInbox {
 		return proto.AssistantWriteBoundary{}
 	}
-	policy, known := n.assistantWriteLaunchPolicyKnown(ctx, execution)
+	policy, known, current := n.assistantWriteLaunchPolicyCurrent(ctx, execution)
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if kept, ok := n.writeLaunchKept[id]; ok && !current && sandboxKeptWhileUnverified(kept, policy) {
+		return kept // a policy that cannot be verified does not drop the OS sandbox the predecessor had
+	}
 	if known {
-		delete(n.writeLaunchKept, id)
+		if current {
+			delete(n.writeLaunchKept, id)
+		}
 		return policy
 	}
-	if policy.IsZero() {
-		return n.writeLaunchKept[id]
-	}
-	return policy
+	return n.writeLaunchKept[id]
 }
 
 // hasWriteLaunchKept reports whether a write boundary is kept for a replacement of conversation id's Claude or Codex process.
@@ -508,9 +528,10 @@ func (n *Node) codexBoundaryRoots(ctx context.Context, isMain bool, cwd string, 
 	lark, known := n.assistantLarkKnown(ctx)
 	cfg := lark.WriteBoundary
 	fromLaunch := false
-	if cfg.IsZero() && !known && launched.OSSandbox {
-		// Started confined, with no policy to go by: the directories it was started with, which its OS sandbox
-		// already allows no more than. Its hook refuses writes until the policy arrives; reads go on.
+	if !known && launched.OSSandbox && !cfg.OSSandbox {
+		// Started confined, with no policy to go by or one that cannot be verified and lacks the OS sandbox: the
+		// directories it was started with, which its OS sandbox already allows no more than. Its hook refuses writes
+		// until the policy arrives; reads go on.
 		cfg, fromLaunch = launched, true
 	}
 	if cfg.IsZero() || !cfg.OSSandbox {

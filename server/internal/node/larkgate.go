@@ -1007,15 +1007,22 @@ func (n *Node) pullAssistantLarkKnown(ctx context.Context) (proto.AssistantLark,
 			return cached, known
 		}
 		previous := n.larkCfg.WriteBoundary
-		changed := !previous.Equal(cfg.WriteBoundary) || n.larkCfgInvalid && !cfg.WriteBoundary.IsZero()
+		// A boundary taken from the record (seedWriteBoundaryPolicy) is replaced as a change, even by an equal one:
+		// what was started under it is refreshed to the verified policy.
+		changed := !previous.Equal(cfg.WriteBoundary) || n.larkCfgInvalid && !cfg.WriteBoundary.IsZero() || n.writeSeed.active
+		n.writeSeed = writeSeedState{}
 		now := time.Now()
 		if changed || n.larkWriteGeneration == 0 {
 			n.larkWriteGeneration = max(n.larkWriteGeneration+1, now.UnixMilli())
 		}
 		writeGeneration := n.larkWriteGeneration
+		n.writeRecordSeq = writeRecordSequence.Add(1)
+		n.larkCfgFetched = true
+		recordSeq := n.writeRecordSeq
 		n.larkCfg, n.larkCfgAt = cfg, now
 		n.larkCfgInvalid = false
 		n.mu.Unlock()
+		n.recordWriteBoundary(cfg.WriteBoundary, recordSeq) // for a node started afresh before it can fetch one
 		if changed {
 			go n.refreshRuntimeWriteProfiles(cfg.WriteBoundary, writeGeneration)
 		}

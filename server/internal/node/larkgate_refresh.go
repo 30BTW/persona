@@ -32,7 +32,7 @@ func (n *Node) invalidateAssistantLarkLocked() {
 	n.larkCfgGen++
 	n.larkCfgAt = time.Time{}
 	n.larkCfgTryAt = time.Time{}
-	n.larkCfgInvalid = true
+	n.larkCfgInvalid = n.larkCfgFetched || !n.writeSeed.active // only a boundary read from the record, never fetched: nothing to invalidate
 	n.larkCfg = denyAssistantLark(n.larkCfg)
 }
 
