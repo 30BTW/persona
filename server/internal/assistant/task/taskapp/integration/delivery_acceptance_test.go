@@ -4,16 +4,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
+// TestSupervisedDeliveryToolsRequireReview: a supervised delivery closes only through task_review. A delivery link on a
+// code host Persona cannot read does not block that review (#31152): it is accepted on the supervisor's evidence, the
+// reply names the unchecked link, and the review records it as unverified.
 func TestSupervisedDeliveryToolsRequireReview(t *testing.T) {
 	ctx := t.Context()
 	database, store := openTerminalTestDB(t)
@@ -37,7 +41,6 @@ func TestSupervisedDeliveryToolsRequireReview(t *testing.T) {
 	for _, tool := range []string{"task_complete", "todo_complete"} {
 		refuse(tool, `{"id":"todo_delivery"}`, "task_review")
 	}
-	refuse("task_review", `{"todo_id":"todo_delivery","verdict":"accepted","note":"Reviewed the change"}`, "Settings › Automation")
 	refuse("task_review", `{"todo_id":"todo_delivery","verdict":"accepted","outcome":"cannot","reason":"No access","user_check":true}`, "user_check")
 	if row, err := database.GetTodo(ctx, task); err != nil || row.DoneAt != nil {
 		t.Fatalf("refusal closed the task: %+v, %v", row, err)
@@ -45,15 +48,35 @@ func TestSupervisedDeliveryToolsRequireReview(t *testing.T) {
 	if ledger, err := database.ListTodoSupervision(ctx); err != nil || len(ledger) != 1 || ledger[0].State != "pending_review" || string(ledger[0].Reviews) != "[]" {
 		t.Fatalf("refusal wrote the review ledger: %+v, %v", ledger, err)
 	}
+	result := service.Tool(ctx, assistant.ToolCall{Name: "task_review", MachineID: "test-machine", SessionID: "owner",
+		Arguments: json.RawMessage(`{"todo_id":"todo_delivery","verdict":"accepted","note":"Reviewed the change"}`)})
+	if result.IsError || len(result.Content) != 1 || !strings.Contains(result.Content[0].Text, "Delivery of "+delivery+" was not checked") {
+		t.Fatalf("task_review: wanted acceptance naming the unchecked delivery; got %+v", result)
+	}
+	if row, err := database.GetTodo(ctx, task); err != nil || row.DoneAt == nil {
+		t.Fatalf("accepted review left the task open: %+v, %v", row, err)
+	}
+	ledger, err := database.ListTodoSupervision(ctx)
+	var reviews []assistant.TaskReview
+	if err == nil && len(ledger) == 1 {
+		err = json.Unmarshal(ledger[0].Reviews, &reviews)
+	}
+	if err != nil || len(ledger) != 1 || !slices.ContainsFunc(reviews, func(r assistant.TaskReview) bool { return recordsUncheckedPR(r, delivery) }) {
+		t.Fatalf("accepted review did not record the unchecked delivery: %+v, %v", ledger, err)
+	}
 }
 
-type localizedPassWriter struct {
-	*httptest.ResponseRecorder
-	lang i18n.Lang
+// recordsUncheckedPR reports whether review is an acceptance that kept pr as a pull or merge request Persona could not read.
+func recordsUncheckedPR(review assistant.TaskReview, pr string) bool {
+	return review.Verdict == "accepted" && review.DeliveryVerification != nil &&
+		slices.ContainsFunc(review.DeliveryVerification.Checks, func(c assistantwire.DeliveryCheck) bool {
+			return c.Kind == assistantwire.DeliveryCheckPR && c.URL == pr && c.Status == assistantwire.DeliveryUnverified &&
+				c.Reason == repository.PRFollowupReasonHostNotConnected
+		})
 }
 
-func (writer localizedPassWriter) Lang() i18n.Lang { return writer.lang }
-
+// TestLegacyOwnerPassUnsupportedDeliveryHost: the owner's Pass on a legacy user_check review whose delivery link is on a
+// code host Persona cannot read completes the task on the supervisor's evidence (#31152) and asks for no delivery recheck.
 func TestLegacyOwnerPassUnsupportedDeliveryHost(t *testing.T) {
 	ctx := t.Context()
 	database, store := openTerminalTestDB(t)
@@ -69,21 +92,16 @@ func TestLegacyOwnerPassUnsupportedDeliveryHost(t *testing.T) {
 	_, _, err = store.ImportTodoRepositoryLinkDetails(ctx, task, []repository.LinkInput{{URL: mr, Role: repository.LinkRoleDelivery}}, "explicit")
 	mustSeedSetting(t, err)
 	service := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }})
-	for lang, settings := range map[i18n.Lang]string{i18n.En: "Settings › Automation", i18n.ZhHans: "设置 › 自动化", i18n.Ja: "設定 › 自動化"} {
-		writer := localizedPassWriter{httptest.NewRecorder(), lang}
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/tasks/"+task+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`))
-		service.ServeHTTP(writer, req)
-		body := writer.Body.String()
-		for _, want := range []string{settings, "reference", "delivery_gate", "off", `"delivered":"none"`, "accept_not_taken"} {
-			if writer.Code != http.StatusUnprocessableEntity || !strings.Contains(body, want) {
-				t.Fatalf("%s Pass: wanted 422 with %q, got %d %s", lang, want, writer.Code, body)
-			}
-		}
+	writer := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/tasks/"+task+"/accept", strings.NewReader(`{"asked_at":"`+asked+`"}`))
+	service.ServeHTTP(writer, req)
+	if body := writer.Body.String(); writer.Code != http.StatusOK || !strings.Contains(body, `"ok":true`) {
+		t.Fatalf("Pass: wanted 200 ok, got %d %s", writer.Code, body)
 	}
-	if row, err := database.GetTodo(ctx, task); err != nil || row.DoneAt != nil {
-		t.Fatalf("Pass closed an unverified task: %+v, %v", row, err)
+	if row, err := database.GetTodo(ctx, task); err != nil || row.DoneAt == nil {
+		t.Fatalf("Pass left the task open: %+v, %v", row, err)
 	}
-	if ledger, err := database.ListTodoSupervision(ctx); err != nil || len(ledger) != 1 || ledger[0].State != "user_check" || strings.Contains(string(ledger[0].Reviews), "delivery_recheck") {
-		t.Fatalf("Pass changed the waiting review: %+v, %v", ledger, err)
+	if ledger, err := database.ListTodoSupervision(ctx); err != nil || len(ledger) != 1 || strings.Contains(string(ledger[0].Reviews), "delivery_recheck") {
+		t.Fatalf("Pass asked for a delivery recheck: %+v, %v", ledger, err)
 	}
 }
