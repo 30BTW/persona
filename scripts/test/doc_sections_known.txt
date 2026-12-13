@@ -14,7 +14,6 @@ apple/PersonaUITests/ExtensionMarketTests.swift	docs/extensions/extensions.md	�
 apple/Shared/APIClient.swift	docs/protocol/protocol.md	发消息
 apple/Shared/APIClient.swift	docs/protocol/protocol.md	操作回执
 docs/apple/ios.md	docs/integrations/codex.md	Effort
-docs/apple/phone-tools.md	docs/android/android.md	App shell and direct page navigation,
 docs/apple/recording.md	protocol.md	Recording synchronization
 docs/extensions/connectors.md	docs/assistant/inbox.md	Who owns what
 docs/extensions/extensions.md	docs/protocol/protocol.md	Personal Agents

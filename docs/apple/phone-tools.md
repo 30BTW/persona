@@ -90,7 +90,7 @@ lost flag no longer drops them silently (#18121).
 
 The table above is for iOS (Mac uses the same code). **Android** uses `PhoneToolRegistry.kt` in `android/platform/phonetools/`, also with `all`, `enabledSpecs()`, and `call(…)`; all calls pass through this single gate:
 
-- **Toggles** are under Settings › Phone data (Android has no "Connectors" group), one per data source (contacts / calendar / location / health / photos / clipboard / device information / notifications / calls, no reminders). All default to off and are stored separately per pairing (`PhoneToolSettings`).
+- **Toggles** are on the Phone data page, opened from Settings › Integrations & Extensions › **This phone** (the Settings home lists both Phone data and Connectors only in search), one per data source (contacts / calendar / location / health / photos / clipboard / device information / notifications / calls, no reminders). All default to off and are stored separately per pairing (`PhoneToolSettings`).
 - **Foreground restrictions** are declared in the tool catalog: `PhoneToolCatalog.kt` marks `phone_location_current`, the two clipboard tools and `phone_call_start` with `foreground = true`. When the app is not in the foreground, `enabledSpecs()` omits them and calls are rejected, telling the model to ask the user to open Persona and retry. Moving to the background before execution also interrupts the call.
   - **iOS** has the same rule for the two clipboard tools (#4192): iOS gives an app in the background no clipboard, so a write
     woken by a silent push was dropped while the tool answered ok, and a read came back empty. `ClipboardTool` refuses both
@@ -102,7 +102,7 @@ The table above is for iOS (Mac uses the same code). **Android** uses `PhoneTool
 - **Hub registration** is handled by `PhoneToolsRuntime.kt`: send `register_phone` after connecting. When toggles, foreground/background state, or the persistent service change (permissions are also rechecked on every return to the foreground), recalculate `enabledSpecs()` and resend only if it changed. Send an empty list on disconnect or unpairing. Tools are offered only while the app is in the foreground or the persistent service is enabled; with neither, none are offered.
 - Before execution, check toggles, permissions, foreground state, and online status in order; writes requiring confirmation (calendar and contact changes, and calls) recheck after the user taps Allow. Duplicate delivery of the same `call_id` returns the previous result without executing again.
 
-See `docs/android/android.md` ("App shell and direct page navigation," the Settings › Phone data item; "Phone data tools aligned with iOS (2026-11-02)") and `android/platform/phonetools/README.md` for wiring and details.
+See `docs/android/android.md` ("App shell and direct page entry," the Integrations & Extensions › This phone item; "Phone data tools: iOS parity (2026-11-02)") and `android/platform/phonetools/README.md` for wiring and details.
 
 ## Tool catalog
 

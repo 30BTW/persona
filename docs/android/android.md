@@ -1550,7 +1550,7 @@ Modules are defined by `android/settings.gradle.kts`, and direct in-repository d
 | `:module:knowledge-ui` | Module (see "Modules"): the knowledge list, an entry, the knowledge map and meeting minutes (#13934). Its routes live in `:core:navigation` so the shell can link to them; the knowledge base itself (`KnowledgeConnection`, files and search) stays core and reaches the pages through `ModuleNavContext.shell` | `:core:moduleapi`, `:core:contracts`, `:core:designsystem`, `:core:navigation`, `:core:inbox` |
 | `:module:voice` | Module (see "Modules"): full-duplex voice chat with the hub's voice extension, its route, transport and types; see "Voice chat" | `:core:moduleapi`, `:core:contracts`, `:core:designsystem`, `:core:navigation`, `:core:hub` |
 | `:platform:notify` | Foreground service, ongoing summary notification (`FleetFeed`), notification policy and buttons, action log, boot receiver and connection keep-alive | `:core:contracts`, `:core:domain`, `:core:designsystem`, `:core:navigation` |
-| `:platform:phonetools` | Phone tool catalog, registration, permissions and write confirmation, contacts / calendar / photos / location implementations; entered from Settings › Phone data | `:core:contracts`, `:core:navigation`, `:core:designsystem` |
+| `:platform:phonetools` | Phone tool catalog, registration, permissions and write confirmation, contacts / calendar / photos / location implementations; entered from Settings › Integrations & Extensions › This phone | `:core:contracts`, `:core:navigation`, `:core:designsystem` |
 | `:platform:shortcuts` | Home-screen widgets (Glance), Quick Settings tiles, icon long-press shortcuts and "Approve pending" dialog; see "Ongoing notification and home-screen entries" | `:core:contracts`, `:core:domain`, `:core:designsystem`, `:core:navigation`, `:core:hub`, `:platform:notify` |
 | `:platform:capsule` | Cross-app floating capsule (`TYPE_APPLICATION_OVERLAY` overlay); see "Cross-app floating capsule" | `:core:contracts`, `:core:designsystem` |
 
@@ -2392,7 +2392,7 @@ Second-batch module entries:
 - Confirmed Agent closure from list/chat removes its chat/request/terminal pages from every tab; unknown result keeps pages for checking. Sharing targets use the manager's `view.rank`, then time and stable identity within state.
 - Chat ⋯ opens Files; once confirmed repository, shows Git and change count. Files/Git switch within original chat; path insertion preserves draft/valid selection and returns to composer.
 - Persona drawer Knowledge opens profiles/search/details; links open in App.
-- Settings › Phone data opens permissions/toggles. Foreground state plus actual foreground-service state determine availability; location/clipboard still require foreground. Old pairings without device identity require re-pairing.
+- Settings › Integrations & Extensions › This phone opens the Phone data permissions/toggles page (the Settings home's Phone data row is search-only). Foreground state plus actual foreground-service state determine availability; location/clipboard still require foreground. Old pairings without device identity require re-pairing.
 - Settings › Assistant (`SettingsPage.Assistant`) opens Persona settings, also Persona title menu Details and top-right avatar; see above.
 - Unpaired users can choose "No hub? Try it first". Demo mode has isolated data/cache/outbox and can be exited in Settings; terminal/monitoring/Knowledge without samples explain and never call real hub.
 
