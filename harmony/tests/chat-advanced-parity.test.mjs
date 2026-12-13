@@ -587,6 +587,7 @@ test('ClientModel addMentionContext dedupes, enforces 16-ref/64KB guards, remove
     'Wire',
     'utf8Bytes',
     'util',
+    'isDuplicateMentionContext',
     'return ' +
       stripTypeScriptTypes(
         'class ClientMentionHarness {\n' +
@@ -602,7 +603,7 @@ test('ClientModel addMentionContext dedupes, enforces 16-ref/64KB guards, remove
             .join('\n') +
           '\n}',
       ),
-  )(Wire, utf8Bytes, util);
+  )(Wire, utf8Bytes, util, isDuplicateMentionContext);
 
   let persisted = 0;
   const model = new Harness();

@@ -35,6 +35,7 @@ import type { BotmuxAttachmentMeta, BotmuxDisplayMode, BotmuxMessage } from '../
 import type { BackgroundRound } from '../core/BackgroundActivity';
 import { activityFeedRound, splitBackgroundRounds } from '../core/BackgroundActivity';
 import type { TailBranchSummary, ViewerRole } from '../core/RewindEdit';
+import { isDuplicateMentionContext } from '../core/MentionMenu';
 import type { MentionContextPayload } from '../core/MentionMenu';
 import {
   collaborationRoleDispatchSupported,
@@ -6167,11 +6168,37 @@ export class ClientModel {
     const original=this.revisionItems.find((item:TranscriptItem)=>item.id===(message.itemId||message.id));
     return original?.text?forwardPrefix(original.text).entries.filter((r:Record<string,Object>)=>Wire.text(r,'kind')==='forward'):[];
   }
+  sentDirectionReferences(message: ChatMessage): Record<string, Object>[] {
+    if (message.ownerTarget !== this.target() || message.role !== 'user' || !message.source) return [];
+    const item = this.revisionItems.find((v: TranscriptItem) => v.id === (message.itemId || message.id));
+    if (!item?.text?.includes('direction_id=')) return [];
+    return forwardPrefix(item.text).entries.filter((ref: Record<string, Object>) =>
+      Wire.text(ref, 'kind') === 'context' && !!Wire.text(ref, 'direction_id'));
+  }
   sentOtherSourceTitle(message:ChatMessage):string {
-    if (!this.sentForwards(message).length) return message.source;
+    if (!this.sentForwards(message).length && !this.sentDirectionReferences(message).length) return message.source;
     const item=this.revisionItems.find((v:TranscriptItem) => v.id===(message.itemId || message.id));
-    return item?.text ? forwardPrefix(item.text).entries.filter((r:Record<string,Object>) => Wire.text(r,'kind')!=='forward')
+    return item?.text ? forwardPrefix(item.text).entries.filter((r:Record<string,Object>) =>
+      Wire.text(r,'kind')!=='forward' && !(Wire.text(r, 'kind') === 'context' && Wire.text(r, 'direction_id')))
       .map((r:Record<string,Object>) => Wire.text(r,'title')).filter((v:string)=>!!v).join(' · ') : message.source;
+  }
+  canReadMention(row: ResourceRow): boolean {
+    const data = row.readData();
+    return (!row.group || row.group === this.profile.id) &&
+      (!row.manager || row.manager === (this.profile.manager || this.rosterDefaultId)) &&
+      !Wire.bool(data, 'deleted') && !Wire.bool(data, 'archived') && !Wire.bool(data, 'health') &&
+      Wire.text(data, 'space') !== 'health' && this.capabilities(row).canRead;
+  }
+  directionMentionTarget(ref: Record<string, Object>): ResourceRow | undefined {
+    const manager = Wire.text(ref, 'manager'), machine = Wire.text(ref, 'machine_id'), session = Wire.text(ref, 'session_id');
+    const conversation = Wire.text(ref, 'conversation_id');
+    if (!this.connected || !machine || !session || !Wire.text(ref, 'direction_id') ||
+      (manager && manager !== (this.profile.manager || this.rosterDefaultId)) ||
+      (conversation && conversation !== session) || Wire.text(ref, 'url') !==
+        'persona://session/' + encodeURIComponent(machine) + '/' + encodeURIComponent(session)) return undefined;
+    const rows = conversation ? this.conversations : this.sessions.concat(this.directorySessions);
+    return rows.find((row: ResourceRow) => row.kind === (conversation ? 'conversation' : 'session') &&
+      row.machine === machine && (row.session || row.id) === session && this.canReadMention(row));
   }
   forwardedOrigin(ref:Record<string,Object>):ResourceRow|undefined {
     const link=forwardOrigin(ref);if(!link)return undefined;
@@ -7355,22 +7382,7 @@ export class ClientModel {
     return JSON.stringify(refs.length===1 ? refs[0] : Wire.payload(['contexts'],[refs]));
   }
   private hasSameMentionContext(contexts: readonly Record<string, Object>[], payload: MentionContextPayload): boolean {
-    const normPath = (value: string): string => value.replace(/\/+$/, '');
-    for (const item of contexts) {
-      if (Wire.text(item, 'kind') !== payload.kind) continue;
-      if (payload.kind === 'workspace') {
-        if (
-          Wire.text(item, 'machine') === (payload.machine || '') &&
-          normPath(Wire.text(item, 'cwd')) === normPath(payload.cwd || '') &&
-          Wire.text(item, 'branch') === (payload.branch || '')
-        ) return true;
-      } else {
-        const url = Wire.text(item, 'url');
-        if (payload.url && url === payload.url) return true;
-        if (!payload.url && Wire.text(item, 'title') === payload.title && Wire.text(item, 'text') === payload.text) return true;
-      }
-    }
-    return false;
+    return isDuplicateMentionContext(contexts, payload);
   }
   async addMentionContext(payload: MentionContextPayload): Promise<boolean> {
     const generation = this.generation, scope = this.scope(), target = this.target();
@@ -7384,6 +7396,14 @@ export class ClientModel {
           ['workspace', payload.title, payload.url, payload.machine || '', payload.cwd || '', payload.text])
       : Wire.payload(['kind', 'title', 'url', 'text'], ['context', payload.title, payload.url, payload.text]);
     if (payload.kind === 'workspace' && payload.branch) reference['branch'] = payload.branch;
+    if (payload.kind === 'context' && payload.direction_id) {
+      if (!payload.machine_id || !payload.session_id) return false;
+      reference['direction_id'] = payload.direction_id;
+      reference['machine_id'] = payload.machine_id;
+      reference['session_id'] = payload.session_id;
+      if (payload.conversation_id) reference['conversation_id'] = payload.conversation_id;
+      if (payload.manager) reference['manager'] = payload.manager;
+    }
     contexts.push(reference);
     const next = this.serializeDraftContexts(contexts);
     if (contexts.length > 16 || utf8Bytes(next) > 65536 || !current()) return false;

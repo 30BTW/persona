@@ -61,7 +61,10 @@ function workspaceBlock(source: Record<string, Object>, tag: string): string {
 function contextBlock(source: Record<string, Object>, tag: string): string {
   const title = wireContextAttribute(Wire.text(source, 'title'));
   const url = wireContextAttribute(Wire.text(source, 'url'));
-  return '<' + tag + ' kind="context" title="' + title + '" url="' + url + '">\n' +
+  const fields = Wire.text(source, 'direction_id') ? ['direction_id', 'conversation_id', 'session_id', 'machine_id', 'manager'] : [];
+  const attrs = fields.filter((key: string) => !!Wire.text(source, key))
+    .map((key: string) => ' ' + key + '="' + wireContextAttribute(Wire.text(source, key)) + '"').join('');
+  return '<' + tag + ' kind="context" title="' + title + '" url="' + url + '"' + attrs + '>\n' +
     wireContextBody(Wire.text(source, 'text')) + '\n</' + tag + '>';
 }
 

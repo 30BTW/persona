@@ -1,4 +1,5 @@
 import {
+  buildDirectionMentionContext,
   buildMentionRows,
   buildSessionMentionContext,
   buildWorkspaceMentionContext,
@@ -12,6 +13,7 @@ import { isDispatchRole, modelRoleSummary } from '../core/CollaborationRoles.ts'
 import type { CollaborationRole } from '../core/CollaborationRoles.ts';
 import type {
   MentionBuildLabels,
+  MentionDirectionItem,
   MentionGroupKind,
   MentionContextLabels,
   MentionEmptyState,
@@ -22,6 +24,7 @@ import type {
   MentionToken,
   MentionWorkspaceItem,
 } from '../core/MentionMenu';
+import type { AssistantLeaderInfo } from '../core/MultiComputerLaunch';
 import { tr } from '../design/Strings';
 import type { ClientModel } from './ClientModel';
 import { segment } from './HubRepository';
@@ -54,6 +57,7 @@ function defaultContextLabels(): MentionContextLabels {
     quoteCwd: tr('mention_quote_cwd'),
     workspaceBranch: tr('mention_workspace_branch'),
     quoteSession: tr('mention_quote_session'),
+    quoteDirection: tr('mention_quote_direction'),
     quoteLast: tr('mention_quote_last'),
     untitled: tr('agent_untitled'),
   };
@@ -129,6 +133,8 @@ export class MentionMenuModel {
   private activeDirKey: string = '';
   private usedPathsSnapshot: string[] = [];
   private requestedRoles: boolean = false;
+  private directionInfo?: AssistantLeaderInfo[];
+  private readingDirections: boolean = false;
   private groups?: readonly MentionGroupKind[];
 
   private dirCache: Map<string, MentionFsEntry[] | null> = new Map();
@@ -192,6 +198,8 @@ export class MentionMenuModel {
       this.ownerTarget === target;
 
     if (!sameSession) {
+      this.directionInfo = undefined;
+      this.readingDirections = false;
       this.clearFsTimer();
       this.epoch++;
       this.fsRequestEpoch++;
@@ -236,9 +244,80 @@ export class MentionMenuModel {
     this.syncRoleCandidates();
   }
 
+  private offersDirections(model: ClientModel): boolean {
+    if (!this.isAssistant || this.hasBrowseTarget || (this.groups && !this.groups.includes('directions')) ||
+      !model.sidebarConfig || !model.connected || model.viewerRole !== 'full' || !model.isChat()) return false;
+    const selected = model.selected, data = selected.readData();
+    const manager = model.profile.manager || model.rosterDefaultId;
+    return (selected.kind === 'conversation' || Wire.bool(data, 'assistant')) && !Wire.text(data, 'space') &&
+      (!selected.group || selected.group === model.profile.id) && (!selected.manager || selected.manager === manager) &&
+      model.repo().isDefaultManager() && Wire.strings(Wire.parse(model.sidebarConfig), 'leaders').length > 0;
+  }
+
+  private async readDirections(model: ClientModel): Promise<void> {
+    const epoch = this.epoch;
+    this.readingDirections = true;
+    let leaders: AssistantLeaderInfo[] = [];
+    try {
+      leaders = await model.fetchAssistantLeaders();
+    } catch (_) {
+      // The sidebar still knows the local conversations when names are unavailable.
+    }
+    if (epoch !== this.epoch || !this.open || model !== this.model) return;
+    this.readingDirections = false;
+    if (!model.owns(this.ownerGeneration, this.ownerScope) || model.target() !== this.ownerTarget) {
+      this.close();
+      return;
+    }
+    this.directionInfo = leaders;
+    this.recompute();
+  }
+
+  private candidateDirections(model: ClientModel): MentionDirectionItem[] {
+    if (!this.offersDirections(model)) return [];
+    const config = Wire.parse(model.sidebarConfig);
+    const manager = model.profile.manager || model.rosterDefaultId;
+    const contacts = new Map<string, AssistantLeaderInfo>();
+    for (const leader of this.directionInfo ?? []) contacts.set(leader.id, leader);
+    const chats = new Map<string, ResourceRow>();
+    const agents = new Map<string, ResourceRow>();
+    const belongs = (row: ResourceRow): boolean => (!row.group || row.group === model.profile.id) &&
+      (!row.manager || row.manager === manager);
+    for (const chat of model.conversations) {
+      if (belongs(chat)) chats.set(chat.session || chat.id, chat);
+    }
+    for (const row of model.sessions.concat(model.directorySessions)) {
+      if (belongs(row) && row.kind === 'session') agents.set(row.machine + '/' + (row.session || row.id), row);
+    }
+    const skip = new Set<string>(['', model.mainId, Wire.text(config, 'main'), Wire.text(config, 'background_supervisor')]);
+    const out: MentionDirectionItem[] = [];
+    for (const id of Wire.strings(config, 'leaders')) {
+      if (skip.has(id)) continue;
+      skip.add(id);
+      const info = contacts.get(id);
+      if (info?.ended) continue;
+      const external = info?.external === true;
+      const chat = chats.get(id);
+      const machineId = external ? info?.machine_id : chat?.machine;
+      const sessionId = external ? info?.session_id : chat?.session || chat?.id;
+      if (!machineId || !sessionId || (model.selected.machine === machineId &&
+        (model.selected.session || model.selected.id) === sessionId)) continue;
+      const target = external ? agents.get(machineId + '/' + sessionId) : chat;
+      const data = target?.readData() || {};
+      if (target && (!model.canReadMention(target) || (external && Wire.bool(data, 'assistant')))) continue;
+      const title = (target?.title || info?.title || '').trim();
+      const friendly = info?.name.trim() || '';
+      const name = (friendly && friendly !== id ? friendly : title) || this.labelsProvider().untitled;
+      out.push({ id, name, title, machineId, sessionId, manager, external,
+        lastText: Wire.text(data, 'last_text') || Wire.text(data, 'summary') });
+    }
+    return out;
+  }
+
   syncRoleCandidates(): void {
     const model = this.model;
     if (!this.open || !model) return;
+    if (!this.directionInfo && !this.readingDirections && this.offersDirections(model)) void this.readDirections(model);
     if (!this.canMentionRoles(model)) this.requestedRoles = false;
     else if (!this.hasBrowseTarget && !this.requestedRoles) {
       this.requestedRoles = true;
@@ -266,6 +345,8 @@ export class MentionMenuModel {
     this.usedPathsSnapshot = [];
     this.requestedRoles = false;
     this.groups = undefined;
+    this.directionInfo = undefined;
+    this.readingDirections = false;
   }
 
   resetAllCaches(): void {
@@ -310,6 +391,20 @@ export class MentionMenuModel {
       }
       this.close();
       return { action: 'insert', nextDraft: replaced.text, nextCaret: replaced.caret };
+    }
+
+    if (row.kind === 'direction' && row.direction) {
+      const picked = row.direction;
+      if (currentDraft.slice(token.start, token.end) !== '@' + token.query ||
+        !this.rows.some((candidate: MentionRowItem) => candidate.id === row.id)) return { action: 'none' };
+      const fresh = this.candidateDirections(model).find((d: MentionDirectionItem) => d.id === picked.id &&
+        d.machineId === picked.machineId && d.sessionId === picked.sessionId && d.external === picked.external && d.manager === picked.manager);
+      if (!fresh) { this.recompute(); return { action: 'none' }; }
+      const next = replaceMentionToken(currentDraft, token, '');
+      this.close();
+      const added = await model.addMentionContext(buildDirectionMentionContext(fresh, contextLabels));
+      if (!added || !model.owns(gen, scope) || model.target() !== target) return { action: 'none' };
+      return { action: 'context', nextDraft: next.text, nextCaret: next.caret, addedContext: true };
     }
 
     const stripped = replaceMentionToken(currentDraft, token, '');
@@ -495,6 +590,7 @@ export class MentionMenuModel {
       cwd: this.ownerCwd || undefined,
       isAssistant: this.isAssistant,
       roles,
+      directions: this.candidateDirections(model),
       selfKey,
       usedPaths: this.usedPathsSnapshot,
       dirEntries: dirEntries ?? [],
@@ -508,6 +604,7 @@ export class MentionMenuModel {
     const isWsLoading = this.isAssistant && this.workspacesLoadingKeys.has(wsKey);
     this.emptyState = rows.length === 0 && !this.hasBrowseTarget && rolesEnabled && model.collaborationRoleLoading &&
       !model.collaborationRoleCatalog ? 'reading_roles' :
-      resolveMentionEmptyState(rows.length, isDirLoading || isWsLoading, this.hasBrowseTarget);
+      resolveMentionEmptyState(rows.length, isDirLoading || isWsLoading ||
+        (this.readingDirections && this.offersDirections(model)), this.hasBrowseTarget);
   }
 }

@@ -61,6 +61,7 @@ import { ConversationRevisionLease, restoreAcknowledgedSessionDraft } from '../c
 import { insertMentionTrigger } from '../core/MentionMenu';
 import type { MentionGroupKind, MentionRowItem } from '../core/MentionMenu';
 import { MentionMenuModel } from '../models/MentionMenuModel';
+import { MentionDraftChips, MentionHistorySources } from './MentionReferences';
 import { MentionMenuOverlay } from './MentionMenuOverlay';
 import { computeContextUsage } from '../core/ContextUsage';
 import type { UnifiedContextUsage } from '../core/ContextUsage';
@@ -1862,7 +1863,7 @@ export struct Conversation {
     else if (choice.key === 'photos') this.attachments.choosePhotos();
     else if (choice.key === 'files') this.attachments.chooseFiles();
     else if (choice.key === 'demo_annotate') { this.openDemoAnnotateEditor(); }
-    else if (choice.key === 'mention') { this.triggerMentionInput(separateReferenceChoices(this.composerPlacements) ? ['roles', 'workspaces'] : undefined); }
+    else if (choice.key === 'mention') { this.triggerMentionInput(separateReferenceChoices(this.composerPlacements) ? ['roles', 'directions', 'workspaces'] : undefined); }
     else if (choice.key === 'core/composer.reference-file') this.triggerMentionInput(['files']);
     else if (choice.key === 'core/composer.reference-session') this.triggerMentionInput(['sessions']);
     else if (choice.key === 'core/composer.model') this.modeMenuRequest++;
@@ -2427,7 +2428,8 @@ export struct Conversation {
       this.revisionVersion = this.model.transcriptVersion;
     }
   }
-  @Monitor('model.collaborationRolesEnabled', 'model.collaborationRoleCatalog', 'model.collaborationRoleLoading', 'model.viewerRole')
+  @Monitor('model.collaborationRolesEnabled', 'model.collaborationRoleCatalog', 'model.collaborationRoleLoading', 'model.viewerRole',
+    'model.sidebarConfig', 'model.conversations', 'model.sessions', 'model.directorySessions')
   collaborationMentionsChanged(): void {
     this.mentionMenu.syncRoleCandidates();
   }
@@ -4777,12 +4779,8 @@ export struct Conversation {
       if (entry.item.message!.source) {
         if (this.model.sentForwards(entry.item.message!).length) PhoneForwardSentCard({model:this.model,message:entry.item.message!,
           onOpen:(row:ResourceRow,item:string):void => this.onForwardOrigin(row,item)})
-        if (this.model.sentOtherSourceTitle(entry.item.message!))
-          Text(this.model.sentOtherSourceTitle(entry.item.message!))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontColor($r('sys.color.font_secondary')).width('100%')
+        MentionHistorySources({ model: this.model, message: entry.item.message!, active: this.active,
+          onOpen: (row: ResourceRow) => this.onOpenResource(row) })
       }
       if (entry.item.message!.taskBrief && entry.item.message!.text) this.taskInstructions(entry)
       if (entry.item.message!.role === 'user') {
@@ -5744,16 +5742,9 @@ export struct Conversation {
   }
   private async pickMentionRow(row: MentionRowItem): Promise<void> {
     const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
-    const outcome = await this.mentionMenu.pickRow(owner, row, owner.draft, {
-      workspaceTitle: tr('mention_workspace_title'),
-      workspaceMachine: tr('mention_workspace_machine'),
-      quoteCwd: tr('mention_quote_cwd'),
-      workspaceBranch: tr('mention_workspace_branch'),
-      quoteSession: tr('mention_quote_session'),
-      quoteLast: tr('mention_quote_last'),
-      untitled: tr('agent_untitled')
-    });
-    if (!this.active || this.model !== owner || !owner.owns(generation, scope) || owner.target() !== target) return;
+    const draft = owner.draft;
+    const outcome = await this.mentionMenu.pickRow(owner, row, draft);
+    if (!this.active || this.model !== owner || !owner.owns(generation, scope) || owner.target() !== target || owner.draft !== draft) return;
     if (outcome.nextDraft !== undefined) {
       owner.updateDraft(outcome.nextDraft);
       const caret = outcome.nextCaret ?? outcome.nextDraft.length;
@@ -6379,34 +6370,7 @@ export struct Conversation {
           onRemove: () => this.model.removeMessageQuote(ref)
         })
       }, (ref: Record<string, Object>, index: number) => Wire.text(ref, 'msg', Wire.text(ref, 'item_id')) + ':' + String(index))
-      ForEach(this.model.draftMentionContexts(), (ref: Record<string, Object>, index: number) => {
-        Row({ space: Tokens.gap }) {
-          SymbolGlyph(Wire.text(ref, 'kind') === 'workspace' ? Symbols.apps : Symbols.agents)
-            .fontSize(Tokens.cappedFontVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
-            .fontColor([Wire.text(ref, 'kind') === 'workspace' ? Colors.ai : Colors.teal])
-          Text(Wire.text(ref, 'title'))
-            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontColor(Colors.ink)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(IconActions.symbol('remove')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('remove', false)])
-          }
-          .attributeModifier(ButtonStyles.icon)
-          .accessibilityText(tr('remove'))
-          .bindTips(tr('remove'))
-          .enabled(!this.sending)
-          .onClick(() => this.model.removeMentionContext(ref))
-        }
-        .width('100%')
-        .padding({ left: Tokens.inset, right: Tokens.fine, top: 3, bottom: 3 })
-        .backgroundColor(this.model.style === 'beautiful' ? Colors.beautifulControl : Colors.control)
-        .borderRadius(Tokens.inset)
-        .id('chat.context.mention.' + String(index))
-      }, (ref: Record<string, Object>, index: number) => Wire.text(ref, 'kind') + ':' + Wire.text(ref, 'title') + ':' + Wire.text(ref, 'cwd') + ':' + String(index))
+      MentionDraftChips({ model: this.model, sending: this.sending })
       if (this.model.nonMentionOtherContextTitle()) Row({ space: Tokens.gap }) {
         Text(this.model.nonMentionOtherContextTitle())
           .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))

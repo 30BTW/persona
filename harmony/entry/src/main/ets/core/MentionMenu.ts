@@ -42,7 +42,18 @@ export interface MentionSessionItem {
   readonly assistant: boolean;
 }
 
-export type MentionGroupKind = 'roles' | 'files' | 'workspaces' | 'sessions';
+export interface MentionDirectionItem {
+  readonly id: string;
+  readonly name: string;
+  readonly title: string;
+  readonly machineId: string;
+  readonly sessionId: string;
+  readonly manager: string;
+  readonly external: boolean;
+  readonly lastText: string;
+}
+
+export type MentionGroupKind = 'roles' | 'files' | 'directions' | 'workspaces' | 'sessions';
 export type MentionEmptyState = 'reading' | 'reading_roles' | 'no_match_in_folder' | 'no_match' | '';
 
 export interface MentionRoleItem {
@@ -53,7 +64,7 @@ export interface MentionRoleItem {
 }
 
 export interface MentionRowItem {
-  readonly kind: 'role' | 'file' | 'workspace' | 'session';
+  readonly kind: 'role' | 'file' | 'workspace' | 'session' | 'direction';
   readonly group: MentionGroupKind;
   readonly id: string;
   readonly title: string;
@@ -61,6 +72,7 @@ export interface MentionRowItem {
   readonly badge?: string;
   readonly insert?: string;
   readonly dir?: boolean;
+  readonly direction?: MentionDirectionItem;
   readonly workspace?: MentionWorkspaceItem;
   readonly session?: MentionSessionItem;
 }
@@ -70,6 +82,11 @@ export interface MentionContextPayload {
   readonly title: string;
   readonly url: string;
   readonly text: string;
+  readonly direction_id?: string;
+  readonly conversation_id?: string;
+  readonly session_id?: string;
+  readonly machine_id?: string;
+  readonly manager?: string;
   readonly machine?: string;
   readonly cwd?: string;
   readonly branch?: string;
@@ -89,6 +106,7 @@ export interface MentionContextLabels {
   readonly quoteCwd: string;
   readonly workspaceBranch: string;
   readonly quoteSession: string;
+  readonly quoteDirection?: string;
   readonly quoteLast: string;
   readonly untitled: string;
 }
@@ -98,6 +116,7 @@ export interface MentionBuildInput {
   readonly cwd?: string;
   readonly isAssistant: boolean;
   readonly roles?: readonly MentionRoleItem[];
+  readonly directions?: readonly MentionDirectionItem[];
   readonly selfKey?: string;
   readonly usedPaths: readonly string[];
   readonly dirEntries: readonly MentionFsEntry[];
@@ -391,6 +410,17 @@ export function buildMentionRows(input: MentionBuildInput): MentionRowItem[] {
   }
 
   if (input.isAssistant) {
+    const directions = (input.directions ?? []).filter((d: MentionDirectionItem) =>
+      d.machineId + '/' + d.sessionId !== input.selfKey && (!q || [d.name, d.title, d.id, d.sessionId]
+        .some((value: string) => value.toLowerCase().includes(q))));
+    for (const direction of rankMentionByPrefix(directions, (d: MentionDirectionItem) => d.name, q).slice(0, GROUP_ITEMS_LIMIT)) {
+      out.push({
+        kind: 'direction', group: 'directions', id: 'direction:' + direction.id,
+        title: direction.name, detail: direction.title === direction.name ? '' : direction.title,
+        badge: input.labels.asContextPill, direction
+      });
+    }
+
     const seenWorkspaces = new Set<string>();
     const matchedWorkspaces = input.workspaces.filter((w: MentionWorkspaceItem) => {
       if (!w.cwd) return false;
@@ -524,6 +554,18 @@ export function buildSessionMentionContext(
   };
 }
 
+export function buildDirectionMentionContext(direction: MentionDirectionItem, labels: MentionContextLabels): MentionContextPayload {
+  const lines = [(labels.quoteDirection || '{title}').replace('{title}', () => direction.name)];
+  const excerpt = Array.from(direction.lastText.trim()).slice(0, 600).join('');
+  if (excerpt) lines.push(labels.quoteLast.replace('{text}', () => excerpt));
+  return {
+    kind: 'context', title: direction.name,
+    url: 'persona://session/' + encodeURIComponent(direction.machineId) + '/' + encodeURIComponent(direction.sessionId),
+    text: lines.join('\n'), direction_id: direction.id, machine_id: direction.machineId, session_id: direction.sessionId,
+    conversation_id: direction.external ? undefined : direction.sessionId, manager: direction.manager || undefined
+  };
+}
+
 function normPath(value: string): string {
   return value.replace(/\/+$/, '');
 }
@@ -551,6 +593,12 @@ export function isDuplicateMentionContext(
       const url = typeof item['url'] === 'string' ? (item['url'] as string) : '';
       const title = typeof item['title'] === 'string' ? (item['title'] as string) : '';
       const text = typeof item['text'] === 'string' ? (item['text'] as string) : '';
+      // A direction can refer to the same session as a separate Agent chip.
+      if (candidate.direction_id || item['direction_id']) {
+        if (candidate.direction_id && item['direction_id'] === candidate.direction_id && url === candidate.url &&
+          (item['manager'] || '') === (candidate.manager || '')) return true;
+        continue;
+      }
       if (candidate.url && url === candidate.url) return true;
       if (!candidate.url && title === candidate.title && text === candidate.text) return true;
     }

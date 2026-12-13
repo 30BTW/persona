@@ -2190,3 +2190,40 @@ items:
         - android/feature/settings/src/main/kotlin/persona/feature/settings/CollaborationRolesState.kt
         - android/core/domain/src/main/kotlin/persona/core/domain/lines/CollaborationCalls.kt
         - docs/assistant/model-profiles.md
+  - id: assistant-direction-mentions
+    title: Mention directions from the Assistant composer
+    priority: P2
+    kind: feature
+    client_changes:
+      - Offer directions in the Assistant mention and attachment pickers. Match names, titles and IDs, excluding the current conversation.
+      - Keep the direction ID and the linked conversation or Agent together. Preserve the current recipient for text and images.
+    impact: People can ask about work in another direction without leaving the current conversation.
+    rollout: Reuse the existing direction list and context blocks. Keep the Agent picker and older context readers compatible.
+    clients:
+      server:
+        status: shipped
+        note: Provides the existing Assistant leaders and conversation data. No new API is needed.
+      web:
+        status: shipped
+        note: "AssistantComposerPanel and MentionDirections tests cover both pickers, identity and image sending (#29064)."
+      ios:
+        status: shipped
+        note: "MentionMenu keeps direction mentions distinct from links to the same Agent (#29161)."
+      android:
+        status: gap
+        note: "ComposerMentions still needs a separate direction choice and context identity (#29051)."
+      harmony:
+        status: experiment
+        note: "Assistant mentions reuse the current directory, preserve separate Agent references and open readable history targets (#29051)."
+    exit_bar: All chat clients can reference another direction with an optional image while keeping the current chat as the recipient.
+    evidence:
+      issues: [29051, 29064, 29161]
+      paths:
+        - web/src/views/chat/AssistantComposerPanel.tsx
+        - web/src/views/chat/MentionDirections.test.tsx
+        - apple/Persona/Views/Chat/MentionMenu.swift
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/ComposerMentions.kt
+        - harmony/entry/src/main/ets/core/MentionMenu.ts
+        - harmony/entry/src/main/ets/models/MentionMenuModel.ets
+        - harmony/entry/src/main/ets/components/MentionReferences.ets
+        - harmony/tests/direction-mentions.test.mjs
