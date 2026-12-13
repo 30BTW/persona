@@ -348,9 +348,15 @@ func (s *Tools) ListChats(ctx context.Context, data, source string) ([]connector
 	d.log(line)
 	line.At, line.Source = d.now().UTC(), source
 	d.setStatus(source, func(st *SourceStatus) { st.LastCall = &line; st.Calls++ })
-	if took > VerySlow {
+	limit := VerySlow
+	if d.cfg != nil {
+		if src, ok := d.cfg(ctx).Source(source); ok {
+			limit = verySlowThreshold(src.VerySlowMS, limit)
+		}
+	}
+	if took > limit {
 		why := NewReason("very_slow", "method", "history_chats", "ms", strconv.FormatInt(took.Milliseconds(), 10), "limit",
-			strconv.FormatInt(VerySlow.Milliseconds(), 10), "minutes", "0")
+			strconv.FormatInt(limit.Milliseconds(), 10), "minutes", "0")
 		why.Code = "very_slow_list"
 		d.log(LogLine{Event: "slow", historyReason: why})
 		d.setStatus(source, func(st *SourceStatus) { st.LastSlow = &Event{At: d.now().UTC(), historyReason: why} })

@@ -28,8 +28,16 @@ func (d *historyDriver) gate(ctx context.Context) error {
 	if !cfg.On() {
 		return halt(false, "disabled")
 	}
-	if _, ok := cfg.Source(d.source); !ok {
+	src, ok := cfg.Source(d.source)
+	if !ok {
 		return halt(false, "not_listed")
+	}
+	// Refresh only the threshold. Keep the active profile, rest, watch window and samples.
+	if pc := d.remotePacer; pc != nil {
+		pc.pace.VerySlow = verySlowThreshold(src.VerySlowMS, historyProfile(pc.pace.Profile).VerySlow)
+	}
+	if pc := d.localPacer; pc != nil {
+		pc.pace.VerySlow = localPaceFor(src).VerySlow
 	}
 	e, err := d.eng(ctx)
 	if err != nil {

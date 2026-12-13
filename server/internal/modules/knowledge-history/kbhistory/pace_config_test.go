@@ -1,10 +1,12 @@
 package kbhistory
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -65,5 +67,59 @@ func TestNullStatusJSONAndReasonTextPreservation(t *testing.T) {
 	}
 	if got := historyReasonText(i18n.En, r); got != "the source asked to stop: rate limited" {
 		t.Fatalf("historyReasonText = %q, want %q", got, "the source asked to stop: rate limited")
+	}
+}
+
+func TestSourceVerySlowThreshold(t *testing.T) {
+	var cfg assistantwire.KBHistory
+	if err := json.Unmarshal([]byte(`{"sources":{"alpha":{"very_slow_ms":12000},"beta":{}}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	src := cfg.Sources[0]
+	if PaceFor(cfg.Sources[1]).VerySlow != 5*time.Second || localPaceFor(src).VerySlow != 15*time.Second {
+		t.Fatal("override leaked to another source or the implicit local track")
+	}
+	ht := newHistoryTest(t, &fakeHistory{})
+	now := ht.d.now()
+	pc := newHistoryPacer(PaceFor(src), ht.d.rng, time.UTC, now, time.Time{})
+	for _, seconds := range []time.Duration{6, 8, 12} {
+		if v := pc.observe("history", seconds*time.Second, now); v.verySlow {
+			t.Fatalf("%d seconds: %+v", seconds, v)
+		}
+	}
+	if v := pc.observe("history", 12001*time.Millisecond, now); !v.verySlow || v.rest != 30*time.Minute || v.stop.Code != "" || v.note.Args["limit"] != "12000" {
+		t.Fatalf("first breach: %+v", v)
+	}
+	if v := pc.observe("history", 13*time.Second, now.Add(31*time.Minute)); v.stop.Code != "very_slow_twice" {
+		t.Fatalf("second breach: %+v", v)
+	}
+	pc.baseline[historyImageMethod] = 5 * time.Second
+	if v := pc.observe(historyImageMethod, 14*time.Second, now.Add(32*time.Minute)); v.verySlow {
+		t.Fatal("image baseline floor lost")
+	}
+}
+
+func TestVerySlowReloadAtGate(t *testing.T) {
+	ht := newHistoryTest(t, &fakeHistory{})
+	ht.plan(true, nil)
+	d := ht.d
+	d.source = testSource
+	pc := newHistoryPacer(PaceFor(ht.cfg.Sources[0]), d.rng, time.UTC, d.now(), time.Time{})
+	d.remotePacer = pc
+	if v := pc.observe("history", 6*time.Second, d.now()); !v.verySlow {
+		t.Fatal("expected default threshold")
+	}
+	watch := pc.watchUntil
+	for _, ms := range []int64{12000, 0} {
+		ht.cfg.Sources[0].VerySlowMS = ms
+		if err := d.gate(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if pc.watchUntil != watch || pc.pace.VerySlow != time.Duration(max(ms, 5000))*time.Millisecond {
+			t.Fatalf("reload %d: threshold %v, watch %v", ms, pc.pace.VerySlow, pc.watchUntil)
+		}
+	}
+	if v := pc.observe("history", 8*time.Second, d.now().Add(31*time.Minute)); v.stop.Code != "very_slow_twice" {
+		t.Fatalf("reload cleared watch: %+v", v)
 	}
 }

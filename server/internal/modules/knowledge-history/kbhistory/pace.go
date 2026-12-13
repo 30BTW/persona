@@ -191,9 +191,17 @@ func localPaceFor(src assistantwire.KBHistorySource) historyPace {
 	return p
 }
 
+func verySlowThreshold(ms int64, fallback time.Duration) time.Duration {
+	if ms > 0 {
+		return time.Duration(ms) * time.Millisecond
+	}
+	return fallback
+}
+
 // PaceFor is src's profile with its overrides.
 func PaceFor(src assistantwire.KBHistorySource) historyPace {
 	p := historyProfile(src.Profile)
+	p.VerySlow = verySlowThreshold(src.VerySlowMS, p.VerySlow)
 	set := func(dst *assistantwire.KBRange, v *assistantwire.KBRange) {
 		if v != nil {
 			*dst = *v
