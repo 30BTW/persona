@@ -17,7 +17,7 @@ import (
 
 type SeedImporter func(context.Context, pgx.Tx, extension.Record, *storage.Seed) (bool, error)
 
-func BuiltinSeed(marker string, importer SeedImporter) extension.BuiltinBootstrap {
+func BuiltinSeed(marker string, importer SeedImporter, retire func(context.Context, pgx.Tx) error) extension.BuiltinBootstrap {
 	return func(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) error {
 		database, ok := store.(*db.DB)
 		if !ok {
@@ -34,7 +34,7 @@ func BuiltinSeed(marker string, importer SeedImporter) extension.BuiltinBootstra
 			}
 			data, err := seed.Encode()
 			return enabled, data, err
-		})
+		}, retire)
 	}
 }
 

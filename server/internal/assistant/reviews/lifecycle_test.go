@@ -281,13 +281,14 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 	}) {
 		return
 	}
+	checkPreviousManager(test, database)
 	test.Run("fresh reinstall after restart", func(test *testing.T) {
 		client := startWeeklyAt(test, database, time.UTC, host.request, dir, ca)
 		fresh := weeklyRow(test, database, extension.SourceBuiltin, false)
 		var marked, legacy bool
-		checkWeekly(test, database.QueryRow(ctx, `SELECT (SELECT value='true' FROM settings WHERE key=$1), EXISTS(SELECT 1 FROM settings WHERE key='weekly_review.review.2026-W40')`, weeklyMarker).Scan(&marked, &legacy))
-		if !marked || !legacy || fresh.InstalledAt.Equal(first.InstalledAt) {
-			test.Fatal("missing migration fence, legacy fixture or fresh installation")
+		checkWeekly(test, database.QueryRow(ctx, `SELECT (SELECT value='true' FROM settings WHERE key=$1), EXISTS(SELECT 1 FROM extension_import_sources WHERE extension_key=$2)`, weeklyMarker, WeeklyID).Scan(&marked, &legacy))
+		if !marked || legacy || fresh.InstalledAt.Equal(first.InstalledAt) {
+			test.Fatal("purge lost its migration fence, retained old data or reused the installation")
 		}
 		client.handoff(test)
 		client.admin(test, "PUT", weeklyAdmin+"sandbox", `{"enabled":false}`, 200)

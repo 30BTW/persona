@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,7 +161,12 @@ func TestWeeklyUpgradeChoices(test *testing.T) {
 			putLegacy(test, database, "modules", choice.switches)
 			putLegacy(test, database, "weekly_review.review.2026-W34", json.RawMessage(`null`))
 			first := installedWeekly(test, database, false, choice.enabled)
-			putLegacy(test, database, "modules", db.ModuleSwitch{Disabled: []string{WeeklyID}})
+			var saved db.ModuleSwitch
+			_, err := database.Setting(test.Context(), db.ModulesSettingKey, &saved)
+			checkWeekly(test, err)
+			if !slices.Contains(saved.Disabled, WeeklyID) || slices.Contains(saved.Enabled, WeeklyID) {
+				test.Fatalf("legacy scheduler still enabled: %+v", saved)
+			}
 			second := installedWeekly(test, database, true, choice.enabled)
 			if !first.InstalledAt.Equal(second.InstalledAt) || !first.UpdatedAt.Equal(second.UpdatedAt) {
 				test.Fatal("repeat import changed the installation")
@@ -263,6 +269,13 @@ func TestWeeklyUpgradePreservesAuthorityAndPurge(test *testing.T) {
 	next := installedWeekly(test, database, false, true)
 	if !next.UpdatedAt.Equal(row.UpdatedAt) || len(savedState(test, database).Entries) != 1 {
 		test.Fatal("authoritative installation overwritten")
+	}
+	putLegacy(test, database, "weekly_review.schedule", json.RawMessage(`{"week":"2026-W40"}`))
+	installedWeekly(test, database, false, true)
+	var retired int
+	checkWeekly(test, database.QueryRow(ctx, `SELECT count(*) FROM extension_import_sources WHERE extension_key=$1`, WeeklyID).Scan(&retired))
+	if retired != 2 || len(savedState(test, database).Entries) != 1 {
+		test.Fatal("an existing marker must retire old records without importing them again")
 	}
 	if err := database.DeleteExtensionRecordRetainingData(ctx, next, false); err != nil {
 		test.Fatal(err)
@@ -402,7 +415,7 @@ func TestWeeklyUpgradeStorageBudget(test *testing.T) {
 		test.Fatalf("quota selection: %s, %v; entries=%d blobs=%d", raw, err, len(state.Entries), len(state.Blobs))
 	}
 	var originals int
-	if err := database.QueryRow(ctx, `SELECT count(*) FROM settings WHERE key LIKE 'weekly_review.review.%'`).Scan(&originals); err != nil || originals != 5 {
+	if err := database.QueryRow(ctx, `SELECT count(*) FROM extension_import_sources WHERE extension_key=$1 AND starts_with(setting,'weekly_review.review.')`, WeeklyID).Scan(&originals); err != nil || originals != 5 {
 		test.Fatalf("unrecoverable originals: %d %v", originals, err)
 	}
 }

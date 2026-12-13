@@ -137,26 +137,30 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 		test.Fatalf("round trip: %+v", got)
 	}
 	var saved db.ModuleSwitch
-	if _, err := store.Setting(ctx, db.ModulesSettingKey, &saved); err != nil || !slices.Equal(saved.Disabled, []string{"glasses"}) {
-		test.Fatalf("unexpected second switch in legacy storage: %+v, %v", saved, err)
+	if _, err := store.Setting(ctx, db.ModulesSettingKey, &saved); err != nil || !slices.Equal(saved.Disabled, []string{"glasses", reviews.WeeklyID}) {
+		test.Fatalf("lost the previous manager's producer fence: %+v, %v", saved, err)
 	}
+	projected := db.ModuleSwitch{Disabled: []string{"glasses"}}
 	if !get().IsError || request("GET", "/api/v1/weekly-reviews", "").Code != http.StatusOK {
 		test.Fatal("disabled review must expose only history")
 	}
 	writeModules(db.ModuleSwitch{Disabled: []string{reviews.WeeklyID}}, func() {
 		checkSwitch("PUT", `{"module":"weekly-review","state":"enabled"}`, true)
 	})
-	if got := readModules("assistant.modules"); !slices.Equal(got.Disabled, saved.Disabled) {
+	if got := readModules("assistant.modules"); !slices.Equal(got.Disabled, projected.Disabled) {
 		test.Fatalf("tool did not reflect HTTP change: %+v", got)
 	}
 	if result := writeModules(legacy, nil); result.IsError {
 		test.Fatalf("disable alias: %+v", result)
 	}
 	checkSwitch("GET", "", false)
-	if result := writeModules(saved, nil); result.IsError {
+	if result := writeModules(projected, nil); result.IsError {
 		test.Fatalf("enable alias: %+v", result)
 	}
 	checkSwitch("GET", "", true)
+	if _, err := store.Setting(ctx, db.ModulesSettingKey, &saved); err != nil || !slices.Contains(saved.Disabled, reviews.WeeklyID) {
+		test.Fatalf("enabling the installation also enabled the old producer: %+v, %v", saved, err)
+	}
 	checkSetting := func(want string) {
 		test.Helper()
 		result := get()

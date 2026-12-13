@@ -294,6 +294,12 @@ rings meetings; there is no second scheduler or dual write.
   The installation, activation, storage and `migrations.weekly_review.v1` commit together. The marker outlives purge;
   a later install starts empty. A failed import leaves the source untouched and the slot unavailable until a retry
   on registry load. An existing installation wins without replaying the old settings.
+- A Manager downgrade is different from a package rollback. Under the same writer lease and transaction, move
+  the original weekly keys and the nested preference to `extension_import_sources` for recovery, including any
+  records that did not fit the import budget. Do this even for an existing trusted installation. The previous
+  Manager cannot read those originals as live history or run its old clock: its saved module stays disabled.
+  The current Manager projects the installation's actual switch instead. Returning to it resumes the same
+  installation, preferences and appointments, without a second business write path.
 - Retire the N-1 adapters together under #30273. `BindWeekly` forwards only the six existing routes to the
   exact installation. Disabled history reads its stored index and pages without starting the program or showing
   meeting controls. No request reads the old settings rows after migration. `Setting` and `PrepareSetting` keep
@@ -324,4 +330,6 @@ sources in an offline module and exercises a test-only signing key and a local H
 Rollback and disable preserve the installation. To remove an installed package after rollback, first switch the
 disabled built-in back to the verified package; handoff does not enable it. Uninstall revokes appointment bindings
 without deleting personal to-dos. A verified reinstall needs an explicit owner restore to use retained business data.
-Purge removes active and retained spaces, but never clears the migration marker.
+Only the owner can request `discard_retained=1` for a fresh install, including a verified handoff from the empty
+built-in shell after uninstall. It cannot discard a live installation. Purge and explicit discard remove the
+original import sources as well as the relevant storage spaces, but never clear the migration marker.

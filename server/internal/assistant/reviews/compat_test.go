@@ -61,24 +61,37 @@ func (host *meetingHost) Ask(context.Context, string, json.RawMessage) (string, 
 	return appointments.CardPrefix + rand.Text(), nil
 }
 
+func (host *meetingHost) request(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	if !strings.HasPrefix(method, "appointments.") {
+		return nil, errors.New("unavailable")
+	}
+	value, err := appointments.Request(ctx, method, params, host, host.phone.database, "", host.zone, i18n.En)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
 func TestWeeklyOwnerBookingAndCall(test *testing.T) {
 	database := reviewDatabase(test)
-	ctx := test.Context()
 	putLegacy(test, database, "weekly_review.review.2026-W40", assistantwire.WeeklyReview{
 		ID: "2026-W40", State: "ready", Title: "Planning", Version: 1, To: "2026-10-05T00:00:00Z",
 	})
 	putLegacy(test, database, "assistant", json.RawMessage(`{"weekly_review":`+custom+`}`))
 	host := &meetingHost{cutoverHost: &cutoverHost{phone: &cutoverPhone{replayPhone: replayPhone{database: database}}, zone: time.UTC}}
-	client := startWeeklyWith(test, database, time.UTC, func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-		if !strings.HasPrefix(method, "appointments.") {
-			return nil, errors.New("unavailable")
-		}
-		value, err := appointments.Request(ctx, method, params, host, database, "", time.UTC, i18n.En)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(value)
-	})
+	client := startWeeklyWith(test, database, time.UTC, host.request)
+	client.exerciseOwnerMeeting(test, host)
+	var refs, tombstones int
+	checkWeekly(test, database.QueryRow(test.Context(), `SELECT count(DISTINCT external_ref), count(*) FILTER (WHERE todo_id IS NULL)
+		FROM todo_appointments WHERE installation=$1 AND external_ref <> '2026-W40'`, WeeklyID).Scan(&refs, &tombstones))
+	if refs != 3 || tombstones != 2 {
+		test.Fatalf("references=%d tombstones=%d", refs, tombstones)
+	}
+}
+
+func (client *weeklyClient) exerciseOwnerMeeting(test *testing.T, host *meetingHost) *assistantwire.WeeklyReviewMeeting {
+	test.Helper()
+	ctx, database := test.Context(), host.phone.database
 	read := func(body string) *assistantwire.WeeklyReviewMeeting {
 		test.Helper()
 		method, path := "POST", meeting
@@ -164,12 +177,7 @@ func TestWeeklyOwnerBookingAndCall(test *testing.T) {
 	if why != "review" || matter != "appointment:review:2026-W40" {
 		test.Fatalf("wrong review destination: %q %q", why, matter)
 	}
-	var refs, tombstones int
-	checkWeekly(test, database.QueryRow(ctx, `SELECT count(DISTINCT external_ref), count(*) FILTER (WHERE todo_id IS NULL)
-		FROM todo_appointments WHERE installation=$1 AND external_ref <> '2026-W40'`, WeeklyID).Scan(&refs, &tombstones))
-	if refs != 3 || tombstones != 2 {
-		test.Fatalf("references=%d tombstones=%d", refs, tombstones)
-	}
+	return third
 }
 
 const (
@@ -303,6 +311,8 @@ func TestWeeklyCompatArchiveAndRoutes(test *testing.T) {
 	lead := strings.Repeat("一日", 32<<10)
 	history := assistantwire.WeeklyReview{ID: "2026-W40", State: "ready", Version: 2, Title: "Original", Pages: []assistantwire.WeeklyReviewPage{{Kind: "summary", Lead: lead}}, Meeting: &assistantwire.WeeklyReviewMeeting{State: "offered", Minutes: 15}}
 	putLegacy(test, database, "weekly_review.review.2026-W40", history)
+	var original []byte
+	checkWeekly(test, database.QueryRow(ctx, `SELECT value::text FROM settings WHERE key='weekly_review.review.2026-W40'`).Scan(&original))
 	client := startWeekly(test, database)
 	state := savedState(test, database)
 	if len(state.Entries) != 6 || len(state.Blobs) != 1 {
@@ -312,10 +322,6 @@ func TestWeeklyCompatArchiveAndRoutes(test *testing.T) {
 		if state.Entries[key].Revision == "" {
 			test.Fatalf("missing %s", key)
 		}
-	}
-	var original []byte
-	if err := database.QueryRow(ctx, `SELECT value::text FROM settings WHERE key='weekly_review.review.2026-W40'`).Scan(&original); err != nil {
-		test.Fatal(err)
 	}
 	dormant, err := client.host.BuiltinInstallation(ctx, WeeklyID)
 	if err != nil {

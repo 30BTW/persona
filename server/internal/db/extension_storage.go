@@ -45,7 +45,7 @@ func checkStorageBudget(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build func(pgx.Tx) (bool, json.RawMessage, error)) error {
+func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, marker string, build func(pgx.Tx) (bool, json.RawMessage, error), retire func(context.Context, pgx.Tx) error) error {
 	lease := database.WriterLease()
 	if lease == nil || database.sets == HubSet {
 		return ErrWriterLeaseLost
@@ -54,6 +54,12 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 		return extension.ErrIdentity
 	}
 	nameTaken := errors.New("built-in name held by another installation")
+	finish := func(tx pgx.Tx) error {
+		if err := retire(ctx, tx); err != nil {
+			return err
+		}
+		return database.checkWriterLeaseTx(ctx, tx, lease)
+	}
 	err := database.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := database.checkWriterLeaseTx(ctx, tx, lease); err != nil {
 			return err
@@ -70,7 +76,7 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 			if owner.ID != row.ID || !owner.TrustedBuiltin() {
 				return nameTaken
 			}
-			return database.checkWriterLeaseTx(ctx, tx, lease)
+			return finish(tx)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -98,7 +104,7 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 				return err
 			}
 		}
-		return database.checkWriterLeaseTx(ctx, tx, lease)
+		return finish(tx)
 	})
 	if errors.Is(err, nameTaken) {
 		return nil
@@ -389,6 +395,10 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 	if err != nil {
 		return false, err
 	}
+	sources, err := tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1`, id)
+	if err != nil {
+		return false, err
+	}
 	if err := move(slot); err != nil {
 		return false, err
 	}
@@ -399,7 +409,7 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 			return false, err
 		}
 	}
-	return found || removed.RowsAffected() != 0, extensionCommitResult(tx.Commit(ctx))
+	return found || removed.RowsAffected() != 0 || sources.RowsAffected() != 0, extensionCommitResult(tx.Commit(ctx))
 }
 
 func (d *DB) PrepareExtensionReinstall(ctx context.Context, candidate *extension.Record) error {
@@ -485,6 +495,9 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM extension_storage_spaces WHERE plugin=$1 OR retained AND extension_key=$2`, row.StorageKey(), row.ID); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM extension_import_sources WHERE extension_key=$1`, row.ID); err != nil {
 			return err
 		}
 	}

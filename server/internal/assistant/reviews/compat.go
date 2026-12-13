@@ -60,6 +60,18 @@ func BindWeekly(resolve func() WeeklyCompat, register func(string, http.HandlerF
 	}
 }
 
+func weeklyCallerAllowed(req *http.Request) bool {
+	if len(req.Header.Values(assistantwire.RoleHeader)) != 1 || len(req.Header.Values(assistantwire.ExtensionHeader)) != 0 || len(req.Header.Values(assistantwire.DeviceIDHeader)) > 1 {
+		return false
+	}
+	device := strings.TrimSpace(req.Header.Get(assistantwire.DeviceIDHeader))
+	if strings.HasPrefix(device, "extension:") || strings.Contains(device, ",") {
+		return false
+	}
+	role := strings.TrimSpace(req.Header.Get(assistantwire.RoleHeader))
+	return role == "full" || role == "answer" && (req.Method == http.MethodGet || req.Method == http.MethodHead)
+}
+
 func (bridge WeeklyCompat) forward(out http.ResponseWriter, req *http.Request, route string) error {
 	if bridge.host == nil {
 		return storage.ErrUnavailable
@@ -80,13 +92,9 @@ func (bridge WeeklyCompat) forward(out http.ResponseWriter, req *http.Request, r
 		}
 		return nil
 	}
-	if req.Method == http.MethodPost || req.Method == http.MethodPut {
-		roles := req.Header.Values(assistantwire.RoleHeader)
-		forbidden := req.Header.Get(assistantwire.ExtensionHeader) != "" || len(roles) > 0 && (len(roles) != 1 || strings.TrimSpace(roles[0]) != "full")
-		if forbidden || route == assistantwire.WeeklyReviewMeetingRoute && !extmgr.OwnerAppointmentRequest(req) {
-			apierr.Write(out, http.StatusForbidden, i18n.Err("http-status.forbidden"))
-			return nil
-		}
+	if !weeklyCallerAllowed(req) || route == assistantwire.WeeklyReviewMeetingRoute && !extmgr.OwnerAppointmentRequest(req) {
+		apierr.Write(out, http.StatusForbidden, i18n.Err("http-status.forbidden"))
+		return nil
 	}
 	_, path, _ := strings.Cut(route, " ")
 	if strings.Contains(path, "{id}") {
@@ -270,6 +278,10 @@ func readBlobReference(data []byte) (string, int, error) {
 type archiveRead func(context.Context, string, func([]byte) (string, int, error)) ([]byte, error)
 
 func archive(out http.ResponseWriter, req *http.Request, load archiveRead) error {
+	if !weeklyCallerAllowed(req) {
+		apierr.Write(out, http.StatusForbidden, i18n.Err("http-status.forbidden"))
+		return nil
+	}
 	id := assistantwire.WeeklyReviewID(req.PathValue("id"))
 	if id == "" {
 		list := assistantwire.WeeklyReviewList{Reviews: []assistantwire.WeeklyReviewSummary{}}

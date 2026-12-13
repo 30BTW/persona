@@ -554,7 +554,8 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		row.PackageDigest = pv.fingerprint
 		discard := pv == main && consent.DiscardRetained
 		if discard {
-			if !row.NewInstallation || old != nil || pv.Upgrade || row.BuiltinPredecessor {
+			freshHandoff := pv.builtinHandoff && old != nil && old.Record.freshBuiltinShell()
+			if !row.NewInstallation || !freshHandoff && (old != nil || pv.Upgrade || row.BuiltinPredecessor) {
 				return nil, ErrIdentity
 			}
 		} else if row.NewInstallation || pv.builtinHandoff || r.yielding(old) {

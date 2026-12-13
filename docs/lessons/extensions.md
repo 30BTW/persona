@@ -1,5 +1,10 @@
 # Lessons: extension settings lifecycle
 
+- A migration marker only stops readers that know about it (#30447). Test a writer handoff to the previous
+  Manager after editing and after purge. Its archive and scheduler must not see old settings, even when the
+  current installation is enabled. Test private reads again with the program disabled or absent: those requests
+  do not pass through the program's caller checks.
+
 - An RPC initialization reply does not prove that a program's HTTP listener has bound its socket (#30447).
   Call `ext.BindHTTP` before starting RPC, then run the returned serve function. Test a single dial on the
   first `initialize` reply, not a loop that eventually sees the socket.

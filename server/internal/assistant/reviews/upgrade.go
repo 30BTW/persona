@@ -52,7 +52,30 @@ func WeeklyBootstrap(_ bool, zone *time.Location) extension.BuiltinBootstrap {
 			return false, extension.ErrIdentity
 		}
 		return importWeekly(ctx, tx, row, seed, zone)
-	})
+	}, retireWeekly)
+}
+
+func retireWeekly(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `WITH retired AS (
+		DELETE FROM settings WHERE starts_with(key, $2) RETURNING key, value
+	), preferences AS (
+		SELECT value->'weekly_review' AS value FROM settings WHERE key='assistant' AND value ? 'weekly_review' FOR UPDATE
+	), cleared AS (
+		UPDATE settings SET value=value-'weekly_review', updated_at=now() WHERE key='assistant' AND EXISTS (SELECT FROM preferences)
+	)
+	INSERT INTO extension_import_sources(extension_key, setting, value)
+	SELECT $1, key, value FROM retired WHERE value <> 'null'
+	UNION ALL SELECT $1, 'assistant.weekly_review', value FROM preferences WHERE value <> 'null'
+	ON CONFLICT (extension_key, setting) DO UPDATE SET value=excluded.value`, WeeklyID, weeklyReviewKeys)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO settings(key,value,updated_at) VALUES ($1,jsonb_build_object('disabled',jsonb_build_array($2::text)),now())
+		ON CONFLICT (key) DO UPDATE SET value = (coalesce(nullif(settings.value,'null'),'{}') - 'enabled' - 'disabled')
+		|| jsonb_build_object('disabled', (coalesce(nullif(settings.value->'disabled','null'),'[]') - $2) || jsonb_build_array($2::text),
+			'enabled', coalesce(nullif(settings.value->'enabled','null'),'[]') - $2), updated_at=now()
+		WHERE NOT coalesce(settings.value->'disabled' ? $2,false) OR coalesce(settings.value->'enabled' ? $2,false)`, db.ModulesSettingKey, WeeklyID)
+	return err
 }
 
 func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *storage.Seed, zone *time.Location) (bool, error) {

@@ -78,6 +78,7 @@ func TestWeeklyReviewArchiveWorksWithoutAnyModules(test *testing.T) {
 			installedWeekly(test, database, true, true)
 			putLegacy(test, database, "weekly_review.review.2026-W40", json.RawMessage(`null`))
 		}
+		client.rejectForeignRead(test)
 		var saved assistantwire.WeeklyReview
 		if err := json.Unmarshal(client.send(test, "GET", detail, "", "answer", 200), &saved); err != nil || saved.ID != review.ID || len(saved.Pages) != 1 || saved.Pages[0].Title != "Saved" || saved.Meeting != nil {
 			test.Fatalf("archive after migration=%v: %+v, %v", migrated, saved, err)

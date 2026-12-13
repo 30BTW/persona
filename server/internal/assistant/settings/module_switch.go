@@ -272,6 +272,11 @@ func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal
 		}
 	}
 	next.Disabled = slices.DeleteFunc(next.Disabled, func(id string) bool { return slices.Contains(aliases, id) })
+	for _, id := range BuiltinModuleAliases() {
+		if slices.Contains(aliases, id) && slices.Contains(proposal.stored.Disabled, id) {
+			next.Disabled = append(next.Disabled, id)
+		}
+	}
 	_, err = c.update(ctx, st, func(sw ModuleSwitch) (ModuleSwitch, error) {
 		if !sw.equal(proposal.stored) {
 			return ModuleSwitch{}, approval.ErrStale

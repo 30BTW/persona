@@ -353,6 +353,19 @@ func (ps *extensions) purgeMissing(w http.ResponseWriter, r *http.Request, id, a
 	return true
 }
 
+func (h *Manager) installConsent(w http.ResponseWriter, r *http.Request, preview, digest string, choice *bool) *http.Request {
+	discard, valid := retentionChoice(r, "discard_retained", choice, false)
+	if !valid {
+		writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+		return nil
+	}
+	if discard && !h.fromThisMachine(r) {
+		writeExtensionResponseError(w, r, http.StatusForbidden, "this_machine_only", i18n.Err("hub-extension_routes.owner_only"))
+		return nil
+	}
+	return r.WithContext(extension.WithInstallConsent(r.Context(), extension.PreviewRef{PreviewID: preview, Digest: digest, DiscardRetained: discard}))
+}
+
 func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	h.extensionUIRoutes(api)
 	h.extensionImageRoutes(api)
@@ -681,31 +694,26 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		if !readExtensionJSON(w, r, &in) || !marketOr(w, r, func() bool { return h.ofMarketPreview(in.PreviewID, in.Bundle) }) {
 			return
 		}
-		discard, valid := retentionChoice(r, "discard_retained", in.DiscardRetained, false)
-		if !valid {
-			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+		r = h.installConsent(w, r, in.PreviewID, in.Digest, in.DiscardRetained)
+		if r == nil {
 			return
 		}
-		if discard && !h.fromThisMachine(r) {
-			writeExtensionResponseError(w, r, http.StatusForbidden, "this_machine_only", i18n.Err("hub-extension_routes.owner_only"))
-			return
-		}
-		r = r.WithContext(extension.WithInstallConsent(r.Context(), extension.PreviewRef{PreviewID: in.PreviewID, Digest: in.Digest, DiscardRetained: discard}))
 		h.installRequest(w, r, "", in.PreviewID, in.Digest, in.Bundle, in.Async, "install_failed")
 	})
 	api.HandleFunc("POST /api/v1/extensions/{id}/-/upgrade", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			ApproveBuiltin bool        `json:"approve_builtin,omitempty"`
-			PreviewID      string      `json:"preview_id"`
-			Digest         string      `json:"permissions_digest"`
-			Bundle         []bundleRef `json:"bundle,omitempty"`
-			Async          bool        `json:"async,omitempty"`
+			ApproveBuiltin  bool        `json:"approve_builtin,omitempty"`
+			DiscardRetained *bool       `json:"discard_retained,omitempty"`
+			PreviewID       string      `json:"preview_id"`
+			Digest          string      `json:"permissions_digest"`
+			Bundle          []bundleRef `json:"bundle,omitempty"`
+			Async           bool        `json:"async,omitempty"`
 		}
 		if !readExtensionJSON(w, r, &in) || !marketOr(w, r, func() bool { return !in.ApproveBuiltin && h.ofMarketPreview(in.PreviewID, in.Bundle) }) {
 			return
 		}
 		if in.ApproveBuiltin {
-			if in.PreviewID != "" || len(in.Bundle) != 0 || in.Async {
+			if in.PreviewID != "" || len(in.Bundle) != 0 || in.Async || in.DiscardRetained != nil || r.URL.Query().Has("discard_retained") {
 				writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
 				return
 			}
@@ -719,7 +727,10 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			writeExtensionJSON(w, r, detailOut(r, plugins.detail(r.Context(), plugins.reg.Snapshot(id))))
 			return
 		}
-		h.installRequest(w, r, r.PathValue("id"), in.PreviewID, in.Digest, in.Bundle, in.Async, "upgrade_failed")
+		r = h.installConsent(w, r, in.PreviewID, in.Digest, in.DiscardRetained)
+		if r != nil {
+			h.installRequest(w, r, r.PathValue("id"), in.PreviewID, in.Digest, in.Bundle, in.Async, "upgrade_failed")
+		}
 	})
 	fromMarket := func(r *http.Request) func() bool {
 		return func() bool {
