@@ -61,6 +61,7 @@ internal/assistant app-named-primitive taskWorkflowKind #12286
 internal/assistant/agentnaming app-exported-record 1
 internal/assistant/archiverecovery app-exported-record 3
 internal/assistant/archiverecovery app-named-primitive 1
+internal/assistant/attachments app-exported-record 1
 internal/assistant/availability app-exported-record 3
 internal/assistant/convswitch app-exported-record 9
 internal/assistant/durablehistory app-exported-record 2

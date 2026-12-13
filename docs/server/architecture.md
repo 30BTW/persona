@@ -2455,6 +2455,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   tool call with the package's `AsToolCall` itself. The root's tests of a silent node stay in the root (they run tool
   calls on a whole `Service` through a hub whose node never answers, and read the devices' resource samples); the
   bound, the tests' waits and the error's text are the package's own tests.
+- **The attachments** are `assistant/attachments` (#7891, #2437, `docs/assistant/unified-entry.md` "Attachments"): which
+  paths on the assistant's computer an agent may be handed as the user's attachments (the conversation's pictures, the
+  node's uploads, or a path a message of the user's carries), the paths a text names that count too, and the hand-off:
+  the same paths on the same computer, copies read with `file.chunk` and uploaded into the agent's `uploads/terminal` on
+  another one, with the text naming the copies. `attachments.go` moved with the codemod
+  (`server/scripts/assistant_extract/attachments.map` has the replay command and the hand edits), and the root keeps no
+  file for it. It holds no state, so the root makes it at each use through `s.attachments()` and the `Service` gains no
+  field; the accessor, the `Host` adapter and the forwarders are in `file_transfer.go`, the root side of the files moved
+  between the user's computers. Its `Host` is `platform.Base` and methods for a computer's home and data directory (not
+  the root's `fleetMachine`), whether two ids name one computer, and an upload into a node's directory. The forwarders
+  (`cleanAttachments`, `checkAttachments`, `mentionedAttachments`, `handAttachments` with the root's
+  `handedAttachments`, `withAttachments`, `readAttachment`, `sanitizeAttachmentName`) keep `tools.go`, the task
+  cluster's files and `visual_evidence.go` unchanged. The root's `attachments_*test.go` hand attachments through a whole
+  `Service`, and one of them reads the most an attachment may weigh through `hooks.go`. The path rules, the computer
+  and messages the rules read, and the hand-off are the component's own tests, on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

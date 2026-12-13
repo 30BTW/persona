@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/attachments"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -66,24 +67,6 @@ func newFakeFiles(f *fakeHub, on map[string][]byte) *fakeFiles {
 	return ff
 }
 
-// The tools take only absolute paths, at most attachmentsMost, repeats dropped.
-func TestCleanAttachments(t *testing.T) {
-	got, err := cleanAttachments([]string{" /a.png ", "/a.png", "~/b.txt"})
-	if err != nil || len(got) != 2 || got[0] != "/a.png" || got[1] != "~/b.txt" {
-		t.Fatalf("%q %v", got, err)
-	}
-	if _, err := cleanAttachments([]string{"notes.txt"}); err == nil {
-		t.Fatal("a relative path should be refused")
-	}
-	many := make([]string, attachmentsMost+1)
-	for i := range many {
-		many[i] = "/f" + string(rune('a'+i))
-	}
-	if _, err := cleanAttachments(many); err == nil {
-		t.Fatal("too many should be refused")
-	}
-}
-
 func TestCleanAttachmentsAcceptsOnlyAbsoluteRemotePaths(t *testing.T) {
 	valid := []string{
 		"/tmp/photo.jpg", `C:\Users\example\AppData\Local\Temp\photo-20261203-003848.jpg`,
@@ -102,42 +85,6 @@ func TestCleanAttachmentsAcceptsOnlyAbsoluteRemotePaths(t *testing.T) {
 		if _, err := cleanAttachments([]string{bad}); err == nil {
 			t.Errorf("cleanAttachments accepted %q", bad)
 		}
-	}
-}
-
-func TestWindowsAttachmentRulesPreserveDirectoryAndTextBoundaries(t *testing.T) {
-	r := attachmentRules{
-		home:    `C:\Users\example`,
-		uploads: "C:/Users/example/.persona/uploads/",
-		self:    "conv1",
-		said:    func() string { return `See E:/tmp/exact.jpg and ~\docs\report.txt and \\server\share\scan.jpg.bak` },
-	}
-	for _, allowed := range []string{
-		`c:/Users/example/.persona/uploads//photo.jpg`, `\\server\share\conv1\images\photo.jpg`,
-		`E:\tmp\exact.jpg`, `C:\Users\example\docs\report.txt`, `~/docs/report.txt`, `\\server\share\scan.jpg.bak`,
-	} {
-		if !r.given(allowed) {
-			t.Errorf("attachment rules refused %q", allowed)
-		}
-	}
-	for _, bad := range []string{
-		`C:\Users\example\.persona\uploads-other\photo.jpg`, `\\server\share\conv2\images\photo.jpg`,
-		`\\server\share\conv1\images\..\photo.jpg`, `~\docs\..\report.txt`,
-		`\\server\share\scan.jpg`, `E:\tmp\exact`, `/tmp/exact.jpg`,
-	} {
-		if r.given(bad) {
-			t.Errorf("attachment rules accepted %q", bad)
-		}
-	}
-	if got := r.resolve(`~\docs/report.txt`); got != `C:\Users\example\docs\report.txt` {
-		t.Errorf("resolved Windows home path = %q", got)
-	}
-	if got := r.resolve(`\\server\share\folder//photo.jpg`); got != `\\server\share\folder\photo.jpg` {
-		t.Errorf("resolved UNC path = %q", got)
-	}
-	unix := attachmentRules{home: "/home/example", said: func() string { return `~\docs\report.txt` }}
-	if unix.given("/home/example/docs/report.txt") {
-		t.Error("a POSIX filename containing a backslash must not authorize a different file")
 	}
 }
 
@@ -209,7 +156,7 @@ func TestAttachmentsOnTheSameComputerAreNotCopied(t *testing.T) {
 func TestAttachmentsAreCopiedToAnotherComputer(t *testing.T) {
 	s, f := newTaskService(t)
 	f.sessions["server"] = nil
-	big := make([]byte, attachmentMostBytes+1)
+	big := make([]byte, attachments.MostBytes+1)
 	ff := newFakeFiles(f, map[string][]byte{"/x/conv1/images/1.png": []byte("png-bytes"), "/tmp/n-20261109-120000.txt": []byte("SECRET"), "/tmp/big.bin": big})
 	h := s.handAttachments(context.Background(), "server", "box", []string{"/x/conv1/images/1.png", "/tmp/n-20261109-120000.txt", "/tmp/gone.txt", "/tmp/big.bin"}, nil)
 	if !h.Copied || len(h.Pictures) != 1 || len(h.Files) != 1 || len(h.Missing) != 2 {

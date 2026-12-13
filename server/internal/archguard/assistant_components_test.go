@@ -91,6 +91,8 @@ var componentHooks = []struct {
 	{"internal/assistant/aside/hooks.go", 5},
 	// the root's member hub computer test: the kind it gives that computer (#7891)
 	{"internal/assistant/authrelay/hooks.go", 1},
+	// the root's attachment copy test: the most one attachment may weigh, which it goes one past (#7891)
+	{"internal/assistant/attachments/hooks.go", 1},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

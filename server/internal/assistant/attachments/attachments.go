@@ -1,4 +1,4 @@
-package assistant
+package attachments
 
 import (
 	"cmp"
@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -74,9 +76,9 @@ func hasUnsafeAttachmentPath(p string) bool {
 	return false
 }
 
-// cleanAttachments trims the paths, drops repeats, and refuses more than attachmentsMost or one that is not
+// Clean trims the paths, drops repeats, and refuses more than attachmentsMost or one that is not
 // a valid absolute file path (~/ and ~\ name the home of the assistant's computer).
-func cleanAttachments(in []string) ([]string, error) {
+func Clean(in []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
 	for _, p := range in {
@@ -108,20 +110,19 @@ type attachmentRules struct {
 	said                func() string
 }
 
-func (s *Service) attachmentRules(ctx context.Context, from, self string) attachmentRules {
+func (c *Component) attachmentRules(ctx context.Context, from, self string) attachmentRules {
 	r := attachmentRules{self: self}
-	if m, ok := s.fleetMachine(from); ok && m.Home != "" {
-		r.home = m.Home
-		dataDir := m.DataDir
+	if home, dataDir, ok := c.host.Machine(from); ok && home != "" {
+		r.home = home
 		if dataDir == "" {
-			dataDir = proto.NodeJoin(m.Home, ".persona")
+			dataDir = proto.NodeJoin(home, ".persona")
 		}
 		r.uploads = attachmentPathSlashes(proto.NodeJoin(dataDir, "uploads")) + "/"
 	}
 	var text *string
 	r.said = func() string {
 		if text == nil {
-			t := s.userSaid(ctx, from, self)
+			t := c.userSaid(ctx, from, self)
 			text = &t
 		}
 		return *text
@@ -192,7 +193,7 @@ func saidContainsPath(said, candidate string) bool {
 			r, _ := utf8.DecodeLastRuneInString(said[:pos])
 			leftOK = isPathLeftBoundary(r)
 		}
-		if leftOK && candidate[0] == '/' && pos >= 2 && isWindowsAbs(said[pos-2:]) {
+		if leftOK && candidate[0] == '/' && pos >= 2 && filetransfer.IsWindowsAbs(said[pos-2:]) {
 			leftOK = false
 		}
 		if leftOK && isPathRightBoundary(said[pos+len(candidate):]) {
@@ -262,13 +263,13 @@ func (r attachmentRules) mentioned(p string) bool {
 		(r.saved(clean) || appUploadName.MatchString(path.Base(attachmentPathSlashes(clean))) && r.saidPath(p, clean))
 }
 
-// checkAttachments resolves the named attachments and refuses one the user did not give, so the tool cannot move any
+// Check resolves the named attachments and refuses one the user did not give, so the tool cannot move any
 // file between computers.
-func (s *Service) checkAttachments(ctx context.Context, from, self string, paths []string) ([]string, error) {
+func (c *Component) Check(ctx context.Context, from, self string, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	r := s.attachmentRules(ctx, from, self)
+	r := c.attachmentRules(ctx, from, self)
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if !r.given(p) {
@@ -279,8 +280,8 @@ func (s *Service) checkAttachments(ctx context.Context, from, self string, paths
 	return out, nil
 }
 
-// mentionedAttachments are the user's attachments a text names by path that are not among named already.
-func (s *Service) mentionedAttachments(ctx context.Context, from, self, text string, named []string) []string {
+// Mentioned are the user's attachments a text names by path that are not among named already.
+func (c *Component) Mentioned(ctx context.Context, from, self, text string, named []string) []string {
 	var out []string
 	var r *attachmentRules
 	seen := map[string]bool{}
@@ -294,7 +295,7 @@ func (s *Service) mentionedAttachments(ctx context.Context, from, self, text str
 		}
 		seen[p] = true
 		if r == nil {
-			rr := s.attachmentRules(ctx, from, self)
+			rr := c.attachmentRules(ctx, from, self)
 			r = &rr
 		}
 		if r.mentioned(p) {
@@ -306,15 +307,15 @@ func (s *Service) mentionedAttachments(ctx context.Context, from, self, text str
 
 // userSaid is the text of the user's messages in conversation self on machine (its recent turns): where the paths of
 // the files they sent are.
-func (s *Service) userSaid(ctx context.Context, machine, self string) string {
+func (c *Component) userSaid(ctx context.Context, machine, self string) string {
 	if machine == "" || self == "" {
 		return ""
 	}
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": self, "turns": 40, "lazy_images": true}, &res); err != nil {
-		s.logf("attachments: read %s on %s: %v", self, machine, err)
+	if err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": self, "turns": 40, "lazy_images": true}, &res); err != nil {
+		c.host.Logf("attachments: read %s on %s: %v", self, machine, err)
 		return ""
 	}
 	var b strings.Builder
@@ -327,20 +328,20 @@ func (s *Service) userSaid(ctx context.Context, machine, self string) string {
 	return b.String()
 }
 
-// handedAttachments are the attachments as they reach the agent's computer.
-type handedAttachments struct {
+// Handed are the attachments as they reach the agent's computer.
+type Handed struct {
 	Files, Pictures []string          // their paths there
 	Missing         []string          // named ones that could not come, with why
 	Copied          bool              // copied there from the assistant's computer
 	moved           map[string]string // a path on the assistant's computer → its copy's, for the text
 }
 
-// handAttachments gets the named paths and those a text mentioned from the assistant's computer (from) to the agent's
+// Hand gets the named paths and those a text mentioned from the assistant's computer (from) to the agent's
 // (to): the same paths on the same computer, copies on another. A mentioned one that cannot be copied (a directory,
 // one too big) is left as the text has it, unlisted.
-func (s *Service) handAttachments(ctx context.Context, from, to string, named, mentioned []string) handedAttachments {
-	var h handedAttachments
-	same := from == "" || from == to || s.sameMachine(from, to)
+func (c *Component) Hand(ctx context.Context, from, to string, named, mentioned []string) Handed {
+	var h Handed
+	same := from == "" || from == to || c.host.SameMachine(from, to)
 	if same {
 		for _, p := range named {
 			h.add(p, isPicturePath(p))
@@ -359,10 +360,10 @@ func (s *Service) handAttachments(ctx context.Context, from, to string, named, m
 			h.moved[p] = at
 			continue
 		}
-		at, picture, err := s.copyAttachment(ctx, from, to, source)
+		at, picture, err := c.copyAttachment(ctx, from, to, source)
 		if err != nil {
 			if i < len(named) {
-				h.Missing = append(h.Missing, i18n.T(s.lang(ctx), "assistant-attachments.missing_detail", i18n.Args{"path": p, "error": err.Error()}))
+				h.Missing = append(h.Missing, i18n.T(c.host.Lang(ctx), "assistant-attachments.missing_detail", i18n.Args{"path": p, "error": err.Error()}))
 			}
 			continue
 		}
@@ -375,7 +376,7 @@ func (s *Service) handAttachments(ctx context.Context, from, to string, named, m
 	return h
 }
 
-func (h *handedAttachments) add(p string, picture bool) {
+func (h *Handed) add(p string, picture bool) {
 	if picture {
 		h.Pictures = append(h.Pictures, p)
 	} else {
@@ -385,28 +386,28 @@ func (h *handedAttachments) add(p string, picture bool) {
 
 // copyAttachment copies p from one computer into the other's uploads/terminal and says where it is and whether it is a
 // picture.
-func (s *Service) copyAttachment(ctx context.Context, from, to, p string) (string, bool, error) {
-	name, mime, data, err := s.readAttachment(ctx, from, p)
+func (c *Component) copyAttachment(ctx context.Context, from, to, p string) (string, bool, error) {
+	name, mime, data, err := c.Read(ctx, from, p)
 	if err != nil {
 		return "", false, err
 	}
-	at, err := s.uploadBytesInto(ctx, to, name, data, "terminal")
+	at, err := c.host.UploadBytesInto(ctx, to, name, data, "terminal")
 	if err != nil {
 		return "", false, err
 	}
 	return at, strings.HasPrefix(mime, "image/") || isPicturePath(p), nil
 }
 
-// text is what ends the agent's message: the files, what is missing and the pictures (prompts/assistant/task_attachments).
-func (h handedAttachments) text() string {
+// Text is what ends the agent's message: the files, what is missing and the pictures (prompts/assistant/task_attachments).
+func (h Handed) Text() string {
 	if len(h.Files)+len(h.Missing)+len(h.Pictures) == 0 {
 		return ""
 	}
 	return prompts.RenderTaskAttachments(prompts.TaskAttachments{Files: h.Files, Missing: h.Missing, Pictures: h.Pictures, Copied: h.Copied})
 }
 
-// said is what the tool's answer adds: how many went and which did not.
-func (h handedAttachments) said() string {
+// Said is what the tool's answer adds: how many went and which did not.
+func (h Handed) Said() string {
 	n := len(h.Files) + len(h.Pictures)
 	if n == 0 && len(h.Missing) == 0 {
 		return ""
@@ -421,10 +422,10 @@ func (h handedAttachments) said() string {
 	return out + "."
 }
 
-// withAttachments is text with each copied path named by its copy, ended by the attachments' part.
-func withAttachments(text string, h handedAttachments) string {
+// With is text with each copied path named by its copy, ended by the attachments' part.
+func With(text string, h Handed) string {
 	text = replaceAttachmentPaths(text, h.moved)
-	if a := h.text(); a != "" {
+	if a := h.Text(); a != "" {
 		return text + "\n\n" + a
 	}
 	return text
@@ -477,7 +478,9 @@ func replaceAttachmentPaths(text string, moved map[string]string) string {
 	return out.String()
 }
 
-func sanitizeAttachmentName(raw string) string {
+// SanitizeName is raw's last path element (after a / or a \) as a file name: invalid UTF-8 and control characters
+// dropped and spaces trimmed, or "" when what is left is empty, "/" or only dots.
+func SanitizeName(raw string) string {
 	base := path.Base(strings.ReplaceAll(raw, "\\", "/"))
 	base = strings.ToValidUTF8(base, "")
 	base = strings.Map(func(r rune) rune {
@@ -493,11 +496,11 @@ func sanitizeAttachmentName(raw string) string {
 	return base
 }
 
-// readAttachment reads a file on machine whole, in file.chunk's pieces (as the hub's downloads read one), refusing one
+// Read reads a file on machine whole, in file.chunk's pieces (as the hub's downloads read one), refusing one
 // over attachmentMostBytes before any of it is read.
-func (s *Service) readAttachment(ctx context.Context, machine, p string) (name, mime string, data []byte, err error) {
+func (s *Component) Read(ctx context.Context, machine, p string) (name, mime string, data []byte, err error) {
 	var head proto.FileChunk
-	if err := s.call(ctx, machine, "file.chunk", proto.FileChunkRequest{Path: p}, &head); err != nil {
+	if err := s.host.Call(ctx, machine, "file.chunk", proto.FileChunkRequest{Path: p}, &head); err != nil {
 		return "", "", nil, err
 	}
 	if head.Size < 0 {
@@ -516,7 +519,7 @@ func (s *Service) readAttachment(ctx context.Context, machine, p string) (name, 
 			Length:   int(min(int64(proto.FileDownloadChunkBytes), remaining)),
 			Revision: head.Revision,
 		}
-		if err := s.call(ctx, machine, "file.chunk", req, &c); err != nil {
+		if err := s.host.Call(ctx, machine, "file.chunk", req, &c); err != nil {
 			return "", "", nil, err
 		}
 		if len(c.Data) == 0 {
@@ -527,9 +530,9 @@ func (s *Service) readAttachment(ctx context.Context, machine, p string) (name, 
 		}
 		data = append(data, c.Data...)
 	}
-	name = sanitizeAttachmentName(head.Name)
+	name = SanitizeName(head.Name)
 	if name == "" {
-		name = sanitizeAttachmentName(p)
+		name = SanitizeName(p)
 	}
 	if name == "" {
 		name = "file"
