@@ -6563,6 +6563,29 @@ export class ClientModel {
     if (this.demo && this.demoRepository === repo) this.refreshDemo(); else this.queueRefresh();
     return true;
   }
+  /** Clears a terminal Agent's context in place (POST …/clear, `session_clear`; web lib/session-clear.ts). The Agent
+   *  may come back under a new session id, which is then opened in its place. False when it failed (`detail` says why). */
+  async clearSession(row: ResourceRow): Promise<boolean> {
+    const mid = row.machine, sid = row.session || row.id;
+    if (!this.connected || !mid || !sid) return false;
+    const generation = this.generation, scope = this.scope(), repo = this.repo();
+    let next = sid;
+    try {
+      const resp = await repo.call('/api/v1/sessions/' + encodeURIComponent(mid) + '/' + encodeURIComponent(sid) + '/clear',
+        'POST', {}, util.generateRandomUUID(), () => this.owns(generation, scope) && this.repository === repo);
+      next = Wire.text(resp, 'session_id').trim() || sid;
+    } catch (error) {
+      if (this.owns(generation, scope) && this.repository === repo) this.failure(error as Error);
+      return false;
+    }
+    if (!this.owns(generation, scope) || this.repository !== repo) return false;
+    await this.refresh().catch(() => {});
+    if (next !== sid && this.owns(generation, scope) && (this.selected.session || this.selected.id) === sid) {
+      const created = this.sessions.find((item: ResourceRow) => item.machine === mid && (item.session || item.id) === next);
+      if (created) await this.select(created);
+    }
+    return true;
+  }
   async sendOwnerApprovalPhrase(decision: Decision, admit?: () => boolean, ackHardBlocks: boolean = false): Promise<boolean> {
     if (admit && !admit()) return false;
     if (!this.connected || !interactionCanSubmit(decision)) return false;

@@ -645,7 +645,10 @@ test('Track 27A resources match across 4 locales and ArkTS UI files satisfy hygi
   assert.ok(convSrc.includes('SideSessionsSheet('));
   assert.ok(convSrc.includes('SideSessionPage('));
   assert.ok(convSrc.includes('AssistantModelSheet('));
-  assert.ok(convSrc.includes("name: '/model'") && convSrc.includes("name: '/switch'"));
+  // The "/" list lives in core/SlashCommands.ts; the composer draws it (tests/slash-commands.test.mjs).
+  const slashSrc = readFileSync(new URL('../entry/src/main/ets/core/SlashCommands.ts', import.meta.url), 'utf8');
+  assert.ok(slashSrc.includes("name: '/model'") && slashSrc.includes("name: '/switch'"));
+  assert.ok(convSrc.includes('slashMatches(this.slashContext(), this.model.draft)'));
   assert.ok(convSrc.includes('enableOutsideInteractive: true'));
 
   // Zero chained .bindSheet() modifiers on any single node across Conversation / SideSessionsViews / AssistantModelSheet

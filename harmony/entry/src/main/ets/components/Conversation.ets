@@ -157,6 +157,8 @@ import { Tokens } from '../design/Tokens';
 import { CraftDualShadowUnderlay, CraftSpecularTopRim, PhoneStyle } from '../design/PhoneStyle';
 import { tr, trError } from '../design/Strings';
 import { Colors } from '../design/Colors';
+import { matchingSlashCommands as slashMatches, SlashCommandChoice, SlashContext, typedLocalCommand } from '../core/SlashCommands';
+import { sessionModeAvailable } from '../models/SessionModes';
 import { Symbols } from '../design/Symbols';
 import { ButtonStyles } from '../design/Controls';
 import { nativeSheetInset } from '../platform/NativeInsets';
@@ -397,13 +399,6 @@ const workBatchSize: number = 6;
 // A failed history page is read again on the next pull at the top, but not more often than this.
 const historyRetryMs: number = 3000;
 const inlineWorkLimit: number = 18;
-interface SlashCommandChoice {
-  name: string;
-  detailKey: string;
-  switchMode: boolean;
-  isBtw?: boolean;
-}
-
 class ConversationLine {
   workBatch?: WorkInspectionStep[];
   continuation: boolean = false;
@@ -2031,48 +2026,37 @@ export struct Conversation {
   @Computed get usesSideSplitPane(): boolean {
     return (!!this.activeSideRow || !!this.activeSideTabId) && shouldUseSideSplitPane(this.environment.foldPosture, this.availableWidth || this.environment.windowWidthVp);
   }
-  private matchingSlashCommands(): SlashCommandChoice[] {
-    const raw = this.model.draft;
-    if (!raw || !raw.startsWith('/') || raw.includes('\n') || raw.includes(' ')) return [];
-    const needle = raw.slice(1).toLowerCase();
-    const out: SlashCommandChoice[] = [];
-    const isAssistant = this.isAssistantConversationRow();
-    if (isAssistant ? pickerAvailable(true, this.model.features) : this.model.selected.kind === 'session') {
-      if ('model'.startsWith(needle)) {
-        out.push({ name: '/model', detailKey: 'slash_model_detail', switchMode: false });
-      }
-    }
-    const switchOk = isAssistant
-      ? pickerAvailable(true, this.model.features)
-      : (this.model.features.includes('engine_switch') || this.model.features.includes('launcher_switch'));
-    if (switchOk && 'switch'.startsWith(needle)) {
-      out.push({ name: '/switch', detailKey: 'slash_switch_detail', switchMode: true });
-    }
-    if (this.model.canAskOnTheSide(this.model.selected) && 'btw'.startsWith(needle)) {
-      out.push({ name: '/btw', detailKey: 'btw_desc', switchMode: false, isBtw: true });
-    }
-    return out;
+  private slashContext(): SlashContext {
+    const sel = this.model.selected, data: Record<string, Object> = sel.kind === 'session' ? sel.data() : {};
+    const machine = this.model.machines.find((m: ResourceRow) => m.id === sel.machine), md: Record<string, Object> = machine ? machine.data() : {};
+    return { assistant: this.isAssistantConversationRow(), assistantPicker: pickerAvailable(true, this.model.features),
+      session: sel.kind === 'session', features: this.model.features, canAskSide: this.model.canAskOnTheSide(sel),
+      permissions: sessionModeAvailable(sel, 'permission_mode'), data, state: sel.state || Wire.text(data, 'status'),
+      machineOnline: Wire.bool(md, 'online'), machineClear: Wire.text(md, 'session_clear') };
   }
+  private matchingSlashCommands(): SlashCommandChoice[] { return slashMatches(this.slashContext(), this.model.draft); }
   private executeSlashCommand(cmd: SlashCommandChoice): void {
-    if (cmd.isBtw) {
-      this.model.updateDraft('');
-      this.openSideQuestionTab();
-      return;
-    }
-    const isAssistant = this.isAssistantConversationRow();
-    if (isAssistant && pickerAvailable(true, this.model.features)) {
-      this.model.updateDraft('');
-      this.assistantModelSwitchMode = cmd.switchMode;
+    this.model.updateDraft(cmd.action === 'insert' ? cmd.text : '');
+    if (cmd.action === 'insert') return;
+    if (cmd.action === 'btw') { this.openSideQuestionTab(); return; }
+    if (cmd.action === 'clear') { this.confirmClearSession(); return; }
+    if (cmd.action !== 'permissions' && this.isAssistantConversationRow() && pickerAvailable(true, this.model.features)) {
+      this.assistantModelSwitchMode = cmd.action === 'switch';
       this.assistantModelSheetOpen = true;
       return;
     }
-    if (this.model.selected.kind === 'session') {
-      const canSwitch = this.model.features.includes('engine_switch') || this.model.features.includes('launcher_switch');
-      if (cmd.switchMode && !canSwitch) return;
-      this.model.updateDraft('');
-      this.modeMenuRequest++;
-      this.requestFocusSafely('chat.composer.mode');
-    }
+    if (this.model.selected.kind !== 'session') return;
+    this.modeMenuRequest++;
+    this.requestFocusSafely('chat.composer.mode');
+  }
+  /** `/clear` forgets the Agent's earlier context, so it asks first (web cmd_clear_confirm). */
+  private confirmClearSession(): void {
+    const owner = this.model, row = owner.selected, key = row.key();
+    this.getUIContext().showAlertDialog({ title: tr('slash_clear_confirm_title'), message: tr('slash_clear_confirm'),
+      primaryButton: { value: tr('cancel'), action: () => {} },
+      secondaryButton: { value: tr('slash_clear_action'), fontColor: Colors.danger, action: () => {
+        if (this.model === owner && owner.selected.key() === key) void owner.clearSession(row);
+      } } });
   }
   private tryHandleSlashSubmit(draftText: string): boolean {
     const btw = btwQuestion(draftText);
@@ -2092,6 +2076,8 @@ export struct Conversation {
       }
       return true;
     }
+    const local = typedLocalCommand(this.slashContext(), draftText);
+    if (local) { this.executeSlashCommand(local); return true; }
     const trimmed = draftText.trim().toLowerCase();
     if (trimmed !== '/model' && trimmed !== '/switch') return false;
     const isAssistant = this.isAssistantConversationRow();
