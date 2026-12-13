@@ -3,40 +3,51 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 )
 
-// builtinMarketUpgrade is the owner-visible choice to move a registered built-in
-// to its package. A catalog cannot opt a built-in in, or switch the stable
-// references (speech, transcription, voice) existing recordings and client
-// settings use.
+// builtinMarketUpgrade checks the catalog offer and the final plan against the
+// full installation, including contributions the owner has switched off.
 func (h *Manager) builtinMarketUpgrade(rec extension.MarketRecord, entry *extension.MarketEntry) bool {
-	if !extension.IsOfficialMarket(rec.Spec) || !marketVerified(rec) || entry.Parsed == nil || entry.Replaces != "" {
+	if rec.ID == "" || !extension.IsOfficialMarket(rec.Spec) || !marketVerified(rec) || entry == nil || entry.Parsed == nil || entry.Replaces != "" {
 		return false
 	}
 	m := entry.Parsed
 	old := h.extensions.reg.SnapshotExact(m.ID)
-	if old == nil || old.Full == nil ||
-		!(h.extensions.reg.CanHandoffBuiltin(m.ID) || old.Record.VerifiedBuiltinPredecessor()) {
+	if old == nil || old.Full == nil || old.Full.ID != m.ID || old.Record.ID != m.ID || old.ReadOnly() {
 		return false
 	}
-	if m.ID != imessagewire.ID && old.Full.Runtime.SpeaksRPC() && !old.Full.Runtime.HTTP {
-		if !m.Runtime.SpeaksRPC() {
+	// Built-ins may carry the host's version. Only after the first handoff do
+	// both sides have a market data provider and comparable package versions.
+	if old.Record.Source == extension.SourceBuiltin {
+		if !h.extensions.reg.CanHandoffBuiltin(m.ID) {
 			return false
 		}
-	} else if !builtinHandoffShape(old.Record.ID, m) {
+	} else {
+		next := extension.Record{Origin: extension.MarketOrigin(rec.ID, m.ID), MarketKey: extension.Official.SigningKey, Version: m.Version}
+		if !old.Record.VerifiedBuiltinPredecessor() || old.Record.Remote != nil || old.Full.Version != old.Record.Version ||
+			!extension.NewerVersion(m.Version, old.Record.Version) || !next.AcceptsData(old.Record.DataProvider(), old.Record.Version) {
+			return false
+		}
+	}
+	if m.ID == imessagewire.ID && !builtinHandoffShape(m.ID, m) {
 		return false
 	}
-	// Resolve from the installed manifest so a verified successor can still be
-	// upgraded on a later build that no longer compiles in the module. Every point
-	// the built-in serves must be served by the package under the same ids; one
-	// the package adds (voice's events subscription) is its own and agreed to in
-	// the preview like any added permission.
+	if old.Full.Runtime != nil && old.Full.Runtime.HTTP && (m.Runtime == nil || !m.Runtime.HTTP) {
+		return false
+	}
+	if old.Full.Runtime.SpeaksRPC() && !m.Runtime.SpeaksRPC() {
+		return false
+	}
+	if !coversNodeProgram(old.Full, m) {
+		return false
+	}
 	needed := old.Full.Contributions()
-	if len(needed) == 0 {
+	if len(needed) == 0 && old.Full.Runtime == nil && old.Full.NodeProgram() == nil {
 		return false
 	}
 	for point, required := range needed {
@@ -50,12 +61,29 @@ func (h *Manager) builtinMarketUpgrade(rec extension.MarketRecord, entry *extens
 	return !h.extensions.voiceStaysBuiltin(context.Background(), old) && !h.imessageStaysBuiltin(old)
 }
 
-// builtinHandoffShape is the host-owned per-id shape a catalog package must have to take a registered built-in's
-// hand-off (the shape gate of builtinMarketUpgrade, #16271 T16271-8). For every id but imessage the rule is today's:
-// a hub runtime that serves HTTP, so the volc and voice upgrades are unchanged. The official imessage package has the
-// cutover shape: a non-deno runtime that speaks the extension protocol (its hub connector program), and a darwin-only
-// node reader without node HTTP whose node.machines field names the configuration property machines and whose
-// configuration declares no property beyond machines. The node-side start applies the same id table and scope.
+func coversNodeProgram(old, next *extension.Manifest) bool {
+	required := old.NodeProgram()
+	if required == nil {
+		return true
+	}
+	offered := next.NodeProgram()
+	if offered == nil || required.Machines != offered.Machines || !slices.Equal(required.Systems(), offered.Systems()) ||
+		required.HTTP && !offered.HTTP || required.SpeaksRPC() && !offered.SpeaksRPC() {
+		return false
+	}
+	for platform := range required.Command.ByPlatform {
+		if offered.Command.ByPlatform[platform] == "" {
+			return false
+		}
+	}
+	before, after := old.NodeMachines(), next.NodeMachines()
+	return before != nil && after != nil && before.Items != nil && after.Items != nil &&
+		reflect.DeepEqual(before.MinItems, after.MinItems) && reflect.DeepEqual(before.MaxItems, after.MaxItems) &&
+		slices.Equal(slices.Sorted(slices.Values(before.Items.OS)), slices.Sorted(slices.Values(after.Items.OS)))
+}
+
+// builtinHandoffShape checks the host-owned shape without an installed manifest.
+// Messages also uses it for inbox admission, independently of the upgrade path.
 func builtinHandoffShape(id string, m *extension.Manifest) bool {
 	if id != imessagewire.ID {
 		return m.Runtime != nil && m.Runtime.HTTP
@@ -64,19 +92,11 @@ func builtinHandoffShape(id string, m *extension.Manifest) bool {
 		return false
 	}
 	node := m.NodeProgram()
-	if node == nil || node.Machines != "machines" || node.HTTP || !slices.Equal(node.Systems(), []string{"darwin"}) {
+	if node == nil || node.Machines != "machines" || node.HTTP || !node.SpeaksRPC() || !slices.Equal(node.Systems(), []string{"darwin"}) {
 		return false
 	}
 	schema, err := extension.ParseSchema(m.Configuration)
-	if err != nil || schema == nil {
-		return false
-	}
-	for _, field := range schema.Fields {
-		if field.Name != "machines" {
-			return false
-		}
-	}
-	return true
+	return err == nil && schema != nil && len(schema.Fields) == 1 && schema.Fields[0].Name == "machines"
 }
 
 // imessageTriageRulesExempt is the Registry.TriageRulesExempt policy for the Messages hand-off (#16271): only the

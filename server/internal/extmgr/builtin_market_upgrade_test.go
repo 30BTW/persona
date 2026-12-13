@@ -1,16 +1,307 @@
 package extmgr
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
 )
+
+func TestBuiltinMarketUpgradeSurfaces(t *testing.T) {
+	h, _, _ := marketHub(t)
+	key := newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	rec := extension.MarketRecord{ID: "official", Spec: extension.Official.Spec,
+		Signature: extension.MarketSignature{State: extension.SigSigned, KeyID: keyIDText(t, key.text)}}
+	httpOnly := &extension.Runtime{HTTP: true, RPC: "none"}
+	rpcOnly := &extension.Runtime{}
+	both := &extension.Runtime{HTTP: true}
+	ui := map[string]json.RawMessage{"ui": json.RawMessage(`[{"id":"home","title":"Home","placement":"nav_page",
+		"web_bundle":{"tier":"static","entry":"index.html","files":[{"path":"index.html","bytes":0,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}}]`)}
+	for index, test := range []struct {
+		name      string
+		old, next *extension.Runtime
+		points    map[string]json.RawMessage
+		want      bool
+	}{
+		{"HTTP", httpOnly, httpOnly, ui, true},
+		{"missing HTTP", httpOnly, rpcOnly, ui, false},
+		{"RPC", rpcOnly, rpcOnly, ui, true},
+		{"missing RPC", rpcOnly, httpOnly, ui, false},
+		{"both", both, both, ui, true},
+		{"lost RPC", both, httpOnly, ui, false},
+		{"lost HTTP", both, rpcOnly, ui, false},
+		{"lost program", both, nil, ui, false},
+		{"added RPC", httpOnly, both, ui, true},
+		{"UI only", nil, nil, ui, true},
+		{"program only", rpcOnly, rpcOnly, nil, true},
+		{"no surface", nil, nil, nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			old := &extension.Manifest{ID: fmt.Sprintf("surface-%d", index), Runtime: test.old, Contributes: test.points}
+			if err := h.extensions.reg.AddBuiltin(old, "", false); err != nil {
+				t.Fatal(err)
+			}
+			h.extensions.reg.AllowBuiltinHandoff(old.ID)
+			next := &extension.Manifest{ID: old.ID, Runtime: test.next, Contributes: test.points}
+			if got := h.builtinMarketUpgrade(rec, &extension.MarketEntry{Parsed: next}); got != test.want {
+				t.Fatalf("upgrade offered = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestBuiltinMarketUpgradeNodeProgram(t *testing.T) {
+	h, phone, _ := marketHub(t)
+	dir := helperPackage(t)
+	mid := stageOfficialVoice(t, h, phone, dir)
+	rec, entry, err := h.marketEntry(mid, "example-helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := extension.Parse(entry.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Node.HTTP = true
+	if err := h.extensions.reg.AddBuiltin(old, "", false); err != nil {
+		t.Fatal(err)
+	}
+	h.extensions.reg.AllowBuiltinHandoff(old.ID)
+	for _, test := range []struct {
+		name   string
+		change func(*extension.Manifest)
+	}{
+		{"compatible", nil},
+		{"missing program", func(next *extension.Manifest) { next.Node = nil }},
+		{"missing HTTP", func(next *extension.Manifest) { next.Node.HTTP = false }},
+		{"missing RPC", func(next *extension.Manifest) { next.Node.RPC = "none" }},
+		{"machines field", func(next *extension.Manifest) { next.Node.Machines = "other" }},
+		{"missing system", func(next *extension.Manifest) { delete(next.Node.Command.ByPlatform, "linux-amd64") }},
+		{"lost architecture", func(next *extension.Manifest) {
+			delete(next.Node.Command.ByPlatform, "darwin-arm64")
+			next.Node.Command.ByPlatform["darwin-amd64"] = "node/helper-mac"
+		}},
+		{"restricted picker", func(next *extension.Manifest) {
+			next.Configuration = json.RawMessage(`{"type":"object","properties":{"computers":{"type":"array","items":{"type":"string","format":"machine","x-os":["darwin"]}}}}`)
+		}},
+		{"lost multi-machine selection", func(next *extension.Manifest) {
+			next.Configuration = json.RawMessage(`{"type":"object","properties":{"computers":{"type":"array","maxItems":1,"items":{"type":"string","format":"machine","x-os":["darwin","linux"]}}}}`)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			next, err := extension.Parse(entry.Manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next.Node.HTTP = true
+			if test.change != nil {
+				test.change(next)
+				next.Runtime = &extension.Runtime{HTTP: true}
+			}
+			if got := h.builtinMarketUpgrade(rec, &extension.MarketEntry{Parsed: next}); got != (test.change == nil) {
+				t.Fatalf("upgrade offered = %v", got)
+			}
+		})
+	}
+}
+
+func TestBuiltinMarketUpgradeWithoutShell(t *testing.T) {
+	ctx := t.Context()
+	h := provenanceTestManager(t, nil, nil, "")
+	store := h.store.(extension.Store)
+	open := func() *extension.Registry {
+		reg := extension.NewRegistry(h.extensions.root, store, nil, h.build.Number)
+		reg.PlanGuard = h.guardExtensionPlan
+		h.extensions.reg = reg
+		return reg
+	}
+	reg := open()
+	desc := standardFixture()
+	desc.EnabledByDefault = false
+	if err := h.addStandardBuiltin(reg, desc); err != nil {
+		t.Fatal(err)
+	}
+	key := newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	dir, assets := t.TempDir(), t.TempDir()
+	server := httptest.NewTLSServer(http.FileServer(http.Dir(assets)))
+	t.Cleanup(server.Close)
+	if err := os.WriteFile(filepath.Join(dir, "fixture"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(version string, manifest []byte) (extension.MarketRecord, *extension.MarketEntry) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, extension.ManifestFile), manifest, 0644); err != nil {
+			t.Fatal(err)
+		}
+		setVersion(t, dir, version)
+		pkg := tarDir(t, dir)
+		name := version + ".tar.gz"
+		if err := os.WriteFile(filepath.Join(assets, name), pkg, 0644); err != nil {
+			t.Fatal(err)
+		}
+		index := marketIndex(t, "Official", marketEntry(t, dir, server.URL+"/"+name, pkg))
+		now := time.Now()
+		rec := extension.MarketRecord{ID: "official", Spec: extension.Official.Spec, SigningKey: key.text, Index: key.sign(index), FetchedAt: &now}
+		if err := h.marketStore().PutExtensionMarket(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		h.extensions.markets.client = server.Client()
+		reloadMarkets(h)
+		if err := h.marketsLoad(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rec, entry, err := h.marketEntry(rec.ID, standardID)
+		if err != nil {
+			t.Fatalf("signed %s: %v", version, err)
+		}
+		return rec, entry
+	}
+	rec, entry := publish("1.1.0", desc.Manifest)
+	market, err := h.market(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := func() *extension.Preview {
+		t.Helper()
+		pv, err := reg.PreviewMarket(ctx, market, rec.ID, entry, standardID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pv
+	}
+	first := preview()
+	if _, err := reg.UpgradePlan(ctx, standardID, first.ID, first.Digest, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	reg = open()
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := reg.SnapshotExact(standardID)
+	if reg.CanHandoffBuiltin(standardID) || old == nil || !old.Record.VerifiedBuiltinPredecessor() || old.Record.Version != "1.1.0" {
+		t.Fatalf("expected a verified package without the built-in: %+v", old)
+	}
+	rec, entry = publish("2.0.0", desc.Manifest)
+	if items := h.catalog("", rec.ID); len(items) != 1 || items[0].Upgradable {
+		t.Fatalf("offered an incompatible data version: %+v", items)
+	}
+	incompatible := preview()
+	if _, err := reg.UpgradePlan(ctx, standardID, incompatible.ID, incompatible.Digest, nil, "test"); err == nil {
+		t.Fatal("directly staged incompatible package passed the final plan guard")
+	}
+	rec, entry = publish("1.2.0", bytes.Replace(desc.Manifest, []byte(`"storage":`), []byte(`"network":["api.example.com"],"storage":`), 1))
+	if items := h.catalog("", rec.ID); len(items) != 1 || !items[0].Upgradable {
+		t.Fatalf("shell-less catalog: %+v", items)
+	}
+	for _, test := range []struct {
+		name   string
+		change func(*extension.MarketRecord, *extension.MarketEntry)
+	}{
+		{"private market", func(src *extension.MarketRecord, _ *extension.MarketEntry) { src.Spec = "github:example/other" }},
+		{"different provider", func(src *extension.MarketRecord, _ *extension.MarketEntry) { src.ID = "another" }},
+		{"unsigned", func(src *extension.MarketRecord, _ *extension.MarketEntry) {
+			src.Signature.State = extension.SigUnsigned
+		}},
+		{"wrong signer", func(src *extension.MarketRecord, _ *extension.MarketEntry) { src.Signature.KeyID = "other" }},
+		{"rename", func(_ *extension.MarketRecord, next *extension.MarketEntry) { next.Replaces = "other" }},
+		{"forged ID", func(_ *extension.MarketRecord, next *extension.MarketEntry) { next.Parsed.ID = "other" }},
+		{"same release", func(_ *extension.MarketRecord, next *extension.MarketEntry) { next.Parsed.Version = "1.1.0" }},
+		{"downgrade", func(_ *extension.MarketRecord, next *extension.MarketEntry) { next.Parsed.Version = "1.0.0" }},
+		{"lost RPC", func(_ *extension.MarketRecord, next *extension.MarketEntry) {
+			next.Parsed.Runtime = &extension.Runtime{HTTP: true, RPC: "none"}
+		}},
+		{"missing disabled UI", func(_ *extension.MarketRecord, next *extension.MarketEntry) {
+			next.Parsed.Contributes = map[string]json.RawMessage{"ui": json.RawMessage(`[{"id":"home","title":"Home","placement":"extension_page"}]`)}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src, next, manifest := rec, *entry, *entry.Parsed
+			next.Parsed = &manifest
+			test.change(&src, &next)
+			if h.builtinMarketUpgrade(src, &next) {
+				t.Fatal("offered an incompatible successor")
+			}
+		})
+	}
+	if _, err := reg.Preview(ctx, "dir:"+dir, standardID); !errors.Is(err, extension.ErrIdentity) {
+		t.Fatalf("local package with the official ID: %v", err)
+	}
+	unsigned := &extension.MarketEntry{Parsed: entry.Parsed, Manifest: entry.Manifest, Packages: entry.Packages}
+	if _, err := reg.PreviewMarket(ctx, market, rec.ID, unsigned, standardID); err == nil {
+		t.Fatal("public fields alone proved catalog provenance")
+	}
+	pv := preview()
+	if !pv.MorePermissions || pv.Digest == old.Record.GrantedDigest {
+		t.Fatal("preview did not disclose the expanded grant")
+	}
+	for _, digest := range []string{"", old.Record.GrantedDigest} {
+		if _, err := reg.UpgradePlan(ctx, standardID, pv.ID, digest, nil, "test"); err == nil {
+			t.Fatal("accepted an expansion without fresh approval")
+		}
+		if current := reg.SnapshotExact(standardID); current.Record.Version != old.Record.Version || current.Record.GrantedDigest != old.Record.GrantedDigest {
+			t.Fatal("rejected consent changed the installation")
+		}
+	}
+	changed := old.Record
+	changed.GrantedDigest = "changed-after-preview"
+	if err := store.PutExtension(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.UpgradePlan(ctx, standardID, pv.ID, pv.Digest, nil, "test"); !errors.Is(err, extension.ErrSettingsMoved) {
+		t.Fatalf("stale permission snapshot: %v", err)
+	}
+	if err := store.PutExtension(ctx, old.Record); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := reg.UpgradePlan(ctx, standardID, pv.ID, pv.Digest, nil, "test")
+	if err != nil || !updated.Record.VerifiedBuiltinPredecessor() || updated.Record.Version != "1.2.0" || updated.Record.GrantedDigest != pv.Digest || updated.Record.Enabled {
+		t.Fatalf("confirmed shell-less upgrade: %+v, %v", updated, err)
+	}
+	rec, entry = publish("1.3.0", desc.Manifest)
+	for _, test := range []struct {
+		name   string
+		change func(*extension.Record)
+	}{
+		{"verified", nil},
+		{"no handoff", func(row *extension.Record) { row.BuiltinPredecessor = false }},
+		{"attached", func(row *extension.Record) { row.Remote = &extension.Remote{Package: true} }},
+		{"wrong data version", func(row *extension.Record) { row.Version = "1.1.0" }},
+		{"directory", func(row *extension.Record) { row.Origin = "dir:fixture" }},
+		{"private signer", func(row *extension.Record) { row.MarketKey = newMarketKey(t).text }},
+		{"unsigned predecessor", func(row *extension.Record) { row.MarketKey = "" }},
+		{"another slot", func(row *extension.Record) { row.Origin = extension.MarketOrigin(rec.ID, "other") }},
+		{"forged manifest", func(row *extension.Record) {
+			row.Manifest = bytes.Replace(row.Manifest, []byte(standardID), []byte("other"), 1)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			row := updated.Record
+			if test.change != nil {
+				test.change(&row)
+			}
+			if err := store.PutExtension(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			if err := open().Load(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.builtinMarketUpgrade(rec, entry); got != (test.change == nil) {
+				t.Fatalf("upgrade offered = %v", got)
+			}
+		})
+	}
+}
 
 func TestVolcBuiltinMarketHandoff(t *testing.T) {
 	ctx := context.Background()
