@@ -45,6 +45,7 @@ export interface ShellOverlayFlags {
   readonly tokenUsageOpen: boolean;
   readonly navigationOrderSheetShown: boolean;
   readonly phoneMoreShown?: boolean;
+  readonly extensionConversationOpen?: boolean;
   readonly chatTitleMenuVisible: boolean;
   readonly chatBodyMenuVisible: boolean;
   readonly moduleMenuShown: boolean;
@@ -81,6 +82,7 @@ export function hasAnyShellOverlayOpen(f: ShellOverlayFlags): boolean {
     f.closeSpaceSheetOpen ||
     f.tokenUsageOpen ||
     f.navigationOrderSheetShown ||
+    Boolean(f.extensionConversationOpen) ||
     f.chatTitleMenuVisible ||
     f.chatBodyMenuVisible ||
     f.moduleMenuShown ||
@@ -114,6 +116,7 @@ export function hasCompetingShellModalOverlay(f: ShellOverlayFlags): boolean {
     f.closeSpaceSheetOpen ||
     f.tokenUsageOpen ||
     f.navigationOrderSheetShown ||
+    Boolean(f.extensionConversationOpen) ||
     Boolean(f.phoneMoreShown) ||
     f.messageLiftActive;
 }
