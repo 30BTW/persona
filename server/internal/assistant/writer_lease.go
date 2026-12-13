@@ -149,6 +149,19 @@ func releaseManagerWriterLease(store managerWriterLeaseStore, lease *db.ManagerW
 
 func (s *Service) setWriterLeaseLostHandler(fn func()) { s.writerLease.SetOnLost(fn) }
 
+// boundWriterLease is the writer lease the store's writes are fenced with now; nil when the store has none.
+func (s *Service) boundWriterLease() *db.ManagerWriterLease {
+	if store, ok := s.store().(managerWriterLeaseStore); ok {
+		return store.WriterLease()
+	}
+	return nil
+}
+
+// sameWriterLease: a and b are the same binding (holder, token and epoch; a renewal or reclaim keeps it). nil is none.
+func sameWriterLease(a, b *db.ManagerWriterLease) bool {
+	return a != nil && b != nil && a.Holder == b.Holder && a.Token == b.Token && a.Epoch == b.Epoch
+}
+
 func (s *Service) observeStoreWriteErr(err error) {
 	if !errors.Is(err, db.ErrWriterLeaseLost) {
 		return
@@ -176,8 +189,7 @@ func (s *Service) observeStoreWriteErr(err error) {
 			return
 		}
 		// The result only applies to the binding this check used.
-		current := store.WriterLease()
-		if current == nil || current.Holder != lease.Holder || current.Token != lease.Token || current.Epoch != lease.Epoch {
+		if !sameWriterLease(store.WriterLease(), lease) {
 			return
 		}
 		s.writerLease.LostOnce(func() {

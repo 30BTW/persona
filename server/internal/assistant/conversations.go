@@ -637,11 +637,28 @@ const (
 func (s *Service) saveRelayLocked() error {
 	return s.writeRelayLocked(context.WithoutCancel(s.runCtx()))
 }
+
+// saveRelayBestEffortLocked writes the relay queue and, when that fails in a way a later write can fix, retries it in
+// the background (retryRelaySave): a transient database error, or the lease fence refusing the write after the
+// manager slept past its writer lease. A fenced write committed nothing; once the lease is reclaimed
+// (observeStoreWriteErr, or the renewal loop's next tick) the retry writes the live state once more. A fenced write
+// replaces a pending transient retry (that one stops at its next tick: saveRetry is no longer its).
 func (s *Service) saveRelayBestEffortLocked() {
+	bound := s.boundWriterLease()
 	err := s.saveRelayLocked()
 	b := &s.relays
 	run := s.runCtx()
-	if !db.IsTransientWriteError(err) || run.Err() != nil || (b.saveRetry != nil && b.saveRetry.Err() == nil) {
+	var lease *db.ManagerWriterLease
+	var fencedAt time.Time
+	if errors.Is(err, db.ErrWriterLeaseLost) {
+		if bound == nil || !sameWriterLease(bound, s.boundWriterLease()) {
+			return // no lease, or rebound while this write was out: nothing to retry under
+		}
+		lease, fencedAt = bound, time.Now()
+	} else if !db.IsTransientWriteError(err) {
+		return
+	}
+	if run.Err() != nil || (lease == nil && b.saveRetry != nil && b.saveRetry.Err() == nil) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(run, db.BackgroundWriteTimeout)
@@ -650,13 +667,17 @@ func (s *Service) saveRelayBestEffortLocked() {
 	go func() {
 		defer b.endInflight()
 		defer cancel()
-		s.retryRelaySave(ctx)
+		s.retryRelaySave(ctx, lease, fencedAt)
 	}()
 }
 
 // Save the live state under the usual lock so a retry cannot restore an older queue.
-// Never block on that lock or hold it between attempts.
-func (s *Service) retryRelaySave(ctx context.Context) {
+// Never block on that lock or hold it between attempts. A write the lease fence refused (at fencedAt, under lease, or
+// under the binding bound when a transient retry meets the fence) waits until that binding was renewed or reclaimed past
+// the refusal; then the fence gets one more chance to refuse, and a second refusal ends the retry. Transient errors
+// keep the usual retry within the same bound. A released or rebound binding writes nothing, and after another manager
+// took over the fence refuses that one write as any other.
+func (s *Service) retryRelaySave(ctx context.Context, lease *db.ManagerWriterLease, fencedAt time.Time) {
 	b := &s.relays
 	timer := time.NewTimer(relayWriteBackoff)
 	defer timer.Stop()
@@ -666,14 +687,30 @@ func (s *Service) retryRelaySave(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
+		if lease != nil {
+			cur := s.boundWriterLease()
+			if !sameWriterLease(cur, lease) {
+				return
+			}
+			if !cur.ExpiresAt.After(fencedAt) { // not reclaimed yet: wait, without spending the one attempt
+				timer.Reset(relayWriteBackoff)
+				continue
+			}
+		}
 		if b.mu.TryLock() {
 			if !b.loaded || b.saveRetry != ctx || ctx.Err() != nil {
 				b.mu.Unlock()
 				return
 			}
+			bound := s.boundWriterLease()
 			err := s.writeRelayLocked(ctx)
 			b.mu.Unlock()
-			if !db.IsTransientWriteError(err) {
+			if errors.Is(err, db.ErrWriterLeaseLost) && lease == nil {
+				if bound == nil || !sameWriterLease(bound, s.boundWriterLease()) {
+					return
+				}
+				lease, fencedAt = bound, time.Now()
+			} else if !db.IsTransientWriteError(err) {
 				return
 			}
 		}
