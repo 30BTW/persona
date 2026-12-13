@@ -478,6 +478,16 @@ internal fun routedFiles(lookup: (machineId: String) -> SessionFiles?): SessionF
     override suspend fun restore(machineId: String, trashIds: List<String>) = of(machineId).restore(machineId, trashIds)
     override fun reviewsChanges(machineId: String) = lookup(machineId)?.reviewsChanges(machineId) == true
     override suspend fun review(machineId: String, cwd: String, target: GitReviewTargetSpec) = of(machineId).review(machineId, cwd, target)
+    override fun previewsArchives(machineId: String) = lookup(machineId)?.previewsArchives(machineId) == true
+    override suspend fun archiveList(machineId: String, cwd: String, path: String) = of(machineId).archiveList(machineId, cwd, path)
+    override suspend fun downloadArchiveEntry(
+        machineId: String, cwd: String, path: String, entry: String, revision: String,
+        into: java.io.File, inline: Boolean, onProgress: (downloaded: Long, total: Long) -> Unit,
+    ) = of(machineId).downloadArchiveEntry(machineId, cwd, path, entry, revision, into, inline, onProgress)
+    override suspend fun downloadArchiveEntry(
+        machineId: String, cwd: String, path: String, entry: String, revision: String,
+        into: java.io.OutputStream, inline: Boolean, onProgress: (downloaded: Long, total: Long) -> Unit,
+    ) = of(machineId).downloadArchiveEntry(machineId, cwd, path, entry, revision, into, inline, onProgress)
 }
 
 /**

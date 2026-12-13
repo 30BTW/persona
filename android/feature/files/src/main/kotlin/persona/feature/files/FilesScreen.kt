@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -19,7 +20,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import persona.core.moduleapi.SecondaryAction.*
 import persona.core.moduleapi.SecondaryAction.FileDownload as DownloadPlacement
 import persona.core.moduleapi.SecondaryAction.FileMove as MovePlacement
@@ -69,6 +72,7 @@ fun SessionFilesScreen(
             }
         } else {
             val scope = rememberCoroutineScope()
+            val context = LocalContext.current
             val resources = LocalResources.current
             val controller = remember { FilesController(api, session.machineId, base, scope, { filesLoadError(resources, it) },
                 { resources.getString(if (it) R.string.files_git_pulled else R.string.files_git_pull_current) }, connection) }
@@ -77,6 +81,14 @@ fun SessionFilesScreen(
             val state by controller.state.collectAsStateWithLifecycle()
             var pane by rememberSaveable { mutableStateOf(if (asked != null) FilesPane.Files else initialPane) }
             LaunchedEffect(controller) { controller.start(asked, initialLine) }
+            DisposableEffect(context) {
+                val appCacheDir = context.cacheDir
+                onDispose {
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        ArchiveEntryCache.clear(appCacheDir)
+                    }
+                }
+            }
             val back: () -> Unit = { if (!controller.back(pane)) onBackToChat() }
             BackHandler(onBack = back)
             Box(modifier.fillMaxSize()) {
@@ -85,6 +97,12 @@ fun SessionFilesScreen(
                     is FileSelection.Commit -> CommitPage(top.hash, state, controller, back)
                     is FileSelection.CommitFile -> CommitFilePage(top, state, controller, back)
                     is FileSelection.Compare -> ComparePage(top, state, controller, back)
+                    is FileSelection.ArchiveEntry -> ArchiveEntryPage(top, controller, images, back, downloads)
+                    is FileSelection.File -> {
+                        val openArchive = state.archive
+                        if (openArchive != null) ArchiveBrowserPage(openArchive, controller, downloads, back)
+                        else FilePreview(state, controller, images, onInsertPath, back, downloads)
+                    }
                     else -> FilePreview(state, controller, images, onInsertPath, back, downloads)
                 }
             }
@@ -311,12 +329,15 @@ private fun FileRow(entry: SessionFileEntry, change: SessionGitFile?, now: Insta
     if (menu && actions.isNotEmpty()) JActionSheet(actions, { menu = false }, entry.name)
 }
 
-/** The icon of a file by its kind: documents, images, code and config, anything else. */
-internal fun fileIcon(name: String): PhIcon = when (FilesPaths.extension(name)) {
-    "md", "markdown", "mdx", "txt", "rtf", "pdf" -> PhIcons.FileText
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "svg" -> PhIcons.Image
-    "kt", "kts", "java", "go", "rs", "swift", "ts", "tsx", "js", "jsx", "py", "rb", "c", "h", "cpp", "m", "sh", "zsh",
-    "json", "yaml", "yml", "toml", "xml", "html", "css", "sql", "gradle", "plist" -> PhIcons.Code
+/** The icon of a file by its kind: archives, documents, images, code and config, anything else. */
+internal fun fileIcon(name: String): PhIcon = when {
+    ArchiveFileType.matches(name) -> PersonaIcons.archive
+    FilesPaths.extension(name) in setOf("md", "markdown", "mdx", "txt", "rtf", "pdf") -> PhIcons.FileText
+    FilesPaths.extension(name) in setOf("png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "svg") -> PhIcons.Image
+    FilesPaths.extension(name) in setOf(
+        "kt", "kts", "java", "go", "rs", "swift", "ts", "tsx", "js", "jsx", "py", "rb", "c", "h", "cpp", "m", "sh", "zsh",
+        "json", "yaml", "yml", "toml", "xml", "html", "css", "sql", "gradle", "plist",
+    ) -> PhIcons.Code
     else -> PhIcons.File
 }
 

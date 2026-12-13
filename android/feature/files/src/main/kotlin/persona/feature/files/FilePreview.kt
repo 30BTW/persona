@@ -288,7 +288,7 @@ internal fun fetchedWhole(file: SessionFileContent): Boolean =
 
 /** A picture to zoom: the preview's bytes, or [whole] (the file fetched whole). */
 @Composable
-private fun FileImage(file: SessionFileContent, modifier: Modifier, whole: java.io.File? = null) {
+internal fun FileImage(file: SessionFileContent, modifier: Modifier, whole: java.io.File? = null) {
     // A file fetched whole goes to Coil as a file, never read whole onto the heap. Static requests decode one
     // downsampled frame; animated formats opt into ImageDecoder only when motion is allowed.
     val bytes by produceState<ByteArray?>(null, file.data, whole) {

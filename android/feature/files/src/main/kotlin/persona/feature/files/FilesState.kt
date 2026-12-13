@@ -2,7 +2,9 @@ package persona.feature.files
 
 import persona.core.contracts.api.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import persona.core.hub.HubFailure
 
 enum class FilesPane { Files, Git }
@@ -37,6 +40,36 @@ sealed interface FileSelection {
         val bothHalves: Boolean get() = change?.let { it.staged && it.unstaged } == true
         val staged: Boolean get() = before == "HEAD" && after == "INDEX"
     }
+    /** One readable file inside an archive opened over the archive directory tree. */
+    data class ArchiveEntry(
+        val archivePath: String,
+        val archiveName: String,
+        val entryPath: String,
+        val entryName: String,
+        val size: Long,
+        val sizeKnown: Boolean,
+        val mime: String?,
+        val revision: String,
+    ) : FileSelection
+}
+
+/** UI state of an open archive tree, retained across single-entry previews so Back preserves expansion, filter, and scroll. */
+data class ArchiveBrowserState(
+    val path: String,
+    val loading: Boolean = true,
+    val listing: SessionArchiveListing? = null,
+    val tree: ArchiveTree? = null,
+    val expanded: Set<String> = emptySet(),
+    val filter: String = "",
+    val visibleRows: List<Int> = emptyList(),
+    val scrollIndex: Int = 0,
+    val scrollOffset: Int = 0,
+    val problem: ArchiveProblem? = null,
+) {
+    val filtering: Boolean get() = filter.isNotBlank()
+    val hasFolders: Boolean get() = (tree?.folders ?: 0) > 0
+    val allExpanded: Boolean get() = hasFolders && expanded.size >= (tree?.folders ?: 0)
+    val offersFilter: Boolean get() = (listing?.entries?.size ?: 0) > ARCHIVE_FILTER_THRESHOLD || filter.isNotEmpty()
 }
 
 /** One version of a compared file: its revision and where it is on the machine; no [path]: not in that version. */
@@ -72,6 +105,8 @@ data class FilesState(
     val commit: SessionGitShow? = null,
     /** The two versions of the file a [FileSelection.Compare] shows, once both are found. */
     val compare: CompareSides? = null,
+    /** Open archive tree state when the active [FileSelection.File] is inspected via `file_archive`. */
+    val archive: ArchiveBrowserState? = null,
     val previewError: String? = null,
 ) {
     val selection: FileSelection? get() = stack.lastOrNull()
@@ -94,23 +129,33 @@ class FilesController(
     private val pulled: (updated: Boolean) -> String = { if (it) "updated" else "up to date" },
     /** The hub connection: coming back online reads again what failed while it was away. */
     private val connection: StateFlow<ConnectionState>? = null,
+    /** Background dispatcher for building and filtering large archive trees off the main thread. */
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val mutable = MutableStateFlow(FilesState(root = cwd, here = cwd))
     val state = mutable.asStateFlow()
     private var directoryJob: Job? = null
     private var gitJob: Job? = null
     private var previewJob: Job? = null
+    private var archiveFilterJob: Job? = null
     private var moreJob: Job? = null
     private var watcher: Job? = null
     private var directoryGeneration = 0
     private var gitGeneration = 0
     private var previewGeneration = 0
+    private var archiveFilterGeneration = 0
     /** Folders already listed: going back up shows them at once while they refresh. */
     private val listings = LinkedHashMap<String, SessionDirectory>()
     /** Files shown lately: back to a page under the one on top (a README under the file it links) shows it at once. */
     private val contents = object : LinkedHashMap<String, SessionFileContent>(4, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SessionFileContent>?) = size > 4
     }
+    /** Archive tree states retained so returning from a single-entry preview restores expansion, filter, and scroll. */
+    private val archives = object : LinkedHashMap<String, ArchiveBrowserState>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArchiveBrowserState>?) = size > 4
+    }
+    /** Archive paths that fell back to whole-archive download on an older hub or node (`409 node_outdated` / plain `404`). */
+    private val archiveFallbacks = LinkedHashSet<String>()
     /** `git show` by hash: a commit's files open their part of the diff without asking again. */
     private val shows = object : LinkedHashMap<String, SessionGitShow>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SessionGitShow>?) = size > 8
@@ -181,7 +226,8 @@ class FilesController(
         if (now.gitError || now.gitLoading) refreshGit()
         else if (now.moreError || now.moreLoading) { moreJob?.cancel(); mutable.update { it.copy(moreLoading = false) }; more() }
         // A page already shown (a comparison too) stays as it is: only one that failed or is still on its way is read again.
-        if (now.stack.isNotEmpty() && now.content == null && now.diff == null && now.commit == null && now.compare == null) reload()
+        val archiveMissing = now.archive?.let { it.loading || it.problem?.retryable == true } == true
+        if (now.stack.isNotEmpty() && ((now.content == null && now.diff == null && now.commit == null && now.compare == null && now.archive == null) || archiveMissing)) reload()
     }
 
     /** Into a folder: below the top it extends the breadcrumb; anywhere else it becomes the top. */
@@ -190,9 +236,10 @@ class FilesController(
     private fun browse(path: String, top: Boolean) {
         mutable.update {
             it.copy(root = if (top) path else it.root, stack = emptyList(), direct = false,
-                content = null, diff = null, commit = null, compare = null, previewError = null)
+                content = null, diff = null, commit = null, compare = null, archive = null, previewError = null)
         }
         previewJob?.cancel()
+        archiveFilterJob?.cancel()
         directory(path)
     }
 
@@ -289,6 +336,115 @@ class FilesController(
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
     ): Long = api.download(machineId, cwd, path, into, onProgress)
 
+    /** Whether this machine's hub advertises `file_archive` for archive tree inspection and entry streaming. */
+    val previewsArchives: Boolean get() = api.previewsArchives(machineId)
+
+    /** Streams a single entry out of [archivePath] into [into]. */
+    suspend fun downloadArchiveEntry(
+        archivePath: String,
+        entryPath: String,
+        revision: String,
+        into: java.io.File,
+        inline: Boolean = false,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): Long = api.downloadArchiveEntry(machineId, cwd, archivePath, entryPath, revision, into, inline, onProgress)
+
+    /** Streams a single entry out of [archivePath] directly into [into]. */
+    suspend fun downloadArchiveEntry(
+        archivePath: String,
+        entryPath: String,
+        revision: String,
+        into: java.io.OutputStream,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): Long = api.downloadArchiveEntry(machineId, cwd, archivePath, entryPath, revision, into, false, onProgress)
+
+    /** Opens a readable [node] from the current archive listing as a pushed single-entry preview page. */
+    internal fun openArchiveEntry(node: ArchiveTreeNode) {
+        val currentArchive = state.value.archive ?: return
+        val listing = currentArchive.listing ?: return
+        if (node.isDir || ArchiveEntryBlock.of(node, listing.maxEntryBytes) != null) return
+        val archivePath = listing.path.ifBlank { currentArchive.path }
+        val archiveName = listing.name.ifBlank { FilesPaths.name(archivePath) }
+        push(
+            FileSelection.ArchiveEntry(
+                archivePath = archivePath,
+                archiveName = archiveName,
+                entryPath = node.path,
+                entryName = node.name,
+                size = node.size,
+                sizeKnown = node.sizeKnown,
+                mime = node.mime,
+                revision = listing.revision,
+            ),
+        )
+    }
+
+    /** Pops an archive entry preview (e.g. after `409 file_changed`) and reloads the parent archive listing. */
+    fun reloadArchiveFromEntry() {
+        val now = state.value
+        val top = now.selection as? FileSelection.ArchiveEntry ?: return
+        archives.remove(top.archivePath)
+        val remaining = now.stack.dropLast(1)
+        if (remaining.isNotEmpty()) {
+            show(remaining, fresh = true)
+        } else {
+            show(listOf(FileSelection.File(top.archivePath)), fresh = true)
+        }
+    }
+
+    /** Saves the current scroll position of the archive tree so returning from an entry restores it. */
+    fun saveArchiveScroll(index: Int, offset: Int) {
+        val current = state.value.archive ?: return
+        if (current.scrollIndex == index && current.scrollOffset == offset) return
+        val updated = current.copy(scrollIndex = index, scrollOffset = offset)
+        archives[current.path] = updated
+        mutable.update { if (it.archive?.path == current.path) it.copy(archive = updated) else it }
+    }
+
+    /** Toggles expansion of [dirPath] in the open archive tree and flattens visible rows off the main thread. */
+    fun toggleArchiveFolder(dirPath: String) {
+        val current = state.value.archive ?: return
+        if (current.tree == null || current.filtering) return
+        val nextExpanded = if (dirPath in current.expanded) current.expanded - dirPath else current.expanded + dirPath
+        updateArchiveRows(current, expanded = nextExpanded, filter = current.filter)
+    }
+
+    /** Expands or collapses every folder in the open archive tree. */
+    fun setAllArchiveFolders(open: Boolean) {
+        val current = state.value.archive ?: return
+        val tree = current.tree ?: return
+        val nextExpanded = if (open) tree.folderPaths else emptySet()
+        updateArchiveRows(current, expanded = nextExpanded, filter = current.filter)
+    }
+
+    /** Updates the filter query for the open archive tree off the main thread. */
+    fun setArchiveFilter(query: String) {
+        val current = state.value.archive ?: return
+        if (current.filter == query) return
+        updateArchiveRows(current, expanded = current.expanded, filter = query)
+    }
+
+    private fun updateArchiveRows(current: ArchiveBrowserState, expanded: Set<String>, filter: String) {
+        val tree = current.tree ?: return
+        archiveFilterJob?.cancel()
+        val filterGen = ++archiveFilterGeneration
+        val pending = current.copy(expanded = expanded, filter = filter)
+        archives[current.path] = pending
+        mutable.update { if (it.archive?.path == current.path) it.copy(archive = pending) else it }
+        archiveFilterJob = scope.launch {
+            val rows = withContext(computeDispatcher) { tree.flatten(expanded, filter) }
+            if (filterGen != archiveFilterGeneration) return@launch
+            mutable.update { st ->
+                val active = st.archive
+                if (active != null && active.path == current.path && active.tree === tree) {
+                    val done = active.copy(expanded = expanded, filter = filter, visibleRows = rows)
+                    archives[current.path] = done
+                    st.copy(archive = done)
+                } else st
+            }
+        }
+    }
+
     /** Recently previewed metadata for [path], if still in the LRU cache. */
     internal fun cachedContent(path: String): SessionFileContent? = contents[path]
 
@@ -324,16 +480,78 @@ class FilesController(
     /** Shows the top of [stack]; a file seen lately shows as it was unless [fresh]. */
     private fun show(stack: List<FileSelection>, fresh: Boolean = true) {
         previewJob?.cancel()
+        archiveFilterJob?.cancel()
         val generation = ++previewGeneration
         val top = stack.lastOrNull()
-        val kept = (top as? FileSelection.File)?.takeIf { !fresh }?.let { contents[it.path] }
-        mutable.update { it.copy(stack = stack, content = kept, diff = null, commit = null, compare = null, previewError = null) }
-        if (top == null || kept != null) return
+        val isArchiveCandidate = top is FileSelection.File &&
+            api.previewsArchives(machineId) &&
+            ArchiveFileType.matches(top.path) &&
+            top.path !in archiveFallbacks
+        if (fresh && top is FileSelection.File) {
+            archives.remove(top.path)
+        }
+        val keptArchive = (top as? FileSelection.File)?.takeIf { !fresh && isArchiveCandidate }?.let { archives[it.path] }
+        val kept = (top as? FileSelection.File)?.takeIf { !fresh && !isArchiveCandidate }?.let { contents[it.path] }
+        val initialArchive = when {
+            keptArchive != null -> keptArchive
+            isArchiveCandidate && top is FileSelection.File -> ArchiveBrowserState(path = top.path, loading = true)
+            else -> null
+        }
+        mutable.update {
+            it.copy(
+                stack = stack,
+                content = kept,
+                diff = null,
+                commit = null,
+                compare = null,
+                archive = initialArchive,
+                previewError = null,
+            )
+        }
+        if (top == null || kept != null || keptArchive != null || top is FileSelection.ArchiveEntry) return
         val gitRoot = state.value.git?.root ?: cwd
         previewJob = scope.launch {
             try {
                 when (top) {
                     is FileSelection.File -> {
+                        if (isArchiveCandidate) {
+                            val loadedArchive = try {
+                                val listing = api.archiveList(machineId, cwd, top.path)
+                                val tree = withContext(computeDispatcher) { ArchiveTree.build(listing.entries) }
+                                val expanded = tree.defaultExpanded
+                                val rows = withContext(computeDispatcher) { tree.flatten(expanded, "") }
+                                if (generation != previewGeneration) return@launch
+                                val resolvedPath = listing.path.ifBlank { top.path }
+                                val ready = ArchiveBrowserState(
+                                    path = resolvedPath,
+                                    loading = false,
+                                    listing = listing,
+                                    tree = tree,
+                                    expanded = expanded,
+                                    visibleRows = rows,
+                                )
+                                archives[top.path] = ready
+                                archives[resolvedPath] = ready
+                                mutable.update { it.copy(archive = ready) }
+                                true
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                if (generation != previewGeneration) return@launch
+                                val problem = ArchiveProblem.of(error, listing = true)
+                                if (problem == null) {
+                                    // Older hub (plain 404) or older node (409 node_outdated): fall back cleanly to whole-archive download.
+                                    archiveFallbacks.add(top.path)
+                                    mutable.update { it.copy(archive = null) }
+                                    false
+                                } else {
+                                    val failed = ArchiveBrowserState(path = top.path, loading = false, problem = problem)
+                                    mutable.update { it.copy(archive = failed) }
+                                    true
+                                }
+                            }
+                            if (loadedArchive) return@launch
+                        }
                         val file = if (TableFiles.isWorkbook(top.path) || TableFiles.isDelimited(top.path)) {
                             api.boundedFile(machineId, cwd, top.path, InlineFileBudget(MaxDocumentBytes.toInt()), preview = true)
                         } else api.filePreview(machineId, cwd, top.path)
@@ -342,7 +560,7 @@ class FilesController(
                         // returns to the conversation from there); from a page here, where the browser can reach it.
                         val folder = file.path.ifEmpty { top.path }
                         when {
-                            !file.isDir -> { contents[top.path] = file; mutable.update { it.copy(content = file) } }
+                            !file.isDir -> { contents[top.path] = file; mutable.update { it.copy(content = file, archive = null) } }
                             state.value.direct -> browse(folder, top = true)
                             else -> open(folder)
                         }
@@ -364,6 +582,7 @@ class FilesController(
                         val after = side(gitRoot, top.path, top.after, gone = top.deleted)
                         if (generation == previewGeneration) mutable.update { it.copy(compare = CompareSides(before, after)) }
                     }
+                    is FileSelection.ArchiveEntry -> Unit
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
@@ -413,6 +632,7 @@ class FilesController(
             // A folder move can invalidate listings and previews at every path beneath it.
             listings.clear()
             contents.clear()
+            archives.clear()
             directory()
             refreshGit()
             mutableMove.value = null

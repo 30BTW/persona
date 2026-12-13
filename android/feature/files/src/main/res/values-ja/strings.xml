@@ -257,4 +257,67 @@
     <string name="files_office_no_converter">このマシンには文書を変換する LibreOffice がありません。インストールするか、ほかのアプリに共有してください。</string>
     <string name="files_office_node_outdated">このマシンの node は古いため文書を変換できません。更新してから再試行してください。</string>
     <string name="files_office_failed">この書類をプレビューできません</string>
+    <string name="files_archive_reading">アーカイブの内容を読み込み中…</string>
+    <string name="files_archive_reading_entry">ファイルを読み込み中…</string>
+    <string name="files_archive_empty_title">空のアーカイブ</string>
+    <string name="files_archive_empty_detail">このアーカイブにはファイルやフォルダーがありません。</string>
+    <string name="files_archive_filter_placeholder">ファイルを絞り込む…</string>
+    <string name="files_archive_no_matches">一致するファイルがありません</string>
+    <string name="files_archive_no_matches_detail">別のキーワードを試すか、絞り込みを解除してください。</string>
+    <string name="files_archive_clear_filter">絞り込みを解除</string>
+    <string name="files_archive_expand_all">すべて展開</string>
+    <string name="files_archive_collapse_all">すべて折りたたむ</string>
+    <string name="files_archive_expand_folder">フォルダーを展開</string>
+    <string name="files_archive_collapse_folder">フォルダーを折りたたむ</string>
+    <string name="files_archive_open_entry">開く</string>
+    <string name="files_archive_download_entry">このファイルをダウンロード</string>
+    <string name="files_archive_download_archive">アーカイブをダウンロード</string>
+    <string name="files_archive_share_archive">アーカイブを共有</string>
+    <string name="files_archive_format_json">JSON を整形</string>
+    <string name="files_archive_view_raw">原文を表示</string>
+    <string name="files_archive_badge_symlink">リンク</string>
+    <string name="files_archive_badge_encrypted">暗号化</string>
+    <string name="files_archive_badge_too_large">サイズ超過</string>
+    <string name="files_archive_symlink_hint">アーカイブ内のシンボリックリンクは開けません。</string>
+    <string name="files_archive_symlink_target">リンク先: %1$s</string>
+    <string name="files_archive_encrypted_entry_hint">このファイルは暗号化されているためプレビューできません。</string>
+    <string name="files_archive_too_large_entry_hint">このファイルは %1$s を超えています。アーカイブ全体をダウンロードして開いてください。</string>
+    <string name="files_archive_binary_entry_title">このファイルはプレビューできません</string>
+    <string name="files_archive_binary_entry_detail">このファイル単体をダウンロードして端末で開けます。</string>
+    <string name="files_archive_text_too_large_title">ファイルが大きすぎるためプレビューできません</string>
+    <string name="files_archive_text_too_large_detail">このファイルをダウンロードして端末で確認してください。</string>
+    <string name="files_archive_encrypted_title">パスワード保護されたアーカイブ</string>
+    <string name="files_archive_encrypted_detail">このアーカイブは暗号化されているためプレビューできません。ダウンロードして端末で開いてください。</string>
+    <string name="files_archive_corrupt_title">アーカイブを読み取れません</string>
+    <string name="files_archive_corrupt_detail">アーカイブが破損しているか不完全な可能性があります。</string>
+    <string name="files_archive_unsupported_title">未対応のアーカイブ形式</string>
+    <string name="files_archive_unsupported_detail">この形式のプレビューにはまだ対応していません。ダウンロードは利用できます。</string>
+    <string name="files_archive_too_large_title">アーカイブが大きすぎます</string>
+    <string name="files_archive_too_large_detail">プレビューの安全上限を超えています。ダウンロードして確認してください。</string>
+    <string name="files_archive_entry_too_large_title">ファイルが大きすぎるため開けません</string>
+    <string name="files_archive_entry_too_large_detail">プレビューのサイズ上限を超えています。アーカイブ全体をダウンロードして開いてください。</string>
+    <string name="files_archive_symlink_title">リンクは開けません</string>
+    <string name="files_archive_symlink_detail">アーカイブ内のシンボリックリンクは参照用であり、開けません。</string>
+    <string name="files_archive_invalid_entry_title">この項目は開けません</string>
+    <string name="files_archive_invalid_entry_detail">アーカイブからこの項目をプレビューできません。</string>
+    <string name="files_archive_not_found_title">ファイルが見つかりません</string>
+    <string name="files_archive_not_found_detail">アーカイブまたはファイルが見つかりませんでした。</string>
+    <string name="files_archive_changed_title">アーカイブが変更されました</string>
+    <string name="files_archive_changed_detail">読み込み中にアーカイブが更新されました。再読み込みしてください。</string>
+    <string name="files_archive_load_failed_title">アーカイブを開けません</string>
+    <string name="files_archive_entry_failed_title">ファイルを開けません</string>
+    <string name="files_archive_generic_detail">しばらくしてからもう一度お試しください。</string>
+    <string name="files_archive_reload">再読み込み</string>
+    <plurals name="files_archive_items">
+        <item quantity="other">%1$s 項目</item>
+    </plurals>
+    <plurals name="files_archive_folders">
+        <item quantity="other">%1$s フォルダー</item>
+    </plurals>
+    <plurals name="files_archive_files">
+        <item quantity="other">%1$s ファイル</item>
+    </plurals>
+    <plurals name="files_archive_unsafe_skipped">
+        <item quantity="other">安全でないパスを含む %1$s 件の項目を非表示にしました。</item>
+    </plurals>
 </resources>

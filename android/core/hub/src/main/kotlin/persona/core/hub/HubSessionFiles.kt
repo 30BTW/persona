@@ -83,6 +83,8 @@ class HubSessionFiles internal constructor(
         const val EDIT_TIMEOUT_SECONDS = 130L
         /** Past the hub's 75 s node RPC budget for `git/review` (`server/internal/hub/gitreview.go`). */
         const val REVIEW_TIMEOUT_SECONDS = 80L
+        /** Past the hub's 60 s node RPC budget for `file/archive` (`server/internal/hub/archive.go`). */
+        const val ARCHIVE_LIST_TIMEOUT_SECONDS = 65L
         private const val STREAM_BUFFER_BYTES = 64 * 1024
     }
 
@@ -122,6 +124,91 @@ class HubSessionFiles internal constructor(
             target.paths.forEach { path -> add("path" to path) }
         }
         return get(machineId, "git/review", cwd, *params.toTypedArray(), timeout = REVIEW_TIMEOUT_SECONDS)
+    }
+
+    override fun previewsArchives(machineId: String) = FILE_ARCHIVE_FEATURE in features()
+
+    @OptIn(ExperimentalSerializationApi::class)
+    override suspend fun archiveList(machineId: String, cwd: String, path: String): SessionArchiveListing {
+        require(machineId.isNotBlank() && path.isNotBlank())
+        val url = apiUrl(machineId, "file/archive", cwd, "path" to path)
+        return slow(url, ARCHIVE_LIST_TIMEOUT_SECONDS).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            withContext(decoding) {
+                try {
+                    JsonCodec.decodeFromStream(SessionArchiveListing.serializer(), requireNotNull(response.body).byteStream())
+                } catch (error: SerializationException) {
+                    throw HubFailure(HubError.Protocol, retryable = false, cause = error)
+                }
+            }
+        }
+    }
+
+    override suspend fun downloadArchiveEntry(
+        machineId: String,
+        cwd: String,
+        path: String,
+        entry: String,
+        revision: String,
+        into: File,
+        inline: Boolean,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ): Long {
+        require(machineId.isNotBlank() && path.isNotBlank() && entry.isNotBlank())
+        val url = archiveEntryUrl(machineId, cwd, path, entry, revision, inline)
+        return downloadStream(url, DOWNLOAD_TIMEOUT_SECONDS).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            withContext(Dispatchers.IO) {
+                val _ = into.parentFile?.mkdirs()
+                val part = File(into.path + ".part-" + System.nanoTime())
+                try {
+                    val n = part.outputStream().use { out ->
+                        copyResponseBody(response, out, onProgress)
+                    }
+                    if (!part.renameTo(into)) throw IOException("rename")
+                    n
+                } finally {
+                    val _ = part.delete()
+                }
+            }
+        }
+    }
+
+    override suspend fun downloadArchiveEntry(
+        machineId: String,
+        cwd: String,
+        path: String,
+        entry: String,
+        revision: String,
+        into: OutputStream,
+        inline: Boolean,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ): Long {
+        require(machineId.isNotBlank() && path.isNotBlank() && entry.isNotBlank())
+        val url = archiveEntryUrl(machineId, cwd, path, entry, revision, inline)
+        return downloadStream(url, DOWNLOAD_TIMEOUT_SECONDS).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            withContext(Dispatchers.IO) {
+                copyResponseBody(response, into, onProgress)
+            }
+        }
+    }
+
+    private fun archiveEntryUrl(
+        machineId: String,
+        cwd: String,
+        path: String,
+        entry: String,
+        revision: String,
+        inline: Boolean,
+    ): String {
+        val params = buildList {
+            add("path" to path)
+            add("entry" to entry)
+            if (revision.isNotBlank()) add("revision" to revision)
+            if (inline) add("inline" to "1")
+        }
+        return apiUrl(machineId, "file/archive/entry", cwd, *params.toTypedArray())
     }
 
     override suspend fun pull(machineId: String, cwd: String): SessionGitPull {

@@ -1411,14 +1411,14 @@ items:
         status: shipped
         note: "`ArchivePreview.swift`, `ArchiveFileView.swift`, and `FileViewer.swift` gate archive browsing on `file_archive`, render the collapsible directory tree off the main actor with encrypted/symlink/too-large markers and search filter, open individual entries in existing previewers with single-entry and whole-archive download/share, localize plain-language errors in en/zh-Hans/ja, and fall back to download-only on older hubs/nodes."
       android:
-        status: gap
-        note: Planned as a separate follow-up issue after server, web and iOS land.
+        status: shipped
+        note: "`ArchivePreview.kt`, `ArchiveView.kt`, `ArchiveEntryView.kt`, `FilesState.kt`, `FilesScreen.kt`, and `HubSessionFiles.kt` gate archive browsing on `file_archive`, build and filter the collapsible directory tree off the main thread with encrypted/symlink/too-large badges, open single entries in existing viewers with single-entry and whole-archive download/share and temp-cache cleanup, map errors into plain en/zh-Hans/ja copy, and fall back to whole-archive download on older hubs or `409 node_outdated` (#24132)."
       harmony:
         status: shipped
         note: "`ArchivePreviewView` (backed by `FileArchive.ts`, `SessionWorkspace`, `SessionTools`, and `RemoteDocumentPage`) renders a filterable collapsible directory tree, single-entry preview (`RichFileContentView` / `previewDocument`) and download, plain-language localized errors, and whole-archive download fallback when `file_archive` is absent or the node returns `409 node_outdated` (#24113)."
-    exit_bar: Android renders an archive directory tree and previews/downloads individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
+    exit_bar: All clients render an archive directory tree and preview/download individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
     evidence:
-      issues: [23801, 24113]
+      issues: [23801, 24113, 24132]
       paths:
         - server/internal/proto/archive.go
         - server/internal/proto/features_file_archive.go
@@ -1431,6 +1431,15 @@ items:
         - apple/Persona/Views/Chat/ArchiveFileView.swift
         - apple/Persona/Views/Chat/FileViewer.swift
         - apple/PersonaTests/ArchivePreviewTests.swift
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/SessionFiles.kt
+        - android/core/hub/src/main/kotlin/persona/core/hub/HubSessionFiles.kt
+        - android/app/src/main/java/persona/android/di/GroupTranslation.kt
+        - android/app/src/main/java/persona/android/di/MergedServices.kt
+        - android/feature/files/src/main/kotlin/persona/feature/files/ArchivePreview.kt
+        - android/feature/files/src/main/kotlin/persona/feature/files/ArchiveView.kt
+        - android/feature/files/src/main/kotlin/persona/feature/files/ArchiveEntryView.kt
+        - android/feature/files/src/test/kotlin/persona/feature/files/ArchivePreviewTest.kt
+        - android/feature/files/src/test/kotlin/persona/feature/files/ArchiveViewUiTest.kt
         - harmony/entry/src/main/ets/core/FileArchive.ts
         - harmony/entry/src/main/ets/components/ArchivePreviewView.ets
         - harmony/entry/src/main/ets/components/RemoteDocumentPage.ets

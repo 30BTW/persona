@@ -731,6 +731,17 @@ internal fun SessionFiles.inGroup(names: GroupNames): SessionFiles {
         override fun reviewsChanges(machineId: String) = source.reviewsChanges(names.rawMachine(machineId))
         override suspend fun review(machineId: String, cwd: String, target: GitReviewTargetSpec) =
             source.review(names.rawMachine(machineId), cwd, target)
+        override fun previewsArchives(machineId: String) = source.previewsArchives(names.rawMachine(machineId))
+        override suspend fun archiveList(machineId: String, cwd: String, path: String) =
+            source.archiveList(names.rawMachine(machineId), cwd, path)
+        override suspend fun downloadArchiveEntry(
+            machineId: String, cwd: String, path: String, entry: String, revision: String,
+            into: java.io.File, inline: Boolean, onProgress: (downloaded: Long, total: Long) -> Unit,
+        ) = source.downloadArchiveEntry(names.rawMachine(machineId), cwd, path, entry, revision, into, inline, onProgress)
+        override suspend fun downloadArchiveEntry(
+            machineId: String, cwd: String, path: String, entry: String, revision: String,
+            into: java.io.OutputStream, inline: Boolean, onProgress: (downloaded: Long, total: Long) -> Unit,
+        ) = source.downloadArchiveEntry(names.rawMachine(machineId), cwd, path, entry, revision, into, inline, onProgress)
     }
 }
 

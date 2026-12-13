@@ -85,6 +85,13 @@ import java.util.Base64
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
+/** Archive entry coordinates for streaming a single entry out of a remote archive. */
+internal data class ArchiveDownloadSource(
+    val archivePath: String,
+    val entryPath: String,
+    val revision: String,
+)
+
 /** Metadata of a remote file to save or share from the preview page or the file browser. */
 internal data class FileDownloadTarget(
     val path: String,
@@ -93,6 +100,7 @@ internal data class FileDownloadTarget(
     val mime: String? = null,
     val revision: String? = null,
     val content: SessionFileContent? = null,
+    val archiveEntry: ArchiveDownloadSource? = null,
 ) {
     companion object {
         fun from(file: SessionFileContent, fallbackPath: String = file.path): FileDownloadTarget {
@@ -119,6 +127,25 @@ internal data class FileDownloadTarget(
                 content = matching,
             )
         }
+
+        fun fromArchiveEntry(
+            archivePath: String,
+            entryPath: String,
+            entryName: String,
+            size: Long,
+            sizeKnown: Boolean,
+            mime: String?,
+            revision: String,
+            content: SessionFileContent? = null,
+        ): FileDownloadTarget = FileDownloadTarget(
+            path = "$archivePath#$entryPath",
+            name = entryName.ifBlank { FilesPaths.name(entryPath) },
+            size = if (sizeKnown) size else 0L,
+            mime = mime,
+            revision = revision.ifBlank { null },
+            content = content,
+            archiveEntry = ArchiveDownloadSource(archivePath, entryPath, revision),
+        )
     }
 }
 
@@ -176,6 +203,14 @@ internal class DynamicCreateDocumentContract : ActivityResultContracts.CreateDoc
 
 internal typealias RemoteStreamDownload = suspend (
     path: String,
+    into: OutputStream,
+    onProgress: (downloaded: Long, total: Long) -> Unit,
+) -> Long
+
+internal typealias ArchiveEntryStreamDownload = suspend (
+    archivePath: String,
+    entryPath: String,
+    revision: String,
     into: OutputStream,
     onProgress: (downloaded: Long, total: Long) -> Unit,
 ) -> Long
@@ -415,6 +450,17 @@ internal object FileDownload {
      */
     fun findReusableCacheFile(cacheDir: File, target: FileDownloadTarget): File? {
         if (target.size <= 0L) return null
+        val archiveSource = target.archiveEntry
+        if (archiveSource != null) {
+            val candidate = ArchiveEntryCache.entryFile(
+                cacheDir = cacheDir,
+                archivePath = archiveSource.archivePath,
+                entryPath = archiveSource.entryPath,
+                revision = archiveSource.revision,
+                entryName = target.name,
+            )
+            return candidate.takeIf { it.isFile && it.length() == target.size }
+        }
         val content = target.content
         if (content != null && (WholeFiles.isOffice(content) || content.truncated)) return null
         if (content?.text == null && FilesPaths.extension(target.name) in WholeFiles.office) return null
@@ -676,7 +722,9 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 internal class FileDownloadCoordinator(
     private val scope: CoroutineScope,
     private val downloadStream: RemoteStreamDownload,
+    private val downloadArchiveEntryStream: ArchiveEntryStreamDownload?,
 ) {
+    constructor(scope: CoroutineScope, downloadStream: RemoteStreamDownload) : this(scope, downloadStream, null)
     private val lock = Any()
     private val mutableProgress = MutableStateFlow<FileDownloadProgress?>(null)
     val progress: StateFlow<FileDownloadProgress?> = mutableProgress.asStateFlow()
@@ -691,6 +739,15 @@ internal class FileDownloadCoordinator(
     val busy: Boolean
         get() = synchronized(lock) { activeToken != 0L }
 
+    private fun streamFor(target: FileDownloadTarget): RemoteStreamDownload {
+        val source = target.archiveEntry ?: return downloadStream
+        val archiveDownload = downloadArchiveEntryStream
+            ?: return { _, _, _ -> throw UnsupportedOperationException("archive entry") }
+        return { _, into, onProgress ->
+            archiveDownload(source.archivePath, source.entryPath, source.revision, into, onProgress)
+        }
+    }
+
     fun saveDefault(
         context: Context,
         resources: Resources,
@@ -699,8 +756,10 @@ internal class FileDownloadCoordinator(
     ) {
         val displayName = FileDownload.sanitizeFileName(target.name)
         val initial = FileDownloadProgress(displayName, 0L, target.size)
-        startTransfer(displayName, initial, resources, feedback) { token ->
-            val saved = FileDownload.saveToMediaStore(context, target, downloadStream) { done, total ->
+        val stream = streamFor(target)
+        val isArchiveEntry = target.archiveEntry != null
+        startTransfer(displayName, initial, resources, feedback, isArchiveEntry = isArchiveEntry) { token ->
+            val saved = FileDownload.saveToMediaStore(context, target, stream) { done, total ->
                 updateProgress(token, FileDownloadProgress(displayName, done, total))
             }
             if (isActiveTransfer(token)) {
@@ -739,8 +798,10 @@ internal class FileDownloadCoordinator(
         if (uri == null) return
         val displayName = FileDownload.sanitizeFileName(target.name)
         val initial = FileDownloadProgress(displayName, 0L, target.size)
-        startTransfer(displayName, initial, resources, feedback) { token ->
-            val saved = FileDownload.saveToDocumentUri(context, uri, target, downloadStream) { done, total ->
+        val stream = streamFor(target)
+        val isArchiveEntry = target.archiveEntry != null
+        startTransfer(displayName, initial, resources, feedback, isArchiveEntry = isArchiveEntry) { token ->
+            val saved = FileDownload.saveToDocumentUri(context, uri, target, stream) { done, total ->
                 updateProgress(token, FileDownloadProgress(displayName, done, total))
             }
             if (isActiveTransfer(token)) {
@@ -760,8 +821,10 @@ internal class FileDownloadCoordinator(
         val displayName = FileDownload.sanitizeFileName(target.name)
         val inline = content != null && FileShare.sharesInlineText(content)
         val initial = if (!inline) FileDownloadProgress(displayName, 0L, target.size) else null
-        startTransfer(displayName, initial, resources, feedback) { token ->
-            val shared = FileShare.shareTarget(context, target, downloadStream) { done, total ->
+        val stream = streamFor(target)
+        val isArchiveEntry = target.archiveEntry != null
+        startTransfer(displayName, initial, resources, feedback, isArchiveEntry = isArchiveEntry) { token ->
+            val shared = FileShare.shareTarget(context, target, stream) { done, total ->
                 if (!inline) {
                     updateProgress(token, FileDownloadProgress(displayName, done, total))
                 }
@@ -789,6 +852,7 @@ internal class FileDownloadCoordinator(
         initialProgress: FileDownloadProgress?,
         resources: Resources,
         feedback: AppFeedback?,
+        isArchiveEntry: Boolean = false,
         block: suspend (token: Long) -> Unit,
     ) {
         val token = synchronized(lock) {
@@ -806,7 +870,12 @@ internal class FileDownloadCoordinator(
                 throw cancelled
             } catch (error: Exception) {
                 if (isActiveTransfer(token)) {
-                    val reason = WholeFiles.reason(resources, error)
+                    val reason = if (isArchiveEntry) {
+                        ArchiveProblem.of(error, listing = false)?.message(resources)
+                            ?: WholeFiles.reason(resources, error)
+                    } else {
+                        WholeFiles.reason(resources, error)
+                    }
                     val _ = feedback?.notice(
                         resources.getString(R.string.files_download_failed, displayName, reason),
                         FeedbackStyle.Error,
@@ -882,7 +951,7 @@ internal fun rememberFileDownloadHandle(controller: FilesController): FileDownlo
     val feedback = LocalAppFeedback.current
     val scope = rememberCoroutineScope()
     val coordinator = remember(controller, scope) {
-        FileDownloadCoordinator(scope, controller::download)
+        FileDownloadCoordinator(scope, controller::download, controller::downloadArchiveEntry)
     }
     val currentContext by rememberUpdatedState(context)
     val currentResources by rememberUpdatedState(resources)
