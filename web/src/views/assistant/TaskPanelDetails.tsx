@@ -115,7 +115,7 @@ function CoveredByLine({ todo, allTodos }: { todo: Todo; allTodos: Todo[] }) {
       </span>
       <a
         href={href({ name: "todos", id: targetId, manager: todo.manager })}
-        onClick={(e) => onLinkClick(e, href({ name: "todos", id: targetId, manager: todo.manager }))}
+        onClick={(e) => onLinkClick(e, { name: "todos", id: targetId, manager: todo.manager })}
         className="shrink-0 underline-offset-2 hover:underline"
       >
         {t("todos.open_covering_todo")}
