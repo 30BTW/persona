@@ -3,10 +3,16 @@
 // no style element, so the page is what it was before these existed. An extension theme (ExtensionThemePicker) still
 // lays its colors over whichever theme color is chosen: its tokens are inline on <html>, above any stylesheet.
 import { useSyncExternalStore } from "react";
+import {
+  ACCENT_KEY, DEFAULT_ACCENT, DEFAULT_SURFACE_STYLE, DEFAULT_TEXT_SIZE, DEFAULT_UI_PRESET,
+  parseTheme, savedAppearanceChoice, SURFACE_STYLE_KEY, TEXT_SIZE_KEY, THEME_KEY, UI_PRESET_KEY,
+} from "../lib/settings/appearance-prefs";
 import { isSafeUiMode } from "../lib/settings/safe-ui";
 import { SCHEME_ATTR } from "../lib/terminal-scheme-attr";
 import { meetContrast, MIN_ROLE_CONTRAST, MIN_TEXT_CONTRAST } from "./extension-theme";
 import { TONES, type Tone } from "./tone";
+
+export { SURFACE_STYLE_KEY, TEXT_SIZE_KEY, UI_PRESET_KEY };
 
 type Scheme = "light" | "dark";
 export interface Pair { light: string; dark: string }
@@ -133,7 +139,6 @@ export const DEFAULT_GLASS_TRANSLUCENCY = 75;
 
 /** Static Settings v2 design-token presets (#23352): radius overrides restored at cold start unless ?safe_ui=1 is active. */
 export type UiPreset = "default" | "compact" | "editorial" | "high-contrast";
-export const UI_PRESET_KEY = "persona.uiPreset";
 const UI_PRESET_TOKENS: Record<Exclude<UiPreset, "default">, readonly [string, string]> = {
   compact: ["8px", "6px"],
   editorial: ["16px", "10px"],
@@ -142,12 +147,7 @@ const UI_PRESET_TOKENS: Record<Exclude<UiPreset, "default">, readonly [string, s
 
 // ── the saved choices ─────────────────────────────────────
 
-const ACCENT_KEY = "persona.accent";
 const PERSONA_ACCENT_KEY = "persona.accent.persona";
-/** index.html reads this one before the first paint. */
-export const TEXT_SIZE_KEY = "persona.text-size";
-/** index.html reads this one before the first paint. */
-export const SURFACE_STYLE_KEY = "persona.surface-style";
 /** index.html reads this one before the first paint. */
 export const GLASS_TRANSLUCENCY_KEY = "persona.glass-translucency";
 
@@ -160,7 +160,7 @@ export const subscribe = (l: () => void) => {
 
 function read(key: string): string | null {
   try {
-    return localStorage.getItem(key);
+    return savedAppearanceChoice(key);
   } catch {
     return null;
   }
@@ -183,7 +183,7 @@ export function saveLook(key: string, value: string | null) {
 
 export function accentChoice(): AccentChoice {
   const v = read(ACCENT_KEY);
-  return v === "persona" || (ACCENT_PRESETS as readonly string[]).includes(v ?? "") ? (v as AccentChoice) : "default";
+  return v === "persona" || (ACCENT_PRESETS as readonly string[]).includes(v ?? "") ? (v as AccentChoice) : DEFAULT_ACCENT;
 }
 
 /** The chosen persona's accent as last seen, so "Match avatar" paints before the hub's list comes. */
@@ -198,17 +198,17 @@ export function savedPersonaAccent(): Pair | null {
 
 export function textSize(): TextSize {
   const v = read(TEXT_SIZE_KEY);
-  return (TEXT_SIZES as readonly string[]).includes(v ?? "") ? (v as TextSize) : "standard";
+  return (TEXT_SIZES as readonly string[]).includes(v ?? "") ? (v as TextSize) : DEFAULT_TEXT_SIZE;
 }
 
 export function surfaceStyle(): SurfaceStyle {
   const v = read(SURFACE_STYLE_KEY);
-  return v === "liquid-glass" ? "liquid-glass" : "default";
+  return v === "liquid-glass" ? "liquid-glass" : DEFAULT_SURFACE_STYLE;
 }
 
 export function uiPreset(): UiPreset {
   const v = read(UI_PRESET_KEY);
-  return v && v in UI_PRESET_TOKENS ? (v as UiPreset) : "default";
+  return v && v in UI_PRESET_TOKENS ? (v as UiPreset) : DEFAULT_UI_PRESET;
 }
 
 /** Applies or clears the static UI preset tokens on `<html>`; always bypassed in Safe UI (`?safe_ui=1`). */
@@ -216,7 +216,7 @@ export function applyUiPreset(id: UiPreset, doc: Document = document, safeMode?:
   const root = doc.documentElement;
   const search = doc === document ? (typeof location !== "undefined" ? location.search : "") : (doc.defaultView?.location.search ?? "");
   const safe = safeMode ?? isSafeUiMode(search);
-  const tokens = !safe && id !== "default" ? UI_PRESET_TOKENS[id] : undefined;
+  const tokens = !safe && id !== DEFAULT_UI_PRESET ? UI_PRESET_TOKENS[id] : undefined;
   if (!tokens) {
     root.style.removeProperty("--radius-card");
     root.style.removeProperty("--radius-control");
@@ -267,7 +267,7 @@ export function applyLook(doc: Document = document) {
     delete root.dataset.accent;
   }
   const size = textSize();
-  if (size === "standard") delete root.dataset.textSize;
+  if (size === DEFAULT_TEXT_SIZE) delete root.dataset.textSize;
   else root.dataset.textSize = size;
   const [width, composer] = chatWidths();
   if (width === "comfort") delete root.dataset.chatWidth;
@@ -276,7 +276,7 @@ export function applyLook(doc: Document = document) {
   else root.dataset.chatComposer = composer;
   root.style.setProperty("--assistant-dock-ratio", String(Number(trayHeight()) / 100));
   const style = surfaceStyle();
-  if (style === "default") {
+  if (style === DEFAULT_SURFACE_STYLE) {
     delete root.dataset.surfaceStyle;
     delete root.dataset.desktopGlass;
     root.style.removeProperty("--glass-t");
@@ -293,8 +293,7 @@ export function applyLook(doc: Document = document) {
   }
   applyUiPreset(uiPreset(), doc);
   if (typeof window !== "undefined" && doc === document) {
-    const rawTheme = read("persona.theme");
-    const theme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : "system";
+    const theme = parseTheme(read(THEME_KEY));
     window.personaDesktop?.setThemeSource?.(theme);
     window.personaDesktop?.setSurfaceStyle?.(style);
   }
@@ -318,7 +317,7 @@ export function setPersonaAccent(p: Pair | null) {
 }
 
 export function setSurfaceStyle(s: SurfaceStyle) {
-  saveLook(SURFACE_STYLE_KEY, s === "default" ? null : s);
+  saveLook(SURFACE_STYLE_KEY, s === DEFAULT_SURFACE_STYLE ? null : s);
 }
 
 export function setGlassTranslucency(value: number) {
@@ -327,15 +326,15 @@ export function setGlassTranslucency(value: number) {
 }
 
 export function setUiPreset(id: UiPreset) {
-  saveLook(UI_PRESET_KEY, id === "default" ? null : id);
+  saveLook(UI_PRESET_KEY, id === DEFAULT_UI_PRESET ? null : id);
 }
 
 export function setAccentChoice(c: AccentChoice) {
-  saveLook(ACCENT_KEY, c === "default" ? null : c);
+  saveLook(ACCENT_KEY, c === DEFAULT_ACCENT ? null : c);
 }
 
 export function setTextSize(s: TextSize) {
-  saveLook(TEXT_SIZE_KEY, s === "standard" ? null : s);
+  saveLook(TEXT_SIZE_KEY, s === DEFAULT_TEXT_SIZE ? null : s);
 }
 
 export const useAccentChoice = () => useSyncExternalStore(subscribe, accentChoice);

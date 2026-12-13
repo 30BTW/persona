@@ -1,4 +1,5 @@
 import { storedValue, storeValue } from "../lib/compatibility";
+import { parseTheme, THEME_KEY } from "../lib/settings/appearance-prefs";
 import { useSyncExternalStore } from "react";
 
 export type Theme = "system" | "light" | "dark";
@@ -7,8 +8,7 @@ const listeners = new Set<() => void>();
 const media = matchMedia("(prefers-color-scheme: dark)");
 
 export function themePreference(): Theme {
-  const v = storedValue("persona.theme");
-  return v === "light" || v === "dark" ? v : "system";
+  return parseTheme(storedValue(THEME_KEY));
 }
 
 function apply(syncDesktop = false) {
@@ -27,13 +27,13 @@ media.addEventListener("change", () => apply(false));
 // show the theme it shows (they read the stored choice).
 if (typeof window !== "undefined")
   window.addEventListener("storage", (e) => {
-    if (e.key !== null && e.key !== "persona.theme") return;
+    if (e.key !== null && e.key !== THEME_KEY) return;
     apply(true);
     listeners.forEach((l) => l());
   });
 
 export function setTheme(t: Theme) {
-  storeValue("persona.theme", t);
+  storeValue(THEME_KEY, t);
   apply(true);
   listeners.forEach((l) => l());
 }

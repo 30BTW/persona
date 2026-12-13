@@ -3,6 +3,7 @@
 // - Zero compound "A & B" / "与" labels; zero group/item name collisions
 import { readModuleSwitches } from "../../core/module-switch";
 import { t } from "../../i18n";
+import { hasModifiedAppearancePreferences, hasModifiedGeneralPreferences, hasModifiedShortcuts } from "../../lib/settings/modified-preferences";
 import { chosen, getSidebarPrefs } from "../../lib/sidebar-pages";
 import { publicPlacementsSnapshot } from "../../lib/ui-placements-client";
 import {
@@ -11,8 +12,6 @@ import {
   type SettingsCategoryId,
 } from "../../lib/settings/compat-routes";
 import type { IconName } from "../../ui/icons";
-import { ASSISTANT_TOKEN_SPEED_KEY } from "../../lib/assistant-token-speed";
-import { SURFACE_STYLE_KEY, TEXT_SIZE_KEY, UI_PRESET_KEY } from "../../ui/look";
 import { searchSettings } from "../settings/search";
 
 export type V2GroupId = keyof typeof SETTINGS_CATEGORY_GROUPS;
@@ -182,17 +181,9 @@ export function detectModifiedCategories(
   const modified = new Set<V2CategoryId>();
   if (hasHiddenModules) modified.add("integrations");
   try {
-    const read = (k: string) => localStorage.getItem(k);
-    if (read("persona.theme") && read("persona.theme") !== "system") modified.add("appearance");
-    if (read("persona.accent") && read("persona.accent") !== "default") modified.add("appearance");
-    if (read(SURFACE_STYLE_KEY) && read(SURFACE_STYLE_KEY) !== "default") modified.add("appearance");
-    if (read(UI_PRESET_KEY) && read(UI_PRESET_KEY) !== "default") modified.add("appearance");
-    if (read(TEXT_SIZE_KEY) && read(TEXT_SIZE_KEY) !== "standard") modified.add("appearance");
-    if (read(ASSISTANT_TOKEN_SPEED_KEY) === "1" || read(ASSISTANT_TOKEN_SPEED_KEY) === "true") modified.add("appearance");
-    if (read("persona.settings.scroll-mode") === "1") modified.add("appearance");
-    if (read("persona.language") && read("persona.language") !== "system") modified.add("general");
-    if (read("persona.startPage")) modified.add("general");
-    if (read("persona.shortcuts")) modified.add("shortcuts");
+    if (hasModifiedAppearancePreferences()) modified.add("appearance");
+    if (hasModifiedGeneralPreferences()) modified.add("general");
+    if (hasModifiedShortcuts()) modified.add("shortcuts");
     if (chosen(getSidebarPrefs()) || (publicPlacementsSnapshot()?.layout.overrides.length ?? 0) > 0) {
       modified.add("interface-layout");
     }

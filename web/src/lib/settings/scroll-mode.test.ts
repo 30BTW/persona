@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { readSettingsScrollMode, subscribeSettingsScrollMode, writeSettingsScrollMode } from "./scroll-mode";
+import { isSettingsScrollModeModified, readSettingsScrollMode, subscribeSettingsScrollMode, writeSettingsScrollMode } from "./scroll-mode";
 
 const key = "persona.settings.scroll-mode";
 
@@ -16,6 +16,13 @@ it("defaults to paginated Settings and persists the user's opt-in and rollback",
   expect(writeSettingsScrollMode(false)).toBe(true);
   expect(readSettingsScrollMode()).toBe(false);
   expect(localStorage.getItem(key)).toBeNull();
+});
+
+it.each(["1", "0", "true", "", "unknown"])("only counts the saved opt-in encoding as modified: %j", (saved) => {
+  localStorage.setItem(key, saved);
+  expect(readSettingsScrollMode()).toBe(saved === "1");
+  expect(isSettingsScrollModeModified()).toBe(saved === "1");
+  expect(localStorage.getItem(key)).toBe(saved);
 });
 
 it("notifies this tab on change and follows writes or clears in other tabs", () => {
@@ -43,5 +50,6 @@ it("keeps the default when storage is unavailable and reports a failed write", (
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
   expect(readSettingsScrollMode()).toBe(false);
+  expect(isSettingsScrollModeModified()).toBe(false);
   expect(writeSettingsScrollMode(true)).toBe(false);
 });

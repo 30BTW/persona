@@ -367,9 +367,11 @@ export function sanitizePrefs(raw: unknown, platform: Platform = currentPlatform
   return { overrides: sanitizeOverrides(r.overrides, platform), disabled: [...new Set(disabled)], off: r.off === true };
 }
 
+export const savedShortcutPrefs = () => localStorage.getItem(STORAGE_KEY);
+
 function load(): ShortcutPrefs {
   try {
-    return sanitizePrefs(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
+    return sanitizePrefs(JSON.parse(savedShortcutPrefs() ?? "null"));
   } catch {
     return { ...EMPTY_PREFS };
   }

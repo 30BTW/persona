@@ -1,11 +1,13 @@
-import { languagePreference, setLanguagePreference } from "../../i18n";
+import { DEFAULT_LANGUAGE_PREFERENCE, languagePreference, setLanguagePreference } from "../../i18n";
+import { DEFAULT_TEXT_SIZE, DEFAULT_THEME } from "./appearance-prefs";
 import { devicePrefCallID, parseDevicePrefKey, type DevicePrefKey, type DevicePrefReceipt, type DevicePrefResult, type DevicePrefValue } from "./device-prefs-wire";
-import { readSettingsScrollMode, writeSettingsScrollMode } from "./scroll-mode";
+import { DEFAULT_SETTINGS_SCROLL_MODE, readSettingsScrollMode, writeSettingsScrollMode } from "./scroll-mode";
 
 export const DEVICE_PREFS_FEATURE = "device_prefs_v1";
 
 type ThemeChoice = Extract<DevicePrefValue, "system" | "light" | "dark">;
 type TextSizeChoice = Extract<DevicePrefValue, "small" | "standard" | "large">;
+const scrollModeValue = (enabled: boolean) => enabled ? "on" : "off";
 
 interface LocalSetting<T extends DevicePrefValue> {
   read: () => string;
@@ -46,14 +48,14 @@ export function devicePrefReceiver(setters: DevicePrefSetters, send: (receipt: D
   let followLanguage = false;
   const gesture = (): DevicePrefResult => ({ status: "user_gesture_required" });
   const execute = {
-    "device.theme": preference(["system", "light", "dark"], "system", setters.theme),
-    "device.text_size": preference(["small", "standard", "large"], "standard", setters.textSize),
-    "device.language": preference(["system", "en", "zh-Hans", "ja"], "system", {
+    "device.theme": preference(["system", "light", "dark"], DEFAULT_THEME, setters.theme),
+    "device.text_size": preference(["small", "standard", "large"], DEFAULT_TEXT_SIZE, setters.textSize),
+    "device.language": preference(["system", "en", "zh-Hans", "ja"], DEFAULT_LANGUAGE_PREFERENCE, {
       read: languagePreference,
       write: (value) => setLanguagePreference(value, () => { followLanguage = true; }),
     }),
-    "device.settings_scroll_mode": preference(["on", "off"], "off", {
-      read: () => readSettingsScrollMode() ? "on" : "off",
+    "device.settings_scroll_mode": preference(["on", "off"], scrollModeValue(DEFAULT_SETTINGS_SCROLL_MODE), {
+      read: () => scrollModeValue(readSettingsScrollMode()),
       write: (value) => { writeSettingsScrollMode(value === "on"); },
     }),
     "device.pwa_install": gesture,

@@ -22,12 +22,13 @@ import { enabledNavItems } from "../core/module-host";
 import { getState, onHubEvent, useStore } from "./store";
 
 const KEY = "persona.startPage";
+export const savedStartPage = () => localStorage.getItem(KEY) ?? "";
 
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 let current = "";
 try {
-  current = localStorage.getItem(KEY) ?? "";
+  current = savedStartPage();
 } catch {
   // storage off: the main chat
 }

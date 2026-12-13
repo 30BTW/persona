@@ -25,13 +25,16 @@ vi.hoisted(() => {
 
 import { resetModulesForTest } from "../../core/module-host";
 import { forgetModuleSwitches, MODULE_SWITCH_KEY } from "../../core/module-switch";
-import { initI18n } from "../../i18n";
+import { initI18n, setLanguagePreference } from "../../i18n";
+import { setAssistantTokenSpeedShown } from "../../lib/assistant-token-speed";
 import { loadPages } from "../../lib/lazy-page";
 import { chooseManager, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { clearBinding, getConfigured, isShortcutsHeld, resetAllBindings } from "../../lib/shortcuts";
 import { readSettingsFocusMode, writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { readSettingsScrollMode, writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
-import { SURFACE_STYLE_KEY, TEXT_SIZE_KEY } from "../../ui/look";
+import { keepStartPage } from "../../lib/start-page";
+import { setAccentChoice, setSurfaceStyle, setTextSize, setUiPreset, SURFACE_STYLE_KEY, TEXT_SIZE_KEY } from "../../ui/look";
+import { setTheme } from "../theme";
 import { categoryHint, categoryLabel, detectModifiedCategories, groupLabel, searchV2Settings, V2_CATEGORIES, V2_GROUPS } from "./registry";
 import { SETTINGS_V2_TOC_RAIL_MIN_WIDTH, SettingsV2Shell } from "./SettingsV2Shell";
 
@@ -515,6 +518,62 @@ describe("Settings v2 shell behavior", () => {
     expect(host.querySelector('[data-settings-row="shortcuts-all"]')).not.toBeNull();
     const header = host.querySelector("header");
     expect(header?.className).toContain("h-14");
+  });
+
+  it.each([
+    ["theme", "appearance", () => setTheme("dark"), () => setTheme("system")],
+    ["accent", "appearance", () => setAccentChoice("rose"), () => setAccentChoice("default")],
+    ["surface", "appearance", () => setSurfaceStyle("liquid-glass"), () => setSurfaceStyle("default")],
+    ["preset", "appearance", () => setUiPreset("compact"), () => setUiPreset("default")],
+    ["text size", "appearance", () => setTextSize("large"), () => setTextSize("standard")],
+    ["token speed", "appearance", () => setAssistantTokenSpeedShown(true), () => setAssistantTokenSpeedShown(false)],
+    ["scroll mode", "appearance", () => writeSettingsScrollMode(true), () => writeSettingsScrollMode(false)],
+    ["language", "general", () => setLanguagePreference("ja", vi.fn()), () => setLanguagePreference("system", vi.fn())],
+    ["start page", "general", () => keepStartPage("tasks"), () => keepStartPage("")],
+    ["shortcuts", "shortcuts", () => clearBinding("jump"), resetAllBindings],
+  ] as const)("tracks %s through the preference writer and reset", (_, category, change, reset) => {
+    expect([...detectModifiedCategories()]).toEqual([]);
+    change();
+    expect([...detectModifiedCategories()]).toEqual([category]);
+    reset();
+    expect([...detectModifiedCategories()]).toEqual([]);
+  });
+
+  it.each([
+    ["persona.theme", "system", "sepia", "appearance"],
+    ["persona.accent", "default", "rose", "appearance"],
+    ["persona.surface-style", "default", "liquid-glass", "appearance"],
+    ["persona.uiPreset", "default", "compact", "appearance"],
+    ["persona.text-size", "standard", "large", "appearance"],
+    ["persona.assistantTokenSpeed", "0", "true", "appearance"],
+    ["persona.settings.scroll-mode", "true", "1", "appearance"],
+    ["persona.language", "system", "future-locale", "general"],
+    ["persona.startPage", "", "p:example/removed", "general"],
+    ["persona.shortcuts", "", '{"jump":"Mod+Shift+O"}', "shortcuts"],
+  ])("recognizes existing %s choices without rewriting them", (key, unchanged, saved, category) => {
+    localStorage.setItem(key, unchanged);
+    expect([...detectModifiedCategories()]).toEqual([]);
+    localStorage.setItem(key, saved);
+    expect([...detectModifiedCategories()]).toEqual([category]);
+    expect(localStorage.getItem(key)).toBe(saved);
+    localStorage.removeItem(key);
+    expect([...detectModifiedCategories()]).toEqual([]);
+  });
+
+  it("keeps non-storage indicators when saved preferences cannot be read", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    expect([...detectModifiedCategories({ notes: "saved" }, true)]).toEqual(["integrations", "memory"]);
+  });
+
+  it("shows the Appearance dot only while continuous scrolling is enabled", async () => {
+    await openSettings("/settings?tab=appearance");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-modified-filter]")!.click());
+    const dot = () => host.querySelector('[data-settings-v2-tab="appearance"] .sv2-modified-dot');
+    expect(dot()).toBeNull();
+    await act(async () => writeSettingsScrollMode(true));
+    expect(dot()).not.toBeNull();
+    await act(async () => writeSettingsScrollMode(false));
+    expect(dot()).toBeNull();
   });
 
   it("detects modified categories from real surface-style, text-size, and modules.off storage keys", () => {

@@ -30,6 +30,17 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it.each([
+  ["device.theme", "system"],
+  ["device.text_size", "standard"],
+  ["device.language", "system"],
+  ["device.settings_scroll_mode", "off"],
+] as const)("reports the original default for %s on a fresh browser", (key, value) => {
+  const { receive, send } = client();
+  receive(command(key));
+  expect(send.mock.lastCall?.[0].result).toEqual({ status: "ok", value, default: value });
+});
+
 it("reads, changes, and resets only the requested preference", () => {
   const { receive, send, writeTheme, writeTextSize } = client();
   receive(command("device.theme"));
