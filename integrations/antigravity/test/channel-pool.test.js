@@ -384,6 +384,34 @@ test('superseded channel_rev pool keeps running active turns and is reaped once 
   await until('superseded r1 pool reaped after idle', () => events().some((e) => e.kind === 'exit' && e.pid === r1Pid))
 })
 
+test('a managed Gemini launcher can list and start models when the companion lacks the key', async (t) => {
+  const channel = {
+    id: 'gw-models', auth_mode: 'gemini-api-key', rev: 'r1',
+    env: { GOOGLE_GEMINI_BASE_URL: 'https://gateway.example.test', GEMINI_API_KEY: 'launcher-key', PERSONA_AGY_MODEL_PROVIDER: 'gemini' },
+  }
+  const { home, node, events } = await poolFixture(t, {
+    env: { PERSONA_AGY_MODEL_PROVIDER: 'gemini' },
+    fetchImpl: async (url, options) => {
+      assert.equal(url.origin, channel.env.GOOGLE_GEMINI_BASE_URL)
+      assert.equal(options.headers['x-goog-api-key'], channel.env.GEMINI_API_KEY)
+      return Response.json({ models: [{ name: 'models/gateway-special' }] })
+    },
+  })
+  const list = { launcher: 'agy', refresh: true }
+  await assert.rejects(node.peer.call('launchers.models', list), /GEMINI_API_KEY.*launcher/)
+  const { models } = await node.peer.call('launchers.models', { ...list, channel })
+  assert.deepEqual(models.map(m => m.id), ['gateway-special-high'])
+  const started = await node.peer.call('session.start', { cwd: home, channel, model: models[0].id })
+  assert.ok(started.session.session_id)
+  const runs = events().filter(e => e.kind === 'spawn')
+  assert.ok(runs.some(e => e.argv.includes('acp')))
+  assert.ok(runs.some(e => e.argv.includes('models')))
+  for (const run of runs) {
+    assert.equal(run.key, channel.env.GEMINI_API_KEY)
+    assert.equal(run.base, channel.env.GOOGLE_GEMINI_BASE_URL)
+  }
+})
+
 test('launchers.models isolates native OAuth catalog from managed channel catalog', async (t) => {
   const gwServer = createServer((req, res) => {
     if (req.headers['x-goog-api-key'] !== 'secret-models-key') {
