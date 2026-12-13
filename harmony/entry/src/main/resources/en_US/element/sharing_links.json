@@ -50,7 +50,7 @@
     },
     {
       "name": "sharing_address_private",
-      "value": "Sharing is limited to a private network. Ask the person who set up Persona for help."
+      "value": "Sharing is off because this Hub only works on a private network."
     },
     {
       "name": "sharing_address_member",
@@ -263,6 +263,42 @@
     {
       "name": "sharing_copy_resume",
       "value": "Copy resume command"
+    },
+    {
+      "name": "sharing_address_default",
+      "value": "Using the Hub address by default"
+    },
+    {
+      "name": "sharing_address_custom",
+      "value": "Separate address in use"
+    },
+    {
+      "name": "sharing_address_hub",
+      "value": "Using the saved Hub address"
+    },
+    {
+      "name": "sharing_address_optional",
+      "value": "Use a separate address (optional)"
+    },
+    {
+      "name": "sharing_address_use_hub",
+      "value": "Use Hub address"
+    },
+    {
+      "name": "sharing_address_restore_hint",
+      "value": "You can switch back to the default address."
+    },
+    {
+      "name": "sharing_address_internet",
+      "value": "Sharing needs an address people can reach over the internet."
+    },
+    {
+      "name": "sharing_address_use_current",
+      "value": "Use this address"
+    },
+    {
+      "name": "sharing_address_other",
+      "value": "Enter another address"
     }
   ]
 }

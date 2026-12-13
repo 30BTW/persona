@@ -112,7 +112,9 @@ test('only an active public share address is eligible for automatic copying', ()
     assert.equal(share.copyableShareUrl(origin+suffix,'revoked'),'');
   }
   for (const raw of ['file://bad'+suffix,'https://person@example.test'+suffix,'https://example.test'+suffix+'?track=1',
-    'https://example.test'+suffix+'#open','https://example.test/path','https://example.test'+suffix.slice(0,-1)]) {
+    'https://example.test'+suffix+'#open','https://example.test/path','https://example.test'+suffix.slice(0,-1),
+    'https://example.test:65536'+suffix,'https://example.test:0'+suffix,'https://example.test'+suffix.replace('share','SHARE'),
+    'https://a..b.test'+suffix]) {
     assert.equal(share.copyableShareUrl(raw,'active'),'');
   }
 });
@@ -126,7 +128,7 @@ const active={share_id:'saved', public_url:sampleLink, status:'active', revision
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function host(kind='conversation'){
   const writes=[],calls=[],dialogs=[],copied=[],notices=[];
-  const context={...share,Scroller:class {},tr:key=>key,util:{generateRandomUUID:()=> 'request'},
+  const context={...share,url:{URL:{parseURL:v=>new URL(v)}},Scroller:class {},tr:key=>key,util:{generateRandomUUID:()=> 'request'},
     Wire:{object:(v,key)=>v[key]??{},text:(v,key,other)=>v[key]??other,payload:(keys,values)=>Object.fromEntries(keys.map((k,i)=>[k,values[i]]))},
     pasteboard:{createData:(type,text)=>text,getSystemPasteboard:()=>({setData:async text=>copied.push(text)})},
     Haptics:{success(){},error(){}},Colors:{danger:'danger'},toastCenter:{success:t=>notices.push(t),error:t=>notices.push(t)}};
@@ -136,7 +138,7 @@ function host(kind='conversation'){
     return new (new Function(...Object.keys(context),'return '+stripTypeScriptTypes('class Host { '+code+' }',{mode:'transform'}))(...Object.values(context)))();
   };
   const sheet=build(sheetText,'  @Local private phase:', '  @Builder guidanceCard');
-  const address=build(siteText,'  @Local private site', '  build()');
+  const address=build(siteText,'  @Local private site', '  @Builder addressText');
   const row={kind,machine:'desk',session:'room 1',manager:'m',key:()=>kind+'-first'};
   const reply=(path)=>path===share.SHARING_SITE_PATH?ready:path.includes('share-catalog')?available:{shares:[]};
   const repo={read:reply,write:async()=>({share:active,public_url:sampleLink}),async call(path,method,body,op,admit,_a,_b,_c,_d,headers){
@@ -147,7 +149,7 @@ function host(kind='conversation'){
   },async requestDirect(path,method,body,_,headers){
     writes.push({path,method,body,headers});return repo.write(path,body);
   }};
-  const model={repo:()=>repo,viewerRole:'full',scope:()=>model.profile.manager,connected:true,selected:row,
+  const model={repo:()=>repo,activeRouteUrl:()=> 'https://hub.example.test/',isUsingViaRoute:()=>false,viewerRole:'full',scope:()=>model.profile.manager,connected:true,selected:row,
     profile:{id:'test',manager:'m'},machines:[],managers:[],connectionGeneration:()=>1,owns:(gen,scope)=>gen===1&&scope===model.scope()};
   Object.assign(sheet,{sessionRow:row,model,mounted:true,getUIContext:()=>({showAlertDialog:args=>dialogs.push(args)})});
   sheet.sameDestination=sheet.captureDestination();
@@ -307,4 +309,148 @@ test('four resource sets cover the same steps and keep guidance customer-facing'
       assert.doesNotMatch(item.value,/enroll|verified owner|primary hub|trusted administrator/i);
     }
   }
+});
+
+const hubSite={...ready,source:'default',origin:'https://hub.example.test',default_origin:'https://hub.example.test'};
+const personalSite={...ready,default_origin:hubSite.origin};
+const needsPublic={...missing,private_network:true};
+
+test('default and custom sites show the current choice, including a viewer that is not ready',async()=>{
+  const site=share.parseSharingSite(hubSite);
+  assert.equal(site.defaultOrigin,hubSite.origin);
+  assert.equal(site.privateNetwork,false);
+  assert.equal(share.sharingAddressLabel(site),'sharing_address_default');
+  assert.equal(share.sharingAddressLabel(share.parseSharingSite(personalSite)),'sharing_address_custom');
+  assert.equal(share.parseSharingSite(needsPublic).privateNetwork,true);
+  assert.equal(share.parseSharingSite(ready).defaultOrigin,'');
+  assert.equal(share.parseSharingSite({...ready,origin:'https://hub.example.test/wrong'}),undefined);
+  assert.equal(share.parseSharingSite({...ready,default_origin:'https://example.test/?private'}).defaultOrigin,'');
+  for(const kind of ['agent','assistant']){
+    assert.deepEqual(codes(await call([{shares:[]},available,{...hubSite,ready:false}],kind)),['viewer']);
+    assert.deepEqual(codes(await call([{shares:[]},available,hubSite],kind)),[]);
+  }
+  assert.match(siteText,/sharing_need_viewer/);
+});
+
+for(const kind of ['conversation','session']){
+  test(kind+' can immediately create, copy and manage same-origin links with either protocol',async()=>{
+    for(const protocol of ['https','http']){
+      const {sheet,repo,copied,reply,writes}=host(kind);
+      const origin=protocol+'://hub.example.test',link=origin+'/share/'+'x'.repeat(64);
+      const site={...hubSite,origin,default_origin:origin,http:protocol==='http'};
+      repo.read=path=>path===share.SHARING_SITE_PATH?site:reply(path);
+      repo.write=async()=>({share:{...active,public_url:link},public_url:link});
+      await sheet.loadInitial();
+      assert.equal(sheet.phase,'form');assert.equal(sheet.canCreateNow(),true);
+      await sheet.createShareLink();await tick();
+      assert.equal(writes.length,1);assert.equal(writes[0].method,'POST');
+      assert.equal(!!writes[0].body.acknowledgement?.insecure_transport,site.http);
+      assert.deepEqual(copied,[link]);
+      repo.read=path=>path.includes('shares?')?{shares:[{...active,public_url:link}]}:path===share.SHARING_SITE_PATH?site:reply(path);
+      await sheet.loadInitial();assert.equal(sheet.phase,'list');assert.equal(sheet.activeLinks()[0].public_url,link);
+    }
+  });
+}
+
+test('optional address, separate address and one deliberate reset use distinct writes',async()=>{
+  const {repo,address,writes}=host();
+  address.initial=share.parseSharingSite(hubSite);await address.open();
+  assert.equal(address.address,'');assert.equal(address.canRestore(),false);
+  await address.save();await address.restore();assert.deepEqual(writes,[]);
+  address.address=personalSite.origin;repo.write=async()=>personalSite;await address.save();
+  assert.equal(address.canRestore(),true);assert.equal(address.site.origin,personalSite.origin);
+  address.address='  ';await address.save();assert.equal(writes.length,1);
+  repo.write=async()=>hubSite;await Promise.all([address.restore(),address.restore()]);
+  assert.equal(address.site.source,'default');assert.equal(address.address,'');
+  assert.deepEqual(writes.map(v=>v.body),[{origin:personalSite.origin},{origin:''}]);
+  assert.ok(writes.every(v=>v.path==='/api/v1/sharing/site'&&v.method==='PUT'&&v.headers['X-Persona-Manager']===''));
+  for(const item of [ready,{...personalSite,source:'config'},{...personalSite,can_edit:false},{...personalSite,reason:'needs_admin'}]){
+    address.initial=share.parseSharingSite(item);await address.open();
+    assert.equal(address.canRestore(),false);await address.restore();
+  }
+  assert.equal(writes.length,2);
+});
+
+test('private network offers the current public address only for an eligible direct connection',async()=>{
+  const {repo,address,writes,model}=host();
+  address.initial=share.parseSharingSite(needsPublic);await address.open();
+  const localRanges=[[0,0],[10,1],[127,0],[100,64],[100,127],[169,254],[172,16],[172,31],[192,168],[224,0]];
+  const locals=localRanges.flatMap(prefix=>{
+    const ip=[...prefix,0,1].join('.');
+    return ['http://'+ip,'https://'+ip+':443/','http://[::ffff:'+ip+']'];
+  });
+  for(const input of [...locals,'http://127.1','http://2130706433','http://0x7f000001','http://0'+[10,0,0,1].join('.'),
+   'https://localhost',
+   'https://host.home.arpa','https://device.lan','https://host.local.','https://office.internal','https://host.localdomain',
+   'https://host.invalid','https://single','https://one..example','https://demo.localhost','http://[::1]','https://[fd12::1]',
+   'http://[fe98::1]','http://[::ffff:7f00:1]','http://[::]','http://[ff02::2]',
+   'http://[fe80::1%25en0]','https://demo.example.test:0','https://user@demo.example.test','https://demo.example.test?a=b',
+   'https://demo.example.test#other','ftp://demo.example.test','https://bad\\address.example.test','https://%31%32%37.0.0.1']){
+    model.activeRouteUrl=()=>input;
+    assert.equal(address.suggestion(),'',input);
+    await address.useCurrent();
+  }
+  for(const [input,expected] of [['https://Proxy.Example.test:443/app/','https://proxy.example.test'],
+    ['http://hub.example.test:8180/','http://hub.example.test:8180'],['https://8.8.8.8/','https://8.8.8.8'],
+    ['https://[2606:4700::1111]/','https://[2606:4700::1111]']]){
+    model.activeRouteUrl=()=>input;assert.equal(address.suggestion(),expected);
+  }
+  model.activeRouteUrl=()=>hubSite.origin;
+  model.isUsingViaRoute=()=>true;assert.equal(address.suggestion(),'');await address.useCurrent();
+  model.isUsingViaRoute=()=>false;assert.equal(writes.length,0);
+  repo.write=async()=>({...personalSite,origin:hubSite.origin});
+  await Promise.all([address.useCurrent(),address.useCurrent()]);
+  assert.equal(writes.length,1);assert.equal(writes[0].body.origin,hubSite.origin);assert.equal(address.suggestion(),'');
+});
+
+test('locked private sites, active addresses and unavailable viewers cannot trigger the public address shortcut',async()=>{
+  const {address,writes}=host();
+  for(const item of [missing,hubSite,{...needsPublic,reason:'private_network'},{...needsPublic,can_edit:false},
+    {...needsPublic,reason:'needs_admin'},{...hubSite,private_network:true,ready:false}]){
+    address.initial=share.parseSharingSite(item);await address.open();
+    assert.equal(address.suggestion(),'');await address.useCurrent();
+    if(!address.site.canEdit){address.address='other.example.test';await address.save();}
+  }
+  assert.equal(writes.length,0);
+  assert.equal(share.shareSiteError('site_private_address'),'sharing_address_public');
+  assert.equal(share.shareSiteError('site_same_as_app'),'sharing_address_same');
+});
+
+test('manual entry and recovery do not replay an address after rejection or a switch of owner',async()=>{
+  const {address,writes,model,repo,notices}=host();
+  address.initial=share.parseSharingSite(needsPublic);await address.open();
+  assert.equal(address.showManual,false);address.showManual=true;address.address='other.example.test';
+  repo.write=async()=>{throw failure('site_private_address',400)};
+  await address.save();assert.equal(address.error,'sharing_address_public');assert.equal(address.address,'other.example.test');
+  model.profile.manager='new';await address.save();await address.useCurrent();assert.equal(writes.length,1);
+  await address.open();assert.equal(address.showManual,false);
+  const pending=Promise.withResolvers();repo.write=()=>pending.promise;
+  const req=address.useCurrent();await address.restore();await address.useCurrent();
+  address.aboutToDisappear();pending.resolve(ready);await req;
+  assert.equal(writes.length,2);assert.deepEqual(notices,[]);
+});
+
+test('all four resource sets explain default, private, alternate and disabled states',()=>{
+  for(const locale of ['base','en_US','zh_CN','ja_JP']){
+    const rows=JSON.parse(src('resources/'+locale+'/element/sharing_links.json')).string;
+    for(const name of ['default','custom','optional','use_hub','use_current','other','private','internet','public','hint','current','same']){
+      const value=rows.find(r=>r.name==='sharing_address_'+name)?.value;
+      assert.ok(value?.trim(),locale+' '+name);
+      assert.doesNotMatch(value,/public_origin|private_network|default_origin|reverse proxy|site_private_address/i);
+    }
+  }
+});
+
+test('active address and source observe the returned site across both changes without leaving Settings',async()=>{
+  const {address,repo}=host();address.initial=share.parseSharingSite(hubSite);
+  await address.open();
+  const displayed=()=>[share.sharingAddressLabel(address.site),address.site.origin];
+  assert.deepEqual(displayed(),['sharing_address_default',hubSite.origin]);
+  address.address='share.example.test';repo.write=async()=>personalSite;await address.save();
+  assert.deepEqual(displayed(),['sharing_address_custom',personalSite.origin]);
+  repo.write=async()=>hubSite;await address.restore();
+  assert.deepEqual(displayed(),['sharing_address_default',hubSite.origin]);
+  // A value passed into a local ArkUI builder can outlive the site it was read from.
+  assert.match(siteText,/Text\(tr\(sharingAddressLabel\(this\.site\)\)\)[\s\S]*?\.id\('sharing\.address\.source'\)/);
+  assert.match(siteText,/Text\(this\.site\.origin\)[\s\S]*?\.id\('sharing\.address\.active'\)/);
 });

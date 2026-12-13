@@ -50,7 +50,7 @@
     },
     {
       "name": "sharing_address_private",
-      "value": "プライベートネットワークに制限されています。Persona を設定した方にご相談ください。"
+      "value": "この Hub はプライベートネットワーク専用のため、リンクでの共有はオフです。"
     },
     {
       "name": "sharing_address_member",
@@ -263,6 +263,42 @@
     {
       "name": "sharing_copy_resume",
       "value": "再開コマンドをコピー"
+    },
+    {
+      "name": "sharing_address_default",
+      "value": "Hub のアドレスを既定で使用中"
+    },
+    {
+      "name": "sharing_address_custom",
+      "value": "共有専用のアドレスを使用中"
+    },
+    {
+      "name": "sharing_address_hub",
+      "value": "保存した Hub のアドレスを使用中"
+    },
+    {
+      "name": "sharing_address_optional",
+      "value": "共有専用のアドレス（任意）"
+    },
+    {
+      "name": "sharing_address_use_hub",
+      "value": "Hub のアドレスに戻す"
+    },
+    {
+      "name": "sharing_address_restore_hint",
+      "value": "次の既定のアドレスに戻せます。"
+    },
+    {
+      "name": "sharing_address_internet",
+      "value": "共有にはインターネットから開けるアドレスが必要です。"
+    },
+    {
+      "name": "sharing_address_use_current",
+      "value": "このアドレスを使う"
+    },
+    {
+      "name": "sharing_address_other",
+      "value": "別のアドレスを入力"
     }
   ]
 }

@@ -1372,6 +1372,8 @@ export const SHARING_SITE_PATH: string = '/api/v1/sharing/site';
 
 export interface SharingSite {
   readonly origin: string;
+  readonly defaultOrigin: string;
+  readonly privateNetwork: boolean;
   readonly ready: boolean;
   readonly canEdit: boolean;
   readonly http: boolean;
@@ -1397,14 +1399,51 @@ export function sharingSiteHeaders(): Record<string, string> {
   return headers;
 }
 
+// A sharing site is an origin, not a page URL. Keep this separate from the
+// public /share/... link check, which also works for a same-origin link.
+function validSharingOrigin(origin: string): boolean {
+  const match = /^https?:\/\/([a-z0-9.-]+|\[[a-f0-9:.]+\])(?::(\d{1,5}))?$/i.exec(origin);
+  return !!match && isSafeShareLink(origin) && !match[1].includes('..') &&
+    (!match[2] || (Number(match[2]) > 0 && Number(match[2]) <= 65535));
+}
+
+// Check the typed and normalized hostname before suggesting a connection.
+// The Hub decides whether it can serve the address.
+export function isPublicSharingHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (host.includes(':')) {
+    // Only offer global unicast IPv6. This excludes mapped IPv4 and scoped addresses.
+    return /^[23][0-9a-f]{3}:[0-9a-f:]+$/.test(host);
+  }
+  if (!host.includes('.') || host.length > 253 || host.split('.').some((part: string) =>
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) return false;
+  if (/^[0-9.]+$/.test(host)) {
+    const parts = host.split('.');
+    if (parts.length !== 4 || parts.some((part: string) => Number(part) > 255 || String(Number(part)) !== part)) return false;
+    const a = Number(parts[0]), b = Number(parts[1]);
+    return a > 0 && a < 224 && a !== 10 && a !== 127 && !(a === 100 && b >= 64 && b <= 127) &&
+      !(a === 169 && b === 254) && !(a === 172 && b >= 16 && b <= 31) && !(a === 192 && b === 168);
+  }
+  return !/\.(?:localhost|local|home\.arpa|internal|lan|localdomain|invalid|[0-9]+|0x[a-f0-9]+)$/.test(host);
+}
+
+export function sharingAddressLabel(site: SharingSite): string {
+  if (site.source === 'default') return 'sharing_address_default';
+  return site.origin === site.defaultOrigin ? 'sharing_address_hub' : 'sharing_address_custom';
+}
+
 export function parseSharingSite(raw: Record<string, Object>): SharingSite | undefined {
   const origin = readText(raw, 'origin');
   const ready = readBool(raw, 'ready');
   if (typeof raw['ready'] !== 'boolean' || typeof raw['origin'] !== 'string' ||
-    typeof raw['can_edit'] !== 'boolean' || (ready && !isSafeShareLink(origin))) return undefined;
+    typeof raw['can_edit'] !== 'boolean' || (ready && !origin) || (!!origin && !validSharingOrigin(origin))) return undefined;
+  const fallback = readText(raw, 'default_origin');
+  const defaultOrigin = validSharingOrigin(fallback) ? fallback : '';
+  const privateNetwork = readBool(raw, 'private_network');
   const source = readText(raw, 'source');
   const reason = readText(raw, 'reason');
-  return { origin, source, ready, reason, canEdit: readBool(raw, 'can_edit') && source !== 'config' && !reason,
+  return { origin, defaultOrigin, privateNetwork, source, ready, reason,
+    canEdit: readBool(raw, 'can_edit') && source !== 'config' && !reason,
     http: readBool(raw, 'http') || /^http:\/\//i.test(origin) };
 }
 
@@ -1424,8 +1463,8 @@ export function shareSiteError(code: string): string {
 
 export function copyableShareUrl(raw: string | undefined, status: string): string {
   const value = (raw || '').trim();
-  return status === 'active' && isSafeShareLink(value) &&
-    /^https?:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d{1,5})?\/share\/[A-Za-z0-9_-]{64}$/i.test(value) ? value : '';
+  const match = /^(.+)\/share\/[A-Za-z0-9_-]{64}$/.exec(value);
+  return status === 'active' && match && validSharingOrigin(match[1]) ? value : '';
 }
 
 export function shareExpiry(createdAt: string, days: number, now: number = Date.now()): string {

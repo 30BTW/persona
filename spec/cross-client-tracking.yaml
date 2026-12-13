@@ -1928,7 +1928,7 @@ items:
         note: "`AgentShareSheet` still follows the earlier flow (#26554)."
       harmony:
         status: experiment
-        note: "One sheet checks links, catalog and sharing address on open. Settings and the sheet offer address setup. Persona has a header shortcut when space permits and Agent defaults to More per #30772. Public address guidance remains in #26769."
+        note: "One sheet checks links, catalog and sharing address on open. Settings and the sheet offer address setup. Persona has a header shortcut when space permits and Agent defaults to More per #30772. See #26769 for default and private sharing addresses."
     exit_bar: Every client opens one Share sheet from the conversation header that lists missing prerequisites with their fixes, sets the sharing address, shows links with Stop sharing, and previews Markdown losslessly.
     evidence:
       issues: [26515, 26554, 26555, 26838]
@@ -1970,8 +1970,8 @@ items:
         status: gap
         note: "`AgentShareModel` and `AgentShareSheet` need `default_origin`, `private_network`, optional separate address, and `site_private_address` handling (#26768)."
       harmony:
-        status: gap
-        note: "`AgentSharing.ts` and `AgentSharingSheet.ets` need `default_origin`, `private_network`, optional separate address, and `site_private_address` handling (#26769)."
+        status: experiment
+        note: "Same-origin links work for both chat types. Share and Settings show the public address, distinguish private networks from an unavailable viewer, and offer an eligible current address or a return to the Hub default (#26769)."
     exit_bar: Every client accepts same-origin share links, shares out of the box when the hub has a public address, treats a separate sharing address as optional, and explains private-network hubs with a one-click fix where available.
     evidence:
       issues: [26752, 26768, 26769, 26838]
@@ -1986,6 +1986,9 @@ items:
         - apple/Persona/Views/Settings/SharingSiteSettingsView.swift
         - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareModel.kt
         - harmony/entry/src/main/ets/core/AgentSharing.ts
+        - harmony/entry/src/main/ets/components/AgentSharingSheet.ets
+        - harmony/entry/src/main/ets/components/SharingAddress.ets
+        - harmony/tests/share-opening.test.mjs
   - id: question-option-previews
     title: Question option previews from Claude Code's AskUserQuestion
     priority: P2

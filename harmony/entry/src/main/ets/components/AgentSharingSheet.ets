@@ -1254,11 +1254,13 @@ export struct AgentSharingSheet {
         .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab)).fontColor(Colors.ink).fontWeight(FontWeight.Medium)
       ForEach(this.missing, (step: ShareRequirement, index: number) => {
         Column({ space: Tokens.spaceS }) {
-          Text(String(index + 1) + '. ' + tr('sharing_need_' + step.code))
+          Text(String(index + 1) + '. ' + tr(step.code === 'site' && this.site?.privateNetwork ?
+            (this.site.reason === 'private_network' ? 'sharing_address_private' : 'sharing_address_internet') :
+            'sharing_need_' + step.code))
             .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab)).fontColor(Colors.ink)
             .id('agent_share.need.' + step.code)
-          if (step.code === 'site' && this.site) {
+          if (step.code === 'site' && this.site && !(this.site.privateNetwork && this.site.reason === 'private_network')) {
             SharingAddress({ model: this.model, initial: this.site, disabled: this.busy,
               onSaving: (value: boolean) => { this.siteSaving = value; },
               onSaved: () => { void this.loadInitial(); } })

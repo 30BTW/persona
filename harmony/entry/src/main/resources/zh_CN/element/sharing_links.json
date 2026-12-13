@@ -50,7 +50,7 @@
     },
     {
       "name": "sharing_address_private",
-      "value": "当前仅允许内网访问。请联系设置 Persona 的人。"
+      "value": "这个 Hub 只能在内网访问，分享链接已停用。"
     },
     {
       "name": "sharing_address_member",
@@ -263,6 +263,42 @@
     {
       "name": "sharing_copy_resume",
       "value": "复制恢复命令"
+    },
+    {
+      "name": "sharing_address_default",
+      "value": "默认使用 Hub 地址"
+    },
+    {
+      "name": "sharing_address_custom",
+      "value": "正在使用单独的分享地址"
+    },
+    {
+      "name": "sharing_address_hub",
+      "value": "正在使用已保存的 Hub 地址"
+    },
+    {
+      "name": "sharing_address_optional",
+      "value": "单独设置分享地址（可选）"
+    },
+    {
+      "name": "sharing_address_use_hub",
+      "value": "恢复使用 Hub 地址"
+    },
+    {
+      "name": "sharing_address_restore_hint",
+      "value": "可恢复使用下方的默认地址。"
+    },
+    {
+      "name": "sharing_address_internet",
+      "value": "分享需要一个能从互联网访问的地址。"
+    },
+    {
+      "name": "sharing_address_use_current",
+      "value": "使用此地址"
+    },
+    {
+      "name": "sharing_address_other",
+      "value": "输入其他地址"
     }
   ]
 }
