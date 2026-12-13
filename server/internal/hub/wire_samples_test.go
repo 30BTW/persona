@@ -773,6 +773,6 @@ func wireFeed(t *testing.T, add func(file, name, description, decoder string, in
 		map[string]any{"/items/0/kind": "answered", "/items/0/body/answer": "放到独立仓库（推荐） 先只迁一个；example-plugin",
 			"/items/0/body/items/0/answer": "放到独立仓库（推荐）\n先只迁一个", "/items/0/body/items/1/question": "示例插件叫什么？",
 			"/items/1/body/answer": "批准了", "/items/1/body/items": nil},
-		"server/internal/assistant/answered.go: answeredBody, answeredItems", "apple/Shared/Tasks.swift: FeedItem.answeredItems",
+		"server/internal/assistantwire/feed.go: FeedAnsweredBody", "server/internal/assistant/cardanswer/answered.go: FeedBody, answeredItems", "apple/Shared/Tasks.swift: FeedItem.answeredItems",
 		"docs/protocol/protocol.md: 任务和对话动态")
 }

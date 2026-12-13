@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,28 +40,6 @@ func TestLangFollowsHello(t *testing.T) {
 	f.mu.Unlock()
 	if got := s.lang(ctx); got != i18n.ZhHans {
 		t.Fatalf("fr: %q", got)
-	}
-}
-
-// A card's record reads in the language it is given; none is Chinese.
-func TestAnsweredInLanguage(t *testing.T) {
-	yes, no := true, false
-	plan := proto.Interaction{Kind: proto.IxPlan, Plan: "Step one"}
-	if got := answeredItems(i18n.En, plan, proto.Resolution{Approve: &yes, Mode: "acceptEdits", Always: true}); len(got) != 1 ||
-		got[0].Question != "Approve this plan?\n\nStep one" || got[0].Answer != "Approved · Accept edits automatically · Don’t ask again for these" {
-		t.Fatalf("en plan = %+v", got)
-	}
-	perm := proto.Interaction{Kind: proto.IxPermission, ToolName: "mcp__persona__mail_send",
-		Fields: []proto.Field{{Key: "pw", Label: "Password", Secret: true}}}
-	if got := answeredItems(i18n.Ja, perm, proto.Resolution{Allow: &yes, Values: map[string]string{"pw": "hunter2"}}); len(got) != 1 ||
-		got[0].Question != "Persona · mail sendを使用" || got[0].Answer != "承認しました\nPassword：（入力済み、保存しません）" {
-		t.Fatalf("ja permission = %+v", got)
-	}
-	if got := cardanswer.Answer(i18n.En, perm, proto.Resolution{Allow: &no, Message: "later"}); got != "Denied: later" {
-		t.Fatalf("en denied = %q", got)
-	}
-	if got := cardanswer.Answer("", perm, proto.Resolution{Dismiss: true}); got != "忽略了" {
-		t.Fatalf("default dismissed = %q", got)
 	}
 }
 

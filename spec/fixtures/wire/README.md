@@ -17,7 +17,7 @@
 | [interactions.json](interactions.json) | GET `/api/v1/interactions`；WS `interaction`、`interaction_resolved` | `proto.Interaction` 使用实际列表或信封结构；屏幕经 `ParseDialog`、`SecretPrompt` 处理 |
 | [fleet.json](fleet.json) | GET `/api/v1/fleet`；WS `fleet` | 调用 `buildFleet`，再使用实际快照或信封结构 |
 | [inbox.json](inbox.json) | GET `/api/v1/inbox` | `InboxItem.listed` 清理列表中的内部字段，再经 `writeJSON` |
-| [feed.json](feed.json) | GET `/api/v1/assistant/conversations/{id}/feed` | `answeredBody` 由 `answeredItems` 等生成，再经 `writeJSON` |
+| [feed.json](feed.json) | GET `/api/v1/assistant/conversations/{id}/feed` | `assistantwire.FeedAnsweredBody` 由 `cardanswer.FeedBody` 生成，再经 `writeJSON` |
 | [queue.json](queue.json) | POST `/api/v1/sessions/{mid}/{sid}/queue` 的应答（Persona 对话取回、删除、移动排队消息） | `proto.QueueEdit` 按 node 的编码生成，再经 `writeJSON` 写出；hub 对此应答原样转发 |
 | [errors.json](errors.json) | 未鉴权请求的 401；发送及屏幕操作拒绝的 409；a message with too many pictures, 413 `images_over_limit` | 调用 `Hub.auth`、`callErr`、`apierr.ImagesOverLimit`，同时断言 HTTP 状态 |
 | [compatibility.json](compatibility.json) | 上述类型的旧格式、未知字段及异常类型 | 用 Go 编码器构造兼容性输入，交当前 iOS 解码；异常输入不代表 hub 正常输出 |
@@ -61,7 +61,7 @@ The export replaces two values after the production builders return: `hello.clie
 | Fleet 保留驼峰键名，时间使用 Unix 秒数字。 | `server/internal/hub/liveactivity.go`：`FleetState`、`buildFleet`；`apple/Shared/FleetState.swift` | `fleet_snapshot`、`fleet_event` |
 | 收件箱列表统一承载飞书和邮件，移除 context 等内部字段并保留草拟回复。 | `server/internal/assistant/inbox.go`：`InboxItem.listed`；`apple/Shared/InboxModels.swift`：`InboxItem` | `inbox_list` |
 | One made-up item carries every block an Inbox item has, as the list shows it: the item's bookkeeping and each block's internal fields are left out, and `TestListedKeys` pins which keys those are. A move of the item type keeps this case byte for byte (`docs/plans/plan-inbox-vertical-slice.md`, S8). | `server/internal/assistant/inbox.go`：`InboxItem.listed`；`server/internal/assistant/inbox_listed_keys_test.go`：`TestListedKeys` | `inbox_every_block` |
-| 回答记录保留一行摘要，`items` 成对保存完整问答并保留换行；旧记录没有 `items`。 | `server/internal/assistant/answered.go`：`answeredBody`、`answeredItems`；`apple/Shared/Tasks.swift`：`FeedItem` | `feed_answered_items` |
+| 回答记录保留一行摘要，`items` 成对保存完整问答并保留换行；旧记录没有 `items`。 | `server/internal/assistantwire/feed.go`：`FeedAnsweredBody`；`server/internal/assistant/cardanswer/answered.go`：`FeedBody`、`answeredItems`；`apple/Shared/Tasks.swift`：`FeedItem` | `feed_answered_items` |
 | 401 保留字符串 error，409 的 code、delivered、draft、clearable 与 error 平铺。 | `Hub.auth`、`callErr`；`apple/Shared/APIClient.swift`：`APIError.fields(in:)`；`docs/protocol/protocol.md`「Sending messages」 | `unauthorized`、`conflict_input_draft`、`conflict_dialog_open`、`conflict_prompt_changed` |
 | 未知事件忽略，未知键忽略，旧 hello 缺 features 时返回空数组。 | `apple/Shared/LiveConnection.swift`：`ServerEvent.decode`、`Envelope` | `unknown_event_ignored`、`hello_unknown_field`、`hello_missing_features` |
 | 旧 items 事件中的 null 转为空数组，缺失的连续性字段保留为空。 | `ServerEvent.decode` | `items_legacy_null` |

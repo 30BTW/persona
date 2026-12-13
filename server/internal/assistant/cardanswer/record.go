@@ -11,8 +11,8 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// What a card's answer says in the conversation's record of it (feed kind "answered"; the root's answered.go keeps
-// the record, its items and their limits): the summary line, and each kind of card's question and answer in full.
+// What a card's answer says in the conversation's record of it (feed kind "answered"; answered.go keeps the record,
+// its items and their limits): the summary line, and each kind of card's question and answer in full.
 
 // LineMax is the most a record's summary line (its question or answer) keeps, in characters.
 const LineMax = 120

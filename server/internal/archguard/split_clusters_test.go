@@ -511,6 +511,12 @@ var movedClusters = []struct {
 	// that left under their names; the rest were methods, which the check does not read.
 	{"assistant", "assistant/nodeadapters", nil, []string{"nodeRepoInventory", "nodeRepoRegistration", "nodeRepoInventoryTTL",
 		"nodeRepoInventoryTimeout"}},
+	// The answered record's rules (#7891): a card's items and their limits, and the whole body (cardanswer.FeedBody).
+	// The root keeps answered.go (taskAnswered appends the body), so the row has no file prefix; its answeredBody and
+	// answeredItem are aliases of assistantwire's FeedAnsweredBody and FeedAnsweredItem, so the row lists only the names
+	// that left without one.
+	{"assistant", "assistant/cardanswer", nil, []string{"answeredItems", "questionAnswers", "countAnswered", "fitAnswered",
+		"answeredTextMax", "answeredTotalMax", "answeredItemsMax"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
