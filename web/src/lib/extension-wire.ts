@@ -2695,6 +2695,8 @@ export interface View {
   sections: Section[];
   /** The extension's own, sent back with the next render or action; at most 16 KB. */
   state?: string;
+  /** Sensitive content: clients must not persist this view or its page state in a local cache. */
+  no_cache?: boolean;
   /** Draw again after this many seconds while on screen (30 at least; 0 never). */
   refresh_after?: number;
   search?: Search;

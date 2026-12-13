@@ -127,6 +127,18 @@ func canonicalOf(t *testing.T, raw []byte) string {
 	return string(out)
 }
 
+func TestFitNativePreservesNoCache(t *testing.T) {
+	page, _ := Slot("nav_page")
+	raw := []byte(`{"no_cache":true,"state":"revealed","sections":[{"key":"main","items":[{"key":"detail","type":"row","title":"Detail","value":"private"}]}]}`)
+	got, err := FitNative(raw, page, 7, i18n.En)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canonicalOf(t, got) != canonicalOf(t, raw) {
+		t.Fatalf("protected stream view changed: %s", got)
+	}
+}
+
 func TestFitNativeForUnsupportedFeatures(t *testing.T) {
 	page, _ := Slot("nav_page")
 	sceneRaw := []byte(`{"sections":[{"key":"s","items":[{"key":"k","type":"scene","alt":"Living room","shapes":[{"kind":"box","center":[0,0],"size":[4,3],"bottom":0,"top":2}]}]}]}`)

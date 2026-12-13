@@ -3008,6 +3008,8 @@ type View struct {
 	Sections []Section `json:"sections"`
 	// The extension's own, sent back with the next render or action; at most 16 KB.
 	State string `json:"state,omitempty"`
+	// Sensitive content: clients must not persist this view or its page state in a local cache.
+	NoCache bool `json:"no_cache,omitempty"`
 	// Draw again after this many seconds while on screen (30 at least; 0 never).
 	RefreshAfter int     `json:"refresh_after,omitempty"`
 	Search       *Search `json:"search,omitempty"`

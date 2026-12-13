@@ -15,7 +15,7 @@ import { colorOf } from "./extension-ui-colors";
 import { imageLoadable, isImagePath } from "./extension-ui-v6";
 import { readV6 } from "./extension-ui-v6-read";
 import { isHttps, isObject, readAction, readPush } from "./extension-ui-read";
-import type { ConversationIntent, UIParams } from "./extension-wire";
+import type { ConversationIntent, UIParams, View } from "./extension-wire";
 import { decodeSettingsPrefill } from "./settings-prefill";
 import { currentLanguage, t } from "../i18n";
 import type { Comment, Hunk, Thread, TreeEntry } from "./code-view";
@@ -445,7 +445,7 @@ export function withoutLeadingStatus(view: UIView): UIView {
   return view.sections[0]?.key === "status" ? { ...view, sections: view.sections.slice(1) } : view;
 }
 
-export interface UIView {
+export interface UIView extends Pick<View, "no_cache"> {
   title?: string;
   sections: UISection[];
   /** The extension's own, sent back as it is. */
@@ -875,6 +875,7 @@ export function readView(raw: unknown, opts: { html?: boolean } = {}): UIView {
   const view: UIView = { sections };
   if (typeof raw.title === "string") view.title = raw.title;
   if (typeof raw.state === "string") view.state = raw.state;
+  if (typeof raw.no_cache === "boolean") view.no_cache = raw.no_cache;
   if (typeof raw.refresh_after === "number") view.refresh_after = raw.refresh_after;
   if (isObject(raw.model)) view.model = raw.model;
   if (raw.display_mode === "inline" || raw.display_mode === "side_panel" || raw.display_mode === "fullscreen") {

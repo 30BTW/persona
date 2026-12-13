@@ -39,7 +39,7 @@ import { PageBoundary } from "../PageBoundary";
 import { sendDraft } from "../../lib/drafts";
 import { feedCacheScope } from "../../lib/feed-cache";
 import { defaultKnown, defaultManager, messageManager, otherManager, useKnownDefault, useLinkManager } from "../../lib/manager-choice";
-import { clearKeptState, keepState, keepView, NATIVE_UI_VERSION, readKeptState, readKeptView, secretFieldValues } from "../../lib/extension-view-cache";
+import { clearKeptState, keepView, NATIVE_UI_VERSION, readKeptState, readKeptView } from "../../lib/extension-view-cache";
 import type { UIRowControl } from "../../lib/extension-ui-v6";
 import { ExtensionSetupNotice } from "./ExtensionSetupNotice";
 import { useExtensionConversation } from "./use-extension-conversation";
@@ -256,7 +256,7 @@ function ExtensionView({ remember, target, partition, ...props }: ExtensionUIPro
   const httpOnly = !!(props.embedded || props.compact || otherManager(props.manager) || managerPage || legacyNegotiation || (known && !supported));
   const language = currentLanguage();
   const rememberState = Boolean(remember && !props.compact && !props.embedded && !props.state);
-  const scope = useMemo(() => remember ? feedCacheScope() : null, [remember]);
+  const scope = useMemo(feedCacheScope, []);
   const [discardedRemembered, setDiscardedRemembered] = useState(false);
   const readRemembered = useCallback(
     (mgr: string) => (rememberState && !discardedRemembered ? readKeptState({ extension: props.extension, ui: props.ui, manager: mgr }, scope) ?? undefined : undefined),
@@ -264,11 +264,11 @@ function ExtensionView({ remember, target, partition, ...props }: ExtensionUIPro
   );
   const rememberedState = useMemo(() => (target ? readRemembered(target) : undefined), [target, readRemembered]);
   const initialState = props.state || rememberedState || "";
-  const page = useMemo(() => remember ? { extension: props.extension, ui: props.ui, state: initialState, language } : null,
-    [remember, props.extension, props.ui, initialState, language]);
-  const kept = useMemo(() => page && target
+  const page = useMemo(() => ({ extension: props.extension, ui: props.ui, state: initialState, language }),
+    [props.extension, props.ui, initialState, language]);
+  const kept = useMemo(() => remember && target
     ? readKeptView(page, httpOnly ? [UI_VERSION] : [NATIVE_UI_VERSION, UI_VERSION], target, scope)
-    : null, [page, httpOnly, target, scope]);
+    : null, [remember, page, httpOnly, target, scope]);
   // Pages whose last render used HTTP (cached with UI_VERSION) or that already fell back to HTTP in this session start
   // their HTTP render immediately instead of waiting for WebSocket hello, GET /managers, and a failing stream probe.
   const fallbackKey = JSON.stringify([partition, group, props.extension, props.ui]);
@@ -283,20 +283,9 @@ function ExtensionView({ remember, target, partition, ...props }: ExtensionUIPro
     return () => clearTimeout(timer);
   }, [waitingHello, legacyNegotiation]);
   const placeholder = kept ? <KeptView view={kept.view} native={kept.key.version === NATIVE_UI_VERSION} compact={props.compact} bare={props.bare} title={props.title} onWide={props.onWide} onTitle={props.onTitle} /> : undefined;
-  const onView = useCallback((view: UIView, version: number, manager?: string) => {
-    if (!page || !manager) return;
-    if (rememberState) {
-      if (view.state) {
-        if (!keepState({ extension: props.extension, ui: props.ui, manager }, view.state, scope, secretFieldValues(view))) return;
-        keepView({ ...page, state: view.state, version, manager }, view, scope);
-      } else {
-        clearKeptState({ extension: props.extension, ui: props.ui, manager }, scope);
-        keepView({ ...page, state: "", version, manager }, view, scope);
-      }
-      return;
-    }
-    keepView({ ...page, version, manager }, view, scope);
-  }, [page, scope, rememberState, props.extension, props.ui]);
+  const onView = useCallback((view: UIView, version: number, manager?: string, ui = page.ui) => {
+    if (remember || view.no_cache) keepView({ ...page, ui, version, manager }, view, scope, rememberState);
+  }, [page, scope, remember, rememberState]);
   const onRememberedStateFailed = useCallback((manager?: string) => {
     if (!rememberState) return;
     const mgr = manager ?? target;
@@ -307,7 +296,7 @@ function ExtensionView({ remember, target, partition, ...props }: ExtensionUIPro
     wireFallbackReset();
     httpFallbacks.add(fallbackKey);
   }, [fallbackKey]);
-  const keeps = page ? { placeholder, onView, ...(rememberState ? { rememberedState, onRememberedStateFailed } : {}) } : {};
+  const keeps = { placeholder, onView, ...(rememberState ? { rememberedState, onRememberedStateFailed } : {}) };
   // Bound initial negotiation when HTTP works but WebSocket upgrades do not. Once HTTP
   // mounts, retain it even if a late hello arrives: never allocate a second source page.
   if (waitingHello && !legacyNegotiation) return placeholder ?? <Loading />;
@@ -451,8 +440,8 @@ export function LegacyExtensionUI({
   onDepth?: (depth: number) => void;
   /** Drawn instead of the loading state until the first view is (the page's last view, ExtensionUI's `remember`). */
   placeholder?: ReactNode;
-  /** The first page drew a view with UI `version`. An unscoped HTTP draw has no manager to cache it under. */
-  onView?: (view: UIView, version: number, manager?: string) => void;
+  /** The root page drew a view, or a protected page needs its own cache entry removed. */
+  onView?: (view: UIView, version: number, manager?: string, ui?: string) => void;
   /** The first page's title as its view (or the kept one) says it, each time it is drawn: the page around it titles its
    *  header with it (a Dashboards page, whose place is not listed unless pinned, #15017). */
   onTitle?: (title: string | undefined) => void;
@@ -601,9 +590,11 @@ export function LegacyExtensionUI({
     const curTop = current[lastIdx];
     if (!curTop || !isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return;
     // drawn again for the same page: the diffs loaded since stay (UI version 5)
-    setShownView((cur) => ({
-      key: expectedTarget, manager, view: keep ? keepLoaded(cur?.key === expectedTarget ? cur.view : null, v) : v,
-    }));
+    setShownView((cur) => {
+      const previous = keep && cur?.key === expectedTarget ? cur.view : null;
+      const view = previous?.no_cache && !v.no_cache ? v : keepLoaded(previous, v);
+      return { key: expectedTarget, manager, view };
+    });
     const before = keep ? viewNow.current : null;
     setEdits((old) => refreshedEdits(before, v, old));
     const nextState = v.state ?? curTop.initialState;
@@ -718,9 +709,14 @@ export function LegacyExtensionUI({
   const valuesNow = useRef(values);
   valuesNow.current = values;
   useEffect(() => {
-    const start = fieldValues(view);
-    if (view && depth === 1 && Object.entries(start).every(([k, v]) => (valuesNow.current[k] ?? v) === v)) onView?.(view, UI_VERSION, viewManager);
-  }, [view, depth, onView, viewManager]);
+    if (!view || !onView) return;
+    if (view.no_cache) {
+      onView(view, UI_VERSION, viewManager, top.ui);
+    } else if (depth === 1) {
+      const unchanged = Object.entries(fieldValues(view)).every(([name, value]) => (valuesNow.current[name] ?? value) === value);
+      if (unchanged) onView(view, UI_VERSION, viewManager);
+    }
+  }, [view, depth, top.ui, onView, viewManager]);
   useRefresh(active && !busy ? refreshDelay(view) : 0, drawnAt, () => {
     if (!busy && !inFlightRef.current) load(true);
   });

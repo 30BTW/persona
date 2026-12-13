@@ -45,10 +45,10 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); seam.entries.forEach((e) => e.adapter.dispose()); host.remove(); });
 
-async function snapshot(index: number, text: string, version = 1) {
+async function snapshot(index: number, text: string, version = 1, fields: Partial<View> = {}) {
   const entry = seam.entries[index];
   const request = entry.sent.find((r) => r.request === "open")!;
-  const s: UIStreamSnapshot = { protocol: 1, session: `session-${index}`, epoch: `epoch-${index}`, version, root_key: "root", view: view(text) };
+  const s: UIStreamSnapshot = { protocol: 1, session: `session-${index}`, epoch: `epoch-${index}`, version, root_key: "root", view: { ...view(text), ...fields } };
   await act(async () => entry.frame({ kind: "snapshot", ...(version === 1 ? { request_id: request.request_id } : {}), snapshot: s }));
 }
 const top = () => [...host.children].findLast((node) => !(node as HTMLElement).hidden) as HTMLElement;
@@ -76,6 +76,8 @@ describe("a page drawn over the socket on reload", () => {
     await snapshot(1, "Detail entry");
     expect(top().textContent).toContain("Detail entry");
     expect(onView).toHaveBeenCalledTimes(1);
+    await snapshot(1, "Private detail", 2, { no_cache: true });
+    expect(onView).toHaveBeenLastCalledWith(expect.objectContaining({ no_cache: true }), 7, "manager", "detail");
   });
 
   it("does not keep a drawing while a field holds what was typed and not sent", async () => {
@@ -87,6 +89,9 @@ describe("a page drawn over the socket on reload", () => {
     await snapshot(0, "Second", 2);
     expect(top().textContent).toContain("Second");
     expect(onView).toHaveBeenCalledTimes(1);
+
+    await snapshot(0, "Protected", 3, { no_cache: true });
+    expect(onView).toHaveBeenLastCalledWith(expect.objectContaining({ no_cache: true }), 7, "manager");
   });
 
   it("opens the root native stream with rememberedState and falls back once to empty state on initial open error", async () => {

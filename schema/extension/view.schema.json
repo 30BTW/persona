@@ -58,6 +58,7 @@
         "title": {"type": "string", "maxLength": 2000},
         "sections": {"type": "array", "items": {"$ref": "#/$defs/Section"}},
         "state": {"type": "string", "description": "The extension's own, sent back with the next render or action; at most 16 KB."},
+        "no_cache": {"type": "boolean", "description": "Sensitive content: clients must not persist this view or its page state in a local cache."},
         "refresh_after": {"type": "integer", "minimum": 0, "maximum": 86400, "x-since": 2,
           "description": "Draw again after this many seconds while on screen (30 at least; 0 never)."},
         "search": {"$ref": "#/$defs/Search", "x-since": 3},

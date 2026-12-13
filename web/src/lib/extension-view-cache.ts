@@ -23,8 +23,12 @@ export interface KeptPage {
 }
 
 /** Whose drawing it is: the UI version it was asked with and the manager whose extension drew it. */
-export interface KeptKey extends KeptPage {
+interface DrawnPage extends KeptPage {
   version: number;
+  manager?: string;
+}
+
+export interface KeptKey extends DrawnPage {
   manager: string;
 }
 
@@ -199,8 +203,30 @@ export function keepState(key: KeptStateKey, state: string, scope = feedCacheSco
   }
 }
 
-/** Keeps the view under its captured sign-in scope. A retired scope cannot write to the current cache. */
-export function keepView(key: KeptKey, view: UIView, scope = feedCacheScope()): boolean {
+function forgetPage<Key extends KeptStateKey>(
+  page: KeptPage, scope: string | null, keys: Key[],
+  saveIndex: (scope: string | null, kept: Key[], gone: Key[]) => void,
+) {
+  const matches = (key: Key) => key.extension === page.extension && key.ui === page.ui;
+  const gone = keys.filter(matches);
+  if (!gone.length) return;
+  try {
+    saveIndex(scope, keys.filter((key) => !matches(key)), gone);
+  } catch { return; }
+}
+
+/** Keep a drawing and optionally its active state under the captured sign-in scope. */
+export function keepView(page: DrawnPage, view: UIView, scope = feedCacheScope(), rememberState = false): boolean {
+  if (view.no_cache) {
+    forgetPage(page, scope, index(scope), save);
+    forgetPage(page, scope, stateIndex(scope), saveStates);
+    return false;
+  }
+  const { extension, ui, manager } = page;
+  if (!manager) return false;
+  const state = rememberState ? view.state ?? "" : page.state;
+  if (rememberState && !keepState({ extension, ui, manager }, state, scope, state ? secretFieldValues(view) : undefined)) return false;
+  const key = { ...page, state, manager };
   const name = entry(scope, key);
   if (!name) return false;
   const all = index(scope);

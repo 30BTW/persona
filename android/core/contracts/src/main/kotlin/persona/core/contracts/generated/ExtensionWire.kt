@@ -3835,6 +3835,10 @@ data class ExtensionView(
      */
     val state: String? = null,
     /**
+     * Sensitive content: clients must not persist this view or its page state in a local cache.
+     */
+    @SerialName("no_cache") val noCache: Boolean? = null,
+    /**
      * Draw again after this many seconds while on screen (30 at least; 0 never).
      */
     @SerialName("refresh_after") val refreshAfter: Int? = null,

@@ -35,6 +35,39 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("an extension page's last view", () => {
+  it("makes no storage writes for a protected first draw and can remember a later ordinary draw", () => {
+    const write = vi.spyOn(localStorage, "setItem");
+    expect(cache.keepView(key(), view("protected", { no_cache: true, state: "private" }), undefined, true)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    const ordinary = view("public", { no_cache: false, state: "overview" });
+    expect(cache.keepView(key(), ordinary, undefined, true)).toBe(true);
+    expect(cache.readKeptState(key())).toBe("overview");
+    expect(cache.readKeptView({ ...page, state: "overview" }, [8], "m-1")?.view).toEqual(ordinary);
+  });
+
+  it("evicts every snapshot and remembered state for a protected page, but not its neighbors", () => {
+    const owner = { extension: page.extension, ui: page.ui, manager: "m-1" };
+    const other = { ...owner, ui: "other" };
+    cache.keepState(owner, "old-tab");
+    cache.keepState({ ...owner, manager: "m-2" }, "old-tab");
+    cache.keepView(key({ state: "old-tab" }), view("old-value"));
+    cache.keepView(key({ language: "ja", version: 7, manager: "m-2" }), view("old-value"));
+    cache.keepState(other, "public");
+    cache.keepView(key(other), view("public"));
+    cache.keepView(key({ extension: "other" }), view("different extension"));
+
+    const write = vi.spyOn(localStorage, "setItem");
+    const protectedView = view("private-value", { no_cache: true, state: "private-state" });
+    expect(cache.keepView(key({ state: "private-link" }), protectedView)).toBe(false);
+    expect(JSON.stringify(write.mock.calls)).not.toMatch(/private-|old-/);
+    expect(JSON.stringify([...stored.values()])).not.toMatch(/private-|old-/);
+    expect(cache.readKeptState(owner)).toBeNull();
+    expect(cache.readKeptView({ ...page, state: "old-tab" }, [8], "m-1")).toBeNull();
+    expect(cache.readKeptState(other)).toBe("public");
+    expect(cache.readKeptView(key(other), [8], "m-1")?.view).toEqual(view("public"));
+    expect(cache.readKeptView({ ...page, extension: "other" }, [8], "m-1")?.view).toEqual(view("different extension"));
+  });
+
   it("is given back after a reload for the same page, UI version and manager", async () => {
     expect(cache.keepView(key(), view())).toBe(true);
     vi.resetModules();

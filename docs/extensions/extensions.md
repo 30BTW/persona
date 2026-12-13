@@ -4053,8 +4053,12 @@ Integrations and catalog cards.
 `launcher` is `{name, base_url, query_id}`: only for `launcher_section`; the extension uses `query_id` to call the hub's `gateway.http` (like `quota.http` in "Usage quota":
 `${launcher_key}` is filled in by the side holding the key, sent only to this gateway, at most 16 requests per call), invalid once drawing is done. Other slots that need to read a launcher's gateway use `gateway.open` ("Usage quota", "Outside the launcher page").
 
-**View**: `{title?, sections: [{title?, footer?, items: [item], more?}], state?, refresh_after?, search?, filter?}`. `state` belongs to the extension (which page, which tab); the app sends it back as-is on the next draw and on button taps, at most 16 KB.
+**View**: `{title?, sections: [{title?, footer?, items: [item], more?}], state?, no_cache?, refresh_after?, search?, filter?}`. `state` belongs to the extension (which page, which tab); the app sends it back as-is on the next draw and on button taps, at most 16 KB.
 `refresh_after`: see "UI slots", "Refresh"; `search`, `filter`, `more`: see "UI version 3" below.
+
+Set `View.no_cache` to `true` on every render or action view that contains sensitive data, even in a plain `row.value`.
+Clients must not persist the snapshot or its `state` in a local cache. Web also removes earlier copies of that extension
+page for the current sign-in. Omit the flag or set it to `false` for normal caching. Older clients may ignore it.
 
 | Item `type` | Fields | Drawn as |
 | --- | --- | --- |

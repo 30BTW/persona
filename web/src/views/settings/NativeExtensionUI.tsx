@@ -93,7 +93,9 @@ export function NativeExtensionUI({ openPage, readRememberedState, ...props }: P
     <ConnectedPage
       {...props}
       placeholder={index ? undefined : props.placeholder}
-      onView={index ? undefined : props.onView}
+      onView={index ? (view, version, owner) => {
+        if (view.no_cache) props.onView?.(view, version, owner, page.ui);
+      } : props.onView}
       onLegacyFallback={index ? undefined : props.onLegacyFallback}
       rememberedState={index ? undefined : props.rememberedState}
       readRememberedState={index ? undefined : readRememberedState}
@@ -259,7 +261,9 @@ export function PagePermission({ adapter, ix }: { adapter: AppUIStreamPage; ix: 
 function KeptPage({ adapter, manager, onView }: { adapter: AppUIStreamPage; manager: string; onView: NonNullable<Props["onView"]> }) {
   const { display } = useSyncExternalStore(adapter.session.subscribe, adapter.session.getState, adapter.session.getState);
   useEffect(() => {
-    if (display && !display.sections.some((s) => s.items.some((it) => it.key && adapter.session.getDraft(it.key) !== undefined))) onView(display, NATIVE_UI_VERSION, manager);
+    if (!display) return;
+    const hasDraft = display.sections.some((section) => section.items.some((item) => item.key && adapter.session.getDraft(item.key) !== undefined));
+    if (display.no_cache || !hasDraft) onView(display, NATIVE_UI_VERSION, manager);
   }, [display, adapter, manager, onView]);
   return null;
 }

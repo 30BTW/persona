@@ -150,7 +150,7 @@ func serveUIExtensionForTest() {
 		if seen != "" {
 			items = append(items, map[string]any{"type": "text", "text": seen})
 		}
-		return map[string]any{"title": cmp.Or(os.Getenv("EXAMPLE_UI_ID"), "示例"), "state": "page=1", "sections": []any{map[string]any{"title": "概况", "items": items}}}, nil
+		return map[string]any{"title": cmp.Or(os.Getenv("EXAMPLE_UI_ID"), "示例"), "state": "page=1", "no_cache": true, "sections": []any{map[string]any{"title": "概况", "items": items}}}, nil
 	}
 	_ = pserve.Serve(context.Background(), os.Stdin, os.Stdout, pserve.Program{ID: cmp.Or(os.Getenv("EXAMPLE_UI_ID"), "example-ui"), Version: cmp.Or(os.Getenv("EXAMPLE_UI_VERSION"), "1.0.0"),
 		Init: func(_ context.Context, _ extension.InitializeParams, h *pserve.Hub) (map[string]any, error) {
@@ -304,8 +304,13 @@ func TestExtensionUIAndEvents(t *testing.T) {
 		view, _ = out["view"].(map[string]any)
 		return strings.Contains(fmt.Sprint(view), "value:1")
 	})
-	if view["state"] != "page=1" || view["title"] != "示例" {
+	if view["state"] != "page=1" || view["title"] != "示例" || view["no_cache"] != true {
 		t.Fatalf("%v", view)
+	}
+	const reveal = `{"view":{"no_cache":true,"state":"revealed","sections":[{"items":[{"type":"row","title":"Detail","value":"private"}]}]}}`
+	_, result := call(t, mux, "POST", "/api/v1/extensions/example-ui/-/ui/home", master, fmt.Sprintf(`{"action":"navigate","state":%q,"context":{"ui_version":17}}`, reveal))
+	if drawn, ok := result["view"].(map[string]any); !ok || drawn["no_cache"] != true || drawn["state"] != "revealed" {
+		t.Fatalf("protected action view: %v", result)
 	}
 	_, out := call(t, mux, "POST", "/api/v1/plugins/example-ui/-/ui/home", master, `{"action": "save", "values": {"note": "你好"}, "state": "page=1"}`)
 	if out["toast"] != "存好了：你好" {

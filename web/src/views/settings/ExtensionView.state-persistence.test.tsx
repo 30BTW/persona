@@ -209,6 +209,36 @@ describe("extension page last-state persistence", () => {
     expect(harness.draws.shift()!.state).toBeUndefined();
   });
 
+  it("displays a protected action result without ever writing its row or state and reopens without a placeholder", async () => {
+    const owner = { extension: "steam", ui: "steam", manager: "m-1" };
+    const page = <ExtensionNavPage extension="steam" ui="steam" onToggleSidebar={() => {}} />;
+    await act(async () => root.render(page));
+    await flush();
+    await act(async () => harness.draws.shift()!.resolve({ ...steamView("overview"), no_cache: false }));
+    await flush();
+    expect(readKeptState(owner)).toBe("tab=overview");
+
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    const tab = [...host.querySelectorAll<HTMLButtonElement>("[role=tab]")].find((button) => button.textContent === "Library")!;
+    await act(async () => tab.click());
+    await flush();
+    await act(async () => harness.acts.shift()!.resolve({ view: {
+      no_cache: true, state: "private-state",
+      sections: [{ items: [{ type: "row", title: "Detail", value: "private-value" }] }],
+    } }));
+    await flush();
+    expect(host.textContent).toContain("private-value");
+    expect(JSON.stringify(write.mock.calls)).not.toMatch(/private-state|private-value/);
+    expect(readKeptState(owner)).toBeNull();
+    expect(readKeptView({ ...owner, state: "tab=overview", language: currentLanguage() }, [UI_VERSION], owner.manager)).toBeNull();
+
+    await act(async () => root.render(null));
+    await act(async () => root.render(page));
+    await flush();
+    expect(host.querySelector("[data-kept-view]")).toBeNull();
+    expect(harness.draws.shift()!.state).toBeUndefined();
+  });
+
   it("honors explicit ?state= route query without reading or overwriting remembered state", async () => {
     keepState({ extension: "steam", ui: "steam", manager: "m-1" }, "tab=library");
 
