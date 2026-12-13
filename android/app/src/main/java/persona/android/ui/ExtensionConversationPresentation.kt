@@ -231,9 +231,12 @@ internal class ExtensionConversationPresenter(
     private val mutableState = MutableStateFlow(snapshot())
     val uiState: StateFlow<ExtensionConversationUiState> = mutableState.asStateFlow()
 
+    private val bindingConnected: Boolean
+        get() = scope != null && resolveBinding != null && actions.sendDraft != null
+
     val host: ExtensionConversationHost = object : ExtensionConversationHost {
         override val presentations: Set<ExtensionWorkspacePresentation>
-            get() = availablePresentations
+            get() = if (bindingConnected) availablePresentations else emptySet()
 
         override fun available(origin: ExtensionConversationOrigin): Boolean =
             isAvailable(origin)

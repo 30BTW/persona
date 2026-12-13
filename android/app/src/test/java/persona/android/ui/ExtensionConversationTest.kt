@@ -3,8 +3,10 @@ package persona.android.ui
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import persona.core.contracts.Hello
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.api.ExtensionConversationAccess
 import persona.core.contracts.api.ExtensionConversationOrigin
 import persona.core.contracts.api.ExtensionConversationVisit
 import persona.core.contracts.generated.ExtensionConversationIntent
@@ -25,6 +27,28 @@ class ExtensionConversationTest {
     }
     private val bound = SessionKey("machine", "session")
     private val row = Session("machine", "session", assistant = true, manager = "manager")
+    private val legacy = Hello(features = listOf("extension_ui_stream_v1", "sessions_lookup"))
+    private val capable = legacy.copy(features = legacy.features + "extension_ui_conversation_v1")
+    private val actions = ExtensionConversationActions(sendDraft = { _, _ -> ExtensionConversationBinding.Active(bound) })
+
+    @Test fun theShellWithoutBindingRpcDoesNotAdvertiseConversationPresentations() = runTest {
+        val host = ExtensionConversationPresenter(scope = this).host
+        assertTrue(host.presentations.isEmpty())
+        assertNull(host.negotiatedFor(capable))
+        assertNull(ExtensionConversationPresenter(scope = this, actions = actions).host.negotiatedFor(capable))
+    }
+
+    @Test fun aWiredHostOnlyAdvertisesToHubsThatAnnounceConversations() = runTest {
+        val presenter = ExtensionConversationPresenter(scope = this, resolveBinding = { ExtensionConversationBinding.Unbound() })
+        assertNull(presenter.host.negotiatedFor(capable))
+        presenter.setActions(actions)
+        assertNull(presenter.host.negotiatedFor(legacy))
+        val host = requireNotNull(presenter.host.negotiatedFor(capable))
+        val access = ExtensionConversationAccess(visit.origin, host) { true }
+        assertEquals(listOf("adaptive", "panel", "sheet"), access.presentations("example", "home"))
+        presenter.setActions(ExtensionConversationActions())
+        assertNull(access.presentations("example", "home"))
+    }
 
     @Test fun onlyTheVerifiedKeyOnTheOriginatingGroupOpensAnAssistant() = runTest {
         val routes = mutableListOf<ChatRoute>()

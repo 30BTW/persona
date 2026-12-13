@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import persona.core.contracts.GroupKeys
+import persona.core.contracts.Hello
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AssistantManagerChoice
@@ -26,6 +27,9 @@ import persona.feature.settings.SettingsServices
 /** Supply a real presenter around the shell to opt in. The ordinary page remains available without one. */
 internal val LocalExtensionConversationHost = compositionLocalOf<ExtensionConversationHost?> { null }
 
+internal fun ExtensionConversationHost.negotiatedFor(hello: Hello): ExtensionConversationHost? =
+    takeIf { "extension_ui_conversation_v1" in hello.features && presentations.isNotEmpty() }
+
 @Composable
 internal fun rememberExtensionConversationPage(
     session: ShellSession,
@@ -33,7 +37,7 @@ internal fun rememberExtensionConversationPage(
     navigator: Navigator,
     route: ExtensionUiRoute,
 ): ExtensionConversationPage? {
-    val host = LocalExtensionConversationHost.current ?: return null
+    val presenter = LocalExtensionConversationHost.current ?: return null
     if (services.demo || route.notificationActionToken != null) return null
     val assistant = currentAssistant()
     val roster = assistant.roster ?: return null
@@ -42,10 +46,11 @@ internal fun rememberExtensionConversationPage(
     val owner = roster.manager(manager) ?: return null
     if (!owner.online || owner.hidden || owner.isInstalling || manager != assistant.id) return null
     val origin = ExtensionConversationOrigin(session.identity, manager, route.extensionId, route.uiId)
-    if (!host.available(origin)) return null
     val connection = session.connection
     val socket by connection.currentHello.collectAsState()
     val hello = socket ?: return null
+    val host = presenter.negotiatedFor(hello.hello) ?: return null
+    if (!host.available(origin)) return null
     val binding = services.binding ?: return null
     val pairing by binding.collectAsState()
     if (pairing?.identity != origin.account) return null

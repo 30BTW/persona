@@ -17,7 +17,8 @@ class ExtensionUIStreamControllerTest {
         override val state = MutableStateFlow(ConnectionState.Online)
         override val events = MutableSharedFlow<ServerEvent>()
         // Protocol-only synthetic tests; live acceptance never injects hello or transport frames.
-        override var lastHello: Hello? = Hello(features = listOf("extension_ui_stream_v1"), hubId = "synthetic-hub", clientId = "synthetic-principal")
+        override var lastHello: Hello? = Hello(features = listOf("extension_ui_stream_v1", "extension_ui_conversation_v1"),
+            hubId = "synthetic-hub", clientId = "synthetic-principal")
         val sent = mutableListOf<JsonObject>()
         override fun send(message: JsonObject): Boolean { sent.add(message); return true }
         override fun reconnect() {}
@@ -98,6 +99,49 @@ class ExtensionUIStreamControllerTest {
         val context = connection.sent.last().getValue("request").jsonObject.getValue("context").jsonObject
         assertNull(context["conversation_presentations"])
         controller.close()
+    }
+
+    @Test fun invalidConversationOpenRetriesOnceWithoutPresentationsAndStaysOnStream() = runTest {
+        verifyConversationRetry(withRequestId = true)
+    }
+
+    @Test fun strictDecoderCanRejectAnOpenBeforeReadingItsRequestId() = runTest {
+        verifyConversationRetry(withRequestId = false)
+    }
+
+    private suspend fun TestScope.verifyConversationRetry(withRequestId: Boolean) {
+        val connection = Connection()
+        val controller = controller(connection)
+        controller.conversations = RecordingConversationHost().page()
+        val session = controller.adapter.session
+        runCurrent()
+        session.visibility(true, true)
+        val first = connection.sent.single().getValue("request").jsonObject
+        val context = first.getValue("context").jsonObject
+        assertEquals(JsonArray(listOf(JsonPrimitive("sheet"))), context["conversation_presentations"])
+        connection.invalid(if (withRequestId) first else null)
+        runCurrent()
+        assertEquals(2, connection.sent.size)
+        val retry = connection.sent.last().getValue("request").jsonObject
+        assertNotEquals(first["request_id"], retry["request_id"])
+        assertEquals(first - "request_id" - "context", retry - "request_id" - "context")
+        assertEquals(context - "conversation_presentations", retry.getValue("context").jsonObject)
+        open(controller, connection)
+        assertEquals(NativeStreamPhase.Ready, session.state.value.phase)
+        controller.updateConversationAccess()
+        assertEquals(2, connection.sent.size)
+        controller.close()
+    }
+
+    @Test fun invalidOpenWithoutPresentationsDoesNotRetry() = runTest {
+        val connection = Connection()
+        val controller = controller(connection)
+        runCurrent()
+        controller.adapter.session.visibility(true, true)
+        connection.invalid(connection.sent.single().getValue("request").jsonObject)
+        runCurrent()
+        assertEquals(1, connection.sent.size)
+        assertEquals(NativeStreamPhase.Closed, controller.adapter.session.state.value.phase)
     }
 
     @Test fun aForbiddenStreamActionRevokesTheLiveVisit() = runTest {
@@ -285,6 +329,10 @@ class ExtensionUIStreamControllerTest {
         val request = connection.sent.last().getValue("request").jsonObject
         connection.frame("""{"type":"extension_ui_stream","kind":"snapshot","manager":"manager-a","request_id":${request.getValue("request_id")},"snapshot":$payload}""")
         runCurrent()
+    }
+    private suspend fun Connection.invalid(request: JsonObject?) {
+        val correlation = request?.let { """"request_id":${it.getValue("request_id")},""" }.orEmpty()
+        frame("""{"type":"extension_ui_stream","kind":"error","manager":"manager-a",${correlation}"error":{"code":"invalid","message":"Invalid request"}}""")
     }
     private suspend fun Connection.closed() {
         val request = sent.last().getValue("request").jsonObject
