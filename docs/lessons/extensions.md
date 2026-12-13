@@ -1,5 +1,10 @@
 # Lessons: extension settings lifecycle
 
+- A usable marketplace is not proof of a signed installation (#31301). Test removing the last trusted key with
+  both a staged preview and an installed package: the catalog can become unsigned, but neither package may
+  inherit that status. Test stricter page confirmation through installation too: an exact digest comparison
+  after download can accidentally block an upgrade the marketplace correctly classified as safe.
+
 - A protected drawing must reach cache eviction even when a draft or a pushed page prevents saving (#31301).
   Check both page indexes and watch writes, not just the final storage contents. A later cacheable redraw must
   not inherit loaded diff lines from a protected drawing.
