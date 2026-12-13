@@ -15,18 +15,22 @@ func TestAcceptedReadsGitLabMergeRequests(t *testing.T) {
 	const selfHosted = "https://gitlab.example.test/team/app/-/merge_requests/7"
 	for _, tc := range []struct {
 		name, pr, state     string
-		configured          bool
+		configured, live    bool
 		refuse, read, token string
 		asks                int
 	}{
 		{name: "open on gitlab.com", pr: "https://gitlab.com/team/app/-/merge_requests/3", state: "open", refuse: "not merged", read: "https://gitlab.com team/app!3", asks: 1},
 		{name: "merged on gitlab.com", pr: "https://gitlab.com/team/app/-/merge_requests/3", state: "merged", read: "https://gitlab.com team/app!3", asks: 1},
+		{name: "merged under inherited live", pr: "https://gitlab.com/team/app/-/merge_requests/3", state: "merged", live: true, read: "https://gitlab.com team/app!3", asks: 1},
 		{name: "closed on a named instance", pr: selfHosted, state: "closed", configured: true, refuse: "not merged", read: "https://gitlab.example.test team/app!7", token: "read-api-token", asks: 1},
 		{name: "merged on a named instance", pr: selfHosted, state: "merged", configured: true, read: "https://gitlab.example.test team/app!7", token: "read-api-token", asks: 1},
 		{name: "an instance not named", pr: selfHosted, state: "open", refuse: "gitlab.example.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, todo := codeHostReviewService(t, nil, tc.pr)
+			if tc.live {
+				setDeliveryGate(t, s, deliveryGateLive)
+			}
 			gl := &fakeGitLab{state: tc.state}
 			s.gitlabReview = gl.read
 			if tc.configured {

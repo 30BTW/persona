@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -153,6 +152,11 @@ func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDe
 	return s.deliveryProof(ctx, t, brief.CompletionModeNow, revision, prs, issues)
 }
 
+var (
+	errAcceptDeliveryHost  = i18n.Err("assistant-reports.accept_delivery_host")
+	errAcceptDeliveryQuery = i18n.Err("assistant-reports.accept_delivery_query")
+)
+
 func (s *Service) resolveOwnerPassDelivery(ctx context.Context, t Todo, saved *reviewDelivery) (*reviewDelivery, error) {
 	current, err := s.currentRecheckDelivery(ctx, t)
 	if err != nil {
@@ -214,7 +218,7 @@ func (s *Service) resolveOwnerPassDelivery(ctx context.Context, t Todo, saved *r
 	if err != nil {
 		var lookupErr *deliveryLookupError
 		if errors.As(err, &lookupErr) {
-			return nil, fmt.Errorf("%w: %w", errAcceptStore, err)
+			return nil, lookupErr.owner
 		}
 		return nil, db.ErrTodoDeliveryChanged
 	}

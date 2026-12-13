@@ -40,6 +40,32 @@ func TestReviewPRRequiresPositiveHostEvidence(t *testing.T) {
 	}
 }
 
+func TestReviewPRUnverifiedDeploymentRequiresMergeAndInheritedLive(t *testing.T) {
+	const mr = "https://gitlab.com/example/project/-/merge_requests/7"
+	for _, mode := range []assistantwire.CompletionMode{"", "inherit", "draft", "ready", "landed", "verified"} {
+		for _, state := range []string{"", repository.ReviewOpen, repository.ReviewClosed, repository.ReviewMerged} {
+			err := CheckReviewPR("task", mr, DeliveryGateLive, mode, repository.ReviewStatus{State: state})
+			want := state == repository.ReviewMerged && mode != assistantwire.CompletionModeVerified
+			if (err == nil) != want {
+				t.Errorf("mode=%q state=%q: allowed=%v, got %v", mode, state, want, err)
+			}
+		}
+	}
+}
+
+func TestDeliverySnapshotKeys(t *testing.T) {
+	links := []string{" PR2 ", "PR1", "pr2", "", "  "}
+	if keys := DeliverySnapshotKeys(links, strings.ToLower); !slices.Equal(keys, []string{"pr1", "pr2"}) {
+		t.Fatalf("non-canonical snapshot: %v", keys)
+	}
+	if keys := DeliverySnapshotKeys([]string{" "}, strings.ToLower); keys != nil {
+		t.Fatalf("empty snapshot must stay nil: %#v", keys)
+	}
+	if keys := DeliverySnapshotKeys(links[:1], func(string) string { return "" }); !slices.Equal(keys, []string{"PR2"}) {
+		t.Fatalf("unrecognized reference was lost: %v", keys)
+	}
+}
+
 func TestDeliveryPRsCombineBoundAndLegacyWithoutResurrectingRemovals(t *testing.T) {
 	key := func(url string) string { return strings.ToLower(strings.TrimRight(url, "/")) }
 	links, issues, excluded := repository.LinkedDeliveryRefs([]repository.TaskRepository{{Links: []repository.TaskLink{

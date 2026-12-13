@@ -140,6 +140,8 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		// outbound preview; fail closed and never mint a composite one-shot grant.
 		if result, err := s.acceptTry(withoutCompositeOneShot(ctx), id, ids[card]); errors.Is(err, errAcceptStore) {
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
+		} else if errors.Is(err, errAcceptDeliveryHost) || errors.Is(err, errAcceptDeliveryQuery) {
+			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
 		} else if note := inDoubtNote(l, err); note != "" { // it may be with the agent already: look before saying it again
 			s.chat().Note(ctx, larkhost.Target{}, messageID, note)
 		} else if err != nil { // the recommendation did not reach the agent: nothing recorded, "OK" can be said again
@@ -399,7 +401,10 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 			}
 		}
 	}
-	t, todoOK := s.todoNow(id)
+	t, todoOK, loadErr := s.todo(ctx, id)
+	if loadErr != nil {
+		return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, loadErr)
+	}
 	if todoOK && byDefault { // Hidden is not answered: no default is taken for a dismissed round
 		if dismissed, err := s.decisionDismissed(ctx, t); err != nil || dismissed {
 			return acceptResult{}, err

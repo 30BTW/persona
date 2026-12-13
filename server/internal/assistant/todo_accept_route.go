@@ -129,6 +129,14 @@ func (s *Service) todoAcceptRoute() {
 			writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_accept_round_changed", i18n.Err("assistant-reports.accept_round_changed"))
 			return
 		}
+		if errors.Is(err, errAcceptDeliveryHost) {
+			writeTypedNothing(w, http.StatusUnprocessableEntity, "accept_not_taken", err)
+			return
+		}
+		if errors.Is(err, errAcceptDeliveryQuery) {
+			writeTypedNothing(w, http.StatusServiceUnavailable, "accept_not_taken", err)
+			return
+		}
 		if errors.Is(err, errAcceptStore) { // nothing accepted: the button works again once the store answers
 			s.logf("task %s: acceptance store failure: %v", r.PathValue("id"), err)
 			writeTypedNothing(w, http.StatusServiceUnavailable, "todo_accept_store_unavailable", i18n.Err("assistant-reports.accept_store_unavailable"))

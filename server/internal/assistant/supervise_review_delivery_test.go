@@ -131,12 +131,12 @@ func TestDeliveryGateRetriesWhenCompletionModeChangesDuringVerification(t *testi
 
 func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		forge  *fakeForge
-		hub    string // "" : the hub does not say its commit
-		off    bool
-		extra  map[string]any
-		refuse string
+		name          string
+		forge         *fakeForge
+		hub           string
+		off, verified bool
+		extra         map[string]any
+		refuse        string
 	}{
 		{name: "unmerged", forge: &fakeForge{}, hub: oldHub, refuse: "not merged"},
 		{name: "unmerged, unverifiable hub", forge: &fakeForge{}, refuse: "not merged"},
@@ -145,7 +145,10 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 		{name: "forge error, unverifiable hub", forge: &fakeForge{err: errors.New("403")}, refuse: "交付状态暂时无法验证"},
 		{name: "the review's link names the unmerged PR", forge: &fakeForge{}, hub: oldHub, extra: map[string]any{"link": "https://github.com/o/r/pull/9"}, refuse: "not merged"},
 		{name: "deployed", forge: &fakeForge{merged: true, sha: mergeSHA, contains: map[string]bool{oldHub: true}}, hub: oldHub},
-		{name: "merged, unverifiable hub", forge: &fakeForge{merged: true, sha: mergeSHA}, refuse: "not live"},
+		{name: "merged, commitless hub", forge: &fakeForge{merged: true}},
+		{name: "merged, other repository", forge: &fakeForge{merged: true, sha: mergeSHA}, hub: oldHub},
+		{name: "verified, commitless hub", forge: &fakeForge{merged: true}, verified: true, refuse: "no applicable deployment"},
+		{name: "verified, other repository", forge: &fakeForge{merged: true, sha: mergeSHA}, hub: oldHub, verified: true, refuse: "no applicable deployment"},
 		{name: "switch off", forge: &fakeForge{}, hub: oldHub, off: true},
 		{name: "outcome cannot", forge: &fakeForge{}, hub: oldHub, extra: map[string]any{"outcome": "cannot", "reason": "做不了"}},
 	} {
@@ -155,6 +158,11 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 				hub = &runningHub{commit: tc.hub}
 			}
 			s, todo := deliveryReviewService(t, tc.forge, hub, tc.off)
+			if tc.verified {
+				if _, err := runJSON(t, s, "conv1", "task_scope", map[string]any{"todo_id": todo.ID, "change": "Require deployment", "why": "Verify the running build", "completion_mode": "verified"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.extra["outcome"] == outcomeCannot {
 				if _, err := acceptReview(s, todo.ID, map[string]any{"outcome": "cannot", "reason": "No access", "user_check": true}); err == nil || !strings.Contains(err.Error(), "user_check") {
 					t.Fatalf("cannot requested Pass: %v", err)
@@ -241,6 +249,16 @@ func TestAcceptedLocalDeployWithDisplayPR(t *testing.T) {
 				t.Fatalf("display PR was lost or bound to the task: review %q, task %q", last.Link, got.PRURL)
 			}
 		})
+	}
+}
+
+func TestDeliveryHostSetupGuidance(t *testing.T) {
+	service := withKnowledge(&Service{hub: &fakeHub{}})
+	for _, cause := range []error{errGitHubUnconfigured, errGitLabTokenUnreadable, &repository.ProviderError{Code: "not_signed_in"}, errReviewUnsupported} {
+		err := service.deliveryUnavailable(t.Context(), "task", "PR", fmt.Errorf("lookup: %w", cause))
+		if !errors.Is(err, cause) || !strings.Contains(err.Error(), "reference") || !strings.Contains(err.Error(), "delivery_gate") {
+			t.Errorf("missing recovery guidance for %v: %v", cause, err)
+		}
 	}
 }
 
@@ -561,7 +579,7 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 			setDeliveryGate(t, s, gate)
 			_, err := acceptReview(s, todo.ID, map[string]any{"checks": checks})
 			if err == nil || !strings.Contains(err.Error(), "github.com") || todoNow(s, todo.ID).DoneAt != nil ||
-				(!strings.Contains(err.Error(), "暂时无法验证") && !strings.Contains(err.Error(), "temporarily cannot be verified")) {
+				!strings.Contains(err.Error(), "reference") || !strings.Contains(err.Error(), "delivery_gate") {
 				t.Fatalf("%s gate needs a verified issue: %v", gate, err)
 			}
 		}

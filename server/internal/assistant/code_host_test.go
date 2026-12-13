@@ -43,7 +43,7 @@ func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 		{name: "open on a provider", provider: true, state: "open", pr: acmeMR, refuse: "not merged"},
 		{name: "closed on a provider", provider: true, state: "closed", pr: acmeMR, refuse: "not merged"},
 		{name: "merged on a provider", provider: true, state: "merged", pr: acmeMR},
-		{name: "merge is not deployment", provider: true, state: "merged", pr: acmeMR, live: true, refuse: "not live"},
+		{name: "provider merge satisfies inherited live", provider: true, state: "merged", pr: acmeMR, live: true},
 		{name: "provider without states", provider: true, pr: acmeMR, refuse: "code.acme.test"},
 		{name: "provider off", provider: true, state: "open", off: true, pr: acmeMR, refuse: "provider_off"},
 		{name: "provider fails", provider: true, state: "open", fail: &repository.ProviderError{Code: "not_signed_in", Provider: "Acme Code"}, pr: acmeMR, refuse: "not_signed_in"},

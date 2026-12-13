@@ -158,6 +158,11 @@ A deferred owner Pass may outlive the supervisor's delivery snapshot. Keep the d
 requires a fresh supervisor review, even if all new PRs are merged. Compare saved round times as instants with
 nanosecond precision; UTC string equality rejects equivalent offsets and fractional representations.
 
+Test Pass as the first request after a restart (#30850). A saved card can load before the in-memory task list. Read
+the task before deciding whether the card needs delivery verification. A missing host connection is not a failed
+save: leave the card open and tell the owner how to restore access. An inherited live gate can accept a confirmed
+merge with no applicable deployment target, never a failed lookup or an explicit verification commitment.
+
 ## Queue receipts must preserve the admitted reminder
 
 A durable queue receipt is not delivery. When admitting a parked reminder advances the next reminder key,
