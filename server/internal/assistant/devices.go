@@ -90,6 +90,9 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 			}
 			p.Decision, p.Source = legacy.Decision, legacy.Source
 		}
+		if len(p.Decision.TypedAction) > 0 && !nodeActionEnvelope(params) {
+			return assistantwire.OutsideDecisionReply{Code: "invalid_action", Error: errActionRequest.Error()}, true, nil
+		}
 		caller := &outsideCaller{key: "node:" + machine, kind: assistantwire.OutsideDecisionSourceKindScript, name: p.Source}
 		rec, inserted, err := s.raiseOutsideDecision(ctx, caller, p.Decision)
 		if err != nil {

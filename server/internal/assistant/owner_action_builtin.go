@@ -11,17 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 )
 
-// ownerBuiltinWrite is the closed set of built-in writes owner_action_prepare
-// can approve. Reads, runtime prompts and capture keep their existing paths.
-func ownerBuiltinWrite(tool string) bool {
-	switch tool {
-	case "persona_settings", "model_profile_switch", "model_profile_rollback", "model_profile_deactivate", "model_profile_clear":
-		return true
-	default:
-		return false
-	}
-}
-
 type ownerBuiltinPreparation struct {
 	display           string
 	digest            string
@@ -159,7 +148,7 @@ func (s *Service) consumeOwnerBuiltin(ctx context.Context, machine, session, too
 		// built-in grant. Keep the ordinary direct-call path available.
 		return nil, nil
 	}
-	return book.consumeBuiltin(ctx, machine, session, tool, input)
+	return book.ConsumeBuiltin(ctx, machine, session, tool, input)
 }
 
 type ownerActionCompletedError struct{ err error }
@@ -181,7 +170,7 @@ func (s *Service) finishOwnerBuiltin(ctx context.Context, execution ownerActionE
 		completed = true
 		runErr = afterWrite.err
 	}
-	report, recordErr := book.finishBuiltin(ctx, execution, runErr, completed)
+	report, recordErr := book.FinishBuiltin(ctx, execution, runErr, completed)
 	if runErr != nil {
 		if recordErr != nil {
 			return "", fmt.Errorf("built-in batch item %d/%d failed: %v; recording the stopping point also failed: %v. Do not retry or execute later items", execution.Position, execution.Total, runErr, recordErr)

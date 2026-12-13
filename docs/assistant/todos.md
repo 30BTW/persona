@@ -2,6 +2,18 @@
 
 Record something to do, hand it to one or several Agents, and see in To-dos which Agents are working on it, what each is doing and how far the overall task has progressed; Agents can also be grouped by to-do on the Agents page.
 
+## Proposing a priority change
+
+An outside caller with decision access can send this body to `POST /api/v1/decisions` or use it as the decision in `decision.raise`.
+
+```json
+{"typed_action":{"action":"set_priority","priority":"high","target_kind":"todo","target_id":"todo_example","expected_version":1796000000000000,"idempotency_key":"review-17"}}
+```
+
+Use the stored `updated_at` as Unix microseconds. The owner can explicitly approve a change to `high`, `normal` or `low`. Only `low` sets the priority override on an owner request. The other choices preserve the existing override. The recommended choice leaves the priority unchanged. There is no automatic approval. A caller can withdraw the pending decision through the ordinary withdrawal route.
+
+Poll the existing decision ID for `receipt`. The only fields in it are status, versions and timestamps. `executed`, `version_conflict`, `target_missing`, `target_closed`, `declined` and `revoked` are terminal. After a conflict, review `current_version` and submit a new proposal with a new key. Retrying the same request returns the saved result. Keys belong to the authenticated caller. Optional `metadata` participates in the request digest but never appears on the card or in the receipt. Object order is irrelevant and numeric spellings are preserved.
+
 ## Why this is needed
 
 One task often needs several Agents (different computers, workspaces and tabs). An Agents list arranged by project, state or computer does not show which ones are working on the same task, its overall progress, where it is blocked or who it is waiting for. To-dos collect scattered Agents under one goal for progress tracking and coordination.

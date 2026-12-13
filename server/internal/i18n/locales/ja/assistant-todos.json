@@ -1,4 +1,10 @@
 {
+  "action_priority": "To-do {id} の優先度を {priority} に変更しますか？",
+  "action_version": "バージョン {version} から変更がない場合だけ適用します。",
+  "action_approve": "変更を適用",
+  "action_decline": "そのままにする",
+  "action_apply": "バージョンが一致した場合に一度だけ優先度を変更します。",
+  "action_unchanged": "優先度は変わりません。",
   "categories_owner": "To-doのカテゴリを管理できるのは所有者だけです。",
   "categories_unavailable": "現在カテゴリを利用できません。少し待ってからもう一度お試しください。",
   "categories_changed": "カテゴリまたはこのTo-doが変更されました。更新してからもう一度お試しください。",

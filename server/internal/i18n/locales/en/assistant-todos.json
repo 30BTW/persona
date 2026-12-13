@@ -1,4 +1,10 @@
 {
+  "action_priority": "Set the priority of {id} to {priority}?",
+  "action_version": "Apply only if this to-do is unchanged since revision {version}.",
+  "action_approve": "Apply change",
+  "action_decline": "Keep as is",
+  "action_apply": "Change the priority once if the revision matches.",
+  "action_unchanged": "The priority stays the same.",
   "categories_owner": "Only the owner can manage to-do categories.",
   "categories_unavailable": "Categories are temporarily unavailable. Try again in a moment.",
   "categories_changed": "Categories or this to-do changed. Refresh and try again.",

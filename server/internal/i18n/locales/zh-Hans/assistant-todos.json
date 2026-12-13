@@ -1,4 +1,10 @@
 {
+  "action_priority": "将待办 {id} 的优先级设为 {priority} 吗？",
+  "action_version": "仅当待办自版本 {version} 起未变更时生效。",
+  "action_approve": "确认修改",
+  "action_decline": "保持原样",
+  "action_apply": "版本一致时修改一次优先级。",
+  "action_unchanged": "优先级保持不变。",
   "categories_owner": "只有所有者可以管理待办分类。",
   "categories_unavailable": "暂时无法使用待办分类，请稍后重试。",
   "categories_changed": "分类或这条待办已有变更，请刷新后重试。",
