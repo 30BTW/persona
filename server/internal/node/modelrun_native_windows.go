@@ -8,29 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // nativeModelRunCodexCommand uses argv, a working directory and file stdin, with no PowerShell or Bash prerequisite.
-// Managed launchers keep Launch's provider, proxy and sandbox handling. Parsed aliases can run natively too;
-// functions and arbitrary shell scripts retain the compatible shell path rather than silently changing accounts.
+// Parsed aliases can run natively too; functions and scripts retain their shell environment.
 func (n *Node) nativeModelRunCodexCommand(ctx context.Context, launcher string, args []string, dir string, input *os.File) (*exec.Cmd, bool, error) {
-	source := modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)
-	env := append(withoutEnv(os.Environ(), envNames(source)), source...)
-	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
-		bin := n.bin
-		if bin == "" {
-			var err error
-			bin, err = os.Executable()
-			if err != nil || bin == "" {
-				return nil, true, fmt.Errorf("model.run: cannot resolve current executable for managed launcher: %v", err)
-			}
-		}
-		cmd := exec.CommandContext(ctx, bin, append([]string{"launch", launcher}, args...)...)
-		cmd.Dir, cmd.Stdin, cmd.Env = dir, input, env
-		return cmd, true, nil
-	}
+	env := os.Environ()
 	words, ok := n.codexArgv(launcher)
 	if !ok {
 		return nil, false, nil
@@ -63,17 +47,6 @@ func (n *Node) nativeModelRunCodexCommand(ctx context.Context, launcher string, 
 	if ext := strings.ToLower(filepath.Ext(path)); ext != ".exe" && ext != ".com" && ext != ".cmd" && ext != ".bat" {
 		return nil, false, nil
 	}
-	path, env, err = codexStartProgram(path, true, env)
-	if err != nil {
-		return nil, true, err
-	}
-	argv := append(append([]string(nil), words...), args...)
-	home, _ := os.UserHomeDir()
-	if err := guardCodexWritableSymlinks(ctx, argv, env, dir, home); err != nil {
-		return nil, true, err
-	}
-	argv, env = codexModelSource(argv, env, dir, home)
-	cmd := exec.CommandContext(ctx, path, argv[1:]...)
-	cmd.Dir, cmd.Stdin, cmd.Env = dir, input, env
-	return cmd, true, nil
+	cmd, err := n.resolvedCodexCommand(ctx, path, append(words, args...), env, dir, input)
+	return cmd, true, err
 }

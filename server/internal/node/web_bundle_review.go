@@ -64,7 +64,15 @@ func (n *Node) runWebBundleReview(ctx context.Context, req extwire.WebBundleNode
 		return incomplete(extwire.ReviewUnavailable)
 	}
 	defer os.RemoveAll(dir)
-	cmd, failure := n.webBundleReviewCommand(ctx, dir, agent, req, input)
+	var codexHome string
+	if agent == "codex" {
+		codexHome, err = n.codexRunHome(dir)
+		if err != nil {
+			return incomplete(extwire.ReviewUnavailable)
+		}
+		defer os.RemoveAll(codexHome)
+	}
+	cmd, failure := n.webBundleReviewCommand(ctx, dir, codexHome, agent, req, input)
 	if failure != "" {
 		return incomplete(failure)
 	}
@@ -130,7 +138,7 @@ func (n *Node) webBundleReviewAgent(launcher string) string {
 	}
 }
 
-func (n *Node) webBundleReviewCommand(ctx context.Context, dir, agent string, req extwire.WebBundleNodeReview, input []byte) (*exec.Cmd, extwire.WebBundleReviewFailure) {
+func (n *Node) webBundleReviewCommand(ctx context.Context, dir, codexHome, agent string, req extwire.WebBundleNodeReview, input []byte) (*exec.Cmd, extwire.WebBundleReviewFailure) {
 	var args, env []string
 	var bin string
 	p := proto.ModelRunParams{Model: req.Model, Effort: req.Effort, System: prompts.RenderWebBundleReview(prompts.WebBundleReview{Language: req.Lang})}
@@ -156,16 +164,13 @@ func (n *Node) webBundleReviewCommand(ctx context.Context, dir, agent string, re
 		if bin == "" {
 			bin = bundledCodexCLI()
 		}
-		if p.Effort == effortAuto {
-			p.Effort = ""
-		}
 		env = webBundleReviewProcessEnv("HOME", "USERPROFILE", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")
-		var failure extwire.WebBundleReviewFailure
-		args, failure = codexWebBundleReviewArgs(ctx, bin, dir, p)
-		if failure != "" {
-			return nil, failure
+		var err error
+		bin, env, err = codexStartProgram(bin, true, env)
+		if err != nil {
+			return nil, extwire.ReviewIsolation
 		}
-		args = append(codexProviderArgs(nil, env, ""), args...)
+		args = append(codexProviderArgs(nil, env, ""), codexModelRunArgs(p)...)
 	case agyAgent:
 		bin = n.builtinAgyExecutable()
 		settings, err := n.writeAgyModelRunFiles(dir, p.System, "", nil, nil)
@@ -190,6 +195,14 @@ func (n *Node) webBundleReviewCommand(ctx context.Context, dir, agent string, re
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir, cmd.Stdin = dir, bytes.NewReader(input)
 	cmd.Env = append(env, "PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if agent == "codex" {
+		if err := prepareCodexExec(ctx, cmd, codexHome, p, true); err != nil {
+			if ctx.Err() != nil {
+				return nil, extwire.ReviewTimeout
+			}
+			return nil, extwire.ReviewIsolation
+		}
+	}
 	return cmd, ""
 }
 

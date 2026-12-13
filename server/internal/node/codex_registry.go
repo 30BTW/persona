@@ -420,7 +420,9 @@ func (n *Node) discoverCodex() {
 	// The TUI's environment identifies the pane's home before any rollout or
 	// unrelated transcript directory is opened. An inherited pane variable on
 	// an app-server subprocess must not override its terminal client.
-	found := scan()
+	found := slices.DeleteFunc(slices.Clone(scan()), func(process codexProcess) bool {
+		return isLauncherCheckDir(filepath.ToSlash(process.home))
+	})
 	byPane := map[string]string{}
 	byPanePID := map[string]int{}
 	byPanePIDStart := map[string]string{}

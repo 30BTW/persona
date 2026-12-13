@@ -21,6 +21,10 @@ import (
 
 // A copy of this test binary stands in for a native CLI before TestMain clears agent environments.
 func init() {
+	if filepath.Base(os.Args[0]) == "codex.exe" && slices.Equal(os.Args[1:], []string{"debug", "models", "--bundled"}) {
+		fmt.Println(`{"models":[{"slug":"fixture"}]}`)
+		os.Exit(0)
+	}
 	mode := os.Getenv("PERSONA_TEST_MODEL_NATIVE")
 	if mode == "" || filepath.Base(os.Args[0]) != "codex.exe" {
 		return
@@ -42,10 +46,11 @@ func init() {
 	}
 	cwd, _ := os.Getwd()
 	in, _ := io.ReadAll(os.Stdin)
+	config, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"))
 	record := struct {
-		Args               []string
-		Cwd, Input, Source string
-	}{os.Args[1:], cwd, string(in), os.Getenv(modelSourceEnv)}
+		Args                       []string
+		Cwd, Input, Source, Config string
+	}{os.Args[1:], cwd, string(in), os.Getenv(modelSourceEnv), string(config)}
 	raw, _ := json.Marshal(record)
 	if os.WriteFile(os.Getenv("PERSONA_TEST_MODEL_RECORD"), raw, 0600) != nil {
 		os.Exit(3)
@@ -56,6 +61,7 @@ func init() {
 }
 
 func TestModelRunCodexWindowsNative(t *testing.T) {
+	isolateModelRunCodexEnv(t)
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
 	if err := os.MkdirAll(bin, 0700); err != nil {
@@ -75,6 +81,7 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 	// No shell is discoverable here; a bad rc file must never be read by the stock native route.
 	t.Setenv("PATH", bin)
 	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
 	t.Setenv("LOCALAPPDATA", root)
 	t.Setenv("ProgramFiles", root)
 	t.Setenv("ProgramW6432", root)
@@ -107,8 +114,8 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	var record struct {
-		Args               []string
-		Cwd, Input, Source string
+		Args                       []string
+		Cwd, Input, Source, Config string
 	}
 	if err := json.Unmarshal(data, &record); err != nil {
 		t.Fatal(err)
@@ -116,24 +123,19 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 	if record.Cwd != dir || record.Input != params.Prompt || record.Source != `{"role":"background"}` {
 		t.Fatalf("record=%+v", record)
 	}
-	for _, flag := range []string{"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--json", "mcp_servers={}", "shell_tool", "multi_agent"} {
+	checkCodexExecArgs(t, record.Args)
+	for _, flag := range []string{"exec", "--ephemeral", "--ignore-rules", "--json", "shell_tool", "multi_agent"} {
 		if !slices.Contains(record.Args, flag) {
 			t.Errorf("missing isolation argument %s", flag)
 		}
 	}
-	var system string
-	for _, arg := range record.Args {
-		if strings.HasPrefix(arg, "model_instructions_file=") {
-			var cfg struct {
-				Path string `toml:"model_instructions_file"`
-			}
-			if err := toml.Unmarshal([]byte(arg), &cfg); err != nil {
-				t.Fatal(err)
-			}
-			system = cfg.Path
-		}
+	var cfg struct {
+		Path string `toml:"model_instructions_file"`
 	}
-	data, err = os.ReadFile(system)
+	if err := toml.Unmarshal([]byte(record.Config), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(cfg.Path)
 	if err != nil || string(data) != params.System {
 		t.Fatalf("system=%q err=%v", data, err)
 	}
@@ -154,6 +156,8 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 }
 
 func TestModelRunCodexWindowsManagedCommand(t *testing.T) {
+	program := powerShell7FakeProgram(t, "codex.exe")
+	t.Setenv("PATH", filepath.Dir(program))
 	n := &Node{bin: filepath.Join(t.TempDir(), "personad.exe")}
 	n.setManaged([]proto.ManagedLauncher{{Name: "managed", Agent: "codex"}})
 	input, err := os.CreateTemp(t.TempDir(), "input")
@@ -165,7 +169,7 @@ func TestModelRunCodexWindowsManagedCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Path != n.bin || !slices.Equal(cmd.Args[1:], []string{"launch", "managed", "exec", "--json", "-"}) || cmd.Stdin != input || envValue(cmd.Env, modelSourceEnv) != `{"role":"background"}` {
+	if cmd.Path != program || !slices.Equal(cmd.Args[1:], []string{"exec", "--json", "-"}) || cmd.Stdin != input || envValue(cmd.Env, modelSourceEnv) != `{"role":"background"}` {
 		t.Fatalf("managed command lost native launch semantics: %v", cmd.Args)
 	}
 	killGroupOnCancel(cmd)
@@ -212,14 +216,12 @@ func TestModelRunCodexWindowsAliasDiskFallback(t *testing.T) {
 
 func TestModelRunCodexWindowsManagedEmptyBin(t *testing.T) {
 	n := &Node{}
-	n.setManaged([]proto.ManagedLauncher{{Name: "managed", Agent: "codex"}})
-	want, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd, handled, err := n.nativeModelRunCodexCommand(t.Context(), "managed", []string{"exec", "-"}, t.TempDir(), nil)
-	if err != nil || !handled || cmd == nil || cmd.Path != want || !slices.Equal(cmd.Args[1:], []string{"launch", "managed", "exec", "-"}) {
-		t.Fatalf("handled=%v command=%v err=%v", handled, cmd, err)
+	program := powerShell7FakeProgram(t, "codex.exe")
+	t.Setenv("PATH", filepath.Dir(program))
+	n.setManaged([]proto.ManagedLauncher{{Name: "managed", Agent: "codex", Model: "fixture"}})
+	cmd, err := n.modelRunCodexCommand(t.Context(), "managed", []string{"exec", "-"}, t.TempDir(), nil)
+	if err != nil || cmd == nil || cmd.Path != program || !slices.Equal(cmd.Args[1:], []string{"-m", "fixture", "exec", "-"}) {
+		t.Fatalf("command=%v err=%v", cmd, err)
 	}
 }
 

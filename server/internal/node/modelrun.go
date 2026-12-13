@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -268,63 +269,132 @@ func tomlString(s string) string {
 }
 
 // codexModelRunArgs is shared with the stricter Web bundle review runner.
-func codexModelRunArgs(p proto.ModelRunParams, dir string) ([]string, error) {
+func codexModelRunArgs(p proto.ModelRunParams) []string {
 	args := []string{
-		"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+		"exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check",
 		"-s", "read-only", "--color", "never", "--json",
-		"-c", `approval_policy="never"`,
-		"-c", "mcp_servers={}",
-		"-c", `web_search="disabled"`,
-		"-c", "agents.max_depth=0",
 	}
 	// Clear local execution, file access, connectors, lifecycle hooks, and persistence features.
 	for _, feature := range []string{
 		"shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent_v2", "multi_agent",
 		"sleep_tool", "view_image", "goals", "code_mode_host", "browser_use", "computer_use", "image_generation", "memories",
+		"current_time_reminder",
 	} {
 		args = append(args, "--disable", feature)
 	}
 	if p.Model != "" {
 		args = append(args, "-m", p.Model)
 	}
-	if p.Effort != "" {
-		args = append(args, "-c", "model_reasoning_effort="+tomlString(p.Effort))
-	}
-	if p.System != "" {
-		// A temporary file keeps the system prompt out of the process arguments.
-		sysPath, err := writeTempFile(dir, "system.md", p.System)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, "-c", "model_instructions_file="+tomlString(sysPath))
-	}
-	return append(args, "-"), nil // Read the prompt from stdin.
+	return append(args, "-") // Read the prompt from stdin.
 }
 
 // modelRunCodexCommand uses native execution when possible and preserves shell launchers otherwise.
 func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args []string, dir string, input *os.File) (*exec.Cmd, error) {
+	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
+		provider, err := n.readyManagedLauncher(ctx, launcher)
+		if err != nil {
+			return nil, err
+		}
+		bin, err := agentExecutable("codex")
+		if err != nil {
+			return nil, err
+		}
+		managed := managedEnv(provider)
+		env := append(withoutEnv(os.Environ(), envNames(managed)), managed...)
+		argv := launchArgv("codex", args, provider.Args, "", provider.Model, managed, "")
+		return n.resolvedCodexCommand(ctx, bin, argv, withOpGuardEnv(env, n.dir), dir, input)
+	}
 	if cmd, handled, err := n.nativeModelRunCodexCommand(ctx, launcher, args, dir, input); handled {
 		return cmd, err
 	}
-	command := codexShellWith(n.launcherForScript(launcher)+localShellArgs(args), "")
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = loginShell(ctx, command)
-		cmd.Dir, cmd.Stdin = dir, input
+	var bin string
+	var launch Probe
+	var err error
+	if words, ok := n.codexArgv(launcher); ok && len(words) == 1 && filepath.IsAbs(words[0]) {
+		bin = words[0]
+		launch, err = shellEnvProbe(ctx)
 	} else {
-		cmd = loginShell(ctx, "cd "+scriptPath(dir)+" && "+command+" < "+scriptPath(input.Name()))
+		launch, err = n.codexRunProbe(ctx, launcher)
+		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(launch.File), ".ps1") {
+			cmd := loginShell(ctx, localInvocation(launch.File, localShellQuote)+localShellArgs(args))
+			cmd.Dir, cmd.Stdin = dir, input
+			cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
+			return cmd, nil
+		}
+		if err == nil && (launch.Agent != "codex" || launch.envUnknown) {
+			return nil, errors.New("model.run: cannot isolate Codex launcher")
+		}
 	}
-	cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
+	if err != nil {
+		return nil, err
+	}
+	env := launch.Shell
+	if env == nil {
+		env = envListToMap(os.Environ())
+	}
+	for _, key := range launch.Unset {
+		delete(env, key)
+	}
+	maps.Copy(env, launch.Env)
+	if bin == "" {
+		if runtime.GOOS == "windows" {
+			bin = agentExecutableOnDisk("codex")
+		} else {
+			bin = resolveBareExecViaPath("codex", env["PATH"], dir, nil)
+		}
+	}
+	argv := append([]string{bin}, launch.Args...)
+	return n.resolvedCodexCommand(ctx, bin, append(argv, args...), envList(env), dir, input)
+}
+
+func (n *Node) codexRunProbe(ctx context.Context, launcher string) (Probe, error) {
+	if launcher != "codex" || runtime.GOOS == "windows" {
+		return n.launcherProbe(ctx, launcher)
+	}
+	script := `function __persona_run { codex "$@"; }
+if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then
+  functions[__persona_run]=$functions[codex]
+fi
+` + probeScript("__persona_run")
+	cmd := loginShell(ctx, script)
+	killGroupOnCancel(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return Probe{}, err
+	}
+	launch, ok := parseProbe(string(out))
+	if !ok {
+		return Probe{}, errProbeUnseen
+	}
+	return launch, nil
+}
+
+func (n *Node) resolvedCodexCommand(ctx context.Context, bin string, argv, env []string, dir string, input *os.File) (*exec.Cmd, error) {
+	if !filepath.IsAbs(bin) {
+		return nil, errors.New("model.run: Codex executable not found")
+	}
+	source := modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)
+	env = append(withoutEnv(env, envNames(source)), source...)
+	bin, env, err := codexStartProgram(bin, true, env)
+	if err != nil {
+		return nil, err
+	}
+	if err := guardCodexWritableSymlinks(ctx, argv, env, dir, n.home); err != nil {
+		return nil, err
+	}
+	argv, env = codexModelSource(argv, env, dir, n.home)
+	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	cmd.Dir, cmd.Stdin, cmd.Env = dir, input, env
 	return cmd, nil
 }
 
 // modelRunCodex executes a single isolated turn via `codex exec`.
 func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error) (proto.ModelRunAnswer, error) {
-	args, err := codexModelRunArgs(p, dir)
+	home, err := n.codexRunHome(dir)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
-	args = append(args[:len(args)-1], "-c", "include_apply_patch_tool=false", "-")
+	defer os.RemoveAll(home)
 	in, err := writeTempFile(dir, "prompt.md", p.Prompt)
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
@@ -334,7 +404,13 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 		return proto.ModelRunAnswer{}, err
 	}
 	defer input.Close()
-	cmd, err := n.modelRunCodexCommand(ctx, p.Launcher, args, dir, input)
+	cmd, err := n.modelRunCodexCommand(ctx, p.Launcher, codexModelRunArgs(p), dir, input)
+	if err == nil {
+		err = prepareCodexExec(ctx, cmd, home, p, false)
+	}
+	if ctx.Err() != nil {
+		return proto.ModelRunAnswer{}, timedOut
+	}
 	if err != nil {
 		return proto.ModelRunAnswer{}, err
 	}
