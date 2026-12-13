@@ -35,6 +35,23 @@ const PAGE_CELL = { min: 12, max: 18 };
 /** From this square size the page names all seven weekdays (short names), below it Monday, Wednesday and Friday. */
 const ALL_WEEKDAYS_FROM = 14;
 const YEAR_WEEKS = 53;
+/** Allowance for the short weekday column + gap so `allWeekdays` depends only on `.tc-body` width and never forms a
+ *  ResizeObserver feedback loop with the `flex-1` grid sibling (#31319). */
+const ALL_WEEKDAYS_ROOM = 36;
+
+function useWidthObserver(): [number, (el: HTMLDivElement | null) => (() => void) | undefined] {
+  const [width, setWidth] = useState(0);
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const e = entries[0];
+      if (e) setWidth(e.contentRect.width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [width, ref];
+}
 
 const utc = (date: string) => new Date(`${date}T00:00:00Z`);
 const dayName = (date: string) => formatDate(utc(date), { month: "short", day: "numeric", weekday: "short", timeZone: "UTC" });
@@ -68,22 +85,18 @@ export function useUsageDays(enabled = true): UsageDays | null {
 export default function TokenCalendar({ days, page, hours, footer }: { days?: UsageDays | null; page?: boolean; hours?: UsageHours | null; footer?: React.ReactNode } = {}) {
   const own = useUsageDays(days === undefined); // the page reads them for its totals and hands them in
   const data = days !== undefined ? days : own;
-  const [width, setWidth] = useState(0);
+  // The outer `.tc-body` width is invariant to the weekday label column, while the inner `flex-1` column measures
+  // the room remaining beside it so a narrow window shows fewer weeks and `size` fits without horizontal overflow.
+  const [width, measure] = useWidthObserver();
+  const [bodyWidth, measureBody] = useWidthObserver();
   const [picked, setPicked] = useState<string | null>(null);
   const [hovered, setHovered] = useState<{ date: string; c: number; r: number } | null>(null);
-  // The squares' room, measured where they are drawn: a narrower window shows fewer weeks.
-  const measure = useCallback((el: HTMLDivElement | null) => {
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
   const size = page ? pageCell(width) : CELL;
   const weeks = weeksThatFit(width, size, GAP);
   const layout = useMemo(() => calendarLayout(data?.days ?? [], weeks), [data, weeks]);
   const byDate = useMemo(() => new Map((data?.days ?? []).map((d) => [d.date, d])), [data]);
   const shown = useMemo(() => layout.columns.flat().flatMap((c) => (c.date ? [c.date] : [])), [layout]);
-  const allWeekdays = page && size >= ALL_WEEKDAYS_FROM;
+  const allWeekdays = Boolean(page && pageCell(bodyWidth - ALL_WEEKDAYS_ROOM) >= ALL_WEEKDAYS_FROM);
   const weekdays = useMemo(
     () =>
       (allWeekdays ? [0, 1, 2, 3, 4, 5, 6] : [0, 2, 4]).map((r) => ({
@@ -105,8 +118,8 @@ export default function TokenCalendar({ days, page, hours, footer }: { days?: Us
   const panelDate = picked ?? lastDate;
   const tipAt = page && hovered ? { ...hovered, total: dayTotal(byDate.get(hovered.date) ?? { date: hovered.date }) } : null;
   const body = (
-    <div className={page ? "tc-body flex gap-1.5 text-submeta text-ink-3" : "mt-2 flex gap-1 text-submeta text-ink-3"}>
-      <div aria-hidden style={{ display: "grid", gridTemplateRows: `${CELL + 13}px repeat(7, ${size}px)`, rowGap: GAP }}>
+    <div ref={page ? measureBody : undefined} className={page ? "tc-body flex gap-1.5 text-submeta text-ink-3" : "mt-2 flex gap-1 text-submeta text-ink-3"}>
+      <div aria-hidden style={{ display: "grid", gridTemplateRows: `${CELL + 13}px repeat(7, ${size}px)`, rowGap: GAP, flexShrink: 0, whiteSpace: "nowrap" }}>
         <span />
         {Array.from({ length: 7 }, (_, r) => (
           <span key={r} style={{ lineHeight: `${size}px` }}>{weekdays.find((w) => w.r === r)?.name ?? ""}</span>
