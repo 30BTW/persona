@@ -60,7 +60,7 @@ conversation the hub checked as its `source.session`.
 
 ## One write, one transaction
 
-`db.WriteAssistantRuleEntry` runs under the ledger's advisory lock: the idempotent replay (the id is derived from the
+`db.WriteAssistantManagedEntry` runs under the ledger's advisory lock: the idempotent replay (the id is derived from the
 extension and its `idempotency_key`), the head checks (`expected_head_id` and `supersedes` must still be the newest
 entry of their chain), the one-active-entry-per-key rule (not counting the entry superseded or the `replace_ids`), the
 `superseded` records for `replace_ids`, and the insert. A lost race or a held key answers `conflict` with

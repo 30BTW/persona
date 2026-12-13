@@ -501,7 +501,7 @@ The manager hands the document to the engine (`Engine.Selection`); an engine wit
   a larger context. The positional search path cannot see `sender_type` on `history.anchors` hits; after an around
   page returns the full messages, a mention-class search anchor proved to be a filtered bot/agent sender is dropped
   before its window is built (no `NearMention`, no standalone write). When an unreadable chat falls back to the
-  search hits' thin anchor messages (`keepAnchorHits`), those anchors carry no sender class, so the same fail-open
+  search hits' thin anchor messages (`refreshAnchorHits`), those anchors carry no sender class, so the same fail-open
   behavior applies: a bot hit the search returned without a full message is kept and re-judged by `WriteHistory` with
   an empty sender type.
 
@@ -661,7 +661,7 @@ assistant's `kb_history_*` tools control it. It is **off by default**.
 
 #### When it runs
 
-The driver runs in its own goroutine (`kbHistoryLoop`, never inside the knowledge base's loop), looks every minute (at once after `kb_history_resume`) and reads a source only when
+The driver runs in its own goroutine (`historyLoop`, never inside the knowledge base's loop), looks every minute (at once after `kb_history_resume`) and reads a source only when
 **all** of these hold:
 
 1. the knowledge base is on, open and writable (not `read_only`), and the manager is connected and not a mesh member's standby;
@@ -903,7 +903,7 @@ Files record clock times, not timezones, so each file declares its timezone and 
   - Write first to `messages.rezone/`, then swap with `messages/`, so each chat is entirely new or entirely old.
   - Interrupted work resumes next time: before the swap, original files remain untouched; after it, only `messages.old/` needs deletion. The same data is never converted twice.
 - **Timelines:** `log.md`'s heading includes the timezone (`# 时间线 · Asia/Shanghai`, "Timeline"; bare `# 时间线` means the hub's timezone). Rewrite the whole file once.
-- **When to move:** call `Rezone` when the manager opens the knowledge base (`kbOpenLocked` in `assistant/knowledge/kb.go`) and before each archive round (`kbRound`); do not move if the user timezone cannot be read. Once all data is moved, the same timezone does not trigger another traversal.
+- **When to move:** call `Rezone` when the manager opens the knowledge base (`kbOpenLocked` in `assistant/knowledge/kb.go`) and before each archive round (`kbArchiveLane`); do not move if the user timezone cannot be read. Once all data is moved, the same timezone does not trigger another traversal.
   If the phone changes timezone (travel), the next round moves everything to it.
 - **Reads and writes use the same timezone:**
   - Before reading or writing a chat, ensure it is in the current timezone;

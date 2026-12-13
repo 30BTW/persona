@@ -390,9 +390,8 @@ suites, and the hub. A rule change adds or changes a case there first; copying i
 is not a substitute for replaying the fixture. The hub, web and Android replay every concern case. Until Apple's native
 concern follow-up, its fixture suite replays every non-concern case and keeps the documented compatibility behavior.
 
-A change to an existing rule changes all of them in the same PR. One exception is open: Check and close (#19378) is in
-the hub, the web and Apple, and Android follows in #21616; until then Android files a seen finished turn in Done and
-its fixture suites (`TodoTriageFixtureTest`, the entries cases) fail on the cases that moved. Native differences: iOS / Mac keep restores in the device's
+A change to an existing rule changes all of them in the same PR. Check and close (#19378) is in all four clients:
+the hub, the web, Apple and Android (#21616, #21778). Native differences: iOS / Mac keep restores in the device's
 `UserDefaults` (`todos.restored`) and Android in its local preferences, as the web keeps them per browser; the iOS list
 has no Status | Folder switch (it had no folder view), and the Mac shows a merged row's members as a disclosure under the
 lead. The iOS list draws a row's "N related" inside the lead's row, under its words (Android's card already had it). iOS and
