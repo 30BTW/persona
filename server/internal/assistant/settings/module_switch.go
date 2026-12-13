@@ -175,12 +175,16 @@ type moduleSwitchUpdater interface {
 	UpdateSetting(context.Context, string, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
 }
 
+type ModuleAliases interface {
+	ProjectModuleAliases(context.Context, *assistantwire.ModuleSwitchView) error
+	SwitchModuleAlias(context.Context, assistantwire.ModuleSwitchUpdate, string) error
+}
+
 // ModuleChanges serializes the commit and subsequent runtime publication for one manager.
 type ModuleChanges struct {
-	mu          sync.Mutex
-	publish     func(context.Context, ModuleSwitch) error
-	project     func(context.Context, *assistantwire.ModuleSwitchView) error
-	changeAlias func(context.Context, assistantwire.ModuleSwitchUpdate, string) error
+	mu      sync.Mutex
+	publish func(context.Context, ModuleSwitch) error
+	aliases ModuleAliases
 }
 
 // NewModuleChanges accepts an idempotent publisher. Cold managers pass nil and read the choices at startup.
@@ -188,16 +192,23 @@ func NewModuleChanges(publish func(context.Context, ModuleSwitch) error) *Module
 	return &ModuleChanges{publish: publish}
 }
 
-func (c *ModuleChanges) BindAliases(project func(context.Context, *assistantwire.ModuleSwitchView) error, change func(context.Context, assistantwire.ModuleSwitchUpdate, string) error) {
-	c.project, c.changeAlias = project, change
+func (c *ModuleChanges) BindAliases(aliases ModuleAliases) {
+	c.aliases = aliases
+}
+
+func (c *ModuleChanges) ProjectAliases(ctx context.Context, view *assistantwire.ModuleSwitchView) error {
+	if c.aliases == nil {
+		return nil
+	}
+	return c.aliases.ProjectModuleAliases(ctx, view)
 }
 
 func (c *ModuleChanges) projected(ctx context.Context, sw ModuleSwitch) (ModuleSwitch, []string, error) {
-	if c.project == nil {
+	if c.aliases == nil {
 		return sw, nil, nil
 	}
 	view := assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled, OptIn: ModuleOptIns(nil)}
-	if err := c.project(ctx, &view); err != nil {
+	if err := c.aliases.ProjectModuleAliases(ctx, &view); err != nil {
 		return ModuleSwitch{}, nil, err
 	}
 	return ModuleSwitch{Disabled: view.Disabled, Enabled: view.Enabled}.canonical(), view.HotReload, nil
@@ -233,7 +244,7 @@ func (c *ModuleChanges) PatchAs(ctx context.Context, st platform.Store, in assis
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if slices.Contains(BuiltinModuleAliases(), in.Module) {
-		if c.changeAlias == nil || c.changeAlias(ctx, in, actor) != nil {
+		if c.aliases == nil || c.aliases.SwitchModuleAlias(ctx, in, actor) != nil {
 			return ModuleSwitch{}, ErrModuleSwitchUnavailable
 		}
 		return ReadModuleSwitch(ctx, st)
@@ -267,7 +278,7 @@ func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal
 	for _, id := range BuiltinModuleAliases() {
 		off := next.aliasOff(id)
 		if off != current.aliasOff(id) {
-			if c.changeAlias == nil || !slices.Contains(aliases, id) {
+			if !slices.Contains(aliases, id) {
 				return ErrModuleSwitchUnavailable
 			}
 			state := assistantwire.ModuleSwitchStateEnabled
@@ -294,7 +305,7 @@ func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal
 		return err
 	}
 	for _, change := range changes {
-		if err := c.changeAlias(ctx, change, "persona_settings"); err != nil {
+		if err := c.aliases.SwitchModuleAlias(ctx, change, "persona_settings"); err != nil {
 			return err
 		}
 	}

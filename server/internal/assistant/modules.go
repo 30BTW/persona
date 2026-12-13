@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/larkhost"
@@ -93,10 +92,6 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 			}
 		})
 	})
-	s.moduleChanges.BindAliases(s.projectModuleAliases, func(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
-		host, _ := s.ext.(*extmgr.Manager)
-		return host.SwitchModuleAlias(ctx, change, actor)
-	})
 }
 
 func (s *Service) moduleRoute(pattern string, handler http.HandlerFunc) http.HandlerFunc {
@@ -129,19 +124,14 @@ func reservedCoreToolNames() map[string]bool {
 }
 
 func (s *Service) weeklyReviews() reviews.WeeklyCompat {
-	host, _ := s.ext.(*extmgr.Manager)
+	host, _ := s.ext.(reviews.InstallationHost)
 	return reviews.NewWeeklyCompat(host)
-}
-
-func (s *Service) projectModuleAliases(ctx context.Context, view *assistantwire.ModuleSwitchView) error {
-	host, _ := s.ext.(*extmgr.Manager)
-	return host.ProjectModuleAliases(ctx, view)
 }
 
 func (s *Service) moduleFeatures() []string {
 	features := s.moduleRuntime.Current().Features()
 	var view assistantwire.ModuleSwitchView
-	if s.projectModuleAliases(s.runCtx(), &view) == nil {
+	if s.moduleChanges.ProjectAliases(s.runCtx(), &view) == nil {
 		for _, id := range view.Loaded {
 			features = append(features, "module."+id)
 		}

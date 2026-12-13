@@ -68,6 +68,56 @@ func TestConcurrentModulePUTsStayOnTheExplicitManager(t *testing.T) {
 	}
 }
 
+type aliasHost struct {
+	assistant.ExtensionTools
+	enabled bool
+	change  assistantwire.ModuleSwitchUpdate
+	actor   string
+}
+
+func (host *aliasHost) ProjectModuleAliases(_ context.Context, view *assistantwire.ModuleSwitchView) error {
+	view.HotReload = append(view.HotReload, "weekly-review")
+	if !host.enabled {
+		view.Disabled = append(view.Disabled, "weekly-review")
+	}
+	return nil
+}
+
+func (host *aliasHost) SwitchModuleAlias(_ context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
+	host.change, host.actor = change, actor
+	host.enabled = change.State == assistantwire.ModuleSwitchStateEnabled
+	return nil
+}
+
+func TestExtensionModuleAliasBinding(test *testing.T) {
+	store := new(platformtest.MemStore)
+	service := assistant.New(assistant.Options{ID: assistantwire.AssistantID, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	host := &aliasHost{enabled: true}
+	service.SetExtensions(host)
+	disable := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(test.Context(), http.MethodPut, assistantwire.ModulesPath, strings.NewReader(`{"module":"weekly-review","state":"disabled"}`))
+		req.Header.Set(assistant.RoleHeader, "full")
+		req.Header.Set(assistantwire.ManagerHeader, assistantwire.AssistantID)
+		req.Header.Set(assistantwire.DeviceIDHeader, "phone")
+		reply := httptest.NewRecorder()
+		service.ServeHTTP(reply, req)
+		return reply
+	}
+	writes := store.Puts()
+	reply := disable()
+	var view assistantwire.ModuleSwitchView
+	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &view) != nil || !slices.Contains(view.Disabled, "weekly-review") || !slices.Contains(view.HotReload, "weekly-review") {
+		test.Fatalf("alias projection: %d %s", reply.Code, reply.Body)
+	}
+	if host.actor != "phone" || host.change.Module != "weekly-review" || host.change.State != assistantwire.ModuleSwitchStateDisabled || store.Puts() != writes {
+		test.Fatalf("alias write: %q %+v, local writes: %d", host.actor, host.change, store.Puts()-writes)
+	}
+	service.SetExtensions(nil)
+	if reply := disable(); reply.Code != http.StatusServiceUnavailable || store.Puts() != writes {
+		test.Fatalf("detached host: %d %s", reply.Code, reply.Body)
+	}
+}
+
 func TestModuleReplacementChecksInstallationAtApproval(test *testing.T) {
 	ctx, store := test.Context(), new(platformtest.MemStore)
 	const alias = "weekly-review"
@@ -76,23 +126,14 @@ func TestModuleReplacementChecksInstallationAtApproval(test *testing.T) {
 		test.Fatalf("legacy settings overrode the installation: %v", off)
 	}
 	changes := settings.NewModuleChanges(nil)
-	enabled := false
-	changes.BindAliases(func(_ context.Context, view *assistantwire.ModuleSwitchView) error {
-		view.HotReload = []string{alias}
-		if !enabled {
-			view.Disabled = []string{alias}
-		}
-		return nil
-	}, func(context.Context, assistantwire.ModuleSwitchUpdate, string) error {
-		test.Fatal("stale approval changed the installation")
-		return nil
-	})
+	host := new(aliasHost)
+	changes.BindAliases(host)
 	proposal, err := changes.Prepare(ctx, store, new(kernel.Kernel), json.RawMessage(`{"disabled":["weekly-review","glasses"]}`))
 	if err != nil || proposal.Unchanged() {
 		test.Fatalf("prepare legacy replacement: %v", err)
 	}
-	enabled = true
-	if err := changes.Replace(ctx, store, proposal); !errors.Is(err, approval.ErrStale) || store.Puts() != 0 {
+	host.enabled = true
+	if err := changes.Replace(ctx, store, proposal); !errors.Is(err, approval.ErrStale) || store.Puts() != 0 || host.change.Module != "" {
 		test.Fatalf("changed alias should invalidate approval before writing, got %v (%d writes)", err, store.Puts())
 	}
 }

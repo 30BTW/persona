@@ -173,7 +173,7 @@ func TestWeeklyManagerRollbackAndCleanReinstall(test *testing.T) {
 		remote := httptest.NewRequest("POST", weeklyAdmin+"upgrade?discard_retained=1", strings.NewReader(body))
 		remote.Header.Set(assistantwire.RoleHeader, "full")
 		denied := httptest.NewRecorder()
-		client.host.ServeHTTP(denied, remote)
+		client.host.(http.Handler).ServeHTTP(denied, remote)
 		if denied.Code != http.StatusForbidden {
 			test.Fatalf("non-owner discard: %d", denied.Code)
 		}

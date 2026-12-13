@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
@@ -32,9 +33,15 @@ const (
 	weeklySettingsPath = "/api/v1/weekly-review/settings"
 )
 
-type WeeklyCompat struct{ host *extmgr.Manager }
+type InstallationHost interface {
+	Available() bool
+	BuiltinInstallation(context.Context, string) (extmgr.Installation, error)
+	CapabilityExtensions(context.Context) ([]assistantwire.IntegrationExtensionRead, error)
+}
 
-func NewWeeklyCompat(host *extmgr.Manager) WeeklyCompat { return WeeklyCompat{host: host} }
+type WeeklyCompat struct{ host InstallationHost }
+
+func NewWeeklyCompat(host InstallationHost) WeeklyCompat { return WeeklyCompat{host: host} }
 
 func (bridge WeeklyCompat) Enabled(ctx context.Context) bool {
 	if bridge.host == nil || !bridge.host.Available() {
@@ -159,7 +166,17 @@ type ownerPick struct {
 	Approval wire.AppointmentApprovalID `json:"approval_id,omitempty"`
 }
 
-func dispatchReview(out http.ResponseWriter, req *http.Request, slot extmgr.Installation, path string, data []byte) error {
+type appointmentReader interface {
+	Appointment(context.Context, wire.AppointmentRef) (db.TodoAppointment, error)
+}
+
+type reviewDispatcher interface {
+	appointmentReader
+	AppointmentRevision() db.AppointmentRevision
+	Dispatch(http.ResponseWriter, *http.Request, string) error
+}
+
+func dispatchReview(out http.ResponseWriter, req *http.Request, slot reviewDispatcher, path string, data []byte) error {
 	var pick ownerPick
 	if req.Method == http.MethodPost {
 		decoder := json.NewDecoder(bytes.NewReader(data))
@@ -236,7 +253,7 @@ func dispatchReview(out http.ResponseWriter, req *http.Request, slot extmgr.Inst
 	}
 }
 
-func projectReview(out http.ResponseWriter, req *http.Request, slot extmgr.Installation, raw []byte) error {
+func projectReview(out http.ResponseWriter, req *http.Request, slot appointmentReader, raw []byte) error {
 	var result struct {
 		assistantwire.WeeklyReview
 		Meeting *struct {
@@ -357,9 +374,13 @@ func describeSetting(lang i18n.Lang, value assistantwire.WeeklyReviewSettings) s
 	})
 }
 
+type settingsCaller interface {
+	CallJSON(context.Context, string, string, json.RawMessage, string, any) (string, error)
+}
+
 type weeklyChange struct {
 	weeklyPreview
-	slot     extmgr.Installation
+	slot     settingsCaller
 	revision string
 }
 

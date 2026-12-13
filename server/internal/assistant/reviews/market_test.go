@@ -164,7 +164,7 @@ func (client *weeklyClient) admin(test *testing.T, method, path, body string, st
 	req.Header.Set(extwire.HeaderOwner, "1")
 	req.Header.Set(extwire.HeaderRole, "full")
 	reply := httptest.NewRecorder()
-	client.host.ServeHTTP(reply, req)
+	client.host.(http.Handler).ServeHTTP(reply, req)
 	if reply.Code != status {
 		test.Fatalf("%s %s: %d want %d: %.500s", method, path, reply.Code, status, reply.Body.String())
 	}

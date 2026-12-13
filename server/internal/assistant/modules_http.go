@@ -58,7 +58,7 @@ func (s *Service) moduleSwitchHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := snapshot.SwitchView(sw)
-	if err := s.projectModuleAliases(ctx, &view); err != nil {
+	if err := s.moduleChanges.ProjectAliases(ctx, &view); err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-profile.module_switch_unavailable"))
 		return
 	}
