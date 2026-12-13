@@ -120,6 +120,8 @@
   "device_other": "另一台设备",
   "avatar_toggle": "显示数字人",
   "avatar_label": "数字人",
-  "avatar_collapse": "收起数字人",
-  "avatar_expand": "展开数字人"
+  "avatar_mode": "数字人显示方式",
+  "avatar_mode_full": "全屏",
+  "avatar_mode_side": "边看边聊",
+  "avatar_mode_voice": "只语音"
 }

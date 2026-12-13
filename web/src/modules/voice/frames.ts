@@ -3,7 +3,7 @@
 // default, so a newer extension never breaks an older page. Only a call uses them, so they load with its code
 // (call-stack.ts, #3461), not with the first screen.
 import { otherManager } from "../../lib/manager-choice";
-import { AVATAR_VIDEO_CALL_PARAM } from "./avatar-wire";
+import { AVATAR_VIDEO_CALL_PARAM, type AvatarVideoSize } from "./avatar-wire";
 import {
   DEFAULT_INPUT_RATE, DEFAULT_OUTPUT_RATE,
   type VoiceAvatarReady, type VoiceFrame, type VoiceStart, type VoiceTargetInfo,
@@ -33,7 +33,16 @@ function readyAvatar(v: unknown): VoiceAvatarReady | undefined {
   const token = nonBlank(a.token);
   const state = nonBlank(a.state);
   if (!token || !state) return undefined;
-  return { state, token, reason: nonBlank(a.reason), poster: posterVersion(a.poster) };
+  return { state, token, reason: nonBlank(a.reason), poster: posterVersion(a.poster), video: videoSize(a.video) };
+}
+
+/** The video's size to expect (`video: {width, height}`, docs/assistant/voice.md 5.13): whole pixels from 1 to 8192;
+ *  anything else is no size said. */
+function videoSize(v: unknown): AvatarVideoSize | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const { width, height } = v as Record<string, unknown>;
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 8192;
+  return ok(width) && ok(height) ? { width, height } : undefined;
 }
 
 /** The avatar's poster version (docs/assistant/voice.md 5.13 "Poster"); anything else is no poster. */
@@ -122,7 +131,7 @@ export function parseFrame(text: string): VoiceFrame | null {
     }
     case "avatar": {
       const state = nonBlank(o.state);
-      return state ? { type, avatar: { state, reason: nonBlank(o.reason), poster: posterVersion(o.poster) } } : { type: "other", name: type };
+      return state ? { type, avatar: { state, reason: nonBlank(o.reason), poster: posterVersion(o.poster), video: videoSize(o.video) } } : { type: "other", name: type };
     }
     case "error":
       return { type, failure: { code: nonBlank(o.code), message: str(o.message) ?? "", fatal: o.fatal === true } };

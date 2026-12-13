@@ -120,6 +120,8 @@
   "device_other": "別のデバイス",
   "avatar_toggle": "アバターを表示",
   "avatar_label": "アバター",
-  "avatar_collapse": "アバターを折りたたむ",
-  "avatar_expand": "アバターを展開"
+  "avatar_mode": "アバターの表示",
+  "avatar_mode_full": "全画面",
+  "avatar_mode_side": "並べて表示",
+  "avatar_mode_voice": "音声のみ"
 }

@@ -46,6 +46,8 @@ export interface VoiceAvatarReady {
   reason?: string;
   /** The avatar's poster version while the extension has one (docs/assistant/voice.md 5.13 "Poster"). */
   poster?: string;
+  /** The video's size to expect (`video: {width, height}`), so the page lays the picture out before its first frame. */
+  video?: AvatarVideoSize;
 }
 
 export interface VoiceAvatarStatus {
@@ -53,6 +55,14 @@ export interface VoiceAvatarStatus {
   reason?: string;
   /** The current poster version; absent: none. A change of poster alone repeats the state. */
   poster?: string;
+  /** The video's size to expect, when this frame says it; absent: as said before. */
+  video?: AvatarVideoSize;
+}
+
+/** A picture's size in pixels (`ready.avatar.video`, `avatar.video`). */
+export interface AvatarVideoSize {
+  width: number;
+  height: number;
 }
 
 /** Path after the extension's root that serves the avatar's poster (`GET …/avatar/poster`). */

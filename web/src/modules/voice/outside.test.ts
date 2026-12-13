@@ -248,17 +248,23 @@ describe("a live call outside its tab", () => {
     expect(requestWindow).toHaveBeenCalledWith({ width: 340, height: 96 });
     await vi.waitFor(() => expect(pip.mounted).toBe(1));
 
-    // Avatar negotiates -> asks PiP window to resize to avatar size (including chrome delta 8x28).
+    // Avatar negotiates with no size said -> a square picture over the row of buttons (including chrome delta 8x28).
     snap = { muted: false, avatarNegotiated: true, avatarEnabled: true, avatarState: "live" };
     showOutside(outside);
-    expect(win.resizeTo).toHaveBeenLastCalledWith(296 + 8, 356 + 28);
+    expect(win.resizeTo).toHaveBeenLastCalledWith(240 + 8, 240 + 56 + 28);
+
+    // The portrait's size said ahead -> a portrait window, 240 wide.
+    snap = { muted: false, avatarNegotiated: true, avatarEnabled: true, avatarState: "live", avatarVideoSize: { width: 448, height: 768 } } as typeof snap;
+    showOutside(outside);
+    expect(win.resizeTo).toHaveBeenLastCalledWith(240 + 8, 411 + 56 + 28);
+    expect(win.resizeTo).toHaveBeenCalledTimes(2);
 
     // Avatar state transiently goes off -> keeps avatar size (no jump without user action).
-    snap = { muted: false, avatarNegotiated: true, avatarEnabled: true, avatarState: "off" };
+    snap = { muted: false, avatarNegotiated: true, avatarEnabled: true, avatarState: "off", avatarVideoSize: { width: 448, height: 768 } } as typeof snap;
     showOutside(outside);
-    expect(win.resizeTo).toHaveBeenCalledTimes(1);
+    expect(win.resizeTo).toHaveBeenCalledTimes(2);
 
-    // User toggles Show avatar off -> asks PiP window to shrink back to compact size.
+    // User picks Voice only -> asks PiP window to shrink back to compact size.
     snap = { muted: false, avatarNegotiated: true, avatarEnabled: false, avatarState: "live" };
     showOutside(outside);
     expect(win.resizeTo).toHaveBeenLastCalledWith(340 + 8, 96 + 28);
@@ -300,17 +306,18 @@ describe("a live call outside its tab", () => {
     expect(requestWindow).toHaveBeenCalledWith({ width: 340, height: 96 });
     await vi.waitFor(() => expect(pip.mounted).toBe(1));
 
-    // The poster is in: the window grows to the avatar square's size.
+    // The poster is in: the window grows to the picture's size (a square: no size said).
     snap = { ...base, avatarPosterState: "ready", avatarPoster: "blob:p1" };
     showOutside(outside);
-    expect(win.resizeTo).toHaveBeenLastCalledWith(296, 356);
+    expect(win.resizeTo).toHaveBeenLastCalledWith(240, 296);
     showOutside(null);
 
-    // Opened with the poster already in: at the avatar square's size from the start.
+    // Opened with the poster already in and the portrait's size said: a portrait window from the start.
+    snap = { ...base, avatarPosterState: "ready", avatarPoster: "blob:p1", avatarVideoSize: { width: 448, height: 768 } };
     const again = { ...outside, call: { getSnapshot: () => snap, setMuted: vi.fn() } as never };
     showOutside(again);
     openCallPip();
-    expect(requestWindow).toHaveBeenLastCalledWith({ width: 296, height: 356 });
+    expect(requestWindow).toHaveBeenLastCalledWith({ width: 240, height: 467 });
     await vi.waitFor(() => expect(pip.mounted).toBe(2));
     showOutside(null);
   });

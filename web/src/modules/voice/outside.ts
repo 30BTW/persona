@@ -7,6 +7,7 @@
 import { t } from "../../i18n";
 import { setTitleLead } from "../../lib/attention-signals";
 import { setDesktopCall } from "../../lib/desktop-live";
+import { avatarAspect, pipAvatarWindow } from "./avatar-layout";
 import type { VoiceConversation } from "./conversation";
 import { liveClock } from "./live-clock";
 
@@ -24,30 +25,32 @@ export interface Outside {
 const ACTIONS = ["hangup", "togglemicrophone", "enterpictureinpicture"] as const;
 type Action = (typeof ACTIONS)[number];
 
-const PIP_AVATAR_SIZE = { width: 296, height: 356 } as const;
 const PIP_COMPACT_SIZE = { width: 340, height: 96 } as const;
 
 let shown: Outside | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
 let micActive: boolean | null = null;
 let pipWindow: Window | null = null;
-let pipAvatarMode: boolean | null = null;
+/** The size the window was opened at or last asked for ("WxH"), so it is asked again only on a change. */
+let pipAvatarMode: string | null = null;
 let pipOpening = false;
 let pipGen = 0;
 
-/** Whether the PiP window shows the avatar's square: the same rule as PipCall's frame (under Reduce Motion only with a
- *  poster, which it shows still; docs/assistant/voice.md 5.13 "Poster"), so the window opens at, and resizes to, the
- *  size of the layout it will hold. */
-function wantsPipAvatar(o: Outside): boolean {
+/** The PiP window's size: a portrait window of the avatar's shape when it shows the avatar (the same rule as PipCall's
+ *  picture: under Reduce Motion only with a poster, which it shows still; docs/assistant/voice.md 5.13 "Poster"), else
+ *  the one-row strip; so the window opens at, and resizes to, the size of the layout it will hold. */
+export function pipWindowSize(o: Outside): { width: number; height: number } {
   const snap = o.call.getSnapshot();
   const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const poster = snap.avatarPosterState === "ready" && Boolean(snap.avatarPoster);
-  return Boolean(snap.avatarNegotiated && snap.avatarEnabled && (!reduced || poster));
+  const avatar = Boolean(snap.avatarNegotiated && snap.avatarEnabled && (!reduced || poster));
+  return avatar ? pipAvatarWindow(avatarAspect(snap.avatarFrameSize, snap.avatarVideoSize)) : { ...PIP_COMPACT_SIZE };
 }
 
-/** Asks Document PiP to resize when avatar mode changes after opening (safe no-op when the browser disallows resize). */
-function resizePipWindow(w: Window, withAvatar: boolean): void {
-  const target = withAvatar ? PIP_AVATAR_SIZE : PIP_COMPACT_SIZE;
+const sizeKey = (s: { width: number; height: number }) => `${s.width}x${s.height}`;
+
+/** Asks Document PiP to resize when its layout's size changes after opening (safe no-op when the browser disallows resize). */
+function resizePipWindow(w: Window, target: { width: number; height: number }): void {
   const dw = typeof w.outerWidth === "number" && typeof w.innerWidth === "number" && w.outerWidth >= w.innerWidth ? w.outerWidth - w.innerWidth : 0;
   const dh = typeof w.outerHeight === "number" && typeof w.innerHeight === "number" && w.outerHeight >= w.innerHeight ? w.outerHeight - w.innerHeight : 0;
   try {
@@ -83,10 +86,10 @@ export function showOutside(o: Outside | null): void {
   }
   syncMicrophone(!o.call.getSnapshot().muted);
   if (pipWindow && !pipWindow.closed) {
-    const wantAvatar = wantsPipAvatar(o);
-    if (pipAvatarMode !== wantAvatar) {
-      pipAvatarMode = wantAvatar;
-      resizePipWindow(pipWindow, wantAvatar);
+    const want = pipWindowSize(o);
+    if (pipAvatarMode !== sizeKey(want)) {
+      pipAvatarMode = sizeKey(want);
+      resizePipWindow(pipWindow, want);
     }
   }
   lead();
@@ -151,12 +154,10 @@ export function pipSupported(): boolean {
 export function openCallPip(): void {
   const o = shown;
   if (!o || !pipSupported() || pipOpening || (pipWindow && !pipWindow.closed)) return;
-  const withAvatar = wantsPipAvatar(o);
+  const opened = pipWindowSize(o);
   let request: Promise<Window>;
   try {
-    request = (window as unknown as { documentPictureInPicture: PictureInPicture }).documentPictureInPicture.requestWindow(
-      withAvatar ? { ...PIP_AVATAR_SIZE } : { ...PIP_COMPACT_SIZE },
-    );
+    request = (window as unknown as { documentPictureInPicture: PictureInPicture }).documentPictureInPicture.requestWindow({ ...opened });
   } catch {
     return;
   }
@@ -192,9 +193,9 @@ export function openCallPip(): void {
         );
         pipOpening = false;
         pipWindow = w;
-        const nowAvatar = wantsPipAvatar(o);
-        pipAvatarMode = nowAvatar;
-        if (nowAvatar !== withAvatar) resizePipWindow(w, nowAvatar);
+        const now = pipWindowSize(o);
+        pipAvatarMode = sizeKey(now);
+        if (sizeKey(now) !== sizeKey(opened)) resizePipWindow(w, now);
       } catch {
         unmount?.();
         if (gen === pipGen) {

@@ -1147,6 +1147,10 @@ a.path-link { text-decoration-color: transparent; }
 .prose-compact hr { margin: .4em 0; }
 
 [data-question-body] { --question-body-limit: 220px; }
+/* A module's stage over the whole conversation (a live call's avatar Full screen, ChatSlots `cover`): only the dock stays
+   over it, narrower, floating; what is under it is out of sight and out of reach. */
+[data-chat-call]:has(> [data-chat-stage-cover]:not(:empty)) > :first-child > :not([data-chat-dock]) { visibility: hidden; }
+[data-chat-call]:has(> [data-chat-stage-cover]:not(:empty)) [data-chat-dock] { position: relative; z-index: 21; max-width: 680px; }
 /* The dock shares its height with the composer, card controls and choices. Leave room for them first. */
 [data-chat-dock] [data-question-body] {
   --question-body-limit: clamp(3lh, calc(var(--dock-max) - 22rem), 220px);
@@ -1154,13 +1158,6 @@ a.path-link { text-decoration-color: transparent; }
 .question-body-preview { max-height: var(--question-body-limit); }
 .question-body-limit { position: absolute; bottom: 0; visibility: hidden; height: var(--question-body-limit); }
 .question-body-preview[data-folded] { mask-image: linear-gradient(to bottom, black 85%, transparent); }
-/* The voice call's avatar tile (docs/design/DESIGN_SYSTEM.md, "Live talking-head avatar in web voice calls"): its lower
-   part dissolves into whatever is behind it, on an eased curve with no visible start, so whatever the portrait ends in
-   (a backdrop, a collar) meets the page softly in either theme. The picture is not recoloured; the tile simply ends. */
-.avatar-tile-fade {
-  -webkit-mask-image: linear-gradient(to bottom, black 60%, rgb(0 0 0 / 0.86) 70%, rgb(0 0 0 / 0.58) 80%, rgb(0 0 0 / 0.26) 90%, rgb(0 0 0 / 0.07) 96%, transparent);
-  mask-image: linear-gradient(to bottom, black 60%, rgb(0 0 0 / 0.86) 70%, rgb(0 0 0 / 0.58) 80%, rgb(0 0 0 / 0.26) 90%, rgb(0 0 0 / 0.07) 96%, transparent);
-}
 .question-body-preview .prose-j > :first-child { margin-top: 0; }
 .question-body-preview .prose-j > :last-child { margin-bottom: 0; }
 .question-body-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: clip; }

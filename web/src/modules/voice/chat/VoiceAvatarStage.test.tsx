@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-// UI tests for the collapsible square avatar stage above the chat transcript and the persisted Show avatar toggle.
+// UI tests for the call's avatar stage in its three display modes (Full screen over the call area, Side by side beside
+// the conversation or as a narrow page's banner, Voice only's one row), laid out by the picture's shape, the picture
+// as the Interrupt button while the voice speaks, and the bar's three-way switch.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatStageContext } from "../../../core/ChatSlots";
+import { ChatStageContext, type ChatStageHost } from "../../../core/ChatSlots";
 import enVoice from "../../../i18n/locales/en/voice.json";
 import jaVoice from "../../../i18n/locales/ja/voice.json";
 import zhVoice from "../../../i18n/locales/zh-Hans/voice.json";
-import { AVATAR_ENABLED_KEY, readAvatarEnabled, writeAvatarEnabled } from "../avatar";
 import { VoiceAvatarStage } from "./VoiceAvatarStage";
 import { VoiceBar } from "./VoiceBar";
 
@@ -20,7 +21,10 @@ vi.mock("../calls", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
-let stageHost: HTMLDivElement;
+let top: HTMLDivElement;
+let area: HTMLDivElement;
+let side: HTMLDivElement;
+let cover: HTMLDivElement;
 let root: Root;
 let reducedMotion = false;
 let narrowScreen = false;
@@ -33,32 +37,25 @@ function setReducedMotion(on: boolean) {
   }
 }
 
-function setNarrowScreen(on: boolean) {
-  narrowScreen = on;
-  for (const [q, fns] of mqListeners) {
-    if (q.includes("max-width: 1023px")) fns.forEach((fn) => fn());
-  }
-}
-
 beforeEach(() => {
   reducedMotion = false;
   narrowScreen = false;
   mqListeners.clear();
   document.documentElement.removeAttribute("data-kb");
   host = document.createElement("div");
-  stageHost = document.createElement("div");
-  document.body.append(stageHost, host);
+  top = document.createElement("div");
+  area = document.createElement("div");
+  side = document.createElement("div");
+  cover = document.createElement("div");
+  area.append(side, cover);
+  document.body.append(top, area, host);
   root = createRoot(host);
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     configurable: true,
     value: (query: string) => ({
       get matches() {
-        return query.includes("prefers-reduced-motion")
-          ? reducedMotion
-          : query.includes("max-width: 1023px")
-            ? narrowScreen
-            : false;
+        return query.includes("prefers-reduced-motion") ? reducedMotion : query.includes("max-width: 1023px") ? narrowScreen : false;
       },
       media: query,
       addEventListener: (_: string, fn: () => void) => {
@@ -76,8 +73,10 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
-  stageHost.remove();
+  top.remove();
+  area.remove();
   document.documentElement.removeAttribute("data-kb");
+  vi.restoreAllMocks();
 });
 
 function makeCall() {
@@ -85,343 +84,337 @@ function makeCall() {
     extensionID: "voice",
     setAvatarSurface: vi.fn(),
     refreshAvatarVisibility: vi.fn(),
-    setAvatarEnabled: vi.fn(),
+    setAvatarMode: vi.fn(),
     interruptSpeech: vi.fn(),
+    avatarPosterBroken: vi.fn(),
     levels: () => ({ input: 0, output: 0 }),
     cue: vi.fn(),
   };
 }
 
+const LIVE = { avatarNegotiated: true, avatarState: "live", avatarShowing: false, avatarEnabled: true, avatarMode: null, avatarPosterState: "none" };
+
+function stageHost(o: Partial<ChatStageHost> = {}): ChatStageHost {
+  return { host: top, side, cover, visible: true, compact: false, narrow: false, ...o };
+}
+
+function renderStage(call: ReturnType<typeof makeCall>, ctx: ChatStageHost, phase: "listening" | "speaking" = "listening") {
+  act(() => {
+    root.render(
+      <ChatStageContext.Provider value={ctx}>
+        <VoiceAvatarStage call={call as never} phase={phase} statusText="Listening" />
+      </ChatStageContext.Provider>,
+    );
+  });
+}
+
+const q = (id: string) => document.body.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+
 describe("VoiceAvatarStage", () => {
   it("renders nothing on older hubs or when avatar is not negotiated", () => {
-    snap.value = { avatarNegotiated: false, avatarState: "off", avatarShowing: false, avatarEnabled: true };
+    snap.value = { ...LIVE, avatarNegotiated: false, avatarState: "off" };
     const call = makeCall();
-    act(() => {
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true }}>
-          <VoiceAvatarStage call={call as never} phase="listening" statusText="Listening" />
-        </ChatStageContext.Provider>,
-      );
-    });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')).toBeNull();
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-stage")).toBeNull();
     expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", false, null, null);
   });
 
-  it("renders a collapsible square stage with role=img canvas, aria-expanded, decorative orb, and cross-fades orb <-> video in place", () => {
-    snap.value = { avatarNegotiated: true, avatarState: "live", avatarShowing: false, avatarEnabled: true };
+  it("defaults a wide page to Side by side: a column beside the conversation with the video canvas over the orb", () => {
+    snap.value = { ...LIVE };
     const call = makeCall();
-    const render = () =>
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true }}>
-          <VoiceAvatarStage call={call as never} phase="speaking" statusText="Speaking" />
-        </ChatStageContext.Provider>,
-      );
-    act(render);
-
-    const stage = stageHost.querySelector('[data-testid="voice-avatar-stage"]')!;
-    expect(stage).not.toBeNull();
-    expect(stage.getAttribute("data-avatar-showing")).toBe("false");
-    expect(stageHost.querySelector('[data-testid="voice-avatar-fallback"]')?.className).toContain("opacity-100");
-    // Expanded fallback stays focused on the centered orb without duplicating VoiceBar's status text.
-    expect(stageHost.querySelector('[data-testid="voice-avatar-fallback"]')?.textContent).toBe("");
-    // Stage's fallback orb is decorative (a span, never a button) so only VoiceBar exposes the "Interrupt the voice" button.
-    const stageOrb = stageHost.querySelector('[data-testid="voice-orb"]')!;
-    expect(stageOrb.tagName).toBe("SPAN");
-    expect(stageHost.querySelector('button[aria-label]')).toBe(stageHost.querySelector('[data-testid="voice-avatar-collapse"]'));
-    const canvas = stageHost.querySelector('[data-testid="voice-avatar-canvas"]')!;
+    renderStage(call, stageHost());
+    const stage = q("voice-avatar-stage")!;
+    expect(side.contains(stage)).toBe(true);
+    expect(stage.getAttribute("data-avatar-place")).toBe("side");
+    expect(stage.getAttribute("data-avatar-mode")).toBe("side");
+    expect(q("voice-avatar-fallback")!.className).toContain("opacity-100");
+    // the stage's orb is decorative: only the bar's orb is the Interrupt button
+    expect(stage.querySelector('[data-testid="voice-orb"]')!.tagName).toBe("SPAN");
+    const canvas = q("voice-avatar-canvas")!;
     expect(canvas.getAttribute("role")).toBe("img");
     expect(canvas.getAttribute("aria-hidden")).toBe("true");
     expect(canvas.className).toContain("opacity-0");
-    expect(stageHost.querySelector('[data-testid="voice-avatar-collapse"]')?.getAttribute("aria-expanded")).toBe("true");
     expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", true, expect.any(HTMLCanvasElement), window);
 
-    // Once frames show, the canvas fades to opacity-100 (visible to screen readers) and the orb fades to opacity-0 inside the same square frame.
-    snap.value = { avatarNegotiated: true, avatarState: "live", avatarShowing: true, avatarEnabled: true };
-    act(render);
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')?.getAttribute("data-avatar-showing")).toBe("true");
-    expect(stageHost.querySelector('[data-testid="voice-avatar-canvas"]')?.className).toContain("opacity-100");
-    expect(stageHost.querySelector('[data-testid="voice-avatar-canvas"]')?.getAttribute("aria-hidden")).toBeNull();
-    expect(stageHost.querySelector('[data-testid="voice-avatar-fallback"]')?.className).toContain("opacity-0");
-
-    // Collapsing hides the video stage, keeps aria-expanded=false on expand, and marks surface invisible so `/avatar/ws` closes.
-    act(() => (stageHost.querySelector('[data-testid="voice-avatar-collapse"]') as HTMLElement).click());
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')).toBeNull();
-    expect(stageHost.querySelector('[data-testid="voice-avatar-collapsed"]')).not.toBeNull();
-    expect(stageHost.querySelector('[data-testid="voice-avatar-expand"]')?.getAttribute("aria-expanded")).toBe("false");
-    expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", false, null, null);
-
-    // Expanding restores the stage and surface visibility.
-    act(() => (stageHost.querySelector('[data-testid="voice-avatar-expand"]') as HTMLElement).click());
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')).not.toBeNull();
-    expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", true, expect.any(HTMLCanvasElement), window);
-  });
-
-  it("keeps the stage mounted with the orb inside when avatar goes off (no layout jump), removing it only for user choices", () => {
-    const call = makeCall();
-    // Avatar goes off mid-call (lost, no_video, paused on hold/wake): stage stays mounted showing the orb.
-    snap.value = { avatarNegotiated: true, avatarState: "off", avatarShowing: false, avatarEnabled: true };
-    act(() => {
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true }}>
-          <VoiceAvatarStage call={call as never} phase="listening" statusText="Listening" />
-        </ChatStageContext.Provider>,
-      );
-    });
-    const stage = stageHost.querySelector('[data-testid="voice-avatar-stage"]');
-    expect(stage).not.toBeNull();
-    expect(stage?.getAttribute("data-avatar-state")).toBe("off");
-    expect(stage?.getAttribute("data-avatar-showing")).toBe("false");
-    expect(stageHost.querySelector('[data-testid="voice-avatar-fallback"]')?.className).toContain("opacity-100");
-
-    // User enables prefers-reduced-motion -> stage is removed immediately.
-    snap.value = { avatarNegotiated: true, avatarState: "live", avatarShowing: true, avatarEnabled: true };
-    act(() => {
-      setReducedMotion(true);
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true }}>
-          <VoiceAvatarStage call={call as never} phase="speaking" statusText="Speaking" />
-        </ChatStageContext.Provider>,
-      );
-    });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')).toBeNull();
-    expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", false, null, null);
-    expect(call.refreshAvatarVisibility).toHaveBeenCalled();
-
-    // User toggles Show avatar off -> stage is removed.
-    snap.value = { avatarNegotiated: true, avatarState: "live", avatarShowing: false, avatarEnabled: false };
-    act(() => {
-      setReducedMotion(false);
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true }}>
-          <VoiceAvatarStage call={call as never} phase="listening" statusText="Listening" />
-        </ChatStageContext.Provider>,
-      );
-    });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')).toBeNull();
-  });
-
-  it("shows the avatar's poster instead of the orb, fades the tile's lower edge into the page, and keeps a still poster under reduced motion", () => {
-    const call = makeCall();
-    const base = { avatarNegotiated: true, avatarState: "starting", avatarShowing: false, avatarEnabled: true };
-    const render = (phase: "listening" | "speaking" = "listening") =>
-      act(() => {
-        root.render(
-          <ChatStageContext.Provider value={{ host: stageHost, visible: true }}>
-            <VoiceAvatarStage call={call as never} phase={phase} statusText="Listening" />
-          </ChatStageContext.Provider>,
-        );
-      });
-    const q = (id: string) => stageHost.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
-
-    // The poster is known but its picture is still loading: the tile's plain backdrop, never the orb.
-    snap.value = { ...base, avatarPosterState: "loading", avatarPoster: null, avatarBackdrop: null };
-    render();
-    const stage = q("voice-avatar-stage")!;
-    expect(stage.getAttribute("data-avatar-poster")).toBe("loading");
-    // No band behind the tile: the stage sits on the page itself, with no rule under it.
-    expect(stage.className).toContain("bg-page");
-    expect(stage.className).not.toContain("border-b");
-    expect(stage.className).not.toContain("bg-canvas");
-    expect(q("voice-avatar-fallback")!.className).toContain("opacity-0");
-    expect(q("voice-avatar-fallback")!.getAttribute("aria-hidden")).toBe("true");
-    expect(q("voice-avatar-poster")).toBeNull();
-    expect(q("voice-avatar-frame")!.className).toContain("rounded-stage");
-    expect(q("voice-avatar-frame")!.className).not.toContain("border-line");
-
-    // Ready: the poster fills the frame, and the tile takes the avatar's backdrop colour behind it.
-    snap.value = { ...base, avatarPosterState: "ready", avatarPoster: "blob:p1", avatarBackdrop: "rgb(0, 160, 170)" };
-    render();
-    const poster = q("voice-avatar-poster") as HTMLImageElement;
-    expect(poster.getAttribute("src")).toBe("blob:p1");
-    expect(poster.getAttribute("alt")).toBeTruthy(); // the same label as the video canvas
-    expect(poster.getAttribute("aria-hidden")).toBeNull();
-    expect(poster.className).toContain("object-contain");
-    expect(q("voice-avatar-fallback")!.className).toContain("opacity-0");
-    expect(q("voice-avatar-frame")!.style.backgroundColor).toBe("rgb(0, 160, 170)");
-    // The picture's tile dissolves into the page at its bottom; no lift that would draw the edge again.
-    expect(q("voice-avatar-frame")!.className).toContain("avatar-tile-fade");
-    expect(q("voice-avatar-frame")!.className).not.toContain("shadow-raised");
-
-    // Video shows over it: the poster stays beneath (hidden from screen readers), the tile still dissolves at its bottom.
-    snap.value = { ...base, avatarState: "live", avatarShowing: true, avatarPosterState: "ready", avatarPoster: "blob:p1", avatarBackdrop: "rgb(0, 160, 170)" };
-    render("speaking");
-    expect(q("voice-avatar-poster")!.getAttribute("aria-hidden")).toBe("true");
+    // frames show: the canvas fades in over the orb in place
+    snap.value = { ...LIVE, avatarShowing: true };
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-showing")).toBe("true");
     expect(q("voice-avatar-canvas")!.className).toContain("opacity-100");
-    expect(q("voice-avatar-frame")!.className).toContain("avatar-tile-fade");
-
-    // A poster that did not load: the orb, as without one.
-    snap.value = { ...base, avatarState: "off", avatarPosterState: "failed", avatarPoster: null, avatarBackdrop: null };
-    render();
-    expect(q("voice-avatar-fallback")!.className).toContain("opacity-100");
-    expect(q("voice-avatar-poster")).toBeNull();
-    expect(q("voice-avatar-frame")!.className).not.toContain("avatar-tile-fade");
-    expect(q("voice-avatar-frame")!.className).toContain("shadow-raised");
-
-    // Reduced motion: no video, but the still poster keeps the frame; without a poster there is no stage, as before.
-    snap.value = { ...base, avatarState: "live", avatarPosterState: "ready", avatarPoster: "blob:p1", avatarBackdrop: "rgb(0, 160, 170)" };
-    act(() => setReducedMotion(true));
-    render();
-    expect(q("voice-avatar-stage")).not.toBeNull();
-    expect(q("voice-avatar-poster")!.getAttribute("src")).toBe("blob:p1");
-    snap.value = { ...base, avatarState: "live", avatarPosterState: "loading", avatarPoster: null, avatarBackdrop: null };
-    render();
-    expect(q("voice-avatar-stage")).toBeNull();
+    expect(q("voice-avatar-canvas")!.getAttribute("aria-hidden")).toBeNull();
+    expect(q("voice-avatar-fallback")!.className).toContain("opacity-0");
   });
 
-  it("shrinks smoothly to compact size only when hostCompact (visible card/keyboard) or narrow data-kb is active, syncing scroll and keeping video running", async () => {
+  it("sizes the side column by the picture's shape: 30-40% of the call area, as tall as it", () => {
+    vi.spyOn(area, "getBoundingClientRect").mockReturnValue({ width: 1030, height: 800, top: 0, left: 0, right: 1030, bottom: 800, x: 0, y: 0, toJSON: () => ({}) });
+    const call = makeCall();
+    snap.value = { ...LIVE, avatarVideoSize: { width: 448, height: 768 } };
+    renderStage(call, stageHost());
+    // 40% of 1030 (the portrait at full height would be wider), plus the inset from the conversation
+    expect(q("voice-avatar-stage")!.style.width).toBe(`${412 + 12}px`);
+    expect(q("voice-avatar-area")!.getAttribute("data-avatar-aspect")).toBe("0.583");
+    // the decoded frame's real size wins over the size said ahead; none at all is a square
+    snap.value = { ...LIVE, avatarVideoSize: { width: 448, height: 768 }, avatarFrameSize: { width: 512, height: 512 } };
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-area")!.getAttribute("data-avatar-aspect")).toBe("1.000");
+    snap.value = { ...LIVE };
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-area")!.getAttribute("data-avatar-aspect")).toBe("1.000");
+  });
+
+  it("defaults a narrow page to Full screen over the call area, filling it with a portrait", () => {
+    narrowScreen = true;
+    const rect = (w: number, h: number) => ({ width: w, height: h, top: 0, left: 0, right: w, bottom: h, x: 0, y: 0, toJSON: () => ({}) });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("data-testid") === "voice-avatar-area" ? rect(390, 790) : rect(0, 0);
+    });
+    const call = makeCall();
+    snap.value = { ...LIVE, avatarShowing: true, avatarVideoSize: { width: 448, height: 768 }, avatarBackdrop: "rgb(20, 30, 40)" };
+    renderStage(call, stageHost({ narrow: true }));
+    const stage = q("voice-avatar-stage")!;
+    expect(cover.contains(stage)).toBe(true);
+    expect(stage.getAttribute("data-avatar-place")).toBe("cover");
+    expect(stage.getAttribute("data-avatar-mode")).toBe("full");
+    // the picture fills the area, a little off its sides, on its own edge colour
+    const frame = q("voice-avatar-frame")!;
+    expect(frame.style.height).toBe("790px");
+    expect(parseFloat(frame.style.width)).toBeCloseTo(460.83, 1);
+    expect(parseFloat(frame.style.left)).toBeCloseTo(-35.42, 1);
+    expect(q("voice-avatar-area")!.style.backgroundColor).toBe("rgb(20, 30, 40)");
+  });
+
+  it("turns a narrow page's Full screen into the banner while a card or the keyboard needs the room, and back after", async () => {
+    narrowScreen = true;
     const call = makeCall();
     const syncScroll = vi.fn();
-    snap.value = { avatarNegotiated: true, avatarState: "live", avatarShowing: true, avatarEnabled: true };
+    snap.value = { ...LIVE, avatarShowing: true };
+    renderStage(call, stageHost({ narrow: true, syncScroll }));
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-place")).toBe("cover");
 
-    // Wide or narrow screen with no visible waiting card on screen (`compact: false`): stays full size even if a pending card exists in VoiceBar.
-    act(() => {
-      setNarrowScreen(true);
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true, compact: false, syncScroll }}>
-          <VoiceAvatarStage call={call as never} phase="listening" statusText="Listening" />
-        </ChatStageContext.Provider>,
-      );
-    });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')?.getAttribute("data-avatar-compact")).toBe("false");
-    expect(stageHost.querySelector('[data-testid="voice-avatar-frame"]')?.className).toContain("w-[min(304px,36dvh,72vw)]");
-
-    // Narrow screen / compact host with an open waiting card: shrinks to compact square, video surface remains visible, and syncScroll fires!
-    syncScroll.mockClear();
-    act(() => {
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true, compact: true, syncScroll }}>
-          <VoiceAvatarStage call={call as never} phase="listening" statusText="Listening" />
-        </ChatStageContext.Provider>,
-      );
-    });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')?.getAttribute("data-avatar-compact")).toBe("true");
-    expect(stageHost.querySelector('[data-testid="voice-avatar-frame"]')?.className).toContain("w-[min(112px,22dvh)]");
+    // a card waits for an answer: the banner over the conversation, compact, the video still running
+    renderStage(call, stageHost({ narrow: true, compact: true, syncScroll }));
+    let stage = q("voice-avatar-stage")!;
+    expect(top.contains(stage)).toBe(true);
+    expect(stage.getAttribute("data-avatar-place")).toBe("banner");
+    expect(stage.getAttribute("data-avatar-compact")).toBe("true");
+    expect(cover.childElementCount).toBe(0);
     expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", true, expect.any(HTMLCanvasElement), window);
     expect(syncScroll).toHaveBeenCalled();
 
-    // Card dismissed: restores to full size and syncScroll fires.
-    syncScroll.mockClear();
-    act(() => {
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true, compact: false, syncScroll }}>
-          <VoiceAvatarStage call={call as never} phase="listening" statusText="Listening" />
-        </ChatStageContext.Provider>,
-      );
-    });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')?.getAttribute("data-avatar-compact")).toBe("false");
-    expect(syncScroll).toHaveBeenCalled();
+    // answered: Full screen again
+    renderStage(call, stageHost({ narrow: true, syncScroll }));
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-place")).toBe("cover");
 
-    // On narrow screen, opening the on-screen keyboard (`:root[data-kb]`) also shrinks without hiding video, then restores.
+    // the on-screen keyboard does the same
     await act(async () => {
       document.documentElement.setAttribute("data-kb", "");
       await Promise.resolve();
     });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')?.getAttribute("data-avatar-compact")).toBe("true");
-    expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", true, expect.any(HTMLCanvasElement), window);
+    stage = q("voice-avatar-stage")!;
+    expect(stage.getAttribute("data-avatar-place")).toBe("banner");
+    expect(stage.getAttribute("data-avatar-compact")).toBe("true");
     await act(async () => {
       document.documentElement.removeAttribute("data-kb");
       await Promise.resolve();
     });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')?.getAttribute("data-avatar-compact")).toBe("false");
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-place")).toBe("cover");
   });
 
-  it("does not shrink the stage solely from pending VoiceBar cards when no waiting card is open in ChatStageContext", () => {
+  it("shows a narrow page's Side by side as a banner cut to face and shoulders, shrinking for a card", () => {
+    narrowScreen = true;
     const call = makeCall();
-    snap.value = {
-      phase: { kind: "live", state: "listening" },
-      link: "live",
-      captions: [],
-      runs: [],
-      askingID: "ix-1",
-      notice: null,
-      tools: [],
-      muted: false,
-      dismissed: [],
-      resendable: [],
-      mustTapToInterrupt: false,
-      avatarNegotiated: true,
-      avatarState: "live",
-      avatarShowing: true,
-      avatarEnabled: true,
-    };
+    snap.value = { ...LIVE, avatarMode: "side" };
+    renderStage(call, stageHost({ narrow: true }));
+    const stage = q("voice-avatar-stage")!;
+    expect(top.contains(stage)).toBe(true);
+    expect(stage.getAttribute("data-avatar-place")).toBe("banner");
+    expect(stage.getAttribute("data-avatar-compact")).toBe("false");
+    renderStage(call, stageHost({ narrow: true, compact: true }));
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-compact")).toBe("true");
+  });
+
+  it("finds the chat page's column and cover around its stage host", () => {
+    // as ChatView draws them: [data-chat-call] > (conversation > stage host), column, cover
+    const call = document.createElement("div");
+    call.setAttribute("data-chat-call", "");
+    const column = document.createElement("div");
+    const pageTop = document.createElement("div");
+    const pageSide = document.createElement("div");
+    pageSide.setAttribute("data-chat-stage-side", "");
+    const pageCover = document.createElement("div");
+    pageCover.setAttribute("data-chat-stage-cover", "");
+    column.append(pageTop);
+    call.append(column, pageSide, pageCover);
+    document.body.append(call);
+    const c = makeCall();
+    snap.value = { ...LIVE };
+    renderStage(c, { host: pageTop, visible: true, narrow: false });
+    expect(pageSide.contains(q("voice-avatar-stage"))).toBe(true);
+    snap.value = { ...LIVE, avatarMode: "full" };
+    renderStage(c, { host: pageTop, visible: true, narrow: false });
+    expect(pageCover.contains(q("voice-avatar-stage"))).toBe(true);
+    act(() => root.render(<></>));
+    call.remove();
+  });
+
+  it("draws over the conversation where the page has no column or cover", () => {
+    const call = makeCall();
+    snap.value = { ...LIVE };
+    renderStage(call, { host: top, visible: true });
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-place")).toBe("banner");
+    expect(top.contains(q("voice-avatar-stage"))).toBe(true);
+  });
+
+  it("keeps Voice only to one row with the video off, and Show avatar brings back the page's default", () => {
+    const call = makeCall();
+    snap.value = { ...LIVE, avatarMode: "voice", avatarEnabled: false };
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-stage")).toBeNull();
+    const row = q("voice-avatar-collapsed")!;
+    expect(top.contains(row)).toBe(true);
+    expect(row.textContent).toContain("Listening");
+    expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", false, null, null);
+    act(() => q("voice-avatar-expand")!.click());
+    expect(call.setAvatarMode).toHaveBeenCalledWith("side");
+
+    narrowScreen = true;
+    renderStage(call, stageHost({ narrow: true }));
+    act(() => q("voice-avatar-expand")!.click());
+    expect(call.setAvatarMode).toHaveBeenLastCalledWith("full");
+  });
+
+  it("is the Interrupt button while the voice speaks, and only then", () => {
+    const call = makeCall();
+    snap.value = { ...LIVE, avatarShowing: true };
+    renderStage(call, stageHost(), "listening");
+    expect(q("voice-avatar-interrupt")).toBeNull();
+    renderStage(call, stageHost(), "speaking");
+    const tap = q("voice-avatar-interrupt")!;
+    expect(tap.tagName).toBe("BUTTON");
+    expect(tap.getAttribute("title")).toBe(zhVoice.interrupt);
+    // a pointer's shortcut: the bar's orb stays the one Interrupt control for the keyboard and screen readers
+    expect(tap.getAttribute("aria-hidden")).toBe("true");
+    expect(tap.tabIndex).toBe(-1);
+    act(() => tap.click());
+    expect(call.interruptSpeech).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the stage mounted with the orb when the avatar goes off, and drops the video for reduced motion without a poster", () => {
+    const call = makeCall();
+    snap.value = { ...LIVE, avatarState: "off" };
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-state")).toBe("off");
+    expect(q("voice-avatar-fallback")!.className).toContain("opacity-100");
+
+    snap.value = { ...LIVE, avatarShowing: true };
+    act(() => setReducedMotion(true));
+    renderStage(call, stageHost(), "speaking");
+    expect(q("voice-avatar-stage")).toBeNull();
+    expect(call.setAvatarSurface).toHaveBeenLastCalledWith("main", false, null, null);
+    expect(call.refreshAvatarVisibility).toHaveBeenCalled();
+  });
+
+  it("shows the poster (same box as the video) on its edge colour, the plain backdrop while it loads, and a still poster under reduced motion", () => {
+    const call = makeCall();
+    const base = { ...LIVE, avatarState: "starting" };
+    snap.value = { ...base, avatarPosterState: "loading", avatarPoster: null, avatarBackdrop: null };
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-stage")!.getAttribute("data-avatar-poster")).toBe("loading");
+    expect(q("voice-avatar-fallback")!.className).toContain("opacity-0");
+    expect(q("voice-avatar-fallback")!.getAttribute("aria-hidden")).toBe("true");
+    expect(q("voice-avatar-poster")).toBeNull();
+    expect(q("voice-avatar-area")!.className).toContain("bg-inset");
+
+    snap.value = { ...base, avatarPosterState: "ready", avatarPoster: "blob:p1", avatarBackdrop: "rgb(0, 160, 170)" };
+    renderStage(call, stageHost());
+    const poster = q("voice-avatar-poster") as HTMLImageElement;
+    expect(poster.getAttribute("src")).toBe("blob:p1");
+    expect(poster.getAttribute("alt")).toBeTruthy();
+    expect(poster.className).toContain("object-contain");
+    expect(poster.parentElement).toBe(q("voice-avatar-frame"));
+    expect(q("voice-avatar-canvas")!.parentElement).toBe(q("voice-avatar-frame"));
+    expect(q("voice-avatar-area")!.style.backgroundColor).toBe("rgb(0, 160, 170)");
+
+    snap.value = { ...base, avatarState: "live", avatarShowing: true, avatarPosterState: "ready", avatarPoster: "blob:p1", avatarBackdrop: "rgb(0, 160, 170)" };
+    renderStage(call, stageHost(), "speaking");
+    expect(q("voice-avatar-poster")!.getAttribute("aria-hidden")).toBe("true");
+    expect(q("voice-avatar-canvas")!.className).toContain("opacity-100");
+
+    snap.value = { ...base, avatarState: "off", avatarPosterState: "failed", avatarPoster: null, avatarBackdrop: null };
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-fallback")!.className).toContain("opacity-100");
+    expect(q("voice-avatar-poster")).toBeNull();
+
+    snap.value = { ...base, avatarState: "live", avatarPosterState: "ready", avatarPoster: "blob:p1", avatarBackdrop: "rgb(0, 160, 170)" };
+    act(() => setReducedMotion(true));
+    renderStage(call, stageHost());
+    expect(q("voice-avatar-stage")).not.toBeNull();
+    expect(q("voice-avatar-poster")!.getAttribute("src")).toBe("blob:p1");
+    expect(call.refreshAvatarVisibility).toHaveBeenCalled(); // the call drops its video under reduced motion
+  });
+});
+
+describe("the bar's three-way switch", () => {
+  const barSnap = {
+    phase: { kind: "live", state: "speaking" }, link: "live", captions: [], runs: [], askingID: null, features: ["avatar"], notice: null,
+    tools: [], muted: false, dismissed: [], resendable: [], mustTapToInterrupt: false, ...LIVE,
+  };
+  const renderBar = (call: ReturnType<typeof makeCall>, ctx: ChatStageHost = stageHost()) =>
     act(() => {
-      setNarrowScreen(true);
       root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true, compact: false }}>
-          <VoiceBar
-            call={call as never}
-            session={undefined}
-            cards={[{ id: "ix-1", kind: "question" } as never]}
-            label="Persona"
-            persona="Persona"
-            onStopAgent={() => {}}
-          />
-        </ChatStageContext.Provider>,
-      );
-    });
-    expect(stageHost.querySelector('[data-testid="voice-avatar-stage"]')?.getAttribute("data-avatar-compact")).toBe("false");
-  });
-
-  it("exposes a single Interrupt button across VoiceBar + stage and switches toggle glyph between video and videoOff", () => {
-    const call = makeCall();
-    snap.value = {
-      phase: { kind: "live", state: "speaking" },
-      link: "live",
-      captions: [],
-      runs: [],
-      askingID: null,
-      features: ["avatar"],
-      notice: null,
-      tools: [],
-      muted: false,
-      dismissed: [],
-      resendable: [],
-      mustTapToInterrupt: false,
-      avatarNegotiated: true,
-      avatarState: "live",
-      avatarShowing: false,
-      avatarEnabled: true,
-    };
-    const renderBar = () =>
-      root.render(
-        <ChatStageContext.Provider value={{ host: stageHost, visible: true }}>
+        <ChatStageContext.Provider value={ctx}>
           <VoiceBar call={call as never} session={undefined} cards={[]} label="Persona" persona="Persona" onStopAgent={() => {}} />
         </ChatStageContext.Provider>,
       );
-    act(renderBar);
+    });
 
-    // While speaking with stage orb fallback visible, strictly one "Interrupt the voice" button exists (in VoiceBar).
+  it("replaces Show avatar with Full screen / Side by side / Voice only, the mode shown checked", () => {
+    const call = makeCall();
+    snap.value = { ...barSnap };
+    renderBar(call);
+    expect(q("voice-avatar-toggle")).toBeNull();
+    const group = q("voice-avatar-mode")!;
+    expect(group.getAttribute("role")).toBe("radiogroup");
+    expect(group.getAttribute("aria-label")).toBe(zhVoice.avatar_mode); // the tests run in zh-Hans
+    const radios = [...group.querySelectorAll('[role="radio"]')] as HTMLElement[];
+    expect(radios.map((r) => r.getAttribute("aria-label"))).toEqual([zhVoice.avatar_mode_full, zhVoice.avatar_mode_side, zhVoice.avatar_mode_voice]);
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+    act(() => radios[0]!.click());
+    expect(call.setAvatarMode).toHaveBeenCalledWith("full");
+    act(() => radios[2]!.click());
+    expect(call.setAvatarMode).toHaveBeenLastCalledWith("voice");
+
+    // the mode kept on the device is the one checked; a narrow page's default is Full screen
+    snap.value = { ...barSnap, avatarMode: "voice", avatarEnabled: false };
+    renderBar(call);
+    expect([...q("voice-avatar-mode")!.querySelectorAll('[role="radio"]')].map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
+    narrowScreen = true;
+    snap.value = { ...barSnap };
+    renderBar(call, stageHost({ narrow: true }));
+    expect([...q("voice-avatar-mode")!.querySelectorAll('[role="radio"]')].map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+    expect(q("voice-bar")!.getAttribute("data-avatar-place")).toBe("cover");
+  });
+
+  it("keeps one Interrupt control in the bar beside the picture's tap, and no switch without the avatar", () => {
+    const call = makeCall();
+    snap.value = { ...barSnap };
+    renderBar(call);
     const orbButtons = document.body.querySelectorAll('button[data-testid="voice-orb"]');
     expect(orbButtons).toHaveLength(1);
     expect(host.contains(orbButtons[0]!)).toBe(true);
-    expect(stageHost.querySelector('button[data-testid="voice-orb"]')).toBeNull();
-    expect(stageHost.querySelector('span[data-testid="voice-orb"]')).not.toBeNull();
-
-    // Toggle button changes its SVG glyph (video vs videoOff) when switched off.
-    const toggleOnMarkup = host.querySelector('[data-testid="voice-avatar-toggle"] svg')?.innerHTML;
-    snap.value = { ...snap.value, avatarEnabled: false };
-    act(renderBar);
-    const toggleOffMarkup = host.querySelector('[data-testid="voice-avatar-toggle"] svg')?.innerHTML;
-    expect(toggleOnMarkup).toBeTruthy();
-    expect(toggleOffMarkup).toBeTruthy();
-    expect(toggleOffMarkup).not.toBe(toggleOnMarkup);
+    expect(q("voice-avatar-interrupt")!.getAttribute("aria-hidden")).toBe("true"); // the picture's tap is a pointer's shortcut
+    snap.value = { ...barSnap, avatarNegotiated: false };
+    renderBar(call);
+    expect(q("voice-avatar-mode")).toBeNull();
   });
 
-  it("persists the Show avatar choice in localStorage and ships en/zh-Hans/ja copy", () => {
-    localStorage.removeItem(AVATAR_ENABLED_KEY);
-    expect(readAvatarEnabled()).toBe(true);
-    writeAvatarEnabled(false);
-    expect(readAvatarEnabled()).toBe(false);
-    writeAvatarEnabled(true);
-    expect(readAvatarEnabled()).toBe(true);
-    localStorage.removeItem(AVATAR_ENABLED_KEY);
-
-    for (const key of ["avatar_toggle", "avatar_label", "avatar_collapse", "avatar_expand"] as const) {
+  it("ships the words in en, zh-Hans and ja, as the iPhone names the modes", () => {
+    for (const key of ["avatar_toggle", "avatar_label", "avatar_mode", "avatar_mode_full", "avatar_mode_side", "avatar_mode_voice"] as const) {
       expect(enVoice[key]).toBeTruthy();
       expect(zhVoice[key]).toBeTruthy();
       expect(jaVoice[key]).toBeTruthy();
     }
-    expect(enVoice.avatar_expand).toBe("Expand avatar");
-    expect(zhVoice.avatar_toggle).toBe("显示数字人");
+    expect([zhVoice.avatar_mode_full, zhVoice.avatar_mode_side, zhVoice.avatar_mode_voice]).toEqual(["全屏", "边看边聊", "只语音"]);
+    expect([enVoice.avatar_mode_full, enVoice.avatar_mode_side, enVoice.avatar_mode_voice]).toEqual(["Full screen", "Side by side", "Voice only"]);
   });
 });

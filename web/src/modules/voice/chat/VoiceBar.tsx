@@ -15,6 +15,9 @@ import { Button, cx, Dialog, EASE, Menu, useMenu, useNow, type MenuItem } from "
 import { Icon } from "../../../ui/icons";
 import { StatusMark } from "../../../ui/StatusMark";
 import { resolve } from "../../../views/chat/Interactions";
+import { AVATAR_DISPLAY_MODES } from "../avatar-layout";
+import { AvatarModeGlyph, avatarModeLabel, AvatarModeSwitch } from "./AvatarModeSwitch";
+import { useAvatarView } from "./avatar-view";
 import { VoiceAvatarStage } from "./VoiceAvatarStage";
 
 export function VoiceBar({ call, session, cards, label, persona, onStopAgent }: {
@@ -28,6 +31,7 @@ export function VoiceBar({ call, session, cards, label, persona, onStopAgent }: 
   onStopAgent: () => void;
 }) {
   const snap = useVoiceSnapshot(call);
+  const avatar = useAvatarView(call, snap);
   const [typing, setTyping] = useState(false);
   const [captions, setCaptions] = useState(false);
   const more = useMenu();
@@ -84,13 +88,16 @@ export function VoiceBar({ call, session, cards, label, persona, onStopAgent }: 
     { key: "type", label: t("voice.type_line"), icon: "keyboard", onSelect: () => setTyping(true) },
     { key: "captions", label: t("voice.all_captions"), icon: "list", onSelect: () => setCaptions(true) },
     { key: "voice", label: t("voice.voice_menu"), icon: "volume", onSelect: () => {}, children: voiceItems },
+    // the bar's three-way switch, in words (Full screen / Side by side / Voice only)
     ...(snap.avatarNegotiated ? [{
       key: "avatar",
-      label: t("voice.avatar_toggle"),
-      icon: (snap.avatarEnabled ? "video" : "videoOff") as "video" | "videoOff",
-      checkbox: true,
-      checked: snap.avatarEnabled,
-      onSelect: () => call.setAvatarEnabled(!snap.avatarEnabled),
+      label: t("voice.avatar_mode"),
+      icon: (avatar.mode === "voice" ? "videoOff" : "video") as "video" | "videoOff",
+      onSelect: () => {},
+      children: AVATAR_DISPLAY_MODES.map((m): MenuItem => ({
+        key: m, label: avatarModeLabel(m), lead: <AvatarModeGlyph mode={m} size={15} />, radio: true, checked: m === avatar.mode,
+        onSelect: () => call.setAvatarMode(m),
+      })),
     }] : []),
     // a small window over every other one, where the browser has it (#20700): inside this click, as it must be
     ...(pipSupported() ? [{ key: "pip", label: t("voice.pip"), icon: "appWindow" as const, onSelect: () => openCallPip() }] : []),
@@ -101,7 +108,12 @@ export function VoiceBar({ call, session, cards, label, persona, onStopAgent }: 
     <div
       data-testid="voice-bar"
       data-voice-phase={snap.phase.kind === "live" ? snap.phase.state : snap.phase.kind}
-      className="relative flex flex-col gap-1 rounded-[14px] border border-line bg-surface p-1.5 shadow-card"
+      data-avatar-place={avatar.available ? avatar.place : undefined}
+      className={cx(
+        "relative flex flex-col gap-1 rounded-[14px] border p-1.5 shadow-card",
+        // floating over the avatar Full screen: frosted, so the picture reads through it and its words stay clear
+        avatar.available && avatar.place === "cover" ? "border-line/60 bg-surface/85 backdrop-blur-xl backdrop-saturate-150" : "border-line bg-surface",
+      )}
       style={{ animation: `pop-in 200ms ${EASE} both` }}
     >
       <div className="flex min-h-10 items-center gap-1.5">
@@ -121,22 +133,7 @@ export function VoiceBar({ call, session, cards, label, persona, onStopAgent }: 
         </button>
         <VoiceOrb call={call} phase={status.orb} onInterrupt={() => call.interruptSpeech()} />
         <span data-testid="voice-status" className="min-w-0 flex-1 truncate pl-0.5 text-[13.5px] font-medium text-ink">{status.text}</span>
-        {snap.avatarNegotiated && (
-          <button
-            type="button"
-            data-testid="voice-avatar-toggle"
-            aria-pressed={snap.avatarEnabled}
-            aria-label={t("voice.avatar_toggle")}
-            title={t("voice.avatar_toggle")}
-            onClick={() => call.setAvatarEnabled(!snap.avatarEnabled)}
-            className={cx(
-              "touch-hit flex size-8 shrink-0 items-center justify-center rounded-control transition-colors",
-              snap.avatarEnabled ? "bg-accent-tint text-accent-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
-            )}
-          >
-            <Icon name={snap.avatarEnabled ? "video" : "videoOff"} size={16} stroke={1.9} />
-          </button>
-        )}
+        {snap.avatarNegotiated && <AvatarModeSwitch mode={avatar.mode} onChange={(m) => call.setAvatarMode(m)} />}
         <button
           type="button"
           data-testid="voice-more"

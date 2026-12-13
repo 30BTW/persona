@@ -49,7 +49,9 @@ export function resetAvatarPosterCache(): void {
   lastPosters.clear();
 }
 
-/** Average colour of the outer ring of `src` drawn at 16×16, as `rgb(r, g, b)`; null where it cannot be read. */
+/** The colour around the portrait in `src`, as `rgb(r, g, b)`: the average of its top row and of its side columns down
+ *  to three quarters of its height, drawn at 16×16. Not its foot: a portrait's lower edge is the body (shoulders,
+ *  clothes), and the colour fills the picture's sides. Null where it cannot be read. */
 export function edgeColor(src: CanvasImageSource): string | null {
   const n = 16;
   let ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
@@ -67,7 +69,7 @@ export function edgeColor(src: CanvasImageSource): string | null {
     let r = 0, g = 0, b = 0, count = 0;
     for (let y = 0; y < n; y++) {
       for (let x = 0; x < n; x++) {
-        if (x !== 0 && y !== 0 && x !== n - 1 && y !== n - 1) continue;
+        if (y !== 0 && ((x !== 0 && x !== n - 1) || y >= (n * 3) / 4)) continue;
         const i = (y * n + x) * 4;
         if (d[i + 3]! < 200) continue; // a transparent edge says nothing about the backdrop
         r += d[i]!;
@@ -76,7 +78,7 @@ export function edgeColor(src: CanvasImageSource): string | null {
         count++;
       }
     }
-    if (count < n) return null;
+    if (count < n) return null; // most of the edge is see-through
     return `rgb(${Math.round(r / count)}, ${Math.round(g / count)}, ${Math.round(b / count)})`;
   } catch {
     return null;

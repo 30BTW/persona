@@ -13,6 +13,7 @@ import {
   parseAvatarAudioFrame, parseAvatarVideoFrame, type AvatarMediaStamp,
 } from "./avatar-wire";
 import { AVATAR_CLEAR_IDLE_MS, AVATAR_FADE_MS, AVATAR_STALL_MS, drawPictureAspectFit, type AvatarSocketLike } from "./avatar";
+import type { AvatarDisplayMode } from "./avatar-layout";
 import { resetAvatarPosterCache, type AvatarPosterFetch } from "./avatar-poster";
 import { VoiceConversation, type VoiceAudio, type VoiceAudioEvent, type VoiceDeps, type VoiceSocket } from "./conversation";
 import { avatarVideoSocketURL, avatarViewFrame, parseFrame, startFrame } from "./frames";
@@ -719,7 +720,7 @@ function makeConversation(opts: {
   const audio = new FakeAudio();
   const logs: string[] = [];
   const decodedPics: FakePicture[] = [];
-  let persistedEnabled = opts.initialEnabled ?? true;
+  let persistedMode: AvatarDisplayMode | null = opts.initialEnabled === false ? "voice" : null;
   let reduced = opts.reducedMotion ?? false;
   let videoDecClosed = 0;
   let opusDecClosed = 0;
@@ -768,9 +769,9 @@ function makeConversation(opts: {
     setTimer: clock.set,
     clearTimer: clock.clear,
     reducedMotion: () => reduced,
-    readAvatarEnabled: () => persistedEnabled,
-    writeAvatarEnabled: (on) => {
-      persistedEnabled = on;
+    readAvatarMode: () => persistedMode,
+    writeAvatarMode: (mode) => {
+      persistedMode = mode;
     },
     avatarLog: (line) => logs.push(line),
     fetchAvatarPoster: opts.fetchPoster,
@@ -786,8 +787,8 @@ function makeConversation(opts: {
     decodedPics,
     mainSocket: () => mainSockets.at(-1)!,
     videoSockets,
-    get persistedEnabled() {
-      return persistedEnabled;
+    get persistedMode() {
+      return persistedMode;
     },
     setReducedMotion(on: boolean) {
       reduced = on;
@@ -844,6 +845,65 @@ describe("VoiceConversation avatar negotiation, sync, clear, stall fallback, and
     const ws = env.mainSocket();
     ws.open();
     expect(ws.texts()[0].avatar).toBeUndefined();
+    env.call.end({ kind: "user" });
+  });
+
+  it("takes the picture's size said ahead in ready.avatar and avatar frames, then the decoded frame's", async () => {
+    const env = makeConversation({ canAvatar: true, pictureSize: [448, 768] });
+    await env.call.begin();
+    const ws = env.mainSocket();
+    ws.open();
+    ws.json({
+      type: "ready", protocol: 2, features: ["target", "reply", AVATAR_FEATURE], input_rate: 16000, output_rate: 24000,
+      avatar: { state: "starting", token: "calltok123", video: { width: 448, height: 768 } },
+    });
+    expect(env.call.getSnapshot().avatarVideoSize).toEqual({ width: 448, height: 768 });
+    expect(env.call.getSnapshot().avatarFrameSize).toBeNull();
+
+    // a frame without a size keeps the one said; a nonsense size is none said
+    ws.json({ type: "avatar", state: "live" });
+    expect(env.call.getSnapshot().avatarVideoSize).toEqual({ width: 448, height: 768 });
+    ws.json({ type: "avatar", state: "live", video: { width: -4, height: "x" } });
+    expect(env.call.getSnapshot().avatarVideoSize).toEqual({ width: 448, height: 768 });
+    // a new size said mid-call (a keyframe may change it)
+    ws.json({ type: "avatar", state: "live", video: { width: 576, height: 1024 } });
+    expect(env.call.getSnapshot().avatarVideoSize).toEqual({ width: 576, height: 1024 });
+
+    // the first decoded frame's real size
+    env.call.setAvatarSurface("main", true, null, null);
+    const vws = env.videoSockets[0]!;
+    vws.open();
+    vws.bin(makeVideoFrame(AVATAR_VIDEO_KEYFRAME_FLAG, 0, 100_000, SYNTHETIC_KEY_AU));
+    env.clock.advance(80);
+    env.call.tickAvatar();
+    expect(env.call.getSnapshot().avatarShowing).toBe(true);
+    expect(env.call.getSnapshot().avatarFrameSize).toEqual({ width: 448, height: 768 });
+    env.call.end({ kind: "user" });
+    expect(env.call.getSnapshot().avatarNegotiated).toBe(false);
+  });
+
+  it("starts with the display mode kept on the device: Voice only sends avatar_view off and opens no video", async () => {
+    const env = makeConversation({ canAvatar: true, initialEnabled: false });
+    await env.call.begin();
+    const ws = env.mainSocket();
+    ws.open();
+    ws.json({
+      type: "ready", protocol: 2, features: ["target", "reply", AVATAR_FEATURE], input_rate: 16000, output_rate: 24000,
+      avatar: { state: "starting", token: "calltok123" },
+    });
+    env.call.setAvatarSurface("main", true, null, null);
+    expect(env.call.getSnapshot().avatarMode).toBe("voice");
+    expect(ws.texts().at(-1)).toEqual({ type: "avatar_view", on: false });
+    expect(env.videoSockets).toHaveLength(0);
+    // Side by side shows it again; another mode that shows it changes nothing on the wire
+    env.call.setAvatarMode("side");
+    expect(ws.texts().at(-1)).toEqual({ type: "avatar_view", on: true });
+    expect(env.videoSockets).toHaveLength(1);
+    const sent = ws.texts().length;
+    env.call.setAvatarMode("full");
+    expect(ws.texts()).toHaveLength(sent);
+    expect(env.videoSockets).toHaveLength(1);
+    expect(env.persistedMode).toBe("full");
     env.call.end({ kind: "user" });
   });
 
@@ -929,15 +989,18 @@ describe("VoiceConversation avatar negotiation, sync, clear, stall fallback, and
     env.clock.advance(AVATAR_STALL_MS + 100);
     expect(env.call.getSnapshot().avatarShowing).toBe(false);
 
-    // Toggle off -> persists false, sends avatar_view{on:false}, closes video socket & decoder.
-    env.call.setAvatarEnabled(false);
-    expect(env.persistedEnabled).toBe(false);
+    // Voice only -> kept on the device, sends avatar_view{on:false}, closes video socket & decoder.
+    env.call.setAvatarMode("voice");
+    expect(env.persistedMode).toBe("voice");
+    expect(env.call.getSnapshot().avatarMode).toBe("voice");
+    expect(env.call.getSnapshot().avatarEnabled).toBe(false);
     expect(ws.texts().at(-1)).toEqual({ type: "avatar_view", on: false });
     expect(vws.closed).toBe(true);
     expect(env.videoDecClosed).toBe(1);
 
-    // Toggle back on -> opens new video socket; prefers-reduced-motion closes it again and sends avatar_view{on:false}.
-    env.call.setAvatarEnabled(true);
+    // Full screen -> opens new video socket; prefers-reduced-motion closes it again and sends avatar_view{on:false}.
+    env.call.setAvatarMode("full");
+    expect(env.persistedMode).toBe("full");
     expect(env.videoSockets).toHaveLength(2);
     expect(ws.texts().at(-1)).toEqual({ type: "avatar_view", on: true });
     env.setReducedMotion(true);

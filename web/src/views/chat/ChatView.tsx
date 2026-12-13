@@ -4383,8 +4383,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     setScrollTop(sc, sc.scrollHeight);
   }, [setScrollTop]);
   const stageHost = useMemo(
-    () => ({ host: stageEl, visible: view === "chat", compact: stageCompact, syncScroll: syncStageScroll }),
-    [stageEl, view, stageCompact, syncStageScroll],
+    () => ({ host: stageEl, visible: view === "chat", compact: stageCompact, narrow: compactDock, syncScroll: syncStageScroll }),
+    [stageEl, view, stageCompact, compactDock, syncStageScroll],
   );
 
   const page = (
@@ -4466,6 +4466,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       <div data-chat-pane className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <ChatStageContext.Provider value={stageHost}>
       <ViewLayer bare={!switchable} on={view === "chat"} from="start">
+      {/* the conversation, and beside it the column a module's stage may take (a live call's avatar, Side by side); over
+          it the stage's cover, under which only the dock stays (styles.css [data-chat-call]) */}
+      <div data-chat-call className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* what a stopped agent said of its own work, above the transcript and not part of it (#3612) */}
       {closeoutShown && session && (
         <Suspense fallback={null}>
@@ -4994,6 +4998,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         )}
         </ComposerLayout.Provider>
         </div>
+      </div>
+      </div>
+      <div data-chat-stage-side className="flex min-h-0 shrink-0 empty:hidden" />
+      <div data-chat-stage-cover className="absolute inset-0 z-20 empty:hidden" />
       </div>
       </ViewLayer>
       </ChatStageContext.Provider>

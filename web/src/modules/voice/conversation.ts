@@ -11,6 +11,7 @@ import {
   type AvatarMediaStamp, type VoiceAvatarState,
 } from "./avatar-wire";
 import { VoiceAvatarController, type AvatarSocketLike, type AvatarSurfaceKind } from "./avatar";
+import type { AvatarDisplayMode, AvatarVideoSize } from "./avatar-layout";
 import { Uplink } from "./uplink";
 import { INTERRUPT_FRAME, parseFrame, resendFrame, startFrame, textFrame } from "./frames";
 import {
@@ -103,8 +104,13 @@ export interface VoiceSnapshot {
   avatarState: VoiceAvatarState;
   /** True only while live decoded video frames are showing; false falls back to the orb. */
   avatarShowing: boolean;
-  /** Persisted user preference ("Show avatar"). */
+  /** Whether the video may show: any display mode but Voice only. */
   avatarEnabled: boolean;
+  /** The display mode chosen on this device; null: the window's default (avatar-layout.ts). */
+  avatarMode: AvatarDisplayMode | null;
+  /** The picture's size said ahead (`ready.avatar.video` / `avatar.video`), and the decoded frame's. */
+  avatarVideoSize: AvatarVideoSize | null;
+  avatarFrameSize: AvatarVideoSize | null;
   /** The avatar's poster (docs/assistant/voice.md 5.13 "Poster"): where it is and its decoded URL while ready. */
   avatarPosterState: AvatarPosterState;
   avatarPoster: string | null;
@@ -197,9 +203,9 @@ export interface VoiceDeps {
   avatarNow?(): number;
   /** Optional: reduced-motion check override (tests). */
   reducedMotion?(): boolean;
-  /** Optional: persisted Show avatar preference overrides (tests). */
-  readAvatarEnabled?(): boolean;
-  writeAvatarEnabled?(on: boolean): void;
+  /** Optional: the avatar's display mode kept on the device, overridden (tests). */
+  readAvatarMode?(): AvatarDisplayMode | null;
+  writeAvatarMode?(mode: AvatarDisplayMode): void;
   /** Optional: numeric-only avatar log sink (tests). */
   avatarLog?(line: string): void;
   /** Optional: fetches the avatar's poster through the hub (docs/assistant/voice.md 5.13 "Poster"); without it, none. */
@@ -234,7 +240,7 @@ export class VoiceConversation {
   private snap: VoiceSnapshot = {
     phase: { kind: "connecting" }, link: "live", captions: [], runs: [], askingID: null, features: [], notice: null, tools: [],
     muted: false, dismissed: [], resendable: [], mustTapToInterrupt: false,
-    avatarNegotiated: false, avatarState: "starting", avatarShowing: false, avatarEnabled: true,
+    avatarNegotiated: false, avatarState: "starting", avatarShowing: false, avatarEnabled: true, avatarMode: null, avatarVideoSize: null, avatarFrameSize: null,
     avatarPosterState: "none", avatarPoster: null, avatarPosterBackdrop: null, avatarBackdrop: null,
   };
   private listeners = new Set<() => void>();
@@ -291,8 +297,8 @@ export class VoiceConversation {
       setTimer: (fn, ms) => this.deps.setTimer(fn, ms),
       clearTimer: (id) => this.deps.clearTimer(id),
       reducedMotion: this.deps.reducedMotion,
-      readEnabled: this.deps.readAvatarEnabled,
-      writeEnabled: this.deps.writeAvatarEnabled,
+      readMode: this.deps.readAvatarMode,
+      writeMode: this.deps.writeAvatarMode,
       log: this.deps.avatarLog,
       onChange: () => this.syncAvatarSnapshot(),
       fetchPoster: this.deps.fetchAvatarPoster,
@@ -426,9 +432,9 @@ export class VoiceConversation {
     this.avatar.posterBroken(url);
   }
 
-  /** Persisted Show avatar switch ("显示数字人"). */
-  setAvatarEnabled(on: boolean): void {
-    this.avatar.setEnabled(on);
+  /** The avatar's display mode, kept on the device: Full screen, Side by side, or Voice only (no video). */
+  setAvatarMode(mode: AvatarDisplayMode): void {
+    this.avatar.setMode(mode);
   }
 
   /** Reports whether the main avatar panel or PiP window is visible and attaches its canvas. */

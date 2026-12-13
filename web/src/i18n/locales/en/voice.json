@@ -120,6 +120,8 @@
   "device_other": "another device",
   "avatar_toggle": "Show avatar",
   "avatar_label": "Avatar",
-  "avatar_collapse": "Collapse avatar",
-  "avatar_expand": "Expand avatar"
+  "avatar_mode": "Avatar display",
+  "avatar_mode_full": "Full screen",
+  "avatar_mode_side": "Side by side",
+  "avatar_mode_voice": "Voice only"
 }

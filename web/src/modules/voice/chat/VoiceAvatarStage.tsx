@@ -1,43 +1,29 @@
-// Collapsible large square live talking-head avatar stage above the chat transcript (docs/assistant/voice.md 5.13).
-// Renders a 1:1 rounded tile on the page itself (no band or rule behind it, no outline) whose lower part dissolves into
-// the page on an eased curve, so the picture's lower edge blends into the page whatever the portrait ends in, in either
-// theme; the picture itself is never recoloured. Inside, the decoded H.264 canvas cross-fades in place over
-// the avatar's poster (5.13 "Poster"), or, without one, over the decorative VoiceOrb: transitions (including avatar
-// state `off`) never jump the layout without user action. With a poster known the orb never shows: the tile's plain
-// backdrop while the picture loads, then the poster. On narrow screens while a waiting card or on-screen keyboard needs
-// vertical space, smoothly shrinks to a compact square without hiding or stopping video.
-// Closes `/avatar/ws` and sends `avatar_view{on:false}` whenever collapsed, page-hidden, tab-switched, or with reduced
-// motion; under reduced motion the stage shows only the still poster, and without one it is not shown.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+// The live talking-head avatar of a call (docs/assistant/voice.md 5.13, docs/design/DESIGN_SYSTEM.md "Live talking-head
+// avatar in web voice calls"), laid out by the picture's real shape (the size `ready.avatar.video` said, then the decoded
+// frame's, else a square) in the display mode chosen on this device (avatar-view.ts, ../avatar-layout.ts):
+// - Full screen: over the whole call area (ChatView's cover layer), the picture filling it where that cuts little off,
+//   else whole with its own edge colour on its sides; the call's bar floats over its foot and never hides.
+// - Side by side: a portrait column beside the conversation on a wide page (30-40% of its width, its full height); a
+//   banner over the conversation on a narrow one, the portrait cut from its top to its face and shoulders. A narrow
+//   page's Full screen turns to that banner while a card needs an answer or the keyboard is up, and back after.
+// - Voice only: one quiet row (Avatar · status · Show avatar); the video is off (`avatar_view{on:false}`).
+// In each place the decoded H.264 canvas cross-fades in place over the avatar's poster (same shape and framing), or,
+// without one, over the decorative VoiceOrb: nothing moves as video comes and goes. While the voice speaks the picture
+// is the Interrupt button, as on the iPhone. Closes `/avatar/ws` and sends `avatar_view{on:false}` whenever Voice only,
+// page-hidden, tab-switched, or with reduced motion; under reduced motion the stage shows only the still poster, and
+// without one it is not shown.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useChatStageHost } from "../../../core/ChatSlots";
 import { t } from "../../../i18n";
-import { NARROW, useMedia } from "../../../lib/viewport";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { avatarAspect, bannerPicture, defaultAvatarMode, fillPicture, sideColumnWidth, type PictureBox } from "../avatar-layout";
 import type { OrbPhase } from "../bar-line";
 import { useVoiceSnapshot } from "../calls";
-import type { VoiceConversation } from "../conversation";
-import { AVATAR_TILE_FADE, AvatarPoster } from "./AvatarPoster";
-import { avatarFallbackBackdrop, VoiceOrb } from "./VoiceBar";
-
-function useReducedMotion(call: VoiceConversation): boolean {
-  const [reduced, setReduced] = useState(() =>
-    typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)").matches : false,
-  );
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => {
-      setReduced(mq.matches);
-      call.refreshAvatarVisibility();
-    };
-    setReduced(mq.matches);
-    mq.addEventListener?.("change", onChange);
-    return () => mq.removeEventListener?.("change", onChange);
-  }, [call]);
-  return reduced;
-}
+import type { VoiceConversation, VoiceSnapshot } from "../conversation";
+import { AvatarPicture, useElementSize } from "./AvatarPoster";
+import { stageHosts, useAvatarView } from "./avatar-view";
 
 function usePageVisible(): boolean {
   const [visible, setVisible] = useState(() =>
@@ -53,22 +39,16 @@ function usePageVisible(): boolean {
   return visible;
 }
 
-/** Tracks `:root[data-kb]` written by `useKeyboardFrame` (lib/viewport.ts) while an on-screen keyboard is open. */
-function useDocumentKeyboard(): boolean {
-  const [open, setOpen] = useState(() =>
-    typeof document !== "undefined" && document.documentElement.hasAttribute("data-kb"),
-  );
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-    const root = document.documentElement;
-    const sync = () => setOpen(root.hasAttribute("data-kb"));
-    sync();
-    const obs = new MutationObserver(sync);
-    obs.observe(root, { attributes: true, attributeFilter: ["data-kb"] });
-    return () => obs.disconnect();
-  }, []);
-  return open;
-}
+/** A narrow page's banner: its height while the conversation has room, and while a card or the keyboard needs it. */
+const BANNER = "h-[min(38dvh,340px)]";
+const BANNER_COMPACT = "h-[min(132px,22dvh)]";
+/** The banner's foot dissolves into the page (the picture is cut there, at the shoulders). */
+const BANNER_FADE: CSSProperties = {
+  maskImage: "linear-gradient(to bottom, black 72%, rgb(0 0 0 / 0.55) 86%, rgb(0 0 0 / 0.16) 95%, transparent)",
+  WebkitMaskImage: "linear-gradient(to bottom, black 72%, rgb(0 0 0 / 0.55) 86%, rgb(0 0 0 / 0.16) 95%, transparent)",
+};
+/** The side column's inset from the conversation's edges (px), and its tile's corner. */
+const SIDE_INSET = 12;
 
 export function VoiceAvatarStage({ call, phase, statusText }: {
   call: VoiceConversation;
@@ -76,26 +56,16 @@ export function VoiceAvatarStage({ call, phase, statusText }: {
   statusText: string;
 }) {
   const snap = useVoiceSnapshot(call);
-  const { host, visible: chatVisible, compact: hostCompact, syncScroll } = useChatStageHost();
+  const stage = useChatStageHost();
+  const { host, visible: chatVisible, syncScroll } = stage;
   const pageVisible = usePageVisible();
-  const reducedMotion = useReducedMotion(call);
-  const narrow = useMedia(NARROW);
-  const kbOpen = useDocumentKeyboard();
-  const [collapsed, setCollapsed] = useState(false);
+  const view = useAvatarView(call, snap);
   const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const frameRef = useRef<HTMLDivElement | null>(null);
-  const lastGeomRef = useRef<{ w: number; pad: number } | null>(null);
-  const animRafRef = useRef<number | null>(null);
 
-  // Keep the stage mounted (with the poster or the orb inside when not live) while negotiated and enabled, including
-  // when avatarState goes "off" (lost, no_video, paused on hold/wake) so the transcript never jumps unprompted. Under
-  // reduced motion there is no video: the stage shows the still poster, and without one it is not shown (as before).
-  const posterState = snap?.avatarPosterState ?? "none";
-  const posterURL = posterState === "ready" ? (snap?.avatarPoster ?? null) : null;
-  const stageMounted = Boolean(snap && snap.avatarNegotiated && snap.avatarEnabled && (!reducedMotion || posterURL));
-  const stageVisible = stageMounted && !collapsed && chatVisible && pageVisible;
-  const compact = Boolean(hostCompact) || (narrow && kbOpen);
+  const { available, mode, narrow } = view;
+  const place = view.place;
+  const video = available && mode !== "voice";
+  const stageVisible = video && Boolean(snap?.avatarEnabled) && chatVisible && pageVisible;
 
   useEffect(() => {
     const win = typeof window !== "undefined" ? window : null;
@@ -106,200 +76,116 @@ export function VoiceAvatarStage({ call, phase, statusText }: {
     call.setAvatarSurface("main", false, null, null);
   }, [call]);
 
-  // Keep baseline stage geometry fresh across viewport resizes when no compact transition is running.
-  useEffect(() => {
-    if (!stageMounted || collapsed || typeof ResizeObserver === "undefined") return;
-    const frame = frameRef.current;
-    const wrap = wrapRef.current;
-    if (!frame || !wrap) return;
-    const ro = new ResizeObserver(() => {
-      if (animRafRef.current !== null) return;
-      const w = frame.getBoundingClientRect().width;
-      const pad = parseFloat(getComputedStyle(wrap).paddingTop) || 0;
-      if (w > 0) lastGeomRef.current = { w, pad };
-    });
-    ro.observe(frame);
-    return () => ro.disconnect();
-  }, [stageMounted, collapsed]);
-
-  // Drive compact <-> full size transitions in rAF and synchronously sync the chat scroller every frame so a
-  // bottom-pinned transcript never dips while the stage restores to full size.
+  // A banner growing or shrinking keeps a bottom-pinned transcript where it was, frame by frame.
+  const compactBanner = place === "banner" && view.needsRoom;
+  const firstBanner = useRef(true);
   useLayoutEffect(() => {
-    if (animRafRef.current !== null) {
-      cancelAnimationFrame(animRafRef.current);
-      animRafRef.current = null;
-    }
-    const frame = frameRef.current;
-    const wrap = wrapRef.current;
-    if (!stageMounted || collapsed || !frame || !wrap) {
-      lastGeomRef.current = null;
+    if (place !== "banner") {
+      firstBanner.current = true;
       return;
     }
-    frame.style.width = "";
-    wrap.style.paddingTop = "";
-    wrap.style.paddingBottom = "";
-    const toW = frame.getBoundingClientRect().width;
-    const toPad = parseFloat(getComputedStyle(wrap).paddingTop) || 0;
-    const prev = lastGeomRef.current;
-    if (!prev || prev.w <= 0 || toW <= 0 || reducedMotion || Math.abs(toW - prev.w) < 1 || typeof requestAnimationFrame !== "function") {
-      lastGeomRef.current = toW > 0 ? { w: toW, pad: toPad } : null;
-      syncScroll?.();
-      return;
-    }
-    const fromW = prev.w;
-    const fromPad = prev.pad;
-    frame.style.width = `${fromW}px`;
-    wrap.style.paddingTop = `${fromPad}px`;
-    wrap.style.paddingBottom = `${fromPad}px`;
     syncScroll?.();
-    const start = performance.now();
-    const duration = 200;
-    const step = (now: number) => {
-      const p = Math.min(1, Math.max(0, (now - start) / duration));
-      const eased = 1 - Math.pow(1 - p, 3);
-      if (p < 1) {
-        const w = fromW + (toW - fromW) * eased;
-        const pad = fromPad + (toPad - fromPad) * eased;
-        frame.style.width = `${w}px`;
-        wrap.style.paddingTop = `${pad}px`;
-        wrap.style.paddingBottom = `${pad}px`;
-        lastGeomRef.current = { w, pad };
-        syncScroll?.();
-        animRafRef.current = requestAnimationFrame(step);
-      } else {
-        animRafRef.current = null;
-        frame.style.width = "";
-        wrap.style.paddingTop = "";
-        wrap.style.paddingBottom = "";
-        lastGeomRef.current = { w: toW, pad: toPad };
-        syncScroll?.();
-      }
-    };
-    animRafRef.current = requestAnimationFrame(step);
-    return () => {
-      if (animRafRef.current !== null) {
-        cancelAnimationFrame(animRafRef.current);
-        animRafRef.current = null;
-      }
-    };
-  }, [compact, stageMounted, collapsed, reducedMotion, syncScroll]);
+    if (firstBanner.current || typeof requestAnimationFrame !== "function") {
+      firstBanner.current = false;
+      return;
+    }
+    const until = performance.now() + 260;
+    let id = requestAnimationFrame(function step(now) {
+      syncScroll?.();
+      if (now < until) id = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [place, compactBanner, syncScroll]);
 
-  if (!snap || !stageMounted) return null;
+  if (!snap || !available) return null;
 
-  const showing = snap.avatarShowing;
-  const dim = phase === "muted" || phase === "paused" || phase === "ended";
-  // The orb is the call's own avatar: only without a poster (none, or one that did not load).
-  const orbShown = !showing && (posterState === "none" || posterState === "failed");
-  // Behind a picture fitted aspect-fit: its own edge colour, so a picture that is not square shows no bars.
-  const backdrop = orbShown ? null : (snap.avatarBackdrop ?? null);
-
-  const content = collapsed ? (
-    <div
-      data-testid="voice-avatar-collapsed"
-      className="relative z-10 border-b border-line bg-surface"
-    >
-      <div className="mx-auto flex w-full max-w-[880px] items-center justify-between gap-2 px-4 py-1.5 sm:px-7">
-        <div className="flex min-w-0 items-center gap-2">
-          <Icon
-            name={snap.avatarState === "off" ? "videoOff" : "video"}
-            size={14}
-            stroke={2}
-            className={snap.avatarState === "live" ? "shrink-0 text-ai" : "shrink-0 text-ink-3"}
-          />
-          <span className="truncate text-label font-medium text-ink">{t("voice.avatar_label")}</span>
-          <span className="truncate text-label text-ink-3">{statusText}</span>
-        </div>
-        <button
-          type="button"
-          data-testid="voice-avatar-expand"
-          aria-expanded={false}
-          aria-label={t("voice.avatar_expand")}
-          onClick={() => setCollapsed(false)}
-          className="touch-hit flex shrink-0 items-center gap-1 rounded-control px-2 py-1 text-label font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-        >
-          <span>{t("voice.avatar_expand")}</span>
-          <Icon name="chevron" size={13} stroke={2} />
-        </button>
-      </div>
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-full h-6 bg-gradient-to-b from-page via-page/80 to-transparent" />
-    </div>
-  ) : (
-    <div
-      data-testid="voice-avatar-stage"
-      data-avatar-showing={showing ? "true" : "false"}
-      data-avatar-state={snap.avatarState}
-      data-avatar-compact={compact ? "true" : "false"}
-      data-avatar-poster={posterState}
-      className="relative z-10 bg-page"
-    >
-      <div
-        ref={wrapRef}
-        className={cx(
-          "mx-auto flex w-full max-w-[880px] items-center justify-center px-4 sm:px-7",
-          compact ? "py-2" : "py-3 sm:py-4",
-        )}
-      >
-        <div className="relative flex items-start">
-          <div
-            ref={frameRef}
-            data-testid="voice-avatar-frame"
-            className={cx(
-              "relative aspect-square shrink-0 overflow-clip rounded-stage transition-shadow duration-200 ease-out motion-reduce:transition-none",
-              compact ? "w-[min(112px,22dvh)]" : "w-[min(304px,36dvh,72vw)]",
-              backdrop ? null : "bg-inset",
-              // A picture's tile dissolves into the page at its bottom; the orb's tile keeps its lift.
-              orbShown ? "shadow-raised" : AVATAR_TILE_FADE,
-            )}
-            style={backdrop ? { backgroundColor: backdrop } : undefined}
-          >
-            {/* Fallback orb layer occupies the exact same square footprint so switching never jumps the layout. */}
-            <div
-              data-testid="voice-avatar-fallback"
-              aria-hidden={!orbShown || undefined}
-              className={cx(
-                "absolute inset-0 flex items-center justify-center transition-opacity duration-200 ease-out motion-reduce:transition-none",
-                orbShown ? "opacity-100" : "pointer-events-none opacity-0",
-              )}
-              style={{ background: avatarFallbackBackdrop(dim) }}
-            >
-              <div className="w-[56%] max-w-[168px]">
-                <VoiceOrb call={call} phase={phase} variant="stage" decorative />
-              </div>
-            </div>
-            {/* The avatar's poster, fitted as the video is: the video fades in over it and out to it, nothing moving. */}
-            {posterURL && (
-              <AvatarPoster url={posterURL} hidden={showing} testID="voice-avatar-poster" onBroken={(u) => call.avatarPosterBroken?.(u)} />
-            )}
-            {/* Live 512x512 H.264 canvas drawn aspect-fit; fades cleanly over the orb once frames arrive. */}
-            <canvas
-              ref={setCanvasEl}
-              role="img"
-              data-testid="voice-avatar-canvas"
-              aria-label={t("voice.avatar_label")}
-              aria-hidden={!showing || undefined}
-              className={cx(
-                "absolute inset-0 size-full transition-opacity duration-200 ease-out motion-reduce:transition-none",
-                showing ? "opacity-100" : "pointer-events-none opacity-0",
-              )}
-            />
+  if (place === "row") {
+    const row = (
+      <div data-testid="voice-avatar-collapsed" data-avatar-place="row" className="relative z-10 border-b border-line bg-surface">
+        <div className="mx-auto flex w-full max-w-[880px] items-center justify-between gap-2 px-4 py-1.5 sm:px-7">
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon name="videoOff" size={14} stroke={2} className="shrink-0 text-ink-3" />
+            <span className="truncate text-label font-medium text-ink">{t("voice.avatar_label")}</span>
+            <span className="truncate text-label text-ink-3">{statusText}</span>
           </div>
           <button
             type="button"
-            data-testid="voice-avatar-collapse"
-            aria-expanded={true}
-            aria-label={t("voice.avatar_collapse")}
-            title={t("voice.avatar_collapse")}
-            onClick={() => setCollapsed(true)}
-            className="touch-hit absolute top-0 left-full ml-2 flex size-8 items-center justify-center rounded-full bg-surface text-ink-2 shadow-btn transition-colors hover:bg-hover hover:text-ink sm:ml-2.5"
+            data-testid="voice-avatar-expand"
+            onClick={() => call.setAvatarMode(defaultAvatarMode(narrow))}
+            className="touch-hit flex shrink-0 items-center gap-1 rounded-control px-2 py-1 text-label font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover hover:text-ink"
           >
-            <Icon name="chevron" size={15} stroke={2} className="rotate-180" />
+            <Icon name="video" size={13} stroke={2} />
+            <span>{t("voice.avatar_toggle")}</span>
           </button>
         </div>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-full h-6 bg-gradient-to-b from-page via-page/80 to-transparent" />
+      </div>
+    );
+    return host ? createPortal(row, host) : row;
+  }
+
+  const picture = (fit: (w: number, h: number, aspect: number) => PictureBox, orb: string) => (
+    <AvatarPicture call={call} snap={snap} phase={phase} posterURL={view.posterURL} fit={fit} orbClass={orb} canvasRef={setCanvasEl} testID="voice-avatar" />
+  );
+  const common = {
+    "data-testid": "voice-avatar-stage",
+    "data-avatar-place": place,
+    "data-avatar-mode": mode,
+    "data-avatar-showing": snap.avatarShowing ? "true" : "false",
+    "data-avatar-state": snap.avatarState,
+    "data-avatar-compact": compactBanner ? "true" : "false",
+    "data-avatar-poster": snap.avatarPosterState,
+  };
+
+  const { side, cover } = stageHosts(stage);
+  if (place === "cover" && cover) {
+    return createPortal(
+      <div {...common} className="absolute inset-0 bg-page transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none">
+        {picture(fillPicture, "w-[44%] max-w-[220px]")}
+        {/* the call's bar floats over the picture's foot: a soft shade under it keeps the picture's edge calm there */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black/25 to-transparent dark:from-black/45" />
+      </div>,
+      cover,
+    );
+  }
+
+  if (place === "side" && side) {
+    return <SideColumn common={common} area={side.parentElement} snap={snap} into={side}>{picture(fillPicture, "w-[56%] max-w-[168px]")}</SideColumn>;
+  }
+
+  const banner = (
+    <div {...common} className="relative z-10 bg-page">
+      <div className={cx("relative w-full transition-[height] duration-200 ease-out motion-reduce:transition-none", compactBanner ? BANNER_COMPACT : BANNER)} style={BANNER_FADE}>
+        {picture(bannerPicture, compactBanner ? "w-[30%] max-w-[96px]" : "w-[40%] max-w-[168px]")}
       </div>
       {/* Soft fade over the transcript's top padding so scrolled-up message bubbles never peek out as a hard bar. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-full h-6 bg-gradient-to-b from-page via-page/80 to-transparent" />
     </div>
   );
+  return host ? createPortal(banner, host) : banner;
+}
 
-  return host ? createPortal(content, host) : content;
+/** Side by side on a wide page: a portrait tile in a column beside the conversation, as tall as it, as wide as the
+ *  picture is at that height (30-40% of the call area). */
+function SideColumn({ common, area, snap, into, children }: {
+  common: Record<string, string>;
+  area: Element | null;
+  snap: VoiceSnapshot;
+  into: HTMLElement;
+  children: React.ReactNode;
+}) {
+  const size = useElementSize(area);
+  const aspect = avatarAspect(snap.avatarFrameSize, snap.avatarVideoSize);
+  const inner = sideColumnWidth(size.w, Math.max(0, size.h - 2 * SIDE_INSET), aspect);
+  const width = inner > 0 ? inner + SIDE_INSET : undefined;
+  return createPortal(
+    <div
+      {...common}
+      className={cx("flex h-full shrink-0 py-3 pr-3 transition-[width,opacity] duration-200 ease-out starting:opacity-0 motion-reduce:transition-none", !width && "w-[36%]")}
+      style={width ? { width } : undefined}
+    >
+      <div className="relative size-full overflow-clip rounded-card shadow-card">{children}</div>
+    </div>,
+    into,
+  );
 }
