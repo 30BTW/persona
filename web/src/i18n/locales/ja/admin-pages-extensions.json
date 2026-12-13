@@ -100,5 +100,12 @@
   "host_allowed": "{host}を許可しました",
   "host_revoked": "{host}の許可を取り消しました",
   "signature_key": "鍵 {key} で検証",
-  "non_default_scope_note": "拡張機能のインストール、オン/オフ、サンドボックスおよび外部通信の許可設定はこのアシスタントにのみ反映されます。"
+  "non_default_scope_note": "拡張機能のインストール、オン/オフ、サンドボックスおよび外部通信の許可設定はこのアシスタントにのみ反映されます。",
+  "preview_provenance_official": "公式署名済み",
+  "preview_provenance_third_party": "サードパーティ署名済み",
+  "preview_provenance_unsigned": "未署名 / ローカル",
+  "preview_zero_config": "設定不要",
+  "preview_tier_web_bundle": "リッチ WebUI",
+  "preview_tier_declarative": "ネイティブ UI",
+  "preview_tier_headless": "バックグラウンドツール"
 }

@@ -105,5 +105,12 @@
   "host_allowed": "Allowed {host}",
   "host_revoked": "Revoked {host}",
   "signature_key": "Verified with key {key}",
-  "non_default_scope_note": "Installs, toggles, and sandbox or egress changes apply only to this assistant."
+  "non_default_scope_note": "Installs, toggles, and sandbox or egress changes apply only to this assistant.",
+  "preview_provenance_official": "Official verified",
+  "preview_provenance_third_party": "Verified third-party",
+  "preview_provenance_unsigned": "Unsigned / Local",
+  "preview_zero_config": "Zero-config",
+  "preview_tier_web_bundle": "Rich WebUI",
+  "preview_tier_declarative": "Native UI",
+  "preview_tier_headless": "Background tool"
 }

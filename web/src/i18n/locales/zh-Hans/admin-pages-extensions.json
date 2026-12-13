@@ -100,5 +100,12 @@
   "host_allowed": "已放行 {host}",
   "host_revoked": "已撤销 {host}",
   "signature_key": "已通过公钥 {key} 验签",
-  "non_default_scope_note": "扩展安装、开关以及沙箱和出站放行设置仅对此助手生效。"
+  "non_default_scope_note": "扩展安装、开关以及沙箱和出站放行设置仅对此助手生效。",
+  "preview_provenance_official": "官方签名验证",
+  "preview_provenance_third_party": "第三方签名验证",
+  "preview_provenance_unsigned": "未签名 / 本地",
+  "preview_zero_config": "免配置",
+  "preview_tier_web_bundle": "富交互界面",
+  "preview_tier_declarative": "声明式原生",
+  "preview_tier_headless": "后台工具"
 }
