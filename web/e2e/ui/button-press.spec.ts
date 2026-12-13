@@ -133,10 +133,12 @@ for (const theme of ["light", "dark"] as const) {
 
 test("shared icon and text buttons use the same timing with their own press scales", async ({ openApp }) => {
   const page = await openApp({ reducedMotion: "no-preference" });
-  const share = page.locator("[data-app-shell] > main").getByRole("button", { name: "Share", exact: true });
+  // Share is in the conversation menu since #30799; New chat is a header icon button of the same shared kind.
+  const header = page.locator("[data-app-shell] > main [data-chat-header]");
+  const newChat = header.getByRole("button", { name: "New chat", exact: true });
   const done = page.getByRole("dialog").getByRole("button", { name: "Done", exact: true });
 
-  for (const [button, scale] of [[share, 0.94], [done, 0.96]] as const) {
+  for (const [button, scale] of [[newChat, 0.94], [done, 0.96]] as const) {
     await observePressOnly(button);
     const down = await sampleScaleTransition(button, () => page.mouse.down());
     expect(down.duration).toBe(80);
@@ -145,6 +147,9 @@ test("shared icon and text buttons use the same timing with their own press scal
     const up = await sampleScaleTransition(button, () => page.mouse.up());
     expect(up.duration).toBe(220);
     await up.finish();
-    if (button === share) await share.click();
+    if (button === newChat) {
+      await header.getByRole("button", { name: "Persona", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Share…" }).click();
+    }
   }
 });
