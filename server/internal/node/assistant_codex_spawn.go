@@ -30,7 +30,7 @@ func codexArgs(bin, key string, windows ...int) []string {
 func (n *Node) codexAssistantArgs(key, home, cwd string, windows ...int) ([]string, bool) {
 	personaMCPOnly := n.hubSupportsPersonaContracts()
 	args := codexArgsForHome(n.bin, key, home, !personaMCPOnly, windows...)
-	return append(args, "-c", "features.mcp_tool_list_changed=true"), personaMCPOnly
+	return append(args, "--enable", "mcp_tool_list_changed"), personaMCPOnly
 }
 
 // codexArgsForHome: windows[0] is a compact limit to pass (a managed launcher's declared one, #3066, capped for the
@@ -55,7 +55,7 @@ func codexArgsForHome(bin, key, home string, legacyMCP bool, windows ...int) []s
 		"-c", "shell_environment_policy.ignore_default_excludes=true",
 		// The assistant's memory is the one the app's "Memory" page shows, shared with Claude (codexMemoryPrompt); Codex's
 		// own (~/.codex/memories) is one store for every Codex on the machine, so it stays off here.
-		"-c", "features.memories=false",
+		"--disable", "memories",
 	}
 	if len(windows) > 0 && windows[0] > 0 {
 		args = append(args, "-c", fmt.Sprintf("model_auto_compact_token_limit=%d", windows[0]))
@@ -235,7 +235,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	var cmd *exec.Cmd
 	if agent == traexAgent {
-		args, personaMCPOnly = n.traexAssistantArgs(key, execution.Effort)
+		args, personaMCPOnly = n.traexAssistantArgs(key)
 		cmd = n.traexAssistantCommand(shell, launcher, args)
 	} else {
 		cmd = n.codexAssistantCommand(shell, launcher, args)

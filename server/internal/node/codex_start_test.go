@@ -277,6 +277,23 @@ func TestCodexExecutionArgsBeforePromptSeparator(t *testing.T) {
 	}
 }
 
+func TestCodexStartPreservesLauncherConfig(t *testing.T) {
+	for _, argv := range [][]string{
+		{"codex", "-c", `model="custom"`, "-c", "model_provider=local"},
+		{"codex", "--config=model=custom", "--config", "model_provider=local"},
+	} {
+		if !codexArgvHasModelOrProfile(argv) || codexOwnProcess(argv) == "" {
+			t.Fatalf("launcher configuration not detected: %q", argv)
+		}
+		if params, _ := codexStartParams(argv, "/workspace", modelExecution{}); params != nil {
+			t.Fatalf("provider override must stay with the launcher: %v", params)
+		}
+		if got := codexExecutionArgs(argv, modelExecution{}); !slices.Equal(got, argv) {
+			t.Fatalf("terminal arguments = %q, want %q", got, argv)
+		}
+	}
+}
+
 func TestCodexPromptOnlyTaskKeepsLauncherPermissions(t *testing.T) {
 	args := []string{"codex", "-c", `sandbox_mode="danger-full-access"`, "--ask-for-approval", "on-request"}
 	withCodexLaunchers(t, map[string][]string{"task-codex": args})

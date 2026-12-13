@@ -342,7 +342,6 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	anchor := ""
 	if prepared != nil {
 		anchor = prepared.public
-		noAltScreen := slices.Contains(argv, "--no-alt-screen")
 		defer func() {
 			if !keep && prepared != nil {
 				prepared.discard()
@@ -356,11 +355,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 				return nil, unknownStartOutcome()
 			}
 		}
-		argv = []string{argv[0], "--remote", prepared.server.spec.Endpoint}
-		if noAltScreen {
-			argv = append(argv, "--no-alt-screen")
-		}
-		argv = append(argv, "resume", prepared.raw)
+		argv = prepared.attachArgs(argv)
 		filePrompt = ""
 	} else {
 		if localReports {

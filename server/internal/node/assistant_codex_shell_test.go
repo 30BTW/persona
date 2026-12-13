@@ -127,7 +127,7 @@ func TestCodexAssistantCommandResolvedExecutable(t *testing.T) {
 	t.Setenv("PERSONA_MODEL_SOURCE_HOSTS", "")
 	dir := filepath.Join(home, "CLI tools")
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	args := []string{"-c", `mcp_servers.persona.command="path with spaces"`, "-c", `features.memories=false`}
+	args := []string{"-c", `mcp_servers.persona.command="path with spaces"`, "--disable", "memories"}
 	for _, name := range []string{"codex", "custom-codex"} {
 		t.Run(name, func(t *testing.T) {
 			exe := writeExecutable(t, filepath.Join(dir, name), "#!/bin/sh\nprintf '%s\\0' persona-args \"$@\"\n")

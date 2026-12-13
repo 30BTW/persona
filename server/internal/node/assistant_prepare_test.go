@@ -473,7 +473,7 @@ func TestWorkGuideSurvivesNodeRestart(t *testing.T) {
 		cwd := out.(map[string]any)["cwd"].(string)
 		n.assistantPrepared = nil
 		args, _ := n.codexAssistantArgs("test", n.dir, cwd)
-		if !slices.Contains(args, "features.mcp_tool_list_changed=true") {
+		if index := slices.Index(args, "mcp_tool_list_changed"); index < 1 || args[index-1] != "--enable" {
 			t.Fatal("wrong Codex discovery mode", args)
 		}
 		_, release, _ := n.assistantLarkEnvNamed(cwd, "resumed")

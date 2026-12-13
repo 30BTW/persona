@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1001,8 +1002,22 @@ func TestCodexSharesTheAssistantMemory(t *testing.T) {
 	if change(4, "fc4", filepath.Join(mem, "y.md")); len(fh.interactions()) != 3 {
 		t.Fatalf("plan mode writes nothing unasked: asked %d", len(fh.interactions()))
 	}
-	if !strings.Contains(strings.Join(codexArgs("/bin/personad", "k"), " "), "features.memories=false") {
-		t.Fatal("Codex's own memories not turned off")
+	checkAssistantCodexFeatures(t, codexArgs("/bin/personad", "k"), map[string]string{"memories": "--disable"})
+}
+
+func checkAssistantCodexFeatures(t *testing.T, args []string, want map[string]string) {
+	t.Helper()
+	got := make(map[string]string)
+	for index, arg := range args {
+		if strings.HasPrefix(arg, "features.") {
+			t.Errorf("legacy feature override: %q", arg)
+		}
+		if arg == "--enable" || arg == "--disable" {
+			got[args[index+1]] = arg
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("feature flags = %v, want %v", got, want)
 	}
 }
 
@@ -1019,15 +1034,9 @@ func TestCodexAssistantInheritsAppsPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n.hubPersonaContracts.Store(tc.persona)
 			args, _ := n.codexAssistantArgs("proc-test", n.dir, "", tc.window)
-			for _, arg := range args {
-				if strings.HasPrefix(arg, "features.apps=") {
-					t.Errorf("Assistant overrides Codex Apps with %q", arg)
-				}
-			}
-			for _, want := range []string{`mcp_servers.persona.args=["mcp"]`, "features.memories=false"} {
-				if !slices.Contains(args, want) {
-					t.Errorf("Assistant args lack %q: %q", want, args)
-				}
+			checkAssistantCodexFeatures(t, args, map[string]string{"memories": "--disable", "mcp_tool_list_changed": "--enable"})
+			if !slices.Contains(args, `mcp_servers.persona.args=["mcp"]`) {
+				t.Errorf("Assistant args lack Persona MCP: %q", args)
 			}
 		})
 	}

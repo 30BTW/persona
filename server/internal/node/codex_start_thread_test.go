@@ -81,7 +81,7 @@ func codexStartSettingsFixture(t *testing.T) (*Node, *fakeHerdr, string, *remote
 		}
 		sandbox := map[any]string{"read-only": "readOnly", "danger-full-access": "dangerFullAccess"}[p["sandbox"]]
 		return map[string]any{"thread": map[string]any{"id": remoteRaw}, "model": "example", "reasoningEffort": "low",
-			"sandbox": map[string]string{"type": sandbox}, "approvalPolicy": "never"}, true
+			"sandbox": map[string]string{"type": sandbox}, "approvalPolicy": "never", "serviceTier": p["serviceTier"]}, true
 	}
 	server := &http.Server{Handler: http.HandlerFunc(rf.serve)}
 	go server.Serve(listener)
@@ -104,6 +104,7 @@ func TestCodexStartSettingsWithoutEffortOnSharedDaemon(t *testing.T) {
 		execution        modelExecution
 	}{
 		{name: "execution model", key: "model", value: "example", execution: modelExecution{Model: "example"}},
+		{name: "service tier only", key: "serviceTier", value: "priority", execution: modelExecution{ServiceTier: "priority"}},
 		{name: "model flag", key: "model", value: "example", flags: []string{"-m", "example"}},
 		{name: "sandbox", key: "sandbox", value: "read-only", flags: []string{"-s", "read-only"}},
 		{name: "approval policy", key: "approvalPolicy", value: "never", flags: []string{"-a", "never"}},
@@ -112,6 +113,7 @@ func TestCodexStartSettingsWithoutEffortOnSharedDaemon(t *testing.T) {
 		{name: "matching instructions", key: "developerInstructions", value: "Keep the task's scope.\nUse one closeout.", flags: []string{"-c", codexTaskConfig("Keep the task's scope.\nUse one closeout.")}, execution: modelExecution{TaskInstructions: "Keep the task's scope.\nUse one closeout."}},
 		{name: "JSON instructions", key: "developerInstructions", value: "Keep scope.\nUse one closeout.", flags: []string{"-c", `developer_instructions="Keep scope.\nUse one closeout."`}},
 		{name: "literal instructions", key: "developerInstructions", value: "Keep scope.", flags: []string{"-c", "developer_instructions='Keep scope.'"}},
+		{name: "long config flag", key: "developerInstructions", value: "Keep scope.", flags: []string{"--config", "developer_instructions='Keep scope.'"}},
 		{name: "launcher instructions with prompt fallback", key: "developerInstructions", value: "Launcher policy.", flags: []string{"-c", `developer_instructions="Launcher policy."`}, execution: modelExecution{TaskInstructions: "Keep scope."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -158,6 +160,33 @@ func TestCodexStartSettingsWithoutEffortOnSharedDaemon(t *testing.T) {
 				t.Fatalf("task instruction channel = %q, want %q", st.TaskInstructionChannel, wantChannel)
 			}
 		})
+	}
+}
+
+func TestCodexStartRemoteSettingsStayOnServer(t *testing.T) {
+	n, _, cwd, rf, endpoint := codexStartSettingsFixture(t)
+	argv := []string{"codex", "--remote=" + endpoint, "--no-alt-screen", "-s", "read-only", "-a", "never", `--config=developer_instructions="Keep scope."`}
+	execution := modelExecution{Model: "example", Effort: "low", ServiceTier: "priority"}
+	session, err := n.startCodex(t.Context(), n.defaultHost().(host.Launcher), cwd, "codex", argv, execution, "Review this.", "w1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := rf.sent("thread/start")
+	if len(starts) != 1 || starts[0]["model"] != "example" || starts[0]["serviceTier"] != "priority" || starts[0]["developerInstructions"] != "Keep scope." ||
+		starts[0]["sandbox"] != "read-only" || starts[0]["approvalPolicy"] != "never" {
+		t.Fatalf("thread/start parameters: %v", starts)
+	}
+	config, _ := starts[0]["config"].(map[string]any)
+	updates := rf.sent("thread/settings/update")
+	if len(config) != 1 || config["model_reasoning_effort"] != "low" || len(updates) != 1 || updates[0]["effort"] != "low" {
+		t.Fatalf("thread effort: config=%v updates=%v", config, updates)
+	}
+	turns := rf.sent("turn/start")
+	if len(turns) != 1 || turns[0]["threadId"] != remoteRaw || turns[0]["input"].([]any)[0].(map[string]any)["text"] != "Review this." {
+		t.Fatalf("first turn: %v", turns)
+	}
+	if session.CodexRoute != codexRouteAppServer || !slices.Equal(ran, []string{"codex", "--remote", endpoint, "--no-alt-screen", "resume", remoteRaw}) {
+		t.Fatalf("prepared session route=%s argv=%q", session.CodexRoute, ran)
 	}
 }
 
