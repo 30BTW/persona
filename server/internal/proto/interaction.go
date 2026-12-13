@@ -220,6 +220,8 @@ type GatedCommandSummary struct {
 }
 
 type Interaction struct {
+	// CanAttachReceipt advertises a tool-result hook for this specific card.
+	CanAttachReceipt          bool            `json:"can_attach_receipt,omitempty"`
 	TerminalOnly              bool            `json:"terminal_only,omitempty"`
 	NodeQuestionID            CodexQuestionID `json:"node_question_id,omitempty"` // hub-assigned original id when two machines report the same native card
 	NativeQuestionIndices     []int           `json:"native_question_indices,omitempty"`
@@ -527,6 +529,8 @@ const ReasonDetachedApproved = "detached_approved"
 type ApprovalID string
 
 type Resolution struct {
+	// AttachReceipt confirms the manager left delivery to the advertised result hook.
+	AttachReceipt bool `json:"attach_receipt,omitempty"`
 	// ModeActor is manager-authenticated display provenance for a plan mode change; callers cannot set it.
 	ModeActor *ModeActor `json:"mode_actor,omitempty"`
 	// Cancel discards only this question, without supplying answers or interrupting the task.
@@ -539,10 +543,8 @@ type Resolution struct {
 	Feedback string            `json:"feedback,omitempty"`
 	Allow    *bool             `json:"allow,omitempty"`
 	// ReceiptMessage is the complete, localized, actor-attributed receipt for a card outcome. On a plan or
-	// permission denial the node hook feeds it to the child Agent as the tool-error text. On an allow, plan
-	// approval or question answer it records the same attribution that the manager sends to the session as a
-	// steering message, because a native successful response has no free-text model field. The manager renders it
-	// through assistant/cardreceipt; a node uses the denial form verbatim instead of composing its own prefix.
+	// permission denial the node hook feeds it to the child Agent as the tool-error text. Successful answers use the
+	// negotiated tool-result hook or a separate manager notice.
 	// Absent on resolutions from older managers; newer nodes fall back to their legacy composition.
 	ReceiptMessage string `json:"receipt_message,omitempty"`
 	Always         bool   `json:"always,omitempty"`

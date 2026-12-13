@@ -48,7 +48,12 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 		return map[string]any{"matcher": matcher, "hooks": []any{h}}
 	}
 	notify := map[string]any{"hooks": []any{hook(10)}}
-	postQuestion := map[string]any{"matcher": "AskUserQuestion", "hooks": notify["hooks"]}
+	permission := hook(86400)
+	if args, ok := permission["args"].([]string); ok {
+		permission["args"] = append(args, nodeclient.ResultContextFlag)
+	} else {
+		permission["command"] = cmd + " " + nodeclient.ResultContextFlag
+	}
 	// Route every Bash call and mutating built-ins through PreToolUse for readonly pre-execution enforcement (Y1).
 	pre := []any{blocking("AskUserQuestion"), blocking("Bash"), blocking(readonlyguard.ToolMatcher)}
 	if goos == "darwin" {
@@ -60,14 +65,15 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 		pre = append(pre, quick(cuaMCPMatcher, cmd))
 	}
 	settings := map[string]any{"hooks": map[string]any{
-		"PreToolUse":        pre,
-		"PostToolUse":       []any{postQuestion},
-		"PermissionRequest": []any{blocking("*")},
-		"Elicitation":       []any{blocking("*")},
-		"Notification":      []any{notify},
-		"Stop":              []any{notify},
-		"UserPromptSubmit":  []any{notify},
-		"SessionStart":      []any{notify},
+		"PreToolUse":         pre,
+		"PostToolUse":        []any{notify},
+		"PostToolUseFailure": []any{notify},
+		"PermissionRequest":  []any{map[string]any{"matcher": "*", "hooks": []any{permission}}},
+		"Elicitation":        []any{blocking("*")},
+		"Notification":       []any{notify},
+		"Stop":               []any{notify},
+		"UserPromptSubmit":   []any{notify},
+		"SessionStart":       []any{notify},
 	}}
 	if goos == "windows" {
 		settings["env"] = map[string]any{claudePowerShellToolEnv: "1"}

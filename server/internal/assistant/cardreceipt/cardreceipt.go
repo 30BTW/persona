@@ -12,13 +12,20 @@ package cardreceipt
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Actors that settle a card outcome. They are plain strings so the package adds no named primitive type; callers
@@ -321,7 +328,7 @@ func Delivery(sent bool) string {
 	if sent {
 		return "the attribution was sent to the Agent runtime, with no model-read acknowledgement"
 	}
-	return "the attribution could not be sent to the Agent session"
+	return "delivery of the attribution to the Agent session was not confirmed"
 }
 
 func ApprovalResult(plan, allow, sent bool, todo string) string {
@@ -371,9 +378,79 @@ func Approval(lang i18n.Lang, plan bool, actor string, allow bool, reason, sanit
 	return r
 }
 
-// Steer bounds the time a waiting hook can spend on the attribution send.
-func Steer(ctx context.Context, ix proto.Interaction, msg string, send func(context.Context, map[string]any) error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+// ForCard labels the decision without copying tool arguments, answers or plan contents.
+func ForCard(ix proto.Interaction, msg string) string {
+	label := strings.Join(append([]string{ix.Kind}, strings.Fields(ix.ToolName)...), " ")
+	return fmt.Sprintf("[%s #%s] %s", label, ix.ID, msg)
+}
+
+// Confirm accepts explicit delivery even when a later stage failed. Only retry a
+// known refusal after release. Unknown delivery must never duplicate a notice.
+func Confirm(err error, retry func() error) bool {
+	for _, delay := range []time.Duration{100 * time.Millisecond, 300 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second} {
+		var re *rpc.Error
+		if !errors.As(err, &re) || re.Code != screen.DialogOpen || callerror.Delivered(re) != "none" {
+			break
+		}
+		time.Sleep(delay)
+		err = retry()
+	}
+	return err == nil || callerror.Delivered(err) == "yes"
+}
+
+// Deliver uses the node's existing send deduplication and transcript echo. A
+// waiting hook takes at most one bounded attempt. Probes and safe retries run
+// after release so they cannot wait on the very dialog the answer must close.
+func Deliver(ctx context.Context, ix proto.Interaction, msg string, resolve func(func()) error,
+	call func(context.Context, string, string, any, any) error, outcome func(error) string) (bool, error) {
+	ctx = context.WithoutCancel(ctx)
+	id := fmt.Sprintf("%s%x", receiptPrefix, sha256.Sum256([]byte(ix.SessionID+"\x00"+ix.ID+"\x00"+ix.CreatedAt.UTC().Format(time.RFC3339Nano))))
+	var sendErr error
+	attempted, queued := false, false
+	send := func() {
+		attempted = true
+		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		var reply struct {
+			Queued    bool   `json:"queued"`
+			Held      bool   `json:"waits_on_computer"`
+			Delivered string `json:"delivered"`
+		}
+		params := map[string]any{"session_id": ix.SessionID, "client_msg_id": id, "text": AttributionText(ix.ID, msg), "steer": true, "message_source": AttributionSource()}
+		sendErr = call(sendCtx, ix.MachineID, assistantwire.DeviceSessionSend, params, &reply)
+		queued = reply.Queued || reply.Held || reply.Delivered == "later"
+	}
+	if resolve != nil {
+		if err := resolve(send); err != nil {
+			return false, err
+		}
+	}
+	if !attempted {
+		send()
+	}
+	confirmed := Confirm(sendErr, func() error { send(); return sendErr })
+	if !queued && (confirmed || outcome(sendErr) == "yes") {
+		return true, nil
+	}
+	if !queued && outcome(sendErr) != "unknown" {
+		return false, nil
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	return send(ctx, map[string]any{"session_id": ix.SessionID, "text": AttributionText(ix.ID, msg), "steer": true, "message_source": AttributionSource()})
+	params := proto.SessionEchoParams{SessionID: wireids.SessionID(ix.SessionID), ClientMsgID: wireids.ClientMsgID(id)}
+	for _, delay := range []time.Duration{0, 200 * time.Millisecond, 600 * time.Millisecond, time.Second} {
+		select {
+		case <-probe.Done():
+			return false, nil
+		case <-time.After(delay):
+		}
+		var receipt proto.SessionEchoStatus
+		if err := call(probe, ix.MachineID, proto.MethodSessionEchoStatus, params, &receipt); err != nil {
+			continue
+		}
+		if receipt.State == proto.EchoSeen {
+			return true, nil
+		}
+	}
+	return false, nil
 }

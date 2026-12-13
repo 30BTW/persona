@@ -1,11 +1,11 @@
 package node
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/hookreceipt"
 )
 
 // Another PermissionRequest hook's answer (#2648). Claude Code runs every PermissionRequest hook at once and goes
@@ -45,24 +45,7 @@ func permissionScope(in hookInput) string {
 // permissionKey groups tool calls by scope and canonical input. For AskUserQuestion, only the questions identify
 // the original input. Claude can add answers, annotations and other fields when it reports the result.
 func permissionKey(in hookInput) string {
-	input := string(in.ToolInput)
-	var v any
-	if json.Unmarshal(in.ToolInput, &v) == nil {
-		if fields, ok := v.(map[string]any); ok && in.ToolName == askTool {
-			questions, hasQuestions := fields["questions"]
-			clear(fields)
-			if hasQuestions {
-				fields["questions"] = questions
-			}
-		}
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		if enc.Encode(v) == nil {
-			input = b.String()
-		}
-	}
-	return permissionScope(in) + input
+	return permissionScope(in) + hookreceipt.Input(in.ToolInput, in.ToolName == askTool)
 }
 
 // decide records that another hook answered one call in: the earliest card waiting for it is withdrawn, or, with

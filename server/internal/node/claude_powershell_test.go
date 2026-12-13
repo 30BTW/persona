@@ -68,7 +68,7 @@ func TestClaudePowerShellGeneratedHooksPreserveLegacyBash(t *testing.T) {
 			}
 		}
 		post := hooks["PostToolUse"].([]any)
-		if len(post) != 1 || post[0].(map[string]any)["matcher"] != "AskUserQuestion" {
+		if len(post) != 1 || post[0].(map[string]any)["matcher"] != nil || hooks["PostToolUseFailure"] == nil {
 			t.Fatal("question lifecycle removed")
 		}
 		if p, ok := s["permissions"].(map[string]any); ok && slices.Contains(p["deny"].([]any), any("Bash")) {

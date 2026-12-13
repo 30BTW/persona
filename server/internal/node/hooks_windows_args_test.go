@@ -16,22 +16,12 @@ func TestHookSettingsWindowsNativeArgs(t *testing.T) {
 			native := hookSettingsForOS("windows", bin, dir, assistant)
 			legacy := hookSettingsForOS("linux", bin, dir, assistant)
 			events := native["hooks"].(map[string]any)
-			if len(events) != 8 {
+			if len(events) != 9 {
 				t.Fatalf("lost hook events: %v", events)
 			}
 			expectedArgs := []string{"hook"}
 			if dir != "" {
 				expectedArgs = append(expectedArgs, nodeclient.HomeFlag, dir)
-			}
-			for event, raw := range events {
-				for _, block := range raw.([]any) {
-					for _, rawHook := range block.(map[string]any)["hooks"].([]any) {
-						h := rawHook.(map[string]any)
-						if h["command"] != bin || !slices.Equal(h["args"].([]string), expectedArgs) {
-							t.Fatalf("%s: not native argv: %v", event, h)
-						}
-					}
-				}
 			}
 			before, _ := json.Marshal(legacy)
 			darwin, _ := json.Marshal(withoutCuaGate(hookSettingsForOS("darwin", bin, dir, assistant)))
@@ -39,11 +29,15 @@ func TestHookSettingsWindowsNativeArgs(t *testing.T) {
 				t.Fatal("non-Windows hook generation changed (beyond the Mac's Cua Driver gate)")
 			}
 			// Only command and args may differ: retain every event, matcher and timeout.
-			for _, raw := range legacy["hooks"].(map[string]any) {
+			for event, raw := range legacy["hooks"].(map[string]any) {
+				args := expectedArgs
+				if event == "PermissionRequest" {
+					args = slices.Concat(expectedArgs, []string{nodeclient.ResultContextFlag})
+				}
 				for _, block := range raw.([]any) {
 					for _, rawHook := range block.(map[string]any)["hooks"].([]any) {
 						h := rawHook.(map[string]any)
-						h["command"], h["args"] = bin, expectedArgs
+						h["command"], h["args"] = bin, args
 					}
 				}
 			}

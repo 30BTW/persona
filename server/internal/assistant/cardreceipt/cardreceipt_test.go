@@ -1,13 +1,17 @@
 package cardreceipt
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestDenyNamesTheActualActorInEveryLocale(t *testing.T) {
@@ -224,5 +228,68 @@ func TestLegacyPlanReceiptExactMatch(t *testing.T) {
 		if IsAttribution(it) {
 			t.Fatal("accepted a prefix instead of a complete receipt")
 		}
+	}
+}
+
+func TestDeliveryConfirmation(t *testing.T) {
+	if got := ForCard(proto.Interaction{Kind: proto.IxQuestion, ID: "first"}, "Answered"); got != "[question #first] Answered" {
+		t.Fatal(got)
+	}
+	retry := func() error { t.Fatal("unexpected replay"); return nil }
+	for _, marker := range []string{"yes", "unknown", "none"} {
+		err := &rpc.Error{Code: "late_error", Data: json.RawMessage(`{"delivered":"` + marker + `"}`)}
+		if Confirm(err, retry) != (marker == "yes") {
+			t.Fatalf("incorrect receipt for %s", marker)
+		}
+	}
+	ix := proto.Interaction{Kind: proto.IxPermission, ID: "second", ToolName: "Bash", Summary: "private argument"}
+	if got := ForCard(ix, "Allowed"); got != "[permission Bash #second] Allowed" {
+		t.Fatal(got)
+	}
+}
+
+func TestDeliveryEchoAfterRelease(t *testing.T) {
+	for _, tc := range []string{"queued", "timeout", "completed"} {
+		t.Run(tc, func(t *testing.T) {
+			ix := proto.Interaction{SessionID: "child", ID: "card", Kind: proto.IxQuestion}
+			released := false
+			resolve := func(send func()) error { send(); released = true; return nil }
+			var id string
+			probes := 0
+			call := func(_ context.Context, _ string, method string, params, out any) error {
+				switch method {
+				case assistantwire.DeviceSessionSend:
+					if released || id != "" {
+						t.Fatal("late or duplicate send")
+					}
+					id = params.(map[string]any)["client_msg_id"].(string)
+					if tc == "queued" {
+						return json.Unmarshal([]byte(`{"queued":true}`), out)
+					}
+					return context.DeadlineExceeded
+				case proto.MethodSessionEchoStatus:
+					if !released || id == "" || string(params.(proto.SessionEchoParams).ClientMsgID) != id {
+						t.Fatal("invalid echo probe")
+					}
+					probes++
+					if tc == "queued" && probes == 1 {
+						return errors.New("temporary connection failure")
+					}
+					out.(*proto.SessionEchoStatus).State = proto.EchoSeen
+					return nil
+				}
+				t.Fatalf("unexpected method %s", method)
+				return nil
+			}
+			sent, err := Deliver(t.Context(), ix, "Delegated answer", resolve, call, func(error) string {
+				if tc == "completed" {
+					return "yes"
+				}
+				return "unknown"
+			})
+			if !sent || err != nil || tc == "queued" && probes != 2 || (probes == 0) != (tc == "completed") {
+				t.Fatalf("sent=%v probes=%d err=%v", sent, probes, err)
+			}
+		})
 	}
 }
