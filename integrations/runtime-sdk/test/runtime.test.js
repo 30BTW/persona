@@ -1,12 +1,29 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createConnection } from 'node:net'
+import { join } from 'node:path'
 import { createRuntime, interactionId, light, PAGE_TEXT, Peer, RpcError } from '../index.js'
+import { socketDir } from '../lib/identity.js'
 import { startFakeNode, until } from '../testing/fake-node.js'
 import { createEchoRuntime } from '../examples/echo-runtime.mjs'
 
 const minimal = (extra = {}) => ({ listSessions: async () => [{ session_id: 's1', status: 'idle' }], items: async () => ({ items: [], to_seq: 0 }), ...extra })
+const dialHint = process.platform === 'win32'
+  ? `; endpoint file: ${join(socketDir(), 'runtime.pipe')}; start the node as this user, or override with --socket / PERSONA_RUNTIME_SOCKET`
+  : ''
+
+function tempEndpoint(t) {
+  if (process.platform === 'win32') {
+    return { path: String.raw`\\.\pipe\jrt-${randomBytes(6).toString('hex')}`, unlink() {} }
+  }
+  const dir = mkdtempSync('/tmp/jrt-') // unix socket paths are short on macOS: not under $TMPDIR
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'runtime.sock')
+  return { path, unlink: () => rmSync(path, { force: true }) }
+}
 
 for (const first of ['sync', 'async']) {
   test(`dial failures share a minute of rate limiting when the first is ${first}`, { timeout: 3000 }, async (t) => {
@@ -15,8 +32,8 @@ for (const first of ['sync', 'async']) {
     const logs = []
     const syncError = Object.assign(new Error('dial threw'), { errno: -22 })
     const asyncError = Object.assign(new Error('dial refused'), { code: 'ECONNREFUSED', errno: -111 })
-    const syncLog = `persona: dial ${node.path} failed: -22`
-    const asyncLog = `persona: dial ${node.path} failed: ECONNREFUSED, -111`
+    const syncLog = `persona: dial ${node.path} failed: -22${dialHint}`
+    const asyncLog = `persona: dial ${node.path} failed: ECONNREFUSED, -111${dialHint}`
     let elapsed = 0
     let outcome = first
     let attempts = 0
@@ -86,7 +103,7 @@ test('dial diagnostics use the configured pipe name and are independent for each
     await rt.start()
     rt.stop()
   }
-  assert.deepEqual(logs, Array(2).fill(`persona: dial ${pipe} failed: ENOENT`))
+  assert.deepEqual(logs, Array(2).fill(`persona: dial ${pipe} failed: ENOENT${dialHint}`))
 })
 
 test('hello names the runtime and declares only the caps whose driver methods exist', async (t) => {
@@ -1020,7 +1037,7 @@ test('without a hub on the node the phone is not asked first; it is again once t
   assert.equal(rt.phoneFirst('s1'), false)
 })
 
-test('while the socket file is there (a node restarting) it retries every second, not on the long back-off', async (t) => {
+test('while the socket file is there (a node restarting) it retries every second, not on the long back-off', { skip: process.platform === 'win32' }, async (t) => {
   const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
   const { join } = await import('node:path')
   const dir = mkdtempSync('/tmp/jrt-')
@@ -1080,11 +1097,7 @@ test('fold range pages keep sequence groups intact and cover gaps up to the tran
 })
 
 test('a runtime that requires a node feature stays off an older node until a new one replaces the socket', async (t) => {
-  const { mkdtempSync, rmSync } = await import('node:fs')
-  const { join } = await import('node:path')
-  const dir = mkdtempSync('/tmp/jrt-')
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const path = join(dir, 'runtime.sock')
+  const { path, unlink } = tempEndpoint(t)
   const old = await startFakeNode(t, { path, features: [] })
   const rt = createRuntime(minimal(), { runtime: 'toy', socketPath: path, retryMs: 20, pushDelayMs: 5, requires: ['prefer_running'] })
   t.after(() => rt.stop())
@@ -1095,7 +1108,7 @@ test('a runtime that requires a node feature stays off an older node until a new
   assert.equal(old.all('runtime.sessions').length, 0, 'nothing listed to an older node')
   assert.equal(old.hellos, 1, 'not reconnecting to the older node meanwhile')
   old.close() // the node restarts as a newer one: a new socket file at the same path
-  rmSync(path, { force: true })
+  unlink()
   const fresh = await startFakeNode(t, { path })
   await fresh.ready
   await until('listed to the new node', () => fresh.last('runtime.sessions'), 10_000)
@@ -1151,11 +1164,7 @@ test('an in-doubt send stays cached, while an explicit non-delivery may go again
 })
 
 test('an in-doubt send stays cached across a node-only restart', async (t) => {
-  const { mkdtempSync, rmSync } = await import('node:fs')
-  const { join } = await import('node:path')
-  const dir = mkdtempSync('/tmp/jrt-')
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const path = join(dir, 'runtime.sock')
+  const { path, unlink } = tempEndpoint(t)
   const first = await startFakeNode(t, { path })
   let calls = 0
   const rt = createRuntime({ ...minimal(), send: async () => {
@@ -1172,7 +1181,7 @@ test('an in-doubt send stays cached across a node-only restart', async (t) => {
   first.peer.close(new Error('node restarts'))
   await until('node disconnected', () => !rt.connected)
   first.close()
-  rmSync(path, { force: true })
+  unlink()
   const second = await startFakeNode(t, { path })
   await second.ready
   await send(second)
