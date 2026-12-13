@@ -5361,7 +5361,7 @@ In the `MOCK_EXTENSIONS=1` mock hub, `example-gateway` has a `today` widget (fiv
 ## Personal Agent sources
 
 Each `agent_sources` entry is a personal Agent source on the Agents page (the hub has no sources of its own; all Agents-page sources come from extensions); no app changes needed:
-the endpoints remain `/api/v1/agents*` (`docs/protocol/protocol.md` ("Personal Agents")), session ids are `<contribution id>:<sessionKey>`, grouped and named by `provider`.
+the endpoints remain `/api/v1/agents*` (`docs/protocol/protocol.md` ("Personal Agent source status")), session ids are `<contribution id>:<sessionKey>`, grouped and named by `provider`.
 Used to connect directly to a personal Agent service (e.g. one with real-time push, avoiding the once-a-minute polling used by the Lark gateway).
 
 - **id**: cannot duplicate another extension's. Session ids are `<id>:<sessionKey>`, so keeping the id across upgrades preserves app sessions, unread state and cache. The source appears on the Agents page when the extension is enabled and running, and is removed first on disable, uninstall or upgrade

@@ -19,7 +19,7 @@ A recording marked as a meeting (`kind: "meeting"`, with the phone calendar's ev
 
 ## Synchronization
 
-See [protocol.md](../protocol/protocol.md) ("Recording synchronization") for the API and [knowledge.md](../assistant/knowledge.md) ("Recordings") for storage in the knowledge base.
+See [protocol.md](../protocol/protocol.md) ("Recording sync") for the API and [knowledge.md](../assistant/knowledge.md) ("Recordings") for storage in the knowledge base.
 
 - The phone uses each recording's UUID as the key for `PUT /api/v1/recordings/{id}`, sending the complete state so far each time (full replacement). `revision` increases monotonically: replayed or out-of-order uploads retain only the newest copy.
 - Upload available segments before transcription finishes (`complete: false`), then upload again as transcription progresses, recording ends, or a language change triggers retranscription; once `complete: true`, the hub generates a summary and tags.

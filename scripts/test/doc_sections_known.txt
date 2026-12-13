@@ -13,30 +13,6 @@ apple/Persona/Views/Shell/ShellPager.swift	docs/apple/ios.md	只在前台做的�
 apple/PersonaUITests/ExtensionMarketTests.swift	docs/extensions/extensions.md	自动升级
 apple/Shared/APIClient.swift	docs/protocol/protocol.md	发消息
 apple/Shared/APIClient.swift	docs/protocol/protocol.md	操作回执
-docs/apple/ios.md	docs/integrations/codex.md	Effort
-docs/apple/recording.md	protocol.md	Recording synchronization
-docs/extensions/connectors.md	docs/assistant/inbox.md	Who owns what
-docs/extensions/extensions.md	docs/protocol/protocol.md	Personal Agents
-docs/integrations/codex.md	docs/operations/testing.md	Codex integration testing
-docs/operations/admin.md	extensions.md	Admin console: extensions
-docs/operations/admin.md	mesh.md	One computer, multiple routes
-docs/operations/release.md	docs/operations/hub-update.md	Preventing rollback
-docs/operations/release.md	docs/operations/link.md	Installing the node service
-docs/operations/testing.md	docs/protocol/protocol.md	Item continuity
-docs/operations/testing.md	docs/protocol/protocol.md	Sending video
-docs/protocol/protocol.md	computer-use.md	Approving per app
-docs/protocol/protocol.md	docs/apple/ios.md	Reasoning effort and permission mode
-docs/protocol/protocol.md	docs/assistant/todos.md	Record the conclusion when done
-docs/protocol/protocol.md	docs/extensions/extensions.md	Programs that run on computers
-docs/protocol/protocol.md	docs/extensions/extensions.md	Shared Inbox rules
-docs/protocol/protocol.md	docs/integrations/codex.md	Creating from the phone
-docs/protocol/protocol.md	docs/operations/hub-update.md	No going backwards
-docs/protocol/protocol.md	docs/operations/runtime-cli.md	Connecting to a real device via the hub
-docs/protocol/protocol.md	docs/server/machines.md	Self-check
-docs/protocol/protocol.md	engines.md	When herdr isn't running
-docs/protocol/protocol.md	launcher-health.md	Endpoints for the board
-docs/web/web.md	docs/assistant/inbox.md	Mute
-docs/web/web.md	docs/protocol/protocol.md	Messages Persona injects
 server/internal/assistant/inbox_connectors.go	docs/plans/plan-connectors.md	1 · 5. Inbox
 server/internal/extension/registry.go	docs/extensions/extensions.md	Contribution switches
 server/internal/extmgr/extension_routes.go	docs/extensions/extensions.md	Contribution switches
