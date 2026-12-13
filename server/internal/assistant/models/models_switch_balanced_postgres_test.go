@@ -252,6 +252,7 @@ func TestSwitchAllBalancedValidation(t *testing.T) {
 	addCodexLauncher(r)
 	rev := r.catalog().OverridesRevision
 	for name, body := range map[string]any{
+		"tiers without sources":    map[string]any{"provider": "launcher.claude", "balanced_tiers": []string{"dev"}, "dry_run": true, "expected_revision": rev},
 		"tiers only without tiers": map[string]any{"provider": "launcher.claude", "tiers_only": true, "dry_run": true, "expected_revision": rev},
 		"empty tier":               map[string]any{"provider": "launcher.claude", "balanced_tiers": []string{"dev", "  "}, "sources": []map[string]any{{"provider": "launcher.claude"}, {"provider": "launcher.codex"}}, "dry_run": true, "expected_revision": rev},
 		"too few sources": map[string]any{
@@ -301,6 +302,10 @@ func TestSwitchAllBalancedTierScope(t *testing.T) {
 	r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-old"})
 	r.binding(PurposeMain, assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-opus-5-5"})
 	r.binding(memory, assistantwire.ModelBinding{Provider: "legacy.ai", Model: "claude-memory"})
+	r.binding("task.morning", assistantwire.ModelBinding{Model: "claude-morning"})
+	routine := r.row("task.morning")
+	picks := map[string]ModelPick{"session-1": {MachineID: "server", Launcher: "claude", Model: "claude-selected", At: time.Unix(10, 0).UTC()}}
+	r.put(ModelPicksKey, picks)
 	main, ext, parent := r.row(PurposeMain), r.row(memory), r.row("assistant")
 	r.put(ModelProfilesKey, ModelProfiles{Revision: 2, Profiles: []ModelProfile{{
 		ID: "performance", Name: "Performance", UpdatedAt: time.Unix(0, 0).UTC(),
@@ -321,6 +326,11 @@ func TestSwitchAllBalancedTierScope(t *testing.T) {
 	before := read()
 	checkProtected := func() {
 		t.Helper()
+		r.unchanged("task.morning", routine)
+		var stored map[string]ModelPick
+		if _, err := r.db.Setting(t.Context(), ModelPicksKey, &stored); err != nil || !reflect.DeepEqual(stored, picks) {
+			t.Fatalf("conversation picks = %+v, err = %v", stored, err)
+		}
 		r.unchanged(PurposeMain, main)
 		r.unchanged(memory, ext)
 		r.unchanged("assistant", parent)
@@ -429,5 +439,45 @@ func TestBalancedMemoryTargetCompatibility(t *testing.T) {
 	}
 	if codexTarget(ModelProvider{Agent: "claude"}, "claude-small") || memoryPurpose("extension.curator") {
 		t.Fatal("ordinary models and extensions should remain eligible")
+	}
+}
+
+func TestBalancedSwitchProtectsInheritedMemory(t *testing.T) {
+	r := newOverrideRig(t)
+	addCodexLauncher(r)
+	const memory = "extension.memory-store"
+	r.binding("kb", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-library", Effort: "medium"})
+	parent := r.row("kb")
+	// The second source matches the current default so a compatible fallback
+	// cannot introduce an unrelated change after the first source is refused.
+	req := assistantwire.ModelSwitchAllRequest{
+		Provider: "launcher.codex", Sources: []assistantwire.ModelSwitchSourceTarget{
+			{Provider: "launcher.codex", Model: "gpt-6.3-fixture"},
+			{Provider: "launcher.claude", Model: "claude-library"},
+		}, IncludeOverrides: true, DryRun: true, ExpectedRevision: r.catalog().OverridesRevision,
+	}
+	preview := r.switchResult(r.switchAll(req))
+	if change, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindDefault, "kb"); !ok || change.After.Provider != "launcher.codex" {
+		t.Fatalf("expected Codex without a memory extension, got %+v", preview)
+	}
+	r.h.modelExts = []assistantwire.ModelExtension{{ID: "memory-store", Name: "Memory store"}}
+	catalog := r.catalog()
+	before := inheritanceTestRow(t, catalog, memory).Effective
+	if before.Model != "claude-library" {
+		t.Fatalf("expected memory to inherit kb, got %+v", before)
+	}
+	req.DryRun = false
+	req.ExpectedRevision = catalog.OverridesRevision
+	out := r.switchResult(r.switchAll(req))
+	if skip, ok := switchSkip(out, assistantwire.ModelSwitchTargetKindDefault, "kb"); !ok || skip.Code != assistantwire.ModelSwitchSkipCodeAlreadyMatches {
+		t.Fatalf("expected kb to retain the second source, got %+v", out)
+	}
+	r.unchanged("kb", parent)
+	if after := inheritanceTestRow(t, r.catalog(), memory).Effective; after != before {
+		t.Fatalf("memory changed from %+v to %+v", before, after)
+	}
+	var raw json.RawMessage
+	if found, err := r.db.Setting(t.Context(), ModelRecordKey(memory), &raw); err != nil || found {
+		t.Fatalf("unexpected memory override: found=%v err=%v", found, err)
 	}
 }
