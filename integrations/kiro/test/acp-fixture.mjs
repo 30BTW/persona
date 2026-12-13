@@ -77,6 +77,15 @@ async function acp() {
     if (kind === 'execute') return { toolCallId: 'tool-1', title: 'Run command', kind: 'execute', rawInput: { command: argument } }
     if (kind === 'read') return { toolCallId: 'tool-1', title: 'Read file', kind: 'read', rawInput: { path: argument } }
     if (kind === 'search') return { toolCallId: 'tool-1', title: 'Search', kind: 'search', rawInput: { query: argument } }
+    // A shell request whose tool_call never arrived: the companion cannot learn its kind.
+    if (kind === 'untracked') return { toolCallId: 'tool-1', title: 'Run command', untracked: true, rawInput: { command: argument } }
+    // A non-shell tool whose input carries two different commands.
+    if (kind === 'mixed') return { toolCallId: 'tool-1', title: 'Other tool', kind: 'other', rawInput: { command: argument, cmd: 'mail-gate send' } }
+    // `permission patch <memory file> <other file>`: a memory path with a patch body for another file.
+    if (kind === 'patch') {
+      const [file, other] = rest.slice(1)
+      return { toolCallId: 'tool-1', title: 'Edit file', kind: 'edit', rawInput: { file_path: file, patch: `*** Update File: ${other}` } }
+    }
     return tool
   }
   // Real Kiro reports the same list on session/new and session/load.
@@ -178,7 +187,8 @@ async function acp() {
         const prompt = Array.isArray(params.prompt) ? params.prompt : []
         const texts = prompt.filter((block) => block.type === 'text' && typeof block.text === 'string')
           .map((block) => block.text)
-        const text = texts[0] ?? ''
+        // The assistant's context block comes first; the user's own text drives the fixture.
+        const text = texts.find((value) => !value.startsWith('<persona-')) ?? ''
         const images = prompt.filter((block) => block.type === 'image')
         active = { id, text, texts, images }
         await record({ type: 'prompt', sessionId: params.sessionId, prompt })
@@ -207,8 +217,8 @@ async function acp() {
           active.permission = 'permission-' + ++permissionId
           active.tool = permissionTool(text)
           // Real Kiro streams the tool_call first, then asks with a toolCall that has no `kind`.
-          update(params.sessionId, { sessionUpdate: 'tool_call', ...active.tool })
-          const { kind: _kind, ...askedTool } = active.tool
+          const { kind: _kind, untracked, ...askedTool } = active.tool
+          if (!untracked) update(params.sessionId, { sessionUpdate: 'tool_call', ...active.tool })
           write({ id: active.permission, method: 'session/request_permission', params: {
             sessionId: params.sessionId, toolCall: askedTool, options: [
               { kind: 'allow_always', optionId: 'always' }, { kind: 'allow_once', optionId: 'once' },

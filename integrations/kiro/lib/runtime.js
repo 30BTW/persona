@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime, interactionId, light, page, RpcError } from '../../runtime-sdk/index.js'
 import { extractShellGates, matchShellGate } from '../../runtime-sdk/lib/shell-gates.js'
 import { KiroAcp } from './acp.js'
-import { assistantMcpServers, isAssistantCwd, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, personadBinary, shellCommand } from './assistant.js'
+import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, personadBinary, shellCommand } from './assistant.js'
 import { listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
@@ -643,11 +643,13 @@ export function createKiroRuntime({
     const named = kind ? { ...call, kind } : call
     const input = permissionInput(call, tracked)
     const shell = isShellKind(kind)
-    const command = shell ? shellCommand(input) : undefined
+    // A command in the input meets the gates whatever the tool kind, so a request whose
+    // kind is unknown cannot slip a gated command past them.
+    const command = shellCommand(input)
     // Persona command gates deny first, in every mode, so a gated Lark command can never
     // be run through the shell. If the tool list is unavailable the command is not
     // auto-approved; it falls through to the phone.
-    if (shell && await shellGatesReady() && command) {
+    if (command && await shellGatesReady()) {
       const gate = matchShellGate(command, gates.shell)
       if (gate) {
         const reason = `Use the Persona tool ${gate.name} for this command instead of the shell.`
@@ -667,8 +669,9 @@ export function createKiroRuntime({
     if (isMemoryWrite(kind, input, s.memoryDir, s.cwd)) return allowOnce(options)
     if (s.mode === 'acceptEdits' && isWriteKind(kind)) return allowOnce(options)
     if (s.mode === 'auto' || s.mode === 'bypassPermissions') {
-      // A shell command the gate list could not inspect is never auto-approved.
-      if (!shell || (command && gates.ready)) return allowOnce(options)
+      // A shell tool, or any tool whose input carries a command, is auto-approved only when
+      // that command could be checked against a loaded gate list.
+      if (!(shell || hasCommandField(input)) || (command && gates.ready)) return allowOnce(options)
     }
     return askPermission(s, turn, named, call, input, options)
   }
@@ -857,8 +860,8 @@ export function createKiroRuntime({
     if (seen(s, key)) return
     const blocks = imageBlocks(images)
     const context = typeof options.context === 'string' && options.context.trim() ? options.context : ''
-    // Persona sends the user's text first, then images, then one separate context block.
-    const prompt = [...(text ? [{ type: 'text', text }] : []), ...blocks, ...(context ? [{ type: 'text', text: context }] : [])]
+    // The model reads the context before the user's text (docs/integrations/runtimes.md), then the images.
+    const prompt = [...(context ? [{ type: 'text', text: context }] : []), ...(text ? [{ type: 'text', text }] : []), ...blocks]
     if (prompt.length === 0) throw new RpcError('A message is required', 'invalid_params')
     if (s.turn) throw new RpcError('Kiro is already processing a message', 'turn_running', { delivered: 'none' })
     if (options.mode) {

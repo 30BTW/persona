@@ -8,6 +8,7 @@ const READ_ONLY_KINDS = new Set(['read', 'search', 'web_extract', 'fetch', 'thin
 const WRITE_KINDS = new Set(['edit', 'write', 'patch'])
 const SHELL_KINDS = new Set(['execute', 'terminal'])
 const MEMORY_PATH_KEYS = ['file_path', 'path', 'target_file', 'filePath']
+const MEMORY_DENY_KEYS = ['files', 'paths', 'patch', 'patchText', 'patch_text', 'diff', 'locations', 'edits']
 const PATH_SEG_RE = sep === '\\' ? /[\\/]+/ : /\/+/
 const badWinPath = (p) => sep === '\\' && (/^[A-Za-z]:(?![\\/])/.test(p) || /^[/\\](?![/\\])/.test(p))
 const hasTildePrefix = (p) => p === '~' || /^~[^/\\]*[/\\]/.test(p)
@@ -79,6 +80,10 @@ export function shellCommand(input) {
   return new Set(found).size === 1 ? found[0] : undefined
 }
 
+export function hasCommandField(input) {
+  return ['command', 'cmd'].some((key) => typeof input?.[key] === 'string' && input[key].trim())
+}
+
 function realPath(p, base = '', st = { hops: 0 }) {
   if (typeof p !== 'string' || !p || p.includes('\0') || badWinPath(p)) return null
   let cur
@@ -127,10 +132,12 @@ function isInside(root, p) {
 
 // A write whose every path field resolves inside the assistant memory directory.
 // Component-wise symlink resolution plus the lexical check refuse `..` and link escapes.
+// A patch, diff or path list can name other files, so a write carrying one is never a
+// memory write (the opencode companion's rule).
 export function isMemoryWrite(kind, input, memoryDir, cwd) {
   if (!WRITE_KINDS.has(kind) || !memoryDir) return false
   const value = objectInput(input)
-  if (!value) return false
+  if (!value || MEMORY_DENY_KEYS.some((key) => value[key] !== undefined)) return false
   const files = []
   for (const key of MEMORY_PATH_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(value, key) || value[key] === undefined) continue
