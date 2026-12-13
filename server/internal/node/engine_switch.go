@@ -73,13 +73,8 @@ func isSwitchEngine(engine string) bool {
 
 // agentEngine is the engine a live agent runs: "claude", "codex", or "agy"; "" for any other.
 func agentEngine(a host.Agent) string {
-	switch a.Agent {
-	case "", "claude":
-		return "claude"
-	case "codex":
-		return "codex"
-	case agyAgent:
-		return agyAgent
+	if engine := cmp.Or(a.Agent, "claude"); isSwitchEngine(engine) {
+		return engine
 	}
 	return ""
 }
@@ -239,19 +234,12 @@ func (n *Node) planEngineSwitch(ctx context.Context, id string, ps proto.Pending
 		}
 		parked := p.legs[k].SessionID
 		var why string
-		switch to {
-		case "claude":
-			p.parkedCwd, p.resume.Model, why = n.claudeParked(ctx, parked, ps)
-		case "codex":
-			p.parkedCwd, why = n.codexParked(ctx, parked, ps.Launcher)
-		case agyAgent:
-			if n.launcherRemoteAgent(ps.Launcher) {
-				// A parked conversation is this computer's; agy on remote agents has its own. The new one gets the
-				// whole conversation handed over instead (docs/integrations/launchers.md, agy-remote-cli).
-				why = "the launcher runs Antigravity on remote agents"
-				break
-			}
-			p.parkedCwd, why = n.agyParked(ctx, parked, p.cwd)
+		if to == agyAgent && n.launcherRemoteAgent(ps.Launcher) {
+			// A parked conversation is this computer's; agy on remote agents has its own. The new one gets the
+			// whole conversation handed over instead (docs/integrations/launchers.md, agy-remote-cli).
+			why = "the launcher runs Antigravity on remote agents"
+		} else {
+			p.parkedCwd, p.resume.Model, why = n.parkedEngine(ctx, p, parked, ps)
 		}
 		if why != "" {
 			n.logf("session %s: its earlier %s session %s is not resumed (%s): a fresh one takes the conversation", id, engineName(to), parked, why)
@@ -839,6 +827,18 @@ func (n *Node) waitTyping(ctx context.Context, id string) error {
 	}
 }
 
+func (n *Node) parkedEngine(ctx context.Context, plan *enginePlan, id string, ps proto.PendingSwitch) (cwd, model, why string) {
+	switch plan.to {
+	case "claude":
+		return n.claudeParked(ctx, id, ps)
+	case "codex":
+		cwd, why = n.codexParked(ctx, id, ps.Launcher)
+	case agyAgent:
+		cwd, why = n.agyParked(ctx, id, plan.cwd)
+	}
+	return cwd, plan.fresh.Model, why
+}
+
 // parkedNow says why the parked session of plan is no longer to be resumed by the switch to ps ("" when it is): it
 // runs again, or its checks no longer pass (claudeParked, codexParked).
 func (n *Node) parkedNow(ctx context.Context, plan *enginePlan, ps proto.PendingSwitch) string {
@@ -846,15 +846,7 @@ func (n *Node) parkedNow(ctx context.Context, plan *enginePlan, ps proto.Pending
 	if _, live := n.agent(plan.parked); live {
 		return "it runs again"
 	}
-	var why string
-	switch plan.to {
-	case "claude":
-		_, _, why = n.claudeParked(ctx, plan.parked, ps)
-	case "codex":
-		_, why = n.codexParked(ctx, plan.parked, ps.Launcher)
-	case agyAgent:
-		_, why = n.agyParked(ctx, plan.parked, plan.cwd)
-	}
+	_, _, why := n.parkedEngine(ctx, plan, plan.parked, ps)
 	return why
 }
 

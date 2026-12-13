@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -448,10 +449,7 @@ func (b *runtimeRegistry) markRemote(id string) {
 
 // remember records that id belongs to h's runtime. Callers hold b.mu and h.mu.
 func (b *runtimeRegistry) remember(h *runtimeConn, id string, now time.Time) {
-	label := h.hello.Name
-	if label == "" {
-		label = h.hello.Runtime
-	}
+	label := cmp.Or(h.hello.Name, h.hello.Runtime)
 	isRemote := b.known[id].remoteAgent || (h.hello.Caps.Assistant && h.hello.Caps.RemoteAgent)
 	if _, latched := b.remoteSessions[id]; latched {
 		isRemote = true
@@ -633,14 +631,7 @@ func (b *runtimeRegistry) askable(id string) []*runtimeConn {
 	if u, ok := b.unclaimed[id]; ok && time.Now().Before(u.until) {
 		return nil
 	}
-	var out []*runtimeConn
-	for _, h := range b.conns {
-		h.mu.Lock()
-		if h.ready {
-			out = append(out, h)
-		}
-		h.mu.Unlock()
-	}
+	out := b.readyLocked()
 	sort.Slice(out, func(i, j int) bool { return out[i].serial > out[j].serial })
 	return out
 }
@@ -676,6 +667,10 @@ func (b *runtimeRegistry) goneOf(id string) error {
 func (b *runtimeRegistry) ready() []*runtimeConn {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.readyLocked()
+}
+
+func (b *runtimeRegistry) readyLocked() []*runtimeConn {
 	var out []*runtimeConn
 	for _, h := range b.conns {
 		h.mu.Lock()
@@ -2499,10 +2494,7 @@ func (b *runtimeRegistry) setSessionList(h *runtimeConn, list []proto.Session, a
 		h.agyPreviews = nextAgyPreviews(h.agyPreviews, list)
 	}
 	rt := h.hello.Runtime
-	agent := h.hello.Agent
-	if agent == "" {
-		agent = rt
-	}
+	agent := cmp.Or(h.hello.Agent, rt)
 	h.mu.Unlock()
 	b.backAgain(rt) // its rows while it was away (runtimeaway.go): this list says what it has
 	b.recomputeOwners()
@@ -2568,6 +2560,10 @@ func (b *runtimeRegistry) assistantRuntimeByPrefix(id string) (*runtimeConn, boo
 
 // unlistedAssistantRuntime reports a ready assistant runtime that has not yet pushed its first runtime.sessions list.
 func (b *runtimeRegistry) unlistedAssistantRuntime() (string, bool) {
+	return b.unlistedRuntime(func(hello *runtimeHello) bool { return hello.Caps.Assistant })
+}
+
+func (b *runtimeRegistry) unlistedRuntime(matches func(*runtimeHello) bool) (string, bool) {
 	if b == nil {
 		return "", false
 	}
@@ -2577,20 +2573,14 @@ func (b *runtimeRegistry) unlistedAssistantRuntime() (string, bool) {
 	var label string
 	for _, h := range b.conns {
 		h.mu.Lock()
-		pending := h.ready && h.hello.Caps.Assistant && !h.sessionsListed
-		name := h.hello.Name
-		if name == "" {
-			name = h.hello.Runtime
-		}
+		pending := h.ready && !h.sessionsListed && matches(&h.hello)
+		name := cmp.Or(h.hello.Name, h.hello.Runtime)
 		h.mu.Unlock()
 		if pending && (first == nil || h.serial < first.serial) {
 			first, label = h, name
 		}
 	}
-	if first == nil {
-		return "", false
-	}
-	return label, true
+	return label, first != nil
 }
 
 func (b *runtimeRegistry) ownerOf(id string) *runtimeConn {
@@ -2668,6 +2658,17 @@ func (b *runtimeRegistry) agyNativeRows() map[string]bool {
 	return rows
 }
 
+func (b *runtimeRegistry) connectionOrderLocked() []*runtimeConn {
+	conns := make([]*runtimeConn, 0, len(b.conns))
+	for _, conn := range b.conns {
+		conns = append(conns, conn)
+	}
+	slices.SortFunc(conns, func(left, right *runtimeConn) int {
+		return cmp.Compare(left.serial, right.serial)
+	})
+	return conns
+}
+
 // appendSessions appends every connected runtime's sessions to dst, each id once, in the order the runtimes connected:
 // straight into the caller's list (sessionList's), not into a slice of their own grown row by row and copied again.
 // Then the rows the runtimes that left are still listed with (runtimeaway.go). b.mu is held while each connection's
@@ -2678,12 +2679,7 @@ func (b *runtimeRegistry) appendSessions(dst []proto.Session) []proto.Session {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	conns := make([]*runtimeConn, 0, len(b.conns))
-	for _, h := range b.conns {
-		conns = append(conns, h)
-	}
-	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
-	for _, h := range conns {
+	for _, h := range b.connectionOrderLocked() {
 		h.mu.Lock()
 		for i := range h.sessions {
 			if b.owner[h.sessions[i].SessionID] == h {
@@ -2755,10 +2751,7 @@ func (b *runtimeRegistry) agySnapshots() []agyRuntimeSnapshot {
 			}
 		}
 		h.mu.Lock()
-		agent := h.hello.Agent
-		if agent == "" {
-			agent = h.hello.Runtime
-		}
+		agent := cmp.Or(h.hello.Agent, h.hello.Runtime)
 		if h.ready && agent == agyAgent {
 			for i := range h.sessions {
 				if b.owner[h.sessions[i].SessionID] == h {
@@ -2771,23 +2764,23 @@ func (b *runtimeRegistry) agySnapshots() []agyRuntimeSnapshot {
 	return out
 }
 
+func (b *runtimeRegistry) offerLocked(conn *runtimeConn, accepts func(*runtimeHello) bool) (string, bool) {
+	conn.mu.Lock()
+	id, offered := conn.hello.Runtime, conn.ready && accepts(&conn.hello)
+	conn.mu.Unlock()
+	return id, offered && (b.hostOff == nil || !b.hostOff(id))
+}
+
 // launcherOwners maps each launcher name the runtimes offer to the one connection that answers for it: the one
 // connected first, so the form and session.start agree and do not change while both stay connected. The others'
 // launcher of that name is not offered (logged once). A disabled engine runtime (b.hostOff) is left out before it can
 // claim a name, so it never hides an enabled runtime's launcher of the same name. Callers hold b.mu.
 func (b *runtimeRegistry) launcherOwners() map[string]*runtimeConn {
-	conns := make([]*runtimeConn, 0, len(b.conns))
-	for _, h := range b.conns {
-		conns = append(conns, h)
-	}
-	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
 	owners := map[string]*runtimeConn{}
 	ownerIDs := map[string]string{}
-	for _, h := range conns {
-		h.mu.Lock()
-		rt, ok := h.hello.Runtime, h.ready && h.hello.Caps.Start
-		h.mu.Unlock()
-		if !ok || b.hostOff != nil && b.hostOff(rt) {
+	for _, h := range b.connectionOrderLocked() {
+		rt, ok := b.offerLocked(h, func(hello *runtimeHello) bool { return hello.Caps.Start })
+		if !ok {
 			continue
 		}
 		for _, l := range h.launcherList() {
@@ -2811,17 +2804,8 @@ func (b *runtimeRegistry) piModelCatalog() *runtimeConn {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	conns := make([]*runtimeConn, 0, len(b.conns))
-	for _, h := range b.conns {
-		conns = append(conns, h)
-	}
-	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
-	for _, h := range conns {
-		h.mu.Lock()
-		agent, available := h.hello.Agent, h.ready && h.hello.Caps.Models
-		runtime := h.hello.Runtime
-		h.mu.Unlock()
-		if available && agent == piAgent && (b.hostOff == nil || !b.hostOff(runtime)) {
+	for _, h := range b.connectionOrderLocked() {
+		if _, ok := b.offerLocked(h, func(hello *runtimeHello) bool { return hello.Agent == piAgent && hello.Caps.Models }); ok {
 			return h
 		}
 	}
@@ -2851,13 +2835,7 @@ func (b *runtimeRegistry) launchers() []proto.Launcher {
 // Codex can run (the Persona assistant). The permission modes it lists only then: Claude Code's are the apps' own
 // five (#8261). Callers hold h.mu.
 func (h *runtimeConn) formLauncherLocked(l runtimeLauncher) proto.Launcher {
-	agent := l.Agent
-	if agent == "" {
-		agent = h.hello.Agent
-	}
-	if agent == "" {
-		agent = h.hello.Runtime
-	}
+	agent := cmp.Or(l.Agent, h.hello.Agent, h.hello.Runtime)
 	modes := l.PermissionModes
 	if agent == "claude" {
 		agent, modes = "", 0
@@ -3082,29 +3060,10 @@ func (h *runtimeConn) ownsSessionPrefix(id string) bool {
 // unlistedRuntimeByPrefix reports a ready runtime matching id's session prefix that has not pushed its first
 // runtime.sessions list yet.
 func (b *runtimeRegistry) unlistedRuntimeByPrefix(id string) (string, bool) {
-	if b == nil || id == "" {
+	if id == "" {
 		return "", false
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var first *runtimeConn
-	var label string
-	for _, h := range b.conns {
-		h.mu.Lock()
-		pending := h.ready && !h.sessionsListed && runtimeSessionPrefixMatches(h.hello, id)
-		name := h.hello.Name
-		if name == "" {
-			name = h.hello.Runtime
-		}
-		h.mu.Unlock()
-		if pending && (first == nil || h.serial < first.serial) {
-			first, label = h, name
-		}
-	}
-	if first == nil {
-		return "", false
-	}
-	return label, true
+	return b.unlistedRuntime(func(hello *runtimeHello) bool { return runtimeSessionPrefixMatches(*hello, id) })
 }
 
 // hasListedRuntimePrefix reports whether any ready connected runtime matching id's session prefix has already

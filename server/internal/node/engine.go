@@ -31,6 +31,47 @@ import (
 // set are registered, and each runs isolated from the others: refreshes in parallel, each watcher refreshing only its
 // own host (placement.go, herdrevents.go), so one host that is slow or down does not hold up another.
 
+type engineLog = func(string, ...any)
+
+type engineDriver struct {
+	newHost       func(engineLog) host.Host
+	probe         func(*Node, context.Context) proto.Engine
+	watch         func(*Node, context.Context)
+	requireModule func() error
+}
+
+type engineRegistry map[string]engineDriver
+
+func (drivers engineRegistry) host(kind string, logf engineLog) host.Host {
+	if open := drivers[kind].newHost; open != nil {
+		return open(logf)
+	}
+	return nil
+}
+
+func (drivers engineRegistry) hosts(choice proto.EngineChoice, logf engineLog) []host.Host {
+	var hosts []host.Host
+	for _, kind := range choice.Hosts {
+		if current := drivers.host(kind, logf); current != nil {
+			hosts = append(hosts, current)
+		}
+	}
+	return hosts
+}
+
+func (drivers engineRegistry) optional(kind string) bool { return drivers[kind].requireModule != nil }
+
+func (drivers engineRegistry) check(choice proto.EngineChoice) error {
+	for _, kind := range choice.Hosts {
+		if check := drivers[kind].requireModule; check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // engineState is the engine in use and the change stream watching it.
 type engineState struct {
 	mu   sync.Mutex
@@ -92,53 +133,12 @@ func (n *Node) startWhenConfigured(ctx context.Context) {
 }
 
 // engineHosts are the hosts of a single engine (the set it stands for, engineHostsFor).
-func engineHosts(engine string, logf func(format string, args ...any)) []host.Host {
+func engineHosts(engine string, logf engineLog) []host.Host {
 	return engineHostsFor(proto.EngineHostsOf(engine), logf)
 }
 
-// engineHostsFor are the terminal hosts of a set, in its canonical order: herdr at its default socket (what every
-// node had before engines), herdr-core at the socket hc would use, Orca's runtime, Tern's command line. Paseo is no terminal host: its
-// sessions are its runtime's (runtimecontrol.go), run while the set holds it (engine.use in node.go). The empty set has
-// none. The hosts stay isolated from each other — their refreshes run in parallel and each watcher only refreshes its
-// own host (placement.go, herdrevents.go).
-func engineHostsFor(c proto.EngineChoice, logf func(format string, args ...any)) []host.Host {
-	var hs []host.Host
-	for _, kind := range c.Hosts {
-		switch kind {
-		case proto.EngineHerdr:
-			hc := herdr.New()
-			hc.Log = logf
-			if own := herdr.OwnSession(); logf != nil && own != "" {
-				if hc.Session == own {
-					logf("herdr: session %s (%s): this node's data directory has a herdr server of its own", own, hc.Socket)
-				} else { // HERDR_SESSION / HERDR_SOCKET_PATH in the node's environment (a node started in a herdr pane has them)
-					logf("herdr: this node's data directory has its own herdr session (%s), but its environment points at %s: using that, so its Agents belong to whichever node started that server", own, hc.Socket)
-				}
-			}
-			hs = append(hs, newHerdrHost(hc, logf))
-		case proto.EngineHerdrCore:
-			cc := herdrcore.New()
-			cc.Log = logf
-			hs = append(hs, &herdrCoreHost{c: cc})
-		case proto.EngineOrca:
-			oc := orcart.New()
-			oc.Log = logf
-			hs = append(hs, newOrcaHost(oc))
-		case proto.EngineTern:
-			if p, ok := extraEngines(); ok {
-				if h := p.TernHost(logf); h != nil {
-					hs = append(hs, h)
-				}
-			}
-		case proto.EngineRex:
-			if p, ok := extraEngines(); ok {
-				if h := p.RexHost(logf); h != nil {
-					hs = append(hs, h)
-				}
-			}
-		}
-	}
-	return hs
+func engineHostsFor(choice proto.EngineChoice, logf engineLog) []host.Host {
+	return engineDrivers.hosts(choice, logf)
 }
 
 // defaultHostKind is the default host of a single engine: the engine itself, except for the combined engine, whose
@@ -156,10 +156,7 @@ func (n *Node) engineLocked() string {
 	if n.eng.set != nil {
 		return proto.LegacyEngine(*n.eng.set)
 	}
-	if n.eng.name == "" {
-		return proto.EngineHerdr
-	}
-	return n.eng.name
+	return cmp.Or(n.eng.name, proto.EngineHerdr)
 }
 
 // engineChoice is the set in use: what engine.use said, herdr alone before it.
@@ -226,16 +223,41 @@ func (n *Node) startHostWatchLocked(h host.Host) {
 	}
 	ctx, cancel := context.WithCancel(n.eng.watch)
 	n.eng.hostStop[h.Kind()] = cancel
-	if h.Kind() == host.Herdr {
-		go n.watchHerdr(ctx)
-		go n.watchFocus(ctx)
+	if watch := engineDrivers[h.Kind()].watch; watch != nil {
+		watch(n, ctx)
 	} else {
 		go n.watchHost(ctx, w, n.hostSig[h.Kind()]) // resetSignals built one for every Watcher host
 	}
 }
 
-// isExtraEngine: the host kind comes from the engines-extra module (engineport), not from core.
-func isExtraEngine(kind string) bool { return kind == proto.EngineTern || kind == proto.EngineRex }
+func (drivers engineRegistry) reconcile(choice proto.EngineChoice, all []host.Host, on bool, logf engineLog) (hosts, added []host.Host, removed []string) {
+	have := map[string]host.Host{}
+	for _, h := range all {
+		have[h.Kind()] = h
+	}
+	// The set's hosts in its order (as engineHostsFor builds them), then the others (tmux, botmux) as they were.
+	for _, kind := range choice.Hosts {
+		h := have[kind]
+		switch {
+		case !drivers.optional(kind):
+		case !on && h != nil:
+			removed, h = append(removed, kind), nil
+		case on && h == nil:
+			if h = drivers.host(kind, logf); h != nil {
+				added = append(added, h)
+			}
+		}
+		if h != nil {
+			hosts = append(hosts, h)
+		}
+	}
+	for _, h := range all {
+		if !slices.Contains(choice.Hosts, h.Kind()) {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts, added, removed
+}
 
 // syncExtraEngineHostsLocked applies the module switch to the stored engine choice. It retains other host instances
 // and their watchers. The caller holds n.eng.use and ends detached terminal streams after releasing it.
@@ -243,42 +265,14 @@ func (n *Node) syncExtraEngineHostsLocked(on bool) (changed bool, terms map[stri
 	n.eng.mu.Lock()
 	defer n.eng.mu.Unlock()
 	choice := n.engineChoiceLocked()
-	if !slices.ContainsFunc(choice.Hosts, isExtraEngine) || n.hosts == nil {
+	if !slices.ContainsFunc(choice.Hosts, engineDrivers.optional) || n.hosts == nil {
 		return false, nil
 	}
-	all := n.hosts.All()
-	have := map[string]host.Host{}
-	for _, h := range all {
-		have[h.Kind()] = h
-	}
-	// The set's hosts in its order (as engineHostsFor builds them), then the others (tmux, botmux) as they were.
-	var hs, added []host.Host
-	var removed []string
-	for _, kind := range choice.Hosts {
-		h := have[kind]
-		switch {
-		case !isExtraEngine(kind):
-		case !on && h != nil:
-			removed, h = append(removed, kind), nil
-		case on && h == nil:
-			if fresh := engineHostsFor(proto.EngineChoice{Hosts: []string{kind}}, n.logf); len(fresh) == 1 {
-				h = fresh[0]
-				added = append(added, h)
-			}
-		}
-		if h != nil {
-			hs = append(hs, h)
-		}
-	}
+	hosts, added, removed := engineDrivers.reconcile(choice, n.hosts.All(), on, n.logf)
 	if len(removed) == 0 && len(added) == 0 {
 		return false, nil
 	}
-	for _, h := range all {
-		if !slices.Contains(choice.Hosts, h.Kind()) {
-			hs = append(hs, h)
-		}
-	}
-	n.hosts.Set(hs...)
+	n.hosts.Set(hosts...)
 	if len(removed) > 0 {
 		terms = n.detachHostViews(removed)
 	}
@@ -371,10 +365,10 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	// cannot flip between this check and the set applied below. The handshake sends the saved choice ahead of
 	// hub_features. Keep that choice even if the previous connection's switch is off, so the current handoff can
 	// restore its extra hosts while retaining its core hosts.
-	if firstExtra := slices.IndexFunc(c.Hosts, isExtraEngine); firstExtra >= 0 && !n.sessionListingPending.Load() {
-		if _, ok := extraEngines(); !ok {
+	if !n.sessionListingPending.Load() {
+		if err := engineDrivers.check(c); err != nil {
 			n.eng.use.Unlock()
-			return fmt.Errorf("engine %q is unavailable: module engines-extra is disabled", c.Hosts[firstExtra])
+			return err
 		}
 	}
 	cur := n.engineChoice()
@@ -451,6 +445,44 @@ func (n *Node) finishTermStreams(terms map[string]*termStream, why string) {
 	}
 }
 
+var engineDrivers = engineRegistry{
+	proto.EngineHerdr: {newHost: openHerdrHost, watch: func(node *Node, ctx context.Context) {
+		go node.watchHerdr(ctx)
+		go node.watchFocus(ctx)
+	}},
+	proto.EngineHerdrCore: {newHost: func(logf engineLog) host.Host {
+		client := herdrcore.New()
+		client.Log = logf
+		return &herdrCoreHost{c: client}
+	}},
+	proto.EngineOrca: {
+		newHost: func(logf engineLog) host.Host {
+			client := orcart.New()
+			client.Log = logf
+			return newOrcaHost(client)
+		},
+		probe: func(_ *Node, ctx context.Context) proto.Engine { return orcaEngine(ctx, orcaClient()) },
+	},
+	proto.EngineTern:   optionalDriver(proto.EngineTern, engineport.Provider.TernHost, engineport.Provider.ProbeTern),
+	proto.EngineRex:    optionalDriver(proto.EngineRex, engineport.Provider.RexHost, engineport.Provider.ProbeRex),
+	proto.EnginePaseo:  {probe: (*Node).paseoEngine},
+	proto.EngineCindy:  {probe: (*Node).cindyEngine},
+	proto.EngineT3Code: {probe: (*Node).t3codeEngine},
+}
+
+func openHerdrHost(logf engineLog) host.Host {
+	client := herdr.New()
+	client.Log = logf
+	if own := herdr.OwnSession(); logf != nil && own != "" {
+		if client.Session == own {
+			logf("herdr: session %s (%s): this node's data directory has a herdr server of its own", own, client.Socket)
+		} else {
+			logf("herdr: this node's data directory has its own herdr session (%s), but its environment points at %s: using that, so its Agents belong to whichever node started that server", own, client.Socket)
+		}
+	}
+	return newHerdrHost(client, logf)
+}
+
 // herdrCLIVersion is `herdr --version` ("" without herdr): the version without talking to a running herdr.
 func herdrCLIVersion(ctx context.Context) string {
 	out, err := exec.CommandContext(ctx, "herdr", "--version").Output()
@@ -483,19 +515,19 @@ func (n *Node) engines(ctx context.Context, herdrVersion string) []proto.Engine 
 	hcv := herdrcore.New().Version(ctx)
 	herdrAvailable := hv != "" || herdr.SocketUp() || pathErr == nil
 	coreAvailable := hcv != ""
-	return []proto.Engine{
+	rows := []proto.Engine{
 		{ID: proto.EngineHerdr, Name: proto.EngineNames[proto.EngineHerdr], Available: herdrAvailable, Version: hv},
 		{ID: proto.EngineHerdrCore, Name: proto.EngineNames[proto.EngineHerdrCore], Available: coreAvailable, Version: hcv},
 		// The combined choice is selectable only when both runtimes are there; its version is left out (the picker
 		// already shows each runtime's version on its own row).
 		{ID: proto.EngineHerdrBoth, Name: proto.EngineNames[proto.EngineHerdrBoth], Available: herdrAvailable && coreAvailable},
-		orcaEngine(ctx, orcaClient()),
-		ternEngine(ctx),
-		rexEngine(ctx),
-		n.paseoEngine(ctx),
-		n.cindyEngine(ctx),
-		n.t3codeEngine(ctx),
 	}
+	for _, kind := range proto.EngineHostIDs {
+		if probe := engineDrivers[kind].probe; probe != nil {
+			rows = append(rows, probe(n, ctx))
+		}
+	}
+	return rows
 }
 
 // extraEngines returns the engines-extra provider for the node's current module switch; tests may swap it.
@@ -507,22 +539,34 @@ var extraEngines = func() (engineport.Provider, bool) {
 // tests never invoke binaries installed on a developer's machine.
 var probeExtraEngines = true
 
-// ternEngine reports Tern for node.info; unavailable without invoking external binaries when engines-extra is absent
-// or switched off.
-func ternEngine(ctx context.Context) proto.Engine {
-	if p, ok := extraEngines(); ok && probeExtraEngines {
-		return p.ProbeTern(ctx)
+func optionalDriver(kind string, open func(engineport.Provider, engineLog) host.Host, probe func(engineport.Provider, context.Context) proto.Engine) engineDriver {
+	return engineDriver{
+		requireModule: func() error {
+			if _, on := extraEngines(); !on {
+				return fmt.Errorf("engine %q is unavailable: module engines-extra is disabled", kind)
+			}
+			return nil
+		},
+		newHost: func(logf engineLog) host.Host {
+			if provider, on := extraEngines(); on {
+				return open(provider, logf)
+			}
+			return nil
+		},
+		probe: func(_ *Node, ctx context.Context) proto.Engine {
+			if provider, on := extraEngines(); on && probeExtraEngines {
+				return probe(provider, ctx)
+			}
+			return proto.Engine{ID: kind, Name: proto.EngineNames[kind]}
+		},
 	}
-	return proto.Engine{ID: proto.EngineTern, Name: proto.EngineNames[proto.EngineTern]}
 }
 
-// rexEngine reports Rex for node.info; unavailable without invoking external binaries when engines-extra is absent
-// or switched off.
+func ternEngine(ctx context.Context) proto.Engine {
+	return engineDrivers[proto.EngineTern].probe(nil, ctx)
+}
 func rexEngine(ctx context.Context) proto.Engine {
-	if p, ok := extraEngines(); ok && probeExtraEngines {
-		return p.ProbeRex(ctx)
-	}
-	return proto.Engine{ID: proto.EngineRex, Name: proto.EngineNames[proto.EngineRex]}
+	return engineDrivers[proto.EngineRex].probe(nil, ctx)
 }
 
 // orcaClient is the Orca runtime node.info asks; tests point it at a fake one.
