@@ -117,7 +117,7 @@ var managerBatch3Checks = []struct {
 		`INSERT INTO session_mode_changes (machine_id, session_id, kind) VALUES ('machine', $1, $2)`,
 		`UPDATE session_mode_changes SET kind = $2 WHERE session_id = $1`,
 		`SELECT kind FROM session_mode_changes WHERE session_id = $1`,
-		[]string{ModeChangeSet, ModeChangeRestartDone, ModeChangeRestartFailed, ModeChangeRestartDropped},
+		[]string{ModeChangeSet, ModeChangeRestartDone, ModeChangeRestartFailed, ModeChangeRestartDropped, ModeChangeRuntimeObserved},
 		[]string{"legacy", ""},
 	},
 	{

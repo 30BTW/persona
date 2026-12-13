@@ -1294,6 +1294,9 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 	case proto.EventModeRestart: // what became of a queued restart into a mode (mode_changes.go)
 		m.onModeRestart(params)
 		return // the manager's alone
+	case proto.EventModeObserved: // a runtime observed a mode different from the request (mode_changes.go)
+		m.onModeObserved(params)
+		return // the manager's alone
 	case "claude.dirs":
 		m.rememberClaudeDirs(params)
 	case proto.EventEnginesChanged: // what the node found of its engines changed since node.info (node/orcaengine.go)

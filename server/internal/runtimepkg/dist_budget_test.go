@@ -515,7 +515,9 @@ func TestDistBudget(t *testing.T) {
 	// rotate channel with its persisted native-session chain and merged transcripts in `opencode/lib/{supervision,
 	// companion}.js`, and the supervision_policy_rotates cap and context_reset passthrough in runtime-sdk) adds
 	// 2,553 B packed (460,545 B -> 463,098 B, measured by the releasecheck job on PR #30546 head 321ab734d4).
-	const budget = 463_098
+	// Reporting Antigravity's observed effective mode (`mode_info.mode`) as an additive `observed_mode` runtime row
+	// field for drift observation adds 13 B packed on clean main e4a55cdc24 (463,098 B -> 463,111 B, Go 1.27.1).
+	const budget = 463_111
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
