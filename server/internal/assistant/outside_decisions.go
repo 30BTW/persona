@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -22,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -745,7 +745,7 @@ type outsideActionStore interface {
 }
 
 var errActionRequest = errors.New("invalid action request")
-var actionTodoPattern = regexp.MustCompile(`^todo_[A-Za-z0-9_-]{1,80}$`)
+var actionTodoPattern = lazyre.New(`^todo_[A-Za-z0-9_-]{1,80}$`)
 
 func nodeActionEnvelope(params json.RawMessage) bool {
 	var fields map[string]json.RawMessage
