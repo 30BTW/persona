@@ -23,7 +23,7 @@ import (
 
 // The v0.5 four-section + dynamic hot-slot standing set:
 //
-//   - Band 0 (Hot Slot): dynamic 0%–10% at 4 KB (<=400 B, <=2 entries) and 0%–8% at 16 KB (<=1,000 B, <=4 entries)
+//   - Band 0 (Hot Slot): dynamic 0%–10% at 4 KB (<=400 B, <=2 entries) and at 16 KB (<=1,600 B, <=8 entries)
 //     for genuinely user-owned Pinned entries, active 7-day non-ops Fast-Path corrections, and ledger rules with
 //     RecentViol14d >= 2. Unused hot-slot bytes return to the main bands.
 //   - Band 1A (Anti-Misread Guardrail Floor, [界]): guaranteed floor (4 KB <=450 B / <=4 lines; 16 KB <=1,200 B / <=8
@@ -62,10 +62,10 @@ const (
 	HotSlotMax      = 2
 	HotSlotTTLDays  = 7
 
-	// 16 KB Band 0 scaling.
-	HotSlotShare16K    = 0.08
-	HotSlotMaxBytes16K = 1000
-	HotSlotMax16K      = 4
+	// 16 KB Band 0 scaling: up to 8 distinct recent corrections within 1,600 B.
+	HotSlotShare16K    = 0.10
+	HotSlotMaxBytes16K = 1600
+	HotSlotMax16K      = 8
 
 	// Band 1A ([界] Anti-Misread Guardrail) guaranteed floor limits.
 	GuardrailMaxBytes4K  = 450
@@ -151,14 +151,26 @@ const (
 	sameColdShared = 12
 	// coldDedupTop is how many of a cold-start section's best lines are clustered (more never fit in 16 KB).
 	coldDedupTop = 240
-	// rankHot is the first hot-slot rank (995..992); rankStand is the first main-section rank (989 down).
-	rankHot   = 995
-	rankStand = 989
+	// rankHot is the expanded first hot-slot rank (999..992 for 7-8 entries), strictly above
+	// rankStand=989. rankHotLegacy preserves the original 995..990 band when six or fewer winners
+	// fit above rankStand; rankStand is the first main-section rank and decreases from there.
+	rankHot       = 999
+	rankHotLegacy = 995
+	rankStand     = 989
 	// residentOverhead is what the hub adds to each line ("- " and a line end).
 	residentOverhead = 3
 
 	hardTagPrefix = "[硬]"
 )
+
+// hotRankBase keeps the legacy rank band whenever every selected hot entry stays strictly
+// above rankStand, and switches to the expanded 999-base only for seven or eight winners.
+func hotRankBase(hotCount int) int {
+	if hotCount > rankHotLegacy-rankStand {
+		return rankHot
+	}
+	return rankHotLegacy
+}
 
 // Short section tags prepended to standing lines (5 bytes each).
 const (
@@ -298,13 +310,24 @@ func AllocateStandingBudget(budget int) StandingBudget {
 		beta = math.Min(1.0, float64(BudgetTier4K-b)/float64(BudgetTier4K-BudgetTierMin))
 	}
 
-	cap0 := min(int(math.Floor(0.09*float64(bNet))), 950)
+	cap0Rate := 0.09
+	cap0Cap := 950
+	if b >= BudgetTier12K {
+		cap0Rate = HotSlotShare16K
+		cap0Cap = HotSlotMaxBytes16K
+	}
+	var cap0 int
+	if b >= BudgetTier12K {
+		cap0 = min(int(math.Floor(cap0Rate*float64(b))), cap0Cap)
+	} else {
+		cap0 = min(int(math.Floor(cap0Rate*float64(bNet))), cap0Cap)
+	}
 	cap1A := min(int(math.Floor((0.11+0.04*beta)*float64(bNet))), 1400)
 	cap1B := min(int(math.Floor((0.11-0.03*alpha)*float64(bNet))), 1150)
 	cap2 := int(math.Floor((0.51 - 0.02*beta + 0.02*alpha) * float64(bNet)))
 	cap3 := bNet - (cap0 + cap1A + cap1B + cap2)
 
-	maxHot := 4
+	maxHot := HotSlotMax16K
 	switch {
 	case b < BudgetTier2K:
 		maxHot = 1
@@ -938,6 +961,7 @@ func residentWithinWithTrace(cands []Candidate, total, most int, wantTrace bool,
 	blockedAdmitCoveredBy := map[string]string{}
 	blockedHotDisp := map[string]string{}
 	blockedHotReason := map[string]string{}
+	hotDupCoveredBy := map[string]string{}
 	var confirmedHardInputs []Candidate
 
 	for _, c := range cands {
@@ -1136,6 +1160,12 @@ func residentWithinWithTrace(cands []Candidate, total, most int, wantTrace bool,
 				break
 			}
 			if taken[c.ID] || alike(c) {
+				continue
+			}
+			if priorID, duplicate := hotSlotDuplicate(c, hotChosen); duplicate {
+				if c.ID != "" {
+					hotDupCoveredBy[c.ID] = priorID
+				}
 				continue
 			}
 			size := len(c.Text) + residentOverhead
@@ -1496,6 +1526,12 @@ func residentWithinWithTrace(cands []Candidate, total, most int, wantTrace bool,
 			if alike(c) {
 				continue
 			}
+			if priorID, duplicate := hotSlotDuplicate(c, hotChosen); duplicate {
+				if c.ID != "" {
+					hotDupCoveredBy[c.ID] = priorID
+				}
+				continue
+			}
 			size := len(c.Text) + residentOverhead
 			net := netLineBytes(c.Text)
 			oldSize := 0
@@ -1817,6 +1853,9 @@ func residentWithinWithTrace(cands []Candidate, total, most int, wantTrace bool,
 		if hardID := guardrailSuppressedByHard[c.ID]; hardID != "" {
 			return entry.ExitDispCoveredByStanding, entry.ExitReasonSupersededByHard, hardID
 		}
+		if priorID := hotDupCoveredBy[c.ID]; priorID != "" {
+			return entry.ExitDispCoveredByStanding, "", priorID
+		}
 		if hardID := suppressedByHard[c.ID]; hardID != "" {
 			return entry.ExitDispExcluded, entry.ExitReasonSupersededByHard, hardID
 		}
@@ -1944,6 +1983,33 @@ func candidateLineageIDs(c Candidate) []string {
 		add(id)
 	}
 	return out
+}
+
+// hotSlotDuplicate reports whether a candidate is another wording or projection of a correction already
+// occupying Band 0. Canonical text catches formatting-only variants; shared lineage catches variants whose
+// wording differs but which point at the same underlying evidence or covered entries. Pinned candidates
+// are never absorbed through lineage alone.
+func hotSlotDuplicate(c Candidate, chosen []Candidate) (priorID string, duplicate bool) {
+	if len(chosen) == 0 {
+		return "", false
+	}
+	canonical := norm.Q(StripStandingTag(c.Text))
+	ids := candidateLineageIDs(c)
+	for _, prior := range chosen {
+		if canonical != "" && canonical == norm.Q(StripStandingTag(prior.Text)) {
+			return prior.ID, true
+		}
+		if c.Pinned {
+			continue
+		}
+		priorIDs := candidateLineageIDs(prior)
+		for _, id := range ids {
+			if slices.Contains(priorIDs, id) {
+				return prior.ID, true
+			}
+		}
+	}
+	return "", false
 }
 
 // sharesStandingIdentity reports whether two standing candidates represent the same rule or dual-source

@@ -50,8 +50,25 @@ const (
 	ProjectScopePrefix = "scope:project:"
 )
 
+// genericProjectSlugs are scope names that describe a kind of workspace rather than a named project.
+// Emitting scope:project:<one of these> would make unrelated entries look project-scoped.
+var genericProjectSlugs = map[string]struct{}{
+	"project": {}, "projects": {},
+	"runtime": {}, "runtimes": {},
+	"workspace": {}, "workspaces": {},
+	"repo": {}, "repos": {}, "repository": {}, "repositories": {},
+	"system": {}, "systems": {},
+	"default": {}, "defaults": {},
+	"general": {},
+	"tool":    {}, "tools": {},
+	"work":   {},
+	"object": {}, "objects": {},
+	"global": {},
+}
+
 // NormalizeProjectSlug canonicalizes a project scope name to match Hub normalizeRecallProject
-// (trim, strip any leading project:/scope:project: prefixes, lowercase).
+// (trim, strip any leading project:/scope:project: prefixes, lowercase). Generic workspace
+// words yield "" because they are not named projects.
 func NormalizeProjectSlug(raw string) string {
 	s := strings.TrimSpace(raw)
 	for {
@@ -63,7 +80,10 @@ func NormalizeProjectSlug(raw string) string {
 			s = strings.TrimSpace(s[len("project:"):])
 		default:
 			s = strings.ToLower(strings.TrimSpace(s))
-			if s == "" || s == "global" {
+			if s == "" {
+				return ""
+			}
+			if _, generic := genericProjectSlugs[s]; generic {
 				return ""
 			}
 			return s
@@ -86,6 +106,130 @@ func isProjectScopeSubject(s string) bool {
 	return len(trimmed) > len(ProjectScopePrefix) &&
 		strings.EqualFold(trimmed[:len(ProjectScopePrefix)], ProjectScopePrefix) &&
 		NormalizeProjectSlug(trimmed) != ""
+}
+
+// projectSlugRegistry memoizes the named projects registered in one large immutable state. Small mutable
+// states are scanned directly so in-place fixture edits never observe a stale registry.
+var projectSlugRegistry struct {
+	sync.Mutex
+	st      *store.State
+	entries int
+	slugs   map[string]string
+}
+
+// registeredProjectSlugs returns normalized alias -> canonical project slug mappings for projects
+// known to the current state: knowledge-base project rows, explicit live ScopeProject names, and
+// unmerged project graph nodes. Plain object names are deliberately not registered: matching one
+// of those must not invent a project.
+func registeredProjectSlugs(st *store.State) map[string]string {
+	if st == nil {
+		return nil
+	}
+	if len(st.Entries) <= smallStateFingerprintMax {
+		return buildRegisteredProjectSlugs(st)
+	}
+	projectSlugRegistry.Lock()
+	defer projectSlugRegistry.Unlock()
+	if projectSlugRegistry.st == st && projectSlugRegistry.entries == len(st.Entries) {
+		return projectSlugRegistry.slugs
+	}
+	slugs := buildRegisteredProjectSlugs(st)
+	projectSlugRegistry.st = st
+	projectSlugRegistry.entries = len(st.Entries)
+	projectSlugRegistry.slugs = slugs
+	return slugs
+}
+
+func buildRegisteredProjectSlugs(st *store.State) map[string]string {
+	slugs := make(map[string]string)
+	priority := make(map[string]int)
+	add := func(raw, canonical string, sourcePriority int) {
+		slug := NormalizeProjectSlug(raw)
+		if slug == "" {
+			return
+		}
+		target := NormalizeProjectSlug(canonical)
+		if target == "" {
+			target = slug
+		}
+		previous, exists := slugs[slug]
+		if exists {
+			previousPriority := priority[slug]
+			if sourcePriority > previousPriority || (sourcePriority == previousPriority && target >= previous) {
+				return
+			}
+		}
+		slugs[slug] = target
+		priority[slug] = sourcePriority
+	}
+	if st.Exits != nil {
+		for _, p := range st.Exits.Projects {
+			canonical := NormalizeProjectSlug(p.ID)
+			if canonical == "" {
+				canonical = NormalizeProjectSlug(p.Name)
+			}
+			if canonical == "" {
+				continue
+			}
+			add(p.ID, canonical, 0)
+			add(p.Name, canonical, 0)
+			for _, alias := range p.Aliases {
+				add(alias, canonical, 0)
+			}
+		}
+	}
+	for _, e := range st.Entries {
+		if e == nil || !e.Live() {
+			continue
+		}
+		for _, sc := range e.Scopes {
+			if sc.Kind == entry.ScopeProject {
+				add(sc.Name, sc.Name, 1)
+			}
+		}
+	}
+	if st.Graph != nil {
+		for _, n := range st.Graph.Nodes {
+			if n == nil || n.MergedInto != "" || !strings.EqualFold(strings.TrimSpace(n.Type), entry.ScopeProject) {
+				continue
+			}
+			status := strings.ToLower(strings.TrimSpace(n.Status))
+			if status == "not_entity" || status == "archived" {
+				continue
+			}
+			canonical := NormalizeProjectSlug(n.Name)
+			if canonical == "" {
+				continue
+			}
+			add(n.Name, canonical, 2)
+			for _, alias := range n.Aliases {
+				add(alias.Name, canonical, 2)
+			}
+		}
+	}
+	return slugs
+}
+
+// normalizeProjectEntitySlug canonicalizes an object/entity reference for exact matching against
+// the registered project set. Entity prefixes are accepted because Object and ScopeObject values
+// may carry them; ordinary free text is not shortened or fuzzy matched.
+func normalizeProjectEntitySlug(raw string) string {
+	s := strings.TrimSpace(raw)
+	prefixes := []string{ProjectScopePrefix, "project:", "object:", "system:", "runtime:"}
+	for {
+		low := strings.ToLower(s)
+		matched := ""
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(low, prefix) {
+				matched = prefix
+				break
+			}
+		}
+		if matched == "" {
+			return NormalizeProjectSlug(s)
+		}
+		s = strings.TrimSpace(s[len(matched):])
+	}
 }
 
 // Params is memory.entries' parameters (wire.MemoryEntriesParams; local until the SDK copy carries the types).
@@ -205,13 +349,15 @@ var (
 // the profile summary's, the overview's, the ledger's, or the portrait's. Used for the small per-room standing
 // slice; non-standing items live in the shared compactItem base pool (24 B/item, zero cached line string).
 type item struct {
-	e          *entry.Entry
-	x          *Entry
-	standing   bool
-	rank       int
-	last       string
-	text       string   // a curated standing entry's pre-formatted line; empty for non-standing entries (formatted lazily in entryOf)
-	backingIDs []string // live store entry IDs backing a synthetic item (nil for pure summaries)
+	e           *entry.Entry
+	x           *Entry
+	standing    bool
+	forceActive bool // the non-standing recall pool admitted this entry with wire status active
+	rank        int
+	last        string
+	text        string   // a curated standing entry's pre-formatted line; empty for non-standing entries (formatted lazily in entryOf)
+	backingIDs  []string // live store entry IDs backing a synthetic item (nil for pure summaries)
+	poolStatus  string   // wire status before a standing winner is normalized to active (ledger items only)
 }
 
 // compactExtra wraps a synthetic Entry and its last-seen day for the small non-curated share of the base pool.
@@ -474,13 +620,90 @@ func Status(e *entry.Entry) string {
 	return "candidate"
 }
 
+const (
+	recentCorrectionWindowDays = 7
+	recentCorrectionMaxBonus   = 120
+	recentCorrectionRankCap    = 945
+)
+
+// recentExplicitCorrectionRecall admits a fresh, directly quoted self-correction to the non-standing
+// recall pool even when its lifecycle status is still candidate. It never promotes the entry to standing;
+// the returned rank bonus decays linearly across the seven-day window.
+func recentExplicitCorrectionRecall(st *store.State, e *entry.Entry, asOfDay string) (int, bool) {
+	asOfDay, _ = resolveAsOf(asOfDay)
+	if e == nil || !e.Live() || e.Status == entry.Dormant || e.Inferred ||
+		entry.IsAssistantNote(e.Origin) || entry.IsAssistantReportingScript(e) {
+		return 0, false
+	}
+	if entry.ClassifyEntryPermissionPolarity(e, "") == entry.PermissionGrantOrRelax ||
+		slices.ContainsFunc(e.Flags, func(f string) bool {
+			return strings.EqualFold(strings.TrimSpace(f), entry.PermissionGrantOrRelax)
+		}) {
+		return 0, false
+	}
+	fastDay := entry.FastHotDay(e)
+	isCorrection := strings.EqualFold(strings.TrimSpace(e.Type), "correction")
+	if fastDay == "" && !isCorrection {
+		return 0, false
+	}
+
+	age := recentCorrectionWindowDays + 1
+	consider := func(day string) {
+		a, ok := entry.AgeDays(day, asOfDay)
+		if !ok || a < 0 || a > recentCorrectionWindowDays {
+			return
+		}
+		if a < age {
+			age = a
+		}
+	}
+	hasOwnerQuote := false
+	for _, ev := range e.Evidence {
+		if !isDirectOwnerQuoteRow(st, ev) {
+			continue
+		}
+		hasOwnerQuote = true
+		// Only qualifying owner-quote rows may establish correction freshness.
+		if isCorrection {
+			consider(ev.Day)
+		}
+	}
+	if !hasOwnerQuote {
+		return 0, false
+	}
+	if fastDay != "" {
+		consider(fastDay)
+	}
+	if age > recentCorrectionWindowDays {
+		return 0, false
+	}
+	bonus := recentCorrectionMaxBonus * (recentCorrectionWindowDays - age) / recentCorrectionWindowDays
+	return bonus, true
+}
+
+// isDirectOwnerQuoteRow applies the shared owner-attribution guard to one evidence row.
+// Historical backfill, blank quotes, unresolved speakers, reported/inferred material and
+// automated sessions never qualify.
+func isDirectOwnerQuoteRow(st *store.State, ev entry.Evidence) bool {
+	if strings.EqualFold(strings.TrimSpace(ev.Era), entry.EraHistory) {
+		return false
+	}
+	if strings.TrimSpace(ev.Quote) == "" && strings.TrimSpace(ev.QuoteRef) == "" {
+		return false
+	}
+	if ev.Who != entry.WhoSelf {
+		return false
+	}
+	return entry.IsOwnerQuote(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault)
+}
+
 // Rank orders entries by how much they matter (0 to 940; pinned 1000), not by how new they are:
 //   - Active ops_runbook entries keep high on-demand recall rank (840–940) modulated by entry.OpsRunbookWeight
 //     (45d demote 0.5x, 60d dormant 0.25x) so operational rules stay out of 4 KB standing yet recall reliably when
 //     relevant and naturally decay when stale.
 //   - Active genuinely user-owned entries keep rank >= 820; entity-anchored local rules >= 750.
 //   - Weak relation triples rank last (<= 9).
-//   - Standing entries receive their own ranks (995..989 down) in workStandingSet.
+//   - Standing entries receive their own ranks (999..989 down) in workStandingSet.
 func Rank(e *entry.Entry) int {
 	return RankAsOf(e, nowFn().Format("2006-01-02"))
 }
@@ -816,6 +1039,8 @@ func subjects(st *store.State, e *entry.Entry, allowRecallEnrichment bool) []str
 	var regular []string
 	var projectScopeTags []string
 	var entityNames []string
+	hasNamedProjectScope := false
+	hasGlobalScope := false
 	add := func(s string) {
 		s = strings.TrimSpace(s)
 		if s == "" || len(regular) >= MaxSubjects || slices.Contains(regular, s) {
@@ -863,10 +1088,42 @@ func subjects(st *store.State, e *entry.Entry, allowRecallEnrichment bool) []str
 		addEntity(o)
 	}
 	for _, sc := range e.Scopes {
-		if sc.Kind != entry.ScopeGlobal {
-			addEntity(sc.Name)
-			if sc.Kind == entry.ScopeProject {
-				if ps := ProjectScopeSubject(sc.Name); ps != "" {
+		if sc.Kind == entry.ScopeGlobal {
+			hasGlobalScope = true
+			continue
+		}
+		addEntity(sc.Name)
+		if sc.Kind == entry.ScopeProject {
+			if ps := ProjectScopeSubject(sc.Name); ps != "" {
+				if !slices.Contains(projectScopeTags, ps) {
+					projectScopeTags = append(projectScopeTags, ps)
+				}
+				hasNamedProjectScope = true
+			}
+		}
+	}
+	if !hasNamedProjectScope && !hasGlobalScope && st != nil {
+		// An object/scope entity that exactly names a project already registered in this state
+		// inherits the project-scope marker. Unknown object words never become project scopes.
+		registered := registeredProjectSlugs(st)
+		if len(registered) > 0 {
+			objectNames := make([]string, 0, len(e.Scopes)+2)
+			for _, sc := range e.Scopes {
+				if sc.Kind == entry.ScopeObject {
+					objectNames = append(objectNames, sc.Name)
+				}
+			}
+			objectNames = append(objectNames, e.Object, e.Impact.Object)
+			for _, raw := range objectNames {
+				slug := normalizeProjectEntitySlug(raw)
+				if slug == "" {
+					continue
+				}
+				canonical, ok := registered[slug]
+				if !ok {
+					continue
+				}
+				if ps := ProjectScopeSubject(canonical); ps != "" && !slices.Contains(projectScopeTags, ps) {
 					projectScopeTags = append(projectScopeTags, ps)
 				}
 			}
@@ -1033,8 +1290,8 @@ func PageWithContext(ctx context.Context, st *store.State, sum *profile.Summary,
 
 // HubPageWith is PageWith as the hub's memory.entries is answered: only what the hub uses. The hub keeps only entries
 // whose status is active (memoryExtensionEntryOf drops the others before the standing channel, the recall and the
-// Inbox see any of them), so candidate and dormant entries are left out unless they are in the standing set, and the
-// pool is cut to HubPoolMost in the page order. Everything else (order, standing set, texts, cursors) is PageWith's.
+// Inbox see any of them), so candidate and dormant entries are left out unless they are in the standing set or
+// qualify for the recent-correction recall channel, and the pool is cut to HubPoolMost in the page order. Everything else (order, standing set, texts, cursors) is PageWith's.
 func HubPageWith(st *store.State, sum *profile.Summary, extras []Extra, p Params) (Result, Counts, error) {
 	return pageWithCtx(context.Background(), st, sum, extras, p, true)
 }
@@ -1602,6 +1859,12 @@ func ClearPagePoolCache() {
 	standingCache.set = nil
 	standingCache.Unlock()
 
+	projectSlugRegistry.Lock()
+	projectSlugRegistry.st = nil
+	projectSlugRegistry.entries = 0
+	projectSlugRegistry.slugs = nil
+	projectSlugRegistry.Unlock()
+
 	recall.ClearSkeletonCache()
 }
 
@@ -1620,6 +1883,12 @@ func CacheRetained() (poolState, standingState, skeletonGraph bool) {
 	standingCache.Lock()
 	standingState = standingCache.st != nil || len(standingCache.set) > 0
 	standingCache.Unlock()
+
+	projectSlugRegistry.Lock()
+	if projectSlugRegistry.st != nil || len(projectSlugRegistry.slugs) > 0 {
+		poolState = true
+	}
+	projectSlugRegistry.Unlock()
 
 	skeletonGraph = recall.SkeletonCacheRetained()
 	return poolState, standingState, skeletonGraph
@@ -1878,7 +2147,12 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 			continue
 		}
 		seenIDs[e.ID] = true
-		active := Status(e) == "active"
+		rank := RankAsOf(e, asOfDay)
+		recallBonus, recallVisible := recentExplicitCorrectionRecall(st, e, asOfDay)
+		if recallVisible {
+			rank = min(recentCorrectionRankCap, rank+recallBonus)
+		}
+		active := Status(e) == "active" || recallVisible
 		if hub && !active {
 			withheldCurated++
 			continue
@@ -1890,7 +2164,6 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 		if !Tagged(st, e) {
 			flags |= compactBackfilled
 		}
-		rank := RankAsOf(e, asOfDay)
 		items = append(items, compactItem{
 			e:     e,
 			rank:  int32(rank),
@@ -2030,7 +2303,11 @@ func buildStandingItems(
 				continue
 			}
 			taken[id] = true
-			if hub && Status(e) != "active" {
+			baseActive := Status(e) == "active"
+			if !baseActive {
+				_, baseActive = recentExplicitCorrectionRecall(st, e, asOfDay)
+			}
+			if hub && !baseActive {
 				promotedWithheld++
 			} else {
 				promotedIDs[id] = true
@@ -2098,7 +2375,7 @@ func buildStandingItems(
 			}
 			taken[id] = true
 			if it.standing {
-				if hub && it.status() != "active" {
+				if hub && !it.basePoolActive() {
 					promotedWithheld++
 				} else {
 					promotedIDs[id] = true
@@ -2206,9 +2483,13 @@ func buildPoolRoomView(st *store.State, base *poolBase, sum *profile.Summary, ex
 	}
 }
 
-// status is the protocol status the item is answered with (entryOf: Status for a curated entry, its own for one made
-// elsewhere, active when unset).
+// status is the protocol status the item is answered with: standing winners and explicitly admitted
+// recent corrections are active; curated entries otherwise use Status and synthetic entries their own
+// value (active when unset).
 func (it item) status() string {
+	if it.standing || it.forceActive {
+		return "active"
+	}
 	if it.e != nil {
 		return Status(it.e)
 	}
@@ -2216,6 +2497,18 @@ func (it item) status() string {
 		return "active"
 	}
 	return it.x.Status
+}
+
+// basePoolActive reports whether the item was active in the room-independent non-standing base pool.
+// It preserves withheld-count accounting after a standing winner's wire status is normalized to active.
+func (it item) basePoolActive() bool {
+	if it.poolStatus != "" {
+		return it.poolStatus == "active"
+	}
+	if it.e != nil {
+		return Status(it.e) == "active"
+	}
+	return it.x == nil || it.x.Status == "" || it.x.Status == "active"
 }
 
 func makePoolBaseKey(st *store.State, sum *profile.Summary, extras []Extra, asOfDay string) poolBaseKey {
@@ -2341,8 +2634,65 @@ func smallStateFingerprint(st *store.State) uint64 {
 			hashString(h, e.Last)
 			hashInt(h, e.Count)
 			hashString(h, e.LedgerRef)
+			// Recall admission, rank decay, and project-scope enrichment also read these fields.
+			hashString(h, e.Type)
+			hashString(h, e.Object)
+			hashString(h, e.Impact.Object)
+			hashString(h, e.Situation)
+			hashString(h, e.Choice)
+			hashString(h, string(e.Origin))
+			hashBool(h, e.Inferred)
+			hashBool(h, e.Deleted)
+			hashString(h, e.MergedInto)
+			hashString(h, e.ValidTo)
+			hashStrings(h, e.Flags)
+			hashInt(h, len(e.Scopes))
+			for _, sc := range e.Scopes {
+				hashString(h, sc.Kind)
+				hashString(h, sc.Name)
+			}
+			hashInt(h, len(e.Evidence))
+			for _, ev := range e.Evidence {
+				hashString(h, ev.Day)
+				hashString(h, ev.Source)
+				hashString(h, ev.Ref)
+				hashString(h, ev.Who)
+				hashString(h, ev.Role)
+				hashString(h, string(ev.Authority))
+				hashString(h, string(ev.SessionClass))
+				hashString(h, ev.Era)
+				hashBool(h, ev.Reported)
+				hashBool(h, strings.TrimSpace(ev.Quote) != "" || strings.TrimSpace(ev.QuoteRef) != "")
+			}
+			if n := len(e.Verdicts); n > 0 {
+				hashString(h, e.Verdicts[n-1].Mark)
+			}
 		}
 		acc ^= h.Sum64()
+	}
+	// QuoteHint reads these session fields when deciding whether a direct-looking quote is automated.
+	for key, ss := range st.SeenSessions {
+		sh := fnv.New64a()
+		hashString(sh, "ss:"+key)
+		if ss != nil {
+			hashString(sh, string(ss.SessionClass))
+			hashBool(sh, ss.ByPersona)
+			hashString(sh, ss.SessionClassReason)
+			hashString(sh, ss.Cwd)
+			hashString(sh, ss.FirstMsgOrigin)
+			hashString(sh, ss.FirstMsgRelay)
+		}
+		acc ^= sh.Sum64()
+	}
+	if st.Exits != nil {
+		eh := fnv.New64a()
+		hashInt(eh, len(st.Exits.Projects))
+		for _, p := range st.Exits.Projects {
+			hashString(eh, p.ID)
+			hashString(eh, p.Name)
+			hashStrings(eh, p.Aliases)
+		}
+		acc ^= eh.Sum64()
 	}
 	if st.Graph != nil && len(st.Graph.Nodes) <= smallStateFingerprintMax {
 		for id, n := range st.Graph.Nodes {
@@ -2350,6 +2700,7 @@ func smallStateFingerprint(st *store.State) uint64 {
 			hashString(h, "gn:"+id)
 			if n != nil {
 				hashString(h, n.Name)
+				hashString(h, n.Type)
 				hashString(h, n.Status)
 				hashString(h, n.MergedInto)
 				hashInt(h, len(n.Aliases))
@@ -2628,6 +2979,11 @@ func collectBoundedSubjects(raws ...[]string) []string {
 			return
 		}
 		isPS := isProjectScopeSubject(s)
+		if len(s) >= len(ProjectScopePrefix) &&
+			strings.EqualFold(s[:len(ProjectScopePrefix)], ProjectScopePrefix) && !isPS {
+			// Generic or malformed project markers are never forwarded verbatim.
+			return
+		}
 		clipped := clipUTF8Bytes(s, MaxSubject)
 		if isPS {
 			clipped = ProjectScopeSubject(s)
@@ -2836,10 +3192,6 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		default:
 			continue // demoted and retired ledger rules never enter memory.entries
 		}
-		legacyWireStatus := wireStatus
-		if status == entry.LedgerStatusProposed {
-			legacyWireStatus = "candidate"
-		}
 		id := ledgerItemID(st, r)
 		if id == "" || seenIDs[id] || localSeen[id] {
 			continue
@@ -2979,9 +3331,10 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 				e.Categories = nil
 				e.OriginSpace = ""
 				// Band 0 and permanent standing winners keep the exact legacy
-				// wire facet/status/subjects, independent of recall enrichment.
+				// wire facet and subjects, independent of recall enrichment. Their
+				// wire status is active because Hub only reports active entries onward.
 				e.Facet = legacyFacet
-				e.Status = legacyWireStatus
+				e.Status = "active"
 				e.Subjects = legacySubjects
 			}
 		}
@@ -2989,7 +3342,7 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		if lv := clipDay(r.LastViolationAt); lv > lastDay {
 			lastDay = lv
 		}
-		out = append(out, item{x: &e, standing: e.Standing, rank: e.Rank, last: lastDay, backingIDs: r.CoveredIDs})
+		out = append(out, item{x: &e, standing: e.Standing, rank: e.Rank, last: lastDay, backingIDs: r.CoveredIDs, poolStatus: wireStatus})
 	}
 	return out
 }
@@ -3830,11 +4183,16 @@ func filterPortraitBioOverview(
 
 func entryOfCompact(st *store.State, ci compactItem) Entry {
 	if ci.cx != nil {
-		return ci.cx.x
+		x := ci.cx.x
+		if x.Standing {
+			x.Status = "active"
+		}
+		return x
 	}
 	return entryOf(st, item{
-		e:    ci.e,
-		rank: int(ci.rank),
+		e:           ci.e,
+		rank:        int(ci.rank),
+		forceActive: ci.flags&compactActive != 0,
 	})
 }
 
@@ -3842,7 +4200,12 @@ func entryOfCompact(st *store.State, ci compactItem) Entry {
 // would refuse is left out; the entry's categories still grade it.
 func entryOf(st *store.State, it item) Entry {
 	if it.x != nil {
-		return *it.x
+		x := *it.x
+		if it.standing || it.forceActive || x.Standing {
+			x.Standing = x.Standing || it.standing
+			x.Status = "active"
+		}
+		return x
 	}
 	e := it.e
 	text := it.text
@@ -3858,7 +4221,11 @@ func entryOf(st *store.State, it item) Entry {
 			text = line
 		}
 	}
-	x := Entry{ID: e.ID, Text: clip(text, MaxText), Status: Status(e), Standing: it.standing,
+	status := Status(e)
+	if it.standing || it.forceActive {
+		status = "active"
+	}
+	x := Entry{ID: e.ID, Text: clip(text, MaxText), Status: status, Standing: it.standing,
 		Rank: it.rank, Subjects: subjects(st, e, !it.standing)}
 	if f := string(e.Facet); facetRe.MatchString(f) {
 		x.Facet = f
@@ -3997,10 +4364,17 @@ func workStandingSet(st *store.State, extras []Extra, room int, asOfDay, profile
 		}
 		return out
 	}
+	hotCount := 0
+	for _, c := range chosen {
+		if c.Bucket == BucketHot {
+			hotCount++
+		}
+	}
+	hotBase := hotRankBase(hotCount)
 	hotIdx, standIdx := 0, 0
 	for _, c := range chosen {
 		if c.Bucket == BucketHot {
-			out[c.ID] = standing{rank: rankHot - hotIdx, text: c.Text}
+			out[c.ID] = standing{rank: hotBase - hotIdx, text: c.Text}
 			hotIdx++
 		} else {
 			out[c.ID] = standing{rank: max(1, rankStand-standIdx), text: c.Text}
