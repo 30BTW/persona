@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -96,8 +97,22 @@ func readGoFiles(root string) ([]goFile, error) {
 	return out, err
 }
 
+// goRootContext is go/build's default context with GOROOT filled in. A test binary can run without knowing its
+// GOROOT (build.Default.GOROOT and runtime.GOROOT are empty), and go/build then finds no standard package at all, so
+// every standard import read as a violation (#30485); `go env GOROOT` names the toolchain running the tests.
+var goRootContext = sync.OnceValue(func() build.Context {
+	ctxt := build.Default
+	if ctxt.GOROOT == "" {
+		if out, err := exec.Command("go", "env", "GOROOT").Output(); err == nil {
+			ctxt.GOROOT = strings.TrimSpace(string(out))
+		}
+	}
+	return ctxt
+})
+
 func standardExtensionImportProblems(files []goFile) []string {
 	var problems []string
+	ctxt := goRootContext()
 	for _, file := range files {
 		if !under(file.pkg, "extensions") {
 			continue
@@ -113,7 +128,7 @@ func standardExtensionImportProblems(files []goFile) []string {
 				if strings.Contains(domain, ".") && !build.IsLocalImport(dep) {
 					continue
 				}
-				if pkg, err := build.Import(dep, "", build.FindOnly|build.IgnoreVendor); err == nil && pkg.Goroot {
+				if pkg, err := ctxt.Import(dep, "", build.FindOnly|build.IgnoreVendor); err == nil && pkg.Goroot {
 					continue
 				}
 			}
