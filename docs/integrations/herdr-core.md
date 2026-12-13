@@ -85,7 +85,7 @@ isolating the four issues in "Why not combine by default":
 | Close | Like herdr, send ctrl+c twice, then `terminal.kill` (hangup → terminate → force kill, returning terminal state after at most about 3 seconds). Herdr App also closes panes with only `terminal.kill`; when the terminal ends as `killed`, the app removes the pane (or tab if last), without `terminal.rm`. We likewise only kill, retaining the ended record. Ended or absent (`not_found`) counts as closed; still `live` after kill is an error | ✅ |
 | Rename | Space and tab names live in Herdr App's layout document: `RenameSpace` / `RenameSlot` set `name` there (see "Layout document"). A directory group (`dir:`) has no name to change (`unsupported`). Session titles (`/rename`) work normally | ✅ (#2532) |
 | Create | `Launcher` (#2532): `terminal.run` with no argv (the machine's shell, as the app opens one), `keep`, `no_parent`, the app's terminal identity (`TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=ghostty`) and labels (`herdr.space`, `herdr.tab`, `where`, `herdr.seen: 0`), then a tab added to the layout document; the launcher goes in through the start file, as on herdr (`terminal.send` pastes into the same canonical tty). `Run` refuses unless a shell is in front. `NameAgent` does nothing (a terminal's name is set only as it starts) | ✅ |
-| Takeover | No `Controller` (see "Live terminal" below) | ❌ |
+| Takeover | No `Controller` (see "Live terminal" above) | ❌ |
 
 ### Findings
 
