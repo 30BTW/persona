@@ -229,18 +229,7 @@ func (r *handoffRig) node(method string, params json.RawMessage) (any, error) {
 
 // start runs agent_start as the main conversation on "server" calls it; its answer comes on the channel.
 func (r *handoffRig) start(args string) chan [2]string {
-	ctx, cancel := context.WithCancel(context.Background())
-	r.t.Cleanup(cancel)
-	done := make(chan [2]string, 1)
-	go func() {
-		res, err := r.s.runTool(ctx, "server", "s1", "agent_start", json.RawMessage(args))
-		e := ""
-		if err != nil {
-			e = err.Error()
-		}
-		done <- [2]string{res, e}
-	}()
-	return done
+	return r.startIn("s1", args)
 }
 
 func (r *handoffRig) answer(done chan [2]string) (string, string) {
@@ -305,7 +294,15 @@ const handoffArgs = `{"machine":"box","cwd":"/code/app","prompt":"fix CI","secre
 // resolve); the app's approval resolves the values for that device, seals and stages them on the node, and the start
 // carries the ticket alone. "Always" keeps a rule per variable, and the next hand-off they cover asks nothing.
 func TestHandoffApprovedOnTheCardStartsWithATicket(t *testing.T) {
+	shorten(t, &agentStartTimeout, 500*time.Millisecond, 5*time.Minute)
 	r := newHandoffRig(t)
+	r.f.beforeNodeCall(DeviceSessionStart, func(ctx context.Context, _ DeviceCall) error {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > agentStartTimeout {
+			t.Error("expected a bounded agent launch")
+		}
+		return ctx.Err()
+	})
 	done := r.start(handoffArgs)
 	ix := r.card()
 	if ix.ToolName != proto.SecretHandoffTool || ix.Kind != proto.IxPermission || ix.AlwaysLabel == "" || !strings.Contains(ix.Summary, "iPhone") {
@@ -331,6 +328,7 @@ func TestHandoffApprovedOnTheCardStartsWithATicket(t *testing.T) {
 	if _, ok := r.s.pendingIx(ix.ID); !ok {
 		t.Fatal("a refused approval took the card")
 	}
+	<-time.After(agentStartTimeout) // The original launch deadline has passed while the card is still valid.
 	if w := r.post(ix.ID, `{"allow":true,"always":true}`, &assistantwire.HandoffApprover{DeviceID: "d1", DeviceName: "iPhone"}); w.Code != http.StatusOK {
 		t.Fatalf("the app's approval: %d %s", w.Code, w.Body)
 	}
@@ -338,9 +336,7 @@ func TestHandoffApprovedOnTheCardStartsWithATicket(t *testing.T) {
 	if errText != "" || !strings.Contains(answer, "Started on Box") || !strings.Contains(answer, `"status":"granted"`) {
 		t.Fatalf("answer %q, error %q", answer, errText)
 	}
-	r.f.mu.Lock()
-	starts := r.f.starts
-	r.f.mu.Unlock()
+	starts := startCalls(r.f)
 	if len(starts) != 1 || starts[0]["secret_ticket"] != "tk-1" {
 		t.Fatalf("starts %v", starts)
 	}
@@ -374,6 +370,11 @@ func TestHandoffApprovedOnTheCardStartsWithATicket(t *testing.T) {
 		t.Fatalf("resolved %q", last)
 	}
 	r.leaks(answer)
+
+	// The same deadline check applies to a start with no credential request.
+	if answer, errText = r.answer(r.start(`{"machine":"box","cwd":"/code/app","prompt":"review documentation"}`)); errText != "" || !strings.Contains(answer, "Started on Box") {
+		t.Fatalf("ordinary start: %q, error %q", answer, errText)
+	}
 }
 
 // A no, an expiry, or a yes no device was vouched for (the hub's manager.action straight to the answer) starts nothing
@@ -419,14 +420,12 @@ func TestHandoffNotApprovedStartsNothing(t *testing.T) {
 			if errText != "" || !strings.Contains(answer, c.want) || !strings.Contains(answer, "No agent was started") {
 				t.Fatalf("answer %q, error %q", answer, errText)
 			}
-			r.f.mu.Lock()
-			starts := len(r.f.starts)
-			r.f.mu.Unlock()
+			starts := len(startCalls(r.f))
 			r.secrets.mu.Lock()
 			resolved := len(r.secrets.resolved)
 			r.secrets.mu.Unlock()
-			if starts != 0 || resolved != 0 {
-				t.Fatalf("started %d, resolved %d", starts, resolved)
+			if starts != 0 || resolved != 0 || r.stages != 0 {
+				t.Fatalf("started %d, resolved %d, staged %d", starts, resolved, r.stages)
 			}
 		})
 	}
