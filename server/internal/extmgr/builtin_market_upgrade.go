@@ -34,7 +34,7 @@ func (h *Manager) builtinMarketUpgrade(rec extension.MarketRecord, entry *extens
 			return false
 		}
 	}
-	if m.ID == imessagewire.ID && !builtinHandoffShape(m.ID, m) {
+	if m.ID == imessagewire.ID && !archivedReaderHandoff(m, old.Record.Config) {
 		return false
 	}
 	if old.Full.Runtime != nil && old.Full.Runtime.HTTP && (m.Runtime == nil || !m.Runtime.HTTP) {
@@ -88,15 +88,52 @@ func builtinHandoffShape(id string, m *extension.Manifest) bool {
 	if id != imessagewire.ID {
 		return m.Runtime != nil && m.Runtime.HTTP
 	}
-	if m.Runtime == nil || !m.Runtime.SpeaksRPC() || m.Runtime.IsDeno() {
+	return m.ID == id && archivedReaderHandoff(m, nil)
+}
+
+func archivedReaderHandoff(manifest *extension.Manifest, saved json.RawMessage) bool {
+	if !manifest.Runtime.SpeaksRPC() || manifest.Runtime.IsDeno() || manifest.Runtime.HTTP {
 		return false
 	}
-	node := m.NodeProgram()
-	if node == nil || node.Machines != "machines" || node.HTTP || !node.SpeaksRPC() || !slices.Equal(node.Systems(), []string{"darwin"}) {
+	node := manifest.NodeProgram()
+	if !node.SpeaksRPC() || node.HTTP || node.Machines != "machines" || !singleMachinePicker(manifest, "darwin", saved) {
 		return false
 	}
-	schema, err := extension.ParseSchema(m.Configuration)
-	return err == nil && schema != nil && len(schema.Fields) == 1 && schema.Fields[0].Name == "machines"
+	if !localReaderPermissions(manifest) {
+		return false
+	}
+	items := manifest.Connectors()
+	if len(manifest.Contributes) != 1 || len(items) != 1 || items[0].ID != manifest.ID || items[0].SendsAsUser || len(items[0].ArchiveSources) != 0 {
+		return false
+	}
+	return slices.Equal(slices.Sorted(slices.Values(items[0].Capabilities)), []string{"archive", "catalog", "events", "inbox", "machines", "status", "tools"}) &&
+		slices.Equal(slices.Sorted(slices.Values(items[0].Kinds)), []string{"dm", "group"})
+}
+
+func localReaderPermissions(manifest *extension.Manifest) bool {
+	allowed := extension.Permissions{Hub: []string{extension.ScopeMachinesRead}}
+	node := manifest.Node
+	return allowed.Covers(manifest.Permissions) && !manifest.Permissions.HubAPI && slices.Equal(manifest.Permissions.Hub, allowed.Hub) &&
+		node.Permissions.Files && node.Permissions.MacOSPrivacy && len(node.Permissions.Network) == 0 && len(node.Secrets) == 0 &&
+		len(manifest.Secrets) == 0 && len(manifest.Tools) == 0 && len(manifest.HostIntegrations) == 0 && manifest.Auth == nil
+}
+
+func singleMachinePicker(manifest *extension.Manifest, system string, saved json.RawMessage) bool {
+	if !slices.Equal(manifest.Node.Systems(), []string{system}) {
+		return false
+	}
+	schema, err := extension.ParseSchema(manifest.Configuration)
+	if err != nil || schema == nil || len(schema.Fields) != 1 || schema.CheckSaved(saved) != nil {
+		return false
+	}
+	field := schema.Fields[0]
+	var defaults []string
+	if len(field.Default) != 0 && (json.Unmarshal(field.Default, &defaults) != nil || len(defaults) != 0) {
+		return false
+	}
+	return field.Name == manifest.Node.Machines && field.Type == "array" && field.Items != nil && field.Items.Format == "machine" &&
+		slices.Equal(field.Items.OS, []string{system}) && field.MaxItems != nil && *field.MaxItems == 1 &&
+		(field.MinItems == nil || *field.MinItems == 0) && !field.Required
 }
 
 // imessageTriageRulesExempt is the Registry.TriageRulesExempt policy for the Messages hand-off (#16271): only the
@@ -131,14 +168,10 @@ func (h *Manager) imessageStaysBuiltin(old *extension.Extension) bool {
 	if im == nil || !im.Configured() {
 		return false
 	}
-	var cfg struct {
-		Machines []string `json:"machines"`
-	}
-	_ = json.Unmarshal(old.Record.Config, &cfg)
 	// Mirror imessageMachine's resolution: the row's own Mac is the effective reader Mac only when the row is
 	// enabled and has a picked Mac. Otherwise the built-in reader falls back to manager.json and the package could
 	// not carry that Mac over, so the hand-off must not be offered.
-	rowMacOwnsReader := old.Record.Enabled && len(cfg.Machines) > 0
+	rowMacOwnsReader := old.Record.Enabled && h.imessageRowPickedMac(old) != ""
 	return !rowMacOwnsReader
 }
 

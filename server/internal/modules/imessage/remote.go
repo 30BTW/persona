@@ -43,11 +43,12 @@ type Remote struct {
 	// Zone is the user's time zone, for the times the models read (the hub's userLocation).
 	Zone func() *time.Location
 
-	ai       atomic.Bool // "Hand to Persona" (persona.go)
-	inboxMu  sync.Mutex
-	things   []connectorwire.InboxThing
-	contexts map[string]string // conversation + newest message → its last messages as text
-	newest   time.Time         // the newest conversation Watch saw
+	ai          atomic.Bool // "Hand to Persona" (persona.go)
+	revocations atomic.Uint64
+	inboxMu     sync.Mutex
+	things      []connectorwire.InboxThing
+	contexts    map[string]string // conversation + newest message → its last messages as text
+	newest      time.Time         // the newest conversation Watch saw
 }
 
 // NewRemote is the connector reading the Messages of cfg.Machine (named machine) through call.
@@ -159,7 +160,7 @@ func (c *Remote) Check(ctx context.Context) {
 			Status
 		} `json:"connectors"`
 	}
-	err := c.call(ctx, "connector.list", map[string]any{}, &list)
+	err := c.call(ctx, imessagewire.MethodList, map[string]any{}, &list)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.guide, c.via = nil, ""
@@ -205,7 +206,7 @@ func ValidChat(id string) bool { return imessagewire.ValidChat(id) }
 // Chats is a page of the Mac's conversations (Reader.Chats there).
 func (c *Remote) Chats(ctx context.Context, limit int, before string) (ChatsPage, error) {
 	var page ChatsPage
-	err := c.read(ctx, "connector.chats", map[string]any{"id": ID, "limit": limit, "before": before}, &page)
+	err := c.read(ctx, imessagewire.MethodChats, map[string]any{"id": ID, "limit": limit, "before": before}, &page)
 	return page, err
 }
 
@@ -215,7 +216,7 @@ func (c *Remote) Messages(ctx context.Context, chat string, limit int, before st
 		return MessagesPage{}, ErrNoChat
 	}
 	var page MessagesPage
-	err := c.read(ctx, "connector.older", map[string]any{"id": ID, "chat": chat, "limit": limit, "before": before}, &page)
+	err := c.read(ctx, imessagewire.MethodOlder, map[string]any{"id": ID, "chat": chat, "limit": limit, "before": before}, &page)
 	return page, err
 }
 
@@ -223,6 +224,19 @@ func (c *Remote) read(ctx context.Context, method string, params map[string]any,
 	err := c.call(ctx, method, params, out)
 	if errors.Is(err, ErrNoPermission) || errors.Is(err, ErrNodeTooOld) || errors.Is(err, ErrOffline) {
 		c.Refresh() // the status says it too, and the settings page shows the steps
+	}
+	return err
+}
+
+func (c *Remote) readForPersona(ctx context.Context, method string, params map[string]any, out any) error {
+	generation := c.revocations.Load()
+	if !c.AI() {
+		return errNotHanded
+	}
+	params["id"], params["keep"] = ID, KeepContacts
+	err := c.read(ctx, method, params, out)
+	if !c.handedSince(generation) {
+		return errNotHanded
 	}
 	return err
 }

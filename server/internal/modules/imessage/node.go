@@ -33,7 +33,25 @@ var messagesReader = sync.OnceValue(func() *Reader {
 
 // ServeLocal answers the hub's connector.* RPCs on this computer (imessagewire.LocalConnector).
 func ServeLocal(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	return serveLocalConnector(ctx, messagesReader(), runtime.GOOS == "darwin", method, params)
+	if runtime.GOOS != "darwin" {
+		return serveLocalConnector(ctx, nil, false, method, params)
+	}
+	return serveLocalConnector(ctx, messagesReader(), true, method, params)
+}
+
+func localReadScope(mac bool, method, id, keep string) error {
+	switch method {
+	case imessagewire.MethodChats, imessagewire.MethodOlder, imessagewire.MethodChanges, imessagewire.MethodSearch:
+	default:
+		return &rpc.Error{Message: "unknown method " + method}
+	}
+	if !mac || id != ID {
+		return &rpc.Error{Message: "no connector " + id + " on this machine"}
+	}
+	if keep != "" && keep != KeepContacts && keep != KeepAll {
+		return &rpc.Error{Message: "invalid parameters"}
+	}
+	return nil
 }
 
 // serveLocalConnector answers connector.list, .chats, .older, .changes and .search with r (mac: this is a Mac).
@@ -53,24 +71,19 @@ func serveLocalConnector(ctx context.Context, r *Reader, mac bool, method string
 			return nil, &rpc.Error{Message: "invalid parameters"}
 		}
 	}
-	if method == "connector.list" {
+	if method == imessagewire.MethodList {
 		list := []imessagewire.ReaderEntry{}
 		if mac {
 			list = append(list, imessagewire.ReaderEntry{ID: ID, ReaderStatus: r.Status(ctx)})
 		}
 		return map[string]any{"connectors": list}, nil
 	}
-	switch method {
-	case "connector.chats", "connector.older", "connector.changes", "connector.search":
-	default:
-		return nil, &rpc.Error{Message: "unknown method " + method}
-	}
-	if p.ID != ID || !mac {
-		return nil, &rpc.Error{Message: "no connector " + p.ID + " on this machine"}
+	if err := localReadScope(mac, method, p.ID, p.Keep); err != nil {
+		return nil, err
 	}
 	if p.Days <= 0 {
 		p.Days = 30 // the first page of changes: a month back
-		if method == "connector.search" {
+		if method == imessagewire.MethodSearch {
 			p.Days = 365
 		}
 	} else if p.Days > 36500 {
@@ -80,13 +93,13 @@ func serveLocalConnector(ctx context.Context, r *Reader, mac bool, method string
 	var res any
 	var err error
 	switch method {
-	case "connector.chats": // keep is empty for the app's own view: every conversation
+	case imessagewire.MethodChats: // keep is empty for the app's own view: every conversation
 		res, err = r.Chats(ctx, p.Limit, p.Before, p.Keep)
-	case "connector.older":
+	case imessagewire.MethodOlder:
 		res, err = r.Messages(ctx, p.Chat, p.Limit, p.Before, p.Keep)
-	case "connector.changes":
+	case imessagewire.MethodChanges:
 		res, err = r.Changes(ctx, p.Cursor, p.Limit, since, p.Keep)
-	case "connector.search":
+	case imessagewire.MethodSearch:
 		var hits []Hit
 		hits, err = r.Search(ctx, p.Query, p.Limit, since, p.Keep)
 		res = map[string]any{"hits": hits}
