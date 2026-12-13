@@ -82,6 +82,25 @@ class FullTests(unittest.TestCase):
         self.assertEqual((events, result.returncode), ([], 0))
         self.assertIn("no lanes left to run", result.stdout)
 
+    def test_the_plain_shard_lanes_hear_whether_server_build_vets_in_the_same_run(self):
+        # server-build's 'Server vet' covers the plain shards' packages only when it runs in this run
+        # (scripts/ci/server.sh, PERSONA_CI_SERVER_VETTED).
+        (self.tree / "scripts/ci/server.sh").write_text(
+            '#!/bin/bash\necho "server-$1 ${PERSONA_CI_SERVER_VETTED-unset}" >> "$RAN"\n')
+        cases = {"": {"server-node", "server-managers", "server-other"},
+                 "server-node server-core-node": set(),
+                 "server-build server-other": {"server-other"}}
+        for include, vetted in cases.items():
+            with self.subTest(include=include):
+                self.ran.unlink(missing_ok=True)
+                result, events = self.full(PERSONA_CI_FULL_JOBS="1", PERSONA_CI_FULL_INCLUDE=include,
+                                           PERSONA_CI_SERVER_VETTED="1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lanes = dict(event.split() for event in events if event.startswith("server-"))
+                self.assertTrue(lanes)
+                self.assertEqual({lane for lane, value in lanes.items() if value == "1"}, vetted)
+                self.assertEqual(set(lanes.values()) - {"0", "1"}, set())
+
     def test_compile_is_a_server_precheck_not_a_duplicate_full_lane(self):
         # server-build already runs the shared compile steps; full.sh must not run them twice.
         result, events = self.full("server-compile", PERSONA_CI_FULL_JOBS="1")

@@ -489,6 +489,100 @@ class ServerShardCommandTests(unittest.TestCase):
             self.assertTrue(all(kw.get("start_new_session") is True for kw in popen_kwargs))
 
 
+class ServerShardVetTests(unittest.TestCase):
+    """--vetted (scripts/ci/affected.sh; scripts/ci/server.sh with every lane): the caller's job runs a full go vet over
+    the packages, so their go test commands pass -vet=off; --race and PERSONA_GO_TEST_VET keep go test's vet."""
+
+    db = "/tmp/db.json"
+    # Enough packages besides the root to be warmed; under internal/assistant/, so that they are the managers shard's.
+    rest = [f"example/server/internal/assistant/sub{i:02d}" for i in range(server.REST_BATCH_MIN)]
+
+    def run_shard(self, *flags, env=None):
+        """main() over a managers shard of internal/assistant, internal/hub and the packages above: the warm, listing
+        and test commands it started, by kind."""
+        events = {"warm": [], "list": [], "run": []}
+
+        def fake_capture(command, **kwargs):
+            if command[:2] == ["go", "list"]:
+                listed = ["example/server/internal/assistant", "example/server/internal/hub", *self.rest]
+                return "\n".join(listed) + "\n"
+            events["list"].append(command)
+            return "TestOne\nTestTwo\nok  \texample/server/internal/assistant\t0.1s\n"
+
+        def fake_warm(command, **kwargs):
+            events["warm"].append(command)
+            return 0
+
+        class FakeProcess:
+            def __init__(self, command, **kwargs):
+                events["run"].append(command)
+                self.stdout = io.StringIO("")
+                self.returncode = 0
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        with mock.patch.object(sys, "argv", ["server-shards.py", "managers", "--database-file", self.db, *flags]), \
+                mock.patch.dict(os.environ, {"GOFLAGS": ""}), \
+                mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
+                mock.patch.object(server, "run_grouped", side_effect=fake_warm), \
+                mock.patch.object(server.go_partitions, "usable_cpus", return_value=8), \
+                mock.patch.object(server.subprocess, "Popen", side_effect=FakeProcess), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            os.environ.pop(server.GO_TEST_VET_ENV, None)  # the switch only as the case sets it
+            os.environ.update(env or {})
+            self.assertEqual(server.main(), 0)
+        # One warm of the other packages, the root's six tag-group listings and the hub's, then the test processes.
+        self.assertEqual([len(events["warm"]), len(events["list"])], [1, 7])
+        self.assertEqual(events["list"][-1][-1], "./internal/hub")
+        self.assertTrue(events["run"])
+        return events
+
+    def test_a_vetted_shard_passes_vet_off_to_its_warm_listing_and_test_commands(self):
+        events = self.run_shard("--vetted")
+        for kind, commands in events.items():
+            for command in commands:
+                with self.subTest(kind=kind, command=command):
+                    self.assertEqual(command.count("-vet=off"), 1)
+                    # A go test flag: after "go test", before the first package.
+                    packages = [i for i, word in enumerate(command) if word.startswith(("example/", "./internal/"))]
+                    self.assertLess(command.index("test"), command.index("-vet=off"))
+                    self.assertLess(command.index("-vet=off"), min(packages))
+        self.assertTrue([command for command in events["run"] if "-tags" in command])  # the root's tag groups too
+        self.assertTrue([command for command in events["run"] if command[-1] == "./internal/hub"])
+
+    def test_go_tests_vet_stays_without_vetted_with_the_switch_or_under_race(self):
+        cases = {"no --vetted": ((), {}),
+                 "PERSONA_GO_TEST_VET=1": (("--vetted",), {"PERSONA_GO_TEST_VET": "1"}),
+                 "PERSONA_GO_TEST_VET=yes": (("--vetted",), {"PERSONA_GO_TEST_VET": "yes"}),
+                 "--race": (("--vetted", "--race"), {})}
+        for name, (flags, env) in cases.items():
+            with self.subTest(name):
+                events = self.run_shard(*flags, env=env)
+                for commands in events.values():
+                    for command in commands:
+                        self.assertNotIn("-vet=off", command)
+
+    def test_an_empty_or_zero_switch_leaves_vet_off(self):
+        for value in ("", "0"):
+            with self.subTest(value=value):
+                events = self.run_shard("--vetted", env={"PERSONA_GO_TEST_VET": value})
+                self.assertTrue(all("-vet=off" in command for commands in events.values() for command in commands))
+
+    def test_the_command_helpers_add_vet_off_only_when_asked(self):
+        self.assertNotIn("-vet=off", server.go_test("managers", self.db))
+        self.assertEqual(server.go_test("managers", self.db, vet_off=True)[-1], "-vet=off")
+        self.assertEqual(server.go_test("other", self.db, race=True, vet_off=True)[-2:], ["-race", "-vet=off"])
+        with mock.patch.dict(os.environ):
+            os.environ.pop(server.GO_TEST_VET_ENV, None)
+            self.assertTrue(server.go_test_vet_off(True))
+            self.assertFalse(server.go_test_vet_off(False))
+            self.assertFalse(server.go_test_vet_off(True, race=True))
+
+
 def output(test, *lines, package="example/server/internal/node"):
     return [{"Action": "output", "Package": package, "Test": test, "Output": line} for line in lines]
 

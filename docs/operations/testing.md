@@ -679,6 +679,70 @@ binary even when it passes its own `-gcflags`: pass `-ldflags=` on its command l
 value comes from `go env -w`: Go then reads that one. The PR watcher does not pass the switch on: to keep DWARF there,
 give it a `GOFLAGS` with its own `-gcflags` or `-ldflags` (`-ldflags=`, for example).
 
+## Test steps without go test's vet
+
+`go test` runs a subset of `go vet`'s checks on each package it tests (`-vet` in `go help testflag`). It starts when
+the package has compiled, and the package's tests wait for it. For `internal/assistant` that is on the test build's
+critical path. The runs below also run a full `go vet` over the same packages, and no such run passes unless that vet
+passed. There, `scripts/ci/server-shards.py --vetted` adds `-vet=off` to the `go test` commands of those packages:
+the warm, listing and test runs.
+
+Where it applies:
+
+- `scripts/ci/affected.sh`: the affected Go tests. 'Go vet (affected packages, Linux)' vets the same `packages.txt`
+  beside them, and its failure fails the script. The repo-wide guard packages outside `packages.txt` keep go test's
+  vet.
+- `scripts/ci/server.sh` with every lane (no argument, or `all`): the node, managers and other shards. 'Server vet'
+  (`go vet ./...` in `server/`) runs before them in the same run, and its failure ends the run.
+- `scripts/ci/full.sh`: the same three shards, when the server-build lane is in the same run. That lane runs
+  'Server vet', and its failure fails the run. full.sh tells the shard lanes with `PERSONA_CI_SERVER_VETTED=1`.
+
+Where it does not:
+
+- Each hosted server job (`.github/workflows/server-test.yml`) runs one lane, and only the build lane runs
+  'Server vet'. A `full.sh` run without server-build (`PERSONA_CI_FULL_INCLUDE`, `PERSONA_CI_FULL_EXCLUDE`) is the
+  same.
+- The core-only shards and the steps with a build tag (`persona_core_only`, `persona_without_*`, `build-tags.txt`)
+  compile files their tag selects, which the untagged vet has not read. `--race` keeps it for the same reason: the
+  race tag adds the `race_test.go` files.
+- `scripts/check-fast.sh`, `scripts/test/test-server.sh`, the `sdk/go` and sample extension tests, and every other
+  `go test` in the CI scripts.
+
+Nothing is checked less:
+
+- go test's checks are all in `go vet`'s default set, which runs every analyzer `go tool vet help` lists. With Go
+  1.27, go test runs atomic, bools, buildtag, directive, errorsas, ifaceassert, nilfunc, printf, slog, stdversion,
+  stringintconv and tests (`defaultVetFlags` in `cmd/go/internal/test/test.go`).
+- `go vet` checks each package with its test files, as go test does.
+- The assistant root package's shard tags only leave test files out ("Shard tags for the assistant root package's
+  tests" above). In each tag group, every package of the root's test build compiles some of the files it compiles with
+  no tag, and no other package comes in.
+
+Measured on one machine (32 CPUs) with CI's test flags (`scripts/test/go_trimpath.sh --test`), interleaved, each
+build recompiling only the test builds it names, with their dependencies cached:
+
+- `go test -c` of `./internal/assistant` with no tag, the build `go test ./internal/assistant` makes, four builds each
+  way: wall time 40.0-40.6 s became 36.6-37.0 s (mean 40.4 to 36.8 s, 9% less) and user CPU 200-210 s became
+  182-190 s (mean 204 to 186 s, 9% less). Peak memory stayed at 9.8-10.6 GiB. No go test that passes `-vet=off` here
+  makes this build.
+- The same package with each of its six tag groups' tags, two builds each way per group: the builds those make.
+  A shard that tests this package, and `affected.sh` when it does, builds the six groups one after another while it
+  lists their tests. Each group's mean wall time fell by 0.65-1.3 s (4-6%) and its user CPU by 9-11%. Summed over
+  the six groups, the mean wall time went from 127.70 s to 121.55 s (6.15 s, 5% less) and the mean user CPU from
+  629 s to 568 s (10% less). Peak memory stayed at 4.2-5.8 GiB.
+- One `go test -c` of the 352 other packages under `internal/assistant/` that have tests, three builds with vet and
+  four without: user CPU 683-692 s became 636-660 s (mean 688 to 646 s, 6% less). Wall time 29.5-32.2 s became
+  27.4-30.0 s; the two ranges overlap. A fourth build with vet, the first of the series (37.7 s, 813 s user), is left
+  out.
+
+To keep go test's vet, set `PERSONA_GO_TEST_VET=1` (any value but empty or `0`):
+
+```sh
+PERSONA_GO_TEST_VET=1 bash scripts/ci/affected.sh
+PERSONA_GO_TEST_VET=1 bash scripts/ci/server.sh
+PERSONA_GO_TEST_VET=1 bash scripts/ci/full.sh
+```
+
 ## Heavy build slots
 
 Many worktrees share one machine, and xcodebuild, Gradle or a large `go test` started together slow each other down

@@ -72,6 +72,28 @@ def listing_timeout_seconds():
 WARM_TIMEOUT_SECONDS = warm_timeout_seconds()
 LISTING_TIMEOUT_SECONDS = listing_timeout_seconds()
 
+# go test runs a subset of go vet's checks (`go help testflag`, -vet) on each package it tests, once the package has
+# compiled, and the package's run waits for it: for internal/assistant that is on the test build's critical path.
+# --vetted is the caller saying that its job also runs a full `go vet` over the same packages, test files included,
+# for the same GOOS and with no build tag: scripts/ci/affected.sh, and scripts/ci/server.sh with every lane or as a
+# lane of a scripts/ci/full.sh run with server-build. Their warm, listing and test commands then pass -vet=off.
+# internal/assistant's shard tags only leave test files out (docs/operations/testing.md, "Shard tags for the assistant
+# root package's tests"), so each of its groups compiles files that vet has read. go test keeps its vet for --guards'
+# packages that are not among them, for every package under --race (the race tag adds files, race_test.go), and when
+# PERSONA_GO_TEST_VET is set to anything but empty or 0.
+# docs/operations/testing.md, "Test steps without go test's vet".
+GO_TEST_VET_ENV = "PERSONA_GO_TEST_VET"
+
+
+def go_test_vet_off(vetted, race=False):
+    """Whether the go test commands of a --vetted run's packages pass -vet=off."""
+    return vetted and not race and os.environ.get(GO_TEST_VET_ENV, "0") in ("", "0")
+
+
+def build_flags(race=False, vet_off=False):
+    """The flags a shard's warm, listing and test commands add for --race and for go_test_vet_off."""
+    return (("-race",) if race else ()) + (("-vet=off",) if vet_off else ())
+
 # Lane-log phase markers are deliberately plain key=value lines so a memory sample can be aligned to the second:
 #   server-shards: phase=list-hub event=start utc=2026-12-08T12:00:00Z
 #   server-shards: phase=list-hub event=end utc=2026-12-08T12:01:00Z status=ok elapsed_s=60.123
@@ -396,10 +418,10 @@ def server_test_env(database_file):
     return [sys.executable, str(ROOT / "scripts/test/server_test_env.py"), "--database-file", database_file, "--"]
 
 
-def list_test_names(package, database_file, race=False, tags=()):
+def list_test_names(package, database_file, race=False, tags=(), vet_off=False):
     """List the test names of one package/build-tag configuration through server_test_env.py. The caller loops over
     tag groups and uses these names for exact baseline subtraction and partitioning."""
-    flags = ("-race",) if race else ()
+    flags = build_flags(race, vet_off)
     prefix = server_test_env(database_file)
 
     def run_listing(command, cwd, env):
@@ -410,11 +432,11 @@ def list_test_names(package, database_file, race=False, tags=()):
                                     extra_tags=tags, run_listing=run_listing)
 
 
-def list_patterns(package, database_file, race=False):
+def list_patterns(package, database_file, race=False, vet_off=False):
     """List one ordinary (non-tag-group) partitioned package's tests through server_test_env.py so GOCACHE is warmed
     with the matching build action ID before the shard fans out its partition workers. The listing runs through
     capture_grouped so a timeout reaps the wrapper and its go/compile tree instead of killing only the direct child."""
-    flags = ("-race",) if race else ()
+    flags = build_flags(race, vet_off)
     prefix = server_test_env(database_file)
 
     def run_listing(command, cwd, env):
@@ -425,7 +447,7 @@ def list_patterns(package, database_file, race=False):
                                        run_listing=run_listing)
 
 
-def warm_packages(packages, shard, database_file, race=False, timeout=None):
+def warm_packages(packages, shard, database_file, race=False, timeout=None, vet_off=False):
     """Pre-compile a large non-partitioned package set with go test -list ^$ through server_test_env.py so
     cold-GOCACHE runs do not duplicate dependency builds or thrash parallel compilers across concurrent rest batches.
 
@@ -444,9 +466,8 @@ def warm_packages(packages, shard, database_file, race=False, timeout=None):
     # The managers warmup was measured at 5.5-6.9 GiB with three concurrent package compiles; two keeps the rest
     # phase below the giant-package peak. This does not change the test-runner -p in go_test().
     workers = {"node": 1, "managers": 2, "other": 4, AFFECTED: 3}[shard]
-    race_flags = ["-race"] if race else []
     command = server_test_env(database_file) + [
-        "go", "test", *race_flags, "-p", str(workers), "-list", "^$", *packages]
+        "go", "test", *build_flags(race, vet_off), "-p", str(workers), "-list", "^$", *packages]
     with tempfile.TemporaryFile(prefix="persona-warm-") as warm_log:
         status = run_grouped(command, label="warm-packages go test -list", timeout=timeout,
                              cwd=ROOT / "server", stdout=warm_log, stderr=subprocess.STDOUT)
@@ -459,13 +480,12 @@ def warm_packages(packages, shard, database_file, race=False, timeout=None):
     return status
 
 
-def go_test(shard, database_file, race=False):
+def go_test(shard, database_file, race=False, vet_off=False):
     """The go test command line a shard's processes start with, before their packages."""
     workers = {"node": 1, "managers": 3, "other": 4, AFFECTED: 3}[shard]
     command = [sys.executable, str(ROOT / "scripts/test/server_test_env.py"), "--database-file", database_file,
                "--", "go", "test", "-json", "-p", str(workers), "-count=1", "-timeout=10m"]
-    if race:
-        command.append("-race")
+    command.extend(build_flags(race, vet_off))
     return command
 
 
@@ -527,13 +547,13 @@ def affected_budgets(packages, guards=False):
     }
 
 
-def commands(packages, shard, database_file, partitions=None, race=False):
+def commands(packages, shard, database_file, partitions=None, race=False, vet_off=False):
     """The go test processes a shard runs at once: one or more batches for its other packages, and one more per
     partition of each partitioned package it has (go_partitions: internal/node in the node shard, internal/assistant
     and internal/hub in the managers shard, internal/devices, internal/extmgr and internal/db in the other shard; the
     same split as the release build). partitions maps such a package to its -run patterns or to tag-group partitions.
     Each process keeps -p and -timeout; a tag-group process also gets its merged -tags value."""
-    prefix = go_test(shard, database_file, race=race)
+    prefix = go_test(shard, database_file, race=race, vet_off=vet_off)
     rest, parts = go_partitions.split(packages)
     if not parts:
         return [prefix + batch for batch in rest_batches(packages)]
@@ -642,10 +662,11 @@ def guard_lists(check_fast=ROOT / "scripts/test/check-fast.sh"):
     return array("GO_GUARD_PKGS"), array("GO_GUARD_TEST_PKGS"), pattern
 
 
-def affected_commands(packages, database_file, partitions, guards, race=False):
+def affected_commands(packages, database_file, partitions, guards, race=False, vet_off=False):
     """affected.sh's go test processes: the affected packages as commands() runs a shard, then the guard packages
-    that are not among them, whole, and the guard tests of the guard test packages that are not."""
-    runs = commands(packages, AFFECTED, database_file, partitions, race=race) if packages else []
+    that are not among them, whole, and the guard tests of the guard test packages that are not. vet_off applies to
+    the affected packages only: the caller's go vet does not cover the guard packages."""
+    runs = commands(packages, AFFECTED, database_file, partitions, race=race, vet_off=vet_off) if packages else []
     if guards:
         whole, tested, pattern = guard_lists()
         prefix = go_test(AFFECTED, database_file, race=race)
@@ -724,6 +745,10 @@ def run_main():
     parser.add_argument("--guards", action="store_true", help="affected: also run check-fast's repo-wide guards")
     parser.add_argument("--race", action="store_true",
                         help="run go test with -race on the command line (never via GOFLAGS) and auto-scale partitions")
+    parser.add_argument("--vetted", action="store_true",
+                        help="the caller's job also runs a full go vet over these packages: their go test "
+                             "commands pass -vet=off, unless --race is given or PERSONA_GO_TEST_VET is set to anything "
+                             "but empty or 0 (the --guards packages outside them keep go test's vet)")
     parser.add_argument("--max-procs", type=int, default=0,
                         help="cap concurrent go test processes (0: run all shard processes at once)")
     args = parser.parse_args()
@@ -747,6 +772,10 @@ def run_main():
         packages = select_packages(listed.splitlines(), args.shard)
     if not packages and args.shard != AFFECTED:
         parser.error(f"No packages in server shard {args.shard}")
+    vet_off = go_test_vet_off(args.vetted, race=args.race)
+    if vet_off:
+        print(f"server-shards: go test runs without its vet (-vet=off) for the {len(packages)} packages the caller's "
+              f"go vet covers; {GO_TEST_VET_ENV}=1 keeps it", flush=True)
     rest, listed = go_partitions.split(packages)
     assistant_groups = None
     if go_partitions.ASSISTANT_PACKAGE in listed:
@@ -761,7 +790,7 @@ def run_main():
         # listings below with the same wrapper and flags; warming them here too was a second, contention-heavy
         # compile of the same test binaries that the old 600s warm budget could not cover for the managers shard.
         with phase_span("warm") as phase:
-            warm_status = warm_packages(rest, args.shard, args.database_file, race=args.race)
+            warm_status = warm_packages(rest, args.shard, args.database_file, race=args.race, vet_off=vet_off)
             if warm_status == GROUP_TIMEOUT_EXIT:
                 phase["status"] = "timeout"
                 print(f"Server shard {args.shard}: package warming timed out and its process group was reaped; "
@@ -779,7 +808,8 @@ def run_main():
                 listings = []
                 for label, tags in assistant_groups:
                     with phase_span(listing_phase(package, label)):
-                        test_names = list_test_names(package, args.database_file, race=args.race, tags=tags)
+                        test_names = list_test_names(package, args.database_file, race=args.race, tags=tags,
+                                                     vet_off=vet_off)
                     listings.append((label, tags, test_names))
                 groups = go_partitions.partition_tag_listings(package, listings, race=args.race)
                 for group in groups:
@@ -788,7 +818,8 @@ def run_main():
                 partitions[package] = groups
             else:
                 with phase_span(listing_phase(package)):
-                    partitions[package] = list_patterns(package, args.database_file, race=args.race)
+                    partitions[package] = list_patterns(package, args.database_file, race=args.race,
+                                                        vet_off=vet_off)
     except subprocess.TimeoutExpired as error:
         # capture_grouped already reaped the timed-out listing's whole group; fail the shard instead of tracing back.
         package = _listing_package(error.cmd)
@@ -813,9 +844,10 @@ def run_main():
               file=sys.stderr, flush=True)
         return 2
     if args.shard == AFFECTED:
-        runs = affected_commands(packages, args.database_file, partitions, args.guards, race=args.race)
+        runs = affected_commands(packages, args.database_file, partitions, args.guards, race=args.race,
+                                 vet_off=vet_off)
     else:
-        runs = commands(packages, args.shard, args.database_file, partitions, race=args.race)
+        runs = commands(packages, args.shard, args.database_file, partitions, race=args.race, vet_off=vet_off)
     results = Results()
     with phase_span("run-tests"):
         status = run_commands(runs, results, max_procs=args.max_procs)

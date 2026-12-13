@@ -158,6 +158,15 @@ if [ "$lane" = all ] || [ "$lane" = node ] || [ "$lane" = core-node ]; then
 fi
 # Every step from here is a shard's go test: they take TEST_GOFLAGS (above); core only adds its tag to it.
 GOFLAGS=$TEST_GOFLAGS
+# With every lane (all), this run's 'Server vet' (compile_steps, above) has already vetted every package of the module,
+# test files included, for this GOOS with no build tag, and a vet failure ended the run there. scripts/ci/full.sh sets
+# PERSONA_CI_SERVER_VETTED=1 for a shard lane when its server-build lane, which runs that vet, is in the same run and
+# fails it on a vet failure. Then the plain shards' go test skips its own vet: server-shards.py --vetted passes
+# -vet=off (PERSONA_GO_TEST_VET=1 keeps it). A shard lane run alone, as each hosted job is, has no vet of its own, and
+# core only compiles files its tag selects, which that vet has not read: both keep go test's vet.
+# docs/operations/testing.md, "Test steps without go test's vet".
+vetted=()
+if [ "$lane" = all ] || [ "${PERSONA_CI_SERVER_VETTED:-0}" = 1 ]; then vetted=(--vetted); fi
 for shard in node managers other; do
   shard_budget=600
   # The managers shard carries the three largest partitioned packages (internal/assistant, internal/hub and
@@ -170,7 +179,7 @@ for shard in node managers other; do
   # 3300 s to measure them under the hosted 60-minute limit (#28119); the final value follows the measurement.
   if [ "$shard" = managers ]; then shard_budget=3300; fi
   if [ "$lane" = all ] || [ "$lane" = "$shard" ]; then
-    ci_run "Server $shard tests with Postgres" "$shard_budget" python3 scripts/ci/server-shards.py "$shard" --database-file "$fixture/database.json"
+    ci_run "Server $shard tests with Postgres" "$shard_budget" python3 scripts/ci/server-shards.py "$shard" --database-file "$fixture/database.json" ${vetted[@]+"${vetted[@]}"}
   fi
   # Persona Core alone (#13978): the same shard's every package with every module left out (persona_core_only); tests
   # of a module's own behaviour skip without it (needsBriefingModule, needsVoiceModule, needsVolcModule).

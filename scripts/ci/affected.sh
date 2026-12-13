@@ -112,8 +112,12 @@ if [ -s "$work/packages.txt" ] || [ "$need_guards" = 1 ]; then
       -p 127.0.0.1::5432 postgres:18-alpine \
       -c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
     ci_run 'Postgres readiness' 90 python3 scripts/ci/postgres.py "$container" "$work/database.json"
+    # 'Go vet (affected packages, Linux)' above vets the same packages.txt, test files included, for this GOOS with no
+    # build tag, and its failure fails this script (vet_rc). So their go test skips its own vet: --vetted passes
+    # -vet=off (PERSONA_GO_TEST_VET=1 keeps it). The guard packages outside packages.txt keep go test's vet.
+    # docs/operations/testing.md, "Test steps without go test's vet".
     GOFLAGS="$TEST_GOFLAGS" ci_run 'Affected Go tests with Postgres' "$test_budget" python3 scripts/ci/server-shards.py affected \
-      --packages-file "$work/packages.txt" ${guards[@]+"${guards[@]}"} --database-file "$work/database.json"
+      --packages-file "$work/packages.txt" --vetted ${guards[@]+"${guards[@]}"} --database-file "$work/database.json"
   ) || server_rc=$?
 fi
 

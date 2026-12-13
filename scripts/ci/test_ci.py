@@ -805,13 +805,42 @@ class ServerTestGoFlagsTests(unittest.TestCase):
         self.environment = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                                 TMPDIR=str(fixtures), FIXTURE_STEPS=str(self.steps), GOFLAGS="-mod=readonly")
         self.environment.pop("PERSONA_GO_TEST_DWARF", None)
+        self.environment.pop("PERSONA_CI_SERVER_VETTED", None)
 
-    def trace(self, **env):
+    def trace(self, lane="all", **env):
         self.steps.write_text("")
-        result = subprocess.run(["bash", str(self.root / "server.sh"), "all"], cwd=self.root,
+        result = subprocess.run(["bash", str(self.root / "server.sh"), lane], cwd=self.root,
                                 env=dict(self.environment, **env), capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         return [line.split("|", 2) for line in self.steps.read_text().splitlines()]
+
+    def test_only_the_plain_shards_after_the_server_vet_skip_go_tests_vet(self):
+        # With every lane, 'Server vet' (go vet ./... in server/, no tag, this GOOS) runs first, so the plain shards
+        # pass --vetted and server-shards.py adds -vet=off to their go test; core only's tag selects files that vet has
+        # not read, and a shard lane run alone (each hosted job) runs no vet: both keep go test's vet.
+        rows = self.trace()
+        labels = [label for label, _, _ in rows]
+        vet = [(goflags, command) for label, goflags, command in rows if label == "Server vet"]
+        self.assertEqual(vet, [("-mod=readonly -trimpath", "bash -c cd server && go vet -ldflags= ./...")])
+        vetted = [label for label, _, command in rows if "--vetted" in command.split()]
+        self.assertEqual(set(vetted), self.SHARD_STEPS)
+        self.assertLess(labels.index("Server vet"), min(labels.index(label) for label in vetted))
+        for label, goflags, command in rows:
+            if label in self.SHARD_STEPS:
+                self.assertEqual(command.split()[-1], "--vetted")
+                self.assertNotIn("-tags", goflags)
+        for lane in ("node", "managers", "other", "core-node", "core-managers", "core-other", "build"):
+            with self.subTest(lane=lane):
+                self.assertFalse([label for label, _, command in self.trace(lane) if "--vetted" in command])
+                # scripts/ci/full.sh sets PERSONA_CI_SERVER_VETTED=0 when its server-build lane is not in the run, and
+                # 1 when it is.
+                for value in ("0", ""):
+                    self.assertFalse([label for label, _, command in self.trace(lane, PERSONA_CI_SERVER_VETTED=value)
+                                      if "--vetted" in command], value)
+                vetted = [label for label, _, command in self.trace(lane, PERSONA_CI_SERVER_VETTED="1")
+                          if "--vetted" in command.split()]
+                self.assertEqual(vetted, [f"Server {lane} tests with Postgres"] if lane in ("node", "managers", "other")
+                                 else [])
 
     def test_only_the_test_binary_steps_leave_dwarf_out(self):
         rows = self.trace()

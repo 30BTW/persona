@@ -225,6 +225,22 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(1, script.count('"$TEST_GOFLAGS"'))
         self.assertNotIn('export TEST_GOFLAGS', script)
 
+    def test_the_go_tests_skip_their_vet_only_for_the_packages_the_linux_vet_reads(self):
+        # 'Go vet (affected packages, Linux)' vets packages.txt with no tag and its failure fails the script; the tests
+        # of the same file pass --vetted, so go test skips its own vet there (server-shards.py; the guards keep it).
+        script = (ROOT / "scripts/ci/affected.sh").read_text()
+        vet = script.split("ci_run 'Go vet (affected packages, Linux)'", 1)[1]
+        vet = vet.split("# The packages that build for Windows", 1)[0]
+        self.assertIn('xargs go vet -ldflags=', vet)
+        self.assertIn('_ "$work/packages.txt"', vet)
+        self.assertNotIn("-tags", vet)
+        self.assertNotIn("GOOS", vet)
+        self.assertIn('if [ "$vet_rc" -ne 0 ]; then exit "$vet_rc"; fi', script)
+        code = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual([line.strip() for line in code if "--vetted" in line],
+                         ['--packages-file "$work/packages.txt" --vetted ${guards[@]+"${guards[@]}"} '
+                          '--database-file "$work/database.json"'])
+
 
 class AffectedCommandTests(unittest.TestCase):
     def test_guard_lists_come_from_check_fast(self):
@@ -245,6 +261,25 @@ class AffectedCommandTests(unittest.TestCase):
         self.assertEqual(runs[2][runs[2].index("-run") + 1], pattern)
         self.assertNotIn(plain, runs[2])
         self.assertIn("./internal/hub", runs[2])  # a guard test package the change does not reach still runs its guards
+
+    def test_vet_off_reaches_the_affected_packages_and_never_the_guards_outside_them(self):
+        whole, tested, _ = shards.guard_lists()
+        plain = next(p for p in tested if not shards.go_partitions.is_partitioned(p))
+        packages = [M + "internal/lone", M + whole[0][2:], M + plain[2:]]
+        runs = shards.affected_commands(packages, "/tmp/db.json", {}, True, vet_off=True)
+        plain = shards.affected_commands(packages, "/tmp/db.json", {}, True)
+        self.assertEqual(len(runs), 3)
+        # The affected packages, the guard packages among them included, run without go test's vet ...
+        self.assertEqual(runs[0][-3:], packages)
+        self.assertEqual(runs[0].count("-vet=off"), 1)
+        self.assertEqual([word for word in runs[0] if word != "-vet=off"], plain[0])
+        # ... and the guard packages and guard tests the change does not reach run as they do without it.
+        self.assertEqual(runs[1:], plain[1:])
+        for run in runs[1:]:
+            self.assertNotIn("-vet=off", run)
+        hub = shards.affected_commands([M + "internal/hub"], "/tmp/db.json",
+                                       {"./internal/hub": ["^(TestA)$", "^(TestB)$"]}, False, vet_off=True)
+        self.assertEqual([run.count("-vet=off") for run in hub], [1, 1])  # every partition
 
     def test_without_guards_or_packages_nothing_runs(self):
         self.assertEqual(shards.affected_commands([], "/tmp/db.json", {}, False), [])
@@ -357,6 +392,25 @@ else:
         rows = sorted(line for line in self.calls.read_text().splitlines() if "|" in line)
         self.assertEqual(rows, ["check-fast|-mod=readonly|", "go list|-mod=readonly|", "go vet|-mod=readonly|",
                                 "server-shards|-mod=readonly -test-flags|"])
+
+    def test_the_affected_go_tests_are_told_their_packages_are_vetted(self):
+        (self.root / "scripts/ci/postgres.py").write_text("")
+        (self.root / "scripts/ci/server-shards.py").write_text(
+            "import os, sys\nwith open(os.environ['CALLS'], 'a') as calls:\n"
+            "    calls.write('server-shards %s\\n' % ' '.join(sys.argv[1:]))\n")
+        go = self.root / "bin/go"
+        go.write_text("#!/bin/sh\nexit 0\n")
+        go.chmod(0o755)
+        (self.root / "server").mkdir()
+        result = self.run_affected(PLAN_MODE="go")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls.read_text().splitlines()
+        self.assertIn("Go vet (affected packages, Linux)", calls)
+        shard = [line.split()[1:] for line in calls if line.startswith("server-shards ")]
+        self.assertEqual(len(shard), 1, calls)
+        self.assertEqual(shard[0][0], "affected")
+        self.assertIn("--vetted", shard[0])
+        self.assertEqual(Path(shard[0][shard[0].index("--packages-file") + 1]).name, "packages.txt")
 
     def test_a_small_plan_without_go_packages_runs_only_check_fast(self):
         result = self.run_affected(PLAN_MODE="small", FAST_RC="0")

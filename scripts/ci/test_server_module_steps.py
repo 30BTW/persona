@@ -35,7 +35,8 @@ ci_run_step() {
             steps = root / "scheduled"
             env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
                    "TEST_STEPS": str(steps), "PERSONA_CI_FULL_JOBS": "1"}
-            for name in ("PERSONA_CI_PAIRED_SERVER_SHARDS", "PERSONA_CI_FULL_INCLUDE", "PERSONA_CI_FULL_EXCLUDE"):
+            for name in ("PERSONA_CI_PAIRED_SERVER_SHARDS", "PERSONA_CI_FULL_INCLUDE", "PERSONA_CI_FULL_EXCLUDE",
+                         "PERSONA_CI_SERVER_VETTED"):
                 env.pop(name, None)
 
             def trace(script, *args):
@@ -49,6 +50,12 @@ ci_run_step() {
                 return Counter((label, seconds, flags, re.sub(r"(--database-file )\S+", r"\1<fixture>", cmd))
                                for _, label, seconds, flags, cmd in rows if label not in setup)
 
+            def without_vetted(checks):
+                """The checks as a run without 'Server vet' beside its shards runs them: the plain shards keep go
+                test's vet (--vetted, docs/operations/testing.md "Test steps without go test's vet")."""
+                return Counter({(label, seconds, flags, cmd.removesuffix(" --vetted")): n
+                                for (label, seconds, flags, cmd), n in checks.items()})
+
             normal = ("build", "node", "managers", "other")
             hosted = (*normal, "core-node", "core-managers", "core-other")
             for expanded in (False, True):
@@ -59,7 +66,10 @@ ci_run_step() {
                     together = actual_checks(trace("server.sh", "all"))
                     remote = [row for lane in hosted for row in trace("server.sh", lane)]
                     local = trace("full.sh", *("server-" + lane for lane in normal))
-                    self.assertEqual(actual_checks(remote), together)
+                    # server.sh all and full.sh run 'Server vet' beside the shards; each hosted job runs one lane.
+                    self.assertEqual(sorted(label for label, _, _, cmd in together if "--vetted" in cmd.split()),
+                                     sorted(f"Server {lane} tests with Postgres" for lane in normal[1:]))
+                    self.assertEqual(actual_checks(remote), without_vetted(together))
                     self.assertEqual(actual_checks(local), together)
                     self.assertTrue(all(n == 1 for n in together.values()))
                     where = {label: lane for lane, label, *_ in remote}
