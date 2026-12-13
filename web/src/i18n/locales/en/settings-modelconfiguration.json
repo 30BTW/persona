@@ -260,6 +260,8 @@
   "switch_all_follow_hint": "Off by default. Undo does not give conversations their old model back.",
   "switch_all_preview": "Preview",
   "switch_all_apply": "Apply ({count})",
+  "switch_all_apply_idle": "Apply",
+  "switch_all_routine_follows": "Follows defaults · {binding}",
   "switch_all_nothing": "Nothing to change: everything already uses this model.",
   "switch_all_changes": "{count} to change",
   "switch_all_conversations": "Conversations that will follow the defaults: {count}",

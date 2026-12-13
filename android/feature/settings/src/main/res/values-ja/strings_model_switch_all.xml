@@ -26,6 +26,8 @@
     <string name="settings_switch_all_follow_hint">既定ではオフです。元に戻しても会話のモデルは戻りません。</string>
     <string name="settings_switch_all_preview">プレビュー</string>
     <string name="settings_switch_all_apply">適用（%1$d）</string>
+    <string name="settings_switch_all_apply_idle">適用</string>
+    <string name="settings_switch_all_routine_follows">既定に従う · %1$s</string>
     <string name="settings_switch_all_nothing">変更はありません。すべてすでにこのモデルです。</string>
     <string name="settings_switch_all_undo">元に戻す</string>
     <string name="settings_switch_all_undone">切り替えを元に戻しました。</string>

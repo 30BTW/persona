@@ -26,6 +26,8 @@
     <string name="settings_switch_all_follow_hint">Off by default. Undo does not give conversations their old model back.</string>
     <string name="settings_switch_all_preview">Preview</string>
     <string name="settings_switch_all_apply">Apply (%1$d)</string>
+    <string name="settings_switch_all_apply_idle">Apply</string>
+    <string name="settings_switch_all_routine_follows">Follows defaults · %1$s</string>
     <string name="settings_switch_all_nothing">Nothing to change: everything already uses this model.</string>
     <string name="settings_switch_all_undo">Undo</string>
     <string name="settings_switch_all_undone">Switch undone.</string>

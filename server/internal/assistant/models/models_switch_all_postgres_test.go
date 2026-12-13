@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The rig's Service has no logical conversation store: picks live in the model pick book only.
@@ -268,4 +269,134 @@ func TestSwitchAllPostgresLeavesConversationPicksAlone(t *testing.T) {
 	if _, err := r.db.Setting(t.Context(), ModelPicksKey, &stored); err != nil || len(stored) != 0 {
 		t.Fatalf("picks after following = %+v, %v", stored, err)
 	}
+}
+
+// resetRoutine evaluates the task's post-reset effective binding against the planned defaults:
+// (1) when global defaults already match the new source and only a task overrides an old source,
+// (2) when defaults and the task reset happen in the same batch, and
+// (3) when a task's explicit override happens to match the current global default.
+func TestSwitchAllPostgresRoutineResetEvaluation(t *testing.T) {
+	addAltClaudeLauncher := func(r *overrideRig) {
+		list := []proto.Launcher{
+			{Name: "claude", Source: "builtin", Agent: "claude"},
+			{Name: "claude-alt", Source: "zshrc", Agent: "claude"},
+		}
+		r.h.mu.Lock()
+		r.h.launcherList = list
+		r.h.mu.Unlock()
+		r.launchers("server", list...)
+		r.launchers("inbox", list...)
+		r.put(LaunchersZshrcKey, map[string][]proto.Launcher{"server": list, "inbox": list})
+	}
+
+	t.Run("default already on new source", func(t *testing.T) {
+		r := newOverrideRig(t)
+		addAltClaudeLauncher(r)
+		r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude-alt", Effort: "high"})
+		r.binding("task.morning", assistantwire.ModelBinding{Provider: "launcher.claude"})
+		beforeTask := r.row("task.morning")
+
+		req := assistantwire.ModelSwitchAllRequest{
+			Provider:              "launcher.claude-alt",
+			ClearRoutineOverrides: true,
+			DryRun:                true,
+			ExpectedRevision:      r.catalog().OverridesRevision,
+		}
+		preview := r.switchResult(r.switchAll(req))
+		if skip, ok := switchSkip(preview, assistantwire.ModelSwitchTargetKindDefault, "assistant"); !ok || skip.Code != assistantwire.ModelSwitchSkipCodeAlreadyMatches {
+			t.Fatalf("assistant skip = %+v (found=%v); preview = %+v", skip, ok, preview)
+		}
+		ch, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindRoutine, "task.morning")
+		if !ok {
+			t.Fatalf("routine change missing: %+v", preview)
+		}
+		if ch.Before.Provider != "launcher.claude" || ch.After.Provider != "launcher.claude-alt" {
+			t.Fatalf("routine change before=%+v after=%+v, want claude -> claude-alt", ch.Before, ch.After)
+		}
+		r.unchanged("task.morning", beforeTask)
+
+		req.DryRun = false
+		applied := r.switchResult(r.switchAll(req))
+		if !applied.Applied || applied.UndoReceipt == "" {
+			t.Fatalf("applied = %+v", applied)
+		}
+		if b := r.row("task.morning").record.Binding; len(modelOverrideFields(b)) != 0 {
+			t.Fatalf("task.morning after apply = %+v, want cleared overrides", b)
+		}
+		requireOverrideStatus(t, r.restore(applied.UndoReceipt), http.StatusOK, "")
+		if b := r.row("task.morning").record.Binding; b.Provider != "launcher.claude" {
+			t.Fatalf("task.morning after undo = %+v, want launcher.claude", b)
+		}
+	})
+
+	t.Run("same batch switches default and resets routine", func(t *testing.T) {
+		r := newOverrideRig(t)
+		addAltClaudeLauncher(r)
+		r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude", Effort: "high"})
+		r.binding("task.morning", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-morning"})
+
+		req := assistantwire.ModelSwitchAllRequest{
+			Provider:              "launcher.claude-alt",
+			ClearRoutineOverrides: true,
+			DryRun:                true,
+			ExpectedRevision:      r.catalog().OverridesRevision,
+		}
+		preview := r.switchResult(r.switchAll(req))
+		if def, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindDefault, "assistant"); !ok || def.After.Provider != "launcher.claude-alt" {
+			t.Fatalf("assistant change = %+v (found=%v); preview = %+v", def, ok, preview)
+		}
+		ch, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindRoutine, "task.morning")
+		if !ok {
+			t.Fatalf("routine change missing: %+v", preview)
+		}
+		if ch.Before.Provider != "launcher.claude" || ch.Before.Model != "claude-morning" || ch.After.Provider != "launcher.claude-alt" || ch.After.Model != "" {
+			t.Fatalf("routine change before=%+v after=%+v, want claude/claude-morning -> claude-alt/default", ch.Before, ch.After)
+		}
+
+		req.DryRun = false
+		applied := r.switchResult(r.switchAll(req))
+		if !applied.Applied {
+			t.Fatalf("applied = %+v", applied)
+		}
+		if b := r.row("assistant").record.Binding; b.Provider != "launcher.claude-alt" {
+			t.Fatalf("assistant after apply = %+v", b)
+		}
+		if b := r.row("task.morning").record.Binding; len(modelOverrideFields(b)) != 0 {
+			t.Fatalf("task.morning after apply = %+v", b)
+		}
+	})
+
+	t.Run("routine override matches current default", func(t *testing.T) {
+		r := newOverrideRig(t)
+		addAltClaudeLauncher(r)
+		r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude", Effort: "high"})
+		r.binding("task.morning", assistantwire.ModelBinding{Provider: "launcher.claude", Effort: "high"})
+
+		req := assistantwire.ModelSwitchAllRequest{
+			Provider:              "launcher.claude",
+			ClearRoutineOverrides: true,
+			DryRun:                true,
+			ExpectedRevision:      r.catalog().OverridesRevision,
+		}
+		preview := r.switchResult(r.switchAll(req))
+		if skip, ok := switchSkip(preview, assistantwire.ModelSwitchTargetKindDefault, "assistant"); !ok || skip.Code != assistantwire.ModelSwitchSkipCodeAlreadyMatches {
+			t.Fatalf("assistant skip = %+v (found=%v); preview = %+v", skip, ok, preview)
+		}
+		ch, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindRoutine, "task.morning")
+		if !ok {
+			t.Fatalf("routine change missing when override equals default: %+v", preview)
+		}
+		if ch.Before.Provider != "launcher.claude" || ch.After.Provider != "launcher.claude" || ch.Before.Model != "" || ch.After.Model != "" {
+			t.Fatalf("routine change before=%+v after=%+v, want claude/default -> claude/default", ch.Before, ch.After)
+		}
+
+		req.DryRun = false
+		applied := r.switchResult(r.switchAll(req))
+		if !applied.Applied {
+			t.Fatalf("applied = %+v", applied)
+		}
+		if b := r.row("task.morning").record.Binding; len(modelOverrideFields(b)) != 0 {
+			t.Fatalf("task.morning after apply = %+v, want cleared override so it follows defaults", b)
+		}
+	})
 }

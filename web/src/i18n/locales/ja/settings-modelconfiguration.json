@@ -258,6 +258,8 @@
   "switch_all_follow_hint": "既定ではオフです。元に戻しても会話のモデルは戻りません。",
   "switch_all_preview": "プレビュー",
   "switch_all_apply": "適用（{count}）",
+  "switch_all_apply_idle": "適用",
+  "switch_all_routine_follows": "既定に従う · {binding}",
   "switch_all_nothing": "変更はありません。すべてすでにこのモデルです。",
   "switch_all_changes": "{count} 件を変更",
   "switch_all_conversations": "既定に従う会話：{count} 件",

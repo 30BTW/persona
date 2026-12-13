@@ -585,4 +585,93 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     await click(`direction-unpin-${unnamedId}`);
     expect(toasts).toContain("“agy-a1b2” now follows the global defaults");
   });
+
+  it("omits (0) from the Apply button before preview and whenever changes is empty", async () => {
+    let mode: "with-changes" | "conversations-only" | "profile-only" | "empty" = "with-changes";
+    const base = structuredClone(switchAll.ModelSwitchAllResult[0]) as {
+      changes: Record<string, unknown>[];
+      conversations: Record<string, unknown>[];
+      skipped: Record<string, unknown>[];
+    };
+    await render(catalog(true), [], {
+      switchAll: () => {
+        if (mode === "with-changes") {
+          return json({ ...base, changes: [base.changes[0]], conversations: [], will_create_profile: false, dry_run: true, applied: false, undo_receipt: undefined });
+        }
+        if (mode === "conversations-only") {
+          return json({ ...base, changes: [], conversations: [base.conversations[0]], will_create_profile: false, dry_run: true, applied: false, undo_receipt: undefined });
+        }
+        if (mode === "profile-only") {
+          return json({ ...base, changes: [], conversations: [], will_create_profile: true, active_profile_id: "balanced", active_profile_name: "Balanced", dry_run: true, applied: false, undo_receipt: undefined });
+        }
+        return json({ ...base, changes: [], conversations: [], will_create_profile: false, dry_run: true, applied: false, undo_receipt: undefined });
+      },
+    });
+    await click("switch-all-open");
+    // Before preview: disabled and no "(0)".
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+    expect(q("switch-all-apply")?.textContent).toBe("Apply");
+
+    // Preview with changes > 0 shows count.
+    await pick("switch-all-source", "launcher.claude");
+    await click("switch-all-preview");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", false);
+    expect(q("switch-all-apply")?.textContent).toBe("Apply (1)");
+
+    // Changing an option clears preview and reverts to plain "Apply".
+    await click("switch-all-followDefaults");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+    expect(q("switch-all-apply")?.textContent).toBe("Apply");
+
+    // Preview with changes == 0 but conversations > 0 is enabled without "(0)".
+    mode = "conversations-only";
+    await click("switch-all-preview");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", false);
+    expect(q("switch-all-apply")?.textContent).toBe("Apply");
+
+    // Preview with changes == 0 and will_create_profile is enabled without "(0)".
+    mode = "profile-only";
+    await click("switch-all-preview");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", false);
+    expect(q("switch-all-apply")?.textContent).toBe("Apply");
+
+    // Preview with nothing to apply stays disabled without "(0)".
+    mode = "empty";
+    await click("switch-all-preview");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+    expect(q("switch-all-apply")?.textContent).toBe("Apply");
+  });
+
+  it("labels routine reset changes as following defaults so identical bindings do not read A -> A", async () => {
+    const base = structuredClone(switchAll.ModelSwitchAllResult[0]) as Record<string, unknown>;
+    base.changes = [
+      {
+        kind: "routine",
+        id: "task.daily-digest",
+        name: "Daily digest",
+        before: { provider: "launcher.claude", provider_name: "Claude Code" },
+        after: { provider: "launcher.claude", provider_name: "Claude Code" },
+      },
+      {
+        kind: "routine",
+        id: "task.weekly-sync",
+        name: "Weekly sync",
+        before: { provider: "launcher.claude", provider_name: "Claude Code", model: "claude-old" },
+        after: { provider: "launcher.codex", provider_name: "Codex" },
+      },
+    ];
+    await render(catalog(true), [], {
+      switchAll: () => json({ ...base, dry_run: true, applied: false, undo_receipt: undefined }),
+    });
+    await click("switch-all-open");
+    await pick("switch-all-source", "launcher.claude");
+    await click("switch-all-clearRoutines");
+    await click("switch-all-preview");
+    expect(q("switch-all-change-task.daily-digest")?.textContent).toContain(
+      "Claude Code · Source's default model → Follows defaults · Claude Code · Source's default model",
+    );
+    expect(q("switch-all-change-task.weekly-sync")?.textContent).toContain(
+      "Claude Code · claude-old → Follows defaults · Codex · Source's default model",
+    );
+  });
 });

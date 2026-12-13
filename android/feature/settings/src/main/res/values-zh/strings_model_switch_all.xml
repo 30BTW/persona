@@ -26,6 +26,8 @@
     <string name="settings_switch_all_follow_hint">默认关闭。撤销不会把对话改回原来的模型。</string>
     <string name="settings_switch_all_preview">预览</string>
     <string name="settings_switch_all_apply">应用（%1$d）</string>
+    <string name="settings_switch_all_apply_idle">应用</string>
+    <string name="settings_switch_all_routine_follows">跟随默认 · %1$s</string>
     <string name="settings_switch_all_nothing">无需更改：都已在使用这个模型。</string>
     <string name="settings_switch_all_undo">撤销</string>
     <string name="settings_switch_all_undone">已撤销切换。</string>

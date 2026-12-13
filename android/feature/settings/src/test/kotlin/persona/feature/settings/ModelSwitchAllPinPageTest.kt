@@ -1,13 +1,21 @@
 package persona.feature.settings
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -118,5 +126,132 @@ class ModelSwitchAllPinPageTest {
         rule.onNodeWithTag("direction-unpin-$unnamedId").performClick()
         rule.waitUntil(5_000) { notices.isNotEmpty() }
         assertEquals(listOf("“agy-a1b2” now follows the global defaults"), notices)
+    }
+
+    @Test fun applyButtonOmitsZeroCountBeforePreviewAndWhenChangesAreEmpty() {
+        var mode = "with-changes"
+        val hub = SwitchAllFakeHub().apply {
+            switchAnswer = { req ->
+                val base = switchResult(req.dryRun)
+                val out = when (mode) {
+                    "conversations-only" -> base.copy(changes = emptyList(), conversations = followingPicks.take(1), willCreateProfile = false)
+                    "profile-only" -> base.copy(changes = emptyList(), conversations = emptyList(), willCreateProfile = true, activeProfileId = "balanced", activeProfileName = "Balanced")
+                    "empty" -> base.copy(changes = emptyList(), conversations = emptyList(), willCreateProfile = false)
+                    else -> base
+                }
+                persona.core.contracts.api.ModelSwitchAllOutcome.Done(out)
+            }
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        rule.setContent { PersonaTheme { ModelSwitchAllPage(model) {} } }
+        fun scrollToKey(key: String) {
+            rule.onNode(hasScrollToKeyAction()).performScrollToKey(key)
+            rule.waitForIdle()
+        }
+        rule.waitForIdle()
+        // Before preview: disabled, plain "Apply" without "(0)".
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-apply").assertIsNotEnabled()
+        rule.onNodeWithTag("switch-all-apply").assertTextEquals("Apply")
+
+        // Preview with 2 changes: enabled with count.
+        scrollToKey("source-launcher.claude")
+        rule.onNodeWithTag("switch-all-source-launcher.claude").performClick()
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-apply").assertIsEnabled()
+        rule.onNodeWithTag("switch-all-apply").assertTextEquals("Apply (2)")
+
+        // Changing an option clears preview and reverts to plain "Apply".
+        scrollToKey("option-follow")
+        rule.onNodeWithTag("switch-all-option-3").performClick()
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-apply").assertIsNotEnabled()
+        rule.onNodeWithTag("switch-all-apply").assertTextEquals("Apply")
+
+        // Preview with changes empty + conversations non-empty: enabled, no "(0)".
+        mode = "conversations-only"
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-apply").assertIsEnabled()
+        rule.onNodeWithTag("switch-all-apply").assertTextEquals("Apply")
+
+        // Preview with changes empty + willCreateProfile: enabled, no "(0)".
+        mode = "profile-only"
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-apply").assertIsEnabled()
+        rule.onNodeWithTag("switch-all-apply").assertTextEquals("Apply")
+
+        // Preview with nothing to apply: disabled, no "(0)".
+        mode = "empty"
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-apply").assertIsNotEnabled()
+        rule.onNodeWithTag("switch-all-apply").assertTextEquals("Apply")
+    }
+
+    @Test fun routineResetPreviewMarksAfterAsFollowingDefaults() {
+        val hub = SwitchAllFakeHub().apply {
+            switchAnswer = { req ->
+                persona.core.contracts.api.ModelSwitchAllOutcome.Done(
+                    switchResult(req.dryRun).copy(
+                        changes = listOf(
+                            persona.core.contracts.generated.ModelSwitchChange(
+                                persona.core.contracts.generated.ModelSwitchTargetKind.Routine,
+                                "task.daily-digest",
+                                "Daily digest",
+                                persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code"),
+                                persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code"),
+                            ),
+                            persona.core.contracts.generated.ModelSwitchChange(
+                                persona.core.contracts.generated.ModelSwitchTargetKind.Routine,
+                                "task.weekly-sync",
+                                "Weekly sync",
+                                persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-old"),
+                                persona.core.contracts.generated.ModelSwitchBinding("launcher.codex", "Codex"),
+                            ),
+                        ),
+                    ),
+                )
+            }
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        rule.setContent { PersonaTheme { ModelSwitchAllPage(model) {} } }
+        fun scrollToKey(key: String) {
+            rule.onNode(hasScrollToKeyAction()).performScrollToKey(key)
+            rule.waitForIdle()
+        }
+        rule.waitForIdle()
+        scrollToKey("source-launcher.claude")
+        rule.onNodeWithTag("switch-all-source-launcher.claude").performClick()
+        scrollToKey("actions")
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollToKey("change-routine-task.daily-digest")
+        rule.onNodeWithTag("switch-all-change-task.daily-digest").assert(
+            hasAnyDescendant(
+                hasText(
+                    "Claude Code · Source's default model → Follows defaults · Claude Code · Source's default model",
+                    substring = true,
+                ),
+            ),
+        )
+        scrollToKey("change-routine-task.weekly-sync")
+        rule.onNodeWithTag("switch-all-change-task.weekly-sync").assert(
+            hasAnyDescendant(
+                hasText(
+                    "Claude Code · claude-old → Follows defaults · Codex · Source's default model",
+                    substring = true,
+                ),
+            ),
+        )
     }
 }

@@ -258,6 +258,8 @@
   "switch_all_follow_hint": "默认关闭。撤销不会把对话改回原来的模型。",
   "switch_all_preview": "预览",
   "switch_all_apply": "应用（{count}）",
+  "switch_all_apply_idle": "应用",
+  "switch_all_routine_follows": "跟随默认 · {binding}",
   "switch_all_nothing": "无需更改：都已在使用这个模型。",
   "switch_all_changes": "将更改 {count} 项",
   "switch_all_conversations": "将跟随默认的对话：{count} 个",
