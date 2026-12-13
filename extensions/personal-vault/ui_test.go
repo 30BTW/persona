@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -248,6 +249,48 @@ func TestHomePinnedSearchAndCategoryTabs(t *testing.T) {
 	_, cleared := h.act("clear_search", nil)
 	if cleared.Sections[0].Key != "home-pinned" {
 		t.Fatalf("clear_search did not restore pinned home: %s", cleared.Sections[0].Key)
+	}
+}
+
+func TestPhase2FiltersCanShowAll(test *testing.T) {
+	page := startVaultHost(test, "en", nil)
+	templates := []struct{ id, field string }{
+		{"utility_account", "provider"}, {"emergency_health", "emergency_contact_name"},
+		{"key_contact", "name"}, {"custom", "category"},
+	}
+	page.render()
+	for _, template := range templates {
+		page.act("nav:record_new:"+template.id, nil)
+		page.act("save_record", map[string]string{
+			"title": "Sample " + template.id, "f_" + template.field: "Test", "subject_id": autoSelfSubjectID,
+		})
+		page.act("back:home", nil)
+	}
+	for _, template := range templates {
+		_, filtered := page.act("filter", map[string]string{"category": template.id})
+		if filtered.Tabs.Value != template.id || filtered.Filter.Value != template.id || len(filtered.Tabs.Items) > 8 {
+			test.Fatalf("%s: misleading filter or tab selection: %+v", template.id, filtered.Tabs)
+		}
+		body := assertValidView(test, filtered)
+		for _, other := range templates {
+			if strings.Contains(body, "Sample "+other.id) != (template.id == other.id) {
+				test.Fatalf("%s: incorrect visibility of %s", template.id, other.id)
+			}
+		}
+		reset := findAction(filtered, "show_all")
+		if reset == nil || !strings.Contains(body, "Show all") {
+			test.Fatalf("no explicit reset for %s", template.id)
+		}
+		_, all := page.act(reset.ID, nil)
+		if all.Tabs.Value != tabAll || all.Filter.Value != tabAll || findAction(all, "show_all") != nil {
+			test.Fatalf("%s: reset did not restore All", template.id)
+		}
+		body = assertValidView(test, all)
+		for _, other := range templates {
+			if !strings.Contains(body, "Sample "+other.id) {
+				test.Fatalf("%s missing after reset", other.id)
+			}
+		}
 	}
 }
 
@@ -813,6 +856,141 @@ func TestSecuritySettingsEnableChangeDisablePassphrase(t *testing.T) {
 	})
 	if !strings.Contains(assertValidView(t, forcedDis, pass1), "64-character hexadecimal vault_key") {
 		t.Fatal("direct disable_passphrase RPC without vault_key must fail with guidance")
+	}
+}
+
+func TestAutoLockReplacesRevealedPage(test *testing.T) {
+	app := newVaultApp()
+	now := time.Now()
+	app.now = func() time.Time { return now }
+	page := startVaultHostWithApp(test, app, "zh-Hans", testVaultKey, seedSampleVault(test))
+	if err := app.enablePassphrase("test-idle-passphrase"); err != nil {
+		test.Fatal(err)
+	}
+	page.act("open_pinned_profile:prof_work_delivery", nil)
+	_, revealed := page.act("reveal:on", nil)
+	if !strings.Contains(viewCodeText(revealed), "00012345678") {
+		test.Fatal("expected plaintext before auto-lock")
+	}
+	now = now.Add(15 * time.Minute)
+	for _, action := range []string{"reveal:off", "back:home", "tab", "lock_now", "refresh"} {
+		page.state = revealed.State
+		_, view := page.act(action, map[string]string{"tab": "contact"})
+		body := assertValidView(test, view, "00012345678", "示例路42号8楼", "公司收件")
+		if view.State != "" || findAction(view, "unlock") == nil || !strings.Contains(body, "已自动锁定") {
+			test.Fatalf("%s did not replace the stale page with an auto-lock prompt", action)
+		}
+	}
+}
+
+func TestRefreshPreservesSessionAndReplacementLocksOldStore(test *testing.T) {
+	app := newVaultApp()
+	page := startVaultHostWithApp(test, app, "en", testVaultKey, seedSampleVault(test))
+	const passphrase = "test-reload-passphrase"
+	if err := app.enablePassphrase(passphrase); err != nil {
+		test.Fatal(err)
+	}
+	page.act("open_record:rec_phone", nil)
+	before, _ := app.snapshot()
+	_, view := page.act("refresh", nil)
+	after, _ := app.snapshot()
+	if after.status != vaultReady || after.service != before.service || before.store.IsLocked() || findAction(view, "reveal:on") == nil {
+		test.Error("refresh discarded the unlocked record page or its session")
+	}
+	for _, replace := range []string{"reload", "configure"} {
+		old, _ := app.snapshot()
+		if old.status != vaultReady {
+			test.Fatal("expected an unlocked session before replacement")
+		}
+		if replace == "reload" {
+			app.reload()
+		} else {
+			app.configure(page.dataDir, testVaultKey, "en")
+		}
+		if !old.store.IsLocked() {
+			test.Errorf("%s retained the old KEK", replace)
+		}
+		if _, err := old.service.InspectOwner(vault.ActorOwnerUI, vault.View{Channel: vault.ChannelOwnerUI}); !errors.Is(err, store.ErrLocked) {
+			test.Errorf("%s left the old session readable: %v", replace, err)
+		}
+		page.act("unlock", map[string]string{"passphrase": passphrase})
+	}
+}
+
+func TestRenderAfterConcurrentLock(test *testing.T) {
+	app := newVaultApp()
+	now := time.Now()
+	app.now = func() time.Time { return now }
+	startVaultHostWithApp(test, app, "en", testVaultKey, seedSampleVault(test))
+	if err := app.enablePassphrase("test-concurrent-passphrase"); err != nil {
+		test.Fatal(err)
+	}
+	open, _ := app.snapshot()
+	now = now.Add(15 * time.Minute)
+	app.snapshot()
+	view := app.renderState(open, &ext.UIRequest{}, pageState{Screen: screenRecord, ID: "rec_phone", Reveal: true}, langFor("en"))
+	body := assertValidView(test, view, "00012345678", "Vault unavailable", "Could not access local storage")
+	if view.State != "" || findAction(view, "unlock") == nil || !strings.Contains(body, "auto-locked") {
+		test.Fatal("render racing with auto-lock did not return an unlock prompt")
+	}
+}
+
+func TestPassphraseRotationDirectorySyncWarning(test *testing.T) {
+	const first, second = "first-test-passphrase", "second-test-passphrase"
+	dir := test.TempDir()
+	seedLookup(test, dir, testVaultKey)
+	file, err := store.OpenWithDirSync(dir, testVaultKey, func(*os.File) error { return errors.New("simulated sync failure") })
+	if err != nil {
+		test.Fatal(err)
+	}
+	app := newVaultApp()
+	app.vaultKey = testVaultKey
+	app.state = openResult{status: vaultReady, store: file, service: vault.NewService(file)}
+	now := time.Now()
+	app.now = func() time.Time { return now }
+	rotate := func(action string, values map[string]string, active, invalidated string, passphraseMode bool) {
+		test.Helper()
+		now = now.Add(time.Minute)
+		app.autoLocked = true
+		result, err := app.action(test.Context(), &ext.UIRequest{UIParams: wire.UIParams{Action: action, Values: values}})
+		if err != nil {
+			test.Fatal(err)
+		}
+		body := assertValidView(test, result.View, first, second, testVaultKey, "simulated sync failure", "原主密码仍有效", "未变更", "未被覆盖")
+		var state pageState
+		if err := json.Unmarshal([]byte(result.View.State), &state); err != nil || state.Screen != screenSecurity || state.NoticeTone != wire.ToneCaution {
+			test.Errorf("%s: expected a security warning, got %+v, %v", action, state, err)
+		}
+		for _, part := range []string{active, invalidated, "目录同步", "立即", "备份"} {
+			if !strings.Contains(state.Notice, part) || !strings.Contains(body, part) {
+				test.Errorf("%s: missing %q from warning %q", action, part, state.Notice)
+			}
+		}
+		wantActive := time.Time{}
+		if passphraseMode {
+			wantActive = now
+		}
+		if (findAction(result.View, "lock_now") != nil) != passphraseMode || app.autoLocked || !app.lastActive.Equal(wantActive) {
+			test.Errorf("%s: wrong security mode or activity after rotation", action)
+		}
+	}
+	rotate("enable_passphrase", map[string]string{
+		"ack_rotate": "true", "new_passphrase": first, "confirm_passphrase": first,
+	}, "主密码已生效", "旧 vault_key 已失效", true)
+	if _, err := store.Open(dir, testVaultKey); !errors.Is(err, store.ErrPassphraseRequired) {
+		test.Fatalf("expected passphrase mode on disk, got %v", err)
+	}
+	rotate("change_passphrase", map[string]string{
+		"change_current_passphrase": first, "change_new_passphrase": second, "change_confirm_passphrase": second,
+	}, "新主密码已生效", "旧主密码已失效", true)
+	if _, err := store.OpenWithPassphrase(dir, first); !errors.Is(err, store.ErrInvalidKey) {
+		test.Fatalf("expected rejection of the old passphrase, got %v", err)
+	}
+	rotate("disable_passphrase", map[string]string{
+		"ack_disable": "true", "disable_current_passphrase": second,
+	}, "免密模式已生效", "旧主密码已失效", false)
+	if _, err := store.Open(dir, testVaultKey); err != nil {
+		test.Fatal(err)
 	}
 }
 

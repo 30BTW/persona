@@ -127,14 +127,19 @@ func (app *vaultApp) configure(dataDir, vaultKey, locale string) {
 	app.dataDir = dataDir
 	app.vaultKey = vaultKey
 	app.locale = locale
-	app.lastActive = time.Time{}
-	app.autoLocked = false
-	app.state = openVault(dataDir, vaultKey)
+	app.reloadLocked()
 }
 
 func (app *vaultApp) reload() openResult {
 	app.mu.Lock()
 	defer app.mu.Unlock()
+	return app.reloadLocked()
+}
+
+func (app *vaultApp) reloadLocked() openResult {
+	if app.state.store != nil {
+		app.state.store.Lock()
+	}
 	app.lastActive = time.Time{}
 	app.autoLocked = false
 	app.state = openVault(app.dataDir, app.vaultKey)
@@ -146,23 +151,24 @@ func (app *vaultApp) snapshot() (openResult, string) {
 	defer app.mu.Unlock()
 	if app.state.status == vaultReady && app.state.store != nil && app.state.store.KeyMode() == store.KeyModePassphrase {
 		if app.state.store.IsLocked() {
-			app.state.status = vaultLockedPassphrase
-			app.state.service = nil
-			app.lastActive = time.Time{}
-		} else {
-			now := app.currentTime()
-			if !app.lastActive.IsZero() && now.Sub(app.lastActive) >= app.lockTimeout() {
-				app.state.store.Lock()
-				app.state.status = vaultLockedPassphrase
-				app.state.service = nil
-				app.lastActive = time.Time{}
-				app.autoLocked = true
-			} else {
-				app.lastActive = now
-			}
+			app.endSessionLocked(false)
+		} else if !app.lastActive.IsZero() && app.currentTime().Sub(app.lastActive) >= app.lockTimeout() {
+			app.endSessionLocked(true)
 		}
 	}
 	return app.state, app.locale
+}
+
+func (app *vaultApp) touchActivity(open openResult) bool {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.state.service != open.service || open.store != nil && open.store.IsLocked() {
+		return false
+	}
+	if open.store != nil && open.store.KeyMode() == store.KeyModePassphrase {
+		app.lastActive = app.currentTime()
+	}
+	return true
 }
 
 func (app *vaultApp) wasAutoLocked() bool {
@@ -204,12 +210,16 @@ func (app *vaultApp) lockNow() bool {
 	if app.state.status != vaultReady || app.state.store == nil || app.state.store.KeyMode() != store.KeyModePassphrase {
 		return false
 	}
+	app.endSessionLocked(false)
+	return true
+}
+
+func (app *vaultApp) endSessionLocked(auto bool) {
 	app.state.store.Lock()
 	app.state.status = vaultLockedPassphrase
 	app.state.service = nil
 	app.lastActive = time.Time{}
-	app.autoLocked = false
-	return true
+	app.autoLocked = auto
 }
 
 func (app *vaultApp) enablePassphrase(newPass string) error {
@@ -218,12 +228,8 @@ func (app *vaultApp) enablePassphrase(newPass string) error {
 	if app.state.status != vaultReady || app.state.store == nil || app.state.store.KeyMode() != store.KeyModeVaultKey {
 		return store.ErrKeyMode
 	}
-	if _, err := app.state.store.EnablePassphrase(newPass); err != nil {
-		return err
-	}
-	app.lastActive = app.currentTime()
-	app.autoLocked = false
-	return nil
+	_, err := app.state.store.EnablePassphrase(newPass)
+	return app.finishRotationLocked(err)
 }
 
 func (app *vaultApp) changePassphrase(curPass, newPass string) error {
@@ -232,11 +238,8 @@ func (app *vaultApp) changePassphrase(curPass, newPass string) error {
 	if app.state.status != vaultReady || app.state.store == nil || app.state.store.KeyMode() != store.KeyModePassphrase || app.state.store.IsLocked() {
 		return store.ErrLocked
 	}
-	if _, err := app.state.store.ChangePassphrase(curPass, newPass); err != nil {
-		return err
-	}
-	app.lastActive = app.currentTime()
-	return nil
+	_, err := app.state.store.ChangePassphrase(curPass, newPass)
+	return app.finishRotationLocked(err)
 }
 
 func (app *vaultApp) disablePassphrase(curPass string) error {
@@ -248,23 +251,26 @@ func (app *vaultApp) disablePassphrase(curPass string) error {
 	if checkKey(app.vaultKey) != keyReady {
 		return errVaultKeyNotConfigured
 	}
-	if _, err := app.state.store.DisablePassphrase(curPass, app.vaultKey); err != nil {
+	_, err := app.state.store.DisablePassphrase(curPass, app.vaultKey)
+	return app.finishRotationLocked(err)
+}
+
+func (app *vaultApp) finishRotationLocked(err error) error {
+	if err != nil && !errors.Is(err, store.ErrDirSync) {
 		return err
 	}
-	app.lastActive = time.Time{}
+	if app.state.store.KeyMode() == store.KeyModePassphrase {
+		app.lastActive = app.currentTime()
+	} else {
+		app.lastActive = time.Time{}
+	}
 	app.autoLocked = false
-	return nil
+	return err
 }
 
 func (app *vaultApp) render(_ context.Context, request *ext.UIRequest) (*wire.View, error) {
 	open, defaultLocale := app.snapshot()
 	l := langFor(cmp.Or(request.Locale, defaultLocale, "zh-Hans"))
-	if open.status == vaultLockedPassphrase {
-		return renderPassphraseUnlockView("", "", app.wasAutoLocked(), l), nil
-	}
-	if open.status != vaultReady || open.service == nil {
-		return renderBlockedView(open, l), nil
-	}
 	var st pageState
 	if err := request.DecodeState(&st); err != nil {
 		st = pageState{}
@@ -277,30 +283,16 @@ func (app *vaultApp) action(_ context.Context, request *ext.UIRequest) (*wire.Ac
 	open, defaultLocale := app.snapshot()
 	l := langFor(cmp.Or(request.Locale, defaultLocale, "zh-Hans"))
 
-	if request.Action == "refresh" {
-		open = app.reload()
-		if open.status == vaultLockedPassphrase {
-			return &wire.ActionResult{View: renderPassphraseUnlockView("", "", false, l)}, nil
-		}
-		if open.status != vaultReady || open.service == nil {
-			return &wire.ActionResult{View: renderBlockedView(open, l)}, nil
-		}
-		var st pageState
-		_ = request.DecodeState(&st)
-		st.clean()
-		st.Notice = ""
-		st.NoticeTone = ""
-		return &wire.ActionResult{View: app.renderState(open, request, st, l)}, nil
-	}
-
 	if open.status == vaultLockedPassphrase {
 		if request.Action == "unlock" {
 			return app.handleUnlockAction(request, l)
 		}
-		return nil, &ext.Error{Code: "invalid", Message: "Vault is locked"}
+		return &wire.ActionResult{View: app.renderBlockedView(open, l)}, nil
 	}
 
-	if open.status != vaultReady || open.service == nil {
+	if request.Action == "refresh" && open.status != vaultReady {
+		open = app.reload()
+	} else if open.status != vaultReady || open.service == nil {
 		return nil, &ext.Error{Code: "invalid", Message: "Vault is not ready"}
 	}
 
@@ -311,6 +303,9 @@ func (app *vaultApp) action(_ context.Context, request *ext.UIRequest) (*wire.Ac
 	st.clean()
 	st.Notice = ""
 	st.NoticeTone = ""
+	if request.Action == "refresh" {
+		return &wire.ActionResult{View: app.renderState(open, request, st, l)}, nil
+	}
 
 	verb, arg, _ := strings.Cut(request.Action, ":")
 	svc := open.service
@@ -325,6 +320,8 @@ func (app *vaultApp) action(_ context.Context, request *ext.UIRequest) (*wire.Ac
 		st.Screen = screenHome
 		st.Query = ""
 		st.Reveal = false
+	case "show_all":
+		st = pageState{Tab: tabAll}
 	case "tab":
 		tab := cmp.Or(arg, request.Values["tab"], tabAll)
 		st.Screen = screenHome
@@ -569,12 +566,14 @@ func renderPassphraseUnlockView(notice, noticeTone string, autoLocked bool, l ui
 	return view
 }
 
-func renderBlockedView(open openResult, l uiLang) *wire.View {
+func (app *vaultApp) renderBlockedView(open openResult, l uiLang) *wire.View {
 	var title, subtitle, badgeText, badgeTone string
 	var items []wire.Component
 	var footer string
 
 	switch open.status {
+	case vaultLockedPassphrase:
+		return renderPassphraseUnlockView("", "", app.wasAutoLocked(), l)
 	case vaultMissingKey:
 		title = l.t("先设置本地加密密钥", "Set up your local encryption key")
 		subtitle = l.t("本地 AES-256-GCM 单文件加密，配置一次即可日常使用", "Local AES-256-GCM encrypted vault, configured once")
@@ -683,10 +682,13 @@ func renderBlockedView(open openResult, l uiLang) *wire.View {
 }
 
 func (app *vaultApp) renderState(open openResult, request *ext.UIRequest, st pageState, l uiLang) *wire.View {
+	if open.status != vaultReady || open.service == nil {
+		return app.renderBlockedView(open, l)
+	}
 	svc := open.service
 	owner, err := svc.InspectOwner(vault.ActorOwnerUI, vault.View{Channel: vault.ChannelOwnerUI})
 	if err != nil {
-		return renderBlockedView(openResult{status: classifyStoreError(err), vaultExists: true}, l)
+		return app.renderBlockedView(openResult{status: classifyStoreError(err), vaultExists: true}, l)
 	}
 
 	var view *wire.View
@@ -735,6 +737,9 @@ func (app *vaultApp) renderState(open openResult, request *ext.UIRequest, st pag
 		st.Version = owner.Version
 		view = app.renderHomeView(open, owner, &st, l)
 	}
+	if !app.touchActivity(open) {
+		return renderPassphraseUnlockView("", "", app.wasAutoLocked(), l)
+	}
 	st.clean()
 	view.State = ext.EncodeState(st)
 	return view
@@ -743,6 +748,8 @@ func (app *vaultApp) renderState(open openResult, request *ext.UIRequest, st pag
 func (app *vaultApp) renderHomeView(open openResult, owner vault.OwnerState, st *pageState, l uiLang) *wire.View {
 	svc := open.service
 	passphraseMode := open.store != nil && open.store.KeyMode() == store.KeyModePassphrase
+	filter := homeFilter(owner, st.Tab, l)
+	tabs, extraCategory := homeTabs(owner, filter.Value, l)
 	view := &wire.View{
 		Title: l.appTitle(),
 		Search: &wire.Search{
@@ -750,12 +757,21 @@ func (app *vaultApp) renderHomeView(open openResult, owner vault.OwnerState, st 
 			Value:       st.Query,
 			Action:      wire.Action{ID: "search"},
 		},
-		Filter: homeFilter(owner, st.Tab, l),
-		Tabs:   homeTabs(owner, st.Tab, l),
+		Filter: filter,
+		Tabs:   tabs,
 	}
 
 	if st.Notice != "" {
 		view.Sections = append(view.Sections, noticeSection(st.Notice, st.NoticeTone, l))
+	}
+	if extraCategory {
+		view.Sections = append(view.Sections, wire.Section{
+			Key: "category-reset",
+			Items: []wire.Component{{
+				Type: wire.ComponentButton, Key: "show-all", Title: l.t("查看全部", "Show all"),
+				Action: &wire.Action{ID: "show_all"},
+			}},
+		})
 	}
 
 	if st.Query != "" {
@@ -1379,6 +1395,12 @@ func (app *vaultApp) handleEnablePassphrase(request *ext.UIRequest, st *pageStat
 	}
 	if err := app.enablePassphrase(newPass); err != nil {
 		switch {
+		case errors.Is(err, store.ErrDirSync):
+			st.Notice = l.t(
+				"主密码已生效，旧 vault_key 已失效。仅目录同步失败，请立即妥善保存主密码并备份资料库。",
+				"Your master passphrase is active. The old vault_key no longer works. Only directory sync failed. Save the passphrase securely and back up the vault now.",
+			)
+			st.NoticeTone = wire.ToneCaution
 		case errors.Is(err, os.ErrNotExist):
 			st.Notice = l.t("请先创建至少一条记录或主体以初始化 vault.pv，再启用主密码。", "Create at least one record or subject to initialize vault.pv before enabling a passphrase.")
 			st.NoticeTone = wire.ToneCaution
@@ -1426,6 +1448,12 @@ func (app *vaultApp) handleChangePassphrase(request *ext.UIRequest, st *pageStat
 	}
 	if err := app.changePassphrase(curPass, newPass); err != nil {
 		switch {
+		case errors.Is(err, store.ErrDirSync):
+			st.Notice = l.t(
+				"新主密码已生效，旧主密码已失效。仅目录同步失败，请立即妥善保存新主密码并备份资料库。",
+				"Your new master passphrase is active. The old passphrase no longer works. Only directory sync failed. Save the new passphrase securely and back up the vault now.",
+			)
+			st.NoticeTone = wire.ToneCaution
 		case errors.Is(err, store.ErrInvalidKey):
 			st.Notice = l.t("当前主密码不正确，未修改资料库。", "Current passphrase is incorrect. No changes were made.")
 			st.NoticeTone = wire.ToneDanger
@@ -1471,6 +1499,12 @@ func (app *vaultApp) handleDisablePassphrase(request *ext.UIRequest, st *pageSta
 	}
 	if err := app.disablePassphrase(curPass); err != nil {
 		switch {
+		case errors.Is(err, store.ErrDirSync):
+			st.Notice = l.t(
+				"vault_key 免密模式已生效，旧主密码已失效。仅目录同步失败，请立即妥善备份当前 vault_key 和资料库。",
+				"Key mode is active. The old master passphrase no longer works. Only directory sync failed. Back up the current vault_key and vault securely now.",
+			)
+			st.NoticeTone = wire.ToneCaution
 		case errors.Is(err, errVaultKeyNotConfigured), errors.Is(err, store.ErrMissingKey):
 			st.Notice = l.t(
 				"未检测到有效的 64 位十六进制 vault_key，请先在扩展设置中配置。",
@@ -1576,7 +1610,7 @@ func renderSearchResults(svc *vault.Service, owner vault.OwnerState, view *wire.
 	return view
 }
 
-func homeTabs(owner vault.OwnerState, active string, l uiLang) *wire.Tabs {
+func homeTabs(owner vault.OwnerState, active string, l uiLang) (*wire.Tabs, bool) {
 	counts := map[string]int{}
 	for _, r := range owner.Records {
 		counts[r.TemplateID]++
@@ -1592,22 +1626,16 @@ func homeTabs(owner vault.OwnerState, active string, l uiLang) *wire.Tabs {
 		{Value: "bank_card", Title: l.templateShort("bank_card"), Badge: countBadge(counts["bank_card"])},
 		{Value: "document", Title: l.templateShort("document"), Badge: countBadge(counts["document"])},
 	}
-	valid := false
-	for _, t := range tabs {
-		if t.Value == active {
-			valid = true
-			break
-		}
-	}
-	if !valid {
-		active = tabAll
+	extraCategory := !slices.ContainsFunc(tabs, func(tab wire.Tab) bool { return tab.Value == active })
+	if extraCategory {
+		tabs[len(tabs)-1] = wire.Tab{Value: active, Title: l.templateShort(active), Badge: countBadge(counts[active])}
 	}
 	return &wire.Tabs{
 		Name:   "tab",
 		Value:  active,
 		Items:  tabs,
 		Action: wire.Action{ID: "tab"},
-	}
+	}, extraCategory
 }
 
 func homeFilter(owner vault.OwnerState, active string, l uiLang) *wire.Filter {

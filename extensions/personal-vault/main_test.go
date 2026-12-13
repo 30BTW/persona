@@ -58,6 +58,9 @@ func TestManifestAndHandshake(t *testing.T) {
 	if spec.ID != "personal-vault" || spec.Engines == nil || spec.Engines.ExtensionProtocol != 1 {
 		t.Fatal("expected personal-vault with extension protocol 1")
 	}
+	if spec.Version != "0.1.0" || spec.Engines.Persona != ">=202612071708" {
+		t.Fatalf("expected 0.1.0 to require Hub support for MCP tool sensitivity, got %s on %s", spec.Version, spec.Engines.Persona)
+	}
 	if spec.Runtime == nil || spec.Runtime.Mode != "process" || spec.Runtime.RPC != "stdio" || !slices.Equal(spec.ActivationEvents, []string{"on_call"}) {
 		t.Fatal("expected an on-demand local process speaking protocol 1 over stdio")
 	}
@@ -320,8 +323,12 @@ func TestPassphraseProbeUnlockManualAndIdleAutoLock(t *testing.T) {
 
 	// 2. While locked, UI mutations and MCP tools MUST fail closed!
 	var rpcErr *ext.Error
-	if err := host.Call("ui.action", uiParams("save_subject", map[string]string{"title": "X"}, ""), nil); !errors.As(err, &rpcErr) || rpcErr.Code != "invalid" {
-		t.Fatalf("locked UI mutation: got %v, want invalid", err)
+	var blocked wire.ActionResult
+	if err := host.Call("ui.action", uiParams("save_subject", map[string]string{"title": "X"}, ""), &blocked); err != nil {
+		t.Fatal(err)
+	}
+	if blocked.View == nil || blocked.View.State != "" || findAction(blocked.View, "unlock") == nil {
+		t.Fatal("locked mutation did not replace the page with the unlock view")
 	}
 	if err := host.Call("mcp_tools.call", wire.MCPToolCallParams{
 		Contribution: "personalvault_lookup",
