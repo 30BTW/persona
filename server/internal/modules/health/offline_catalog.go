@@ -26,15 +26,14 @@ var catalogHTTP = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-type catalogPhase string
-
+// The offline catalog's phases (offlineCatalog.phase).
 const (
-	catalogMissing     catalogPhase = "missing"
-	catalogDownloading catalogPhase = "downloading"
-	catalogVerifying   catalogPhase = "verifying"
-	catalogInstalled   catalogPhase = "installed"
-	catalogUpdate      catalogPhase = "update"
-	catalogFailed      catalogPhase = "failed"
+	catalogMissing     = "missing"
+	catalogDownloading = "downloading"
+	catalogVerifying   = "verifying"
+	catalogInstalled   = "installed"
+	catalogUpdate      = "update"
+	catalogFailed      = "failed"
 )
 
 type offlineCatalog struct {
@@ -45,7 +44,7 @@ type offlineCatalog struct {
 	mu        sync.Mutex
 	loaded    bool
 	installed *installedCatalog
-	phase     catalogPhase
+	phase     string // catalogMissing … catalogFailed; "" when none is set
 	lowDisk   bool
 	cancel    context.CancelFunc
 	seal      cipher.AEAD
@@ -55,7 +54,7 @@ func newOfflineCatalog(dir string) *offlineCatalog {
 	return &offlineCatalog{dir: dir, release: freeExerciseDB, client: catalogHTTP}
 }
 
-func (c *offlineCatalog) state() (*installedCatalog, catalogPhase, bool) {
+func (c *offlineCatalog) state() (*installedCatalog, string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.load()

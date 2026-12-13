@@ -54,14 +54,14 @@ func catalogText(l i18n.Lang, key string, args ...i18n.Args) wire.Component {
 	return wire.Component{Type: wire.ComponentText, Text: strengthText(l, "offline_"+key, args...)}
 }
 
-func (c *offlineCatalog) controls(l i18n.Lang, pack *installedCatalog, phase catalogPhase, lowDisk bool) wire.Section {
+func (c *offlineCatalog) controls(l i18n.Lang, pack *installedCatalog, phase string, lowDisk bool) wire.Section {
 	size := i18n.Args{"size": fmt.Sprintf("%.2f", float64(c.release.downloadBytes)/1e6)}
 	items := []wire.Component{catalogText(l, "storage")}
 	switch phase {
 	case catalogMissing:
 		items = append(items, catalogButton(l, "download", "install", size))
 	case catalogDownloading, catalogVerifying:
-		items = append(items, catalogText(l, string(phase)), catalogButton(l, "cancel", "cancel"))
+		items = append(items, catalogText(l, phase), catalogButton(l, "cancel", "cancel"))
 	case catalogInstalled:
 		items = append(items, catalogText(l, "installed"))
 	case catalogUpdate:

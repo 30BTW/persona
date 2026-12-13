@@ -479,7 +479,7 @@ func (s *Service) healthStrengthUI(w http.ResponseWriter, r *http.Request, req w
 	if offline {
 		switch p.Page {
 		case "strength.overview":
-			var phase catalogPhase
+			var phase string
 			var lowDisk bool
 			pack, phase, lowDisk = s.catalog.state()
 			view.Sections = append(view.Sections, s.catalog.controls(l, pack, phase, lowDisk))

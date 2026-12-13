@@ -86,7 +86,7 @@ func catalogTestRelease(version, url string, archive []byte) catalogRelease {
 	return catalogRelease{version: version, url: url, sha256: hex.EncodeToString(digest[:]), downloadBytes: int64(len(archive)), unpackedLimit: 128 << 10, entryLimit: 20}
 }
 
-func awaitCatalog(t *testing.T, events <-chan struct{}, c *offlineCatalog, want catalogPhase) {
+func awaitCatalog(t *testing.T, events <-chan struct{}, c *offlineCatalog, want string) {
 	t.Helper()
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
