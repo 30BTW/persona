@@ -7,6 +7,7 @@ package office
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -33,6 +34,11 @@ Writing prints {"file": <absolute path>, …what check says}. Exit 0 ok, 1 faile
 const Usage = `  personad office docx|pptx|xlsx|check …
                            write a Word document or a deck from Markdown, a workbook from JSON / CSV, or say what is in
                            one (the office skill): personad office --help`
+
+// Run is the local command entry. Office reads named files, never stdin.
+func Run(_ context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) int {
+	return Main(args, stdout, stderr)
+}
 
 // Main runs `personad office args…`: it writes or checks a file and prints JSON on stdout; a failure is one line on
 // stderr.

@@ -8,10 +8,10 @@ import (
 	"io"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"sync"
 )
 
 // Check says what is in a .docx, .xlsx or .pptx (Persona's or anyone's), for whoever made it to look over: a
@@ -148,7 +148,9 @@ func checkDocx(files map[string]*zip.File) (map[string]any, error) {
 		"tables": tables, "pictures": pictures, "characters": chars}, nil
 }
 
-var refRE = lazyre.New(`^\$?([A-Z]+)\$?(\d+)$`)
+var refRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\$?([A-Z]+)\$?(\d+)$`)
+})
 
 const firstRowLimit = 30
 
@@ -247,7 +249,7 @@ func checkSheet(files map[string]*zip.File, name string, shared []string) (map[s
 				cells++
 				col, row := curCol, curRow
 				if ref != "" {
-					m := refRE.FindStringSubmatch(ref)
+					m := refRE().FindStringSubmatch(ref)
 					if m == nil {
 						continue
 					}
