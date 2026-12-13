@@ -218,7 +218,8 @@ func runsCua(input json.RawMessage) bool {
 // Hook hands a Claude Code hook's input to the node and returns what the hook should print (nil: let the TUI decide).
 // When the node goes away while the phone is deciding (a hub or node restart) it reconnects to the next node with the
 // same request for up to ResumeWait: the interaction keeps its id, and the hub keeps it pending through the gap.
-// Without a node, opted-in write checks deny and ordinary hooks leave the decision to the TUI.
+// Without a node, opted-in write checks deny and ordinary hooks leave the decision to the TUI. So do they when a resident
+// node answers from standby (its manager is away), since nothing checked the write.
 func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessage {
 	var cached struct {
 		HookEventName string `json:"hook_event_name"`
@@ -237,25 +238,38 @@ func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessa
 	line, err := DialResumable(ctx, Dial, req)
 	if err != nil {
 		if writeBoundary {
-			switch cached.ToolName {
-			case "Bash", "PowerShell", "Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file":
-				out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
-					"hookEventName": "PreToolUse", "permissionDecision": "deny",
-					"permissionDecisionReason": i18n.T(i18n.From(ctx), "node-write-boundary.unavailable"),
-				}})
-				return out
-			}
+			return writeBoundaryUnavailable(ctx, cached.ToolName)
 		}
 		return nil
 	}
 	var resp struct {
-		Output json.RawMessage `json:"output"`
+		Output  json.RawMessage `json:"output"`
+		Standby bool            `json:"standby"`
 	}
 	_ = json.Unmarshal(line, &resp)
+	if resp.Standby && writeBoundary {
+		if out := writeBoundaryUnavailable(ctx, cached.ToolName); out != nil {
+			return out
+		}
+	}
 	if len(resp.Output) == 0 || string(resp.Output) == "null" {
 		return nil
 	}
 	return resp.Output
+}
+
+// writeBoundaryUnavailable is the write boundary's refusal of a write tool that no node could check; nil for any
+// other tool, which the TUI decides.
+func writeBoundaryUnavailable(ctx context.Context, tool string) json.RawMessage {
+	switch tool {
+	case "Bash", "PowerShell", "Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file":
+		out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+			"hookEventName": "PreToolUse", "permissionDecision": "deny",
+			"permissionDecisionReason": i18n.T(i18n.From(ctx), "node-write-boundary.unavailable"),
+		}})
+		return out
+	}
+	return nil
 }
 
 // reportTimeout is how long a report-only hook waits for the node; it asks for nothing, so a node that does not
