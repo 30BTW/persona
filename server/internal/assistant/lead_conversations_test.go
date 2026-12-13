@@ -470,7 +470,7 @@ func (s *directionRolePublicationStore) PutSetting(ctx context.Context, key stri
 	return s.Store.PutSetting(ctx, key, v)
 }
 
-func TestDirectionRoleBaselinePrecedesLeaderPublication(t *testing.T) {
+func TestDirectionRoleBaselineFollowsLeaderCommit(t *testing.T) {
 	s, f := notesEnv(t)
 	ctx := context.Background()
 	superviseLeadTodo(t, s, "conv_side", "Keep the side work", "Kept")
@@ -487,13 +487,10 @@ func TestDirectionRoleBaselinePrecedesLeaderPublication(t *testing.T) {
 		checked = true
 		s.directions.mu.Lock()
 		d := s.directions.m["conv_side"]
-		role := ""
-		if d != nil {
-			role = d.RoleInEffect
-		}
+		moved := d != nil && d.RoleInEffect != ""
 		s.directions.mu.Unlock()
-		if role != "side" {
-			t.Errorf("new leader membership reached storage before its old-role baseline: %q", role)
+		if moved {
+			t.Error("old-role baseline moved before the leader commit")
 		}
 	}}
 	storeFn := func() Store { return wrapped }
@@ -501,8 +498,8 @@ func TestDirectionRoleBaselinePrecedesLeaderPublication(t *testing.T) {
 	if _, err := s.makeDirection(ctx, "conv_side", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if !checked {
-		t.Fatal("the leader settings write was not observed")
+	if record := s.directionOf("conv_side"); !checked || record == nil || record.RoleInEffect != "side" {
+		t.Fatal("the leader commit did not preserve the working conversation's side role")
 	}
 }
 

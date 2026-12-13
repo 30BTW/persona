@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/admissionapi"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -237,7 +238,8 @@ type Settings struct {
 	RecentTaskChats *bool `json:"recent_task_chats,omitempty"`
 	// ConversationOrder is the user's manual order of ordinary conversation ids (#12017). Empty keeps activity-time
 	// ordering. Clients append ids they do not currently hold so a limited read cannot silently discard the rest.
-	ConversationOrder []string `json:"conversation_order,omitempty"`
+	ConversationOrder   []string                        `json:"conversation_order,omitempty"`
+	PinnedConversations []assistantwire.ConversationPin `json:"pinned_conversations,omitempty"`
 	// ConversationTagFilters is the user's exact filter-entry order above the conversation list (#12018). Nil keeps
 	// the automatic all-in-use-tag row; a non-nil empty list is a deliberately customized empty row.
 	ConversationTagFilters []string `json:"conversation_tag_filters"`
@@ -637,11 +639,22 @@ func (s *Service) updateSettingsSave(ctx context.Context, fn func(*Settings) err
 // Read and compare the durable profile, carrying through members from newer managers.
 // The cache is the source of a mutation only when there is no database.
 func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settings) error, edit profileEditOptions) (Settings, error) {
+	return s.updateProfile(ctx, func(value *Settings, _ settings.ProfileEdit) error { return fn(value) }, edit)
+}
+
+func (v Settings) ordinaryPins() []assistantwire.ConversationPin {
+	return convpins.Ordinary(v.PinnedConversations, v.Main, v.BackgroundSupervisor, v.Leaders, validSessionID)
+}
+
+func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings.ProfileEdit) error, edit profileEditOptions) (Settings, error) {
 	b := &s.prefs
 	b.change.Lock()
-	gateChanged := false
+	gateChanged, notify := false, false
 	defer func() {
 		b.change.Unlock()
+		if notify {
+			broadcastSettingsChanged(ctx, s)
+		}
 		if gateChanged {
 			s.reconcileDeploymentPolicy(ctx)
 		}
@@ -653,11 +666,14 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 			v.BackgroundSupervisor, cmp.Or(v.BackgroundSupervisorMachineID, v.MachineID), v.Leaders)
 	}
 	before, floor := settings.MCPToolSettings{}, ""
-	change := func(v *Settings) error {
+	var previous Settings
+	change := func(v *Settings, write settings.ProfileEdit) error {
+		previous = *v
 		before, floor = mcpSettings(*v), deliveryGateOf(*v)
-		if err := fn(v); err != nil {
+		if err := fn(v, write); err != nil {
 			return err
 		}
+		v.PinnedConversations = v.ordinaryPins()
 		if proto.IsExternalLauncher(v.Launcher) {
 			return i18n.Err("external-adapter.purpose_unsupported")
 		}
@@ -671,6 +687,11 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 		s.tags.Unpair() // still under change, never take the book lock while holding prefs.mu
 	}
 	gateChanged = floor != deliveryGateOf(v)
+	notify = !slices.Equal(previous.ordinaryPins(), v.PinnedConversations)
+	if len(previous.Leaders) != len(v.Leaders) || slices.ContainsFunc(previous.Leaders, func(id string) bool { return !slices.Contains(v.Leaders, id) }) {
+		s.directionRolesChanged(context.WithoutCancel(ctx), previous.Leaders, v.Leaders)
+		notify = true
+	}
 	if before.Changed(mcpSettings(v)) {
 		s.mcpChanges.Notify()
 	}
@@ -1139,7 +1160,14 @@ func (s *Service) profile(ctx context.Context, tasks []TaskView, todos *TodoRepo
 		if placed, err := s.directionKeep(ctx, v); err != nil {
 			s.logf("assistant: keep: %v", err)
 		} else if convs, ok := s.spaceKeep(ctx, v); ok {
-			rows, _, _ := s.logicalIndex()
+			rows, _, err := s.logicalIndex()
+			if err != nil {
+				return p
+			}
+			v.PinnedConversations, err = convpins.Project(ctx, s.store(), v.ordinaryPins(), s.sameMachine)
+			if err != nil {
+				return p
+			}
 			var canon func(string) string
 			if d := s.physicalDevices(); d != nil {
 				canon = d.Canonical
@@ -1171,6 +1199,9 @@ func keptSessions(v Settings, tasks []TaskView, links []TodoLink, leads, convs, 
 		add(l.MachineID, l.SessionID)
 	}
 	add(v.BackgroundSupervisorMachineID, v.BackgroundSupervisor)
+	for _, pin := range v.PinnedConversations {
+		add(string(pin.MachineID), string(pin.ConversationID))
+	}
 	for _, group := range [][]SessionRef{leads, convs, placed} {
 		for _, r := range group {
 			add(r.MachineID, r.SessionID)
@@ -1257,6 +1288,7 @@ type assistantView struct {
 	Settings
 	Manager                       string             `json:"manager"`
 	ConversationGroupsConditional bool               `json:"conversation_groups_conditional"`
+	ConversationPinsSupported     bool               `json:"conversation_pins_supported"`
 	PermissionDefaults            permissionDefaults `json:"permission_defaults"`
 	Cwd                           string             `json:"cwd"`
 	Conversations                 []proto.Session    `json:"conversations"`
@@ -1455,6 +1487,7 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 }
 
 func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived bool, space ...string) assistantView {
+	v.PinnedConversations, _ = convpins.Project(ctx, s.store(), v.ordinaryPins(), s.sameMachine)
 	out, _, _ := s.viewWithSettingsAndTopics(ctx, v, withArchived, true, space...)
 	return out
 }
@@ -1473,6 +1506,8 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	v.DictationTranscriptionInstall = nil
 	if sp == "" {
 		v.MainMachineID = s.confirmedMainMachine(ctx, v)
+	} else {
+		v.PinnedConversations = nil
 	}
 	if from := v.MainRotatedFrom; from != nil && (sp != "" || s.conversationAvailable(ctx, from.MachineID, from.SessionID) != nil) {
 		v.MainRotatedFrom = nil
@@ -1719,7 +1754,18 @@ func (s *Service) profileRoutes() {
 			}
 		}
 		ctx := withCachedDevices(r.Context())
+		if !fullRole(r) || r.Header.Get(assistantwire.ExtensionHeader) != "" || space != "" {
+			cfg.PinnedConversations = nil
+		} else {
+			pins, err := convpins.Project(ctx, s.store(), cfg.ordinaryPins(), s.sameMachine)
+			if err != nil {
+				apierr.Write(w, http.StatusServiceUnavailable, convpins.ErrUnavailable)
+				return
+			}
+			cfg.PinnedConversations = pins
+		}
 		out, topicsAvailable, topicsErr := s.viewWithSettingsAndTopics(ctx, s.effective(ctx, cfg), archived == "1" || archived == "true", !isExt, space)
+		out.ConversationPinsSupported = space == "" && convpins.Supported(r, settings.Conditional(s.store()))
 		membership.Apply(out.Conversations, out.Manager, s.sameMachine)
 		if topicsFilter != "" {
 			if !topicsAvailable || topicsErr != nil {

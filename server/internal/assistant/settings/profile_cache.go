@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/settingshape"
 )
 
@@ -180,7 +181,7 @@ func (b *ProfileCache[P]) Load(ctx context.Context, store func() platform.Store,
 // If only a side row was written, a newer read invalidates the candidate pair rather than being overwritten.
 func Update[T any](ctx context.Context, b *ProfileCache[settingshape.Preserving[T]], st platform.Store,
 	withDigest func(settingshape.Preserving[T], *int) settingshape.Preserving[T],
-	change func(*T) error, check func(T) error, sideRowOnly func(T) bool,
+	change func(*T, ProfileEdit) error, check func(T) error, sideRowOnly func(T) bool,
 	save func(context.Context, ProfileEdit, settingshape.Preserving[T]) error, unread error, logf func(string, ...any)) (T, bool, error) {
 	var zero T
 	b.mu.Lock()
@@ -208,7 +209,7 @@ func Update[T any](ctx context.Context, b *ProfileCache[settingshape.Preserving[
 			return zero, false, err
 		}
 	}
-	if err := change(&v); err != nil {
+	if err := change(&v, write); err != nil {
 		return zero, false, err
 	}
 	record = record.With(v)
@@ -219,6 +220,14 @@ func Update[T any](ctx context.Context, b *ProfileCache[settingshape.Preserving[
 			err = write.Put(ctx, map[string]any{ProfileKey: record})
 		}
 		if err != nil {
+			if len(write.guards) != 0 {
+				var rolledBack *db.SettingsRollbackError
+				if errors.Is(err, ErrProfileConflict) {
+					b.Invalidate(nil)
+				} else if !errors.As(err, &rolledBack) {
+					b.Invalidate(&write.revision)
+				}
+			}
 			return zero, false, err
 		}
 	} else if save != nil {

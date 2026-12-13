@@ -1,4 +1,4 @@
-Open a requested chat. Returns its ID and preset. It reports via conversation_send; failure or silence leaves one notice. Respect read-only refusals.{{template "shared/mcp_language" .}}
+Open a requested chat; get ID and preset. Reports via conversation_send; failure or silence leaves one notice. Honor read-only refusals.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -24,11 +24,11 @@ Open a requested chat. Returns its ID and preset. It reports via conversation_se
     },
     "tier": {
       "type": "string",
-      "description": "Active preset or old name; unknown/incompatible refused"
+      "description": "Active preset or alias; unknown/incompatible refused"
     },
     "pin": {
       "type": "boolean",
-      "description": "Ask to pin after first turn"
+      "description": "Request direction approval after turn one"
     },
     "quote": {
       "type": "string",

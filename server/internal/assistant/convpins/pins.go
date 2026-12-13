@@ -1,0 +1,51 @@
+//persona:layer application
+package convpins
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/wireids"
+)
+
+const Limit = 50
+
+func Ordinary(pins []assistantwire.ConversationPin, main, background string, leaders []string, valid func(string) bool) []assistantwire.ConversationPin {
+	if len(pins) == 0 {
+		return nil
+	}
+	excluded := map[string]bool{main: true, background: true}
+	for _, leader := range leaders {
+		excluded[leader] = true
+	}
+	var result []assistantwire.ConversationPin
+	for _, pin := range pins {
+		id := strings.TrimSpace(string(pin.ConversationID))
+		machine := strings.TrimSpace(string(pin.MachineID))
+		if excluded[id] || !valid(id) || machine == "" {
+			continue
+		}
+		excluded[id] = true
+		result = append(result, assistantwire.ConversationPin{ConversationID: wireids.ConversationID(id), MachineID: wireids.MachineID(machine)})
+	}
+	return result
+}
+
+func DropPin(pins *[]assistantwire.ConversationPin, id string) bool {
+	prev := *pins
+	remove := func(pin assistantwire.ConversationPin) bool { return string(pin.ConversationID) == id }
+	if !slices.ContainsFunc(prev, remove) {
+		return false
+	}
+	*pins = slices.DeleteFunc(slices.Clone(prev), remove)
+	return true
+}
+
+func End(leaders *[]string, id string) bool {
+	if !slices.Contains(*leaders, id) {
+		return false
+	}
+	*leaders = slices.DeleteFunc(slices.Clone(*leaders), func(leader string) bool { return leader == id })
+	return true
+}

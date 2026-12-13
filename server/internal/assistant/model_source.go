@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 )
 
@@ -22,7 +23,7 @@ func (s *Service) startModelSource(ctx context.Context, p StartParams, main bool
 	source := modelhttp.Source{Role: "main"}
 	switch {
 	case main:
-	case p.Origin == OriginTask && p.OriginRef != "":
+	case p.Origin == OriginTask && p.OriginRef != "" && p.OriginRef != assistantwire.PurposeOwnerWordsProgress:
 		source.Role, source.Routine = "routine", p.OriginRef
 		if task, ok := s.schedule().ScheduledTask(ctx, p.OriginRef); ok {
 			source.Todo = task.TodoID
@@ -64,7 +65,7 @@ func (s *Service) conversationModelSource(ctx context.Context, machine, id strin
 		return source.Safe()
 	}
 	switch {
-	case origin == OriginTask && ref != "":
+	case origin == OriginTask && ref != "" && ref != assistantwire.PurposeOwnerWordsProgress:
 		source.Role, source.Routine = "routine", ref
 		if task, ok := s.schedule().ScheduledTask(ctx, ref); ok {
 			source.Todo = task.TodoID

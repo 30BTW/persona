@@ -45,6 +45,14 @@ func fixture(t *testing.T, handle http.HandlerFunc) func(...string) (string, err
 	}
 }
 
+func TestConversationPinProjectionsAreReadOnly(t *testing.T) {
+	for _, key := range []string{"conversation_pins_supported", "pinned_conversations"} {
+		if access(key, true) != "read-only" || labGroup(key) != "" {
+			t.Errorf("%s is not a writable preference", key)
+		}
+	}
+}
+
 func TestProtectedSettings(t *testing.T) {
 	run := fixture(t, func(http.ResponseWriter, *http.Request) { t.Error("protected write contacted hub") })
 	for _, key := range strings.Fields(`internal_fleet_autonomy orchestration_policy confirm_autonomous auto_approve_reversible_settings

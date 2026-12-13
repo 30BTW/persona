@@ -33,6 +33,46 @@ import (
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
+func TestConversationPinsForwarding(t *testing.T) {
+	hub := newTestHub(t)
+	hub.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{
+		hashToken("pin-device"): {ID: "device-1", Role: roleFull},
+		hashToken("watch"):      {ID: "device-2", Role: roleAnswer},
+	}, rev: map[string]bool{}}
+	requests := mirrorManagerRequests(t, hub)
+	routes := hub.routes()
+	for _, pattern := range []string{"GET /api/v1/assistant", "PUT /api/v1/assistant", "PATCH /api/v1/assistant",
+		"POST /api/v1/assistant/conversations/chat/pin", "DELETE /api/v1/assistant/conversations/chat/pin", "POST /api/v1/assistant/directions/chat/end-and-pin"} {
+		method, path, _ := strings.Cut(pattern, " ")
+		for _, token := range []string{"pin-device", "watch"} {
+			profile := path == "/api/v1/assistant"
+			if profile && token == "watch" {
+				continue
+			}
+			req := httptest.NewRequest(method, path, nil)
+			req.RemoteAddr = "127.0.0.1:12345"
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header["x-persona-conversation-pins"] = []string{"forged", "1"}
+			recorder := httptest.NewRecorder()
+			routes.ServeHTTP(recorder, req)
+			if token == "watch" {
+				if recorder.Code != http.StatusForbidden {
+					t.Fatalf("answer-only %s: %d", pattern, recorder.Code)
+				}
+				continue
+			}
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", pattern, recorder.Code, recorder.Body)
+			}
+			forwarded := soon(t, requests, pattern)
+			values := http.Header(forwarded.Header).Values("X-Persona-Conversation-Pins")
+			if forwarded.Path != path || forwarded.Method != method || (profile && !reflect.DeepEqual(values, []string{"1"})) || (!profile && len(values) != 0) {
+				t.Fatalf("%s relayed as %s %s, capability %q", pattern, forwarded.Method, forwarded.Path, values)
+			}
+		}
+	}
+}
+
 // Exercise authentication and the bus codec with in-memory tokens and an RPC pipe, without Postgres.
 func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 	h := newTestHub(t)

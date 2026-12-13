@@ -494,6 +494,22 @@ on a new transport, through the same relays:
 
 Nothing is stored: tokens live in each process's memory, so a restarted manager or node connects anew.
 
+### Ordinary conversation pins (#31269)
+
+The hub removes any client-supplied `X-Persona-Conversation-Pins` and sets it to `1` on full-device profile
+requests it proxies when it routes all three operations. A new manager advertises `conversation_pins_supported`
+only with that trusted signal and a revision-aware store. A previous hub supplies no signal; a previous manager
+omits the capability. Check the selected manager's current profile, not the hub version, another manager or a
+cached success. No probe or separate preference is needed. If a hub rolls back, a stale `end-and-pin` request
+can fail but cannot reach `end`, which old managers execute regardless of the body. Never emulate it with two calls.
+
+Older clients retain their existing direction actions. Promotion removes an ordinary pin; ending a direction
+does not restore it. An ordinary chat remains available under the older client's normal filters, not necessarily
+in Recent. Upgrades do not convert existing leaders or import client-local IDs. Older preserving writers can
+round-trip unknown fields, but cannot enforce new lifecycle rules. After re-upgrade, confirmed archived, deleted
+and role-conflicting references are hidden. An archive followed by a restore entirely during rollback cannot
+be reconstructed from the final state. There is no second history ledger.
+
 ### Direction session filings (#11463, #11490)
 
 Since #11463 the assistant manager's filing book (settings `assistant.direction_sessions`) keeps three fields per entry

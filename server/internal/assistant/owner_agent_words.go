@@ -184,7 +184,7 @@ func (h ownerWordsHost) TaskViews(ctx context.Context, ids map[string]bool) (map
 }
 
 func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src *proto.MessageSource, title string) (string, string, error) {
-	c, err := h.s.startConversation(ctx, startParams{Text: text, Purpose: progress.Purpose, Origin: OriginTask, Source: src})
+	c, err := h.s.startConversation(ctx, startParams{Text: text, Purpose: progress.Purpose, Origin: OriginTask, OriginRef: progress.Purpose, Source: src})
 	if err == nil {
 		h.s.titleSet(c.MachineID, c.SessionID, title, titleByAssistant)
 	}

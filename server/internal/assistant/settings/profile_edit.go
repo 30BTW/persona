@@ -72,6 +72,7 @@ func ReadDigest(ctx context.Context, st platform.Store) (*int, error) {
 type ProfileEdit struct {
 	store    platform.Store
 	revision int64
+	guards   map[string]int64
 }
 
 func (w ProfileEdit) Store() platform.Store { return w.store }
@@ -79,7 +80,7 @@ func (w ProfileEdit) Revision() int64       { return w.revision }
 
 // ReadForEdit does not use the local cache. Production reads the profile, revision and digest in one snapshot.
 func ReadForEdit(ctx context.Context, st platform.Store, out any) (ProfileEdit, *int, error) {
-	w := ProfileEdit{store: st}
+	w := ProfileEdit{store: st, guards: make(map[string]int64)}
 	rs, ok := st.(RevisionStore)
 	if !ok {
 		digest, err := ReadProfile(ctx, st, out)
@@ -108,7 +109,40 @@ func checked(saved bool, err error) error {
 	return err
 }
 
-func (w ProfileEdit) expected() map[string]int64 { return map[string]int64{ProfileKey: w.revision} }
+func (w ProfileEdit) ReadGuarded(ctx context.Context, key string, out any) error {
+	if w.store == nil {
+		return errors.New("no database on this hub")
+	}
+	if store, ok := w.store.(RevisionStore); ok {
+		revision, _, err := store.SettingWithRevision(ctx, key, out)
+		if err != nil {
+			return err
+		}
+		if previous, read := w.guards[key]; read && previous != revision {
+			return ErrProfileConflict
+		}
+		w.guards[key] = revision
+		return nil
+	}
+	_, err := w.store.Setting(ctx, key, out)
+	return err
+}
+
+func (w ProfileEdit) expected() map[string]int64 {
+	expected := make(map[string]int64, len(w.guards)+1)
+	for key, revision := range w.guards {
+		expected[key] = revision
+	}
+	expected[ProfileKey] = w.revision
+	return expected
+}
+
+func (w ProfileEdit) CheckGuards(ctx context.Context) error {
+	if len(w.guards) == 0 {
+		return nil
+	}
+	return w.Put(ctx, nil)
+}
 
 // Put checks even an expected-only profile row, e.g. when an archive edit writes just the archive book.
 func (w ProfileEdit) Put(ctx context.Context, values map[string]any) error {

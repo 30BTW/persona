@@ -2738,7 +2738,7 @@ supervisor" below, `setup_suggest_tier.go`); every rule of this section holds fo
   Standing authorizations are listed there too, and Apple (#7002) and Android (#9247) also list and revoke them from
   Settings and the assistant's profile. The lines name the switch by the label it has on the web page. The background
   supervisor's model is its purpose's page of Model Settings (`/settings?tab=models&purpose=assistant.supervise`). Leader
-  conversations: **Pin** in a conversation's menu. The spot-check share: asking Persona, confirmed on a card. The
+  conversations: make a direction from the conversation menu. The spot-check share: asking Persona, confirmed on a card. The
   assistant answering agents' questions and the independent review have no switch in any app: their lines say so and
   name the key and value for the assistant's configuration file (`docs/operations/config.md`).
 - **Once a month.** A mechanism the block named is not named again for 30 days, whatever its count.
@@ -3035,6 +3035,19 @@ Each assistant chat records origin (`assistant/origins.go`, settings `assistant.
 - **Rerun**: `POST /api/v1/assistant/origins/backfill` immediately processes the assistant machine list; `redo` reevaluates inferred records, but never changes a recognized origin back to `user` (hub-decorated list titles are no longer first messages).
 
 ## Managing its own conversations
+
+**Ordinary pins (#31269).** People can keep up to 50 ordinary chats handy without giving them supervision
+responsibilities. The manager stores ordered logical chat and machine references in its profile, not in a client
+preference or a second table. The main chat, background supervisor, direction leads, outside directions and
+private working sessions cannot be pinned. Promotion through any profile writer removes a conflicting pin.
+`conversation_new(pin=true)` still requests approval to make a direction after the first turn. Neither that
+tool nor `persona_settings` edits ordinary pins.
+
+The manager checks the profile, archive ledger and deletion ledger revisions together. Archiving removes a pin
+in that transaction; restoring does not recreate it. Deletion hides the reference at tombstone commit and drops
+it during retryable cleanup. Ordinary pins enter the explicit Keep set before logical-to-physical resolution,
+outside the allowance of 64 extra chats. If the underlying evidence cannot be read, the manager omits Keep
+rather than telling nodes to clear it. A pin does not grant access, change task ownership or rebuild the direction tree.
 
 Requested: "Can the Persona assistant manage its own chat history—rename title, delete (archive), new, send messages to sessions / threads?"
 Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/assistant/conversation*.md`), identical for Claude / Codex:

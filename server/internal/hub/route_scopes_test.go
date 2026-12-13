@@ -173,6 +173,15 @@ func TestRouteScopes(t *testing.T) {
 	}
 }
 
+func TestConversationPinsRequireFullCredentials(t *testing.T) {
+	patterns := routePatterns(t)
+	for _, pattern := range []string{assistantwire.RoutePinConversation, assistantwire.RouteUnpinConversation, assistantwire.RouteEndAndPinDirection} {
+		if !slices.Contains(patterns, pattern) || extwire.RouteScopes[pattern] != "" {
+			t.Errorf("expected a full-user route only: %s", pattern)
+		}
+	}
+}
+
 func TestReconcileDecisionsRequireFullCredentials(t *testing.T) {
 	for _, pattern := range []string{assistantwire.RouteTodoReconcileConfirm, assistantwire.RouteTodoReconcileDismiss} {
 		if !slices.Contains(routePatterns(t), pattern) {

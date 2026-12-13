@@ -11,6 +11,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -470,17 +471,19 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 		if _, err := s.leaderList(ctx, s.settings(ctx), in); err != nil {
 			return "", fmt.Errorf("%w: validate the approved operation against current state: %v", approvalops.ErrNotApplied, err)
 		}
-		if _, err := s.updateSettings(ctx, func(v *Settings) error {
+		if _, err := s.updateProfile(ctx, func(v *Settings, write settings.ProfileEdit) error {
 			if !sameLeaders(v.Leaders, before) {
 				return fmt.Errorf("assistant.leaders changed after the card was shown, so nothing was saved: get it and set it again for a new card (%w)", approvalops.ErrStale)
 			}
-			if err := s.checkDirectionsAvailable(ctx, list); err != nil {
+			if slices.Contains(list, v.Main) || slices.Contains(list, v.BackgroundSupervisor) {
+				return approvalops.ErrStale
+			}
+			if err := convpins.CheckLeaders(ctx, write, list, s.sameMachine, func(id string) string { return s.directionMachine(ctx, *v, id) }); err != nil {
 				return fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 			}
 			v.Leaders = list
-			s.directionRolesChanged(ctx, before, list)
 			return nil
-		}); err != nil {
+		}, profileEditOptions{}); err != nil {
 			return "", err
 		}
 		// A lead taken out ends its direction as Unpin does: its open tasks go to main's supervision.

@@ -43,7 +43,7 @@ var strippedRelayHeaders = []string{
 	"Authorization", "Cookie", "X-Persona-Csrf", compat.HeaderName("X-Persona-CSRF"),
 	assistantwire.RoleHeader, assistantwire.ExtensionHeader, assistantwire.AdminHeader,
 	assistantwire.DeviceNameHeader, assistantwire.DeviceIDHeader, assistantwire.ClientHeader, assistantwire.PersonHeader,
-	assistantwire.UIPlacementHubHeader, assistantwire.HealthCatalogHeader,
+	assistantwire.UIPlacementHubHeader, assistantwire.HealthCatalogHeader, assistantwire.ConversationPinsHeader,
 }
 
 // forwardHTTP passes r on to manager id as http.request and writes its answer.
@@ -369,6 +369,9 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		}
 	}
 	hdr.Set(assistantwire.RoleHeader, p.Role)
+	if r.URL.Path == "/api/v1/assistant" && p.Role == roleFull && p.Extension == "" {
+		hdr.Set(assistantwire.ConversationPinsHeader, "1")
+	}
 	if (r.Pattern == assistantwire.RouteHealthIntakeUI || r.Pattern == assistantwire.RouteHealthCatalogMedia) && p.Role == roleFull && p.Extension == "" {
 		if owner, err := h.defaultOwnerOrErr(ctx); err == nil && owner == id {
 			hdr.Set(assistantwire.HealthCatalogHeader, "1")

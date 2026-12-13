@@ -4,7 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 )
 
 // Only the manager's archive and deletion records establish that a conversation ended.
@@ -21,6 +22,10 @@ func (s *Service) inactiveDirectionLeaders(ctx context.Context, leaders []string
 	if err != nil {
 		return nil, err
 	}
+	return s.inactiveLeaders(ctx, leaders, archived, deleted)
+}
+
+func (s *Service) inactiveLeaders(ctx context.Context, leaders []string, archived map[string]*convArchived, deleted map[string]deletedConversation) ([]string, error) {
 	gone := map[string][]string{}
 	for _, row := range deleted {
 		if !row.Hidden && slices.Contains(leaders, row.ID) {
@@ -63,18 +68,6 @@ func (s *Service) inactiveDirectionLeaders(ctx context.Context, leaders []string
 	return inactive, nil
 }
 
-// The caller holds the settings write lock. Recheck there so a pin or approval checked before an archive cannot undo it.
-func (s *Service) checkDirectionsAvailable(ctx context.Context, ids []string) error {
-	inactive, err := s.inactiveDirectionLeaders(ctx, ids)
-	if err != nil {
-		return err
-	}
-	if len(inactive) != 0 {
-		return i18n.Err("assistant-conversations.inactive_direction")
-	}
-	return nil
-}
-
 // Older managers archived conversations without ending their directions. Recheck membership and evidence under
 // the same lock used by archive, restore and pin. A restored, explicitly re-pinned chat keeps its new direction.
 func (s *Service) repairDirectionLeaders(ctx context.Context) error {
@@ -82,17 +75,24 @@ func (s *Service) repairDirectionLeaders(ctx context.Context) error {
 	if err != nil || len(inactive) == 0 {
 		return err
 	}
-	_, err = s.updateSettings(ctx, func(v *Settings) error {
-		var err error
-		inactive, err = s.inactiveDirectionLeaders(ctx, v.Leaders)
+	changed := false
+	_, err = s.updateProfile(ctx, func(v *Settings, write settings.ProfileEdit) error {
+		var archived map[string]*convArchived
+		var deleted map[string]deletedConversation
+		if err := write.ReadGuarded(ctx, archivedKey, &archived); err != nil {
+			return err
+		}
+		if err := write.ReadGuarded(ctx, deletedConversationsKey, &deleted); err != nil {
+			return err
+		}
+		inactive, err = s.inactiveLeaders(ctx, v.Leaders, archived, deleted)
 		if err != nil || len(inactive) == 0 {
 			return err
 		}
-		before := v.Leaders
-		v.Leaders = slices.DeleteFunc(slices.Clone(before), func(id string) bool { return slices.Contains(inactive, id) })
-		s.directionRolesChanged(ctx, before, v.Leaders)
+		changed = true
+		v.Leaders = slices.DeleteFunc(slices.Clone(v.Leaders), func(id string) bool { return slices.Contains(inactive, id) })
 		return nil
-	})
+	}, profileEditOptions{save: convpins.Save[storedSettings](&changed)})
 	if err != nil || len(inactive) == 0 {
 		return err
 	}
