@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io/fs"
 	"slices"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -69,13 +69,17 @@ var (
 	reviewTooLarge    = &rpc.Error{Code: "review_budget_exceeded", Message: "review exceeds its size or token limit"}
 )
 
-func (p *Port) RunScopedReview(ctx context.Context, machine wireids.MachineID, session wireids.SessionID, owner bool, source wire.ReviewSource, request wire.ReviewRunParams, current func() bool) (wire.ReviewRunResult, error) {
+func validInstructions(request wire.ReviewRunParams) bool {
+	return len(request.Instructions) <= 8192 && strings.TrimSpace(request.Instructions) != "" && request.MaxOutputTokens >= 512 && request.MaxOutputTokens <= 16384
+}
+
+func (p *Client) RunScopedReview(ctx context.Context, machine wireids.MachineID, session wireids.SessionID, owner bool, source wire.ReviewSource, request wire.ReviewRunParams, current func() bool) (wire.ReviewRunResult, error) {
 	var empty wire.ReviewRunResult
 	if p == nil || p.host == nil || machine == "" || session == "" || current == nil || !current() ||
 		(source.PlanID == "") == (source.TodoID == "") || source.PlanID != "" && !owner {
 		return empty, reviewDenied
 	}
-	if len(source.ContextFiles) > maxContextFiles || len(request.Instructions) > 8192 || strings.TrimSpace(request.Instructions) == "" || request.MaxOutputTokens < 512 || request.MaxOutputTokens > 16384 {
+	if len(source.ContextFiles) > maxContextFiles || !validInstructions(request) {
 		return empty, reviewTooLarge
 	}
 	for index, path := range source.ContextFiles {
@@ -84,18 +88,22 @@ func (p *Port) RunScopedReview(ctx context.Context, machine wireids.MachineID, s
 		}
 	}
 	scope := &ReviewScope{machine, session, owner, current}
-	target := modapi.SecondOpinionRequest{Kind: modapi.SecondOpinionKindDecision, TodoID: wireids.TodoID(source.TodoID)}
+	target := assistantwire.SecondOpinionRequest{Kind: assistantwire.SecondOpinionKindDecision, TodoID: wireids.TodoID(source.TodoID)}
 	if source.PlanID != "" {
-		target.Kind, target.PlanID = modapi.SecondOpinionKindPlan, assistantwire.PlanID(source.PlanID)
+		target.Kind, target.PlanID = assistantwire.SecondOpinionKindPlan, assistantwire.PlanID(source.PlanID)
 	}
-	document, hash, direction, _, _, err := p.assembleTarget(ctx, target, scope)
+	state, legacy := ctx.Value(callKey{}).(callState)
+	if legacy {
+		target.Focus = state.request.Focus
+	}
+	document, hash, direction, err := p.assembleTarget(ctx, target, scope)
 	if err != nil || !current() {
 		return empty, reviewDenied
 	}
 	if len(document)+len(request.Instructions) > reviewInputBytes {
 		return empty, reviewTooLarge
 	}
-	binding, cfg, _, err := p.host.ResolveReviewPlan(ctx)
+	binding, cfg, fingerprint, err := p.host.ResolveReviewPlan(ctx)
 	if err != nil || binding.Provider == "" || cfg.RunLauncher != "" || !cfg.Configured() {
 		return empty, reviewUnavailable
 	}
@@ -112,8 +120,7 @@ func (p *Port) RunScopedReview(ctx context.Context, machine wireids.MachineID, s
 		if len(allowed) == 0 || !current() {
 			return empty, reviewDenied
 		}
-		caller := modapi.SecondOpinionCaller{MachineID: machine, SessionID: session}
-		files, _, err = p.readAuthorizedContextFiles(ctx, caller, binding.Provider, budget.policy, source.ContextFiles, scope)
+		files, err = p.trackedFiles(ctx, scope, source.ContextFiles, allowed)
 		if err != nil || len(files) != len(source.ContextFiles) {
 			return empty, reviewDenied
 		}
@@ -135,6 +142,35 @@ func (p *Port) RunScopedReview(ctx context.Context, machine wireids.MachineID, s
 	if len(input)+len(request.Instructions) > reviewInputBytes {
 		return empty, reviewTooLarge
 	}
+	var record receipt
+	if legacy {
+		receipts := make([]assistantwire.SecondOpinionFileReceipt, len(files))
+		for index, file := range files {
+			receipts[index] = assistantwire.SecondOpinionFileReceipt{Path: file.Path, SHA256: file.SHA256, BytesRead: file.BytesRead, Truncated: file.Truncated}
+		}
+		key := computeCacheKey(target.Kind, document, receipts, fingerprint, target.Focus, state.lang)
+		record, err = p.lookup(ctx, state.request, key, hash, direction)
+		if err != nil {
+			return empty, err
+		}
+		record.files = receipts
+		if cached := record.cached; cached != nil {
+			state.receipt <- record
+			text, _ := json.Marshal(map[string]any{"outcome": cached.Outcome, "summary": cached.Summary, "findings": cached.Findings, "uncovered_scope": cached.UncoveredScope})
+			return wire.ReviewRunResult{Snapshot: snapshot, Text: string(text), Provider: cached.Provider, Model: cached.Model, Used: record.quota.Used, Limit: record.quota.Limit, ResetsAt: record.quota.ResetsAt}, nil
+		}
+	}
+	result, err := p.runModel(ctx, scope, direction, binding, cfg, allowed, snapshot, input, request)
+	if legacy && err == nil && !result.Truncated {
+		record.bind(result)
+		state.receipt <- record
+	}
+	return result, err
+}
+
+func (p *Client) runModel(ctx context.Context, scope *ReviewScope, direction assistantwire.SecondOpinionDirectionID, binding assistantwire.ModelBinding, cfg ai.Config, allowed []string, snapshot wire.ReviewSnapshot, input string, request wire.ReviewRunParams) (wire.ReviewRunResult, error) {
+	var empty wire.ReviewRunResult
+	current := scope.current
 	result, err := p.reserveReview(ctx, direction, binding.Provider, allowed, current)
 	if err != nil {
 		return empty, err
@@ -160,21 +196,21 @@ func (p *Port) RunScopedReview(ctx context.Context, machine wireids.MachineID, s
 	}
 	result.Snapshot, result.Text, result.Truncated = snapshot, reply.Text, reply.Truncated
 	result.Provider, result.Model = binding.Provider, cmp.Or(reply.Model, cfg.Model, binding.Model)
-	p.host.RecordWorkEvent(ctx, db.WorkEvent{At: p.now(), MachineID: string(machine), SessionID: string(session), Kind: "review_completed",
-		Detail: map[string]any{"kind": snapshot.Kind, "content_hash": hash, "file_count": len(files), "truncated": reply.Truncated}})
+	p.host.RecordWorkEvent(ctx, db.WorkEvent{At: p.now(), MachineID: string(scope.machine), SessionID: string(scope.session), Kind: "review_completed",
+		Detail: map[string]any{"kind": snapshot.Kind, "content_hash": snapshot.ContentHash, "file_count": len(snapshot.Files), "truncated": reply.Truncated}})
 	return result, nil
 }
 
 type reviewBudget struct {
-	policy modapi.SecondOpinionPolicy
+	policy assistantwire.SecondOpinionPolicy
 	key    string
 	reset  time.Time
 	quotas map[string]int
 }
 
-func (p *Port) reviewBudgetLocked(ctx context.Context, direction modapi.SecondOpinionDirectionID) (reviewBudget, error) {
+func (p *Client) reviewBudgetLocked(ctx context.Context, direction assistantwire.SecondOpinionDirectionID) (reviewBudget, error) {
 	var budget reviewBudget
-	found, err := p.host.Setting(ctx, PolicySettingKey, &budget.policy)
+	found, err := p.setting(ctx, PolicySettingKey, &budget.policy)
 	if err != nil || found && (budget.policy.DailyLimit < minDailyLimit || budget.policy.DailyLimit > maxDailyLimit) {
 		return budget, reviewUnavailable
 	}
@@ -183,18 +219,18 @@ func (p *Port) reviewBudgetLocked(ctx context.Context, direction modapi.SecondOp
 	}
 	now, loc := p.now(), p.loc(ctx)
 	budget.key, budget.reset = quotaBucket(direction, now, loc)
-	found, err = p.host.Setting(ctx, quotaSettingKey, &budget.quotas)
+	found, err = p.setting(ctx, quotaSettingKey, &budget.quotas)
 	if err != nil || found && (budget.quotas == nil || budget.quotas[budget.key] < 0) {
 		return budget, reviewUnavailable
 	}
-	if budget.quotas[budget.key] >= budget.policy.DailyLimit-p.inFlight[budget.key] {
+	if budget.quotas[budget.key] >= budget.policy.DailyLimit {
 		return budget, &rpc.Error{Code: "review_quota_exceeded", Message: "daily review limit reached"}
 	}
 	budget.quotas = recentQuotas(budget.quotas, now, loc)
 	return budget, nil
 }
 
-func (p *Port) reserveReview(ctx context.Context, direction modapi.SecondOpinionDirectionID, provider string, allowed []string, current func() bool) (wire.ReviewRunResult, error) {
+func (p *Client) reserveReview(ctx context.Context, direction assistantwire.SecondOpinionDirectionID, provider string, allowed []string, current func() bool) (wire.ReviewRunResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var result wire.ReviewRunResult
@@ -209,7 +245,7 @@ func (p *Port) reserveReview(ctx context.Context, direction modapi.SecondOpinion
 		return result, reviewDenied
 	}
 	budget.quotas[budget.key]++
-	if err := p.host.PutSetting(ctx, quotaSettingKey, budget.quotas); err != nil {
+	if err := p.putSetting(ctx, quotaSettingKey, budget.quotas); err != nil {
 		return result, reviewUnavailable
 	}
 	result.Used, result.Limit, result.ResetsAt = budget.quotas[budget.key], budget.policy.DailyLimit, budget.reset

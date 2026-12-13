@@ -80,7 +80,6 @@ func (h *fakeHost) Delivery() modapi.DeliveryPort              { return nil }
 func (h *fakeHost) DayRecap() modapi.DayRecapPort              { return nil }
 func (h *fakeHost) Prompts() modapi.PromptPort                 { return nil }
 func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort { return nil }
-func (h *fakeHost) SecondOpinion() modapi.SecondOpinionPort    { return nil }
 func (h *fakeHost) WebPublish() modapi.WebPublishPort          { return h.port }
 func (h *fakeHost) ReviewShares() modapi.ReviewSharesPort      { return h.reviews }
 

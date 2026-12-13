@@ -13,60 +13,47 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-type fakeSecondOpinionPort struct {
+type fakeCardReview struct {
 	mu         sync.Mutex
 	available  bool
 	availCalls int
 	calls      []fakeSecondOpinionCall
-	reviewFn   func(ctx context.Context, caller modapi.SecondOpinionCaller, req modapi.SecondOpinionRequest) (modapi.SecondOpinionResponse, error)
+	reviewFn   func(ctx context.Context, caller assistantwire.SecondOpinionCaller, req assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error)
 }
 
 type fakeSecondOpinionCall struct {
-	caller modapi.SecondOpinionCaller
-	req    modapi.SecondOpinionRequest
+	caller assistantwire.SecondOpinionCaller
+	req    assistantwire.SecondOpinionRequest
 }
 
-func (p *fakeSecondOpinionPort) Available(context.Context) bool {
+func (p *fakeCardReview) Available(context.Context) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.availCalls++
 	return p.available
 }
 
-func (p *fakeSecondOpinionPort) availableCalls() int {
+func (p *fakeCardReview) availableCalls() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.availCalls
 }
 
-func (p *fakeSecondOpinionPort) Status(context.Context) (modapi.SecondOpinionStatus, error) {
-	return modapi.SecondOpinionStatus{Configured: p.Available(context.Background())}, nil
-}
-
-func (p *fakeSecondOpinionPort) Policy(context.Context) (modapi.SecondOpinionPolicy, error) {
-	return modapi.SecondOpinionPolicy{DailyLimit: 10}, nil
-}
-
-func (p *fakeSecondOpinionPort) UpdatePolicy(_ context.Context, pol modapi.SecondOpinionPolicy) (modapi.SecondOpinionPolicy, error) {
-	return pol, nil
-}
-
-func (p *fakeSecondOpinionPort) Review(ctx context.Context, caller modapi.SecondOpinionCaller, req modapi.SecondOpinionRequest) (modapi.SecondOpinionResponse, error) {
+func (p *fakeCardReview) Review(ctx context.Context, caller assistantwire.SecondOpinionCaller, req assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
 	p.mu.Lock()
 	p.calls = append(p.calls, fakeSecondOpinionCall{caller: caller, req: req})
 	fn := p.reviewFn
 	p.mu.Unlock()
 	if fn == nil {
-		return modapi.SecondOpinionResponse{}, errors.New("unexpected Review call")
+		return assistantwire.SecondOpinionResponse{}, errors.New("unexpected Review call")
 	}
 	return fn(ctx, caller, req)
 }
 
-func (p *fakeSecondOpinionPort) callList() []fakeSecondOpinionCall {
+func (p *fakeCardReview) callList() []fakeSecondOpinionCall {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make([]fakeSecondOpinionCall, len(p.calls))
@@ -96,7 +83,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 		f := newFakeHub()
 		s := newTestService(t, f)
 		s.lang = "en"
-		s.setSecondOpinion(&fakeSecondOpinionPort{available: true})
+		s.setSecondOpinion(&fakeCardReview{available: true})
 
 		orig := samplePendingDecisionCard(i18n.En, "todo_dec_1")
 		origJSON := orig.JSON()
@@ -136,7 +123,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 		f := newFakeHub()
 		s := newTestService(t, f)
 		s.lang = "en"
-		s.setSecondOpinion(&fakeSecondOpinionPort{available: true})
+		s.setSecondOpinion(&fakeCardReview{available: true})
 
 		var posted *botcard.Card
 		h := &outboundHost{Service: s}
@@ -157,7 +144,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 	t.Run("stamps decision card that only has overflow accept menu", func(t *testing.T) {
 		s := newTestService(t, newFakeHub())
 		s.lang = "zh-Hans"
-		s.setSecondOpinion(&fakeSecondOpinionPort{available: true})
+		s.setSecondOpinion(&fakeCardReview{available: true})
 
 		c := botcard.NewCard("待拍板：数据库方案", botcard.Orange, "待拍板").
 			Tag(i18n.T(i18n.ZhHans, "assistant-reports.tag_decision"), botcard.Orange).
@@ -179,7 +166,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 		if got := s.chat().stampSecondOpinionDecisionButton(ctx, orig); got != orig {
 			t.Fatal("nil SecondOpinion port must not stamp card")
 		}
-		s.setSecondOpinion(&fakeSecondOpinionPort{available: false})
+		s.setSecondOpinion(&fakeCardReview{available: false})
 		if got := s.chat().stampSecondOpinionDecisionButton(ctx, orig); got != orig {
 			t.Fatal("Available=false must not stamp card")
 		}
@@ -191,7 +178,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 	t.Run("excludes closed grey decision, verification tag_accept, batch decision, and briefing cards without calling Available", func(t *testing.T) {
 		s := newTestService(t, newFakeHub())
 		s.lang = "en"
-		port := &fakeSecondOpinionPort{available: true}
+		port := &fakeCardReview{available: true}
 		s.setSecondOpinion(port)
 
 		// Closed Grey decision card.
@@ -243,7 +230,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 	t.Run("handles Japanese decision and verification tags accurately", func(t *testing.T) {
 		s := newTestService(t, newFakeHub())
 		s.lang = "ja"
-		port := &fakeSecondOpinionPort{available: true}
+		port := &fakeCardReview{available: true}
 		s.setSecondOpinion(port)
 
 		// Japanese tag_accept ("確認") must be excluded before calling Available(ctx).
@@ -276,7 +263,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 	t.Run("skips stamping when card size reaches 22000-byte budget", func(t *testing.T) {
 		s := newTestService(t, newFakeHub())
 		s.lang = "en"
-		s.setSecondOpinion(&fakeSecondOpinionPort{available: true})
+		s.setSecondOpinion(&fakeCardReview{available: true})
 
 		big := samplePendingDecisionCard(i18n.En, "todo_big")
 		big.Markdown(strings.Repeat("x", secondOpinionStampMaxBytes))
@@ -292,7 +279,7 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 		f := newFakeHub()
 		s := newTestService(t, f)
 		s.lang = "en"
-		port := &fakeSecondOpinionPort{available: true}
+		port := &fakeCardReview{available: true}
 		s.setSecondOpinion(port)
 
 		h := &outboundHost{Service: s}
@@ -333,10 +320,10 @@ func TestStampSecondOpinionDecisionButton(t *testing.T) {
 
 func TestSecondOpinionResultCardStrictCard20AndAntiRubberStamp(t *testing.T) {
 	t.Run("no_blocking_found never uses green and always displays uncovered_scope and advisory_only", func(t *testing.T) {
-		res := modapi.SecondOpinionResponse{
-			Kind:           modapi.SecondOpinionKindDecision,
+		res := assistantwire.SecondOpinionResponse{
+			Kind:           assistantwire.SecondOpinionKindDecision,
 			TodoID:         "todo_1",
-			Outcome:        modapi.SecondOpinionNoBlockingFound,
+			Outcome:        assistantwire.SecondOpinionNoBlockingFound,
 			Summary:        "No obvious blockers in the staged rollout from owner@example.com.",
 			Findings:       nil,
 			UncoveredScope: nil, // force default uncovered_scope fallback
@@ -344,7 +331,7 @@ func TestSecondOpinionResultCardStrictCard20AndAntiRubberStamp(t *testing.T) {
 			Model:          "review-model-v1",
 			Cached:         true,
 			AdvisoryOnly:   true,
-			Quota:          modapi.SecondOpinionQuota{Used: 2, Limit: 10},
+			Quota:          assistantwire.SecondOpinionQuota{Used: 2, Limit: 10},
 		}
 		openBtn := botcard.PageBtn("Open the to-do", "https://hub.example/todos/todo_1")
 		card, fallback := secondOpinionResultCard(i18n.En, res, openBtn)
@@ -391,15 +378,15 @@ func TestSecondOpinionResultCardStrictCard20AndAntiRubberStamp(t *testing.T) {
 	})
 
 	t.Run("blocking_found uses orange header, caps findings at 5, and includes finding metadata", func(t *testing.T) {
-		findings := make([]modapi.SecondOpinionFinding, 7)
+		findings := make([]assistantwire.SecondOpinionFinding, 7)
 		for i := range findings {
-			sev := modapi.FindingSeverityNote
+			sev := assistantwire.FindingSeverityNote
 			if i == 0 {
-				sev = modapi.FindingSeverityBlocking
+				sev = assistantwire.FindingSeverityBlocking
 			} else if i == 1 {
-				sev = modapi.FindingSeverityConcern
+				sev = assistantwire.FindingSeverityConcern
 			}
-			findings[i] = modapi.SecondOpinionFinding{
+			findings[i] = assistantwire.SecondOpinionFinding{
 				Severity:                sev,
 				Title:                   fmt.Sprintf("Finding %d", i+1),
 				Detail:                  fmt.Sprintf("Concrete risk %d", i+1),
@@ -407,16 +394,16 @@ func TestSecondOpinionResultCardStrictCard20AndAntiRubberStamp(t *testing.T) {
 				WhatWouldChangeDecision: fmt.Sprintf("Add check %d", i+1),
 			}
 		}
-		res := modapi.SecondOpinionResponse{
-			Kind:           modapi.SecondOpinionKindPlan,
+		res := assistantwire.SecondOpinionResponse{
+			Kind:           assistantwire.SecondOpinionKindPlan,
 			PlanID:         "plan_7",
-			Outcome:        modapi.SecondOpinionBlockingFound,
+			Outcome:        assistantwire.SecondOpinionBlockingFound,
 			Summary:        "Found a missing rollback step.",
 			Findings:       findings,
 			UncoveredScope: []string{"Live traffic replay not executed"},
 			Model:          "review-model-v2",
 			AdvisoryOnly:   true,
-			Quota:          modapi.SecondOpinionQuota{Used: 4, Limit: 10},
+			Quota:          assistantwire.SecondOpinionQuota{Used: 4, Limit: 10},
 		}
 		card, _ := secondOpinionResultCard(i18n.En, res, nil)
 		js := card.JSON()
@@ -452,26 +439,26 @@ func TestSecondOpinionResultCardStrictCard20AndAntiRubberStamp(t *testing.T) {
 
 	t.Run("oversized findings degrade cleanly within 24KB safeCard budget", func(t *testing.T) {
 		huge := strings.Repeat("Very long risk analysis detail without stopping. ", 300)
-		findings := make([]modapi.SecondOpinionFinding, 5)
+		findings := make([]assistantwire.SecondOpinionFinding, 5)
 		for i := range findings {
-			findings[i] = modapi.SecondOpinionFinding{
-				Severity:                modapi.FindingSeverityBlocking,
+			findings[i] = assistantwire.SecondOpinionFinding{
+				Severity:                assistantwire.FindingSeverityBlocking,
 				Title:                   fmt.Sprintf("Oversized finding %d %s", i+1, strings.Repeat("T", 200)),
 				Detail:                  huge,
 				EvidenceRef:             strings.Repeat("file/path.go:", 100),
 				WhatWouldChangeDecision: strings.Repeat("Fix step ", 100),
 			}
 		}
-		res := modapi.SecondOpinionResponse{
-			Kind:           modapi.SecondOpinionKindPlan,
+		res := assistantwire.SecondOpinionResponse{
+			Kind:           assistantwire.SecondOpinionKindPlan,
 			PlanID:         "plan_huge",
-			Outcome:        modapi.SecondOpinionBlockingFound,
+			Outcome:        assistantwire.SecondOpinionBlockingFound,
 			Summary:        strings.Repeat("Summary line ", 200),
 			Findings:       findings,
 			UncoveredScope: []string{strings.Repeat("Uncovered area ", 100)},
 			Model:          "review-model",
 			AdvisoryOnly:   true,
-			Quota:          modapi.SecondOpinionQuota{Used: 1, Limit: 10},
+			Quota:          assistantwire.SecondOpinionQuota{Used: 1, Limit: 10},
 		}
 		openBtn := botcard.PageBtn("Open on web", "https://hub.example/plans/plan_huge")
 		card, _ := secondOpinionResultCard(i18n.En, res, openBtn)
@@ -488,15 +475,15 @@ func TestSecondOpinionResultCardStrictCard20AndAntiRubberStamp(t *testing.T) {
 	})
 
 	t.Run("oversized 10KB model name is clipped without falling back to generic orange stub", func(t *testing.T) {
-		res := modapi.SecondOpinionResponse{
-			Kind:           modapi.SecondOpinionKindDecision,
+		res := assistantwire.SecondOpinionResponse{
+			Kind:           assistantwire.SecondOpinionKindDecision,
 			TodoID:         "todo_long_model",
-			Outcome:        modapi.SecondOpinionNoBlockingFound,
+			Outcome:        assistantwire.SecondOpinionNoBlockingFound,
 			Summary:        "No blocking risks observed.",
 			UncoveredScope: []string{"Integration latency was not measured"},
 			Model:          strings.Repeat("m", 10*1024),
 			AdvisoryOnly:   true,
-			Quota:          modapi.SecondOpinionQuota{Used: 2, Limit: 10},
+			Quota:          assistantwire.SecondOpinionQuota{Used: 2, Limit: 10},
 		}
 		card, _ := secondOpinionResultCard(i18n.En, res, nil)
 		js := card.JSON()
@@ -552,7 +539,7 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 	t.Run("invalid or missing args return card_expired toast", func(t *testing.T) {
 		s := newTestService(t, newFakeHub())
 		s.lang = "en"
-		s.setSecondOpinion(&fakeSecondOpinionPort{available: true})
+		s.setSecondOpinion(&fakeCardReview{available: true})
 
 		for _, val := range []map[string]any{
 			{"a": "second_opinion"},
@@ -579,7 +566,7 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 			t.Fatalf("nil port resp = %+v, want not_configured warning toast", resp)
 		}
 
-		s.setSecondOpinion(&fakeSecondOpinionPort{available: false})
+		s.setSecondOpinion(&fakeCardReview{available: false})
 		resp = s.layer.Action(ctx, a, "")
 		if resp == nil || resp.Toast == nil || resp.Toast.Type != "warning" {
 			t.Fatalf("Available=false resp = %+v, want warning toast", resp)
@@ -591,18 +578,18 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 		s := newTestService(t, f)
 		s.lang = "en"
 		s.wb().web = "https://hub.example"
-		port := &fakeSecondOpinionPort{
+		port := &fakeCardReview{
 			available: true,
-			reviewFn: func(_ context.Context, caller modapi.SecondOpinionCaller, req modapi.SecondOpinionRequest) (modapi.SecondOpinionResponse, error) {
-				return modapi.SecondOpinionResponse{
+			reviewFn: func(_ context.Context, caller assistantwire.SecondOpinionCaller, req assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
+				return assistantwire.SecondOpinionResponse{
 					Kind:           req.Kind,
 					TodoID:         req.TodoID,
-					Outcome:        modapi.SecondOpinionNoBlockingFound,
+					Outcome:        assistantwire.SecondOpinionNoBlockingFound,
 					Summary:        "Looks consistent with task goals.",
 					UncoveredScope: []string{"Production database load not tested"},
 					Model:          "review-model",
 					AdvisoryOnly:   true,
-					Quota:          modapi.SecondOpinionQuota{Used: 1, Limit: 10},
+					Quota:          assistantwire.SecondOpinionQuota{Used: 1, Limit: 10},
 				}, nil
 			},
 		}
@@ -640,7 +627,7 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 		if !calls[0].caller.FromHTTP {
 			t.Fatal("Feishu callback must pass FromHTTP=true so context_files fail closed")
 		}
-		if calls[0].req.Kind != modapi.SecondOpinionKindDecision || calls[0].req.TodoID != wireids.TodoID("todo_dec_42") || calls[0].req.Lang != "en" {
+		if calls[0].req.Kind != assistantwire.SecondOpinionKindDecision || calls[0].req.TodoID != wireids.TodoID("todo_dec_42") || calls[0].req.Lang != "en" {
 			t.Fatalf("unexpected Review req: %+v", calls[0].req)
 		}
 
@@ -667,19 +654,19 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 		f := newFakeHub()
 		s := newTestService(t, f)
 		s.lang = "en"
-		port := &fakeSecondOpinionPort{
+		port := &fakeCardReview{
 			available: true,
-			reviewFn: func(_ context.Context, _ modapi.SecondOpinionCaller, req modapi.SecondOpinionRequest) (modapi.SecondOpinionResponse, error) {
-				return modapi.SecondOpinionResponse{
+			reviewFn: func(_ context.Context, _ assistantwire.SecondOpinionCaller, req assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
+				return assistantwire.SecondOpinionResponse{
 					Kind:           req.Kind,
 					PlanID:         req.PlanID,
-					Outcome:        modapi.SecondOpinionBlockingFound,
+					Outcome:        assistantwire.SecondOpinionBlockingFound,
 					Summary:        "Missing migration rollback.",
-					Findings:       []modapi.SecondOpinionFinding{{Severity: modapi.FindingSeverityBlocking, Title: "No rollback", Detail: "Add down migration"}},
+					Findings:       []assistantwire.SecondOpinionFinding{{Severity: assistantwire.FindingSeverityBlocking, Title: "No rollback", Detail: "Add down migration"}},
 					UncoveredScope: []string{"Schema locks on large tables"},
 					Model:          "review-model",
 					AdvisoryOnly:   true,
-					Quota:          modapi.SecondOpinionQuota{Used: 3, Limit: 10},
+					Quota:          assistantwire.SecondOpinionQuota{Used: 3, Limit: 10},
 				}, nil
 			},
 		}
@@ -701,7 +688,7 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 		}
 
 		calls := port.callList()
-		if len(calls) != 1 || calls[0].req.Kind != modapi.SecondOpinionKindPlan || calls[0].req.PlanID != assistantwire.PlanID("plan_abc") {
+		if len(calls) != 1 || calls[0].req.Kind != assistantwire.SecondOpinionKindPlan || calls[0].req.PlanID != assistantwire.PlanID("plan_abc") {
 			t.Fatalf("unexpected plan Review calls: %+v", calls)
 		}
 		posts := f.appParams(AppFeishu, FeishuPost)
@@ -723,29 +710,29 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 		}{
 			{
 				name:    "not_configured",
-				err:     &modapi.SecondOpinionError{Code: modapi.SecondOpinionErrNotConfigured, Message: "/internal/secret/path"},
+				err:     &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrNotConfigured, Message: "/internal/secret/path"},
 				wantSub: i18n.T(i18n.En, "assistant-feishu_cards.second_opinion_not_configured"),
 				forbid:  "/internal/secret/path",
 			},
 			{
 				name: "quota_exceeded",
-				err: &modapi.SecondOpinionError{
-					Code:    modapi.SecondOpinionErrQuotaExceeded,
+				err: &assistantwire.SecondOpinionError{
+					Code:    assistantwire.SecondOpinionErrQuotaExceeded,
 					Message: "internal quota store /var/lib/persona.db",
-					Quota:   &modapi.SecondOpinionQuota{Used: 10, Limit: 10},
+					Quota:   &assistantwire.SecondOpinionQuota{Used: 10, Limit: 10},
 				},
 				wantSub: "10/10",
 				forbid:  "/var/lib/persona.db",
 			},
 			{
 				name:    "target_not_found",
-				err:     &modapi.SecondOpinionError{Code: modapi.SecondOpinionErrTargetNotFound, Message: "sql: no rows in /tmp/db"},
+				err:     &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrTargetNotFound, Message: "sql: no rows in /tmp/db"},
 				wantSub: i18n.T(i18n.En, "assistant-feishu_cards.second_opinion_target_not_found"),
 				forbid:  "/tmp/db",
 			},
 			{
 				name:    "reviewer_unavailable",
-				err:     &modapi.SecondOpinionError{Code: modapi.SecondOpinionErrReviewerUnavailable, Message: "dial tcp upstream.example.invalid:443 refused"},
+				err:     &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrReviewerUnavailable, Message: "dial tcp upstream.example.invalid:443 refused"},
 				wantSub: i18n.T(i18n.En, "assistant-feishu_cards.second_opinion_reviewer_unavailable"),
 				forbid:  "upstream.example.invalid",
 			},
@@ -763,22 +750,22 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 				s := newTestService(t, f)
 				s.lang = "en"
 				attempt := 0
-				port := &fakeSecondOpinionPort{
+				port := &fakeCardReview{
 					available: true,
-					reviewFn: func(_ context.Context, _ modapi.SecondOpinionCaller, req modapi.SecondOpinionRequest) (modapi.SecondOpinionResponse, error) {
+					reviewFn: func(_ context.Context, _ assistantwire.SecondOpinionCaller, req assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
 						attempt++
 						if attempt == 1 {
-							return modapi.SecondOpinionResponse{}, tc.err
+							return assistantwire.SecondOpinionResponse{}, tc.err
 						}
-						return modapi.SecondOpinionResponse{
+						return assistantwire.SecondOpinionResponse{
 							Kind:           req.Kind,
 							TodoID:         req.TodoID,
-							Outcome:        modapi.SecondOpinionNoBlockingFound,
+							Outcome:        assistantwire.SecondOpinionNoBlockingFound,
 							Summary:        "Retry succeeded.",
 							UncoveredScope: []string{"Runtime not run"},
 							Model:          "review-model",
 							AdvisoryOnly:   true,
-							Quota:          modapi.SecondOpinionQuota{Used: 1, Limit: 10},
+							Quota:          assistantwire.SecondOpinionQuota{Used: 1, Limit: 10},
 						}, nil
 					},
 				}
@@ -840,20 +827,20 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 
 		started := make(chan struct{}, 2)
 		release := make(chan struct{})
-		port := &fakeSecondOpinionPort{
+		port := &fakeCardReview{
 			available: true,
-			reviewFn: func(_ context.Context, _ modapi.SecondOpinionCaller, req modapi.SecondOpinionRequest) (modapi.SecondOpinionResponse, error) {
+			reviewFn: func(_ context.Context, _ assistantwire.SecondOpinionCaller, req assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
 				started <- struct{}{}
 				<-release
-				return modapi.SecondOpinionResponse{
+				return assistantwire.SecondOpinionResponse{
 					Kind:           req.Kind,
 					TodoID:         req.TodoID,
-					Outcome:        modapi.SecondOpinionNoBlockingFound,
+					Outcome:        assistantwire.SecondOpinionNoBlockingFound,
 					Summary:        "Slow review completed.",
 					UncoveredScope: []string{"Runtime not run"},
 					Model:          "review-model",
 					AdvisoryOnly:   true,
-					Quota:          modapi.SecondOpinionQuota{Used: 1, Limit: 10},
+					Quota:          assistantwire.SecondOpinionQuota{Used: 1, Limit: 10},
 				}, nil
 			},
 		}
@@ -923,7 +910,7 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 		cancel()
 		s.ctx = cancelled
 
-		port := &fakeSecondOpinionPort{available: true}
+		port := &fakeCardReview{available: true}
 		s.setSecondOpinion(port)
 		act := makeSecondOpinionCardAction(
 			map[string]any{"a": "second_opinion", "kind": "decision", "todo_id": "todo_shutdown"},
@@ -975,18 +962,18 @@ func TestSecondOpinionCardActionCallback(t *testing.T) {
 		s := newTestService(t, hub)
 		s.lang = "en"
 		s.setLarkTiming("second_opinion_deliver_timeout", 30*time.Millisecond)
-		port := &fakeSecondOpinionPort{
+		port := &fakeCardReview{
 			available: true,
-			reviewFn: func(_ context.Context, _ modapi.SecondOpinionCaller, req modapi.SecondOpinionRequest) (modapi.SecondOpinionResponse, error) {
-				return modapi.SecondOpinionResponse{
+			reviewFn: func(_ context.Context, _ assistantwire.SecondOpinionCaller, req assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
+				return assistantwire.SecondOpinionResponse{
 					Kind:           req.Kind,
 					TodoID:         req.TodoID,
-					Outcome:        modapi.SecondOpinionNoBlockingFound,
+					Outcome:        assistantwire.SecondOpinionNoBlockingFound,
 					Summary:        "Reviewed cleanly.",
 					UncoveredScope: []string{"Runtime not run"},
 					Model:          "review-model",
 					AdvisoryOnly:   true,
-					Quota:          modapi.SecondOpinionQuota{Used: 1, Limit: 10},
+					Quota:          assistantwire.SecondOpinionQuota{Used: 1, Limit: 10},
 				}, nil
 			},
 		}

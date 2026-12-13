@@ -16,7 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -215,7 +214,7 @@ type Service struct {
 	overview      assistantwire.OverviewDigest
 	overviewErr   error
 	charts        bool
-	secondOpinion modapi.SecondOpinionPort
+	secondOpinion assistantwire.CardReview
 }
 
 func newTestService(t testing.TB, f Hub) *Service {
@@ -796,13 +795,13 @@ func (s *Service) OverviewDigest(context.Context, string, int) (assistantwire.Ov
 
 func (s *Service) FeishuCardChartsEnabled(context.Context) bool { return s.charts }
 
-func (s *Service) SecondOpinion() modapi.SecondOpinionPort {
+func (s *Service) SecondOpinion() assistantwire.CardReview {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
 	return s.secondOpinion
 }
 
-func (s *Service) setSecondOpinion(p modapi.SecondOpinionPort) {
+func (s *Service) setSecondOpinion(p assistantwire.CardReview) {
 	s.tmu.Lock()
 	s.secondOpinion = p
 	s.tmu.Unlock()

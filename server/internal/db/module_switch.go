@@ -20,6 +20,14 @@ type ModuleSwitch struct {
 }
 
 func BootstrapOptInBuiltin(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) error {
+	return bootstrapModule(ctx, store, row, checkEnable, false)
+}
+
+func BootstrapDefaultOnBuiltin(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) error {
+	return bootstrapModule(ctx, store, row, checkEnable, true)
+}
+
+func bootstrapModule(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error, defaultOn bool) error {
 	database, ok := store.(*DB)
 	if !ok {
 		return extension.ErrIdentity
@@ -28,9 +36,9 @@ func BootstrapOptInBuiltin(ctx context.Context, store extension.Store, row exten
 		var saved ModuleSwitch
 		err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key=$1 FOR UPDATE`, ModulesSettingKey).Scan(&saved)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+			return defaultOn, nil
 		}
-		return slices.Contains(saved.Enabled, row.ID) && !slices.Contains(saved.Disabled, row.ID), err
+		return (defaultOn || slices.Contains(saved.Enabled, row.ID)) && !slices.Contains(saved.Disabled, row.ID), err
 	}
 	build := func(tx pgx.Tx) (bool, json.RawMessage, error) {
 		on, err := choice(tx)
@@ -49,9 +57,21 @@ func BootstrapOptInBuiltin(ctx context.Context, store extension.Store, row exten
 		return err
 	}
 	retire := func(ctx context.Context, tx pgx.Tx) error {
+		if defaultOn {
+			_, err := tx.Exec(ctx, `INSERT INTO settings(key,value) VALUES ($1,jsonb_build_object('disabled',jsonb_build_array($2::text)))
+				ON CONFLICT (key) DO UPDATE SET value=(coalesce(nullif(settings.value,'null'),'{}') - 'enabled' - 'disabled') ||
+				jsonb_build_object('disabled',(coalesce(nullif(settings.value->'disabled','null'),'[]')-$2) || jsonb_build_array($2::text),
+				'enabled',coalesce(nullif(settings.value->'enabled','null'),'[]')-$2),updated_at=now()
+				WHERE NOT coalesce(settings.value->'disabled' ? $2,false) OR coalesce(settings.value->'enabled' ? $2,false)`, ModulesSettingKey, row.ID)
+			return err
+		}
 		_, err := tx.Exec(ctx, `UPDATE settings SET value=jsonb_set(value,'{enabled}',(value->'enabled')-$2::text), updated_at=now()
 			WHERE key=$1 AND value->'enabled' ? $2`, ModulesSettingKey, row.ID)
 		return err
 	}
-	return database.bootstrapBuiltin(ctx, row, "migrations.opt_in_builtin."+row.ID, build, retire, adopt)
+	marker := "migrations.opt_in_builtin."
+	if defaultOn {
+		marker = "migrations.default_on_builtin."
+	}
+	return database.bootstrapBuiltin(ctx, row, marker+row.ID, build, retire, adopt)
 }

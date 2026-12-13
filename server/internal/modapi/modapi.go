@@ -168,8 +168,6 @@ type Host interface {
 	Prompts() PromptPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go): built-in modules only.
 	OwnerUtterances() OwnerUtterancePort
-	// SecondOpinion serves plan and decision second opinions (second_opinion.go).
-	SecondOpinion() SecondOpinionPort
 	// WebPublish serves static web page drafting and confirmation (web_publish.go).
 	WebPublish() WebPublishPort
 	// ReviewShares serves read-only external snapshot review queries (review_shares.go).

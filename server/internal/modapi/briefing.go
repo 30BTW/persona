@@ -26,8 +26,6 @@ type Ports struct {
 	Prompts  PromptPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go).
 	OwnerUtterances OwnerUtterancePort
-	// SecondOpinion is the second-opinion module's port (second_opinion.go).
-	SecondOpinion SecondOpinionPort
 	// WebPublish is the web-publishing module's port (web_publish.go).
 	WebPublish WebPublishPort
 	// ReviewShares serves read-only external snapshot review queries (review_shares.go).

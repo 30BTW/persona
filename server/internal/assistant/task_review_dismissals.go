@@ -11,7 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 const taskReviewDismissalsKey = "assistant.task_review_dismissals"
@@ -265,7 +264,7 @@ func (s *Service) taskReviewDismissalRoutes() {
 				return
 			}
 			if !undo {
-				s.recordSecondOpinionDecisionOutcome(r.Context(), r.PathValue("id"), modapi.SecondOpinionActionRejected, preHash)
+				s.recordSecondOpinionDecisionOutcome(r.Context(), r.PathValue("id"), assistantwire.SecondOpinionActionRejected, preHash)
 			}
 			s.askChanged(r.Context())
 			apierr.WriteJSON(w, state)

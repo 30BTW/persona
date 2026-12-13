@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionreview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,18 +21,20 @@ import (
 // the rest of the package calls, so that supervise_autoreview.go and supervise_signals.go (#19908's) and
 // fleet_events.go, fleet_ix.go and tools.go, which open PRs edit, stay as they are, as does service.go's turn end.
 
-// sessionReviewRef is the Service field that holds the component (Service.sessionReviews), made on first use.
-type sessionReviewRef = atomic.Pointer[sessionreview.Component]
+type sessionReviewRef struct {
+	component atomic.Pointer[sessionreview.Component]
+	scoped    *secondopinionadapt.Client
+}
 
 // sessionReviewComp is the Service's independent session review (internal/assistant/sessionreview). A Service gets it
 // at its first use, a Service a test builds as a literal too, with the empty book the Service's own field had before
 // the move.
 func (s *Service) sessionReviewComp() *sessionreview.Component {
-	if c := s.sessionReviews.Load(); c != nil {
+	if c := s.sessionReviews.component.Load(); c != nil {
 		return c
 	}
-	s.sessionReviews.CompareAndSwap(nil, sessionreview.New(sessionReviewHost{s, s, s}))
-	return s.sessionReviews.Load()
+	s.sessionReviews.component.CompareAndSwap(nil, sessionreview.New(sessionReviewHost{s, s, s}))
+	return s.sessionReviews.component.Load()
 }
 
 // sessionReview is one review as the book keeps it (supervise_autoreview.go reads the running reviewers).

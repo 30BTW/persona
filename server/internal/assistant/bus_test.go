@@ -47,6 +47,9 @@ func TestRoutesAreTheWireOnes(t *testing.T) {
 				path != "/api/v1/assistant/health/tell" && path != "/api/v1/assistant/health/workouts"
 		})
 	}
+	if _, bundled := builtinext.LookupProgram("second-opinion"); !bundled {
+		want = slices.DeleteFunc(want, func(route string) bool { return strings.Contains(route, assistantwire.SecondOpinionPath+"/") })
+	}
 	if _, bundled := builtinext.LookupProgram("weekly-review"); !bundled {
 		want = slices.DeleteFunc(want, func(r string) bool {
 			return strings.Contains(r, " /api/v1/weekly-review") && r != assistantwire.WeeklyReviewsRoute && r != assistantwire.WeeklyReviewRoute
@@ -150,7 +153,11 @@ func TestBusSnapshotWaitsForTheConnection(t *testing.T) {
 	onHello := b.client.OnHello
 	b.client.OnHello = func(res json.RawMessage) error {
 		err := onHello(res)
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-snapshots:
+			t.Error("snapshot reached the hub before the handshake completed")
+		case <-time.After(100 * time.Millisecond):
+		}
 		return err
 	}
 	st := &memStore{}

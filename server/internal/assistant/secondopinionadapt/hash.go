@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type canonicalPlanTask struct {
@@ -84,7 +84,7 @@ func PlanContentHash(plan assistantwire.SecondOpinionPlanInput) string {
 		}
 	}
 	return sha256Prefixed(marshalCanonicalJSON(canonicalPlanHashPayload{
-		Kind:   string(modapi.SecondOpinionKindPlan),
+		Kind:   string(assistantwire.SecondOpinionKindPlan),
 		PlanID: string(plan.PlanID),
 		Tasks:  tasks,
 	}))
@@ -104,7 +104,7 @@ func DecisionContentHash(dec assistantwire.SecondOpinionDecisionInput) string {
 		}
 	}
 	return sha256Prefixed(marshalCanonicalJSON(canonicalDecisionHashPayload{
-		Kind:          string(modapi.SecondOpinionKindDecision),
+		Kind:          string(assistantwire.SecondOpinionKindDecision),
 		TodoID:        string(dec.TodoID),
 		AskedAt:       askedAt,
 		Title:         strings.TrimSpace(dec.Title),
@@ -118,7 +118,7 @@ func DecisionContentHash(dec assistantwire.SecondOpinionDecisionInput) string {
 	}))
 }
 
-func mergeDraftTasks(plan assistantwire.SecondOpinionPlanInput, drafts []modapi.SecondOpinionDraftTask) (assistantwire.SecondOpinionPlanInput, error) {
+func mergeDraftTasks(plan assistantwire.SecondOpinionPlanInput, drafts []assistantwire.SecondOpinionDraftTask) (assistantwire.SecondOpinionPlanInput, error) {
 	if len(drafts) == 0 {
 		return plan, nil
 	}
@@ -191,6 +191,23 @@ func assemblePlanDocument(plan assistantwire.SecondOpinionPlanInput, focus strin
 	}
 	if f := strings.TrimSpace(focus); f != "" {
 		fmt.Fprintf(&b, "\n## Requested Focus\n%s\n", f)
+	}
+	return b.String()
+}
+
+func buildUserPayload(assembled string, files []proto.WorktreeTrackedFile) string {
+	if len(files) == 0 {
+		return assembled
+	}
+	var b strings.Builder
+	b.WriteString(assembled)
+	b.WriteString("\n\n# Attached Git-Tracked Worktree Files (Read-Only Evidence)\n")
+	for _, f := range files {
+		trunc := ""
+		if f.Truncated {
+			trunc = " [TRUNCATED]"
+		}
+		fmt.Fprintf(&b, "\n## File: %s (sha256:%s, %d bytes%s)\n```\n%s\n```\n", f.Path, f.SHA256, f.BytesRead, trunc, f.Content)
 	}
 	return b.String()
 }

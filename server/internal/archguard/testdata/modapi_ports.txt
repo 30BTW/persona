@@ -10,7 +10,6 @@ PersonalTodoPort 13 ClearSomeday Create Delegate Delete Edit Get Handoff Handoff
 PromptPort 9 BoardRowMarkdown BoardRowPlain BriefDayRunes OpenStageBar RenderBriefFacts RenderNorthStarFacts StripContext ToolPrompt Translate
 ReviewSharesPort 2 GetComments ListShares
 SchedulePort 4 ClaimFallbackReceipt MorningFactsDue ResolveFallbackTarget RetryNotStarted
-SecondOpinionPort 5 Available Policy Review Status UpdatePolicy
 TaskPort 19 AskCopy BoardRows BotLang Captures Confirmations Directions FeishuCardChartsEnabled FeishuPushesOn FleetReady Leaders Location NorthStar OverviewDigest SetupFor SetupTold TaskBriefDigest TodayFailures TodayFinished WebBase
 TodoPort 12 DeferredSupervision InventoryLoaded OpenProgressTodos Personal StalePRFollowups SupervisionBriefed TodoTitle WorkspaceBoard WorkspaceConfig WorkspaceGovernance WorkspaceHistory WorkspaceOrchestration
 TopicProgressPort 1 TopicProgress

@@ -4,5 +4,14 @@
   "default_summary_blocking_other": "ブロッキング懸念が見つかりました（計 {count} 件）。続行前に確認してください。",
   "default_summary_clear": "ブロッキング懸念は見つかりませんでした。未検証の範囲と前提もあわせて確認してください。",
   "outcome_blocking": "ブロッキング懸念あり",
-  "outcome_clear": "ブロッキング懸念なし"
+  "outcome_clear": "ブロッキング懸念なし",
+  "advisory": "参考情報のみ",
+  "findings": "指摘事項",
+  "evidence": "根拠",
+  "reconsider": "判断を変更する条件",
+  "scope": "未確認の範囲と前提",
+  "files": "確認したファイル",
+  "none": "なし",
+  "truncated": "一部省略",
+  "bytes": "バイト"
 }

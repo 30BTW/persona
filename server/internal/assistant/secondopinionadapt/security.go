@@ -1,11 +1,14 @@
 package secondopinionadapt
 
 import (
+	"context"
 	"net"
 	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func normalizeFilePath(p string) string {
@@ -158,4 +161,20 @@ func repoAllowed(allowlist []string, origin, root string) bool {
 		}
 	}
 	return false
+}
+
+func (p *Client) trackedFiles(ctx context.Context, scope *ReviewScope, paths, allowed []string) ([]proto.WorktreeTrackedFile, error) {
+	wt, ok := p.host.SessionWorktree(ctx, scope.machine, scope.session)
+	if !ok || wt.MachineID == "" || strings.TrimSpace(wt.Cwd) == "" {
+		return nil, reviewDenied
+	}
+	identity, err := p.host.GitIdentity(ctx, wt.MachineID, wt.Cwd)
+	if err != nil || !identity.IsRepo || strings.TrimSpace(identity.Root) == "" || !repoAllowed(allowed, identity.Origin, identity.Root) || !scope.current() {
+		return nil, reviewDenied
+	}
+	result, err := p.host.ReadTrackedFiles(ctx, wt.MachineID, proto.WorktreeReadTrackedParams{Cwd: wt.Cwd, Paths: paths, MaxFileBytes: reviewFileBytes, MaxTotalBytes: reviewFilesBytes})
+	if err != nil || identity.Root != result.Root || identity.Origin != result.Origin || !scope.current() {
+		return nil, reviewDenied
+	}
+	return result.Files, nil
 }

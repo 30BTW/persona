@@ -64,10 +64,16 @@ func startBuiltinSettings(test *testing.T, initial db.ModuleSwitch, aliases []st
 	market := extension.Official
 	extension.Official = extension.OfficialMarket{}
 	test.Cleanup(func() { extension.Official = market })
+	bootstraps := settings.BuiltinBootstraps(reviews.WeeklyBootstrap(true, time.UTC))
+	for id := range bootstraps {
+		if !slices.Contains(aliases, id) {
+			delete(bootstraps, id)
+		}
+	}
 	host := extmgr.New(extmgr.Options{
 		Dir: dir, Store: store, Config: &extmgr.Config{Listen: ":18660", Token: rand.Text(), PublicURL: "http://hub.example:18660"},
 		Modules:              moduleswitch.Off(assistant.ReadModuleSwitch(ctx, store, test.Logf)...),
-		BuiltinBootstraps:    settings.BuiltinBootstraps(reviews.WeeklyBootstrap(true, time.UTC)),
+		BuiltinBootstraps:    bootstraps,
 		BuiltinModuleAliases: aliases,
 	})
 	service.SetExtensions(host)

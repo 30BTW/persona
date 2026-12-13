@@ -12,12 +12,50 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type scopedReviewer interface {
 	RunScopedReview(context.Context, wireids.MachineID, wireids.SessionID, bool, wire.ReviewSource, wire.ReviewRunParams, func() bool) (wire.ReviewRunResult, error)
+}
+
+func (slot Installation) SamePackage(other Installation) bool {
+	if slot.host != other.host || slot.provider == nil || other.provider == nil {
+		return false
+	}
+	previous, next := slot.provider.Record, other.provider.Record
+	return previous.ID == next.ID && previous.InstalledAt.Equal(next.InstalledAt) && previous.Source == next.Source &&
+		previous.Version == next.Version && previous.PackageDigest == next.PackageDigest && previous.MarketKey == next.MarketKey
+}
+
+func (slot Installation) reviewTool(name string) (offeredTool, bool) {
+	if !reviewGranted(slot.provider) || !slot.host.aliasLoaded(slot.provider.Record) || slot.host.extensions.reg.SettingsMoved(slot.provider.Record.ID, slot.epoch) {
+		return offeredTool{}, false
+	}
+	for _, item := range slot.provider.Manifest.MCPTools() {
+		if string(item.ID) == name && item.Access == wire.MCPToolAccessRead {
+			return offeredTool{ext: slot.provider, item: item, agents: item.Agents}, true
+		}
+	}
+	return offeredTool{}, false
+}
+
+func (slot Installation) ReviewTool(ctx context.Context, name string) (proto.Tool, bool) {
+	tool, ok := slot.reviewTool(name)
+	if !ok || ctx.Err() != nil {
+		return proto.Tool{}, false
+	}
+	return slot.host.toolDef(ctx, tool), true
+}
+
+func (slot Installation) CallReviewTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
+	tool, ok := slot.reviewTool(name)
+	if ok && (assistant || tool.agents) && slot.host.extensionCallAllowed(ctx, assistant) {
+		return slot.host.callMCPTool(ctx, asker{machine, session}, tool, args, assistant)
+	}
+	return proto.TextResult("review unavailable", true)
 }
 
 type reviewInvocation struct {
@@ -90,9 +128,9 @@ func (ps *extensions) runReview(ctx context.Context, run *extension.Extension, r
 	if !current() || ps.h.opts.ScopedReview == nil {
 		return nil, denied
 	}
-	call, cancel := context.WithCancel(ctx)
+	call, cancel := context.WithCancel(invocation.ctx)
 	defer cancel()
-	stop := context.AfterFunc(invocation.ctx, cancel)
+	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	result, err := ps.h.opts.ScopedReview.RunScopedReview(call, wireids.MachineID(invocation.by.machine), wireids.SessionID(invocation.by.session), invocation.owner, invocation.source, request, current)
 	if !current() {

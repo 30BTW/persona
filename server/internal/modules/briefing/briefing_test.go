@@ -186,7 +186,6 @@ func (h *fakeHost) DayRecap() modapi.DayRecapPort                              {
 func (h *fakeHost) WebPublish() modapi.WebPublishPort                          { return nil }
 func (h *fakeHost) ReviewShares() modapi.ReviewSharesPort                      { return nil }
 func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort                 { return nil }
-func (h *fakeHost) SecondOpinion() modapi.SecondOpinionPort                    { return nil }
 func (h *fakeHost) Prompts() modapi.PromptPort                                 { return h.prompts }
 
 type fakeTasks struct {

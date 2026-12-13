@@ -19,13 +19,12 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-func reviewFixture(t *testing.T, handler http.HandlerFunc) (*fakeHost, *secondopinionadapt.Port) {
+func reviewFixture(t *testing.T, handler http.HandlerFunc) (*fakeHost, *secondopinionadapt.Client) {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
@@ -35,7 +34,7 @@ func reviewFixture(t *testing.T, handler http.HandlerFunc) (*fakeHost, *secondop
 	host.worktrees["local:agent"] = assistantwire.SecondOpinionSessionWorktree{MachineID: "local", Cwd: "/checkout"}
 	host.identities["/checkout"] = proto.RepositoryIdentity{IsRepo: true, Origin: "example.com/team/project", Root: "/checkout"}
 	host.trackedRes = proto.WorktreeReadTrackedResult{Origin: "example.com/team/project", Root: "/checkout", Files: []proto.WorktreeTrackedFile{reviewFile("file.txt", "tracked evidence")}}
-	return host, secondopinionadapt.NewPort(host)
+	return host, secondopinionadapt.NewClient(host)
 }
 
 func reviewFile(path, text string) proto.WorktreeTrackedFile {
@@ -78,7 +77,7 @@ func TestScopedReviewSnapshotAndSharedQuota(t *testing.T) {
 		fmt.Fprint(response, `{"model":"review-model","stop_reason":"end_turn","content":[{"type":"text","text":"Review result"}]}`)
 	})
 	host.loc = time.FixedZone("owner", 9*3600)
-	_, err := port.UpdatePolicy(t.Context(), modapi.SecondOpinionPolicy{DailyLimit: 1, ProviderRepoAllowlist: map[string][]string{host.binding.Provider: {host.trackedRes.Origin}}})
+	_, err := port.SavePolicy(t.Context(), assistantwire.SecondOpinionPolicy{DailyLimit: 1, ProviderRepoAllowlist: map[string][]string{host.binding.Provider: {host.trackedRes.Origin}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +95,7 @@ func TestScopedReviewSnapshotAndSharedQuota(t *testing.T) {
 	if len(host.events) != 1 || strings.Contains(string(events), "Review result") || strings.Contains(string(events)+string(raw), "tracked evidence") {
 		t.Fatalf("unexpected writeback: %s, %s", events, raw)
 	}
-	_, err = port.Review(t.Context(), modapi.SecondOpinionCaller{FromHTTP: true}, modapi.SecondOpinionRequest{Kind: modapi.SecondOpinionKindPlan, PlanID: "plan"})
-	if !secondopinionadapt.ErrSecondOpinion(err, modapi.SecondOpinionErrQuotaExceeded) {
-		t.Fatalf("legacy quota was not shared: %v", err)
-	}
-	restarted := secondopinionadapt.NewPort(host)
+	restarted := secondopinionadapt.NewClient(host)
 	_, err = restarted.RunScopedReview(t.Context(), "local", "agent", false, source, reviewRequest(), activeReview)
 	requireReviewError(t, err, "review_quota_exceeded")
 	if host.readCalls != 1 {
@@ -131,7 +126,7 @@ func TestScopedReviewRejectsUntrustedInputs(t *testing.T) {
 		requireReviewError(t, err, "permission_denied")
 	}
 	for _, grants := range []map[string][]string{nil, {"other": {host.trackedRes.Origin}}, {host.binding.Provider: {"example.com/team/other"}}} {
-		if _, err := port.UpdatePolicy(ctx, modapi.SecondOpinionPolicy{DailyLimit: 1, ProviderRepoAllowlist: grants}); err != nil {
+		if _, err := port.SavePolicy(ctx, assistantwire.SecondOpinionPolicy{DailyLimit: 1, ProviderRepoAllowlist: grants}); err != nil {
 			t.Fatal(err)
 		}
 		_, err := port.RunScopedReview(ctx, "local", "agent", false, decision, reviewRequest(), activeReview)
@@ -140,7 +135,7 @@ func TestScopedReviewRejectsUntrustedInputs(t *testing.T) {
 	if host.readCalls != 0 {
 		t.Fatal("read files without provider-specific consent")
 	}
-	_, err := port.UpdatePolicy(ctx, modapi.SecondOpinionPolicy{DailyLimit: 1, ProviderRepoAllowlist: map[string][]string{host.binding.Provider: {host.trackedRes.Origin, "example.com/team/other"}}})
+	_, err := port.SavePolicy(ctx, assistantwire.SecondOpinionPolicy{DailyLimit: 1, ProviderRepoAllowlist: map[string][]string{host.binding.Provider: {host.trackedRes.Origin, "example.com/team/other"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +173,8 @@ func TestScopedReviewRejectsUntrustedInputs(t *testing.T) {
 
 type failedReviewStore struct{ *fakeHost }
 
+func (host failedReviewStore) ReviewSettings() secondopinionadapt.Settings { return host }
+
 func (failedReviewStore) PutSetting(context.Context, string, any) error {
 	return errors.New("private storage error")
 }
@@ -199,7 +196,7 @@ func TestScopedReviewWithholdsUnusableResults(t *testing.T) {
 				}
 				fmt.Fprintf(response, `{"model":"review-model","stop_reason":"end_turn","content":[{"type":"text","text":%q}]}`, text)
 			})
-			if _, err := port.UpdatePolicy(t.Context(), modapi.SecondOpinionPolicy{DailyLimit: 1}); err != nil {
+			if _, err := port.SavePolicy(t.Context(), assistantwire.SecondOpinionPolicy{DailyLimit: 1}); err != nil {
 				t.Fatal(err)
 			}
 			source := wire.ReviewSource{PlanID: "plan"}
@@ -220,14 +217,14 @@ func TestScopedReviewQuotaFailsClosed(t *testing.T) {
 		calls.Add(1)
 		fmt.Fprint(response, `{"model":"review-model","stop_reason":"end_turn","content":[{"type":"text","text":"result"}]}`)
 	})
-	run := func(port *secondopinionadapt.Port) error {
+	run := func(port *secondopinionadapt.Client) error {
 		_, err := port.RunScopedReview(t.Context(), "local", "conversation", true, wire.ReviewSource{PlanID: "plan"}, reviewRequest(), activeReview)
 		return err
 	}
-	requireReviewError(t, run(secondopinionadapt.NewPort(failedReviewStore{host})), "review_unavailable")
+	requireReviewError(t, run(secondopinionadapt.NewClient(failedReviewStore{host})), "review_unavailable")
 	host.settings[secondopinionadapt.PolicySettingKey] = []byte(`{"daily_limit":0}`)
 	requireReviewError(t, run(port), "review_unavailable")
-	if _, err := port.UpdatePolicy(t.Context(), modapi.SecondOpinionPolicy{DailyLimit: 1}); err != nil {
+	if _, err := port.SavePolicy(t.Context(), assistantwire.SecondOpinionPolicy{DailyLimit: 1}); err != nil {
 		t.Fatal(err)
 	}
 	host.settings["second_opinion.quota.v1"] = []byte(`null`)

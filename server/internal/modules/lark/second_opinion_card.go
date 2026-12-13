@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -56,7 +55,7 @@ func secondOpinionDecisionButton(l i18n.Lang, todoID string) botcard.Button {
 		botcard.Default,
 		map[string]any{
 			"a":       "second_opinion",
-			"kind":    string(modapi.SecondOpinionKindDecision),
+			"kind":    string(assistantwire.SecondOpinionKindDecision),
 			"todo_id": todoID,
 		},
 	)
@@ -246,14 +245,14 @@ func (s core) releaseSecondOpinion(key string) {
 // card (or a classified, path-free error note) under the pressed card.
 func (s core) secondOpinionAction(ctx context.Context, a *botcard.CardAction) *botcard.CardResponse {
 	l := s.botLang(ctx)
-	kind := modapi.SecondOpinionKind(strings.TrimSpace(a.Str("kind")))
+	kind := assistantwire.SecondOpinionKind(strings.TrimSpace(a.Str("kind")))
 	var targetID string
-	req := modapi.SecondOpinionRequest{Kind: kind, Lang: string(l)}
+	req := assistantwire.SecondOpinionRequest{Kind: kind, Lang: string(l)}
 	switch kind {
-	case modapi.SecondOpinionKindDecision:
+	case assistantwire.SecondOpinionKindDecision:
 		targetID = strings.TrimSpace(a.Str("todo_id"))
 		req.TodoID = wireids.TodoID(targetID)
-	case modapi.SecondOpinionKindPlan:
+	case assistantwire.SecondOpinionKindPlan:
 		targetID = strings.TrimSpace(a.Str("plan_id"))
 		req.PlanID = assistantwire.PlanID(targetID)
 	default:
@@ -301,7 +300,7 @@ func (s core) secondOpinionAction(ctx context.Context, a *botcard.CardAction) *b
 			return
 		}
 		workerCtx, cancel := context.WithTimeout(base, secondOpinionWorkerTimeout)
-		res, err := port.Review(workerCtx, modapi.SecondOpinionCaller{FromHTTP: true}, req)
+		res, err := port.Review(workerCtx, assistantwire.SecondOpinionCaller{FromHTTP: true}, req)
 		cancel()
 		if err != nil {
 			s.logf("bots: second opinion (%s %s): %v", kind, targetID, err)
@@ -336,12 +335,12 @@ func (s core) secondOpinionAction(ctx context.Context, a *botcard.CardAction) *b
 	return toast("info", i18n.T(l, "assistant-feishu_cards.second_opinion_loading"))
 }
 
-func (s core) secondOpinionOpenButton(ctx context.Context, l i18n.Lang, kind modapi.SecondOpinionKind, targetID string) botcard.Button {
+func (s core) secondOpinionOpenButton(ctx context.Context, l i18n.Lang, kind assistantwire.SecondOpinionKind, targetID string) botcard.Button {
 	web := strings.TrimRight(s.h.WebBase(ctx), "/")
 	if web == "" {
 		return nil
 	}
-	if kind == modapi.SecondOpinionKindDecision && targetID != "" {
+	if kind == assistantwire.SecondOpinionKindDecision && targetID != "" {
 		if u, ok := botcard.NormalizeVisualURL(s.h.TodoLink(web, targetID)); ok {
 			return botcard.PageBtn(i18n.T(l, "assistant-feishu_cards.link_todo"), u)
 		}
@@ -352,12 +351,12 @@ func (s core) secondOpinionOpenButton(ctx context.Context, l i18n.Lang, kind mod
 // secondOpinionErrorMessage maps typed SecondOpinionError codes to safe localized copy without leaking
 // internal error strings, stack traces, or filesystem paths.
 func secondOpinionErrorMessage(l i18n.Lang, err error) string {
-	var soErr *modapi.SecondOpinionError
+	var soErr *assistantwire.SecondOpinionError
 	if errors.As(err, &soErr) && soErr != nil {
 		switch soErr.Code {
-		case modapi.SecondOpinionErrNotConfigured:
+		case assistantwire.SecondOpinionErrNotConfigured:
 			return i18n.T(l, "assistant-feishu_cards.second_opinion_not_configured")
-		case modapi.SecondOpinionErrQuotaExceeded:
+		case assistantwire.SecondOpinionErrQuotaExceeded:
 			if soErr.Quota != nil && soErr.Quota.Limit > 0 {
 				return i18n.T(l, "assistant-feishu_cards.second_opinion_quota_exceeded", i18n.Args{
 					"used":  soErr.Quota.Used,
@@ -365,9 +364,9 @@ func secondOpinionErrorMessage(l i18n.Lang, err error) string {
 				})
 			}
 			return i18n.T(l, "assistant-feishu_cards.second_opinion_quota_exceeded_short")
-		case modapi.SecondOpinionErrTargetNotFound:
+		case assistantwire.SecondOpinionErrTargetNotFound:
 			return i18n.T(l, "assistant-feishu_cards.second_opinion_target_not_found")
-		case modapi.SecondOpinionErrReviewerUnavailable:
+		case assistantwire.SecondOpinionErrReviewerUnavailable:
 			return i18n.T(l, "assistant-feishu_cards.second_opinion_reviewer_unavailable")
 		}
 	}
@@ -379,15 +378,15 @@ func secondOpinionErrorMessage(l i18n.Lang, err error) string {
 
 // secondOpinionResultCard renders a strictly flat Card 2.0 advisory review card (zero Form, Table, or
 // Collapsible nesting; never Green header/tag; mandatory uncovered_scope and advisory-only footer; <= 24 KB).
-func secondOpinionResultCard(l i18n.Lang, res modapi.SecondOpinionResponse, open botcard.Button) (*botcard.Card, string) {
+func secondOpinionResultCard(l i18n.Lang, res assistantwire.SecondOpinionResponse, open botcard.Button) (*botcard.Card, string) {
 	title := i18n.T(l, "assistant-feishu_cards.second_opinion_title_decision")
-	if res.Kind == modapi.SecondOpinionKindPlan {
+	if res.Kind == assistantwire.SecondOpinionKindPlan {
 		title = i18n.T(l, "assistant-feishu_cards.second_opinion_title_plan")
 	}
 	headerColor, tagColor := botcard.Blue, botcard.Neutral
 	tagLabel := i18n.T(l, "assistant-feishu_cards.second_opinion_tag_none")
 	outcomeLabel := i18n.T(l, "assistant-feishu_cards.second_opinion_outcome_none")
-	if res.Outcome == modapi.SecondOpinionBlockingFound {
+	if res.Outcome == assistantwire.SecondOpinionBlockingFound {
 		headerColor, tagColor = botcard.Orange, botcard.Orange
 		tagLabel = i18n.T(l, "assistant-feishu_cards.second_opinion_tag_blocking")
 		outcomeLabel = i18n.T(l, "assistant-feishu_cards.second_opinion_outcome_blocking")
@@ -414,7 +413,7 @@ func secondOpinionResultCard(l i18n.Lang, res modapi.SecondOpinionResponse, open
 func buildSecondOpinionResultCard(
 	l i18n.Lang,
 	title, headerColor, tagLabel, tagColor, outcomeLabel string,
-	res modapi.SecondOpinionResponse,
+	res assistantwire.SecondOpinionResponse,
 	uncovered []string,
 	footer string,
 	open botcard.Button,
@@ -499,18 +498,18 @@ func collectUncoveredScope(l i18n.Lang, items []string) []string {
 	return out
 }
 
-func secondOpinionSeverityToken(sev modapi.FindingSeverity) string {
+func secondOpinionSeverityToken(sev assistantwire.FindingSeverity) string {
 	switch sev {
-	case modapi.FindingSeverityBlocking:
-		return string(modapi.FindingSeverityBlocking)
-	case modapi.FindingSeverityNote:
-		return string(modapi.FindingSeverityNote)
+	case assistantwire.FindingSeverityBlocking:
+		return string(assistantwire.FindingSeverityBlocking)
+	case assistantwire.FindingSeverityNote:
+		return string(assistantwire.FindingSeverityNote)
 	default:
-		return string(modapi.FindingSeverityConcern)
+		return string(assistantwire.FindingSeverityConcern)
 	}
 }
 
-func secondOpinionFooterNote(l i18n.Lang, res modapi.SecondOpinionResponse) string {
+func secondOpinionFooterNote(l i18n.Lang, res assistantwire.SecondOpinionResponse) string {
 	advisory := i18n.T(l, "assistant-feishu_cards.second_opinion_advisory_note")
 	model := clip(strings.TrimSpace(oneLine(maskEmails(res.Model))), 80)
 	if model == "" {
@@ -530,7 +529,7 @@ func secondOpinionFooterNote(l i18n.Lang, res modapi.SecondOpinionResponse) stri
 	return clip(dotJoin(advisory, model, quota, cached), 240)
 }
 
-func secondOpinionFallbackText(l i18n.Lang, title, outcomeLabel string, res modapi.SecondOpinionResponse, uncovered []string, footer string) string {
+func secondOpinionFallbackText(l i18n.Lang, title, outcomeLabel string, res assistantwire.SecondOpinionResponse, uncovered []string, footer string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s · %s", title, outcomeLabel)
 	if summary := strings.TrimSpace(oneLine(maskEmails(res.Summary))); summary != "" {

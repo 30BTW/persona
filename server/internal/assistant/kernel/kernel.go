@@ -425,14 +425,6 @@ func (k *Kernel) MCPTool(name string) (modapi.MCPTool, bool) {
 // SameMCPTools compares the admitted tool registrations. Dynamic availability is evaluated for each caller.
 func (k *Kernel) SameMCPTools(other *Kernel) bool { return maps.Equal(k.tools, other.tools) }
 
-// SecondOpinion returns the wired SecondOpinionPort when available.
-func (k *Kernel) SecondOpinion() modapi.SecondOpinionPort {
-	if k == nil {
-		return nil
-	}
-	return k.ports.SecondOpinion
-}
-
 // WebPublish returns the manager's stable port even when its tool contributions are switched off.
 func (k *Kernel) WebPublish() modapi.WebPublishPort {
 	if k == nil {
@@ -487,7 +479,6 @@ func (h *host) Delivery() modapi.DeliveryPort              { return h.ports.Deli
 func (h *host) DayRecap() modapi.DayRecapPort              { return h.ports.DayRecap }
 func (h *host) Prompts() modapi.PromptPort                 { return h.ports.Prompts }
 func (h *host) OwnerUtterances() modapi.OwnerUtterancePort { return h.ports.OwnerUtterances }
-func (h *host) SecondOpinion() modapi.SecondOpinionPort    { return h.ports.SecondOpinion }
 func (h *host) WebPublish() modapi.WebPublishPort          { return h.ports.WebPublish }
 func (h *host) ReviewShares() modapi.ReviewSharesPort      { return h.ports.ReviewShares }
 
