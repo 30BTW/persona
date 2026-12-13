@@ -223,6 +223,68 @@ func TestCheckMigrationSourcesGapRules(t *testing.T) {
 			t.Fatalf("shipped migrations must not be gap-checked: %+v", violations)
 		}
 	})
+
+	t.Run("drop and add CHECK IN on existing table", func(t *testing.T) {
+		const checkSetup = `CREATE TABLE items (
+			id text PRIMARY KEY,
+			status text NOT NULL CHECK (status IN ('open', 'closed')),
+			note text CHECK (length(note) > 0)
+		);`
+		checkCases := []struct {
+			name string
+			mig  string
+			want []string
+		}{
+			{
+				name: "strict widening allowed",
+				mig: `ALTER TABLE items
+					DROP CONSTRAINT IF EXISTS items_status_check,
+					ADD CONSTRAINT items_status_check CHECK (status IN ('open', 'closed', 'archived')) NOT VALID;`,
+				want: nil,
+			},
+			{
+				name: "narrowing still blocked with narrow_check_constraint",
+				mig: `ALTER TABLE items
+					DROP CONSTRAINT IF EXISTS items_status_check,
+					ADD CONSTRAINT items_status_check CHECK (status IN ('open')) NOT VALID;`,
+				want: []string{"narrow_check_constraint"},
+			},
+			{
+				name: "new CHECK IN without drop blocked with add_check_constraint",
+				mig:  `ALTER TABLE items ADD CONSTRAINT items_note_in_check CHECK (note IN ('a', 'b'));`,
+				want: []string{"add_check_constraint"},
+			},
+			{
+				name: "drop non-IN CHECK then add CHECK IN still blocked",
+				mig: `ALTER TABLE items
+					DROP CONSTRAINT IF EXISTS items_note_check,
+					ADD CONSTRAINT items_note_check CHECK (note IN ('a', 'b'));`,
+				want: []string{"add_check_constraint"},
+			},
+			{
+				name: "reusing dropped CHECK IN name on different column still blocked",
+				mig: `ALTER TABLE items
+					DROP CONSTRAINT IF EXISTS items_status_check,
+					ADD CONSTRAINT items_status_check CHECK (note IN ('open', 'closed', 'archived'));`,
+				want: []string{"add_check_constraint"},
+			},
+		}
+		for _, tc := range checkCases {
+			t.Run(tc.name, func(t *testing.T) {
+				violations := checkMigrationSourcesAgainst("manager", []MigrationSource{
+					{Name: oldName, SQL: checkSetup},
+					{Name: newName, SQL: tc.mig},
+				}, shippedOld)
+				var got []string
+				for _, v := range violations {
+					got = append(got, v.Rule)
+				}
+				if !slices.Equal(got, tc.want) {
+					t.Fatalf("rules = %v, want %v (violations=%+v)", got, tc.want, violations)
+				}
+			})
+		}
+	})
 }
 
 // TestGapRulesFollowShippedNotVersion: a migration the base does not have is gap-checked whatever its version, so an

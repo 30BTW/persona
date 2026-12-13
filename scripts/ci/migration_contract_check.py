@@ -592,8 +592,7 @@ class _ContractChecker:
                 # ADD [CONSTRAINT name] CHECK (...)
                 m = re.match(r"^add\s+(?:constraint\s+" + IDENT_RE + r"\s+)?check\s*\(", action, re.IGNORECASE)
                 if m:
-                    if old_table(tname):
-                        add("add_check_constraint", "ALTER TABLE {0} ADD CHECK can reject N-1 writes".format(tname))
+                    replaced_check_in = False
                     op = m.end() - 1
                     cl = matching_paren(action, op)
                     if cl > op:
@@ -602,8 +601,12 @@ class _ContractChecker:
                             col, new_vals = parsed
                             cname = _ident(m.group(1)) if m.group(1) else table.default_check_name(col)
                             prev_entry = dropped_checks.get((tname, cname))
-                            prev_vals = prev_entry[1] if prev_entry else dropped_checks_by_col.get((tname, col))
+                            if prev_entry and prev_entry[0] == col:
+                                prev_vals = prev_entry[1]
+                            else:
+                                prev_vals = dropped_checks_by_col.get((tname, col))
                             if prev_vals:
+                                replaced_check_in = True
                                 removed = sorted(prev_vals - new_vals)
                                 if removed:
                                     add(
@@ -613,6 +616,8 @@ class _ContractChecker:
                                         ),
                                     )
                             table.check_ins[cname] = (col, new_vals)
+                    if old_table(tname) and not replaced_check_in:
+                        add("add_check_constraint", "ALTER TABLE {0} ADD CHECK can reject N-1 writes".format(tname))
                     continue
                 # ADD CONSTRAINT / PRIMARY KEY / UNIQUE / FOREIGN KEY / EXCLUDE
                 m = re.match(r"^add\s+(?:constraint\s+" + IDENT_RE + r"\s+)?primary\s+key\b", action, re.IGNORECASE)

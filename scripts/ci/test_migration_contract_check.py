@@ -246,6 +246,47 @@ class GapRuleTests(unittest.TestCase):
         self.assertEqual(["add_check_constraint"],
                          self._gap("ALTER TABLE items ADD CONSTRAINT items_a_ok CHECK (length(a) > 0);"))
 
+    def test_widen_dropped_check_in_on_existing_table_allowed(self):
+        setup = "CREATE TABLE items (id text PRIMARY KEY, status text NOT NULL CHECK (status IN ('open', 'closed')));"
+        self.assertEqual([], self._gap("""
+            ALTER TABLE items
+                DROP CONSTRAINT IF EXISTS items_status_check,
+                ADD CONSTRAINT items_status_check CHECK (status IN ('open', 'closed', 'archived')) NOT VALID;
+        """, setup=setup))
+
+    def test_narrow_dropped_check_in_on_existing_table_blocked(self):
+        setup = "CREATE TABLE items (id text PRIMARY KEY, status text NOT NULL CHECK (status IN ('open', 'closed')));"
+        self.assertEqual(["narrow_check_constraint"], self._gap("""
+            ALTER TABLE items
+                DROP CONSTRAINT IF EXISTS items_status_check,
+                ADD CONSTRAINT items_status_check CHECK (status IN ('open')) NOT VALID;
+        """, setup=setup))
+
+    def test_new_check_in_without_drop_on_existing_table_blocked(self):
+        self.assertEqual(["add_check_constraint"],
+                         self._gap("ALTER TABLE items ADD CONSTRAINT items_a_in_check CHECK (a IN ('x', 'y'));"))
+
+    def test_drop_non_in_check_then_add_check_in_on_existing_table_blocked(self):
+        setup = "CREATE TABLE items (id text PRIMARY KEY, note text CHECK (length(note) > 0));"
+        self.assertEqual(["add_check_constraint"], self._gap("""
+            ALTER TABLE items
+                DROP CONSTRAINT IF EXISTS items_note_check,
+                ADD CONSTRAINT items_note_check CHECK (note IN ('a', 'b'));
+        """, setup=setup))
+
+    def test_reuse_dropped_check_in_name_on_other_column_blocked(self):
+        setup = (
+            "CREATE TABLE items ("
+            "id text PRIMARY KEY, "
+            "status text NOT NULL CHECK (status IN ('open', 'closed')), "
+            "note text);"
+        )
+        self.assertEqual(["add_check_constraint"], self._gap("""
+            ALTER TABLE items
+                DROP CONSTRAINT IF EXISTS items_status_check,
+                ADD CONSTRAINT items_status_check CHECK (note IN ('open', 'closed', 'archived'));
+        """, setup=setup))
+
     def test_add_column_with_check_on_existing_table_blocked(self):
         self.assertEqual(["add_check_constraint"],
                          self._gap("ALTER TABLE items ADD COLUMN c text CHECK (c IN ('x', 'y'));"))

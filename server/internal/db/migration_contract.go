@@ -469,9 +469,7 @@ func (c *sqlContractChecker) checkFile(part, name, sqlText string, gap bool) []M
 				continue
 			}
 			if m := reAddCheck.FindStringSubmatchIndex(action); m != nil {
-				if oldTable(tname) {
-					add("add_check_constraint", fmt.Sprintf("ALTER TABLE %s ADD CHECK can reject N-1 writes", tname))
-				}
+				replacedCheckIn := false
 				op := m[1] - 1
 				cl := sqlMatchingParen(action, op)
 				if cl > op {
@@ -481,12 +479,13 @@ func (c *sqlContractChecker) checkFile(part, name, sqlText string, gap bool) []M
 							cname = sqlIdent(action[m[2]:m[3]])
 						}
 						var prevVals map[string]bool
-						if prev, ok := droppedChecks[tableCol{tname, cname}]; ok {
+						if prev, ok := droppedChecks[tableCol{tname, cname}]; ok && prev.col == parsed.col {
 							prevVals = prev.values
 						} else if vals, ok := droppedChecksByCol[tableCol{tname, parsed.col}]; ok {
 							prevVals = vals
 						}
 						if len(prevVals) > 0 {
+							replacedCheckIn = true
 							var removed []string
 							for v := range prevVals {
 								if !parsed.values[v] {
@@ -502,6 +501,9 @@ func (c *sqlContractChecker) checkFile(part, name, sqlText string, gap bool) []M
 						}
 						table.checkIns[cname] = parsed
 					}
+				}
+				if oldTable(tname) && !replacedCheckIn {
+					add("add_check_constraint", fmt.Sprintf("ALTER TABLE %s ADD CHECK can reject N-1 writes", tname))
 				}
 				continue
 			}
