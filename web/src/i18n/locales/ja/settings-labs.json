@@ -179,5 +179,13 @@
   "session_insights_title": "新しいチャットステータス行とセッションインサイト",
   "session_insights_hint": "チャット下部のフッターをカスタマイズ可能な1行ステータスバーに置き換え、拡張されたセッションインサイトを表示します。",
   "session_insights_activation": "開いているチャットおよび新しく開くチャットに即時反映されます。",
-  "session_insights_rollback": "いつでもオフにして従来のフッターとインサイト表示に戻せます。チャットやデータはそのまま保持されます。"
+  "session_insights_rollback": "いつでもオフにして従来のフッターとインサイト表示に戻せます。チャットやデータはそのまま保持されます。",
+  "health_workspace_area": "ヘルス",
+  "health_workspace_title": "ヘルスチャットとダッシュボード",
+  "health_workspace_hint": "今日の進捗を確認しながら、ヘルスチャットを開いておけます。",
+  "health_workspace_activation": "このブラウザーのヘルスにすぐに反映されます。ヘルスを開くと、直近の利用可能なチャットが開き、ダッシュボードをすぐに確認できます。",
+  "health_workspace_rollback": "オフにすると元のヘルスの概要画面に戻ります。チャット、ヘルス記録、下書きは保持されます。",
+  "health_workspace_requires_health": "ヘルスが利用可能な場合は、設定 › 一般でオンにしてください。",
+  "health_workspace_preview_today": "今日",
+  "health_workspace_preview_chat": "ヘルスチャット"
 }

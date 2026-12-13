@@ -99,11 +99,13 @@ export function HealthDispatchDialog({
   open,
   track,
   mid,
+  onTrackChange,
   onClose,
 }: {
   open: boolean;
   track: Track;
   mid?: string;
+  onTrackChange?: (track: Track) => void;
   onClose: () => void;
 }) {
   const providerFieldId = useId();
@@ -274,6 +276,7 @@ export function HealthDispatchDialog({
       const fresh = freshList.find((x) => x.slug === HEALTH_TRACK);
       if (fresh) {
         noteTrack(fresh);
+        onTrackChange?.(fresh);
         baseRevision.current = fresh.revision;
         const freshDispatch = fresh.config?.dispatch ?? null;
         setSavedDispatch(freshDispatch);
@@ -303,6 +306,7 @@ export function HealthDispatchDialog({
       });
       if (!mounted.current || seq !== submitSeq.current) return;
       noteTrack(updated);
+      onTrackChange?.(updated);
       baseRevision.current = updated.revision;
       setSavedDispatch(updated.config?.dispatch ?? null);
       toast(t(mode === "reset" || payload === null ? "health.dispatch_reset_ok" : "health.dispatch_saved"), "ok");

@@ -115,5 +115,13 @@
   "dispatch_stale": "This setting was just changed elsewhere. The latest setting is shown—review it and try again.",
   "dispatch_save_failed": "Couldn't save: {error}",
   "dispatch_load_failed": "Couldn't load available models: {error}",
-  "dispatch_external_disallowed": "External adapters cannot be used in Health."
+  "dispatch_external_disallowed": "External adapters cannot be used in Health.",
+  "dashboard": "Health dashboard",
+  "close_dashboard": "Close health dashboard",
+  "manage": "Manage Health",
+  "sources_privacy": "Data sources and privacy",
+  "restoring_chat": "Opening your health chat…",
+  "conversation_unavailable": "This health chat is no longer available.",
+  "workspace_empty_title": "What would you like to log today?",
+  "workspace_empty_body": "Tell me what you ate, or start with a workout or a photo."
 }

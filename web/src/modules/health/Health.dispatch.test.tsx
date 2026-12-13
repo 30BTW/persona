@@ -107,7 +107,8 @@ import { resetModelListsForTests } from "../../lib/session-models";
 import { noteTrack, resetTracksForTest, type Track } from "../../lib/tracks";
 import type { Session } from "../../lib/types";
 import { PickStrip } from "../../views/chat/AssistantModelPanel";
-import { Health, healthRoute } from "./Health";
+import { healthRoute } from "./Health";
+import { HealthWorkspace as Health } from "./HealthWorkspace";
 import { buildHealthDispatchPayload, HealthDispatchDialog } from "./HealthDispatchDialog";
 import { health } from "./module";
 
@@ -377,6 +378,13 @@ describe("existing Health conversations keep source 'own'", () => {
 });
 
 describe("dispatch_editable gating on Health home", () => {
+  const openManagement = async () => {
+    const button = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("health.manage"))!;
+    await act(async () => button.click());
+    await flush();
+    return [...document.querySelectorAll<HTMLElement>("[role^=menuitem]")].find((row) => row.textContent?.trim() === t("health.dispatch_edit")) ?? null;
+  };
+
   it("hides the default-model entry and sends zero PUT requests when dispatch_editable is absent (older hub)", async () => {
     const legacyTrack = makeHealthTrack();
     delete legacyTrack.dispatch_editable;
@@ -390,7 +398,7 @@ describe("dispatch_editable gating on Health home", () => {
     act(() => root.render(<Health fresh onToggleSidebar={() => {}} />));
     await flush();
 
-    expect(host.querySelector('[data-testid="health-dispatch-trigger"]')).toBeNull();
+    expect(await openManagement()).toBeNull();
     expect(mockHub.calls.filter((c) => c.method === "PUT")).toHaveLength(0);
   });
 
@@ -405,14 +413,14 @@ describe("dispatch_editable gating on Health home", () => {
     act(() => root.render(<Health fresh onToggleSidebar={() => {}} />));
     await flush();
 
-    expect(host.querySelector('[data-testid="health-dispatch-trigger"]')).toBeNull();
+    expect(await openManagement()).toBeNull();
   });
 
   it("shows the default-model entry when dispatch_editable is true", async () => {
     act(() => root.render(<Health fresh onToggleSidebar={() => {}} />));
     await flush();
 
-    expect(host.querySelector('[data-testid="health-dispatch-trigger"]')).not.toBeNull();
+    expect(await openManagement()).not.toBeNull();
   });
 });
 

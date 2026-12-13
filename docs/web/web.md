@@ -2792,6 +2792,13 @@ deliverables first, and keeps the review actions in reach. Turning it off restor
 It changes the layout of open and newly opened to-dos immediately. Turning it off restores the previous layout while
 preserving the same saved to-do data. The trial can use the existing task view or the classic to-do list.
 
+**Health chat and dashboard** (#30935, `web/src/lib/labs-health-workspace.ts`) is a browser-local trial and starts off.
+It applies to the Web Health module as soon as it changes, including an open Health page. Turning it on keeps the dashboard
+near the conversation and opens the latest active health chat on entry. On phones, the Today summary opens a full-screen
+dashboard. Turning it off restores the original overview and detail return actions. Both layouts use the same conversations,
+records, and drafts. The Labs page shows both layouts using the same sample content and keeps the trial inactive when Health
+is unavailable. The tracking issue records the trial feedback and the decision to graduate or remove it.
+
 **Clearer task reviews** (#24097, `web/src/lib/labs-review-report.ts`) is off by default and applies only in the current
 browser. Once saved, it explains who handles reviews, shows the existing check count in the Assistant tray and opens task
 conversations with a short preview of the latest report. The tray describes a current reply only for tasks assigned to

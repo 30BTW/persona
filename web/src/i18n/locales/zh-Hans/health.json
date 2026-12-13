@@ -115,5 +115,13 @@
   "dispatch_stale": "此设置刚刚在其他位置被修改，已刷新为最新配置，请确认后重试。",
   "dispatch_save_failed": "保存失败：{error}",
   "dispatch_load_failed": "无法加载可用模型：{error}",
-  "dispatch_external_disallowed": "健康空间不支持使用外部适配器。"
+  "dispatch_external_disallowed": "健康空间不支持使用外部适配器。",
+  "dashboard": "健康仪表盘",
+  "close_dashboard": "关闭健康仪表盘",
+  "manage": "管理健康项目",
+  "sources_privacy": "数据来源与隐私",
+  "restoring_chat": "正在打开健康对话…",
+  "conversation_unavailable": "这段健康对话已不可用。",
+  "workspace_empty_title": "今天想记录什么？",
+  "workspace_empty_body": "可以告诉我刚吃了什么、做了什么训练，也可以发一张照片。"
 }

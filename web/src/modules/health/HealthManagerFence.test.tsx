@@ -54,9 +54,9 @@ vi.mock("../../views/chat/ChatView", () => ({ ChatView: () => null }));
 import { resetManagerChoice, setRosterDefault, settleRosterDefault } from "../../lib/manager-choice";
 import { t } from "../../i18n";
 import { Toasts } from "../../ui/atoms";
-import { Health } from "./Health";
+import { HealthWorkspace as Health } from "./HealthWorkspace";
 import { HealthReports } from "./HealthReports";
-import { HealthToday } from "./HealthToday";
+import { HealthToday as Today } from "./HealthToday";
 import { StaleIntakeScopeError, useHealthIntake, type HealthIntake } from "./useHealthIntake";
 import { useHealthItems, type HealthItems } from "./useHealthItems";
 
@@ -269,21 +269,40 @@ describe("Health hooks default-manager and request fencing", () => {
       return {};
     };
 
+    const open = async (key: string) => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>("button[aria-controls]")].find((b) => b.textContent === t(key))!;
+      await act(async () => button.click());
+      await flush();
+    };
+    const showHistory = async () => {
+      const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("health.history")}"]`)!;
+      await act(async () => button.click());
+      await flush();
+    };
     act(() => root.render(<Health fresh onToggleSidebar={() => {}} />));
     await flush();
-    expect(host.textContent).toContain("Manager 1 Sleep");
+    expect(reportMachines).toEqual([]);
+    await open("health.reports");
+    await open("health.memory");
     expect(host.textContent).toContain("Report A");
     expect(host.textContent).toContain("m1 allergy");
+    await showHistory();
+    expect(document.body.textContent).toContain("Manager 1 Sleep");
 
     manager = "m2";
     act(() => setRosterDefault("m2"));
     await flush();
-    expect(host.textContent).toContain("Manager 2 Steps");
-    expect(host.textContent).not.toContain("Manager 1 Sleep");
+    expect(document.body.textContent).not.toContain("Manager 1 Sleep");
+    expect(host.textContent).not.toContain("Report A");
+    expect(host.textContent).not.toContain("m1 allergy");
+    expect(reportMachines).toEqual(["mac-a"]);
+    await open("health.reports");
+    await open("health.memory");
     expect(host.textContent).toContain("Report B");
     expect(host.textContent).toContain("m2 goal");
-    expect(host.textContent).not.toContain("m1 allergy");
-    expect(reportMachines).toContain("mac-b");
+    expect(reportMachines).toEqual(["mac-a", "mac-b"]);
+    await showHistory();
+    expect(document.body.textContent).toContain("Manager 2 Steps");
   });
 
   it("useHealthIntake cancels queued writes before dispatch when the settled default manager moves", async () => {
@@ -395,7 +414,7 @@ describe("Health hooks default-manager and request fencing", () => {
     const findButton = (scope: ParentNode, label: string) =>
       [...scope.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
 
-    act(() => root.render(<><HealthToday /><Toasts /></>));
+    act(() => root.render(<><Today /><Toasts /></>));
     await flush();
 
     // 1. Log on m1 -> Undo toast appears. Switch to m2 and click old Undo -> must NOT send DELETE to m2.

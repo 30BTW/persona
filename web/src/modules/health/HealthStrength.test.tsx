@@ -64,7 +64,7 @@ vi.mock("../../views/chat/ChatView", () => ({ ChatView: () => null }));
 
 import { Toasts } from "../../ui/atoms";
 import { strengthState } from "../../lib/health-intake-ui";
-import { Health } from "./Health";
+import { HealthWorkspace as Health } from "./HealthWorkspace";
 import { mergeItems, WEB_ITEMS_STRENGTH } from "./items";
 import { t } from "../../i18n";
 
@@ -112,7 +112,10 @@ const blocks = () => [...host.querySelectorAll<HTMLElement>('[data-testid="healt
 const card = () => host.querySelector<HTMLElement>('[data-testid="health-today-strength"]');
 const pageReads = () => hub.calls.filter((c) => c.path === "/assistant/health/intake/ui?space=health");
 const puts = () => hub.calls.filter((c) => c.method === "PUT");
-const editButton = () => byLabel(host, t("health.items_edit"));
+const openItemsEditor = async () => {
+  await press(byText(host, t("health.manage")));
+  await press([...document.querySelectorAll<HTMLElement>("[role^=menuitem]")].find((row) => row.textContent?.trim() === t("health.items_edit")));
+};
 const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]');
 const rows = () => [...dialog()!.querySelectorAll<HTMLElement>("[data-item]")].map((r) => `${r.dataset.item}:${r.querySelector('[role="switch"]')!.getAttribute("aria-checked")}`);
 const sw = (scope: ParentNode, name: string) => scope.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${name}"]`);
@@ -176,7 +179,7 @@ describe("Strength training: a hub without it", () => {
   it("offers only water and protein, and a save keeps strength training where the list has it", async () => {
     hub.features = ["health_intake", "health_items"];
     await render();
-    await press(editButton());
+    await openItemsEditor();
     expect(rows()).toEqual(["water:true", "protein:true"]);
     await press(sw(dialog()!, t("health.today_protein")));
     await press(byText(dialog()!, t("health.items_save")));
@@ -234,14 +237,14 @@ describe("Strength training: the home card", () => {
 describe("Strength training: choosing it", () => {
   it("is one of the editor's items: removed, added back and moved, the rest kept in place", async () => {
     await render();
-    await press(editButton());
+    await openItemsEditor();
     expect(rows()).toEqual(["water:true", "strength:true", "protein:true"]);
     await press(sw(dialog()!, STRENGTH()));
     await press(byText(dialog()!, t("health.items_save")));
     expect(puts().at(-1)!.json).toEqual({ items: ["water", "protein", "activity", "trends"], revision: 2 });
     expect(blocks()).toEqual(["water", "protein"]);
     // back, and first
-    await press(editButton());
+    await openItemsEditor();
     expect(rows()).toEqual(["water:true", "protein:true", "strength:false"]);
     await press(sw(dialog()!, STRENGTH()));
     await press(byLabel(dialog()!, t("health.items_move_up", { name: STRENGTH() })));

@@ -363,6 +363,14 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it.each(languages)("finds the Health layout trial in Labs in $lang", ({ t, searchSettings }) => {
+    const title = t("settings-labs.health_workspace_title");
+    expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({
+      tab: "labs", anchor: "health-workspace-lab",
+      group: `${t("settings-labs.health_workspace_area")} › ${title}`,
+    }));
+  });
+
   it.each(languages)("finds both the to-do detail and verification drawer trials in $lang", ({ t, searchSettings }) => {
     expect(searchSettings(t("settings-labs.todo_detail_title")).groups).toContainEqual(expect.objectContaining({
       tab: "labs", anchor: "todo-detail-layout-lab",

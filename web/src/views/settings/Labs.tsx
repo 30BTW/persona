@@ -32,6 +32,7 @@ import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, t
 import { Dialog, Loading } from "../../ui/atoms";
 import { ConfigurationForm, ConfigurationFormView } from "./configuration/ConfigurationForm";
 import { VisualCardStylePreview, VisualDensityPreview } from "./VisualAnswerPreviews";
+import { HealthWorkspaceLab } from "./HealthWorkspaceLab";
 import { GraphNarrowPreview } from "./GraphNarrowPreview";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
 
@@ -142,6 +143,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
         </>
       ) : <Loading />}
       <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={todoDetail} tocTitle={labTocTitle} /></div>
+      <div data-settings-group="health-workspace-lab" className="mb-6"><HealthWorkspaceLab /></div>
       {card(TERMINAL_LABS_ID, terminal, TERMINAL_LABS_FIELD)}
       {card(TERMINAL_LOCAL_OUTPUT_LABS_ID, terminalLocalOutput, TERMINAL_LOCAL_OUTPUT_FIELD)}
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} tocTitle={labTocTitle} /></div>

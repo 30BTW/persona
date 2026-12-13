@@ -115,5 +115,13 @@
   "dispatch_stale": "この設定はほかの場所で変更されました。最新の内容を表示しています。確認してやり直してください。",
   "dispatch_save_failed": "保存できませんでした：{error}",
   "dispatch_load_failed": "利用可能なモデルを読み込めませんでした：{error}",
-  "dispatch_external_disallowed": "ヘルスケアでは外部アダプターを使用できません。"
+  "dispatch_external_disallowed": "ヘルスケアでは外部アダプターを使用できません。",
+  "dashboard": "ヘルスダッシュボード",
+  "close_dashboard": "ヘルスダッシュボードを閉じる",
+  "manage": "ヘルスの管理",
+  "sources_privacy": "データソースとプライバシー",
+  "restoring_chat": "ヘルスチャットを開いています…",
+  "conversation_unavailable": "このヘルスチャットは利用できなくなりました。",
+  "workspace_empty_title": "今日は何を記録しますか？",
+  "workspace_empty_body": "食事やトレーニングの内容を伝えたり、写真を送ったりできます。"
 }

@@ -2,16 +2,17 @@
 // opens its home immediately (#13273); `/health/new` is an alias for it, the new conversation page
 // (what it is, where its data comes from, suggested questions, its past conversations, its memory); `/health/<id>` one of its conversations. Its conversations run in a directory of their own on the assistant's machine,
 // so the assistant's other conversations don't see them and its memory is its own (`?space=health`).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, enc, errorText } from "../../lib/api";
 import { dropPick, NEW_CONVERSATION, pickedEffort, pickedExecutionRoute, pickedLauncher, pickedModel, pickedServiceTier } from "../../lib/assistant-chat";
 import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../../lib/assistant-models";
+import { useHealthWorkspaceLab } from "../../lib/labs-health-workspace";
 import { ago } from "../../lib/format";
 import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memory";
 import { safeDraftWrite } from "../../lib/drafts";
 import { noteSent } from "../../lib/outbox";
 import { plainMarkdown } from "../../lib/plain-markdown";
-import { href, navigate, onLinkClick, type Route } from "../../lib/router";
+import { href, navigate, onLinkClick } from "../../lib/router";
 import type { ModulePageProps } from "../../core/module-host";
 import { hubHas, onHubEvent, useStore } from "../../lib/store";
 import { chosenManager, noteConversation, onDefaultManager } from "../../lib/manager-choice";
@@ -24,6 +25,7 @@ import { Composer, type Outgoing } from "../../views/chat/Composer";
 import { AssistantModelPill } from "../../views/chat/ModelPill";
 import { lazyOverlay } from "../../views/LazyOverlay";
 import { conversationTitle, newestFirst } from "../../views/assistant/conversations";
+import { healthRoute } from "./health-route";
 import { HealthReports } from "./HealthReports";
 import { HealthToday } from "./HealthToday";
 import { HealthItemsAsk, HealthItemsEditor } from "./HealthItems";
@@ -34,6 +36,9 @@ import { t } from "../../i18n";
 
 export const HEALTH_SPACE = "health";
 
+export { healthRoute } from "./health-route";
+
+const HealthWorkspace = lazy(() => import("./HealthWorkspace").then((m) => ({ default: m.HealthWorkspace })));
 const HealthDispatchDialog = lazyOverlay(() => import("./HealthDispatchDialog").then((m) => m.HealthDispatchDialog));
 
 const SUGGESTIONS = [t("health.suggestion_sleep"), t("health.suggestion_steps"), t("health.suggestion_heart"), t("health.suggestion_log")];
@@ -96,23 +101,28 @@ function useHealthConversations() {
   return { list: merged, mid, error, reload: load };
 }
 
-/** The health page's address (docs/web/web.md "Modules"): `/health`, `/health/new`, `/health/<id>`. */
-export function healthRoute({ sid, fresh }: { sid?: string; fresh?: boolean } = {}): Route {
-  return { name: "module", module: "health", base: "health", path: sid ? [sid] : fresh ? ["new"] : [] };
-}
-
 /** The module's page (module.ts): its address' segments after /health, as the router used to read them. A message
  *  link's `at` is read from the current address so the conversation opens at that message. */
 export function HealthPage({ path, onToggleSidebar }: ModulePageProps) {
+  const enabled = useHealthWorkspaceLab();
+  const [starterDraftKey, setStarterDraftKey] = useState("health-new");
   const at = new URLSearchParams(location.search).get("at") ?? undefined;
   const fresh = path[0] === "new" && !path[1];
   const sid = fresh ? undefined : path[0] || undefined;
-  return <Health key={sid ?? (fresh ? "new" : "")} sid={sid} fresh={fresh} at={at} onToggleSidebar={onToggleSidebar ?? (() => {})} />;
+  const toggleSidebar = onToggleSidebar ?? (() => {});
+  if (enabled) {
+    return (
+      <Suspense fallback={<div className="flex h-full items-center justify-center"><Loading /></div>}>
+        <HealthWorkspace sid={sid} fresh={fresh} at={at} onToggleSidebar={toggleSidebar} starterDraftKey={starterDraftKey} onStarterDraftKey={setStarterDraftKey} />
+      </Suspense>
+    );
+  }
+  return <Health key={sid ?? (fresh ? "new" : "")} sid={sid} at={at} onToggleSidebar={toggleSidebar} starterDraftKey={starterDraftKey} />;
 }
 
-export function Health({ sid, at, onToggleSidebar }: { sid?: string; fresh?: boolean; at?: string; onToggleSidebar: () => void }) {
+function Health({ sid, at, onToggleSidebar, starterDraftKey }: { sid?: string; at?: string; onToggleSidebar: () => void; starterDraftKey: string }) {
   if (sid) return <HealthConversation sid={sid} at={at} onToggleSidebar={onToggleSidebar} />;
-  return <HealthHome onToggleSidebar={onToggleSidebar} />;
+  return <HealthHome onToggleSidebar={onToggleSidebar} draftKey={starterDraftKey} />;
 }
 
 /** A health conversation's header (#13273): New returns to the home, the clock lists the space's past conversations. */
@@ -160,7 +170,7 @@ function HealthConversation({ sid, at, onToggleSidebar }: { sid: string; at?: st
   return <ChatView key={sid} mid={mid} sid={sid} assistant placeholder={t("health.ask_placeholder")} onToggleSidebar={onToggleSidebar} headerActions={<HealthChatActions sid={sid} list={list} />} landAt={at} />;
 }
 
-function HealthHome({ onToggleSidebar }: { onToggleSidebar: () => void }) {
+function HealthHome({ onToggleSidebar, draftKey }: { onToggleSidebar: () => void; draftKey: string }) {
   // a report picked in the box goes to the space's machine, into its reports/
   const { list, mid, error, reload } = useHealthConversations();
   const assistant = useStore((s) => s.assistant);
@@ -230,7 +240,7 @@ function HealthHome({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     }
   };
   const fill = (text: string) => {
-    const stored = "draft:health-new";
+    const stored = `draft:${draftKey}`;
     safeDraftWrite(stored, () => localStorage.setItem(stored, text));
     setSeed((x) => x + 1);
   };
@@ -273,7 +283,7 @@ function HealthHome({ onToggleSidebar }: { onToggleSidebar: () => void }) {
 
           <Composer
             key={seed}
-            draftKey="health-new"
+            draftKey={draftKey}
             placeholder={t("health.ask_placeholder")}
             machineId={mid}
             uploadDest={HEALTH_SPACE}

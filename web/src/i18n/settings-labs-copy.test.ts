@@ -34,6 +34,14 @@ describe("Settings › Labs copy", () => {
     }
   });
 
+  it.each(Object.entries(locales))("%s explains what the Health layout changes and what rollback keeps", (_language, copy) => {
+    expect(copy.health_workspace_title.trim()).not.toBe("");
+    expect(copy.health_workspace_activation.trim()).not.toBe("");
+    expect(copy.health_workspace_rollback.trim()).not.toBe("");
+    expect(copy.health_workspace_requires_health).toContain("›");
+    expect(copy.health_workspace_preview_today).not.toBe(copy.health_workspace_preview_chat);
+  });
+
   it("keeps settings-labs locale keys identical across en, ja, and zh-Hans", () => {
     const enKeys = Object.keys(en).sort();
     expect(Object.keys(ja).sort()).toEqual(enKeys);

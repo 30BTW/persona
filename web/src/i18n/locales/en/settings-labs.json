@@ -179,5 +179,13 @@
   "session_insights_title": "Refined chat status line & session insights",
   "session_insights_hint": "Replaces the footer under chat with a customizable one-line status bar and an expanded session insights view.",
   "session_insights_activation": "Immediately in open and newly opened chats.",
-  "session_insights_rollback": "Turn this off anytime to restore the previous chat footer and insights view. Your chats and data are kept."
+  "session_insights_rollback": "Turn this off anytime to restore the previous chat footer and insights view. Your chats and data are kept.",
+  "health_workspace_area": "Health",
+  "health_workspace_title": "Health chat and dashboard",
+  "health_workspace_hint": "Keep your health chat open while you check today’s progress.",
+  "health_workspace_activation": "Applies immediately to Health in this browser. Health opens your latest active chat and keeps the dashboard within reach.",
+  "health_workspace_rollback": "Turn it off to restore the Health overview. Your chats, health records, and drafts are kept.",
+  "health_workspace_requires_health": "Health needs to be available and turned on in Settings › General.",
+  "health_workspace_preview_today": "Today",
+  "health_workspace_preview_chat": "Health chat"
 }

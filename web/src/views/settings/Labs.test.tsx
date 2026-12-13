@@ -12,6 +12,7 @@ import { allTypes } from "../../lib/configuration/fixtures/shared";
 import type { ConfigurationUpdate } from "../../lib/configuration/contract";
 import { TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputEnabled } from "../../lib/labs";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
+import { HEALTH_WORKSPACE_KEY } from "../../lib/labs-health-workspace";
 import { resetRoster } from "../../lib/managers";
 import { reset as resetStore } from "../../lib/store";
 import { LabsDialog, LabsSettings, type LabsModule } from "./Labs";
@@ -65,6 +66,38 @@ const click = async (el: HTMLElement) => {
 };
 
 describe("Settings › Labs", () => {
+  it("previews and saves the Health layout as a browser-only opt-in", async () => {
+    registerModule({ id: "health", title: () => "Health", description: () => "Health", load: async () => ({}) });
+    await render();
+    const lab = host.querySelector('[data-settings-group="health-workspace-lab"]')!;
+    const toggle = () => lab.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const preview = () => lab.querySelector('[data-settings-preview="health-workspace"]')!;
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(preview().getAttribute("data-preview-value")).toBe("off");
+    expect(lab.textContent).toContain(t("settings-labs.scope_browser"));
+    expect(lab.textContent).toContain(t("settings-labs.health_workspace_activation"));
+    expect(lab.textContent).toContain(t("settings-labs.health_workspace_rollback"));
+    expect(localStorage.getItem(HEALTH_WORKSPACE_KEY)).toBeNull();
+
+    await click(toggle());
+    expect(localStorage.getItem(HEALTH_WORKSPACE_KEY)).toBe("1");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(preview().getAttribute("data-preview-value")).toBe("on");
+    expect(preview().querySelector('[aria-current="true"]')?.textContent).toContain(t("settings-labs.graph_preview_after"));
+
+    await click(toggle());
+    expect(localStorage.getItem(HEALTH_WORKSPACE_KEY)).toBeNull();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(preview().querySelector('[aria-current="true"]')?.textContent).toContain(t("settings-labs.graph_preview_before"));
+  });
+
+  it("explains where Health has to be enabled when its layout trial is unavailable", async () => {
+    await render();
+    const lab = host.querySelector('[data-settings-group="health-workspace-lab"]')!;
+    expect(lab.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(true);
+    expect(lab.textContent).toContain(t("settings-labs.health_workspace_requires_health"));
+  });
+
   it("keeps shipped module switches out of Labs and its dialog", async () => {
     registerModule({ id: "garden", title: () => "Garden", description: () => "A synthetic module", load: async () => ({}) });
     try {

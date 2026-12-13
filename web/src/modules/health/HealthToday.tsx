@@ -12,12 +12,14 @@ import { healthIntakePath } from "../../lib/health-intake-ui";
 import { BASE } from "../../lib/base";
 import { confirmedDefaultManager, defaultManager, onDefaultManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
+import { Icon } from "../../ui/icons";
 import { GaugeFace } from "../../ui/GaugeFace";
 import { inputClass, SectionTitle } from "../../views/assistant/parts";
 import { INTAKE_KINDS, INTAKE_MIN, INTAKE_MAX, newDraft, parseAmount, type IntakeDraft, type IntakeEntry, type IntakeKind } from "./intake";
 import type { WebItem } from "./items";
 import { StrengthHomeCard } from "./HealthStrength";
-import { StaleIntakeScopeError, useHealthIntake, type Ring } from "./useHealthIntake";
+import { StaleIntakeScopeError, useHealthIntake, type HealthIntake, type Ring } from "./useHealthIntake";
+import type { HealthItems } from "./useHealthItems";
 
 const num = (n: number) => new Intl.NumberFormat(currentLanguage(), { maximumFractionDigits: 1 }).format(n);
 const COLOR: Record<IntakeKind, string> = { water: "var(--health-water)", protein: "var(--health-protein)" };
@@ -32,7 +34,10 @@ export interface TodayItems {
 }
 
 export function HealthToday({ items }: { items?: TodayItems }) {
-  const intake = useHealthIntake();
+  return <HealthTodayCards items={items} intake={useHealthIntake()} />;
+}
+
+export function HealthTodayCards({ items, intake, workspace }: { items?: TodayItems; intake: HealthIntake; workspace?: boolean }) {
   const [ask, setAsk] = useState<IntakeKind | null>(null);
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
@@ -95,7 +100,7 @@ export function HealthToday({ items }: { items?: TodayItems }) {
           {runsOf(kinds).map((run, i) => run === "strength" ? (
             <StrengthHomeCard key="strength" />
           ) : intake.rings ? (
-            <div key={`rings-${i}`} className="grid grid-cols-2 gap-2">
+            <div key={`rings-${i}`} className={workspace ? "health-ring-grid" : "grid grid-cols-2 gap-2"}>
               {run.map((kind) => kind === "water" ? (
                 <RingCard key={kind} kind="water" ring={intake.rings!.water}>
                   <Button tone="primary" onClick={() => void record(newDraft("water"))}>{t("health.today_drank")}</Button>
@@ -148,6 +153,29 @@ export function HealthToday({ items }: { items?: TodayItems }) {
         )}
       </Dialog>
     </section>
+  );
+}
+
+/** The phone's entry to the same dashboard, with no extra fetch or locally derived training counts. */
+export function HealthSummary({ intake, items, open, onOpen }: { intake: HealthIntake; items: HealthItems; open: boolean; onOpen: () => void }) {
+  const kinds: readonly WebItem[] | null = items.enabled ? items.shown : INTAKE_KINDS;
+  const parts = intake.enabled ? kinds?.flatMap<{ kind: WebItem; text: string }>((kind) => {
+    if (kind === "strength") return [{ kind, text: t("health.strength_title") }];
+    const ring = intake.rings?.[kind];
+    if (!ring) return [];
+    const title = t(kind === "water" ? "health.today_water" : "health.today_protein");
+    return [{ kind, text: `${title} ${num(ring.today)} ${unitOf(kind)}` }];
+  }) : undefined;
+  return (
+    <button type="button" className="health-summary" aria-haspopup="dialog" aria-controls="health-dashboard" aria-expanded={open} onClick={onOpen}>
+      {parts?.length ? parts.map(({ kind, text }) => (
+        <span key={kind}>
+          {text}
+          {kind === "strength" && <Icon name="chevronRight" size={14} />}
+        </span>
+      )) : <span>{t("health.dashboard")}</span>}
+      {!parts?.some(({ kind }) => kind === "strength") && <Icon name="chevronRight" size={14} />}
+    </button>
   );
 }
 

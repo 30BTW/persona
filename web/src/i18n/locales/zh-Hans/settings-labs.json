@@ -179,5 +179,13 @@
   "session_insights_title": "新版对话状态栏与会话洞察",
   "session_insights_hint": "将对话底部的多段信息整理为可自定义的单行状态栏，并提供更完整的会话洞察视图。",
   "session_insights_activation": "立即在当前及新打开的对话中生效。",
-  "session_insights_rollback": "随时关闭即可恢复原有的对话底部栏与洞察视图，不会影响任何对话或数据。"
+  "session_insights_rollback": "随时关闭即可恢复原有的对话底部栏与洞察视图，不会影响任何对话或数据。",
+  "health_workspace_area": "健康",
+  "health_workspace_title": "健康对话与仪表盘",
+  "health_workspace_hint": "查看今日进度时，可以继续查看健康对话。",
+  "health_workspace_activation": "立即在当前浏览器的健康空间生效。进入健康空间会打开最近的有效对话，你可以随时打开仪表盘。",
+  "health_workspace_rollback": "关闭后恢复原来的健康首页。对话、健康记录和草稿都会保留。",
+  "health_workspace_requires_health": "请先在「设置 › 通用」中启用健康。健康需要在当前助手中可用。",
+  "health_workspace_preview_today": "今天",
+  "health_workspace_preview_chat": "健康对话"
 }
