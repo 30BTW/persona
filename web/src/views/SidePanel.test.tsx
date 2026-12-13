@@ -37,6 +37,7 @@ vi.mock("./chat/BackgroundPanel", async () => {
 import { registerComposer } from "../lib/links";
 import { closePanel, getPanel, getPanelHistory, openPanel, useSidePanelHost, type Panel } from "../lib/panel";
 import { readConversation } from "../lib/extension-conversation";
+import { getState } from "../lib/store";
 import { useExtensionConversation } from "./settings/use-extension-conversation";
 import { CHAT_MIN, panelWidth, SidePanel, type SidePanelDeps } from "./SidePanel";
 import { BackHeader } from "./session/files/parts";
@@ -64,11 +65,14 @@ afterEach(() => {
 });
 
 describe("侧边面板按需加载", () => {
-  it("keeps drafts on close and removes a departed extension visit even from panel history", async () => {
+  it("keeps drafts on close and removes a departed extension visit even from panel history", async ({ onTestFinished }) => {
+    const features = getState().features;
+    getState().features = ["extension_ui_conversation_v1"];
+    onTestFinished(() => { getState().features = features; });
     let open: ReturnType<typeof useExtensionConversation>;
     function Page({ manager, extension }: { manager: string; extension: string }) {
       useSidePanelHost();
-      open = useExtensionConversation(manager, extension, "main", "page", true);
+      open = useExtensionConversation(manager, extension, "main", "page", true, true);
       return <SidePanel />;
     }
     const first = readConversation({ conversation: { scope: "list", object_ref: "obj_aaaa" } })!;

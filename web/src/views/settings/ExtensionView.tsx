@@ -425,9 +425,10 @@ function shouldFallbackFromRememberedState(e: unknown): boolean {
 
 export function LegacyExtensionUI({
   extension, ui, context: placement, embedded, compact, bare, title, onUnsupported, onMissing, onFailed, revision, onOpenSource, pages, history: withHistory, state: firstState, rememberedState, onRememberedStateFailed, onWide, onDepth, navigation, active = true, manager, client,
-  placeholder, onView, onTitle, openPage, onClose, setupOwner, missingView, renderSections,
+  placeholder, onView, onTitle, openPage, onClose, setupOwner, missingView, renderSections, conversationBindingReady,
 }: {
   extension: string; ui: string; context?: UIContext; embedded?: boolean; compact?: boolean; bare?: boolean; title?: string;
+  conversationBindingReady?: boolean;
   /** Whose extension it is (for example, an inbox item's or computer's manager). Omit to follow the default. */
   manager?: string;
   client?: ScopedAssistantClient;
@@ -483,9 +484,9 @@ export function LegacyExtensionUI({
   pageKeyRef.current = pageKey;
   const ctxKey = `${placement?.launcher ?? ""}\n${placement?.machine ?? ""}\n${placement?.item ?? ""}\n${placement?.size ?? ""}`;
   const targetKey = `${extension}\0${pageKey}\0${ctxKey}\0${client?.key ?? manager ?? ""}`;
-  const openConversation = useExtensionConversation(manager ?? defaultId, extension, top.ui, targetKey, active);
+  const openConversation = useExtensionConversation(manager ?? defaultId, extension, top.ui, targetKey, active, conversationBindingReady);
   const conversationPanel = !!openConversation;
-  const context = conversationPanel ? { ...placement, conversationPanel } : placement;
+  const context = { ...placement, conversationPanel };
   const selection = useRef(0);
   const targetKeyRef = useRef(targetKey);
   targetKeyRef.current = targetKey;
@@ -915,7 +916,7 @@ export function LegacyExtensionUI({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [extension, pageKey, ctxKey, viewManager, client, owner],
+    [extension, pageKey, ctxKey, viewManager, client, owner, conversationPanel],
   );
   // UI version 6: a control changed (docs/extensions/extensions.md "UI version 6" "Controls"). The new value shows at once; one
   // request per control is on its way at a time, a change made meanwhile goes after it (the latest only). The answer's
@@ -923,6 +924,7 @@ export function LegacyExtensionUI({
   // last value back and says why. A redraw meanwhile (invalidate, refresh) keeps the user's value until its own answer.
   const sendControl = async (c: UIRowControl, value: string) => {
     const selected = ++selection.current;
+    const returnTarget = captureReturnTarget();
     const entry: { timer: ReturnType<typeof setTimeout>; queued?: { c: UIRowControl; value: string } } = {
       timer: setTimeout(() => {
         if (mountedRef.current && flight.current.get(c.name) === entry) setSlow((x) => ({ ...x, [c.name]: true }));
@@ -955,7 +957,7 @@ export function LegacyExtensionUI({
     if (r.items) patchItems(r.items);
     if (applied && !entry.queued) setControls((x) => without(x, c.name));
     if (r.toast) toast(r.toast, "ok");
-    if (r.conversation) openConversation?.(r.conversation);
+    if (r.conversation) openConversation?.(r.conversation, returnTarget);
     if (r.url) openLink(r.url, undefined, linkManager);
     if (r.push) push(r.push);
     if (r.pop) pop();

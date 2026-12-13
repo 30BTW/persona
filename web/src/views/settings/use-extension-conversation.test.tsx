@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readConversation } from "../../lib/extension-conversation";
 import { closePanel, getPanel, useSidePanelHost } from "../../lib/panel";
+import { getState } from "../../lib/store";
 import { useExtensionConversation } from "./use-extension-conversation";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -14,9 +15,12 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  const features = getState().features;
+  getState().features = ["extension_ui_conversation_v1"];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  return () => { getState().features = features; };
 });
 
 afterEach(() => {
@@ -30,13 +34,11 @@ describe("useExtensionConversation", () => {
   it("does not advertise panel support when manager is missing, even while hosted", () => {
     let opener: ReturnType<typeof useExtensionConversation>;
     function Probe({ hosted, manager }: { hosted: boolean; manager?: string }) {
-      if (hosted) return <HostedProbe manager={manager} />;
-      opener = useExtensionConversation(manager, "example", "main", "page", true);
-      return null;
+      opener = useExtensionConversation(manager, "example", "main", "page", true, true);
+      return hosted ? <Host /> : null;
     }
-    function HostedProbe({ manager }: { manager?: string }) {
+    function Host() {
       useSidePanelHost();
-      opener = useExtensionConversation(manager, "example", "main", "page", true);
       return null;
     }
 
@@ -59,7 +61,7 @@ describe("useExtensionConversation", () => {
     });
   });
 
-  it("omits conversation_presentations on HTTP renders until a manager is known", async () => {
+  it("advertises an HTTP panel only with a manager, a binding host and the hub feature", async () => {
     const requests: unknown[] = [];
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
@@ -68,22 +70,22 @@ describe("useExtensionConversation", () => {
     });
     const { renderUI } = await import("../../lib/extension-ui");
     let advertised = false;
-    function Probe({ manager }: { manager?: string }) {
+    function Probe({ manager, ready }: { manager?: string; ready?: boolean }) {
       useSidePanelHost();
-      advertised = Boolean(useExtensionConversation(manager, "example", "lists", "page", true));
+      advertised = Boolean(useExtensionConversation(manager, "example", "lists", "page", true, ready));
       return null;
     }
     try {
-      act(() => root.render(<Probe manager={undefined} />));
-      expect(advertised).toBe(false);
-      await renderUI("example", "lists", advertised ? { conversationPanel: true } : undefined);
-
-      act(() => root.render(<Probe manager="mgr-1" />));
-      expect(advertised).toBe(true);
-      await renderUI("example", "lists", advertised ? { conversationPanel: true } : undefined);
-
-      expect(requests[0]).not.toHaveProperty("conversation_presentations");
-      expect(requests[1]).toMatchObject({ conversation_presentations: ["panel"] });
+      const draw = async (manager?: string, ready?: boolean) => {
+        act(() => root.render(<Probe manager={manager} ready={ready} />));
+        await renderUI("example", "lists", { conversationPanel: advertised });
+        return requests.at(-1);
+      };
+      expect(await draw(undefined, true)).not.toHaveProperty("conversation_presentations");
+      expect(await draw("mgr-1")).not.toHaveProperty("conversation_presentations");
+      expect(await draw("mgr-1", true)).toMatchObject({ conversation_presentations: ["panel"] });
+      getState().features = ["extension_ui_stream_v1"];
+      expect(await draw("mgr-1", true)).not.toHaveProperty("conversation_presentations");
     } finally {
       vi.unstubAllGlobals();
     }

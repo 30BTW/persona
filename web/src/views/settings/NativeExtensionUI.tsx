@@ -132,7 +132,7 @@ function ConnectedPage(props: Props & {
   const confirmationRef = useRef(confirmation); confirmationRef.current = confirmation;
   const [identity] = useState<StreamPageIdentity>(() => ({ owner: credentialOwner(), hubGroup: getState().mesh.find((h) => h.self)?.hub_id || location.origin, extension: props.extension, contribution: props.page.ui, navigation: props.page.key }));
   const contextKey = JSON.stringify([props.context ?? {}, currentLanguage()]);
-  const openConversation = useExtensionConversation(props.manager, props.extension, props.page.ui, JSON.stringify([props.page.key, contextKey, openState]), props.active && !fallback);
+  const openConversation = useExtensionConversation(props.manager, props.extension, props.page.ui, JSON.stringify([props.page.key, contextKey, openState]), props.active && !fallback, props.conversationBindingReady);
   const conversationPanel = !!openConversation;
   const currentOpen = useRef(openConversation);
   useLayoutEffect(() => {

@@ -18,6 +18,7 @@ export interface AppStreamChannel {
   connected(): boolean;
 }
 export class AppUIStreamPage {
+  private static readonly pages = new Set<AppUIStreamPage>();
   readonly session: ExtensionUIStreamSession;
   private waiting = new Map<string, Waiting>();
   private receipts = new Map<string, UIStreamReceipt>();
@@ -28,6 +29,7 @@ export class AppUIStreamPage {
     private effect: (result: UIStreamActionResult, event: UIStreamEvent) => void, private failed: (error: Error, fallback: boolean) => void) {
     this.session = new ExtensionUIStreamSession({ ...options, transport: { send: (request) => this.deliver(request) } });
     this.session.setConnected(channel.connected());
+    AppUIStreamPage.pages.add(this);
     this.off = [channel.frames((raw) => this.receive(raw)), channel.connection((connected) => {
       this.session.setConnected(connected);
       if (!connected) this.rejectAll(new Error("App socket disconnected"));
@@ -74,6 +76,13 @@ export class AppUIStreamPage {
     if (error) pending.reject(error); else pending.resolve(accepted);
   }
   private rejectAll(error: Error) { for (const id of this.waiting.keys()) this.settle(id, error); }
+  private soleManagerRequest() {
+    if (this.waiting.size !== 1) return;
+    for (const page of AppUIStreamPage.pages) {
+      if (page !== this && page.manager === this.manager && page.waiting.size) return;
+    }
+    return this.waiting.values().next().value?.request;
+  }
   private identity(receipt: Pick<UIStreamReceipt, "session" | "epoch" | "event_id">) { return JSON.stringify([receipt.session, receipt.epoch, receipt.event_id]); }
   readResult = async (event: Readonly<UIStreamEvent>) => {
     const receipt = this.receipts.get(this.identity(event));
@@ -113,6 +122,14 @@ export class AppUIStreamPage {
         if (old && !same(old, r)) throw new Error("Conflicting receipt replay");
         pending!.receipt = r; this.flush();
       } else if (frame.kind === "error") {
+        if (!current && frame.error.code === "invalid") {
+          const open = frame.request_id ? pending?.request : this.soleManagerRequest();
+          if (open?.request === "open" && open.context.conversation_presentations) {
+            this.settle(open.request_id);
+            this.session.retryOpenWithoutConversation();
+            return;
+          }
+        }
         if (!pending) return;
         const error = new Error(frame.error.message || frame.error.code);
         this.settle(frame.request_id, error);
@@ -181,6 +198,7 @@ export class AppUIStreamPage {
   }
   dispose() {
     if (this.disposed) return;
+    AppUIStreamPage.pages.delete(this);
     // An open may still allocate after its navigation page unmounts. Reap that correlated snapshot,
     // not an unrelated owner's session, before dropping the bounded cleanup subscription.
     const opening = new Set([...this.waiting.values()].filter((p) => p.request.request === "open").map((p) => p.request.request_id));

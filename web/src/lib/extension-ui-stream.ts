@@ -461,6 +461,12 @@ export class ExtensionUIStreamSession {
     this.publish({ phase: "opening", error: undefined });
     this.control(this.openingRequest);
   }
+  retryOpenWithoutConversation() {
+    const { conversation_presentations, ...context } = this.options.context;
+    this.options.context = Object.freeze(context);
+    this.openingRequest = undefined;
+    this.refresh();
+  }
   private recover(reason: string) {
     if (this.state.phase === "closed") return;
     this.awaitingSnapshot = true;

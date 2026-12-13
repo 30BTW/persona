@@ -3,11 +3,13 @@ import { captureReturnTarget, ExtensionConversation, type ConversationReturnTarg
 import type { ConversationIntent } from "../../lib/extension-wire";
 import { openPanel, releaseExtensionConversation, useSidePanelHosted } from "../../lib/panel";
 import { subscribeRoute } from "../../lib/router";
+import { useStore } from "../../lib/store";
 
 const address = () => globalThis.location?.href;
 
-export function useExtensionConversation(manager: string | undefined, extension: string, ui: string, pageKey: string, active: boolean) {
-  const hosted = useSidePanelHosted();
+export function useExtensionConversation(manager: string | undefined, extension: string, ui: string, pageKey: string, active: boolean, bindingReady = false) {
+  const supported = useStore((state) => state.features.includes("extension_ui_conversation_v1"));
+  const hosted = useSidePanelHosted() && supported && bindingReady;
   const route = useSyncExternalStore(subscribeRoute, address, address);
   const visit = useMemo(() => {
     if (!hosted || !manager) return;

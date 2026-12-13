@@ -43,6 +43,8 @@ vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof impor
 import { ExtensionUI } from "./ExtensionView";
 import { loadPages } from "../../lib/lazy-page";
 import { setRosterDefault } from "../../lib/manager-choice";
+import { getPanel, useSidePanelHost } from "../../lib/panel";
+import { getState } from "../../lib/store";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -95,6 +97,33 @@ const open = async (view: unknown, manager?: string) => {
   await act(async () => root.render(<ExtensionUI extension="demo" ui="home" history={false} manager={manager} />));
   await answer(hub.asked.find((a) => a.kind === "draw"), view);
 };
+
+it("returns a conversation to the control and scroll position from before the reply", async ({ onTestFinished }) => {
+  const features = getState().features;
+  getState().features = ["extension_ui_conversation_v1"];
+  onTestFinished(() => { getState().features = features; });
+  function Hosted() {
+    useSidePanelHost();
+    return <ExtensionUI extension="demo" ui="home" manager="assistant" history={false} conversationBindingReady />;
+  }
+  await act(async () => root.render(<Hosted />));
+  await answer(hub.asked.at(-1), page(false));
+  const trigger = sw();
+  trigger.focus();
+  host.scrollTop = 64;
+  await flip();
+  const other = document.createElement("button");
+  document.body.append(other);
+  other.focus();
+  host.scrollTop = 0;
+  expect(document.activeElement).toBe(other);
+  await answer(acts()[0], { conversation: { scope: "list", object_ref: "obj_aaaa" } });
+  const panel = getPanel();
+  if (panel?.kind !== "extension-conversation") throw Error("Missing conversation panel");
+  const target = panel.conversation.getReturnTarget();
+  expect(target?.opener).toBe(trigger);
+  expect(target?.scroll?.top).toBe(64);
+});
 
 it("coalesces invalidations and keeps the active tab, local model, anchor and unsent edits while server content advances", async () => {
   await loadPages();

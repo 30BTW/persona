@@ -47,6 +47,7 @@ import { ExtensionUI } from "./ExtensionView";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { closePanel, getPanel, useSidePanelHost } from "../../lib/panel";
 import { navigate } from "../../lib/router";
+import { getState } from "../../lib/store";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -125,10 +126,13 @@ afterEach(() => {
 });
 
 describe("ExtensionUI answers out of order", () => {
-  it("opens one scoped draft, ignores superseded selections and fences a departed route", async () => {
+  it("opens one scoped draft, ignores superseded selections and fences a departed route", async ({ onTestFinished }) => {
+    const features = getState().features;
+    getState().features = ["extension_ui_conversation_v1"];
+    onTestFinished(() => { getState().features = features; });
     function Hosted() {
       useSidePanelHost();
-      return <ExtensionUI extension="demo" ui="main" manager="assistant" history={false} />;
+      return <ExtensionUI extension="demo" ui="main" manager="assistant" history={false} conversationBindingReady />;
     }
     act(() => root.render(<Hosted />));
     await settle();

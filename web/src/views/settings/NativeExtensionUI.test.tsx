@@ -34,15 +34,18 @@ import { openOverlay, overlayDepth } from "../../lib/back-close";
 import { NativeExtensionUI } from "./NativeExtensionUI";
 import { LegacyExtensionUI } from "./ExtensionView";
 import { closePanel, getPanel, useSidePanelHost } from "../../lib/panel";
+import { getState } from "../../lib/store";
 import { navigate } from "../../lib/router";
 import charts from "../../../../schema/extension/examples/View.v6-charts.json";
 import overview from "../../../../schema/extension/examples/View.overview-card.json";
 let root: Root, host: HTMLDivElement;
 beforeEach(() => {
+  const features = getState().features;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
   seam.entries = []; seam.views = []; seam.draws.mockClear();
   history.replaceState({}, "", "/extension/example/main");
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  return () => { getState().features = features; };
 });
 afterEach(async () => { await act(async () => root.unmount()); seam.entries.forEach((e) => e.adapter.dispose()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const nativeView = (): View => ({ sections: [{ key: "section", items: [{ type: "text", key: "text", text: "Native entry" }, { type: "button", key: "next", title: "Native next", action: { id: "next", push: { ui: "detail" } } }] }] });
@@ -71,14 +74,72 @@ async function click(text: string) {
   const button = [...top().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
   expect(button).toBeDefined(); await act(async () => button.click()); await flushSnapshots();
 }
+async function hostedPage(features: string[], conversationBindingReady?: boolean, extensions = ["example"]) {
+  function Host() { useSidePanelHost(); return null; }
+  getState().features = ["extension_ui_stream_v1", ...features];
+  await act(async () => root.render(<Host />));
+  await act(async () => root.render(<><Host />{extensions.map((extension) => <NativeExtensionUI key={extension}
+    extension={extension} ui="main" manager="manager" conversationBindingReady={conversationBindingReady}
+    legacy={(props) => <LegacyExtensionUI {...props} />} />)}</>));
+  return seam.entries[0];
+}
 describe("native navigation repairs", () => {
+  it.each([
+    { reason: "a stream-only hub", features: [], ready: true },
+    { reason: "an unwired binding host", features: ["extension_ui_conversation_v1"], ready: undefined },
+  ])("omits conversation presentations with $reason", async ({ features, ready }) => {
+    const entry = await hostedPage(features, ready);
+    expect(entry.sent[0]).toMatchObject({ request: "open", context: { stream: { protocol: 1 } } });
+    expect(entry.sent[0]).not.toHaveProperty("context.conversation_presentations");
+  });
+
+  it.each([true, false])("retries an invalid panel open without losing the stream (request ID: %s)", async (hasID) => {
+    const entry = await hostedPage(["extension_ui_conversation_v1"], true);
+    const first = entry.sent[0];
+    if (first.request !== "open") throw Error("open expected");
+    const { conversation_presentations, ...context } = first.context;
+    expect(conversation_presentations).toEqual(["panel"]);
+    const error = { kind: "error", error: { code: "invalid", message: "Invalid request" } };
+    await act(async () => entry.frame({ ...error, request_id: "unrelated" }));
+    expect(entry.sent).toHaveLength(1);
+    await act(async () => entry.frame({ ...error, request_id: hasID ? first.request_id : undefined }));
+    expect(entry.sent).toHaveLength(2);
+    const retry = entry.sent[1];
+    expect(retry.request_id).not.toBe(first.request_id);
+    expect(retry).toEqual({ ...first, request_id: retry.request_id, context });
+    const snapshot: UIStreamSnapshot = { protocol: 1, session: "retry", epoch: "epoch", version: 1, root_key: "root", view: nativeView() };
+    await act(async () => entry.frame({ kind: "snapshot", request_id: retry.request_id, snapshot }));
+    expect(top().textContent).toContain("Native entry");
+    expect(entry.adapter.session.getState()).toMatchObject({ phase: "ready", pending: 0 });
+    expect(seam.draws).not.toHaveBeenCalled();
+  });
+
+  it("does not guess which concurrent page an invalid open without a request ID belongs to", async () => {
+    await hostedPage(["extension_ui_conversation_v1"], true, ["example", "another"]);
+    await act(async () => {
+      for (const entry of seam.entries) entry.frame({ kind: "error", error: { code: "invalid", message: "Invalid request" } });
+    });
+    expect(seam.entries.map((entry) => entry.sent.length)).toEqual([1, 1]);
+    expect(seam.draws).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { code: "invalid", ready: true, attempts: 2 },
+    { code: "invalid", ready: false, attempts: 1 },
+    { code: "rejected", ready: true, attempts: 1 },
+  ])("falls back to HTTP after $attempts $code open(s) with binding ready=$ready", async ({ code, ready, attempts }) => {
+    const entry = await hostedPage(["extension_ui_conversation_v1"], ready);
+    for (let index = 0; index < attempts; index++) {
+      await act(async () => entry.frame({ kind: "error", request_id: entry.sent[index].request_id, error: { code, message: "Cannot open" } }));
+    }
+    expect(entry.sent).toHaveLength(attempts);
+    expect(seam.draws).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["current", "departed", "conflict"])("presents a %s conversation receipt at most once on the originating visit", async (scenario) => {
-    function Host() { useSidePanelHost(); return null; }
-    await act(async () => root.render(<Host />));
     seam.views = [{ sections: [{ key: "section", items: [{ type: "button", key: "open", title: "Discuss", action: { id: "open" } }] }] }];
-    await act(async () => root.render(<><Host /><NativeExtensionUI extension="example" ui="main" manager="manager" legacy={() => null} /></>));
+    const entry = await hostedPage(["extension_ui_conversation_v1"], true);
     await flushSnapshots();
-    const entry = seam.entries[0];
     expect(entry.sent[0]).toMatchObject({ request: "open", context: { conversation_presentations: ["panel"] } });
     await click("Discuss");
     const request = entry.sent.find((item) => item.request === "event")!;
