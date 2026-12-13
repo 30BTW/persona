@@ -2,7 +2,6 @@
 // streaming the code changes: it is drawn once it has been still for a moment, with the current source available.
 import { useEffect, useRef, useState } from "react";
 import { cachedMermaid, mermaidProblem, notifyMermaidPriorityChanged, renderMermaid, type MermaidRenderPriority } from "../lib/mermaid";
-import { isNoHover } from "./media-query";
 import { Button, copyText, cx } from "./atoms";
 import { useBlockShare } from "./block-share";
 import { Disclosure } from "./Disclosure";
@@ -61,16 +60,16 @@ function watchPriority(target: Element, update: (priority: MermaidRenderPriority
   return () => { unwatchVisible(); unwatchNear(); };
 }
 
-// The zoomed view only opens on a click: its pan and pinch code loads then, from a chunk of its own, not with every
-// first screen that can draw a reply (LazyOverlay.tsx).
+// The zoomed view keeps its pan and pinch code in a separate chunk (LazyOverlay.tsx).
 export const MermaidViewer = lazyOverlay(() => import("./MermaidViewer").then((m) => m.MermaidViewer));
-// Reaching "Enlarge" (the pointer, the focus) starts the chunk, so the click opens it at once.
+// Hovering the diagram or reaching "Enlarge" starts the chunk before activation.
 const preloadViewer = () => void MermaidViewer.preload().catch(() => {});
 
 export function MermaidBlock({ code }: { code: string }) {
   const dark = useDark();
   const blockRef = useRef<HTMLDivElement>(null);
   const retryRef = useRef<() => void>(null);
+  const zoomRef = useRef<HTMLButtonElement>(null);
   const shareBlock = useBlockShare();
   const [diagram, setDiagram] = useState(() => {
     const svg = typeof document === "undefined" ? undefined : cachedMermaid(code, dark);
@@ -156,12 +155,12 @@ export function MermaidBlock({ code }: { code: string }) {
     <>
       {svg && (
         <button type="button" aria-label={showSource ? t("ui-mermaid.show_diagram") : t("ui-mermaid.show_source")} title={showSource ? t("ui-mermaid.show_diagram") : t("ui-mermaid.show_source")} onClick={() => setSource(!source)} className={tool}>
-          <Icon name={showSource ? "image" : "terminal"} size={13} />
+          <Icon name={showSource ? "image" : "code"} size={13} />
         </button>
       )}
       {svg && !showSource && (
-        <button type="button" aria-label={t("ui-mermaid.zoom")} title={t("ui-mermaid.zoom")} onClick={() => setBig(true)} onPointerEnter={preloadViewer} onFocus={preloadViewer} className={tool}>
-          <Icon name="external" size={13} />
+        <button ref={zoomRef} type="button" aria-label={t("ui-mermaid.zoom")} title={t("ui-mermaid.zoom")} onClick={() => setBig(true)} onPointerEnter={preloadViewer} onFocus={preloadViewer} className={tool}>
+          <Icon name="expand" size={13} />
         </button>
       )}
       {shareBlock && (
@@ -202,10 +201,19 @@ export function MermaidBlock({ code }: { code: string }) {
         </pre>
       ) : (
         <div
-          // on a touch screen (no hover to find "Enlarge" by) a tap on the diagram opens it big
-          onClick={() => isNoHover() && setBig(true)}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "touch") preloadViewer();
+          }}
+          onClick={(event) => {
+            if (event.defaultPrevented || window.getSelection()?.toString()) return;
+            if (!(event.target instanceof Element) || event.target.closest('a, button, input, select, textarea, summary, [role="button"], [role="link"]')) return;
+            // The viewer restores focus to the native Enlarge button when it closes.
+            zoomRef.current?.focus({ preventScroll: true });
+            setBig(true);
+          }}
           data-mermaid-diagram=""
-          className="overflow-x-auto rounded-[10px] border border-line bg-surface p-3 [@media(hover:none)]:cursor-zoom-in [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-h-[460px] [&_svg]:max-w-full"
+          // Keep the touch cursor rule: removing it increases the size of the shared Brotli stylesheet.
+          className="overflow-x-auto rounded-[10px] border border-line bg-surface p-3 cursor-zoom-in [@media(hover:none)]:cursor-zoom-in [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-h-[460px] [&_svg]:max-w-full"
           // Mermaid's strict mode has already sanitized this markup (DOMPurify)
           dangerouslySetInnerHTML={{ __html: svg }}
         />
