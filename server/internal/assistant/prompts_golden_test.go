@@ -281,7 +281,12 @@ func TestGoldenBotReadGroup(t *testing.T) {
 
 func TestGoldenLogicalSegmentHandoff(t *testing.T) {
 	for _, language := range []string{"en", "zh-Hans", "ja"} {
-		golden(t, "segment_handoff_"+language, prompts.RenderSegmentHandoff(prompts.SegmentHandoff{Language: language, Summary: "Earlier work", Recent: []prompts.HandoffTurn{{Role: "user", Text: "Continue the same task"}}, Partial: true, Text: "Next message"}))
+		golden(t, "segment_handoff_"+language, prompts.RenderSegmentHandoff(prompts.SegmentHandoff{
+			Language: language,
+			Previous: prompts.EngineHandoffTranscript{Engine: "agy", Session: "11111111-2222-3333-4444-555555555555", Path: "/example/session.jsonl"},
+			Summary:  "Earlier work", Recent: []prompts.HandoffTurn{{Role: "user", Text: "Continue the same task"}},
+			Partial: true, Text: "Next message",
+		}))
 	}
 }
 

@@ -484,7 +484,7 @@ func TestAssistantRuntimeHandoffExtractsAgyCheckpointSummary(t *testing.T) {
 		`{"step_index":5,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-11-30T10:00:05Z","content":"Recent question"}`,
 		`{"step_index":6,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-30T10:00:06Z","content":"Recent answer"}`,
 	}, "\n") + "\n"
-	agyTestFile(t, n.agyDataRoot(), conv, lines)
+	path := agyTestFile(t, n.agyDataRoot(), conv, lines)
 
 	host.mu.Lock()
 	host.answer = func(string, json.RawMessage) (any, error) {
@@ -500,12 +500,13 @@ func TestAssistantRuntimeHandoffExtractsAgyCheckpointSummary(t *testing.T) {
 	}
 	host.mu.Unlock()
 
-	raw, err := nodeCall(t, n, "assistant.handoff", map[string]any{"session_id": runtimeCompactTestID})
+	raw, err := nodeCall(t, n, "assistant.handoff", map[string]any{"session_id": runtimeCompactTestID, "include_reference": true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got Handoff
 	want := Handoff{
+		NativeSessionID: conv, TranscriptPath: path,
 		Summary: "# Latest summary\nOpen work: finish PR.",
 		Recent: []HandoffTurn{
 			{Role: "user", Text: "Recent question"},

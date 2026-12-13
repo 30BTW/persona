@@ -1444,6 +1444,7 @@ func RenderTodoDirection(d DirectionNotes) string {
 
 // SegmentHandoff continues the same logical conversation on a new engine.
 type SegmentHandoff struct {
+	Previous          EngineHandoffTranscript
 	Language          string
 	FromLauncher      string
 	FromModel         string

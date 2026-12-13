@@ -128,3 +128,41 @@ func TestOversizedHandoffSummaryStaysUTF8SafeAndMonotonic(t *testing.T) {
 		t.Fatalf("oversized core summary should end with the clipping ellipsis, got %q", bounded[max(0, len(bounded)-20):])
 	}
 }
+
+func TestAssistantHandoffReferenceOnly(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+	n := assistantNode(t)
+	path := writeClaudeCompactTranscript(t, id, "Not requested")
+	n.paths[id] = path
+	n.pathsAt = map[string]time.Time{id: time.Now()}
+	check := func(want string) {
+		t.Helper()
+		raw, err := nodeCall(t, n, "assistant.handoff", map[string]any{"session_id": id, "reference_only": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h Handoff
+		if err := json.Unmarshal(raw, &h); err != nil || h.NativeSessionID != id || h.TranscriptPath != want || h.Summary != "" || len(h.Recent) != 0 {
+			t.Fatalf("reference = %s, err = %v", raw, err)
+		}
+	}
+	check(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+}
+
+func TestAssistantHandoffCodexThread(t *testing.T) {
+	n, _ := testNode(t)
+	n.codices = newCodexRegistry()
+	const thread = "11111111-2222-4333-8444-555555555555"
+	home := t.TempDir()
+	writeMetaRollout(t, home, thread, `{"id":"`+thread+`","cwd":"/work/app","source":"cli"}`, time.Now())
+	path := rolloutPath(home, thread)
+	id := n.registerCodex(home, thread, path)
+	native, got := n.handoffReference(id)
+	if id == thread || native != thread || path == "" || got != path {
+		t.Fatalf("key %q resolved to (%q, %q), want (%q, %q)", id, native, got, thread, path)
+	}
+}

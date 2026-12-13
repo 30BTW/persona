@@ -866,11 +866,14 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 					return err
 				}
 				if len(prev) > 0 {
-					handoff = prev
+					handoff, err = forwardLogicalHandoff(prev, source.MachineID, p.MachineID)
+					if err != nil {
+						return err
+					}
 				}
 			}
 			if len(handoff) == 0 {
-				h, err := s.logicalSwitchHandoff(ctx, st, c)
+				h, err := s.logicalSwitchHandoff(ctx, st, c, p.MachineID)
 				if err != nil {
 					return err
 				}
@@ -1484,7 +1487,11 @@ func renderLogicalHandoff(language string, h mainHandoff, text string) string {
 	for _, t := range h.Recent {
 		turns = append(turns, prompts.HandoffTurn{Role: t.Role, Text: t.Text})
 	}
-	return segmentrotate.RenderBoundedHandoffWithProtocols(language, h.FromLauncher, h.FromModel, h.Summary, turns, h.OpenTodos, h.WorkflowProtocols, h.Partial, text)
+	return segmentrotate.RenderSegment(prompts.SegmentHandoff{
+		Language: language, FromLauncher: h.FromLauncher, FromModel: h.FromModel,
+		Previous: prompts.EngineHandoffTranscript{Engine: h.FromEngine, Session: h.NativeSessionID, Path: h.TranscriptPath},
+		Summary:  h.Summary, Recent: turns, OpenTodos: h.OpenTodos, WorkflowProtocols: h.WorkflowProtocols, Partial: h.Partial, Text: text,
+	})
 }
 
 func logicalHandoffExecution(row proto.Session, c *db.LogicalConversation, items []proto.Item) (string, string) {
@@ -1550,13 +1557,39 @@ func (s *Service) handoffOpenTodos(ctx context.Context, sid string) string {
 	return segmentrotate.FormatOpenTodoPointers(string(s.lang(ctx)), ptrs)
 }
 
-func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) (mainHandoff, error) {
+// A segment switched away before its first turn forwards the original handoff, including any preparation metadata.
+func forwardLogicalHandoff(prev json.RawMessage, from, to string) (json.RawMessage, error) {
+	if from != "" && from == to {
+		return prev, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(prev, &fields); err != nil {
+		return nil, err
+	}
+	delete(fields, "transcript_path")
+	return json.Marshal(fields)
+}
+
+func (h *mainHandoff) setPreviousSession(a conversationlog.Segment, target string, source mainHandoff) {
+	if a.MachineID == "" || a.MachineID != target {
+		return
+	}
+	h.FromEngine = proto.AssistantEngineKind(a.Engine)
+	h.NativeSessionID = cmp.Or(source.NativeSessionID, a.SessionID)
+	if h.FromEngine == "agy" {
+		h.NativeSessionID = strings.TrimPrefix(h.NativeSessionID, "agy-")
+	}
+	h.TranscriptPath = source.TranscriptPath
+}
+
+func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, target string) (mainHandoff, error) {
 	var h mainHandoff
 	raw, err := s.logicalHistory().Call(ctx, st, c, DeviceAssistantHandoff, json.RawMessage(`{}`))
 	if err != nil {
 		// When the active source machine is offline and Postgres has no covered page yet,
 		// degrade to a partial handoff carrying any persisted summary instead of blocking failover.
 		if a, ok := c.Active(); ok && (errors.Is(busError(err), apierr.ErrOffline) || errors.Is(busError(err), rpc.ErrClosed) || s.machinePhysicallyOffline(ctx, a.MachineID)) {
+			h.setPreviousSession(a, target, mainHandoff{})
 			h.Partial = true
 			h.SummarySource = proto.HandoffSummaryNone
 			h.SummaryFallback = "source machine offline"
@@ -1593,22 +1626,33 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 				if clean := sanitizeLogicalHandoffText(source.Summary); clean != "" {
 					h.Summary = clean
 					h.SummarySource = proto.HandoffSummaryPersisted
-					return boundLogicalHandoff(h), nil
 				}
 			}
 		}
-	}
-	// The source engine's own compaction result is always preferred. The logical
-	// handoff already reads persisted summaries; ask its active source live once too,
-	// bypassing any stale empty database summary cache.
-	if a, ok := c.Active(); ok {
-		var source mainHandoff
-		if err = s.logicalHistory().PhysicalCall(withLiveHistoryRead(ctx), a.MachineID, DeviceAssistantHandoff, map[string]any{"session_id": a.SessionID}, &source); err == nil {
-			if clean := sanitizeLogicalHandoffText(source.Summary); clean != "" {
-				h.Summary = clean
-				h.SummarySource = proto.HandoffSummaryRuntime
-				return boundLogicalHandoff(h), nil
+
+		// A cached summary needs only the local reference. Otherwise fetch both in the existing live read.
+		local := a.MachineID != "" && a.MachineID == target
+		if h.Summary == "" || local {
+			params := map[string]any{"session_id": a.SessionID}
+			if h.Summary != "" {
+				params["reference_only"] = true
+			} else if local {
+				params["include_reference"] = true
 			}
+			var source mainHandoff
+			if err := s.logicalHistory().PhysicalCall(withLiveHistoryRead(ctx), a.MachineID, DeviceAssistantHandoff, params, &source); err != nil {
+				source = mainHandoff{}
+			}
+			h.setPreviousSession(a, target, source)
+			if h.Summary == "" {
+				if clean := sanitizeLogicalHandoffText(source.Summary); clean != "" {
+					h.Summary = clean
+					h.SummarySource = proto.HandoffSummaryRuntime
+				}
+			}
+		}
+		if h.Summary != "" {
+			return boundLogicalHandoff(h), nil
 		}
 	}
 	if len(h.Recent) == 0 {

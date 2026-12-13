@@ -566,8 +566,51 @@ type HandoffTurn struct {
 // Handoff is what assistant.handoff reads from a conversation: its latest compaction summary ("" when it was never
 // compacted) and the messages after it, the newest last.
 type Handoff struct {
-	Summary string        `json:"summary"`
-	Recent  []HandoffTurn `json:"recent"`
+	NativeSessionID string        `json:"native_session_id,omitempty"`
+	TranscriptPath  string        `json:"transcript_path,omitempty"`
+	Summary         string        `json:"summary"`
+	Recent          []HandoffTurn `json:"recent"`
+}
+
+// handoffReference resolves a local file without reading its contents, even when the manager already has a summary.
+func (n *Node) handoffReference(id string) (string, string) {
+	id = n.resolveSessionAlias("assistant.handoff", id)
+	native := id
+	var path string
+	if conv := n.agyHandoffConversation(id); conv != "" {
+		native = conv
+		if localAgyCompactionRuntime(n.runtimes.ownerOf(id)) {
+			path = n.agyTranscriptFilePath(conv)
+			if !n.scopedTranscriptAllows(path) {
+				path = ""
+			}
+		}
+	} else {
+		if src, ok := n.codexSource(id); ok && src.thread != "" {
+			native = src.thread
+		} else if alias := n.runtimes.transcriptOf(id); alias != "" {
+			native = alias
+		} else if runtimeSessionID(id) {
+			if thread := n.runtimeCodexThreadOf(id); thread != "" {
+				native, id = thread, thread
+			}
+		}
+		if validID(native) || runtimeSessionID(id) {
+			path = n.transcriptPath(id)
+		}
+	}
+	if path == "" {
+		return native, ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return native, ""
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return native, ""
+	}
+	return native, path
 }
 
 // assistantHandoff reads what a new main conversation should know of conversation id (docs/assistant/assistant.md

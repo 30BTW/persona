@@ -401,12 +401,22 @@ func RenderBoundedHandoff(language, fromLauncher, fromModel, summary string, rec
 // RenderBoundedHandoffWithProtocols renders prompts.RenderSegmentHandoff with an optional bounded
 // loaded-protocol summary (<= WorkflowProtocolMaxBytes) alongside open to-dos.
 func RenderBoundedHandoffWithProtocols(language, fromLauncher, fromModel, summary string, recent []prompts.HandoffTurn, openTodos, workflowProtocols string, partial bool, text string) string {
-	launcher, model, cleanSummary, cleanRecent, isPartial := BoundHandoff(fromLauncher, fromModel, summary, recent, partial)
-	cleanOpenTodos := BoundOpenTodos(openTodos)
-	cleanProtocols := BoundWorkflowProtocols(workflowProtocols)
+	return RenderSegment(prompts.SegmentHandoff{
+		Language: language, FromLauncher: fromLauncher, FromModel: fromModel,
+		Summary: summary, Recent: recent, OpenTodos: openTodos, WorkflowProtocols: workflowProtocols,
+		Partial: partial, Text: text,
+	})
+}
+
+// RenderSegment includes the optional previous session in the same context budget.
+func RenderSegment(h prompts.SegmentHandoff) string {
+	launcher, model, cleanSummary, cleanRecent, isPartial := BoundHandoff(h.FromLauncher, h.FromModel, h.Summary, h.Recent, h.Partial)
+	cleanOpenTodos := BoundOpenTodos(h.OpenTodos)
+	cleanProtocols := BoundWorkflowProtocols(h.WorkflowProtocols)
 	renderBlock := func(curSummary string, curRecent []prompts.HandoffTurn, curTodos, curProtocols string, curPartial bool, body string) string {
 		return prompts.RenderSegmentHandoff(prompts.SegmentHandoff{
-			Language:          language,
+			Language:          h.Language,
+			Previous:          h.Previous,
 			FromLauncher:      launcher,
 			FromModel:         model,
 			Summary:           curSummary,
@@ -456,5 +466,5 @@ func RenderBoundedHandoffWithProtocols(language, fromLauncher, fromModel, summar
 			}
 		}
 	}
-	return renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, cleanProtocols, isPartial, text)
+	return renderBlock(cleanSummary, cleanRecent, cleanOpenTodos, cleanProtocols, isPartial, h.Text)
 }

@@ -856,6 +856,9 @@ type mainHandoff struct {
 	// For: the new main conversation it waits in, started without a message (Android starts it empty, then sends).
 	// A cleared external choice reserves this ID before its start, so retries cannot create another conversation.
 	For               string                     `json:"for,omitempty"`
+	FromEngine        string                     `json:"from_engine,omitempty"`
+	NativeSessionID   string                     `json:"native_session_id,omitempty"`
+	TranscriptPath    string                     `json:"transcript_path,omitempty"`
 	FromLauncher      string                     `json:"from_launcher,omitempty"`
 	FromModel         string                     `json:"from_model,omitempty"`
 	Summary           string                     `json:"summary,omitempty"`
