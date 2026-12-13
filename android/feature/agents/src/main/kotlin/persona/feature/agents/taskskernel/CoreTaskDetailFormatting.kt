@@ -1,13 +1,19 @@
 package persona.feature.agents.taskskernel
 
 import androidx.annotation.StringRes
+import java.net.URI
 import java.util.Locale
+import persona.core.contracts.DecisionReview
 import persona.core.contracts.TaskBrief
+import persona.core.contracts.TodoAsk
 import persona.core.contracts.TodoImage
 import persona.core.contracts.api.CoreTaskContent
 import persona.core.contracts.api.CoreTaskDetail
+import persona.core.contracts.api.CoreTaskLink
+import persona.core.contracts.api.CoreTaskLinkRole
 import persona.core.contracts.api.CoreTaskStartFailure
 import persona.core.contracts.api.HandoffDeliveryStatus
+import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.TodoContextHandoff
 import persona.core.contracts.generated.TaskExternalRunStatus
 import persona.core.contracts.generated.TodoActorKind
@@ -34,6 +40,151 @@ import persona.feature.agents.TodoStage
 internal object CoreTaskDetailFormat {
     private val HEX = "0123456789ABCDEF".toCharArray()
     private val WHITESPACE = Regex("\\s+")
+    private val GITHUB_PR_PATH = Regex("^/([^/]+)/([^/]+)/pull/(\\d+)(?:/.*)?$", RegexOption.IGNORE_CASE)
+    private val GITHUB_ISSUE_PATH = Regex("^/([^/]+)/([^/]+)/issues/(\\d+)(?:/.*)?$", RegexOption.IGNORE_CASE)
+    private val GITLAB_MR_PATH = Regex("^/(.+?)/(?:-/)?merge_requests/(\\d+)(?:/.*)?$", RegexOption.IGNORE_CASE)
+    private val GITLAB_ISSUE_PATH = Regex("^/(.+?)/-/issues/(\\d+)(?:/.*)?$", RegexOption.IGNORE_CASE)
+    private val GITLAB_PLAIN_ISSUE_PATH = Regex("^/(.+?)/issues/(\\d+)(?:/.*)?$", RegexOption.IGNORE_CASE)
+    private val MANAGED_LINK_KINDS = setOf("personal_todo", "inbox_item", "external_binding")
+
+    /** Ask identifier for `POST /api/v1/tasks/{id}/asks/{ask}/answer` (`todo:decision@<asked_at>`). */
+    fun decisionAskId(ask: TodoAsk): String? =
+        ask.askedAt.trim().takeIf(String::isNotEmpty)?.let { "todo:decision@$it" }
+
+    /** Review timestamp used for `decision-dismiss` / `decision-undo-dismiss`. */
+    fun effectiveReviewAt(decisionReview: DecisionReview?, ask: TodoAsk?): String? =
+        decisionReview?.reviewAt?.trim()?.takeIf(String::isNotEmpty)
+            ?: ask?.askedAt?.trim()?.takeIf(String::isNotEmpty)
+
+    /** True when an older Hub lacks a write route (plain 404 without domain code, 405, 501, or unsupported fake). */
+    fun isUnsupportedRouteError(error: Throwable): Boolean {
+        if (error is UnsupportedOperationException) return true
+        if (error is HubCodedFailure) {
+            return error.status == 405 || error.status == 501 ||
+                (error.status == 404 && error.code.isNullOrBlank())
+        }
+        return false
+    }
+
+    /** True when a link is owned by an internal workflow (`taskapp.ManagedLink`) and cannot be deleted via `/links`. */
+    fun isManagedLink(link: CoreTaskLink): Boolean {
+        val kind = link.kind.trim()
+        val ref = link.externalRef?.trim().orEmpty()
+        return kind in MANAGED_LINK_KINDS || ref.startsWith("inbox:") || ref.startsWith("binding:")
+    }
+
+    /** Structured task link metadata derived from a validated HTTP(S) URL. */
+    data class ParsedLinkUrl(
+        val kind: String,
+        val externalRef: String,
+        val role: CoreTaskLinkRole,
+        val url: String,
+    )
+
+    /** Parses a user-pasted HTTP(S) URL into `TaskLinkInput` defaults, mirroring Web `parseExternalSourceUrl`. */
+    fun parseTaskLinkUrl(raw: String): ParsedLinkUrl? {
+        val safeUrl = safeExternalUrl(raw) ?: return null
+        val uri = runCatching { URI(safeUrl) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase(Locale.ROOT)?.takeIf(String::isNotBlank) ?: return null
+        val path = uri.rawPath.orEmpty()
+        val origin = buildString {
+            append(uri.scheme.lowercase(Locale.ROOT))
+            append("://")
+            append(uri.host)
+            if (uri.port != -1) append(':').append(uri.port)
+        }
+        val isGitHub = host == "github.com" || host.endsWith(".github.com") || "github" in host
+        val isGitLab = host == "gitlab.com" || host.endsWith(".gitlab.com") || "gitlab" in host
+        val isDoc = host == "notion.so" || host.endsWith(".notion.so") || host.endsWith(".notion.site") ||
+            host == "docs.google.com" || "confluence" in host
+
+        GITLAB_MR_PATH.matchEntire(path)?.takeIf { isGitLab || "/merge_requests/" in path }?.let { match ->
+            val repo = normalizeRepoPath(match.groupValues[1])
+            val number = match.groupValues[2]
+            if (repo.isNotEmpty()) {
+                return ParsedLinkUrl(
+                    kind = "gitlab_mr",
+                    externalRef = "$repo!$number",
+                    role = CoreTaskLinkRole.Delivery,
+                    url = "$origin/$repo/-/merge_requests/$number",
+                )
+            }
+        }
+        (GITLAB_ISSUE_PATH.matchEntire(path) ?: if (isGitLab) GITLAB_PLAIN_ISSUE_PATH.matchEntire(path) else null)?.let { match ->
+            val repo = normalizeRepoPath(match.groupValues[1])
+            val number = match.groupValues[2]
+            if (repo.isNotEmpty()) {
+                return ParsedLinkUrl(
+                    kind = "gitlab_issue",
+                    externalRef = "$repo#$number",
+                    role = CoreTaskLinkRole.Reference,
+                    url = "$origin/$repo/-/issues/$number",
+                )
+            }
+        }
+        if (isGitHub) {
+            GITHUB_PR_PATH.matchEntire(path)?.let { match ->
+                val repo = "${match.groupValues[1]}/${match.groupValues[2]}"
+                val number = match.groupValues[3]
+                return ParsedLinkUrl(
+                    kind = "github_pr",
+                    externalRef = "$repo#$number",
+                    role = CoreTaskLinkRole.Delivery,
+                    url = "$origin/$repo/pull/$number",
+                )
+            }
+            GITHUB_ISSUE_PATH.matchEntire(path)?.let { match ->
+                val repo = "${match.groupValues[1]}/${match.groupValues[2]}"
+                val number = match.groupValues[3]
+                return ParsedLinkUrl(
+                    kind = "github_issue",
+                    externalRef = "$repo#$number",
+                    role = CoreTaskLinkRole.Reference,
+                    url = "$origin/$repo/issues/$number",
+                )
+            }
+        }
+        return ParsedLinkUrl(
+            kind = if (isDoc) "doc" else "web",
+            externalRef = safeUrl,
+            role = CoreTaskLinkRole.Reference,
+            url = safeUrl,
+        )
+    }
+
+    private fun normalizeRepoPath(raw: String): String =
+        raw.trim('/').removeSuffix(".git").removeSuffix(".GIT")
+
+    /** Primary display label for a [CoreTaskLink]. */
+    fun linkPrimaryText(link: CoreTaskLink): String =
+        link.label?.trim()?.takeIf(String::isNotEmpty)
+            ?: link.externalRef?.trim()?.takeIf(String::isNotEmpty)
+            ?: link.url?.trim()?.takeIf(String::isNotEmpty)
+            ?: link.kind
+
+    fun linkIcon(kind: String): PhIcon = when (kind.lowercase(Locale.ROOT)) {
+        "github_pr", "gitlab_mr", "pr", "pull_request", "mr", "merge_request" -> PersonaIcons.pullRequest
+        "doc", "lark_doc" -> PersonaIcons.document
+        else -> PersonaIcons.link
+    }
+
+    @StringRes
+    fun linkKindLabelRes(kind: String): Int? = when (kind.lowercase(Locale.ROOT)) {
+        "github_pr", "pr", "pull_request" -> R.string.agents_tasks_kernel_link_kind_pr
+        "gitlab_mr", "mr", "merge_request" -> R.string.agents_tasks_kernel_link_kind_mr
+        "github_issue", "gitlab_issue", "issue" -> R.string.agents_tasks_kernel_link_kind_issue
+        "doc", "lark_doc" -> R.string.agents_tasks_kernel_link_kind_doc
+        "web" -> R.string.agents_tasks_kernel_link_kind_web
+        "inbox_item" -> R.string.agents_tasks_kernel_link_kind_inbox
+        else -> null
+    }
+
+    @StringRes
+    fun linkRoleLabelRes(role: String): Int = when (role.lowercase(Locale.ROOT)) {
+        "delivery" -> R.string.agents_tasks_kernel_link_role_delivery
+        "context" -> R.string.agents_tasks_kernel_link_role_context
+        else -> R.string.agents_tasks_kernel_link_role_reference
+    }
 
     /** Known lifecycle stage shown by `TodoStageBar`; null for general work or unknown values. */
     fun visibleStage(stage: String?, stageKind: String?): TodoStage? {

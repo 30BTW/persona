@@ -2,7 +2,9 @@ package persona.core.contracts.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import persona.core.contracts.DecisionReview
 import persona.core.contracts.Todo
+import persona.core.contracts.TodoDecision
 import persona.core.contracts.TodoDelivery
 import persona.core.contracts.TodoImageUpload
 import persona.core.contracts.generated.TaskID
@@ -12,6 +14,8 @@ import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TaskPageCursor
 import persona.core.contracts.generated.TaskSummary
 import persona.core.contracts.generated.TaskTitle
+import persona.core.contracts.generated.TodoAskAnswer
+import persona.core.contracts.generated.TodoAskAnswered
 import persona.core.contracts.generated.TodoBlockerID
 import persona.core.contracts.generated.TodoStillRunning
 
@@ -95,6 +99,32 @@ interface CoreTasksApi {
     suspend fun addBlocker(address: TaskAddress, blocker: CoreTaskBlocker): CoreTaskGate
     suspend fun satisfyBlocker(address: TaskAddress, blockerId: TodoBlockerID)
     suspend fun removeBlocker(address: TaskAddress, blockerId: TodoBlockerID)
+
+    /** Reuse [operationId] (bare UUID) if retrying the same ask answer after losing its response. */
+    suspend fun answerAsk(
+        address: TaskAddress,
+        askId: String,
+        input: TodoAskAnswer,
+        operationId: String,
+    ): TodoAskAnswered = throw UnsupportedOperationException("answerAsk is not supported")
+
+    suspend fun recordDecision(address: TaskAddress, input: CoreTaskDecisionInput): CoreTaskDecisionWrite =
+        throw UnsupportedOperationException("recordDecision is not supported")
+
+    suspend fun editDecisionSupersedes(address: TaskAddress, decisionId: String, supersedesId: String): TodoDecision =
+        throw UnsupportedOperationException("editDecisionSupersedes is not supported")
+
+    suspend fun addLink(address: TaskAddress, input: CoreTaskLinkInput): CoreTaskLink =
+        throw UnsupportedOperationException("addLink is not supported")
+
+    suspend fun removeLink(address: TaskAddress, linkId: String): Unit =
+        throw UnsupportedOperationException("removeLink is not supported")
+
+    suspend fun dismissDecision(address: TaskAddress, reviewAt: String): DecisionReview =
+        throw UnsupportedOperationException("dismissDecision is not supported")
+
+    suspend fun undoDismissDecision(address: TaskAddress, reviewAt: String, dismissalId: String): DecisionReview =
+        throw UnsupportedOperationException("undoDismissDecision is not supported")
 }
 
 @Serializable
@@ -183,3 +213,34 @@ data class CoreTaskDoneCheck(
         Unknown,
     }
 }
+
+@Serializable
+data class CoreTaskDecisionInput(
+    val question: String,
+    val choice: String,
+    val reason: String? = null,
+    @SerialName("supersedes_id") val supersedesId: String? = null,
+    val source: String? = null,
+)
+
+@Serializable
+data class CoreTaskDecisionWrite(
+    val decision: TodoDecision,
+    val inserted: Boolean = true,
+)
+
+@Serializable
+enum class CoreTaskLinkRole(val wire: String) {
+    @SerialName("delivery") Delivery("delivery"),
+    @SerialName("reference") Reference("reference"),
+    @SerialName("context") Context("context"),
+}
+
+@Serializable
+data class CoreTaskLinkInput(
+    val kind: String,
+    @SerialName("external_ref") val externalRef: String,
+    val role: CoreTaskLinkRole = CoreTaskLinkRole.Reference,
+    val label: String? = null,
+    val url: String? = null,
+)

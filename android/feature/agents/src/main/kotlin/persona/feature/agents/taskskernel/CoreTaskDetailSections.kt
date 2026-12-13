@@ -418,11 +418,16 @@ internal fun LazyListScope.coreTaskExternalRunSection(
     }
 }
 
-/** Read-only recorded decisions section (`decisions`), with optional toggle for superseded history. */
+/** Recorded decisions section (`decisions`), with optional write controls and toggle for superseded history. */
 internal fun LazyListScope.coreTaskDecisionsSection(
     decisions: List<TodoDecision>,
     showRevised: Boolean,
     onToggleShowRevised: () -> Unit,
+    canWrite: Boolean = false,
+    busy: Boolean = false,
+    onAddDecision: (() -> Unit)? = null,
+    onReviseDecision: ((TodoDecision) -> Unit)? = null,
+    onUnlinkDecisionRevision: ((TodoDecision) -> Unit)? = null,
 ) {
     if (decisions.isEmpty()) return
     val current = decisions.filter { it.isCurrent }
@@ -434,6 +439,15 @@ internal fun LazyListScope.coreTaskDecisionsSection(
         JSectionHeader(
             title = stringResource(R.string.agents_tasks_kernel_decisions_title),
             count = current.size.takeIf { it > 0 } ?: decisions.size,
+            action = if (canWrite && onAddDecision != null) ({
+                JTextButton(
+                    text = stringResource(R.string.agents_tasks_kernel_decision_add),
+                    onClick = onAddDecision,
+                    enabled = !busy,
+                    icon = PersonaIcons.add,
+                    modifier = Modifier.testTag("core-detail-decision-add"),
+                )
+            }) else null,
             modifier = Modifier.testTag("core-detail-decisions-header"),
         )
     }
@@ -445,6 +459,10 @@ internal fun LazyListScope.coreTaskDecisionsSection(
                     decision = decision,
                     supersededTarget = decision.supersedesId.takeIf(String::isNotEmpty)?.let(byId::get),
                     index = index,
+                    canWrite = canWrite,
+                    busy = busy,
+                    onRevise = onReviseDecision?.let { fn -> { fn(decision) } },
+                    onUnlinkRevision = onUnlinkDecisionRevision?.let { fn -> { fn(decision) } },
                 )
             }
         }
@@ -465,11 +483,16 @@ internal fun LazyListScope.coreTaskDecisionsSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CoreTaskDecisionRow(
     decision: TodoDecision,
     supersededTarget: TodoDecision?,
     index: Int,
+    canWrite: Boolean,
+    busy: Boolean,
+    onRevise: (() -> Unit)?,
+    onUnlinkRevision: (() -> Unit)?,
 ) {
     val palette = PersonaTheme.palette
     val off = !decision.isCurrent
@@ -523,6 +546,31 @@ private fun CoreTaskDecisionRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (canWrite && !off && (onRevise != null || (decision.supersedesId.isNotEmpty() && onUnlinkRevision != null))) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            ) {
+                if (onRevise != null) {
+                    JTextButton(
+                        text = stringResource(R.string.agents_tasks_kernel_decision_revise_action),
+                        onClick = onRevise,
+                        enabled = !busy,
+                        icon = PersonaIcons.edit,
+                        modifier = Modifier.testTag("core-detail-decision-revise-${decision.id}"),
+                    )
+                }
+                if (decision.supersedesId.isNotEmpty() && onUnlinkRevision != null) {
+                    JTextButton(
+                        text = stringResource(R.string.agents_tasks_kernel_decision_unlink_revision),
+                        onClick = onUnlinkRevision,
+                        enabled = !busy,
+                        icon = PersonaIcons.undo,
+                        modifier = Modifier.testTag("core-detail-decision-unlink-${decision.id}"),
+                    )
+                }
+            }
         }
     }
 }

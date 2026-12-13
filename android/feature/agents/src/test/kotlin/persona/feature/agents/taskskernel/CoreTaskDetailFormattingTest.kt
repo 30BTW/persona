@@ -6,11 +6,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.DecisionReview
 import persona.core.contracts.TaskBrief
+import persona.core.contracts.TodoAsk
 import persona.core.contracts.TodoImage
 import persona.core.contracts.api.CoreTaskContent
+import persona.core.contracts.api.CoreTaskLink
+import persona.core.contracts.api.CoreTaskLinkRole
 import persona.core.contracts.api.CoreTaskStartFailure
 import persona.core.contracts.api.HandoffDeliveryStatus
+import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.TodoContextHandoff
 import persona.core.contracts.generated.MachineID
 import persona.core.contracts.generated.SessionID
@@ -231,5 +236,74 @@ class CoreTaskDetailFormattingTest {
 
         val emptyId = TodoImage(id = "", url = "/api/v1/tasks/task-1/images/")
         assertNull(CoreTaskDetailFormat.validTaskImagePath("task-1", emptyId))
+    }
+
+    @Test
+    fun decisionAskIdAndReviewAtFollowServerConventions() {
+        val ask = TodoAsk(outcome = "decide", askedAt = "2026-12-12T08:00:00Z")
+        assertEquals("todo:decision@2026-12-12T08:00:00Z", CoreTaskDetailFormat.decisionAskId(ask))
+        assertNull(CoreTaskDetailFormat.decisionAskId(TodoAsk(askedAt = "   ")))
+        assertEquals(
+            "2026-12-12T09:00:00Z",
+            CoreTaskDetailFormat.effectiveReviewAt(DecisionReview(reviewAt = "2026-12-12T09:00:00Z"), ask),
+        )
+        assertEquals("2026-12-12T08:00:00Z", CoreTaskDetailFormat.effectiveReviewAt(null, ask))
+    }
+
+    @Test
+    fun unsupportedRouteErrorDistinguishesOlderHubsFromCodedDomainErrors() {
+        fun coded(status: Int?, code: String?) = object : Exception("err"), HubCodedFailure {
+            override val status: Int? = status
+            override val code: String? = code
+            override val delivered: String? = null
+        }
+        assertTrue(CoreTaskDetailFormat.isUnsupportedRouteError(UnsupportedOperationException("unsupported")))
+        assertTrue(CoreTaskDetailFormat.isUnsupportedRouteError(coded(404, null)))
+        assertTrue(CoreTaskDetailFormat.isUnsupportedRouteError(coded(405, null)))
+        assertTrue(CoreTaskDetailFormat.isUnsupportedRouteError(coded(501, null)))
+        assertFalse(CoreTaskDetailFormat.isUnsupportedRouteError(coded(404, "task_not_found")))
+        assertFalse(CoreTaskDetailFormat.isUnsupportedRouteError(coded(409, "ask_stale")))
+        assertFalse(CoreTaskDetailFormat.isUnsupportedRouteError(IllegalStateException("network")))
+    }
+
+    @Test
+    fun parseTaskLinkUrlDetectsCodeDocsAndWebAndRejectsUnsafeSchemes() {
+        val ghPr = CoreTaskDetailFormat.parseTaskLinkUrl("https://github.com/nwverse/persona/pull/31403/files")
+        assertEquals("github_pr", ghPr?.kind)
+        assertEquals("nwverse/persona#31403", ghPr?.externalRef)
+        assertEquals(CoreTaskLinkRole.Delivery, ghPr?.role)
+        assertEquals("https://github.com/nwverse/persona/pull/31403", ghPr?.url)
+
+        val ghIssue = CoreTaskDetailFormat.parseTaskLinkUrl("https://github.com/nwverse/persona/issues/31386")
+        assertEquals("github_issue", ghIssue?.kind)
+        assertEquals("nwverse/persona#31386", ghIssue?.externalRef)
+        assertEquals(CoreTaskLinkRole.Reference, ghIssue?.role)
+
+        val glMr = CoreTaskDetailFormat.parseTaskLinkUrl("https://gitlab.com/team/app/-/merge_requests/42")
+        assertEquals("gitlab_mr", glMr?.kind)
+        assertEquals("team/app!42", glMr?.externalRef)
+        assertEquals(CoreTaskLinkRole.Delivery, glMr?.role)
+
+        val doc = CoreTaskDetailFormat.parseTaskLinkUrl("https://docs.google.com/document/d/abc123")
+        assertEquals("doc", doc?.kind)
+        assertEquals(CoreTaskLinkRole.Reference, doc?.role)
+
+        val web = CoreTaskDetailFormat.parseTaskLinkUrl("https://example.com/spec")
+        assertEquals("web", web?.kind)
+        assertEquals("https://example.com/spec", web?.externalRef)
+
+        assertNull(CoreTaskDetailFormat.parseTaskLinkUrl("javascript:alert(1)"))
+        assertNull(CoreTaskDetailFormat.parseTaskLinkUrl("file:///etc/passwd"))
+        assertNull(CoreTaskDetailFormat.parseTaskLinkUrl("https://user:pass@example.com/secret"))
+        assertNull(CoreTaskDetailFormat.parseTaskLinkUrl("not-a-url"))
+    }
+
+    @Test
+    fun isManagedLinkProtectsWorkflowOwnedLinks() {
+        assertTrue(CoreTaskDetailFormat.isManagedLink(CoreTaskLink("l1", "inbox_item", "context")))
+        assertTrue(CoreTaskDetailFormat.isManagedLink(CoreTaskLink("l2", "personal_todo", "reference")))
+        assertTrue(CoreTaskDetailFormat.isManagedLink(CoreTaskLink("l3", "web", "context", externalRef = "inbox:123")))
+        assertTrue(CoreTaskDetailFormat.isManagedLink(CoreTaskLink("l4", "web", "context", externalRef = "binding:456")))
+        assertFalse(CoreTaskDetailFormat.isManagedLink(CoreTaskLink("l5", "github_pr", "delivery", externalRef = "nwverse/persona#31403")))
     }
 }

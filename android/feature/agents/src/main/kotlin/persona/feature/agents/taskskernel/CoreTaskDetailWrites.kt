@@ -1,0 +1,848 @@
+package persona.feature.agents.taskskernel
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.launch
+import persona.core.contracts.TodoAsk
+import persona.core.contracts.TodoDecision
+import persona.core.contracts.api.CoreTaskAccept
+import persona.core.contracts.api.CoreTaskDecisionInput
+import persona.core.contracts.api.CoreTaskDetail
+import persona.core.contracts.api.CoreTaskGate
+import persona.core.contracts.api.CoreTaskLink
+import persona.core.contracts.api.CoreTaskLinkInput
+import persona.core.contracts.api.CoreTaskLinkRole
+import persona.core.contracts.api.TaskAddress
+import persona.core.contracts.generated.TaskID
+import persona.core.contracts.generated.TodoAskAnswer
+import persona.core.contracts.generated.TodoAskAnswerOutcome
+import persona.core.designsystem.FeedbackStyle
+import persona.core.designsystem.GroupPosition
+import persona.core.designsystem.InlineTone
+import persona.core.designsystem.JButton
+import persona.core.designsystem.JButtonKind
+import persona.core.designsystem.JButtonSize
+import persona.core.designsystem.JCard
+import persona.core.designsystem.JDialog
+import persona.core.designsystem.JGroupItem
+import persona.core.designsystem.JIcon
+import persona.core.designsystem.JIconButton
+import persona.core.designsystem.JInlineStatus
+import persona.core.designsystem.JNotice
+import persona.core.designsystem.JRow
+import persona.core.designsystem.JSectionHeader
+import persona.core.designsystem.JSegment
+import persona.core.designsystem.JSegmented
+import persona.core.designsystem.JSheet
+import persona.core.designsystem.JTag
+import persona.core.designsystem.JTextButton
+import persona.core.designsystem.JTextField
+import persona.core.designsystem.LocalAppFeedback
+import persona.core.designsystem.PersonaTheme
+import persona.core.designsystem.Status
+import persona.core.designsystem.Tokens
+import persona.core.designsystem.Tone
+import persona.core.designsystem.icons.PersonaIcons
+import persona.feature.agents.R
+
+/** Decision form mode: null [supersedes] records a new decision; non-null revises that decision. */
+internal data class CoreTaskDecisionForm(val supersedes: TodoDecision? = null)
+
+/**
+ * Interactive pending ask card supporting options, quick responses, free-text reply, explicit decline,
+ * and decide-later dismissal.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CoreTaskAskCard(
+    ask: TodoAsk,
+    canWrite: Boolean,
+    canDismiss: Boolean,
+    busy: Boolean,
+    onAccept: (CoreTaskAccept) -> Unit,
+    onAnswerAsk: (String, TodoAskAnswer) -> Unit,
+    onAnswerAskText: suspend (String, String) -> Boolean,
+    onDismissDecision: () -> Unit,
+) {
+    val askedAt = ask.askedAt.takeIf(String::isNotBlank) ?: return
+    val decisionAskId = CoreTaskDetailFormat.decisionAskId(ask)
+    val isDecisionAsk = ask.outcome == "decide" && decisionAskId != null
+    val prompt = ask.headline?.takeIf(String::isNotBlank)
+        ?: ask.question?.takeIf(String::isNotBlank)
+        ?: ask.verdict.takeIf(String::isNotBlank)
+        ?: ask.summary?.takeIf(String::isNotBlank)
+        ?: stringResource(R.string.agents_tasks_kernel_waiting_on_you)
+    var replyText by remember(askedAt) { mutableStateOf("") }
+    var sendingReply by remember(askedAt) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    JCard(status = Status.NeedsYou, modifier = Modifier.fillMaxWidth().testTag("core-detail-ask-card")) {
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            Text(
+                text = stringResource(R.string.agents_tasks_kernel_waiting_on_you),
+                style = PersonaTheme.type.caption,
+                color = PersonaTheme.palette.status(Status.NeedsYou).text,
+            )
+            Text(text = prompt, style = PersonaTheme.type.bodyStrong, color = PersonaTheme.palette.ink)
+            ask.detail?.takeIf(String::isNotBlank)?.let { detail ->
+                Text(text = detail, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
+            }
+            if (canWrite) {
+                val options = ask.options.orEmpty()
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                ) {
+                    if (options.isNotEmpty()) {
+                        options.forEachIndexed { idx, opt ->
+                            val isRecommended = !ask.recommend.isNullOrBlank() && opt.label == ask.recommend
+                            val primary = if (ask.recommend.isNullOrBlank()) idx == 0 else isRecommended
+                            JButton(
+                                text = opt.label,
+                                onClick = {
+                                    if (isDecisionAsk && decisionAskId != null) {
+                                        onAnswerAsk(decisionAskId, TodoAskAnswer(option = opt.label))
+                                    } else {
+                                        onAccept(CoreTaskAccept(askedAt = askedAt, option = opt.id?.raw ?: opt.label))
+                                    }
+                                },
+                                kind = if (primary) JButtonKind.Primary else JButtonKind.Secondary,
+                                size = JButtonSize.Small,
+                                enabled = !busy && !sendingReply,
+                                modifier = Modifier.testTag("core-detail-ask-option-$idx"),
+                            )
+                        }
+                    } else {
+                        JButton(
+                            text = stringResource(R.string.agents_tasks_kernel_accept_action),
+                            onClick = { onAccept(CoreTaskAccept(askedAt = askedAt)) },
+                            kind = JButtonKind.Primary,
+                            size = JButtonSize.Small,
+                            enabled = !busy && !sendingReply,
+                            modifier = Modifier.testTag("core-detail-accept"),
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                ) {
+                    JButton(
+                        text = stringResource(R.string.agents_tasks_kernel_accept_decide_yourself),
+                        onClick = {
+                            if (isDecisionAsk && decisionAskId != null) {
+                                onAnswerAsk(decisionAskId, TodoAskAnswer(response = "decide_yourself"))
+                            } else {
+                                onAccept(CoreTaskAccept(askedAt = askedAt, response = CoreTaskAccept.Response.DecideYourself))
+                            }
+                        },
+                        kind = JButtonKind.Quiet,
+                        size = JButtonSize.Small,
+                        enabled = !busy && !sendingReply,
+                        modifier = Modifier.testTag("core-detail-ask-decide-yourself"),
+                    )
+                    JButton(
+                        text = stringResource(R.string.agents_tasks_kernel_accept_explain_first),
+                        onClick = {
+                            if (isDecisionAsk && decisionAskId != null) {
+                                onAnswerAsk(decisionAskId, TodoAskAnswer(response = "explain_first"))
+                            } else {
+                                onAccept(CoreTaskAccept(askedAt = askedAt, response = CoreTaskAccept.Response.ExplainFirst))
+                            }
+                        },
+                        kind = JButtonKind.Quiet,
+                        size = JButtonSize.Small,
+                        enabled = !busy && !sendingReply,
+                        modifier = Modifier.testTag("core-detail-ask-explain-first"),
+                    )
+                    JButton(
+                        text = stringResource(R.string.agents_tasks_kernel_ask_not_what_i_asked),
+                        onClick = {
+                            if (isDecisionAsk && decisionAskId != null) {
+                                onAnswerAsk(decisionAskId, TodoAskAnswer(response = "not_what_i_asked"))
+                            } else {
+                                onAccept(CoreTaskAccept(askedAt = askedAt, response = CoreTaskAccept.Response.NotWhatIAsked))
+                            }
+                        },
+                        kind = JButtonKind.Quiet,
+                        size = JButtonSize.Small,
+                        enabled = !busy && !sendingReply,
+                        modifier = Modifier.testTag("core-detail-ask-not-what-i-asked"),
+                    )
+                    if (isDecisionAsk && decisionAskId != null) {
+                        JButton(
+                            text = stringResource(R.string.agents_tasks_kernel_ask_decline),
+                            onClick = {
+                                onAnswerAsk(decisionAskId, TodoAskAnswer(outcome = TodoAskAnswerOutcome.DECLINE))
+                            },
+                            kind = JButtonKind.Quiet,
+                            size = JButtonSize.Small,
+                            enabled = !busy && !sendingReply,
+                            modifier = Modifier.testTag("core-detail-ask-decline"),
+                        )
+                        if (canDismiss) {
+                            JButton(
+                                text = stringResource(R.string.agents_tasks_kernel_ask_decide_later),
+                                onClick = onDismissDecision,
+                                kind = JButtonKind.Quiet,
+                                size = JButtonSize.Small,
+                                enabled = !busy && !sendingReply,
+                                modifier = Modifier.testTag("core-detail-ask-dismiss"),
+                            )
+                        }
+                    }
+                }
+                if (isDecisionAsk && decisionAskId != null) {
+                    JTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it },
+                        placeholder = stringResource(R.string.agents_tasks_kernel_ask_reply_placeholder),
+                        minLines = 1,
+                        maxLines = 4,
+                        enabled = !busy && !sendingReply,
+                        modifier = Modifier.fillMaxWidth().testTag("core-detail-ask-reply-input"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        JButton(
+                            text = stringResource(R.string.agents_tasks_kernel_ask_send),
+                            onClick = {
+                                val trimmed = replyText.trim()
+                                if (trimmed.isEmpty() || busy || sendingReply) return@JButton
+                                sendingReply = true
+                                scope.launch {
+                                    val sent = try {
+                                        onAnswerAskText(decisionAskId, trimmed)
+                                    } finally {
+                                        sendingReply = false
+                                    }
+                                    if (sent) replyText = ""
+                                }
+                            },
+                            kind = JButtonKind.Primary,
+                            size = JButtonSize.Small,
+                            icon = PersonaIcons.send,
+                            enabled = replyText.isNotBlank() && !busy && !sendingReply,
+                            loading = sendingReply,
+                            modifier = Modifier.testTag("core-detail-ask-reply-send"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Compact card shown when the pending decision review has been dismissed, with an inline Undo action. */
+@Composable
+internal fun CoreTaskAskDismissedCard(
+    canWrite: Boolean,
+    busy: Boolean,
+    onUndoDismiss: () -> Unit,
+) {
+    JCard(modifier = Modifier.fillMaxWidth().testTag("core-detail-ask-dismissed-card")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
+            JIcon(PersonaIcons.time, contentDescription = null, tint = PersonaTheme.palette.ink2)
+            Text(
+                text = stringResource(R.string.agents_tasks_kernel_ask_dismissed_label),
+                style = PersonaTheme.type.body,
+                color = PersonaTheme.palette.ink2,
+                modifier = Modifier.weight(1f),
+            )
+            if (canWrite) {
+                JButton(
+                    text = stringResource(R.string.agents_tasks_kernel_ask_undo_dismiss),
+                    onClick = onUndoDismiss,
+                    kind = JButtonKind.Secondary,
+                    size = JButtonSize.Small,
+                    icon = PersonaIcons.undo,
+                    enabled = !busy,
+                    modifier = Modifier.testTag("core-detail-ask-undo-dismiss"),
+                )
+            }
+        }
+    }
+}
+
+/** Sheet to record a new decision or revise an existing decision (`supersedes_id`). */
+@Composable
+internal fun CoreTaskDecisionSheet(
+    address: TaskAddress,
+    form: CoreTaskDecisionForm,
+    controller: CoreTasksController,
+    onDismiss: () -> Unit,
+    onSaved: (revised: Boolean) -> Unit,
+) {
+    val supersedes = form.supersedes
+    var question by remember(supersedes?.id) { mutableStateOf(supersedes?.question.orEmpty()) }
+    var choice by remember(supersedes?.id) { mutableStateOf("") }
+    var reason by remember(supersedes?.id) { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var askDiscard by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val fallbackError = stringResource(R.string.agents_tasks_kernel_action_failed)
+    val ready = question.isNotBlank() && choice.isNotBlank()
+    val unsaved = choice.isNotBlank() || reason.isNotBlank() || question != supersedes?.question.orEmpty()
+
+    if (askDiscard) {
+        JDialog(
+            onDismiss = { askDiscard = false },
+            title = stringResource(R.string.agents_tasks_kernel_discard_title),
+            text = stringResource(R.string.agents_tasks_kernel_discard_body),
+            destructive = true,
+            confirm = stringResource(R.string.agents_tasks_kernel_discard_action) to {
+                askDiscard = false
+                onDismiss()
+            },
+            dismiss = stringResource(R.string.agents_tasks_kernel_keep_editing) to { askDiscard = false },
+        )
+    }
+
+    JSheet(
+        onDismiss = onDismiss,
+        title = stringResource(
+            if (supersedes == null) R.string.agents_tasks_kernel_decision_add_title
+            else R.string.agents_tasks_kernel_decision_revise_title,
+        ),
+        dismissible = !saving && !unsaved,
+        onBlockedDismiss = { if (!saving) askDiscard = true },
+        scrollable = true,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().imePadding(),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+        ) {
+            errorText?.let { JNotice(text = it, status = Status.NeedsYou, icon = PersonaIcons.error) }
+            if (supersedes != null && supersedes.choice.isNotBlank()) {
+                JInlineStatus(
+                    text = stringResource(R.string.agents_tasks_kernel_decision_revises, supersedes.choice),
+                    tone = InlineTone.Caution,
+                    icon = PersonaIcons.edit,
+                    modifier = Modifier.testTag("core-decision-supersedes-note"),
+                )
+            }
+            JTextField(
+                value = question,
+                onValueChange = { question = it },
+                label = stringResource(R.string.agents_tasks_kernel_decision_question_label),
+                placeholder = stringResource(R.string.agents_tasks_kernel_decision_question_placeholder),
+                maxLines = 3,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().testTag("core-decision-question-input"),
+            )
+            JTextField(
+                value = choice,
+                onValueChange = { choice = it },
+                label = stringResource(R.string.agents_tasks_kernel_decision_choice_label),
+                placeholder = stringResource(R.string.agents_tasks_kernel_decision_choice_placeholder),
+                maxLines = 4,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().testTag("core-decision-choice-input"),
+            )
+            JTextField(
+                value = reason,
+                onValueChange = { reason = it },
+                label = stringResource(R.string.agents_tasks_kernel_decision_reason_label),
+                placeholder = stringResource(R.string.agents_tasks_kernel_decision_reason_placeholder),
+                minLines = 2,
+                maxLines = 5,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().testTag("core-decision-reason-input"),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End),
+            ) {
+                JButton(
+                    text = stringResource(persona.core.designsystem.R.string.designsystem_cancel),
+                    onClick = { if (unsaved) askDiscard = true else onDismiss() },
+                    kind = JButtonKind.Quiet,
+                    size = JButtonSize.Medium,
+                    enabled = !saving,
+                )
+                JButton(
+                    text = stringResource(
+                        if (supersedes == null) R.string.agents_tasks_kernel_decision_save_action
+                        else R.string.agents_tasks_kernel_decision_revise_action,
+                    ),
+                    onClick = {
+                        if (!ready || saving) return@JButton
+                        saving = true
+                        errorText = null
+                        scope.launch {
+                            val result = controller.recordDecision(
+                                address,
+                                CoreTaskDecisionInput(
+                                    question = question.trim(),
+                                    choice = choice.trim(),
+                                    reason = reason.trim().takeIf(String::isNotEmpty),
+                                    supersedesId = supersedes?.id,
+                                ),
+                            )
+                            saving = false
+                            result.onSuccess { onSaved(supersedes != null) }.onFailure { error ->
+                                errorText = error.message?.takeIf(String::isNotBlank) ?: fallbackError
+                            }
+                        }
+                    },
+                    kind = JButtonKind.Primary,
+                    size = JButtonSize.Medium,
+                    enabled = ready && !saving,
+                    loading = saving,
+                    modifier = Modifier.testTag("core-decision-save"),
+                )
+            }
+        }
+    }
+}
+
+/** Task links section (`links`), with safe link opening, Add link button, and per-link removal. */
+internal fun LazyListScope.coreTaskLinksSection(
+    links: List<CoreTaskLink>,
+    canWrite: Boolean,
+    busy: Boolean,
+    onOpenLink: (String) -> Unit,
+    onAddLink: () -> Unit,
+    onRemoveLink: (CoreTaskLink) -> Unit,
+) {
+    if (links.isEmpty()) return
+    item(key = "core-detail-links-header") {
+        JSectionHeader(
+            title = stringResource(R.string.agents_tasks_kernel_links_title),
+            count = links.size,
+            action = if (canWrite) ({
+                JTextButton(
+                    text = stringResource(R.string.agents_tasks_kernel_link_add),
+                    onClick = onAddLink,
+                    enabled = !busy,
+                    icon = PersonaIcons.add,
+                    modifier = Modifier.testTag("core-detail-link-add"),
+                )
+            }) else null,
+            modifier = Modifier.testTag("core-detail-links-header"),
+        )
+    }
+    links.forEachIndexed { index, link ->
+        val key = link.id.takeIf(String::isNotBlank) ?: index.toString()
+        item(key = "core-detail-link-$index-$key") {
+            JGroupItem(GroupPosition.of(index, links.size)) {
+                CoreTaskLinkRow(
+                    link = link,
+                    index = index,
+                    canRemove = canWrite && !CoreTaskDetailFormat.isManagedLink(link),
+                    busy = busy,
+                    onOpenLink = onOpenLink,
+                    onRemove = { onRemoveLink(link) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CoreTaskLinkRow(
+    link: CoreTaskLink,
+    index: Int,
+    canRemove: Boolean,
+    busy: Boolean,
+    onOpenLink: (String) -> Unit,
+    onRemove: () -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    val safeUrl = CoreTaskDetailFormat.safeExternalUrl(link.url)
+    val primary = CoreTaskDetailFormat.linkPrimaryText(link)
+    val kindLabel = CoreTaskDetailFormat.linkKindLabelRes(link.kind)?.let { stringResource(it) } ?: link.kind
+    val roleLabel = stringResource(CoreTaskDetailFormat.linkRoleLabelRes(link.role))
+    val secondary = link.externalRef?.trim()?.takeIf { it.isNotEmpty() && it != primary }
+        ?: safeUrl?.takeIf { it != primary }
+
+    JRow(
+        onClick = safeUrl?.let { url -> { onOpenLink(url) } },
+        chevron = safeUrl != null && !canRemove,
+        modifier = Modifier.testTag("core-detail-link-row-$index"),
+        trailing = if (canRemove) ({
+            JIconButton(
+                icon = PersonaIcons.delete,
+                contentDescription = stringResource(R.string.agents_tasks_kernel_link_remove_action),
+                onClick = onRemove,
+                enabled = !busy,
+                raised = false,
+                modifier = Modifier.testTag("core-detail-link-remove-${link.id}"),
+            )
+        }) else null,
+    ) {
+        JIcon(
+            icon = CoreTaskDetailFormat.linkIcon(link.kind),
+            contentDescription = null,
+            tint = if (safeUrl != null) palette.link else palette.ink2,
+        )
+        Spacer(Modifier.width(Tokens.Space.m))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        ) {
+            Text(
+                text = primary,
+                style = PersonaTheme.type.body,
+                color = if (safeUrl != null) palette.link else palette.ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            ) {
+                if (kindLabel.isNotBlank()) JTag(text = kindLabel)
+                JTag(
+                    text = roleLabel,
+                    tone = if (link.role.equals("delivery", ignoreCase = true)) Tone.Positive else Tone.Neutral,
+                )
+                link.deliveryState?.trim()?.takeIf(String::isNotEmpty)?.let { state ->
+                    JTag(text = state)
+                }
+            }
+            if (secondary != null) {
+                Text(
+                    text = secondary,
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Sheet to add a task link with HTTP(S) URL auto-detection, optional label, and role selection. */
+@Composable
+internal fun CoreTaskAddLinkSheet(
+    address: TaskAddress,
+    controller: CoreTasksController,
+    onDismiss: () -> Unit,
+    onAdded: () -> Unit,
+) {
+    var urlText by remember { mutableStateOf("") }
+    var labelText by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(CoreTaskLinkRole.Reference) }
+    var roleTouched by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var askDiscard by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val fallbackError = stringResource(R.string.agents_tasks_kernel_action_failed)
+    val parsed = remember(urlText) { CoreTaskDetailFormat.parseTaskLinkUrl(urlText) }
+    val unsaved = urlText.isNotBlank() || labelText.isNotBlank()
+    val roles = remember { listOf(CoreTaskLinkRole.Reference, CoreTaskLinkRole.Delivery, CoreTaskLinkRole.Context) }
+
+    if (askDiscard) {
+        JDialog(
+            onDismiss = { askDiscard = false },
+            title = stringResource(R.string.agents_tasks_kernel_discard_title),
+            text = stringResource(R.string.agents_tasks_kernel_discard_body),
+            destructive = true,
+            confirm = stringResource(R.string.agents_tasks_kernel_discard_action) to {
+                askDiscard = false
+                onDismiss()
+            },
+            dismiss = stringResource(R.string.agents_tasks_kernel_keep_editing) to { askDiscard = false },
+        )
+    }
+
+    JSheet(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.agents_tasks_kernel_link_add_title),
+        dismissible = !saving && !unsaved,
+        onBlockedDismiss = { if (!saving) askDiscard = true },
+        scrollable = true,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().imePadding(),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+        ) {
+            errorText?.let { JNotice(text = it, status = Status.NeedsYou, icon = PersonaIcons.error) }
+            JTextField(
+                value = urlText,
+                onValueChange = { next ->
+                    urlText = next
+                    errorText = null
+                    val nextParsed = CoreTaskDetailFormat.parseTaskLinkUrl(next)
+                    if (nextParsed != null && !roleTouched) {
+                        role = nextParsed.role
+                    }
+                },
+                label = stringResource(R.string.agents_tasks_kernel_link_url_label),
+                placeholder = stringResource(R.string.agents_tasks_kernel_link_url_placeholder),
+                singleLine = true,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().testTag("core-link-url-input"),
+            )
+            if (parsed != null) {
+                val detectedKind = CoreTaskDetailFormat.linkKindLabelRes(parsed.kind)?.let { stringResource(it) } ?: parsed.kind
+                JInlineStatus(
+                    text = stringResource(R.string.agents_tasks_kernel_link_detected, detectedKind, parsed.externalRef),
+                    tone = InlineTone.Done,
+                    icon = CoreTaskDetailFormat.linkIcon(parsed.kind),
+                    modifier = Modifier.testTag("core-link-detected-status"),
+                )
+            } else if (urlText.isNotBlank()) {
+                JInlineStatus(
+                    text = stringResource(R.string.agents_tasks_kernel_link_url_invalid),
+                    tone = InlineTone.Failed,
+                    icon = PersonaIcons.error,
+                    modifier = Modifier.testTag("core-link-invalid-status"),
+                )
+            }
+            JTextField(
+                value = labelText,
+                onValueChange = { labelText = it },
+                label = stringResource(R.string.agents_tasks_kernel_link_label_field),
+                placeholder = stringResource(R.string.agents_tasks_kernel_link_label_placeholder),
+                singleLine = true,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().testTag("core-link-label-input"),
+            )
+            JSegmented(
+                options = listOf(
+                    JSegment(stringResource(R.string.agents_tasks_kernel_link_role_reference)),
+                    JSegment(stringResource(R.string.agents_tasks_kernel_link_role_delivery)),
+                    JSegment(stringResource(R.string.agents_tasks_kernel_link_role_context)),
+                ),
+                selected = roles.indexOf(role).coerceAtLeast(0),
+                onSelect = { idx ->
+                    role = roles[idx]
+                    roleTouched = true
+                },
+                compact = true,
+                modifier = Modifier.fillMaxWidth().testTag("core-link-role-strip"),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End),
+            ) {
+                JButton(
+                    text = stringResource(persona.core.designsystem.R.string.designsystem_cancel),
+                    onClick = { if (unsaved) askDiscard = true else onDismiss() },
+                    kind = JButtonKind.Quiet,
+                    size = JButtonSize.Medium,
+                    enabled = !saving,
+                )
+                JButton(
+                    text = stringResource(R.string.agents_tasks_kernel_add_action),
+                    onClick = {
+                        val current = parsed ?: return@JButton
+                        if (saving) return@JButton
+                        saving = true
+                        errorText = null
+                        scope.launch {
+                            val result = controller.addLink(
+                                address,
+                                CoreTaskLinkInput(
+                                    kind = current.kind,
+                                    externalRef = current.externalRef,
+                                    role = role,
+                                    label = labelText.trim().takeIf(String::isNotEmpty),
+                                    url = current.url,
+                                ),
+                            )
+                            saving = false
+                            result.onSuccess { onAdded() }.onFailure { error ->
+                                errorText = error.message?.takeIf(String::isNotBlank) ?: fallbackError
+                            }
+                        }
+                    },
+                    kind = JButtonKind.Primary,
+                    size = JButtonSize.Medium,
+                    enabled = parsed != null && !saving,
+                    loading = saving,
+                    modifier = Modifier.testTag("core-link-save"),
+                )
+            }
+        }
+    }
+}
+
+/** Modal sheets and confirmation dialogs owned by [CoreTaskDetailScreen]. */
+@Composable
+internal fun CoreTaskDetailOverlays(
+    address: TaskAddress,
+    detail: CoreTaskDetail?,
+    controller: CoreTasksController,
+    busy: Boolean,
+    editOpen: Boolean,
+    addBlockerOpen: Boolean,
+    deleteOpen: Boolean,
+    decisionForm: CoreTaskDecisionForm?,
+    unlinkDecisionTarget: TodoDecision?,
+    addLinkOpen: Boolean,
+    removeLinkTarget: CoreTaskLink?,
+    onDismissEdit: () -> Unit,
+    onDismissAddBlocker: () -> Unit,
+    onDismissDelete: () -> Unit,
+    onDismissDecisionForm: () -> Unit,
+    onDismissUnlinkDecision: () -> Unit,
+    onDismissAddLink: () -> Unit,
+    onDismissRemoveLink: () -> Unit,
+    onActionError: (String) -> Unit,
+    onDeleted: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val feedback = LocalAppFeedback.current
+    val fallbackError = stringResource(R.string.agents_tasks_kernel_action_failed)
+    val savedToast = stringResource(R.string.agents_tasks_kernel_saved_toast)
+    val blockerAddedToast = stringResource(R.string.agents_tasks_kernel_blocker_added_toast)
+    val deletedToast = stringResource(R.string.agents_tasks_kernel_deleted_toast)
+    val decisionSavedToast = stringResource(R.string.agents_tasks_kernel_decision_saved_toast)
+    val decisionRevisedToast = stringResource(R.string.agents_tasks_kernel_decision_revised_toast)
+    val decisionUnlinkedToast = stringResource(R.string.agents_tasks_kernel_decision_unlinked_toast)
+    val linkAddedToast = stringResource(R.string.agents_tasks_kernel_link_added_toast)
+    val linkRemovedToast = stringResource(R.string.agents_tasks_kernel_link_removed_toast)
+
+    if (editOpen && detail != null) {
+        CoreTaskEditSheet(
+            address = address,
+            detail = detail,
+            controller = controller,
+            onDismiss = onDismissEdit,
+            onSaved = {
+                onDismissEdit()
+                feedback?.notice(savedToast, FeedbackStyle.Success)
+            },
+        )
+    }
+    if (addBlockerOpen && detail != null) {
+        val excluding = remember(address, detail.gates) {
+            buildSet {
+                add(address.id)
+                detail.gates.filter { it.state == CoreTaskGate.State.Active && it.kind == CoreTaskGate.Kind.TaskDone }
+                    .forEach { add(TaskID(it.target)) }
+            }
+        }
+        CoreTaskAddBlockerSheet(
+            address = address,
+            controller = controller,
+            excluding = excluding,
+            onDismiss = onDismissAddBlocker,
+            onAdded = {
+                onDismissAddBlocker()
+                feedback?.notice(blockerAddedToast, FeedbackStyle.Success)
+            },
+        )
+    }
+    if (decisionForm != null && detail != null) {
+        CoreTaskDecisionSheet(
+            address = address,
+            form = decisionForm,
+            controller = controller,
+            onDismiss = onDismissDecisionForm,
+            onSaved = { revised ->
+                onDismissDecisionForm()
+                feedback?.notice(if (revised) decisionRevisedToast else decisionSavedToast, FeedbackStyle.Success)
+            },
+        )
+    }
+    unlinkDecisionTarget?.let { target ->
+        JDialog(
+            onDismiss = { if (!busy) onDismissUnlinkDecision() },
+            title = stringResource(R.string.agents_tasks_kernel_decision_unlink_title),
+            text = stringResource(R.string.agents_tasks_kernel_decision_unlink_body),
+            confirmLoading = busy,
+            confirm = stringResource(R.string.agents_tasks_kernel_decision_unlink_confirm) to {
+                scope.launch {
+                    val result = controller.editDecisionSupersedes(address, target.id, "")
+                    onDismissUnlinkDecision()
+                    result.onSuccess {
+                        feedback?.notice(decisionUnlinkedToast, FeedbackStyle.Success)
+                    }.onFailure { error ->
+                        onActionError(error.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                    }
+                }
+            },
+        )
+    }
+    if (addLinkOpen && detail != null) {
+        CoreTaskAddLinkSheet(
+            address = address,
+            controller = controller,
+            onDismiss = onDismissAddLink,
+            onAdded = {
+                onDismissAddLink()
+                feedback?.notice(linkAddedToast, FeedbackStyle.Success)
+            },
+        )
+    }
+    removeLinkTarget?.let { target ->
+        JDialog(
+            onDismiss = { if (!busy) onDismissRemoveLink() },
+            title = stringResource(R.string.agents_tasks_kernel_link_remove_title),
+            text = stringResource(
+                R.string.agents_tasks_kernel_link_remove_body,
+                CoreTaskDetailFormat.linkPrimaryText(target),
+            ),
+            destructive = true,
+            confirmLoading = busy,
+            confirm = stringResource(R.string.agents_tasks_kernel_link_remove_action) to {
+                scope.launch {
+                    val result = controller.removeLink(address, target.id)
+                    onDismissRemoveLink()
+                    result.onSuccess {
+                        feedback?.notice(linkRemovedToast, FeedbackStyle.Info)
+                    }.onFailure { error ->
+                        onActionError(error.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                    }
+                }
+            },
+        )
+    }
+    if (deleteOpen) {
+        JDialog(
+            onDismiss = { if (!busy) onDismissDelete() },
+            title = stringResource(R.string.agents_tasks_kernel_delete_title),
+            text = stringResource(R.string.agents_tasks_kernel_delete_body),
+            destructive = true,
+            confirmLoading = busy,
+            confirm = stringResource(R.string.agents_tasks_kernel_delete_action) to {
+                scope.launch {
+                    val result = controller.deleteTask(address)
+                    result.onSuccess {
+                        onDismissDelete()
+                        feedback?.notice(deletedToast, FeedbackStyle.Info)
+                        onDeleted()
+                    }.onFailure { error ->
+                        onDismissDelete()
+                        onActionError(error.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                    }
+                }
+            },
+        )
+    }
+}

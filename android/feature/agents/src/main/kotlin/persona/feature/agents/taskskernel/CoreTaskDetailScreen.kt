@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
@@ -34,19 +35,25 @@ import persona.core.moduleapi.SecondaryAction.TaskQuiet
 import persona.core.moduleapi.SecondaryPlacement
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
+import persona.core.contracts.DecisionReview
 import persona.core.contracts.SessionKey
-import persona.core.contracts.TodoAsk
+import persona.core.contracts.TodoDecision
 import persona.core.contracts.api.CoreTaskAccept
 import persona.core.contracts.api.CoreTaskDetail
 import persona.core.contracts.api.CoreTaskDoneCheck
 import persona.core.contracts.api.CoreTaskGate
+import persona.core.contracts.api.CoreTaskLink
 import persona.core.contracts.api.CoreTaskPatch
 import persona.core.contracts.api.CoreTaskRetry
 import persona.core.contracts.api.CoreTaskTimeline
 import persona.core.contracts.api.TaskAddress
 import persona.core.contracts.generated.CoreTaskPhase
-import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TaskWaitKind
+import persona.core.contracts.generated.TodoAskAnswer
+import persona.core.contracts.generated.TodoAskAnswerOutcome
+import persona.core.contracts.generated.TodoAskAnswered
+import persona.core.contracts.generated.TodoAskOutcome
+import persona.core.designsystem.FeedbackAction
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JAction
@@ -54,7 +61,6 @@ import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCard
-import persona.core.designsystem.JDialog
 import persona.core.designsystem.JEmptyState
 import persona.core.designsystem.JGroupItem
 import persona.core.designsystem.JIcon
@@ -98,6 +104,11 @@ fun CoreTaskDetailScreen(
     var editOpen by remember { mutableStateOf(false) }
     var deleteOpen by remember { mutableStateOf(false) }
     var addBlockerOpen by remember { mutableStateOf(false) }
+    var decisionForm by remember { mutableStateOf<CoreTaskDecisionForm?>(null) }
+    var unlinkDecisionTarget by remember { mutableStateOf<TodoDecision?>(null) }
+    var addLinkOpen by remember { mutableStateOf(false) }
+    var removeLinkTarget by remember { mutableStateOf<CoreTaskLink?>(null) }
+    var dismissReceipt by remember(address) { mutableStateOf<DecisionReview?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var roundsExpanded by remember(address) { mutableStateOf(false) }
     var showRevisedDecisions by remember(address) { mutableStateOf(false) }
@@ -105,6 +116,7 @@ fun CoreTaskDetailScreen(
     val feedback = LocalAppFeedback.current
     val uriHandler = LocalUriHandler.current
     val fallbackError = stringResource(R.string.agents_tasks_kernel_action_failed)
+    val dismissUnsupportedError = stringResource(R.string.agents_tasks_kernel_dismiss_unsupported)
 
     LaunchedEffect(address, controller, canWrite) {
         controller.canWrite = canWrite
@@ -112,6 +124,20 @@ fun CoreTaskDetailScreen(
     }
 
     val detail = detailRead.value.takeIf { detailRead.key == address.id }
+    val detailContent = detail?.task?.content
+    LaunchedEffect(dismissReceipt, detailContent?.ask?.askedAt, detailContent?.ask?.outcome, detailContent?.decisionReview) {
+        val current = dismissReceipt ?: return@LaunchedEffect
+        val decisionAsk = detailContent?.ask?.outcome == "decide"
+        val serverReview = detailContent?.decisionReview
+        val currentReviewAt = CoreTaskDetailFormat.effectiveReviewAt(serverReview, detailContent?.ask)
+        if (
+            !decisionAsk ||
+            (serverReview != null && serverReview.dismissalId.isNullOrBlank()) ||
+            (currentReviewAt != null && current.reviewAt != currentReviewAt)
+        ) {
+            dismissReceipt = null
+        }
+    }
     val title = detail?.task?.summary?.title?.raw ?: stringResource(R.string.agents_tasks_kernel_detail_title)
     val doneCheck = doneCheckPair?.takeIf { it.first == address.id }?.second
     val imagesState = rememberCoreTaskImagesState(
@@ -140,15 +166,106 @@ fun CoreTaskDetailScreen(
     val reopenedToast = stringResource(R.string.agents_tasks_kernel_reopened_toast)
     val retriedToast = stringResource(R.string.agents_tasks_kernel_retried_toast)
     val acceptedToast = stringResource(R.string.agents_tasks_kernel_accepted_toast)
+    val askPendingToast = stringResource(R.string.agents_tasks_kernel_ask_pending_toast)
+    val askRecordedToast = stringResource(R.string.agents_tasks_kernel_ask_recorded_toast)
+    val askDeclinedToast = stringResource(R.string.agents_tasks_kernel_ask_declined_toast)
+    val askUndoneToast = stringResource(R.string.agents_tasks_kernel_ask_undone_toast)
+    val askDismissedToast = stringResource(R.string.agents_tasks_kernel_ask_dismissed_toast)
+    val undoActionLabel = stringResource(R.string.agents_tasks_kernel_undo_action)
     val blockerDoneToast = stringResource(R.string.agents_tasks_kernel_blocker_done_toast)
     val blockerRemovedToast = stringResource(R.string.agents_tasks_kernel_blocker_removed_toast)
-    val blockerAddedToast = stringResource(R.string.agents_tasks_kernel_blocker_added_toast)
-    val deletedToast = stringResource(R.string.agents_tasks_kernel_deleted_toast)
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.TaskDetail)
     val onToggleQuiet: (Boolean) -> Unit = { quiet ->
         runAction(if (quiet) mutedToast else unmutedToast) { controller.setQuiet(address, quiet) }
     }
     val onDelete = { deleteOpen = true }
+
+    fun showAnsweredFeedback(reply: TodoAskAnswered, askId: String, reviewAt: String?) {
+        when (reply.outcome) {
+            TodoAskOutcome.DECLINED -> {
+                val receipt = reply.receipt?.trim()?.takeIf(String::isNotEmpty)
+                if (receipt != null && !reviewAt.isNullOrBlank()) {
+                    dismissReceipt = DecisionReview(reviewAt = reviewAt, dismissalId = receipt)
+                    val undo = FeedbackAction(undoActionLabel) {
+                        scope.launch {
+                            actionError = null
+                            controller.answerAsk(
+                                address,
+                                askId,
+                                TodoAskAnswer(outcome = TodoAskAnswerOutcome.UNDO, receipt = receipt),
+                            ).onSuccess {
+                                dismissReceipt = null
+                                feedback?.notice(askUndoneToast, FeedbackStyle.Success)
+                            }.onFailure { err ->
+                                actionError = err.message?.takeIf(String::isNotBlank) ?: fallbackError
+                            }
+                        }
+                    }
+                    feedback?.notice(askDeclinedToast, undo, FeedbackStyle.Info)
+                } else {
+                    feedback?.notice(askDeclinedToast, FeedbackStyle.Info)
+                }
+            }
+            TodoAskOutcome.UNDONE -> {
+                dismissReceipt = null
+                feedback?.notice(askUndoneToast, FeedbackStyle.Success)
+            }
+            else -> {
+                val message = when (reply.delivered) {
+                    "pending" -> askPendingToast
+                    "none" -> askRecordedToast
+                    else -> acceptedToast
+                }
+                feedback?.notice(message, FeedbackStyle.Success)
+            }
+        }
+    }
+
+    fun runUndoDismiss(review: DecisionReview) {
+        val reviewAt = review.reviewAt?.trim()?.takeIf(String::isNotEmpty) ?: return
+        val dismissalId = review.dismissalId?.trim()?.takeIf(String::isNotEmpty) ?: return
+        actionError = null
+        scope.launch {
+            controller.undoDismissDecision(address, reviewAt, dismissalId).onSuccess {
+                if (dismissReceipt?.dismissalId == dismissalId) dismissReceipt = null
+                feedback?.notice(askUndoneToast, FeedbackStyle.Success)
+            }.onFailure { err ->
+                actionError = if (CoreTaskDetailFormat.isUnsupportedRouteError(err)) {
+                    dismissUnsupportedError
+                } else {
+                    err.message?.takeIf(String::isNotBlank) ?: fallbackError
+                }
+            }
+        }
+    }
+
+    fun runDismissDecision(reviewAt: String) {
+        actionError = null
+        scope.launch {
+            controller.dismissDecision(address, reviewAt).onSuccess { review ->
+                val resolved = DecisionReview(
+                    reviewAt = review.reviewAt?.takeIf(String::isNotBlank) ?: reviewAt,
+                    dismissalId = review.dismissalId,
+                )
+                if (!resolved.dismissalId.isNullOrBlank()) {
+                    dismissReceipt = resolved
+                    feedback?.notice(
+                        askDismissedToast,
+                        FeedbackAction(undoActionLabel) { runUndoDismiss(resolved) },
+                        FeedbackStyle.Info,
+                    )
+                } else {
+                    feedback?.notice(askDismissedToast, FeedbackStyle.Info)
+                }
+            }.onFailure { err ->
+                actionError = if (CoreTaskDetailFormat.isUnsupportedRouteError(err)) {
+                    dismissUnsupportedError
+                } else {
+                    err.message?.takeIf(String::isNotBlank) ?: fallbackError
+                }
+            }
+        }
+    }
 
     JListPage(
         title = title,
@@ -180,6 +297,8 @@ fun CoreTaskDetailScreen(
                         onDoneCheck = { runAction { controller.doneCheck(address, apply = false) } },
                         onRetry = { runAction(retriedToast) { controller.retry(address) } },
                         onAddBlocker = { addBlockerOpen = true },
+                        onRecordDecision = { decisionForm = CoreTaskDecisionForm() },
+                        onAddLink = { addLinkOpen = true },
                         onDelete = onDelete,
                     )
                 }
@@ -197,7 +316,12 @@ fun CoreTaskDetailScreen(
         val openLink: (String) -> Unit = { link -> try { uriHandler.openUri(link) } catch (_: Exception) {} }
         actionError?.let { error ->
             item(key = "core-detail-action-error") {
-                JNotice(text = error, status = Status.NeedsYou, icon = PersonaIcons.error)
+                JNotice(
+                    text = error,
+                    status = Status.NeedsYou,
+                    icon = PersonaIcons.error,
+                    modifier = Modifier.testTag("core-detail-action-error"),
+                )
                 Spacer(Modifier.height(Tokens.Space.s))
             }
         }
@@ -243,15 +367,62 @@ fun CoreTaskDetailScreen(
                 )
             }
         }
-        content.ask?.let { ask ->
-            item(key = "core-detail-ask") {
+        val isDecisionAsk = content.ask?.outcome == "decide"
+        val serverReview = content.decisionReview
+        val activeDismissal = if (!isDecisionAsk) {
+            null
+        } else if (serverReview != null) {
+            serverReview.takeIf { !it.dismissalId.isNullOrBlank() }
+        } else {
+            val expectedReviewAt = content.ask?.askedAt?.trim()?.takeIf(String::isNotEmpty)
+            dismissReceipt?.takeIf { local ->
+                !local.dismissalId.isNullOrBlank() &&
+                    (expectedReviewAt == null || local.reviewAt == expectedReviewAt)
+            }
+        }
+        if (activeDismissal != null) {
+            item(key = "core-detail-ask-dismissed") {
                 Spacer(Modifier.height(Tokens.Space.m))
-                CoreTaskAskCard(
-                    ask = ask,
+                CoreTaskAskDismissedCard(
                     canWrite = canWrite,
                     busy = busy,
-                    onAccept = { input -> runAction(acceptedToast) { controller.accept(address, input) } },
+                    onUndoDismiss = { runUndoDismiss(activeDismissal) },
                 )
+            }
+        } else {
+            content.ask?.let { ask ->
+                val reviewAt = CoreTaskDetailFormat.effectiveReviewAt(content.decisionReview, ask)
+                item(key = "core-detail-ask") {
+                    Spacer(Modifier.height(Tokens.Space.m))
+                    CoreTaskAskCard(
+                        ask = ask,
+                        canWrite = canWrite,
+                        canDismiss = isDecisionAsk && reviewAt != null,
+                        busy = busy,
+                        onAccept = { input -> runAction(acceptedToast) { controller.accept(address, input) } },
+                        onAnswerAsk = { askId, input ->
+                            actionError = null
+                            scope.launch {
+                                controller.answerAsk(address, askId, input).onSuccess { reply ->
+                                    showAnsweredFeedback(reply, askId, reviewAt)
+                                }.onFailure { err ->
+                                    actionError = err.message?.takeIf(String::isNotBlank) ?: fallbackError
+                                }
+                            }
+                        },
+                        onAnswerAskText = { askId, text ->
+                            actionError = null
+                            val result = controller.answerAsk(address, askId, TodoAskAnswer(text = text))
+                            result.onSuccess { reply ->
+                                showAnsweredFeedback(reply, askId, reviewAt)
+                            }.onFailure { err ->
+                                actionError = err.message?.takeIf(String::isNotBlank) ?: fallbackError
+                            }
+                            result.isSuccess
+                        },
+                        onDismissDecision = { reviewAt?.let(::runDismissDecision) },
+                    )
+                }
             }
         }
         doneCheck?.let { check ->
@@ -288,12 +459,19 @@ fun CoreTaskDetailScreen(
         )
         coreTaskDetailBodySections(
             detail = detail,
+            canWrite = canWrite,
+            busy = busy,
             imagesState = imagesState,
             imagesScope = scope,
             roundsExpanded = roundsExpanded,
             onToggleRounds = { roundsExpanded = !roundsExpanded },
             showRevisedDecisions = showRevisedDecisions,
             onToggleShowRevisedDecisions = { showRevisedDecisions = !showRevisedDecisions },
+            onAddDecision = { decisionForm = CoreTaskDecisionForm() },
+            onReviseDecision = { decision -> decisionForm = CoreTaskDecisionForm(supersedes = decision) },
+            onUnlinkDecisionRevision = { decision -> unlinkDecisionTarget = decision },
+            onAddLink = { addLinkOpen = true },
+            onRemoveLink = { link -> removeLinkTarget = link },
             timeline = timelineRead.value.takeIf { timelineRead.key == address.id },
             timelineLoading = timelineRead.load is TaskLoadState.Loading && timelineRead.key == address.id,
             onOpenSession = onOpenSession,
@@ -301,60 +479,28 @@ fun CoreTaskDetailScreen(
         )
     }
 
-    if (editOpen && detail != null) {
-        val savedToast = stringResource(R.string.agents_tasks_kernel_saved_toast)
-        CoreTaskEditSheet(
-            address = address,
-            detail = detail,
-            controller = controller,
-            onDismiss = { editOpen = false },
-            onSaved = {
-                editOpen = false
-                feedback?.notice(savedToast, FeedbackStyle.Success)
-            },
-        )
-    }
-    if (addBlockerOpen && detail != null) {
-        val excluding = remember(address, detail.gates) {
-            buildSet {
-                add(address.id)
-                detail.gates.filter { it.state == CoreTaskGate.State.Active && it.kind == CoreTaskGate.Kind.TaskDone }
-                    .forEach { add(TaskID(it.target)) }
-            }
-        }
-        CoreTaskAddBlockerSheet(
-            address = address,
-            controller = controller,
-            excluding = excluding,
-            onDismiss = { addBlockerOpen = false },
-            onAdded = {
-                addBlockerOpen = false
-                feedback?.notice(blockerAddedToast, FeedbackStyle.Success)
-            },
-        )
-    }
-    if (deleteOpen) {
-        JDialog(
-            onDismiss = { if (!busy) deleteOpen = false },
-            title = stringResource(R.string.agents_tasks_kernel_delete_title),
-            text = stringResource(R.string.agents_tasks_kernel_delete_body),
-            destructive = true,
-            confirmLoading = busy,
-            confirm = stringResource(R.string.agents_tasks_kernel_delete_action) to {
-                scope.launch {
-                    val result = controller.deleteTask(address)
-                    result.onSuccess {
-                        deleteOpen = false
-                        feedback?.notice(deletedToast, FeedbackStyle.Info)
-                        onBack()
-                    }.onFailure { error ->
-                        deleteOpen = false
-                        actionError = error.message?.takeIf(String::isNotBlank) ?: fallbackError
-                    }
-                }
-            },
-        )
-    }
+    CoreTaskDetailOverlays(
+        address = address,
+        detail = detail,
+        controller = controller,
+        busy = busy,
+        editOpen = editOpen,
+        addBlockerOpen = addBlockerOpen,
+        deleteOpen = deleteOpen,
+        decisionForm = decisionForm,
+        unlinkDecisionTarget = unlinkDecisionTarget,
+        addLinkOpen = addLinkOpen,
+        removeLinkTarget = removeLinkTarget,
+        onDismissEdit = { editOpen = false },
+        onDismissAddBlocker = { addBlockerOpen = false },
+        onDismissDelete = { deleteOpen = false },
+        onDismissDecisionForm = { decisionForm = null },
+        onDismissUnlinkDecision = { unlinkDecisionTarget = null },
+        onDismissAddLink = { addLinkOpen = false },
+        onDismissRemoveLink = { removeLinkTarget = null },
+        onActionError = { actionError = it },
+        onDeleted = onBack,
+    )
 }
 
 @Composable
@@ -369,6 +515,8 @@ private fun CoreTaskDetailMenu(
     onDoneCheck: () -> Unit,
     onRetry: () -> Unit,
     onAddBlocker: () -> Unit,
+    onRecordDecision: () -> Unit,
+    onAddLink: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val content = detail.task.content
@@ -391,6 +539,8 @@ private fun CoreTaskDetailMenu(
                 onClick = { onToggleQuiet(!isQuiet) },
             ),
         )
+        add(null to JAction(stringResource(R.string.agents_tasks_kernel_decision_add_title), PersonaIcons.add, onClick = onRecordDecision))
+        add(null to JAction(stringResource(R.string.agents_tasks_kernel_link_add), PersonaIcons.link, onClick = onAddLink))
         if (!terminal) {
             add(TaskDoneCheck to JAction(stringResource(R.string.agents_tasks_kernel_done_check_action), PersonaIcons.success, onClick = onDoneCheck))
             add(null to JAction(stringResource(R.string.agents_tasks_kernel_retry_action), PersonaIcons.retry, onClick = onRetry))
@@ -542,82 +692,6 @@ private fun CoreTaskDetailHeaderCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CoreTaskAskCard(
-    ask: TodoAsk,
-    canWrite: Boolean,
-    busy: Boolean,
-    onAccept: (CoreTaskAccept) -> Unit,
-) {
-    val askedAt = ask.askedAt.takeIf(String::isNotBlank) ?: return
-    val prompt = ask.headline?.takeIf(String::isNotBlank)
-        ?: ask.question?.takeIf(String::isNotBlank)
-        ?: ask.summary?.takeIf(String::isNotBlank)
-        ?: stringResource(R.string.agents_tasks_kernel_waiting_on_you)
-    JCard(status = Status.NeedsYou, modifier = Modifier.testTag("core-detail-ask-card")) {
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-            Text(
-                text = stringResource(R.string.agents_tasks_kernel_waiting_on_you),
-                style = PersonaTheme.type.caption,
-                color = PersonaTheme.palette.status(Status.NeedsYou).text,
-            )
-            Text(text = prompt, style = PersonaTheme.type.bodyStrong, color = PersonaTheme.palette.ink)
-            ask.detail?.takeIf(String::isNotBlank)?.let { detail ->
-                Text(text = detail, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
-            }
-            if (canWrite) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-                ) {
-                    val options = ask.options.orEmpty()
-                    if (options.isNotEmpty()) {
-                        options.forEachIndexed { idx, opt ->
-                            JButton(
-                                text = opt.label,
-                                onClick = {
-                                    onAccept(CoreTaskAccept(askedAt = askedAt, option = opt.id?.raw ?: opt.label))
-                                },
-                                kind = if (idx == 0) JButtonKind.Primary else JButtonKind.Secondary,
-                                size = JButtonSize.Small,
-                                enabled = !busy,
-                            )
-                        }
-                    } else {
-                        JButton(
-                            text = stringResource(R.string.agents_tasks_kernel_accept_action),
-                            onClick = { onAccept(CoreTaskAccept(askedAt = askedAt)) },
-                            kind = JButtonKind.Primary,
-                            size = JButtonSize.Small,
-                            enabled = !busy,
-                            modifier = Modifier.testTag("core-detail-accept"),
-                        )
-                    }
-                    JButton(
-                        text = stringResource(R.string.agents_tasks_kernel_accept_decide_yourself),
-                        onClick = {
-                            onAccept(CoreTaskAccept(askedAt = askedAt, response = CoreTaskAccept.Response.DecideYourself))
-                        },
-                        kind = JButtonKind.Quiet,
-                        size = JButtonSize.Small,
-                        enabled = !busy,
-                    )
-                    JButton(
-                        text = stringResource(R.string.agents_tasks_kernel_accept_explain_first),
-                        onClick = {
-                            onAccept(CoreTaskAccept(askedAt = askedAt, response = CoreTaskAccept.Response.ExplainFirst))
-                        },
-                        kind = JButtonKind.Quiet,
-                        size = JButtonSize.Small,
-                        enabled = !busy,
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun CoreTaskDoneCheckCard(
     check: CoreTaskDoneCheck,
@@ -655,12 +729,19 @@ private fun CoreTaskDoneCheckCard(
 
 private fun LazyListScope.coreTaskDetailBodySections(
     detail: CoreTaskDetail,
+    canWrite: Boolean,
+    busy: Boolean,
     imagesState: CoreTaskImagesState,
     imagesScope: kotlinx.coroutines.CoroutineScope,
     roundsExpanded: Boolean,
     onToggleRounds: () -> Unit,
     showRevisedDecisions: Boolean,
     onToggleShowRevisedDecisions: () -> Unit,
+    onAddDecision: () -> Unit,
+    onReviseDecision: (TodoDecision) -> Unit,
+    onUnlinkDecisionRevision: (TodoDecision) -> Unit,
+    onAddLink: () -> Unit,
+    onRemoveLink: (CoreTaskLink) -> Unit,
     timeline: CoreTaskTimeline?,
     timelineLoading: Boolean,
     onOpenSession: (SessionKey) -> Unit,
@@ -735,6 +816,19 @@ private fun LazyListScope.coreTaskDetailBodySections(
         decisions = detail.decisions,
         showRevised = showRevisedDecisions,
         onToggleShowRevised = onToggleShowRevisedDecisions,
+        canWrite = canWrite,
+        busy = busy,
+        onAddDecision = onAddDecision,
+        onReviseDecision = onReviseDecision,
+        onUnlinkDecisionRevision = onUnlinkDecisionRevision,
+    )
+    coreTaskLinksSection(
+        links = detail.links,
+        canWrite = canWrite,
+        busy = busy,
+        onOpenLink = onOpenLink,
+        onAddLink = onAddLink,
+        onRemoveLink = onRemoveLink,
     )
     coreTaskHandoffsSection(handoffs = detail.handoffs)
     coreTaskRoundsSection(
@@ -785,7 +879,7 @@ private fun LazyListScope.coreTaskDetailBodySections(
 }
 
 @Composable
-private fun CoreTaskEditSheet(
+internal fun CoreTaskEditSheet(
     address: TaskAddress,
     detail: CoreTaskDetail,
     controller: CoreTasksController,
@@ -806,7 +900,10 @@ private fun CoreTaskEditSheet(
         dismissible = !saving,
         scrollable = true,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().imePadding(),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+        ) {
             errorText?.let { JNotice(text = it, status = Status.NeedsYou, icon = PersonaIcons.error) }
             JTextField(
                 value = title,

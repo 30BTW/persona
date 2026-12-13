@@ -1,15 +1,22 @@
 package persona.feature.agents.taskskernel
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import persona.core.contracts.DecisionReview
+import persona.core.contracts.TodoDecision
 import persona.core.contracts.api.CoreTaskAccept
 import persona.core.contracts.api.CoreTaskAcceptance
 import persona.core.contracts.api.CoreTaskBlocker
 import persona.core.contracts.api.CoreTaskCreate
+import persona.core.contracts.api.CoreTaskDecisionInput
+import persona.core.contracts.api.CoreTaskDecisionWrite
 import persona.core.contracts.api.CoreTaskDoneCheck
 import persona.core.contracts.api.CoreTaskFilter
+import persona.core.contracts.api.CoreTaskLink
+import persona.core.contracts.api.CoreTaskLinkInput
 import persona.core.contracts.api.CoreTaskPatch
 import persona.core.contracts.api.CoreTaskQuery
 import persona.core.contracts.api.CoreTaskRetry
@@ -18,6 +25,8 @@ import persona.core.contracts.api.TaskAddress
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TaskSummary
+import persona.core.contracts.generated.TodoAskAnswer
+import persona.core.contracts.generated.TodoAskAnswered
 import persona.core.contracts.generated.TodoBlockerID
 import persona.core.domain.tasks.CoreTasksStore
 
@@ -37,6 +46,8 @@ class CoreTasksController(
 
     private val mutableSearch = MutableStateFlow("")
     val search = mutableSearch.asStateFlow()
+
+    private val activeWrites = AtomicInteger(0)
 
     private val mutableBusy = MutableStateFlow(false)
     val busy = mutableBusy.asStateFlow()
@@ -159,6 +170,67 @@ class CoreTasksController(
             refreshDetailAndList(address)
         }
 
+    suspend fun answerAsk(
+        address: TaskAddress,
+        askId: String,
+        input: TodoAskAnswer,
+        operationId: String = UUID.randomUUID().toString(),
+    ): Result<TodoAskAnswered> =
+        guardedWrite {
+            val reply = api.answerAsk(address, askId, input, operationId)
+            refreshDetailAndList(address)
+            reply
+        }
+
+    suspend fun recordDecision(address: TaskAddress, input: CoreTaskDecisionInput): Result<CoreTaskDecisionWrite> =
+        guardedWrite {
+            val saved = api.recordDecision(address, input)
+            refreshDetailAndList(address)
+            saved
+        }
+
+    suspend fun editDecisionSupersedes(
+        address: TaskAddress,
+        decisionId: String,
+        supersedesId: String,
+    ): Result<TodoDecision> =
+        guardedWrite {
+            val updated = api.editDecisionSupersedes(address, decisionId, supersedesId)
+            refreshDetailAndList(address)
+            updated
+        }
+
+    suspend fun addLink(address: TaskAddress, input: CoreTaskLinkInput): Result<CoreTaskLink> =
+        guardedWrite {
+            val added = api.addLink(address, input)
+            refreshDetailAndList(address)
+            added
+        }
+
+    suspend fun removeLink(address: TaskAddress, linkId: String): Result<Unit> =
+        guardedWrite {
+            api.removeLink(address, linkId)
+            refreshDetailAndList(address)
+        }
+
+    suspend fun dismissDecision(address: TaskAddress, reviewAt: String): Result<DecisionReview> =
+        guardedWrite {
+            val review = api.dismissDecision(address, reviewAt)
+            refreshDetailAndList(address)
+            review
+        }
+
+    suspend fun undoDismissDecision(
+        address: TaskAddress,
+        reviewAt: String,
+        dismissalId: String,
+    ): Result<DecisionReview> =
+        guardedWrite {
+            val review = api.undoDismissDecision(address, reviewAt, dismissalId)
+            refreshDetailAndList(address)
+            review
+        }
+
     suspend fun deleteTask(address: TaskAddress): Result<Unit> =
         guardedWrite {
             api.delete(address)
@@ -174,7 +246,7 @@ class CoreTasksController(
 
     private suspend fun <T> guardedWrite(block: suspend () -> T): Result<T> {
         if (!canWrite) return Result.failure(IllegalStateException("Read-only or unknown task write capability"))
-        mutableBusy.value = true
+        mutableBusy.value = activeWrites.incrementAndGet() > 0
         return try {
             Result.success(block())
         } catch (cancelled: CancellationException) {
@@ -182,7 +254,7 @@ class CoreTasksController(
         } catch (error: Exception) {
             Result.failure(error)
         } finally {
-            mutableBusy.value = false
+            mutableBusy.value = activeWrites.decrementAndGet() > 0
         }
     }
 }

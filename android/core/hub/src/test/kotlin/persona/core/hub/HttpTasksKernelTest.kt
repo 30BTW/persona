@@ -21,6 +21,8 @@ import persona.core.contracts.generated.SessionID
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TaskPageCursor
+import persona.core.contracts.generated.TodoAskAnswer
+import persona.core.contracts.generated.TodoAskAnswerOutcome
 import persona.core.contracts.generated.TodoBlockerID
 import persona.core.contracts.generated.TodoID
 import persona.core.contracts.generated.TodoBoardDueKey
@@ -142,6 +144,135 @@ class HttpTasksKernelTest {
         wire.reply("""{"ok":true}""")
         api.delete(address)
         wire.request("DELETE", task)
+    }
+
+    @Test fun taskDetailWriteRoutesPreserveExactPathsPayloadsAndErrors() = withHub { wire, connection, _ ->
+        val api = HttpCoreTasksApi(connection)
+        val askId = "step:s1/todo:decision@$date"
+        val encodedAskPath = "$task/asks/step:s1%2Ftodo:decision@$date/answer"
+
+        // 1. Ask answer: free text, option, decline, undo, and 409 ask_stale error
+        wire.reply("""{"ask":"$askId","outcome":"answered","delivered":"pending"}""")
+        val textReply = api.answerAsk(address, askId, TodoAskAnswer(text = "Proceed with rollout"), "op-text-1")
+        assertEquals("answered", textReply.outcome)
+        assertEquals("pending", textReply.delivered)
+        val textReq = wire.request("POST", encodedAskPath)
+        assertEquals("op-text-1", textReq.getHeader("X-Persona-Op-Id"))
+        val textJson = textReq.json()
+        assertEquals(JsonPrimitive("Proceed with rollout"), textJson["text"])
+        assertEquals(setOf("text"), textJson.keys)
+
+        wire.reply("""{"ask":"$askId","outcome":"answered"}""")
+        api.answerAsk(address, askId, TodoAskAnswer(option = "Option A"), "op-opt-1")
+        val optJson = wire.request("POST", encodedAskPath).json()
+        assertEquals(JsonPrimitive("Option A"), optJson["option"])
+        assertEquals(setOf("option"), optJson.keys)
+
+        wire.reply("""{"ask":"$askId","outcome":"declined","receipt":"dismiss_xyz"}""")
+        val declineReply = api.answerAsk(address, askId, TodoAskAnswer(outcome = TodoAskAnswerOutcome.DECLINE), "op-dec-1")
+        assertEquals("declined", declineReply.outcome)
+        assertEquals("dismiss_xyz", declineReply.receipt)
+        assertEquals(JsonPrimitive("decline"), wire.request("POST", encodedAskPath).json()["outcome"])
+
+        wire.reply("""{"ask":"$askId","outcome":"undone"}""")
+        val undoDecline = api.answerAsk(
+            address,
+            askId,
+            TodoAskAnswer(outcome = TodoAskAnswerOutcome.UNDO, receipt = "dismiss_xyz"),
+            "op-undo-1",
+        )
+        assertEquals("undone", undoDecline.outcome)
+        val undoReqJson = wire.request("POST", encodedAskPath).json()
+        assertEquals(JsonPrimitive("undo"), undoReqJson["outcome"])
+        assertEquals(JsonPrimitive("dismiss_xyz"), undoReqJson["receipt"])
+
+        wire.reply("""{"code":"ask_stale","error":"Already handled"}""", status = 409)
+        val staleErr = runCatching {
+            api.answerAsk(address, askId, TodoAskAnswer(text = "Late reply"), "op-late-1")
+        }.exceptionOrNull() as HubFailure
+        assertEquals(409, staleErr.status)
+        assertEquals("ask_stale", staleErr.code)
+        wire.request("POST", encodedAskPath)
+
+        // 2. Decisions: POST record / revise & PATCH supersedes_id (including explicit empty clear)
+        wire.reply("""{"decision":{"id":"dec_1","todo_id":"task/a?","question":"Ship now?","choice":"Yes","reason":"Green CI","source":"manual"},"inserted":true}""")
+        val createdDecision = api.recordDecision(
+            address,
+            CoreTaskDecisionInput(question = "Ship now?", choice = "Yes", reason = "Green CI"),
+        )
+        assertEquals("dec_1", createdDecision.decision.id)
+        assertTrue(createdDecision.inserted)
+        val createDecJson = wire.request("POST", "$task/decisions").json()
+        assertEquals(JsonPrimitive("Ship now?"), createDecJson["question"])
+        assertEquals(JsonPrimitive("Yes"), createDecJson["choice"])
+        assertEquals(JsonPrimitive("Green CI"), createDecJson["reason"])
+        assertFalse("supersedes_id" in createDecJson)
+
+        wire.reply("""{"decision":{"id":"dec_2","todo_id":"task/a?","question":"Ship now?","choice":"Wait","supersedes_id":"dec_1","source":"manual"},"inserted":true}""")
+        val revised = api.recordDecision(
+            address,
+            CoreTaskDecisionInput(question = "Ship now?", choice = "Wait", supersedesId = "dec_1"),
+        )
+        assertEquals("dec_1", revised.decision.supersedesId)
+        assertEquals(JsonPrimitive("dec_1"), wire.request("POST", "$task/decisions").json()["supersedes_id"])
+
+        wire.reply("""{"decision":{"id":"dec/2","todo_id":"task/a?","question":"Ship now?","choice":"Wait","supersedes_id":"","source":"manual"}}""")
+        val unlinked = api.editDecisionSupersedes(address, "dec/2", "")
+        assertEquals("", unlinked.supersedesId)
+        val patchDecJson = wire.request("PATCH", "$task/decisions/dec%2F2").json()
+        assertTrue("supersedes_id" in patchDecJson)
+        assertEquals(JsonPrimitive(""), patchDecJson["supersedes_id"])
+
+        // 3. Links: POST addLink, unsafe URL rejected before network, DELETE ?id=...
+        assertTrue(
+            runCatching {
+                api.addLink(address, CoreTaskLinkInput(kind = "web", externalRef = "bad", url = "javascript:alert(1)"))
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(wire.requests.isEmpty())
+
+        wire.reply("""{"link":{"id":"link/1?","kind":"github_pr","role":"delivery","label":"PR 31403","url":"https://github.com/nwverse/persona/pull/31403","external_ref":"nwverse/persona#31403"}}""")
+        val addedLink = api.addLink(
+            address,
+            CoreTaskLinkInput(
+                kind = "github_pr",
+                externalRef = "nwverse/persona#31403",
+                role = CoreTaskLinkRole.Delivery,
+                label = "PR 31403",
+                url = "https://github.com/nwverse/persona/pull/31403",
+            ),
+        )
+        assertEquals("link/1?", addedLink.id)
+        val linkJson = wire.request("POST", "$task/links").json()
+        assertEquals(JsonPrimitive("github_pr"), linkJson["kind"])
+        assertEquals(JsonPrimitive("nwverse/persona#31403"), linkJson["external_ref"])
+        assertEquals(JsonPrimitive("delivery"), linkJson["role"])
+        assertEquals(JsonPrimitive("PR 31403"), linkJson["label"])
+        assertEquals(JsonPrimitive("https://github.com/nwverse/persona/pull/31403"), linkJson["url"])
+
+        wire.reply("""{"ok":true}""")
+        api.removeLink(address, "link/1?")
+        val removeReq = wire.request("DELETE", "$task/links")
+        assertEquals("link/1?", removeReq.requestUrl!!.queryParameter("id"))
+
+        // 4. Decision dismiss / undo dismiss + older Hub 501
+        wire.reply("""{"review_at":"$date","dismissal_id":"dismiss_123"}""")
+        val dismissed = api.dismissDecision(address, date)
+        assertEquals("dismiss_123", dismissed.dismissalId)
+        assertEquals(JsonPrimitive(date), wire.request("POST", "$task/decision-dismiss").json()["review_at"])
+
+        wire.reply("""{"review_at":"$date"}""")
+        val restored = api.undoDismissDecision(address, date, "dismiss_123")
+        assertEquals(date, restored.reviewAt)
+        val undoDismissJson = wire.request("POST", "$task/decision-undo-dismiss").json()
+        assertEquals(JsonPrimitive(date), undoDismissJson["review_at"])
+        assertEquals(JsonPrimitive("dismiss_123"), undoDismissJson["dismissal_id"])
+
+        wire.reply("""{"error":"not implemented"}""", status = 501)
+        val oldHubErr = runCatching { api.dismissDecision(address, date) }.exceptionOrNull() as HubFailure
+        assertEquals(501, oldHubErr.status)
+        assertNull(oldHubErr.code)
+        wire.request("POST", "$task/decision-dismiss")
     }
 
     @Test fun personalTodosUseCanonicalBucketsAndKeepExplicitClearsAndHandoffReceipts() = withHub { wire, connection, _ ->
