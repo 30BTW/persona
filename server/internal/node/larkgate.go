@@ -426,6 +426,12 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		gatewayApproval := gatewayTier2 != nil && (len(v.calls) > 0 || len(v.unread) > 0 || textMentionsGateOrCLI(cfg.Gates, analysisCommand))
 		opaque := v.unknown || !classified && larkCLIRe.MatchString(analysisCommand)
 		needsApproval := write || boundary || v.cliWrite || gatewayApproval || opaque
+		if needsApproval && !hasUserMessageSend && !v.suspectOutbound &&
+			directDynamicName(cfg, v, analysisCommand, write || boundary || gatewayTier2 != nil || confirmWrites || origin == originInbox ||
+				(command != analysisCommand && (textMentionsGateOrCLI(cfg.Gates, command) || shellRunsSubstitution(command)))) &&
+			n.directSession(session) {
+			return larkCheckOutcome{}, nil
+		}
 		action, grant := access.Mixed(gatewayTier2 == nil && safe, needsApproval, hasUserMessageSend, v.suspectOutbound)
 		switch action {
 		case proto.CommandGateActionAllow:
