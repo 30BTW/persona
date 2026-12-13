@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object PhoneControlGateState {
     private val masterEnabled = AtomicBoolean(false)
     private val otpAllowed = AtomicBoolean(true)
+    private val privilegedShellEnabled = AtomicBoolean(false)
 
     /** Recent notifications for verification codes; memory only, cleared whenever control or OTP reading turns off. */
     val notificationBuffer: NotificationBuffer = NotificationBuffer()
@@ -23,6 +24,10 @@ object PhoneControlGateState {
     fun isOtpAllowed(): Boolean = otpAllowed.get()
 
     fun isOtpIngestionActive(): Boolean = masterEnabled.get() && otpAllowed.get()
+
+    fun isPrivilegedShellEnabled(): Boolean = privilegedShellEnabled.get()
+
+    fun isPrivilegedShellActive(): Boolean = masterEnabled.get() && privilegedShellEnabled.get()
 
     /** Buffers one notification from [PhoneControlNotificationListener]; dropped unless both switches are on. */
     fun recordNotification(entry: NotificationEntry) {
@@ -41,7 +46,12 @@ object PhoneControlGateState {
         }
     }
 
+    fun updatePrivilegedShell(enabled: Boolean) {
+        privilegedShellEnabled.set(enabled)
+    }
+
     fun resetForShutdown() {
+        privilegedShellEnabled.set(false)
         update(master = false, otp = true)
     }
 }

@@ -26,6 +26,8 @@ import persona.core.contracts.api.DeviceRelayResult
 import persona.core.contracts.api.DeviceRelayTransport
 import persona.core.contracts.api.HubConnection
 import persona.platform.phonetools.PhoneToolSettings
+import persona.platform.phonetools.control.shell.PrivilegedShellController
+import persona.platform.phonetools.control.shell.PrivilegedShellUiState
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -62,6 +64,8 @@ class PhoneControlRuntime(
     deviceStateProviderOverride: DeviceControlStateProvider? = null,
     private val disconnectGraceMs: Long = DISCONNECT_GRACE_MS,
     overlayFactory: ((TaskOverlayActions) -> TaskStatusOverlay)? = { actions -> TaskStatusOverlay(context.applicationContext, actions) },
+    /** Optional privileged shell controller (built-in wireless ADB / Shizuku); stays dormant until explicitly gated on. */
+    val privilegedShell: PrivilegedShellController = PrivilegedShellController.NoOp,
 ) : AutoCloseable {
 
     private val appContext = context.applicationContext
@@ -88,6 +92,9 @@ class PhoneControlRuntime(
 
     /** True while a task keeps the hub connection's foreground service alive. */
     val isKeepAliveHeld: StateFlow<Boolean> = keepAliveActive.asStateFlow()
+
+    /** Observable state of the optional privileged shell layer (dormant by default). */
+    val privilegedShellState: StateFlow<PrivilegedShellUiState> = privilegedShell.state
 
     private val deviceStateProvider: DeviceControlStateProvider = deviceStateProviderOverride ?: DeviceControlStateProvider {
         val pm = appContext.getSystemService(PowerManager::class.java)
@@ -124,16 +131,25 @@ class PhoneControlRuntime(
 
     init {
         PhoneControlNotificationBridge.register(notificationHandler)
-        PhoneControlGateState.update(master = isEffectiveEnabled(), otp = settings.allowNotificationOtpAutoLogin.value)
+        val initialMaster = isEffectiveEnabled()
+        val initialPrivileged = !automation && !PrivacySafePauseStore.paused.value && settings.privilegedShellEnabled.value
+        PhoneControlGateState.update(master = initialMaster, otp = settings.allowNotificationOtpAutoLogin.value)
+        PhoneControlGateState.updatePrivilegedShell(initialPrivileged)
+        privilegedShell.setActive(initialMaster && initialPrivileged)
         scope.launch {
             combine(
                 settings.remoteControlEnabled,
                 settings.allowNotificationOtpAutoLogin,
+                settings.privilegedShellEnabled,
                 PrivacySafePauseStore.paused,
-            ) { master, otp, safePaused ->
-                (!automation && master && !safePaused) to otp
-            }.distinctUntilChanged().collect { (master, otp) ->
+            ) { master, otp, privileged, safePaused ->
+                val effectiveMaster = !automation && master && !safePaused
+                val effectivePrivileged = !automation && privileged && !safePaused
+                Triple(effectiveMaster, otp, effectivePrivileged)
+            }.distinctUntilChanged().collect { (master, otp, privileged) ->
                 PhoneControlGateState.update(master, otp)
+                PhoneControlGateState.updatePrivilegedShell(privileged)
+                privilegedShell.setActive(master && privileged)
                 if (!master) tearDown(sendUnregister = registered)
             }
         }
@@ -367,6 +383,7 @@ class PhoneControlRuntime(
 
     override fun close() {
         PhoneControlNotificationBridge.unregister(notificationHandler)
+        privilegedShell.setActive(false)
         tearDown(sendUnregister = registered)
         overlay?.close()
         notifications.cancelAttention()

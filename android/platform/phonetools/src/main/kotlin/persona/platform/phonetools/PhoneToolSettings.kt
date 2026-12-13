@@ -38,6 +38,9 @@ class PhoneToolSettings(context: Context, scope: HubScope, coroutineScope: Corou
     /** Remote screen control hands payment and transfer confirmations to the person on the phone (on by default). */
     val blockRealPayment: StateFlow<Boolean> = store.data.map { it[KEY_BLOCK_PAYMENT] ?: true }
         .stateIn(coroutineScope, SharingStarted.Eagerly, true)
+    /** Optional privileged shell layer (built-in wireless ADB / Shizuku): off by default, dormant until enabled. */
+    val privilegedShellEnabled: StateFlow<Boolean> = store.data.map { it[KEY_PRIVILEGED_SHELL] == true }
+        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
 
     suspend fun setRemoteControlEnabled(enabled: Boolean) {
         store.edit { it[KEY_REMOTE_CONTROL] = enabled }
@@ -51,10 +54,15 @@ class PhoneToolSettings(context: Context, scope: HubScope, coroutineScope: Corou
         store.edit { it[KEY_BLOCK_PAYMENT] = blocked }
     }
 
+    suspend fun setPrivilegedShellEnabled(enabled: Boolean) {
+        store.edit { it[KEY_PRIVILEGED_SHELL] = enabled }
+    }
+
     private companion object {
         val KEY_REMOTE_CONTROL = booleanPreferencesKey("remote_control_enabled")
         val KEY_ALLOW_OTP = booleanPreferencesKey("remote_control_allow_otp_auto_login")
         val KEY_BLOCK_PAYMENT = booleanPreferencesKey("remote_control_block_real_payment")
+        val KEY_PRIVILEGED_SHELL = booleanPreferencesKey("remote_control_privileged_shell_enabled")
     }
 }
 

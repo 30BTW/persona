@@ -7,6 +7,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Semaphore
 import persona.platform.phonetools.control.PhoneControlRuntime
+import persona.platform.phonetools.control.shell.PrivilegedShellController
 
 /**
  * Owned by the paired hub scope, never by a settings screen or an Activity.
@@ -42,6 +43,8 @@ class PhoneToolsRuntime(
     relayTransport: DeviceRelayTransport? = null,
     /** Called with true while a remote screen control task needs the hub connection kept alive, false after. */
     onControlKeepAliveChanged: (Boolean) -> Unit = {},
+    /** Optional privileged shell controller injected by the app; dormant until explicitly gated on. */
+    privilegedShell: PrivilegedShellController = PrivilegedShellController.NoOp,
 ) : AutoCloseable {
     private val job = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + job + Dispatchers.Main.immediate)
@@ -59,6 +62,7 @@ class PhoneToolsRuntime(
         automation = automation,
         deviceName = deviceName,
         onKeepAliveLeaseChanged = onControlKeepAliveChanged,
+        privilegedShell = privilegedShell,
     )
     /** An activity of the app is started (process lifecycle at least STARTED). */
     private val activityForeground = MutableStateFlow(false)
