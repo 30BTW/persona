@@ -1117,14 +1117,18 @@ export class HubTransport {
             const event = JSON.parse(text) as Record<string, Object>;
             if (this.streamPath === '/api/v1/ws' && event['type'] === 'hello' && this.hubId && event['hub_id'] !== this.hubId) {
               const missingHubId = !event['hub_id'];
-              const diagnosticCompat = missingHubId ? evaluateHubCompat({
-                protocol: typeof event['protocol'] === 'number' ? (event['protocol'] as number) : undefined,
+              const minAppBuild = typeof event['min_app_build'] === 'number' ? (event['min_app_build'] as number) : 0;
+              const diagnosticCompat = missingHubId && typeof event['protocol'] === 'number' ? evaluateHubCompat({
+                protocol: event['protocol'] as number,
                 min_client_protocol: typeof event['min_client_protocol'] === 'number' ? (event['min_client_protocol'] as number) : undefined,
-                min_app_build: typeof event['min_app_build'] === 'number' ? (event['min_app_build'] as number) : undefined
+                min_app_build: minAppBuild
               }, this.appBuildNumber()) : 'ok';
-              if (!missingHubId || diagnosticCompat === 'ok') {
+              const diagnosticHello = missingHubId && event['features'] === undefined &&
+                (minAppBuild > 0 || diagnosticCompat !== 'ok');
+              if (!diagnosticHello) {
                 this.failSocket(new Error('hub_identity_mismatch')); return;
               }
+              if (diagnosticCompat === 'ok') continue;
             }
             this.messageCallback?.(text);
           }
