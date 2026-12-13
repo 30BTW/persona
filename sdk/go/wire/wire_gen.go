@@ -8989,7 +8989,7 @@ type ModelCandidate struct {
 // turn, the turns alternating.
 type ModelCompleteParams struct {
 	// With hub capability model_cache_system, request an ephemeral cache breakpoint on the full nonempty system prompt
-	// including any rendered JSON schema. Only applies to Messages providers.
+	// including any rendered JSON schema. Only applies to Messages providers. Defaults to false.
 	CacheSystem bool `json:"cache_system,omitempty"`
 	// The system prompt.
 	System   string         `json:"system,omitempty"`

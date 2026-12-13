@@ -9368,7 +9368,7 @@ export interface ModelCandidate {
 export interface ModelCompleteParams {
   /**
    * With hub capability model_cache_system, request an ephemeral cache breakpoint on the full nonempty system prompt
-   * including any rendered JSON schema. Only applies to Messages providers.
+   * including any rendered JSON schema. Only applies to Messages providers. Defaults to false.
    */
   cache_system?: boolean;
   /** The system prompt. */
