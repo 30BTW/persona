@@ -27,7 +27,7 @@ import (
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
-// The hub updating itself to the publisher's release (docs/operations/hub-update.md"Updates"): check the manifest every hour, download and verify, wait until the assistant and every agent are idle, swap the binary (keeping the old
+// The hub updating itself to the publisher's release (docs/operations/hub-update.md"Updating"): check the manifest every hour, download and verify, wait until the assistant and every agent are idle, swap the binary (keeping the old
 // one), restart into the new one, and count it a success only once the machines that were connected are back;
 // otherwise go back to the old binary, by the new process itself or by the old one's watchdog. A build that went
 // back is not tried again automatically. Then the nodes follow, through deploy.go.

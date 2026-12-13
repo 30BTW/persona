@@ -198,7 +198,7 @@ type ManagerStatus struct {
 // (update_layers.go). A state outside them, from a newer manager, is read as it came; the layers show it as blocked.
 type SwitchState string
 
-// The switch states: the closed set of manager-handover.md §11 ("State"). A new state is added there first.
+// The switch states: the closed set of manager-handover.md §11 ("Status layers schema"). A new state is added there first.
 const (
 	SwitchNotNeeded  SwitchState = "not_needed"
 	SwitchPending    SwitchState = "pending"

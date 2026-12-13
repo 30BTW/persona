@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 )
 
-// References saved in Settings (docs/extensions/secret-providers.md, "Launcher keys" and "Extension secrets"): a
+// References saved in Settings (docs/extensions/secret-providers.md, "Launcher keys" and "References in an extension's secrets"): a
 // launcher's key is opened every time a computer pulls it and every time the manager calls the provider's service
 // itself, and an extension's secret every time its program starts (a restart, an upgrade, a new setting). Saving the
 // reference in Settings is the owner's standing approval for that launcher or extension, so the value its provider

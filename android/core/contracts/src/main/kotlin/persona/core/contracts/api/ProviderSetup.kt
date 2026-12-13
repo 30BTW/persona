@@ -26,7 +26,7 @@ const val LauncherSecretReferencesFeature = "launcher_secret_references"
 val AssignPurposes = listOf("assistant", "agent.new")
 
 /**
- * "Add model provider" (docs/integrations/launchers.md "API" "Adding from an extension"): a provider kept by the hub (gateway, key sealed there, models),
+ * "Add model provider" (docs/integrations/launchers.md "API" "Adding from extensions"): a provider kept by the hub (gateway, key sealed there, models),
  * typed in or taken from an extension's preset. Bound to the active pairing, like model configuration.
  */
 interface ProviderSetup {

@@ -26,7 +26,7 @@ const (
 // The item id of the hub's own layer.
 const HubID = "hub"
 
-// The state closed set (manager-handover.md §11, "State"). A state outside it is shown as blocked with an "other" blocker.
+// The state closed set (manager-handover.md §11, "Status layers schema"). A state outside it is shown as blocked with an "other" blocker.
 const (
 	StateNotNeeded  = assistantwire.SwitchNotNeeded
 	StatePending    = assistantwire.SwitchPending

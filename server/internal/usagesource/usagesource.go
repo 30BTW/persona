@@ -80,7 +80,7 @@ type Result struct {
 	// a length and a number, at most AccountsMost.
 	Accounts []proto.UsageAccount
 	// Inventory is every account the gateway listed (at most InventoryMost), disabled ones and those without such a
-	// window included, as usage.gateway_accounts gives them (Source not set; docs/server/usage-windows.md"Gateway account inventory").
+	// window included, as usage.gateway_accounts gives them (Source not set; docs/server/usage-windows.md"The gateway's account list").
 	// Only the relay type has one; Complete false: the list stopped short.
 	Inventory []proto.GatewayAccount
 	Complete  bool
