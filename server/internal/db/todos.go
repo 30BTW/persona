@@ -470,6 +470,9 @@ func (d *DB) CreateTodo(ctx context.Context, t TodoRow) error {
 
 // CreateTodoTx inserts a new todo and its images in a caller's transaction.
 func CreateTodoTx(ctx context.Context, tx pgx.Tx, t TodoRow) error {
+	if err := fenceAppointmentTx(ctx, tx, t.Appointment); err != nil {
+		return err
+	}
 	if err := createTodo(ctx, tx, t); err != nil || t.Appointment == nil {
 		return err
 	}
@@ -742,6 +745,9 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	}
 	if e.WaitingOn != nil && utf8.RuneCountInString(strings.TrimSpace(*e.WaitingOn)) > MaxTodoWaitingOnLen {
 		return nil, ErrTodoWaitingOnTooLong
+	}
+	if err := fenceAppointmentTx(ctx, tx, nil); err != nil {
+		return nil, err
 	}
 	cur, err := LockTodoTx(ctx, tx, id)
 	if err != nil {
@@ -1156,6 +1162,9 @@ func CloseMergedTodoTx(ctx context.Context, tx pgx.Tx, source, target string, at
 func (d *DB) DeleteTodo(ctx context.Context, id string) error {
 	return d.Transaction(ctx, func(tx pgx.Tx) error {
 		if _, guarded := ctx.Value(appointmentGuardKey{}).(TodoAppointment); guarded {
+			if err := fenceAppointmentTx(ctx, tx, nil); err != nil {
+				return err
+			}
 			row, err := LockTodoTx(ctx, tx, id)
 			if err != nil {
 				return err

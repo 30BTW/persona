@@ -26,7 +26,8 @@ const (
 	WhyRule        = "rule"        // it matches a "what counts as urgent" rule
 	WhyTest        = "test"        // Settings › Urgent calls › Test call
 	// WhyReview is a review meeting's call (urgent_calls.why).
-	WhyReview = "review"
+	WhyReview      = "review"
+	WhyAppointment = "appointment"
 )
 
 // Why a call did not ring (the gates; docs/assistant/urgent-call.md "Hard gates"). The matter went out as a P0 push.
@@ -210,8 +211,7 @@ func (s *Component) urgentGate(ctx context.Context, st CallStore, machine, self 
 	return rule, "", nil
 }
 
-// countedMatters is how many of calls count toward the day's cap: every matter that rang once, a test call, a review
-// meeting's call and one that could not ring aside. A matter's retry is the same row, so it is never counted again.
+// countedMatters counts urgent matters that rang. A retry is the same row, so it is never counted again.
 func countedMatters(calls []db.UrgentCall) int {
 	n := 0
 	for _, c := range calls {
@@ -222,10 +222,12 @@ func countedMatters(calls []db.UrgentCall) int {
 	return n
 }
 
-// urgentCounted: c counts as an urgent matter (the day's limit, the spacing between calls): a test call, a review
-// meeting's call and one that could not ring do not.
+func usesUrgentPolicy(why string) bool {
+	return why != WhyTest && why != WhyReview && why != WhyAppointment
+}
+
 func urgentCounted(c db.UrgentCall) bool {
-	return c.Why != WhyTest && c.Why != WhyReview && c.State != CallFailed
+	return usesUrgentPolicy(c.Why) && c.State != CallFailed
 }
 
 // ownerSaid: quote appears word for word in a message the owner wrote in this conversation within the last week (not
@@ -328,18 +330,25 @@ func prepareRing(c *db.UrgentCall, now time.Time) {
 	c.RangAt, c.NextAt, c.Step = &now, &timeout, StepRingTimeout
 }
 
-func NewReviewCall(review assistantwire.WeeklyReviewID, title, topic string, now time.Time) db.UrgentCall {
-	call := db.UrgentCall{ID: "call_" + randomHex(8), Matter: ReviewMatterPrefix + string(review),
-		Title: textfmt.Cut(strings.Join(strings.Fields(title), " "), TitleMax), Body: topic, Why: WhyReview,
+func newMeetingCall(why, matter, title, topic string, now time.Time) db.UrgentCall {
+	call := db.UrgentCall{ID: "call_" + randomHex(8), Matter: matter,
+		Title: textfmt.Cut(strings.Join(strings.Fields(title), " "), TitleMax), Body: topic, Why: why,
 		State: CallRinging, Attempt: 1, CreatedAt: now}
 	prepareRing(&call, now)
 	return call
 }
 
+func NewReviewCall(review assistantwire.WeeklyReviewID, title, topic string, now time.Time) db.UrgentCall {
+	return newMeetingCall(WhyReview, ReviewMatterPrefix+string(review), title, topic, now)
+}
+
 func NewAppointmentCall(review assistantwire.WeeklyReviewID, title string, now time.Time) db.UrgentCall {
-	call := NewReviewCall(review, title, title, now)
-	call.Matter = appointmentMatterPrefix + call.Matter
-	return call
+	return newMeetingCall(WhyReview, appointmentMatterPrefix+ReviewMatterPrefix+string(review), title, title, now)
+}
+
+func NewExtensionAppointmentCall(row db.TodoAppointment, now time.Time) db.UrgentCall {
+	matter := appointmentMatterPrefix + string(row.Owner.Extension) + ":" + string(row.Binding)
+	return newMeetingCall(WhyAppointment, matter, row.Title, row.Title, now)
 }
 
 func (s *Component) RingAccepted(ctx context.Context, st CallStore, c *db.UrgentCall) assistantwire.CallRingResult {

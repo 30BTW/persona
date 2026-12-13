@@ -13144,7 +13144,8 @@ type StyleProposalStatus struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// AppointmentRef: the program's reference, private to this installation.
+// AppointmentRef: the program's reference, private to this installation. Keep it across moves and use a fresh one
+// after cancellation.
 type AppointmentRef string
 
 // String returns the ID as it is on the wire.
@@ -13156,7 +13157,7 @@ type AppointmentBinding string
 // String returns the ID as it is on the wire.
 func (v AppointmentBinding) String() string { return string(v) }
 
-// AppointmentApprovalID: the owner's confirmation card for this exact request.
+// AppointmentApprovalID: the owner's confirmation card or a single-use host authorization for this exact request.
 type AppointmentApprovalID string
 
 // String returns the ID as it is on the wire.
@@ -13221,7 +13222,9 @@ type AppointmentBookParams struct {
 // AppointmentOccurrence: act only on this occurrence. Refresh availability after a conflict; moving the real to-do
 // invalidates a stale request.
 type AppointmentOccurrence struct {
-	ExternalRef   AppointmentRef     `json:"external_ref"`
+	ExternalRef AppointmentRef `json:"external_ref"`
+	// Optional navigation target within the program. Never grants access to an appointment.
+	NavigationRef AppointmentRef     `json:"navigation_ref,omitempty"`
 	Binding       AppointmentBinding `json:"binding"`
 	ExpectedDueAt time.Time          `json:"expected_due_at"`
 }
@@ -13300,9 +13303,9 @@ func (v AppointmentCallState) Valid() bool {
 	return false
 }
 
-// AppointmentRingParams: for review calls use the ISO week as the appointment reference. Automatic admission is once
-// in [due, due + 10 minutes). Manual requests require a fresh owner decision: repeat with the returned approval_id.
-// The optional conversation brief is never attributed to the owner.
+// AppointmentRingParams: automatic admission is once in [due, due + 10 minutes). Manual requests require a fresh
+// owner decision: repeat with the returned approval_id. The optional conversation brief is never attributed to the
+// owner.
 type AppointmentRingParams struct {
 	Occurrence AppointmentOccurrence `json:"occurrence"`
 	Mode       AppointmentRingMode   `json:"mode"`
@@ -13331,10 +13334,11 @@ type AppointmentCallStatus struct {
 // AppointmentBooking: book returns pending with approval_id until approved. booked carries binding and due_at. A
 // deleted or no longer timed personal to-do is cancelled.
 type AppointmentBooking struct {
-	State      AppointmentState      `json:"state"`
-	ApprovalID AppointmentApprovalID `json:"approval_id,omitempty"`
-	Binding    AppointmentBinding    `json:"binding,omitempty"`
-	DueAt      time.Time             `json:"due_at,omitzero"`
+	State       AppointmentState      `json:"state"`
+	ExternalRef AppointmentRef        `json:"external_ref,omitempty"`
+	ApprovalID  AppointmentApprovalID `json:"approval_id,omitempty"`
+	Binding     AppointmentBinding    `json:"binding,omitempty"`
+	DueAt       time.Time             `json:"due_at,omitzero"`
 }
 
 // requiredJSONComponent preserves required fields only inside stream payloads.

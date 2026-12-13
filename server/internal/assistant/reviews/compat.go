@@ -10,9 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/appointments"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
@@ -21,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
@@ -78,7 +82,8 @@ func (bridge WeeklyCompat) forward(out http.ResponseWriter, req *http.Request, r
 	}
 	if req.Method == http.MethodPost || req.Method == http.MethodPut {
 		roles := req.Header.Values(assistantwire.RoleHeader)
-		if req.Header.Get(assistantwire.ExtensionHeader) != "" || len(roles) > 0 && (len(roles) != 1 || strings.TrimSpace(roles[0]) != "full") {
+		forbidden := req.Header.Get(assistantwire.ExtensionHeader) != "" || len(roles) > 0 && (len(roles) != 1 || strings.TrimSpace(roles[0]) != "full")
+		if forbidden || route == assistantwire.WeeklyReviewMeetingRoute && !extmgr.OwnerAppointmentRequest(req) {
 			apierr.Write(out, http.StatusForbidden, i18n.Err("http-status.forbidden"))
 			return nil
 		}
@@ -113,8 +118,147 @@ func (bridge WeeklyCompat) forward(out http.ResponseWriter, req *http.Request, r
 	}
 	forward := req.Clone(req.Context())
 	forward.Header.Del("If-Match")
+	if route == assistantwire.WeeklyReviewMeetingRoute || route == assistantwire.WeeklyReviewRoute {
+		return dispatchReview(out, forward, slot, path, data)
+	}
 	forward.Body, forward.ContentLength, forward.TransferEncoding = io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
 	return slot.Dispatch(out, forward, path)
+}
+
+type reviewReply struct {
+	body   bytes.Buffer
+	header http.Header
+	status int
+	over   bool
+}
+
+func (reply *reviewReply) Header() http.Header    { return reply.header }
+func (reply *reviewReply) WriteHeader(status int) { reply.status = status }
+func (reply *reviewReply) Write(data []byte) (int, error) {
+	if reply.status == 0 {
+		reply.status = http.StatusOK
+	}
+	if reply.body.Len()+len(data) > storage.DocumentMost {
+		reply.over = true
+		return len(data), nil
+	}
+	return reply.body.Write(data)
+}
+
+type ownerPick struct {
+	assistantwire.WeeklyReviewMeetingPick
+	Preview  bool                       `json:"preview,omitempty"`
+	Approval wire.AppointmentApprovalID `json:"approval_id,omitempty"`
+}
+
+func dispatchReview(out http.ResponseWriter, req *http.Request, slot extmgr.Installation, path string, data []byte) error {
+	var pick ownerPick
+	if req.Method == http.MethodPost {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&pick.WeeklyReviewMeetingPick) != nil || decoder.Decode(&struct{}{}) != io.EOF || !pick.Choice.Valid() {
+			apierr.Write(out, http.StatusBadRequest, i18n.Err("http-status.bad_request"))
+			return nil
+		}
+		pick.Preview = pick.Choice == assistantwire.WeeklyReviewMeetingChoiceSlot || pick.Choice == assistantwire.WeeklyReviewMeetingChoiceCall
+		data, _ = json.Marshal(pick)
+	}
+	for {
+		req.Body, req.ContentLength, req.TransferEncoding = io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+		reply := &reviewReply{header: make(http.Header)}
+		if err := slot.Dispatch(reply, req, path); err != nil {
+			return err
+		}
+		if reply.over {
+			return storage.ErrUnavailable
+		}
+		raw := reply.body.Bytes()
+		if reply.status != http.StatusOK {
+			out.Header().Set("Content-Type", reply.header.Get("Content-Type"))
+			out.WriteHeader(reply.status)
+			_, err := out.Write(raw)
+			return err
+		}
+		if !pick.Preview {
+			return projectReview(out, req, slot, raw)
+		}
+		var preview struct {
+			ID      assistantwire.WeeklyReviewID       `json:"id"`
+			Meeting *assistantwire.WeeklyReviewMeeting `json:"meeting"`
+			Book    *wire.AppointmentBookParams        `json:"book"`
+			Ring    *wire.AppointmentRingParams        `json:"ring"`
+		}
+		if err := json.Unmarshal(raw, &preview); err != nil || preview.ID.String() != req.PathValue("id") {
+			return extension.ErrIdentity
+		}
+		var ref wire.AppointmentRef
+		switch pick.Choice {
+		case assistantwire.WeeklyReviewMeetingChoiceSlot:
+			at, err := time.Parse(time.RFC3339, pick.At)
+			if err != nil || preview.Ring != nil {
+				return extension.ErrIdentity
+			}
+			if preview.Book == nil {
+				if preview.Meeting == nil || preview.Meeting.State != assistantwire.WeeklyReviewMeetingStateBooked || preview.Meeting.At != pick.At {
+					return extension.ErrIdentity
+				}
+				return projectReview(out, req, slot, raw)
+			}
+			if !preview.Book.DueAt.Equal(at) {
+				return extension.ErrIdentity
+			}
+			ref = preview.Book.ExternalRef
+		case assistantwire.WeeklyReviewMeetingChoiceCall:
+			if preview.Book != nil || preview.Ring == nil || preview.Ring.Occurrence.NavigationRef.String() != preview.ID.String() {
+				return extension.ErrIdentity
+			}
+			ref = preview.Ring.Occurrence.ExternalRef
+		}
+		row, err := slot.Appointment(req.Context(), ref)
+		if err != nil {
+			return err
+		}
+		id, revoke, err := appointments.AuthorizeOwner(slot.AppointmentRevision(), row, preview.Book, preview.Ring)
+		if err != nil {
+			return err
+		}
+		defer revoke()
+		pick.Preview, pick.Approval = false, id
+		data, _ = json.Marshal(pick)
+	}
+}
+
+func projectReview(out http.ResponseWriter, req *http.Request, slot extmgr.Installation, raw []byte) error {
+	var result struct {
+		assistantwire.WeeklyReview
+		Meeting *struct {
+			assistantwire.WeeklyReviewMeeting
+			Reference wire.AppointmentRef `json:"appointment_ref"`
+		} `json:"meeting"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil || result.ID.String() != req.PathValue("id") {
+		return extension.ErrIdentity
+	}
+	review := result.WeeklyReview
+	if meeting := result.Meeting; meeting != nil {
+		review.Meeting = &meeting.WeeklyReviewMeeting
+		meeting.TodoID = ""
+		if meeting.State == assistantwire.WeeklyReviewMeetingStateBooked && extmgr.OwnerAppointmentRequest(req) {
+			ref := meeting.Reference
+			if ref == "" {
+				ref = wire.AppointmentRef(review.ID)
+			}
+			row, err := slot.Appointment(req.Context(), ref)
+			if err != nil {
+				return err
+			}
+			if at, err := time.Parse(time.RFC3339, meeting.At); err == nil && row.DueAt != nil && row.DueAt.Truncate(time.Second).Equal(at) {
+				meeting.TodoID = wireids.TodoID(row.TodoID)
+			}
+		}
+	}
+	apierr.WriteJSON(out, review)
+	return nil
 }
 
 func readBlobReference(data []byte) (string, int, error) {
@@ -158,6 +302,9 @@ func archive(out http.ResponseWriter, req *http.Request, load archiveRead) error
 }
 
 func (bridge WeeklyCompat) Setting(ctx context.Context) (assistantwire.WeeklyReviewSettings, error) {
+	if bridge.host == nil {
+		return assistantwire.WeeklyReviewSettings{}, storage.ErrUnavailable
+	}
 	var effective assistantwire.WeeklyReviewSettings
 	slot, err := bridge.host.BuiltinInstallation(ctx, WeeklyID)
 	if err == nil {
@@ -205,6 +352,9 @@ type weeklyChange struct {
 }
 
 func (bridge WeeklyCompat) PrepareSetting(ctx context.Context, raw json.RawMessage) (weeklyChange, error) {
+	if bridge.host == nil {
+		return weeklyChange{}, storage.ErrUnavailable
+	}
 	slot, err := bridge.host.BuiltinInstallation(ctx, WeeklyID)
 	if err != nil {
 		return weeklyChange{}, err

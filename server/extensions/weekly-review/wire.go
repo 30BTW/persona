@@ -1,5 +1,7 @@
 package weeklyreview
 
+import "github.com/nwverse/persona/sdk/go/wire"
+
 type wireText struct{ value string }
 
 func (text wireText) String() string               { return text.value }
@@ -89,17 +91,19 @@ type reviewPage struct {
 }
 
 type reviewData struct {
-	ID        reviewID          `json:"id"`
-	State     reviewState       `json:"state"`
-	From      string            `json:"from"`
-	To        string            `json:"to"`
-	Version   int               `json:"version"`
-	Title     string            `json:"title"`
-	UpdatedAt string            `json:"updated_at"`
-	Pages     []reviewPage      `json:"pages,omitempty"`
-	Sources   []reviewSourceUse `json:"sources,omitempty"`
-	Problem   string            `json:"problem,omitempty"`
-	Meeting   *reviewMeeting    `json:"meeting,omitempty"`
+	ID        reviewID                    `json:"id"`
+	State     reviewState                 `json:"state"`
+	From      string                      `json:"from"`
+	To        string                      `json:"to"`
+	Version   int                         `json:"version"`
+	Title     string                      `json:"title"`
+	UpdatedAt string                      `json:"updated_at"`
+	Pages     []reviewPage                `json:"pages,omitempty"`
+	Sources   []reviewSourceUse           `json:"sources,omitempty"`
+	Problem   string                      `json:"problem,omitempty"`
+	Meeting   *reviewMeeting              `json:"meeting,omitempty"`
+	Book      *wire.AppointmentBookParams `json:"book,omitempty"`
+	Ring      *wire.AppointmentRingParams `json:"ring,omitempty"`
 }
 
 type reviewMeetingState struct{ wireText }
@@ -112,12 +116,13 @@ var (
 )
 
 type reviewMeeting struct {
-	State   reviewMeetingState `json:"state"`
-	Slots   []string           `json:"slots,omitempty"`
-	At      string             `json:"at,omitempty"`
-	TodoID  string             `json:"todo_id,omitempty"`
-	Minutes int                `json:"minutes"`
-	Call    reviewMeetingCall  `json:"call,omitzero"`
+	Reference wire.AppointmentRef `json:"appointment_ref,omitempty"`
+	State     reviewMeetingState  `json:"state"`
+	Slots     []string            `json:"slots,omitempty"`
+	At        string              `json:"at,omitempty"`
+	TodoID    string              `json:"todo_id,omitempty"`
+	Minutes   int                 `json:"minutes"`
+	Call      reviewMeetingCall   `json:"call,omitzero"`
 }
 
 type reviewMeetingChoice struct{ wireText }
@@ -140,8 +145,10 @@ var (
 )
 
 type reviewMeetingPick struct {
-	Choice reviewMeetingChoice `json:"choice"`
-	At     string              `json:"at,omitempty"`
+	Choice   reviewMeetingChoice        `json:"choice"`
+	At       string                     `json:"at,omitempty"`
+	Preview  bool                       `json:"preview,omitempty"`
+	Approval wire.AppointmentApprovalID `json:"approval_id,omitempty"`
 }
 
 type reviewSummary struct {

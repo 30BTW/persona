@@ -75,6 +75,60 @@ func TestAppointmentReviewCompatibility(t *testing.T) {
 	}
 }
 
+type meetingStore struct {
+	CallStore
+	call db.UrgentCall
+}
+
+func (store *meetingStore) UrgentCall(context.Context, string) (db.UrgentCall, bool, error) {
+	return store.call, true, nil
+}
+
+func (store *meetingStore) UpdateUrgentCall(_ context.Context, call db.UrgentCall) (bool, error) {
+	store.call = call
+	return true, nil
+}
+
+type meetingHost struct {
+	fakeHost
+	pushes int
+}
+
+func (host *meetingHost) PushResult(context.Context, assistantwire.Notification) (assistantwire.NotifyResult, error) {
+	host.pushes++
+	return assistantwire.NotifyResult{}, nil
+}
+
+func TestAppointmentCallsDoNotEscalate(test *testing.T) {
+	now := time.Now()
+	call := NewExtensionAppointmentCall(db.TodoAppointment{Owner: assistantwire.AppointmentInstallation{Extension: "sample"}, Binding: "opaque", Title: "Planning"}, now)
+	view := urgentCallView(call)
+	if call.Why != WhyAppointment || call.Matter != "appointment:sample:opaque" || view["kind"] != nil || view["review"] != nil || view["max_seconds"] != nil {
+		test.Fatalf("unexpected appointment identity: %+v", view)
+	}
+	host := &meetingHost{fakeHost: fakeHost{platformtest.NewBase(test)}}
+	component := New(host)
+	for _, meeting := range []db.UrgentCall{call, NewAppointmentCall("2026-W49", "Meeting", now)} {
+		for _, state := range []string{CallMissed, CallDeclined} {
+			store := &meetingStore{call: meeting}
+			next, err := component.reportCall(test.Context(), store, meeting.ID, callReport{state: state}, now)
+			if err != nil || next.State != state || next.Step != "" || next.NextAt != nil || host.pushes != 0 || urgentCounted(next) {
+				test.Fatalf("meeting escalated: %+v, pushes=%d, err=%v", next, host.pushes, err)
+			}
+		}
+	}
+	urgent := db.UrgentCall{ID: "urgent", Why: WhyRule, State: CallRinging, Attempt: 1}
+	store := &meetingStore{call: urgent}
+	component.urgentMissed(test.Context(), store, urgent, now)
+	if !urgentCounted(urgent) || store.call.Step != StepRetry || store.call.NextAt == nil {
+		test.Fatalf("urgent retry lost: %+v", store.call)
+	}
+	store.call = urgent
+	if _, err := component.reportCall(test.Context(), store, urgent.ID, callReport{state: CallDeclined}, now); err != nil || host.pushes != 1 {
+		test.Fatalf("urgent push lost: pushes=%d, err=%v", host.pushes, err)
+	}
+}
+
 // New builds the component on a fake Host alone, so the component's tests compile and run without the assistant's root
 // package, which is what a component is for (docs/server/architecture.md "The assistant root package"); its routes are
 // the six the apps call.

@@ -104,12 +104,11 @@ func (s *Component) saveCall(ctx context.Context, st CallStore, c db.UrgentCall)
 }
 
 // urgentMissed: nobody answered c's ring. The first ring of a matter rings again after the retry wait; the second
-// falls back to a P0 push and reminders. A test call just ends, and so does a review meeting's (the weekly-review
-// module tells the owner, #19127).
+// falls back to a P0 push and reminders. Test calls and meetings just end.
 func (s *Component) urgentMissed(ctx context.Context, st CallStore, c db.UrgentCall, now time.Time) {
 	c.State = CallMissed
 	switch {
-	case c.Why == WhyTest || c.Why == WhyReview:
+	case !usesUrgentPolicy(c.Why):
 		c.NextAt, c.Step = nil, ""
 		s.saveCall(ctx, st, c)
 	case c.Attempt == 1:
@@ -250,7 +249,7 @@ func callAfter(c db.UrgentCall, r callReport, now time.Time) (*db.UrgentCall, bo
 			return nil, false, errCallState
 		}
 		c.State, c.NextAt, c.Step = CallDeclined, nil, ""
-		return &c, c.Why != WhyTest && c.Why != WhyReview, nil
+		return &c, usesUrgentPolicy(c.Why), nil
 	case CallMissed:
 		if c.State != CallRinging {
 			return nil, false, nil // already counted missed, answered elsewhere, cancelled

@@ -13632,7 +13632,7 @@ export interface StyleProposalStatus {
 }
 
 /**
- * The program's reference, private to this installation.
+ * The program's reference, private to this installation. Keep it across moves and use a fresh one after cancellation.
  */
 export type AppointmentRef = string & { readonly __brand: "AppointmentRef" };
 /** A AppointmentRef from its raw string. */
@@ -13650,7 +13650,7 @@ export function appointmentBinding(raw: string): AppointmentBinding {
 }
 
 /**
- * The owner's confirmation card for this exact request.
+ * The owner's confirmation card or a single-use host authorization for this exact request.
  */
 export type AppointmentApprovalID = string & { readonly __brand: "AppointmentApprovalID" };
 /** A AppointmentApprovalID from its raw string. */
@@ -13718,6 +13718,8 @@ export interface AppointmentBookParams {
  */
 export interface AppointmentOccurrence {
   external_ref: AppointmentRef;
+  /** Optional navigation target within the program. Never grants access to an appointment. */
+  navigation_ref?: AppointmentRef;
   binding: AppointmentBinding;
   expected_due_at: string;
 }
@@ -13786,9 +13788,8 @@ export function parseAppointmentCallState(raw: string): AppointmentCallState | U
 }
 
 /**
- * For review calls use the ISO week as the appointment reference. Automatic admission is once in [due, due + 10
- * minutes). Manual requests require a fresh owner decision: repeat with the returned approval_id. The optional
- * conversation brief is never attributed to the owner.
+ * Automatic admission is once in [due, due + 10 minutes). Manual requests require a fresh owner decision: repeat with
+ * the returned approval_id. The optional conversation brief is never attributed to the owner.
  */
 export interface AppointmentRingParams {
   occurrence: AppointmentOccurrence;
@@ -13823,6 +13824,7 @@ export interface AppointmentCallStatus {
  */
 export interface AppointmentBooking {
   state: AppointmentState;
+  external_ref?: AppointmentRef;
   approval_id?: AppointmentApprovalID;
   binding?: AppointmentBinding;
   due_at?: string;

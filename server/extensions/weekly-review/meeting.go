@@ -3,6 +3,7 @@ package weeklyreview
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strconv"
@@ -31,11 +32,29 @@ var (
 )
 
 func (svc *service) available(ctx context.Context, id reviewID) (wire.AppointmentAvailability, error) {
-	return svc.hub.AppointmentsAvailability(ctx, wire.AppointmentQuery{ExternalRef: wire.AppointmentRef(id.String())})
+	record, err := svc.review(ctx, id)
+	if err != nil {
+		return wire.AppointmentAvailability{}, err
+	}
+	return svc.availability(ctx, id, record.Meeting)
+}
+
+func reference(id reviewID, meeting *reviewMeeting) wire.AppointmentRef {
+	if meeting != nil && meeting.Reference != "" {
+		return meeting.Reference
+	}
+	return wire.AppointmentRef(id.String())
+}
+
+func (svc *service) availability(ctx context.Context, id reviewID, meeting *reviewMeeting) (wire.AppointmentAvailability, error) {
+	ref := reference(id, meeting)
+	available, err := svc.hub.AppointmentsAvailability(ctx, wire.AppointmentQuery{ExternalRef: ref})
+	available.Booking.ExternalRef = ref
+	return available, err
 }
 
 func occurrence(id reviewID, booking wire.AppointmentBooking) wire.AppointmentOccurrence {
-	return wire.AppointmentOccurrence{ExternalRef: wire.AppointmentRef(id.String()), Binding: booking.Binding, ExpectedDueAt: booking.DueAt}
+	return wire.AppointmentOccurrence{ExternalRef: booking.ExternalRef, NavigationRef: wire.AppointmentRef(id.String()), Binding: booking.Binding, ExpectedDueAt: booking.DueAt}
 }
 
 func (svc *service) detail(ctx context.Context, id reviewID) (reviewData, error) {
@@ -64,13 +83,14 @@ func (svc *service) detail(ctx context.Context, id reviewID) (reviewData, error)
 		meeting.Slots = nil
 		meeting.Call = reviewMeetingCall{}
 	}
-	available, err := svc.available(ctx, id)
+	available, err := svc.availability(ctx, id, record.Meeting)
 	if err != nil {
 		review.Meeting = &meeting
 		return review, nil
 	}
 	booking := available.Booking
 	if booking.State == wire.AppointmentStateBooked {
+		meeting.Reference = booking.ExternalRef
 		meeting.State, meeting.At = reviewMeetingStateBooked, stamp(booking.DueAt, svc.loc)
 		meeting.Call = svc.callState(ctx, id, booking)
 	} else if meeting.State == reviewMeetingStateBooked {
@@ -194,7 +214,7 @@ func (svc *service) pick(ctx context.Context, id reviewID, pick reviewMeetingPic
 	if record.State != reviewStateReady || !newest && (record.Meeting == nil || record.Meeting.State != reviewMeetingStateBooked) {
 		return reviewData{}, errMeetingNotReady
 	}
-	available, err := svc.available(ctx, id)
+	available, err := svc.availability(ctx, id, record.Meeting)
 	if err != nil {
 		return reviewData{}, err
 	}
@@ -214,6 +234,23 @@ func (svc *service) pick(ctx context.Context, id reviewID, pick reviewMeetingPic
 			return reviewData{}, errNotBooked
 		}
 		clock = clock.forBooking(id, stamp(booking.DueAt, svc.loc))
+		if pick.Preview {
+			request := wire.AppointmentRingParams{Occurrence: occurrence(id, booking), Mode: wire.AppointmentRingModeManual,
+				Brief: brief(svc.lang, svc.assistantName(ctx), svc.loc, record.reviewData)}
+			return reviewData{ID: id, Ring: &request}, nil
+		}
+		if pick.Approval != "" {
+			if clock.on() {
+				if err := svc.follow(ctx, record.reviewData, booking, clock, rev); err != nil {
+					return reviewData{}, err
+				}
+				rev, err = svc.read(ctx, meetingKey, &clock)
+				if err != nil || clock.on() {
+					return reviewData{}, cmp.Or(err, errCallOn)
+				}
+			}
+			clock.Manual = pick.Approval
+		}
 		err = svc.callNow(ctx, record.reviewData, available, clock, rev)
 	case reviewMeetingChoiceSlot:
 		if !newest {
@@ -229,13 +266,30 @@ func (svc *service) pick(ctx context.Context, id reviewID, pick reviewMeetingPic
 		if !slices.ContainsFunc(svc.slots(ctx, available), at.Equal) {
 			return reviewData{}, errSlotGone
 		}
-		request := wire.AppointmentBookParams{ExternalRef: wire.AppointmentRef(id.String()), DueAt: at}
+		request := wire.AppointmentBookParams{ExternalRef: booking.ExternalRef, DueAt: at}
 		if booked {
 			request.Binding, request.ExpectedDueAt = booking.Binding, booking.DueAt
 		} else {
+			if booking.State != wire.AppointmentStateAbsent || request.ExternalRef == wire.AppointmentRef(id.String()) {
+				request.ExternalRef = wire.AppointmentRef(rand.Text())
+				if pick.Preview {
+					record.Meeting = &reviewMeeting{State: reviewMeetingStateOffered, Reference: request.ExternalRef, Minutes: meetingMinutes}
+					svc.mu.Lock()
+					err = svc.saveReview(ctx, record)
+					svc.mu.Unlock()
+					if err != nil {
+						return reviewData{}, err
+					}
+				}
+			}
 			request.Title = textFor(svc.lang, "meeting_todo_title", arguments{"week": strconv.Itoa(weekOf(record.reviewData, svc.loc))})
 		}
-		if prior := clock.Pending; prior != nil && prior.ExternalRef == request.ExternalRef && prior.DueAt.Equal(at) && prior.Binding == request.Binding && prior.ExpectedDueAt.Equal(request.ExpectedDueAt) {
+		if pick.Preview {
+			return reviewData{ID: id, Book: &request}, nil
+		}
+		if pick.Approval != "" {
+			request.ApprovalID = pick.Approval
+		} else if prior := clock.Pending; prior != nil && prior.ExternalRef == wire.AppointmentRef(id.String()) && prior.DueAt.Equal(at) && prior.Binding == request.Binding && prior.ExpectedDueAt.Equal(request.ExpectedDueAt) {
 			request = *prior
 		}
 		err = svc.book(ctx, id, request, clock, rev)
@@ -269,6 +323,13 @@ func (svc *service) pick(ctx context.Context, id reviewID, pick reviewMeetingPic
 }
 
 func (svc *service) book(ctx context.Context, id reviewID, request wire.AppointmentBookParams, clock meetingRecord, rev string) error {
+	if request.ExternalRef == wire.AppointmentRef(id.String()) {
+		current, err := svc.review(ctx, id)
+		if err != nil {
+			return err
+		}
+		request.ExternalRef = reference(id, current.Meeting)
+	}
 	booking, err := svc.hub.AppointmentsBook(ctx, request)
 	if err != nil {
 		if request.ApprovalID != "" && terminalApprovalError(err) {
@@ -282,8 +343,15 @@ func (svc *service) book(ctx context.Context, id reviewID, request wire.Appointm
 	if booking.State == wire.AppointmentStatePending {
 		if request.ApprovalID == "" {
 			request.ApprovalID = booking.ApprovalID
+			ref := request.ExternalRef
+			request.ExternalRef = wire.AppointmentRef(id.String())
 			clock.Pending = &request
-			if err = svc.save(ctx, meetingKey, clock, rev); err != nil {
+			if request.Binding == "" {
+				err = svc.setMeeting(ctx, id, &reviewMeeting{State: reviewMeetingStateOffered, Reference: ref, Minutes: meetingMinutes}, clock, rev)
+			} else {
+				err = svc.save(ctx, meetingKey, clock, rev)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -293,7 +361,7 @@ func (svc *service) book(ctx context.Context, id reviewID, request wire.Appointm
 		return errSlotGone
 	}
 	at := stamp(booking.DueAt, svc.loc)
-	return svc.setMeeting(ctx, id, &reviewMeeting{State: reviewMeetingStateBooked, At: at, Minutes: meetingMinutes}, meetingRecord{Week: id, At: at}, rev)
+	return svc.setMeeting(ctx, id, &reviewMeeting{State: reviewMeetingStateBooked, Reference: request.ExternalRef, At: at, Minutes: meetingMinutes}, meetingRecord{Week: id, At: at}, rev)
 }
 
 func terminalApprovalError(err error) bool {
@@ -313,6 +381,9 @@ func (svc *service) setMeeting(ctx context.Context, id reviewID, meeting *review
 	}
 	if current.ID == (reviewID{}) {
 		return errReviewNotFound
+	}
+	if meeting != nil && meeting.Reference == "" && current.Meeting != nil {
+		meeting.Reference = current.Meeting.Reference
 	}
 	current.Meeting = meeting
 	op, err := put(meetingKey, clock, &rev)

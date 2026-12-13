@@ -80,8 +80,12 @@ func TestBookingApprovalMoveCancelAndExternalEdits(test *testing.T) {
 	available := wire.AppointmentAvailability{Timezone: "UTC", Conflicts: []time.Time{time.Date(2026, 12, 5, 10, 10, 0, 0, time.UTC)}, QuietHours: &wire.AppointmentQuietHours{StartMinute: 22 * 60, EndMinute: 11 * 60}, Booking: wire.AppointmentBooking{State: wire.AppointmentStateAbsent}}
 	answer(fixture.host, "appointments.availability", func(query wire.AppointmentQuery) (wire.AppointmentAvailability, error) { return available, nil })
 	books, cancels := 0, 0
+	var ref wire.AppointmentRef
 	answer(fixture.host, "appointments.book", func(request wire.AppointmentBookParams) (wire.AppointmentBooking, error) {
-		if request.ExternalRef != "2026-W49" {
+		if ref == "" {
+			ref = request.ExternalRef
+		}
+		if ref == "2026-W49" || ref == "" || request.ExternalRef != ref {
 			test.Error("wrong external reference")
 		}
 		if request.ApprovalID == "" {

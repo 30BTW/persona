@@ -23,8 +23,154 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
+	"github.com/nwverse/persona/server/internal/extmgr/storage"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+func TestWeeklyCompatUnavailableSettings(test *testing.T) {
+	bridge := NewWeeklyCompat(nil)
+	if _, err := bridge.Setting(test.Context()); !errors.Is(err, storage.ErrUnavailable) {
+		test.Fatal(err)
+	}
+	if _, err := bridge.PrepareSetting(test.Context(), nil); !errors.Is(err, storage.ErrUnavailable) {
+		test.Fatal(err)
+	}
+}
+
+type meetingHost struct {
+	*cutoverHost
+	cards atomic.Int32
+}
+
+func (host *meetingHost) Insert(ctx context.Context, row db.TodoRow) error {
+	return host.phone.database.CreateTodo(ctx, row)
+}
+
+func (host *meetingHost) Change(ctx context.Context, row db.TodoAppointment, edit *db.TodoEdit) error {
+	ctx = db.WithAppointmentGuard(ctx, row)
+	if edit == nil {
+		return host.phone.database.DeleteTodo(ctx, row.TodoID)
+	}
+	_, err := host.phone.database.EditTodo(ctx, row.TodoID, *edit, time.Now().UTC())
+	return err
+}
+
+func (host *meetingHost) Ask(context.Context, string, json.RawMessage) (string, error) {
+	host.cards.Add(1)
+	return appointments.CardPrefix + rand.Text(), nil
+}
+
+func TestWeeklyOwnerBookingAndCall(test *testing.T) {
+	database := reviewDatabase(test)
+	ctx := test.Context()
+	putLegacy(test, database, "weekly_review.review.2026-W40", assistantwire.WeeklyReview{
+		ID: "2026-W40", State: "ready", Title: "Planning", Version: 1, To: "2026-10-05T00:00:00Z",
+	})
+	putLegacy(test, database, "assistant", json.RawMessage(`{"weekly_review":`+custom+`}`))
+	host := &meetingHost{cutoverHost: &cutoverHost{phone: &cutoverPhone{replayPhone: replayPhone{database: database}}, zone: time.UTC}}
+	client := startWeeklyWith(test, database, time.UTC, func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+		if !strings.HasPrefix(method, "appointments.") {
+			return nil, errors.New("unavailable")
+		}
+		value, err := appointments.Request(ctx, method, params, host, database, "", time.UTC, i18n.En)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(value)
+	})
+	read := func(body string) *assistantwire.WeeklyReviewMeeting {
+		test.Helper()
+		method, path := "POST", meeting
+		if body == "" {
+			method, path = "GET", detail
+		}
+		var review assistantwire.WeeklyReview
+		raw := client.send(test, method, path, body, "full", 200)
+		if bytes.Contains(raw, []byte(`"appointment_ref"`)) || bytes.Contains(raw, []byte(`"approval_id"`)) {
+			test.Fatal("private authorization or reference escaped the bridge")
+		}
+		checkWeekly(test, json.Unmarshal(raw, &review))
+		if review.ID != "2026-W40" || review.Meeting == nil || host.cards.Load() != 0 {
+			test.Fatalf("review=%+v cards=%d", review, host.cards.Load())
+		}
+		return review.Meeting
+	}
+	book := func() *assistantwire.WeeklyReviewMeeting {
+		test.Helper()
+		offer := read("")
+		if len(offer.Slots) == 0 {
+			test.Fatal("missing slots")
+		}
+		picked := read(`{"choice":"slot","at":"` + offer.Slots[0] + `"}`)
+		if picked.At != offer.Slots[0] || picked.TodoID == "" || read("").TodoID != picked.TodoID {
+			test.Fatalf("booking: %+v", picked)
+		}
+		return picked
+	}
+	for _, headers := range []http.Header{nil, {assistantwire.RoleHeader: {"full", "full"}},
+		{assistantwire.RoleHeader: {"full"}, assistantwire.ExtensionHeader: {"sample"}},
+		{assistantwire.RoleHeader: {"full"}, extwire.HeaderPaired: {"1"}}} {
+		req := httptest.NewRequest("POST", meeting, strings.NewReader(`{"choice":"call"}`))
+		for name, values := range headers {
+			for _, value := range values {
+				req.Header.Add(name, value)
+			}
+		}
+		reply := httptest.NewRecorder()
+		client.mux.ServeHTTP(reply, req)
+		if reply.Code != http.StatusForbidden {
+			test.Fatalf("unsafe meeting mutation: %d", reply.Code)
+		}
+	}
+	for _, field := range []string{`"preview":true`, `"approval_id":"intent_forged"`, `"appointment_ref":"foreign"`} {
+		client.send(test, "POST", meeting, `{"choice":"call",`+field+`}`, "full", 400)
+	}
+	first := book()
+	if raw := client.send(test, "GET", detail, "", "answer", 200); bytes.Contains(raw, []byte(first.TodoID)) {
+		test.Fatal("read-only request exposed an owner to-do identifier")
+	}
+	if repeated := read(`{"choice":"slot","at":"` + first.At + `"}`); repeated.TodoID != first.TodoID {
+		test.Fatal("retry replaced the existing booking")
+	}
+	if moved := book(); moved.TodoID != first.TodoID || moved.At == first.At {
+		test.Fatalf("move: %+v", moved)
+	}
+	checkWeekly(test, database.DeleteTodo(ctx, string(first.TodoID)))
+	second := book()
+	if second.TodoID == first.TodoID {
+		test.Fatal("reused deleted to-do")
+	}
+	read(`{"choice":"skip"}`)
+	third := book()
+	if third.TodoID == second.TodoID {
+		test.Fatal("reused cancelled to-do")
+	}
+	slot, err := client.host.BuiltinInstallation(ctx, WeeklyID)
+	checkWeekly(test, err)
+	autonomous := httptest.NewRequest("POST", meeting, strings.NewReader(`{"choice":"call"}`))
+	autonomous.Header.Set(assistantwire.RoleHeader, "full")
+	pending := httptest.NewRecorder()
+	checkWeekly(test, slot.Dispatch(pending, autonomous, meeting))
+	if pending.Code != http.StatusConflict || host.cards.Load() != 1 || host.phone.rings.Load() != 0 {
+		test.Fatalf("unapproved call: status=%d cards=%d rings=%d", pending.Code, host.cards.Load(), host.phone.rings.Load())
+	}
+	host.cards.Store(0)
+	if called := read(`{"choice":"call"}`); called.TodoID != third.TodoID || called.Call != "ringing" || host.phone.rings.Load() != 1 {
+		test.Fatalf("manual call: %+v, rings=%d", called, host.phone.rings.Load())
+	}
+	var why, matter string
+	checkWeekly(test, database.QueryRow(ctx, `SELECT why, matter FROM urgent_calls`).Scan(&why, &matter))
+	if why != "review" || matter != "appointment:review:2026-W40" {
+		test.Fatalf("wrong review destination: %q %q", why, matter)
+	}
+	var refs, tombstones int
+	checkWeekly(test, database.QueryRow(ctx, `SELECT count(DISTINCT external_ref), count(*) FILTER (WHERE todo_id IS NULL)
+		FROM todo_appointments WHERE installation=$1 AND external_ref <> '2026-W40'`, WeeklyID).Scan(&refs, &tombstones))
+	if refs != 3 || tombstones != 2 {
+		test.Fatalf("references=%d tombstones=%d", refs, tombstones)
+	}
+}
 
 const (
 	collection = "/api/v1/weekly-reviews"

@@ -113,7 +113,8 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 	phone := &testPhone{database: database}
 	host := &callHost{phone: phone}
 	due := now.Add(-time.Minute)
-	request := wire.AppointmentRingParams{Mode: wire.AppointmentRingModeAutomatic, Brief: strings.Repeat("é", 16000), Occurrence: approvedOccurrence(t, database, ctx, "2026-W49", due)}
+	request := wire.AppointmentRingParams{Mode: wire.AppointmentRingModeAutomatic, Brief: strings.Repeat("é", 16000), Occurrence: approvedOccurrence(t, database, ctx, "visit-opaque", due)}
+	request.Occurrence.NavigationRef = "2026-W49"
 	ring := func(input wire.AppointmentRingParams) wire.AppointmentRingResult {
 		t.Helper()
 		result, err := callRequest(ctx, host, "appointments.ring", input)
@@ -142,9 +143,6 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 	bad = request
 	bad.ApprovalID = "bypass"
 	fail(ctx, "appointments.ring", bad, invalid)
-	bad = request
-	bad.Occurrence = approvedOccurrence(t, database, ctx, "2025-W53", due)
-	fail(ctx, "appointments.ring", bad, invalid)
 	caller, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var id string
@@ -152,8 +150,8 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 		id = event.ID.String()
 		disabled.Store(true)
 		cancel()
-		if delivery.Err() != nil || event.Kind != assistantwire.UrgentCallKindReview || event.Title != "Planning meeting" || event.ConversationID != "conversation-2026-W49" {
-			t.Fatalf("lost accepted review ring: %+v, %v", event, delivery.Err())
+		if delivery.Err() != nil || event.Kind != "" || event.Title != "Planning meeting" || event.ConversationID != "" {
+			t.Fatalf("wrong extension ring: %+v, %v", event, delivery.Err())
 		}
 		return assistantwire.CallRingResult{Devices: 1}
 	}
@@ -192,7 +190,7 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 		t.Fatal(got)
 	}
 	call, ok, err := database.UrgentCall(ctx, id)
-	if err != nil || !ok || call.Why != urgentcall.WhyReview || call.Matter == "review:2026-W49" || urgentcall.CountedMatters([]db.UrgentCall{call}) != 0 {
+	if err != nil || !ok || call.Why != urgentcall.WhyAppointment || call.Matter != "appointment:sample:"+string(request.Occurrence.Binding) || urgentcall.CountedMatters([]db.UrgentCall{call}) != 0 {
 		t.Fatal(call, err)
 	}
 	for _, state := range []struct {
@@ -238,7 +236,7 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 		return assistantwire.CallRingResult{}
 	}
 	retry := ring(manual)
-	if retry.Outcome != wire.AppointmentRingOutcomeNoDevice || retry.Receipt == first.Receipt || ring(manual) != retry || ring(request) != first || phone.rings.Load() != 2 || host.starts.Load() != 1 {
+	if retry.Outcome != wire.AppointmentRingOutcomeNoDevice || retry.Receipt == first.Receipt || ring(manual) != retry || ring(request) != first || phone.rings.Load() != 2 || host.starts.Load() != 0 {
 		t.Fatalf("manual receipt or conversation reuse: %+v, rings %d, starts %d", retry, phone.rings.Load(), host.starts.Load())
 	}
 	if got := read(wire.AppointmentStatusParams{Occurrence: request.Occurrence, Receipt: retry.Receipt}); !got.Found || got.State != wire.AppointmentCallStateMissed {
@@ -258,12 +256,15 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 func TestAppointmentCallWindowsAndOwnerEdits(t *testing.T) {
 	database := callDatabase(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	owner := assistantwire.AppointmentInstallation{Extension: "sample", StorageID: "slot", InstalledAt: now.Add(-time.Hour)}
-	ctx := assistantwire.WithAppointmentCaller(t.Context(), owner, func() bool { return true })
+	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
+	ctx := scopedCaller(t, database, owner, "appointments.call")
 	request := wire.AppointmentRingParams{Mode: wire.AppointmentRingModeAutomatic, Brief: "Brief",
 		Occurrence: approvedOccurrence(t, database, ctx, "2026-W52", now.Add(-time.Minute))}
 	var callID string
 	phone := &testPhone{database: database, onRing: func(_ context.Context, event assistantwire.CallRing) assistantwire.CallRingResult {
+		if event.Kind != assistantwire.UrgentCallKindReview || event.ConversationID != "conversation-2026-W52" {
+			t.Fatalf("incompatible weekly ring: %+v", event)
+		}
 		callID = event.ID.String()
 		return assistantwire.CallRingResult{Devices: 1}
 	}}
@@ -293,7 +294,7 @@ func TestAppointmentCallWindowsAndOwnerEdits(t *testing.T) {
 		{first.CreatedAt.Add(14*24*time.Hour + time.Second), false, false},
 	} {
 		err := database.Transaction(ctx, func(tx pgx.Tx) error {
-			call, err := admit(ctx, tx, row, check.at)
+			call, err := admit(ctx, tx, row, callOrigin(ctx, row, ""), check.at)
 			if err != nil {
 				return err
 			}
@@ -454,8 +455,8 @@ func TestAppointmentCallLockFenceAndConcurrentReplay(t *testing.T) {
 		}
 		receipt = next.Receipt
 	}
-	if phone.rings.Load() != 1 || host.starts.Load() != 1 {
-		t.Fatal("multiple deliveries for one automatic occurrence")
+	if phone.rings.Load() != 1 || host.starts.Load() != 0 {
+		t.Fatal("automatic occurrence delivered twice or opened a review conversation")
 	}
 	testFence("appointments.status", wire.AppointmentStatusParams{Occurrence: target, Receipt: receipt})
 }

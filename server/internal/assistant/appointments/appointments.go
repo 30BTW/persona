@@ -136,11 +136,12 @@ func (service handler) availability(ctx context.Context, query wire.AppointmentQ
 }
 
 type proposal struct {
-	Owner     assistantwire.AppointmentInstallation `json:"owner"`
-	Request   wire.AppointmentBookParams            `json:"request"`
-	UpdatedAt time.Time                             `json:"updated_at,omitzero"`
-	CallNow   bool                                  `json:"call_now,omitempty"`
-	BriefHash string                                `json:"brief_hash,omitempty"`
+	Owner      assistantwire.AppointmentInstallation `json:"owner"`
+	Request    wire.AppointmentBookParams            `json:"request"`
+	UpdatedAt  time.Time                             `json:"updated_at,omitzero"`
+	CallNow    bool                                  `json:"call_now,omitempty"`
+	BriefHash  string                                `json:"brief_hash,omitempty"`
+	Navigation wire.AppointmentRef                   `json:"navigation,omitempty"`
 }
 
 type decision struct {
@@ -168,6 +169,9 @@ func (service handler) consent(ctx context.Context, ask proposal, title string, 
 		}
 		id, err := service.Ask(ctx, summary, raw)
 		return decision{pending: wire.AppointmentApprovalID(id)}, err
+	}
+	if strings.HasPrefix(string(approval), intentPrefix) {
+		return redeemOwner(ctx, approval, ask)
 	}
 	if !strings.HasPrefix(string(approval), CardPrefix) {
 		return decision{}, denied
@@ -248,6 +252,14 @@ func (service handler) book(ctx context.Context, request wire.AppointmentBookPar
 	if _, live := assistantwire.AppointmentCaller(ctx); !live {
 		return empty, denied
 	}
+	deadline := answer.expires
+	if request.DueAt.Before(deadline) {
+		deadline = request.DueAt
+	}
+	if !time.Now().Before(deadline) {
+		return empty, denied
+	}
+	ctx = db.WithAppointmentDeadline(ctx, deadline)
 	if request.Binding != "" {
 		err = service.Change(ctx, row, &db.TodoEdit{SetDue: true, DueAt: &request.DueAt})
 	} else if row.Binding == "" {
