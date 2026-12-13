@@ -50,7 +50,8 @@ func restoreWorkspaceChange(canonical json.RawMessage) (json.RawMessage, error) 
 
 func (access workspaceAccess) requestID(ctx context.Context, request wire.WorkspaceApplyRequest) wire.WorkspaceRequestID {
 	request.RequestID = ""
-	input, _ := json.Marshal([]any{access.provider.ID(), access.account, access.version, access.updated, access.binding.ExtensionConversationKey,
+	record := access.installed.Record
+	input, _ := json.Marshal([]any{access.provider.ID(), access.account, record.Version, record.UpdatedAt.UnixMicro(), access.binding.ExtensionConversationKey,
 		access.binding.Revision, access.binding.Conversation, snapshotConnectorCallOrigin(ctx).meta(), request})
 	digest := sha256.Sum256(input)
 	return wire.WorkspaceRequestID(hex.EncodeToString(digest[:]))
@@ -159,5 +160,21 @@ func (manager *Manager) applyConnector(ctx context.Context, by asker, name strin
 	if err = store.CompleteExtensionWrite(ctx, request.RequestID, raw); err != nil {
 		return workspaceRefused(), err
 	}
+	manager.extensions.invalidateWorkspace(access.installed, request.Scope)
 	return workspaceChangeResult(raw, nil), nil
+}
+
+func (extensions *extensions) invalidateWorkspace(installed *extension.Extension, id wire.ConversationScopeID) {
+	runtime := extensions.runtimeAt(installed.Record.ID)
+	if runtime == nil {
+		return
+	}
+	for _, scope := range installed.Manifest.ConversationScopes {
+		if scope.ID != id {
+			continue
+		}
+		for _, page := range scope.UI {
+			extensions.invalidateUI(runtime, installed, page.String())
+		}
+	}
 }

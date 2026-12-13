@@ -49,6 +49,21 @@ func workspaceTurnHost(store *db.DB, launcher proto.Launcher) func() WorkspaceTu
 	}
 }
 
+func checkWorkspaceRows(t *testing.T, store *db.DB, want int) {
+	t.Helper()
+	if err := store.Transaction(t.Context(), func(tx pgx.Tx) error {
+		for _, table := range []string{"assistant_turn_queue", "logical_conversations", "conversation_segments", "extension_conversation_bindings"} {
+			var count int
+			if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != want {
+				t.Errorf("%s: got %d rows, want %d, %v", table, count, want, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkspaceFirstTurnConcurrent(t *testing.T) {
 	for _, test := range []struct {
 		name, id, text string
@@ -70,8 +85,8 @@ func TestWorkspaceFirstTurnConcurrent(t *testing.T) {
 			start := make(chan struct{})
 			send := func(ctx context.Context, id, text string) {
 				<-start
-				row, ref, err := manager.SendWorkspaceFirstTurn(ctx, target, id, text)
-				results <- result{row, ref, err}
+				row, binding, err := manager.SendWorkspaceFirstTurn(ctx, target, id, text)
+				results <- result{row, binding.conversation, err}
 			}
 			go send(ctx, firstWorkspaceOp, "Compare")
 			go send(other, test.id, test.text)
@@ -93,17 +108,7 @@ func TestWorkspaceFirstTurnConcurrent(t *testing.T) {
 			if test.want == db.ErrExtensionBindingConflict && (second.row != nil || second.ref == nil || *second.ref != *root) {
 				t.Fatalf("loser lost its conflict target: %+v", second)
 			}
-			if err := store.Transaction(ctx, func(tx pgx.Tx) error {
-				for _, table := range []string{"assistant_turn_queue", "logical_conversations", "conversation_segments", "extension_conversation_bindings"} {
-					var count int
-					if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 1 {
-						t.Errorf("%s has %d rows, %v", table, count, err)
-					}
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+			checkWorkspaceRows(t, store, 1)
 			claim, err := store.ClaimAssistantTurn(ctx)
 			if err != nil || claim == nil || claim.ID != winner.row.ID {
 				t.Fatalf("claim: %v, %v", claim, err)
@@ -120,13 +125,47 @@ func TestWorkspaceFirstTurnConcurrent(t *testing.T) {
 				t.Fatal(err)
 			}
 			replay, _, err := manager.SendWorkspaceFirstTurn(other, target, claim.ID, params.Text)
-			if err != nil || replay == nil || replay.State != "done" || replay.Input != nil {
+			if err != nil || replay == nil || replay.State != "done" || replay.Input != nil || replay.TargetKey != root.MachineID+"/"+root.SessionID {
 				t.Fatalf("settled replay: %v, %v", replay, err)
 			}
 			if extra, err := store.ClaimAssistantTurn(ctx); err != nil || extra != nil {
 				t.Fatalf("extra dispatch: %v, %v", extra, err)
 			}
 		})
+	}
+}
+
+func TestWorkspaceReplaceInvalidatedRevision(t *testing.T) {
+	manager, ctx, target, _ := workspaceTurnFixture(t)
+	if _, _, err := manager.SendWorkspaceFirstTurn(ctx, target, firstWorkspaceOp, "First"); err != nil {
+		t.Fatal(err)
+	}
+	_, first, revision, err := manager.ResolveWorkspaceConversation(ctx, target)
+	if err != nil || first == nil {
+		t.Fatalf("first binding: %v, %v", first, err)
+	}
+	if err := manager.WorkspaceObjectDeleted(ctx, target, revision); err != nil {
+		t.Fatal(err)
+	}
+	status, _, invalidated, err := manager.ResolveWorkspaceConversation(ctx, target)
+	if err != nil || status != boundthread.StatusInvalidated() || invalidated <= revision {
+		t.Fatalf("invalidation: %v, %d, %v", status, invalidated, err)
+	}
+	if _, _, err := manager.ReplaceWorkspaceConversation(ctx, target, revision, otherWorkspaceOp, "New"); !errors.Is(err, db.ErrExtensionBindingConflict) {
+		t.Fatalf("stale revision: %v", err)
+	}
+	if _, _, err := manager.ReplaceWorkspaceConversation(ctx, target, invalidated, otherWorkspaceOp, "New"); err != nil {
+		t.Fatal(err)
+	}
+	_, next, current, err := manager.ResolveWorkspaceConversation(ctx, target)
+	if err != nil || next == nil || *next == *first || current <= invalidated {
+		t.Fatalf("new binding: %v, %d, %v", next, current, err)
+	}
+	if err := manager.UnbindWorkspaceConversation(ctx, target, current); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := manager.ReplaceWorkspaceConversation(ctx, target, invalidated, "07156a76-321a-46a6-87ac-d85d25f67022", "Stale"); !errors.Is(err, db.ErrExtensionBindingConflict) {
+		t.Fatalf("historical invalidation accepted after unbind: %v", err)
 	}
 }
 
@@ -183,8 +222,8 @@ func TestWorkspaceConversationLifecycle(t *testing.T) {
 	if err != nil || status != boundthread.StatusArchived() || archived == nil || *archived != *first || current != revision || manager.CheckWorkspaceBinding(ctx, target, *first, revision) == nil {
 		t.Fatalf("archived binding: %v, %v, %v", status, archived, err)
 	}
-	if row, ref, err := manager.SendWorkspaceFirstTurn(ctx, target, otherWorkspaceOp, "New"); !errors.Is(err, db.ErrExtensionBindingConflict) || row != nil || ref == nil || *ref != *first {
-		t.Fatalf("implicit replacement: %v, %v, %v", row, ref, err)
+	if row, binding, err := manager.SendWorkspaceFirstTurn(ctx, target, otherWorkspaceOp, "New"); !errors.Is(err, db.ErrExtensionBindingConflict) || row != nil || binding.conversation == nil || *binding.conversation != *first {
+		t.Fatalf("implicit replacement: %v, %v, %v", row, binding, err)
 	}
 	if err := store.PutSetting(ctx, "assistant.archived", map[string]time.Time{}); err != nil || manager.CheckWorkspaceBinding(ctx, target, *first, revision) != nil {
 		t.Fatalf("restore: %v", err)

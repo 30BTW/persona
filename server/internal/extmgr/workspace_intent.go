@@ -95,32 +95,42 @@ func (manager *Manager) WorkspaceStartAvailable(ctx context.Context, target Work
 	return err == nil && manager.opts.WorkspaceTurns != nil && manager.opts.WorkspaceTurns().Available(ctx)
 }
 
-func (manager *Manager) SendWorkspaceFirstTurn(ctx context.Context, target WorkspaceIntent, operationID, text string) (*db.AssistantTurn, *assistantwire.SessionRef, error) {
+type workspaceBinding struct {
+	status       boundthread.Status
+	conversation *assistantwire.SessionRef
+	revision     int64
+}
+
+func (manager *Manager) SendWorkspaceFirstTurn(ctx context.Context, target WorkspaceIntent, operationID, text string) (*db.AssistantTurn, workspaceBinding, error) {
 	return manager.admitWorkspaceTurn(ctx, target, 0, operationID, text)
 }
 
-func (manager *Manager) ReplaceWorkspaceConversation(ctx context.Context, target WorkspaceIntent, revision int64, operationID, text string) (*db.AssistantTurn, *assistantwire.SessionRef, error) {
+func (manager *Manager) ReplaceWorkspaceConversation(ctx context.Context, target WorkspaceIntent, revision int64, operationID, text string) (*db.AssistantTurn, workspaceBinding, error) {
 	if revision <= 0 {
-		return nil, nil, db.ErrExtensionBindingConflict
+		return nil, workspaceBinding{}, db.ErrExtensionBindingConflict
 	}
 	return manager.admitWorkspaceTurn(ctx, target, revision, operationID, text)
 }
 
-func (manager *Manager) admitWorkspaceTurn(ctx context.Context, target WorkspaceIntent, revision int64, operationID, text string) (*db.AssistantTurn, *assistantwire.SessionRef, error) {
+func (manager *Manager) admitWorkspaceTurn(ctx context.Context, target WorkspaceIntent, revision int64, operationID, text string) (*db.AssistantTurn, workspaceBinding, error) {
 	key, err := manager.workspaceKey(ctx, target)
 	if err != nil || manager.opts.WorkspaceTurns == nil {
-		return nil, nil, errWorkspaceUnavailable
+		return nil, workspaceBinding{}, errWorkspaceUnavailable
 	}
 	scope := db.ExtensionTurnScope{Key: key, StorageID: target.installed.Record.StorageKey(), UpdatedAt: target.installed.Record.UpdatedAt, ReplaceRevision: revision}
 	row, err := manager.opts.WorkspaceTurns().Admit(ctx, scope, principalOf(ctx).ID, operationID, text)
-	if errors.Is(err, db.ErrExtensionBindingConflict) {
-		_, current, _, resolveErr := manager.ResolveWorkspaceConversation(ctx, target)
-		if resolveErr != nil {
-			return nil, nil, resolveErr
-		}
-		return nil, current, err
+	if err != nil && !errors.Is(err, db.ErrExtensionBindingConflict) {
+		return nil, workspaceBinding{}, err
 	}
-	return row, nil, err
+	status, root, currentRevision, resolveErr := manager.ResolveWorkspaceConversation(ctx, target)
+	if resolveErr != nil {
+		return nil, workspaceBinding{}, resolveErr
+	}
+	current := workspaceBinding{status: status, conversation: root, revision: currentRevision}
+	if err != nil || status != boundthread.StatusActive() || row.TargetKey != root.MachineID+"/"+root.SessionID {
+		return nil, current, db.ErrExtensionBindingConflict
+	}
+	return row, current, nil
 }
 
 func (manager *Manager) CheckWorkspaceBinding(ctx context.Context, target WorkspaceIntent, root assistantwire.SessionRef, revision int64) error {

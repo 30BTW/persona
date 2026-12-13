@@ -943,6 +943,7 @@ market.refresh_own   POST /api/v1/extensions/-/self/market/refresh
 -                    POST /api/v1/extensions/{id}/-/shortcut/{sid}
 -                    POST /api/v1/extensions/{id}/-/storage/restore
 -                    POST /api/v1/extensions/{id}/-/ui/{ui}
+-                    POST /api/v1/extensions/{id}/-/ui/{ui}/conversation/{action}
 -                    POST /api/v1/extensions/{id}/-/upgrade
 -                    POST /api/v1/extensions/{id}/-/web-bundles/{page}/authorize
 -                    POST /api/v1/extensions/{id}/-/web-bundles/{page}/review

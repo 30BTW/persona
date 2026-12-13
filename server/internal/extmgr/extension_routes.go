@@ -284,8 +284,10 @@ func actor(r *http.Request) string {
 // says so (extwire.HeaderOwner): its credentials stay with it.
 func (h *Manager) fromThisMachine(r *http.Request) bool { return principalOf(r.Context()).Owner }
 
+const extensionRequestMost = extension.ConfigMost + extension.SecretMost + 4096
+
 func readExtensionJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, extension.ConfigMost+extension.SecretMost+4096)).Decode(v); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, extensionRequestMost)).Decode(v); err != nil {
 		writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", err)
 		return false
 	}
@@ -359,6 +361,7 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	h.authRoutes(api, full)
 	h.eventGrantRoutes(api, full)
 	h.assistantDataRoutes(api, full)
+	h.workspaceRoutes(api, full)
 	// Installing, upgrading and removing run or delete code on this machine: the master token over loopback only.
 	owner := func(f http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

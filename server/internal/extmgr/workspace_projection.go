@@ -34,8 +34,7 @@ type workspaceAccess struct {
 	binding    *db.ExtensionConversationBinding
 	target     extension.WorkspaceTarget
 	readTarget extension.WorkspaceTarget
-	version    string
-	updated    int64
+	installed  *extension.Extension
 	account    string
 }
 
@@ -86,7 +85,7 @@ func (manager *Manager) workspaceAccess(ctx context.Context, by asker, name stri
 			return workspaceAccess{}, errWorkspaceUnavailable
 		}
 	}
-	return workspaceAccess{provider: provider, binding: row, target: target, readTarget: readTarget, version: identity.Version, updated: identity.UpdatedAt.UnixMicro()}, nil
+	return workspaceAccess{provider: provider, binding: row, target: target, readTarget: readTarget, installed: installed}, nil
 }
 
 func workspaceOffers(provider connector.Connector, name string, operation wire.WorkspaceOperation) bool {
@@ -166,7 +165,7 @@ func (manager *Manager) callWorkspace(ctx context.Context, by asker, name string
 }
 
 func (access workspaceAccess) same(other workspaceAccess) bool {
-	return access.provider == other.provider && access.version == other.version && access.updated == other.updated && access.account == other.account &&
+	return access.provider == other.provider && sameExtensionRevision(access.installed, other.installed) && access.account == other.account &&
 		access.binding.ExtensionConversationKey == other.binding.ExtensionConversationKey && access.binding.Revision == other.binding.Revision
 }
 

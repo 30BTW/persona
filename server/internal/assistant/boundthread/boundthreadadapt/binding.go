@@ -8,6 +8,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/boundthread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
+	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func Target(owner, manager, installation, extension string, intent wire.ConversationIntent) (out outcome.Of[boundthread.Key, boundthread.Fail]) {
@@ -25,6 +27,14 @@ func Target(owner, manager, installation, extension string, intent wire.Conversa
 // Record is the exact lookup key. A focus, prompt or presentation never changes it.
 type Record struct {
 	OwnerScope, ManagerScope, InstallationScope, ExtensionID, ScopeKind, ObjectRef string
+}
+
+func Present(status boundthread.Status, root *assistantwire.SessionRef, revision int64) extwire.UIConversationBinding {
+	body := extwire.UIConversationBinding{Status: status.Wire(), Revision: revision}
+	if root != nil {
+		body.Conversation = &extwire.UIConversationRef{Machine: wireids.MachineID(root.MachineID), Session: wireids.SessionID(root.SessionID)}
+	}
+	return body
 }
 
 type lookup struct{ key Record }

@@ -382,6 +382,7 @@ func (h *Manager) routes() http.Handler {
 				set(extwire.HeaderPaired, "1")
 			}
 		}
+		set(extwire.HeaderHub, "owner-hub")
 		set(extwire.HeaderLang, string(i18n.FromRequest(r).Or(h.userLang())))
 		set(extwire.HeaderRemote, remoteIP(r).String())
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/-/auth/loopback") && remoteIP(r).IsLoopback() && r.TLS == nil {

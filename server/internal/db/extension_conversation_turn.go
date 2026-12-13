@@ -47,21 +47,26 @@ func (store *DB) EnqueueExtensionTurn(ctx context.Context, turn AssistantTurn, s
 		if err != nil {
 			return err
 		}
-		if scope.ReplaceRevision != 0 {
-			if err := endExtensionBinding(ctx, tx, scope.Key, scope.ReplaceRevision, "replaced", root); err != nil {
-				return err
-			}
-		} else {
-			key := scope.Key
-			var objectDeleted bool
-			err := tx.QueryRow(ctx, `SELECT status='invalidated' AND NOT installation_revoked FROM extension_conversation_bindings WHERE `+extensionBindingObject+`
-				ORDER BY revision DESC LIMIT 1 FOR SHARE`, key.OwnerScope, key.ManagerScope, key.InstallationScope,
-				key.ExtensionID, key.ScopeKind, key.ObjectRef).Scan(&objectDeleted)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if objectDeleted {
+		key := scope.Key
+		var revision int64
+		var status string
+		var revoked bool
+		err = tx.QueryRow(ctx, `SELECT revision, status, installation_revoked FROM extension_conversation_bindings WHERE `+extensionBindingObject+`
+			ORDER BY revision DESC LIMIT 1 FOR UPDATE`, key.OwnerScope, key.ManagerScope, key.InstallationScope,
+			key.ExtensionID, key.ScopeKind, key.ObjectRef).Scan(&revision, &status, &revoked)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		switch {
+		case scope.ReplaceRevision != 0 && scope.ReplaceRevision != revision:
+			return ErrExtensionBindingConflict
+		case status == "invalidated":
+			if scope.ReplaceRevision == 0 && !revoked {
 				return ErrExtensionBindingConflict
+			}
+		case scope.ReplaceRevision != 0:
+			if err := endExtensionBinding(ctx, tx, key, revision, "replaced", root); err != nil {
+				return err
 			}
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO logical_conversations(machine_id,session_id,history)

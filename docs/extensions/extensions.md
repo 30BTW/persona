@@ -3937,6 +3937,31 @@ Rows from an extension are **not merged** with what the computers or other gatew
 
 The extension's error codes are not shown, only that the read failed. The open-source repo ships no usage extension for any particular gateway.
 
+## Workspace conversations
+
+For people discussing one item on an extension page, the host opens a discussion without sending a message.
+Check `hello.features` for `extension_ui_conversation_v1` before enabling the host actions. Without it, keep the
+draft local. Stream support and UI version are not substitutes. Use the originating manager, extension and page
+for all three host-only requests, whether the [conversation intent](../../schema/extension/README.md#scoped-workspace-collaboration)
+arrived over HTTP or a private stream. Only the owner or their own fully authorized device can call them.
+
+POST under `/api/v1/extensions/{id}/-/ui/{ui}/conversation/` with exactly the fields shown (32 KiB workspace envelope):
+
+| Suffix | JSON fields | Success |
+| --- | --- | --- |
+| `resolve` | `intent` | Current binding and `start_available` (boolean). No chat, turn, model call or extension request. |
+| `send` | `intent`, `operation_id`, `text` | Active binding and `turn_id` for the admitted first message, not a delivery or completion claim. |
+| `replace` | `intent`, `revision`, `operation_id`, `text` | New active binding and `turn_id` after explicit consent to start again at the observed revision. |
+
+A binding has `status` (`unbound`, `active`, `archived`, or `invalidated`), `revision` (int64, initially zero),
+and `conversation: {mid, sid}` only for active and archived discussions. `start_available` describes launcher support,
+not permission to overwrite a binding. Use a new UUID for each explicit send, retry the same draft with the same UUID,
+and preserve the draft on failure. On a binding conflict, HTTP 409 returns the current binding without a turn ID;
+follow that binding rather than sending again. Reusing an operation with different input returns 409 `operation_reused`.
+Bad inputs return 400, unauthorized callers 403, unavailable installations 404 and unavailable starts 503 `start_unavailable`.
+After an approved change commits, the usual `extension_ui` invalidation refreshes the scope's pages on all devices;
+it carries neither a conversation identifier nor workspace data.
+
 ## Declarative UI
 
 Each UI contribution is identified by its extension ID and its local UI ID together. The API already uses

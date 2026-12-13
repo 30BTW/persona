@@ -838,19 +838,23 @@ func (ps *extensions) invalidate(hp *hubExtension, p *extension.Extension, param
 	if len(params) > 0 && json.Unmarshal(params, &ev) != nil {
 		return
 	}
+	ps.invalidateUI(hp, p, ev.Contribution)
+}
+
+func (ps *extensions) invalidateUI(hp *hubExtension, p *extension.Extension, contribution string) {
 	in := &hp.invalid
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if in.retired {
 		return
 	}
-	if ev.Contribution != "" {
-		matches := func(u extension.UIItem) bool { return u.ID == ev.Contribution }
+	if contribution != "" {
+		matches := func(u extension.UIItem) bool { return u.ID == contribution }
 		if !slices.ContainsFunc(p.Manifest.UIs(), matches) {
 			// Disabled contributions are still in the installed manifest. An undeclared ID is a diagnostic once per runtime.
 			if !in.warned && !slices.ContainsFunc(p.Full.UIs(), matches) {
 				in.warned = true
-				ps.logf("extension %s: ui.invalidate for %q, which it does not have: dropped", p.Record.ID, ev.Contribution)
+				ps.logf("extension %s: ui.invalidate for %q, which it does not have: dropped", p.Record.ID, contribution)
 			}
 			return
 		}
@@ -859,7 +863,7 @@ func (ps *extensions) invalidate(hp *hubExtension, p *extension.Extension, param
 		in.pending = map[string]bool{}
 		in.timer = time.AfterFunc(invalidateWait, func() { ps.tellInvalid(hp, p) })
 	}
-	in.pending[ev.Contribution] = true
+	in.pending[contribution] = true
 }
 
 // tellInvalid tells the apps what the current runtime said changed in the last second.

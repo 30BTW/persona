@@ -9,6 +9,8 @@ import (
 // Status is the lifecycle of one binding. The zero Status is invalid.
 type Status struct{ status string }
 
+func (status Status) Wire() string { return status.status }
+
 func StatusActive() Status      { return Status{"active"} }
 func StatusUnbound() Status     { return Status{"unbound"} }
 func StatusReplaced() Status    { return Status{"replaced"} }
