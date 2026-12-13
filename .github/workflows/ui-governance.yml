@@ -30,6 +30,7 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PERSONA_UI_FETCH_TYPESCRIPT: '1'
         shell: bash
         run: |
           set -euo pipefail

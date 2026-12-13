@@ -21,6 +21,7 @@ The UI placement gate (#28869) checks merged bindings and defaults in each devic
 entries must be hidden. Existing defaults cannot gain exposure, and protected entries must remain reachable.
 It also keeps migrated hosts guarded and holds their raw action and exemption counts to the base's counts or lower.
 The build-time ledger checks Core destinations, Settings categories and Labs against the same candidate tree.
+The Web and native host guards compare new mounts and actions at the controlled boundaries.
 Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-only for the lightweight PR gate.
 
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
@@ -70,7 +71,7 @@ import everyday_copy_ratchet  # noqa: E402
 import docs_english_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
-from ui_governance import policy, registry
+from ui_governance import native_host_guard, policy, registry, web_host_guard
 
 GIT_TIMEOUT = 120  # seconds for one git command; a large change lists and reads its files in a few
 LS_TREE_CHUNK = 500  # paths per git ls-tree call, well under any command-line limit
@@ -384,11 +385,8 @@ def ui_merged(change, paths):
     return merged
 
 
-def ui_registry_failures(change):
+def ui_registry_failures(change, before, changed):
     """Scan only edited Web blobs; materialize declaration files only for a registry change."""
-    web = {path for path in change.touched if path.startswith("web/src/")}
-    changed = ui_merged(change, web) if web else {}
-    before = change.repo.blobs(change.base, web) if web else {}
     failures = [f"{path}: build-time UI governance data cannot enter Web"
                 for path, data in changed.items() if data and
                 registry.web_references(data) - registry.web_references(before.get(path, b""))]
@@ -425,7 +423,18 @@ def ui_registry_failures(change):
 
 def ui_governance_failures(change):
     failures, notes = ui_placement_failures(change)
-    return failures + ui_registry_failures(change), notes
+    web = {path for path in change.touched if path.startswith("web/src/")}
+    changed = ui_merged(change, web) if web else {}
+    before = change.repo.blobs(change.base, web) if web else {}
+    failures.extend(ui_registry_failures(change, before, changed))
+    try:
+        if native_host_guard.PATHS.intersection(change.touched):
+            failures.extend(native_host_guard.check(change))
+        if changed and web_host_guard.relevant(before, changed):
+            failures.extend(web_host_guard.check(change))
+    except (OSError, ValueError) as error:
+        raise CheckError(f"Core UI Governance: cannot verify hosts ({error}); correct the inputs and retry") from error
+    return failures, notes
 
 
 def ui_parity_failures(change):

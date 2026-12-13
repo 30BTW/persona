@@ -20,24 +20,34 @@ n=0 failed=""; for f in $(find scripts -name 'test_*.py' -not -path '*/node_modu
 
 **Core UI Governance** runs on every PR, independently of full CI. Maintainers can also dispatch
 `.github/workflows/ui-governance.yml` with an open PR number. A depth-two checkout contains the synthetic merge and its
-parents. The job reads the merge tree as data and loads `scripts/ci/changed_ratchets.py` and its imports from the base
-parent only. It checks the event's base and head against those parents and does not build Go or web code.
-For the equivalent local check, run `python3 -I -B scripts/ci/changed_ratchets.py --ui-only --base <base> --head <head>`
-from a trusted checkout. Unrelated paths need no placement scan. Migrated hosts cannot gain raw actions. Web Core
-production sources, including pending and new hosts, cannot add or reassign `ui-placement-ok:` comments. The frozen
-inventory uses control signatures and counts, not line numbers. Remove obsolete comments and run the placement guard
-with `--update` to retire allowances. Registry mismatches and legacy defaults cannot grow.
+parents. The job verifies both parents against the PR event. With `blob:none` and non-cone sparse checkout of
+`/scripts/ci/`, it archives the base parent's guards and reads the merge as Git objects. No client or Go build runs.
+The merge hook runs the same gate as part of the full changed ratchets; `pr_watch_verify.py` uses `--ui-only` in
+`semantic_only`. From a trusted checkout containing both commits, reproduce it with:
 
-The gate compares the public Go recommendation with client registrations and declared fallbacks separately for
-compact and regular Web, iOS, Android and HarmonyOS, plus regular macOS. The incremental check compares the base
-and merge projections after applying global, size and device overrides. New optional entries and newly supported
-scopes must start `hidden`. Moving from `hidden` to `more` or `pinned`, or from `more` to `pinned`, fails even if
-both sides agree. Existing recommendations can stay as they are. Optional entries can lose exposure, but protected
-entries cannot be removed or weakened. The Go projection golden checks the Python reader in tests, not at PR runtime.
+```sh
+python3 -I -B scripts/ci/changed_ratchets.py --ui-only --base origin/main --head HEAD
+```
+
+The [five incremental checks](../architecture/core-ui-governance.md#incremental-enforcement) cover Web Core
+exemption fingerprints and migrated raw actions; placement parity and hidden defaults across nine device scopes;
+the 495 top-level IDs and Core Web page, Settings category and Labs declarations; Web header mounts and caller
+actions; and Apple, Android and HarmonyOS host controls. Existing debt is not credit for another entry. Register new
+optional entries as `hidden` in each supported scope. Moving from `hidden` to `more` or `pinned`, or from `more` to
+`pinned`, fails even if client and server agree. Preserve protected defaults. For changes to existing entries, keep
+their identities and bindings, and follow the [maintenance steps](../architecture/core-ui-governance.md#maintaining-a-change).
+
+Only the Web header, its placement inputs, local children and action suppliers need Node.js. CI sets
+`PERSONA_UI_FETCH_TYPESCRIPT=1` so the trusted guard downloads just TypeScript at the base `web/package-lock.json`
+version, verifies the tarball's SHA-512 integrity and extracts only the compiler to a temporary directory. It never
+runs npm, lifecycle scripts or candidate code. Locally, the guard uses the trusted checkout's `web/node_modules/typescript`
+and checks its version. If needed, run `npm ci --ignore-scripts` in that trusted `web/` directory or point
+`PERSONA_UI_TYPESCRIPT` at the absolute path of a trusted `lib/typescript.js`. Native-only and unrelated changes
+neither start Node nor download dependencies. Native checks read only affected builders and placement definitions.
 
 Guard edits are named in the log, must preserve the guard files, and trigger parity under the trusted rules. Python edits
-are syntax-checked, not executed. Exit 1 means a new violation; exit 2 means verification was impossible. Resolve the
-conflict or restore the missing inputs and retry. Neither result is approval.
+are syntax-checked, not executed. Exit 1 means a violation; exit 2 means verification was impossible. Resolve merge
+conflicts, restore missing tools or inputs, or fix invalid host syntax and retry. Neither result is approval.
 
 Before merging a PR, run the relevant
 commands in `docs/operations/development-workflow.md` ("Build and verify") locally, inspect required screenshots and run `scripts/privacy_check.py`. The `CI required` check is

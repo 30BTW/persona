@@ -1,6 +1,6 @@
 """Compare conversation header entries in Git objects, without loading the Web application.
 
-Run with --base <commit> --head <commit> after npm ci in the trusted checkout's web/.
+Run with --base <commit> --head <commit> after npm ci --ignore-scripts in the trusted checkout's web/.
 The head can be a topic branch or a precomputed merge commit. Exit 1 means new entries,
 2 means the snapshots could not be verified. The incremental runner can call check(change).
 """
@@ -10,10 +10,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import posixpath
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from threading import Timer
 
 if __name__ == "__main__":
@@ -33,7 +37,16 @@ CALLERS = {
     "web/src/modules/health/Health.tsx",
     "web/src/modules/health/HealthWorkspace.tsx",
 }
+CHILDREN = {
+    "web/src/ui/icons.tsx",
+    "web/src/views/StartSessionButton.tsx",
+    "web/src/views/chat/ClaudeTakeoverAction.tsx",
+    "web/src/views/chat/TakeoverAction.tsx",
+    "web/src/views/spaces/ConversationCategories.tsx",
+}
 PARSER = Path(__file__).with_name("web_ast.mjs")
+LOCK = "web/package-lock.json"
+TYPESCRIPT = PARSER.resolve().parents[3] / "web/node_modules/typescript/lib/typescript.js"
 EXTENSIONS = (".tsx", ".ts", ".jsx", ".js")
 MAX_DEPTH = 6
 
@@ -67,10 +80,59 @@ def violations(before, after):
     return failures
 
 
+def fetch_typescript(package, target):
+    """Read only the compiler from the verified npm tarball. No npm or project configuration."""
+    import base64
+    import hashlib
+    from http.client import HTTPException
+    import io
+    import tarfile
+    from urllib.request import urlopen
+
+    try:
+        url = f"https://registry.npmjs.org/typescript/-/typescript-{package['version']}.tgz"
+        with urlopen(url, timeout=30) as response:
+            archive = response.read()
+    except (OSError, HTTPException) as error:
+        raise ValueError(f"Cannot download pinned TypeScript: {error}") from error
+    digest = base64.b64encode(hashlib.sha512(archive).digest()).decode("ascii")
+    if package["integrity"] != "sha512-" + digest:
+        raise ValueError(f"TypeScript integrity mismatch against the base {LOCK}")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as bundle:
+            target.write_bytes(bundle.extractfile("package/lib/typescript.js").read())
+    except (tarfile.TarError, KeyError) as error:
+        raise ValueError(f"Cannot unpack the pinned TypeScript compiler: {error}") from error
+
+
 @contextmanager
-def parser():
+def locked_parser(change):
+    if not shutil.which("node"):
+        raise ValueError("Web host requires Node.js for TypeScript; install node on PATH")
+    try:
+        lock = change.repo.blobs(change.base, [LOCK])[LOCK]
+        package = json.loads(lock)["packages"]["node_modules/typescript"]
+        version = package["version"]
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version) or not package["integrity"]:
+            raise ValueError("missing exact version or integrity")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"Cannot read the TypeScript pin in the base {LOCK}: {error}") from error
+    with tempfile.TemporaryDirectory(prefix="ui-typescript-") as directory:
+        compiler = Path(os.environ.get("PERSONA_UI_TYPESCRIPT", TYPESCRIPT))
+        if os.environ.get("PERSONA_UI_FETCH_TYPESCRIPT") == "1":
+            compiler = Path(directory) / "typescript.js"
+            fetch_typescript(package, compiler)
+        if not compiler.is_absolute() or not compiler.is_file():
+            raise ValueError(f"Missing TypeScript {version}; run npm ci --ignore-scripts in the trusted web directory")
+        with parser(compiler, version) as parse:
+            yield parse
+
+
+@contextmanager
+def parser(compiler=TYPESCRIPT, version=""):
     """One trusted TypeScript process for both trees; never execute code from either tree."""
-    with subprocess.Popen(["node", str(PARSER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with subprocess.Popen(["node", str(PARSER), str(compiler), version], cwd=PARSER.parent,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         @lru_cache(maxsize=None)
         def parse(path, text):
@@ -78,7 +140,7 @@ def parser():
             print(json.dumps(request), file=process.stdin, flush=True)
             response = process.stdout.readline()
             if not response:
-                raise ValueError(f"{path}: TypeScript parser stopped; run npm ci in the trusted web directory")
+                raise ValueError(f"{path}: TypeScript parser stopped; run npm ci --ignore-scripts in the trusted web directory")
             result = json.loads(response)
             if "error" in result:
                 raise ValueError(result["error"])
@@ -107,10 +169,39 @@ def candidates(owner, specifier):
     return [base + suffix for base in (path, path + "/index") for suffix in EXTENSIONS]
 
 
+def caller_path(path):
+    return (path.startswith("web/src/") and path.endswith((".tsx", ".jsx"))
+            and not path.endswith((".test.tsx", ".test.jsx", ".spec.tsx", ".spec.jsx")))
+
+
+def header_ids(text):
+    header = "core/conversation.header"
+    return {entry for region, entry in parity.web_registry(source_without_comments(text), {header}) if region == header}
+
+
+def relevant(before, changed):
+    """Route existing roots and their local dependencies by path; discover new JSX callers in edited blobs."""
+    if (CALLERS | CHILDREN | {HOST, BINDING}).intersection(changed):
+        return True
+    if parity.WEB in changed:
+        original, merged = before.get(parity.WEB), changed[parity.WEB]
+        if not original or not merged or header_ids(original.decode()) != header_ids(merged.decode()):
+            return True
+    for files in (before, changed):
+        for path, data in files.items():
+            if not data or not caller_path(path) or b"ChatView" not in data:
+                continue
+            source = source_without_comments(data.decode("utf-8"))
+            if re.search(r"\b(?:headerActions|panel|actions)\s*=", source):
+                imports = re.findall(r'''["'](\.[^"'\n]*ChatView(?:\.[jt]sx?)?)["']''', source)
+                if any(HOST in candidates(path, specifier) for specifier in imports):
+                    return True
+    return False
+
+
 def snapshot(read, parse, touched=()):
     """Keep existing prop suppliers as roots for child-only edits and discover new callers in the diff."""
-    callers = CALLERS | {path for path in touched if path.startswith("web/src/") and path.endswith((".tsx", ".jsx"))
-                         and not path.endswith((".test.tsx", ".test.jsx", ".spec.tsx", ".spec.jsx"))}
+    callers = CALLERS | {path for path in touched if caller_path(path)}
     roots = callers | {HOST, BINDING, parity.WEB}
     sources = read(sorted(roots))
     modules = {path: sources.get(path) for path in roots}
@@ -154,9 +245,8 @@ def snapshot(read, parse, touched=()):
         registry = modules[parity.WEB]
         if not binding or not registry:
             return {}
-        region = "core/conversation.header"
-        live = set(parity.web_registry(source_without_comments(registry), {region}))
-        return {name: value for name, value in binding[1]["registered"].items() if (region, value) in live}
+        live = header_ids(registry)
+        return {name: value for name, value in binding[1]["registered"].items() if value in live}
 
     def visit(path, module, mounts, owner="", seen=(), conditional=False, caller=""):
         for mount in mounts:
@@ -238,7 +328,7 @@ def check(change):
                 texts[path] = data.decode("utf-8")
         return texts
 
-    with parser() as parse:
+    with locked_parser(change) as parse:
         before = snapshot(read, parse, touched)
         after = snapshot(lambda paths: read(paths, merged=True), parse, touched)
         return violations(before, after)

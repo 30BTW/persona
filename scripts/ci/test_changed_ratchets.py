@@ -8,9 +8,11 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -22,12 +24,16 @@ import sleep_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
 import web_font_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
-from ui_governance import registry
+from ui_governance import native_host_guard as native, registry, web_host_guard as web
 
 GO = "server/internal/demo/demo_test.go"
 NEW_GO = "server/internal/demo/new_test.go"
 WEB = "web/src/views/Demo.tsx"
 NEW_WEB = "web/src/views/DemoPart.tsx"
+ROOT = Path(__file__).resolve().parents[2]
+WEB_TS = ROOT / "web/node_modules/typescript/lib/typescript.js"
+ANCHOR = '<ChatHeaderActions actions={toolbar} />'
+HEADER = 'function Header() { return <header>' + ANCHOR + '</header>; }'
 
 
 def go(first, second=0, note=False):
@@ -891,6 +897,175 @@ class CoreUIGovernanceTests(CommandCase):
     def ui(self):
         return self.run_main("--head", "change", "--ui-only")
 
+    def seed_header(self, source=HEADER):
+        self.write(web.HOST, source)
+        self.write(web.LOCK, (ROOT / web.LOCK).read_text())
+
+    def test_unrelated_components_need_neither_host_guard_nor_typescript(self):
+        self.write("web/src/views/chat/Preview.tsx", 'export const Preview = () => <span>ChatView</span>;')
+        self.write("docs/example.md", "A guide")
+        self.write("android/feature/example/Example.kt", "fun example() {}")
+        self.commit("Unrelated files")
+        with mock.patch.object(web, "check", side_effect=AssertionError("Web host")), \
+                mock.patch.object(native, "check", side_effect=AssertionError("native host")), \
+                mock.patch.dict(os.environ, PERSONA_UI_TYPESCRIPT="/missing", PERSONA_UI_FETCH_TYPESCRIPT="1"):
+            started = time.monotonic()
+            self.assertEqual(self.ui()[0], 0)
+            self.assertLess(time.monotonic() - started, 1)
+
+    def test_web_host_without_local_typescript_or_node_requires_retry(self):
+        self.on_main(self.seed_header)
+        self.git("merge", "-q", "main")
+        self.write(web.HOST, HEADER + "\n")
+        self.commit("Reformat the header")
+        with mock.patch.dict(os.environ, PERSONA_UI_TYPESCRIPT=str(self.repo / "missing.js")):
+            for code, output, error in (self.ui(), self.run_main("--head", "change")):
+                self.assertEqual(code, 2, error)
+                self.assertIn("TypeScript", error)
+                self.assertIn("retry", error)
+                self.assertNotIn("no new violations", output)
+        (self.repo / "git").symlink_to(shutil.which("git"))
+        with mock.patch.dict(os.environ, PATH=str(self.repo)):
+            code, _, error = self.ui()
+            self.assertEqual(code, 2, error)
+            self.assertIn("node", error.lower())
+
+    def test_host_rejects_an_unverified_download_before_starting_node(self):
+        self.on_main(self.seed_header)
+        self.git("merge", "-q", "main")
+        self.write(web.HOST, HEADER + "\n")
+        self.write(web.LOCK, "{}")
+        self.commit("Change both the header and the candidate lock")
+        with mock.patch.dict(os.environ, PERSONA_UI_FETCH_TYPESCRIPT="1"), \
+                mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"unexpected content")), \
+                mock.patch.object(web, "parser", side_effect=AssertionError("unverified compiler")):
+            code, _, error = self.ui()
+            self.assertEqual(code, 2, error)
+            self.assertIn("TypeScript integrity mismatch", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_wrong_local_compiler_version_is_not_a_pass(self):
+        def seed():
+            self.seed_header()
+            lock = json.loads((self.repo / web.LOCK).read_text())
+            lock["packages"]["node_modules/typescript"]["version"] = "0.0.1"
+            self.write(web.LOCK, json.dumps(lock))
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.write(web.HOST, HEADER + "\n")
+        self.commit("Reformat with the wrong compiler installed")
+        code, _, error = self.ui()
+        self.assertEqual(code, 2, error)
+        self.assertIn("Expected TypeScript 0.0.1", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_sparse_lazy_header_mount_31234_and_base_lock_in_both_modes(self):
+        self.on_main(self.seed_header)
+        self.git("merge", "-q", "main")
+        child = "web/src/views/chat/ChatWidthToggle.tsx"
+        self.write(child, 'export default function ChatWidthToggle() { return <span />; }')
+        self.write(web.HOST, 'const ChatWidthToggle = lazy(() => import("./ChatWidthToggle"));\n' + HEADER.replace(
+            ANCHOR, ANCHOR + '<Suspense fallback={null}><ChatWidthToggle /></Suspense>'))
+        self.write(web.LOCK, "{}")
+        self.commit("Add a lazy sibling and replace the candidate lock")
+        self.git("sparse-checkout", "set", "--no-cone", "/scripts/ci/")
+        for code, _, error in (self.ui(), self.run_main("--head", "change")):
+            self.assertEqual(code, 1, error)
+            self.assertIn("ChatWidthToggle", error)
+        self.assertFalse((self.repo / child).exists())
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_unchanged_web_host_still_checks_its_child_and_new_callers(self):
+        child = "web/src/views/chat/TakeoverAction.tsx"
+        self.on_main(lambda: (self.seed_header(), self.write(child, 'export default () => null;')))
+        self.git("merge", "-q", "main")
+        self.on_main(lambda: self.write(web.HOST, 'import Tools from "./TakeoverAction";\n' +
+                                        HEADER.replace(ANCHOR, ANCHOR + '<Tools />')))
+        self.write(child, 'export default () => <IconButton icon="extra" />;')
+        self.commit("Edit only a child that main has mounted")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn(child, error)
+        self.git("restore", "--source=main", child)
+        self.write(NEW_WEB, 'import {ChatView as Chat} from "./chat/ChatView";\n'
+                   'export function View() { return <Chat headerActions={<NewAction />} />; }')
+        self.commit("Supply a new action from a new caller")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("NewAction", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_header_edits_and_contextual_jump_31265_pass_but_a_lost_anchor_does_not(self):
+        source = (ROOT / web.HOST).read_text()
+        self.on_main(lambda: self.seed_header(source))
+        self.git("merge", "-q", "main")
+        self.write(web.HOST, '''function TaskCoveredByBanner() { if (!targetId) return null;
+          return <button onClick={() => onOpen(targetId)}>Open</button>; }\n''' +
+                   source.replace(ANCHOR, '\n<span>' + ANCHOR + '</span>').replace(
+                       'onClick={readNow}', 'onClick={() => { log(); readNow(); }}'))
+        self.commit("Reformat and edit an action, add a contextual jump outside the header")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        self.write(web.HOST, 'function Header() { return null; }')
+        self.commit("Drop the header anchor")
+        code, _, error = self.ui()
+        self.assertEqual(code, 2, error)
+        self.assertIn("retry", error)
+
+    def test_native_host_additions_and_contextual_edits_31079_31324(self):
+        apple = native.VIEWS + "Chat/ChatView.swift"
+        android = placement.parity.ANDROID_CHAT + "ChatScreen.kt"
+        hosts = {
+            apple: ('.toolbar { ToolbarItemGroup(placement: .topBarTrailing) { %s } }',
+                    'Button { old() } label: { Text(title) }', 'Button'),
+            android: ('TopAppBar(title = { Text(name) }, actions = { %s })',
+                      'IconButton(onClick = { old() }) { Icon(image) }', 'IconButton'),
+            native.INDEX: ('@Builder phoneHeader() { %s }', 'Button(label).onClick(() => { old() })', 'Button'),
+        }
+
+        def seed():
+            for path, (wrapper, action, _) in hosts.items():
+                self.write(path, wrapper % action)
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        for path, (wrapper, action, _) in hosts.items():
+            self.write(path, '\n' + wrapper % action.replace('old()', 'log(); save()'))
+        self.write(android, (self.repo / android).read_text() +
+                   '\nfun Tray() { wait.watch?.let { IconButton(onClick = check) {} } }')
+        self.write(native.INDEX, (self.repo / native.INDEX).read_text() +
+                   '\n@Builder approval() { if (this.canClarify()) Button(label).onClick(ask) }')
+        self.commit("Reformat callbacks and add contextual actions outside native headers")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        for path, (wrapper, action, _) in hosts.items():
+            self.write(path, wrapper % (action + '\n' + action))
+        self.commit("Duplicate an unregistered button on each platform")
+        for code, _, error in (self.ui(), self.run_main("--head", "change")):
+            self.assertEqual(code, 1, error)
+            for path, (_, _, kind) in hosts.items():
+                self.assertTrue(any(line.startswith(path + ':') and '1 new ' + kind in line
+                                    for line in error.splitlines()), error)
+
+    def test_native_parse_errors_and_host_conflicts_require_retry(self):
+        self.write(native.INDEX, '@Builder phoneHeader() {')
+        self.commit("Unbalanced native host")
+        for code, _, error in (self.ui(), self.run_main("--head", "change")):
+            self.assertEqual(code, 2, error)
+            self.assertIn(native.INDEX, error)
+            self.assertIn("retry", error)
+        for path in (native.INDEX, web.HOST):
+            self.write(path, "candidate")
+            self.commit("Edit a host")
+            self.on_main(lambda: self.write(path, "base"))
+            code, _, error = self.ui()
+            self.assertEqual(code, 2, error)
+            self.assertIn(path, error)
+            self.assertIn("retry", error)
+            self.git("restore", "--source=main", path)
+            self.commit("Resolve host")
+
     def test_unrelated_change_needs_no_blobs_or_other_ratchets(self):
         self.write(NEW_GO, go(1))
         self.commit("Change a test outside UI governance")
@@ -1155,13 +1330,14 @@ class CoreUIGovernanceTests(CommandCase):
                 self.git("sparse-checkout", "disable")
                 self.assertEqual(code, 0 if default == "hidden" else 1, error)
                 if default != "hidden":
-                    self.assertEqual(len(error.splitlines()), 2, error)
+                    self.assertEqual(len(error.splitlines()), 3, error)
+                    self.assertIn(f"{header}: default must be hidden", error)
                     for size in ("compact", "regular"):
                         self.assertIn(f"android:{size} core/conversation.header: core/conversation.example", error)
                     self.assertIn(f"must be hidden, not {default}", error)
 
     def test_new_size_must_be_hidden_even_when_the_other_size_already_is(self):
-        self.on_main(self.seed_parity)
+        self.on_main(lambda: (self.seed_parity(), self.seed_header()))
         self.git("merge", "-q", "main")
         catalog = placement.parity.CATALOG + "recommendation_chat.go"
         header = "web/src/views/chat/conversation-header-placements.ts"
@@ -1172,8 +1348,15 @@ class CoreUIGovernanceTests(CommandCase):
                        f'web(ConversationTasks, pinned), web("core/conversation.chat-width", {value}),'))
             self.write(header, web_source.replace('return "hidden";', f'return formFactor === "compact" ? "{value}" : "hidden";'))
             self.commit("Offer chat width on compact Web too")
-            code, _, error = self.ui()
-            self.assertEqual(code, 0 if value == "hidden" else 1, error)
+            if WEB_TS.is_file():
+                code, _, error = self.ui()
+                self.assertEqual(code, 0 if value == "hidden" else 1, error)
+            else:
+                change = changed_ratchets.Change(changed_ratchets.Repository(self.repo), "main", "change")
+                failures, notes = changed_ratchets.ui_placement_failures(change)
+                self.assertFalse(notes)
+                error = "\n".join(failures)
+                self.assertEqual(bool(failures), value != "hidden", error)
         self.assertIn("web:compact core/conversation.header: core/conversation.chat-width is newly supported", error)
         self.assertNotIn("web:regular", error)
 
@@ -1249,6 +1432,13 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn("loses its migrated guard", self.ui()[2])
 
     def test_workflow_uses_base_code_and_the_shallow_merge_tree(self):
+        self.run_sparse_workflow(web_mount=False)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_sparse_workflow_executes_only_the_base_parser_with_the_base_pin(self):
+        self.run_sparse_workflow(web_mount=True)
+
+    def run_sparse_workflow(self, web_mount):
         import yaml
 
         root = Path(__file__).resolve().parents[2]
@@ -1259,6 +1449,8 @@ class CoreUIGovernanceTests(CommandCase):
         def seed():
             self.seed_parity()
             self.seed_registry()
+            self.seed_header()
+            self.write(web.PARSER.relative_to(root), web.PARSER.read_text())
             self.write("unrelated.bin", "A root blob the UI gate must not fetch.\n")
             self.write("web/src/untouched.ts", "export const unrelated = 1;")
             for script in (root / "scripts/ci").rglob("*.py"):
@@ -1272,6 +1464,13 @@ class CoreUIGovernanceTests(CommandCase):
         self.write("scripts/ci/changed_ratchets.py", "raise SystemExit(0)\n")
         self.write("scripts/ci/ui_governance/exemptions.py", "raise SystemExit(0)\n")
         self.write("scripts/ci/ui_governance/registry.py", "raise SystemExit(0)\n")
+        self.write("scripts/ci/ui_governance/native_host_guard.py", "raise SystemExit(0)\n")
+        self.write(native.INDEX, '@Builder phoneHeader() { Button(label).onClick(run) }')
+        if web_mount:
+            self.write(web.PARSER.relative_to(root), "process.exit(0);")
+            self.write(web.LOCK, '{"candidate": "not trusted"}')
+            self.edit("web/package.json", '"scripts": {', '"scripts": {"preinstall": "exit 72",')
+            self.write(web.HOST, HEADER.replace(ANCHOR, ANCHOR + '<Suspense><ChatWidthToggle /></Suspense>'))
         self.edit(registry.CATALOG, 'ASSISTANT_LABS = [', 'ASSISTANT_LABS = ["new_trial", ')
         self.write(NEW_WEB, "// ui-placement-ok: self-signed\n<IconButton />;\n")
         self.write(WEB, "const view = <button />;\n")
@@ -1280,7 +1479,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
         self.git("config", "uploadpack.allowFilter", "true")
         unrelated = [self.git("rev-parse", "HEAD:" + path) for path in
-                     ("unrelated.bin", "web/src/untouched.ts", "web/index.html", "web/src/views/AgentsPage.tsx")]
+                     ("unrelated.bin", "web/src/untouched.ts", "web/index.html", "web/src/views/AgentsPage.tsx", web.LOCK)]
         with tempfile.TemporaryDirectory() as runner:
             checkout = Path(runner) / "checkout"
             self.git("clone", "-q", "--no-checkout", "--depth=" + inputs["fetch-depth"],
@@ -1290,12 +1489,20 @@ class CoreUIGovernanceTests(CommandCase):
             self.git("-C", str(checkout), "checkout", "-q", "--detach", "HEAD")
             env = dict(os.environ, GITHUB_WORKSPACE=str(checkout), RUNNER_TEMP=runner, GITHUB_EVENT_NAME="pull_request",
                        PR_BASE=self.git("rev-parse", "HEAD^1"), PR_HEAD=self.git("rev-parse", "HEAD^2"))
+            if web_mount:
+                env["PERSONA_UI_TYPESCRIPT"] = str(WEB_TS)
+            else:
+                env["PERSONA_UI_FETCH_TYPESCRIPT"] = step["env"]["PERSONA_UI_FETCH_TYPESCRIPT"]
             result = subprocess.run(["bash", "-c", step["run"]], cwd=checkout, env=env, capture_output=True,
                                     text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("raw/<button>", result.stderr)
             self.assertIn("ui-placement-ok:", result.stderr)
             self.assertIn("new_trial", result.stderr)
+            self.assertIn(native.INDEX, result.stderr)
+            if web_mount:
+                self.assertIn("ChatWidthToggle", result.stderr)
+            self.assertFalse((checkout / "web").exists())
             self.assertFalse((checkout / registry.LEDGER).exists())
             objects = self.git("-C", str(checkout), "rev-list", "--objects", "--missing=print", "HEAD")
             for oid in unrelated:

@@ -63,6 +63,17 @@ class WebHostTests(unittest.TestCase):
             CHAT + "ChatWidthToggle.tsx": 'export function ChatWidthToggle() { return <span />; }',
         }, "ChatWidthToggle")
 
+    def test_incremental_paths_cover_the_real_header_graph(self):
+        loaded = set()
+
+        def read(paths):
+            files = {path: (ROOT / path).read_text() for path in paths if (ROOT / path).is_file()}
+            loaded.update(files)
+            return files
+
+        guard.snapshot(read, self.parse)
+        self.assertEqual(loaded - guard.CALLERS - {HOST, guard.BINDING, guard.parity.WEB}, guard.CHILDREN)
+
     def test_fragments_conditions_and_duplicate_mounts(self):
         before = {HOST: header('<FooToggle />')}
         self.check(before, {HOST: header('''<React.Fragment><FooToggle />
@@ -281,6 +292,7 @@ class WebHostTests(unittest.TestCase):
 
             git('init', '-q', '-b', 'base')
             (root / CHAT).mkdir(parents=True)
+            commit(guard.LOCK, (ROOT / guard.LOCK).read_text())
             commit(HOST, header())
             initial = commit(CHILD, 'export default () => null;')
             base = commit(HOST, header('<Shell />', imports='import Shell from "./Shell";'))

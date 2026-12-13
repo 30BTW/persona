@@ -64,30 +64,45 @@ every path; do not put them behind an opt-in.
 3. **Legacy host with no placement region**: declare the region ID and just the new `hidden` entry. Bind that
    entry only. Do not migrate the other actions in the file or mark the whole region migrated.
 
-Today, placement declarations live in the [Go recommendation catalog](../../server/internal/assistant/uiplacements/uiplacementshttp/)
-and matching client registries. Check the [host inventory](../../scripts/ci/ui_placement_regions.json) and run
-`python3 scripts/ci/ui_placement_ratchet.py`. Test the effective host output as well as ID parity.
+## Incremental enforcement
 
-## Target architecture
+**Core UI Governance compares the base with the proposed merge, not changed lines or a global button count.**
+The PR workflow, the merge hook and the PR watcher's `semantic_only` profile share
+[`changed_ratchets.py`](../../scripts/ci/changed_ratchets.py). Each change selects the relevant checks:
 
-The target is one logical build-time registry, split by domain and host. The paths below describe the destination,
-not a requirement to create parallel catalogs during migration.
+1. **Exemption fingerprints.** Across Web Core production sources, a `ui-placement-ok:` comment is bound to its
+   enclosing code and target control, not a line number. Moving lines is safe. Adding or retargeting an exemption
+   fails, even if another disappears. Migrated hosts also cannot gain raw actions.
+2. **Placement parity and defaults.** Compare the public Go recommendation with client declarations and fallbacks
+   across nine scopes: compact and regular Web, iOS, Android and HarmonyOS, plus regular macOS. After overrides,
+   new optional support starts hidden. Existing defaults cannot gain exposure or weaken a protected entry.
+3. **Core ledger.** The [build-time registry](../../spec/ui-governance/) has 495 distinct top-level IDs, separate
+   from Settings item anchors. This is an inventory, not a ceiling. The guard checks the schema, owners, placement
+   policies and host files. It rejects new gaps in Core Web pages, Settings categories and Labs, lost page addresses
+   without compatibility aliases, default-on trials and imports of governance data into Web.
+4. **Web conversation header.** A TypeScript syntax tree identifies toolbar mounts, overflow entries and actions
+   supplied by callers. The guard follows local components, lazy imports and re-exports. Wrapping an unregistered
+   sibling of `ChatHeaderActions` in `Suspense` does not make it a registered placement.
+5. **Native hosts.** A lightweight reader compares controls in named Apple, Android and HarmonyOS header, menu
+   and navigation builders, including delegated factories. A placement definition change rechecks its consumers.
+   A hidden binding covers its intended action, not an extra copy or an unrelated button.
 
-```text
-spec/ui-governance/
-  registry.schema.json       Record shape, identity, classification and owner
-  core/*.json                Stable entries, regions and default policy by domain
-  hosts/*.json               Platform bindings, entry boundaries and migration status
-  exemptions.json            Existing local exclusions bound to their original targets; shrink only
-  exceptions.json            Approved policy deviations with scope, reason, decision link and expiry
-scripts/ci/ui_governance/    Registry validation, host extraction, semantic comparison and diagnostics
-scripts/ci/ui_placement_ratchet.py  Thin compatibility CLI for the same engine
-scripts/gen/ui_governance.py        Deterministic projections for runtime owners and Studio
-spec/fixtures/ui-placements/        Independent behavior contracts, not generated expectations
-```
+## Maintaining a change
 
-The registry is the source of governance facts. Generate projections rather than editing copies. Runtime owners
-remain authoritative for user state. Keep `UIPlacementEntry` in the [wire schema](../../schema/wire/ui-placements.schema.json)
+- **Add an optional action:** use one stable ID in the [Go catalog](../../server/internal/assistant/uiplacements/uiplacementshttp/),
+  the matching client bindings and the domain record in `spec/ui-governance/core/`. Set every new scope to `hidden`.
+  Render through the registered slot. Update the [host inventory](../../scripts/ci/ui_placement_regions.json) and
+  `spec/ui-governance/hosts/` together if the host boundary changes.
+- **Add a destination, category or trial:** update the runtime declaration and its `pages`, `settings` or `experiments`
+  record together. Preserve old addresses as aliases. A row in an existing category needs no new category ID.
+- **Edit an existing entry:** keep its ID, exposure and binding stable. Copy, layout, callback bodies and genuine
+  data-dependent jumps outside the guarded slots do not require a new registration. Remove obsolete exemptions and
+  run `python3 scripts/ci/ui_placement_ratchet.py --update` to retire allowances, never to create room.
+- **Extract a host component:** keep `CALLERS` and `CHILDREN` in `web_host_guard.py` aligned with the reachable header
+  sources, or update `BUILDERS` in `native_host_guard.py` for a new native factory. Run the corresponding host tests
+  and the [incremental check](../operations/testing.md#hosted-ci). Check the effective output, not just ID parity.
+
+Runtime owners remain authoritative for user state. Keep `UIPlacementEntry` in the [wire schema](../../schema/wire/ui-placements.schema.json)
 at five fields: `id`, `binding`, `visibility`, `slot`, `variant`. No governance metadata belongs on the wire.
 Replay the [behavior fixtures](../../spec/fixtures/ui-placements/README.md) across versions and clients.
 
@@ -95,19 +110,7 @@ Replay the [behavior fixtures](../../spec/fixtures/ui-placements/README.md) acro
 generate at build time. Load Studio-only descriptions, previews and translations lazily when Studio opens;
 startup must neither import the ledger nor fetch it.
 
-## Incremental enforcement
-
-Compare the base and candidate at declared host boundaries by stable identity and effective exposure, not by
-changed lines or a repository-wide button count. Block newly unregistered independent entries, new or retargeted
-self-approved `ui-placement-ok:` markers and new non-`hidden` optional defaults. Count a newly exposed host
-binding even when the ID already exists. Removing an old exemption is not credit for another one.
-
-Editing existing code, formatting, behavior-preserving refactors and data-dependent jumps do not trigger a
-migration or a finding. Review actual changes to visibility, order, reachability and behavior, including moves
+Static checks do not prove upgrade behavior. Review changes to visibility, order, reachability and behavior, including moves
 and deletions. For example, extracting an unchanged menu is safe; pinning one of its actions is not equivalent.
 Check an existing profile before and after upgrade, an unadopted recommendation, an older hub and explicit
 opt-in and rollback. Report a concrete difference, not the presence of legacy code.
-
-PR checks, `guards.sh`, `changed_ratchets.py`, the merge hook, PR watcher and main verification must share the
-same trusted comparison. A candidate cannot authorize its own exception or weaken its own check. If relevant
-inputs cannot be verified, block or retry rather than reporting zero violations.

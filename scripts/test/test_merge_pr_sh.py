@@ -155,7 +155,7 @@ class MergePrTests(unittest.TestCase):
         for name, files in (("module", ["server/internal/modules/voice/voice.go", "web/src/modules/lark/a.ts"]),
                             ("docs", ["docs/architecture/core-and-modules.md"]),
                             ("tests", ["server/internal/hub/hub_test.go", "web/src/lib/model-config.test.ts"]),
-                            ("panel only", ["web/src/views/chat/ChatView.tsx", "web/src/lib/model-panel.ts",
+                            ("panel only", ["web/src/views/chat/TeamPanel.tsx", "web/src/lib/model-panel.ts",
                                             "android/feature/agents/src/main/kotlin/A.kt"])):
             with self.subTest(name):
                 self.log.unlink(missing_ok=True)
@@ -296,6 +296,17 @@ class MergePrTests(unittest.TestCase):
         result, calls = self.merge_pr(self.view(self.open_pr(files={GO_TEST: wait % " // sleep-ok: the child exits"})))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.merges(calls)), 1)
+
+    def test_unverifiable_web_and_new_native_actions_stop_the_merge(self):
+        for path, source, diagnostic in (
+            ("web/src/views/chat/ChatView.tsx", "function Header() { return null; }", "TypeScript"),
+            ("apple/Persona/Views/Chat/ChatView.swift", ".toolbar { ToolbarItem { Button(action: run) {} } }", "1 new Button"),
+        ):
+            with self.subTest(path=path):
+                result, calls = self.merge_pr(self.view(self.open_pr(files={path: source})))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(self.merges(calls), [])
 
     def test_a_new_component_cannot_sign_its_own_placement_exemption(self):
         (self.repo / "scripts/ci/ui_placement_baseline.json").write_text("{}\n")

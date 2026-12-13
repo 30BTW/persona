@@ -1,5 +1,8 @@
 import { createInterface } from "node:readline";
-import ts from "../../../web/node_modules/typescript/lib/typescript.js";
+import { createRequire } from "node:module";
+
+const [, , compiler, version] = process.argv;
+const ts = createRequire(import.meta.url)(compiler);
 
 const functionNode = node => ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
 const jsx = node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
@@ -302,6 +305,7 @@ function analyze(path, text, host) {
 
 for await (const line of createInterface({ input: process.stdin })) {
   try {
+    if (version && ts.version !== version) throw new Error(`Expected TypeScript ${version}, found ${ts.version}; reinstall in the trusted web directory`);
     const { host, files } = JSON.parse(line);
     const summaries = Object.entries(files).map(([path, text]) => [path, analyze(path, text, path === host)]);
     console.log(JSON.stringify({ files: Object.fromEntries(summaries) }));
