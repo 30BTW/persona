@@ -66,6 +66,31 @@ struct ExtensionConversationPageTests {
         }
     }
 
+    @Test func staticOriginIdentifierValidationIsCachedAndEnforced() {
+        let hub = FakeHub(), host = Host()
+        let validModel = host.page(hub)
+        #expect(validModel.hasValidConversationOriginIDs)
+        #expect(validModel.access(for: host) != nil)
+
+        let tooLong = String(repeating: "a", count: 33)
+        for bad in ["", "Bad", "-lead", "_lead", "a.b", "a/b", "a\n", tooLong] {
+            var client = hub.client
+            client.group = "group"
+            let deps = ExtensionViewModel.Deps(api: { client }, conversationOwner: { requested in
+                guard requested == host.manager else { return nil }
+                return .init(group: "group", manager: host.manager, defaultManager: "default",
+                             connection: ObjectIdentifier(host), generation: host.account)
+            })
+            let badPlugin = ExtensionViewModel(plugin: bad, ui: "page", context: .here().forPage(), deps: deps, manager: host.manager)
+            #expect(!badPlugin.hasValidConversationOriginIDs, "plugin=\(bad)")
+            #expect(badPlugin.access(for: host) == nil, "plugin=\(bad)")
+
+            let badUI = ExtensionViewModel(plugin: "example", ui: bad, context: .here().forPage(), deps: deps, manager: host.manager)
+            #expect(!badUI.hasValidConversationOriginIDs, "ui=\(bad)")
+            #expect(badUI.access(for: host) == nil, "ui=\(bad)")
+        }
+    }
+
     @Test func onlyAnAvailableFullPageNegotiatesHTTP() async throws {
         let hub = FakeHub(), host = Host()
         hub.on("POST", Self.path, json: #"{"view":{"sections":[]}}"#)

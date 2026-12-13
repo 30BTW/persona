@@ -177,11 +177,7 @@ public nonisolated enum ExtensionStreamSchema {
             let length = text.unicodeScalars.count
             if let min = s["minLength"]?.decimal, Decimal(length) < min { return false }
             if let max = s["maxLength"]?.decimal, Decimal(length) > max { return false }
-            if let pattern = s["pattern"]?.string {
-                // ICU's $ also matches before a final newline. JSON Schema requires the actual end.
-                guard let match = text.range(of: pattern, options: .regularExpression),
-                      !pattern.hasSuffix("$") || match.upperBound == text.endIndex else { return false }
-            }
+            if let pattern = s["pattern"]?.string, !matchesPattern(text, pattern: pattern) { return false }
         }
         if let array = value.array {
             if let min = s["minItems"]?.decimal, Decimal(array.count) < min { return false }
@@ -204,6 +200,24 @@ public nonisolated enum ExtensionStreamSchema {
             }
         }
         return true
+    }
+
+    static func hasUnescapedTrailingDollar(_ pattern: String) -> Bool {
+        guard pattern.last == "$" else { return false }
+        var backslashes = 0
+        var index = pattern.index(before: pattern.endIndex)
+        while index > pattern.startIndex {
+            index = pattern.index(before: index)
+            guard pattern[index] == "\\" else { break }
+            backslashes += 1
+        }
+        return backslashes.isMultiple(of: 2)
+    }
+
+    static func matchesPattern(_ text: String, pattern: String) -> Bool {
+        // ICU's $ also matches before a final newline. JSON Schema requires the actual end.
+        guard let match = text.range(of: pattern, options: .regularExpression) else { return false }
+        return !hasUnescapedTrailingDollar(pattern) || match.upperBound == text.endIndex
     }
 
     private static func matches(_ value: ExtensionStreamJSON, type: String) -> Bool {

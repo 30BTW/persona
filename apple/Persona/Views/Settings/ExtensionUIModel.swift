@@ -28,8 +28,8 @@ nonisolated extension ExtensionUIPlace: Identifiable {
 
 /// Only a mounted native page host can offer a concrete presentation. An
 /// extension's preferred layout never determines what the app advertises.
-nonisolated enum ExtensionConversationPresentation: String {
-    case sheet, page
+nonisolated enum ExtensionConversationPresentation: String, Equatable, Sendable {
+    case panel, sheet, page
 }
 
 nonisolated extension ExtensionUIContext {
@@ -296,6 +296,8 @@ extension APIClient {
     @ObservationIgnored private(set) var stream: ExtensionPageStream?
     @ObservationIgnored private(set) var visible = false
     @ObservationIgnored let isExtensionPage: Bool
+    /// Static `plugin` and `ui` identifier validation cached once at init so redraws avoid repeated regex matching.
+    @ObservationIgnored let hasValidConversationOriginIDs: Bool
     @ObservationIgnored weak var conversationHost: (any ExtensionConversationHost)?
     @ObservationIgnored var mountedAccess: ConversationAccess?
     @ObservationIgnored var conversation: ExtensionConversation?
@@ -455,6 +457,10 @@ extension APIClient {
 
     static let maxDepth = 8
 
+    nonisolated static func isValidConversationIdentifier(_ value: String) -> Bool {
+        value.wholeMatch(of: /[a-z0-9][a-z0-9_-]{0,31}/) != nil
+    }
+
     init(plugin: String, ui: String, context: ExtensionUIContext = .here(), state: String? = nil, depth: Int = 1,
          deps: Deps = .live(group: AppModel.shared.hub?.group ?? ""), manager: String? = nil) {
         self.plugin = plugin
@@ -464,6 +470,7 @@ extension APIClient {
         // says what the app's renderer draws (both 8): only a page opens the native stream.
         let isPage = context.uiVersion == ExtensionUIContext.pageVersion && (context.size == nil || context.size == "full")
         self.isExtensionPage = isPage && !ReservedExtensionUI.httpOnly(plugin)
+        self.hasValidConversationOriginIDs = Self.isValidConversationIdentifier(plugin) && Self.isValidConversationIdentifier(ui)
         self.context = context.drawnByApp().offeringConversation(nil)
         self.initialState = state
         self.depth = depth

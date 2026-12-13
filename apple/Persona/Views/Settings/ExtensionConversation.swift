@@ -80,20 +80,43 @@ extension AppModel {
         return page.conversationAccess?.origin == origin
     }
 
+    /// Closes this opening cleanly from the presenter without reloading the extension page.
+    func close() {
+        guard let page, page.conversation === self else { return }
+        page.closeConversation()
+    }
+
+    /// Validates that `row` is an exact, non-deleted, top-level Assistant conversation owned by `origin.owner`.
+    /// Never inherits SideSessions parent-child permissions or crosses managers/groups.
+    func validateBoundRow(_ row: Session, machine: String, session: String) -> SessionKey? {
+        let owner = origin.owner
+        guard isCurrent, !machine.isEmpty, !session.isEmpty else { return nil }
+        let key = SessionKey(group: owner.group, machineID: machine, sessionID: session)
+        guard row.key == key, row.assistant, !row.inSpace, row.deleted != true,
+              (row.manager ?? owner.defaultManager) == owner.manager else { return nil }
+        return key
+    }
+
+    /// Re-reads the exact Assistant row in the originating group before embedding ChatView or handing off full-screen.
+    func verifyBoundSession(machine: String, session: String) async -> SessionKey? {
+        let owner = origin.owner
+        guard isCurrent, let page, !machine.isEmpty, !session.isEmpty,
+              let api = page.deps.api(), api.sessionLookup else { return nil }
+        let key = SessionKey(group: owner.group, machineID: machine, sessionID: session)
+        guard let row = try? await api.manager(owner.manager).sessionListDetail(key, title: ""),
+              !Task.isCancelled, isCurrent, api.sameSettingsScope(as: page.deps.api()) else { return nil }
+        return validateBoundRow(row, machine: machine, session: session)
+    }
+
     /// Called explicitly by the presenter after host-side binding resolution.
     /// Re-read the exact row in the originating group before handing it to Chat.
     func openBoundSession(machine: String, session: String) async -> Bool {
         let owner = origin.owner
-        guard !routing, isCurrent, let page, !machine.isEmpty, !session.isEmpty,
-              let api = page.deps.api(), api.sessionLookup else { return false }
+        guard !routing, isCurrent, let page else { return false }
         routing = true
         defer { routing = false }
-        let key = SessionKey(group: owner.group, machineID: machine, sessionID: session)
-        guard let row = try? await api.manager(owner.manager).sessionListDetail(key, title: ""),
-              !Task.isCancelled, isCurrent, api.sameSettingsScope(as: page.deps.api()),
-              row.key == key, row.assistant, !row.inSpace, row.deleted != true,
-              (row.manager ?? owner.defaultManager) == owner.manager,
-              page.deps.openConversation(key, owner.manager) else { return false }
+        guard let key = await verifyBoundSession(machine: machine, session: session),
+              isCurrent, page.deps.openConversation(key, owner.manager) else { return false }
         page.closeConversation()
         return true
     }
@@ -108,9 +131,7 @@ extension ExtensionViewModel {
     }
 
     func access(for host: (any ExtensionConversationHost)?) -> ConversationAccess? {
-        guard let host, isExtensionPage, let api = deps.api(),
-              plugin.wholeMatch(of: /[a-z0-9][a-z0-9_-]{0,31}/) != nil,
-              ui.wholeMatch(of: /[a-z0-9][a-z0-9_-]{0,31}/) != nil,
+        guard let host, isExtensionPage, hasValidConversationOriginIDs, let api = deps.api(),
               let owner = deps.conversationOwner(selectedManager ?? api.managerID), owner.group == api.group else { return nil }
         let origin = ExtensionConversationOrigin(owner: owner, plugin: plugin, ui: ui)
         guard let presentation = host.presentation(for: origin) else { return nil }

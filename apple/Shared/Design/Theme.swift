@@ -690,6 +690,10 @@ nonisolated enum Theme {
         static let codeSideColumn: CGFloat = 300
         /// The width from which an extension's code page puts its side column beside the main one (#2961).
         static let codeSplitMin: CGFloat = 700
+        /// The side-by-side extension collaboration panel's width on wide windows (iPad, Mac).
+        static let extensionConversationPanel: CGFloat = 380
+        /// Minimum container width to place the extension collaboration panel beside the extension page (`splitPageMin` + panel).
+        static let extensionConversationSplitMin: CGFloat = 780
         // An extension's tiles (UI version 6's grid and carousel, #827).
         /// A grid's narrowest tile: two to a phone, more on wider screens.
         static let tileMin: CGFloat = 150

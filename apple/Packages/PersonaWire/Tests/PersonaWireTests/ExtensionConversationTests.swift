@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import PersonaWire
+@testable import PersonaWire
 
 struct ExtensionConversationTests {
     private func http(_ json: String) throws -> ExtensionActionResult {
@@ -58,5 +58,33 @@ struct ExtensionConversationTests {
             #expect(throws: (any Error).self, "\(result)") { try http(result) }
             #expect(throws: (any Error).self, "\(result)") { try stream(result) }
         }
+    }
+
+    @Test func trailingDollarAnchorCountsPrecedingBackslashes() {
+        #expect(ExtensionStreamSchema.hasUnescapedTrailingDollar("$"))
+        #expect(ExtensionStreamSchema.hasUnescapedTrailingDollar("^[a-z]+$"))
+        #expect(!ExtensionStreamSchema.hasUnescapedTrailingDollar(#"\$"#))
+        #expect(!ExtensionStreamSchema.hasUnescapedTrailingDollar(#"^[a-z]+\$"#))
+        #expect(ExtensionStreamSchema.hasUnescapedTrailingDollar(#"^[a-z]+\\$"#))
+        #expect(!ExtensionStreamSchema.hasUnescapedTrailingDollar(#"^[a-z]+\\\$"#))
+        #expect(ExtensionStreamSchema.hasUnescapedTrailingDollar(#"^[a-z]+\\\\$"#))
+        #expect(!ExtensionStreamSchema.hasUnescapedTrailingDollar("^[a-z]+"))
+        #expect(!ExtensionStreamSchema.hasUnescapedTrailingDollar(#"\"#))
+
+        // Unescaped trailing $ rejects trailing newlines per JSON Schema.
+        #expect(ExtensionStreamSchema.matchesPattern("abc", pattern: "^[a-z]+$"))
+        #expect(!ExtensionStreamSchema.matchesPattern("abc\n", pattern: "^[a-z]+$"))
+
+        // Escaped trailing \$ matches a literal dollar sign, not an end-of-string anchor.
+        #expect(ExtensionStreamSchema.matchesPattern("abc$", pattern: #"^[a-z]+\$"#))
+        #expect(ExtensionStreamSchema.matchesPattern("abc$\n", pattern: #"^[a-z]+\$"#))
+        #expect(!ExtensionStreamSchema.matchesPattern("abc", pattern: #"^[a-z]+\$"#))
+
+        // Even backslashes before $ escape the backslash, leaving $ as an end-of-string anchor.
+        #expect(ExtensionStreamSchema.matchesPattern(#"abc\"#, pattern: #"^[a-z]+\\$"#))
+        #expect(!ExtensionStreamSchema.matchesPattern("abc\\\n", pattern: #"^[a-z]+\\$"#))
+
+        // Odd backslashes (\\\$) match literal backslash + literal dollar sign.
+        #expect(ExtensionStreamSchema.matchesPattern(#"abc\$\#( "\n" )"#, pattern: #"^[a-z]+\\\$"#))
     }
 }
