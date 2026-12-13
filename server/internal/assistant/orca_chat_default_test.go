@@ -171,8 +171,6 @@ func TestOrcaChatDefaultRoutesPersonStarts(t *testing.T) {
 	}
 }
 
-func stringOf(v any) string { s, _ := v.(string); return s }
-
 // Codex's default goes to Orca's Codex chat, unless the mode is one Orca's Codex chats don't take; a default that runs
 // another provider's model (a wrapper of Claude Code) stays in a terminal.
 func TestOrcaChatDefaultCodexAndWrappers(t *testing.T) {

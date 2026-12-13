@@ -5281,3 +5281,5 @@ func parkEvidenceArgs(kind string) map[string]any {
 const resourceDefinitionsKey = sharedresources.DefinitionsSettingKey
 
 func resourceMirrorKey(id string) string { return sharedresources.MirrorSettingKey(id) }
+
+func stringOf(v any) string { s, _ := v.(string); return s }

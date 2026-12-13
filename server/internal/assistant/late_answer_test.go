@@ -85,18 +85,18 @@ func TestIrreversibleAskUserHistoryStaysUnanswered(t *testing.T) {
 	}
 }
 
-// Without a deadline the card has none of the fields (nothing is guessed); the user's answer on its to-do afterwards is
-// the user's own in the history.
+// Without a deadline the card has no deadline or reversible and the asker's own recommend (nothing is guessed); the
+// user's answer on its to-do afterwards is the user's own in the history.
 func TestAskUserAnsweredOnItsTodoIsTheUsers(t *testing.T) {
 	database := todoTestDB(t)
 	e := newAskTodoEnv(t, database)
 	ix, _ := expireRecorded(e, database, askTodoArgs)
 	rec := askRecord(t, database, ix.ID)
-	if rec.Interaction.Deadline != nil || rec.Interaction.Reversible != nil || rec.Interaction.Questions[0].Recommend != "" {
+	if rec.Interaction.Deadline != nil || rec.Interaction.Reversible != nil || rec.Interaction.Questions[0].Recommend != "Merge (Recommended)" {
 		t.Fatalf("fields without a deadline: %+v", rec.Interaction)
 	}
 	raw, _ := json.Marshal(rec.Interaction)
-	for _, key := range []string{`"deadline"`, `"reversible"`, `"recommend"`} {
+	for _, key := range []string{`"deadline"`, `"reversible"`} {
 		if strings.Contains(string(raw), key) {
 			t.Fatalf("%s written without a value: %s", key, raw)
 		}

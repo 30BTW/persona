@@ -19,10 +19,10 @@ import (
 // overtook it, and is not told the question was dropped; one asked as irreversible takes the owner's confirmation; the
 // snapshot marks the question as the asker's own to judge. The record-level coordination's units are in askround.
 
-const askTodoArgs = `{"why_owner":"priority","questions":[{"question":"Merge the release PR now?","header":"Merge","options":[` +
+const askTodoArgs = `{"why_owner":"priority","prior_decision":"none","new_context":"the release PR is ready","questions":[{"question":"Merge the release PR now?","header":"Merge","recommend":"Merge (Recommended)","options":[` +
 	`{"label":"Merge (Recommended)","description":"CI is green"},{"label":"Wait","description":"until the review is in"}]}]}`
 
-const askDeadlineArgs = `{"why_owner":"priority","deadline":"6h","reversible":false,"questions":[{"question":"Merge the release PR now?","header":"Merge",` +
+const askDeadlineArgs = `{"why_owner":"priority","prior_decision":"none","new_context":"the release PR is ready","deadline":"6h","reversible":false,"questions":[{"question":"Merge the release PR now?","header":"Merge",` +
 	`"recommend":"Merge","options":[{"label":"Merge","description":"CI is green"},{"label":"Wait"}]}]}`
 
 // askTodoOf expires a question asked with args and returns the to-do id it became.

@@ -97,7 +97,7 @@ func TestTaskReviewStalledReworkCapKindsAndLegacyDefault(t *testing.T) {
 			}
 
 			// With a full owner decision, the 3rd stalled rework escalates to needs_user.
-			args3["why_owner"] = "priority"
+			args3["why_owner"], args3["prior_decision"], args3["new_context"] = "priority", "none", "two stalled rounds"
 			args3["reason"] = "Two stalled rounds still failed; how should we proceed?"
 			args3["recommend"] = "Accept as-is"
 			args3["cost_of_waiting"] = "PR remains open"

@@ -23,7 +23,7 @@ func decisionArgs(path, machine string) map[string]any {
 	return map[string]any{
 		"todo_id": "todo_evidence",
 		"verdict": "needs_user", "why_owner": "irreversible", "headline": "Approve the visual result?",
-		"reason": "Approve the visual result?", "recommend": "Approve", "cost_of_waiting": "Work stays paused.",
+		"reason": "Approve the visual result?", "recommend": "Approve", "cost_of_waiting": "Work stays paused.", "prior_decision": "none", "new_context": "new screenshots",
 		"options":         []map[string]any{{"label": "Approve", "leads_to": "Ships."}, {"label": "Hold", "leads_to": "Waits."}},
 		"visual_evidence": map[string]any{"screenshots": []any{shot}},
 	}

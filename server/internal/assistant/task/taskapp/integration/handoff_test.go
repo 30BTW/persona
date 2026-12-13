@@ -787,7 +787,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	// 4) needs_user on t_needs: anti-double-reminder matrix!
 	needsArgs, _ := json.Marshal(map[string]any{
 		"todo_id": "t_needs", "verdict": "needs_user",
-		"why_owner": "priority", "reason": "Choose pricing tier for customer",
+		"why_owner": "priority", "reason": "Choose pricing tier for customer", "prior_decision": "none", "new_context": "a new customer",
 		"recommend": "Standard tier", "cost_of_waiting": "Quote delayed",
 		"options": []map[string]string{
 			{"label": "Standard tier", "leads_to": "Send standard quote"},
@@ -1185,7 +1185,7 @@ func TestObservedPRCIWaitAndDeferredProgressCoalescingRealPG(t *testing.T) {
 	})
 	needsArgs, _ := json.Marshal(map[string]any{
 		"todo_id": "t_drop_chain", "verdict": "needs_user",
-		"why_owner": "priority", "reason": "Pick option", "recommend": "A", "cost_of_waiting": "Delayed",
+		"why_owner": "priority", "reason": "Pick option", "recommend": "A", "cost_of_waiting": "Delayed", "prior_decision": "none", "new_context": "a new case",
 		"options": []map[string]string{{"label": "A", "leads_to": "Do A"}, {"label": "B", "leads_to": "Do B"}},
 	})
 	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: "chat-drop", Name: "task_review", Arguments: needsArgs}); res.IsError {

@@ -641,7 +641,7 @@ func TestFixD1BurstyProgressEventsAndScheduledChecks(t *testing.T) {
 	// Event #4: supervision needs_user within 30m -> cooled down (RecordChainOnly)!
 	needsArgs, _ := json.Marshal(map[string]any{
 		"todo_id": burstTask, "verdict": "needs_user",
-		"why_owner": "priority", "reason": "Pick rollout window", "recommend": "Tonight", "cost_of_waiting": "Delayed fix",
+		"why_owner": "priority", "reason": "Pick rollout window", "recommend": "Tonight", "cost_of_waiting": "Delayed fix", "prior_decision": "none", "new_context": "the fix is ready",
 		"options": []map[string]string{{"label": "Tonight", "leads_to": "Deploy tonight"}, {"label": "Tomorrow", "leads_to": "Deploy tomorrow"}},
 	})
 	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: testFollowMachine, SessionID: testFollowSupervisor, Name: "task_review", Arguments: needsArgs}); res.IsError {
@@ -862,7 +862,7 @@ func TestFixD2RealtimeSelfHealOnTaskRecovery(t *testing.T) {
 	// Put all 4 tasks into their unhealthy/blocked initial states so the subsequent healthy updates trigger recovery edges.
 	needsArgs, _ := json.Marshal(map[string]any{
 		"todo_id": tDecide, "verdict": "needs_user",
-		"why_owner": "priority", "reason": "Approve rollout path", "recommend": "Option A", "cost_of_waiting": "Delayed rollout",
+		"why_owner": "priority", "reason": "Approve rollout path", "recommend": "Option A", "cost_of_waiting": "Delayed rollout", "prior_decision": "none", "new_context": "two paths are ready",
 		"options": []map[string]string{{"label": "Option A", "leads_to": "Proceed with A"}, {"label": "Option B", "leads_to": "Proceed with B"}},
 	})
 	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: testFollowMachine, SessionID: testFollowSupervisor, Name: "task_review", Arguments: needsArgs}); res.IsError {
