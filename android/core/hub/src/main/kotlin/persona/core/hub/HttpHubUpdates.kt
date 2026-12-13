@@ -1,6 +1,7 @@
 package persona.core.hub
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.HubUpdateActionUnsupportedException
 import persona.core.contracts.api.HubUpdateConflictException
 import persona.core.contracts.api.HubUpdateRecord
 import persona.core.contracts.api.HubUpdateStatus
@@ -32,7 +33,12 @@ class HttpHubUpdates internal constructor(
     }
 
     // OkHttp sends no POST without a body: an empty object.
-    override suspend fun check() = read(call("$Base/check", "POST", JsonObject(emptyMap())), HubUpdateStatus.serializer())
+    override suspend fun check() = check(preview = false)
+
+    override suspend fun check(preview: Boolean) = read(
+        call("$Base/check", "POST", buildJsonObject { if (preview) put("preview", true) }),
+        HubUpdateStatus.serializer(),
+    )
 
     override suspend fun start(now: Boolean): HubUpdateStatus = start(now, confirmClientCompat = null)
 
@@ -62,13 +68,42 @@ class HttpHubUpdates internal constructor(
         return runCatching { JsonCodec.decodeFromJsonElement(HubUpdateStatus.serializer(), obj) }.getOrNull()
     }
 
-    override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?) = settings(auto, noticeSeen, hideUpdateNotice = null)
+    override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?) =
+        settings(auto, noticeSeen, hideUpdateNotice = null, source = null)
 
-    override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?, hideUpdateNotice: Boolean?) = read(call("$Base/settings", "PUT", buildJsonObject {
-        auto?.let { put("auto", it) }
-        noticeSeen?.let { put("auto_notice_seen", it) }
-        hideUpdateNotice?.let { put("hide_update_notice", it) }
-    }), HubUpdateStatus.serializer())
+    override suspend fun settings(auto: Boolean?, noticeSeen: Boolean?, hideUpdateNotice: Boolean?) =
+        settings(auto, noticeSeen, hideUpdateNotice, source = null)
+
+    override suspend fun settings(
+        auto: Boolean?,
+        noticeSeen: Boolean?,
+        hideUpdateNotice: Boolean?,
+        source: String?,
+    ): HubUpdateStatus = try {
+        read(
+            call(
+                "$Base/settings",
+                "PUT",
+                buildJsonObject {
+                    auto?.let { put("auto", it) }
+                    noticeSeen?.let { put("auto_notice_seen", it) }
+                    hideUpdateNotice?.let { put("hide_update_notice", it) }
+                    source?.let { put("source", it) }
+                },
+            ),
+            HubUpdateStatus.serializer(),
+        )
+    } catch (failure: HubFailure) {
+        if (failure.status in UnsupportedStatuses) throw HubUpdateActionUnsupportedException()
+        throw failure
+    }
+
+    override suspend fun cancel(): HubUpdateStatus = try {
+        read(call("$Base/cancel", "POST", JsonObject(emptyMap())), HubUpdateStatus.serializer())
+    } catch (failure: HubFailure) {
+        if (failure.status in UnsupportedStatuses) throw HubUpdateActionUnsupportedException()
+        throw failure
+    }
 
     override suspend fun history(): List<HubUpdateRecord> {
         val list = read(call("$Base/history", "GET"), JsonObject.serializer())["history"]
@@ -92,5 +127,6 @@ class HttpHubUpdates internal constructor(
     private companion object {
         const val Base = "/api/v1/hub/update"
         val Json = "application/json; charset=utf-8".toMediaType()
+        val UnsupportedStatuses = setOf(404, 405, 501)
     }
 }

@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalResources
+import persona.core.contracts.api.HubUpdateActionUnsupportedException
 import persona.core.contracts.api.HubUpdateConflictException
 import persona.core.contracts.api.HubUpdateRecord
 import persona.core.contracts.api.HubUpdateStatus
@@ -38,6 +39,10 @@ internal data class HubUpdateState(
     val checking: Boolean = false,
     /** A start or settings call is on its way: its buttons wait. */
     val sending: Boolean = false,
+    /** A channel/source switch is on its way. */
+    val savingSource: Boolean = false,
+    /** A cancel request is on its way. */
+    val cancelling: Boolean = false,
     /** The status is being read (the first load, a retry, or the connection coming back). */
     val loading: Boolean = false,
     /** Reading the status failed: the page's whole error when it has no status, a line over the stale one when it has. */
@@ -55,6 +60,7 @@ internal data class HubUpdateState(
 internal class HubUpdateModel(private val api: HubUpdates) {
     private val mutable = MutableStateFlow(HubUpdateState())
     val state = mutable.asStateFlow()
+    private var checkSeq = 0
 
     suspend fun load() {
         mutable.update { it.copy(loading = true) }
@@ -100,17 +106,38 @@ internal class HubUpdateModel(private val api: HubUpdates) {
     }
 
     suspend fun check() {
-        if (state.value.checking) return
+        val current = state.value
+        val currentStatus = current.status
+        if (current.checking || current.savingSource || currentStatus?.working == true) return
+        if (currentStatus != null && !HubUpdateText.canCheck(currentStatus)) return
+        runCheck(preview = false, expectedSource = currentStatus?.effectiveSource)
+    }
+
+    private suspend fun runCheck(preview: Boolean, expectedSource: String?) {
+        val seq = ++checkSeq
         mutable.update { it.copy(checking = true, actionError = null) }
-        try { receive(api.check()) } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { mutable.update { it.copy(actionError = SettingsUiText.Res(R.string.settings_hub_update_check_failed, listOf(failureReasonText(error)))) } }
-        finally { mutable.update { it.copy(checking = false) } }
+        try {
+            val next = if (preview) api.check(preview = true) else api.check()
+            if (checkSeq != seq) return
+            if (expectedSource != null && (state.value.status?.effectiveSource != expectedSource || next.effectiveSource != expectedSource)) return
+            if (state.value.status?.working == true && !next.working) return
+            receive(next)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (checkSeq == seq && (expectedSource == null || state.value.status?.effectiveSource == expectedSource)) {
+                mutable.update { it.copy(actionError = SettingsUiText.Res(R.string.settings_hub_update_check_failed, listOf(failureReasonText(error)))) }
+            }
+        } finally {
+            if (checkSeq == seq) mutable.update { it.copy(checking = false) }
+        }
     }
 
     /** Starts the update; [now] is the confirmation's "Update now" (it does not wait for idle). */
     suspend fun update(now: Boolean, confirmClientCompat: String? = null) {
-        if (state.value.sending || state.value.status?.isHardBlocked == true) return
-        mutable.update { it.copy(sending = true, actionError = null) }
+        if (state.value.sending || state.value.savingSource || state.value.status?.isHardBlocked == true) return
+        checkSeq++
+        mutable.update { it.copy(checking = false, sending = true, actionError = null) }
         try {
             val updated = if (confirmClientCompat.isNullOrBlank()) api.start(now) else api.start(now, confirmClientCompat)
             mutable.update { it.copy(compatConfirm = null) }
@@ -163,13 +190,88 @@ internal class HubUpdateModel(private val api: HubUpdates) {
     /** "Auto-update is on" seen: not shown again. */
     suspend fun noticeSeen() = send(R.string.settings_hub_update_save_failed) { api.settings(noticeSeen = true) }
 
+    /** Switches the hub's update source (`release` | `beta` | `web-dev`) and runs a read-only check when applicable. */
+    suspend fun setSource(nextSource: String) {
+        val current = state.value
+        val currentStatus = current.status ?: return
+        if (current.savingSource || current.sending || currentStatus.working || currentStatus.isHardBlocked) return
+        if (!HubUpdateText.canSwitchSource(currentStatus)) return
+        if (nextSource !in ValidUpdateSources) return
+        if (nextSource == "web-dev" && currentStatus.development?.configured != true) return
+        if (currentStatus.effectiveSource == nextSource) return
+
+        val seq = ++checkSeq
+        mutable.update { it.copy(checking = false, savingSource = true, actionError = null) }
+        val updated = try {
+            val saved = api.settings(source = nextSource)
+            if (checkSeq != seq) return
+            receive(saved)
+            saved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: HubUpdateActionUnsupportedException) {
+            if (checkSeq == seq) {
+                mutable.update { it.copy(actionError = SettingsUiText.Res(R.string.settings_hub_update_source_unsupported)) }
+            }
+            return
+        } catch (error: Exception) {
+            if (checkSeq == seq) {
+                mutable.update { it.copy(actionError = SettingsUiText.Res(R.string.settings_hub_update_save_failed, listOf(failureReasonText(error)))) }
+            }
+            return
+        } finally {
+            if (checkSeq == seq) mutable.update { it.copy(savingSource = false) }
+        }
+        if (HubUpdateText.shouldAutoCheckAfterSourceSwitch(updated)) {
+            runCheck(preview = true, expectedSource = updated.effectiveSource)
+        }
+    }
+
+    /** Requests cancellation of a cancellable update in progress (`POST /api/v1/hub/update/cancel`). */
+    suspend fun cancel() {
+        val current = state.value
+        val currentStatus = current.status ?: return
+        if (current.cancelling || !currentStatus.canCancel || currentStatus.cancelling) return
+        val before = currentStatus
+        mutable.update { it.copy(cancelling = true, actionError = null) }
+        try {
+            val next = api.cancel()
+            if (state.value.status === before) receive(next)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: HubUpdateActionUnsupportedException) {
+            mutable.update { it.copy(actionError = SettingsUiText.Res(R.string.settings_hub_update_cancel_unsupported)) }
+        } catch (error: Exception) {
+            mutable.update { it.copy(actionError = SettingsUiText.Res(R.string.settings_hub_update_cancel_failed, listOf(failureReasonText(error)))) }
+            refreshStatusAfterError()
+        } finally {
+            mutable.update { it.copy(cancelling = false) }
+        }
+    }
+
+    private suspend fun refreshStatusAfterError() {
+        val before = state.value.status
+        try {
+            val refreshed = api.status()
+            if (state.value.status === before) receive(refreshed)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the actionError and current status if the reconciliation read fails.
+        }
+    }
+
     /** [failed] is a string resource taking the reason. */
     private suspend fun send(@StringRes failed: Int, call: suspend () -> HubUpdateStatus) {
-        if (state.value.sending) return
+        if (state.value.sending || state.value.savingSource) return
         mutable.update { it.copy(sending = true, actionError = null) }
         try { receive(call()) } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(actionError = SettingsUiText.Res(failed, listOf(failureReasonText(error)))) } }
         finally { mutable.update { it.copy(sending = false) } }
+    }
+
+    private companion object {
+        val ValidUpdateSources = setOf("release", "beta", "web-dev")
     }
 }
 
@@ -204,12 +306,32 @@ internal data class CopyStep(val text: String, val copy: String)
 internal object HubUpdateText {
     const val DockerCommand = "docker compose pull && docker compose up -d"
 
-    fun finished(previous: String?, next: String): Boolean = previous != next && next in setOf("updated", "rolled_back", "failed")
+    fun finished(previous: String?, next: String): Boolean =
+        previous != next && (next in setOf("updated", "rolled_back", "failed") ||
+            (next == "idle" && previous != null && HubUpdateStatus.isWorkingState(previous)))
+
+    fun canSwitchSource(s: HubUpdateStatus): Boolean = s.development != null && s.channel != "docker"
+
+    fun canCheck(s: HubUpdateStatus): Boolean = s.canUpdate || s.channel == "docker"
+
+    fun shouldAutoCheckAfterSourceSwitch(s: HubUpdateStatus): Boolean {
+        if (!s.canUpdate || s.latest != null || s.state == "checking" || s.working) return false
+        if (s.effectiveSource == "web-dev" && !s.supportsPreview) return false
+        return true
+    }
 
     fun channel(channel: String, resources: Resources): String = when (channel) {
         "release" -> resources.getString(R.string.settings_hub_update_channel_release)
+        "beta" -> resources.getString(R.string.settings_hub_update_channel_beta)
+        "web-dev" -> resources.getString(R.string.settings_hub_update_channel_web_dev)
         "docker" -> "Docker"
         else -> resources.getString(R.string.settings_hub_update_channel_dev)
+    }
+
+    fun progressState(s: HubUpdateStatus, resources: Resources): String = when {
+        s.cancelling && s.state == "backing_up" -> resources.getString(R.string.settings_hub_update_stop_after_backup)
+        s.cancelling -> resources.getString(R.string.settings_hub_update_cancelling)
+        else -> state(s, resources)
     }
 
     fun state(s: HubUpdateStatus, resources: Resources): String = when (s.state) {
@@ -246,11 +368,11 @@ internal object HubUpdateText {
         s.isHardBlocked -> HubUpdateView.HardBlocked(
             s.error?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.settings_hub_update_hard_blocked),
         )
+        s.canUpdate && s.latest?.newer == true -> HubUpdateView.Newer(s.working)
+        s.working -> HubUpdateView.Working
         !s.canUpdate -> HubUpdateView.Cannot(s.whyNot?.takeIf { it.isNotBlank() }
             ?.let { resources.getString(R.string.settings_hub_update_cannot_why, it) }
             ?: resources.getString(R.string.settings_hub_update_cannot))
-        s.latest?.newer == true -> HubUpdateView.Newer(s.working)
-        s.working -> HubUpdateView.Working
         else -> HubUpdateView.Current
     }
 
@@ -321,6 +443,7 @@ internal object HubUpdateText {
         "updated" -> R.string.settings_hub_update_state_updated
         "rolled_back" -> R.string.settings_hub_update_state_rolled_back
         "held" -> R.string.settings_hub_update_record_held
+        "cancelled" -> R.string.settings_hub_update_record_cancelled
         else -> R.string.settings_hub_update_state_failed
     })
 

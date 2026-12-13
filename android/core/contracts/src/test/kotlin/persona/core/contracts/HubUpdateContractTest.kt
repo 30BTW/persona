@@ -134,4 +134,29 @@ class HubUpdateContractTest {
         )
         assertFalse(blankRisk.isHardBlocked)
     }
+
+    @Test fun channelSwitchAndCancelFieldsDecodeAndDefaultSafelyOnLegacyHubs() {
+        val raw = """{
+            "version":"web-dev-abcdef123456-202612131200","build":202612131200,"channel":"release",
+            "source":"beta","can_update":true,"can_cancel":true,"cancelling":true,"supports_preview":true,
+            "state":"building","development":{"configured":true,"branch":"main"}
+        }"""
+        val status = JsonCodec.decodeFromString<HubUpdateStatus>(raw)
+        assertTrue(status.canCancel)
+        assertTrue(status.cancelling)
+        assertTrue(status.supportsPreview)
+        assertEquals("beta", status.effectiveSource)
+        assertEquals("web-dev", status.runningChannel)
+        assertTrue(status.working)
+
+        val legacy = JsonCodec.decodeFromString<HubUpdateStatus>(
+            """{"version":"1.40.0","build":400,"channel":"release","can_update":true,"state":"idle"}""",
+        )
+        assertFalse(legacy.canCancel)
+        assertFalse(legacy.cancelling)
+        assertFalse(legacy.supportsPreview)
+        assertEquals("release", legacy.effectiveSource)
+        assertEquals("release", legacy.runningChannel)
+        assertNull(legacy.development)
+    }
 }

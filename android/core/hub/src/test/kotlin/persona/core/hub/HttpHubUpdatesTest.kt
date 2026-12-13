@@ -1,5 +1,6 @@
 package persona.core.hub
 
+import persona.core.contracts.api.HubUpdateActionUnsupportedException
 import persona.core.contracts.api.HubUpdatesUnsupported
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -150,5 +151,53 @@ class HttpHubUpdatesTest {
         server.enqueue(MockResponse().setBody("<html>"))
         val failure = assertThrows(HubFailure::class.java) { runBlocking { api.status() } }
         assertEquals(HubError.Protocol, failure.kind)
+    }
+
+    @Test fun switchesUpdateSourcePreviewsAndCancelsInProgressUpdate() = withHub { server, api ->
+        server.enqueue(MockResponse().setBody("""{"version":"1.42.0","build":420,"channel":"release","source":"beta","can_update":true,"supports_preview":true,"state":"idle"}"""))
+        val switched = api.settings(source = "beta")
+        assertEquals(
+            """PUT /api/v1/hub/update/settings {"source":"beta"}""",
+            server.takeRequest().let { "${it.method} ${it.path} ${it.body.readUtf8()}" },
+        )
+        assertEquals("beta", switched.effectiveSource)
+        assertTrue(switched.supportsPreview)
+
+        server.enqueue(MockResponse().setBody("""{"version":"1.42.0","build":420,"channel":"release","source":"beta","can_update":true,"supports_preview":true,"state":"available"}"""))
+        api.check(preview = true)
+        assertEquals(
+            """POST /api/v1/hub/update/check {"preview":true}""",
+            server.takeRequest().let { "${it.method} ${it.path} ${it.body.readUtf8()}" },
+        )
+
+        server.enqueue(MockResponse().setBody("""{"version":"1.42.0","build":420,"channel":"release","source":"web-dev","can_update":true,"can_cancel":true,"cancelling":true,"state":"building"}"""))
+        val cancelled = api.cancel()
+        assertEquals(
+            "POST /api/v1/hub/update/cancel {}",
+            server.takeRequest().let { "${it.method} ${it.path} ${it.body.readUtf8()}" },
+        )
+        assertTrue(cancelled.canCancel)
+        assertTrue(cancelled.cancelling)
+    }
+
+    @Test fun olderHubUnsupportedStatusesMapToActionUnsupportedAnd409PassesThrough() = withHub { server, api ->
+        for (code in listOf(404, 405, 501)) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody("unsupported"))
+            assertThrows("settings HTTP $code", HubUpdateActionUnsupportedException::class.java) {
+                runBlocking { api.settings(source = "beta") }
+            }
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setResponseCode(code).setBody("unsupported"))
+            assertThrows("cancel HTTP $code", HubUpdateActionUnsupportedException::class.java) {
+                runBlocking { api.cancel() }
+            }
+            server.takeRequest()
+        }
+
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"Cannot cancel right now"}"""))
+        val conflict = assertThrows(HubFailure::class.java) { runBlocking { api.cancel() } }
+        assertEquals(409, conflict.status)
+        assertEquals("Cannot cancel right now", conflict.message)
     }
 }
