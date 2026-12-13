@@ -462,4 +462,63 @@ class TasksContractTest {
         }
         assertEquals("4", clearedEditable["model_revision"]?.jsonPrimitive?.content)
     }
+
+    @Test fun scheduledTaskSkipAndContinuityDecodeAndSerializeSparsely() {
+        val decoded = JsonCodec.decodeFromString<ScheduledTask>(
+            """{
+                "id":"r1","title":"Morning check","prompt":"Review overnight alerts","repeat":"daily","time":"09:00","enabled":true,
+                "next_run":"2099-01-01T09:00:00.123456789Z",
+                "can_skip_next":true,
+                "skip_next_at":"2099-01-01T09:00:00.123456789Z",
+                "skip_next_token":"tok+1",
+                "fresh_each_run":true,
+                "state_note":{"text":"last_id=42","revision":3,"updated_at":"2099-01-01T00:00:00Z"}
+            }"""
+        )
+        assertTrue(decoded.canSkipNext)
+        assertEquals("2099-01-01T09:00:00.123456789Z", decoded.skipNextAt)
+        assertEquals("tok+1", decoded.skipNextToken)
+        assertEquals(true, decoded.freshEachRun)
+        assertTrue(decoded.startsFreshEachRun)
+        assertEquals("last_id=42", decoded.stateNote?.text)
+        assertEquals(3L, decoded.stateNote?.revision)
+        assertEquals("2099-01-01T00:00:00Z", decoded.stateNote?.updatedAt)
+
+        // Read-only skip projections and state_note never enter editable(); state_text/state_revision only when edited.
+        val untouched = decoded.editable()
+        assertEquals(true, untouched["fresh_each_run"]?.jsonPrimitive?.boolean)
+        for (readOnly in listOf("can_skip_next", "skip_next_at", "skip_next_token", "state_note", "state_text", "state_revision")) {
+            assertFalse("$readOnly must not be written when unedited", untouched.containsKey(readOnly))
+        }
+
+        // Clearing state_note explicitly sends state_text="" with state_revision, and fresh_each_run=false writes false.
+        val cleared = decoded.copy(freshEachRun = false, stateText = "", stateRevision = 3L).editable()
+        assertEquals(false, cleared["fresh_each_run"]?.jsonPrimitive?.boolean)
+        assertEquals("", cleared["state_text"]?.jsonPrimitive?.content)
+        assertEquals("3", cleared["state_revision"]?.jsonPrimitive?.content)
+        assertFalse(cleared.containsKey("state_note"))
+
+        // Older hubs without skip or continuity fields decode safely and omit optional keys.
+        val older = JsonCodec.decodeFromString<ScheduledTask>(
+            """{"id":"old","title":"Legacy","prompt":"Check","repeat":"daily","time":"09:00","enabled":true}"""
+        )
+        assertFalse(older.canSkipNext)
+        assertNull(older.skipNextAt)
+        assertNull(older.skipNextToken)
+        assertNull(older.freshEachRun)
+        assertFalse(older.startsFreshEachRun)
+        assertNull(older.stateNote)
+        val olderEditable = older.editable()
+        for (key in listOf("fresh_each_run", "state_text", "state_revision", "state_note", "can_skip_next", "skip_next_at", "skip_next_token")) {
+            assertFalse("$key must be omitted for older hubs", olderEditable.containsKey(key))
+        }
+
+        // One-off tasks never emit continuity fields.
+        val oneOff = decoded.copy(repeats = ScheduledTask.ONCE, freshEachRun = true, stateText = "ignored", stateRevision = 3L)
+        assertFalse(oneOff.startsFreshEachRun)
+        val oneOffEditable = oneOff.editable()
+        assertFalse(oneOffEditable.containsKey("fresh_each_run"))
+        assertFalse(oneOffEditable.containsKey("state_text"))
+        assertFalse(oneOffEditable.containsKey("state_revision"))
+    }
 }

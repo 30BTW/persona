@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -29,6 +30,7 @@ import persona.core.contracts.parseTime
 import persona.core.contracts.api.Run
 import persona.core.contracts.api.ScheduledTask
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.feature.assistant.R
 import kotlinx.coroutines.flow.filter
@@ -81,6 +83,8 @@ internal fun TaskRow(
     val palette = PersonaTheme.palette
     val failed = lastRun?.failed == true
     val title = task.displayTitle(say)
+    val skippedPending = task.enabled && parseTime(task.skipNextAt) != null
+    val hasSkipAction = skipNextTarget(task) != null
     val lines = listOfNotNull(
         listOfNotNull(say.rule(task, now, zone),
             stringResource(R.string.assistant_proactive_push_asked_mark).takeIf { task.pushesOnlyAsked },
@@ -92,24 +96,55 @@ internal fun TaskRow(
     )
     JGroupItem(position) {
         JRow(
-            // Lines may wrap (a long reason), so leave room for them.
-            title, subtitle = lines.joinToString("\n"), subtitleLines = lines.size + 2,
-            leading = {
-                Box(Modifier.stableAlpha(if (task.enabled) 1f else 0.55f)) {
-                    JAvatar(task.title, icon = taskIcon(task.title, task.repeat),
-                        badge = when { failed -> PhIcons.Warning; task.byAssistant -> PhIcons.Sparkle; else -> null },
-                        badgeColor = if (failed) palette.danger.dot else null)
-                }
-            },
             trailing = {
                 if (busy) JSpinner(Modifier.size(Tokens.Space.Standard.xl))
-                else {
+                else Row(verticalAlignment = Alignment.CenterVertically) {
                     val description = stringResource(R.string.assistant_proactive_auto_run, title)
                     JSwitch(task.enabled, onToggle, Modifier.semantics { contentDescription = description })
+                    if (hasSkipAction) {
+                        JIconButton(
+                            icon = PersonaIcons.more,
+                            contentDescription = stringResource(R.string.assistant_proactive_actions_for, title),
+                            onClick = onMore,
+                            modifier = Modifier.testTag("task-actions-${task.id}"),
+                        )
+                    }
                 }
             },
-            onClick = onOpen, onLongClick = onMore,
-        )
+            onClick = onOpen,
+            onLongClick = onMore,
+            chevron = false,
+        ) {
+            Box(Modifier.stableAlpha(if (task.enabled) 1f else 0.55f)) {
+                JAvatar(task.title, icon = taskIcon(task.title, task.repeat),
+                    badge = when { failed -> PhIcons.Warning; task.byAssistant -> PhIcons.Sparkle; else -> null },
+                    badgeColor = if (failed) palette.danger.dot else null)
+            }
+            Spacer(Modifier.width(Tokens.Space.m))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                Text(
+                    text = title,
+                    style = PersonaTheme.type.body,
+                    color = palette.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (skippedPending) {
+                    JTag(
+                        text = stringResource(R.string.assistant_proactive_skipped_tag),
+                        modifier = Modifier.testTag("task-skip-tag-${task.id}"),
+                        status = Status.Waiting,
+                    )
+                }
+                Text(
+                    text = lines.joinToString("\n"),
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink2,
+                    maxLines = lines.size + 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

@@ -424,6 +424,8 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun freshTask(id: String) = source.freshTask(id).local()
         override suspend fun previewCron(expression: String) = source.previewCron(expression)
         override suspend fun revokeTaskStartGrant(id: String, kind: String?) = source.revokeTaskStartGrant(id, kind).local()
+        override suspend fun skipNextTask(id: String, at: String) = source.skipNextTask(id, at).local()
+        override suspend fun clearSkipNextTask(id: String, at: String, token: String) = source.clearSkipNextTask(id, at, token).local()
         override suspend fun runs() = source.runs().map { it.copy(machineId = it.machineId?.let(names::machineId)) }
         override suspend fun notes() = source.notes().let { it.copy(machineId = names.machineId(it.machineId)) }
         override suspend fun setNotes(text: String) = source.setNotes(text)

@@ -216,7 +216,8 @@ class ProactiveShotsTest {
         rule.onNodeWithText(inboxWords.first()).assertDoesNotExist()
         page = "routine:morning"
         rule.waitForIdle()
-        rule.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText(words.morning)))[0]
+        // Use the outer LazyColumn directly: scrolling down can detach the top name/prompt items matching words.morning.
+        rule.onAllNodes(hasScrollAction())[0]
             .performScrollToNode(hasText(inboxWords.first()))
         rule.onNodeWithText(inboxWords.first()).assertExists()
         if (language == "en") {

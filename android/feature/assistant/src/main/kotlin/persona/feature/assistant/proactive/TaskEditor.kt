@@ -31,7 +31,7 @@ private val DraftSaver = Saver<TaskDraft?, Any>(
         draft?.let {
             arrayListOf<Any>(it.title, it.prompt, it.repeat.name, it.at?.toEpochMilli() ?: -1L, it.time, it.weekdays.joinToString(","),
                 it.everyMinutes, it.enabled, it.continues, it.permissionMode, it.push, it.inbox, it.cron,
-                it.executionMachineId, it.launcher, it.model, it.effort, it.cwd)
+                it.executionMachineId, it.launcher, it.model, it.effort, it.cwd, it.freshEachRun, it.stateNote)
         }
     },
     restore = { saved ->
@@ -45,6 +45,8 @@ private val DraftSaver = Saver<TaskDraft?, Any>(
                 values.getOrNull(13) as? String ?: "", values.getOrNull(14) as? String ?: "",
                 values.getOrNull(15) as? String ?: "", values.getOrNull(16) as? String ?: "",
                 values.getOrNull(17) as? String ?: "",
+                values.getOrNull(18) as? Boolean ?: false,
+                values.getOrNull(19) as? String ?: "",
             )
         }
     },
@@ -88,6 +90,8 @@ internal fun TaskEditorPage(
     // The task as it was when the person started changing it: only their changes are written, so what Persona
     // changed meanwhile (it can edit tasks from a conversation) stays.
     var editedFrom by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf<TaskDraft?>(null) }
+    var editedStateRevision by rememberSaveable { mutableStateOf<Long?>(null) }
+    var continuityExpanded by rememberSaveable { mutableStateOf(false) }
     var pushTouched by rememberSaveable { mutableStateOf(false) }
     val draft = edited ?: baseline
     val dirty = edited?.let { !it.sameAs(editedFrom ?: baseline) } ?: false
@@ -102,17 +106,21 @@ internal fun TaskEditorPage(
     }
     val scope = rememberCoroutineScope()
     val running = id != null && state.running(id)
-    val busy = saving || running
+    val skipping = id != null && state.skipping(id)
+    val busy = saving || running || skipping
     val hasExecution = ScheduledTask.EXECUTION_FEATURE in features || task?.hasTaskExecution == true || draft.hasExecutionOverrides
     val incompatibleOrigin = taskExecutionNeedsOwnChat(draft, editedFrom ?: baseline)
     // A one-off has to be in the future (the hub refuses one that is already due); one left from before stays savable.
     val inTime = draft.repeat != TaskRepeat.Once || draft.at?.isAfter(now) == true || (task != null && draft.at == baseline.at)
     val canSave = draft.valid && inTime && (draft.repeat != TaskRepeat.Cron || cronHubError == null) && !incompatibleOrigin
     fun edit(next: TaskDraft) {
-        if (edited == null) editedFrom = baseline
+        if (edited == null) {
+            editedFrom = baseline
+            editedStateRevision = task?.stateNote?.revision ?: 0L
+        }
         edited = next
     }
-    fun forget() { edited = null; editedFrom = null; pushTouched = false }
+    fun forget() { edited = null; editedFrom = null; editedStateRevision = null; pushTouched = false }
     fun close() { closing = true; onClose() }
     fun back() { if (!saving) { if (dirty) askDiscard = true else close() } }
     BackHandler(enabled = dirty || saving) { back() }
@@ -122,7 +130,12 @@ internal fun TaskEditorPage(
         saving = true
         scope.launch {
             try {
-                val change = if (id == null) TaskChange.Add(draft) else TaskChange.Edit(id, editedFrom ?: baseline, draft)
+                val change = if (id == null) TaskChange.Add(draft) else TaskChange.Edit(
+                    id = id,
+                    from = editedFrom ?: baseline,
+                    to = draft,
+                    stateRevision = editedStateRevision ?: (task?.stateNote?.revision ?: 0L),
+                )
                 if (store.save(change).isSuccess) { forget(); close() }
             } finally {
                 saving = false
@@ -149,7 +162,15 @@ internal fun TaskEditorPage(
         saving = true
         scope.launch {
             try {
-                if (store.save(TaskChange.Edit(target.id, editedFrom ?: baseline, draft)).isSuccess) { forget(); onRunNow(target.id) }
+                if (store.save(
+                        TaskChange.Edit(
+                            id = target.id,
+                            from = editedFrom ?: baseline,
+                            to = draft,
+                            stateRevision = editedStateRevision ?: (target.stateNote?.revision ?: 0L),
+                        ),
+                    ).isSuccess
+                ) { forget(); onRunNow(target.id) }
             } finally {
                 saving = false
             }
@@ -178,6 +199,11 @@ internal fun TaskEditorPage(
                     if (!canSave) Text(
                         when {
                             incompatibleOrigin -> stringResource(R.string.assistant_proactive_execution_own_chat)
+                            !draft.stateNoteValid -> stringResource(
+                                R.string.assistant_proactive_state_note_too_long,
+                                draft.stateNoteBytes,
+                                ScheduledTask.STATE_NOTE_MAX_BYTES,
+                            )
                             !inTime -> stringResource(R.string.assistant_proactive_pick_time)
                             !draft.timed && draft.repeat == TaskRepeat.Daily -> stringResource(R.string.assistant_proactive_time_format)
                             !draft.timed && draft.repeat == TaskRepeat.Cron -> stringResource(cronValidationMessage(validateCronExpression(draft.cron)))
@@ -256,8 +282,10 @@ internal fun TaskEditorPage(
                     )
                 }
             }
+            val skipped = parseTime(task?.skipNextAt)?.takeIf { !dirty && draft.enabled && task?.enabled == true }
             val next = parseTime(task?.nextRun)?.takeIf { !dirty && draft.enabled && task?.enabled == true }
-            SectionNote(next?.let { stringResource(R.string.assistant_proactive_next_run, say.moment(it, now, zone), say.until(it, now, zone)) }
+            SectionNote(skipped?.let { stringResource(R.string.assistant_proactive_skip_next_pending, say.moment(it, now, zone)) }
+                ?: next?.let { stringResource(R.string.assistant_proactive_next_run, say.moment(it, now, zone), say.until(it, now, zone)) }
                 ?: when (draft.repeat) {
                     TaskRepeat.Once -> stringResource(R.string.assistant_proactive_once_note)
                     TaskRepeat.Daily -> stringResource(R.string.assistant_proactive_rule_note, say.sentence(draft.time, draft.weekdays))
@@ -308,17 +336,33 @@ internal fun TaskEditorPage(
         if (ScheduledTask.INBOX_FEATURE in features || task?.inbox?.isNotEmpty() == true) {
             inboxSection(draft, busy, onInbox = { edit(draft.copy(inbox = it)) })
         }
-        conversationSection(draft, task, busy, state, store, onOpenConversation, onContinues = { edit(draft.copy(continues = it)) })
+        conversationSection(
+            draft = draft,
+            task = task,
+            busy = busy,
+            state = state,
+            store = store,
+            continuityExpanded = continuityExpanded,
+            onToggleContinuity = { continuityExpanded = !continuityExpanded },
+            onFreshEachRunChange = { edit(draft.copy(freshEachRun = it)) },
+            onStateNoteChange = { edit(draft.copy(stateNote = it)) },
+            onOpenConversation = onOpenConversation,
+            onContinues = { edit(draft.copy(continues = it)) },
+        )
         if (task == null && !isNew) return@JListPage
         val runs = task?.let { state.runsOf(it.id) }.orEmpty()
         val last = task?.let(state::lastRunOf)
         // The task's own conversation has its own row above.
-        val lastKey = last?.conversation?.takeIf { it != task?.ownConversation }
+        val ownConversation = task?.ownConversation
+        val lastKey = last?.conversation?.takeIf { it != ownConversation }
         val lastLine = last?.line(say, now, zone)
-        val runRows = 1 + if (lastLine != null) 1 else 0
+        val skipTarget = task?.takeIf { !dirty }?.let(::skipNextTarget)
+        val runRows = 1 + (if (skipTarget != null) 1 else 0) + (if (lastLine != null) 1 else 0)
+        var runRowIndex = 0
         item("run-header") { JSectionHeader(stringResource(R.string.assistant_proactive_run)) }
+        val runNowIndex = runRowIndex++
         item("run-now") {
-            JGroupItem(GroupPosition.of(0, runRows)) {
+            JGroupItem(GroupPosition.of(runNowIndex, runRows)) {
                 JRow(stringResource(R.string.assistant_proactive_run_now), subtitle = stringResource(when {
                     isNew -> R.string.assistant_proactive_run_now_new
                     dirty -> R.string.assistant_proactive_run_now_dirty
@@ -328,11 +372,33 @@ internal fun TaskEditorPage(
                     trailing = if (running) ({ JSpinner(Modifier.size(Tokens.Space.Standard.xl)) }) else null)
             }
         }
-        if (lastLine != null) item("last") {
-            JGroupItem(GroupPosition.of(1, runRows)) {
-                JRow(if (lastKey != null) stringResource(R.string.assistant_proactive_last_result) else stringResource(R.string.assistant_proactive_last_run_title), subtitle = lastLine, subtitleLines = 3,
-                    leadingIcon = if (last.failed) PhIcons.WarningCircle else PhIcons.ChatTeardropText,
-                    onClick = lastKey?.let { key -> { onOpenConversation(key) } })
+        if (skipTarget != null) {
+            val skipTaskId = checkNotNull(task).id
+            val skipIndex = runRowIndex++
+            item("skip-next") {
+                val cancel = skipTarget is SkipNextTarget.Cancel
+                JGroupItem(GroupPosition.of(skipIndex, runRows)) {
+                    JRow(
+                        title = stringResource(if (cancel) R.string.assistant_proactive_cancel_skip else R.string.assistant_proactive_skip_next),
+                        modifier = Modifier.testTag("task-editor-skip-next"),
+                        subtitle = say.moment(skipTarget.time, now, zone),
+                        leadingIcon = if (cancel) PersonaIcons.undo else PersonaIcons.notChecked,
+                        onClick = { store.launch { changeSkip(skipTaskId, skipTarget) } },
+                        enabled = !busy,
+                        chevron = false,
+                        trailing = if (skipping) ({ JSpinner(Modifier.size(Tokens.Space.Standard.xl)) }) else null,
+                    )
+                }
+            }
+        }
+        if (lastLine != null) {
+            val lastIndex = runRowIndex
+            item("last") {
+                JGroupItem(GroupPosition.of(lastIndex, runRows)) {
+                    JRow(if (lastKey != null) stringResource(R.string.assistant_proactive_last_result) else stringResource(R.string.assistant_proactive_last_run_title), subtitle = lastLine, subtitleLines = 3,
+                        leadingIcon = if (last.failed) PhIcons.WarningCircle else PhIcons.ChatTeardropText,
+                        onClick = lastKey?.let { key -> { onOpenConversation(key) } })
+                }
             }
         }
         if (task == null) return@JListPage
@@ -421,7 +487,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.runsWithSection(
         }
         SectionNote(when {
             draft.permissionMode == BypassMode -> stringResource(R.string.assistant_proactive_bypass_note)
-            draft.continues -> stringResource(R.string.assistant_proactive_runs_with_note) + stringResource(R.string.assistant_proactive_runs_with_note_continues)
+            draft.continues && !draft.startsFreshEachRun -> stringResource(R.string.assistant_proactive_runs_with_note) + stringResource(R.string.assistant_proactive_runs_with_note_continues)
             else -> stringResource(R.string.assistant_proactive_runs_with_note)
         })
     }
@@ -486,20 +552,44 @@ private fun androidx.compose.foundation.lazy.LazyListScope.inboxSection(draft: T
  * the first run starts and the next ones continue; "New chat next time" lets the next run start over.
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.conversationSection(
-    draft: TaskDraft, task: ScheduledTask?, busy: Boolean, state: ProactiveState, store: ProactiveStore,
-    onOpenConversation: (SessionKey) -> Unit, onContinues: (Boolean) -> Unit,
+    draft: TaskDraft,
+    task: ScheduledTask?,
+    busy: Boolean,
+    state: ProactiveState,
+    store: ProactiveStore,
+    continuityExpanded: Boolean,
+    onToggleContinuity: () -> Unit,
+    onFreshEachRunChange: (Boolean) -> Unit,
+    onStateNoteChange: (String) -> Unit,
+    onOpenConversation: (SessionKey) -> Unit,
+    onContinues: (Boolean) -> Unit,
 ) {
     val origin = task?.origin
     val own = task?.ownConversation
+    val freshEachRun = draft.startsFreshEachRun
     val rows = buildList {
-        if (origin != null && !draft.pushesOnlyAsked) add("continue")
-        if (!draft.continues) { add("own"); if (own != null) add("fresh") }
+        if (freshEachRun) {
+            if (own != null) add("view-last") else add("fresh-only")
+        } else {
+            if (origin != null && !draft.pushesOnlyAsked) add("continue")
+            if (!draft.continues) { add("own"); if (own != null) add("fresh") }
+        }
     }
     item("conversation-header") { JSectionHeader(stringResource(R.string.assistant_proactive_conversation)) }
     rows.forEachIndexed { index, row ->
         item("conversation-$row") {
             JGroupItem(GroupPosition.of(index, rows.size)) {
                 when (row) {
+                    "view-last" -> JRow(
+                        title = stringResource(R.string.assistant_proactive_view_last_chat),
+                        leadingIcon = PersonaIcons.conversation,
+                        onClick = own?.let { key -> { onOpenConversation(key) } },
+                    )
+                    "fresh-only" -> JRow(
+                        title = stringResource(R.string.assistant_proactive_fresh_each_run),
+                        leadingIcon = PersonaIcons.newConversation,
+                        chevron = false,
+                    )
                     "continue" -> JSwitchRow(stringResource(R.string.assistant_proactive_continues), draft.continues, onContinues,
                         leadingIcon = PhIcons.ArrowBendUpLeft, enabled = !busy)
                     "own" -> JRow(stringResource(R.string.assistant_proactive_same_conversation), leadingIcon = PhIcons.ChatCircle,
@@ -515,11 +605,97 @@ private fun androidx.compose.foundation.lazy.LazyListScope.conversationSection(
         }
     }
     item("conversation-note") {
-        SectionNote(stringResource(when {
-            draft.continues -> R.string.assistant_proactive_conversation_continues_note
-            own != null -> R.string.assistant_proactive_conversation_own_note
-            else -> R.string.assistant_proactive_conversation_first_note
-        }))
+        Column(Modifier.fillMaxWidth()) {
+            SectionNote(stringResource(when {
+                freshEachRun -> R.string.assistant_proactive_conversation_fresh_each_run_note
+                draft.continues -> R.string.assistant_proactive_conversation_continues_note
+                own != null -> R.string.assistant_proactive_conversation_own_note
+                else -> R.string.assistant_proactive_conversation_first_note
+            }))
+            if (draft.repeat != TaskRepeat.Once) {
+                val summary = stringResource(
+                    when {
+                        draft.freshEachRun && draft.stateNote.isNotEmpty() -> R.string.assistant_proactive_continuity_summary_both
+                        draft.freshEachRun -> R.string.assistant_proactive_continuity_summary_fresh
+                        draft.stateNote.isNotEmpty() -> R.string.assistant_proactive_continuity_summary_note
+                        else -> R.string.assistant_proactive_continuity_summary
+                    },
+                )
+                Spacer(Modifier.height(Tokens.Space.m))
+                JGroupItem(if (continuityExpanded) GroupPosition.of(0, 2) else GroupPosition.Single) {
+                    JRow(
+                        title = stringResource(R.string.assistant_proactive_continuity),
+                        modifier = Modifier.testTag("task-continuity-toggle"),
+                        subtitle = summary,
+                        subtitleLines = 2,
+                        leadingIcon = PersonaIcons.inProgress,
+                        chevron = false,
+                        onClick = onToggleContinuity,
+                        trailing = {
+                            JIcon(
+                                icon = if (continuityExpanded) PersonaIcons.collapse else PersonaIcons.expand,
+                                contentDescription = null,
+                                size = Tokens.Space.l,
+                                tint = PersonaTheme.palette.ink3,
+                                decorative = true,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+    if (draft.repeat != TaskRepeat.Once && continuityExpanded) {
+        item("continuity-fresh") {
+            JGroupItem(GroupPosition.of(1, 2)) {
+                JSwitchRow(
+                    title = stringResource(R.string.assistant_proactive_fresh_each_run),
+                    checked = draft.freshEachRun,
+                    onCheckedChange = onFreshEachRunChange,
+                    modifier = Modifier.testTag("task-continuity-fresh"),
+                    subtitle = stringResource(R.string.assistant_proactive_fresh_each_run_subtitle),
+                    leadingIcon = PersonaIcons.newConversation,
+                    enabled = !busy,
+                    subtitleLines = Int.MAX_VALUE,
+                )
+            }
+        }
+        item("continuity-state-note") {
+            Column(Modifier.fillMaxWidth().padding(top = Tokens.Space.m)) {
+                JTextField(
+                    value = draft.stateNote,
+                    onValueChange = onStateNoteChange,
+                    modifier = Modifier.fillMaxWidth().testTag("task-continuity-state-note"),
+                    label = stringResource(R.string.assistant_proactive_state_note),
+                    placeholder = stringResource(R.string.assistant_proactive_state_note_placeholder),
+                    supportingText = if (!draft.stateNoteValid) {
+                        stringResource(
+                            R.string.assistant_proactive_state_note_too_long,
+                            draft.stateNoteBytes,
+                            ScheduledTask.STATE_NOTE_MAX_BYTES,
+                        )
+                    } else {
+                        stringResource(R.string.assistant_proactive_state_note_hint)
+                    },
+                    minLines = 3,
+                    maxLines = 8,
+                    enabled = !busy,
+                    isError = !draft.stateNoteValid,
+                )
+                if (draft.stateNote.isNotEmpty()) {
+                    Spacer(Modifier.height(Tokens.Space.xs))
+                    JButton(
+                        text = stringResource(R.string.assistant_proactive_state_note_clear),
+                        onClick = { onStateNoteChange("") },
+                        modifier = Modifier.testTag("task-continuity-clear-note"),
+                        kind = JButtonKind.Quiet,
+                        size = JButtonSize.Small,
+                        icon = PersonaIcons.clear,
+                        enabled = !busy,
+                    )
+                }
+            }
+        }
     }
 }
 

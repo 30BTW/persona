@@ -16,6 +16,8 @@ import persona.core.contracts.api.GovernanceUnsupportedException
 import persona.core.contracts.api.MemoryEdit
 import persona.core.contracts.api.NewMainResult
 import persona.core.contracts.api.RepositoryInput
+import persona.core.contracts.api.ScheduleSkipConflictException
+import persona.core.contracts.api.ScheduleSkipUnsupportedException
 import persona.core.contracts.api.ScheduledTask
 import persona.core.contracts.generated.MemoryDreamUndo
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -905,6 +907,118 @@ class AssistantManagementTest {
             assertEquals("/api/v1/assistant/repositories/repo_2/restore", restoreReq.requestUrl?.encodedPath)
             assertEquals("""{"receipt":"rcpt_abc"}""", restoreReq.body.readUtf8())
             assertEquals("repo_2", restored.id)
+        }
+    }
+
+    @Test fun scheduledTaskSkipNextPostsDeletesAndDegradesGracefully(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("work")
+            val due = "2099-01-01T13:23:00.123456789+08:00"
+            val token = "tok+1/abc"
+
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"t1","repeat":"daily","time":"09:00","enabled":true,"skip_next_at":"$due","skip_next_token":"$token"}}""",
+            ))
+            val skipped = api.skipNextTask("t1", due)
+            val post = server.takeRequest()
+            assertEquals("POST", post.method)
+            assertEquals("/api/v1/assistant/tasks/t1/skip-next", post.requestUrl?.encodedPath)
+            assertEquals("work", post.requestUrl?.queryParameter("manager"))
+            assertEquals(due, JsonCodec.parseToJsonElement(post.body.readUtf8()).jsonObject.getValue("at").jsonPrimitive.content)
+            assertEquals(due, skipped.skipNextAt)
+            assertEquals(token, skipped.skipNextToken)
+
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"t1","repeat":"daily","time":"09:00","enabled":true,"can_skip_next":true,"next_run":"$due"}}""",
+            ))
+            val restored = api.clearSkipNextTask("t1", due, token)
+            val delete = server.takeRequest()
+            assertEquals("DELETE", delete.method)
+            assertEquals("/api/v1/assistant/tasks/t1/skip-next", delete.requestUrl?.encodedPath)
+            assertEquals(due, delete.requestUrl?.queryParameter("at"))
+            assertEquals(token, delete.requestUrl?.queryParameter("token"))
+            assertEquals("work", delete.requestUrl?.queryParameter("manager"))
+            assertNull(restored.skipNextAt)
+            assertTrue(restored.canSkipNext)
+
+            // Older hubs returning 404, 405, or 501 degrade to ScheduleSkipUnsupportedException.
+            for (status in listOf(404, 405, 501)) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"unsupported"}"""))
+                assertTrue(
+                    "POST $status should map to ScheduleSkipUnsupportedException",
+                    runCatching { api.skipNextTask("t1", due) }.exceptionOrNull() is ScheduleSkipUnsupportedException,
+                )
+                server.takeRequest()
+
+                server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"unsupported"}"""))
+                assertTrue(
+                    "DELETE $status should map to ScheduleSkipUnsupportedException",
+                    runCatching { api.clearSkipNextTask("t1", due, token) }.exceptionOrNull() is ScheduleSkipUnsupportedException,
+                )
+                server.takeRequest()
+            }
+
+            // 409 schedule_skip_changed maps to ScheduleSkipConflictException.
+            server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"schedule_skip_changed","error":"Schedule changed"}"""))
+            assertTrue(runCatching { api.skipNextTask("t1", due) }.exceptionOrNull() is ScheduleSkipConflictException)
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"schedule_skip_changed","error":"Schedule changed"}"""))
+            assertTrue(runCatching { api.clearSkipNextTask("t1", due, token) }.exceptionOrNull() is ScheduleSkipConflictException)
+            server.takeRequest()
+
+            // Server 503 remains a HubFailure.
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"storage unavailable"}"""))
+            val failure = runCatching { api.skipNextTask("t1", due) }.exceptionOrNull() as HubFailure
+            assertEquals(503, failure.status)
+            server.takeRequest()
+        }
+    }
+
+    @Test fun scheduledTaskContinuitySaveSendsSparsePayloadAndClearsStateText(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient())
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"t1","repeat":"daily","time":"09:00","enabled":true,"fresh_each_run":true,"state_note":{"text":"cursor=1","revision":1,"updated_at":"2099-01-01T00:00:00Z"}}}""",
+            ))
+            val created = api.saveTask(
+                ScheduledTask(
+                    title = "Patrol",
+                    prompt = "Check queue",
+                    repeats = ScheduledTask.DAILY,
+                    time = "09:00",
+                    enabled = true,
+                    freshEachRun = true,
+                    stateText = "cursor=1",
+                ),
+            )
+            val createBody = JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            assertEquals(true, createBody["fresh_each_run"]?.jsonPrimitive?.boolean)
+            assertEquals("cursor=1", createBody["state_text"]?.jsonPrimitive?.content)
+            assertFalse(createBody.containsKey("state_revision"))
+            assertFalse(createBody.containsKey("state_note"))
+            assertEquals("cursor=1", created.stateNote?.text)
+            assertEquals(1L, created.stateNote?.revision)
+
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"t1","repeat":"daily","time":"09:00","enabled":true,"fresh_each_run":false,"state_note":{"text":"","revision":2,"updated_at":"2099-01-01T01:00:00Z"}}}""",
+            ))
+            api.saveTask(created.copy(freshEachRun = false, stateText = "", stateRevision = 1L))
+            val clearBody = JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            assertEquals(false, clearBody["fresh_each_run"]?.jsonPrimitive?.boolean)
+            assertEquals("", clearBody["state_text"]?.jsonPrimitive?.content)
+            assertEquals("1", clearBody["state_revision"]?.jsonPrimitive?.content)
+            assertFalse(clearBody.containsKey("state_note"))
+
+            server.enqueue(MockResponse().setBody(
+                """{"task":{"id":"t1","repeat":"daily","time":"09:00","enabled":true}}""",
+            ))
+            api.saveTask(created.copy(freshEachRun = null, stateText = null, stateRevision = null))
+            val sparseBody = JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            assertFalse(sparseBody.containsKey("fresh_each_run"))
+            assertFalse(sparseBody.containsKey("state_text"))
+            assertFalse(sparseBody.containsKey("state_revision"))
+            assertFalse(sparseBody.containsKey("state_note"))
         }
     }
 }

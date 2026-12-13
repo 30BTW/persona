@@ -20,6 +20,7 @@ import persona.core.contracts.parseTime
 import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.ScheduledTask
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.feature.assistant.LocalAssistantHost
 import persona.feature.assistant.R
@@ -210,10 +211,20 @@ internal fun ProactiveScreen(
         } + JAction(stringResource(R.string.assistant_proactive_template_blank), PhIcons.NotePencil) { push(ProactivePage.AddRoutine(-1)) },
     )
     taskMenu?.let { task ->
+        val skipTarget = skipNextTarget(task)
         JActionSheet(
             title = task.displayTitle(say), note = say.rule(task, now, zone), onDismiss = { taskMenu = null },
             actions = listOfNotNull(
                 JAction(stringResource(R.string.assistant_proactive_run_now), PhIcons.Play, enabled = !state.busy(task.id)) { runTask(task.id) },
+                skipTarget?.let { target ->
+                    val cancel = target is SkipNextTarget.Cancel
+                    JAction(
+                        label = stringResource(if (cancel) R.string.assistant_proactive_cancel_skip else R.string.assistant_proactive_skip_next),
+                        icon = if (cancel) PersonaIcons.undo else PersonaIcons.notChecked,
+                        subtitle = say.moment(target.time, now, zone),
+                        enabled = !state.busy(task.id),
+                    ) { store.launch { changeSkip(task.id, target) } }
+                },
                 JAction(stringResource(R.string.assistant_proactive_edit), PhIcons.PencilSimple) { push(ProactivePage.EditRoutine(task.id)) },
                 (task.origin ?: task.ownConversation)?.let { key -> JAction(stringResource(R.string.assistant_proactive_open_chat), PhIcons.ChatCircle) { onOpenConversation(key) } },
                 JAction(stringResource(R.string.assistant_proactive_delete), PhIcons.Trash, destructive = true, enabled = !state.busy(task.id)) { deleting = task },

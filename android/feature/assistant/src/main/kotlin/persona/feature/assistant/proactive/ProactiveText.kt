@@ -297,9 +297,13 @@ internal fun LastRun.line(say: ProactiveText, now: Instant, zone: ZoneId): Strin
 internal val LastRun.failed: Boolean get() = outcome == RunOutcome.Failed
 internal val ScheduledTask.byAssistant: Boolean get() = createdBy == "assistant"
 
-/** "Next: tomorrow 09:00, in 15 hr" / "Off"; null when the hub has not worked out the next run. */
+/** "Next: tomorrow 09:00, in 15 hr" / "Will skip tomorrow 09:00 · resumes on the run after" / "Off"; null when no time is known. */
 internal fun ScheduledTask.nextLine(say: ProactiveText, now: Instant, zone: ZoneId): String? {
     if (!enabled) return say.string(R.string.assistant_proactive_off_line)
+    val skipped = parseTime(skipNextAt)
+    if (skipped != null) {
+        return say.string(R.string.assistant_proactive_skip_next_pending, say.moment(skipped, now, zone))
+    }
     val next = parseTime(nextRun) ?: return null
     return say.string(R.string.assistant_proactive_next_line, say.moment(next, now, zone), say.until(next, now, zone))
 }
@@ -382,12 +386,12 @@ internal data class Upcoming(
     val detail: String,
 )
 
-/** Soonest first: every enabled task's next run (a one-off's is its time). */
+/** Soonest first: every enabled task's next run (a one-off's is its time); skips tasks whose next occurrence is skipped. */
 internal fun upcoming(
     say: ProactiveText, tasks: List<ScheduledTask>, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(),
     machines: List<Machine> = emptyList(),
 ): List<Upcoming> =
-    tasks.filter { it.enabled }.mapNotNull { t ->
+    tasks.filter { it.enabled && parseTime(it.skipNextAt) == null }.mapNotNull { t ->
         (parseTime(t.nextRun) ?: parseTime(t.at).takeIf { t.repeat == TaskRepeat.Once })?.let {
             Upcoming(t.id, it, t.displayTitle(say), t.repeat,
                 if (t.repeat == TaskRepeat.Once) t.whereLine(say, machines) else say.rule(t, now, zone))

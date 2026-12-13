@@ -473,6 +473,33 @@ class HttpAssistantManagement private constructor(
         val body = kind?.trim()?.takeIf(String::isNotEmpty)?.let { buildJsonObject { put("kind", it) } }
         return assistant("DELETE", "tasks", taskId(id), "start-grant", body = body).task()
     }
+    override suspend fun skipNextTask(id: String, at: String): ScheduledTask {
+        require(at.isNotBlank())
+        return skipNextRequest {
+            assistant("POST", "tasks", taskId(id), "skip-next", body = buildJsonObject { put("at", at) }).task()
+        }
+    }
+    override suspend fun clearSkipNextTask(id: String, at: String, token: String): ScheduledTask {
+        require(at.isNotBlank() && token.isNotBlank())
+        return skipNextRequest {
+            request(
+                method = "DELETE",
+                segments = listOf("api", "v1", "assistant", "tasks", taskId(id), "skip-next"),
+                query = mapOf("at" to at, "token" to token),
+            ).task()
+        }
+    }
+    private inline fun <T> skipNextRequest(block: () -> T): T = try {
+        block()
+    } catch (failure: HubFailure) {
+        when {
+            failure.status == 404 || failure.status == 405 || failure.status == 501 ->
+                throw ScheduleSkipUnsupportedException(failure.message)
+            failure.status == 409 || failure.code == "schedule_skip_changed" ->
+                throw ScheduleSkipConflictException(failure.message)
+            else -> throw failure
+        }
+    }
     override suspend fun runs(): List<Run> = assistant("GET", "runs").list("runs")
     override suspend fun notes(): AssistantNotes = JsonCodec.decodeFromJsonElement(assistant())
     override suspend fun setNotes(text: String) { assistant("PUT", body = buildJsonObject { put("notes", text) }) }

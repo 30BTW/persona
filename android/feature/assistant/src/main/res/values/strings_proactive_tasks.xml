@@ -133,4 +133,27 @@
     <string name="assistant_proactive_execution_follow_launcher">Follow launcher default</string>
     <string name="assistant_proactive_execution_restore_defaults">Restore defaults</string>
     <string name="assistant_proactive_execution_loading_models">Loading models…</string>
+    <string name="assistant_proactive_skip_next">Skip next run</string>
+    <string name="assistant_proactive_cancel_skip">Cancel skip</string>
+    <string name="assistant_proactive_skipped_tag">Skipping next</string>
+    <string name="assistant_proactive_skip_next_pending">Will skip %1$s · resumes on the run after</string>
+    <string name="assistant_proactive_skip_done">Next run will be skipped</string>
+    <string name="assistant_proactive_cancel_skip_done">Next run restored</string>
+    <string name="assistant_proactive_skip_conflict">The schedule changed. Review the next run and try again.</string>
+    <string name="assistant_proactive_skip_unsupported">This hub does not support skipping the next run yet. Update your hub and try again.</string>
+    <string name="assistant_proactive_skip_failed">Couldn\'t update skip: %1$s</string>
+    <string name="assistant_proactive_continuity">Run continuity</string>
+    <string name="assistant_proactive_continuity_summary">Reuse chat · no state note</string>
+    <string name="assistant_proactive_continuity_summary_both">New chat each run · state note saved</string>
+    <string name="assistant_proactive_continuity_summary_fresh">New chat each run</string>
+    <string name="assistant_proactive_continuity_summary_note">State note saved</string>
+    <string name="assistant_proactive_fresh_each_run">Start a new chat for each run</string>
+    <string name="assistant_proactive_fresh_each_run_subtitle">Each run opens a separate chat instead of continuing the previous one</string>
+    <string name="assistant_proactive_state_note">Task state note</string>
+    <string name="assistant_proactive_state_note_placeholder">Optional cursor or summary carried across runs</string>
+    <string name="assistant_proactive_state_note_hint">Keep cursors and a short record of what the task already reported. Up to 4,096 bytes.</string>
+    <string name="assistant_proactive_state_note_too_long">State note is %1$d bytes (limit is %2$d bytes).</string>
+    <string name="assistant_proactive_state_note_clear">Clear state note</string>
+    <string name="assistant_proactive_view_last_chat">View last chat</string>
+    <string name="assistant_proactive_conversation_fresh_each_run_note">Each run starts a new chat. Earlier chats stay in your history.</string>
 </resources>

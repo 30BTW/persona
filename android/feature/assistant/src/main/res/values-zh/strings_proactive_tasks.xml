@@ -129,4 +129,27 @@
     <string name="assistant_proactive_execution_follow_launcher">跟随启动器默认</string>
     <string name="assistant_proactive_execution_restore_defaults">恢复默认</string>
     <string name="assistant_proactive_execution_loading_models">正在加载模型…</string>
+    <string name="assistant_proactive_skip_next">跳过下次运行</string>
+    <string name="assistant_proactive_cancel_skip">取消跳过</string>
+    <string name="assistant_proactive_skipped_tag">将跳过下次</string>
+    <string name="assistant_proactive_skip_next_pending">将跳过 %1$s · 之后恢复正常计划</string>
+    <string name="assistant_proactive_skip_done">已设置跳过下次运行</string>
+    <string name="assistant_proactive_cancel_skip_done">已取消跳过，将按计划运行</string>
+    <string name="assistant_proactive_skip_conflict">计划已变更。请查看下次运行时间后再试。</string>
+    <string name="assistant_proactive_skip_unsupported">当前中枢尚不支持跳过下次运行。请升级中枢后再试。</string>
+    <string name="assistant_proactive_skip_failed">无法更新跳过设置：%1$s</string>
+    <string name="assistant_proactive_continuity">跨轮运行</string>
+    <string name="assistant_proactive_continuity_summary">沿用同一对话 · 无状态笔记</string>
+    <string name="assistant_proactive_continuity_summary_both">每次新建对话 · 已填状态笔记</string>
+    <string name="assistant_proactive_continuity_summary_fresh">每次新建对话</string>
+    <string name="assistant_proactive_continuity_summary_note">已填状态笔记</string>
+    <string name="assistant_proactive_fresh_each_run">每次运行都新建对话</string>
+    <string name="assistant_proactive_fresh_each_run_subtitle">每次运行都开启独立对话，不再沿用上一次的上下文</string>
+    <string name="assistant_proactive_state_note">任务状态笔记</string>
+    <string name="assistant_proactive_state_note_placeholder">可选：跨轮保留的进度指针或已汇报摘要</string>
+    <string name="assistant_proactive_state_note_hint">用于记录进度指针和已汇报的事项，上限为 4,096 字节。</string>
+    <string name="assistant_proactive_state_note_too_long">状态笔记当前为 %1$d 字节，超出 %2$d 字节上限。</string>
+    <string name="assistant_proactive_state_note_clear">清空状态笔记</string>
+    <string name="assistant_proactive_view_last_chat">查看最近一次对话</string>
+    <string name="assistant_proactive_conversation_fresh_each_run_note">每次运行都会新建对话，历史运行产生的对话仍会保留。</string>
 </resources>
