@@ -47,8 +47,8 @@ class WebHostTests(unittest.TestCase):
 
     def check(self, before, after, *expected):
         candidate = {**before, **after}
-        failures = guard.violations(guard.snapshot(lambda paths: before, self.parse),
-                                    guard.snapshot(lambda paths: candidate, self.parse))
+        failures = guard.violations(guard.snapshot(lambda paths: before, self.parse, after),
+                                    guard.snapshot(lambda paths: candidate, self.parse, after))
         self.assertEqual(len(failures), len(expected), failures)
         for name in expected:
             self.assertIn(name, "\n".join(failures))
@@ -139,6 +139,73 @@ class WebHostTests(unittest.TestCase):
             'items={items}><MenuItem testId="move" /></Menu>')
         self.check({HOST: source}, {HOST: after}, 'overflow')
         self.check({HOST: source}, {CHAT + 'ChatHeaderActions.tsx': 'export const ChatHeaderActions = () => <Button />;'})
+
+    def test_secondary_header_menu_survives_anchor_rename_and_ignores_other_surfaces(self):
+        source = header('', 'const spaceRows = [{key: "space", onSelect: go}];').replace(
+            '</header>', '<Menu anchor={tabs.anchor} items={spaceRows} /></header>')
+        renamed = source.replace('tabs.anchor', 'other.anchor').replace('menu.anchor', 'primary.anchor')
+        self.check({HOST: source}, {HOST: renamed})
+        self.check({HOST: source}, {HOST: renamed.replace('const spaceRows = [',
+                   'const spaceRows = [{key: "extra", onSelect: act},')}, 'extra')
+        self.check({HOST: source}, {HOST: renamed.replace('</header>',
+                   '<EditDialog><Menu items={[{key:"dialog", onSelect: close}]} /></EditDialog></header>')})
+
+    def test_header_caller_aliases_actions_panel_and_ordinary_headers(self):
+        caller = 'web/src/views/Caller.tsx'
+        source = '''import {ChatView as Conversation, Header as Bar} from "./chat/ChatView";
+            import {Header} from "./unrelated";
+            function Screen() {
+              const rows = [{key: "old", onSelect: open}];
+              const panel = {openPage: <OpenPageButton />, items: rows};
+              const actions = <Existing />;
+              return <><Conversation headerActions={actions} /><Conversation panel={panel} />
+                <Bar actions={visible && <Start />} /><Header actions={<Other />} /></>;
+            }'''
+        before = {HOST: header(), caller: source}
+        self.check(before, {caller: source.replace('visible && ', '')}, 'Start')
+        self.check(before, {caller: source.replace('const rows = [', 'const rows = [{key:"new", onSelect: go},')}, 'new')
+        self.check(before, {caller: source.replace('const rows = [', 'const rows = [openInWindow(page),')}, 'openInWindow')
+        self.check(before, {caller: source.replace('<OpenPageButton />', '<NewButton />')}, 'NewButton')
+        self.check(before, {caller: source.replace('<Existing />', '<><Existing /><Suspense><Extra /></Suspense></>')}, 'Extra')
+        self.check(before, {caller: source.replace('<Other />', '<button />').replace('onSelect: open', 'onSelect: () => save()')})
+        self.check({HOST: header()}, {caller: '''import {ChatView} from "./chat/ChatView";
+            export function Screen() { return <ChatView embedded headerActions={<Hidden />} />; }'''})
+        self.check({HOST: header()}, {caller: '''import {ChatView} from "./chat/ChatView";
+            export function Screen() { return <ChatView embedded={compact} headerActions={<Launch />} />; }'''}, 'Launch')
+
+    def test_panel_page_launcher_is_a_control_not_an_independent_page(self):
+        path = 'web/src/views/assistant/TaskPanel.tsx'
+        before = {HOST: header(), path: '''import {ChatView} from "../chat/ChatView";
+            function AgentPanel() { return <ChatView panel={{openPage: <OpenAgentPage />}} />; }
+            function OpenAgentPage() { return <IconButton icon="chat" />; }'''}
+        self.check(before, {path: before[path].replace('icon="chat"', 'icon="edit"')}, 'edit')
+
+    def test_existing_health_and_space_control_bodies_are_reachable(self):
+        for path, name in [('web/src/modules/health/Health.tsx', 'HealthChatActions'),
+                           ('web/src/modules/health/HealthWorkspace.tsx', 'HealthChatActions'),
+                           ('web/src/views/spaces/Space.tsx', 'SpaceChatActions')]:
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text(encoding='utf-8')
+                at = source.index('\n', source.index(f'function {name}('))
+                extra = source[:at] + '\n  if (extra) return <button onClick={launch} />;' + source[at:]
+                self.check({HOST: header(), path: source}, {path: extra}, 'launch')
+
+    def test_real_callers_remain_roots_when_only_the_supplied_child_changes(self):
+        caller = 'web/src/views/PersonaAssistant.tsx'
+        child = 'web/src/views/StartSessionButton.tsx'
+        before = {HOST: header(), caller: (ROOT / caller).read_text(encoding='utf-8'),
+                  child: (ROOT / child).read_text(encoding='utf-8')}
+        changed = before[child].replace('return compact', 'if (extra) return <button onClick={launch} />; return compact')
+        self.assertNotEqual(before[child], changed)
+        self.check(before, {child: changed}, 'launch')
+        self.check(before, {child: before[child].replace('openNewAgent({ workSession: true })', 'save()')})
+
+    def test_real_header_tracks_secondary_rows(self):
+        source = (ROOT / HOST).read_text(encoding='utf-8')
+        marker = 'const { items: assistantItems'
+        self.assertIn(marker, source)
+        self.check({HOST: source}, {HOST: source.replace(marker,
+                   'spaceRows.push({key: "extra-tab", onSelect: go});\n  ' + marker)}, 'extra-tab')
 
     def test_toolbar_and_overflow_construction(self):
         actions = '''const own = [{key: "old", label: "Old", onSelect: run}];

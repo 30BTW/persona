@@ -25,6 +25,14 @@ from ui_governance.lexical import source_without_comments
 
 HOST = "web/src/views/chat/ChatView.tsx"
 BINDING = "web/src/views/chat/conversation-header-placements.ts"
+CALLERS = {
+    "web/src/views/PersonaAssistant.tsx",
+    "web/src/views/assistant/TaskPanel.tsx",
+    "web/src/views/spaces/Space.tsx",
+    "web/src/views/tasks/TaskSessionPane.tsx",
+    "web/src/modules/health/Health.tsx",
+    "web/src/modules/health/HealthWorkspace.tsx",
+}
 PARSER = Path(__file__).with_name("web_ast.mjs")
 EXTENSIONS = (".tsx", ".ts", ".jsx", ".js")
 MAX_DEPTH = 6
@@ -99,9 +107,13 @@ def candidates(owner, specifier):
     return [base + suffix for base in (path, path + "/index") for suffix in EXTENSIONS]
 
 
-def snapshot(read, parse):
-    """Follow only mounted symbols and their re-exports, not every import of the host."""
-    modules = {}
+def snapshot(read, parse, touched=()):
+    """Keep existing prop suppliers as roots for child-only edits and discover new callers in the diff."""
+    callers = CALLERS | {path for path in touched if path.startswith("web/src/") and path.endswith((".tsx", ".jsx"))
+                         and not path.endswith((".test.tsx", ".test.jsx", ".spec.tsx", ".spec.jsx"))}
+    roots = callers | {HOST, BINDING, parity.WEB}
+    sources = read(sorted(roots))
+    modules = {path: sources.get(path) for path in roots}
 
     def load(paths):
         if not paths:
@@ -139,23 +151,23 @@ def snapshot(read, parse):
     @lru_cache(maxsize=1)
     def registered_offers():
         binding = load([BINDING])
-        registry = read([parity.WEB]).get(parity.WEB)
+        registry = modules[parity.WEB]
         if not binding or not registry:
             return {}
         region = "core/conversation.header"
         live = set(parity.web_registry(source_without_comments(registry), {region}))
         return {name: value for name, value in binding[1]["registered"].items() if (region, value) in live}
 
-    def visit(path, module, mounts, owner="", seen=(), conditional=False):
+    def visit(path, module, mounts, owner="", seen=(), conditional=False, caller=""):
         for mount in mounts:
             name = mount["name"]
             guarded = conditional or mount["guarded"]
             row = mount.get("surface")
             primitive = mount.get("primitive")
             component = not row and name[0].isupper() and not primitive
-            boundary = name.endswith(("Dialog", "Modal", "Form", "Page"))
+            boundaries = ("Dialog", "Modal", "Form") if mount.get("bucket") == "panel launcher" else ("Dialog", "Modal", "Form", "Page")
             child = None
-            if component and not boundary and len(seen) < MAX_DEPTH:
+            if component and not name.endswith(boundaries) and len(seen) < MAX_DEPTH:
                 child = resolve(path, module, mount["local"])
                 if child:
                     name = child[2]
@@ -172,27 +184,39 @@ def snapshot(read, parse):
                     if registered:
                         identity = f"action id={registered}"
                 surface = row or mount["bucket"]
+                if caller:
+                    surface += " from " + caller
                 if owner:
                     surface += " via " + owner
                 entries.append(Entry(surface, identity, guarded, path, mount["line"], bool(registered)))
             if child:
                 child_path, child_module, symbol = child
                 edge = (child_path, symbol)
-                if edge not in seen and not symbol.endswith(("Dialog", "Modal", "Form", "Page")):
+                if edge not in seen and not symbol.endswith(boundaries):
                     visit(child_path, child_module, child_module["components"][symbol], owner or name,
-                          (*seen, edge), bool(owner) and guarded)
+                          (*seen, edge), bool(owner) and guarded, caller)
 
     host = load([HOST])
     if not host:
         raise ValueError(f"{HOST}: missing conversation header host")
     visit(*host, host[1]["slot"])
+    for path in sorted(callers | {HOST}):
+        text = modules[path]
+        if not text or (path != HOST and "ChatView" not in text):
+            continue
+        module = parse(path, text)
+        for supplied in module["supplied"]:
+            binding = module["imports"].get(supplied["local"])
+            if path == HOST or (binding and HOST in candidates(path, binding[0])):
+                visit(path, module, supplied["mounts"], caller=path)
     return entries
 
 
 def compare(base, head):
     """Compare two in-memory path-to-source mappings."""
     with parser() as parse:
-        return violations(snapshot(lambda paths: base, parse), snapshot(lambda paths: head, parse))
+        paths = base.keys() | head.keys()
+        return violations(snapshot(lambda requested: base, parse, paths), snapshot(lambda requested: head, parse, paths))
 
 
 def check(change):
@@ -215,8 +239,8 @@ def check(change):
         return texts
 
     with parser() as parse:
-        before = snapshot(read, parse)
-        after = snapshot(lambda paths: read(paths, merged=True), parse)
+        before = snapshot(read, parse, touched)
+        after = snapshot(lambda paths: read(paths, merged=True), parse, touched)
         return violations(before, after)
 
 

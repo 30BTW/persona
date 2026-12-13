@@ -148,7 +148,7 @@ function analyze(path, text, host) {
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   if (error) throw new Error(`${path}:${source.getLineAndCharacterOfPosition(error.start).line + 1}: ${error.messageText}`);
   const { imports, exports, stars, functions } = bindings(source);
-  const components = Object.create(null);
+  const components = Object.create(null), supplied = [];
   function tag(node) {
     const local = ref(opening(node).tagName);
     const imported = imports[local]?.[1];
@@ -180,8 +180,16 @@ function analyze(path, text, host) {
         if (callback && functionNode(callback)) {
           for (const [result, condition] of scope(callback.body).returns) next(result, guarded || condition);
         }
+      } else if (surface === "overflow" && ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&
+                 (ts.isArrayLiteralExpression(node.parent) || ts.isCallExpression(node.parent))) {
+        entries.push({ surface, name: "action", id: `factory=${ref(node.expression)}`, guarded, line: line(node) });
       } else if (surface && ts.isObjectLiteralExpression(node)) {
         const fields = props(node);
+        if (surface === "panel") {
+          walk(fields.openPage, guarded, "panel launcher");
+          walk(fields.items, guarded, "overflow");
+          return;
+        }
         const id = key(fields, ["id", "key", "testId", "icon", "onSelect", "onClick"]);
         const offer = projected && surface === "offers" && fields.id && ts.isIdentifier(fields.id) ? imports[fields.id.text] : null;
         if (id || fields.onSelect || fields.onClick) entries.push({ surface, name: "action", id, offer, guarded, line: line(node) });
@@ -190,6 +198,17 @@ function analyze(path, text, host) {
       } else if (jsx(node)) {
         const name = tag(node), fields = props(node);
         const local = ref(opening(node).tagName);
+        if (!slots && (name === "ChatView" || name === "Header") && (imports[local] || host)) {
+          const embedded = fields.embedded;
+          if (name === "ChatView" && embedded && (ts.isJsxAttribute(embedded.parent) || embedded.kind === ts.SyntaxKind.TrueKeyword)) return;
+          const start = entries.length;
+          if (!fields.panel || !ts.isObjectLiteralExpression(fields.panel)) {
+            walk(name === "ChatView" ? fields.headerActions : fields.actions);
+          }
+          walk(fields.panel, false, "panel");
+          if (entries.length > start) supplied.push({ local, mounts: entries.splice(start) });
+          return;
+        }
         const interactive = controls.has(name) || /^(a|input|select|textarea)$/.test(name) || !!fields.onClick;
         const children = node.children ?? [];
         let mount;
@@ -220,7 +239,9 @@ function analyze(path, text, host) {
       resolving.delete(name);
     }
     if (slots) {
+      const headers = new Set();
       for (const container of slots) {
+        headers.add(ts.findAncestor(container, parent => ts.isJsxElement(parent) && tag(parent) === "header") ?? body);
         let guarded = returns.some(([result, condition]) => condition && result &&
           result.pos <= container.pos && container.end <= result.end);
         for (let parent = container.parent; parent && parent !== body; parent = parent.parent) {
@@ -235,16 +256,14 @@ function analyze(path, text, host) {
           const name = tag(node);
           if (independent(name)) return;
           if (name === "Menu") {
-            const fields = props(node);
-            if (ref(fields.anchor) === "menu.anchor" || (!fields.anchor && ref(fields.items) === "items")) {
-              walk(fields.items, false, "overflow");
-              node.children?.forEach(child => walk(child, false, "overflow"));
-            }
+            walk(props(node).items, false, "overflow");
+            node.children?.forEach(child => walk(child, false, "overflow"));
+            return;
           }
         }
         ts.forEachChild(node, menus);
       }
-      menus(body);
+      headers.forEach(menus);
     } else {
       for (const [result, guarded] of returns) walk(result, guarded);
     }
@@ -278,7 +297,7 @@ function analyze(path, text, host) {
     if ((name === "default" || /^[A-Z]/.test(name)) && component.body) components[name] = collect(component.body);
   }
   const registered = path.endsWith("/conversation-header-placements.ts") ? headerBinding(source) : undefined;
-  return { imports, exports, stars, components, slot, registered };
+  return { imports, exports, stars, components, slot, supplied, registered };
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
