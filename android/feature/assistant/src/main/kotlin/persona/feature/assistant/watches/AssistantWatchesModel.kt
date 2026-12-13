@@ -85,6 +85,7 @@ internal class AssistantWatchesModel(
 
     private val lock = Any()
     private var reads = 0
+    private var activeLoads = 0
     private val pending = mutableMapOf<String, ExternalWatch>()
     private val deleted = mutableSetOf<String>()
 
@@ -102,8 +103,11 @@ internal class AssistantWatchesModel(
     }
 
     suspend fun load() {
-        val read = synchronized(lock) { ++reads }
-        mutable.update { it.copy(loading = true) }
+        val read = synchronized(lock) {
+            activeLoads++
+            mutable.update { it.copy(loading = true) }
+            ++reads
+        }
         try {
             val reply = api.list()
             if (read != currentRead()) return
@@ -149,8 +153,9 @@ internal class AssistantWatchesModel(
                 }
             }
         } finally {
-            if (read == currentRead()) {
-                mutable.update { it.copy(loading = false) }
+            synchronized(lock) {
+                activeLoads = (activeLoads - 1).coerceAtLeast(0)
+                mutable.update { it.copy(loading = activeLoads > 0) }
             }
         }
     }

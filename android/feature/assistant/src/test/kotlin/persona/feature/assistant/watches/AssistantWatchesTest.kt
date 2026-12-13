@@ -28,8 +28,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -312,6 +316,7 @@ class AssistantWatchesTest {
         var watches: List<ExternalWatch> = initial
         var listCalls = 0
         var listError: Exception? = null
+        var listHandler: (suspend (Int) -> ExternalWatchList)? = null
         var pauseError: Exception? = null
         var resumeError: Exception? = null
         var deleteError: Exception? = null
@@ -320,7 +325,8 @@ class AssistantWatchesTest {
         val deletedIds = mutableListOf<String>()
 
         override suspend fun list(): ExternalWatchList {
-            listCalls++
+            val call = ++listCalls
+            listHandler?.let { return it(call) }
             listError?.let { throw it }
             return ExternalWatchList(watches = watches, counts = ExternalWatchCounts.of(watches))
         }
@@ -486,6 +492,119 @@ class AssistantWatchesTest {
         model.setWatching(remainingActive, on = false)
         api.pauseError = null
         assertNull(model.state.value.watches!!.firstOrNull { it.id == remainingActive.id })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun inFlightLoadInvalidatedBySetWatchingClearsLoadingAndPreservesMutation() = runTest {
+        val initial = sampleWatchesEn()
+        val api = FakeWatchesApi(initial)
+        val model = AssistantWatchesModel(api)
+        model.load()
+        assertFalse(model.state.value.loading)
+
+        // Pause while a background reload is suspended; stale reload must neither overwrite nor leave loading stuck.
+        val pauseGate = CompletableDeferred<ExternalWatchList>()
+        api.listHandler = { pauseGate.await() }
+        val pauseReload = launch { model.load() }
+        runCurrent()
+        assertTrue(model.state.value.loading)
+
+        val mail = model.state.value.watches!!.first { it.id == "watch_mock_mail" }
+        model.setWatching(mail, on = false)
+        assertEquals(ExternalWatchStatus.Paused, model.state.value.watches!!.first { it.id == "watch_mock_mail" }.status)
+
+        pauseGate.complete(ExternalWatchList(watches = initial, counts = ExternalWatchCounts.of(initial)))
+        pauseReload.join()
+        assertFalse("loading must clear after invalidated load finishes", model.state.value.loading)
+        assertEquals(ExternalWatchStatus.Paused, model.state.value.watches!!.first { it.id == "watch_mock_mail" }.status)
+
+        // Resume while another background reload is suspended with a stale Paused snapshot.
+        val stalePaused = api.watches
+        val resumeGate = CompletableDeferred<ExternalWatchList>()
+        api.listHandler = { resumeGate.await() }
+        val resumeReload = launch { model.load() }
+        runCurrent()
+        assertTrue(model.state.value.loading)
+
+        val pausedMail = model.state.value.watches!!.first { it.id == "watch_mock_mail" }
+        model.setWatching(pausedMail, on = true)
+        assertEquals(ExternalWatchStatus.Active, model.state.value.watches!!.first { it.id == "watch_mock_mail" }.status)
+
+        resumeGate.complete(ExternalWatchList(watches = stalePaused, counts = ExternalWatchCounts.of(stalePaused)))
+        resumeReload.join()
+        assertFalse("loading must clear after invalidated resume reload finishes", model.state.value.loading)
+        assertEquals(ExternalWatchStatus.Active, model.state.value.watches!!.first { it.id == "watch_mock_mail" }.status)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun inFlightLoadInvalidatedByDeleteClearsLoadingAndDoesNotResurrectRow() = runTest {
+        val initial = sampleWatchesEn()
+        val api = FakeWatchesApi(initial)
+        val model = AssistantWatchesModel(api)
+        model.load()
+        assertFalse(model.state.value.loading)
+
+        val gate = CompletableDeferred<ExternalWatchList>()
+        api.listHandler = { gate.await() }
+        val reload = launch { model.load() }
+        runCurrent()
+        assertTrue(model.state.value.loading)
+
+        val feed = model.state.value.watches!!.first { it.id == "watch_mock_feed" }
+        model.delete(feed)
+        assertNull(model.state.value.watches!!.firstOrNull { it.id == "watch_mock_feed" })
+
+        gate.complete(ExternalWatchList(watches = initial, counts = ExternalWatchCounts.of(initial)))
+        reload.join()
+        assertFalse("loading must clear after delete invalidates in-flight load", model.state.value.loading)
+        assertNull("stale reload must not resurrect deleted watch", model.state.value.watches!!.firstOrNull { it.id == "watch_mock_feed" })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun overlappingLoadsKeepLoadingUntilNewestCompletesAndClearOnCancellation() = runTest {
+        val stale = listOf(sampleWatchesEn()[0])
+        val fresh = listOf(sampleWatchesEn()[1])
+        val gate1 = CompletableDeferred<ExternalWatchList>()
+        val gate2 = CompletableDeferred<ExternalWatchList>()
+        val gate3 = CompletableDeferred<ExternalWatchList>()
+        val api = FakeWatchesApi().apply {
+            listHandler = { call ->
+                when (call) {
+                    1 -> gate1.await()
+                    2 -> gate2.await()
+                    else -> gate3.await()
+                }
+            }
+        }
+        val model = AssistantWatchesModel(api)
+
+        val firstLoad = launch { model.load() }
+        runCurrent()
+        assertTrue(model.state.value.loading)
+
+        val secondLoad = launch { model.load() }
+        runCurrent()
+        assertTrue(model.state.value.loading)
+
+        // Older load finishes first: stale snapshot ignored, and loading stays true while newer load is in flight.
+        gate1.complete(ExternalWatchList(watches = stale, counts = ExternalWatchCounts.of(stale)))
+        firstLoad.join()
+        assertTrue("loading must stay true while newer overlapping load is still in flight", model.state.value.loading)
+        assertNull("older load must not land over newer in-flight load", model.state.value.watches)
+
+        // Newer load finishes: fresh data lands and loading becomes false.
+        gate2.complete(ExternalWatchList(watches = fresh, counts = ExternalWatchCounts.of(fresh)))
+        secondLoad.join()
+        assertFalse(model.state.value.loading)
+        assertEquals(listOf("watch_mock_chat"), model.state.value.watches!!.map(ExternalWatch::id))
+
+        // Cancelling an in-flight load also clears loading cleanly.
+        val cancelledLoad = launch { model.load() }
+        runCurrent()
+        assertTrue(model.state.value.loading)
+        cancelledLoad.cancel()
+        cancelledLoad.join()
+        assertFalse("loading must clear when in-flight load is cancelled", model.state.value.loading)
     }
 
     @Test fun uiRendersPlainWordsTogglesDeletesAndCaptures360dpLightAndDarkShots() {
