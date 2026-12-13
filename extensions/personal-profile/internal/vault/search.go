@@ -27,12 +27,12 @@ func matches(query, title, alias string, tags []string, fields []field) bool {
 	}
 	for _, item := range fields {
 		switch item.spec.Semantic {
-		case "alias", "account_alias", "category", "province", "city", "district":
+		case "alias", "display_name", "account_alias", "category", "province", "city", "district":
 			if item.level != L3 && contains(item.value) {
 				return true
 			}
 		default:
-			if item.spec.Mask != Hidden && contains(item.masked()) {
+			if (item.spec.Mask != Hidden || item.spec.Type == Email) && contains(item.masked()) {
 				return true
 			}
 		}
@@ -68,7 +68,11 @@ func (service *Service) Search(query string, channel Channel) (SearchResult, err
 		if err != nil {
 			return SearchResult{}, err
 		}
-		add(Hit{RecordID: record.ID, TemplateID: record.TemplateID, Title: record.Title, Pinned: record.Pinned}, record.Alias, record.Tags, fields)
+		title := record.ownerTitle(false)
+		if channel == ChannelChat && record.AutoTitle {
+			title = ""
+		}
+		add(Hit{RecordID: record.ID, TemplateID: record.TemplateID, Title: title, Pinned: record.Pinned}, record.Alias, record.Tags, fields)
 	}
 	for _, profile := range state.Profiles {
 		fields, err := profile.fields(state.Records)

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var ErrInvalid = errors.New("invalid vault data or selection")
@@ -39,6 +40,7 @@ type Record struct {
 	TemplateID       string                 `json:"template_id"`
 	SubjectID        string                 `json:"subject_id"`
 	Title            string                 `json:"title"`
+	AutoTitle        bool                   `json:"auto_title,omitempty"`
 	Alias            string                 `json:"alias,omitempty"`
 	Tags             []string               `json:"tags,omitempty"`
 	Pinned           bool                   `json:"pinned,omitempty"`
@@ -50,9 +52,54 @@ type Record struct {
 }
 
 type field struct {
-	spec  FieldSpec
-	value string
-	level Sensitivity
+	spec        FieldSpec
+	value       string
+	level       Sensitivity
+	entries     []entry
+	publicValue string
+}
+
+type entry struct {
+	key, value string
+}
+
+var keyMaterial = regexp.MustCompile(`(?i)(^|[^a-z])(pass[ _-]?phrase|(api|access|private|secret|vault)[ _-]?key|(access|refresh)[ _-]?token)([^a-z]|$)|密钥|私钥|令牌`)
+
+func parseEntries(text string) ([]entry, error) {
+	var entries []entry
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if keyMaterial.MatchString(line) {
+			return nil, ErrForbidden
+		}
+		index := strings.IndexAny(line, ":：")
+		if index < 0 {
+			return nil, ErrInvalid
+		}
+		_, width := utf8.DecodeRuneInString(line[index:])
+		key := strings.TrimSpace(line[:index])
+		value := strings.TrimSpace(line[index+width:])
+		if key == "" || value == "" {
+			return nil, ErrInvalid
+		}
+		entries = append(entries, entry{key, value})
+	}
+	return entries, nil
+}
+
+func (item field) formatEntries(mask bool) string {
+	lines := make([]string, 0, len(item.entries))
+	for _, pair := range item.entries {
+		value := pair.value
+		if mask {
+			value = "****"
+		}
+		lines = append(lines, pair.key+"："+value)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (record Record) effective(spec FieldSpec) Sensitivity {
@@ -107,20 +154,42 @@ func (record Record) fields() ([]field, error) {
 		if !ok {
 			continue
 		}
-		switch spec.Key {
-		case "issue_date", "expiry_date", "birthday":
-			if value == "" {
+		if value == "" {
+			switch spec.Key {
+			case "gender", "display_name", "issue_date", "expiry_date", "birthday":
 				populated--
 				continue
-			}
-			if _, err := time.Parse(time.DateOnly, value); err != nil {
-				return nil, ErrInvalid
 			}
 		}
 		if strings.TrimSpace(value) == "" {
 			return nil, ErrInvalid
 		}
-		fields = append(fields, field{spec, value, record.effective(spec)})
+		item := field{spec: spec, value: value, level: record.effective(spec)}
+		if item.level != L3 {
+			switch spec.Semantic {
+			case "name":
+				item.publicValue = record.publicName(value)
+			case "postal_code":
+				item.publicValue = record.publicPostalCode(value)
+			}
+		}
+		switch spec.Key {
+		case "gender":
+			if value != "male" && value != "female" {
+				return nil, ErrInvalid
+			}
+		case "entries":
+			entries, err := parseEntries(value)
+			if err != nil {
+				return nil, err
+			}
+			item.entries = entries
+		case "issue_date", "expiry_date", "birthday":
+			if _, err := time.Parse(time.DateOnly, value); err != nil {
+				return nil, ErrInvalid
+			}
+		}
+		fields = append(fields, item)
 	}
 	if len(fields) == 0 || len(fields) != populated {
 		return nil, ErrInvalid

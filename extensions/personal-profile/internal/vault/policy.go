@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"regexp"
-	"strings"
 )
 
 var (
@@ -71,6 +70,7 @@ func (record Record) withSensitivity(actor Actor, change SensitivityChange) (Rec
 type View struct {
 	Channel        Channel
 	Reveal         bool
+	OneTimeReveal  bool
 	ViewerDeviceID string
 }
 
@@ -89,6 +89,12 @@ var (
 )
 
 func (item field) masked() string {
+	if item.spec.Type == Email && item.level != L3 {
+		return maskEmail(item.value)
+	}
+	if len(item.entries) > 0 && item.level != L3 {
+		return item.formatEntries(true)
+	}
 	switch item.spec.Mask {
 	case PhoneMask:
 		if phone.MatchString(item.value) {
@@ -109,12 +115,11 @@ func project(fields []field, view View) (Projection, error) {
 	}
 	switch view.Channel {
 	case ChannelChat:
-		switch level {
-		case L1:
-			return Projection{Sensitivity: level, Text: format(fields)}, nil
-		case L2:
-		default:
+		if level != L1 && level != L2 {
 			return Projection{}, ErrForbidden
+		}
+		if level == L1 || view.OneTimeReveal {
+			return Projection{Sensitivity: level, Text: format(fields)}, nil
 		}
 	case ChannelOwnerUI:
 		if view.Reveal {
@@ -127,12 +132,4 @@ func project(fields []field, view View) (Projection, error) {
 		return Projection{}, ErrForbidden
 	}
 	return Projection{Sensitivity: level, Summary: maskedSummary(fields)}, nil
-}
-
-func maskedSummary(fields []field) string {
-	parts := make([]string, 0, len(fields))
-	for _, item := range fields {
-		parts = append(parts, item.spec.Label+"："+item.masked())
-	}
-	return strings.Join(parts, " ")
 }

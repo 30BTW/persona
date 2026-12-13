@@ -152,7 +152,7 @@ func buildRecordInfo(record Record, subjectTitle string, reveal bool) (RecordInf
 		TemplateID:   record.TemplateID,
 		SubjectID:    record.SubjectID,
 		SubjectTitle: subjectTitle,
-		Title:        record.Title,
+		Title:        record.ownerTitle(reveal),
 		Alias:        record.Alias,
 		Tags:         slices.Clone(record.Tags),
 		Pinned:       record.Pinned,
@@ -164,7 +164,7 @@ func buildRecordInfo(record Record, subjectTitle string, reveal bool) (RecordInf
 	available := make(map[string]bool, len(fields))
 	for _, item := range fields {
 		info.MaxSensitivity = max(info.MaxSensitivity, item.level)
-		available[item.spec.Key] = true
+		available[item.spec.Semantic] = true
 		fi := FieldInfo{
 			Key:                  item.spec.Key,
 			Label:                item.spec.Label,
