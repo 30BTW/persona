@@ -281,6 +281,10 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
     public var includeOverrides: Bool?
     /// Also switch the active model profile's Agent presets.
     public var includeTiers: Bool?
+    /// Switch only Agent presets. Leave defaults, overrides and conversation picks unchanged.
+    public var tiersOnly: Bool?
+    /// Limit balanced pools to these preset names. An empty list selects all presets.
+    public var balancedTiers: [String]?
     public var tiersMode: ModelSwitchTiersMode?
     /// Make every current conversation with a model of its own follow the defaults from its next turn. Off by
     /// default; the undo receipt does not give them their old model back.
@@ -292,13 +296,15 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
     /// The overrides_revision from this Manager's inheritance catalog.
     public var expectedRevision: String
 
-    public init(provider: String = "", model: String? = nil, effort: String? = nil, sources: [ModelSwitchSourceTarget]? = nil, includeOverrides: Bool? = nil, includeTiers: Bool? = nil, tiersMode: ModelSwitchTiersMode? = nil, followDefaults: Bool? = nil, clearRoutineOverrides: Bool? = nil, dryRun: Bool = false, expectedRevision: String = "") {
+    public init(provider: String = "", model: String? = nil, effort: String? = nil, sources: [ModelSwitchSourceTarget]? = nil, includeOverrides: Bool? = nil, includeTiers: Bool? = nil, tiersOnly: Bool? = nil, balancedTiers: [String]? = nil, tiersMode: ModelSwitchTiersMode? = nil, followDefaults: Bool? = nil, clearRoutineOverrides: Bool? = nil, dryRun: Bool = false, expectedRevision: String = "") {
         self.provider = provider
         self.model = model
         self.effort = effort
         self.sources = sources
         self.includeOverrides = includeOverrides
         self.includeTiers = includeTiers
+        self.tiersOnly = tiersOnly
+        self.balancedTiers = balancedTiers
         self.tiersMode = tiersMode
         self.followDefaults = followDefaults
         self.clearRoutineOverrides = clearRoutineOverrides
@@ -313,6 +319,8 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
         case sources
         case includeOverrides = "include_overrides"
         case includeTiers = "include_tiers"
+        case tiersOnly = "tiers_only"
+        case balancedTiers = "balanced_tiers"
         case tiersMode = "tiers_mode"
         case followDefaults = "follow_defaults"
         case clearRoutineOverrides = "clear_routine_overrides"
@@ -328,6 +336,8 @@ public nonisolated struct ModelSwitchAllRequest: Codable, Hashable, Sendable {
         self.sources = try c.decodeIfPresent([ModelSwitchSourceTarget].self, forKey: .sources)
         self.includeOverrides = try c.decodeIfPresent(Bool.self, forKey: .includeOverrides)
         self.includeTiers = try c.decodeIfPresent(Bool.self, forKey: .includeTiers)
+        self.tiersOnly = try c.decodeIfPresent(Bool.self, forKey: .tiersOnly)
+        self.balancedTiers = try c.decodeIfPresent([String].self, forKey: .balancedTiers)
         self.tiersMode = try c.decodeIfPresent(ModelSwitchTiersMode.self, forKey: .tiersMode)
         self.followDefaults = try c.decodeIfPresent(Bool.self, forKey: .followDefaults)
         self.clearRoutineOverrides = try c.decodeIfPresent(Bool.self, forKey: .clearRoutineOverrides)

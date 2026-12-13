@@ -220,6 +220,7 @@
   "err_switch_all_provider": "このモデルの提供元はこの Manager では使えません。",
   "switch_skip_already_matches": "すでにこのモデルを使っています。",
   "switch_skip_incompatible": "このモデルの提供元では動きません。",
+  "switch_skip_not_selected": "このプリセットは選択されていません。",
   "switch_skip_read_only": "この設定はここでは変更できません。",
   "switch_skip_triage_in_use": "メッセージを振り分けるプラグインが今の振り分けモデルを必要としています。",
   "switch_skip_launcher_required": "直接の API 接続ではなく、Agent のランチャーが必要です。",

@@ -220,6 +220,7 @@
   "err_switch_all_provider": "That model source is not available on this Manager.",
   "switch_skip_already_matches": "Already uses this model.",
   "switch_skip_incompatible": "Cannot run on this model source.",
+  "switch_skip_not_selected": "This preset was not selected.",
   "switch_skip_read_only": "This setting cannot be changed here.",
   "switch_skip_triage_in_use": "Plugins that screen messages need the current screening model.",
   "switch_skip_launcher_required": "Needs an Agent launcher, not a direct API connection.",

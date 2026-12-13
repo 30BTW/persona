@@ -3,10 +3,12 @@ package models
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -250,6 +252,8 @@ func TestSwitchAllBalancedValidation(t *testing.T) {
 	addCodexLauncher(r)
 	rev := r.catalog().OverridesRevision
 	for name, body := range map[string]any{
+		"tiers only without tiers": map[string]any{"provider": "launcher.claude", "tiers_only": true, "dry_run": true, "expected_revision": rev},
+		"empty tier":               map[string]any{"provider": "launcher.claude", "balanced_tiers": []string{"dev", "  "}, "sources": []map[string]any{{"provider": "launcher.claude"}, {"provider": "launcher.codex"}}, "dry_run": true, "expected_revision": rev},
 		"too few sources": map[string]any{
 			"provider": "launcher.claude", "sources": []map[string]any{{"provider": "launcher.claude"}},
 			"dry_run": true, "expected_revision": rev,
@@ -286,4 +290,144 @@ func TestSwitchAllBalancedValidation(t *testing.T) {
 		DryRun:           true,
 		ExpectedRevision: rev,
 	}), http.StatusUnprocessableEntity, "")
+}
+
+func TestSwitchAllBalancedTierScope(t *testing.T) {
+	r := newOverrideRig(t)
+	withRootHostL2(r.h.serviceHost)
+	addCodexLauncher(r)
+	const memory = "extension.example-memory"
+	r.h.modelExts = []assistantwire.ModelExtension{{ID: "example-memory", Name: "Example memory"}}
+	r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-old"})
+	r.binding(PurposeMain, assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-opus-5-5"})
+	r.binding(memory, assistantwire.ModelBinding{Provider: "legacy.ai", Model: "claude-memory"})
+	main, ext, parent := r.row(PurposeMain), r.row(memory), r.row("assistant")
+	r.put(ModelProfilesKey, ModelProfiles{Revision: 2, Profiles: []ModelProfile{{
+		ID: "performance", Name: "Performance", UpdatedAt: time.Unix(0, 0).UTC(),
+		Tiers: map[string]ModelTier{
+			"core":  {Launcher: "claude", Model: "claude-opus-5-5", Effort: "high"},
+			"dev":   {Launcher: "claude", Model: "claude-old"},
+			"mixed": {Launcher: "claude", Model: "claude-other"},
+		},
+	}}})
+	r.put(ModelProfileStateKey, ModelProfileState{Active: "performance"})
+	read := func() map[string]ModelTier {
+		ps, _, err := r.c.ReadModelProfiles(t.Context())
+		if err != nil || len(ps.Profiles) != 1 {
+			t.Fatalf("profiles = %+v, err = %v", ps, err)
+		}
+		return ps.Profiles[0].Tiers
+	}
+	before := read()
+	checkProtected := func() {
+		t.Helper()
+		r.unchanged(PurposeMain, main)
+		r.unchanged(memory, ext)
+		r.unchanged("assistant", parent)
+		if got := read()["core"]; !reflect.DeepEqual(got, before["core"]) {
+			t.Fatalf("core changed: %+v", got)
+		}
+	}
+	req := assistantwire.ModelSwitchAllRequest{
+		Provider: "launcher.claude", Sources: []assistantwire.ModelSwitchSourceTarget{{Provider: "launcher.claude", Model: "claude-new"}, {Provider: "launcher.codex", Model: "gpt-5.4"}},
+		TiersOnly: true, BalancedTiers: []string{" dev ", "mixed", "dev", "missing"}, IncludeOverrides: true, ClearRoutineOverrides: true, FollowDefaults: true,
+		DryRun: true, ExpectedRevision: r.catalog().OverridesRevision,
+	}
+	preview := r.switchResult(r.switchAll(req))
+	if preview.Applied || preview.UndoReceipt != "" || len(preview.Changes) != 2 || !reflect.DeepEqual(read(), before) {
+		t.Fatalf("preview = %+v", preview)
+	}
+	if skip, ok := switchSkip(preview, assistantwire.ModelSwitchTargetKindPreset, "core"); !ok || skip.Reason == "" {
+		t.Fatalf("missing core skip: %+v", preview.Skipped)
+	}
+	checkProtected()
+	req.DryRun = false
+	applied := r.switchResult(r.switchAll(req))
+	if !applied.Applied || !reflect.DeepEqual(preview.Changes, applied.Changes) || len(applied.Conversations) != 0 {
+		t.Fatalf("apply = %+v", applied)
+	}
+	undo, err := r.c.openOverrideUndo(applied.UndoReceipt, time.Now())
+	if err != nil || len(undo.Rows) != 0 || undo.Tiers == nil || len(undo.Tiers.Before) != 2 {
+		t.Fatalf("undo = %+v, err = %v", undo, err)
+	}
+	for _, name := range []string{"dev", "mixed"} {
+		if _, ok := undo.Tiers.Before[name]; !ok || !workingBalancedPool(read()[name]) {
+			t.Fatalf("unexpected tier %s: %+v", name, read())
+		}
+	}
+	checkProtected()
+	for _, entry := range []string{"agent_start", "task_plan"} {
+		for _, preset := range []string{"", "core"} {
+			launch := LaunchResolveReq{
+				Draft:      assistantwire.LaunchDraftInput{Machine: "server", Preset: preset},
+				EntryPoint: entry, DraftFn: launchadapt.DraftFromAgentStart,
+				AllowUnlistedMachine: true, SkipPresenceCheck: true,
+				Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			}
+			if entry == "task_plan" {
+				launch.DraftFn, launch.TaskDispatch = launchadapt.DraftFromTaskPlan, true
+			}
+			got, _, err := r.c.ResolveLaunch(t.Context(), launch)
+			if err != nil || preset == "" && got.Preset != "dev" || preset == "core" && (got.Preset != "core" || got.EffectiveModel() != before["core"].Model) {
+				t.Fatalf("%s preset %q resolved to %q model %q: %v", entry, preset, got.Preset, got.EffectiveModel(), err)
+			}
+		}
+	}
+	requireOverrideStatus(t, r.restore(applied.UndoReceipt), http.StatusOK, "")
+	checkProtected()
+	if !reflect.DeepEqual(read(), before) {
+		t.Fatalf("tiers after undo = %+v", read())
+	}
+}
+
+func TestSwitchAllBalancedProtectsPurposeBindings(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		r := newOverrideRig(t)
+		addCodexLauncher(r)
+		const memory = "extension.example-memory"
+		r.h.modelExts = []assistantwire.ModelExtension{{ID: "example-memory", Name: "Example memory"}}
+		r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-opus-5-5"})
+		var main overrideRow
+		if explicit {
+			r.binding(PurposeMain, assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-opus-5-5"})
+			main = r.row(PurposeMain)
+		}
+		r.binding(memory, assistantwire.ModelBinding{Provider: "legacy.ai", Model: "claude-memory"})
+		ext := r.row(memory)
+		before := inheritanceTestRow(t, r.catalog(), PurposeMain).Effective
+		req := assistantwire.ModelSwitchAllRequest{
+			Provider: "launcher.codex",
+			Sources: []assistantwire.ModelSwitchSourceTarget{
+				{Provider: "launcher.codex", Model: "gpt-5.4"},
+				{Provider: "launcher.claude", Model: "claude-new"},
+			},
+			IncludeOverrides: true, ExpectedRevision: r.catalog().OverridesRevision,
+		}
+		out := r.switchResult(r.switchAll(req))
+		if skip, ok := switchSkip(out, assistantwire.ModelSwitchTargetKindOverride, memory); !ok || skip.Code != assistantwire.ModelSwitchSkipCodeIncompatible {
+			t.Fatalf("memory skip = %+v", out.Skipped)
+		}
+		r.unchanged(memory, ext)
+		if explicit {
+			r.unchanged(PurposeMain, main)
+		}
+		if after := inheritanceTestRow(t, r.catalog(), PurposeMain).Effective; after != before {
+			t.Fatalf("main changed from %+v to %+v", before, after)
+		}
+	}
+}
+
+func TestBalancedMemoryTargetCompatibility(t *testing.T) {
+	for _, target := range []ModelProvider{
+		{ID: "launcher.custom", Agent: "codex"},
+		{Model: "gpt-5.4"},
+		{Model: "default", ModelAliases: map[string]string{"default": "openai/gpt-5.4"}},
+	} {
+		if !codexTarget(target, "") {
+			t.Errorf("missed incompatible target: %+v", target)
+		}
+	}
+	if codexTarget(ModelProvider{Agent: "claude"}, "claude-small") || memoryPurpose("extension.curator") {
+		t.Fatal("ordinary models and extensions should remain eligible")
+	}
 }

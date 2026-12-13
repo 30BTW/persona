@@ -18,6 +18,10 @@ func TestBalancedDefaultTierNeedsAMarkedPacedPool(t *testing.T) {
 		{"no balanced tier: starts as before", map[string]ModelTier{"dev": {Launcher: "claude", Candidates: two}}, ""},
 		{"one candidate is no pool", map[string]ModelTier{"dev": {Launcher: "claude", Balanced: true}}, ""},
 		{"ordered is no pool", map[string]ModelTier{"dev": {Launcher: "claude", Candidates: two, Balanced: true, CandidatePolicy: assistantwire.CandidatePolicyOrdered}}, ""},
+		{"only development is balanced", map[string]ModelTier{
+			"core": {Launcher: "claude", Model: "claude-opus-5-5"},
+			"dev":  {Launcher: "claude", Candidates: two, Balanced: true},
+		}, "dev"},
 		{"dev comes first", map[string]ModelTier{
 			"core": {Launcher: "claude", Candidates: two, Balanced: true}, "dev": {Launcher: "claude", Candidates: two, Balanced: true}}, "dev"},
 		{"any other in name order", map[string]ModelTier{

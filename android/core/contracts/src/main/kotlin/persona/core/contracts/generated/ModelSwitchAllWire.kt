@@ -234,6 +234,14 @@ data class ModelSwitchAllRequest(
      * Also switch the active model profile's Agent presets.
      */
     @SerialName("include_tiers") val includeTiers: Boolean? = null,
+    /**
+     * Switch only Agent presets. Leave defaults, overrides and conversation picks unchanged.
+     */
+    @SerialName("tiers_only") val tiersOnly: Boolean? = null,
+    /**
+     * Limit balanced pools to these preset names. An empty list selects all presets.
+     */
+    @SerialName("balanced_tiers") val balancedTiers: List<String>? = null,
     @SerialName("tiers_mode") val tiersMode: ModelSwitchTiersMode? = null,
     /**
      * Make every current conversation with a model of its own follow the defaults from its next turn. Off by default;

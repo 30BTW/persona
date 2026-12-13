@@ -135,8 +135,12 @@ type ModelSwitchAllRequest struct {
 	// Also switch the explicit per-use overrides under the three defaults. Uses that inherit follow without a write.
 	IncludeOverrides bool `json:"include_overrides,omitempty"`
 	// Also switch the active model profile's Agent presets.
-	IncludeTiers bool                 `json:"include_tiers,omitempty"`
-	TiersMode    ModelSwitchTiersMode `json:"tiers_mode,omitempty"`
+	IncludeTiers bool `json:"include_tiers,omitempty"`
+	// Switch only Agent presets. Leave defaults, overrides and conversation picks unchanged.
+	TiersOnly bool `json:"tiers_only,omitempty"`
+	// Limit balanced pools to these preset names. An empty list selects all presets.
+	BalancedTiers []string             `json:"balanced_tiers,omitempty"`
+	TiersMode     ModelSwitchTiersMode `json:"tiers_mode,omitempty"`
 	// Make every current conversation with a model of its own follow the defaults from its next turn. Off by default;
 	// the undo receipt does not give them their old model back.
 	FollowDefaults bool `json:"follow_defaults,omitempty"`

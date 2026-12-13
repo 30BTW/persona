@@ -196,6 +196,17 @@
           "type": "boolean",
           "description": "Also switch the active model profile's Agent presets."
         },
+        "tiers_only": {
+          "type": "boolean",
+          "description": "Switch only Agent presets. Leave defaults, overrides and conversation picks unchanged."
+        },
+        "balanced_tiers": {
+          "type": "array",
+          "description": "Limit balanced pools to these preset names. An empty list selects all presets.",
+          "items": {
+            "type": "string"
+          }
+        },
         "tiers_mode": {
           "$ref": "#/$defs/ModelSwitchTiersMode"
         },

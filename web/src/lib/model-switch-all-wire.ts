@@ -140,6 +140,10 @@ export interface ModelSwitchAllRequest {
   include_overrides?: boolean;
   /** Also switch the active model profile's Agent presets. */
   include_tiers?: boolean;
+  /** Switch only Agent presets. Leave defaults, overrides and conversation picks unchanged. */
+  tiers_only?: boolean;
+  /** Limit balanced pools to these preset names. An empty list selects all presets. */
+  balanced_tiers?: string[];
   tiers_mode?: ModelSwitchTiersMode;
   /**
    * Make every current conversation with a model of its own follow the defaults from its next turn. Off by default;

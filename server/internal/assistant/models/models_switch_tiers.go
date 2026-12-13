@@ -372,6 +372,10 @@ func (s *switchAllPlan) planBalancedTiers() error {
 	for _, name := range tierNames {
 		t := profile.Tiers[name]
 		label := cmp.Or(t.DisplayName, name)
+		if len(s.in.BalancedTiers) > 0 && !slices.Contains(s.in.BalancedTiers, name) {
+			s.skip(kind, name, label, assistantwire.ModelSwitchSkipCodeReadOnly, Mc(s.lang, "switch_skip_not_selected"))
+			continue
+		}
 		var cands []TierCandidate
 		var candSummaries []assistantwire.ModelSwitchBinding
 		var lastCode assistantwire.ModelSwitchSkipCode

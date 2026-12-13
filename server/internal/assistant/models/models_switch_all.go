@@ -43,6 +43,26 @@ func (c *Component) serveSwitchAll(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, errSwitchAllRequest)
 		return
 	}
+	if in.TiersOnly && !in.IncludeTiers && len(in.Sources) < 2 {
+		apierr.Write(w, http.StatusBadRequest, errSwitchAllRequest)
+		return
+	}
+	if len(in.BalancedTiers) != 0 {
+		if len(in.Sources) < 2 {
+			apierr.Write(w, http.StatusBadRequest, errSwitchAllRequest)
+			return
+		}
+		for i, name := range in.BalancedTiers {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				apierr.Write(w, http.StatusBadRequest, errSwitchAllRequest)
+				return
+			}
+			in.BalancedTiers[i] = name
+		}
+		slices.Sort(in.BalancedTiers)
+		in.BalancedTiers = slices.Compact(in.BalancedTiers)
+	}
 	if len(in.Sources) > 0 {
 		if len(in.Sources) < 2 || len(in.Sources) > 3 {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-models.err_switch_all_balanced_count"))
@@ -142,17 +162,22 @@ func (c *Component) switchAll(ctx context.Context, in assistantwire.ModelSwitchA
 			out.Sources[i] = sw.summary(assistantwire.ModelBinding{Provider: t.req.Provider, Model: t.req.Model, Effort: t.req.Effort})
 		}
 	}
-	if err := sw.planPurposes(); err != nil {
-		return out, nil, err
+	if !in.TiersOnly {
+		if err := sw.planPurposes(); err != nil {
+			return out, nil, err
+		}
 	}
 	if in.IncludeTiers || sw.balanced() {
 		if err := sw.planTiers(); err != nil {
 			return out, nil, err
 		}
 	}
-	pinned, err := sw.planPins(ctx)
-	if err != nil {
-		return out, nil, err
+	var pinned map[string]bool
+	if !in.TiersOnly {
+		pinned, err = sw.planPins(ctx)
+		if err != nil {
+			return out, nil, err
+		}
 	}
 	out.Revision = catalog.OverridesRevision
 	if len(plan.changes) != 0 {
@@ -163,7 +188,7 @@ func (c *Component) switchAll(ctx context.Context, in assistantwire.ModelSwitchA
 		out.Revision = projected.OverridesRevision
 	}
 	var follow []assistantwire.ModelConversationPick
-	if in.FollowDefaults {
+	if !in.TiersOnly && in.FollowDefaults {
 		follow = sw.planFollow(pinned)
 	}
 	if in.DryRun || len(plan.changes) == 0 && sw.tiers == nil {
@@ -314,11 +339,32 @@ func (s *switchAllPlan) switchRow(row ModelPurpose, kind assistantwire.ModelSwit
 	return nil
 }
 
+// Memory extensions use a memory segment in their public purpose ID. Check the
+// runtime too, since a launcher can supply its default model implicitly.
+func memoryPurpose(id string) bool {
+	if !isExtensionPurpose(id) {
+		return false
+	}
+	return slices.Contains(strings.FieldsFunc(strings.ToLower(id), func(r rune) bool {
+		return r == '.' || r == '-' || r == '_'
+	}), "memory")
+}
+
+func codexTarget(provider ModelProvider, model string) bool {
+	name := strings.TrimPrefix(provider.ID, "launcher.")
+	model = cmp.Or(model, provider.Model)
+	model = strings.ToLower(cmp.Or(provider.ModelAliases[model], model))
+	return isCodexReplacement(name, provider.Agent) || strings.HasPrefix(model, "gpt") || strings.Contains(model, "codex") || strings.Contains(model, "/gpt")
+}
+
 // trySwitchRow tries cand for row. matchedOrPlanned is true when row already matches cand (code is already_matches) or
 // cand was planned as a change (code is ""); false when cand cannot run row so a balanced switch can try the next one.
 func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelSwitchTargetKind, cand switchTarget) (assistantwire.ModelSwitchSkipCode, string, bool, error) {
 	p, c, ctx := s.plan, s.plan.next.c, s.plan.next.ctx
 	id := row.ID
+	if s.balanced() && (id == PurposeMain || memoryPurpose(id) && codexTarget(cand.provider, cand.req.Model)) {
+		return assistantwire.ModelSwitchSkipCodeIncompatible, "", true, nil
+	}
 	if !slices.Contains(row.ProviderIDs, cand.provider.ID) {
 		code := assistantwire.ModelSwitchSkipCodeIncompatible
 		if row.Kind == "launcher" && cand.provider.Kind != "launcher" {
@@ -378,6 +424,23 @@ func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelS
 // screening model it leads to would break the plugins that need it, and returns the skip code and reason.
 func (s *switchAllPlan) checkInheritors(row ModelPurpose) (assistantwire.ModelSwitchSkipCode, string, bool, error) {
 	p := s.plan
+	// An unchanged child record can still receive a new model through its parent.
+	if s.balanced() {
+		for _, child := range s.catalog.Purposes {
+			if child.ID != PurposeMain && !memoryPurpose(child.ID) {
+				continue
+			}
+			next, err := p.next.evaluate(child, nil, nil)
+			if err != nil {
+				return "", "", false, err
+			}
+			b := next.effective
+			if b != child.Effective && (child.ID == PurposeMain || codexTarget(overrideProvider(b.Provider, p.inputs.providers), b.Model)) {
+				delete(p.changes, row.ID)
+				return assistantwire.ModelSwitchSkipCodeIncompatible, Mc(s.lang, "switch_skip_inheritor", i18n.Args{"use": child.Name}), true, nil
+			}
+		}
+	}
 	err := p.checkRetained(s.catalog)
 	if err == nil {
 		err = p.next.checkFinalTriage(p.live, false)

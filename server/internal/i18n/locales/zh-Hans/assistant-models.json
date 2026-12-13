@@ -220,6 +220,7 @@
   "err_switch_all_provider": "这个模型来源在当前 Manager 上不可用。",
   "switch_skip_already_matches": "已经在用这个模型。",
   "switch_skip_incompatible": "不能在这个模型来源上运行。",
+  "switch_skip_not_selected": "未选择此预设。",
   "switch_skip_read_only": "这项设置不能在这里修改。",
   "switch_skip_triage_in_use": "筛选消息的插件需要当前的筛选模型。",
   "switch_skip_launcher_required": "需要 Agent 启动器，不能用直连 API。",
