@@ -148,7 +148,11 @@ export function reconcileReplay(previous, next) {
   const oldIds = []
   let pending
   for (const item of previous.items) {
-    if (item.role !== 'user' || (item.kind !== 'image' && !isUserText(item))) continue
+    // The ID spans only one message's contiguous images and text.
+    if (item.role !== 'user' || (item.kind !== 'image' && !isUserText(item))) {
+      pending = undefined
+      continue
+    }
     if (item.client_msg_id) pending = item.client_msg_id
     if (isUserText(item)) {
       oldIds.push(item.client_msg_id || pending)

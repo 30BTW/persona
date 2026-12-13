@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
-import { legacyEnvName } from '../../runtime-sdk/lib/compat.js'
+import { legacyEnvName, stripSnapshotBlocks } from '../../runtime-sdk/lib/compat.js'
 import { isAssistantDir, stateDir } from '../../runtime-sdk/lib/identity.js'
 
 const READ_ONLY_KINDS = new Set(['read', 'search', 'web_extract', 'fetch', 'think'])
@@ -12,15 +12,13 @@ const PATH_SEG_RE = sep === '\\' ? /[\\/]+/ : /\/+/
 const badWinPath = (p) => sep === '\\' && (/^[A-Za-z]:(?![\\/])/.test(p) || /^[/\\](?![/\\])/.test(p))
 const hasTildePrefix = (p) => p === '~' || /^~[^/\\]*[/\\]/.test(p)
 
-// A Persona context block the node adds to an assistant message is not part of the
-// conversation the user typed. A context quoted from the phone carries attributes and
-// stays visible, so only the plain opening tag matches.
-const ASSISTANT_CONTEXT_RE = /<persona-context>[\s\S]*?<\/persona-context>\s*/g
-
+// The Persona context and view-error blocks the node adds to an assistant message are not
+// part of the conversation the user typed. A context quoted from the phone carries
+// attributes and stays visible (the shared runtime-sdk rule).
 export function stripAssistantContext(text) {
   // The runtime trims user text before sending, so trimming what remains after the
-  // context block restores the text the user actually typed.
-  return typeof text === 'string' ? text.replace(ASSISTANT_CONTEXT_RE, '').trim() : text
+  // blocks restores the text the user actually typed.
+  return typeof text === 'string' ? stripSnapshotBlocks(text).trim() : text
 }
 
 export function userHome(env = process.env) {
@@ -74,11 +72,11 @@ function objectInput(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined
 }
 
+// Two different commands in one payload cannot be inspected: neither is checked against
+// the gates nor auto-approved.
 export function shellCommand(input) {
-  for (const key of ['command', 'cmd']) {
-    if (typeof input?.[key] === 'string' && input[key].trim()) return input[key]
-  }
-  return undefined
+  const found = ['command', 'cmd'].map((key) => input?.[key]).filter((value) => typeof value === 'string' && value.trim())
+  return new Set(found).size === 1 ? found[0] : undefined
 }
 
 function realPath(p, base = '', st = { hops: 0 }) {
