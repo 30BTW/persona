@@ -303,6 +303,8 @@ class InboxDataOwner @Inject constructor(
         override suspend fun saveDraft(target: ReplyTarget, draft: ReplyDraft) = use { it.inbox.saveDraft(target, draft) }
         override suspend fun reply(target: ReplyTarget, request: ReplyRequest) = use { it.inbox.reply(target, request) }
         override suspend fun downloadFile(file: LarkPart.File) = use { it.inbox.downloadFile(file) }
+        override suspend fun sendLarkAttachment(feedId: String, upload: LarkAttachmentUpload) =
+            use { it.inbox.sendLarkAttachment(feedId, upload) }
         override suspend fun replyStatus(target: ReplyTarget, clientId: String) = use { it.inbox.replyStatus(target, clientId) }
         override suspend fun verifyReply(target: ReplyTarget, clientId: String) = use { it.inbox.verifyReply(target, clientId) }
         override suspend fun askPersona(itemId: String, action: InboxAiAction) = use { it.inbox.askPersona(itemId, action) }

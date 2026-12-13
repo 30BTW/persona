@@ -236,6 +236,16 @@ interface InboxRepository : persona.core.contracts.api.InboxRepository {
     /** Download authenticated media and return a content URI suitable for a read grant. */
     suspend fun downloadFile(file: LarkPart.File): String
 
+    /**
+     * Uploads one image or file attachment to a Feishu conversation (`POST /api/v1/lark/conversations/{feed}/images` or `/files`).
+     * Returns the server receipt (`messageId` may be null for accepted file uploads).
+     */
+    suspend fun sendLarkAttachment(
+        feedId: String,
+        upload: persona.core.contracts.api.LarkAttachmentUpload,
+    ): persona.core.contracts.api.LarkAttachmentReceipt =
+        throw UnsupportedOperationException("Lark attachments unavailable")
+
     /** A Moments post, read through [manager] (the chat or item its link was opened from; the default's, or null, names none). */
     suspend fun momentsPost(postId: String, manager: String? = null): persona.core.contracts.LarkMomentsPost = error("Moments post unavailable")
     suspend fun momentsComments(postId: String, manager: String? = null): List<persona.core.contracts.LarkMomentsComment> = emptyList()

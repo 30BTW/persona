@@ -117,7 +117,7 @@ internal fun LarkChatThreadSheet(root: LarkMessage, repository: InboxRepository,
 }
 
 @Composable
-private fun LarkConversationBottomBar(
+internal fun LarkConversationBottomBar(
     repository: InboxRepository,
     route: LarkRoute,
     title: String,
@@ -135,18 +135,37 @@ private fun LarkConversationBottomBar(
     onHandOff: () -> Unit,
     onEditingDraftChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
+    attachmentController: LarkAttachmentDraftController? = null,
+    attachmentRoute: persona.core.contracts.api.LarkAttachmentRoute = persona.core.contracts.api.LarkAttachmentRoute(),
 ) {
     val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
+    val hubFeatures = LocalHubFeatures.current
     val senders = rememberMessagingSenders(repository, source = "lark", conversationId = route.feedId)
     val senderSelection = senders.selection
     val alternateSender = persona.core.domain.answer.OutboundSenderRules.isAlternateMessagingSender(senderSelection, "lark")
+    val attachments = attachmentController ?: rememberLarkAttachmentController(route.feedId)
+    val attachmentState by attachments.state.collectAsStateWithLifecycle()
+    val blockedBySender = alternateSender && (attachmentState.hasAttachments || attachmentState.stagingCount > 0)
+    val canSubmitPayload = reply.draft.text.isNotBlank() || attachmentState.hasSendableAttachments
     LarkReplyComposerField(
         repository = repository,
         composer = composer,
         state = reply,
         mentionFeed = larkMentionFeed(route.feedId, conversation),
         onSend = {
-            if (senderSelection.canSend) {
+            val hasText = reply.draft.text.isNotBlank()
+            val hasFiles = attachmentState.hasAttachments
+            if (!senderSelection.canSend || (!hasText && !hasFiles)) return@LarkReplyComposerField
+            if (attachmentState.sending || attachmentState.stagingCount > 0) return@LarkReplyComposerField
+            if (hasFiles) {
+                val blocker = attachments.preSendBlocker(attachmentRoute, hubFeatures, alternateSender, resources)
+                if (blocker != null) {
+                    attachments.showNotice(blocker)
+                    return@LarkReplyComposerField
+                }
+            }
+            if (hasText) {
                 composer.send(
                     context = repository.pagePins,
                     selectedSender = senderSelection.effectiveKey.takeIf { alternateSender },
@@ -155,12 +174,49 @@ private fun LarkConversationBottomBar(
                     onSenderInvalidated = senders::refreshAfterInvalidation,
                 )
             }
+            if (hasFiles) {
+                scope.launch {
+                    val anySent = attachments.sendAll(
+                        repository = repository,
+                        feedId = route.feedId,
+                        route = attachmentRoute,
+                        hubFeatures = hubFeatures,
+                        alternateSender = alternateSender,
+                        resources = resources,
+                    )
+                    if (anySent) {
+                        try { repository.latestConversation(route.feedId) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { onRefresh() }
+                    }
+                }
+            }
         },
         placeholder = stringResource(R.string.inbox_lark_reply_to, title),
         modifier = Modifier.imePadding(),
-        sendEnabled = senderSelection.canSend,
+        sendEnabled = senderSelection.canSend && !blockedBySender && attachmentState.stagingCount == 0 && canSubmitPayload,
+        leading = {
+            LarkAttachmentPickerButton(
+                controller = attachments,
+                route = attachmentRoute,
+                enabled = reply.canEdit,
+                alternateSender = alternateSender,
+            )
+        },
+        hasAttachments = attachmentState.hasAttachments,
+        sendingOverride = attachmentState.sending,
         accessory = {
-            if (senderSelection.hasOptions || senderSelection.loading) OutboundSenderPicker(senders, enabled = reply.canEdit, compact = true)
+            LarkAttachmentAccessory(
+                state = attachmentState,
+                alternateSender = alternateSender,
+                onRemove = attachments::remove,
+                onDismissNotice = attachments::dismissNotice,
+                onCheckChat = {
+                    attachments.dismissNotice()
+                    onRefresh()
+                },
+            )
+            if (senderSelection.hasOptions || senderSelection.loading) OutboundSenderPicker(senders, enabled = reply.canEdit && !attachmentState.sending, compact = true)
             // Opened in place of the item's extension page, which broke: one line with "Retry" (inbox_item, #1683).
             InboxExtensionNotice(route.itemId, route, Modifier)
             record?.let { InboxAiActions(onDraft = onDraft, onHandOff = onHandOff) }

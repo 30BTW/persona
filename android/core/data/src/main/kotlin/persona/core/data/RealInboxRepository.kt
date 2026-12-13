@@ -2279,6 +2279,38 @@ class RealInboxRepository(
     }
 
     override suspend fun downloadFile(file: LarkPart.File): String = download(requireTransport(), file)
+
+    override suspend fun sendLarkAttachment(feedId: String, upload: LarkAttachmentUpload): LarkAttachmentReceipt {
+        require(feedId.isNotBlank() && upload.clientId.isNotBlank() && upload.name.isNotBlank() && upload.mime.isNotBlank())
+        val transport = requireTransport()
+        if (!online()) throw IOException("sends once connected")
+        val context = currentCoroutineContext()
+        val explicitContextManager = context[RequestManager]?.id
+        val pinnedManager = context[ManagerPins]?.manager(listOf("lark", "conversations", feedId))
+        val singleRecordManager = current.value.records.filter { it.feedId == feedId }.singleOrNull()?.manager
+        val opened = openedManager(feedId)
+        val rawManager = explicitContextManager ?: pinnedManager ?: singleRecordManager ?: opened
+        val resolvedManager = rawManager?.trim()?.takeIf { it.isNotEmpty() && it != ManagerRoster.ASSISTANT_MANAGER }
+        val response = when (upload.kind) {
+            LarkAttachmentKind.Image -> transport.sendLarkImage(feedId, upload, manager = resolvedManager)
+            LarkAttachmentKind.File -> transport.sendLarkFile(feedId, upload, manager = resolvedManager)
+        }
+        if (!owns(transport)) throw CancellationException("Pairing changed")
+        val rawId = response.optional("message_id")?.trim()
+            ?: response.obj("message")?.optional("message_id")?.trim()
+            ?: response.obj("message")?.optional("id")?.trim()
+        return when (upload.kind) {
+            LarkAttachmentKind.Image -> {
+                if (rawId.isNullOrBlank()) throw LarkAttachmentReceiptMissing()
+                LarkAttachmentReceipt(messageId = rawId)
+            }
+            LarkAttachmentKind.File -> {
+                val confirmedId = rawId?.takeIf { it.isNotBlank() && !it.startsWith("local:") }
+                LarkAttachmentReceipt(messageId = confirmedId)
+            }
+        }
+    }
+
     override suspend fun askPersona(itemId: String, action: InboxAiAction) = askPersona(InboxPersonaRequest(itemId, action))
 
     override suspend fun askPersona(request: InboxPersonaRequest) = personaLock.withLock {

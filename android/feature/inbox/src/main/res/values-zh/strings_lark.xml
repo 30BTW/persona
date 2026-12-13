@@ -177,4 +177,31 @@
     </plurals>
     <string name="inbox_lark_doc_comment_selection">评论</string>
     <string name="inbox_lark_doc_comment_passage">评论这段</string>
+    <string name="inbox_lark_attach_add">添加附件</string>
+    <string name="inbox_lark_attach_sheet_title">添加附件</string>
+    <string name="inbox_lark_attach_photos">图片</string>
+    <string name="inbox_lark_attach_photos_hint">每次最多 4 个附件，图片自动压缩至 7.5 MiB 以内</string>
+    <string name="inbox_lark_attach_files">文件</string>
+    <string name="inbox_lark_attach_files_hint">单个文件不超过 100 MiB</string>
+    <string name="inbox_lark_attach_remove">移除 %1$s</string>
+    <string name="inbox_lark_attach_preparing">正在准备附件…</string>
+    <string name="inbox_lark_attach_sending">正在发送附件…</string>
+    <string name="inbox_lark_attach_default_name">未命名文件</string>
+    <string name="inbox_lark_attach_default_photo_name">图片.jpg</string>
+    <string name="inbox_lark_attach_empty">「%1$s」为空文件，无法发送。</string>
+    <string name="inbox_lark_attach_too_big">「%1$s」超过 100 MiB，无法发送。</string>
+    <string name="inbox_lark_attach_image_too_big">图片「%1$s」压缩后仍超过 7.5 MiB，请选择更小的图片。</string>
+    <string name="inbox_lark_attach_unreadable">无法读取「%1$s」，请重新选择。</string>
+    <plurals name="inbox_lark_attach_too_many">
+        <item quantity="other">每次最多添加 4 个附件，其余 %1$d 个未添加。</item>
+    </plurals>
+    <string name="inbox_lark_attach_upgrade">请先更新 Persona 服务器与飞书扩展，即可发送图片和文件。</string>
+    <string name="inbox_lark_attach_quote_unsupported">请先更新 Persona 服务器上的飞书扩展，即可在引用或话题中发送图片和文件。</string>
+    <string name="inbox_lark_attach_native_only">附件仅支持使用当前默认账号发送。请移除附件或切换回默认账号后再发送。</string>
+    <string name="inbox_lark_attach_unknown_result">暂无法确认「%1$s」是否已发出，请先刷新查看会话，勿重复发送。</string>
+    <string name="inbox_lark_attach_send_failed">「%1$s」发送失败，请重试或移除。</string>
+    <string name="inbox_lark_attach_send_failed_detail">「%1$s」发送失败：%2$s</string>
+    <string name="inbox_lark_attach_check">查看会话</string>
+    <string name="inbox_lark_attach_dismiss">知道了</string>
+    <string name="inbox_lark_attach_picker_unavailable">没有可用于选择图片或文件的应用。</string>
 </resources>

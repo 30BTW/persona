@@ -265,6 +265,18 @@ interface InboxAssistantTransport {
     /** `POST /api/v1/lark/conversations/{feed}/read-states` `{message_ids}`: receipts of my messages. */
     suspend fun larkReadStates(feedId: String, messageIds: List<String>): JsonObject =
         throw UnsupportedOperationException("Read receipts unavailable")
+    /** `POST /api/v1/lark/conversations/{feed}/images`: JSON with base64 `data`, optional `reply_to` and `thread`. */
+    suspend fun sendLarkImage(
+        feedId: String,
+        upload: LarkAttachmentUpload,
+        manager: String? = null,
+    ): JsonObject = throw UnsupportedOperationException("Lark image upload unavailable")
+    /** `POST /api/v1/lark/conversations/{feed}/files`: raw `application/octet-stream` body with query metadata. */
+    suspend fun sendLarkFile(
+        feedId: String,
+        upload: LarkAttachmentUpload,
+        manager: String? = null,
+    ): JsonObject = throw UnsupportedOperationException("Lark file upload unavailable")
 }
 
 interface InboxAssistantConnection {

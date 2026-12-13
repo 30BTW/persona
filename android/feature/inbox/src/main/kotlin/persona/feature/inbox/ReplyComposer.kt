@@ -3,6 +3,7 @@ package persona.feature.inbox
 import persona.core.designsystem.*
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -333,15 +334,21 @@ internal fun ReplyComposerField(
     modifier: Modifier = Modifier,
     sendEnabled: Boolean = true,
     probePage: String? = null,
+    leading: (@Composable RowScope.() -> Unit)? = null,
+    hasAttachments: Boolean = false,
+    sendingOverride: Boolean = false,
     accessory: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     InboxReplyDraftProbe(probePage, state.draft.text, focused)
     val keyboard = LocalSoftwareKeyboardController.current
+    val isSending = state.sending || sendingOverride
+    val hasPayload = state.draft.text.isNotBlank() || hasAttachments
     ComposerFrame(modifier,
+        leading = leading,
         // Blank space around the field types too, as in the chat composer (#894, #4093).
-        onBlankTap = { if (state.canEdit) { focus.requestFocus(); keyboard?.show() } },
+        onBlankTap = { if (state.canEdit && !sendingOverride) { focus.requestFocus(); keyboard?.show() } },
         accessory = {
             accessory?.invoke(this)
             ReplyStatus(state)
@@ -350,15 +357,15 @@ internal fun ReplyComposerField(
             if (state.delivery in setOf(ReplyDelivery.Unknown, ReplyDelivery.NeedsConfirmation)) {
                 JButton(stringResource(R.string.inbox_reply_check), onSend,
                     size = JButtonSize.Small,
-                    enabled = sendEnabled && !state.loading && !state.sending && state.draft.text.isNotBlank())
+                    enabled = sendEnabled && !state.loading && !isSending && hasPayload)
             } else SendButton(onSend,
-                loading = state.sending,
-                enabled = sendEnabled && !state.loading && !state.sending && state.draft.text.isNotBlank() &&
+                loading = isSending,
+                enabled = sendEnabled && !state.loading && !isSending && hasPayload &&
                     state.delivery !in setOf(ReplyDelivery.Queued, ReplyDelivery.WaitingForNetwork, ReplyDelivery.Verifying))
         },
         field = {
             ComposerTextField(state.draft.text, onUpdate, placeholder,
                 Modifier.focusRequester(focus).testTag("inbox-reply-field").onFocusChanged { focused = it.isFocused },
-                enabled = state.canEdit)
+                enabled = state.canEdit && !sendingOverride)
         })
 }

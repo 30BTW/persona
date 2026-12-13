@@ -111,6 +111,8 @@ internal class PinnedInboxRepository(val base: InboxRepository, val pins: Manage
     override suspend fun saveDraft(target: ReplyTarget, draft: ReplyDraft) = withContext(pins) { base.saveDraft(target, draft) }
     override suspend fun reply(target: ReplyTarget, request: ReplyRequest) = withContext(pins) { base.reply(target, request) }
     override suspend fun downloadFile(file: LarkPart.File) = withContext(pins) { base.downloadFile(file) }
+    override suspend fun sendLarkAttachment(feedId: String, upload: persona.core.contracts.api.LarkAttachmentUpload) =
+        withContext(pins) { base.sendLarkAttachment(feedId, upload) }
     override suspend fun momentsPost(postId: String, manager: String?) = withContext(pins) { base.momentsPost(postId, manager) }
     override suspend fun momentsComments(postId: String, manager: String?) = withContext(pins) { base.momentsComments(postId, manager) }
     override suspend fun urlPreview(messageId: String, url: String) = withContext(pins) { base.urlPreview(messageId, url) }

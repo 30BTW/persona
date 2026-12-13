@@ -177,4 +177,31 @@
     </plurals>
     <string name="inbox_lark_doc_comment_selection">コメント</string>
     <string name="inbox_lark_doc_comment_passage">この段落にコメント</string>
+    <string name="inbox_lark_attach_add">添付ファイルを追加</string>
+    <string name="inbox_lark_attach_sheet_title">添付ファイルを追加</string>
+    <string name="inbox_lark_attach_photos">写真</string>
+    <string name="inbox_lark_attach_photos_hint">一度に 4 個まで、画像は 7.5 MiB 以下に圧縮されます</string>
+    <string name="inbox_lark_attach_files">ファイル</string>
+    <string name="inbox_lark_attach_files_hint">1 ファイルあたり最大 100 MiB</string>
+    <string name="inbox_lark_attach_remove">%1$s を削除</string>
+    <string name="inbox_lark_attach_preparing">添付ファイルを準備中…</string>
+    <string name="inbox_lark_attach_sending">添付ファイルを送信中…</string>
+    <string name="inbox_lark_attach_default_name">名称未設定のファイル</string>
+    <string name="inbox_lark_attach_default_photo_name">写真.jpg</string>
+    <string name="inbox_lark_attach_empty">「%1$s」は空のファイルのため送信できません。</string>
+    <string name="inbox_lark_attach_too_big">「%1$s」は 100 MiB を超えているため送信できません。</string>
+    <string name="inbox_lark_attach_image_too_big">画像「%1$s」は圧縮後も 7.5 MiB を超えています。小さい画像を選んでください。</string>
+    <string name="inbox_lark_attach_unreadable">「%1$s」を読み込めませんでした。もう一度選んでください。</string>
+    <plurals name="inbox_lark_attach_too_many">
+        <item quantity="other">一度に添付できるのは 4 個までです。%1$d 個は追加されませんでした。</item>
+    </plurals>
+    <string name="inbox_lark_attach_upgrade">画像やファイルを送るには、Persona サーバーと Lark 拡張を更新してください。</string>
+    <string name="inbox_lark_attach_quote_unsupported">引用やスレッドで画像やファイルを送るには、Persona サーバーの Lark 拡張を更新してください。</string>
+    <string name="inbox_lark_attach_native_only">添付ファイルはデフォルトのアカウントから送信する場合のみ対応しています。削除するか元の送信元に戻してください。</string>
+    <string name="inbox_lark_attach_unknown_result">「%1$s」が送信できたか確認できません。再送する前にチャットを確認してください。</string>
+    <string name="inbox_lark_attach_send_failed">「%1$s」を送信できませんでした。再試行するか削除してください。</string>
+    <string name="inbox_lark_attach_send_failed_detail">「%1$s」を送信できませんでした：%2$s</string>
+    <string name="inbox_lark_attach_check">チャットを確認</string>
+    <string name="inbox_lark_attach_dismiss">閉じる</string>
+    <string name="inbox_lark_attach_picker_unavailable">写真やファイルを選択できるアプリが見つかりません。</string>
 </resources>

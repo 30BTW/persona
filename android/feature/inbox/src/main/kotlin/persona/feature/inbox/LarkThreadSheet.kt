@@ -1,5 +1,6 @@
 package persona.feature.inbox
 
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 
@@ -22,6 +23,7 @@ internal fun LarkThreadSheet(
     repository: InboxRepository,
     mentionFeed: String? = null,
     conversationFeedId: String? = mentionFeed,
+    attachmentController: LarkAttachmentDraftController? = null,
     onDismiss: () -> Unit,
 ) {
     val loader = remember(root.id, root.thread) { root.thread?.let { LarkThreadLoader(root.id, it) } }
@@ -85,6 +87,8 @@ internal fun LarkThreadSheet(
                     StatusText(stringResource(R.string.inbox_lark_thread_no_reply))
                 } else {
                     val reply by composer.state.collectAsStateWithLifecycle()
+                    val resources = LocalResources.current
+                    val hubFeatures = LocalHubFeatures.current
                     val senders = rememberMessagingSenders(
                         repository = repository,
                         source = "lark",
@@ -95,6 +99,14 @@ internal fun LarkThreadSheet(
                     )
                     val senderSelection = senders.selection
                     val alternateSender = persona.core.domain.answer.OutboundSenderRules.isAlternateMessagingSender(senderSelection, "lark")
+                    val threadFeed = conversationFeedId?.takeIf { it.isNotBlank() }
+                    val threadRoute = remember(root.id) {
+                        persona.core.contracts.api.LarkAttachmentRoute(replyTo = root.id, thread = true, threadRoot = root.id)
+                    }
+                    val attachments = if (threadFeed != null) attachmentController ?: rememberLarkAttachmentController("thread:${root.id}") else null
+                    val attachmentState = attachments?.state?.collectAsStateWithLifecycle()?.value ?: LarkAttachmentDraftState()
+                    val blockedBySender = alternateSender && (attachmentState.hasAttachments || attachmentState.stagingCount > 0)
+                    val canSubmitPayload = reply.draft.text.isNotBlank() || attachmentState.hasSendableAttachments
                     LaunchedEffect(reply.sent) { if (reply.sent) loader?.load() }
                     if (reply.sent) StatusText(stringResource(R.string.inbox_sent))
                     LarkReplyComposerField(
@@ -103,7 +115,18 @@ internal fun LarkThreadSheet(
                         state = reply,
                         mentionFeed = mentionFeed,
                         onSend = {
-                            if (senderSelection.canSend) {
+                            val hasText = reply.draft.text.isNotBlank()
+                            val hasFiles = attachments != null && attachmentState.hasAttachments
+                            if (!senderSelection.canSend || (!hasText && !hasFiles)) return@LarkReplyComposerField
+                            if (attachmentState.sending || attachmentState.stagingCount > 0) return@LarkReplyComposerField
+                            if (hasFiles && attachments != null) {
+                                val blocker = attachments.preSendBlocker(threadRoute, hubFeatures, alternateSender, resources)
+                                if (blocker != null) {
+                                    attachments.showNotice(blocker)
+                                    return@LarkReplyComposerField
+                                }
+                            }
+                            if (hasText) {
                                 composer.send(
                                     context = repository.pagePins,
                                     selectedSender = senderSelection.effectiveKey.takeIf { alternateSender },
@@ -114,12 +137,50 @@ internal fun LarkThreadSheet(
                                     onSenderInvalidated = senders::refreshAfterInvalidation,
                                 )
                             }
+                            if (hasFiles && threadFeed != null) {
+                                val controller = attachments ?: return@LarkReplyComposerField
+                                scope.launch {
+                                    val anySent = controller.sendAll(
+                                        repository = repository,
+                                        feedId = threadFeed,
+                                        route = threadRoute,
+                                        hubFeatures = hubFeatures,
+                                        alternateSender = alternateSender,
+                                        resources = resources,
+                                    )
+                                    if (anySent) loader?.load()
+                                }
+                            }
                         },
                         placeholder = stringResource(R.string.inbox_lark_thread_reply),
-                        sendEnabled = senderSelection.canSend,
-                        accessory = if (senderSelection.hasOptions || senderSelection.loading) ({
-                            OutboundSenderPicker(senders, enabled = reply.canEdit, compact = true)
+                        sendEnabled = senderSelection.canSend && !blockedBySender && attachmentState.stagingCount == 0 && canSubmitPayload,
+                        leading = if (attachments != null) ({
+                            LarkAttachmentPickerButton(
+                                controller = attachments,
+                                route = threadRoute,
+                                enabled = reply.canEdit,
+                                alternateSender = alternateSender,
+                            )
                         }) else null,
+                        hasAttachments = attachmentState.hasAttachments,
+                        sendingOverride = attachmentState.sending,
+                        accessory = {
+                            if (attachments != null) {
+                                LarkAttachmentAccessory(
+                                    state = attachmentState,
+                                    alternateSender = alternateSender,
+                                    onRemove = attachments::remove,
+                                    onDismissNotice = attachments::dismissNotice,
+                                    onCheckChat = {
+                                        attachments.dismissNotice()
+                                        scope.launch { loader?.load() }
+                                    },
+                                )
+                            }
+                            if (senderSelection.hasOptions || senderSelection.loading) {
+                                OutboundSenderPicker(senders, enabled = reply.canEdit && !attachmentState.sending, compact = true)
+                            }
+                        },
                     )
                 }
             }

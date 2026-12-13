@@ -1,6 +1,7 @@
 package persona.feature.inbox
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,9 +109,12 @@ internal fun LarkReplyComposerField(
     placeholder: String,
     modifier: Modifier = Modifier,
     sendEnabled: Boolean = true,
+    leading: (@Composable RowScope.() -> Unit)? = null,
+    hasAttachments: Boolean = false,
+    sendingOverride: Boolean = false,
     accessory: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    val query = mentionFeed?.takeIf { state.canEdit }?.let { larkMentionQuery(state.draft.text) }
+    val query = mentionFeed?.takeIf { state.canEdit && !sendingOverride }?.let { larkMentionQuery(state.draft.text) }
     var members by remember(mentionFeed) { mutableStateOf<List<LarkMember>>(emptyList()) }
     LaunchedEffect(mentionFeed, query, repository) {
         members = emptyList()
@@ -124,13 +128,24 @@ internal fun LarkReplyComposerField(
             emptyList()
         }
     }
-    ReplyComposerField(state, composer::update, onSend, placeholder, modifier, sendEnabled = sendEnabled, accessory = {
-        if (query != null) {
-            LarkMentionPicker(query, members, onPick = { picked ->
-                composer.mention(picked)
-                members = emptyList()
-            })
-        }
-        accessory?.invoke(this)
-    })
+    ReplyComposerField(
+        state = state,
+        onUpdate = composer::update,
+        onSend = onSend,
+        placeholder = placeholder,
+        modifier = modifier,
+        sendEnabled = sendEnabled,
+        leading = leading,
+        hasAttachments = hasAttachments,
+        sendingOverride = sendingOverride,
+        accessory = {
+            if (query != null) {
+                LarkMentionPicker(query, members, onPick = { picked ->
+                    composer.mention(picked)
+                    members = emptyList()
+                })
+            }
+            accessory?.invoke(this)
+        },
+    )
 }

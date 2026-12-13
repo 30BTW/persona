@@ -8,11 +8,16 @@ import persona.core.contracts.api.InboxAssistantTransport
 import persona.core.contracts.api.InboxBulkAction
 import persona.core.contracts.api.InboxDoneTarget
 import persona.core.contracts.api.InboxFolded
+import persona.core.contracts.api.LarkAttachmentKind
+import persona.core.contracts.api.LarkAttachmentLimits
+import persona.core.contracts.api.LarkAttachmentReceiptMissing
+import persona.core.contracts.api.LarkAttachmentUpload
 import persona.core.contracts.api.LarkMention
 import persona.core.contracts.api.LarkThreadTransport
 import persona.core.contracts.api.MailReplyTarget
 import persona.core.contracts.api.MailReplyTargetChanged
 import persona.core.contracts.api.ManagerRoster
+import persona.core.contracts.api.RequestManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,9 +33,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 private fun JsonObjectBuilder.putLarkMentions(mentions: List<LarkMention>) {
@@ -45,7 +52,7 @@ private fun JsonObjectBuilder.putLarkMentions(mentions: List<LarkMention>) {
 
 class HttpInboxAssistantTransport private constructor(
     override val scope: String,
-    private val request: suspend (String, String, RequestBody?, Boolean, Long?) -> Response,
+    private val request: suspend (String, String, RequestBody?, Map<String, String>, Boolean, Long?, Long?) -> Response,
     private val consume: suspend (String, String, RequestBody?, (Response) -> JsonObject) -> JsonObject,
     private val mediaOrigin: () -> HttpUrl,
     private val publicImages: PublicImageReader,
@@ -56,8 +63,16 @@ class HttpInboxAssistantTransport private constructor(
         scope: String, connection: OkHttpHubConnection, publicImages: PublicImageReader = PublicImageReader.shared,
         isCurrent: () -> Boolean = { true },
     ) : this(
-        scope, { path, method, body, buffered, readTimeoutSeconds ->
-            connection.request(path, method, body, buffered = buffered, readTimeoutSeconds = readTimeoutSeconds)
+        scope, { path, method, body, headers, buffered, readTimeoutSeconds, writeTimeoutSeconds ->
+            connection.request(
+                path = path,
+                method = method,
+                body = body,
+                headers = headers,
+                buffered = buffered,
+                readTimeoutSeconds = readTimeoutSeconds,
+                writeTimeoutSeconds = writeTimeoutSeconds,
+            )
         },
         { path, method, body, read -> connection.consumeStream(path, emptyMap(), method, body, read) },
         { connection.activeRoute().endpoint.baseUrl() }, publicImages, isCurrent, HubReplyImages(connection, isCurrent),
@@ -98,7 +113,7 @@ class HttpInboxAssistantTransport private constructor(
                 val payload = body?.toString()?.toRequestBody(JsonMediaType)
                 if (decode != null) consume(url.apiPath(), method, payload) { response ->
                     decode(response.body, ::checkActive).also { checkActive() }
-                } else request(url.apiPath(), method, payload, false, readTimeoutSeconds).use { response ->
+                } else request(url.apiPath(), method, payload, emptyMap(), false, readTimeoutSeconds, null).use { response ->
                     BoundedInboxJson.read(response.body, ::checkActive).also { checkActive() }
                 }
             }
@@ -522,6 +537,89 @@ class HttpInboxAssistantTransport private constructor(
             buildJsonObject { putJsonArray("message_ids") { messageIds.distinct().forEach { add(it) } } })
     }
 
+    override suspend fun sendLarkImage(
+        feedId: String,
+        upload: LarkAttachmentUpload,
+        manager: String?,
+    ): JsonObject {
+        require(feedId.isNotBlank() && upload.clientId.isNotBlank() && upload.name.isNotBlank() && upload.mime.isNotBlank())
+        require(upload.kind == LarkAttachmentKind.Image) { "Expected an image attachment" }
+        return callExplicitManagerUpload(manager, LarkAttachmentLimits.IMAGE_UPLOAD_TIMEOUT_SECONDS) {
+            require(upload.file.isFile) { "Image attachment file is missing" }
+            val bytes = upload.file.readBytes()
+            require(bytes.isNotEmpty() && bytes.size <= LarkAttachmentLimits.MAX_IMAGE_BYTES) {
+                "Image size out of bounds: ${bytes.size}"
+            }
+            val replyTo = upload.route.replyTo?.trim()?.takeIf { it.isNotEmpty() }
+            val payload = buildJsonObject {
+                put("client_id", upload.clientId)
+                put("name", upload.name)
+                put("mime", upload.mime)
+                put("data", Base64.getEncoder().encodeToString(bytes))
+                if (replyTo != null) {
+                    put("reply_to", replyTo)
+                    if (upload.route.thread) put("thread", true)
+                }
+            }
+            url("api", "v1", "lark", "conversations", feedId, "images") to payload.toString().toRequestBody(JsonMediaType)
+        }
+    }
+
+    override suspend fun sendLarkFile(
+        feedId: String,
+        upload: LarkAttachmentUpload,
+        manager: String?,
+    ): JsonObject {
+        require(feedId.isNotBlank() && upload.clientId.isNotBlank() && upload.name.isNotBlank() && upload.mime.isNotBlank())
+        require(upload.kind == LarkAttachmentKind.File) { "Expected a file attachment" }
+        require(upload.file.isFile) { "File attachment is missing" }
+        val length = upload.file.length()
+        require(length in 1L..LarkAttachmentLimits.MAX_FILE_BYTES) { "File size out of bounds: $length" }
+        val timeout = LarkAttachmentLimits.uploadTimeoutSeconds(length)
+        return callExplicitManagerUpload(manager, timeout) {
+            val replyTo = upload.route.replyTo?.trim()?.takeIf { it.isNotEmpty() }
+            val target = url("api", "v1", "lark", "conversations", feedId, "files").newBuilder().apply {
+                addQueryParameter("client_id", upload.clientId)
+                addQueryParameter("name", upload.name)
+                addQueryParameter("mime", upload.mime)
+                if (replyTo != null) {
+                    addQueryParameter("reply_to", replyTo)
+                    upload.route.effectiveThreadRoot?.let { addQueryParameter("thread_root", it) }
+                }
+            }.build()
+            target to upload.file.asRequestBody(OctetStreamMediaType)
+        }
+    }
+
+    /**
+     * Multi-manager upload runner: pins [RequestManager] to `""` so an ambient secondary manager choice or outer
+     * coroutine [RequestManager] never leaks when [manager] is default/null; non-default [manager] sends an explicit
+     * `X-Persona-Manager` header and never `?manager=`.
+     */
+    private suspend fun callExplicitManagerUpload(
+        manager: String?,
+        timeoutSeconds: Long,
+        prepare: () -> Pair<HttpUrl, RequestBody>,
+    ): JsonObject = withContext(Dispatchers.IO + RequestManager("")) {
+        val context = currentCoroutineContext()
+        fun checkActive() {
+            context.ensureActive()
+            checkScope()
+        }
+        checkActive()
+        val cleanManager = manager?.trim()?.takeIf { it.isNotEmpty() && it != ManagerRoster.ASSISTANT_MANAGER }
+        val headers = if (cleanManager != null) mapOf(ManagerHeader to cleanManager) else emptyMap()
+        val (target, body) = prepare()
+        checkActive()
+        request(target.apiPath(), "POST", body, headers, true, timeoutSeconds, timeoutSeconds).use { response ->
+            checkActive()
+            val raw = response.body?.string().orEmpty().trim()
+            if (raw.isEmpty()) throw LarkAttachmentReceiptMissing()
+            val parsed = runCatching { JsonCodec.parseToJsonElement(raw) }.getOrNull()
+            (parsed as? JsonObject) ?: throw LarkAttachmentReceiptMissing()
+        }
+    }
+
     override suspend fun media(ref: String): ByteArray = readMedia(ref, document = false)
 
     /**
@@ -546,7 +644,7 @@ class HttpInboxAssistantTransport private constructor(
             path.startsWith("/api/v1/lark/media/") ||
             LarkMessageMediaPath.matches(path) ||
             AvatarPath.matches(path)) { "Invalid media path" }
-        return request(path + (media.encodedQuery?.let { "?$it" } ?: ""), "GET", null, true, null).use { response ->
+        return request(path + (media.encodedQuery?.let { "?$it" } ?: ""), "GET", null, emptyMap(), true, null, null).use { response ->
                 checkScope()
                 requireNotNull(response.body).bytes()
             }
@@ -559,6 +657,7 @@ class HttpInboxAssistantTransport private constructor(
         internal const val CREATE_CONVERSATION_TIMEOUT_SECONDS = 45L
 
         private val JsonMediaType = "application/json".toMediaType()
+        private val OctetStreamMediaType = "application/octet-stream".toMediaType()
         private val LarkMessageMediaPath = Regex("/api/v1/lark/messages/[^/]+/media/.+")
         private val AvatarPath = Regex("/api/v1/avatars/[^/]+/[^/]+")
 
@@ -569,24 +668,55 @@ class HttpInboxAssistantTransport private constructor(
             // Never forward pairing credentials to redirected media or repeat ambiguous writes.
             private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).build()
-            private val timeoutClients = java.util.concurrent.ConcurrentHashMap<Long, OkHttpClient>()
+            private val timeoutClients = java.util.concurrent.ConcurrentHashMap<Pair<Long?, Long?>, OkHttpClient>()
 
-            private suspend fun call(path: String, method: String, body: RequestBody?, readTimeoutSeconds: Long?): Call {
-                val target = base.hubUrl(path).withRequestManager()
-                val caller = if (readTimeoutSeconds != null) timeoutClients.computeIfAbsent(readTimeoutSeconds) { seconds ->
-                    http.newBuilder().readTimeout(seconds, TimeUnit.SECONDS).build()
+            private suspend fun call(
+                path: String,
+                method: String,
+                body: RequestBody?,
+                headers: Map<String, String>,
+                readTimeoutSeconds: Long?,
+                writeTimeoutSeconds: Long?,
+            ): Call {
+                val rawTarget = base.hubUrl(path).withRequestManager()
+                // When tests pass a bare OkHttpClient without HubHttpClient's interceptor, strip empty ?manager= so
+                // explicit-default calls stay clean while HubHttpClient-backed tests still see RequestManager("").
+                val target = if (http.interceptors.isEmpty() && rawTarget.queryParameter(ManagerQuery) == "") {
+                    rawTarget.newBuilder().removeAllQueryParameters(ManagerQuery).build()
+                } else {
+                    rawTarget
+                }
+                val caller = if (readTimeoutSeconds != null || writeTimeoutSeconds != null) {
+                    timeoutClients.computeIfAbsent(readTimeoutSeconds to writeTimeoutSeconds) { (read, write) ->
+                        http.newBuilder().apply {
+                            read?.let { readTimeout(it, TimeUnit.SECONDS) }
+                            write?.let { writeTimeout(it, TimeUnit.SECONDS) }
+                        }.build()
+                    }
                 } else http
-                return caller.newCall(Request.Builder().url(target).header("Authorization", "Bearer $token")
-                    .method(method, body).build())
+                return caller.newCall(
+                    Request.Builder().url(target).apply {
+                        headers.forEach { (name, value) -> header(name, value) }
+                    }.header("Authorization", "Bearer $token")
+                        .method(method, body).build(),
+                )
             }
 
-            suspend fun request(path: String, method: String, body: RequestBody?, buffered: Boolean, timeout: Long?) =
-                call(path, method, body, timeout).awaitResponse(buffered = buffered).also { response ->
+            suspend fun request(
+                path: String,
+                method: String,
+                body: RequestBody?,
+                headers: Map<String, String>,
+                buffered: Boolean,
+                timeout: Long?,
+                writeTimeout: Long?,
+            ) =
+                call(path, method, body, headers, timeout, writeTimeout).awaitResponse(buffered = buffered).also { response ->
                     if (!response.isSuccessful) throw response.use { HubFailure.from(it) }
                 }
 
             suspend fun consume(path: String, method: String, body: RequestBody?, read: (Response) -> JsonObject) =
-                call(path, method, body, null).awaitConsumedResponse { response ->
+                call(path, method, body, emptyMap(), null, null).awaitConsumedResponse { response ->
                     if (!response.isSuccessful) throw HubFailure.from(response, requireReadableBody = true)
                     read(response)
                 }
