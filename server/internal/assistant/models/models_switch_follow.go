@@ -42,7 +42,7 @@ func (c *Component) switchAllConversation(ctx context.Context, machine, sid stri
 		if !role.Valid() {
 			role = assistantwire.ModelConversationRoleOther
 		}
-		return cmp.Or(title, textfmt.Short(sid)), role, cmp.Or(purpose, "assistant")
+		return cmp.Or(strings.TrimSpace(title), textfmt.Short(sid)), role, cmp.Or(purpose, "assistant")
 	}
 	return textfmt.Short(sid), assistantwire.ModelConversationRoleOther, "assistant"
 }

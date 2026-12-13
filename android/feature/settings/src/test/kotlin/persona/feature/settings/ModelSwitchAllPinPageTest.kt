@@ -1,10 +1,12 @@
 package persona.feature.settings
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -84,5 +86,37 @@ class ModelSwitchAllPinPageTest {
         assertEquals(listOf("Pinned “Docs lead” to Claude Code"), notices)
         list.performScrollToNode(hasTestTag("direction-unpin-lead-2"))
         rule.onNodeWithTag("direction-unpin-lead-2").assertExists()
+    }
+
+    @Test fun directionLeadsShowTitlesAndFallBackToShortIdWhenBlank() {
+        val namedId = "agy-11112222-3333-4444-5555-666677778888"
+        val unnamedId = "agy-a1b2c3d4-0000-4000-8000-000000000001"
+        val hub = SwitchAllFakeHub().apply {
+            pins = mutableListOf(persona.core.contracts.generated.ModelDirectionPin(SessionID(unnamedId), "launcher.claude", "claude-default"))
+            leads = listOf(
+                ModelDirectionLead(SessionID(namedId), "Platform supervisor", pinned = false),
+                ModelDirectionLead(SessionID(unnamedId), "   ", pinned = true),
+            )
+            picks = emptyList()
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        val notices = mutableListOf<String>()
+        rule.setContent {
+            CompositionLocalProvider(LocalAppFeedback provides object : AppFeedback {
+                override fun failure(error: Throwable, operation: Boolean) = false
+                override fun notice(message: String): Boolean { notices += message; return true }
+            }) {
+                PersonaTheme { ModelSwitchAllPage(model) {} }
+            }
+        }
+        val list = rule.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasTestTag("direction-pin-row-$namedId"))
+        rule.onNodeWithText("Platform supervisor").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("direction-pin-row-$unnamedId"))
+        rule.onNodeWithText("agy-a1b2").assertIsDisplayed()
+        rule.onNodeWithTag("direction-unpin-$unnamedId").performClick()
+        rule.waitUntil(5_000) { notices.isNotEmpty() }
+        assertEquals(listOf("“agy-a1b2” now follows the global defaults"), notices)
     }
 }

@@ -558,4 +558,31 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     expect(sub()?.checked).toBe(false);
     expect(sub()?.disabled).toBe(true);
   });
+
+  it("shows each direction lead's title and falls back to the short session id when unnamed", async () => {
+    const namedId = "agy-11112222-3333-4444-5555-666677778888";
+    const unnamedId = "agy-a1b2c3d4-0000-4000-8000-000000000001";
+    const listed = {
+      pins: [{ direction_id: unnamedId, provider: "launcher.claude", model: "claude-default" }],
+      leads: [
+        { direction_id: namedId, title: "Platform supervisor", pinned: false },
+        { direction_id: unnamedId, title: "   ", pinned: true },
+      ],
+    };
+    await render(catalog(true), [], {
+      other: (url, method) => {
+        if (url.endsWith("/model-config/direction-pins")) return json(listed);
+        if (url.includes("/model-config/direction-pins/") && method === "DELETE") {
+          listed.pins = [];
+          return json({ removed: true });
+        }
+        return undefined;
+      },
+    });
+    await click("switch-all-open");
+    expect(q(`direction-pin-title-${namedId}`)?.textContent).toBe("Platform supervisor");
+    expect(q(`direction-pin-title-${unnamedId}`)?.textContent).toBe("agy-a1b2");
+    await click(`direction-unpin-${unnamedId}`);
+    expect(toasts).toContain("“agy-a1b2” now follows the global defaults");
+  });
 });

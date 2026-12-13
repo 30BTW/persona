@@ -111,7 +111,7 @@ internal class ModelSwitchAllModel(
             api.deleteDirectionPin(lead.directionId.raw)
             mutable.update { it.copy(pinDraft = it.pinDraft?.takeUnless { d -> d.direction == lead.directionId.raw }, preview = null, previewReplacesBalanced = false) }
             loadPins()
-            ResText.of(R.string.settings_switch_all_direction_pin_cleared, lead.title)
+            ResText.of(R.string.settings_switch_all_direction_pin_cleared, directionLeadTitle(lead))
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) }; null }
         finally { mutable.update { it.copy(pinBusy = null) } }
@@ -319,3 +319,7 @@ internal data class ModelSwitchAllState(
     val showsReplaceBalancedPreview: Boolean get() = previewReplacesBalanced &&
         preview?.changes.orEmpty().any { it.kind == ModelSwitchTargetKind.Preset && it.balanced != true }
 }
+
+/** Display name of a direction lead: the hub's title when non-blank, else the 8-char short session id. */
+internal fun directionLeadTitle(lead: ModelDirectionLead): String =
+    lead.title.trim().ifEmpty { lead.directionId.raw.take(8) }

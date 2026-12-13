@@ -6,7 +6,7 @@ import { formatNumber, t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
 import { restoreModelOverrides } from "../../lib/model-config-execution";
 import {
-  conversationPicks, deleteDirectionPin, directionPins, followAcrossAgents, modelSwitchSources, pinnedCounts, putDirectionPin, setFollowAcrossAgents,
+  conversationPicks, deleteDirectionPin, directionLeadTitle, directionPins, followAcrossAgents, modelSwitchSources, pinnedCounts, putDirectionPin, setFollowAcrossAgents,
   switchAllModels, type FollowAcrossAgents,
 } from "../../lib/model-switch-all";
 import { exactTime, relativeTime } from "../../lib/relative-time";
@@ -273,7 +273,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     setPinBusy(lead.direction_id);
     try {
       await deleteDirectionPin(lead.direction_id, manager);
-      toast(t("settings-modelconfiguration.switch_all_direction_pin_cleared", { name: lead.title }), "ok");
+      toast(t("settings-modelconfiguration.switch_all_direction_pin_cleared", { name: directionLeadTitle(lead) }), "ok");
       setPinDraft((d) => (d?.direction === lead.direction_id ? null : d)); setPreview(null); setPreviewReplacesBalanced(false); setPinsRead((n) => n + 1);
     } catch (e) {
       toast(errorText(e), "error");
@@ -667,11 +667,12 @@ function DirectionPins({ leads, pins, draft, busy, sources, pinText, onDraft, on
         {leads.map((lead) => {
           const pin = pinOf(lead.direction_id);
           const editing = draft?.direction === lead.direction_id;
+          const name = directionLeadTitle(lead);
           return (
             <li key={lead.direction_id} data-testid={`direction-pin-row-${lead.direction_id}`} className="py-1.5">
               <div className="flex min-w-0 items-center gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-meta text-ink">{lead.title}</div>
+                  <div className="truncate text-meta text-ink" data-testid={`direction-pin-title-${lead.direction_id}`}>{name}</div>
                   <div className="truncate text-submeta text-ink-3" data-testid={`direction-pin-status-${lead.direction_id}`}>
                     {pin ? pinText(pin) : t("settings-modelconfiguration.switch_all_direction_follows")}
                   </div>
@@ -685,7 +686,7 @@ function DirectionPins({ leads, pins, draft, busy, sources, pinText, onDraft, on
                       </Button>
                     )}
                     <Button tone="quiet" size="sm" testId={`direction-pin-${lead.direction_id}`} disabled={busy !== ""}
-                      onClick={() => onDraft({ direction: lead.direction_id, name: lead.title, provider: pin?.provider ?? sources[0]?.provider ?? "", model: pin?.model ?? "", effort: pin?.effort ?? "" })}>
+                      onClick={() => onDraft({ direction: lead.direction_id, name, provider: pin?.provider ?? sources[0]?.provider ?? "", model: pin?.model ?? "", effort: pin?.effort ?? "" })}>
                       {t(pin ? "settings-modelconfiguration.switch_all_direction_edit" : "settings-modelconfiguration.switch_all_direction_pin")}
                     </Button>
                   </div>

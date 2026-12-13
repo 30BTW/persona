@@ -6,6 +6,7 @@ import { MANAGER_HEADER } from "./manager-choice";
 import type { ModelConfigurationBody } from "./model-config";
 import type {
   ModelConversationPicks,
+  ModelDirectionLead,
   ModelDirectionPin,
   ModelDirectionPinRequest,
   ModelDirectionPins,
@@ -44,6 +45,13 @@ export const deleteDirectionPin = (direction: string, manager?: string) =>
 /** The conversations with a model of their own (each says whether it is pinned) and the scheduled tasks with theirs. */
 export const conversationPicks = (manager?: string) =>
   api<ModelConversationPicks>("/model-config/conversation-picks", { headers: managerHeaders(manager) });
+
+/** Display name of a direction lead: the hub's title when non-blank, else the 8-char short session id. */
+export function directionLeadTitle(lead: Pick<ModelDirectionLead, "direction_id" | "title">): string {
+  const title = lead.title?.trim();
+  if (title) return title;
+  return lead.direction_id.length > 8 ? lead.direction_id.slice(0, 8) : lead.direction_id;
+}
 
 /** How many pinned directions and pinned conversations (not leads) a switch will leave alone. The hub skips a direction
  *  pin only while its conversation still leads (a former lead's pin is kept but not applied), so with the server's

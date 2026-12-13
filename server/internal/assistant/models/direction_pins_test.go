@@ -11,15 +11,47 @@ import (
 
 type pinLeadHost struct {
 	*roleLaunchTestHost
-	leads map[string]bool
+	leads  map[string]bool
+	order  []string
+	titles map[string]string
 }
 
 func (h pinLeadHost) IsDirectionLead(_ context.Context, sid string) bool { return h.leads[sid] }
+func (h pinLeadHost) DirectionLeads(context.Context) []string            { return h.order }
+func (h pinLeadHost) SwitchAllConversation(_ context.Context, _, sid string) (string, assistantwire.ModelConversationRole, string) {
+	return h.titles[sid], assistantwire.ModelConversationRoleSupervisor, "assistant"
+}
+
+func TestDirectionPinListResolvesTitleAndFallsBackToShortID(t *testing.T) {
+	c, h := newRoleLaunchComponent(t)
+	namedID := "agy-11112222-3333-4444-5555-666677778888"
+	blankID := "agy-a1b2c3d4-0000-4000-8000-000000000001"
+	missingID := "agy-e6e69999-0000-4000-8000-000000000002"
+	c.host = pinLeadHost{
+		roleLaunchTestHost: h,
+		leads:              map[string]bool{namedID: true, blankID: true, missingID: true},
+		order:              []string{namedID, blankID, missingID},
+		titles:             map[string]string{namedID: "  Platform supervisor  ", blankID: "   "},
+	}
+	got, err := c.directionPinList(t.Context())
+	if err != nil {
+		t.Fatalf("directionPinList: %v", err)
+	}
+	want := []string{"Platform supervisor", "agy-a1b2", "agy-e6e6"}
+	if len(got.Leads) != len(want) {
+		t.Fatalf("leads = %+v, want %d", got.Leads, len(want))
+	}
+	for i, w := range want {
+		if got.Leads[i].Title != w {
+			t.Fatalf("leads[%d].Title = %q, want %q", i, got.Leads[i].Title, w)
+		}
+	}
+}
 
 func TestResolveLaunchFollowsTheDirectionPin(t *testing.T) {
 	c, h := newRoleLaunchComponent(t)
 	putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": {Launcher: "claude", Model: "preset-model"}})
-	c.host = pinLeadHost{h, map[string]bool{"lead-1": true}}
+	c.host = pinLeadHost{roleLaunchTestHost: h, leads: map[string]bool{"lead-1": true}}
 	if err := h.MemStore().PutSetting(t.Context(), DirectionPinsKey, map[string]assistantwire.ModelDirectionPin{
 		"lead-1": {Provider: "launcher.codex", Model: "pinned-model", Effort: "high"},
 		"gone":   {Provider: "launcher.codex", Model: "pinned-model"},
@@ -63,7 +95,7 @@ func TestTaskStartLauncherIsTheLauncherResolveLaunchStarts(t *testing.T) {
 	pool := ModelTier{Launcher: "codex", Model: "m1", Balanced: true, CandidatePolicy: CandidatePolicyPace,
 		Candidates: []TierCandidate{{Launcher: "codex", Model: "m1"}, {Launcher: "codex", Model: "m2"}}}
 	putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": pool, "review": {Launcher: "claude", Model: "r1"}})
-	c.host = pinLeadHost{h, map[string]bool{"lead-1": true}}
+	c.host = pinLeadHost{roleLaunchTestHost: h, leads: map[string]bool{"lead-1": true}}
 	if err := h.MemStore().PutSetting(ctx, DirectionPinsKey, map[string]assistantwire.ModelDirectionPin{"lead-1": {Provider: "launcher.pinned"}}); err != nil {
 		t.Fatal(err)
 	}
