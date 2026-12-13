@@ -108,8 +108,9 @@ export function creditNotice(credit, total) {
 }
 
 // ACP replay carries no credit notices, but the session file records every user turn's
-// metering_usage. Put each turn's notice back after its user text, where a live turn
-// ended it. A saved turn count that does not match the native transcript inserts nothing.
+// metering_usage. Put each turn's notice back where a live turn ended it: before the next
+// turn, ahead of the images replay puts before its user text. A saved turn count that does
+// not match the native transcript inserts nothing.
 export function insertCreditNotices(state, turns) {
   if (!Array.isArray(turns)) return null
   const users = state.items.flatMap((item, index) => isUserText(item) ? [index] : [])
@@ -119,7 +120,10 @@ export function insertCreditNotices(state, turns) {
   turns.forEach((credit, index) => {
     if (typeof credit !== 'number' || !Number.isFinite(credit) || credit <= 0) return
     total += credit
-    notices.set(index + 1 < users.length ? users[index + 1] : state.items.length, creditNotice(credit, total))
+    let at = index + 1 < users.length ? users[index + 1] : state.items.length
+    // Replay holds images only as user items, each before its own user text.
+    while (state.items[at - 1]?.kind === 'image') at--
+    notices.set(at, creditNotice(credit, total))
   })
   if (notices.size === 0) return true
   const restored = transcript()
