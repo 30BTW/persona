@@ -389,7 +389,13 @@ final class AssistantModelPickerUITests: XCTestCase {
 
             effortChoice(app, "High").tap()
             sent = try await waitForModeRequests(2)
-            XCTAssertEqual(try speedBody(sent.last), ["effort": "high"], "\(scheme): effort carried a speed or model patch")
+            // The app queues an effort change between turns, so `"queue_effort": true` rides along (#10443); a speed or
+            // a model patch must not.
+            let effort = try XCTUnwrap(sent.last?["body"] as? [String: Any],
+                                       "missing recorded JSON body: \(String(describing: sent.last))")
+            XCTAssertEqual(effort["effort"] as? String, "high", "\(scheme): effort payload: \(effort)")
+            XCTAssertNil(effort["service_tier"], "\(scheme): effort carried a speed patch: \(effort)")
+            XCTAssertNil(effort["model"], "\(scheme): effort carried a model patch: \(effort)")
             rows = openSpeed(app, modes)
             assertSpeedSelected(rows.fast, true, scheme)
             sent = try await modeRequests()
@@ -627,9 +633,13 @@ final class AssistantModelPickerUITests: XCTestCase {
     /// `-openDraftsFresh` would start with it in the box. After the test (a failed one too, unlike `defer`) a launch with
     /// that switch drops every draft and stays up for the debounced save of the empty list. Typing deletes is not enough:
     /// on a relaunch the caret can sit before the draft, and they delete nothing.
+    /// The block is synchronous on purpose. With `continueAfterFailure = false`, a failed assertion in an async test
+    /// runs the teardown blocks at once, on the main actor the test still holds, and waits for them: an async block
+    /// that awaits the main actor never starts, and the run hangs until something kills it. Teardown blocks run on the
+    /// main thread, so `MainActor.assumeIsolated` holds.
     private func dropDraftsAfterwards() {
         addTeardownBlock {
-            await MainActor.run {
+            MainActor.assumeIsolated {
                 let app = XCUIApplication()
                 app.launchArguments = ["-openDraftsFresh", "YES", "-dev.openChat", ""]
                 app.launchPinned()
