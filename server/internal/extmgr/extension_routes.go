@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 
@@ -31,13 +32,16 @@ type ExtensionDetail struct {
 	// Available false means no rollback is accepted right now. Version names what rollback restores
 	// (the previous package version, or the yielded compiled-in built-in's version with Target
 	// "builtin"). Additive: older clients ignore the object and keep using previous_version.
-	Rollback    extwire.RollbackView       `json:"rollback"`
-	ReadOnly    bool                       `json:"read_only,omitempty"` // hub.json's: changed there only
-	Form        *extension.Schema          `json:"form,omitempty"`
-	Config      json.RawMessage            `json:"config,omitempty"`
-	Revision    string                     `json:"revision,omitempty"`
-	Secrets     []ExtensionSecretView      `json:"secrets,omitempty"`
-	Permissions []extension.PermissionLine `json:"permissions"`
+	Rollback           extwire.RollbackView       `json:"rollback"`
+	ReadOnly           bool                       `json:"read_only,omitempty"` // hub.json's: changed there only
+	Form               *extension.Schema          `json:"form,omitempty"`
+	Config             json.RawMessage            `json:"config,omitempty"`
+	Revision           string                     `json:"revision,omitempty"`
+	Secrets            []ExtensionSecretView      `json:"secrets,omitempty"`
+	Permissions        []extension.PermissionLine `json:"permissions"`
+	PendingPermissions []extension.PermissionLine `json:"pending_permissions,omitempty"`
+	PendingDigest      string                     `json:"pending_permissions_digest,omitempty"`
+	PendingVersion     string                     `json:"pending_version,omitempty"`
 	// UI are the pages it draws, opened from its settings (plugin_page, and nav_page also on the main navigation;
 	// POST /api/v1/plugins/{id}/-/ui/{ui}).
 	UI []UIPlace `json:"ui,omitempty"`
@@ -153,6 +157,10 @@ func (ps *extensions) detail(ctx context.Context, p *extension.Extension) Extens
 	// The Automatic runs rows are server-decided values in the request language; nil when the manifest has no jobs,
 	// so the field is omitted from the answer.
 	d.Schedules = ps.scheduleViews(ctx, p, l)
+	if next := p.PendingBuiltin; next != nil {
+		d.PendingPermissions = extension.AddedWithTranslations(l, m, next, ps.reg.Config(p), p.L10n)
+		d.PendingDigest, d.PendingVersion = extension.Digest(next), next.Version
+	}
 	if version, builtin, ok := ps.reg.RollbackTargetFor(p); ok {
 		d.Rollback = extwire.RollbackView{Available: true, Version: version}
 		if builtin {
@@ -311,6 +319,38 @@ func (ps *extensions) writeConfigConflict(w http.ResponseWriter, r *http.Request
 		message = i18n.Localize(extension.ErrSettingsMoved, ps.h.requestLang(r))
 	}
 	writeCode(w, http.StatusConflict, "settings_moved", message, map[string]any{"current": current})
+}
+
+func retentionChoice(r *http.Request, key string, body *bool, fallback bool) (bool, bool) {
+	values, present := r.URL.Query()[key]
+	if !present {
+		if body != nil {
+			return *body, true
+		}
+		return fallback, true
+	}
+	if body != nil || len(values) != 1 || !slices.Contains([]string{"1", "0", "true", "false"}, values[0]) {
+		return false, false
+	}
+	return values[0] == "1" || values[0] == "true", true
+}
+
+func (ps *extensions) purgeMissing(w http.ResponseWriter, r *http.Request, id, actor string) bool {
+	if ps.reg.Snapshot(id) != nil {
+		return false
+	}
+	ps.packageMu.Lock()
+	defer ps.packageMu.Unlock()
+	warnings, err := leftover(ps.reg.PurgeRetained(r.Context(), id, actor), nil)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", errNoExtension)
+	case err != nil:
+		writeExtensionResponseError(w, r, http.StatusConflict, "uninstall_failed", err)
+	default:
+		writeJSON(w, uninstalled(map[string]any{"ok": true, "removed_members": []string{}}, warnings))
+	}
+	return true
 }
 
 func (h *Manager) extensionRoutes(api *http.ServeMux) {
@@ -631,8 +671,9 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	}))
 	api.HandleFunc("POST /api/v1/extensions/-/install", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			PreviewID string `json:"preview_id"`
-			Digest    string `json:"permissions_digest"`
+			PreviewID       string `json:"preview_id"`
+			Digest          string `json:"permissions_digest"`
+			DiscardRetained *bool  `json:"discard_retained,omitempty"`
 			// Bundle are the previews that install with it (its preview's bundle), each with its digest.
 			Bundle []bundleRef `json:"bundle,omitempty"`
 			Async  bool        `json:"async,omitempty"`
@@ -640,16 +681,42 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		if !readExtensionJSON(w, r, &in) || !marketOr(w, r, func() bool { return h.ofMarketPreview(in.PreviewID, in.Bundle) }) {
 			return
 		}
+		discard, valid := retentionChoice(r, "discard_retained", in.DiscardRetained, false)
+		if !valid {
+			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+			return
+		}
+		if discard && !h.fromThisMachine(r) {
+			writeExtensionResponseError(w, r, http.StatusForbidden, "this_machine_only", i18n.Err("hub-extension_routes.owner_only"))
+			return
+		}
+		r = r.WithContext(extension.WithInstallConsent(r.Context(), extension.PreviewRef{PreviewID: in.PreviewID, Digest: in.Digest, DiscardRetained: discard}))
 		h.installRequest(w, r, "", in.PreviewID, in.Digest, in.Bundle, in.Async, "install_failed")
 	})
 	api.HandleFunc("POST /api/v1/extensions/{id}/-/upgrade", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			PreviewID string      `json:"preview_id"`
-			Digest    string      `json:"permissions_digest"`
-			Bundle    []bundleRef `json:"bundle,omitempty"`
-			Async     bool        `json:"async,omitempty"`
+			ApproveBuiltin bool        `json:"approve_builtin,omitempty"`
+			PreviewID      string      `json:"preview_id"`
+			Digest         string      `json:"permissions_digest"`
+			Bundle         []bundleRef `json:"bundle,omitempty"`
+			Async          bool        `json:"async,omitempty"`
 		}
-		if !readExtensionJSON(w, r, &in) || !marketOr(w, r, func() bool { return h.ofMarketPreview(in.PreviewID, in.Bundle) }) {
+		if !readExtensionJSON(w, r, &in) || !marketOr(w, r, func() bool { return !in.ApproveBuiltin && h.ofMarketPreview(in.PreviewID, in.Bundle) }) {
+			return
+		}
+		if in.ApproveBuiltin {
+			if in.PreviewID != "" || len(in.Bundle) != 0 || in.Async {
+				writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+				return
+			}
+			plugins, id := ps(), r.PathValue("id")
+			plugins.packageMu.Lock()
+			defer plugins.packageMu.Unlock()
+			if err := plugins.reg.ApproveBuiltinUpgrade(r.Context(), id, in.Digest, actor(r)); err != nil {
+				writeExtensionChangeError(w, r, http.StatusConflict, "upgrade_failed", err)
+				return
+			}
+			writeExtensionJSON(w, r, detailOut(r, plugins.detail(r.Context(), plugins.reg.Snapshot(id))))
 			return
 		}
 		h.installRequest(w, r, r.PathValue("id"), in.PreviewID, in.Digest, in.Bundle, in.Async, "upgrade_failed")
@@ -708,13 +775,13 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			return
 		}
 		id, q, who := r.PathValue("id"), r.URL.Query(), actorOr(r, "personad extension")
-		keepData := true
-		if values, present := q["keep_data"]; present {
-			if len(values) != 1 || !slices.Contains([]string{"1", "0", "true", "false"}, values[0]) {
-				writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
-				return
-			}
-			keepData = values[0] == "1" || values[0] == "true"
+		keepData, valid := retentionChoice(r, "keep_data", nil, true)
+		if !valid {
+			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+			return
+		}
+		if !keepData && h.fromThisMachine(r) && ps().purgeMissing(w, r, id, who) {
+			return
 		}
 		// cascade=1: the extensions that depend on it are switched off (else 409 has_dependents); members=1: a pack's
 		// members go with it.

@@ -18,7 +18,10 @@ import (
 
 // PreviewRef is the consent for one package in an install plan. It is internal to the registry; existing HTTP
 // preview_id/permissions_digest/bundle fields stay unchanged.
-type PreviewRef struct{ PreviewID, Digest string }
+type PreviewRef struct {
+	PreviewID, Digest string
+	DiscardRetained   bool
+}
 
 // PlanStore commits the records and their requested secret deletions as one batch; a plain error means nothing was
 // committed, and a lost confirmation must return CommitUnknownError.
@@ -84,6 +87,7 @@ var errPlanDigest = errors.New("权限摘要对不上：装的不是你看过的
 
 type plannedRecord struct {
 	preview               *Preview
+	discardRetained       bool
 	old                   *Extension
 	row                   Record
 	next                  *Extension
@@ -178,6 +182,9 @@ func (r *Registry) applyPlan(ctx context.Context, id, previewID, digest string, 
 				}
 				unlock()
 			}
+		}
+		if plan.discardRetained {
+			detail["discard_retained"] = true
 		}
 		r.dropStaging(plan.preview)
 		r.audit(ctx, plan.row.ID, action, actor, detail)
@@ -309,8 +316,12 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 		moves[len(moves)-1].moved = true
 	}
 	rows := make([]Record, 0, len(plans))
+	var discardID string
 	for _, plan := range plans {
 		rows = append(rows, plan.row)
+		if plan.discardRetained {
+			discardID = plan.row.ID
+		}
 	}
 	for i := range plans {
 		plan := &plans[i]
@@ -319,7 +330,9 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 			plan.oldMutation = r.settingsWriteLocked(plan.old.Record.ID)
 		}
 	}
-	if store, ok := r.store.(PlanStore); ok {
+	if discardID != "" {
+		err = r.discardRetained(ctx, discardID, rows)
+	} else if store, ok := r.store.(PlanStore); ok {
 		err = store.PutExtensionPlan(ctx, rows)
 	} else if len(rows) == 1 {
 		err = r.store.PutExtension(ctx, rows[0])
@@ -365,6 +378,10 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 	if main == nil || !r.now().Before(main.ExpiresAt) {
 		return nil, errors.New("预览过期了，重新预览一次")
 	}
+	consent, _ := ctx.Value(installConsentKey{}).(PreviewRef)
+	if consent.DiscardRetained && (consent.PreviewID != previewID || consent.Digest != digest) {
+		return nil, errPlanDigest
+	}
 	if main.Upgrade != (id != "") || id != "" && main.UpgradeID() != r.canonicalID(id) {
 		return nil, errors.New("安装/升级预览和请求对不上")
 	}
@@ -379,7 +396,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		if pv == nil || !r.now().Before(pv.ExpiresAt) {
 			return nil, errors.New("一起装的预览过期了，重新预览一次")
 		}
-		if pv != expected || ref.Digest != pv.Digest {
+		if pv != expected || ref.Digest != pv.Digest || ref.DiscardRetained {
 			return nil, fmt.Errorf("一起装的 %s 和预览对不上", expected.Manifest.ID)
 		}
 		all = append(all, pv)
@@ -504,7 +521,9 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 				row.Source, row.BuiltinPredecessor = SourceInstalled, true
 				row.PreviousOrigin = builtinOrigin(m.ID)
 			}
-			if row.BuiltinPredecessor {
+			if pv.builtinHandoff && old.Record.freshBuiltinShell() {
+				row.NewInstallation, row.ExpectedID, row.ExpectedVersion = true, "", ""
+			} else if row.BuiltinPredecessor {
 				if err := r.guardHandoff(ctx, old, &row); err != nil {
 					return nil, err
 				}
@@ -533,7 +552,12 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		// Overwrite on every install/upgrade, including a return to unsigned code.
 		row.MarketKey = pv.verifiedMarketKey
 		row.PackageDigest = pv.fingerprint
-		if row.NewInstallation || pv.builtinHandoff || r.yielding(old) {
+		discard := pv == main && consent.DiscardRetained
+		if discard {
+			if !row.NewInstallation || old != nil || pv.Upgrade || row.BuiltinPredecessor {
+				return nil, ErrIdentity
+			}
+		} else if row.NewInstallation || pv.builtinHandoff || r.yielding(old) {
 			if err := r.prepareReinstall(ctx, &row); err != nil {
 				return nil, err
 			}
@@ -587,7 +611,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			return nil, err
 		}
 		combined[m.ID] = candidate
-		plans = append(plans, plannedRecord{preview: pv, old: old, row: row})
+		plans = append(plans, plannedRecord{preview: pv, old: old, row: row, discardRetained: discard})
 		manifests = append(manifests, m)
 	}
 	if len(all) > 1 {

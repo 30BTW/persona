@@ -87,6 +87,72 @@ func (registry *Registry) SetBuiltinEnabled(ctx context.Context, expected Record
 	return registry.setEnabled(ctx, expected.ID, on, nil, actor, &expected)
 }
 
+func (row *Record) adoptBuiltinManifest(manifest *Manifest) {
+	row.Manifest, _ = json.Marshal(manifest)
+	row.Version, row.Granted, row.GrantedDigest = manifest.Version, manifest.Permissions, Digest(manifest)
+}
+
+func (r *Registry) ApproveBuiltinUpgrade(ctx context.Context, id, digest, actor string) error {
+	unlock, err := r.beginOperation()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	old, err := r.editableSnapshot(id)
+	if err != nil {
+		return err
+	}
+	next := old.PendingBuiltin
+	if next == nil || next.ID != id || digest != Digest(next) {
+		return errPlanDigest
+	}
+	updated := snapshotExtension(old)
+	updated.Full, updated.PendingBuiltin = next, nil
+	updated.Schema, err = ParseSchema(next.Configuration)
+	if err != nil {
+		return err
+	}
+	row := &updated.Record
+	if err := updated.Schema.CheckSaved(row.Config); err != nil {
+		return err
+	}
+	if err := checkEntrySecretNamespace(next, updated.Schema, row.Config); err != nil {
+		return err
+	}
+	row.DisabledContributions = next.StartsOff(old.Full, row.DisabledContributions)
+	updated.Manifest = next.Without(row.DisabledContributions)
+	row.adoptBuiltinManifest(next)
+	if row.Enabled {
+		if err := r.canEnable(ctx, *row, updated.Manifest); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	err = r.conflicts(next)
+	if err == nil {
+		err = r.checkDependencyGraph(next)
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	mutation := r.settingsWrite(id)
+	defer mutation.finish()
+	write := *row
+	write.ExpectedID, write.ExpectedVersion, write.ExpectedUpdatedAt = id, old.Record.Version, old.Record.UpdatedAt
+	row.UpdatedAt, err = r.write(ctx, write)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.extensions[id] = updated
+	r.mu.Unlock()
+	unlock()
+	r.audit(ctx, id, "upgrade", actor, map[string]any{"from": old.Record.Version, "to": next.Version, "permissions": next.Permissions})
+	mutation.changed(Change{ID: id, Kind: "upgraded", Old: old})
+	return nil
+}
+
 // SetPackEnabled switches extension pack id on or off and records, in the same write, the members switching it off
 // switched off (Record.PackOff; nil when it goes on). The members themselves are switched by the caller.
 func (r *Registry) SetPackEnabled(ctx context.Context, id string, on bool, packOff []string, actor string) error {
@@ -129,6 +195,10 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 		row.ExpectedID, row.ExpectedVersion, row.ExpectedUpdatedAt = expected.ID, expected.Version, expected.UpdatedAt
 	}
 	row.Enabled = on
+	adopt := on && !p.Record.Enabled && row.Source == SourceBuiltin && row.standardBuiltin && p.PendingBuiltin == nil
+	if adopt {
+		row.adoptBuiltinManifest(p.Full)
+	}
 	if on && !p.Record.Enabled {
 		row.WebBundleLineage = nextWebBundleLineage(p, row.MarketKey, sealed)
 	}
@@ -147,6 +217,10 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 	}
 	r.mu.Lock()
 	p.Record.Enabled = on
+	if adopt {
+		p.Record.Version, p.Record.Manifest = row.Version, row.Manifest
+		p.Record.Granted, p.Record.GrantedDigest = row.Granted, row.GrantedDigest
+	}
 	p.Record.WebBundleLineage = row.WebBundleLineage
 	p.webBundles = sealed
 	p.Record.PackOff = row.PackOff

@@ -5,10 +5,83 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+type installConsentKey struct{}
+
+func WithInstallConsent(ctx context.Context, consent PreviewRef) context.Context {
+	return context.WithValue(ctx, installConsentKey{}, consent)
+}
+
+type retentionPurger interface {
+	PurgeExtensionRetention(context.Context, string, []Record, func(string) error) (bool, error)
+}
+
+func (r *Registry) PurgeRetained(ctx context.Context, id, actor string) error {
+	unlock, err := r.beginOperation()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if r.Get(id) != nil {
+		return ErrIdentity
+	}
+	if err := r.discardRetained(ctx, id, nil); err != nil {
+		return err
+	}
+	unlock()
+	r.audit(ctx, id, "purge_retained", actor, nil)
+	return nil
+}
+
+func (r *Registry) discardRetained(ctx context.Context, id string, install []Record) error {
+	if !ValidID(id) {
+		return ErrIdentity
+	}
+	var aside string
+	move := func(slot string) error {
+		if !ValidID(slot) {
+			return ErrIdentity
+		}
+		var err error
+		aside, err = r.moveAside(Record{ID: slot}, []string{filepath.Join("data", slot), filepath.Join("backups", slot)})
+		return err
+	}
+	var found bool
+	var err error
+	if store, ok := r.store.(retentionPurger); ok {
+		found, err = store.PurgeExtensionRetention(ctx, id, install, move)
+	} else if _, persistent := r.store.(StorageRetentionStore); !persistent && len(install) == 0 {
+		err = move(id)
+	} else {
+		return ErrIdentity
+	}
+	if err != nil {
+		var unknown *CommitUnknownError
+		if errors.As(err, &unknown) {
+			r.planProblem = err
+		} else if undo := r.moveBack(aside); undo != nil {
+			return putBackFailed(err, aside, undo)
+		}
+		return err
+	}
+	if aside != "" {
+		_ = os.WriteFile(filepath.Join(aside, uninstallCommitted), nil, 0600)
+		if err := os.RemoveAll(aside); err != nil {
+			if len(install) == 0 {
+				return &LeftoverError{ID: id, Path: aside, Err: err}
+			}
+			r.logf("extensions: removing discarded data for %s: %v", id, err)
+		}
+	} else if !found && len(install) == 0 {
+		return os.ErrNotExist
+	}
+	return nil
+}
 
 func (r *Registry) prepareReinstall(ctx context.Context, row *Record) error {
 	store, ok := r.store.(StorageRetentionStore)

@@ -78,6 +78,127 @@ func TestStandardBuiltinDefaults(t *testing.T) {
 	}
 }
 
+func TestStandardBuiltinGrantDeltaPostgres(t *testing.T) {
+	manager := newTestManager(t)
+	store := isolatedExtensionStore(t)
+	manager.store, manager.opts.Store = store, store
+	manager.extensions = newExtensionsWith(manager.cfg.dir, nil, manager.logf, manager)
+	ctx := t.Context()
+	load := func(version, extra string) *extension.Registry {
+		t.Helper()
+		registry := extension.NewRegistry(t.TempDir(), store, nil, 0)
+		desc := standardFixture()
+		desc.Manifest = bytes.Replace(desc.Manifest, []byte("1.0.0"), []byte(version), 1)
+		desc.Manifest = bytes.Replace(desc.Manifest, []byte(`"storage":`), []byte(extra+`"storage":`), 1)
+		if err := manager.addStandardBuiltin(registry, desc); err != nil {
+			t.Fatal(err)
+		}
+		if err := registry.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return registry
+	}
+	registry := load("1.0.0", "")
+	before := registry.Snapshot(standardID).Record
+	config := []byte(`{"label":"saved"}`)
+	if err := registry.SetConfig(ctx, standardID, config, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	registry = load("1.1.0", "")
+	current := registry.Snapshot(standardID).Record
+	if !current.Enabled || current.Version != "1.1.0" || !sameValue(current.Config, config) || current.GrantedDigest != before.GrantedDigest || current.InstalledAt.UnixMicro() != before.InstalledAt.UnixMicro() {
+		t.Fatal("unchanged scope did not upgrade in place")
+	}
+	checkStandardInstallation(t, manager, registry.Snapshot(standardID))
+	seed := storage.NewSeed(current.Granted.Storage)
+	if err := seed.Put("state", []byte("history")); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := seed.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := extension.StorageScope{Plugin: standardID, PublicID: standardID, InstalledAt: current.InstalledAt, UpdatedAt: current.UpdatedAt, Granted: current.Granted.Storage, Run: "fixture", Start: true}
+	if _, err := store.ExtensionStorage(ctx, scope, initial, func(data json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
+		return data, nil, false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const added = `"network":["example.org"],`
+	registry = load("1.2.0", added)
+	approved := registry.Snapshot(standardID)
+	if !approved.Record.Enabled || len(approved.Record.Granted.Network) != 0 || len(approved.Manifest.Permissions.Network) != 0 || approved.Record.GrantedDigest != before.GrantedDigest {
+		t.Fatal("expanded manifest changed the running grant without consent")
+	}
+	if err := registry.SetEnabled(ctx, standardID, false, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	registry = load("1.2.0", added)
+	manager.extensions.reg = registry
+	slot, err := manager.BuiltinInstallation(ctx, standardID)
+	if err != nil || slot.Enabled() {
+		t.Fatalf("disabled installation: %v", err)
+	}
+	if data, err := slot.Archive(ctx, "state", nil); err != nil || string(data) != "history" {
+		t.Fatalf("disabled archive lost its persisted scope: %q, %v", data, err)
+	}
+	if err := registry.SetEnabled(ctx, standardID, true, "owner"); err != nil || len(registry.Snapshot(standardID).Record.Granted.Network) != 0 {
+		t.Fatalf("ordinary enable changed the grant: %v", err)
+	}
+	code, response := call(t, manager.routes(), "GET", "/api/v1/extensions/"+standardID+"/-/", manager.cfg.Token, "")
+	var detail ExtensionDetail
+	raw, err := json.Marshal(response)
+	if code != 200 || err != nil || json.Unmarshal(raw, &detail) != nil {
+		t.Fatalf("reading owner approval detail: %d %v", code, response)
+	}
+	if detail.PendingVersion != "1.2.0" || detail.PendingDigest == "" || len(detail.PendingPermissions) != 1 || detail.PendingPermissions[0].Key != "network" {
+		t.Fatalf("expected only the new network grant: %+v", detail.PendingPermissions)
+	}
+	const path = "/api/v1/extensions/" + standardID + "/-/upgrade"
+	body := fmt.Sprintf(`{"approve_builtin":true,"permissions_digest":%q}`, detail.PendingDigest)
+	if code, _ := call(t, manager.routes(), "POST", path, deviceToken("dev_phone", roleFull), body); code != 403 {
+		t.Fatalf("non-owner approval: %d", code)
+	}
+	if code, _ := call(t, manager.routes(), "POST", path, manager.cfg.Token, `{"approve_builtin":true,"permissions_digest":"stale"}`); code != 409 {
+		t.Fatalf("stale approval: %d", code)
+	}
+	if code, out := call(t, manager.routes(), "POST", path, manager.cfg.Token, body); code != 200 {
+		t.Fatal(code, out)
+	}
+	registry = load("1.2.0", added)
+	updated := registry.Snapshot(standardID)
+	if updated.PendingBuiltin != nil || !updated.Record.Enabled || !sameValue(updated.Record.Config, config) || !slices.Equal(updated.Record.Granted.Network, []string{"example.org"}) || updated.Record.GrantedDigest != detail.PendingDigest {
+		t.Fatal("owner approval did not survive reload")
+	}
+	if err := registry.SetEnabled(ctx, standardID, false, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	registry = load("1.3.0", "")
+	manager.extensions.reg = registry
+	slot, err = manager.BuiltinInstallation(ctx, standardID)
+	if err != nil || slot.Enabled() {
+		t.Fatalf("disabled installation after narrowing: %v", err)
+	}
+	if data, err := slot.Archive(ctx, "state", nil); err != nil || string(data) != "history" {
+		t.Fatalf("narrowing broke a dormant archive: %q, %v", data, err)
+	}
+	if err := slot.SetEnabled(ctx, true, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if active := registry.Snapshot(standardID); active.Record.Version != "1.3.0" || len(active.Record.Granted.Network) != 0 || active.PendingBuiltin != nil {
+		t.Fatal("enabling did not apply the narrower contract")
+	}
+}
+
+func TestStandardBuiltinRejectsFullHub(t *testing.T) {
+	registry := extension.NewRegistry(t.TempDir(), nil, nil, 0)
+	desc := standardFixture()
+	desc.Manifest = bytes.Replace(desc.Manifest, []byte(`"storage":`), []byte(`"hub_api":true,"storage":`), 1)
+	if err := newTestManager(t).addStandardBuiltin(registry, desc); err == nil || registry.Get(standardID) != nil {
+		t.Fatal("standard built-in accepted legacy full hub access")
+	}
+}
+
 type standardStore struct {
 	*marketTestStore
 	*storageMemory
@@ -273,11 +394,33 @@ func TestStandardBuiltinLifecycle(t *testing.T) {
 	check(extension.SourceBuiltin, "1.0.0:saved", "", "after")
 	if os.Getenv(dbtest.Env) != "" {
 		handoff()
+		stopped := func() {
+			t.Helper()
+			fresh := registry.SnapshotExact(standardID)
+			if fresh == nil || fresh.Record.Source != extension.SourceBuiltin || fresh.Record.Enabled || !fresh.Record.TrustedBuiltin() || fresh.Record.InstalledAt.UnixMicro() == compiled.Record.InstalledAt.UnixMicro() || !sameValue(fresh.Record.Config, []byte(`{}`)) {
+				t.Fatalf("expected a stopped, fresh installation after uninstall: %+v", fresh)
+			}
+			if runtime := manager.extensions.get(standardID); runtime != nil && runtime.proc != nil {
+				t.Fatal("compiled producer returned after uninstall")
+			}
+			slot, err := manager.BuiltinInstallation(t.Context(), standardID)
+			if err != nil || slot.Enabled() {
+				t.Fatal(err)
+			}
+			if raw, err := slot.Archive(t.Context(), "state", nil); err != nil || len(raw) != 0 {
+				t.Fatalf("fresh shell exposed an old archive: %q %v", raw, err)
+			}
+		}
 		if err := registry.Uninstall(t.Context(), standardID, true, "test"); err != nil {
 			t.Fatal(err)
 		}
+		stopped()
 		registry = restartExtensions(manager)
 		manager.startExtensions(t.Context())
+		stopped()
+		if err := registry.SetEnabled(t.Context(), standardID, true, "test"); err != nil {
+			t.Fatal(err)
+		}
 		fresh := registry.SnapshotExact(standardID)
 		if fresh == nil || fresh.Record.InstalledAt.Equal(compiled.Record.InstalledAt) {
 			t.Fatal("expected a fresh built-in after keep-data uninstall")
@@ -294,11 +437,19 @@ func TestStandardBuiltinLifecycle(t *testing.T) {
 		if err := registry.Uninstall(t.Context(), standardID, true, "test"); err != nil {
 			t.Fatalf("verified handoff left the old retention unclaimed: %v", err)
 		}
+		stopped()
+		if err := registry.SetEnabled(t.Context(), standardID, true, "test"); err != nil {
+			t.Fatal(err)
+		}
 		if err := registry.SetConfig(t.Context(), standardID, []byte(`{"label":"recent"}`), "test"); err != nil {
 			t.Fatal(err)
 		}
 		compiled = registry.SnapshotExact(standardID)
 		handoff()
 		check(extension.SourceInstalled, "2.0.0:recent", "latest", "latest")
+		if err := registry.Uninstall(t.Context(), standardID, false, "test"); err != nil {
+			t.Fatal(err)
+		}
+		stopped()
 	}
 }

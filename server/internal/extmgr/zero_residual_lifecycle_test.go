@@ -1,9 +1,11 @@
 package extmgr
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -217,7 +220,8 @@ func TestUninstallDataIntent(t *testing.T) {
 	}
 }
 
-func TestLifecycleReinstallPostgres(t *testing.T) {
+func isolatedExtensionStore(t *testing.T) *db.DB {
+	t.Helper()
 	base := os.Getenv(dbtest.Env)
 	if base == "" {
 		t.Skip(dbtest.Env + " not set")
@@ -233,6 +237,238 @@ func TestLifecycleReinstallPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
+	return store
+}
+
+func runRetentionCLI(t *testing.T, manager *Manager, args ...string) {
+	t.Helper()
+	server := httptest.NewServer(manager.routes())
+	defer server.Close()
+	home := t.TempDir()
+	t.Setenv("PERSONA_HOME", home)
+	t.Setenv("PERSONA_LISTEN", "")
+	config, _ := json.Marshal(map[string]string{"listen": server.Listener.Addr().String(), "token": manager.cfg.Token})
+	if err := os.WriteFile(filepath.Join(home, "hub.json"), config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := ExtensionCommand(t.Context(), args, strings.NewReader(""), &output, &output); err != nil {
+		t.Fatalf("%v: %v: %s", args, err, &output)
+	}
+}
+
+func TestRetainedRecoveryPostgres(t *testing.T) {
+	for _, cohort := range []string{"disk", "minor", "major", "rebuilt"} {
+		for _, action := range []string{"purge", "admin", "cli", "discard", "admin-discard"} {
+			t.Run(cohort+"/"+action, func(t *testing.T) {
+				testRetainedRecovery(t, cohort, action)
+			})
+		}
+	}
+}
+
+func TestRetainedRecoveryBoundariesPostgres(t *testing.T) {
+	ctx := t.Context()
+	store := isolatedExtensionStore(t)
+	manager := newTestManager(t)
+	manager.store, manager.opts.Store = store, store
+	startTestExtensions(t, manager)
+	reg := manager.extensions.reg
+	const id = "protected"
+	dir := bundleGraphPackage(t, id, "1.0.0")
+	installForTest(t, manager, dir)
+	file := filepath.Join(reg.BackupDir(id), "snapshot")
+	mustWrite(t, file, "kept")
+	if err := reg.PurgeRetained(ctx, id, "owner"); !errors.Is(err, extension.ErrIdentity) {
+		t.Fatalf("purged an installed extension: %v", err)
+	}
+	if err := reg.Uninstall(ctx, id, true, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"", ".", "..", "../backups/" + id, "other/../" + id, `..\protected`, "/" + id} {
+		if err := reg.PurgeRetained(ctx, invalid, "owner"); !errors.Is(err, extension.ErrIdentity) {
+			t.Fatalf("unsafe id %q: %v", invalid, err)
+		}
+	}
+	mustWrite(t, filepath.Join(dir, "rebuilt"), "new")
+	preview, err := reg.Preview(ctx, "dir:"+dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/extensions/-/install"
+	body := fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, preview.ID, preview.Digest)
+	stale := extension.WithInstallConsent(ctx, extension.PreviewRef{PreviewID: "other", Digest: preview.Digest, DiscardRetained: true})
+	if _, err := reg.InstallPlan(stale, preview.ID, preview.Digest, nil, "owner"); err == nil {
+		t.Fatal("accepted discard consent for another preview")
+	}
+	for _, query := range []string{"?discard_retained=0&discard_retained=1", "?discard_retained=yes"} {
+		if code, _ := call(t, manager.routes(), "POST", path+query, manager.cfg.Token, body); code != 400 {
+			t.Fatalf("ambiguous discard %s: %d", query, code)
+		}
+	}
+	guard := func(query string) {
+		t.Helper()
+		if err := store.Transaction(ctx, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, query)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guard(`ALTER TABLE plugins ADD CONSTRAINT refuse_reinstall CHECK (id <> 'protected')`)
+	if code, out := adminCall(t, adminRoutes(manager), "POST", "/api/v1/admin/extensions/install?discard_retained=1", body); code != 400 || reg.Get(id) != nil {
+		t.Fatalf("rejected write: %d %v", code, out)
+	}
+	guard(`ALTER TABLE plugins DROP CONSTRAINT refuse_reinstall`)
+	var found bool
+	if err := store.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM extension_retained_settings WHERE extension_key=$1)`, id).Scan(&found); err != nil || !found {
+		t.Fatal("rejected install lost settings", err)
+	}
+	if raw, err := os.ReadFile(file); err != nil || string(raw) != "kept" {
+		t.Fatal("rejected install lost backup", err)
+	}
+	runRetentionCLI(t, manager, "install", dir, "--yes", "--discard-retained")
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) || reg.Get(id) == nil {
+		t.Fatalf("CLI clean install: %v", err)
+	}
+	mustWrite(t, filepath.Join(reg.BackupDir("orphan"), "old"), "snapshot")
+	if code, out := adminCall(t, adminRoutes(manager), "DELETE", "/api/v1/admin/extensions/orphan?keep_data=0", ""); code != 200 {
+		t.Fatal(code, out)
+	}
+}
+
+func testRetainedRecovery(t *testing.T, cohort, action string) {
+	ctx := t.Context()
+	store := isolatedExtensionStore(t)
+	manager := newTestManager(t)
+	manager.store, manager.opts.Store = store, store
+	startTestExtensions(t, manager)
+	reg := manager.extensions.reg
+	const id = "recoverable"
+	const remove = "/api/v1/extensions/" + id + "/-/"
+	dir := bundleGraphPackage(t, id, "1.0.0")
+	file := filepath.Join(reg.DataDir(id), "notes")
+	backup := filepath.Join(reg.BackupDir(id), "snapshot")
+	if cohort == "disk" || cohort == "major" {
+		mustWrite(t, file, "saved")
+		mustWrite(t, backup, "saved")
+	}
+	var preview *extension.Preview
+	var err error
+	if cohort == "major" || cohort == "minor" {
+		old, next := "1.0.0", "2.0.0"
+		if cohort == "minor" {
+			old, next = "0.1.0", "0.2.0"
+		}
+		setVersion(t, dir, next)
+		marketID := stageOfficialVoice(t, manager, deviceToken("dev_phone", roleFull), dir)
+		record, entry, err := manager.marketEntry(marketID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		market, err := manager.market(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().UTC().Add(-time.Hour)
+		previous := extension.Record{ID: id, Source: extension.SourceInstalled, Version: old, InstalledAt: at, UpdatedAt: at, Manifest: json.RawMessage(`{}`),
+			Enabled: true, Granted: extension.Permissions{Storage: &extension.StoragePermission{Keys: []string{"state"}}},
+			Origin: "market:" + marketID + "/" + id, MarketKey: extension.Official.SigningKey, Config: json.RawMessage(`{"label":"old"}`)}
+		if err := store.PutExtension(ctx, previous); err != nil {
+			t.Fatal(err)
+		}
+		if cohort == "major" {
+			scope := extension.StorageScope{Plugin: id, PublicID: id, InstalledAt: at, UpdatedAt: at, Run: "old", Start: true, Granted: previous.Granted.Storage}
+			if _, err := store.ExtensionStorage(ctx, scope, json.RawMessage(`{}`), func(data json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
+				return data, nil, false, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.DeleteExtensionRecordRetainingData(ctx, previous, true); err != nil {
+			t.Fatal(err)
+		}
+		preview, err = reg.PreviewMarket(ctx, market, marketID, entry, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if cohort == "rebuilt" {
+			installForTest(t, manager, dir)
+			mustWrite(t, file, "saved")
+			mustWrite(t, backup, "saved")
+			if err := reg.Uninstall(ctx, id, true, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, filepath.Join(dir, "readme.txt"), "rebuilt")
+		}
+		preview, err = reg.Preview(ctx, "dir:"+dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := reg.Install(ctx, preview.ID, preview.Digest, "owner"); !errors.Is(err, extension.ErrIdentity) || reg.Snapshot(id) != nil {
+		t.Fatalf("unconfirmed install: %v", err)
+	}
+	if code, _ := call(t, manager.routes(), "DELETE", remove, manager.cfg.Token, ""); code != 404 {
+		t.Fatalf("implicit purge: %d", code)
+	}
+	if cohort != "minor" {
+		if raw, err := os.ReadFile(file); err != nil || string(raw) != "saved" {
+			t.Fatal("failed install lost retained files", err)
+		}
+	}
+	body := fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, preview.ID, preview.Digest)
+	switch action {
+	case "admin":
+		if code, out := adminCall(t, adminRoutes(manager), "DELETE", "/api/v1/admin/extensions/"+id, `{"keep_data":false}`); code != 200 {
+			t.Fatal(code, out)
+		}
+	case "purge":
+		if code, out := call(t, manager.routes(), "DELETE", remove+"?keep_data=0", manager.cfg.Token, ""); code != 200 {
+			t.Fatal(code, out)
+		}
+	case "cli":
+		runRetentionCLI(t, manager, "uninstall", id, "--purge")
+	case "admin-discard":
+		confirmed := fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q,"discard_retained":true}`, preview.ID, preview.Digest)
+		if code, out := adminCall(t, adminRoutes(manager), "POST", "/api/v1/admin/extensions/install", confirmed); code != 200 {
+			t.Fatal(code, out)
+		}
+	case "discard":
+		if code, _ := call(t, manager.routes(), "POST", "/api/v1/extensions/-/install?discard_retained=1", deviceToken("dev_phone", roleFull), body); code != 403 {
+			t.Fatalf("device discard: %d", code)
+		}
+		if code, out := call(t, manager.routes(), "POST", "/api/v1/extensions/-/install?discard_retained=1", manager.cfg.Token, body); code != 200 {
+			t.Fatal(code, out)
+		}
+	}
+	if action != "discard" && action != "admin-discard" {
+		if code, _ := call(t, manager.routes(), "DELETE", remove+"?keep_data=0", manager.cfg.Token, ""); code != 404 {
+			t.Fatalf("second purge: %d", code)
+		}
+		if _, err := reg.Install(ctx, preview.ID, preview.Digest, "owner"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var retained int
+	if err := store.QueryRow(ctx, `SELECT (SELECT count(*) FROM extension_retained_settings WHERE extension_key=$1) +
+		(SELECT count(*) FROM extension_storage_spaces WHERE retained AND extension_key=$1)`, id).Scan(&retained); err != nil || retained != 0 {
+		t.Fatal("retained database rows", retained, err)
+	}
+	for _, name := range []string{file, backup} {
+		if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("retained file %s: %v", name, err)
+		}
+	}
+	if fresh := reg.Snapshot(id); fresh == nil || !sameValue(fresh.Record.Config, []byte(`{}`)) {
+		t.Fatal("fresh install inherited settings")
+	}
+}
+
+func TestLifecycleReinstallPostgres(t *testing.T) {
+	ctx := t.Context()
+	store := isolatedExtensionStore(t)
 	manager := newTestManager(t)
 	manager.store = store
 	startTestExtensions(t, manager)

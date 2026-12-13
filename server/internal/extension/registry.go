@@ -116,7 +116,8 @@ type Sealer interface {
 type Extension struct {
 	Record                Record
 	bootstrapFailed       bool
-	builtinDefaultEnabled bool // the compiled default to restore after explicit uninstall
+	builtinDefaultEnabled bool
+	PendingBuiltin        *Manifest `json:"-"`
 	// Manifest is what takes effect: the manifest without the contributions the user switched off (Without). Full is
 	// the manifest as installed: what the extension may do (permissions, the ids it holds) and every contribution the
 	// user can switch.
@@ -307,6 +308,9 @@ func (r *Registry) AddBuiltin(m *Manifest, dir string, enabled bool) error {
 }
 
 func (r *Registry) AddStandardBuiltin(m *Manifest, enabled bool, translations Translations) error {
+	if m.Permissions.FullHub() {
+		return errors.New("standard built-ins must use named hub scopes")
+	}
 	if _, err := CheckEngines(m, r.build); err != nil {
 		return err
 	}
@@ -404,7 +408,7 @@ func (r *Registry) Load(ctx context.Context) error {
 			// A pre-existing, unrelated install keeps its own slot. It has no
 			// authority to restore or expose a built-in under its identity.
 			next := r.loadInstalledRow(ctx, row)
-			r.yielded[row.ID] = cur // uninstalling a conflicting install also restores the compiled default
+			r.yielded[row.ID] = cur
 			if !row.VerifiedBuiltinPredecessor() || r.keptOff[row.ID] != nil {
 				next.Problem = ErrIdentity.Error()
 				next.problemErr = ErrIdentity
@@ -430,7 +434,7 @@ func (r *Registry) prepareStandardBuiltins(ctx context.Context, rows []Record) e
 	var failures []error
 	for _, provider := range r.List() {
 		row := provider.Record
-		if row.Source != SourceBuiltin || !row.standardBuiltin || !row.Enabled {
+		if row.Source != SourceBuiltin || !row.standardBuiltin || !row.Enabled || provider.Problem != "" || provider.PendingBuiltin != nil {
 			continue
 		}
 		row.NewInstallation = row.InstalledAt.IsZero()
@@ -460,6 +464,29 @@ func (r *Registry) prepareStandardBuiltins(ctx context.Context, rows []Record) e
 
 // loadBuiltinRow restores the saved preferences onto the compiled manifest with r.mu held.
 func (r *Registry) loadBuiltinRow(p *Extension, row Record) {
+	if p.Record.standardBuiltin {
+		var approved Manifest
+		if err := strict(row.Manifest, &approved); err != nil || approved.ID != row.ID || row.Granted.FullHub() {
+			p.Record.Enabled = false
+			p.Problem, p.problemErr = ErrIdentity.Error(), ErrIdentity
+			return
+		}
+		approved.Permissions = row.Granted
+		if MorePermissions(&Extension{Record: row, Full: &approved}, p.Full) {
+			schema, err := ParseSchema(approved.Configuration)
+			if err != nil {
+				p.Record.Enabled = false
+				p.Problem, p.problemErr = err.Error(), err
+				return
+			}
+			approved.Runtime = p.Full.Runtime
+			p.PendingBuiltin, p.Full, p.Schema = p.Full, &approved, schema
+		}
+		if !row.Enabled || p.PendingBuiltin != nil {
+			p.Record.Version, p.Record.Manifest = row.Version, row.Manifest
+			p.Record.Granted, p.Record.GrantedDigest = row.Granted, row.GrantedDigest
+		}
+	}
 	p.Record.Enabled, p.Record.Config = row.Enabled, row.Config
 	if held := r.keptOff[row.ID]; held != nil {
 		held.row, p.Record.Enabled = row.Enabled, false
@@ -750,6 +777,10 @@ func (r *Registry) put(ctx context.Context, row Record) (time.Time, error) {
 	return r.write(ctx, row)
 }
 
+func (row Record) freshBuiltinShell() bool {
+	return row.Source == SourceBuiltin && !row.InstalledAt.IsZero() && row.UpdatedAt.IsZero()
+}
+
 // write keeps row as it is, at the revision after its own (revisionAfter), and says that revision: the caller puts
 // it in the record with the change, since storage binds an installation by it (#16920).
 func (r *Registry) write(ctx context.Context, row Record) (time.Time, error) {
@@ -758,6 +789,8 @@ func (r *Registry) write(ctx context.Context, row Record) (time.Time, error) {
 	}
 	if row.InstalledAt.IsZero() {
 		row.InstalledAt = r.now()
+	} else if row.freshBuiltinShell() {
+		row.NewInstallation, row.ExpectedID, row.ExpectedVersion = true, "", ""
 	}
 	row.UpdatedAt = r.revisionAfter(row.UpdatedAt)
 	if row.Source == SourceInstalled {
