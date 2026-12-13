@@ -584,6 +584,14 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   of its earlier ones too, newest first (`earlier_transcripts`, [runtimes.md](runtimes.md)), so the node lists none of them as a session
   not running beside the thread and the manager shows no archive record under them (#26214). A thread whose latest provider thread is not
   Claude's still names none, earlier ones included.
+- **T3 Code's sender note** (`transcript/t3code.go`): in front of a message an agent or a tool sent rather than a person typed,
+  T3 Code writes a line for the model and a blank line (`[T3 Code: this message came through T3 Code's tools, not from the user
+  typing in this chat.]`, or that another thread's agent or a scheduled task sent it). Every message the node sends with
+  `t3 thread send` comes with it, so in the thread's Claude transcript Persona's provenance block was no longer the message's leading
+  block: an A2A request's relay id went unread, and its task stayed `working` after the thread had answered; a relayed message read
+  as the owner's words. The node's transcript reader drops the note on lines T3 Code wrote (entrypoint `t3-code`) where a Persona
+  context block follows it, and on reads, so transcripts written before this read the same way. Anywhere else the note stays: before
+  another agent's own words it is the only sign that the owner did not write them.
 - **Waiting on the user**: a run that asks a question or wants an approval keeps running in T3 Code, and its thread's status says only
   `running`; T3 Code's `waiting` means background work the run still holds. So for each live thread the bridge reads `pendingRequestCount`
   (`t3_thread_read`, as T3 Code's own command line does), and a thread with one or more is Needs you; `waiting` with none is working. A server
