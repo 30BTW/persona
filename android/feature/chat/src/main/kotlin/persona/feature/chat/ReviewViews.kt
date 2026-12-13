@@ -121,7 +121,7 @@ internal fun AcceptanceRecheckStatus(
         verticalAlignment = Alignment.Top,
     ) {
         JIcon(
-            PhIcons.Clock,
+            PersonaIcons.time,
             decorative = true,
             size = Tokens.Size.iconXS,
             tint = palette.needsYou.dot,
