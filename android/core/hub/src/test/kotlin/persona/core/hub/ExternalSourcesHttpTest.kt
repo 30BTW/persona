@@ -3,6 +3,7 @@ package persona.core.hub
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -14,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.DirectionNotesConflictException
 import persona.core.contracts.api.EXTERNAL_POLICY_BATCH_MAX
 import persona.core.contracts.api.ExternalBindingInput
 import persona.core.contracts.api.ExternalNode
@@ -199,6 +201,105 @@ class ExternalSourcesHttpTest {
             current = false
             val cancelled = runCatching { repo.directions() }.exceptionOrNull()
             assertTrue(cancelled is CancellationException)
+        }
+    }
+
+    @Test fun readsDirectionDetailRenamesEditsNotesWithConflictAndFilesSessions() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = HttpExternalSourcesRepository(server.url("/").toString(), "tok-1", OkHttpClient())
+            val scoped = repo.forManager("m-work")
+
+            // GET /api/v1/assistant/directions/{id}?before=...&limit=...
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "id": "dir-1",
+                      "name": "Product launch",
+                      "notes": "Ship small PRs.",
+                      "notes_at": "2026-12-10T10:00:00.123Z",
+                      "sessions": [
+                        {"machine_id": "mac-1", "session_id": "s-1", "title": "Build", "source": "owner", "at": "2026-12-10T09:00:00Z", "state": "working"}
+                      ],
+                      "ended_tasks": [
+                        {"id": "t-done", "title": "Draft spec", "state": "done", "done_at": "2026-12-09T12:00:00Z"}
+                      ],
+                      "more": true,
+                      "sessions_unavailable": false
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val detail = scoped.readDirectionDetail("dir-1", before = "t-prev", limit = 15)
+            val detailReq = server.takeRequest()
+            assertEquals("GET", detailReq.method)
+            assertEquals("/api/v1/assistant/directions/dir-1", detailReq.requestUrl?.encodedPath)
+            assertEquals("t-prev", detailReq.requestUrl?.queryParameter("before"))
+            assertEquals("15", detailReq.requestUrl?.queryParameter("limit"))
+            assertEquals("m-work", detailReq.getHeader(ManagerHeader))
+            assertEquals("Product launch", detail.name)
+            assertEquals("Ship small PRs.", detail.notes)
+            assertEquals("2026-12-10T10:00:00.123Z", detail.notesAt)
+            assertEquals(1, detail.sessions.size)
+            assertEquals("s-1", detail.sessions[0].sessionId)
+            assertEquals(1, detail.endedTasks.size)
+            assertTrue(detail.more)
+
+            // PUT /api/v1/assistant/directions/{id}/name
+            server.enqueue(MockResponse().setBody("""{"name":"Launch Q1"}"""))
+            val renamed = scoped.renameDirection("dir-1", "  Launch   Q1  ")
+            val renameReq = server.takeRequest()
+            assertEquals("PUT", renameReq.method)
+            assertEquals("/api/v1/assistant/directions/dir-1/name", renameReq.requestUrl?.encodedPath)
+            assertEquals("Launch Q1", bodyJson(renameReq)["name"]?.jsonPrimitive?.content)
+            assertEquals("Launch Q1", renamed)
+
+            // Blank name rejected locally before HTTP
+            assertTrue(runCatching { scoped.renameDirection("dir-1", "   ") }.exceptionOrNull() is IllegalArgumentException)
+
+            // PUT /api/v1/assistant/directions/{id}/notes with explicit null notes_at
+            server.enqueue(MockResponse().setBody("""{"notes":"First notes","notes_at":"2026-12-10T10:05:00.000Z"}"""))
+            val savedFirst = scoped.updateDirectionNotes("dir-1", "First notes", null)
+            val firstNotesReq = server.takeRequest()
+            assertEquals("PUT", firstNotesReq.method)
+            assertEquals("/api/v1/assistant/directions/dir-1/notes", firstNotesReq.requestUrl?.encodedPath)
+            val firstBody = bodyJson(firstNotesReq)
+            assertEquals("First notes", firstBody["notes"]?.jsonPrimitive?.content)
+            assertEquals(JsonNull, firstBody["notes_at"])
+            assertEquals("2026-12-10T10:05:00.000Z", savedFirst.notesAt)
+
+            // PUT /api/v1/assistant/directions/{id}/notes -> 409 notes_changed throws DirectionNotesConflictException
+            server.enqueue(
+                MockResponse().setResponseCode(409).setBody(
+                    """{"error":"Notes changed elsewhere","code":"notes_changed","notes":"Server version","notes_at":"2026-12-10T10:06:00.000Z"}""",
+                ),
+            )
+            val conflict = runCatching {
+                scoped.updateDirectionNotes("dir-1", "Local draft", "2026-12-10T10:05:00.000Z")
+            }.exceptionOrNull() as DirectionNotesConflictException
+            val conflictReq = server.takeRequest()
+            assertEquals("2026-12-10T10:05:00.000Z", bodyJson(conflictReq)["notes_at"]?.jsonPrimitive?.content)
+            assertEquals("Server version", conflict.currentNotes)
+            assertEquals("2026-12-10T10:06:00.000Z", conflict.currentNotesAt)
+
+            // PUT /api/v1/assistant/sessions/{mid}/{sid}/direction (move, strip group suffix, undo with explicit null)
+            server.enqueue(MockResponse().setBody("""{"direction":"dir-2","previous":"dir-1","changed":true}"""))
+            val moved = scoped.fileSessionToDirection("mac-1~g1234abcd", "s-1", "dir-2")
+            val moveReq = server.takeRequest()
+            assertEquals("PUT", moveReq.method)
+            assertEquals("/api/v1/assistant/sessions/mac-1/s-1/direction", moveReq.requestUrl?.encodedPath)
+            assertEquals("dir-2", bodyJson(moveReq)["direction"]?.jsonPrimitive?.content)
+            assertEquals("dir-2", moved.direction)
+            assertEquals("dir-1", moved.previous)
+            assertTrue(moved.changed)
+
+            server.enqueue(MockResponse().setBody("""{"direction":null,"previous":"dir-2","changed":true}"""))
+            val undone = scoped.fileSessionToDirection("mac-1", "s-1", null)
+            val undoReq = server.takeRequest()
+            assertEquals(JsonNull, bodyJson(undoReq)["direction"])
+            assertNull(undone.direction)
+            assertEquals("dir-2", undone.previous)
+            assertTrue(undone.changed)
         }
     }
 }

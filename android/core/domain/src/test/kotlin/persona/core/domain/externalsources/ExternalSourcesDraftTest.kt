@@ -9,6 +9,7 @@ import org.junit.Test
 import persona.core.contracts.api.ExternalBinding
 import persona.core.contracts.api.ExternalBindingInput
 import persona.core.contracts.api.ExternalBindingLookup
+import persona.core.contracts.api.DirectionFiledSession
 import persona.core.contracts.api.ExternalBindingMatch
 import persona.core.contracts.api.ExternalBindingSummary
 import persona.core.contracts.api.ExternalDirectionInfo
@@ -323,5 +324,32 @@ class ExternalSourcesDraftTest {
         )
         val active = ExternalSourcesDraft.activeTodosForDirection(todos, "dir-1", nowMillis = now)
         assertEquals(listOf("open", "past-until", "equal-until", "bad-date", "needs-you"), active.map { it.id })
+    }
+
+    @Test fun completedTodosAndFiledSessionOrderingAndNameValidation() {
+        val todos = listOf(
+            ExternalTodoInfo(id = "open", title = "Open", directionId = "dir-1"),
+            ExternalTodoInfo(id = "done-old", title = "Old done", directionId = "dir-1", doneAt = "2026-12-01T10:00:00Z"),
+            ExternalTodoInfo(id = "done-new", title = "New done", directionId = "dir-1", doneAt = "2026-12-03T10:00:00Z"),
+            ExternalTodoInfo(id = "cancelled", title = "Cancelled", directionId = "dir-1", status = "cancelled", cancelledAt = "2026-12-02T10:00:00Z"),
+            ExternalTodoInfo(id = "other", title = "Other dir", directionId = "dir-2", doneAt = "2026-12-04T10:00:00Z"),
+        )
+        val completed = ExternalSourcesDraft.completedTodosForDirection(todos, "dir-1")
+        assertEquals(listOf("done-new", "cancelled", "done-old"), completed.map { it.id })
+        assertTrue(completed[1].isCancelled)
+
+        val sessions = listOf(
+            DirectionFiledSession(machineId = "m1", sessionId = "idle-1", state = "idle", at = "2026-12-10T12:00:00Z"),
+            DirectionFiledSession(machineId = "m1", sessionId = "work-old", state = "working", at = "2026-12-10T10:00:00Z"),
+            DirectionFiledSession(machineId = "m1", sessionId = "work-new", state = "working", at = "2026-12-10T11:00:00Z"),
+            DirectionFiledSession(machineId = "m1", sessionId = "needs-1", state = "needs_you", at = "2026-12-10T09:00:00Z"),
+        )
+        val ordered = ExternalSourcesDraft.orderFiledSessions(sessions)
+        assertEquals(listOf("needs-1", "work-new", "work-old", "idle-1"), ordered.map { it.sessionId })
+
+        assertEquals("Product launch", ExternalSourcesDraft.normalizeDirectionName("  Product\n  launch "))
+        assertFalse(ExternalSourcesDraft.isValidDirectionName("   "))
+        assertTrue(ExternalSourcesDraft.isValidDirectionName("a".repeat(40)))
+        assertFalse(ExternalSourcesDraft.isValidDirectionName("a".repeat(41)))
     }
 }

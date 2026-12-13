@@ -273,6 +273,8 @@ data class ExternalDirectionInfo(
     val external: Boolean = false,
     @SerialName("machine_id") val machineId: String? = null,
     @SerialName("session_id") val sessionId: String? = null,
+    val notes: String = "",
+    @SerialName("notes_at") val notesAt: String? = null,
 ) {
     val displayTitle: String
         get() = name?.trim()?.takeIf { it.isNotEmpty() }
@@ -280,10 +282,11 @@ data class ExternalDirectionInfo(
             ?: ""
 }
 
-/** Lightweight `view` projection on `GET /api/v1/todos` rows (e.g. `section = "someday"`). */
+/** Lightweight `view` projection on `GET /api/v1/todos` rows (e.g. `section = "someday"`, `phase = "working"`). */
 @Serializable
 data class ExternalTodoView(
     val section: String? = null,
+    val phase: String? = null,
 )
 
 /** Lightweight to-do summary from `GET /api/v1/todos` for binding destination pickers and direction previews. */
@@ -292,6 +295,7 @@ data class ExternalTodoInfo(
     val id: String,
     val title: String = "",
     @SerialName("done_at") val doneAt: String? = null,
+    @SerialName("cancelled_at") val cancelledAt: String? = null,
     val status: String? = null,
     val manager: String? = null,
     @SerialName("direction_id") val directionId: String? = null,
@@ -299,11 +303,93 @@ data class ExternalTodoInfo(
     @SerialName("someday_until") val somedayUntil: String? = null,
     val view: ExternalTodoView? = null,
 ) {
-    val isCancelled: Boolean get() = status == "cancelled"
+    val isCancelled: Boolean get() = status == "cancelled" || !cancelledAt.isNullOrBlank()
     val isDone: Boolean get() = !doneAt.isNullOrBlank() || isCancelled
     val resolvedDirectionId: String?
         get() = effectiveDirectionId?.trim()?.takeIf { it.isNotEmpty() }
             ?: directionId?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/** Latest leader progress summary carried on `GET /api/v1/assistant/directions/{id}`. */
+@Serializable
+data class DirectionProgressSummary(
+    val reached: String = "",
+    val doing: String = "",
+    @SerialName("needs_you") val needsYou: String = "",
+    val links: List<String> = emptyList(),
+    val at: String? = null,
+)
+
+/** One owner-filed or leader-opened session on `GET /api/v1/assistant/directions/{id}`. */
+@Serializable
+data class DirectionFiledSession(
+    @SerialName("machine_id") val machineId: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    val title: String = "",
+    val agent: String = "",
+    val assistant: Boolean = false,
+    val source: String = "",
+    val at: String? = null,
+    val state: String = "",
+) {
+    val key: String get() = "$machineId/$sessionId"
+}
+
+/** One completed or cancelled task returned by `GET /api/v1/assistant/directions/{id}` (`ended_tasks`). */
+@Serializable
+data class DirectionEndedTask(
+    val id: String = "",
+    val title: String = "",
+    val state: String = "done",
+    @SerialName("done_at") val doneAt: String? = null,
+    @SerialName("cancelled_at") val cancelledAt: String? = null,
+) {
+    val isCancelled: Boolean get() = state == "cancelled" || !cancelledAt.isNullOrBlank()
+}
+
+/** Single-direction read payload from `GET /api/v1/assistant/directions/{id}`. */
+@Serializable
+data class DirectionDetailRead(
+    val id: String = "",
+    val name: String = "",
+    @SerialName("ended_at") val endedAt: String? = null,
+    val notes: String = "",
+    @SerialName("notes_at") val notesAt: String? = null,
+    val progress: DirectionProgressSummary? = null,
+    val sessions: List<DirectionFiledSession> = emptyList(),
+    @SerialName("ended_tasks") val endedTasks: List<DirectionEndedTask> = emptyList(),
+    val more: Boolean = false,
+    @SerialName("sessions_unavailable") val sessionsUnavailable: Boolean = false,
+) {
+    val isEnded: Boolean get() = !endedAt.isNullOrBlank()
+}
+
+/** Response of `PUT /api/v1/assistant/sessions/{mid}/{sid}/direction`. */
+@Serializable
+data class DirectionFilingResult(
+    val direction: String? = null,
+    val previous: String? = null,
+    val changed: Boolean = false,
+)
+
+/** True when a hub or fake transport does not expose the single-direction / direction-sessions routes yet. */
+fun isDirectionSessionsUnsupported(error: Throwable): Boolean {
+    if (error is UnsupportedOperationException) return true
+    val coded = hubCodedFailure(error) ?: return false
+    return coded.status == 405 || coded.status == 501 ||
+        (coded.status == 404 && (coded.code.isNullOrBlank() || coded.code == "not_found"))
+}
+
+/** True when `GET /api/v1/assistant/directions/{id}` explicitly reported `direction_not_found`. */
+fun isDirectionNotFound(error: Throwable): Boolean {
+    val coded = hubCodedFailure(error) ?: return false
+    return coded.status == 404 && coded.code == "direction_not_found"
+}
+
+/** True when the hub refused a direction write due to read-only credentials (HTTP 403). */
+fun isDirectionWriteForbidden(error: Throwable): Boolean {
+    val coded = hubCodedFailure(error) ?: return false
+    return coded.status == 403
 }
 
 /** True when a hub does not implement the external-sources routes yet (bare 404 or generic not_found). */
@@ -358,6 +444,38 @@ interface ExternalSourcesApi {
     suspend fun directions(): List<ExternalDirectionInfo>
 
     suspend fun todos(): List<ExternalTodoInfo> = emptyList()
+
+    /** Reads one direction's detail (`GET /api/v1/assistant/directions/{id}`), including notes, filed sessions and ended tasks. */
+    suspend fun readDirectionDetail(
+        id: String,
+        before: String? = null,
+        limit: Int? = null,
+    ): DirectionDetailRead = throw UnsupportedOperationException("Direction detail unavailable")
+
+    /** Renames direction [id] (`PUT /api/v1/assistant/directions/{id}/name`), returning the kept name. */
+    suspend fun renameDirection(id: String, name: String): String =
+        throw UnsupportedOperationException("Direction rename unavailable")
+
+    /**
+     * Writes standing notes for direction [id] (`PUT /api/v1/assistant/directions/{id}/notes`).
+     * Always carries `notes_at` (including JSON `null` when empty) and throws [DirectionNotesConflictException]
+     * on HTTP 409 `notes_changed`.
+     */
+    suspend fun updateDirectionNotes(
+        id: String,
+        notes: String,
+        notesAt: String?,
+    ): DirectionNotesResult = throw UnsupportedOperationException("Direction notes unavailable")
+
+    /**
+     * Files session ([machineId], [sessionId]) under [direction] (`PUT /api/v1/assistant/sessions/{mid}/{sid}/direction`):
+     * a direction id, `""` for on its own (remove from direction), or `null` to remove its book entry (Undo of first filing).
+     */
+    suspend fun fileSessionToDirection(
+        machineId: String,
+        sessionId: String,
+        direction: String?,
+    ): DirectionFilingResult = throw UnsupportedOperationException("Direction sessions unavailable")
 }
 
 private class ManagerScopedExternalSourcesApi(
@@ -409,4 +527,16 @@ private class ManagerScopedExternalSourcesApi(
 
     override suspend fun todos() =
         withContext(owner) { source.todos() }
+
+    override suspend fun readDirectionDetail(id: String, before: String?, limit: Int?) =
+        withContext(owner) { source.readDirectionDetail(id, before, limit) }
+
+    override suspend fun renameDirection(id: String, name: String) =
+        withContext(owner) { source.renameDirection(id, name) }
+
+    override suspend fun updateDirectionNotes(id: String, notes: String, notesAt: String?) =
+        withContext(owner) { source.updateDirectionNotes(id, notes, notesAt) }
+
+    override suspend fun fileSessionToDirection(machineId: String, sessionId: String, direction: String?) =
+        withContext(owner) { source.fileSessionToDirection(machineId, sessionId, direction) }
 }

@@ -315,6 +315,7 @@ object AssistantGovernanceBounds {
     val CACHE_KEEPALIVE_MAX = 1..144
     val IDLE_CLOSE_HOURS = 0..8760
     val ARCHIVE_CLOSED_DAYS = 0..3650
+    const val DIRECTION_NAME_MAX = 40
     const val DIRECTION_NOTES_MAX = 4000
     const val REPOSITORY_NAME_MAX = 80
     const val REPOSITORY_PURPOSE_MAX = 500

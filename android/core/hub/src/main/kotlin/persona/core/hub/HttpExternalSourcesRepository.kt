@@ -10,9 +10,14 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,7 +26,12 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.DirectionDetailRead
+import persona.core.contracts.api.DirectionFilingResult
+import persona.core.contracts.api.DirectionNotesConflictException
+import persona.core.contracts.api.DirectionNotesResult
 import persona.core.contracts.api.EXTERNAL_POLICY_BATCH_MAX
 import persona.core.contracts.api.ExternalBinding
 import persona.core.contracts.api.ExternalBindingInput
@@ -358,8 +368,98 @@ class HttpExternalSourcesRepository private constructor(
         }
     }
 
+    override suspend fun readDirectionDetail(
+        id: String,
+        before: String?,
+        limit: Int?,
+    ): DirectionDetailRead {
+        val cleanId = id.trim()
+        require(cleanId.isNotEmpty() && cleanId != "." && cleanId != "..") { "Invalid direction id" }
+        val path = buildApiPath(
+            listOf("assistant", "directions", cleanId),
+            buildMap {
+                before?.trim()?.takeIf { it.isNotEmpty() }?.let { put("before", it) }
+                limit?.takeIf { it > 0 }?.let { put("limit", it.toString()) }
+            },
+        )
+        return decode(callRaw(path))
+    }
+
+    override suspend fun renameDirection(id: String, name: String): String {
+        val cleanId = id.trim()
+        require(cleanId.isNotEmpty() && cleanId != "." && cleanId != "..") { "Invalid direction id" }
+        val cleanName = name.trim().replace(WHITESPACE_REGEX, " ")
+        require(cleanName.isNotEmpty()) { "Direction name cannot be blank" }
+        val obj = callJsonObject(
+            buildApiPath(listOf("assistant", "directions", cleanId, "name")),
+            method = "PUT",
+            body = buildJsonObject { put("name", cleanName) },
+        )
+        return (obj["name"] as? JsonPrimitive)?.contentOrNull ?: cleanName
+    }
+
+    override suspend fun updateDirectionNotes(
+        id: String,
+        notes: String,
+        notesAt: String?,
+    ): DirectionNotesResult {
+        val cleanId = id.trim()
+        require(cleanId.isNotEmpty() && cleanId != "." && cleanId != "..") { "Invalid direction id" }
+        val payload = buildJsonObject {
+            put("notes", notes)
+            put("notes_at", notesAt?.let(::JsonPrimitive) ?: JsonNull)
+        }
+        val text = try {
+            callRaw(
+                buildApiPath(listOf("assistant", "directions", cleanId, "notes")),
+                method = "PUT",
+                body = payload,
+            )
+        } catch (failure: HubFailure) {
+            if (failure.status == 409) {
+                val obj = failure.body?.let { raw ->
+                    runCatching { JsonCodec.parseToJsonElement(raw).jsonObject }.getOrNull()
+                }
+                val code = failure.code ?: (obj?.get("code") as? JsonPrimitive)?.contentOrNull
+                if (code == "notes_changed") {
+                    val msg = (obj?.get("error") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                        ?: failure.message.takeIf(String::isNotBlank)
+                        ?: "Direction notes changed elsewhere"
+                    val curNotes = (obj?.get("notes") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    val curAt = (obj?.get("notes_at") as? JsonPrimitive)?.contentOrNull
+                    throw DirectionNotesConflictException(msg, curNotes, curAt)
+                }
+            }
+            throw failure
+        }
+        if (text.isBlank()) return DirectionNotesResult()
+        return decode(text)
+    }
+
+    override suspend fun fileSessionToDirection(
+        machineId: String,
+        sessionId: String,
+        direction: String?,
+    ): DirectionFilingResult {
+        val rawMachine = GroupKeys.raw(machineId.trim())
+        val cleanSid = sessionId.trim()
+        require(rawMachine.isNotEmpty() && rawMachine != "." && rawMachine != "..") { "Invalid machine id" }
+        require(cleanSid.isNotEmpty() && cleanSid != "." && cleanSid != "..") { "Invalid session id" }
+        val payload = buildJsonObject {
+            put("direction", direction?.let(::JsonPrimitive) ?: JsonNull)
+        }
+        val text = callRaw(
+            buildApiPath(listOf("assistant", "sessions", rawMachine, cleanSid, "direction")),
+            method = "PUT",
+            body = payload,
+        )
+        if (text.isBlank()) return DirectionFilingResult()
+        return decode(text)
+    }
+
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val WHITESPACE_REGEX = Regex("\\s+")
 
         private fun canonicalBatchKey(ref: ExternalRef): String = buildJsonArray {
             add(kotlinx.serialization.json.JsonPrimitive(ref.provider))

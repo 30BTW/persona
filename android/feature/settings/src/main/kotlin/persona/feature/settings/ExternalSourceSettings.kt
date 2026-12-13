@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -758,11 +759,58 @@ private fun ConnectedWorkBindingRow(
  * - Connected work (`ConnectedWorkSection` with active/finished pagination)
  * - Direct binding creation (`BindingDialog`) and per-direction `DirectionDetailPage`
  */
+/** Wires live role, direction tree, and session navigation from [SettingsServices] into [ExternalSourcesSettingsPage]. */
+@Composable
+internal fun ExternalSourcesSettingsEntry(
+    services: SettingsServices,
+    api: ExternalSourcesApi?,
+    assistantId: String,
+    onBack: () -> Unit,
+    onOpenTodo: ((String) -> Unit)? = null,
+    onNavigate: ((androidx.navigation3.runtime.NavKey) -> Unit)? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val managerGroup = persona.core.designsystem.LocalManagerGroup.current
+    val currentHello by services.connection.currentHello.collectAsState()
+    val canWrite = !((currentHello?.hello ?: services.connection.lastHello)?.readOnly == true)
+    val assistantSnapshot = services.assistant?.assistant?.collectAsState()?.value
+    val directionTree = assistantSnapshot?.takeIf { it.managerId == assistantId }?.directionTree
+    val openSession: ((String, String, Boolean) -> Unit)? = onNavigate?.let { nav ->
+        { machineId, sessionId, assistantSession ->
+            val targetMachine = if (!managerGroup.isNullOrEmpty() && persona.core.contracts.GroupKeys.namespaceOf(machineId) == null) {
+                persona.core.contracts.GroupKeys.machine(machineId, managerGroup)
+            } else {
+                machineId
+            }
+            nav(
+                persona.core.navigation.ChatRoute(
+                    machineId = targetMachine,
+                    sessionId = sessionId,
+                    kind = if (assistantSession) persona.core.navigation.ConversationKind.Assistant else persona.core.navigation.ConversationKind.Agent,
+                ),
+            )
+        }
+    }
+    ExternalSourcesSettingsPage(
+        api = api,
+        onBack = onBack,
+        onOpenTodo = onOpenTodo,
+        onOpenSession = openSession,
+        canWrite = canWrite,
+        directionTree = directionTree,
+        onDirectionChanged = { scope.launch { services.assistant?.refresh() } },
+    )
+}
+
 @Composable
 internal fun ExternalSourcesSettingsPage(
     api: ExternalSourcesApi?,
     onBack: () -> Unit,
     onOpenTodo: ((String) -> Unit)? = null,
+    onOpenSession: ((machineId: String, sessionId: String, assistant: Boolean) -> Unit)? = null,
+    canWrite: Boolean = true,
+    directionTree: persona.core.contracts.DirectionTree? = null,
+    onDirectionChanged: (() -> Unit)? = null,
 ) {
     if (api == null) {
         BackHandler(onBack = onBack)
@@ -802,7 +850,14 @@ internal fun ExternalSourcesSettingsPage(
             directionId = activeDirection,
             onBack = { selectedDirectionId = null },
             onOpenTodo = onOpenTodo,
+            onOpenSession = onOpenSession,
             onBindingsChanged = { reloadKey++ },
+            onDirectionChanged = {
+                reloadKey++
+                onDirectionChanged?.invoke()
+            },
+            canWrite = canWrite,
+            directionTree = directionTree,
         )
         return
     }
@@ -1008,6 +1063,9 @@ internal fun LazyListScope.embeddedExternalSourcesItems(
 internal fun EmbeddedExternalSourcesOverlays(
     host: EmbeddedExternalSourcesHost?,
     onOpenTodo: ((String) -> Unit)? = null,
+    onOpenSession: ((machineId: String, sessionId: String, assistant: Boolean) -> Unit)? = null,
+    canWrite: Boolean = true,
+    directionTree: persona.core.contracts.DirectionTree? = null,
 ) {
     if (host == null) return
     host.policyState.editing?.let { entry ->
@@ -1036,7 +1094,11 @@ internal fun EmbeddedExternalSourcesOverlays(
                 directionId = dirId,
                 onBack = { host.directionId = null },
                 onOpenTodo = onOpenTodo,
+                onOpenSession = onOpenSession,
                 onBindingsChanged = { host.workState.reload() },
+                onDirectionChanged = { host.workState.reload() },
+                canWrite = canWrite,
+                directionTree = directionTree,
             )
         }
     }

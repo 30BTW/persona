@@ -3,6 +3,9 @@ package persona.core.domain.externalsources
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import persona.core.contracts.api.AssistantGovernanceBounds
+import persona.core.contracts.api.DirectionEndedTask
+import persona.core.contracts.api.DirectionFiledSession
 import persona.core.contracts.api.ExternalBindingMatch
 import persona.core.contracts.api.ExternalBindingSummary
 import persona.core.contracts.api.ExternalNode
@@ -437,6 +440,58 @@ object ExternalSourcesDraft {
         !todo.isDone &&
             todo.resolvedDirectionId == directionId &&
             !isTodoDeferredToSomeday(todo, nowMillis)
+    }
+
+    /** Completed or cancelled to-dos belonging to [directionId], ordered newest completion first. */
+    fun completedTodosForDirection(
+        todos: List<ExternalTodoInfo>,
+        directionId: String,
+    ): List<DirectionEndedTask> = todos
+        .asSequence()
+        .filter { todo -> todo.isDone && todo.resolvedDirectionId == directionId }
+        .map { todo ->
+            DirectionEndedTask(
+                id = todo.id,
+                title = todo.title,
+                state = if (todo.isCancelled) "cancelled" else "done",
+                doneAt = todo.doneAt,
+                cancelledAt = todo.cancelledAt,
+            )
+        }
+        .sortedWith(
+            compareByDescending<DirectionEndedTask> { task ->
+                parseIsoInstantMillis(task.cancelledAt ?: task.doneAt) ?: Long.MIN_VALUE
+            }.thenBy { it.id },
+        )
+        .toList()
+
+    /**
+     * Orders filed sessions identically to Web `orderFiledSessions` and iOS `DirectionPageLogic`:
+     * `needs_you` first, `working` second, the rest third; newest `at` first within each bucket;
+     * `"machine/session"` tiebreak.
+     */
+    fun orderFiledSessions(sessions: List<DirectionFiledSession>): List<DirectionFiledSession> =
+        sessions.sortedWith(
+            compareBy<DirectionFiledSession> { session ->
+                when (session.state) {
+                    "needs_you" -> 0
+                    "working" -> 1
+                    else -> 2
+                }
+            }.thenByDescending { session ->
+                parseIsoInstantMillis(session.at) ?: Long.MIN_VALUE
+            }.thenBy { it.key },
+        )
+
+    /** Normalizes a direction name onto one line (matching server `oneLine` trimming). */
+    fun normalizeDirectionName(raw: String): String =
+        raw.trim().replace(Regex("\\s+"), " ")
+
+    /** True when [raw] normalizes to a non-empty name within `DIRECTION_NAME_MAX` code points. */
+    fun isValidDirectionName(raw: String): Boolean {
+        val clean = normalizeDirectionName(raw)
+        if (clean.isEmpty()) return false
+        return clean.codePointCount(0, clean.length) <= AssistantGovernanceBounds.DIRECTION_NAME_MAX
     }
 
     /** Builds ordered, deduplicated channel choices for `ChannelDefaultsDialog` (matching `ExternalSourceSettings.tsx`). */

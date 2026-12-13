@@ -559,7 +559,7 @@ private fun SettingsPageContent(
             onOpenPage = ::open,
             onOpenExternalSources = openExternalSources,
         )
-        "external-sources" -> ExternalSourcesSettingsPage(api = externalSourcesApi, onBack = back, onOpenTodo = openTodo)
+        "external-sources" -> ExternalSourcesSettingsEntry(services, externalSourcesApi, assistant.id, back, openTodo, onNavigate)
         "connectors" -> JListPage(title = stringResource(R.string.settings_section_connectors), onBack = back) {
             connectorItems()
             if (openExternalSources != null) {

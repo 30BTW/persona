@@ -82,4 +82,16 @@ private class RoutedExternalSourcesApi(
 
     override suspend fun todos() =
         api().todos()
+
+    override suspend fun readDirectionDetail(id: String, before: String?, limit: Int?) =
+        api().readDirectionDetail(id, before, limit)
+
+    override suspend fun renameDirection(id: String, name: String) =
+        api().renameDirection(id, name)
+
+    override suspend fun updateDirectionNotes(id: String, notes: String, notesAt: String?) =
+        api().updateDirectionNotes(id, notes, notesAt)
+
+    override suspend fun fileSessionToDirection(machineId: String, sessionId: String, direction: String?) =
+        api().fileSessionToDirection(machineId, sessionId, direction)
 }
