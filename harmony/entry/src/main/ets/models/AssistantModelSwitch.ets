@@ -179,6 +179,9 @@ export class AssistantModelSwitchController {
   @Trace unavailableModelMap: Record<string, string> = {};
   @Trace modelsLocked: boolean = false;
   @Trace modelsLoading: boolean = false;
+  @Trace hasModelCatalog: boolean = false;
+  @Trace private catalogFresh: boolean = false;
+  @Trace launchersFresh: boolean = false;
   @Trace modelsError: string = '';
 
   @Trace segmentsSupported: boolean = false;
@@ -201,23 +204,91 @@ export class AssistantModelSwitchController {
   @Trace pendingSwitchTargetChannel: string = '';
   @Trace pendingSwitchTargetReason: string = '';
 
-  private uncertainOperationId: string = '';
-  private uncertainExpectedEpoch: number = 1;
+  @Trace private uncertainOperationId: string = '';
   private frozenSwitchPayload: Record<string, Object> | undefined = undefined;
-  private frozenSwitchOpId: string = '';
+  @Trace private frozenSwitchOpId: string = '';
   private pollTimer: number = -1;
   private sequence: number = 0;
   private targetKey: string = '';
+  private ownerScope: string = '';
+  private owner: ClientModel | undefined = undefined;
+  private generation: number | undefined = undefined;
+  private modelRequest: number = 0;
   private mainCatalogCache: AssistantLauncherCatalog | undefined = undefined;
   private superviseCatalogCache: AssistantLauncherCatalog | undefined = undefined;
 
-  dispose(): void {
+  private invalidateConnection(): void {
+    // A disconnect can interrupt a switch between its POST and the final
+    // receipt. Keep the frozen operation for an explicit, idempotent retry.
+    if ((this.saving || this.switchPending) && this.frozenSwitchPayload && this.frozenSwitchOpId) {
+      this.switchUncertain = true;
+      this.uncertainOperationId = this.frozenSwitchOpId;
+    }
+    this.switchPending = false;
     this.sequence++;
+    this.generation = undefined;
+    this.launchersFresh = false;
+    this.catalogFresh = false;
     this.clearPoll();
     this.loading = false;
     this.saving = false;
     this.modelsLoading = false;
     this.confirmSwitchOpen = false;
+  }
+
+  private clearModels(): void {
+    this.modelRequest++;
+    this.modelsLoading = false;
+    this.modelsError = '';
+    this.hasModelCatalog = false;
+    this.catalogFresh = false;
+    this.models = [];
+    this.visibleModels = [];
+    this.aliases = {};
+    this.modelsLocked = false;
+    this.unavailableModelMap = {};
+  }
+
+  dispose(): void {
+    this.invalidateConnection();
+    this.owner = undefined;
+    this.ownerScope = '';
+    this.targetKey = '';
+    this.clearModels();
+    this.mainCatalogCache = undefined;
+    this.superviseCatalogCache = undefined;
+    this.launchers = [];
+    this.unavailableLaunchers = [];
+    this.targetMachineId = '';
+    this.inspectedLauncher = '';
+    this.missingSavedLauncher = '';
+    this.defaultRule = 'main';
+    this.effectiveSetup = { launcher: '', model: '', effort: '', source: 'running', picked: false };
+    this.sessionEfforts = [];
+    this.sessionIsPi = false;
+    this.selectedEffort = '';
+    this.segmentsSupported = false;
+    this.segmentsEnabled = false;
+    this.segmentEpoch = 1;
+    this.supervisionRequired = false;
+    this.clearSwitchTarget();
+  }
+
+  private clearSwitchTarget(): void {
+    this.activeSwitchOp = '';
+    this.activeSwitchPhase = '';
+    this.activeSwitchError = '';
+    this.switchPending = false;
+    this.switchUncertain = false;
+    this.pendingSwitchTargetLauncher = '';
+    this.pendingSwitchTargetLabel = '';
+    this.pendingSwitchTargetModel = '';
+    this.pendingSwitchTargetEffort = '';
+    this.pendingSwitchTargetRuntime = '';
+    this.pendingSwitchTargetChannel = '';
+    this.pendingSwitchTargetReason = '';
+    this.error = '';
+    this.notice = '';
     this.frozenSwitchPayload = undefined;
     this.frozenSwitchOpId = '';
     this.uncertainOperationId = '';
@@ -238,6 +309,25 @@ export class AssistantModelSwitchController {
     return rule === 'supervise' ? 'assistant.supervise' : 'assistant';
   }
 
+  private conversationKey(client: ClientModel, row: ResourceRow): string {
+    return JSON.stringify([client.scope(), row.group, row.manager, row.kind, row.machine || client.mainMachineId,
+      this.conversationId(row)]);
+  }
+
+  sameConversation(client: ClientModel, row: ResourceRow): boolean {
+    return this.owner === client && this.targetKey === this.conversationKey(client, row);
+  }
+
+  private current(seq: number): boolean {
+    const client = this.owner;
+    return seq === this.sequence && !!client && (client.connected || client.demo) &&
+      this.generation === client.connectionGeneration() && this.ownerScope === client.scope();
+  }
+
+  canPickFromCatalog(): boolean {
+    return this.catalogFresh && !this.loading && !this.modelsLoading && this.current(this.sequence);
+  }
+
   async load(
     client: ClientModel,
     row: ResourceRow,
@@ -246,21 +336,30 @@ export class AssistantModelSwitchController {
   ): Promise<void> {
     const cid = this.conversationId(row);
     const machineId = row.machine || client.mainMachineId;
-    if (!cid || !machineId || (!client.connected && !client.demo)) return;
-    const key = JSON.stringify([client.scope(), client.connectionGeneration(), machineId, cid]);
-    if (!forceRefresh && key === this.targetKey && this.launchers.length > 0 && !this.error) return;
-
-    if (key !== this.targetKey) {
+    // A live push replaces the row object. Retry only on an explicit refresh, a
+    // different connection or a different chat, even if the last read failed.
+    if (!this.sameConversation(client, row)) {
+      this.dispose();
+      this.owner = client;
+      this.ownerScope = client.scope();
+      this.targetKey = this.conversationKey(client, row);
       this.targetMachineId = machineId;
-      this.frozenSwitchPayload = undefined;
-      this.frozenSwitchOpId = '';
-      this.uncertainOperationId = '';
-      this.switchUncertain = false;
     }
+    if (!cid || !machineId || (!client.connected && !client.demo)) {
+      this.invalidateConnection();
+      return;
+    }
+    const generation = client.connectionGeneration();
+    if (!forceRefresh && this.generation === generation) return;
+    if (this.generation !== undefined && this.generation !== generation) this.invalidateConnection();
+    this.generation = generation;
     this.clearPoll();
-    this.targetKey = key;
     const seq = ++this.sequence;
     this.loading = true;
+    this.launchersFresh = false;
+    this.modelsLoading = false;
+    this.catalogFresh = false;
+    this.modelsError = '';
     this.error = '';
 
     const data = row.data();
@@ -273,10 +372,10 @@ export class AssistantModelSwitchController {
     const rule = defaultRuleForConversation(isMain, isSupervisor, isLeader, Wire.text(data, 'origin'));
     this.defaultRule = rule;
 
-    const repo = client.repo();
     const targetMachine = (this.targetMachineId || machineId).trim();
     const refreshSuffix = forceRefresh ? '&refresh=1' : '';
     try {
+      const repo = client.repo();
       const sharedPath = '/api/v1/machines/' + segment(targetMachine) + '/launchers?purpose=assistant' + refreshSuffix;
       const ownMainPath = '/api/v1/machines/' + segment(targetMachine) + '/launchers?purpose=assistant.main' + refreshSuffix;
       const requests: Promise<Record<string, Object>>[] = [
@@ -288,7 +387,7 @@ export class AssistantModelSwitchController {
         requests.push(repo.call(supPath));
       }
       const results = await Promise.all(requests);
-      if (seq !== this.sequence) return;
+      if (!this.current(seq)) return;
 
       const sharedCat = parseLauncherCatalog(results[0]);
       const mainOwnCat = parseLauncherCatalog(results[1]);
@@ -311,8 +410,9 @@ export class AssistantModelSwitchController {
         : '';
 
       await this.loadSegmentsState(repo, cid, machineId, seq);
-      if (seq !== this.sequence) return;
+      if (!this.current(seq)) return;
 
+      this.launchersFresh = true;
       const switchCandidate = preferSwitchLauncher
         ? this.launchers.find((l: AssistantLauncherOption) => this.requiresExplicitSwitch(row, l))
         : undefined;
@@ -324,9 +424,12 @@ export class AssistantModelSwitchController {
             : (this.launchers[0]?.name || this.effectiveSetup.launcher)));
       if (initialLauncher) {
         await this.loadModelsForLauncher(client, row, initialLauncher, forceRefresh, seq);
+      } else {
+        this.inspectedLauncher = '';
+        this.clearModels();
       }
     } catch (e) {
-      if (seq !== this.sequence) return;
+      if (!this.current(seq)) return;
       const errObj = e as Object as Record<string, Object>;
       this.error = mapAssistantSwitchError(errObj);
     } finally {
@@ -337,18 +440,18 @@ export class AssistantModelSwitchController {
   private async loadSegmentsState(repo: HubRepository, cid: string, machineId: string, seq: number): Promise<void> {
     try {
       const globalSeg = await repo.call('/api/v1/assistant/segments');
-      if (seq !== this.sequence) return;
+      if (!this.current(seq)) return;
       this.segmentsSupported = true;
       this.segmentsEnabled = Wire.bool(globalSeg, 'enabled');
     } catch (_) {
-      if (seq !== this.sequence) return;
+      if (!this.current(seq)) return;
       this.segmentsSupported = false;
       this.segmentsEnabled = false;
     }
 
     try {
       const chatSeg = await repo.call('/api/v1/assistant/conversations/' + segment(cid) + '/segments?machine_id=' + segment(machineId));
-      if (seq !== this.sequence) return;
+      if (!this.current(seq)) return;
       this.segmentsEnabled = Wire.bool(chatSeg, 'enabled');
       const epoch = Wire.number(chatSeg, 'epoch', 1);
       this.segmentEpoch = epoch >= 1 ? Math.floor(epoch) : 1;
@@ -358,10 +461,16 @@ export class AssistantModelSwitchController {
       this.activeSwitchPhase = Wire.text(sw, 'phase');
       this.activeSwitchError = Wire.text(sw, 'error');
       this.switchPending = !!this.activeSwitchOp && !isTerminalSwitchPhase(this.activeSwitchPhase);
-      this.switchUncertain = isUncertainSwitchPhase(this.activeSwitchPhase);
+      const unresolved = !this.activeSwitchOp && this.switchUncertain && !!this.frozenSwitchOpId;
+      this.switchUncertain = unresolved || isUncertainSwitchPhase(this.activeSwitchPhase);
+      if (this.activeSwitchOp && (this.activeSwitchOp !== this.frozenSwitchOpId ||
+        (!this.switchUncertain && !this.switchPending))) {
+        this.frozenSwitchPayload = undefined;
+        this.frozenSwitchOpId = '';
+        this.uncertainOperationId = '';
+      }
       if (this.switchUncertain && this.activeSwitchOp) {
         this.uncertainOperationId = this.activeSwitchOp;
-        this.uncertainExpectedEpoch = this.segmentEpoch;
       }
       if (this.switchPending && this.activeSwitchOp) {
         this.schedulePoll(repo, cid, machineId, this.activeSwitchOp, seq);
@@ -378,18 +487,22 @@ export class AssistantModelSwitchController {
     refresh: boolean = false,
     expectedSeq?: number
   ): Promise<void> {
-    const seq = expectedSeq ?? ++this.sequence;
+    const seq = expectedSeq ?? this.sequence;
+    if (!this.launchersFresh || !this.current(seq) || !this.sameConversation(client, row)) return;
     const machineId = (this.targetMachineId || row.machine || client.mainMachineId).trim();
     if (!machineId || !launcherName) return;
 
+    if (this.inspectedLauncher !== launcherName) this.clearModels();
     this.inspectedLauncher = launcherName;
+    const request = ++this.modelRequest;
+    this.catalogFresh = false;
     this.modelsLoading = true;
     this.modelsError = '';
     try {
       const path = '/api/v1/machines/' + segment(machineId) + '/launchers/' + segment(launcherName) +
         '/models?purpose=assistant' + (refresh ? '&refresh=1' : '');
       const result = await client.repo().call(path);
-      if (seq !== this.sequence) return;
+      if (!this.current(seq) || request !== this.modelRequest) return;
       this.modelsLocked = !!Wire.text(result, 'locked');
       const catalogAgent = Wire.text(result, 'agent').trim().toLowerCase();
       const rawRows = Wire.rows(result, 'models');
@@ -421,13 +534,14 @@ export class AssistantModelSwitchController {
         }
       }
       this.unavailableModelMap = unavail;
+      this.hasModelCatalog = true;
+      this.catalogFresh = true;
     } catch (_) {
-      if (seq !== this.sequence) return;
+      if (!this.current(seq) || request !== this.modelRequest) return;
+      // Leave the last good rows visible but read-only until a successful retry.
       this.modelsError = 'flow_models_offline';
-      this.models = [];
-      this.visibleModels = [];
     } finally {
-      if (seq === this.sequence) this.modelsLoading = false;
+      if (seq === this.sequence && request === this.modelRequest) this.modelsLoading = false;
     }
   }
 
@@ -515,20 +629,24 @@ export class AssistantModelSwitchController {
   }
 
   async toggleSegments(client: ClientModel, row: ResourceRow, enabled: boolean): Promise<boolean> {
-    if (this.saving) return false;
+    if (this.saving || !this.current(this.sequence) || !this.sameConversation(client, row)) return false;
+    const seq = this.sequence;
     this.saving = true;
     this.error = '';
     try {
       const resp = await client.repo().call('/api/v1/assistant/segments', 'PUT', Wire.payload(['enabled'], [enabled]), util.generateRandomUUID());
+      if (!this.current(seq)) return false;
       this.segmentsEnabled = Wire.bool(resp, 'enabled', enabled);
+      this.saving = false;
       await this.load(client, row, true);
       return true;
     } catch (e) {
+      if (!this.current(seq)) return false;
       const errObj = e as Object as Record<string, Object>;
       this.error = mapModelPickError(Wire.number(errObj, 'status'), Wire.text(errObj, 'code'), Wire.text(errObj, 'userMessage'));
       return false;
     } finally {
-      this.saving = false;
+      if (seq === this.sequence) this.saving = false;
     }
   }
 
@@ -536,12 +654,15 @@ export class AssistantModelSwitchController {
     const clean = (machineId || '').trim();
     if (!clean || clean === this.targetMachineId) return;
     this.targetMachineId = clean;
+    this.launchersFresh = false;
     this.inspectedLauncher = '';
-    this.models = [];
-    this.visibleModels = [];
-    this.frozenSwitchPayload = undefined;
-    this.frozenSwitchOpId = '';
-    this.error = '';
+    this.clearModels();
+    this.launchers = [];
+    this.unavailableLaunchers = [];
+    this.mainCatalogCache = undefined;
+    this.superviseCatalogCache = undefined;
+    this.confirmSwitchOpen = false;
+    this.clearSwitchTarget();
     if (client && row) {
       void this.load(client, row, true);
     }
@@ -560,6 +681,7 @@ export class AssistantModelSwitchController {
     modelId: string,
     effort: string = ''
   ): Promise<boolean> {
+    if (this.saving || !this.canPickFromCatalog() || this.targetKey !== this.conversationKey(client, row)) return false;
     const option = this.launchers.find((l: AssistantLauncherOption) => l.name === launcherName);
     if (option && !this.launcherEligibleForRule(option)) {
       this.error = 'assistant_supervision_unavailable';
@@ -611,7 +733,7 @@ export class AssistantModelSwitchController {
   ): Promise<boolean> {
     const cid = this.conversationId(row);
     const machineId = row.machine || client.mainMachineId;
-    if (!cid || this.saving) return false;
+    if (!cid || this.saving || !this.sameConversation(client, row) || !this.canPickFromCatalog()) return false;
     const option = this.launchers.concat(this.unavailableLaunchers).find((l: AssistantLauncherOption) => l.name === launcherName);
     if (option && !this.launcherEligibleForRule(option)) {
       this.error = 'assistant_supervision_unavailable';
@@ -620,6 +742,7 @@ export class AssistantModelSwitchController {
     const routeParts = executionRouteParts(launcherName);
     const effectiveRuntime = runtime || routeParts.runtime;
     const effectiveChannel = channel || routeParts.channel;
+    const seq = this.sequence;
     this.saving = true;
     this.error = '';
     this.notice = '';
@@ -631,6 +754,7 @@ export class AssistantModelSwitchController {
         body,
         util.generateRandomUUID()
       );
+      if (!this.current(seq)) return false;
       const pick = Wire.object(resp, 'model_pick');
       const snap = sessionSnapshotFromRow(row);
       snap.pick = {
@@ -645,19 +769,21 @@ export class AssistantModelSwitchController {
       this.missingSavedLauncher = '';
       this.notice = 'assistant_model_picked_notice';
       await client.refresh();
-      return true;
+      return this.current(seq);
     } catch (e) {
+      if (!this.current(seq)) return false;
       const errObj = e as Object as Record<string, Object>;
       this.error = mapAssistantSwitchError(errObj);
       return false;
     } finally {
-      this.saving = false;
+      if (seq === this.sequence) this.saving = false;
     }
   }
 
   async clearPick(client: ClientModel, row: ResourceRow): Promise<boolean> {
     const cid = this.conversationId(row);
-    if (!cid || this.saving) return false;
+    if (!cid || this.saving || !this.sameConversation(client, row) || !this.current(this.sequence)) return false;
+    const seq = this.sequence;
     this.saving = true;
     this.error = '';
     this.notice = '';
@@ -672,6 +798,7 @@ export class AssistantModelSwitchController {
         undefined,
         true
       );
+      if (!this.current(seq)) return false;
       const snap = sessionSnapshotFromRow(row);
       snap.pick = undefined;
       this.effectiveSetup = effectiveAssistantSetup(snap, this.mainCatalogCache, this.defaultRule, this.superviseCatalogCache);
@@ -679,14 +806,23 @@ export class AssistantModelSwitchController {
       this.missingSavedLauncher = '';
       this.notice = 'assistant_model_picked_notice';
       await client.refresh();
-      return true;
+      return this.current(seq);
     } catch (e) {
+      if (!this.current(seq)) return false;
       const errObj = e as Object as Record<string, Object>;
       this.error = mapModelPickError(Wire.number(errObj, 'status'), Wire.text(errObj, 'code'), Wire.text(errObj, 'userMessage'));
       return false;
     } finally {
-      this.saving = false;
+      if (seq === this.sequence) this.saving = false;
     }
+  }
+
+  canRetrySwitch(): boolean {
+    // A status read carries the operation ID but not the original destination
+    // and options. Never reconstruct a retry from the current picker state.
+    return this.switchUncertain && !!this.frozenSwitchPayload && !!this.frozenSwitchOpId &&
+      this.uncertainOperationId === this.frozenSwitchOpId &&
+      Wire.text(this.frozenSwitchPayload, 'machine_id') === this.targetMachineId;
   }
 
   async submitSwitch(
@@ -698,12 +834,14 @@ export class AssistantModelSwitchController {
     const cid = this.conversationId(row);
     const sourceMachineId = row.machine || client.mainMachineId;
     const targetMachineId = (this.targetMachineId || sourceMachineId).trim();
-    const replayFrozen = retryExisting && !!this.frozenSwitchPayload && !!this.frozenSwitchOpId;
-    const targetLauncher = replayFrozen
+    if (retryExisting && !this.canRetrySwitch()) return false;
+    const targetLauncher = retryExisting
       ? Wire.text(this.frozenSwitchPayload!, 'launcher')
       : (this.pendingSwitchTargetLauncher || this.inspectedLauncher);
     if (!cid || !sourceMachineId || !targetMachineId || !targetLauncher || this.saving) return false;
-    if (!replayFrozen) {
+    if (!this.current(this.sequence) || !this.sameConversation(client, row)) return false;
+    if (!retryExisting) {
+      if (!this.canPickFromCatalog()) return false;
       const targetOption = this.launchers.find((l: AssistantLauncherOption) => l.name === targetLauncher);
       if (targetOption && !this.launcherEligibleForRule(targetOption)) {
         this.confirmSwitchOpen = false;
@@ -719,13 +857,13 @@ export class AssistantModelSwitchController {
     let opId: string;
     let expectedEpoch: number;
     let reqBody: Record<string, Object>;
-    if (replayFrozen) {
+    if (retryExisting) {
       opId = this.frozenSwitchOpId;
       reqBody = this.frozenSwitchPayload!;
-      expectedEpoch = Math.max(1, Math.floor(Wire.number(reqBody, 'expected_epoch', this.uncertainExpectedEpoch)));
+      expectedEpoch = Math.max(1, Math.floor(Wire.number(reqBody, 'expected_epoch', 1)));
     } else {
-      opId = retryExisting && this.uncertainOperationId ? this.uncertainOperationId : util.generateRandomUUID();
-      expectedEpoch = retryExisting && this.uncertainOperationId ? this.uncertainExpectedEpoch : Math.max(1, this.segmentEpoch || 1);
+      opId = util.generateRandomUUID();
+      expectedEpoch = Math.max(1, this.segmentEpoch || 1);
       // Concrete launcher alias switches omit runtime and channel; the hub derives them from the launcher.
       reqBody = buildStrictSwitchRequest({
         operationId: opId,
@@ -751,7 +889,7 @@ export class AssistantModelSwitchController {
         reqBody,
         opId
       );
-      if (seq !== this.sequence) return false;
+      if (!this.current(seq)) return false;
       const phase = Wire.text(resp, 'phase', 'preparing');
       const nextEpoch = Wire.number(resp, 'epoch', expectedEpoch);
       if (nextEpoch >= 1) this.segmentEpoch = Math.floor(nextEpoch);
@@ -766,13 +904,13 @@ export class AssistantModelSwitchController {
         this.frozenSwitchOpId = '';
         this.notice = 'assistant_model_switched_notice';
         await client.refresh();
+        if (!this.current(seq)) return false;
         await client.loadChat(row);
-        return true;
+        return this.current(seq);
       }
 
       if (this.switchUncertain) {
         this.uncertainOperationId = this.activeSwitchOp;
-        this.uncertainExpectedEpoch = expectedEpoch;
         this.switchPending = false;
         this.error = 'assistant_model_switch_uncertain';
         return false;
@@ -790,11 +928,10 @@ export class AssistantModelSwitchController {
       this.switchPending = true;
       return await this.pollUntilDone(client, row, this.activeSwitchOp, sourceMachineId, seq);
     } catch (e) {
-      if (seq !== this.sequence) return false;
+      if (!this.current(seq)) return false;
       const errObj = e as Object as Record<string, Object>;
       if (Wire.bool(errObj, 'resultUnknown')) {
         this.uncertainOperationId = opId;
-        this.uncertainExpectedEpoch = expectedEpoch;
         this.switchUncertain = true;
         this.error = 'assistant_model_switch_uncertain';
       } else {
@@ -812,12 +949,12 @@ export class AssistantModelSwitchController {
     this.clearPoll();
     this.pollTimer = setTimeout(async () => {
       this.pollTimer = -1;
-      if (seq !== this.sequence) return;
+      if (!this.current(seq)) return;
       try {
         const res = await repo.call(
           '/api/v1/assistant/conversations/' + segment(cid) + '/switch/' + segment(opId) + '?machine_id=' + segment(machineId)
         );
-        if (seq !== this.sequence) return;
+        if (!this.current(seq)) return;
         const phase = Wire.text(res, 'phase');
         this.activeSwitchPhase = phase;
         this.activeSwitchError = Wire.text(res, 'error');
@@ -853,11 +990,11 @@ export class AssistantModelSwitchController {
   ): Promise<boolean> {
     const cid = this.conversationId(row);
     for (let attempt = 0; attempt < 120; attempt++) {
-      if (seq !== this.sequence) return false;
+      if (!this.current(seq)) return false;
       const res = await client.repo().call(
         '/api/v1/assistant/conversations/' + segment(cid) + '/switch/' + segment(opId) + '?machine_id=' + segment(machineId)
       );
-      if (seq !== this.sequence) return false;
+      if (!this.current(seq)) return false;
       const phase = Wire.text(res, 'phase');
       this.activeSwitchPhase = phase;
       this.activeSwitchError = Wire.text(res, 'error');
@@ -868,8 +1005,9 @@ export class AssistantModelSwitchController {
         this.frozenSwitchOpId = '';
         this.notice = 'assistant_model_switched_notice';
         await client.refresh();
+        if (!this.current(seq)) return false;
         await client.loadChat(row);
-        return true;
+        return this.current(seq);
       }
       if (isUncertainSwitchPhase(phase)) {
         this.switchPending = false;
@@ -891,6 +1029,7 @@ export class AssistantModelSwitchController {
         setTimeout(() => resolve(), delayMs);
       });
     }
+    if (!this.current(seq)) return false;
     this.switchPending = false;
     this.switchUncertain = true;
     this.uncertainOperationId = opId;
