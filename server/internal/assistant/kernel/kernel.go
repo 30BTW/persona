@@ -476,19 +476,16 @@ type host struct {
 	logf       func(format string, args ...any)
 }
 
-func (h *host) Logf(format string, args ...any) { h.logf(h.info.ID+": "+format, args...) }
-func (h *host) Tasks() modapi.TaskPort          { return h.ports.Tasks }
-func (h *host) Todos() modapi.TodoPort          { return h.ports.Todos }
-func (h *host) Inbox() modapi.InboxPort         { return h.ports.Inbox }
-func (h *host) Later() modapi.LaterPort         { return h.ports.Later }
-func (h *host) Schedule() modapi.SchedulePort   { return h.ports.Schedule }
-func (h *host) Feed() modapi.FeedPort           { return h.ports.Feed }
-func (h *host) Delivery() modapi.DeliveryPort   { return h.ports.Delivery }
-func (h *host) DayRecap() modapi.DayRecapPort   { return h.ports.DayRecap }
-func (h *host) Prompts() modapi.PromptPort      { return h.ports.Prompts }
-func (h *host) WeeklyReview() modapi.WeeklyReviewPort {
-	return h.ports.WeeklyReview
-}
+func (h *host) Logf(format string, args ...any)            { h.logf(h.info.ID+": "+format, args...) }
+func (h *host) Tasks() modapi.TaskPort                     { return h.ports.Tasks }
+func (h *host) Todos() modapi.TodoPort                     { return h.ports.Todos }
+func (h *host) Inbox() modapi.InboxPort                    { return h.ports.Inbox }
+func (h *host) Later() modapi.LaterPort                    { return h.ports.Later }
+func (h *host) Schedule() modapi.SchedulePort              { return h.ports.Schedule }
+func (h *host) Feed() modapi.FeedPort                      { return h.ports.Feed }
+func (h *host) Delivery() modapi.DeliveryPort              { return h.ports.Delivery }
+func (h *host) DayRecap() modapi.DayRecapPort              { return h.ports.DayRecap }
+func (h *host) Prompts() modapi.PromptPort                 { return h.ports.Prompts }
 func (h *host) OwnerUtterances() modapi.OwnerUtterancePort { return h.ports.OwnerUtterances }
 func (h *host) SecondOpinion() modapi.SecondOpinionPort    { return h.ports.SecondOpinion }
 func (h *host) WebPublish() modapi.WebPublishPort          { return h.ports.WebPublish }

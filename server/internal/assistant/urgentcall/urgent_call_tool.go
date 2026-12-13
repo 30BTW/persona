@@ -25,7 +25,7 @@ const (
 	urgentWhyOwner = "owner_asked" // the owner asked for a call about this matter
 	WhyRule        = "rule"        // it matches a "what counts as urgent" rule
 	WhyTest        = "test"        // Settings › Urgent calls › Test call
-	// WhyReview is a review meeting's call (urgent_calls.why; modules_weekly_review_call.go).
+	// WhyReview is a review meeting's call (urgent_calls.why).
 	WhyReview = "review"
 )
 

@@ -4087,7 +4087,7 @@ export class DemoRepository extends HubRepository {
       const id = parts[1];
       const found = this.weeklyReviewsData.get(id);
       if (!found) throw new HttpFailure(404, 'not_found');
-      // Strict DisallowUnknownFields check matching server/internal/modules/weekly-review/routes.go
+      // Strict DisallowUnknownFields check matching server/extensions/weekly-review/http.go
       const allowedKeys: string[] = ['choice', 'at'];
       for (const k of Object.keys(body)) {
         if (!allowedKeys.includes(k)) throw new HttpFailure(400, 'weekly-review.pick_invalid');

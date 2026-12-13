@@ -177,11 +177,7 @@ func OwnerWords(ctx context.Context, host Host, from, to time.Time, limit int) (
 		title, ok := titles[[2]string{machine, session}]
 		return title, ok
 	}, limit+1)
-	out := make([]wire.ActivityOwnerWord, 0, min(limit, len(words)))
-	for _, word := range words[:min(len(words), limit)] {
-		out = append(out, wire.ActivityOwnerWord(word))
-	}
-	return out, partial || len(words) > limit, nil
+	return words[:min(len(words), limit)], partial || len(words) > limit, nil
 }
 
 func agentWords(ctx context.Context, host Host, from, to time.Time) ([]wire.ActivityAgentWord, bool, error) {
@@ -192,9 +188,5 @@ func agentWords(ctx context.Context, host Host, from, to time.Time) ([]wire.Acti
 	words := source.OwnerAgentWords(rows, from, to, func(machine, session string) (string, string, bool) {
 		return host.ActivityAgent(ctx, machine, session)
 	}, maxWords+1)
-	out := make([]wire.ActivityAgentWord, 0, min(maxWords, len(words)))
-	for _, word := range words[max(0, len(words)-maxWords):] {
-		out = append(out, wire.ActivityAgentWord{At: word.At, Agent: word.Agent, Text: word.Text})
-	}
-	return out, len(words) > maxWords, nil
+	return words[max(0, len(words)-maxWords):], len(words) > maxWords, nil
 }

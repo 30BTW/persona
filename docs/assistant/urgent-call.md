@@ -101,7 +101,7 @@ An iPhone or iPad app running on a Mac does not offer urgent calls. The Mac's Li
 ### Review meeting calls (#19127)
 
 The weekly review's meeting rings through the same path ([weekly-review.md](weekly-review.md) "The call"): at the time
-the owner booked, the weekly-review module asks the manager to ring (`WeeklyReviewPort.CallMeeting`), as a call with
+the owner booked, the weekly-review extension asks the manager to ring (`appointments.ring`), as a call with
 `why: "review"` whose matter is the review (`review:<id>`). Booking the time was the owner's consent, so the hard gates
 above do not apply: it rings with urgent calls off, needs no rule, quote or card, is not counted toward `daily_cap`, and
 neither keeps an urgent matter ten minutes away nor is kept away by one. It does not ring inside the urgent calls' quiet

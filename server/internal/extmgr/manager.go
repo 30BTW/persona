@@ -64,6 +64,7 @@ type Devices interface {
 type Options struct {
 	BuiltinBootstraps    map[string]extension.BuiltinBootstrap
 	BuiltinModuleAliases []string
+	ModuleAliasesChanged func()
 	// Modules seeds this manager's effective module choices before the first live update. The zero value has every
 	// module on.
 	Modules moduleswitch.Set

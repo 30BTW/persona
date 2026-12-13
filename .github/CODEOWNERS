@@ -77,7 +77,6 @@
 /server/internal/modules/voice/
 /server/internal/modules/volc/
 /server/internal/modules/web-publishing/
-/server/internal/modules/weekly-review/
 /server/scripts/transcribelive/
 /web/eslint.modules.config.mjs @chyroc @szupzj18
 /web/src/core/module-boundary.lint.test.ts @chyroc @szupzj18

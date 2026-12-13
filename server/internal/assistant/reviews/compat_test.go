@@ -24,7 +24,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -41,6 +40,10 @@ type weeklyClient struct {
 }
 
 func startWeekly(test *testing.T, database *db.DB) *weeklyClient {
+	return startWeeklyWith(test, database, time.UTC, nil)
+}
+
+func startWeeklyWith(test *testing.T, database *db.DB, zone *time.Location, assistant func(context.Context, string, json.RawMessage) (json.RawMessage, error)) *weeklyClient {
 	test.Helper()
 	dir, err := os.MkdirTemp("", "wr-")
 	if err != nil {
@@ -50,9 +53,12 @@ func startWeekly(test *testing.T, database *db.DB) *weeklyClient {
 	client := &weeklyClient{mux: http.NewServeMux()}
 	host := extmgr.New(extmgr.Options{
 		Dir: dir, Store: database, Config: &extmgr.Config{Listen: ":18660", Token: rand.Text(), PublicURL: "http://hub.example:18660"},
-		BuiltinBootstraps:    map[string]extension.BuiltinBootstrap{WeeklyID: WeeklyBootstrap(true, time.UTC)},
-		BuiltinModuleAliases: []string{WeeklyID}, Timezone: func() string { return "UTC" }, Lang: func() i18n.Lang { return i18n.En },
+		BuiltinBootstraps:    map[string]extension.BuiltinBootstrap{WeeklyID: WeeklyBootstrap(true, zone)},
+		BuiltinModuleAliases: []string{WeeklyID}, Timezone: zone.String, Lang: func() i18n.Lang { return i18n.En },
 		Assistant: func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+			if assistant != nil {
+				return assistant(ctx, method, params)
+			}
 			if client.unavailable.Load() || method != assistantwire.MethodAppointmentsAvailability && method != assistantwire.MethodAppointmentsStatus {
 				return nil, errors.New("unavailable")
 			}
@@ -83,7 +89,7 @@ func startWeekly(test *testing.T, database *db.DB) *weeklyClient {
 		test.Fatal("manager did not start")
 	}
 	client.WeeklyCompat = NewWeeklyCompat(host)
-	client.Bind(client.mux.HandleFunc)
+	BindWeekly(func() WeeklyCompat { return client.WeeklyCompat }, func(pattern string, handler http.HandlerFunc) { client.mux.HandleFunc(pattern, handler) }, nil)
 	return client
 }
 
@@ -264,22 +270,20 @@ func TestWeeklyCompatFailedImportIsIsolated(test *testing.T) {
 	}
 }
 
-type weeklyApproval struct {
-	ask func(proto.Interaction) bool
-}
-
-func (host weeklyApproval) AskSetting(_ context.Context, card proto.Interaction) (proto.Resolution, error) {
-	allow := host.ask(card)
-	return proto.Resolution{Allow: &allow}, nil
-}
-
-func (host weeklyApproval) WaitSetting(ctx context.Context, card proto.Interaction, operation approval.Operation) (approval.Outcome, error) {
-	answer, err := host.AskSetting(ctx, card)
-	if err != nil || !answer.UserAllowed() {
-		return approval.Outcome{Text: operation.Denied}, err
+func TestWeeklySettingCardLanguages(test *testing.T) {
+	client := startWeekly(test, reviewDatabase(test))
+	proposal, err := client.PrepareSetting(test.Context(), json.RawMessage(`{"enabled":true,"weekday":1,"time":"09:30","sources":{"todos":true,"assistant":false,"conversations":false,"agents":true,"chats":false,"knowledge":false}}`))
+	if err != nil {
+		test.Fatal(err)
 	}
-	text, err := operation.Apply(ctx, answer)
-	return approval.Outcome{Text: text}, err
+	const english = "Weekly review: off, Friday 17:00, sources todos+assistant+conversations+agents+chats+knowledge, meeting ring → on, Monday 09:30, sources todos+agents, meeting ring"
+	const chinese = "每周回顾：已关闭，周五 17:00，来源 待办+助手+对话+Agent+聊天+知识库，会议 打电话 → 已开启，周一 09:30，来源 待办+Agent，会议 打电话"
+	if proposal.CardText(i18n.En) != english || proposal.CardText(i18n.ZhHans) != chinese {
+		test.Errorf("unexpected cards: %s / %s", proposal.CardText(i18n.En), proposal.CardText(i18n.ZhHans))
+	}
+	if japanese := proposal.CardText(i18n.Ja); japanese == english || japanese == chinese || japanese == "" {
+		test.Errorf("missing Japanese card: %s", japanese)
+	}
 }
 
 func TestWeeklyCompatSetting(test *testing.T) {
@@ -292,17 +296,21 @@ func TestWeeklyCompatSetting(test *testing.T) {
 	}
 	cards := 0
 	change := func(raw string, allow bool, concurrent func()) error {
-		_, err := client.ChangeSetting(ctx, json.RawMessage(raw), assistantwire.ToolCall{SessionID: "conversation"}, weeklyApproval{ask: func(card proto.Interaction) bool {
-			cards++
-			if card.SessionID != "conversation" || card.ID == "" || !card.ExpiresAt.After(card.CreatedAt) || card.DecisionClass != proto.SettingDecisionClass(WeeklySetting, "set", false) ||
-				card.ToolName != "persona_settings" || card.Kind != proto.IxPermission || !strings.Contains(string(card.ToolInput), WeeklySetting) || !strings.Contains(card.Summary, "14:30") {
-				test.Fatalf("bad card: %+v", card)
-			}
-			if concurrent != nil {
-				concurrent()
-			}
-			return allow
-		}})
+		proposal, err := client.PrepareSetting(ctx, json.RawMessage(raw))
+		if err != nil {
+			return err
+		}
+		cards++
+		if !strings.Contains(proposal.CardText(i18n.En), "14:30") {
+			test.Fatalf("bad card: %s", proposal.CardText(i18n.En))
+		}
+		if concurrent != nil {
+			concurrent()
+		}
+		if !allow {
+			return nil
+		}
+		_, err = proposal.Apply(ctx)
 		return err
 	}
 	if err := change(`{}`, true, nil); err == nil || cards != 0 {

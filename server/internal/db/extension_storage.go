@@ -94,6 +94,22 @@ func (database *DB) BootstrapBuiltin(ctx context.Context, row extension.Record, 
 	})
 }
 
+func (database *DB) UnbundledBuiltinStorage(ctx context.Context, id string) (json.RawMessage, *extension.StoragePermission, error) {
+	var data, grants json.RawMessage
+	err := database.QueryRow(ctx, `SELECT s.state, p.granted FROM plugins p JOIN extension_storage_spaces s
+		ON s.plugin=p.id AND s.installed_at=p.installed_at AND NOT s.retained
+		WHERE p.id=$1 AND COALESCE(NULLIF(p.public_id,''),p.id)=$1 AND p.source=$2`, id, extension.SourceBuiltin).Scan(&data, &grants)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var permissions extension.Permissions
+	err = json.Unmarshal(grants, &permissions)
+	return data, permissions.Storage, err
+}
+
 func (database *DB) DormantBuiltinStorage(ctx context.Context, row extension.Record) (json.RawMessage, error) {
 	if !row.TrustedBuiltin() || row.Enabled {
 		return nil, extension.ErrStorageDenied

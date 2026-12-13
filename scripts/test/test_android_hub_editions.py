@@ -59,7 +59,7 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
         observed = {
             "briefing", "engines-extra", "github", "health", "imessage", "knowledge-history",
             "lark", "mail", "office", "phone-extra", "recording", "screen-share", "second-opinion",
-            "voice", "volc", "web-publishing", "weekly-review",
+            "voice", "volc", "web-publishing",
         }
         self.assertEqual(expected, observed)
 

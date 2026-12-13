@@ -439,7 +439,7 @@ type Settings struct {
 	// BriefingWaits tunes the briefing's deterministic wait rows. Nil uses the supervision thresholds. Changes use
 	// persona_settings' owner approval or the allowlisted reversible-setting approval in modules.go.
 	BriefingWaits moduleValue `json:"briefing_waits,omitempty"`
-	// WeeklyReview sets when the module prepares a review and which sources it reads (#19125).
+	// WeeklyReview preserves the pre-cutover preference during profile updates (#30273).
 	WeeklyReview moduleValue `json:"weekly_review,omitempty"`
 	// Task Workspace stores its progress threshold, its default-off opt-in to automatic triage and its interval here.
 	ProgressAway            moduleValue `json:"progress_away_hours,omitempty"`

@@ -11,7 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -156,7 +155,7 @@ func TestPickEveryAgentFirst(t *testing.T) {
 	}
 	quiet := agent{name: "quiet", dir: "/q", turns: []turn{{at: at(7, 0), line: "quiet 0"}}}
 	third := agent{name: "third", dir: "/t", turns: []turn{{at: at(12, 0), line: "third 0"}, {at: at(13, 0), line: "third 1"}}}
-	text := func(ls []modapi.WeeklyReviewAgentLine) string {
+	text := func(ls []conclusion) string {
 		var b []string
 		for _, l := range ls {
 			b = append(b, l.Line)

@@ -3,7 +3,6 @@ package reviews
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,20 +10,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/approval"
-	"github.com/nwverse/persona/server/internal/assistant/settingcard"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -36,12 +32,24 @@ type WeeklyCompat struct{ host *extmgr.Manager }
 
 func NewWeeklyCompat(host *extmgr.Manager) WeeklyCompat { return WeeklyCompat{host: host} }
 
-func (bridge WeeklyCompat) Bind(register func(string, func(http.ResponseWriter, *http.Request))) {
+func (bridge WeeklyCompat) Enabled(ctx context.Context) bool {
+	if bridge.host == nil || !bridge.host.Available() {
+		return false
+	}
+	slot, err := bridge.host.BuiltinInstallation(ctx, WeeklyID)
+	return err == nil && slot.Enabled()
+}
+
+func BindWeekly(resolve func() WeeklyCompat, register func(string, http.HandlerFunc), store func() platform.Store) {
+	if _, compiled := builtinext.LookupProgram(WeeklyID); !compiled {
+		bindArchive(register, store)
+		return
+	}
 	for _, route := range []string{assistantwire.WeeklyReviewsRoute, assistantwire.WeeklyReviewRoute,
 		assistantwire.WeeklyReviewStartRoute, assistantwire.WeeklyReviewMeetingRoute,
 		assistantwire.WeeklyReviewSettingsRoute, assistantwire.WeeklyReviewSettingsPutRoute} {
 		register(route, func(out http.ResponseWriter, req *http.Request) {
-			if err := bridge.forward(out, req, route); err != nil {
+			if err := resolve().forward(out, req, route); err != nil {
 				apierr.Write(out, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 			}
 		})
@@ -49,6 +57,9 @@ func (bridge WeeklyCompat) Bind(register func(string, func(http.ResponseWriter, 
 }
 
 func (bridge WeeklyCompat) forward(out http.ResponseWriter, req *http.Request, route string) error {
+	if bridge.host == nil {
+		return storage.ErrUnavailable
+	}
 	slot, err := bridge.host.BuiltinInstallation(req.Context(), WeeklyID)
 	if err != nil {
 		return err
@@ -56,7 +67,7 @@ func (bridge WeeklyCompat) forward(out http.ResponseWriter, req *http.Request, r
 	if !slot.Enabled() {
 		switch route {
 		case assistantwire.WeeklyReviewsRoute, assistantwire.WeeklyReviewRoute:
-			return archive(out, req, slot)
+			return archive(out, req, slot.Archive)
 		case assistantwire.WeeklyReviewStartRoute:
 			out.Header().Set("Allow", "GET, HEAD")
 			out.WriteHeader(http.StatusMethodNotAllowed)
@@ -112,27 +123,31 @@ func readBlobReference(data []byte) (string, int, error) {
 	return ref.Handle, ref.Bytes, err
 }
 
-func archive(out http.ResponseWriter, req *http.Request, slot extmgr.Installation) error {
-	load := func(ctx context.Context, key string) (json.RawMessage, error) {
-		if key == modapi.WeeklyReviewIndexKey {
-			return slot.Archive(ctx, key, nil)
-		}
-		return slot.Archive(ctx, key, readBlobReference)
-	}
+type archiveRead func(context.Context, string, func([]byte) (string, int, error)) ([]byte, error)
+
+func archive(out http.ResponseWriter, req *http.Request, load archiveRead) error {
 	id := assistantwire.WeeklyReviewID(req.PathValue("id"))
 	if id == "" {
-		list, err := modapi.ReadWeeklyReviewList(req.Context(), load)
+		list := assistantwire.WeeklyReviewList{Reviews: []assistantwire.WeeklyReviewSummary{}}
+		data, err := load(req.Context(), "index", nil)
+		if err == nil && len(data) != 0 {
+			err = json.Unmarshal(data, &list)
+		}
 		if err == nil {
 			apierr.WriteJSON(out, list)
 		}
 		return err
 	}
 	if extwire.ValidReviewWeek(id.String()) {
-		review, found, err := modapi.ReadWeeklyReview(req.Context(), load, id)
+		var review assistantwire.WeeklyReview
+		data, err := load(req.Context(), "review."+id.String(), readBlobReference)
+		if err == nil && len(data) != 0 {
+			err = json.Unmarshal(data, &review)
+		}
 		if err != nil {
 			return err
 		}
-		if found && review.ID == id {
+		if review.ID == id {
 			review.Meeting = nil
 			apierr.WriteJSON(out, review)
 			return nil
@@ -183,61 +198,48 @@ func describeSetting(lang i18n.Lang, value assistantwire.WeeklyReviewSettings) s
 	})
 }
 
-type settingApprover interface {
-	AskSetting(context.Context, proto.Interaction) (proto.Resolution, error)
-	WaitSetting(context.Context, proto.Interaction, approval.Operation) (approval.Outcome, error)
+type weeklyChange struct {
+	weeklyPreview
+	slot     extmgr.Installation
+	revision string
 }
 
-func (bridge WeeklyCompat) ChangeSetting(ctx context.Context, raw json.RawMessage, call assistantwire.ToolCall, approver settingApprover) (string, error) {
+func (bridge WeeklyCompat) PrepareSetting(ctx context.Context, raw json.RawMessage) (weeklyChange, error) {
 	slot, err := bridge.host.BuiltinInstallation(ctx, WeeklyID)
 	if err != nil {
-		return "", err
+		return weeklyChange{}, err
 	}
 	var proposal weeklyPreview
 	revision, err := slot.CallJSON(ctx, http.MethodPost, weeklySettingsPath+"/preview", raw, "", &proposal)
 	if err != nil {
-		return "", err
+		return weeklyChange{}, err
 	}
 	if revision == "" {
-		return "", approval.ErrNotApplied
+		return weeklyChange{}, approval.ErrNotApplied
 	}
-	before, _ := json.Marshal(proposal.Before)
-	after, _ := json.Marshal(proposal.After)
-	if proposal.Before == proposal.After {
-		return string(before), nil
+	return weeklyChange{proposal, slot, revision}, nil
+}
+
+func (change weeklyChange) CardText(lang i18n.Lang) string {
+	return i18n.T(lang, "assistant-settings_tool.change_weekly_review", i18n.Args{"before": describeSetting(lang, change.Before), "after": describeSetting(lang, change.After)})
+}
+
+func (change weeklyChange) Apply(ctx context.Context) (string, error) {
+	after, _ := json.Marshal(change.After)
+	var saved assistantwire.WeeklyReviewSettings
+	_, err := change.slot.CallJSON(ctx, http.MethodPut, weeklySettingsPath, after, change.revision, &saved)
+	if errors.Is(err, extension.ErrSettingsMoved) || errors.Is(err, storage.ErrStale) {
+		return "", approval.ErrStale
 	}
-	lang := i18n.From(ctx)
-	title := settings.ManagerEntry(WeeklySetting, []string{"get", "set"}).Title
-	preview := settings.NewPreview(settings.RedactJSONForPreview(before), settings.RedactJSONForPreview(after), "")
-	now := time.Now().UTC()
-	card := proto.Interaction{
-		ID: "ix_" + rand.Text(), MachineID: call.MachineID, SessionID: call.SessionID, SessionTitle: "Persona",
-		Kind: proto.IxPermission, ToolName: settings.ToolName, DecisionClass: proto.SettingDecisionClass(WeeklySetting, "set", false),
-		ToolInput: settings.CardToolInput(settings.ToolName, WeeklySetting, title, "set", raw, preview, false),
-		CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute),
+	if err != nil {
+		return "", err
 	}
-	card.Summary = i18n.T(lang, "assistant-settings_tool.change_weekly_review", i18n.Args{"before": describeSetting(lang, proposal.Before), "after": describeSetting(lang, proposal.After)}) +
-		settingcard.Text(ctx, lang, title, WeeklySetting, card.DecisionClass, false)
-	return settings.Confirm(ctx, approver, card, approval.Operation{
-		Replacement: card.MachineID + "\x00" + card.SessionID + "\x00setting\x00" + WeeklySetting,
-		Denied:      string(before), Unanswered: approval.WaitingText,
-		Apply: func(apply context.Context, _ proto.Resolution) (string, error) {
-			var saved assistantwire.WeeklyReviewSettings
-			_, err := slot.CallJSON(apply, http.MethodPut, weeklySettingsPath, after, revision, &saved)
-			if errors.Is(err, extension.ErrSettingsMoved) || errors.Is(err, storage.ErrStale) {
-				return "", approval.ErrStale
-			}
-			if err != nil {
-				return "", err
-			}
-			result, _ := json.Marshal(saved)
-			return string(result), nil
-		},
-	})
+	result, _ := json.Marshal(saved)
+	return string(result), nil
 }
 
 func (bridge WeeklyCompat) Switch(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
-	if change.Module != WeeklyID || !change.State.Valid() {
+	if bridge.host == nil || change.Module != WeeklyID || !change.State.Valid() {
 		return extension.ErrIdentity
 	}
 	slot, err := bridge.host.BuiltinInstallation(ctx, WeeklyID)
@@ -248,6 +250,9 @@ func (bridge WeeklyCompat) Switch(ctx context.Context, change assistantwire.Modu
 }
 
 func (bridge WeeklyCompat) Project(ctx context.Context, view *assistantwire.ModuleSwitchView, features []string) ([]string, error) {
+	if bridge.host == nil {
+		return nil, extension.ErrIdentity
+	}
 	rows, err := bridge.host.CapabilityExtensions(ctx)
 	if err != nil {
 		return nil, err

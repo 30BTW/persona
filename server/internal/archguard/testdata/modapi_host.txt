@@ -18,4 +18,3 @@ SecondOpinion
 Tasks
 Todos
 WebPublish
-WeeklyReview

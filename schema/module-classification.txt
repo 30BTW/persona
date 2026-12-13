@@ -53,7 +53,8 @@ module task-workspace
 module second-opinion
 module web-publishing
 
-# Module roots: each directory below them is the module of that name.
+# Module roots and independently packaged standard extensions.
+go server/extensions/weekly-review weekly-review
 go server/internal/modules/*/... *
 go server/internal/modules/all core
 go server/internal/modules/all/node core
@@ -73,7 +74,6 @@ go server/cmd/persona-manager core
 go server/cmd/persona-node core
 go server/cmd/persona-projects core
 go server/cmd/personad core
-go server/extensions/weekly-review weekly-review
 go server/internal/acceptloop core
 go server/internal/agentprompt core
 go server/internal/agentref core

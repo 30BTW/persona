@@ -33,8 +33,6 @@ func TestDefaultIdentityPromptsUnchanged(t *testing.T) {
 		{"assistant/guest_claude_md", RenderAssistantGuestClaudeMD},
 		{"assistant/context", RenderAssistantContext},
 		{"assistant/outbound_tone_adapt", RenderAssistantOutboundToneAdapt},
-		{"assistant/weekly_review_narrative", RenderWeeklyReviewNarrative},
-		{"assistant/weekly_review_meeting", RenderWeeklyReviewMeetingBrief},
 		{"bot/message", RenderBotMessage},
 		{"channel/message", RenderChannelMessage},
 		{"inbox/agent", RenderInboxAgent},

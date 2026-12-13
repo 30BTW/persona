@@ -24,8 +24,6 @@ type Ports struct {
 	Delivery DeliveryPort
 	DayRecap DayRecapPort
 	Prompts  PromptPort
-	// WeeklyReview is the weekly-review module's (weekly_review.go).
-	WeeklyReview WeeklyReviewPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go).
 	OwnerUtterances OwnerUtterancePort
 	// SecondOpinion is the second-opinion module's port (second_opinion.go).

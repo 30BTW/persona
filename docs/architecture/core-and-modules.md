@@ -200,10 +200,10 @@ Because a missing flag means off, every flag a client gates on has to be announc
   `ReadModuleSwitch`) and hands it to `assistant.New` as `Options.ModulesOff`. The kernel and provider seams start with
   the same choices. For built-ins that declare `"hot_reload": true`, the settings coordinator applies subsequent
   choices in commit order after the database releases the row lock. It refreshes MCP discovery and the manager's
-  advertised capabilities after publication. Second opinion, briefing, web publishing, personal to-dos, weekly review,
+  advertised capabilities after publication. Second opinion, briefing, web publishing, personal to-dos,
   Task Workspace, Cache Monitor, and GitHub accept live changes. Second opinion retains its per-manager quota, briefing finishes
   admitted runs with the same runner, and publishing confirms work through the same port. Core owns the single to-do
-  reminder job. Weekly review and Task Workspace cancel and join their jobs on disable. The extension host reconciles
+  reminder job. Task Workspace cancels and joins its jobs on disable. The extension host reconciles
   Cache Monitor's registry entry and UI with the published switch before the settings write returns. Its extension
   preferences survive withdrawal. Cold choices apply at the next manager start.
   A built-in module switched off withdraws its contributions. Core still serves retained data and settles admitted work.
@@ -1070,17 +1070,13 @@ workbench, topics and pushes, about 10k lines) is moving into the `lark` module 
 
 ### Weekly review
 
-The weekly review is a built-in module (`server/internal/modules/weekly-review`, #19125; `docs/assistant/weekly-review.md`).
-It was written as a module from its first line, so it reaches the core only through `modapi`:
+The [weekly review](../assistant/weekly-review.md) runs as one standard built-in extension
+(`server/extensions/weekly-review`, #30447). It owns preparation, scheduling, the meeting clock and settings. It
+uses the public contracts for activity, storage and appointments. The kernel registers no jobs for it.
 
-- **The module owns** its setting's meaning (`assistant.weekly_review`: defaults, validation, card text), the write and
-  settings routes, the live meeting details, both background jobs (`weekly-review` and `weekly-review-meeting`), and
-  every page's numbers and words.
-- **Core keeps** the stored setting, the to-dos and reply-wait events, and the records under `weekly_review.`
-  (`server/internal/assistant/reviews/weekly.go`). It serves the stored list and detail on the existing GET routes.
-  The active module contributes live meeting details on the same detail route.
-- **With the module absent**, the GET routes serve the archive. Preparation, meeting actions, and settings are
-  unavailable. A live disable waits for both jobs to exit, so the next enable can resume the same stored work.
+The manager imports previous records before activation. Its N-1 bridge (#30273) presents the installation's live
+state as `module.weekly-review`. Disabling stops the program but keeps the archive readable; re-enabling resumes
+the same installation. A build without the program serves only the two archive reads.
 
 ### How to add a module
 

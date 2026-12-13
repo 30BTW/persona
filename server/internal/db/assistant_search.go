@@ -182,7 +182,7 @@ func (d *DB) SearchAssistantItems(ctx context.Context, machines, sessions, words
 }
 
 // SearchUserItemsBetween returns what the user wrote in the indexed conversations at a time in [from, to), oldest
-// first, at most limit (the weekly review's day digests, internal/modules/weekly-review). A message the index has no
+// first, at most limit (owner activity reads). A message the index has no
 // time for is left out.
 func (d *DB) SearchUserItemsBetween(ctx context.Context, from, to time.Time, limit int) ([]SearchHitRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT machine_id, session_id, seq, item_id, role, ts, body FROM assistant_search_items

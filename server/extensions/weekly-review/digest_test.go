@@ -17,6 +17,16 @@ func modelAnswer(text string) wire.ModelCompleteResult {
 	return wire.ModelCompleteResult{Text: text, Model: "fixture", StopReason: "end_turn", Usage: wire.ModelUsage{Requests: 1}}
 }
 
+func TestReviewAssistantIdentity(test *testing.T) {
+	for _, name := range []string{"narrative", "meeting"} {
+		original := renderPrompt(name, promptData{Language: "en"})
+		custom := renderPrompt(name, promptData{Language: "en", Assistant: "Nova"})
+		if strings.Count(original, "Persona") < 2 || strings.ReplaceAll(original, "Persona", "Nova") != custom {
+			test.Errorf("%s does not use the assistant's name", name)
+		}
+	}
+}
+
 func TestDigestPrompts(test *testing.T) {
 	zone, err := time.LoadLocation("Asia/Shanghai")
 	must(test, err)

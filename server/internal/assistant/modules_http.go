@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -29,7 +30,12 @@ func (s *Service) getModulesHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
-	apierr.WriteJSON(w, s.moduleRuntime.For(r.Context()).SwitchView(sw))
+	s.writeModuleView(w, r, s.moduleRuntime.For(r.Context()).SwitchView(sw))
+}
+
+func (s *Service) writeModuleView(w http.ResponseWriter, r *http.Request, view assistantwire.ModuleSwitchView) {
+	s.weeklyReviews().Project(r.Context(), &view, nil)
+	apierr.WriteJSON(w, view)
 }
 
 func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +54,14 @@ func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.module_switch_request"))
 		return
 	}
+	if in.Module == reviews.WeeklyID {
+		if err := s.weeklyReviews().Switch(r.Context(), in, r.Header.Get(assistantwire.DeviceIDHeader)); err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-profile.module_switch_unavailable"))
+			return
+		}
+		s.getModulesHTTP(w, r)
+		return
+	}
 	modules := s.moduleKernel(r.Context())
 	optIn := settings.ModuleOptIns(modules.OptIn())
 	if err := settings.ValidateModuleSwitchID(modules, in.Module, optIn); err != nil {
@@ -63,5 +77,5 @@ func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
-	apierr.WriteJSON(w, s.moduleRuntime.Current().SwitchView(sw))
+	s.writeModuleView(w, r, s.moduleRuntime.Current().SwitchView(sw))
 }

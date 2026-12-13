@@ -42,10 +42,6 @@ func TestModuleSettingCardLinesInTheOwnersLanguage(t *testing.T) {
 			after: `{"stalled_minutes":25,"silent_minutes":150,"orphan_minutes":12,"card_minutes":4,"max_rows":7}`,
 			en:    "Briefing wait rows: stalled=20m, silent=120m, orphan=10m, cards=3m, max_rows=15 → stalled=25m, silent=150m, orphan=12m, cards=4m, max_rows=7",
 			zh:    "早晚报停滞清单：停滞 20 分钟，无动静 120 分钟，离线 10 分钟，卡片未答 3 分钟，每类最多 15 行 → 停滞 25 分钟，无动静 150 分钟，离线 12 分钟，卡片未答 4 分钟，每类最多 7 行"},
-		{key: "assistant.weekly_review", card: "change_weekly_review",
-			after: `{"enabled":true,"weekday":1,"time":"09:30","sources":{"todos":true,"assistant":false,"conversations":false,"agents":true,"chats":false,"knowledge":false}}`,
-			en:    "Weekly review: off, Friday 17:00, sources todos+assistant+conversations+agents+chats+knowledge, meeting ring → on, Monday 09:30, sources todos+agents, meeting ring",
-			zh:    "每周回顾：已关闭，周五 17:00，来源 待办+助手+对话+Agent+聊天+知识库，会议 打电话 → 已开启，周一 09:30，来源 待办+Agent，会议 打电话"},
 	} {
 		m, ok := k.Setting(c.key)
 		if !ok {

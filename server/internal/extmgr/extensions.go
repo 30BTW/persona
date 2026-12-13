@@ -751,6 +751,9 @@ func (ps *extensions) changed(c extension.Change) {
 	if ps.h != nil && ps.h.opts.TracksChanged != nil {
 		defer ps.h.opts.TracksChanged()
 	}
+	if ps.h != nil && ps.h.opts.ModuleAliasesChanged != nil && slices.Contains(ps.h.opts.BuiltinModuleAliases, c.ID) {
+		defer ps.h.opts.ModuleAliasesChanged()
+	}
 	ctx := ps.runtimeContext(nil)
 	if c.Kind == "config" {
 		ps.settingsMoved(c.ID) // before the restart: the old address is refused from now on

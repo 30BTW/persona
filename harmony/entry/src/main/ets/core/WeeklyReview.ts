@@ -2,7 +2,7 @@
  * Pure Weekly Review & Weekly Review Meeting Call contracts, command classifier,
  * strict `DisallowUnknownFields` serializer, and slide walkthrough controller (`#20703`).
  *
- * Server contract (`schema/wire/weekly-review.schema.json`, `server/internal/modules/weekly-review/`):
+ * Server contract (`schema/wire/weekly-review.schema.json`):
  * - `GET /api/v1/weekly-reviews` -> `{ reviews: ReviewSummaryEntry[] }`
  * - `GET /api/v1/weekly-reviews/{id}` -> `WeeklyReviewEntry`
  * - `POST /api/v1/weekly-reviews` -> `202` `WeeklyReviewEntry` (`state: 'preparing'`)

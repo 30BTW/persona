@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
@@ -195,12 +196,15 @@ func (s *Service) ownSettings(ctx context.Context) []ownSetting {
 	// A module's setting is listed only while its module is loaded (modules.go): its value stays stored, hidden.
 	modules := s.moduleKernel(ctx)
 	return slices.DeleteFunc(s.allOwnSettings(), func(o ownSetting) bool {
+		if o.Key == reviews.WeeklySetting {
+			return !s.weeklyReviews().Enabled(ctx)
+		}
 		_, loaded := modules.Setting(o.Key)
 		return moduleSettingKeys[o.Key] && !loaded
 	})
 }
 
-var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weeklyReviewSettingKey: true, modapi.OwnerWordsProgressAwayKey: true, modapi.OwnerWordsTriageEnabledKey: true, modapi.OwnerWordsTriageEveryKey: true}
+var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, reviews.WeeklySetting: true, modapi.OwnerWordsProgressAwayKey: true, modapi.OwnerWordsTriageEnabledKey: true, modapi.OwnerWordsTriageEveryKey: true}
 
 func (s *Service) ownModuleSetting(key, cardKey, applied string) ownSetting {
 	return ownSetting{Setting: settings.ManagerEntry(key, []string{"get", "set"}),
@@ -443,7 +447,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: s.getLeaders,
 			set: s.setLeaders},
 		s.ownModuleSetting("assistant.briefing_waits", "change_briefing_waits", "assistant.briefing_waits updated; the next briefing's deterministic wait lists use it."),
-		s.ownModuleSetting(weeklyReviewSettingKey, "change_weekly_review", weeklyReviewSettingKey+" updated; the next weekly review follows it."),
+		s.weeklyReviewSetting(),
 		s.ownModuleSetting(modapi.OwnerWordsProgressAwayKey, "change_progress_away", modapi.OwnerWordsProgressAwayKey+" updated."),
 		s.ownModuleSetting(modapi.OwnerWordsTriageEnabledKey, "change_owner_words_triage", modapi.OwnerWordsTriageEnabledKey+" updated."),
 		s.ownModuleSetting(modapi.OwnerWordsTriageEveryKey, "change_owner_words_triage_every", modapi.OwnerWordsTriageEveryKey+" updated; the triage's next check uses it."),

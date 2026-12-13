@@ -23,14 +23,14 @@ import (
 )
 
 func TestMain(main *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "run-review-fixture" {
-		if err := weeklyreview.Run(context.Background(), ""); err != nil {
+	if len(os.Args) > 1 && os.Args[1] == WeeklyID {
+		if err := weeklyreview.Run(context.Background(), "dev"); err != nil {
 			panic(err)
 		}
 		return
 	}
 	extension.Official = extension.OfficialMarket{}
-	builtinext.RegisterStandard(builtinext.StandardExtension{Subcommand: "run-review-fixture", Manifest: weeklyreview.Manifest, Run: weeklyreview.Run})
+	builtinext.RegisterStandard(builtinext.StandardExtension{Module: WeeklyID, Subcommand: WeeklyID, Manifest: weeklyreview.Manifest, Locales: weeklyreview.Locales, Run: weeklyreview.Run})
 	os.Exit(dbtest.Main(main))
 }
 

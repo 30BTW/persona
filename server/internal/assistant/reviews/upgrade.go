@@ -177,7 +177,7 @@ func adoptBooking(ctx context.Context, tx pgx.Tx, row extension.Record, review a
 	if err != nil {
 		return err
 	}
-	if !personal || review.State != assistantwire.WeeklyReviewStateReady {
+	if !personal || review.State != assistantwire.WeeklyReviewStateReady && review.State != assistantwire.WeeklyReviewStatePreparing {
 		return db.ErrAppointmentDenied
 	}
 	binding := wire.AppointmentBinding(rand.Text())

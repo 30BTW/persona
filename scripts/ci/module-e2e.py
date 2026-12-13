@@ -132,8 +132,9 @@ SERVER = {
     "office": {},
     "phone-extra": {},
     "engines-extra": {},
-    # The review history stays readable. The settings route follows the live module.
-    "weekly-review": {"routes": ["/api/v1/weekly-review/settings"], "history_routes": ["/api/v1/weekly-reviews"]},
+    # Review history stays readable. The settings route follows the installation's live switch.
+    "weekly-review": {"hot_alias": True, "routes": ["/api/v1/weekly-review/settings"],
+                      "history_routes": ["/api/v1/weekly-reviews"]},
 }
 
 # What the web app shows of a module (web/e2e/module-gate.mjs). An entry:
@@ -385,11 +386,13 @@ class Hub:
             raise TimedOut("hub shutdown")
         smoke.check(code == 0, f"the hub exited {code} on SIGTERM")
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, manager=None):
         import urllib.request, urllib.error
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+        if manager:
+            headers["X-Persona-Manager"] = manager
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 return resp.status, resp.read().decode()
@@ -504,7 +507,8 @@ def server_checks(rep, phase, hub, ids, on, loaded):
         for route in row.get("routes", []):
             method, path, body = route if isinstance(route, list) else ("GET", route, None)
             status, _ = hub.request(method, path, body)
-            rep.add(phase, id, f"{method} {path} {'answers' if want else 'is 404'}", (status != 404) == want, f"status {status}")
+            passed = status == 200 if want and row.get("hot_alias") else (status != 404) == want
+            rep.add(phase, id, f"{method} {path} {'answers' if want else 'is 404'}", passed, f"status {status}")
         for path in row.get("history_routes", []):
             status, _ = hub.request("GET", path)
             rep.add(phase, id, f"GET {path} keeps history available", status == 200, f"status {status}")
@@ -591,7 +595,17 @@ def mock_phase(rep, phase, ids, flags, dist, shots, work, schemes, procs):
 def set_modules(container, disabled):
     """Write the modules settings row that switches off exactly disabled ([]: every module on, opt-in ones included)."""
     psql(container, "INSERT INTO settings (key, value) VALUES ('modules', '%s'::jsonb) ON CONFLICT (key) DO UPDATE "
-                    "SET value = EXCLUDED.value, updated_at = now()" % json.dumps(smoke.modules_row(disabled)))
+                    "SET value = EXCLUDED.value, updated_at = now()" % json.dumps(smoke.modules_row(
+                        [module for module in disabled if not SERVER.get(module, {}).get("hot_alias")])))
+
+
+def switch_alias(hub, module, enabled):
+    body = {"module": module, "state": "enabled" if enabled else "disabled"}
+    status, text = hub.request("PUT", "/api/v1/assistant/modules", body, manager="assistant")
+    smoke.check(status == 200, f"switch {module}: HTTP {status}: {text[:200]}")
+    view = json.loads(text)
+    smoke.check(module in view["hot_reload"] and (module in view["loaded"]) == enabled, f"wrong alias state: {view}")
+    smoke.wait_for(f"the {module} flag", remaining(60), lambda: (f"module.{module}" in hub.features()) == enabled)
 
 
 def main():
@@ -617,7 +631,8 @@ def main():
     STRICT_BEFORE_HELLO[0] = a.strict_before_hello
     if a.core_only:
         # The core-only phase checks every built-in module is off; --modules may narrow nothing, so it defaults to all.
-        ids = [m.strip() for m in (a.modules or ",".join(smoke.module_ids())).split(",") if m.strip()]
+        compiled = [*smoke.module_ids(), *(name for name, row in SERVER.items() if row.get("hot_alias"))]
+        ids = [m.strip() for m in (a.modules or ",".join(compiled)).split(",") if m.strip()]
     else:
         if not a.modules:
             ap.error("--modules is required without --core-only")
@@ -703,6 +718,10 @@ def main():
             row = psql(container, "SELECT value::text FROM settings WHERE key = 'modules'")
             print(f"{phase}: settings row modules = {row or '(none)'}; manager: modules: loaded {loaded}", flush=True)
             on = {id: not disabled for id in ids}
+            for module in ids:
+                if SERVER.get(module, {}).get("hot_alias"):
+                    smoke.check(module not in loaded.split(", "), f"{module} has a legacy producer")
+                    switch_alias(hub, module, on[module])
             if phase == "on":
                 for id in ids:
                     for method, path, body in SERVER.get(id, {}).get("seed", []):

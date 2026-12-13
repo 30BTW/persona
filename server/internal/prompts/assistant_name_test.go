@@ -59,14 +59,6 @@ func TestAssistantNameReplacesSelfIdentity(t *testing.T) {
 			return RenderMeetingAnswer(MeetingAnswer{Owner: "Alex", Today: "2026-12-10", Language: "en", Assistant: n})
 		}, []string{"You are Persona, the assistant of Alex", "addressed to Persona or to Alex"},
 			[]string{"You are Nova, the assistant of Alex", "addressed to Nova or to Alex"}, nil},
-		{"weekly_review_narrative", func(n string) string {
-			return RenderWeeklyReviewNarrative(WeeklyReviewPrompt{Language: "en", Assistant: n})
-		}, []string{"You write what Persona says", "sentences Persona says aloud"},
-			[]string{"You write what Nova says", "sentences Nova says aloud"}, nil},
-		{"weekly_review_meeting", func(n string) string {
-			return RenderWeeklyReviewMeetingBrief(WeeklyReviewMeetingBrief{Language: "en", Title: "W", Period: "P", Assistant: n})
-		}, []string{"P. Persona is on a phone call", "sentences Persona can say aloud"},
-			[]string{"P. Nova is on a phone call", "sentences Nova can say aloud"}, nil},
 		{"channel/message", func(n string) string {
 			return RenderChannelMessage(ChannelMessage{Persona: true, Name: "WeChat", Language: "English", Text: "hi", Assistant: n})
 		}, []string{"private message to the Persona bot on WeChat"}, []string{"private message to the Nova bot on WeChat"}, nil},

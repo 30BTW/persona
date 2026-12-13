@@ -59,6 +59,9 @@ func (h *Manager) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer h.shutdown()
 	defer cancel()
+	if h.opts.ModuleAliasesChanged != nil {
+		defer h.opts.ModuleAliasesChanged()
+	}
 	defer close(h.stopped)
 	h.ctx = ctx
 	if ms, ok := h.store.(mailStore); ok && mailport.Factory(h.modules()) != nil {
@@ -107,6 +110,9 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.apiMux = http.NewServeMux()
 	h.registerRoutes(h.apiMux)
 	h.publishReady()
+	if h.opts.ModuleAliasesChanged != nil {
+		h.opts.ModuleAliasesChanged()
+	}
 	h.sendReport()
 	go h.runLoop(ctx, func(context.Context) { h.inboxManagerConnected() })
 	<-ctx.Done()

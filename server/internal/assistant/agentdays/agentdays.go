@@ -1,5 +1,5 @@
 // Package agentdays is what the Agents did on a day, read from their own conversations, for the weekly review's day
-// digest (modapi.WeeklyReviewPort's AgentLines, #23224): each turn an Agent ended in the window and the last reply it
+// digest (#23224): each turn an Agent ended in the window and the last reply it
 // wrote in that turn, or its closeout's account when it wrote one. It makes no model call of its own: the digest
 // condenses the day's lines in the one call it makes per day, where the per-turn triage would make one per turn.
 //
@@ -26,7 +26,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -70,13 +69,18 @@ type agent struct {
 	turns     []turn
 }
 
+type conclusion struct {
+	At               time.Time
+	Agent, Dir, Line string
+}
+
 // Lines are the turns the Agents ended in [from, to), at most limit, oldest first.
-func (r *Reader) Lines(ctx context.Context, from, to time.Time, limit int) []modapi.WeeklyReviewAgentLine {
+func (r *Reader) Lines(ctx context.Context, from, to time.Time, limit int) []conclusion {
 	lines, _, _ := r.Read(ctx, from, to, limit, nil)
 	return lines
 }
 
-func (r *Reader) Read(ctx context.Context, from, to time.Time, limit int, visible func(context.Context, proto.Session) bool) ([]modapi.WeeklyReviewAgentLine, bool, error) {
+func (r *Reader) Read(ctx context.Context, from, to time.Time, limit int, visible func(context.Context, proto.Session) bool) ([]conclusion, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	var sessions []struct {
@@ -291,12 +295,12 @@ func cwdBase(cwd string) string {
 
 // pick takes the latest turnsPerAgent turns of each Agent, one round at a time across the Agents (the latest turn of
 // each first), until limit lines or dayBytes, and gives them oldest first.
-func pick(agents []agent, limit int) []modapi.WeeklyReviewAgentLine {
+func pick(agents []agent, limit int) []conclusion {
 	sort.SliceStable(agents, func(i, j int) bool {
 		a, b := agents[i].turns, agents[j].turns
 		return a[len(a)-1].at.After(b[len(b)-1].at)
 	})
-	var out []modapi.WeeklyReviewAgentLine
+	var out []conclusion
 	used := 0
 	for round := 0; round < turnsPerAgent; round++ {
 		for _, a := range agents {
@@ -309,13 +313,13 @@ func pick(agents []agent, limit int) []modapi.WeeklyReviewAgentLine {
 				return sorted(out)
 			}
 			used += len(t.line)
-			out = append(out, modapi.WeeklyReviewAgentLine{At: t.at, Agent: a.name, Dir: a.dir, Line: t.line})
+			out = append(out, conclusion{At: t.at, Agent: a.name, Dir: a.dir, Line: t.line})
 		}
 	}
 	return sorted(out)
 }
 
-func sorted(lines []modapi.WeeklyReviewAgentLine) []modapi.WeeklyReviewAgentLine {
-	slices.SortStableFunc(lines, func(a, b modapi.WeeklyReviewAgentLine) int { return a.At.Compare(b.At) })
+func sorted(lines []conclusion) []conclusion {
+	slices.SortStableFunc(lines, func(a, b conclusion) int { return a.At.Compare(b.At) })
 	return lines
 }

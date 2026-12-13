@@ -6,16 +6,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
-
-// What the owner said, as the weekly review reads it (modapi.WeeklyReviewPort's OwnerWords and OwnerAgentWords): the
-// same rule as owner_messages, so the two never tell the owner's words apart differently.
 
 // WordsMax is the most of one message the weekly review reads, and owner_messages shows.
 const WordsMax = 1500
@@ -52,15 +49,15 @@ func OwnerInputText(detail map[string]any) string {
 // OwnerWords are the owner's own messages to Persona among the chat search index's rows (which hold of a
 // conversation's user turns only the owner's words, chatsearch.IndexText), for the weekly review: rows of a
 // conversation title names (false: left out), not NotOwnerWords, clipped to WordsMax, at most limit.
-func OwnerWords(rows []db.SearchHitRow, title func(machine, session string) (string, bool), limit int) []modapi.WeeklyReviewWords {
-	out := make([]modapi.WeeklyReviewWords, 0, min(len(rows), limit))
+func OwnerWords(rows []db.SearchHitRow, title func(machine, session string) (string, bool), limit int) []wire.ActivityOwnerWord {
+	out := make([]wire.ActivityOwnerWord, 0, min(len(rows), limit))
 	for _, r := range rows {
 		name, ok := title(r.MachineID, r.SessionID)
 		text := strings.TrimSpace(r.Body)
 		if !ok || r.Role != "user" || NotOwnerWords(text) || prompts.DeliveredSource(text) != nil {
 			continue
 		}
-		out = append(out, modapi.WeeklyReviewWords{At: r.TS, Conversation: name, Text: textfmt.Clip(text, WordsMax)})
+		out = append(out, wire.ActivityOwnerWord{At: r.TS, Conversation: name, Text: textfmt.Clip(text, WordsMax)})
 		if len(out) == limit {
 			break
 		}
@@ -71,8 +68,8 @@ func OwnerWords(rows []db.SearchHitRow, title func(machine, session string) (str
 // OwnerAgentWords are the owner's own messages to their Agents among events, for the weekly review: the
 // OwnerInputEvents in [from, to) of a session agent names (its title and directory as it is now; false: left out),
 // oldest first, the latest limit.
-func OwnerAgentWords(events []db.WorkEvent, from, to time.Time, agent func(machine, session string) (title, dir string, ok bool), limit int) []modapi.WeeklyReviewAgentWords {
-	var out []modapi.WeeklyReviewAgentWords
+func OwnerAgentWords(events []db.WorkEvent, from, to time.Time, agent func(machine, session string) (title, dir string, ok bool), limit int) []wire.ActivityAgentWord {
+	var out []wire.ActivityAgentWord
 	for _, e := range events {
 		if e.Kind != OwnerInputEvent || e.At.Before(from) || !e.At.Before(to) {
 			continue
@@ -81,13 +78,13 @@ func OwnerAgentWords(events []db.WorkEvent, from, to time.Time, agent func(machi
 		if NotOwnerWords(text) || prompts.DeliveredSource(text) != nil {
 			continue
 		}
-		title, dir, ok := agent(e.MachineID, e.SessionID)
+		title, _, ok := agent(e.MachineID, e.SessionID)
 		if !ok {
 			continue
 		}
-		out = append(out, modapi.WeeklyReviewAgentWords{At: e.At, Agent: title, Dir: dir, Text: textfmt.Clip(text, WordsMax)})
+		out = append(out, wire.ActivityAgentWord{At: e.At, Agent: title, Text: textfmt.Clip(text, WordsMax)})
 	}
-	slices.SortStableFunc(out, func(a, b modapi.WeeklyReviewAgentWords) int { return a.At.Compare(b.At) })
+	slices.SortStableFunc(out, func(a, b wire.ActivityAgentWord) int { return a.At.Compare(b.At) })
 	if len(out) > limit {
 		out = out[len(out)-limit:]
 	}

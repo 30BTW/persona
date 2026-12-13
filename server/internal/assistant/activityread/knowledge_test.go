@@ -44,6 +44,46 @@ func (chatSource) Messages(context.Context, kb.SourceChat, string, int) ([]kb.So
 }
 func (chatSource) Download(context.Context, string, string) error { return nil }
 
+func TestWeeklyReviewSkipsHealthInTheKnowledgeBase(test *testing.T) {
+	host := newHost(test)
+	store := host.engine.Store
+	from := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	to := from.Add(time.Hour)
+	for _, name := range []string{"team", "clinic", "gym"} {
+		if _, err := host.engine.Ingest(test.Context(), chatSource("example"), kb.SourceChat{ID: name, Name: name, Kind: "group"},
+			[]kb.SourceMessage{{ID: name, At: from, Text: name, Mine: true}}); err != nil {
+			test.Fatal(err)
+		}
+	}
+	for name, tags := range map[string][]string{"clinic": {"Health"}, "gym": {"fitness", "健康"}} {
+		chat, ok := store.Chat("example-" + name)
+		if !ok {
+			test.Fatal(name)
+		}
+		chat.Tags = tags
+		if err := store.PutChat(chat); err != nil {
+			test.Fatal(err)
+		}
+	}
+	for _, project := range []*kb.Project{
+		{Slug: "billing", Name: "Billing", Status: "active"},
+		{Slug: "checkup", Name: "Checkup", Status: "active", Tagging: kb.Tagging{Tags: []string{"health"}}},
+		{Slug: "records", Name: "Records", Status: "active", Chats: []string{"example-clinic"}},
+	} {
+		if err := store.PutProject(project); err != nil {
+			test.Fatal(err)
+		}
+		if err := store.AppendLog(project.Slug, from, "doc", project.Name); err != nil {
+			test.Fatal(err)
+		}
+	}
+	chats := read(test, host, wire.ActivityReadParamsChatDays, from, to).Days
+	projects := read(test, host, wire.ActivityReadParamsProjectActivity, from, to).Projects
+	if len(chats) != 1 || chats[0].Chat != "team" || len(projects) != 1 || projects[0].Project != "Billing" {
+		test.Fatalf("unexpected weekly evidence: chats=%+v projects=%+v", chats, projects)
+	}
+}
+
 func TestChatDaysWindowTagsAndJSONBudget(t *testing.T) {
 	host := newHost(t)
 	from := time.Now().UTC().Truncate(24 * time.Hour).Add(-12 * time.Hour)

@@ -45,7 +45,6 @@ func (s *Service) modulePorts() modapi.Ports {
 		Feed:     briefFeedPort{s: s},
 		Delivery: briefDeliveryPort{s: s},
 		DayRecap: s.knowledge, Prompts: briefPromptPort{},
-		WeeklyReview:    weeklyReviewPort{s: s},
 		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}, ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
 		SecondOpinion:   secondopinionadapt.NewPort(secondOpinionHost{s: s}),
 		WebPublish:      webpublishadapt.NewPort(webPublishHost{viewsHost: viewsHost{s, s, s, s}}),

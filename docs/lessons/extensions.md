@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- Test a cutover with an already booked meeting while a review is being regenerated (#30447). A `preparing`
+  review can still own a live appointment. Adopt it before activation just like a ready review, or the resumed
+  clock will miss the call. Run the real binary too: its build version must not override the manifest version.
+
 - Exercise the first forwarded request immediately after enabling a program (#30447). `BeginHTTP` admits the
   request but waits only for on-demand programs. A startup program can still be initializing, with no socket yet.
   Wait for readiness inside the admitted request and keep the installation pinned through the response.

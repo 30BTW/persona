@@ -326,7 +326,7 @@ func urgentCallView(c db.UrgentCall) map[string]any {
 	return v
 }
 
-// What urgent calls know of a review meeting's call (#19127; modules_weekly_review_call.go rings it).
+// What urgent calls know of a review meeting's call (#19127; booked through appointments).
 const (
 	// ReviewCallMaxSeconds is how long the phone lets a review call last (the owner's choice, 2026-12-02): Persona
 	// wraps up and hangs up then.

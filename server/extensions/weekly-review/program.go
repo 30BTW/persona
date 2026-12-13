@@ -72,7 +72,7 @@ func (svc *service) initialize(ctx context.Context, init *ext.Init, hub *ext.Hub
 	return nil, nil
 }
 
-func Run(ctx context.Context, version string) error {
+func Run(ctx context.Context, _ string) error {
 	if len(os.Args) > 1 && os.Args[1] == "manifest" {
 		_, err := os.Stdout.Write(Manifest)
 		return err
@@ -83,9 +83,6 @@ func Run(ctx context.Context, version string) error {
 	}
 	svc := newService()
 	program := svc.program()
-	if version != "" {
-		program.Version = version
-	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	httpDone := make(chan error, 1)

@@ -1600,8 +1600,8 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   source, the hub's ring), so no root type is in its signatures; `BusHub.CallRing` stays in the wire file as a method
   of the root's hub client. The owner's "what counts as urgent" list in `persona_settings` stays in
   `urgent_call_rules.go`, because it is built from the settings tool's own types. The review meeting's call words the
-  calls share (its why, its review, how long it may last) moved into the component; `modules_weekly_review_call.go`
-  names them from there. The root's integration tests stay in the root while they ring through a `Service`, and run
+  calls share (its why, its review, how long it may last) moved into the component; the appointments adapter
+  uses them there. The root's integration tests stay in the root while they ring through a `Service`, and run
   the loop's due steps, start from the default settings and count the day's matters through `hooks.go`; the live
   judge's cases and checks (`urgentcall/testdata/judge/urgent_call.json`) and the owner-quote table, which need no
   root production code, are the component's own. No file of #19908's lane changed.
