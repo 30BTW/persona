@@ -198944,6 +198944,29 @@
         }
       }
     },
+    "Retrying (#%lld) · %@…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retrying (#%1$lld) · %2$@…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再試行中（%1$lld 回目）・%2$@…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重试（第 %1$lld 次）· %2$@…"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Retrying automatically…": {
       "extractionState": "manual",
       "localizations": {
@@ -238138,6 +238161,29 @@
           }
         }
       }
+    },
+    "The connection to the model service dropped": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection to the model service dropped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルサービスとの接続が切れました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "和模型服务的连接断了"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "The connection to this computer dropped": {
       "localizations": {

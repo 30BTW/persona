@@ -1400,7 +1400,7 @@ extension ChatLines {
         let previous = rows[newestIndex - 1]
         switch previous {
         case .pending, .undelivered: return previous.id
-        case .live, .sendFeedback, .startingTurn, .line: return nil
+        case .live, .retry, .sendFeedback, .startingTurn, .line: return nil
         }
     }
 
@@ -1534,15 +1534,25 @@ extension ChatLines {
 /// identity mismatches under `.scrollTargetLayout()`.
 enum ChatStackRow: Identifiable {
     case live
+    case retry(String)
     case sendFeedback(ChatSendFeedback.Phase)
     case startingTurn
     case pending(PendingMessage)
     case undelivered(UndeliveredMessage)
     case line(ChatLine)
 
+    /// A hidden or not-yet-loaded work row cannot carry the live retry.
+    static func standaloneRetry(_ label: String, lines: [ChatLine]) -> Self? {
+        for line in lines.reversed() {
+            if case .work(_, _, true, _, _) = line.content { return nil }
+        }
+        return .retry(label)
+    }
+
     var id: String {
         switch self {
         case .live: "live"
+        case .retry: "live-retry"
         case .sendFeedback: "send-feedback"
         case .startingTurn: "starting-turn"
         case .pending(let msg): msg.id.uuidString
@@ -1556,7 +1566,7 @@ enum ChatStackRow: Identifiable {
     /// false-positives.
     func expectsVisibleBox(assistantStyle: Bool) -> Bool {
         switch self {
-        case .live, .sendFeedback, .startingTurn:
+        case .live, .retry, .sendFeedback, .startingTurn:
             return false
         case .pending, .undelivered:
             return true
