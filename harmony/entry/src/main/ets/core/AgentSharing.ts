@@ -60,6 +60,7 @@ export interface ShareMetadata {
 }
 
 export interface ShareCatalog {
+  readonly agent_label?: string;
   readonly can_share: boolean;
   readonly reason: string | null;
   readonly can_include_future: boolean;
@@ -84,6 +85,7 @@ export interface ShareCatalog {
 }
 
 export interface SharePreview {
+  readonly agent_label?: string;
   readonly preview_id: string;
   readonly expires_at: string;
   readonly policy_version: number;
@@ -109,6 +111,7 @@ export interface ShareDetailResponse {
 }
 
 export interface ShareMessagePage {
+  readonly agent_label?: string;
   readonly revision: number;
   readonly content_version: number;
   readonly messages: readonly PublicShareMessage[];
@@ -369,6 +372,7 @@ export function parseShareCatalog(raw: Object | undefined | null): ShareCatalog 
   }
   const claimKindRaw = readText(rec, 'claim_kind');
   return {
+    agent_label: readText(rec, 'agent_label') || undefined,
     can_share: readBool(rec, 'can_share'),
     reason: readText(rec, 'reason') || null,
     can_include_future: readBool(rec, 'can_include_future'),
@@ -400,6 +404,7 @@ export function parseSharePreview(raw: Object | undefined | null): SharePreview 
     if (typeof item === 'string' && item.trim()) omissions.push(item.trim());
   }
   return {
+    agent_label: readText(rec, 'agent_label') || undefined,
     preview_id: readText(rec, 'preview_id'),
     expires_at: readText(rec, 'expires_at'),
     policy_version: readNumber(rec, 'policy_version', 1),
@@ -466,6 +471,7 @@ export function parseShareDetailResponse(raw: Object | undefined | null): ShareD
 export function parseShareMessagePage(raw: Object | undefined | null): ShareMessagePage {
   const rec = asRecord(raw);
   return {
+    agent_label: readText(rec, 'agent_label') || undefined,
     revision: readNumber(rec, 'revision', 1),
     content_version: readNumber(rec, 'content_version', 1),
     messages: parsePublicMessages(rec['messages']),
@@ -486,6 +492,7 @@ export function parseShareIssueLinkResponse(raw: Object | undefined | null): Sha
 
 export function buildSharePreviewPayload(opts: {
   readonly operation: 'create' | 'update';
+  readonly target?: ShareMetadata;
   readonly snapshotId?: string;
   readonly snapshotVersion?: string;
   readonly selection?: ShareSelection;
@@ -500,6 +507,13 @@ export function buildSharePreviewPayload(opts: {
     include_future: opts.includeFuture,
     show_tools: opts.targetKind === 'assistant' ? false : opts.showTools
   };
+  // Update previews resolve the sealed speaker and messages from this exact share version.
+  if (opts.operation === 'update') {
+    if (!opts.target?.share_id) throw new Error('invalid_request');
+    payload['share_id'] = opts.target.share_id;
+    payload['expected_revision'] = opts.target.revision;
+    payload['expected_content_version'] = opts.target.content_version;
+  }
   if (opts.snapshotId) payload['snapshot_id'] = opts.snapshotId;
   if (opts.snapshotVersion) payload['snapshot_version'] = opts.snapshotVersion;
   if (opts.selection) {
@@ -657,6 +671,7 @@ export function dedupeShareMessages(list: readonly PublicShareMessage[]): Public
 export function mergePreviewPage(base: SharePreview, nextPage: SharePreview): SharePreview {
   const mergedMessages = dedupeShareMessages(nextPage.messages.concat(base.messages));
   return {
+    agent_label: base.agent_label || nextPage.agent_label,
     preview_id: nextPage.preview_id || base.preview_id,
     expires_at: nextPage.expires_at || base.expires_at,
     policy_version: nextPage.policy_version || base.policy_version,
@@ -699,6 +714,7 @@ export function appendShareCatalogPage(prev: ShareCatalog, next: ShareCatalog): 
   const existingIds = new Set<string>(prev.messages.map((m: PublicShareMessage) => m.message_id));
   const appended = next.messages.filter((m: PublicShareMessage) => !existingIds.has(m.message_id));
   return {
+    agent_label: prev.agent_label || next.agent_label,
     can_share: next.can_share,
     reason: next.reason,
     can_include_future: next.can_include_future,

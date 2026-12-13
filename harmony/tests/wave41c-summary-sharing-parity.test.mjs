@@ -634,7 +634,7 @@ test('Wave41C Review Fixes: sub-page Back chrome, ConversationLine summaryViewKe
   assert.match(sheetSrc, /if \(this\.editingReplacingSelection && this\.catalog\)/);
   assert.match(sheetSrc, /\.id\('agent_share\.edit\.msg\.' \+ m\.message_id\)/);
   assert.match(sheetSrc, /\.accessibilitySelected\(this\.editingRemovedIds\.includes\(m\.message_id\)\)/);
-  assert.match(sheetSrc, /\.accessibilityText\(this\.roleLabel\(m\.role\) \+ ': ' \+ compactShareSnippet\(m\.text\)\)/);
+  assert.match(sheetSrc, /\.accessibilityText\(this\.roleLabel\(m\.role, this\.editingAgentLabel\) \+ ': ' \+ compactShareSnippet\(m\.text\)\)/);
   assert.match(sheetSrc, /this\.needsHttpRiskAck\(\)[^]*?\.constraintSize\(\{ minHeight: Tokens\.touch \}\)/);
 });
 

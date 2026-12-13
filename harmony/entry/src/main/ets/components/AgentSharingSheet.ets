@@ -124,6 +124,7 @@ export struct AgentSharingSheet {
   @Local private createdShare: ShareMetadata | undefined = undefined;
   @Local private editingShare: ShareMetadata | undefined = undefined;
   @Local private editingDetail: ShareDetailResponse | undefined = undefined;
+  @Local private editingAgentLabel: string = '';
   @Local private editingMessages: PublicShareMessage[] = [];
   @Local private editingNextCursor: string | null = null;
   @Local private editingRemovedIds: string[] = [];
@@ -133,6 +134,7 @@ export struct AgentSharingSheet {
   private readonly previewScroller: Scroller = new Scroller();
   private mounted: boolean = false;
   private reqSeq: number = 0;
+  private previewSeq: number = 0;
 
   private isAssistantMode(): boolean {
     return this.sessionRow.kind === 'conversation';
@@ -220,18 +222,30 @@ export struct AgentSharingSheet {
     }
   }
 
-  private async loadInitial(): Promise<void> {
+  private shareReadGuard(): () => boolean {
     const owner = this.model;
-    const seq = ++this.reqSeq;
+    const seq = this.reqSeq;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
+    const kind = this.targetKind();
+    const machine = this.machineId();
+    const session = this.sessionId();
+    const manager = this.resolvedManager();
+    return (): boolean => this.mounted && this.reqSeq === seq && this.model === owner &&
+      owner.owns(gen, scope) && this.targetKind() === kind && this.machineId() === machine &&
+      this.sessionId() === session && this.resolvedManager() === manager;
+  }
+
+  private async loadInitial(): Promise<void> {
+    const owner = this.model;
+    this.reqSeq++;
     const mgr = this.resolvedManager();
     if (!mgr || !owner.connected || owner.demo) {
       this.phase = 'list';
       this.errorCode = owner.demo ? 'source_unsupported' : (!mgr ? 'manager_unsupported' : 'unavailable');
       return;
     }
-    const fresh = (): boolean => this.mounted && seq === this.reqSeq && owner === this.model && owner.owns(gen, scope);
+    const fresh = this.shareReadGuard();
     this.phase = 'loading';
     this.errorCode = '';
     this.freshPreviewRequired = false;
@@ -288,6 +302,7 @@ export struct AgentSharingSheet {
 
   private resetFormForCreate(): void {
     this.errorCode = '';
+    this.reqSeq++;
     this.preview = undefined;
     this.freshPreviewRequired = false;
     this.previewSheetOpen = false;
@@ -301,6 +316,7 @@ export struct AgentSharingSheet {
     this.httpRiskAck = false;
     this.editingShare = undefined;
     this.editingDetail = undefined;
+    this.editingAgentLabel = '';
     this.editingMessages = [];
     this.editingNextCursor = null;
     this.editingRemovedIds = [];
@@ -445,12 +461,20 @@ export struct AgentSharingSheet {
 
   private async loadSanitizedPreview(): Promise<void> {
     if (!this.catalog || this.previewBusy) return;
+    const current = this.shareReadGuard();
+    const seq = ++this.previewSeq;
+    const phase = this.phase;
+    const target = phase === 'edit' ? this.editingShare : undefined;
+    const fresh = (): boolean => current() && seq === this.previewSeq && this.phase === phase &&
+      (!target || (target.share_id === this.editingShare?.share_id && target.revision === this.editingShare?.revision &&
+        target.content_version === this.editingShare?.content_version));
     this.previewBusy = true;
     this.errorCode = '';
     try {
-      const isEdit = this.phase === 'edit' && !!this.editingShare;
+      const isEdit = !!target;
       const body = buildSharePreviewPayload({
         operation: isEdit ? 'update' : 'create',
+        target: target,
         snapshotId: isEdit ? (this.editingReplacingSelection ? this.catalog.snapshot_id : undefined) : this.catalog.snapshot_id,
         snapshotVersion: isEdit ? (this.editingReplacingSelection ? this.catalog.snapshot_version : undefined) : this.catalog.snapshot_version,
         selection: isEdit ? (this.editingReplacingSelection ? this.currentSelection() : undefined) : this.currentSelection(),
@@ -458,7 +482,7 @@ export struct AgentSharingSheet {
         showTools: this.showTools,
         targetKind: this.targetKind(),
         expiresInDays: isEdit ? undefined : this.lifetimeDays,
-        expiresAt: isEdit ? this.editingShare!.expires_at : undefined
+        expiresAt: target?.expires_at
       });
       const raw = await this.model.repo().call(
         sharePreviewPath(this.targetKind(), this.machineId(), this.sessionId(), '', '', SHARE_PAGE_LIMIT, 'desc'),
@@ -472,12 +496,14 @@ export struct AgentSharingSheet {
         undefined,
         this.shareHeaders()
       );
+      if (!fresh()) return;
       this.preview = parseSharePreview(raw);
       this.freshPreviewRequired = false;
       setTimeout(() => {
         try { this.previewScroller.scrollEdge(Edge.Bottom); } catch (_) {}
       }, 60);
     } catch (err) {
+      if (!fresh()) return;
       this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
     } finally {
       this.previewBusy = false;
@@ -486,6 +512,9 @@ export struct AgentSharingSheet {
 
   private async loadOlderPreviewPage(): Promise<void> {
     if (!this.preview || !this.preview.next_cursor || this.previewLoadingMore) return;
+    const current = this.shareReadGuard();
+    const previous = this.preview;
+    const fresh = (): boolean => current() && previous === this.preview;
     this.previewLoadingMore = true;
     try {
       const raw = await this.model.repo().call(
@@ -508,9 +537,12 @@ export struct AgentSharingSheet {
         undefined,
         this.shareHeaders()
       );
+      if (!fresh()) return;
       const nextPage = parseSharePreview(raw);
-      this.preview = mergePreviewPage(this.preview, nextPage);
+      if (nextPage.preview_id && nextPage.preview_id !== previous.preview_id) return;
+      this.preview = mergePreviewPage(previous, nextPage);
     } catch (err) {
+      if (!fresh()) return;
       this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
     } finally {
       this.previewLoadingMore = false;
@@ -519,6 +551,9 @@ export struct AgentSharingSheet {
 
   private async loadMoreCatalog(): Promise<void> {
     if (!this.catalog || !this.catalog.next_cursor || this.busy) return;
+    const current = this.shareReadGuard();
+    const previous = this.catalog;
+    const fresh = (): boolean => current() && previous === this.catalog;
     this.busy = true;
     try {
       const raw = await this.model.repo().call(
@@ -533,9 +568,12 @@ export struct AgentSharingSheet {
         undefined,
         this.shareHeaders()
       );
+      if (!fresh()) return;
       const next = parseShareCatalog(raw);
-      this.catalog = appendShareCatalogPage(this.catalog, next);
+      if (next.snapshot_id !== previous.snapshot_id || next.snapshot_version !== previous.snapshot_version) return;
+      this.catalog = appendShareCatalogPage(previous, next);
     } catch (err) {
+      if (!fresh()) return;
       this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
     } finally {
       this.busy = false;
@@ -610,6 +648,7 @@ export struct AgentSharingSheet {
   private async openEditShare(item: ShareMetadata): Promise<void> {
     this.editingShare = item;
     this.editingDetail = undefined;
+    this.editingAgentLabel = '';
     this.editingMessages = [];
     this.editingNextCursor = null;
     this.editingRemovedIds = [];
@@ -629,8 +668,9 @@ export struct AgentSharingSheet {
   }
 
   private async loadEditDetails(target: ShareMetadata): Promise<void> {
-    const seq = ++this.reqSeq;
-    const fresh = (): boolean => this.mounted && seq === this.reqSeq && this.editingShare?.share_id === target.share_id;
+    this.reqSeq++;
+    const current = this.shareReadGuard();
+    const fresh = (): boolean => current() && this.phase === 'edit' && this.editingShare?.share_id === target.share_id;
     try {
       const rawDetail = await this.model.repo().call(
         shareDetailPath(this.targetKind(), target.share_id),
@@ -646,6 +686,7 @@ export struct AgentSharingSheet {
       );
       if (!fresh()) return;
       const detail = parseShareDetailResponse(rawDetail);
+      if (detail.share.share_id !== target.share_id) return;
       const mergedShare: ShareMetadata = withSharePublicUrl(detail.share, target.public_url);
       this.editingDetail = detail;
       this.editingShare = mergedShare;
@@ -655,6 +696,7 @@ export struct AgentSharingSheet {
       this.shares = this.shares.map((s: ShareMetadata) => s.share_id === mergedShare.share_id ? mergedShare : s);
     } catch (_) {}
 
+    if (!fresh()) return;
     try {
       const rawPage = await this.model.repo().call(
         shareMessagesPath(this.targetKind(), target.share_id),
@@ -670,6 +712,11 @@ export struct AgentSharingSheet {
       );
       if (!fresh()) return;
       const page = parseShareMessagePage(rawPage);
+      if (page.revision !== this.editingShare?.revision || page.content_version !== this.editingShare?.content_version) {
+        this.errorCode = 'revision_conflict';
+        return;
+      }
+      this.editingAgentLabel = page.agent_label || '';
       this.editingMessages = page.messages.slice();
       this.editingNextCursor = page.next_cursor;
     } catch (_) {}
@@ -677,6 +724,9 @@ export struct AgentSharingSheet {
 
   private async loadMoreEditMessages(): Promise<void> {
     if (!this.editingShare || !this.editingNextCursor || this.editLoadingMore) return;
+    const current = this.shareReadGuard();
+    const target = this.editingShare;
+    const fresh = (): boolean => current() && this.phase === 'edit' && this.editingShare?.share_id === target.share_id;
     this.editLoadingMore = true;
     try {
       const raw = await this.model.repo().call(
@@ -691,12 +741,19 @@ export struct AgentSharingSheet {
         undefined,
         this.shareHeaders()
       );
+      if (!fresh()) return;
       const page = parseShareMessagePage(raw);
+      if (page.revision !== this.editingShare?.revision || page.content_version !== this.editingShare?.content_version) {
+        this.errorCode = 'revision_conflict';
+        return;
+      }
+      this.editingAgentLabel = this.editingAgentLabel || page.agent_label || '';
       const seen = new Set<string>(this.editingMessages.map((m: PublicShareMessage) => m.message_id));
       const appended = page.messages.filter((m: PublicShareMessage) => !seen.has(m.message_id));
       this.editingMessages = this.editingMessages.concat(appended);
       this.editingNextCursor = page.next_cursor;
     } catch (err) {
+      if (!fresh()) return;
       this.errorCode = mapShareHttpCode(err as Object, this.isAssistantMode());
     } finally {
       this.editLoadingMore = false;
@@ -924,9 +981,10 @@ export struct AgentSharingSheet {
     return tr('share_paused_other_notice');
   }
 
-  private roleLabel(role: string): string {
+  private roleLabel(role: string, agentLabel?: string): string {
     if (role === 'user') return tr('share_role_you');
     if (role === 'system') return tr('share_role_system');
+    if (this.targetKind() === 'assistant') return agentLabel?.trim() || tr('persona');
     return tr('share_role_assistant');
   }
 
@@ -937,6 +995,7 @@ export struct AgentSharingSheet {
   }
 
   private invalidateSanitizedPreview(): void {
+    this.previewSeq++;
     if (this.preview !== undefined) {
       this.freshPreviewRequired = true;
     }
@@ -953,7 +1012,9 @@ export struct AgentSharingSheet {
   }
 
   private toggleEditRemoveMessage(messageId: string): void {
-    this.invalidateSanitizedPreview();
+    // Removals use sealed message IDs and are excluded from preview policy. Ignore late reads,
+    // but keep any existing preview requirement intact until a policy change or a new preview.
+    this.previewSeq++;
     if (this.editingRemovedIds.includes(messageId)) {
       this.editingRemovedIds = this.editingRemovedIds.filter((id: string) => id !== messageId);
     } else {
@@ -1172,7 +1233,10 @@ export struct AgentSharingSheet {
         ForEach(this.catalog.messages.slice(), (m: PublicShareMessage) => {
           Button({ type: ButtonType.Normal }) {
             Row({ space: Tokens.spaceS }) {
-              Text(this.roleLabel(m.role))
+              Text(this.roleLabel(m.role, this.catalog?.agent_label))
+                .constraintSize({ maxWidth: '45%' })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('badge'))
                 .maxFontScale(Tokens.typeMaxScale('badge'))
@@ -1201,7 +1265,8 @@ export struct AgentSharingSheet {
           .borderRadius(Tokens.radiusControl)
           .constraintSize({ minHeight: Tokens.touch })
           .enabled(m.selectable !== false)
-          .accessibilityText(this.roleLabel(m.role) + ': ' + compactShareSnippet(m.text))
+          .hitTestBehavior(HitTestMode.Block)
+          .accessibilityText(this.roleLabel(m.role, this.catalog?.agent_label) + ': ' + compactShareSnippet(m.text))
           .onClick(() => {
             if (this.selectionMode === 'from') {
               this.fromMessageId = m.message_id;
@@ -1231,14 +1296,15 @@ export struct AgentSharingSheet {
   @Builder selectionScopeCard() {
     Column({ space: Tokens.spaceS }) {
       PersonaSectionLabel({ text: tr('share_selection_heading') })
-      Row({ space: Tokens.spaceXs }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
         ForEach(['all', 'from', 'individual'] as ShareSelectionMode[], (mode: ShareSelectionMode) => {
           Button(tr('share_mode_' + mode), { type: ButtonType.Capsule })
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
             .constraintSize({ minHeight: Tokens.controlBar })
-            .layoutWeight(1)
+            .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
+            .flexGrow(1)
             .backgroundColor(this.selectionMode === mode ? Colors.action : Colors.control)
             .fontColor(this.selectionMode === mode ? Colors.onAction : Colors.ink)
             .onClick(() => {
@@ -1319,7 +1385,10 @@ export struct AgentSharingSheet {
             ForEach(this.preview.messages.slice(), (m: PublicShareMessage) => {
               Column({ space: Tokens.spaceXs }) {
                 Row({ space: Tokens.spaceS }) {
-                  Text(this.roleLabel(m.role))
+                  Text(this.roleLabel(m.role, this.preview?.agent_label))
+                    .constraintSize({ maxWidth: '45%' })
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('badge'))
                     .maxFontScale(Tokens.typeMaxScale('badge'))
@@ -1506,16 +1575,10 @@ export struct AgentSharingSheet {
 
             // Compact one-screen summary card (#25560)
             Column({ space: Tokens.spaceS }) {
-              Row({ space: Tokens.spaceS }) {
-                PersonaSectionLabel({ text: tr('share_summary_heading') })
-                Text(tr('share_item_messages').replace('{count}', String(this.catalog.total_messages)))
-                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('caption'))
-                  .maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontWeight(FontWeight.Medium)
-                  .fontFeature(Tokens.tabularNumerals)
-                  .fontColor(Colors.ink)
-              }.width('100%').justifyContent(FlexAlign.SpaceBetween)
+              PersonaSectionLabel({
+                text: tr('share_summary_heading'),
+                trailing: tr('share_item_messages').replace('{count}', String(this.catalog.total_messages))
+              })
               if (this.summaryTimeRangeText()) {
                 Text(this.summaryTimeRangeText())
                   .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -1547,7 +1610,10 @@ export struct AgentSharingSheet {
                     .fontColor(Colors.secondary)
                   ForEach(this.recentSummaryMessages(), (m: PublicShareMessage) => {
                     Row({ space: Tokens.spaceXs }) {
-                      Text(this.roleLabel(m.role))
+                      Text(this.roleLabel(m.role, this.catalog?.agent_label))
+                        .constraintSize({ maxWidth: '45%' })
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
                         .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
                         .minFontScale(Tokens.typeMinScale('badge'))
                         .maxFontScale(Tokens.typeMaxScale('badge'))
@@ -1586,14 +1652,15 @@ export struct AgentSharingSheet {
             // Policy, open_at (#25568), and inline HTTP warning (#25543)
             Column({ space: Tokens.spaceS }) {
               PersonaSectionLabel({ text: tr('share_lifetime_heading') })
-              Row({ space: Tokens.spaceXs }) {
+              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
                 ForEach([1, 3, 7, 30] as ShareLifetimeDays[], (days: ShareLifetimeDays) => {
                   Button(tr('share_days_' + String(days)), { type: ButtonType.Capsule })
                     .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('caption'))
                     .maxFontScale(Tokens.typeMaxScale('caption'))
                     .constraintSize({ minHeight: Tokens.controlBar })
-                    .layoutWeight(1)
+                    .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
+                    .flexGrow(1)
                     .backgroundColor(this.lifetimeDays === days ? Colors.action : Colors.control)
                     .fontColor(this.lifetimeDays === days ? Colors.onAction : Colors.ink)
                     .onClick(() => { this.lifetimeDays = days; this.invalidateSanitizedPreview(); })
@@ -1751,7 +1818,7 @@ export struct AgentSharingSheet {
               } else if (this.editingMessages.length > 0) {
                 Column({ space: Tokens.spaceS }) {
                   Row({ space: Tokens.spaceS }) {
-                    PersonaSectionLabel({ text: tr('share_sealed_messages_heading').replace('{count}', String(this.editingMessages.length)) })
+                    PersonaSectionLabel({ text: tr('share_sealed_messages_heading').replace('{count}', String(this.editingMessages.length)) }).layoutWeight(1)
                     if (this.editingRemovedIds.length > 0) {
                       Text(tr('share_remove_selected_action').replace('{count}', String(this.editingRemovedIds.length)))
                         .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -1763,7 +1830,10 @@ export struct AgentSharingSheet {
                   ForEach(this.editingMessages, (m: PublicShareMessage) => {
                     Button({ type: ButtonType.Normal }) {
                       Row({ space: Tokens.spaceS }) {
-                        Text(this.roleLabel(m.role))
+                        Text(this.roleLabel(m.role, this.editingAgentLabel))
+                          .constraintSize({ maxWidth: '45%' })
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
                           .minFontScale(Tokens.typeMinScale('badge'))
                           .maxFontScale(Tokens.typeMaxScale('badge'))
@@ -1789,7 +1859,8 @@ export struct AgentSharingSheet {
                     .borderRadius(Tokens.radiusControl)
                     .constraintSize({ minHeight: Tokens.touch })
                     .accessibilitySelected(this.editingRemovedIds.includes(m.message_id))
-                    .accessibilityText(this.roleLabel(m.role) + ': ' + compactShareSnippet(m.text))
+                    .hitTestBehavior(HitTestMode.Block)
+                    .accessibilityText(this.roleLabel(m.role, this.editingAgentLabel) + ': ' + compactShareSnippet(m.text))
                     .onClick(() => { this.toggleEditRemoveMessage(m.message_id); })
                     .id('agent_share.edit.msg.' + m.message_id)
                   }, (m: PublicShareMessage) => 'edit:' + m.message_id)
