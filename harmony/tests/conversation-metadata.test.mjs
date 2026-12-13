@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { messageSentTime, sessionContextUsage, pendingDesktopProposal, waitsOnClaudeDesktop } from '../entry/src/main/ets/core/ConversationMetadata.ts';
+import { answerableHere, messageSentTime, sessionContextUsage, pendingDesktopProposal, waitsOnClaudeDesktop } from '../entry/src/main/ets/core/ConversationMetadata.ts';
 import { projectTranscriptRows } from '../entry/src/main/ets/core/Domain.ts';
 
 test('only a waiting desktop session without a native approval or terminal needs the screen handoff', () => {
@@ -61,4 +61,16 @@ test('selectable message text receives its own tap while links, quote controls a
   assert.match(markdown, /onClick\(\(\) => this\.onLink\(url\)\)/);
   assert.match(markdown, /id\('chat\.passage\.toggle\./);
   assert.match(chat, /else if \(!message\.text\) \{\s*Button[\s\S]*?'chat\.attachmentTime\./);
+});
+
+test('a desktop question whose next-step card can still be answered here does not send the owner to the computer', () => {
+  const ask = {id:'n',ownerTarget:'t',nextStep:{ask:'Ship it?'}};
+  const reply = {id:'r',ownerTarget:'t'};
+  const yes = () => true, no = () => false;
+  assert.equal(answerableHere([reply,ask],'t',yes),true);
+  assert.equal(answerableHere([reply,ask],'t',no),false,'an answered or dismissed card leaves the computer prompt');
+  assert.equal(answerableHere([ask,reply],'t',yes),false,'only the latest row counts');
+  assert.equal(answerableHere([ask,{id:'h',ownerTarget:'t',held:{}},{id:'o',ownerTarget:'t',localOperation:'model'},{id:'x',ownerTarget:'other'}],'t',yes),true,
+    'held, local and other chats\' rows are skipped');
+  assert.equal(answerableHere([],'t',yes),false);
 });

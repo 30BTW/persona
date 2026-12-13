@@ -31,6 +31,21 @@ export function pendingDesktopProposal(work: ToolTurnProjection | undefined): De
   return undefined;
 }
 
+export interface DesktopWaitRow { ownerTarget?: string; held?: object; localOperation?: string; nextStep?: object }
+
+/**
+ * A blocked desktop turn whose last row is a next-step card the phone can still answer is not waiting on the
+ * computer: the card's buttons send the answer from here.
+ */
+export function answerableHere<T extends DesktopWaitRow>(rows: T[], target: string, current: (row: T) => boolean): boolean {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.ownerTarget !== target || row.held || row.localOperation) continue;
+    return !!row.nextStep && current(row);
+  }
+  return false;
+}
+
 /** One session snapshot reports the last model input and its effective window together. */
 export function sessionContextUsage(session: JsonObject | undefined): SessionContextUsage | undefined {
   const tokens = session?.context_tokens, capacity = session?.context_window;

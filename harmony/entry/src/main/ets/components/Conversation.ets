@@ -21,7 +21,7 @@ import { composerModelVariant, conversationActionLayout } from '../core/Conversa
 import { nativeActionOrder } from '../core/UIPlacementProjection';
 import type { NativePlacementActions, UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { SavedPromptShortcuts } from './SavedPromptShortcuts';
-import { messageSentTime, pendingDesktopProposal, waitsOnClaudeDesktop } from '../core/ConversationMetadata';
+import { answerableHere, messageSentTime, pendingDesktopProposal, waitsOnClaudeDesktop } from '../core/ConversationMetadata';
 import type { DesktopSessionProposal } from '../core/ConversationMetadata';
 import { deviceLookQuoteInk, DeviceLookColorSet } from '../core/DeviceLook';
 import { ConversationMarkdownCache, parseMarkdown, markdownInlineText, structuredBubble } from '../core/Markdown';
@@ -3846,6 +3846,9 @@ export struct Conversation {
     }
     return undefined;
   }
+  @Computed get desktopQuestionHere(): boolean {
+    return this.desktopWait && this.canSendNextStep() && answerableHere(this.model.messages, this.model.target(), (row: ChatMessage) => this.nextStepCurrent(row));
+  }
   @Computed get handoffComputer(): ResourceRow | undefined {
     return this.model.selectedScreenMachine();
   }
@@ -6697,7 +6700,7 @@ export struct Conversation {
         .bindMenu(this.actionsVisible, this.actionsMenu, this.actionMenuOptions(this.actionsRequest)).id('chat.more.fallback')
       if (!this.viewingHistory) this.taskDock()
       Column({ space: Tokens.gap }) {
-        if (!this.viewingHistory && this.desktopWait) {
+        if (!this.viewingHistory && this.desktopWait && !this.desktopQuestionHere) {
           ConversationDesktopWaitCard({
             proposal: this.desktopProposal,
             handoffComputer: this.handoffComputer,
