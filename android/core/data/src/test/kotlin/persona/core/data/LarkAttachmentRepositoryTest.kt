@@ -21,6 +21,7 @@ import persona.core.contracts.api.InboxAssistantConnection
 import persona.core.contracts.api.InboxAssistantTransport
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.LarkAttachmentKind
+import persona.core.contracts.api.LarkAttachmentOfflineException
 import persona.core.contracts.api.LarkAttachmentReceiptMissing
 import persona.core.contracts.api.LarkAttachmentRoute
 import persona.core.contracts.api.LarkAttachmentUpload
@@ -28,7 +29,6 @@ import persona.core.contracts.api.ManagerPins
 import persona.core.contracts.api.RequestManager
 import persona.core.contracts.api.SessionsRepository
 import java.io.File
-import java.io.IOException
 import java.nio.file.Files
 
 /** #576 G121: repository-level receipt validation, manager resolution, and offline gating for Lark attachments. */
@@ -158,8 +158,8 @@ class LarkAttachmentRepositoryTest {
             val file = tempFile(".pdf")
             try {
                 repo.sendLarkAttachment("oc_1", LarkAttachmentUpload("c-off", LarkAttachmentKind.File, "doc.pdf", "application/pdf", file, 3L))
-                fail("Expected IOException when offline")
-            } catch (_: IOException) {
+                fail("Expected LarkAttachmentOfflineException when offline")
+            } catch (_: LarkAttachmentOfflineException) {
             }
             assertEquals(0, transport.calls.size)
         } finally {

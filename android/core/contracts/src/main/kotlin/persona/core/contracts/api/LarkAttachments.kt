@@ -1,6 +1,7 @@
 package persona.core.contracts.api
 
 import java.io.File
+import java.io.IOException
 
 /** Feature flag announced by the hub when `/api/v1/lark/conversations/{feed}/images` and `/files` are available. */
 const val LARK_ATTACHMENTS_FEATURE = "lark_attachments"
@@ -73,3 +74,6 @@ data class LarkAttachmentReceipt(
 
 /** Thrown when the hub response cannot confirm an attachment send (missing or unreadable receipt). */
 class LarkAttachmentReceiptMissing(message: String = "No valid attachment receipt") : IllegalStateException(message)
+
+/** Thrown before any upload is attempted because the hub connection is offline; callers may retry once connected. */
+class LarkAttachmentOfflineException(message: String = "sends once connected") : IOException(message)

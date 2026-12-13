@@ -20,6 +20,7 @@ import persona.core.contracts.api.InboxEntry
 import persona.core.contracts.api.LARK_ATTACHMENTS_FEATURE
 import persona.core.contracts.api.LARK_ATTACHMENT_REPLY_FEATURE
 import persona.core.contracts.api.LarkAttachmentKind
+import persona.core.contracts.api.LarkAttachmentOfflineException
 import persona.core.contracts.api.LarkAttachmentReceipt
 import persona.core.contracts.api.LarkAttachmentReceiptMissing
 import persona.core.contracts.api.LarkAttachmentRoute
@@ -70,10 +71,51 @@ class LarkAttachmentsTest {
         assertFalse(isLarkFileOutcomeUnknown(HubFailure(HubError.Server, status = 413)))
         assertFalse(isLarkFileOutcomeUnknown(HubFailure(HubError.Server, status = 429)))
         assertFalse(isLarkFileOutcomeUnknown(HubFailure(HubError.NoNetwork)))
+        assertFalse(isLarkFileOutcomeUnknown(HubFailure(HubError.Unreachable)))
+        assertFalse(isLarkFileOutcomeUnknown(LarkAttachmentOfflineException()))
+        assertFalse(isLarkFileOutcomeUnknown(IllegalArgumentException("missing")))
         assertTrue(isLarkFileOutcomeUnknown(HubFailure(HubError.Server, status = 408)))
         assertTrue(isLarkFileOutcomeUnknown(HubFailure(HubError.Server, status = 502)))
         assertTrue(isLarkFileOutcomeUnknown(HubFailure(HubError.Timeout)))
         assertTrue(isLarkFileOutcomeUnknown(LarkAttachmentReceiptMissing()))
+    }
+
+    @Test fun offlineFileSubmitRemainsRetryableAndSucceedsOnceOnline() = runBlocking {
+        val controller = LarkAttachmentDraftController()
+        val fileItem = staged("f-off", LarkAttachmentKind.File, "proposal.pdf")
+        controller.addStaged(listOf(fileItem))
+
+        var offline = true
+        var attempts = 0
+        val repo = FakeRepo { _, upload ->
+            attempts++
+            if (offline) throw LarkAttachmentOfflineException()
+            LarkAttachmentReceipt("om_${upload.clientId}")
+        }
+
+        val firstAttempt = controller.sendAll(
+            repo, "oc_1", LarkAttachmentRoute(), setOf(LARK_ATTACHMENTS_FEATURE), false, resources,
+        )
+        assertFalse(firstAttempt)
+        assertEquals(1, attempts)
+        val afterOffline = controller.state.value
+        assertFalse(afterOffline.hasUnknownFile)
+        assertTrue(afterOffline.hasSendableAttachments)
+        assertEquals(1, afterOffline.items.size)
+        assertFalse(afterOffline.items.first().outcomeUnknown)
+        assertTrue(afterOffline.items.first().canSend)
+        assertTrue(afterOffline.notice!!.contains("proposal.pdf"))
+        assertTrue(afterOffline.notice!!.contains(resources.getString(R.string.inbox_conn_waiting_network)))
+        assertTrue(fileItem.file.exists())
+
+        offline = false
+        val retryAttempt = controller.sendAll(
+            repo, "oc_1", LarkAttachmentRoute(), setOf(LARK_ATTACHMENTS_FEATURE), false, resources,
+        )
+        assertTrue(retryAttempt)
+        assertEquals(2, attempts)
+        assertTrue(controller.state.value.items.isEmpty())
+        assertFalse(fileItem.file.exists())
     }
 
     @Test fun partialFailureRetainsRemainingAttachmentsAndRetryReusesClientId() = runBlocking {

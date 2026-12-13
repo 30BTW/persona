@@ -2283,7 +2283,7 @@ class RealInboxRepository(
     override suspend fun sendLarkAttachment(feedId: String, upload: LarkAttachmentUpload): LarkAttachmentReceipt {
         require(feedId.isNotBlank() && upload.clientId.isNotBlank() && upload.name.isNotBlank() && upload.mime.isNotBlank())
         val transport = requireTransport()
-        if (!online()) throw IOException("sends once connected")
+        if (!online()) throw LarkAttachmentOfflineException()
         val context = currentCoroutineContext()
         val explicitContextManager = context[RequestManager]?.id
         val pinnedManager = context[ManagerPins]?.manager(listOf("lark", "conversations", feedId))

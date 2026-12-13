@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import persona.core.contracts.api.LarkAttachmentKind
 import persona.core.contracts.api.LarkAttachmentLimits
+import persona.core.contracts.api.LarkAttachmentOfflineException
 import persona.core.contracts.api.LarkAttachmentReceiptMissing
 import persona.core.contracts.api.LarkAttachmentRoute
 import persona.core.contracts.api.LarkAttachmentUpload
@@ -88,10 +89,12 @@ fun isLarkAttachmentUnsupportedStatus(error: Throwable): Boolean =
     (error as? HubFailure)?.status in setOf(404, 405, 501)
 
 /**
- * Matches Web `fileOutcomeUnknown` and `docs/extensions/lark-attachments.md`: a file upload interrupted by a
- * timeout, 5xx, 408, or unreadable receipt may already have landed in Feishu and must not be resent blindly.
+ * Matches Web `fileOutcomeUnknown`, iOS `LarkChatOutbox`, and `docs/extensions/lark-attachments.md`: a file upload
+ * interrupted by a timeout, 5xx, 408, or unreadable receipt may already have landed in Feishu and must not be resent
+ * blindly; confirmed pre-send offline/local refusals and pre-connect failures remain retryable.
  */
 fun isLarkFileOutcomeUnknown(error: Throwable): Boolean {
+    if (error is LarkAttachmentOfflineException || error is IllegalArgumentException) return false
     if (error is LarkAttachmentReceiptMissing) return true
     if (error is HubFailure) {
         val status = error.status
@@ -100,6 +103,7 @@ fun isLarkFileOutcomeUnknown(error: Throwable): Boolean {
             HubError.NoNetwork,
             HubError.AddressNotFound,
             HubError.ConnectionRefused,
+            HubError.Unreachable,
             HubError.PairingExpired,
             HubError.TlsRequired,
             HubError.CertificateMismatch,
@@ -325,6 +329,11 @@ class LarkAttachmentDraftController {
                         val message = when {
                             unsupported -> resources.getString(R.string.inbox_lark_attach_upgrade)
                             unknownFile -> resources.getString(R.string.inbox_lark_attach_unknown_result, item.name)
+                            error is LarkAttachmentOfflineException -> resources.getString(
+                                R.string.inbox_lark_attach_send_failed_detail,
+                                item.name,
+                                resources.getString(R.string.inbox_conn_waiting_network),
+                            )
                             else -> {
                                 val detail = (error as? HubFailure)?.message?.trim()?.takeIf { it.isNotEmpty() }
                                 if (detail != null) resources.getString(R.string.inbox_lark_attach_send_failed_detail, item.name, detail)
