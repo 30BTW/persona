@@ -158,7 +158,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	// conversation (bypass already excludes spaces, remote runtimes and guests) what would raise a card is let through,
 	// with bypass grants for parsed proxied calls. Refusals stay: deny rules, secret and credential denials, Inbox
 	// limits, custom deny/confirm rules, and requests the gate cannot bind (proxied writes inside scripts, unknown queries).
-	writeBoundary := n.writeBoundaryBash(cfg, session, cwd, command)
+	writeBoundary := n.writeBoundaryBash(ctx, cfg, session, cwd, command)
 	writeRestricted := writeBoundary.Action() == writeboundary.Confirm || writeBoundary.Action() == writeboundary.Deny
 	autoApprove := bypass && origin != originInbox && !writeRestricted
 	downloadOpts := larkDownloadOpts{

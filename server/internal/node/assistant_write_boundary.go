@@ -46,20 +46,52 @@ func (n *Node) mainWriteBoundary(cfg proto.AssistantLark, cwd string) writebound
 	return writeboundary.New(string(mode), n.home, roots)
 }
 
-func (n *Node) fileBoundaryDecision(ctx context.Context, session, cwd, tool string, raw json.RawMessage, explicitPaths []string) writeboundary.Decision {
+// protectedHook: the hook handled on ctx says its conversation was started with the main conversation's write boundary
+// (nodeclient.Request.WriteBoundary, from PERSONA_MAIN_WRITE_BOUNDARY). It only ever makes a check stricter.
+func protectedHook(ctx context.Context) bool {
+	hc := hookCallOf(ctx)
+	return hc != nil && hc.sent.WriteBoundary
+}
+
+// writeBoundaryTarget: session is a conversation the write boundary applies to, and its own directory (its memory is
+// writable under it): the main conversation by this node's session state, or one the hook on ctx vouches for while
+// that state does not say so (not loaded, or the main mark lost when this node adopted the conversation). A vouched
+// conversation with no directory on record gets none, so only the assistant directory and the configured roots are
+// writable for it. vouched says only the hook says so: the boundary may then refuse, never let through (tighten).
+func (n *Node) writeBoundaryTarget(ctx context.Context, session string) (cwd string, vouched, ok bool) {
 	st, main := n.writeBoundaryMain(session)
-	if !main {
+	if main {
+		return st.Cwd, false, true
+	}
+	if protectedHook(ctx) {
+		return st.Cwd, true, true
+	}
+	return "", false, false
+}
+
+// tighten is d for a conversation only its hook vouches for: an explicit allow becomes no decision (the usual
+// permissions), so the hook's word can only make a check stricter.
+func tighten(d writeboundary.Decision, vouched bool) writeboundary.Decision {
+	if vouched && d.Action() == writeboundary.Allow {
+		return writeboundary.Decision{}
+	}
+	return d
+}
+
+func (n *Node) fileBoundaryDecision(ctx context.Context, session, cwd, tool string, raw json.RawMessage, explicitPaths []string) writeboundary.Decision {
+	convCwd, vouched, ok := n.writeBoundaryTarget(ctx, session)
+	if !ok {
 		return writeboundary.Decision{}
 	}
 	cfg := n.assistantLark(ctx)
 	if cfg.WriteBoundary.IsZero() {
 		return writeboundary.Decision{}
 	}
-	boundary := n.mainWriteBoundary(cfg, st.Cwd)
+	boundary := n.mainWriteBoundary(cfg, convCwd)
 	if explicitPaths != nil {
-		return boundary.CheckPaths(cwd, explicitPaths)
+		return tighten(boundary.CheckPaths(cwd, explicitPaths), vouched)
 	}
-	return boundary.CheckTool(tool, cwd, raw)
+	return tighten(boundary.CheckTool(tool, cwd, raw), vouched)
 }
 
 // resolveWriteBoundary returns false for a decision that should flow through
@@ -87,15 +119,15 @@ func (n *Node) resolveWriteBoundary(ctx context.Context, ix proto.Interaction, d
 	return proto.Resolution{Allow: proto.Bool(true)}, true, nil
 }
 
-func (n *Node) writeBoundaryBash(cfg proto.AssistantLark, session, cwd, command string) writeboundary.Decision {
+func (n *Node) writeBoundaryBash(ctx context.Context, cfg proto.AssistantLark, session, cwd, command string) writeboundary.Decision {
 	if cfg.WriteBoundary.IsZero() {
 		return writeboundary.Decision{}
 	}
-	st, main := n.writeBoundaryMain(session)
-	if !main {
+	convCwd, vouched, ok := n.writeBoundaryTarget(ctx, session)
+	if !ok {
 		return writeboundary.Decision{}
 	}
-	return n.mainWriteBoundary(cfg, st.Cwd).CheckCommand(cwd, command)
+	return tighten(n.mainWriteBoundary(cfg, convCwd).CheckCommand(cwd, command), vouched)
 }
 
 type runtimeMainConversationKey struct{}
@@ -352,4 +384,26 @@ func (n *Node) codexBoundaryRoots(ctx context.Context, isMain bool, cwd string) 
 		return nil, errors.New("main conversation must start from a writable assistant directory")
 	}
 	return roots, checkCodexSandboxRootLinks(ctx, roots)
+}
+
+// writeBoundaryBashOnly answers a Bash call of a conversation that only its hook says was started with the write
+// boundary (the node does not know it as the assistant's): the boundary's refusal or confirmation alone, without the
+// assistant's command gate, whose own allows and cards are for the assistant's conversations. A command the boundary
+// lets through gets no answer, so the flag can only make the call stricter.
+func (n *Node) writeBoundaryBashOnly(ctx context.Context, in hookInput, ix proto.Interaction) (any, error) {
+	var a struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(in.ToolInput, &a) != nil || a.Command == "" {
+		return nil, nil
+	}
+	decision := n.writeBoundaryBash(ctx, n.assistantLark(ctx), in.SessionID, in.Cwd, a.Command)
+	res, handled, err := n.resolveWriteBoundary(ctx, ix, decision)
+	if !handled {
+		return nil, err
+	}
+	if res.Allow != nil && *res.Allow && in.PermissionMode != proto.ModePlan {
+		return preToolDecision("allow", ""), nil // what the user approved
+	}
+	return preToolDecision("deny", res.Message), nil
 }

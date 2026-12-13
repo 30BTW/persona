@@ -230,7 +230,7 @@ func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessa
 	if parsed && cached.HookEventName == "PreToolUse" && cached.ToolName == "PowerShell" && !writeBoundary {
 		return json.RawMessage(`{"continue":true}`)
 	}
-	req := Request{Kind: "hook", Input: input, Pane: pane, Attempt: NewAttempt()}
+	req := Request{Kind: "hook", Input: input, Pane: pane, Attempt: NewAttempt(), WriteBoundary: writeBoundary}
 	req.AgentPID, req.AgentStart = AgentOf(input)
 	// A live node answers by the interaction's expiry; a socket that is there but never answers must not hold Claude.
 	ctx, cancel := context.WithTimeout(ctx, HookTimeout+ResumeWait)

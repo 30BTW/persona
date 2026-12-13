@@ -749,8 +749,8 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 	// looked up (a re-read of the transcript's tail) and its claude is watched (#2474). Never take this fast path
 	// before hub state finishes loading or for any guest/revoked-guest session.
 	isGuestEarly, _, _, _, _ := n.guestSessionInfoFast(in.SessionID, in.Cwd)
-	if in.HookEventName == "PreToolUse" && in.ToolName == "Bash" && !bashNamesCua(in.ToolInput) && !bashNamesOp(in.ToolInput) && n.recordsLoaded() && !isGuestEarly && !n.isAssistantSession(in.SessionID) {
-		return nil, nil
+	if in.HookEventName == "PreToolUse" && in.ToolName == "Bash" && !bashNamesCua(in.ToolInput) && !bashNamesOp(in.ToolInput) && n.recordsLoaded() && !isGuestEarly && !n.isAssistantSession(in.SessionID) && !req.WriteBoundary {
+		return nil, nil // not a conversation started with the write boundary either: that one is checked below
 	}
 
 	createdAt := time.Now().UTC() // legacy client without occurrence transport
@@ -819,6 +819,12 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		return nil, nil
 
 	case in.HookEventName == "PreToolUse" && (writeboundary.ToolKind(in.ToolName) == "file" || in.ToolName == "PowerShell"):
+		// A conversation started with the write boundary is checked as the main conversation even when the session
+		// state does not say so (writeBoundaryTarget). It waits for that state as Bash does: the state says where its
+		// own directories are; without it they are not writable.
+		if req.WriteBoundary {
+			_ = n.awaitStateLoaded(ctx)
+		}
 		decision := n.fileBoundaryDecision(ctx, in.SessionID, in.Cwd, in.ToolName, in.ToolInput, nil)
 		if res, handled, _ := n.resolveWriteBoundary(ctx, ix, decision); handled {
 			if res.Allow != nil && *res.Allow && in.PermissionMode != proto.ModePlan {
@@ -855,7 +861,10 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 			return preToolDecision("deny", "Bash is not available in guest sessions."), nil
 		}
 		if !n.isAssistantSession(in.SessionID) {
-			return nil, nil
+			if !req.WriteBoundary {
+				return nil, nil
+			}
+			return n.writeBoundaryBashOnly(ctx, in, ix) // a protected conversation is checked all the same
 		}
 		return n.larkGateWithEdit(ctx, in, ix)
 

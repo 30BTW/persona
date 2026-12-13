@@ -646,8 +646,11 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	// both commands, and runs the print-mode one when the interactive one does not start. Not for an external
 	// launcher, whose adapter is the command.
 	var tui bool
+	// Only a conversation started with the boundary says so in its hooks (nodeclient.Request.WriteBoundary): never one
+	// that inherited the variable from the node's own environment.
+	env = withoutEnv(env, []string{"PERSONA_MAIN_WRITE_BOUNDARY"})
 	if !writePolicy.IsZero() {
-		env = append(withoutEnv(env, []string{"PERSONA_MAIN_WRITE_BOUNDARY"}), "PERSONA_MAIN_WRITE_BOUNDARY=1")
+		env = append(env, "PERSONA_MAIN_WRITE_BOUNDARY=1")
 	}
 	var tuiNote, tuiMode, tuiEffort string
 	var tuiLine []byte

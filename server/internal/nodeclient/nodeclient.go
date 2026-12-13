@@ -116,6 +116,9 @@ type Request struct {
 	// Attempt is the hook process's own id, the same on each reconnect; Resume marks those reconnects.
 	Attempt string `json:"attempt,omitempty"`
 	Resume  bool   `json:"resume,omitempty"`
+	// WriteBoundary: a PreToolUse hook of a conversation started with the main conversation's write boundary
+	// (PERSONA_MAIN_WRITE_BOUNDARY): a node that cannot check one of its writes refuses it. Older nodes ignore it.
+	WriteBoundary bool `json:"write_boundary,omitempty"`
 	// CreatedAt identifies the resumable hook occurrence across node reconnects.
 	// Older nodes ignore it and retain their legacy reconstruction behavior.
 	CreatedAt *time.Time `json:"created_at,omitempty"`
