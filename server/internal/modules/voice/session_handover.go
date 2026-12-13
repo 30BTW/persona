@@ -16,6 +16,11 @@ import (
 // (ask_persona, send_to_agent) waits for the user-speech gate, as it was at the call.
 func (c *conversation) runTool(gen int, e event) {
 	e.name = compat.Tool(e.name)
+	if e.name == lookTool && c.av != nil {
+		// Answered whatever the service declares now: a session that declared it is told why not (avatar_controls.go).
+		c.runLookTool(gen, e)
+		return
+	}
 	if !slices.Contains(c.toolSet(), e.name) {
 		c.logf("call %s: %s is a tool this session did not declare: ignored", firstNonEmpty(e.callID, "-"), e.name)
 		return

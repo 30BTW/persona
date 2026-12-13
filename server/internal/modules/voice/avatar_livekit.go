@@ -160,7 +160,7 @@ func dialLiveKitAvatar(ctx context.Context, ep AvatarEndpoint, rate int, ev avat
 	}()
 	answer, cerr := l.dialect.start(ctx, avatarStart{room: l.room, roomURL: ep.roomURL, token: avatarTok,
 		agentIdentity: l.agent, avatarID: ep.avatarID, sampleRate: rate, maxSide: ep.maxSide, fps: ep.fps, size: ep.size})
-	l.session, l.video = answer.session, answer.video
+	l.session, l.video, l.ctl = answer.session, answer.video, answer.ctl
 	jerr := <-joined
 	switch {
 	case jerr != nil:
@@ -195,6 +195,7 @@ type lkLink struct {
 	room, agent, avatar string
 	session             string          // the dialect's
 	video               avatarVideoSize // the size the service said it will send (zero: it did not say)
+	ctl                 avatarControls  // what the service declared it takes (avatar_controls.go)
 	ev                  avatarEvents
 	logf                func(string, ...any)
 	dialect             avatarDialect

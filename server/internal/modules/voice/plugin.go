@@ -53,6 +53,9 @@ type Plugin struct {
 	avatarDial  avatarDialer
 	// posters is the avatar's poster (avatar_poster.go; nil without an avatar).
 	posters *avatarPosters
+	// avatarLooks are the looks the avatar service's last session declared when it had more than one (nil: none
+	// known), which the upstream sessions of avatar calls declare change_look with (avatar_controls.go).
+	avatarLooks atomic.Pointer[[]string]
 }
 
 func New(cfg Config, hubURL, hubToken string, logger *log.Logger) *Plugin {

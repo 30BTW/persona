@@ -31,6 +31,9 @@ type fakeAvatar struct {
 	cancelled int // dials whose context ended while they waited (block)
 	sessions  chan *fakeAvatarSession
 	pl        *Plugin // whose calls dial it (attach)
+	// wrap, when set, is the session the call gets in place of the plain one (one that takes controls,
+	// avatar_controls_test.go).
+	wrap func(*fakeAvatarSession) avatarLink
 }
 
 func newFakeAvatar() *fakeAvatar { return &fakeAvatar{sessions: make(chan *fakeAvatarSession, 8)} }
@@ -61,6 +64,9 @@ func (f *fakeAvatar) dial(ctx context.Context, ep AvatarEndpoint, rate int, ev a
 	}
 	s := &fakeAvatarSession{ev: ev, rate: rate, ep: ep, video: video, ops: make(chan fakeOp, 8192)}
 	f.sessions <- s
+	if f.wrap != nil {
+		return f.wrap(s), nil
+	}
 	return s, nil
 }
 

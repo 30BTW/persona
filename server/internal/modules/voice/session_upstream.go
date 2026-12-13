@@ -281,8 +281,13 @@ func (c *conversation) startCallSession(ctx context.Context, up upLink, p *Provi
 func (c *conversation) startSession(ctx context.Context, up upLink, w wire, p *Provider, model, voice string,
 	in prompts.VoiceInstructions, tools []string, textOnly bool, onStarted ...func(event)) (int, error) {
 	instr, arts := c.instructionsWithArtifacts(in, tools)
-	s := session{Model: model, Voice: voice, InputRate: p.inputRate(), Instructions: instr,
-		Tools: toolDecls(tools, c.meeting != nil, string(c.language())), TextOnly: textOnly}
+	decls := toolDecls(tools, c.meeting != nil, string(c.language()))
+	for i, d := range decls {
+		if d.Name == lookTool {
+			decls[i] = lookDecl(d, c.pl.knownLooks()) // the looks the service has (avatar_controls.go)
+		}
+	}
+	s := session{Model: model, Voice: voice, InputRate: p.inputRate(), Instructions: instr, Tools: decls, TextOnly: textOnly}
 	c.avatarToldAt(up, w, in, tools, s.Instructions)
 	if c.meeting != nil {
 		c.meetingContextToldAt(up, in, tools, arts)
@@ -309,6 +314,7 @@ func (c *conversation) instructionsWithArtifacts(in prompts.VoiceInstructions, t
 		return fitMeeting(meetingInstructions(in, len(tools) > 0, continuous, wakeNames, artifacts)), artifacts
 	}
 	in.Tools = c.toolMode(tools)
+	in.Looks = in.Avatar && slices.Contains(tools, lookTool) // it can change the avatar's look (avatar_controls.go)
 	return fitInstructions(in), nil
 }
 
@@ -516,7 +522,8 @@ func (c *conversation) toolSet() []string {
 	case c.version >= 2:
 		// Bound to a conversation: what hands work over goes to it (delegate_task); send_to_agent and ask_persona would
 		// go past it. The measured service hands nothing over without a tool (docs/lessons/voice.md "Other behavior").
-		return boundTools
+		// A call with the avatar whose service has looks to switch between can change them (change_look).
+		return c.withLookTool(boundTools)
 	case c.role == "" || c.role == roleFull:
 		return toolNames
 	}
@@ -725,6 +732,8 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		c.asstText(e.text, e.replace, e.final, e.name)
 		if c.tts != nil {
 			c.feedTTSLocked(e)
+		} else if c.av != nil && (e.name != "text" || !c.sawTranscript) {
+			c.avatarUpText(e.text, e.replace, e.final) // its expression (avatar_expression.go)
 		}
 	case evReply:
 		now := time.Now()

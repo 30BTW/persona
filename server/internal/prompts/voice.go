@@ -44,6 +44,9 @@ type VoiceInstructions struct {
 	// animated face made from a portrait that speaks with this voice; adds voice/avatar after the identity line. false:
 	// the instructions are byte for byte those of a call without the avatar.
 	Avatar bool
+	// Looks: the session declares change_look (the avatar's service has looks to switch between, 5.13 "Controls"):
+	// voice/avatar adds that the look can change when the user asks. Only with Avatar.
+	Looks bool
 }
 
 // VoiceTarget is the conversation a call is bound to, as its session starts (voice/target, docs/assistant/voice.md "Context for the
@@ -343,12 +346,14 @@ func RenderVoiceSpoken(d VoiceSpoken) string { return render("voice/spoken", d) 
 // framing measured to keep the model from doing what it says (docs/lessons/voice.md row 5).
 type VoiceToolResult struct {
 	Lang string
-	Tool string // search_knowledge | list_agents | send_to_agent (another name: unknown_tool)
+	Tool string // search_knowledge | list_agents | send_to_agent | change_look (another name: unknown_tool)
 	// Code: "" it worked; bad_args (the arguments are not what the tool takes); unknown_tool; failed (Reason: the hub's
-	// words, when it said).
+	// words, when it said). change_look also: unknown_look (Looks are the ones there are), unavailable (no avatar
+	// session that switches looks now).
 	Code, Reason string
 	Hits         []VoiceHit   // search_knowledge
 	Agents       []VoiceAgent // list_agents
+	Looks        []string     // change_look: the avatar's looks, by their ids
 }
 
 // VoiceHit is a line the knowledge base search found.

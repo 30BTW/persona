@@ -112,6 +112,18 @@ func TestGoldenVoicePrompts(t *testing.T) {
 			strings.Replace(bound["bound_avatar"], line, "", 1) != bound["bound_tts"] {
 			t.Errorf("instructions.bound_avatar.%s is not instructions.bound_tts.%s with one line after the identity line", lang, lang)
 		}
+		// A session that declares change_look (5.13 "Controls"): the avatar's line says the look can change, and nothing
+		// else differs; without the avatar's line, Looks adds nothing.
+		looks := render("bound_avatar_looks", prompts.VoiceInstructions{Owner: x.owner, Tools: "bound", Target: x.agent, TTS: true,
+			Avatar: true, Looks: true})
+		if line := avatarLine(t, l, x.owner); !strings.Contains(looks, line+avatarLooksLine[l]+"\n") ||
+			strings.Replace(looks, avatarLooksLine[l], "", 1) != bound["bound_avatar"] {
+			t.Errorf("instructions.bound_avatar_looks.%s is not instructions.bound_avatar.%s with the looks sentence after the avatar's line", lang, lang)
+		}
+		if got := prompts.RenderVoiceInstructions(prompts.VoiceInstructions{Lang: lang, Owner: x.owner, Tools: "bound",
+			Target: x.agent, TTS: true, Looks: true}); got != bound["bound_tts"] {
+			t.Errorf("instructions with Looks and without the avatar differ from instructions.bound_tts.%s", lang)
+		}
 		for name, got := range bound {
 			// The three marks, the measured sentence, and other people's words inside one block they cannot close.
 			for _, want := range instructionMarks[l] {
@@ -431,6 +443,12 @@ func TestGoldenVoiceTurnPrompts(t *testing.T) {
 			"sent":          {Tool: "send_to_agent"},
 			"send_no_args":  {Tool: "send_to_agent", Code: "bad_args"},
 			"unknown":       {Tool: "do_anything", Code: "unknown_tool"},
+			// change_look (docs/assistant/voice.md 5.13 "Controls"): what the avatar answered, or why it was not asked.
+			"look":             {Tool: lookTool, Looks: []string{"base", "glasses"}},
+			"look_unknown":     {Tool: lookTool, Code: "unknown_look", Looks: []string{"base", "glasses", "bg_sky"}},
+			"look_unavailable": {Tool: lookTool, Code: "unavailable"},
+			"look_failed":      {Tool: lookTool, Code: "failed"},
+			"look_no_args":     {Tool: lookTool, Code: "bad_args"},
 		} {
 			res.Lang = lang
 			got := prompts.RenderVoiceToolResult(res)

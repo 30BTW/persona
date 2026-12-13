@@ -31,12 +31,13 @@ var toolLabels = map[string]string{
 	"delegate_task":    "交给对话",
 }
 
-// toolDecls declares the named tools, in toolNames' order (delegate_task last). meeting: a meeting call's, whose
+// toolDecls declares the named tools, in toolNames' order (delegate_task, remain_silent and change_look last). meeting:
+// a meeting call's, whose
 // delegate_task is described as asking the meeting conversation (mcp/voice/meeting_delegate_task: none of the bound
 // call's marks, which a meeting call does not read, meeting.go).
 func toolDecls(names []string, meeting bool, language ...string) []toolDecl {
 	out := make([]toolDecl, 0, len(names))
-	for _, n := range append(slices.Clone(toolNames), "delegate_task", "remain_silent") {
+	for _, n := range append(slices.Clone(toolNames), "delegate_task", "remain_silent", lookTool) {
 		if !slices.Contains(names, n) {
 			continue
 		}

@@ -31,11 +31,12 @@ type avatarStart struct {
 	size avatarVideoSize // its width and height when the setting names them (zero: only maxSide)
 }
 
-// avatarAnswer is what the service answered a start: its session id ("" when it gives none) and the size of the video
-// it will send (zero when it does not say).
+// avatarAnswer is what the service answered a start: its session id ("" when it gives none), the size of the video it
+// will send (zero when it does not say) and the controls it takes (none unless it declared them; avatar_controls.go).
 type avatarAnswer struct {
 	session string
 	video   avatarVideoSize
+	ctl     avatarControls
 }
 
 // avatarDialect starts and ends an avatar session at its service. start returns the service's answer; end is best
@@ -55,7 +56,7 @@ func newAvatarDialect(ep AvatarEndpoint, client *http.Client) avatarDialect {
 }
 
 // genericDialect: POST <avatar_url> {room_name, url, token, agent_identity, avatar_id, audio, video} with the key as
-// Authorization: Bearer, 2xx with an optional {"session_id", "video": {"width", "height"}}; DELETE
+// Authorization: Bearer, 2xx with an optional {"session_id", "video": {"width", "height"}, "controls"}; DELETE
 // <avatar_url>/<session_id> ends it. The first three fields are what LiveKit's example avatar dispatcher (POST /launch)
 // reads; it ignores the rest. video has width and height beside max_side when avatar_video names them: a service that
 // knows them renders that size, one that does not ignores them.
@@ -120,6 +121,7 @@ func (d genericDialect) start(ctx context.Context, s avatarStart) (avatarAnswer,
 	var out struct {
 		SessionID string          `json:"session_id"`
 		Video     json.RawMessage `json:"video"`
+		Controls  json.RawMessage `json:"controls"`
 	}
 	_ = json.Unmarshal(raw, &out) // a body that is not JSON (LiveKit's example answers text) gives no session id
 	var answer avatarAnswer
@@ -134,6 +136,7 @@ func (d genericDialect) start(ctx context.Context, s avatarStart) (avatarAnswer,
 		size.Width <= avatarAnswerSideMost && size.Height <= avatarAnswerSideMost {
 		answer.video = avatarVideoSize{width: size.Width, height: size.Height}
 	}
+	answer.ctl = parseAvatarControls(out.Controls)
 	return answer, nil
 }
 

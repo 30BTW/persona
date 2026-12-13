@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Call-side streaming TTS integration (#17843, docs/assistant/voice.md "Streaming TTS").
@@ -29,6 +30,9 @@ type ttsCallTurn struct {
 	// to the avatar, and its reply frames follow the avatar's playback: avatar_stage.go). A reply the avatar does not
 	// answer in time, or one under way when the avatar goes away, is spoken as before from then on (avatar false).
 	routed, avatar bool
+	// lead is the start of the text it was given, on a call that negotiated the avatar: what its expression is chosen
+	// from (avatar_expression.go).
+	lead string
 }
 
 // ttsCallOutputRate returns the fixed call output rate announced in ready.output_rate when TTS is
@@ -326,6 +330,11 @@ func (c *conversation) feedTTSLocked(e event) {
 	}
 	if delta != "" {
 		c.tts.Feed(c.ttsCurGen, delta)
+		if c.av != nil {
+			if t := c.ttsTurnLocked(c.ttsCurGen); t != nil && utf8.RuneCountInString(t.lead) < avatarLeadMost {
+				t.lead += delta
+			}
+		}
 		if e.replace {
 			c.ttsFedText = e.text
 		} else {

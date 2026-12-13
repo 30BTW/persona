@@ -37,6 +37,13 @@ func avatarLine(t *testing.T, l i18n.Lang, owner string) string {
 	return ""
 }
 
+// avatarLooksLine is what voice/avatar adds after its line when the session declares change_look (Looks).
+var avatarLooksLine = map[i18n.Lang]string{
+	i18n.En:     " What you wear and the background behind you can change: when the user asks for a different look, call change_look.",
+	i18n.Ja:     "身につけるものや後ろの背景は変えられます。ユーザーに見た目を変えてほしいと頼まれたら change_look を呼んでください。",
+	i18n.ZhHans: "穿戴和身后的背景可以换：用户要你换个造型时，调用 change_look。",
+}
+
 // avatarInstructionsCall is a call without TTS (the upstream's own speech) bound to agent a1 in language l on dialect
 // (DialectRealtime or DialectLive): with the avatar set up (configured), the app asking for it (ask), its sessions
 // dialed on fake (nil: one whose dial never returns, so the avatar stays starting).

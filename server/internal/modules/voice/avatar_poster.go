@@ -101,6 +101,12 @@ func (p *avatarPosters) current() *avatarPoster {
 	return p.cur
 }
 
+// hasETag: the poster kept is the one the service's ETag etag names (a switched look's answer, avatar_controls.go).
+func (p *avatarPosters) hasETag(etag string) bool {
+	c := p.current()
+	return c != nil && c.etag != "" && c.etag == etag
+}
+
 // refresh asks the service again in the background unless a request is under way; it never waits.
 func (p *avatarPosters) refresh() {
 	if p == nil {
