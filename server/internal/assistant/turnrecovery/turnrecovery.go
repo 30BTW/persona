@@ -1,8 +1,8 @@
-// Package turnrecovery reads the words of turn errors an agent runtime vouches for with a structured code: a runtime
-// step desync (proto.TurnErrorRuntimeStepDesync, #18239), which the manager continues once per input, and the model
-// service's bare generic HTTP 400 (proto.TurnErrorUpstreamInvalidArgument), which it never continues by itself
-// (docs/assistant/agent-work.md "Runtime step desync" and "Upstream invalid argument"). It only reads the words; the
-// assistant root package checks the code and kind, and decides what the turn's work does.
+// Package turnrecovery holds the pure rules for recovering stopped turns: reading the words of turn errors an agent
+// runtime vouches for with a structured code (proto.TurnErrorRuntimeStepDesync, #18239, continued once per input;
+// proto.TurnErrorUpstreamInvalidArgument, bounded 1+1 recovery under autonomous only and stopped at once in the default
+// tier; docs/assistant/agent-work.md "Runtime step desync" and "Upstream invalid argument"), deciding bounded continues
+// and same-launcher alternative model selection, and computing wake/limit backoff schedules.
 //
 //persona:layer library
 package turnrecovery

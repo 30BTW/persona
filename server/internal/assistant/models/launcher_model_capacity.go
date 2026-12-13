@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -276,4 +277,18 @@ func (c *Component) ModelCapacityCooldown(ctx context.Context, machine, launcher
 		}
 	}
 	return latest, !latest.IsZero()
+}
+
+// OtherHealthyModel returns a model of launcher other than current that one turn may run on instead: not cooling down
+// after a capacity shortage and not out of quota, in turnrecovery.PickOtherModel's order, or "" when none is available.
+func (c *Component) OtherHealthyModel(ctx context.Context, machine, launcher, scope, current string, now time.Time) string {
+	rows, err := c.LauncherModelRows(ctx, machine, launcher, false)
+	if err != nil {
+		return ""
+	}
+	return turnrecovery.PickOtherModel(current, rows.Models, func(id string) bool {
+		_, cooling := c.ModelCapacityCooldown(ctx, machine, launcher, scope, id, now)
+		_, out := c.ModelQuotaUnavailable(ctx, machine, launcher, id)
+		return cooling || out
+	})
 }

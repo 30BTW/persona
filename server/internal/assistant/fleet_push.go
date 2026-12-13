@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -560,12 +561,12 @@ func doneAlert(l i18n.Lang, sess proto.Session) (head, text string) {
 
 // doneAlertState classifies a finished turn as failed or blocked in lockstep with doneAlertIn.
 func doneAlertState(sess proto.Session) (failed, blocked bool) {
-	return donealert.State(sess, replyAsk(sess), isCleanWorkerProcessExit(sess))
+	return donealert.State(sess, replyAsk(sess), turnrecovery.CleanWorkerProcessExit(sess))
 }
 
 // doneAlertIn is doneAlert with whether sess's space redacts (redact) decided by the caller.
 func doneAlertIn(l i18n.Lang, sess proto.Session, redact bool) (head, text string) {
-	return donealert.In(l, sess, redact, replyAsk(sess), interruptedSummary, isCleanWorkerProcessExit(sess))
+	return donealert.In(l, sess, redact, replyAsk(sess), interruptedSummary, turnrecovery.CleanWorkerProcessExit(sess))
 }
 
 // kbAgentDone tells the knowledge base an agent finished a turn (its projects' timelines get what it came to).

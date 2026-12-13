@@ -207,11 +207,6 @@ func TestExternalWaitWakes(t *testing.T) {
 	if e := entryOf(t, s, "s1"); e.Wakes != 1 || e.WakeAt != nil {
 		t.Fatalf("after the wake: %+v", e)
 	}
-
-	if wakeAfter(5, 0) != 5*time.Minute || wakeAfter(5, 2) != 20*time.Minute || wakeAfter(5, 5) != time.Hour ||
-		wakeAfter(0, 0) != 10*time.Minute || wakeAfter(120, 3) != 2*time.Hour {
-		t.Fatal("wakeAfter")
-	}
 }
 
 // A risky wait the agent did not ask about is neither carded nor woken: the hub never invents the question.

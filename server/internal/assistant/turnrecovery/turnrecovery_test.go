@@ -3,6 +3,10 @@ package turnrecovery
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -70,5 +74,130 @@ func TestInvalidArgumentWords(t *testing.T) {
 		if InvalidArgumentWords(text) {
 			t.Errorf("%q: read as the bare 400", text)
 		}
+	}
+}
+
+func TestInvalidArgumentTools(t *testing.T) {
+	if got := InvalidArgumentTools(bareText + " (not run: run_command, mcp_github_search)"); strings.Join(got, "|") != "run_command|mcp_github_search" {
+		t.Fatalf("InvalidArgumentTools = %v", got)
+	}
+	if got := InvalidArgumentTools(bareText); got != nil {
+		t.Fatalf("InvalidArgumentTools without tools = %v", got)
+	}
+	if got := InvalidArgumentTools(desyncText + " (not run: run_command)"); got != nil {
+		t.Fatalf("InvalidArgumentTools of a desync = %v", got)
+	}
+}
+
+// One failed turn gets at most one continue on the same model and one on another, and only under autonomous.
+func TestInvalidArgumentContinueIsBoundedAndAutonomousOnly(t *testing.T) {
+	for _, tc := range []struct {
+		autonomous, other bool
+		sent              int
+		goOn, otherModel  bool
+	}{
+		{false, true, 0, false, false}, // default/guided: never by itself
+		{false, true, 1, false, false},
+		{true, true, 0, true, false},
+		{true, false, 0, true, false},
+		{true, true, 1, true, true},
+		{true, false, 1, false, false}, // fixed model or no healthy alternative: stop after 1
+		{true, true, 2, false, false},  // hard 1+1 bound
+		{true, true, 7, false, false},
+		{true, true, -1, true, false},
+	} {
+		if goOn, other := InvalidArgumentContinue(tc.autonomous, tc.sent, tc.other); goOn != tc.goOn || other != tc.otherModel {
+			t.Errorf("autonomous=%v sent=%d other=%v: %v %v, want %v %v", tc.autonomous, tc.sent, tc.other, goOn, other, tc.goOn, tc.otherModel)
+		}
+	}
+	if MaxInvalidArgumentContinues != 2 {
+		t.Fatalf("MaxInvalidArgumentContinues = %d", MaxInvalidArgumentContinues)
+	}
+}
+
+func TestPickOtherModelPicksHealthyDifferentModel(t *testing.T) {
+	rows := []proto.AgentModel{
+		{ID: "gemini-pro-high", Aliases: []string{"gemini-pro"}},
+		{ID: "gemini-flash", Default: true},
+		{ID: "claude-sonnet", Resolved: "claude-sonnet-4"},
+		{ID: "typed-in", Custom: true},
+	}
+	none := func(string) bool { return false }
+	for _, tc := range []struct {
+		current string
+		cooling []string
+		want    string
+	}{
+		{"gemini-pro-high", nil, "gemini-flash"}, // launcher's default first
+		{"GEMINI-PRO", nil, "gemini-flash"},      // alias counts as the same model
+		{"gemini-pro-high[1m]", nil, "gemini-flash"},
+		{"gemini-flash", nil, "gemini-pro-high"},
+		{"", nil, "gemini-pro-high"}, // empty current runs launcher default
+		{"gemini-pro-high", []string{"gemini-flash"}, "claude-sonnet"},
+		{"claude-sonnet-4", []string{"gemini-flash", "gemini-pro-high"}, ""}, // resolved match + never custom
+		{"gemini-pro-high", []string{"gemini-flash", "claude-sonnet"}, ""},   // never a custom typed-in row
+	} {
+		unusable := none
+		if tc.cooling != nil {
+			unusable = func(id string) bool { return strings.Contains(strings.Join(tc.cooling, " "), id) }
+		}
+		if got := PickOtherModel(tc.current, rows, unusable); got != tc.want {
+			t.Errorf("current %q cooling %v: %q, want %q", tc.current, tc.cooling, got, tc.want)
+		}
+	}
+	if got := PickOtherModel("gemini-flash", rows[1:2], nil); got != "" {
+		t.Fatalf("a launcher with one model: %q", got)
+	}
+	if got := PickOtherModel("gemini-flash", nil, nil); got != "" {
+		t.Fatalf("no rows: %q", got)
+	}
+}
+
+func TestCarriesTransientCountAndCarryCounts(t *testing.T) {
+	if !CarriesTransientCount(true, false, bareText) || CarriesTransientCount(true, false, "API Error: 503 Service Unavailable") {
+		t.Fatal("bare 400 must carry retries only from another bare 400")
+	}
+	if !CarriesTransientCount(false, true, desyncText) || CarriesTransientCount(false, true, bareText) {
+		t.Fatal("desync must carry retries only from another desync")
+	}
+	cur := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient}
+	prevBare := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Wait: bareText}
+	prev503 := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Wait: "API Error: 503"}
+	if r, _, _, _ := CarryCounts(cur, prevBare, false, true, false, false, "agy", "", 1, 0, 0); r != 1 {
+		t.Fatalf("bare 400 after bare 400 retries = %d, want 1", r)
+	}
+	if r, _, _, _ := CarryCounts(cur, prev503, false, true, false, false, "agy", "", 2, 0, 0); r != 0 {
+		t.Fatalf("bare 400 after 503 retries = %d, want 0", r)
+	}
+}
+
+func TestLimitClockAndWakeAfter(t *testing.T) {
+	at := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		reset time.Time
+		want  string
+	}{
+		{at.Add(3 * time.Hour), "13:00"},
+		{at.Add(-time.Minute), "09:59"},
+		{at.Add(3 * 24 * time.Hour), "03-07 10:00"},
+		{at.Add(20 * time.Hour), "03-05 06:00"},
+	} {
+		if got := LimitClock(tc.reset, at, time.UTC); got != tc.want {
+			t.Errorf("LimitClock(%v) = %q, want %q", tc.reset, got, tc.want)
+		}
+	}
+	if got := LimitClock(at.Add(3*time.Hour), at, time.FixedZone("UTC+8", 8*3600)); got != "21:00" {
+		t.Errorf("in the user's time zone: %q", got)
+	}
+	if !strings.Contains(LimitLine(i18n.En, at.Add(time.Hour), true, at, time.UTC), "11:00") {
+		t.Fatal("LimitLine missing formatted time")
+	}
+	if WakeAfter(5, 0) != 5*time.Minute || WakeAfter(5, 2) != 20*time.Minute || WakeAfter(5, 5) != time.Hour ||
+		WakeAfter(0, 0) != 10*time.Minute || WakeAfter(120, 3) != 2*time.Hour {
+		t.Fatal("WakeAfter")
+	}
+	if !CleanWorkerProcessExit(proto.Session{TurnError: "agy acp exited (0)"}) ||
+		CleanWorkerProcessExit(proto.Session{TurnError: "agy acp exited (0)", TurnErrorKind: proto.TurnErrorTransient}) {
+		t.Fatal("CleanWorkerProcessExit")
 	}
 }

@@ -178,6 +178,16 @@ func RenderRuntimeStepDesyncContinue(language string, tools []string, collision 
 	}{language, strings.Join(tools, ", "), collision})
 }
 
+// RenderUpstreamInvalidArgumentContinue is what the manager sends a conversation the model service refused with its
+// bare generic HTTP 400 (proto.TurnErrorUpstreamInvalidArgument, docs/assistant/agent-work.md "Upstream invalid
+// argument"), under the autonomous tier only: tools are the names of the calls the runtime cancelled after the refusal,
+// never their arguments; model, when given, is the other healthy model this one continue runs on.
+func RenderUpstreamInvalidArgumentContinue(language string, tools []string, model string) string {
+	return render("agents/upstream_invalid_argument_continue", struct {
+		Language, Tools, Model string
+	}{language, strings.Join(tools, ", "), model})
+}
+
 // LimitFallbackMarker starts agents/limit_fallback_continue in every language: ParseInjected knows it by this line.
 const LimitFallbackMarker = "<persona-limit-fallback />"
 

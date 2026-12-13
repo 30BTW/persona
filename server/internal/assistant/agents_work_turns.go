@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -272,6 +273,7 @@ func (s *Service) workTurnSettled(ctx context.Context, machine, sid string) {
 // triageTurn works out where c stands after its turn and acts on it. Once per turn.
 func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c proto.Session) {
 	quotaWait := s.protectedQuotaWait(ctx, machine, c)
+	invalidArgumentGoesOn := s.invalidArgumentRecovers(ctx, c)
 	if c.HiddenByDirectory() || c.Status == proto.StatusOffline || c.Status == proto.StatusWorking || c.Starting {
 		return
 	}
@@ -285,7 +287,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	s.work.mu.Lock()
 	s.work.init()
 	prev, had := s.work.entries[k]
-	if c.Assistant && !quotaWait && (!had || prev.Work.On != proto.WaitTransient) && !turnErrorTransient(c) {
+	if c.Assistant && !quotaWait && (!had || prev.Work.On != proto.WaitTransient) && !turnErrorTransient(c) && !invalidArgumentGoesOn {
 		s.work.mu.Unlock()
 		return
 	}
@@ -336,6 +338,10 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	}
 	var same bool // the model says it still waits on the step the user approved
 	w, by, skip := triageRules(c, s.location(ctx), s.lang(ctx))
+	if invalidArgumentGoesOn && w != nil && w.On == proto.WaitUser {
+		w = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Line: workT(s.lang(ctx), "upstream_invalid_argument_retrying"),
+			Wait: clip(oneLine(c.TurnError), 200)}
+	}
 	if skip {
 		return // the agent asks itself (or its terminal does): the list shows that
 	}
@@ -420,7 +426,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	}
 	if runtimeWork && !closed && c.ReadOnlyReason == "" && s.triageSwitches(ctx).Wake && e.Wakes < maxWakes(s.triageCfg(ctx)) {
 		now := time.Now()
-		startRuntimeCIWatch(task, &e, now, now.Add(wakeAfter(0, e.Wakes)).UTC())
+		startRuntimeCIWatch(task, &e, now, now.Add(turnrecovery.WakeAfter(0, e.Wakes)).UTC())
 	}
 	if e.WakeAt != nil && e.Work.On == proto.WaitExternal && e.Work.ResetsAt.IsZero() {
 		if !task.hasTaskRuntime() && ciWaitIntent(&e.Work) {
@@ -497,29 +503,10 @@ func clearUnsupportedUserWait(w *proto.WorkState, lang i18n.Lang) {
 	}
 }
 
-// carryCounts: the same wait goes on (the manager woke or continued it, it still waits), so e's counts are last's
-// (none: a zero last). A usage limit's count is its own: it carries from the turn before only when that one stopped
-// on a usage limit too (its card after the continues included), with no later reset (a later one is the next window),
-// and this one did no work before the limit refused it again; a turn that did work starts it again. An ordinary wait never takes a usage limit's count, nor the other way.
 func carryCounts(e *db.SessionWork, last db.SessionWork, c proto.Session) {
-	w := &e.Work
-	switch limit := !w.ResetsAt.IsZero(); {
-	case last.Work.Phase != proto.WorkBlocked || w.Phase != proto.WorkBlocked:
-	case limit != (!last.Work.ResetsAt.IsZero()):
-	case limit:
-		// The same reset still (a later one is another window: the earlier was read right) and no work since.
-		if !c.TurnErrorAfterWork && !w.ResetsAt.After(last.Work.ResetsAt) {
-			e.Retries = last.Retries
-		}
-	case last.Work.On == w.On:
-		e.Retries, e.Wakes = last.Retries, last.Wakes
-		if !desyncCarries(c, last.Work.Wait) {
-			e.Retries = 0
-		}
-		if w.On == proto.WaitTransient && transientRateLimited(c) && last.RateLimitLauncher == c.Launcher {
-			e.RateLimitRetries, e.RateLimitLauncher = last.RateLimitRetries, last.RateLimitLauncher
-		}
-	}
+	e.Retries, e.Wakes, e.RateLimitRetries, e.RateLimitLauncher = turnrecovery.CarryCounts(
+		e.Work, last.Work, c.TurnErrorAfterWork, upstreamInvalidArgument(c), runtimeStepDesync(c), transientRateLimited(c),
+		c.Launcher, last.RateLimitLauncher, last.Retries, last.Wakes, last.RateLimitRetries)
 }
 
 // applyApproval: a turn still waiting on the step the user already said yes to (same: the model says so, and the
@@ -559,7 +546,7 @@ func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.Wor
 			return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser,
 				Line: workT(l, "conversation_invalid")}, "rule", false
 		}
-		if proto.SilentTurnKind(c.TurnErrorKind) || isCleanWorkerProcessExit(c) {
+		if proto.SilentTurnKind(c.TurnErrorKind) || turnrecovery.CleanWorkerProcessExit(c) {
 			// The hub's word on a task Agent's turn with no output (silent_turns.go) or a local worker
 			// process exiting cleanly (0/SIGTERM/SIGKILL, #21106): not a model-service failure that should
 			// pile Needs-You cards on the user.
@@ -588,12 +575,12 @@ func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.Wor
 			return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Line: line,
 				Wait: clip(oneLine(e), 200)}, "rule", false
 		}
-		line, ask := "model_error", "model_error_ask"
-		if upstreamInvalidArgument(c) { // the service's bare 400: no tier continues it, the apps offer another model or Retry
-			line, ask = "upstream_invalid_argument_stopped", "upstream_invalid_argument_ask"
+		if upstreamInvalidArgument(c) {
+			w := invalidArgumentStoppedWork(l, e, time.Time{}, time.Time{})
+			return &w, "rule", false
 		}
-		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: clip(oneLine(workT(l, line, i18n.Args{"error": e})), 60),
-			Questions: []proto.Question{{Question: workT(l, ask, i18n.Args{"error": clip(oneLine(e), 300)}), Header: workT(l, "header_model"),
+		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: clip(oneLine(workT(l, "model_error", i18n.Args{"error": e})), 60),
+			Questions: []proto.Question{{Question: workT(l, "model_error_ask", i18n.Args{"error": clip(oneLine(e), 300)}), Header: workT(l, "header_model"),
 				Options: []proto.QuestionOption{{Label: answerLabel(l, answerHandled)}, {Label: answerLabel(l, answerSkip)}}}}}, "rule", false
 	}
 	if n := runningInBackground(c); n > 0 {
@@ -628,40 +615,7 @@ func limitWork(c proto.Session, now time.Time, loc *time.Location, l i18n.Lang) 
 	// No Wait: the error is the session's (TurnError), and an external wait without one is one that ends by itself, as
 	// the apps list it (their hubWaits): the CLI goes on, or the manager continues it (wake_at).
 	return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, ResetsAt: reset,
-		Line: limitLine(l, reset, c.TurnErrorResumes, now, loc)}
-}
-
-// limitLine is a usage-limit wait's line in l: when it goes on by itself (resumes), else when the limit resets.
-func limitLine(l i18n.Lang, reset time.Time, resumes bool, now time.Time, loc *time.Location) string {
-	if resumes {
-		return workT(l, "limit_resumes", i18n.Args{"time": limitClock(reset, now, loc)})
-	}
-	return workT(l, "limit_resets", i18n.Args{"time": limitClock(reset, now, loc)})
-}
-
-// limitClock is when a usage limit resets, as a line says it in loc: the time of day when that is today, with the
-// month and day when it is another day (tomorrow morning, a weekly limit). The same in every language.
-func limitClock(reset, now time.Time, loc *time.Location) string {
-	r, n := reset.In(loc), now.In(loc)
-	if r.YearDay() == n.YearDay() && r.Year() == n.Year() {
-		return r.Format("15:04")
-	}
-	return r.Format("01-02 15:04")
-}
-
-// isCleanWorkerProcessExit reports whether a session's turn ended because its
-// local Antigravity worker process exited cleanly (0) or was terminated by
-// SIGTERM/SIGKILL (#21106). That is a local process stop, not a model-service error.
-func isCleanWorkerProcessExit(c proto.Session) bool {
-	if c.TurnErrorKind != "" && c.TurnErrorKind != proto.TurnErrorStopped {
-		return false
-	}
-	switch strings.TrimSpace(c.TurnError) {
-	case "agy acp exited (0)", "agy acp exited (SIGTERM)", "agy acp exited (SIGKILL)":
-		return true
-	default:
-		return false
-	}
+		Line: turnrecovery.LimitLine(l, reset, c.TurnErrorResumes, now, loc)}
 }
 
 // backgroundRule: triageRules' state for c, when it gave one, is its background work's or its /loop's: no turn error

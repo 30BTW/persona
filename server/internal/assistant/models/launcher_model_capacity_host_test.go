@@ -187,3 +187,39 @@ func TestAGYCapacityFailoverAcrossAccountsCandidatesAndHighWatermarkContinuation
 		t.Fatalf("expected high_watermark=true in switch args, got %+v", contPick.Args)
 	}
 }
+
+func TestOtherHealthyModelSkipsCoolingOutOfQuotaAndCustomModels(t *testing.T) {
+	s, f := launcherHealthHubL2(t)
+	useHostL2(s, f)
+	f.launcherList = append(f.launcherList, agyRuntimeLauncher)
+	f.agentModels = map[string][]proto.AgentModel{
+		"agy": {
+			{ID: "gemini-pro-high", Aliases: []string{"gemini-pro"}},
+			{ID: "gemini-flash", Default: true},
+			{ID: "claude-sonnet"},
+			{ID: "typed-custom", Custom: true},
+		},
+	}
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Default healthy model is preferred first.
+	if got := s.OtherHealthyModel(ctx, "l4", "agy", "", "gemini-pro", now); got != "gemini-flash" {
+		t.Fatalf("OtherHealthyModel initial = %q, want gemini-flash", got)
+	}
+	// Capacity cooldown excludes gemini-flash -> falls back to claude-sonnet.
+	s.RecordModelCapacityCooldownAt(ctx, "l4", "agy", "", "gemini-flash", "s1",
+		"HTTP 503: No capacity available for model gemini-flash", now, now)
+	if got := s.OtherHealthyModel(ctx, "l4", "agy", "", "gemini-pro-high", now); got != "claude-sonnet" {
+		t.Fatalf("OtherHealthyModel after cooldown = %q, want claude-sonnet", got)
+	}
+	// Hard quota exhaustion excludes claude-sonnet too -> custom row is never selected, returns "".
+	reset := now.Add(time.Hour)
+	s.RecordHealth(ctx, "l4", "agy", HealthResult{
+		Agent: "agy", Model: "claude-sonnet", Kind: ErrKindUsageLimit,
+		Err: "Individual quota reached. Resets in 1h.", ResetsAt: &reset, Source: HealthSourceSession,
+	})
+	if got := s.OtherHealthyModel(ctx, "l4", "agy", "", "gemini-pro-high", now); got != "" {
+		t.Fatalf("OtherHealthyModel with no healthy alternative = %q, want empty", got)
+	}
+}

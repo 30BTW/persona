@@ -258,7 +258,7 @@ Apply in order; on a match, do not call the model:
    - A subscription's usage limit (`usage_limit`) → an `external` wait for its reset, or a card when the reset is not known ("Usage limits" below); never `transient`;
    - Transient (408, 429, 500, 502, 503, 504, 529, `overloaded`, `Connection error`, `Connection lost mid-response`, `timed out`, `socket hang up`, `ECONNRESET`, `ECONNREFUSED`, `fetch failed`, `no eligible upstream`, `upstream`) → `transient`, subject to the automatic continuation policy below;
    - Other errors (`Failed to authenticate`, `OAuth token has expired`, `Invalid API key`, `Not logged in · Please run /login`—Claude Code's synthetic reply when not logged in—400 / 401 / 403 / 413, `invalid_request_error`, a prompt or context too long, selected model unavailable, `Request was aborted` after a user interrupt) → `blocked · user`, with a card "The model service needs your attention: <original text>" and options "Fixed, continue" / "Leave it for now". These words win when an error also has transient ones (`models.TransientError`).
-   - The model service's bare generic 400 its runtime vouches for (`upstream_invalid_argument`) → `blocked · user` in every tier, with its own card ("Upstream invalid argument" below); never `transient`.
+   - The model service's bare generic 400 its runtime vouches for (`upstream_invalid_argument`) → `blocked · user` with its own card in the default tier; the autonomous tier runs bounded 1+1 automatic recovery first and falls back to that card if it still fails ("Upstream invalid argument" below).
 
    **Codex error types** (`transcript/codex_error.go`; `server_overloaded` in rollout and `serverOverloaded` in app-server mean the same thing):
 
@@ -490,11 +490,20 @@ later without sending.
 - The hub (`upstreamInvalidArgument`, words in `assistant/turnrecovery`) keeps the structured code ahead of the text classes
   and `modelretry.Permanent`; the same words without the code stay as before. Readiness ignores it, and it never selects a
   backup launcher (`assistant.limit_fallbacks`): a handoff carries only a summary, so a call that already ran could run again.
-- No tier continues it by itself: `turnErrorTransient` is false for it, the triage stops on a `blocked · user` card
-  (`upstream_invalid_argument_stopped`, `upstream_invalid_argument_ask`) in guided and autonomous alike, and a
-  node outage does not wake it. Persona chats on the web show the code as its own card with "Switch model" (the chat's own
-  model panel) beside Retry, never model_route's "Fix it". An older client does not know the code and shows its generic
-  model-error card.
+- The default tier never continues it by itself: `turnErrorTransient` is false for it, the triage stops on a
+  `blocked · user` card (`upstream_invalid_argument_stopped`, `upstream_invalid_argument_ask`), and a node outage does
+  not wake it.
+- Only the autonomous tier runs bounded automatic recovery (with `transient_retry` enabled): at most one continue on the
+  same model, then at most one continue on another healthy model of the same launcher (not in capacity cooldown, not out
+  of quota, never a custom typed-in row), passed as `model` on that single send only (`session_work.retries` persists
+  the count across restarts). The conversation's saved pick is never changed, and fixed-model conversations (the main
+  conversation, a direction's lead, the background supervisor, or a user-picked/pinned model) never switch model—they
+  stop after the first continue. Continuations use `agents/upstream_invalid_argument_continue`, marked `auto-continue`.
+  When the 1+1 bound is spent, or no healthy alternative model exists, the turn stops immediately and falls back to the
+  existing Switch model / Retry card (`blocked · user` with `upstream_invalid_argument_ask` for ordinary Agent
+  conversations, and the chat's `upstream_invalid_argument` card). Persona chats on the web show the code as its own
+  card with "Switch model" (the chat's own model panel) beside Retry, never model_route's "Fix it". An older client
+  does not know the code and shows its generic model-error card.
 
 ### Placeholder-only turns of a supervised task (#18675)
 

@@ -243,12 +243,16 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	}
 	sw := s.triageSwitches(ctx)
 	if e.Work.On == proto.WaitTransient {
-		if !turnErrorTransient(c) {
+		if !turnErrorTransient(c) && !s.invalidArgumentRecovers(ctx, c) {
 			clearWorkWake(&e)
 			s.putWork(ctx, e)
 			return
 		}
 		if stopped, backup := s.stopTransientRetry(ctx, k[0], c, &e, s.triageCfg(ctx)); stopped {
+			if upstreamInvalidArgument(c) {
+				s.finishInvalidArgumentStop(ctx, v, k[0], c, &e)
+				return
+			}
 			s.putWork(ctx, e)
 			if backup && sw.transientOn() {
 				s.tryGatewayFallback(ctx, k[0], c)
@@ -319,7 +323,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 			c = latest
 		}
 	}
-	var text, kind string
+	var text, kind, retryModel string
 	switch {
 	case !e.Work.ResetsAt.IsZero():
 		if !s.limitStillDue(ctx, &e, c, now) {
@@ -334,6 +338,15 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		if runtimeStepDesync(c) {
 			text = prompts.RenderRuntimeStepDesyncContinue(answerLanguage(s.hello(ctx).Locale),
 				turnrecovery.DesyncTools(c.TurnError), turnrecovery.DesyncCollision(c.TurnError))
+		} else if upstreamInvalidArgument(c) {
+			if e.Retries == 2 {
+				if retryModel = s.invalidArgumentModel(ctx, k[0], c); retryModel == "" {
+					s.finishInvalidArgumentStop(ctx, v, k[0], c, &e)
+					return
+				}
+			}
+			text = prompts.RenderUpstreamInvalidArgumentContinue(answerLanguage(s.hello(ctx).Locale),
+				turnrecovery.InvalidArgumentTools(c.TurnError), retryModel)
 		}
 		s.logf("work %s/%s: auto-continue: sending %q after a transient model error (attempt %d)", k[0], short(k[1]), text,
 			e.Retries)
@@ -371,7 +384,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		func(e db.SessionWork) { s.putWork(ctx, e) },
 		func(ctx context.Context, id string) error {
 			if kind == "continued" {
-				return s.sendModelRetry(ctx, e, text)
+				return s.sendModelRetry(ctx, e, text, retryModel)
 			}
 			return s.sendWorkText(ctx, k[0], c.SessionID, text, kind == "limit_continued", id)
 		})
@@ -402,7 +415,7 @@ func (s *Service) limitStillDue(ctx context.Context, e *db.SessionWork, c proto.
 	if reset, ok := usageLimitReset(c); ok && reset.After(now) {
 		at := limitContinueAt(reset, now)
 		e.WakeAt, e.Work.WakeAt, e.Work.ResetsAt = &at, at, reset
-		e.Work.Line = limitLine(s.lang(ctx), reset, false, now, s.location(ctx))
+		e.Work.Line = turnrecovery.LimitLine(s.lang(ctx), reset, false, now, s.location(ctx))
 		s.logf("work %s/%s: the usage limit resets at %s now: continued then", e.MachineID, short(e.SessionID), reset.UTC().Format(time.RFC3339))
 		return false
 	}
@@ -560,8 +573,8 @@ func (s *Service) backfillWork(ctx context.Context, v *workView, now time.Time) 
 			if n >= 3 {
 				return
 			}
-			if c.HiddenByDirectory() || c.Assistant && !turnErrorTransient(c) && !s.protectedQuotaWait(ctx, d.ID, c) || c.State != proto.StateUnread || c.Work != nil || now.Sub(c.UpdatedAt) > workBackfill ||
-				now.Sub(c.UpdatedAt) < settle || !full && !turnErrorTransient(c) && !s.protectedQuotaWait(ctx, d.ID, c) {
+			if c.HiddenByDirectory() || c.Assistant && !turnErrorTransient(c) && !s.protectedQuotaWait(ctx, d.ID, c) && !s.invalidArgumentRecovers(ctx, c) || c.State != proto.StateUnread || c.Work != nil || now.Sub(c.UpdatedAt) > workBackfill ||
+				now.Sub(c.UpdatedAt) < settle || !full && !turnErrorTransient(c) && !s.protectedQuotaWait(ctx, d.ID, c) && !s.invalidArgumentRecovers(ctx, c) {
 				continue
 			}
 			k := [2]string{d.ID, c.SessionID}

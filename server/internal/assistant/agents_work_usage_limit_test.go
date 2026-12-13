@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -30,11 +31,11 @@ func TestUsageLimitTriage(t *testing.T) {
 		w, by, skip := triageRules(limitTurn("s1", reset, tc.resumes), time.UTC, "")
 		if skip || by != "rule" || w == nil || w.Phase != proto.WorkBlocked || w.On != proto.WaitExternal || w.ResetsAt.IsZero() ||
 			!w.ResetsAt.Equal(reset) || w.Wait != "" || len(w.Questions) != 0 || !managerWaits(w) ||
-			!strings.Contains(w.Line, limitClock(reset, time.Now(), time.UTC)) || !strings.Contains(w.Line, tc.want) {
+			!strings.Contains(w.Line, turnrecovery.LimitClock(reset, time.Now(), time.UTC)) || !strings.Contains(w.Line, tc.want) {
 			t.Errorf("resumes %v: %+v %s", tc.resumes, w, by)
 		}
 	}
-	if w, _, _ := triageRules(limitTurn("s1", reset, true), time.UTC, i18n.En); !strings.Contains(w.Line, "by itself at "+limitClock(reset, time.Now(), time.UTC)) {
+	if w, _, _ := triageRules(limitTurn("s1", reset, true), time.UTC, i18n.En); !strings.Contains(w.Line, "by itself at "+turnrecovery.LimitClock(reset, time.Now(), time.UTC)) {
 		t.Errorf("in English: %q", w.Line)
 	}
 
@@ -62,21 +63,6 @@ func TestUsageLimitTriage(t *testing.T) {
 	decorateLimit(&gateway)
 	if w, _, _ := triageRules(gateway, time.UTC, ""); gateway.TurnErrorKind != "" || w == nil || w.On != proto.WaitTransient || !w.ResetsAt.IsZero() {
 		t.Fatalf("a gateway's 429: %q %+v", gateway.TurnErrorKind, w)
-	}
-
-	// The time of day when the reset is today, the month and day as well when it is another day (tomorrow morning too).
-	at := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		reset time.Time
-		want  string
-	}{{at.Add(3 * time.Hour), "13:00"}, {at.Add(-time.Minute), "09:59"}, {at.Add(3 * 24 * time.Hour), "03-07 10:00"},
-		{at.Add(20 * time.Hour), "03-05 06:00"}} {
-		if got := limitClock(tc.reset, at, time.UTC); got != tc.want {
-			t.Errorf("limitClock(%v) = %q, want %q", tc.reset, got, tc.want)
-		}
-	}
-	if got := limitClock(at.Add(3*time.Hour), at, time.FixedZone("UTC+8", 8*3600)); got != "21:00" { // 18:00 → 21:00 there
-		t.Errorf("in the user's time zone: %q", got)
 	}
 }
 

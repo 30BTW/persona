@@ -200,7 +200,7 @@ func TurnErrorTransient(c proto.Session) bool {
 	if RuntimeStepDesync(c) {
 		return true // the runtime says it cancelled its own steps: CANCELED in the text is no one's cancel (#18239)
 	} else if UpstreamInvalidArgument(c) {
-		return false // transient to its runtime, but the manager never continues it by itself (turn_error_desync.go)
+		return false // transient to its runtime; only autonomous recovers it within bounds (turn_error_desync.go)
 	}
 	switch c.TurnErrorKind {
 	case proto.TurnErrorTransient:
