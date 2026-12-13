@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -91,6 +92,11 @@ func approveMove(test *testing.T, ctx context.Context, database *db.DB, row db.T
 }
 
 func TestAppointmentUninstallInterleaving(test *testing.T) {
+	test.Run("linked", func(test *testing.T) { checkAppointmentUninstall(test, false) })
+	test.Run("detached", func(test *testing.T) { checkAppointmentUninstall(test, true) })
+}
+
+func checkAppointmentUninstall(test *testing.T, detached bool) {
 	for _, method := range []string{"appointments.ring", "appointments.book", "appointments.finish", "appointments.cancel"} {
 		test.Run(method, func(test *testing.T) {
 			database := callDatabase(test)
@@ -113,6 +119,17 @@ func TestAppointmentUninstallInterleaving(test *testing.T) {
 			if err != nil {
 				test.Fatal(err)
 			}
+			lock, key, waiting := `SELECT 1 FROM todos WHERE id=$1 FOR UPDATE`, row.TodoID, "%todos%"
+			if detached {
+				var id string
+				if err := database.QueryRow(ctx, `UPDATE todo_appointments SET todo_id=NULL WHERE todo_id=$1 RETURNING binding`, row.TodoID).Scan(&id); err != nil {
+					test.Fatal(err)
+				}
+				if err := database.DeleteTodo(ctx, row.TodoID); err != nil {
+					test.Fatal(err)
+				}
+				lock, key, waiting = `SELECT 1 FROM todo_appointments WHERE binding=$1 FOR UPDATE`, id, "%todo_appointments%"
+			}
 			host := &callHost{phone: &testPhone{database: database, onRing: func(context.Context, assistantwire.CallRing) assistantwire.CallRingResult {
 				return assistantwire.CallRingResult{Devices: 1}
 			}}}
@@ -125,11 +142,11 @@ func TestAppointmentUninstallInterleaving(test *testing.T) {
 			}
 			result, retired := make(chan error, 1), make(chan error, 1)
 			err = database.Transaction(ctx, func(tx pgx.Tx) error {
-				if _, err := db.LockTodoTx(ctx, tx, row.TodoID); err != nil {
+				if _, err := tx.Exec(ctx, lock, key); err != nil {
 					return err
 				}
 				go func() { _, err := callRequest(ctx, host, method, params); result <- err }()
-				writer, err := waitBlocked(ctx, database, tx.Conn().PgConn().PID(), "%todos%")
+				writer, err := waitBlocked(ctx, database, tx.Conn().PgConn().PID(), waiting)
 				if err != nil {
 					return err
 				}
@@ -148,8 +165,12 @@ func TestAppointmentUninstallInterleaving(test *testing.T) {
 			if err := errors.Join(<-result, <-retired); err != nil {
 				test.Fatal(err)
 			}
-			if current, err := database.Appointment(ctx, owner, row.Ref); err != nil || current.Binding != "" {
-				test.Fatalf("binding survived uninstall: %+v %v", current, err)
+			var count int
+			if err := database.QueryRow(ctx, `SELECT (SELECT count(*) FROM todo_appointments)+(SELECT count(*) FROM appointment_call_receipts)`).Scan(&count); err != nil || count != 0 {
+				test.Fatalf("uninstall left %d appointments or receipts: %v", count, err)
+			}
+			if method == "appointments.ring" && host.phone.rings.Load() != 1 {
+				test.Fatal("the admitted call did not ring exactly once")
 			}
 		})
 	}
@@ -215,7 +236,7 @@ func TestBookingExpiresWhileWaiting(test *testing.T) {
 			host := &callHost{phone: &testPhone{database: database}}
 			result := make(chan error, 1)
 			err = database.Transaction(ctx, func(tx pgx.Tx) error {
-				if _, err := db.LockTodoTx(ctx, tx, row.TodoID); err != nil {
+				if _, err := tx.Exec(ctx, `SELECT 1 FROM todos WHERE id=$1 FOR UPDATE`, row.TodoID); err != nil {
 					return err
 				}
 				go func() { _, err := callRequest(ctx, host, "appointments.book", move); result <- err }()
@@ -307,6 +328,10 @@ func checkRetirement(test *testing.T, method string) {
 func TestOwnerIntentScopeAndReplay(test *testing.T) {
 	database := callDatabase(test)
 	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := database.CreateTodo(test.Context(), PersonalTodo("Existing reminder", "", now.Add(24*time.Hour))); err != nil {
+		test.Fatal(err)
+	}
+	settings.SeedModuleSwitch(test.Context(), database, db.ModuleSwitch{}, true, false, test.Logf)
 	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
 	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage)
 	revision := db.AppointmentRevisionOf(ctx)
@@ -357,8 +382,8 @@ func TestOwnerIntentScopeAndReplay(test *testing.T) {
 	}
 	refuse(ctx, approved)
 	current, err := database.Appointment(ctx, owner, row.Ref)
-	if err != nil {
-		test.Fatal(err)
+	if err != nil || current.TodoID == "" {
+		test.Fatalf("missing reminder after module seed: %+v %v", current, err)
 	}
 	if err := database.DeleteTodo(ctx, current.TodoID); err != nil {
 		test.Fatal(err)

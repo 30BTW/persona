@@ -88,11 +88,15 @@ func approvedOccurrence(t *testing.T, database *db.DB, ctx context.Context, ref 
 }
 
 func callRequest(ctx context.Context, host *callHost, method string, request any) (any, error) {
+	return requestWithHost(ctx, host, host.phone.database, method, request)
+}
+
+func requestWithHost(ctx context.Context, host Host, store Store, method string, request any) (any, error) {
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
-	result, err := Request(ctx, method, raw, host, host.phone.database, "", time.UTC, "en")
+	result, err := Request(ctx, method, raw, host, store, "", time.UTC, "en")
 	if err != nil {
 		return nil, err
 	}

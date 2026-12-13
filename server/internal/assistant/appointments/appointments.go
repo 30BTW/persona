@@ -1,4 +1,4 @@
-// Package appointments manages installation-owned personal to-dos with owner approval.
+// Package appointments manages owner-approved bookings and their optional personal reminders.
 //
 //persona:layer application
 package appointments
@@ -29,7 +29,7 @@ type Store interface {
 	urgentcall.CallStore
 	Transaction(context.Context, func(pgx.Tx) error) error
 	Appointment(context.Context, assistantwire.AppointmentInstallation, wire.AppointmentRef) (db.TodoAppointment, error)
-	AppointmentConflicts(context.Context, string, time.Time, time.Time) ([]time.Time, error)
+	AppointmentConflicts(context.Context, wire.AppointmentBinding, time.Time, time.Time) ([]time.Time, error)
 	InteractionRecord(context.Context, string) (*db.InteractionRecord, error)
 }
 
@@ -37,6 +37,9 @@ type Host interface {
 	Calls() *urgentcall.Component
 	StartConversation(context.Context, assistantwire.WeeklyReviewID, string, string, time.Time) (string, string)
 	Ask(context.Context, string, json.RawMessage) (string, error)
+}
+
+type personalReminders interface {
 	Insert(context.Context, db.TodoRow) error
 	Change(context.Context, db.TodoAppointment, *db.TodoEdit) error
 }
@@ -124,7 +127,7 @@ func (service handler) availability(ctx context.Context, query wire.AppointmentQ
 		return wire.AppointmentAvailability{}, err
 	}
 	now := time.Now().UTC()
-	conflicts, err := service.AppointmentConflicts(ctx, row.TodoID, now, now.Add(7*24*time.Hour))
+	conflicts, err := service.AppointmentConflicts(ctx, row.Binding, now, now.Add(7*24*time.Hour))
 	if _, live := assistantwire.AppointmentCaller(ctx); !live {
 		return wire.AppointmentAvailability{}, denied
 	}
@@ -261,12 +264,11 @@ func (service handler) book(ctx context.Context, request wire.AppointmentBookPar
 	}
 	ctx = db.WithAppointmentDeadline(ctx, deadline)
 	if request.Binding != "" {
-		err = service.Change(ctx, row, &db.TodoEdit{SetDue: true, DueAt: &request.DueAt})
+		err = service.change(ctx, row, &request.DueAt, false)
 	} else if row.Binding == "" {
 		row.Binding, row.Approval = wire.AppointmentBinding(rand.Text()), approval
-		todo := PersonalTodo(title, "", request.DueAt)
-		todo.Appointment = &row
-		err = service.Insert(ctx, todo)
+		row.Title, row.DueAt, row.UpdatedAt = title, &request.DueAt, time.Now().UTC()
+		err = service.create(ctx, row)
 	}
 	if errors.Is(err, db.ErrAppointmentDenied) {
 		return empty, denied
@@ -279,6 +281,38 @@ func (service handler) book(ctx context.Context, request wire.AppointmentBookPar
 		return empty, changed
 	}
 	return booking(current), err
+}
+
+func (service handler) create(ctx context.Context, row db.TodoAppointment) error {
+	// N-1 expand-contract Phase A (#30273, #30994): v0.17.0 reads bookings and conflicts only through todos.
+	// Once this release is the rollback floor, Phase B can skip the projection when Personal To-dos is off.
+	if reminders, ok := service.Host.(personalReminders); ok {
+		todo := PersonalTodo(row.Title, "", *row.DueAt)
+		todo.Appointment = &row
+		return reminders.Insert(ctx, todo)
+	}
+	return service.Transaction(ctx, func(tx pgx.Tx) error {
+		return db.CreateAppointmentTx(ctx, tx, row)
+	})
+}
+
+func (service handler) change(ctx context.Context, row db.TodoAppointment, due *time.Time, finish bool) error {
+	if row.TodoID == "" {
+		return service.Transaction(ctx, func(tx pgx.Tx) error {
+			return db.ChangeStandaloneAppointmentTx(ctx, tx, row, due, finish)
+		})
+	}
+	reminders, ok := service.Host.(personalReminders)
+	if !ok {
+		return changed
+	}
+	var edit *db.TodoEdit
+	if finish {
+		edit = &db.TodoEdit{Done: &finish}
+	} else if due != nil {
+		edit = &db.TodoEdit{SetDue: true, DueAt: due}
+	}
+	return reminders.Change(ctx, row, edit)
 }
 
 func PersonalTodo(title, notes string, due time.Time) db.TodoRow {
@@ -307,11 +341,7 @@ func (service handler) close(ctx context.Context, occurrence wire.AppointmentOcc
 	if _, live := assistantwire.AppointmentCaller(ctx); !live {
 		return empty, denied
 	}
-	var edit *db.TodoEdit
-	if finish {
-		edit = &db.TodoEdit{Done: &finish}
-	}
-	err = service.Change(ctx, row, edit)
+	err = service.change(ctx, row, nil, finish)
 	if errors.Is(err, db.ErrAppointmentDenied) {
 		return empty, denied
 	}

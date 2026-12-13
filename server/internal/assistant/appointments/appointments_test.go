@@ -32,7 +32,7 @@ func (test *fixture) Appointment(context.Context, assistantwire.AppointmentInsta
 	return test.row, nil
 }
 
-func (test *fixture) AppointmentConflicts(context.Context, string, time.Time, time.Time) ([]time.Time, error) {
+func (test *fixture) AppointmentConflicts(context.Context, wire.AppointmentBinding, time.Time, time.Time) ([]time.Time, error) {
 	return []time.Time{}, nil
 }
 
