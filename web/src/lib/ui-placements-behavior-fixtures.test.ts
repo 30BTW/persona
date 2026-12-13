@@ -36,6 +36,10 @@ const fixture: {
     inComposer: string[]; bottomBar: string[];
   }[];
   mixed: { entry: UIPlacementEntry; after: UIPlacementID[]; steps: { visibility: UIPlacementVisibility; legacy: UIPlacementVisibility }[] };
+  header_upgrade: {
+    previous: UIPlacementBucket; override: UIPlacementBucket; addition: UIPlacementBucket;
+    expected: { pinned: string[]; old_hub_pinned: string[]; more: string[]; hidden: string[] };
+  };
   sidebar: { expected: { pages: SidebarPrefs; sidebar_omitted: string[] }; protected: string; shown: string[]; more: string[] };
 } = JSON.parse(readFileSync(new URL("../../../spec/fixtures/ui-placements/behavior.json", import.meta.url), "utf8"));
 
@@ -108,6 +112,26 @@ describe.each(fixture.web.scopes)("%s Web entry presentation", (scope) => {
       }
     }
   });
+});
+
+it.each(["accepted", "unadopted", "old Hub"])("keeps optional header additions hidden and preserves pin order: %s", (mode) => {
+  const { previous, override, addition, expected } = fixture.header_upgrade;
+  const catalog = [previous, addition];
+  const { layout } = snapshot(mode === "accepted" ? catalog : [previous], [override]);
+  const projected = mode === "old Hub" ? undefined : projectConversationHeaderPlacements(layout, { digest: "upgrade", baseline: catalog });
+  if (projected) {
+    const hidden = projected.regular.entries.filter((entry) => entry.visibility === "hidden");
+    expect(hidden.map(({ id }) => id)).toEqual(mode === "accepted" ? expected.hidden : []);
+    expect(projected.compact.entries.some(({ id }) => expected.hidden.includes(id))).toBe(false);
+  }
+  const offered = catalog.flatMap((bucket) => bucket.entries!).map(({ id }) => {
+    if (!isHeaderPlacementID(id)) throw new Error(`Unregistered header entry: ${id}`);
+    return { id, label: id, onSelect: () => {} };
+  });
+  const header = resolveConversationHeaderPlacements(960, offered, projected);
+  expect(header.toolbar.map(({ key }) => key)).toEqual(mode === "old Hub" ? expected.old_hub_pinned : expected.pinned);
+  expect(header.overflow.map(({ key }) => key)).toEqual(expected.more);
+  expect([...header.hiddenIds]).toEqual(expected.hidden);
 });
 
 describe.each(fixture.web.scopes)("%s Composer behavior", (scope) => {

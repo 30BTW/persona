@@ -3,20 +3,21 @@
 // through the generic configuration form, as the terminal renderer's module (lib/labs-terminal.ts) does.
 import { t } from "../i18n";
 import { checkUpdate, CONFIGURATION_VERSION, ConfigurationError, type ConfigurationDocument, type ConfigurationSource, type ConfigurationUpdate } from "./configuration/contract";
-import { sidebarKeepPlace, subscribeSidebarKeepPlace, writeSidebarKeepPlace } from "./labs";
+import { DEFAULT_SIDEBAR_KEEP_PLACE, readSidebarKeepPlace, subscribeSidebarKeepPlace, writeSidebarKeepPlace } from "./labs";
 
 export { SIDEBAR_KEEP_PLACE_KEY, sidebarKeepPlace } from "./labs";
 export const SIDEBAR_KEEP_PLACE_ID = "sidebar-keep-place";
 const FIELD = "keep_place";
 
 function document_(): ConfigurationDocument {
+  const choice = readSidebarKeepPlace();
   return {
     schema_version: CONFIGURATION_VERSION,
     id: SIDEBAR_KEEP_PLACE_ID,
-    revision: String(sidebarKeepPlace()),
+    revision: String(choice),
     title: t("settings-labs.area_sidebar"),
     groups: [{ id: "sidebar", title: t("settings-labs.trial"), fields: [{
-      id: FIELD, kind: "toggle", default: false,
+      id: FIELD, kind: "toggle", default: DEFAULT_SIDEBAR_KEEP_PLACE,
       title: t("settings-labs.sidebar_keep_place_title"), description: t("settings-labs.sidebar_keep_place_hint"),
       details: [
         { title: t("settings-labs.scope"), description: t("settings-labs.scope_browser") },
@@ -24,7 +25,7 @@ function document_(): ConfigurationDocument {
         { title: t("settings-labs.rollback"), description: t("settings-labs.sidebar_keep_place_rollback") },
       ],
     }] }],
-    values: { [FIELD]: sidebarKeepPlace() },
+    values: { [FIELD]: choice ?? DEFAULT_SIDEBAR_KEEP_PLACE },
   };
 }
 
@@ -35,7 +36,7 @@ export function sidebarKeepPlaceLabsSource(): ConfigurationSource {
     update: async (u: ConfigurationUpdate) => {
       const refused = checkUpdate(document_(), u);
       if (refused) throw refused;
-      const next = u.reset?.includes(FIELD) ? false : u.changes?.[FIELD] === true;
+      const next = u.reset?.includes(FIELD) ? null : u.changes?.[FIELD] === true;
       if (!writeSidebarKeepPlace(next)) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
       return document_();
     },

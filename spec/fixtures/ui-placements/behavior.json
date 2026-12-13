@@ -104,6 +104,30 @@
       {"visibility": "pinned", "legacy": "pinned"}
     ]
   },
+  "header_upgrade": {
+    "previous": {
+      "scope": "global", "region_id": "core/conversation.header", "limit": 2,
+      "entries": [
+        {"id": "core/conversation.files", "binding": {"hosts": ["web"]}, "visibility": "pinned"},
+        {"id": "core/conversation.tasks", "binding": {"hosts": ["web"]}, "visibility": "pinned"},
+        {"id": "core/conversation.find", "binding": {"hosts": ["web"]}, "visibility": "more"}
+      ]
+    },
+    "override": {
+      "scope": "web:regular", "region_id": "core/conversation.header",
+      "order": ["core/conversation.tasks", "core/conversation.files", "core/conversation.find"]
+    },
+    "addition": {
+      "scope": "web:regular", "region_id": "core/conversation.header",
+      "entries": [{"id": "core/conversation.chat-width", "binding": {"hosts": ["web"]}, "visibility": "hidden"}]
+    },
+    "expected": {
+      "pinned": ["core/conversation.tasks", "core/conversation.files"],
+      "old_hub_pinned": ["core/conversation.files", "core/conversation.tasks"],
+      "more": ["core/conversation.find"],
+      "hidden": ["core/conversation.chat-width"]
+    }
+  },
   "sidebar": {
     "initial": {
       "pages": {"order": ["home", "inbox", "kb", "settings"], "shown": ["home", "inbox"], "hidden": ["kb"]},

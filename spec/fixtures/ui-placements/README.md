@@ -13,4 +13,6 @@ These synthetic cases pin the UI placements contract of [#28869](https://github.
 
 Go runs the domain and preserving storage adapter against the same rows. A database-gated Go test also runs first initialization through `db.UpdateSetting` using independent connections. The Web tests consume the canonical projection and request types and exercise the existing reconnect writer. Translation of older layout contracts, transport delivery and tests with previously shipped binaries are tracked in subsequent phases.
 
+`behavior.json` also freezes the regular Web header in `header_upgrade`. Replay the saved order with and without accepting the new binding. The server projects it as hidden when accepted and omits it until adoption. Offer it to the Web host in both cases and with no placement data from an old Hub: it must be hidden, never in More. Only the old Hub uses the bundled pin order.
+
 Each sheet applies global, form-factor and client layers in that order. Explicit overrides apply after the entire accepted baseline. A client without a bucket inherits its form factor and the shared layer. Newly recommended entries stay out of an existing projection until their binding is adopted at an applicable scope.

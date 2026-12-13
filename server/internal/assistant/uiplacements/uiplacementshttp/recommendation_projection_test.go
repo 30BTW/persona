@@ -96,6 +96,39 @@ func TestChatWidthIsOptInOnRegularWebOnly(t *testing.T) {
 	check(client.get(t, legacyPath), more)
 }
 
+func TestOptionalHeaderUpgradePreservesPinsAndOverflow(t *testing.T) {
+	fixture := readComposerBehavior(t).HeaderUpgrade
+	scope := fixture.Addition.Scope
+	addition := composerBucket(publicRecommendation().Baseline, scope, ConversationHeader)
+	if !reflect.DeepEqual(addition, fixture.Addition) {
+		t.Fatalf("recommended header addition = %+v, want %+v", addition, fixture.Addition)
+	}
+	layout := assistantwire.UIPlacementLayout{
+		Baseline:  []assistantwire.UIPlacementBucket{fixture.Previous},
+		Overrides: []assistantwire.UIPlacementBucket{fixture.Override},
+	}
+	var expected []assistantwire.UIPlacementEntry
+	for _, id := range fixture.Expected.Pinned {
+		expected = append(expected, web(id, pinned))
+	}
+	for _, id := range fixture.Expected.More {
+		expected = append(expected, web(id, more))
+	}
+	check := func() {
+		t.Helper()
+		bucket := composerBucket(projectPublic(t, layout, scope), scope, ConversationHeader)
+		if !reflect.DeepEqual(bucket.Entries, expected) || !reflect.DeepEqual(bucket.Limit, fixture.Previous.Limit) {
+			t.Fatalf("header = %+v, want entries %+v and the original limit", bucket, expected)
+		}
+	}
+	check()
+	layout.Baseline = append(layout.Baseline, addition)
+	for _, id := range fixture.Expected.Hidden {
+		expected = append(expected, web(id, hidden))
+	}
+	check()
+}
+
 func TestPublicRecommendationPreservesAcceptedLayouts(t *testing.T) {
 	for _, region := range []assistantwire.UIPlacementRegionID{"", "core/composer.actions", "core/composer.status-bar"} {
 		name := "unadopted"

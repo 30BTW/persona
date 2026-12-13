@@ -32,7 +32,7 @@ describe("arrangeCards", () => {
       { extension: "example-quota", id: "left", hidden: true },
     ]);
     expect(keys(out)).toEqual(["example-today/agenda", "example-quota/left", "example-gateway/today", "example-today/needs"]);
-    expect(out.map((c) => [c.hidden, c.span])).toEqual([[false, "full"], [true, "half"], [false, "half"], [false, "half"]]);
+    expect(out.map((c) => [c.hidden, c.span])).toEqual([[false, "full"], [true, "half"], [true, "half"], [true, "half"]]);
   });
 
   it("passes over a card that is not there now, and a card named twice", () => {
@@ -62,7 +62,7 @@ describe("readOverview", () => {
 });
 
 describe("the edits", () => {
-  const list = entriesOf(arrangeCards(HUB, [{ extension: "example-quota", id: "left", hidden: true }, { extension: "example-removed", id: "card" }]));
+  const list = entriesOf(arrangeCards(HUB, [{ ...HUB[1], hidden: true }, { extension: "example-removed", id: "card" }, HUB[0], HUB[2], HUB[3]]));
 
   it("an arrangement writes every card there is now, in its place, and only what differs from the default, at most OVERVIEW_MOST", () => {
     const many = Array.from({ length: OVERVIEW_MOST + 5 }, (_, i) => card(`example-${i}`, "card"));
@@ -127,6 +127,16 @@ describe("Overview's own sections (#10905)", () => {
   it("an arrangement of only cards (#9745's) leaves the sections where they are by default, above the cards", () => {
     const out = arrangeOverview(HUB, [{ extension: "example-today", id: "agenda" }, { extension: "example-quota", id: "left", hidden: true }]);
     expect(keys(out)).toEqual([...DEFAULT_SECTIONS, "example-today/agenda", "example-quota/left", "example-gateway/today", "example-today/needs"]);
+    expect(keys(out.filter((item) => !item.hidden))).toEqual([...DEFAULT_SECTIONS, "example-today/agenda"]);
+  });
+
+  it("keeps new sections and cards hidden across upgrades and subsequent edits until explicitly shown", () => {
+    const saved = [section("knowledge"), HUB[1], section("computers"), section("tokens"), HUB[0], HUB[2]];
+    const items = arrangeOverview(HUB, saved);
+    expect(keys(items.filter((item) => !item.hidden))).toEqual(saved.map(entryKey));
+    expect(keys(items.filter((item) => item.hidden))).toEqual(["section:persona", "example-today/agenda"]);
+    const edited = written(items, changeEntry(entriesOf(items), "section:persona", { hidden: false }), saved);
+    expect(keys(arrangeOverview(HUB, edited).filter((item) => item.hidden))).toEqual(["example-today/agenda"]);
   });
 
   it("a section the arrangement moves comes in its place: Knowledge first, above Computers", () => {
@@ -159,7 +169,7 @@ describe("Overview's own sections (#10905)", () => {
     const hiddenOf = (prefs: OverviewEntry[]) => Object.fromEntries(arrangeOverview(HUB, prefs).filter((i) => "section" in i).map((i) => [i.key, i.hidden]));
     expect(hiddenOf(SECTIONS.map((s) => section(s, true)))).toEqual(Object.fromEntries(DEFAULT_SECTIONS.map((k) => [k, true])));
     // the ones the list does not hide stay shown
-    expect(hiddenOf([section("computers", true), section("persona", true)])).toEqual({ "section:computers": true, "section:tokens": false, "section:knowledge": false, "section:persona": true });
+    expect(hiddenOf([section("computers", true), section("tokens"), section("knowledge"), section("persona", true)])).toEqual({ "section:computers": true, "section:tokens": false, "section:knowledge": false, "section:persona": true });
   });
 
   it("a section this web does not have (a newer web's) is passed over, and one named twice once", () => {
@@ -181,7 +191,7 @@ describe("Overview's own sections (#10905)", () => {
     // Persona moved before Knowledge: the old sections are written where they were, after the entry they followed
     const out = written(now, moveEntry(entriesOf(now), "section:persona", -1), old);
     expect(out).toEqual([
-      section("in_progress"), section("needs_you"), section("computers"), section("unread", true), section("tokens"), section("persona"), section("knowledge"), ...cards,
+      section("in_progress"), section("needs_you"), section("computers"), section("unread", true), section("tokens", true), section("persona", true), section("knowledge", true), ...cards,
     ]);
   });
 
@@ -248,7 +258,7 @@ describe("Overview's own sections (#10905)", () => {
       const itemsB = arrangeOverview(assistantB, prefsA);
       // Reorder, widen, and hide under Assistant B
       let editedB = moveEntry(entriesOf(itemsB), "ext-b/beta", -1);
-      editedB = changeEntry(editedB, "ext-b/beta", { span: "full" });
+      editedB = changeEntry(editedB, "ext-b/beta", { hidden: false, span: "full" });
       editedB = changeEntry(editedB, "ext-b/alpha", { hidden: true });
       const saved = written(itemsB, editedB, prefsA);
       // Stays a bare card-only list (no sections written) and keeps Assistant A's cards intact
@@ -329,7 +339,7 @@ describe("Overview's own sections (#10905)", () => {
       const saved = written(itemsB, moveEntry(entriesOf(itemsB), "ext-b/two", -1), prefsA);
       expect(saved).toHaveLength(OVERVIEW_MOST);
       expect(saved[0]).toEqual({ extension: "ext-a-0", id: "card", hidden: true });
-      expect(saved.slice(-2)).toEqual([{ extension: "ext-b", id: "two" }, { extension: "ext-b", id: "one" }]);
+      expect(saved.slice(-2)).toEqual([{ extension: "ext-b", id: "two", hidden: true }, { extension: "ext-b", id: "one", hidden: true }]);
     });
 
     it("hides and shows a section, moves it, and drops it on a card, writing only what differs from the default", () => {

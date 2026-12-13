@@ -112,20 +112,26 @@ export function subscribeTerminalLocalOutput(listener: (enabled: boolean) => voi
 }
 
 export const SIDEBAR_KEEP_PLACE_KEY = "persona.labs.sidebar_keep_place";
+export const DEFAULT_SIDEBAR_KEEP_PLACE = false;
 
 const sidebarKeepPlaceListeners = new Set<() => void>();
 
-/** Whether the lab is on in this browser; an unreadable store reads as off. */
-export function sidebarKeepPlace(): boolean {
+/** The saved choice, or null when this browser has no readable override. */
+export function readSidebarKeepPlace(): boolean | null {
   try {
-    return localStorage.getItem(SIDEBAR_KEEP_PLACE_KEY) === "1";
+    const raw = localStorage.getItem(SIDEBAR_KEEP_PLACE_KEY);
+    return raw === "1" ? true : raw === "0" ? false : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function writeSidebarKeepPlace(on: boolean): boolean {
-  return storePreference(SIDEBAR_KEEP_PLACE_KEY, on ? "1" : null, sidebarKeepPlaceListeners);
+export function sidebarKeepPlace(): boolean {
+  return readSidebarKeepPlace() ?? DEFAULT_SIDEBAR_KEEP_PLACE;
+}
+
+export function writeSidebarKeepPlace(on: boolean | null): boolean {
+  return storePreference(SIDEBAR_KEEP_PLACE_KEY, on === null ? null : on ? "1" : "0", sidebarKeepPlaceListeners);
 }
 
 export function subscribeSidebarKeepPlace(listener: () => void): () => void {

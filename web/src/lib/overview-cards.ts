@@ -7,10 +7,8 @@
 //
 // Which cards there are is the hub's list (lib/extension-slots.ts, in its order: by extension, then the manifest's);
 // the sections are SECTIONS, above the cards by default (the cards last, #11147). A card or section the arrangement
-// names comes in its place. A card it does not name (an extension installed since) comes after the last card it names
-// (none: at the end, where the cards are by default), half a row and shown, in the hub's order; a section it does not
-// name (one added since) where it is by default, right after the section before it by default (Needs you: first), so
-// a section the user put first stays first. An entry naming a card that is not
+// names comes in its place. New items in a saved arrangement appear only in the editor until shown. A cards-only
+// arrangement (#9745) implicitly includes the sections shipped before that rule. An entry naming a card that is not
 // there now (such as another assistant's card) is passed over when drawing and kept at its anchor when another
 // arrangement is saved; one naming a section this web does not have (a newer web's) is kept where it is. Changing it is
 // lib/overview-edit.ts's, loaded with Overview's editor: the first screen only draws.
@@ -34,6 +32,7 @@ export type OverviewEntry = CardEntry | SectionEntry;
  *  they are passed over here and kept there, as a newer web's are. */
 export const SECTIONS = ["computers", "tokens", "knowledge", "persona"] as const;
 export type SectionId = (typeof SECTIONS)[number];
+const LEGACY_CARD_ONLY_SECTIONS: readonly SectionId[] = ["computers", "tokens", "knowledge", "persona"];
 /** The sections that are only moved, never hidden: none since what needs the user is the main chat's
  *  (docs/design/DESIGN_SYSTEM.md 3.4). */
 export const ALWAYS_SHOWN: readonly string[] = [];
@@ -56,9 +55,8 @@ export const readOverview = (v: unknown): OverviewEntry[] =>
   Array.isArray(v) ? v.filter((e) => typeof e?.section === "string" || (typeof e?.extension === "string" && typeof e.id === "string")) : [];
 
 /** Overview's cards and sections in the user's arrangement: the named ones in their place, hidden and wide as chosen;
- *  the sections it does not name each after the one before it by default (Needs you: first); the cards it does not
- *  name after the last one it names (none: at the end), in the hub's order, half a row and shown. Without an
- *  arrangement, Overview's default (#11147): the sections in their order, then the cards. */
+ *  new sections follow their default predecessor and new cards follow the last named card in the editor.
+ *  Without an arrangement or after Reset, show all sections in their order, then all cards (#11147). */
 export function arrangeOverview<T extends { extension: string; id: string }>(cards: readonly T[], prefs: readonly OverviewEntry[]): ArrangedItem<T>[] {
   const byKey = new Map<string, T>();
   for (const c of cards) if (!byKey.has(cardKey(c))) byKey.set(cardKey(c), c);
@@ -77,14 +75,17 @@ export function arrangeOverview<T extends { extension: string; id: string }>(car
     }
     placed.add(key);
   }
-  // in their order: the one before each is in place by then
+  const customized = prefs.length > 0;
+  const hasSections = prefs.some(isSection);
   SECTIONS.forEach((id, i) => {
     const key = sectionKey(id);
-    if (!placed.has(key)) out.splice(i ? out.findIndex((x) => x.key === sectionKey(SECTIONS[i - 1])) + 1 : 0, 0, { section: id, key, hidden: false });
+    if (placed.has(key)) return;
+    const hidden = customized && (hasSections || !LEGACY_CARD_ONLY_SECTIONS.includes(id));
+    out.splice(i ? out.findIndex((x) => x.key === sectionKey(SECTIONS[i - 1])) + 1 : 0, 0, { section: id, key, hidden });
   });
   const last = out.findLastIndex((i) => "card" in i);
   let at = last < 0 ? out.length : last + 1;
-  for (const [key, card] of byKey) if (!placed.has(key)) out.splice(at++, 0, { card, key, hidden: false, span: "half" });
+  for (const [key, card] of byKey) if (!placed.has(key)) out.splice(at++, 0, { card, key, hidden: customized, span: "half" });
   return out;
 }
 

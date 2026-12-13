@@ -103,6 +103,12 @@ type composerBehavior struct {
 		}
 		EntryChoices []assistantwire.UIPlacementEntryChoices `json:"entry_choices"`
 	}
+	HeaderUpgrade struct {
+		Previous, Override, Addition assistantwire.UIPlacementBucket
+		Expected                     struct {
+			Pinned, More, Hidden []assistantwire.UIPlacementID
+		}
+	} `json:"header_upgrade"`
 	Model  assistantwire.UIPlacementEntry
 	Mobile struct {
 		Scopes         []assistantwire.UIPlacementScope
