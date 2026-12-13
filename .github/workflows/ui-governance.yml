@@ -1,0 +1,59 @@
+name: Core UI Governance
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open pull request to check
+        type: number
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  governance:
+    name: Core UI Governance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || format('refs/pull/{0}/merge', inputs.pr_number) }}
+          fetch-depth: 2
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Check the merge tree with its base parent's guards
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD^1)
+          head=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD^2)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && ( "$base" != "$PR_BASE" || "$head" != "$PR_HEAD" ) ]]; then
+            echo 'The merge parents do not match the event. Retry with the current PR.' >&2
+            exit 2
+          fi
+          echo "Checking $base + $head with guards from $base"
+          git -C "$GITHUB_WORKSPACE" archive --prefix=scripts/ci/ "$base:scripts/ci" | tar -x -C "$RUNNER_TEMP"
+          python3 -I -B - "$RUNNER_TEMP/scripts/ci" "$base" "$GITHUB_WORKSPACE" <<'PY'
+          import sys
+          sys.path.insert(0, sys.argv[1])
+          import changed_ratchets as guard
+
+          try:
+              change = guard.Change(guard.Repository(sys.argv[3]), sys.argv[2], "HEAD")
+              failures, notes = guard.ui_placement_failures(change)
+          except (guard.CheckError, OSError) as error:
+              print(f"Cannot verify Core UI Governance; retry after resolving: {error}", file=sys.stderr)
+              sys.exit(2)
+          if notes:
+              print("Cannot verify Core UI Governance; resolve and retry:", *notes, sep="\n", file=sys.stderr)
+              sys.exit(2)
+          if failures:
+              sys.exit("\n".join(failures))
+          print("Core UI Governance: no new violations")
+          PY

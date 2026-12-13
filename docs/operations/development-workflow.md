@@ -44,7 +44,7 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
    `.github/pull_request_template.md`, including the principles self-check when the change touches UI, settings, defaults or counts.
    `merge-pr.sh` refuses a PR that links no issue or whose title or body is not English (`scripts/hooks/pr_text_check.py`).
 7. **Merge after local verification passes**: run the checks in "Build and verify" for every affected area, including workflow lint for
-   CI changes, and look at screenshots for UI changes. Opening or updating a PR does not run hosted CI. A scheduler dispatches full CI
+   CI changes, and look at screenshots for UI changes. PRs run Core UI Governance, not full CI. A scheduler dispatches full CI
    on `main`; its failures are fixed separately and do not replace the PR's local verification (`docs/operations/testing.md`, "Hosted CI").
    Then `scripts/hooks/merge-pr.sh <number>` (scans the PR with this machine's private values, which CI does not have, then squash-merges
    and deletes the branch). Make sure the issue is closed.

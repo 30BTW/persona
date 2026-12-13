@@ -18,7 +18,8 @@ heads, a fresh review after every new head, privacy checks and exact-head squash
 `docs/operations/collaboration.md` when publishing comments, continuation PRs or issue updates.
 
 **This skill no longer owns repeated full CI or repairs to `main`.** The two maintainer repositories use their
-`semantic_only` verification profile for independent semantic review plus lightweight privacy/documentation guards.
+`semantic_only` verification profile for independent semantic review plus lightweight repository guards (privacy and
+Core UI Governance for Persona, privacy and documentation for extensions).
 Build/vet, cross-platform checks, full tests and main failures are handled separately by `main-verify-fix-loop`
 (`docs/operations/main-verification.md`). Do not switch those repositories back to the full PR profiles to compensate
 for a missing main verifier. Other repositories retain their configured verification behavior.
@@ -108,7 +109,7 @@ They never contain a real username, host, token, proxy, repository checkout or r
 
 Keep the repository's existing watcher as the only review, repair and merge policy. P0 findings block and enter bounded
 semantic repair; P1/P2 remain published notes. In an explicitly configured `semantic_only` repository, verification is
-limited to lightweight privacy/documentation guards: do not repeat full build/vet, cross-platform, build-tag or full-test
+limited to those lightweight repository guards: do not repeat full build/vet, cross-platform, build-tag or full-test
 lanes, and do not start CI failure repair. Success comments must disclose that full CI was not run. In the other
 profiles, verification failures continue only when the same failed lane and concrete signature reproduce independently
 on clean main, and are disclosed as base-owned rather than passing tests.

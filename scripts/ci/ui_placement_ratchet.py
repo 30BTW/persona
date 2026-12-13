@@ -172,6 +172,15 @@ def exempt(text, lexed, at):
     return bool(LINE_EXEMPTION.fullmatch(gap) or BLOCK_EXEMPTION.fullmatch(gap))
 
 
+def exemption_growth(path, previous, source):
+    def count(text):
+        return sum(1 for token in LEXEME.finditer(text) if token.lastgroup == "comment" and
+                   (LINE_EXEMPTION.fullmatch(token[0] + "\n") or BLOCK_EXEMPTION.fullmatch(token[0])))
+
+    added = count(source) - count(previous)
+    return [f"{path}: adds {added} ui-placement-ok exemption(s); use the registered placement slot"] if added > 0 else []
+
+
 def raw_actions(text):
     lexed = tokens(text)
     words = [match[0] for match in lexed]
@@ -229,6 +238,10 @@ def legacy_source(path):
     )
 
 
+def has_legacy_placement(text):
+    return "overview_card" in text or "nav_page" in text
+
+
 def legacy_defaults(path, text):
     findings = defaultdict(list)
     if path in LEGACY_LISTS or path in LEGACY_CONSTANTS:
@@ -252,7 +265,7 @@ def legacy_defaults(path, text):
             if not key and words[at - 10:at] == ["split", "&", "&", "m.key", "=", "=", "=", "PERSONAL_TODOS_PAGE", "&", "&"]:
                 key = "PERSONAL_TODOS_PAGE"
             findings[f"top/{key or '(missing key)'}/true"].append(text.count("\n", 0, lexed[at].start()) + 1)
-    if path.endswith(".go") and ("overview_card" in text or "nav_page" in text):
+    if path.endswith(".go") and has_legacy_placement(text):
         lexed = tokens(text)
         words = [match[0] for match in lexed]
         for at, fields in object_fields(words, closing_tokens(words), {"ID", "Placement", "Group"}):
@@ -344,6 +357,8 @@ def check(root, base_ref=None, update=False):
                             if (root / p).is_file())
             changed = base.texts(actual.keys() & base.changed())
             limits = dict(baseline)
+            for path in sorted(active & base.changed()):
+                problems.extend(exemption_growth(path, changed.get(path, ""), (root / path).read_text(encoding="utf-8")))
             for p, source in changed.items():
                 if legacy_source(p) or p in previous_active:
                     limits[p] = held(p, baseline.get(p, {}), source, previous_active)

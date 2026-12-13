@@ -3231,17 +3231,54 @@ class WatcherTests(unittest.TestCase):
 
     def test_semantic_only_skips_full_ci_and_discloses_it(self):
         with patch.object(pr_watch_verify, "persona_checks") as full, \
-                patch.object(pr_watch_verify, "run_check", return_value={"name": "Exact-head privacy scan", "ok": True, "command": []}) as check:
+                patch.object(pr_watch_verify, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as check:
             results = pr_watch_verify.verify("nwverse/persona", pr(), ".", {"profile": "semantic_only"})
         full.assert_not_called()
-        self.assertEqual([result["name"] for result in results], ["Exact-head privacy scan"])
-        self.assertIn("--range", check.call_args.args[1])
+        self.assertEqual([result["name"] for result in results], ["Exact-head privacy scan", "Core UI Governance"])
+        self.assertEqual(check.call_args_list[0].args[0][-2:], ["--range", SHA_BASE + ".." + SHA_A])
+        self.assertEqual(check.call_args_list[1].args[0], [
+            "python3", "-I", "-B", str(HERE.parent / "ci/changed_ratchets.py"), "--ui-only",
+            "--root", str(Path.cwd()), "--base", SHA_BASE, "--head", SHA_A])
         watcher = pr_watch.Watcher(self.config, verbose=False)
         watcher.repositories["example/one"]["verify"]["profile"] = "semantic_only"
         with patch.object(pr_watch, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             watcher.success_review("example/one", 7, pr(), results)
         self.assertIn("no full build/vet", run.call_args.args[0][-1])
         self.assertNotIn("all tests passed", run.call_args.args[0][-1])
+
+    def test_semantic_only_runs_trusted_ui_guard_and_propagates_unverifiable_inputs(self):
+        worktree = self.root / "candidate"
+        scripts = worktree / "scripts/ci"
+        scripts.mkdir(parents=True)
+        (scripts / "changed_ratchets.py").write_text("raise SystemExit(0)\n")
+        (scripts / "ui_placement_ratchet.py").write_text("raise SystemExit(0)\n")
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(worktree), "-c", "user.name=CI",
+                                            "-c", "user.email=ci@example.com", *args], text=True).strip()
+
+        git("init", "-qb", "main")
+        host = worktree / "web/src/views/Demo.tsx"
+        host.parent.mkdir(parents=True)
+        host.write_text("const view = <PlacementActions />;\n")
+        (scripts / "ui_placement_baseline.json").write_text("{}")
+        (scripts / "ui_placement_regions.json").write_text(json.dumps({
+            "demo": {"status": "migrated", "hosts": {"web": ["web/src/views/Demo.tsx"]}}}))
+        git("add", ".")
+        git("commit", "-qm", "Set up host")
+        base = git("rev-parse", "HEAD")
+        host.write_text("// ui-placement-ok: bypass\n<button />;\n")
+        git("commit", "-qam", "Exempt another action")
+
+        def verify(head):
+            pr_watch_verify.verify("nwverse/persona", pr(head, baseRefOid=base), str(worktree),
+                                   {"profile": "semantic_only"})
+
+        with self.assertRaisesRegex(pr_watch_common.VerificationError, "ui-placement-ok"):
+            verify(git("rev-parse", "HEAD"))
+        with self.assertRaisesRegex(pr_watch_common.WatchError, "Core UI Governance.*retry") as caught:
+            verify(SHA_B)
+        self.assertNotIsInstance(caught.exception, pr_watch_common.VerificationError)
 
     def test_semantic_only_extensions_keep_repository_guards(self):
         with patch.object(pr_watch_verify, "extension_checks") as full, \

@@ -19,6 +19,7 @@ import changed_ratchets  # noqa: E402
 import docs_english_ratchet  # noqa: E402
 import everyday_copy_ratchet  # noqa: E402
 import sleep_ratchet  # noqa: E402
+import ui_placement_ratchet as placement
 import web_font_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
 
@@ -54,6 +55,8 @@ class RepositoryCase(unittest.TestCase):
         self.git("config", "commit.gpgSign", "false")
         self.write(GO, go(1))
         self.write(WEB, tsx(2))
+        self.write(placement.BASELINE_REL, "{}")
+        self.write(placement.REGIONS_REL, json.dumps({"demo": {"status": "migrated", "hosts": {"web": [WEB]}}}))
         self.baselines(sleeps={GO: 1}, fonts={WEB: 2})
         self.commit("main")
         self.git("checkout", "-q", "-b", "change")
@@ -873,13 +876,167 @@ class DomainCarryRunnerTests(unittest.TestCase):
                                                                                    self.dir / "work"))
 
 
-class MainTests(RepositoryCase):
+class CommandCase(RepositoryCase):
     def run_main(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = changed_ratchets.main(["--root", str(self.repo), "--base", "main", *args])
         return code, out.getvalue(), err.getvalue()
 
+
+class CoreUIGovernanceTests(CommandCase):
+    def ui(self):
+        return self.run_main("--head", "change", "--ui-only")
+
+    def test_unrelated_change_needs_no_blobs_or_other_ratchets(self):
+        self.write(NEW_GO, go(1))
+        self.commit("Change a test outside UI governance")
+        with mock.patch.object(changed_ratchets.Repository, "blobs", side_effect=AssertionError("read blobs")):
+            self.assertEqual(self.ui()[0], 0)
+        self.assertEqual(self.run_main("--head", "change")[0], 1)
+
+    def test_editing_a_registered_host_is_allowed(self):
+        self.write(WEB, "const view = <PlacementActions ids={ids} />;\n")
+        self.commit("Edit a registered host without adding a control")
+        self.assertEqual(self.ui()[0], 0)
+
+    def test_existing_debt_and_copy_edits_pass_but_an_extra_control_fails(self):
+        self.on_main(lambda: self.write(WEB, "const old = <button>Before</button>;\n"))
+        self.git("merge", "-q", "main")
+        self.write(WEB, "const old = <button>After</button>;\n")
+        self.commit("Revise a label")
+        self.assertEqual(self.ui()[0], 0)
+        self.write(WEB, "const old = <button>After</button>;\nconst extra = <button />;\n")
+        self.commit("Add an unregistered button")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1)
+        self.assertIn("raw/<button> exceeds its UI placement baseline by 1", error)
+
+    def test_an_existing_exception_may_move_but_new_exceptions_cannot_hide_actions(self):
+        existing = "// ui-placement-ok: host control\n<button />;\n"
+        self.on_main(lambda: self.write(WEB, existing))
+        self.git("merge", "-q", "main")
+        self.write(WEB, "const sample = '/* ui-placement-ok: example */';\n" + existing)
+        self.commit("Document an existing exception")
+        self.assertEqual(self.ui()[0], 0)
+        self.write(WEB, existing + "const extra = <>{/* ui-placement-ok: extra */}<IconButton /></>;\n")
+        self.commit("Exempt another control")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1)
+        self.assertIn("ui-placement-ok", error)
+        self.assertEqual(self.run_main("--head", "change")[0], 1)
+
+    def test_conflicts_in_governance_inputs_require_retry_in_both_modes(self):
+        for path in (placement.BASELINE_REL, placement.REGIONS_REL, WEB, placement.parity.WEB):
+            with self.subTest(path=path):
+                self.write(path, "candidate\n")
+                self.commit("Edit the candidate")
+                self.on_main(lambda: self.write(path, "base\n"))
+                for result in (self.ui(), self.run_main("--head", "change")):
+                    self.assertEqual(result[0], 2, result)
+                    self.assertIn(path, result[2])
+                    self.assertIn("retry", result[2])
+                self.git("reset", "-q", "--hard", "HEAD^")
+                self.git("branch", "-f", "main", "HEAD")
+
+    def test_missing_or_malformed_config_is_not_a_pass(self):
+        self.write(placement.REGIONS_REL, '{"demo": {}}')
+        self.commit("Break the inventory")
+        code, _, error = self.ui()
+        self.assertEqual(code, 2)
+        self.assertIn("retry", error)
+        self.on_main(lambda: (self.repo / placement.BASELINE_REL).unlink())
+        code, _, error = self.ui()
+        self.assertEqual(code, 2)
+        self.assertIn(placement.BASELINE_REL, error)
+
+    def seed_parity(self):
+        root = Path(__file__).resolve().parents[2]
+        for path in placement.parity_paths(root) | {"scripts/ci/ui_placement_ratchet.py"}:
+            self.write(path, (root / path).read_text(encoding="utf-8"))
+
+    def test_existing_registration_debt_passes_but_an_additional_mismatch_fails(self):
+        path = placement.parity.ANDROID_HEADER
+
+        def mismatch():
+            self.seed_parity()
+            self.write(path, (self.repo / path).read_text().replace('"find"', '"findd"'))
+
+        self.on_main(mismatch)
+        self.git("merge", "-q", "main")
+        self.write(path, (self.repo / path).read_text() + "\n")
+        self.commit("Keep an existing registration mismatch")
+        self.assertEqual(self.ui()[0], 0)
+        self.write(placement.parity.APPLE_PROCESS, (self.repo / placement.parity.APPLE_PROCESS).read_text().replace(
+            "[.answer]", "[.answer, .workSteps]"))
+        self.commit("Add an unsupported registration")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1)
+        self.assertIn("core/message.work-steps", error)
+        self.assertNotIn("findd", error)
+
+    def test_unreadable_behavior_is_not_a_registration_delta(self):
+        self.on_main(self.seed_parity)
+        self.git("merge", "-q", "main")
+        self.write(placement.parity.BEHAVIOR, "{")
+        self.commit("Truncate placement behavior")
+        code, _, error = self.ui()
+        self.assertEqual(code, 2)
+        self.assertIn(placement.parity.BEHAVIOR, error)
+        self.assertIn("retry", error)
+
+    def test_candidate_cannot_replace_the_guard_or_demote_a_host(self):
+        guard = "scripts/ci/ui_placement_ratchet.py"
+        self.on_main(self.seed_parity)
+        self.git("merge", "-q", "main")
+        self.write(guard, (self.repo / guard).read_text() + "\n")
+        self.commit("Edit the guard alone")
+        code, output, _ = self.ui()
+        self.assertEqual(code, 0)
+        self.assertIn(guard, output)
+        self.write(guard, "raise SystemExit(0)\n")
+        self.write(WEB, "const view = <button />;\n")
+        self.commit("Replace the candidate counter and add a control")
+        code, output, error = self.ui()
+        self.assertEqual(code, 1)
+        self.assertIn(guard, output)
+        self.assertIn("raw/<button>", error)
+        self.write(placement.REGIONS_REL, json.dumps({"demo": {"status": "pending", "hosts": {"web": [WEB]}}}))
+        self.commit("Shrink the host inventory")
+        self.assertIn("loses its migrated guard", self.ui()[2])
+
+    def test_workflow_uses_base_code_and_the_shallow_merge_tree(self):
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load((root / ".github/workflows/ui-governance.yml").read_text(), Loader=yaml.BaseLoader)
+        step = workflow["jobs"]["governance"]["steps"][-1]
+
+        def seed():
+            self.seed_parity()
+            for script in (root / "scripts/ci").glob("*.py"):
+                if not script.name.startswith("test_"):
+                    self.write(script.relative_to(root), script.read_text())
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.write("scripts/ci/changed_ratchets.py", "raise SystemExit(0)\n")
+        self.write(WEB, "const view = <button />;\n")
+        self.commit("Try to approve a new control with the candidate checker")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
+        with tempfile.TemporaryDirectory() as runner:
+            checkout = Path(runner) / "checkout"
+            self.git("clone", "-q", "--depth=2", self.repo.as_uri(), str(checkout))
+            env = dict(os.environ, GITHUB_WORKSPACE=str(checkout), RUNNER_TEMP=runner, GITHUB_EVENT_NAME="pull_request",
+                       PR_BASE=self.git("rev-parse", "HEAD^1"), PR_HEAD=self.git("rev-parse", "HEAD^2"))
+            result = subprocess.run(["bash", "-c", step["run"]], cwd=checkout, env=env, capture_output=True,
+                                    text=True, timeout=30)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("raw/<button>", result.stderr)
+
+
+class MainTests(CommandCase):
     def test_exit_codes(self):
         self.write(NEW_GO, "package demo\n")
         self.commit("no sleeps")

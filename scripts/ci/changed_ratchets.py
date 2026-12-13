@@ -18,7 +18,8 @@ baseline merges.
 A Go test file the change adds under a review-round name (`*_review8_test.go`, `*_r6_fix_test.go`) is refused (#22918).
 
 The UI placement gate (#28869) checks merged public bindings against client registries and freezes legacy defaults.
-It also keeps migrated hosts guarded and holds their raw action counts to the base's counts or lower.
+It also keeps migrated hosts guarded and holds their raw action and exemption counts to the base's counts or lower.
+Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-only for the lightweight PR gate.
 
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
 (.json or .txt), the prompt sizes and Android lint's baseline, read as counts by baseline_counts below. No entry may
@@ -49,6 +50,7 @@ scripts/hooks/merge-pr.sh runs it before merging, with its trusted copy of this 
 Exit codes: 0 the merge adds no ratchet failure, 1 it adds one (a line per file), 2 the check could not run.
 """
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -64,11 +66,14 @@ import web_font_ratchet  # noqa: E402
 import everyday_copy_ratchet  # noqa: E402
 import docs_english_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
+import ui_placement_ratchet as placement
 
 GIT_TIMEOUT = 120  # seconds for one git command; a large change lists and reads its files in a few
 LS_TREE_CHUNK = 500  # paths per git ls-tree call, well under any command-line limit
 CONFLICT = object()  # a file the two sides change in ways a merge cannot combine
-UI_PLACEMENT_BASELINE = "scripts/ci/ui_placement_baseline.json"
+UI_GUARDS = {"scripts/ci/changed_ratchets.py", "scripts/ci/ui_placement_ratchet.py", "scripts/ci/ui_placement_parity.py",
+             "scripts/ci/ratchet_base.py", "scripts/ci/guards.sh", "scripts/hooks/merge-pr.sh",
+             "scripts/operations/pr_watch_verify.py", ".github/workflows/ui-governance.yml"}
 
 
 class CheckError(Exception):
@@ -360,56 +365,84 @@ def global_failures(change):
             + wire_types_ratchet.exceptions_grow(candidate[0], candidate[1], previous[0], previous[1], change.base[:12])), []
 
 
-def ui_parity_failures(change, placement):
+def ui_merged(change, paths):
+    merged = {}
+    for path, data in change.as_merged(sorted(paths)).items():
+        if data is CONFLICT:
+            if path.endswith(".go") and path not in placement.LEGACY_CONSTANTS and not placement.parity.catalog_source(path):
+                versions = (change.repo.blobs(rev, [path]).get(path, b"") for rev in
+                            (change.base, change.head, change.ancestor))
+                if not any(placement.has_legacy_placement(text.decode("utf-8")) for text in versions):
+                    continue
+            raise CheckError(f"{path}: conflicts with the base; resolve the conflict and retry Core UI Governance")
+        merged[path] = data
+    return merged
+
+
+def ui_parity_failures(change):
     """Read both sides of the placement contract from the candidate merge, not the checkout."""
     parity = placement.parity
-    inputs = parity.SOURCES | {"scripts/ci/ui_placement_parity.py", "scripts/ci/ui_placement_ratchet.py"}
-    if not any(path in inputs or parity.web_binding(path) or parity.catalog_source(path) for path in change.touched):
-        return []
     tree = change.repo.run(["ls-tree", "-r", "--name-only", "-z", change.base, "--", parity.WEB_VIEWS, parity.CATALOG])
     candidates = tree.decode("utf-8", "surrogateescape").split("\0") + change.touched
     bindings = {path for path in candidates if parity.web_binding(path) or parity.catalog_source(path)}
-    merged = change.as_merged(sorted(parity.SOURCES | bindings))
-    sources = {}
-    for path, data in merged.items():
-        if data is CONFLICT or (data is None and path in parity.SOURCES):
-            return [f"{path}: cannot read merged UI placement registry"]
-        if data is not None:
-            sources[path] = data.decode("utf-8")
-    return placement.parity_failures(sources)
+    paths = parity.SOURCES | bindings
+    merged = ui_merged(change, paths)
+    base = change.repo.blobs(change.base, paths)
+    missing = parity.SOURCES - base.keys()
+    if missing:
+        raise CheckError(f"{min(missing)}: missing base UI placement registry; restore it and retry")
+    removed = [f"{path}: the merge removes a required UI placement registry" for path in sorted(parity.SOURCES)
+               if merged[path] is None]
+    if removed:
+        return removed
+
+    def findings(files):
+        return Counter(placement.parity_failures({path: data.decode("utf-8") for path, data in files.items()
+                                                  if data is not None}))
+
+    problems = findings(merged)
+    return list((problems - findings(base)).elements()) if problems else []
 
 
 def ui_placement_failures(change):
     """Check the merged config and sources with the trusted UI placement counter."""
-    rel = UI_PLACEMENT_BASELINE
-    base_text = change.repo.blobs(change.base, [rel]).get(rel)
-    if base_text is None:
-        return [], []  # The base predates the guard.
-    import ui_placement_ratchet as placement
-
-    config = change.as_merged([rel, placement.REGIONS_REL])
-    if CONFLICT in config.values():
-        return [], ["UI placement configuration conflicts with the base"]
-    missing = [path for path, data in config.items() if data is None]
+    parity = placement.parity
+    guards = UI_GUARDS.intersection(change.touched)
+    check_parity = bool(guards) or any(path in parity.SOURCES or parity.web_binding(path) or parity.catalog_source(path)
+                                       for path in change.touched)
+    rel = placement.BASELINE_REL
+    configs = {rel, placement.REGIONS_REL}
+    if not check_parity and not any(path in configs or placement.legacy_source(path) or
+                                    (path.startswith("web/src/") and path.endswith(".tsx")) for path in change.touched):
+        return [], []
+    original = change.repo.blobs(change.base, configs)
+    if configs - original.keys():
+        raise CheckError(f"{min(configs - original.keys())}: missing base UI placement configuration; restore it and retry")
+    config = ui_merged(change, configs | guards)
+    missing = [path for path, data in config.items() if data is None or (path in guards and not data.strip())]
     if missing:
-        return [f"{path}: the merge removes UI placement configuration" for path in missing], []
+        return [f"{path}: the merge removes UI placement configuration or a guard" for path in missing], []
     try:
-        before = placement.parse_baseline(base_text.decode("utf-8"))
+        if guards:
+            print("Core UI Governance: checking guard edits with trusted rules and registry parity: " +
+                  ", ".join(sorted(guards)))
+            for path in guards:
+                if path.endswith(".py"):
+                    compile(config[path], path, "exec")
+        before = placement.parse_baseline(original[rel].decode("utf-8"))
         allowed = placement.parse_baseline(config[rel].decode("utf-8"))
-        old_regions = change.repo.blobs(change.base, [placement.REGIONS_REL])[placement.REGIONS_REL]
+        old_regions = original[placement.REGIONS_REL]
         old_active = placement.migrated_hosts(placement.parse_regions(old_regions.decode("utf-8")))
         active = placement.migrated_hosts(placement.parse_regions(config[placement.REGIONS_REL].decode("utf-8")))
-        failures, notes = placement.baseline_raises(before, allowed), []
-        failures.extend(ui_parity_failures(change, placement))
+        failures = placement.baseline_raises(before, allowed)
+        if check_parity:
+            failures.extend(ui_parity_failures(change))
         edited = {p for p in before.keys() | allowed.keys() if before.get(p) != allowed.get(p)}
         paths = sorted({p for p in change.touched if p in active or placement.legacy_source(p)}
                        | edited | (old_active ^ active))
         required = placement.required_sources(active)
         base_files = change.repo.blobs(change.base, paths)
-        for path, data in change.as_merged(paths).items():
-            if data is CONFLICT:
-                notes.append(f"{path}: conflicts with the base; UI placement guard could not read the merge")
-                continue
+        for path, data in ui_merged(change, paths).items():
             if data is None:
                 if path in required:
                     failures.append(f"{path}: the merge removes a source required by the UI placement guard")
@@ -417,14 +450,20 @@ def ui_placement_failures(change):
             if path in old_active - active:
                 failures.append(f"{placement.REGIONS_REL}: {path} loses its migrated guard")
                 continue
-            findings = placement.findings_for(path, data.decode("utf-8"), active)
-            limit = allowed.get(path, {})
+            source = data.decode("utf-8")
+            previous = base_files.get(path, b"").decode("utf-8")
+            if path in active:
+                failures.extend(placement.exemption_growth(path, previous, source))
+            findings = placement.findings_for(path, source, active)
+            limit = {}
             if path in base_files and (path in old_active or placement.legacy_source(path)):
-                limit = placement.held(path, limit, base_files[path].decode("utf-8"), old_active)
+                limit = placement.counts(placement.findings_for(path, previous, old_active))
+                for key in Counter(before.get(path, {})) - Counter(allowed.get(path, {})):
+                    limit[key] = min(limit[key], allowed.get(path, {}).get(key, 0))
             failures.extend(placement.violations(path, findings, limit))
-        return failures, notes
-    except (placement.PlacementError, UnicodeDecodeError) as error:
-        raise CheckError(str(error)) from error
+        return failures, []
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, SyntaxError) as error:
+        raise CheckError(f"Core UI Governance: cannot verify inputs ({error}); correct them and retry") from error
 
 
 # Go test files named for the review round that added them, not for what they test (#22918): a file per round, next to
@@ -462,7 +501,7 @@ def round_files(change):
 # Baselines with their own never-raise check above (wire types, fixed sleeps, everyday copy), and files named like a
 # baseline that hold no counts (source files, Android's baseline profile, test fixtures).
 OWN_CHECK = {wire_types_ratchet.BASELINE_REL, sleep_ratchet.BASELINE_REL, everyday_copy_ratchet.BASELINE_REL,
-             UI_PLACEMENT_BASELINE}
+             placement.BASELINE_REL}
 NOT_COUNTS = re.compile(r"(^|/)baseline-prof\.txt$|^spec/fixtures/")
 PROMPT_SIZES = "server/internal/assistant/testdata/prompt_sizes.json"
 LINT_BASELINE = re.compile(r"(^|/)lint-baseline\.xml$")
@@ -904,17 +943,26 @@ def main(argv=None):
     parser.add_argument("--base", required=True, help="the commit the change merges onto")
     parser.add_argument("--head", required=True, help="the change's head commit")
     parser.add_argument("--root", default=".", help="repository with both commits (default: the working directory)")
+    parser.add_argument("--ui-only", action="store_true", help="run only incremental Core UI Governance")
     args = parser.parse_args(argv)
     try:
-        failures, notes, checked = check(args.root, args.base, args.head)
-    except CheckError as error:
+        if args.ui_only:
+            failures, notes = ui_placement_failures(Change(Repository(args.root), args.base, args.head))
+        else:
+            failures, notes, checked = check(args.root, args.base, args.head)
+    except (CheckError, OSError) as error:
         print(error, file=sys.stderr)
+        if args.ui_only:
+            print("Core UI Governance could not verify the merge; check the inputs and retry.", file=sys.stderr)
         return 2
     for note in notes:
         print("changed ratchets: " + note, file=sys.stderr)
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1
+    if args.ui_only:
+        print("Core UI Governance: no new violations")
+        return 0
     print("changed ratchets: {0} changed file(s) under the fixed-sleep, web font, everyday-copy and docs English "
           "ratchets; the "
           "merge adds no failure and raises no baseline".format(checked))

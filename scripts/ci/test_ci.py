@@ -270,6 +270,7 @@ class ManualWorkflowTests(unittest.TestCase):
         workflows = sorted((root / '.github/workflows').glob('*.yml'))
         self.assertTrue(workflows)
         release_triggers = {
+            'ui-governance.yml': {'pull_request': ''},
             'release.yml': {'push': {'tags': ['v*']}},
             'release-publish.yml': {'workflow_run': {'workflows': ['release-pr'], 'types': ['completed']}},
             'release-schedule.yml': {'schedule': [{'cron': '0 4 * * *'}, {'cron': '0 */2 * * *'}]},
@@ -378,6 +379,21 @@ class ManualWorkflowTests(unittest.TestCase):
                 checkout = next(step for step in job['steps'] if step.get('uses') == 'actions/checkout@v4')
                 self.assertEqual(checkout['with'],
                                  {'fetch-depth': '0', 'filter': 'blob:none', 'persist-credentials': 'false'})
+
+    def test_ui_governance_always_checks_the_merge_with_read_only_access(self):
+        path = Path(__file__).resolve().parents[2] / '.github/workflows/ui-governance.yml'
+        workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(set(workflow['on']), {'pull_request', 'workflow_dispatch'})
+        self.assertEqual(workflow['on']['pull_request'], '')
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        job = workflow['jobs']['governance']
+        self.assertEqual(job['name'], 'Core UI Governance')
+        self.assertNotIn('if', job)
+        checkout, check = job['steps']
+        self.assertEqual(checkout['with']['fetch-depth'], '2')
+        self.assertEqual(checkout['with']['persist-credentials'], 'false')
+        self.assertNotIn('if', check)
+        self.assertNotIn('continue-on-error', check)
 
     def test_standalone_scripts_checkout_can_merge_base_origin_main(self):
         root = Path(__file__).resolve().parents[2]

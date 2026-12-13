@@ -444,8 +444,10 @@ def failures(sources):
         problems.append(f"{WEB}: Web registry and runtime binding disagree for {region}: {entry}")
     try:
         check_behavior(json.loads(sources[BEHAVIOR]), scopes)
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
+    except PlacementError as error:
         problems.append(f"{BEHAVIOR}: {error}")
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:
+        raise PlacementError(f"{BEHAVIOR}: cannot read behavior fixture: {error}") from error
     return problems
 
 

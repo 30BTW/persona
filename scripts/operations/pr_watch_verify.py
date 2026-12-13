@@ -42,6 +42,8 @@ def result_summary(result):
 
 def run_check(name, argv, worktree, timeout, environ=None, cwd=None):
     result = run(argv, cwd=cwd or worktree, timeout=timeout, environ=environ)
+    if name == "Core UI Governance" and result.returncode not in (0, 1):
+        raise WatchError(f"{name} could not run; retry verification:\n{result_summary(result)}")
     return {"name": name, "command": argv, "ok": result.returncode == 0,
             "summary": "" if result.returncode == 0 else result_summary(result),
             "stdout": bounded(result.stdout, 24000), "stderr": bounded(result.stderr, 24000)}
@@ -334,8 +336,12 @@ def semantic_only_checks(worktree, pr, repository):
         raise WatchError("semantic_only needs an explicit supported repository")
     base, head = pr["baseRefOid"], pr["headRefOid"]
     if repository == "nwverse/persona":
-        scanner = Path(__file__).resolve().parents[2] / "scripts/privacy_check.py"
-        return [("Exact-head privacy scan", ["python3", "-I", str(scanner), "--range", base + ".." + head])]
+        scripts = Path(__file__).resolve().parents[1]
+        return [
+            ("Exact-head privacy scan", ["python3", "-I", str(scripts / "privacy_check.py"), "--range", base + ".." + head]),
+            ("Core UI Governance", ["python3", "-I", "-B", str(scripts / "ci/changed_ratchets.py"), "--ui-only",
+                                    "--root", str(Path(worktree).resolve()), "--base", base, "--head", head]),
+        ]
     guard = str(Path(__file__).resolve().parent / "pr_watch_test_guards.py")
     return [("Privacy and documentation guards", ["python3", "-I", guard,
                                                    "--base", base, "--head", head,

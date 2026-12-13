@@ -18,7 +18,18 @@ n=0 failed=""; for f in $(find scripts -name 'test_*.py' -not -path '*/node_modu
 
 ## Hosted CI
 
-**No workflow runs automatically for a pull request, branch push, merge queue or schedule.** Before merging a PR, run the relevant
+**Core UI Governance** runs on every PR, independently of full CI. Maintainers can also dispatch
+`.github/workflows/ui-governance.yml` with an open PR number. A depth-two checkout contains the synthetic merge and its
+parents. The job reads the merge tree as data and loads `scripts/ci/changed_ratchets.py` and its imports from the base
+parent only. It checks the event's base and head against those parents and does not build Go or web code.
+For the equivalent local check, run `python3 -I -B scripts/ci/changed_ratchets.py --ui-only --base <base> --head <head>`
+from a trusted checkout. Unrelated paths need no placement scan. Existing findings may stay, but migrated hosts cannot
+gain raw actions or `ui-placement-ok` exceptions, and registry mismatches and legacy defaults cannot grow. Guard edits
+are named in the log, must preserve the guard files, and trigger registry parity under the trusted rules. Python edits
+are syntax-checked, not executed. Exit 1 means a new violation; exit 2 means verification was impossible. Resolve the
+conflict or restore the missing inputs and retry. Neither result is approval.
+
+Before merging a PR, run the relevant
 commands in `docs/operations/development-workflow.md` ("Build and verify") locally, inspect required screenshots and run `scripts/privacy_check.py`. The `CI required` check is
 not a PR gate. A scheduler explicitly dispatches full CI on the latest `main`; a failure is fixed separately. Local PR verification
 and scheduled post-merge CI are both required operational checks, not substitutes for one another. The independent
