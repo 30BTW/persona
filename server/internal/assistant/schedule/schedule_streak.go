@@ -93,7 +93,7 @@ func StreakToldLocked(sc *Schedule, i int, wasOK bool) (t Task, n int, tell bool
 // failure notice is all the user gets (#4785).
 func (c *Component) PushStreak(t Task, count int, last ScheduleRun) bool {
 	if t.PageID != "" {
-		c.host.PageStatusChanged(t.PageID)
+		c.pages.StatusChanged(t.PageID)
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -133,6 +133,6 @@ func (c *Component) PushStreak(t Task, count int, last ScheduleRun) bool {
 	}
 	notifID := "ntf_" + randomHex(8)
 	n.ID = notifID
-	_ = c.host.PushRoutine(ctx, cardScheduleStreak, n, t.ID, name, last.ID, assistantwire.NotificationRunStatusFailed, t.Space, true) // the task's own space: "" is the main one
+	_ = c.pushRoutine(ctx, cardScheduleStreak, n, t.ID, name, last.ID, assistantwire.NotificationRunStatusFailed, t.Space, true) // the task's own space: "" is the main one
 	return true
 }

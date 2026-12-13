@@ -2,7 +2,7 @@
 // and follow-ups and their runs, the delayed waits that outlive a restart, a task's execution, delivery, grant and
 // consent, quiet runs, streaks and failure notices, the run_if checks, the wake-ons and the linked to-do's assessment.
 // It moved out of the root package as one component (#23799): it reaches the rest of the assistant only through its
-// Host and optional Briefing callbacks, and the root reaches it only through its exported methods.
+// Host and feature collaborators, and the root reaches it only through its exported methods.
 //
 //persona:layer application
 package schedule
@@ -15,9 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/approval"
-	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
@@ -42,14 +40,10 @@ type Host interface {
 	ActiveExternalWatchWake(machine string, session string, now time.Time) (assistantwire.ExternalWatchID, bool)
 	// ArmFanoutWake is Service.armFanoutWake (1 uses).
 	ArmFanoutWake(w DelayedWait, persisted bool)
-	// ArmPageRoutine is the page routines' Arm (pageroutine.Component) (1 uses).
-	ArmPageRoutine(ctx context.Context, id string, routineID string, now time.Time)
 	// ArmReceiptRecheck is Service.armReceiptRecheck (1 uses).
 	ArmReceiptRecheck(w DelayedWait, persisted bool)
 	// Ask is Service.ask (1 uses).
 	Ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, error)
-	// CleanOrphanPageRoutines is the page routines' CleanOrphans (pageroutine.Component) (1 uses).
-	CleanOrphanPageRoutines(ctx context.Context)
 	// ClearConversationOriginDevice is Service.clearConversationOriginDevice (2 uses).
 	ClearConversationOriginDevice(sid string)
 	// ConfirmOutboundOrErr is Service.confirmOutboundOrErr (2 uses).
@@ -84,21 +78,14 @@ type Host interface {
 	IsInboxModelCall(ctx context.Context, machine string, session string, originHint string) bool
 	// IsInternalScheduleCaller is the notify gate's IsInternalScheduleCaller (notifygate.Component) (2 uses).
 	IsInternalScheduleCaller(ctx context.Context, machine string, session string) bool
-	// IsPageRoutineSession is the page routines' IsSession (pageroutine.Component) (1 uses).
-	IsPageRoutineSession(ctx context.Context, session string) bool
 	// IsStopping is Service.isStopping (7 uses).
 	IsStopping() bool
-	// KbReady is Service.kbReady (2 uses).
-	KbReady(ctx context.Context) bool
 	// KeepNoticeLater is Service.keepNoticeLater (2 uses).
 	KeepNoticeLater(to string, src string, title string, text string) (int, bool)
 	// KeepTrainingChat is Tell Health's KeepTrainingChat (assistant/healthtell).
 	KeepTrainingChat(ctx context.Context, day string, ref assistantwire.SessionRef, replace bool)
 	// KeepWorkoutReceipt is the workout uploads' KeepReceipt (assistant/workouts) (2 uses).
 	KeepWorkoutReceipt(ctx context.Context, t Task) error
-	// Knowledge is the knowledge component itself, Service.knowledge (2 uses): a task's knowledge-base hint names its
-	// Dir, and the evening briefing's preflight checks that Get answers.
-	Knowledge() *knowledge.Component
 	// KnownMain is Service.knownMain (4 uses).
 	KnownMain(ctx context.Context) (string, bool)
 	// LastTurnItems is Service.lastTurnItems (4 uses).
@@ -134,22 +121,10 @@ type Host interface {
 	// OwnQuestionOut is Service.ownQuestionOut (1 uses).
 	OwnQuestionOut(machine string, id string) bool
 	OwnerHold(now time.Time) func(Task, time.Time) time.Duration
-	// PageContentChanged is Service.pageContentChanged (3 uses).
-	PageContentChanged(id string)
-	// PageRoutineTask is the page routines' Task (pageroutine.Component) (1 uses).
-	PageRoutineTask(ctx context.Context, id string) (Task, bool)
-	// PageRoutineUnbound is the page routines' Unbound (pageroutine.Component) (2 uses).
-	PageRoutineUnbound(ctx context.Context, routineID string)
-	// PageStatusChanged is Service.pageStatusChanged (9 uses).
-	PageStatusChanged(id string)
-	// PreparePageRoutineRun is the page routines' PrepareRun (pageroutine.Component) (1 uses).
-	PreparePageRoutineRun(ctx context.Context, t Task) (string, error)
 	// PrepareSpace is Service.prepareSpace (3 uses).
 	PrepareSpace(ctx context.Context, machine string, space string) (string, error)
 	// PublishSessions is Service.publishSessions (1 uses).
 	PublishSessions(machine string)
-	// PushRoutine is Service.pushRoutine (4 uses).
-	PushRoutine(ctx context.Context, src string, n assistantwire.Notification, taskID string, taskTitle string, runID string, runStatus assistantwire.NotificationRunStatus, space string, spaceKnown bool) error
 	// QuietRow is Service.quietRow (1 uses).
 	QuietRow(c proto.Session) func(proto.Session) bool
 	// QuietRowAt is Service.quietRowAt (1 uses).
@@ -158,14 +133,8 @@ type Host interface {
 	RaiseScheduledTodo(ctx context.Context, task Task, run ScheduleRun, result ScheduleTodoAssessment) (ScheduleTodoProgress, bool)
 	// RedactedNotice is Service.redactedNotice (4 uses).
 	RedactedNotice(ctx context.Context, l i18n.Lang, space string) (string, string)
-	// RedrawPageOffer is Service.redrawPageOffer (3 uses).
-	RedrawPageOffer(ctx context.Context, p *db.AssistantPageRow, v *wire.View)
 	// RetargetFormerMainTask is Service.retargetFormerMainTask (1 uses).
 	RetargetFormerMainTask(ctx context.Context, t *Task, run *ScheduleRun)
-	// RoutinePage is Service.routinePage (2 uses).
-	RoutinePage(ctx context.Context, machine string, self string, id string) (RoutinePages, *db.AssistantPageRow, string, error)
-	// RoutinePages is Service.routinePages (1 uses).
-	RoutinePages() (RoutinePages, bool)
 	// RunRetry is Service.runRetry (4 uses).
 	RunRetry() time.Duration
 	// ScheduleFailureTarget is Service.scheduleFailureTarget (2 uses).
@@ -180,8 +149,6 @@ type Host interface {
 	SendModel(ctx context.Context, machine string, sid string, p map[string]any, lang i18n.Lang) error
 	// SettingsMachineID is Service.settingsMachineID (6 uses).
 	SettingsMachineID(ctx context.Context) string
-	// SettingsMain is Service.settings(ctx).Main with settingsLastGood fallback (1 use).
-	SettingsMain(ctx context.Context) string
 	// SignalScheduledTodoSaveFailed is Service.signalScheduledTodoSaveFailed (1 uses).
 	SignalScheduledTodoSaveFailed(task Task, run ScheduleRun, detail string)
 	// SkillCatalogFor is Service.skillCatalogFor (1 uses).
@@ -198,6 +165,7 @@ type Host interface {
 	StartTaskConversation(ctx context.Context, t Task, text string, ex TaskExecution, newSessionID string) (proto.Session, error)
 	// StoreInstalled is Service.storeInstalled (1 uses).
 	StoreInstalled() bool
+	TaskKnowledge(ctx context.Context) (dir string, enabled bool)
 	// TaskOwnOrigin is Service.taskOwnOrigin (1 uses).
 	TaskOwnOrigin(ctx context.Context, t Task) bool
 	// TitleFixed is Service.titleFixed (1 uses).
@@ -235,8 +203,6 @@ type Host interface {
 	NewGuestSessionID() string
 	// NextFanoutSlot is the next time sender may wake a conversation (conversation_fanout.go).
 	NextFanoutSlot(actual map[string]time.Time, waits []DelayedWait, sender, excludeID string, beforeAt, now time.Time) time.Time
-	// PageWriteError is a page store's error as the page tool words it (views/pages_tool.go).
-	PageWriteError(err error) error
 	// ProviderRecoveryAt is when a provider's outage named in a turn error is over (limitwait).
 	ProviderRecoveryAt(raw, decorated proto.Session, text string, anchor, now time.Time) (time.Time, bool)
 	// SameTurn: c is still at the turn that began at turnAt (agents_work.go).
@@ -263,10 +229,24 @@ type Host interface {
 	ErrNotReady() error
 }
 
+type PageRoutines interface {
+	WritablePage(ctx context.Context, machine, session, id string, create bool) (RoutinePage, error)
+	Refresh(ctx context.Context, id string)
+	StatusChanged(id string)
+	CleanOrphans(ctx context.Context)
+	Unbound(ctx context.Context, routineID string)
+	IsSession(ctx context.Context, session string) bool
+	PrepareRun(ctx context.Context, task Task) (string, error)
+}
+
+type RoutinePush func(ctx context.Context, source string, notice assistantwire.Notification, taskID, title, runID string, status assistantwire.NotificationRunStatus, space string, spaceKnown bool) error
+
 // Component is the assistant's scheduler, with the state that was the Service's.
 type Component struct {
-	host     Host
-	briefing Briefing
+	host        Host
+	briefing    Briefing
+	pages       PageRoutines
+	pushRoutine RoutinePush
 
 	sched                    Schedule   // schedule.go
 	delayedMu                sync.Mutex // delayed_waits.go: one local writer to the durable wait backlog
@@ -320,7 +300,11 @@ func (c *Component) SetFleetAutonomy(
 }
 
 // New is the schedule component on h, its books empty as the Service's were.
-func New(h Host) *Component { return NewWithBriefing(h, nil) }
+func New(h Host) *Component { return &Component{host: h} }
+
+func NewWithFeatures(host Host, briefing Briefing, pages PageRoutines, push RoutinePush) *Component {
+	return &Component{host: host, briefing: briefing, pages: pages, pushRoutine: push}
+}
 
 // logf, lang, location and store are the Host's base under the names they had as the Service's methods, which
 // schedule_todo.go still reads them by, so that git sees the file moved from the root's (#23799).

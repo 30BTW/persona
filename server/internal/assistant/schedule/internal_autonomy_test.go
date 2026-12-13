@@ -34,8 +34,7 @@ func (h *autonomyTestHost) IsInboxAgent(string) bool { return false }
 func (h *autonomyTestHost) IsInboxModelCall(context.Context, string, string, string) bool {
 	return false
 }
-func (h *autonomyTestHost) IsPageRoutineSession(context.Context, string) bool { return false }
-func (h *autonomyTestHost) IsGuest(context.Context, string, string) bool      { return false }
+func (h *autonomyTestHost) IsGuest(context.Context, string, string) bool { return false }
 
 // modelsTestHost is the models component's Host here: the platform's base (its store is what the launcher list is
 // read from). Nothing else of it is reached by the code under test.

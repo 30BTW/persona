@@ -188,7 +188,7 @@ func newTransientHarness(t *testing.T, taskID string, runCtx context.Context, se
 		models: models.New(mh),
 		runCtx: runCtx,
 	}
-	c := New(h)
+	c := NewWithFeatures(h, nil, nil, h.PushRoutine)
 	c.sched.Loaded = true
 	c.setTransientRandForTest(func(int64) int64 { return 0 })
 	return c, h, base
@@ -230,14 +230,13 @@ func (h *transientTestHost) OwnerHold(time.Time) func(Task, time.Time) time.Dura
 }
 func (h *transientTestHost) Models() *models.Component                    { return h.models }
 func (h *transientTestHost) DefaultPermissionMode(context.Context) string { return "default" }
-func (h *transientTestHost) KbReady(context.Context) bool                 { return false }
+func (h *transientTestHost) TaskKnowledge(context.Context) (string, bool) { return "", false }
 func (h *transientTestHost) IsStopping() bool                             { return h.stopping.Load() }
 func (h *transientTestHost) StoreInstalled() bool                         { return true }
 func (h *transientTestHost) SnapshotOld()                                 {}
 func (h *transientTestHost) PublishSessions(string)                       {}
 func (h *transientTestHost) NoteReportTurn(string)                        {}
 func (h *transientTestHost) NoteAsked(string)                             {}
-func (h *transientTestHost) PageStatusChanged(string)                     {}
 func (h *transientTestHost) ClearConversationOriginDevice(string)         {}
 func (h *transientTestHost) DirectionClearInProgress(context.Context, string, string) bool {
 	return false

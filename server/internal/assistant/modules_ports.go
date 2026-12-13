@@ -499,6 +499,16 @@ func (p briefFeedPort) AppendOnce(ctx context.Context, id, session, kind, ref st
 
 type briefDeliveryPort struct{ s *Service }
 
+func (p briefDeliveryPort) ResolveFallbackTarget(ctx context.Context, task modapi.BriefTaskInfo, run modapi.BriefScheduleRun) (string, modapi.BriefDevice, bool) {
+	session := cmp.Or(run.SessionID, task.SessionID, task.RunSessionID, p.s.settings(ctx).Main)
+	machine := cmp.Or(run.MachineID, task.MachineID, p.s.settingsMachineID(ctx))
+	device, ok := p.s.device(ctx, machine)
+	if !ok {
+		return "", modapi.BriefDevice{}, false
+	}
+	return session, modapi.BriefDevice{ID: device.ID, Name: device.Name}, true
+}
+
 func (p briefDeliveryPort) PostMirror(ctx context.Context, to assistantwire.LarkMirror, lang string, cards []*assistantwire.BotCard, fallbacks []string, key string, sent func()) {
 	drawings := make([]*botcard.Card, len(cards))
 	for i, card := range cards {

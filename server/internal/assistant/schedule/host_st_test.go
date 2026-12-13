@@ -148,7 +148,6 @@ func (f *hubST) appCall(_ context.Context, app, method string, _ any) (any, erro
 type hostST struct {
 	*briefingOwnerHost
 	f        *hubST
-	schedule *Component
 	settings settingsST
 }
 
@@ -164,7 +163,7 @@ func newServiceOnST(t testing.TB, f *hubST, st platform.Store) *Component {
 	l4.models = models.New(mh)
 	// As the root's withSettings (fake_test.go): the fake hub's launchers are each taken as opted in.
 	l4.models.AllowAllDiscovered(true)
-	c.host = &hostST{briefingOwnerHost: &briefingOwnerHost{&tagsTestHost{l4}}, f: f, schedule: c}
+	c.host = &hostST{briefingOwnerHost: &briefingOwnerHost{&tagsTestHost{l4}}, f: f}
 	c.ScheduleRoutes()
 	return c
 }
@@ -276,24 +275,6 @@ func (h *hostST) SkillCatalogFor(ctx context.Context, machine, sid string, param
 	}
 	inv := tooltelemetry.NewInventory(h.Device, h.Session, assistantCwd, nil, h.Call, nil, nil, nil, nil, h.SkillOwner, nil)
 	return inv.SkillCatalog(ctx, machine, sid, params)
-}
-
-// PageRoutineTask is the page routines' Task (pageroutine.Component), as the root answers it: the saved task with
-// that id.
-func (h *hostST) PageRoutineTask(ctx context.Context, id string) (Task, bool) {
-	if id == "" {
-		return Task{}, false
-	}
-	tasks, _, _, err := h.schedule.PeekSchedule(ctx)
-	if err != nil {
-		return Task{}, false
-	}
-	for _, t := range tasks {
-		if t.ID == id {
-			return t, true
-		}
-	}
-	return Task{}, false
 }
 
 // modelsHostST is the models component's Host as the root's Service answered it (models_wire.go's modelsHost) for

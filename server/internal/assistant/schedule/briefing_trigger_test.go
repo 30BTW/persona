@@ -70,9 +70,7 @@ func (rec *briefingRecorder) NotStarted(_ context.Context, _ Task, _ ScheduleRun
 	rec.retries = append(rec.retries, retry)
 }
 
-func (*briefingRecorder) BooksQuiet(time.Time) bool                           { return false }
-func (*briefingRecorder) SourcesQuiet(context.Context, time.Time) bool        { return false }
-func (*briefingRecorder) AgentsQuiet(context.Context, string, time.Time) bool { return false }
+func (*briefingRecorder) InputsQuiet(context.Context, Task, time.Time) bool { return false }
 
 func TestBriefingScheduledTrigger(t *testing.T) {
 	for _, test := range []struct {
@@ -99,7 +97,7 @@ func TestBriefingScheduledTrigger(t *testing.T) {
 				if test.absent {
 					hooks = nil
 				}
-				component := NewWithBriefing(host, hooks)
+				component := NewWithFeatures(host, hooks, nil, host.PushRoutine)
 				due := time.Now().UTC()
 				task := Task{ID: "morning", Title: "Morning", Prompt: "Check", Repeat: RepeatDaily, Time: "09:00", Facts: true,
 					Enabled: true, MachineID: session.MachineID, SessionID: session.SessionID}
@@ -122,7 +120,7 @@ func TestBriefingScheduledTrigger(t *testing.T) {
 					t.Fatalf("unexpected facts in prompt: %q", ask.Text)
 				}
 				host.finishTurn(session, ask, test.fails)
-				NewWithBriefing(host, hooks).RunDue(ctx, due.Add(time.Minute))
+				NewWithFeatures(host, hooks, nil, host.PushRoutine).RunDue(ctx, due.Add(time.Minute))
 				synctest.Wait()
 				if sends, _ := host.sendRecords(); len(sends) != 1 {
 					t.Fatalf("sends after restart = %d, want 1", len(sends))
@@ -161,7 +159,7 @@ func TestBriefingNotStartedRetry(t *testing.T) {
 			session := proto.Session{MachineID: "mac", SessionID: "chat-1", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle}
 			_, host, _ := newTransientHarness(t, "evening", t.Context(), session)
 			recorder := &briefingRecorder{}
-			component := NewWithBriefing(host, recorder)
+			component := NewWithFeatures(host, recorder, nil, host.PushRoutine)
 			component.SetTransientRetryPolicy(0, 0, 0, 0, 0, 0)
 			due := time.Now().UTC()
 			task := Task{ID: "evening", Title: "Review", Prompt: "Check", Repeat: RepeatDaily, Time: "21:30", LastRun: due,

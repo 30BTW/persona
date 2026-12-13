@@ -254,7 +254,7 @@ func TestEmptyAnswerStreakSurvivesReload(t *testing.T) {
 		c.sched.Mu.Unlock()
 
 		// A restarted manager reads the schedule back from the store.
-		again := New(e.transientTestHost)
+		again := NewWithFeatures(e.transientTestHost, nil, nil, e.PushRoutine)
 		loaded := again.LoadSchedule(context.Background())
 		loaded.Mu.Lock()
 		if len(loaded.Tasks) != 1 {

@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -15,17 +14,11 @@ import (
 
 type Briefing interface {
 	Prepare(ctx context.Context, task *Task, at time.Time, skipIfQuiet func() bool) (skipped bool)
-	BooksQuiet(since time.Time) bool
-	SourcesQuiet(ctx context.Context, at time.Time) bool
-	AgentsQuiet(ctx context.Context, machine string, at time.Time) bool
+	InputsQuiet(ctx context.Context, task Task, at time.Time) bool
 	Sent(run ScheduleRun, task Task)
 	Reached(session string)
 	NotStarted(ctx context.Context, task Task, run ScheduleRun, retry bool)
 	Fallback(ctx context.Context, run ScheduleRun, task Task, device assistantwire.Device)
-}
-
-func NewWithBriefing(host Host, briefing Briefing) *Component {
-	return &Component{host: host, briefing: briefing}
 }
 
 func (c *Component) prepareRoutineFacts(ctx context.Context, task *Task, at time.Time, skip func() bool) bool {
@@ -200,15 +193,4 @@ func (c *Component) TaskSpace(ctx context.Context, id string) (string, bool) {
 		return sc.Tasks[i].Space, true
 	}
 	return "", false
-}
-
-// ResolveFallbackTarget picks the session and machine for a briefing fallback send.
-func (c *Component) ResolveFallbackTarget(ctx context.Context, task modapi.BriefTaskInfo, run modapi.BriefScheduleRun) (sessionID, machineID, machineName string, ok bool) {
-	sessionID = cmp.Or(run.SessionID, task.SessionID, task.RunSessionID, c.host.SettingsMain(ctx))
-	machine := cmp.Or(run.MachineID, task.MachineID, c.host.SettingsMachineID(ctx))
-	m, found := c.host.Device(ctx, machine)
-	if !found {
-		return "", "", "", false
-	}
-	return sessionID, m.ID, m.Name, true
 }

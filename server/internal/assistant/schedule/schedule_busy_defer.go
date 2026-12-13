@@ -360,7 +360,7 @@ func (c *Component) settleBusyBudgetExhausted(ctx context.Context, cur Task, w D
 		id, _ := c.recordRunResult(run)
 		run.ID = id
 		if cur.PageID != "" {
-			c.host.PageStatusChanged(cur.PageID)
+			c.pages.StatusChanged(cur.PageID)
 		} else {
 			c.OneOffFailed(ctx, cur, run)
 		}

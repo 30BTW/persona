@@ -147,7 +147,7 @@ func (c *Component) failTaskRun(ctx context.Context, t Task, run ScheduleRun, er
 	id, streak := c.recordRunResult(run)
 	run.ID = id
 	if t.PageID != "" {
-		c.host.PageStatusChanged(t.PageID)
+		c.pages.StatusChanged(t.PageID)
 		return proto.Session{}, err
 	}
 	if !unknown && run.Execution != nil {

@@ -146,7 +146,7 @@ func newFakeHost(t *testing.T) *fakeHost {
 		todos:    &fakeTodos{titles: map[string]string{}},
 		inbox:    &fakeInbox{},
 		later:    &fakeLater{},
-		schedule: &fakeSchedule{claimed: map[string]bool{}, morningDue: true, targetOK: true, targetSession: "main", targetMachine: "m1", targetName: "Host"},
+		schedule: &fakeSchedule{claimed: map[string]bool{}, morningDue: true},
 		feed:     &fakeFeed{},
 		delivery: &fakeDelivery{},
 		dayRecap: &fakeDayRecap{},
@@ -322,14 +322,10 @@ func (f *fakeLater) Rows(context.Context, string, string, time.Time, int) ([]mod
 }
 
 type fakeSchedule struct {
-	mu            sync.Mutex
-	morningDue    bool
-	claimed       map[string]bool
-	targetOK      bool
-	targetSession string
-	targetMachine string
-	targetName    string
-	retried       []string
+	mu         sync.Mutex
+	morningDue bool
+	claimed    map[string]bool
+	retried    []string
 }
 
 func (f *fakeSchedule) MorningFactsDue(context.Context, int) bool { return f.morningDue }
@@ -341,9 +337,6 @@ func (f *fakeSchedule) ClaimFallbackReceipt(_ context.Context, key string) bool 
 	}
 	f.claimed[key] = true
 	return true
-}
-func (f *fakeSchedule) ResolveFallbackTarget(context.Context, modapi.BriefTaskInfo, modapi.BriefScheduleRun) (string, string, string, bool) {
-	return f.targetSession, f.targetMachine, f.targetName, f.targetOK
 }
 func (f *fakeSchedule) RetryNotStarted(taskID string, _ modapi.BriefScheduleRun) {
 	f.retried = append(f.retried, taskID)
@@ -377,6 +370,10 @@ type fakeDelivery struct {
 
 func (f *fakeDelivery) PostMirror(_ context.Context, to assistantwire.LarkMirror, lang string, cards []*assistantwire.BotCard, fallbacks []string, key string, sent func()) {
 	f.mirrors = append(f.mirrors, fakeMirrorPost{to: to, lang: lang, cards: cards, fallbacks: fallbacks, key: key, sent: sent})
+}
+
+func (f *fakeDelivery) ResolveFallbackTarget(context.Context, modapi.BriefTaskInfo, modapi.BriefScheduleRun) (string, modapi.BriefDevice, bool) {
+	return "main", modapi.BriefDevice{ID: "m1", Name: "Host"}, true
 }
 
 func (f *fakeDelivery) SendFallback(_ context.Context, req modapi.BriefFallbackSend) {
@@ -562,6 +559,10 @@ func TestRunnerFallbackAndNotStarted(t *testing.T) {
 	if len(h.feed.items) != 1 || !strings.HasPrefix(h.feed.items[0].id, "feed_brief_fallback_") ||
 		len(h.delivery.fallbacks) != 1 || !slices.Equal(h.schedule.retried, []string{"daily"}) {
 		t.Fatalf("NotStarted: feed=%+v fallbacks=%+v retried=%v", h.feed.items, h.delivery.fallbacks, h.schedule.retried)
+	}
+	delivered := h.delivery.fallbacks[0]
+	if delivered.Run.SessionID != "main" || delivered.Run.MachineID != "m1" || delivered.Device.ID != delivered.Run.MachineID || delivered.Device.Name != "Host" {
+		t.Fatalf("wrong pre-dispatch delivery target: %+v / %+v", delivered.Run, delivered.Device)
 	}
 	// Second failure for the same routine+due is deduplicated by ClaimFallbackReceipt.
 	r.NotStarted(context.Background(), task, sched, false)

@@ -37,7 +37,8 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	ctx := devicewire.WithTaskExecutionWait(devicewire.WithTaskExecutionEvidence(dispatch.ctx))
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute+policy.wait)
 	defer cancel()
-	loc, kb := c.host.Location(ctx), c.host.KbReady(ctx)
+	loc := c.host.Location(ctx)
+	knowledgeDir, kb := c.host.TaskKnowledge(ctx)
 	run := ScheduleRun{Kind: t.Kind(), RefID: t.ID, Title: t.Label(), Due: due.UTC(), At: time.Now().UTC(), Manual: manual, Status: RunOK,
 		Retried: retried, Of: now.UTC(), transientAttempt: transientAttempt}
 	if t.Repeat == RepeatOnce {
@@ -76,7 +77,7 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 		t.Report = false
 		t.Facts = false
 		t.TodoID = ""
-		header, skipErr := c.host.PreparePageRoutineRun(ctx, t)
+		header, skipErr := c.pages.PrepareRun(ctx, t)
 		if skipErr != nil {
 			run.ConditionSkipped = true
 			return taskAttemptResult{err: c.SkipRun(run, skipErr), handled: true}
@@ -171,7 +172,7 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 		}()
 	}
 	if kb {
-		t.kbDir = c.host.Knowledge().Dir() // the hint names where the knowledge base is, not the default
+		t.kbDir = knowledgeDir // the hint names where the knowledge base is, not the default
 	}
 	t.WakeText = c.TaskWakeText(ctx, t) // what answered in the chat it waited on (schedule_wake_on.go)
 	t, trainingDay := c.host.WorkoutPromptNow(ctx, t)

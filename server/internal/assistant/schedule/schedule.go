@@ -1692,7 +1692,7 @@ func (c *Component) DeleteTaskFrom(ctx context.Context, id, sessionID string) (b
 	sc.Mu.Unlock()
 	if i >= 0 {
 		if deletedPageID != "" {
-			c.host.PageRoutineUnbound(ctx, id)
+			c.pages.Unbound(ctx, id)
 		}
 		c.forgetTaskModel(ctx, id)
 		c.BroadcastSchedule()
@@ -1783,12 +1783,28 @@ func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace strin
 	return b.String()
 }
 
-// RoutinePages is what schedule_routine does with a dashboard routine's page (the views' page store,
-// views/pages_ui.go).
-type RoutinePages interface {
-	AssistantPage(context.Context, string) (*db.AssistantPageRow, error)
-	BindAssistantPageRoutineWithGrant(context.Context, string, string, time.Time, string) (*db.AssistantPageRow, bool, error)
-	HasAssistantPageDataGrant(context.Context, string, string, string) (bool, error)
+func (c *Component) PeekTask(ctx context.Context, id string) (Task, bool) {
+	if id == "" {
+		return Task{}, false
+	}
+	tasks, _, _, err := c.PeekSchedule(ctx)
+	if err != nil {
+		return Task{}, false
+	}
+	for _, task := range tasks {
+		if task.ID == id {
+			return task, true
+		}
+	}
+	return Task{}, false
+}
+
+type RoutinePage interface {
+	ID() string
+	Draft() bool
+	Current(ctx context.Context, routineID string) bool
+	Bind(ctx context.Context, routineID string, at time.Time, arm bool) (draft, armed bool, err error)
+	Edited(ctx context.Context)
 }
 
 // ToolScheduleRoutine adds a daily task from a conversation ("give me a morning briefing at 9 every day"), or changes one by id.
@@ -1867,9 +1883,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	if _, _, _, err := untilIn(a.Until, now, loc); err != nil {
 		return "", err
 	}
-	var pageGranter string
-	var pageTarget *db.AssistantPageRow
-	var pageSt RoutinePages
+	var pageTarget RoutinePage
 	checkPageOptions := func() error {
 		if a.Report != nil && *a.Report {
 			return errors.New("report: a dashboard routine cannot be a daily report")
@@ -1887,13 +1901,9 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	}
 	if a.ID == "" && a.PageID != nil && strings.TrimSpace(*a.PageID) != "" {
 		pageID := strings.TrimSpace(*a.PageID)
-		pageSt, pageTarget, pageGranter, err = s.host.RoutinePage(ctx, machine, self, pageID)
+		pageTarget, err = s.pages.WritablePage(ctx, machine, self, pageID, true)
 		if err != nil {
 			return "", err
-		}
-		if pageTarget.RoutineID != "" {
-			return "", fmt.Errorf("page_has_routine: page %s already has routine %s; pass id=%q to edit it instead",
-				pageTarget.ID, pageTarget.RoutineID, pageTarget.RoutineID)
 		}
 		if err := checkPageOptions(); err != nil {
 			return "", err
@@ -1911,12 +1921,12 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	}
 	unchangedRunIf := false
 	if a.ID != "" {
-		if prev, ok := s.host.PageRoutineTask(ctx, a.ID); ok && !s.host.CrossSpaceDenied(ctx, space, prev.Space) {
+		if prev, ok := s.PeekTask(ctx, a.ID); ok && !s.host.CrossSpaceDenied(ctx, space, prev.Space) {
 			if a.PageID != nil && strings.TrimSpace(*a.PageID) != prev.PageID {
 				return "", errors.New("page_id: a routine's page_id cannot be changed")
 			}
 			if prev.PageID != "" {
-				pageSt, pageTarget, pageGranter, err = s.host.RoutinePage(ctx, machine, self, prev.PageID)
+				pageTarget, err = s.pages.WritablePage(ctx, machine, self, prev.PageID, false)
 				if err != nil {
 					return "", err
 				}
@@ -2022,7 +2032,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			t.TodoID = ""
 			t.SessionID = ""
 			t.EveryRunNotice = false
-			if pageTarget != nil && pageTarget.Status == db.AssistantPageDraft {
+			if pageTarget != nil && pageTarget.Draft() {
 				t.Enabled = false // held until the owner taps Keep on the draft's preview card
 			}
 		}
@@ -2098,7 +2108,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		newID = "rt_" + randomHex(4)
 		base := Task{ID: newID, Repeat: RepeatDaily, Enabled: true, Space: space, CreatedBy: "assistant", Internal: s.host.IsInternalScheduleCaller(ctx, machine, self), CreatedAt: now.UTC()}
 		if pageTarget != nil {
-			base.PageID = pageTarget.ID
+			base.PageID = pageTarget.ID()
 		}
 		candidate, err = applyRoutineArgs(ctx, base, true, now, mayBeMain)
 		sc.Mu.Unlock()
@@ -2120,16 +2130,12 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		}
 	}
 
+	isDraftPage := pageTarget != nil && pageTarget.Draft()
 	commitRoutine := func(applyCtx context.Context, checkStale bool) (string, error) {
 		applyNow := time.Now()
 		applyMayBeMain := s.mayBeMainNow(applyCtx)
-		curPageTarget := pageTarget
-		if checkStale && curPageTarget != nil && curPageTarget.Status != db.AssistantPageDraft {
-			freshPage, perr := pageSt.AssistantPage(applyCtx, curPageTarget.ID)
-			if perr != nil || freshPage.Status != curPageTarget.Status || (!hasOld && freshPage.RoutineID != "") || (hasOld && freshPage.RoutineID != a.ID) {
-				return "", approvalops.ErrStale
-			}
-			curPageTarget = freshPage
+		if checkStale && pageTarget != nil && !isDraftPage && !pageTarget.Current(applyCtx, a.ID) {
+			return "", approvalops.ErrStale
 		}
 		sc, lockErr := s.LockedSchedule(applyCtx)
 		if lockErr != nil {
@@ -2157,7 +2163,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				sc.Mu.Unlock()
 				return "", errors.New("page_id: a routine's page_id cannot be changed")
 			}
-			if prev.PageID != "" && curPageTarget == nil {
+			if prev.PageID != "" && pageTarget == nil {
 				sc.Mu.Unlock()
 				return "", errors.New("page_id: retry updating this dashboard routine")
 			}
@@ -2193,8 +2199,8 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			}
 		} else {
 			base := Task{ID: newID, Repeat: RepeatDaily, Enabled: true, Space: space, CreatedBy: "assistant", CreatedAt: applyNow.UTC()}
-			if curPageTarget != nil {
-				base.PageID = curPageTarget.ID
+			if pageTarget != nil {
+				base.PageID = pageTarget.ID()
 			}
 			var applyErr error
 			t, applyErr = applyRoutineArgs(applyCtx, base, true, applyNow, applyMayBeMain)
@@ -2242,41 +2248,24 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			}
 			return "", saveErr
 		}
-		if curPageTarget != nil {
+		draft := isDraftPage
+		if pageTarget != nil {
 			if i < 0 {
-				bound, _, berr := pageSt.BindAssistantPageRoutineWithGrant(applyCtx, curPageTarget.ID, t.ID, applyNow, pageGranter)
-				if berr != nil {
+				arm := !t.Enabled && (a.Enabled == nil || *a.Enabled)
+				boundDraft, armed, bindErr := pageTarget.Bind(applyCtx, t.ID, applyNow, arm)
+				if bindErr != nil {
 					_, _ = s.DeleteTask(context.WithoutCancel(applyCtx), t.ID)
-					var already *db.AssistantPageRoutineBoundError
-					if errors.As(berr, &already) {
-						return "", fmt.Errorf("page_has_routine: page %s already has routine %s; pass id=%q to edit it instead",
-							curPageTarget.ID, already.RoutineID, already.RoutineID)
-					}
-					return "", s.host.PageWriteError(berr)
+					return "", bindErr
 				}
-				curPageTarget = bound
-				if bound.Status == db.AssistantPageDraft {
-					if full, err := pageSt.AssistantPage(applyCtx, bound.ID); err == nil {
-						s.host.RedrawPageOffer(applyCtx, full, nil)
-					}
-				} else {
-					if !t.Enabled && (a.Enabled == nil || *a.Enabled) {
-						if granted, err := pageSt.HasAssistantPageDataGrant(applyCtx, bound.ID, db.AssistantPageGrantRoutine, t.ID); err == nil && granted {
-							s.host.ArmPageRoutine(applyCtx, bound.ID, t.ID, applyNow)
-							t.Enabled = true
-						}
-					}
-					s.host.PageContentChanged(bound.ID)
-				}
-			} else if curPageTarget.Status == db.AssistantPageDraft {
-				s.host.RedrawPageOffer(applyCtx, curPageTarget, nil)
+				draft = boundDraft
+				t.Enabled = t.Enabled || armed
 			} else {
-				s.host.PageContentChanged(curPageTarget.ID)
+				pageTarget.Edited(applyCtx)
 			}
 		}
 		s.BroadcastSchedule()
 		state := "off"
-		if curPageTarget != nil && curPageTarget.Status == db.AssistantPageDraft {
+		if draft {
 			state = "held until the owner taps Keep"
 		} else if next := t.Next(time.Now(), loc); !next.IsZero() {
 			state = "next run " + next.In(loc).Format("01-02 15:04 Mon") + " (" + Until(next) + ")"
@@ -2291,7 +2280,6 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			t.ID, t.Label(), rule, state, pushText(t)) + stopsAt(t, loc), nil
 	}
 
-	isDraftPage := pageTarget != nil && pageTarget.Status == db.AssistantPageDraft
 	isNoOpEdit := hasOld && sameTaskDefinition(old, candidate) && !hasTaskModel(a.Launcher, a.Model, a.Effort)
 	touchesRecurring := !hasOld || old.Repeat != RepeatOnce || candidate.Repeat != RepeatOnce
 	needsConsent := touchesRecurring && !isPurePause && !isDraftPage && !isNoOpEdit
@@ -2568,10 +2556,10 @@ func (c *Component) ScheduleLoop(ctx context.Context) {
 		// one-off or interval task on, so its time stays past: a member only checks again at the idle wake-up (or
 		// when the list changes), not every 50 ms.
 		if !c.host.Hello(ctx).Assistant.Standby {
-			if !cleanedOrphans {
+			if !cleanedOrphans && c.pages != nil {
 				cleanedOrphans = true
 				cctx, ccancel := context.WithTimeout(ctx, 15*time.Second)
-				c.host.CleanOrphanPageRoutines(cctx)
+				c.pages.CleanOrphans(cctx)
 				ccancel()
 			}
 			if !c.delayedRestoredDone.Load() && !c.RestoreDelayedWaits(ctx) {
@@ -2905,7 +2893,7 @@ func (s *Component) resumeOwn(ctx context.Context, machine, sid string, params m
 // supervisor or main conversation keep pushing to the owner.
 func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run ScheduleRun, m *assistantwire.Device, body string) {
 	if t.PageID != "" {
-		c.host.PageStatusChanged(t.PageID)
+		c.pages.StatusChanged(t.PageID)
 		return
 	}
 	l := c.host.Lang(ctx)
@@ -2926,7 +2914,7 @@ func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run Schedu
 // failure-notice book (schedule_failure_notices.go). A page routine has no push; that is handled before this call.
 func (c *Component) DeliverScheduleFailure(ctx context.Context, t Task, run ScheduleRun, m *assistantwire.Device, title, body, src string) (bool, error) {
 	if t.PageID != "" {
-		c.host.PageStatusChanged(t.PageID)
+		c.pages.StatusChanged(t.PageID)
 		return true, nil
 	}
 	if title == "" {
@@ -2976,7 +2964,7 @@ func (c *Component) DeliverScheduleFailure(ctx context.Context, t Task, run Sche
 	if run.Phase.Unresolved() {
 		status = ""
 	}
-	err := c.host.PushRoutine(ctx, src, n, t.ID, name, run.ID, status, t.Space, true) // the task's own space: "" is the main one
+	err := c.pushRoutine(ctx, src, n, t.ID, name, run.ID, status, t.Space, true) // the task's own space: "" is the main one
 	return err == nil, err
 }
 
@@ -3072,7 +3060,7 @@ func (s *Component) TellWaitingSkip(ctx context.Context, t Task, m assistantwire
 // the same occurrence updates one record instead of duplicating it. An empty runID keeps the legacy random id.
 func (s *Component) TellWaitingSkipRun(ctx context.Context, t Task, m assistantwire.Device, runID string) {
 	if t.PageID != "" {
-		s.host.PageStatusChanged(t.PageID)
+		s.pages.StatusChanged(t.PageID)
 		return
 	}
 	key := ""
@@ -3105,7 +3093,7 @@ func (s *Component) TellWaitingSkipRun(ctx context.Context, t Task, m assistantw
 	skipTitle := i18n.T(l, "assistant-schedule.waiting_skipped", i18n.Args{"name": name})
 	skipBody := i18n.T(l, "assistant-schedule.waiting_skipped_body")
 	notifID := waitingSkipNotifID(runID)
-	_ = s.host.PushRoutine(ctx, cardScheduleSkipped, assistantwire.Notification{ID: notifID, Subtitle: m.Name, DeviceID: m.ID, SessionID: t.RunSessionID,
+	_ = s.pushRoutine(ctx, cardScheduleSkipped, assistantwire.Notification{ID: notifID, Subtitle: m.Name, DeviceID: m.ID, SessionID: t.RunSessionID,
 		Title: skipTitle, Body: skipBody}, t.ID, name, runID, assistantwire.NotificationRunStatusSkipped, t.Space, true) // the task's own space: "" is the main one
 }
 
@@ -3328,7 +3316,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		c.UpdateRun(run, RunOK, "")
 		run.Phase = assistantwire.ScheduleSucceeded
 		if t.PageID != "" {
-			c.host.PageStatusChanged(t.PageID)
+			c.pages.StatusChanged(t.PageID)
 		}
 		if t.Facts && c.briefing != nil {
 			c.briefing.Reached(run.SessionID)
@@ -3434,7 +3422,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	c.FinishScheduledTodo(ctx, t, run)
 	switch {
 	case t.PageID != "":
-		c.host.PageStatusChanged(t.PageID)
+		c.pages.StatusChanged(t.PageID)
 	case briefing && c.briefing != nil:
 		c.briefing.Fallback(ctx, run, t, m)
 	case failureNoticeTracked(t, run):
@@ -4378,15 +4366,7 @@ func (c *Component) ScheduleRoutes() {
 			return
 		}
 		if t.PageID != "" {
-			if st, ok := c.host.RoutinePages(); ok {
-				if p, err := st.AssistantPage(r.Context(), t.PageID); err == nil {
-					if p.Status == db.AssistantPageDraft {
-						c.host.RedrawPageOffer(r.Context(), p, nil)
-					} else {
-						c.host.PageContentChanged(p.ID)
-					}
-				}
-			}
+			c.pages.Refresh(r.Context(), t.PageID)
 		}
 		c.BroadcastSchedule()
 		v, _ := c.TaskView(i18n.With(r.Context(), c.host.RequestLang(r)), t.ID)
@@ -4519,7 +4499,7 @@ func (c *Component) ScheduleRoutes() {
 			return
 		}
 		for _, id := range droppedPageRoutines {
-			c.host.PageRoutineUnbound(r.Context(), id)
+			c.pages.Unbound(r.Context(), id)
 		}
 		c.BroadcastSchedule()
 		apierr.WriteJSON(w, map[string]any{"routines": c.TasksView(r.Context(), func(t Task) bool { return t.Repeat == RepeatDaily })})

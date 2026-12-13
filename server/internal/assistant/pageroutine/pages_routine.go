@@ -197,23 +197,6 @@ func (c *Component) CleanOrphans(ctx context.Context) {
 	}
 }
 
-// Task returns a copy of task id from the schedule without triggering legacy migration writes.
-func (c *Component) Task(ctx context.Context, id string) (schedule.Task, bool) {
-	if id == "" {
-		return schedule.Task{}, false
-	}
-	tasks, _, _, err := c.host.Schedule().PeekSchedule(ctx)
-	if err != nil {
-		return schedule.Task{}, false
-	}
-	for _, t := range tasks {
-		if t.ID == id {
-			return t, true
-		}
-	}
-	return schedule.Task{}, false
-}
-
 // Times is routine id's last and next run as the page shows them (TaskView) and, when its last run failed,
 // when that showed (Task.LastShown; zero otherwise); false when the schedule has no such task.
 func (c *Component) Times(ctx context.Context, id string) (lastRun, nextRun, failedAt time.Time, ok bool) {
@@ -559,7 +542,7 @@ func (c *Component) PrepareRun(ctx context.Context, t schedule.Task) (header str
 func (c *Component) Rule(ctx context.Context, id string, l i18n.Lang) string {
 	var task *schedule.Task
 	if id != "" {
-		if t, ok := c.Task(ctx, id); ok {
+		if t, ok := c.host.Schedule().PeekTask(ctx, id); ok {
 			task = &t
 		}
 	}

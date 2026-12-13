@@ -32,6 +32,48 @@ type promptViewsHost struct {
 func (host promptViewsHost) AssistantID() string   { return "" }
 func (host promptViewsHost) Store() platform.Store { return host.store }
 
+func TestPageRoutineBindingChangedDuringApproval(t *testing.T) {
+	ctx := t.Context()
+	url := os.Getenv(dbtest.Env)
+	if url == "" {
+		t.Skip(dbtest.Env + " is unset")
+	}
+	database, err := db.Open(ctx, url, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	id := db.NewAssistantPageID()
+	if _, err := database.CreateAssistantPage(ctx, db.NewAssistantPage{
+		ID: id, Title: "Summary", OwnerKind: db.AssistantPageOwnerMain, CreatedMachine: "server",
+		CreatedSession: "main-1", OfferView: "view-" + id, At: time.Now(),
+		Watch: []byte(`{"display":"number","question":"Count"}`),
+		View:  []byte(`{"fallback":"Summary","sections":[{"items":[{"type":"text","key":"summary","text":"Count"}]}]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, _, err := database.KeepAssistantPage(ctx, db.AssistantPageKeep{OfferView: "view-" + id, At: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := writablePage{store: database, page: page, granter: "owner"}
+	if !target.Current(ctx, "") {
+		t.Fatal("new routine cannot be approved on an unbound page")
+	}
+	if _, _, err := database.BindAssistantPageRoutineWithGrant(ctx, id, "other", time.Now(), "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if target.Current(ctx, "") || !target.Current(ctx, "other") {
+		t.Fatal("approval did not recheck the saved binding")
+	}
+	if _, _, err := target.Bind(ctx, "new", time.Now(), true); err == nil || !strings.Contains(err.Error(), `pass id="other"`) {
+		t.Fatalf("competing bind did not identify the existing routine: %v", err)
+	}
+	if granted, err := database.HasAssistantPageDataGrant(ctx, id, db.AssistantPageGrantRoutine, "new"); err != nil || granted {
+		t.Fatalf("losing routine got access: granted=%t, err=%v", granted, err)
+	}
+}
+
 func TestPageRoutineSlotPrompt(t *testing.T) {
 	ctx := t.Context()
 	url := os.Getenv(dbtest.Env)

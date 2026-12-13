@@ -57,8 +57,14 @@ func (h *ownerTurnHost) ActiveExternalWatchWake(string, string, time.Time) (assi
 func (h *ownerTurnHost) HandedOver(string) bool                                        { return h.handedOver }
 func (h *ownerTurnHost) IsInboxAgent(string) bool                                      { return h.inbox }
 func (h *ownerTurnHost) IsInboxModelCall(context.Context, string, string, string) bool { return false }
-func (h *ownerTurnHost) IsPageRoutineSession(context.Context, string) bool             { return h.page }
 func (h *ownerTurnHost) IsGuest(context.Context, string, string) bool                  { return h.guest }
+
+type ownerTurnPages struct {
+	PageRoutines
+	owner *ownerTurnHost
+}
+
+func (pages ownerTurnPages) IsSession(context.Context, string) bool { return pages.owner.page }
 
 const ownerTurnWords = "why did the build fail?"
 
@@ -185,7 +191,7 @@ func TestVerifiedOwnerTurnRefusals(t *testing.T) {
 					if tc.edit != nil {
 						tc.edit(h)
 					}
-					c := New(h)
+					c := NewWithFeatures(h, nil, ownerTurnPages{owner: h}, nil)
 					if tc.prepare != nil {
 						tc.prepare(c)
 					}

@@ -76,7 +76,7 @@ func (s *Service) isPageRoutineSession(ctx context.Context, session string) bool
 }
 
 func (s *Service) pageRoutineTask(ctx context.Context, id string) (schedule.Task, bool) {
-	return s.pageRoutine().Task(ctx, id)
+	return s.schedule().PeekTask(ctx, id)
 }
 
 func (s *Service) originTaskRef(ctx context.Context, machine, session string) (ref string, isTask bool) {

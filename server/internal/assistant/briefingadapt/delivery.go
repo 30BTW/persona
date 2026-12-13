@@ -20,6 +20,7 @@ func FallbackID(refID string, due time.Time) string {
 }
 
 type delivery struct {
+	target     func(context.Context, modapi.BriefTaskInfo, modapi.BriefScheduleRun) (string, modapi.BriefDevice, bool)
 	claim      func(context.Context, string) bool
 	appendOnce func(context.Context, string, string, string, string, any) error
 	fallback   func(context.Context, modapi.BriefFallbackSend)
@@ -36,6 +37,7 @@ func newDelivery(schedule schedule, feed feedWriter, port channels) delivery {
 		out.appendOnce = feed.AppendOnce
 	}
 	if port != nil {
+		out.target = port.ResolveFallbackTarget
 		out.fallback = port.SendFallback
 		out.listed = port.MarkListed
 		out.mirror = func(ctx context.Context, to assistantwire.LarkMirror, lang string, pages []modapi.BriefCardPage, key string, sent func()) {

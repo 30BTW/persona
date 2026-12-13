@@ -46,7 +46,7 @@ func TestBriefingConfirmedUnsentKeepsFirstDelivery(t *testing.T) {
 		host := briefingTestHost{transient}
 		base.SetLocation(time.UTC)
 		recorder := &briefingRecorder{}
-		component := NewWithBriefing(host, recorder)
+		component := NewWithFeatures(host, recorder, nil, host.PushRoutine)
 		component.SetTransientRetryPolicy(1, 0, time.Second, time.Second, 0, 0)
 		due := time.Now().UTC()
 		task := Task{ID: "morning", Prompt: "Review", Repeat: RepeatDaily, Time: due.Format("15:04"), Facts: true,
@@ -282,7 +282,7 @@ func TestBriefingManualReturnsExistingResult(t *testing.T) {
 		host := briefingTestHost{transient}
 		base.SetLocation(time.UTC)
 		recorder := &briefingRecorder{}
-		component := NewWithBriefing(host, recorder)
+		component := NewWithFeatures(host, recorder, nil, host.PushRoutine)
 		due := time.Now().UTC()
 		task := Task{ID: "morning", Prompt: "Review", Repeat: RepeatDaily, Time: due.Format("15:04"), Facts: true,
 			Enabled: true, MachineID: session.MachineID, SessionID: session.SessionID}
@@ -301,7 +301,7 @@ func TestBriefingManualReturnsExistingResult(t *testing.T) {
 		}
 		component.RunDue(ctx, due.Add(2*time.Second))
 		host.finishTurn(session, ask, false)
-		restarted := NewWithBriefing(host, recorder)
+		restarted := NewWithFeatures(host, recorder, nil, host.PushRoutine)
 		got, err = restarted.RunTaskNow(ctx, task.ID, due.Add(time.Minute))
 		if sends, _ := host.sendRecords(); err != nil || got.SessionID != session.SessionID || len(sends) != 1 || recorder.prepared != 1 || len(recorder.sent) != 1 ||
 			!recorder.sent[0].Manual || !recorder.sent[0].Due.Equal(due) || len(recorder.reached) != 1 {

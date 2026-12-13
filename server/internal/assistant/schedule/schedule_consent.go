@@ -120,7 +120,7 @@ func (c *Component) recurringCallUnattended(ctx context.Context, machine, sessio
 	if c.host.IsInboxAgent(session) || c.host.IsInboxModelCall(ctx, machine, session, "") {
 		return true
 	}
-	if c.host.IsPageRoutineSession(ctx, session) {
+	if c.pages != nil && c.pages.IsSession(ctx, session) {
 		return true
 	}
 	if c.host.IsGuest(ctx, machine, session) {

@@ -93,11 +93,11 @@ func (r *Runner) fallbackRun(ctx context.Context, scheduled modapi.BriefSchedule
 // ordinary tasks never enter this path and retain oneOffNotStarted's old failure notification and retry behavior.
 func (r *Runner) NotStarted(ctx context.Context, task modapi.BriefTaskInfo, failed modapi.BriefScheduleRun, retry bool) {
 	scheduled := failed
-	if r.schedule != nil {
-		if sid, mid, mname, ok := r.schedule.ResolveFallbackTarget(ctx, task, failed); ok {
+	if r.delivery.target != nil {
+		if sid, device, ok := r.delivery.target(ctx, task, failed); ok {
 			scheduled.SessionID = sid
-			scheduled.MachineID = mid
-			r.fallbackRun(ctx, scheduled, task, modapi.BriefDevice{ID: mid, Name: mname}, r.ofTask(task.ID), false)
+			scheduled.MachineID = device.ID
+			r.fallbackRun(ctx, scheduled, task, device, r.ofTask(task.ID), false)
 		} else {
 			r.logf("task %s: model failed before a conversation started and no device can deliver its briefing facts", task.ID)
 		}

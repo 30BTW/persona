@@ -5,8 +5,29 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func ExternalInputsAbsent(ctx context.Context, call func(context.Context, string, string, any, any) error) bool {
+	// The stock prompts can query calendars, messages and mail beyond the fixed snapshot. The connector snapshot
+	// omits unreadable providers and has no history or tomorrow coverage. Only skip when those external inputs
+	// are absent. Calling a phone calendar could wake the phone, so read only its advertised capabilities here.
+	var connectors struct {
+		Connectors []string `json:"connectors"`
+		LarkCLI    bool     `json:"lark_cli"`
+	}
+	if err := call(ctx, assistantwire.AppConnectors, assistantwire.ConnectorsSignedIn, struct{}{}, &connectors); err != nil ||
+		connectors.Connectors == nil || len(connectors.Connectors) != 0 || connectors.LarkCLI {
+		return false
+	}
+	var phone struct {
+		Tools []proto.Tool `json:"tools"`
+	}
+	return call(ctx, assistantwire.AppPhone, assistantwire.PhoneTools, struct{}{}, &phone) == nil && phone.Tools != nil &&
+		!slices.ContainsFunc(phone.Tools, func(tool proto.Tool) bool { return tool.Name == "phone_calendar_events" })
+}
 
 type factSource interface {
 	fleetReady() bool

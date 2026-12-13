@@ -75,7 +75,7 @@ func (hostSK) SpaceCwd(_ context.Context, d assistantwire.Device, space string) 
 }
 
 // KbReady is the root's kbReady, its knowledge component's On: no knowledge base is turned on here.
-func (hostSK) KbReady(context.Context) bool { return false }
+func (hostSK) TaskKnowledge(context.Context) (string, bool) { return "", false }
 
 // MissingAssistantMachine is the root's missingAssistantMachine (start.go): with no device layer no computer awaits
 // confirmation (pendingAssistantMachine), so it is the root's errNoAssistantMachine.

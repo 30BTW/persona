@@ -559,7 +559,7 @@ func (s *Component) recoverUnknownScheduledDispatch(ctx context.Context, w Delay
 		return false
 	}
 	if task.PageID != "" {
-		s.host.PageStatusChanged(task.PageID)
+		s.pages.StatusChanged(task.PageID)
 	} else if !streak {
 		s.NotifyScheduleFailed(ctx, task, run, nil, body)
 	}

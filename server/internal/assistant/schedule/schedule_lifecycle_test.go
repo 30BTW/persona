@@ -61,7 +61,7 @@ func TestRunHistoryPhases(t *testing.T) {
 				sess := proto.Session{MachineID: "mac", SessionID: "chat-1", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle}
 				_, host, base := newTransientHarness(t, "job", ctx, sess)
 				h := &lifecycleHost{transientTestHost: host}
-				c := New(h)
+				c := NewWithFeatures(h, nil, nil, h.PushRoutine)
 				c.ScheduleRoutes()
 				at := time.Now().UTC()
 				task := Task{ID: "job", Title: "Example", Prompt: "Check", Repeat: RepeatOnce, Enabled: true, At: at, MachineID: "mac", SessionID: "chat-1"}
@@ -125,7 +125,7 @@ func TestRunHistoryPhases(t *testing.T) {
 					cancel()
 					synctest.Wait()
 					host.runCtx = t.Context()
-					c = New(h)
+					c = NewWithFeatures(h, nil, nil, h.PushRoutine)
 					c.ScheduleRoutes()
 					if !c.RestoreDelayedWaits(t.Context()) {
 						t.Fatal("restore failed")

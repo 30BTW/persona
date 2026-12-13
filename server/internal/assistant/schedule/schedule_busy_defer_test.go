@@ -84,7 +84,7 @@ func newBusyScheduleHarness(t *testing.T, taskID string, sessions ...proto.Sessi
 	mh := &busyModelsHost{store: base.MemStore(), taskID: taskID}
 	mc := models.New(mh)
 	h := &busyScheduleHost{t: t, base: base, models: mc}
-	c := New(h)
+	c := NewWithFeatures(h, nil, nil, h.PushRoutine)
 	c.sched.Loaded = true
 	// Fast backoff ladder for the in-process retry tests; production uses scheduledrun.BusyRetryDelay.
 	c.busyRetryDelay = func(int) time.Duration { return 15 * time.Millisecond }
@@ -123,15 +123,14 @@ func (h *busyScheduleHost) Models() *models.Component { return h.models }
 func (h *busyScheduleHost) DefaultPermissionMode(context.Context) string {
 	return "default"
 }
-func (h *busyScheduleHost) KbReady(context.Context) bool         { return false }
-func (h *busyScheduleHost) IsStopping() bool                     { return false }
-func (h *busyScheduleHost) StoreInstalled() bool                 { return true }
-func (h *busyScheduleHost) SnapshotOld()                         {}
-func (h *busyScheduleHost) PublishSessions(string)               {}
-func (h *busyScheduleHost) NoteReportTurn(string)                {}
-func (h *busyScheduleHost) NoteAsked(string)                     {}
-func (h *busyScheduleHost) PageStatusChanged(string)             {}
-func (h *busyScheduleHost) ClearConversationOriginDevice(string) {}
+func (h *busyScheduleHost) TaskKnowledge(context.Context) (string, bool) { return "", false }
+func (h *busyScheduleHost) IsStopping() bool                             { return false }
+func (h *busyScheduleHost) StoreInstalled() bool                         { return true }
+func (h *busyScheduleHost) SnapshotOld()                                 {}
+func (h *busyScheduleHost) PublishSessions(string)                       {}
+func (h *busyScheduleHost) NoteReportTurn(string)                        {}
+func (h *busyScheduleHost) NoteAsked(string)                             {}
+func (h *busyScheduleHost) ClearConversationOriginDevice(string)         {}
 func (h *busyScheduleHost) DirectionClearInProgress(context.Context, string, string) bool {
 	return false
 }
@@ -518,7 +517,7 @@ func TestOneOffSourceFollowupTOCTOUBusyDefersDurablyAcrossRestart(t *testing.T) 
 		}
 		mh := &busyModelsHost{store: mem, taskID: task.ID}
 		h2 := &busyScheduleHost{t: t, base: baseStore, models: models.New(mh)}
-		c2 := New(h2)
+		c2 := NewWithFeatures(h2, nil, nil, h2.PushRoutine)
 		c2.busyRetryDelay = func(int) time.Duration { return 15 * time.Millisecond }
 		c2.busyBudget = func(string, int) time.Duration { return 30 * time.Minute }
 		if !c2.RestoreDelayedWaits(t.Context()) {

@@ -94,7 +94,6 @@ type dayReader interface {
 type schedule interface {
 	MorningFactsDue(context.Context, int) bool
 	ClaimFallbackReceipt(context.Context, string) bool
-	ResolveFallbackTarget(context.Context, modapi.BriefTaskInfo, modapi.BriefScheduleRun) (string, string, string, bool)
 	RetryNotStarted(string, modapi.BriefScheduleRun)
 }
 
@@ -103,6 +102,7 @@ type feedWriter interface {
 }
 
 type channels interface {
+	ResolveFallbackTarget(context.Context, modapi.BriefTaskInfo, modapi.BriefScheduleRun) (string, modapi.BriefDevice, bool)
 	PostMirror(context.Context, assistantwire.LarkMirror, string, []*assistantwire.BotCard, []string, string, func())
 	SendFallback(context.Context, modapi.BriefFallbackSend)
 	MarkListed(*modapi.BriefSnapshot)
