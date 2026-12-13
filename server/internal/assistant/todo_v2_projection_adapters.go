@@ -151,5 +151,8 @@ func populateTodoParentTitles(list []listedTodo) {
 		if parentID := strings.TrimSpace(row.PartOf); parentID != "" && parentID != row.ID {
 			row.ParentTitle = strings.TrimSpace(titles[parentID])
 		}
+		if coverID := strings.TrimSpace(row.CoveredBy); coverID != "" && coverID != row.ID {
+			row.CoveredByTitle = strings.TrimSpace(titles[coverID])
+		}
 	}
 }

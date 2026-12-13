@@ -228,5 +228,6 @@
   "acceptance_progress": "{count} satisfied",
   "bulk_select": "Select",
   "detail_origin_label": "From chat: {title}",
-  "detail_origin_fallback": "Origin chat"
+  "detail_origin_fallback": "Origin chat",
+  "covered_by_task_line": "Carried by \"{title}\""
 }

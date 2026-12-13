@@ -1595,6 +1595,10 @@ export interface AssistantInfo extends TodoReadMetadata {
   timeline_highlights?: boolean;
   /** Experimental collaboration roles and compact handoffs (#26447); off by default and absent from older managers. */
   collaboration_roles?: boolean;
+  /** Covered-by task relation (#31238); off by default and absent from older hubs. */
+  covered_by_task?: boolean;
+  /** Covered-by task relation (#31238); off by default and absent from older hubs. */
+  covered_by_task?: boolean;
   /** Experimental Agents Highlights tab Labs toggle (#18803, #18807); off by default and absent from older hubs. */
   agents_highlights?: boolean;
   /** null until saved, absent on managers without this UI lab. */

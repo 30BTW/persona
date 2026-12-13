@@ -207,7 +207,11 @@ func (s *Service) runtimeLeaderTools(ctx context.Context, machine, session strin
 			return nil
 		}
 	}
-	return prompts.LeaderWireTools(s.storeFn.Load() != nil && s.collaborationRolesEnabled(ctx), s.toolLanguage(ctx))
+	return s.leaderWireTools(ctx)
+}
+
+func (s *Service) leaderWireTools(ctx context.Context) []proto.Tool {
+	return prompts.LeaderWireToolsGated(s.storeFn.Load() != nil && s.collaborationRolesEnabled(ctx), s.toolLanguage(ctx), coveredByTaskOn(s.settings(ctx)))
 }
 
 // leaderTools are the tools only a task leader's agent gets, on top of any agent's: none for any other agent.
@@ -216,7 +220,7 @@ func (s *Service) leaderTools(ctx context.Context, machine, session string) []pr
 		return nil
 	}
 	if _, _, ok := s.leaderTask(ctx, machine, session); ok {
-		return prompts.LeaderWireTools(s.storeFn.Load() != nil && s.collaborationRolesEnabled(ctx), s.toolLanguage(ctx))
+		return s.leaderWireTools(ctx)
 	}
 	if revision, _ := ctx.Value(revisionDiscoveryKey{}).(bool); revision {
 		return nil // a revision-aware peer recovers through its cursor, never through the legacy startup wait
@@ -233,7 +237,7 @@ func (s *Service) leaderTools(ctx context.Context, machine, session string) []pr
 		case <-time.After(100 * time.Millisecond):
 		}
 		if _, _, ok := s.leaderTask(ctx, machine, session); ok {
-			return prompts.LeaderWireTools(s.storeFn.Load() != nil && s.collaborationRolesEnabled(ctx), s.toolLanguage(ctx))
+			return s.leaderWireTools(ctx)
 		}
 	}
 	return nil

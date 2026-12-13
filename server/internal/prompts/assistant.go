@@ -984,6 +984,8 @@ type SuperviseEntry struct {
 	ExternalInfo *NeedsUserExternalInfo
 	// ParentCloseout: localized closeout guidance when all part_of children of an open parent to-do are done (#13100).
 	ParentCloseout string
+	// CoveredByDone: localized look-back guidance when the task covering this one reached a terminal state (#31238).
+	CoveredByDone string
 	// OutageRecovery: localized coalesced recovery summary after a provider-wide outage held interrupted/unjudged signals (#13158).
 	OutageRecovery string
 	// AgentSendIncomplete marks a reply batch with targets that settled without a reply.

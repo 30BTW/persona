@@ -428,6 +428,8 @@ func (s *Service) evaluateParentCloseoutForChild(ctx context.Context, childID st
 	if childID == "" || isAskTodo(childID) || isOutsideDecisionTodo(childID) {
 		return
 	}
+	// The same terminal transition may be the covering task of a covered-by relation (#31238): emit its look-back.
+	s.evaluateCoveredByForTarget(ctx, childID)
 	child, ok := s.todoNow(childID)
 	if !ok || strings.TrimSpace(child.PartOf) == "" || child.PartOf == child.ID {
 		return

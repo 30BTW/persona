@@ -534,6 +534,12 @@ func prioritizeOwnerRequestsOf(v Settings) bool {
 	return v.PrioritizeOwnerRequests != nil && *v.PrioritizeOwnerRequests
 }
 
+// coveredByTaskOn reports whether the opt-in covered-by relation (#31238) is enabled. Nil/false keeps the historical
+// follow-up and internal-date-park behavior exactly.
+func coveredByTaskOn(v Settings) bool {
+	return v.CoveredByTask != nil && *v.CoveredByTask
+}
+
 func (s *Service) verifiedOwnerRequestTurn(ctx context.Context, machine, session string) bool {
 	if machine == "" || session == "" || ctx.Value(asideCallerKey{}) != nil || isOutwardReader(ctx) ||
 		s.handedOver(session) || s.autopullReplenishTurnActive(machine, session) {

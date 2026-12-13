@@ -33,7 +33,8 @@ Review only your direct task_plan workers. accepted closes after evidence checks
     "todo_id": {
       "type": "string",
       "description": "the worker's task id, as the supervision message and task_plan's answer give it"
-    },
+    },{{if .CoveredByTask}}
+    "covered_by_todo_id": {"type":"string","description":"Optional: another open task already actively carrying the remaining work. Works with accepted or parked; records the worker as covered by it, sends no postponement card, and wakes you for a look-back when the covering task closes or is cancelled."},{{end}}
     "verdict": {
       "type": "string",
       "enum": ["accepted", "rework", "needs_user", "cancelled", "findings"]

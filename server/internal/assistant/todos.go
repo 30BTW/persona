@@ -165,6 +165,9 @@ type Todo struct {
 	WaitingOn   string `json:"waiting_on,omitempty"`
 	SplitFrom   string `json:"split_from,omitempty"`
 	MergedInto  string `json:"merged_into,omitempty"`
+	// CoveredBy names the open task already carrying this task's remaining work (#31238); set through
+	// task_review when the covered_by_task setting is on. It does not close or merge this task.
+	CoveredBy string `json:"covered_by,omitempty"`
 	// ItemType: stored explicit 2-type classification ("personal" or "task"), or "" when unset (#15758).
 	// The list projection emits the classification on listedTodo.
 	ItemType string `json:"-"`
@@ -339,6 +342,11 @@ type todoBook struct {
 	parentCloseoutMu          sync.Mutex
 	parentCloseoutWakes       map[string]parentCloseoutWakeMarker
 	parentCloseoutWakesLoaded bool
+
+	// coveredByWakes persists idempotent covered_by_done look-back markers keyed by the full episode key (#31238).
+	coveredByMu          sync.Mutex
+	coveredByWakes       map[string]coveredByWakeMarker
+	coveredByWakesLoaded bool
 }
 
 // ensureTodosLoaded reads the todos from the store the first time; an error says why they can't be read.

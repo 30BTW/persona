@@ -225,5 +225,6 @@
   "acceptance_progress": "{count} 已满足",
   "bulk_select": "选择",
   "detail_origin_label": "来源对话：{title}",
-  "detail_origin_fallback": "来源对话"
+  "detail_origin_fallback": "来源对话",
+  "covered_by_task_line": "由「{title}」承接"
 }

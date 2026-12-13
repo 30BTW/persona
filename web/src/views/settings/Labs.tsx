@@ -14,6 +14,7 @@ import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
 import { KB_TOPIC_TREE_ID, kbTopicTreeLabsSource } from "../../lib/labs-kb-topic-tree";
 import { collaborationRolesLabsSource } from "../../lib/labs-collaboration-roles";
+import { coveredByTaskLabsSource } from "../../lib/labs-covered-by-task";
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
 import { SIDEBAR_DERIVED_NAV_ID, sidebarDerivedNavLabsSource } from "../../lib/labs-sidebar-derived-nav";
@@ -204,6 +205,9 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       {manager ? (
         <>
           {ASSISTANT_LABS.map((id) => card(id, assistantSources[id](manager)))}
+          <div key={`labs:covered-by-task:${manager}`} data-settings-group="covered-by-task-lab" className="mb-6">
+            <ConfigurationForm source={coveredByTaskLabsSource(manager)} tocTitle={labTocTitle} />
+          </div>
           <div key={`labs:focused-directions:${manager}`} className="mb-6">
             <FocusedDirectionsLab manager={manager} fresh={newIds.includes("focused_directions")} />
           </div>

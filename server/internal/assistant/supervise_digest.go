@@ -726,7 +726,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 				key, _ := digestFingerprint(e, all[i])
 				ackKeys[[2]string{g.id(), g.Key}] = key
 				allEntries = append(allEntries, e)
-			} else if g.Kind == sigPRMerged || g.Kind == sigParentCloseout {
+			} else if g.Kind == sigPRMerged || g.Kind == sigParentCloseout || g.Kind == sigCoveredByDone {
 				// A closeout receipt must match an entry rendered into the replacement text.
 				replace = false
 				break
@@ -1055,6 +1055,8 @@ func (s *Service) digestEntryForCurrentSignal(ctx context.Context, g superviseSi
 		return s.prMergedDigestEntry(ctx, g, web)
 	case sigParentCloseout:
 		return s.parentCloseoutDigestEntry(ctx, g, web)
+	case sigCoveredByDone:
+		return s.coveredByDoneDigestEntry(ctx, g, web)
 	case sigTopicFollowup:
 		return s.topicFollowupDigestEntry(ctx, g, web)
 	case sigCardlessWait:
@@ -1202,6 +1204,9 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		return e, ok
 	case sigParentCloseout:
 		e, ok, _ := s.parentCloseoutDigestEntry(ctx, g, web)
+		return e, ok
+	case sigCoveredByDone:
+		e, ok, _ := s.coveredByDoneDigestEntry(ctx, g, web)
 		return e, ok
 	case sigOwnerWords: // without a task: a standing instruction for the leader's own direction (#29466)
 		if g.Todo == "" {

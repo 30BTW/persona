@@ -57,6 +57,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		ExpectedTimelineHighlights   *bool                             `json:"expected_timeline_highlights"`
 		ExpectedReadableWorkRows     *bool                             `json:"expected_readable_work_rows"`
 		ExpectedCollaborationRoles   *bool                             `json:"expected_collaboration_roles"`
+		ExpectedCoveredByTask        *bool                             `json:"expected_covered_by_task"`
 		ExpectedVisualAnswersDensity *string                           `json:"expected_visual_answers_density"`
 		ExpectedIntelligentUIV1      *bool                             `json:"expected_intelligent_ui_v1"`
 		ExpectedVisualAnswersLane2B  *bool                             `json:"expected_visual_answers_lane2b"`
@@ -236,6 +237,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		{in.AutopullIdleDirections, "autopull_idle_directions", "assistant-profile.bad_autopull_idle_directions"},
 		{in.AutopullReplenishIdleDirections, "autopull_replenish_idle_directions", "assistant-profile.bad_autopull_replenish_idle_directions"},
 		{in.PrioritizeOwnerRequests, "prioritize_owner_requests", "assistant-profile.bad_prioritize_owner_requests"},
+		{in.CoveredByTask, "covered_by_task", "assistant-profile.bad_covered_by_task"},
 	} {
 		if b.val == nil && !jsonHasKey(raw, b.field) {
 			continue
@@ -594,6 +596,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.BoolLock("timeline_highlights", in.TimelineHighlights, in.ExpectedTimelineHighlights, v.timelineHighlightsOn()),
 			settings.BoolLock("readable_work_rows", in.ReadableWorkRows, in.ExpectedReadableWorkRows, settings.BoolOn(v.ReadableWorkRows)),
 			settings.BoolLock("collaboration_roles", in.CollaborationRoles, in.ExpectedCollaborationRoles, v.collaborationRolesOn()),
+			settings.BoolLock("covered_by_task", in.CoveredByTask, in.ExpectedCoveredByTask, coveredByTaskOn(*v)),
 			settings.BoolLock("intelligent_ui_v1", in.IntelligentUIV1, in.ExpectedIntelligentUIV1, settings.BoolOn(v.IntelligentUIV1)),
 			settings.BoolLock("visual_answers_lane2b", in.VisualAnswersLane2B, in.ExpectedVisualAnswersLane2B, settings.BoolOn(v.VisualAnswersLane2B)),
 			settings.BoolLock("health_strength_atlas", in.HealthStrengthAtlas, in.ExpectedHealthStrengthAtlas, settings.BoolOn(v.HealthStrengthAtlas)),
@@ -729,6 +732,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.CopyBool(&v.AutopullIdleDirections, in.AutopullIdleDirections),
 			settings.CopyBool(&v.AutopullReplenishIdleDirections, in.AutopullReplenishIdleDirections),
 			settings.CopyBool(&v.PrioritizeOwnerRequests, in.PrioritizeOwnerRequests),
+			settings.CopyBool(&v.CoveredByTask, in.CoveredByTask),
 		)
 		if in.SentinelRecoveryMaxNudges != nil {
 			n := *in.SentinelRecoveryMaxNudges

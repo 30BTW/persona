@@ -121,6 +121,9 @@ type taskReviewArgs struct {
 	// accepted: work from the original brief left for a later decision or to-do.
 	DeferredScope  string `json:"deferred_scope"`
 	FollowUpTodoID string `json:"follow_up_todo_id"`
+	// covered_by_todo_id (#31238, covered_by_task setting): the remaining work is already carried by another open task
+	// with an Agent. Applies to accepted follow-up disposition and parked; never raises the internal-delay card.
+	CoveredByTodoID string `json:"covered_by_todo_id"`
 	// accepted: the supervisor takes back the needs_user it raised and accepts the task itself, quietly: no
 	// conclusion card or push, its decision card closed as superseded (never recorded as the owner's choice).
 	WithdrawNeedsUser bool `json:"withdraw_needs_user"`
@@ -174,7 +177,7 @@ func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Pa
 // readTaskReviewArgs is every check on a task_review call that needs neither the database nor the task: what the hub
 // refuses before it looks the task up. The assistant's evaluation (notify_judgment_eval_test.go) reads a call with it,
 // so a call the hub would refuse never counts as one that reached the owner.
-func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool, now time.Time) (taskReviewCall, error) {
+func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool, now time.Time, coverEnabled bool) (taskReviewCall, error) {
 	var a taskReviewArgs
 	if err := json.Unmarshal(args, &a); err != nil {
 		return taskReviewCall{}, fmt.Errorf("arguments: %v", err)
@@ -189,6 +192,7 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	a.ReworkKind = strings.TrimSpace(a.ReworkKind)
 	a.DeferredScope = clip(oneLine(a.DeferredScope), 600)
 	a.FollowUpTodoID = strings.TrimSpace(a.FollowUpTodoID)
+	a.CoveredByTodoID = strings.TrimSpace(a.CoveredByTodoID)
 	switch a.Verdict {
 	case reviewAccepted, reviewRework, reviewNeedsUser, reviewParked, reviewCancelled:
 	case reviewFindings:
@@ -213,6 +217,9 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	}
 	if a.FollowUpTodoID != "" && a.DeferredScope == "" {
 		return taskReviewCall{}, fmt.Errorf("follow_up_todo_id requires deferred_scope")
+	}
+	if coverEnabled && a.CoveredByTodoID != "" && a.Verdict != reviewAccepted && a.Verdict != reviewParked {
+		return taskReviewCall{}, fmt.Errorf("covered_by_todo_id applies to accepted or parked only")
 	}
 	switch a.Outcome = strings.TrimSpace(a.Outcome); a.Outcome {
 	case "", outcomeDone, outcomeCannot:
@@ -259,14 +266,23 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 		return taskReviewCall{}, fmt.Errorf("can_wait applies to needs_user only")
 	}
 	// A parked task says what it waits for, on what kind of thing, and until when, or it is refused (parked.go).
+	// A covered_by park (#31238) waits on another task's terminal state instead of a clock/external object, so it takes
+	// the narrow construction below and bypasses the ordinary evidence/consent checks.
 	var park Parked
 	if a.Verdict == reviewParked {
-		a.Evidence = prepareInternalDateEvidence(a.Reason, a.WaitingOn, a.Evidence)
-		p, err := readPark(a.Reason, a.Until, a.WaitingOn, a.Evidence, now)
-		if err != nil {
-			return taskReviewCall{}, err
+		if coverEnabled && a.CoveredByTodoID != "" {
+			if strings.TrimSpace(a.Reason) == "" {
+				return taskReviewCall{}, fmt.Errorf("covered_by_todo_id parked requires a one-sentence reason")
+			}
+			park = Parked{Reason: clip(oneLine(a.Reason), 200), WaitingOn: parkCoveredBy}
+		} else {
+			a.Evidence = prepareInternalDateEvidence(a.Reason, a.WaitingOn, a.Evidence)
+			p, err := readPark(a.Reason, a.Until, a.WaitingOn, a.Evidence, now)
+			if err != nil {
+				return taskReviewCall{}, err
+			}
+			park = p
 		}
-		park = p
 	} else if a.RecheckURL != nil {
 		return taskReviewCall{}, errors.New("recheck_url_if_approval_required applies to parked only")
 	} else if strings.TrimSpace(a.Until) != "" || strings.TrimSpace(a.WaitingOn) != "" || a.Evidence != nil {
@@ -293,7 +309,7 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 func (s *Service) toolTaskReview(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	modelLed := s.modelLedOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
-	rc, err := readTaskReviewArgs(ctx, args, modelLed, time.Now())
+	rc, err := readTaskReviewArgs(ctx, args, modelLed, time.Now(), coveredByTaskOn(s.settings(ctx)))
 	if err != nil {
 		return "", err
 	}
@@ -313,6 +329,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	t, ok := s.todoNow(a.TodoID)
 	if !ok {
 		return "", fmt.Errorf("no task %q", a.TodoID)
+	}
+	// Covered-by registration (#31238): gate + target validation before any review write. The write-boundary guard
+	// re-checks the target so a closing race cannot leave an edge to a terminal task.
+	coverReg, err := s.resolveCoveredByRegistration(ctx, a.TodoID, a.CoveredByTodoID)
+	if err != nil {
+		return "", err
 	}
 	var prAdmissionWarn string
 	// Only a brand-new wait gets the draft/closed admission fact check. Reparking an existing round is the
@@ -456,8 +478,11 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	verdict, note := a.Verdict, clip(a.Note, 2000)
 	checkSource := scheduledCheckOf(ctx)
-	autonomousDelay := parkRequested && internalParkDelay(park) && s.autonomousParkDelay(ctx, self, t, &park)
-	parkDelayConsent := parkRequested && internalParkDelay(park) && !autonomousDelay
+	// A covered-by park is a wait on another task's terminal state, not the supervisor's own date postponement:
+	// #31238 keeps it out of the internal-delay consent card entirely.
+	coverPark := parkRequested && coverReg.targetID != ""
+	autonomousDelay := parkRequested && !coverPark && internalParkDelay(park) && s.autonomousParkDelay(ctx, self, t, &park)
+	parkDelayConsent := parkRequested && !coverPark && internalParkDelay(park) && !autonomousDelay
 	if parkDelayConsent {
 		// An internal date delay is not admitted silently. Turn this same call into a needs_user consent decision;
 		// the original park is kept on the review and appended only after the owner explicitly agrees.
@@ -506,6 +531,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	var ownerDelivery *ownerResultDelivery
 	var delivery *reviewDelivery
 	gapDisposition := s.acceptanceGapDisposition(doneWhen, a.DeferredScope, a.FollowUpTodoID)
+	if coverReg.targetID != "" {
+		gapDisposition = gapDisposition.withCoveredBy(coverReg.target)
+	}
 	if verdict == reviewAccepted && a.Outcome != outcomeCannot && !a.UserCheck && t.DoneAt == nil {
 		if err := s.acceptedGapError(ctx, t, a.Checks, note, a.Reason, gapDisposition); err != nil {
 			return "", err
@@ -586,7 +614,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	var target parkTarget
 	var mrTimedRecheck bool
-	if parkRequested {
+	if parkRequested && coverReg.targetID == "" {
 		if e := park.Evidence; e != nil && e.PREvent != "" && githubParkPRURL(e.URL) == "" {
 			host, _ := s.codeHostFor(ctx, e.URL)
 			if schedule.BareMergeRequestURL(e.URL) && (host == nil || e.PREvent == prEventTerminalOrReview) {
@@ -623,6 +651,11 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				return "", err
 			}
 		}
+	}
+	// A covered-by park waits on another task, not on a clock or external object: it never enters the internal-delay
+	// consent path and needs no evidence admission.
+	if parkRequested && coverReg.targetID != "" {
+		park.Evidence = nil
 	}
 	var priorReply *decisionAgentReply
 	reworkOverPre, _, _ := t.Supervision.reworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap)
@@ -724,9 +757,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	if ledger {
 		var followUpInvalid bool
+		var coverTargetErr error
 		var ownerResultChanged bool
 		var guard func(Todo) bool
-		if selectorsResolved || a.FollowUpTodoID != "" || verdict == reviewParked || verdict == reviewAccepted || verdict == reviewCancelled {
+		if selectorsResolved || a.FollowUpTodoID != "" || coverReg.targetID != "" || verdict == reviewParked || verdict == reviewAccepted || verdict == reviewCancelled {
 			guard = func(cur Todo) bool {
 				if terminating && !terminationRoundCurrent(cur, terminationAt) {
 					criteriaErr = errAskStale
@@ -746,6 +780,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					}
 					gapDisposition.followUp = followUp
 					gapDisposition.followUpKnown = true
+				}
+				if coverReg.targetID != "" {
+					// Re-validate inside the write boundary: the target may have closed meanwhile.
+					if _, err := s.validateCoveredByTarget(cur.ID, coverReg.targetID); err != nil {
+						coverTargetErr = err
+						return false
+					}
 				}
 				if verdict != reviewParked && verdict != reviewAccepted && verdict != reviewCancelled {
 					return true
@@ -846,9 +887,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				}
 			}
 			if verdict == reviewParked {
-				// An active pre-upgrade park has no comparable reading. Keep its old
-				// budget until it ends; the next park establishes the first fingerprint.
-				if prev := v.parking(); prev != nil && prev.WaitReading == nil && !reminderOnlyPark(park.Evidence) {
+				if coverPark {
+					// A covered-by park has no clock/evidence reading streak or re-park budget: its end is the target's
+					// terminal state. Count consecutive parks only for the review record.
+					park.Count = 1
+					if prev := v.parking(); prev != nil {
+						park.Count = prev.Parks + 1
+					}
+				} else if prev := v.parking(); prev != nil && prev.WaitReading == nil && !reminderOnlyPark(park.Evidence) {
+					// An active pre-upgrade park has no comparable reading. Keep its old
+					// budget until it ends; the next park establishes the first fingerprint.
 					if prev.Parks > reparkLimitForPolicy(modelLed) {
 						parks = prev.Parks
 						return false
@@ -896,10 +944,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			if verdict == reviewParked {
 				r.Reason, r.Until, r.WaitingOn, r.Parks = park.Reason, park.Until, park.WaitingOn, park.Count
 				r.WaitReading = waitReading
-				r.Evidence = park.Evidence.clone()
-				r.Evidence.RecordedBy = self
-				if r.Evidence.WakeOn != nil {
-					r.Evidence.WakeOn.After(v.lastParkWakeOn())
+				if park.Evidence != nil {
+					r.Evidence = park.Evidence.clone()
+					r.Evidence.RecordedBy = self
+					if r.Evidence.WakeOn != nil {
+						r.Evidence.WakeOn.After(v.lastParkWakeOn())
+					}
+				} else if coverPark {
+					// The covered-by wait is bound to the target task; persist a lightweight kind marker so readers
+					// and projections recognize it without fabricating an external object.
+					r.Evidence = &ParkEvidence{Kind: parkCoveredBy, Target: coverReg.targetID, RecordedBy: self}
 				}
 			}
 			if wasNeedsUser {
@@ -928,6 +982,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}, closing, db.TodoSupervisionGuard{Run: run, Delivery: pendingGuard})
 		if followUpInvalid {
 			return "", deferredScopeError(a.FollowUpTodoID)
+		}
+		if coverTargetErr != nil {
+			return "", coverTargetErr
 		}
 		if ownerResultChanged {
 			return "", errOwnerResultNeedsReview
@@ -970,6 +1027,15 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	if parks > 0 {
 		return "", reparkError(t.ID, parks)
+	}
+	if coverReg.targetID != "" {
+		// The review ledger/closure is committed; record the forward relation in its own column.
+		if err := s.persistCoveredBy(ctx, t.ID, coverReg.targetID); err != nil {
+			return "", err
+		}
+		if cur, ok := s.todoNow(t.ID); ok {
+			t = cur
+		}
 	}
 	if waiting != nil {
 		return "", ownerWaitError(t.ID, waiting)
@@ -1293,7 +1359,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		} else if p != nil && p.Evidence != nil && p.Evidence.WakeOn != nil {
 			s.schedule().WatchWakeOn(p.Evidence.WakeOn)
 		}
-		ans := parkedAnswerForPolicy(t.ID, park, s.location(ctx), modelLed) + parkconsent.AutonomousNote(autonomousDelay)
+		var ans string
+		if coverPark {
+			ans = coveredByParkAnswer(t.ID, coverReg.target)
+		} else {
+			ans = parkedAnswerForPolicy(t.ID, park, s.location(ctx), modelLed) + parkconsent.AutonomousNote(autonomousDelay)
+		}
 		if prAdmissionWarn != "" {
 			ans += " " + prAdmissionWarn
 		}

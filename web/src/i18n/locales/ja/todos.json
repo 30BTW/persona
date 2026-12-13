@@ -225,5 +225,6 @@
   "acceptance_progress": "{count} 達成",
   "bulk_select": "選択",
   "detail_origin_label": "派生元チャット：{title}",
-  "detail_origin_fallback": "派生元チャット"
+  "detail_origin_fallback": "派生元チャット",
+  "covered_by_task_line": "「{title}」が引き継いでいます"
 }

@@ -194,6 +194,10 @@ Review criteria/findings/scope; evidence.wake_on for replies. Park external wait
       "description": "Accepted only; no follow-up unless user_check."
     },
     "follow_up_todo_id": { "type": "string" },
+    {{if .CoveredByTask}}"covered_by_todo_id": {
+      "type": "string",
+      "description": "Optional: the id of another open task that is already actively carrying the remaining work. Use with accepted (name the target in note) or parked. The source is recorded as covered by that task, no postponement card is sent, and you are woken for a look-back when the covering task closes or is cancelled. The target must exist, be open and differ from this task."
+    },{{end}}
     "reversible": {
       "type": "boolean"
     },

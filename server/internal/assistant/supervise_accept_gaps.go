@@ -91,7 +91,11 @@ type acceptanceGapDisposition struct {
 	followUpID    string
 	followUp      Todo
 	followUpKnown bool
-	doneWhen      []string
+	// coveredBy is the open task the supervisor registered as carrying the remaining work (#31238). It is an
+	// explicit disposition at the same trust level as a bound follow-up, but does not require a deferred_scope line.
+	coveredBy      Todo
+	coveredByKnown bool
+	doneWhen       []string
 }
 
 func (s *Service) acceptanceGapDisposition(doneWhen []string, scope, followUpID string) acceptanceGapDisposition {
@@ -99,6 +103,12 @@ func (s *Service) acceptanceGapDisposition(doneWhen []string, scope, followUpID 
 	if followUpID != "" {
 		d.followUp, d.followUpKnown = s.todoNow(followUpID)
 	}
+	return d
+}
+
+// withCoveredBy attaches the validated covered-by target to the gap disposition.
+func (d acceptanceGapDisposition) withCoveredBy(t Todo) acceptanceGapDisposition {
+	d.coveredBy, d.coveredByKnown = t, true
 	return d
 }
 
@@ -211,8 +221,14 @@ func reviewDeclinesGap(text, gap string) bool {
 	return false
 }
 
-// covers reports whether the supervisor named this gap through the deferred scope (acceptgap.Covers).
+// covers reports whether the supervisor named this gap through the deferred scope (acceptgap.Covers), or explicitly
+// registered an open task that carries the remaining work (#31238). A valid covered-by target is itself the disposition:
+// the relation is audited on the task and the target's terminal state wakes the supervisor for a look-back, so the gap
+// is not silently dropped.
 func (d acceptanceGapDisposition) covers(gap acceptanceGap) bool {
+	if d.coveredByKnown && d.coveredBy.ID != "" {
+		return true
+	}
 	var followUp []string
 	if d.followUpKnown {
 		followUp = acceptgap.FollowUpParts(d.followUp.Title, d.followUp.Notes)

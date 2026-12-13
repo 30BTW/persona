@@ -77,6 +77,9 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
         </section>
       )}
       {due && <p className={overdue ? "text-meta text-red" : "text-meta text-ink-2"}>{t(overdue ? "todos.was_due" : "todos.due", { when: due })}</p>}
+      {todo.covered_by && (
+        <CoveredByLine todo={todo} allTodos={allTodos} />
+      )}
       {(wait || legacyWait) && <TaskWaitInfo todo={wait ? { ...todo, wait } : todo} merges={legacyWait ? openMergePRs(todo, Date.now()) : undefined} expanded />}
       <TaskBriefPanel todo={todo} />
       {!verification && <ReviewChecklist todo={todo} lookup={lookup} compact hideWaitInfo />}
@@ -96,5 +99,27 @@ export default function TaskPanelDetails({ todo, verification = false, hideOrigi
         </Button>
       </div>
     </div>
+  );
+}
+
+// CoveredByLine renders the #31238 forward relation "carried by another running task", with a link to that task.
+function CoveredByLine({ todo, allTodos }: { todo: Todo; allTodos: Todo[] }) {
+  const targetId = todo.covered_by;
+  const target = allTodos.find((item) => item.id === targetId);
+  const title = todo.covered_by_title || target?.title || "";
+  return (
+    <p data-testid="task-panel-covered-by" className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-accent-ink">
+      <Icon name="link" size={12} stroke={2.2} className="shrink-0" />
+      <span className="min-w-0 truncate">
+        {title ? t("todos.covered_by_task_line", { title }) : t("todos.covered_by_other")}
+      </span>
+      <a
+        href={href({ name: "todos", id: targetId, manager: todo.manager })}
+        onClick={(e) => onLinkClick(e, href({ name: "todos", id: targetId, manager: todo.manager }))}
+        className="shrink-0 underline-offset-2 hover:underline"
+      >
+        {t("todos.open_covering_todo")}
+      </a>
+    </p>
   );
 }

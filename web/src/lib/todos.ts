@@ -188,6 +188,10 @@ export interface Todo {
   /** The to-do whose request this one is a piece of, and the pieces it waits for (docs/assistant/todos.md "Requests in
    *  pieces"); unset for a to-do that is no piece and from hubs without them. */
   part_of?: string;
+  /** #31238: another open task already carrying this task's remaining work; the hub records it via task_review. */
+  covered_by?: string;
+  /** Server-resolved title of the covered_by target, when the projection resolves it. */
+  covered_by_title?: string;
   /** Server-resolved parent title, also available when the parent is outside the list window. */
   parent_title?: string;
   /** The direction (leader conversation) this to-do is grouped under (#14704); unset for none. */

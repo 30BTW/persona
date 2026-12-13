@@ -106,3 +106,19 @@ func (w ParentCloseoutWake) AllDone() bool {
 func RenderParentCloseoutWake(w ParentCloseoutWake) string {
 	return render("assistant/parent_closeout_wake", w)
 }
+
+// CoveredByDoneWake is the localized look-back guidance emitted when the task covering another task reaches a
+// terminal state (#31238).
+type CoveredByDoneWake struct {
+	Language    string
+	SourceID    string
+	SourceTitle string
+	TargetID    string
+	TargetTitle string
+	Outcome     string // done, cancelled or start_failed
+}
+
+// RenderCoveredByDoneWake renders the localized covered-by look-back wake text.
+func RenderCoveredByDoneWake(w CoveredByDoneWake) string {
+	return render("assistant/covered_by_done", w)
+}

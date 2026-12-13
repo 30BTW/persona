@@ -87,6 +87,16 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 		cfg = s.settings(ctx)
 	}
 	tools := prompts.WireTools(toolNames, cfg.collaborationRolesOn())
+	if coveredByTaskOn(cfg) {
+		// The default-off covered_by_task switch adds covered_by_todo_id to task_review's schema (#31238).
+		for i := range tools {
+			if tools[i].Name == "task_review" {
+				tr := prompts.TaskReviewTool(s.toolLanguage(ctx), true)
+				tools[i].Description, tools[i].InputSchema = tr.Description, tr.InputSchema
+				break
+			}
+		}
+	}
 	// The knowledge-history module's four kb_history_* tools are declared in its module.json mcp_tools and listed
 	// through its provider seam (knowledgeuihost.Tools, knowledge/knowledge_ui.go): static per build and switch, so
 	// discovery before the layer is built lists them exactly as the switch says.

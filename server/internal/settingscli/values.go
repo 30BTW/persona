@@ -40,7 +40,7 @@ func labGroup(key string) string {
 	case "visual_answers_density", "intelligent_ui_v1", "visual_answers_lane2b":
 		return "Visual answers"
 	case "work_guide", "agents_highlights", "timeline_highlights", "readable_work_rows", "collaboration_roles",
-		"worktree_build_cache", "health_strength_atlas", "sidebar_derived_nav":
+		"covered_by_task", "worktree_build_cache", "health_strength_atlas", "sidebar_derived_nav":
 		return "Assistant"
 	case "tasks_kernel", "settings_v2", "todos_v2", "integrations_v2":
 		return "Graduated"

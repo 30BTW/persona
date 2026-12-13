@@ -49,6 +49,7 @@ func (t *Todo) setPlan(row db.TodoRow) {
 	t.ConversationID = row.ConversationID
 	t.WaitingKind, t.WaitingOn = row.WaitingKind, row.WaitingOn
 	t.SplitFrom, t.MergedInto = row.SplitFrom, row.MergedInto
+	t.CoveredBy = row.CoveredBy
 	t.ItemType = row.ItemType
 	t.Quiet = row.Quiet
 }
@@ -76,6 +77,7 @@ func (t *Todo) keepPlan(row *db.TodoRow) {
 	row.ConversationID = t.ConversationID
 	row.WaitingKind, row.WaitingOn = t.WaitingKind, t.WaitingOn
 	row.SplitFrom, row.MergedInto = t.SplitFrom, t.MergedInto
+	row.CoveredBy = t.CoveredBy
 	row.ItemType = t.ItemType
 	row.Quiet = t.Quiet
 }

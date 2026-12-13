@@ -79,6 +79,7 @@ type listedTodo struct {
 	ItemType               string                               `json:"item_type,omitempty"`
 	ChildSummary           *assistantwire.TodoChildSummary      `json:"child_summary,omitempty"`
 	ParentTitle            string                               `json:"parent_title,omitempty"`
+	CoveredByTitle         string                               `json:"covered_by_title,omitempty"`
 	EffectiveDirectionID   string                               `json:"effective_direction_id,omitempty"`
 	EffectiveDirectionName string                               `json:"effective_direction_name,omitempty"`
 }

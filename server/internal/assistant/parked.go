@@ -230,7 +230,8 @@ func parkedDueSignal(t Todo, now time.Time) (superviseSignal, bool) {
 		return superviseSignal{}, false
 	}
 	r := v.parking()
-	if r == nil || r.Handoff != nil || !currentUndispatchedPark(t, r) || now.Before(r.Until) {
+	if r == nil || r.Handoff != nil || r.WaitingOn == parkCoveredBy || !currentUndispatchedPark(t, r) || now.Before(r.Until) {
+		// A covered-by park ends when the covering task reaches a terminal state (todo_covered_by.go), not on a clock.
 		return superviseSignal{}, false
 	}
 	// Told already: a reminder the supervisor did not act on (no task_review since, the park is still this one) comes
@@ -474,6 +475,9 @@ func (s *Service) parkedEntry(ctx context.Context, r *TaskReview) *prompts.Super
 
 // parkedHealth is a parked task's supervision in the snapshot's words: until when and why.
 func parkedHealth(p *Parked, loc *time.Location) string {
+	if p.WaitingOn == parkCoveredBy {
+		return "由另一个在跑的任务承接，等它结束后回看" // i18n-ignore: the snapshot is the assistant's prompt
+	}
 	on := map[string]string{parkOwnerPriority: "等用户定优先级", parkSomeoneElse: "等别人", parkExternalEvent: "等外部的事", // i18n-ignore: the snapshot is the assistant's prompt
 		parkDate: "等到时间", parkTodoHandoff: "等另一条待办回传结果"}[p.WaitingOn] // i18n-ignore: the snapshot is the assistant's prompt
 	return fmt.Sprintf("已搁置到 %s（%s）：%s", p.Until.In(loc).Format("01-02 15:04"), on, p.Reason) // i18n-ignore: the snapshot is the assistant's prompt

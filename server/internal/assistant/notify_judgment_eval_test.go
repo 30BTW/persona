@@ -281,7 +281,7 @@ func classifyOwnerFacing(calls []modeleval.Call, env ownerFacingEnv) (class stri
 			// The checks that need no data are the hub's own (readTaskReviewArgs: the whole decision a needs_user must
 			// carry); the task has to be one this conversation supervises. The hub's other checks read its database and
 			// are not repeated here.
-			rc, err := readTaskReviewArgs(context.Background(), raw, false, notifyEvalNow) // guided: the default orchestration the prompts are rendered for
+			rc, err := readTaskReviewArgs(context.Background(), raw, false, notifyEvalNow, false) // guided: the default orchestration the prompts are rendered for; covered-by defaults off
 			switch {
 			case err != nil:
 				invalid = append(invalid, "task_review: "+err.Error())
