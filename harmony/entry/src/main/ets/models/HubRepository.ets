@@ -707,6 +707,30 @@ export class HubRepository {
       [deleted, deleted, restartRequired, Wire.payload(['required'], [restartRequired]), offline, hub]
     );
   }
+  private readonly deliveringRelays = new Set<string>();
+
+  // The Hub atomically moves the currently kept rows and publishes its queue. Never replay
+  // this action from a journal: another message could have arrived since the owner's tap.
+  async deliverKeptRelays(session: string): Promise<number> {
+    if (!session.trim() || session === '.' || session === '..' || this.deliveringRelays.has(session)) {
+      throw new Error('request_updated');
+    }
+    this.deliveringRelays.add(session);
+    try {
+      const path = '/api/v1/assistant/conversations/' + segment(session) + '/relays/deliver';
+      const reply = await this.transport.requestWithResponse(path, 'POST');
+      const result = Wire.parse(reply.body);
+      const count = result['queued_count'];
+      if (reply.status !== 200 || typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 ||
+        ['pending', 'unknown'].includes(Wire.text(result, 'state')) || Wire.text(result, 'delivered') === 'unknown') {
+        throw new HttpFailure(reply.status, 'result_unknown', true);
+      }
+      return count;
+    } finally {
+      this.deliveringRelays.delete(session);
+    }
+  }
+
   async deleteAssistantConversation(conversationId: string, machineId: string = '', manager: string = ''): Promise<Record<string, Object>> {
     const cleanId = conversationId.trim();
     const cleanMachine = machineId.trim();

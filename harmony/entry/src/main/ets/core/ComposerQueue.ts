@@ -20,6 +20,7 @@ export interface QueuedComposerItem {
   readonly relayed: boolean;
   readonly sender: string;
   readonly noWake: boolean;
+  readonly deferred?: boolean;
 }
 
 export interface ComposerQueueState {
@@ -31,6 +32,7 @@ export interface ComposerQueueState {
 }
 
 interface ParsedQueueEntry {
+  readonly index: number;
   readonly id: string;
   readonly text: string;
   readonly explicitRelayed: boolean | undefined;
@@ -38,14 +40,14 @@ interface ParsedQueueEntry {
   readonly noWake: boolean;
 }
 
-const RELAY_PREFIX_PATTERN = /^来自「([^\n]*?)」(（不唤醒）)?：([\s\S]*)$/;
+const RELAY_PREFIX_PATTERN = /^来自「([^\n]*?)」(（(?:不唤醒|稍后唤醒)）)?：([\s\S]*)$/;
 
 function parseRelayMetadata(
   rawText: string,
   relayed: boolean,
   explicitSender: string,
   explicitNoWake: boolean
-): { text: string; sender: string; noWake: boolean } {
+): { text: string; sender: string; noWake: boolean; deferred?: boolean } {
   if (!relayed) {
     return { text: rawText, sender: explicitSender, noWake: false };
   }
@@ -58,7 +60,8 @@ function parseRelayMetadata(
       return {
         text: body || rawText,
         sender: explicitSender || parsedSender,
-        noWake: explicitNoWake || parsedNoWake
+        noWake: explicitNoWake || parsedNoWake,
+        deferred: match[2] === '（稍后唤醒）'
       };
     }
   }
@@ -153,6 +156,7 @@ export function extractComposerQueue(sessionData: Record<string, Object> | undef
         const text = entry.trim();
         if (!text) continue;
         parsed.push({
+          index: i,
           id: '',
           text: text,
           explicitRelayed: undefined,
@@ -173,6 +177,7 @@ export function extractComposerQueue(sessionData: Record<string, Object> | undef
         const explicitRelayed = typeof record['relayed'] === 'boolean' ? record['relayed'] as boolean : undefined;
         const noWake = record['no_wake'] === true || record['noWake'] === true;
         parsed.push({
+          index: i,
           id: rawId,
           text: text,
           explicitRelayed: explicitRelayed,
@@ -212,52 +217,32 @@ export function extractComposerQueue(sessionData: Record<string, Object> | undef
 
   if (hasQueuedRelayed) {
     const rawRelayed = data['queued_relayed'] as number;
-    const clampedRelayed = Math.min(Math.max(Math.floor(rawRelayed), 0), parsed.length);
-    ownCount = parsed.length - clampedRelayed;
-    relayedCount = clampedRelayed;
-    for (let i = 0; i < parsed.length; i++) {
-      const entry = parsed[i];
-      const relayed = i >= ownCount;
-      const meta = parseRelayMetadata(entry.text, relayed, entry.sender, entry.noWake);
-      items.push({
-        id: resolveId(entry.id, i),
-        text: meta.text,
-        relayed: relayed,
-        sender: meta.sender,
-        noWake: meta.noWake
-      });
-    }
+    // The Hub counts the raw tail. Skipping a blank relay must never promote an owner's line.
+    const boundary = (Array.isArray(rawQueued) ? rawQueued.length : 0) - Math.max(Math.floor(rawRelayed), 0);
+    ownCount = parsed.filter((item: ParsedQueueEntry) => item.index < boundary).length;
+    relayedCount = parsed.length - ownCount;
   } else if (hasOwnQueuedCount) {
     const rawOwn = data['own_queued_count'] as number;
-    ownCount = Math.min(Math.max(Math.floor(rawOwn), 0), parsed.length);
+    ownCount = parsed.filter((item: ParsedQueueEntry) => item.index < Math.floor(rawOwn)).length;
     relayedCount = parsed.length - ownCount;
-    for (let i = 0; i < parsed.length; i++) {
-      const entry = parsed[i];
-      const relayed = i >= ownCount;
-      const meta = parseRelayMetadata(entry.text, relayed, entry.sender, entry.noWake);
-      items.push({
-        id: resolveId(entry.id, i),
-        text: meta.text,
-        relayed: relayed,
-        sender: meta.sender,
-        noWake: meta.noWake
-      });
-    }
-  } else {
-    for (let i = 0; i < parsed.length; i++) {
-      const entry = parsed[i];
-      const relayed = entry.explicitRelayed !== undefined ? entry.explicitRelayed : !!entry.sender;
+  }
+  for (let i = 0; i < parsed.length; i++) {
+    const entry = parsed[i];
+    const relayed = hasQueuedRelayed || hasOwnQueuedCount ? i >= ownCount :
+      (entry.explicitRelayed !== undefined ? entry.explicitRelayed : !!entry.sender);
+    if (!hasQueuedRelayed && !hasOwnQueuedCount) {
       if (relayed) relayedCount++;
       else ownCount++;
-      const meta = parseRelayMetadata(entry.text, relayed, entry.sender, entry.noWake);
-      items.push({
-        id: resolveId(entry.id, i),
-        text: meta.text,
-        relayed: relayed,
-        sender: meta.sender,
-        noWake: meta.noWake
-      });
     }
+    const meta = parseRelayMetadata(entry.text, relayed, entry.sender, entry.noWake);
+    items.push({
+      id: resolveId(entry.id, i),
+      text: meta.text,
+      relayed: relayed,
+      sender: meta.sender,
+      noWake: meta.noWake,
+      deferred: meta.deferred
+    });
   }
 
   const firstOwn = items.find((item) => !item.relayed);
