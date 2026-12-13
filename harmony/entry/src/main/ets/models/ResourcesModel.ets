@@ -1,4 +1,5 @@
 import { ClientModel } from './ClientModel';
+import { MachineSubscriptionUsage, SubscriptionAccount } from './MachineSubscriptionUsage';
 import { Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
 import {
@@ -21,7 +22,6 @@ import {
 import type {
   ResourcesFleetMachineInput,
   ResourcesFleetSummary,
-  ResourcesQuotaAccountInput,
   ResourcesQuotaTileSummary,
   ResourcesSection
 } from '../core/ResourcesCore';
@@ -36,10 +36,12 @@ export class ResourcesModel {
   @Trace todayCurve: ResourcesTodayCurve | null = null;
   @Trace fleetSummary: ResourcesFleetSummary = computeResourcesFleetSummary([]);
   @Trace fleetMachines: ResourcesFleetMachineInput[] = [];
+  @Trace subscriptions: MachineSubscriptionUsage = new MachineSubscriptionUsage();
   @Trace tightestQuota: ResourcesQuotaTileSummary | null = null;
   @Trace lastUpdatedMs: number = 0;
 
   private loadRevision: number = 0;
+  private quotaRevision: number = 0;
   private loadedScope: string = '';
 
   setSection(next: ResourcesSection): void {
@@ -48,6 +50,9 @@ export class ResourcesModel {
 
   reset(): void {
     this.loadRevision++;
+    this.quotaRevision++;
+    this.subscriptions.cancel();
+    this.subscriptions = new MachineSubscriptionUsage();
     this.loadedScope = '';
     this.loading = false;
     this.quotaLoaded = false;
@@ -83,6 +88,20 @@ export class ResourcesModel {
       });
     }
     return out;
+  }
+
+  // Use the same successful windows read for the summary and the visible account cards.
+  async refreshQuotas(client: ClientModel): Promise<void> {
+    if (!client.connected || client.demo || !client.isAppInForeground()) return;
+    const revision = ++this.quotaRevision, scope = client.scope(), generation = client.connectionGeneration();
+    const source = this.subscriptions;
+    await source.refresh(client, true);
+    if (revision !== this.quotaRevision || !client.owns(generation, scope)) return;
+    const rows = source.accounts.map((account: SubscriptionAccount) => Wire.parse(account.snapshot));
+    const accounts = parseResourcesQuotaAccounts(Wire.payload(['accounts'], [rows]));
+    this.tightestQuota = selectTightestQuotaSummary(accounts, Date.now());
+    this.quotaLoaded = true;
+    this.quotaError = source.lastReadFailed && this.tightestQuota === null;
   }
 
   async refresh(client: ClientModel, force: boolean = false): Promise<void> {
@@ -132,11 +151,6 @@ export class ResourcesModel {
     let hoursOk = false;
     const collectedMachines: ResourcesFleetMachineInput[] = [];
     const seenMachineIds = new Set<string>();
-    const collectedAccounts: ResourcesQuotaAccountInput[] = [];
-    let quotaSuccess = false;
-    let quotaUnsupported = false;
-    let quotaFailed = false;
-
     const hoursTask = (async (): Promise<void> => {
       try {
         const raw = await client.repo().call('/api/v1/usage/hours?days=1', 'GET');
@@ -170,27 +184,7 @@ export class ResourcesModel {
       }
     }));
 
-    const windowsTask = Promise.allSettled(activeOwners.map(async (owner: ClientModel): Promise<void> => {
-      if (!owner.connected) return;
-      const oGen = owner.connectionGeneration();
-      const oScope = owner.scope();
-      try {
-        const raw = await owner.repo().call('/api/v1/usage/windows', 'GET');
-        if (!owner.owns(oGen, oScope) || !stillCurrent()) return;
-        const parsed = parseResourcesQuotaAccounts(raw);
-        for (const acc of parsed) {
-          collectedAccounts.push(acc);
-        }
-        quotaSuccess = true;
-      } catch (err) {
-        if (err instanceof HttpFailure && (err.status === 404 || err.status === 405)) {
-          quotaUnsupported = true;
-        } else {
-          quotaFailed = true;
-        }
-      }
-    }));
-
+    const windowsTask = this.refreshQuotas(client);
     await Promise.allSettled([hoursTask, metricsTask, windowsTask]);
     if (!stillCurrent()) return;
 
@@ -202,13 +196,6 @@ export class ResourcesModel {
       this.todayCurve = buildResourcesTodayCurve(hoursResp);
     } else if (this.lastUpdatedMs === 0 || (this.todaySummary.source !== 'pace' && this.todaySummary.source !== 'hours')) {
       this.todaySummary = evaluateResourcesTodaySummary(null, this.fleetSummary.todayTokensTotal);
-    }
-    this.quotaLoaded = true;
-    if (quotaSuccess || quotaUnsupported) {
-      this.tightestQuota = selectTightestQuotaSummary(collectedAccounts, Date.now());
-      this.quotaError = false;
-    } else if (quotaFailed) {
-      this.quotaError = this.tightestQuota === null;
     }
     this.loading = false;
     this.lastUpdatedMs = Date.now();

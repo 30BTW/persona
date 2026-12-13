@@ -20,14 +20,13 @@ import type {
 import { ClientModel } from '../models/ClientModel';
 import { ResourcesModel } from '../models/ResourcesModel';
 import {
-  MachineSubscriptionUsage,
   SubscriptionAccount
 } from '../models/MachineSubscriptionUsage';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { MachineDirectory } from './MachineDirectory';
-import { MachineSubscriptionCards } from './MachineSubscriptionCards';
+import { MachineSubscriptionCards, QuotaAccountLabel } from './MachineSubscriptionCards';
 import { TokenUsageSheet } from './TokenUsageSheet';
 
 @ComponentV2
@@ -59,7 +58,6 @@ export struct ResourcesPage {
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private resources: ResourcesModel = new ResourcesModel();
-  @Local private subscriptions: MachineSubscriptionUsage = new MachineSubscriptionUsage();
   @Local private paneWidth: number = 0;
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
@@ -102,7 +100,7 @@ export struct ResourcesPage {
       const codexWindows: Object[] = [wCodex5h];
       const claudeMachines: Object[] = ['Mac Studio'];
       const codexMachines: Object[] = ['Dev Linux'];
-      this.subscriptions.accounts = [
+      this.resources.subscriptions.accounts = [
         new SubscriptionAccount(Wire.payload(
           ['id', 'provider', 'name', 'plan', 'sampled_at', 'stale_at', 'local', 'machines', 'windows'],
           ['demo-claude', 'anthropic', 'Claude Max', 'max', iso(now - 45_000), iso(now + 120_000), true, claudeMachines, claudeWindows]
@@ -112,8 +110,6 @@ export struct ResourcesPage {
           ['demo-codex', 'openai', 'Codex Pro', 'pro', iso(now - 30_000), iso(now + 120_000), true, codexMachines, codexWindows]
         ), 'demo')
       ];
-    } else if (this.model.connected) {
-      this.subscriptions.refresh(this.model, false).catch(() => undefined);
     }
   }
 
@@ -155,7 +151,8 @@ export struct ResourcesPage {
     return Colors.positive;
   }
 
-  private quotaResetText(quota: ResourcesQuotaTileSummary): string {
+  private quotaResetText(quota: ResourcesQuotaTileSummary | null): string {
+    if (!quota) return '';
     const k: QuotaResetKind = quota.resetKind;
     if (k === 'soon') return tr('sub_usage_soon');
     if (k === 'mins') return tr('sub_usage_reset_mins').replace('{1}', String(quota.resetPrimaryArg));
@@ -195,7 +192,7 @@ export struct ResourcesPage {
     Haptics.selection();
     this.resources.setSection(sec);
     if (sec === 'quotas' && !this.model.demo && this.model.connected) {
-      this.subscriptions.refresh(this.model, true).catch(() => undefined);
+      this.resources.refreshQuotas(this.model).catch(() => undefined);
     }
   }
 
@@ -367,11 +364,20 @@ export struct ResourcesPage {
     .id('resources.tile.computers')
   }
 
-  @Builder summaryTileQuota() {
-    this.summaryTileQuotaCard(this.resources.tightestQuota)
+  private quotaAccessibility(): string {
+    const quota = this.resources.tightestQuota;
+    const heading = tr('resources_tile_tightest_quota');
+    if (quota) {
+      const remaining = tr('resources_tile_quota_left').replace('{percent}', String(quota.remainingPercent));
+      return [heading, remaining, quota.accountName, quota.accountLabel].filter((item: string) => !!item).join(' · ');
+    }
+    const message = this.resources.quotaLoaded
+      ? (this.resources.quotaError ? tr('resources_tile_quota_unavailable') : tr('resources_tile_no_quotas'))
+      : tr('resources_tile_loading');
+    return heading + ' · ' + message;
   }
 
-  @Builder summaryTileQuotaCard(quota: ResourcesQuotaTileSummary | null) {
+  @Builder summaryTileQuota() {
     Button({ type: ButtonType.Normal }) {
       Column({ space: Tokens.spaceXs }) {
         Text(tr('resources_tile_tightest_quota'))
@@ -382,17 +388,18 @@ export struct ResourcesPage {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-        if (quota) {
-          Text(tr('resources_tile_quota_left').replace('{percent}', String(quota.remainingPercent)))
+        if (this.resources.tightestQuota) {
+          Text(tr('resources_tile_quota_left').replace('{percent}', String(this.resources.tightestQuota?.remainingPercent ?? 0)))
             .fontSize(Tokens.typeSize('metricCompact', this.isCompact))
             .minFontScale(Tokens.typeMinScale('metricCompact'))
             .maxFontScale(Tokens.typeMaxScale('metricCompact'))
             .fontWeight(FontWeight.Bold)
-            .fontColor(this.quotaToneColor(quota.tone))
+            .fontColor(this.quotaToneColor(this.resources.tightestQuota?.tone ?? 'calm'))
             .fontFeature(Tokens.tabularNumerals)
             .maxLines(1)
 
-          Text(quota.accountName + (quota.windowLabel ? ' · ' + quota.windowLabel : ''))
+          Text((this.resources.tightestQuota?.accountName || '') +
+            (this.resources.tightestQuota?.windowLabel ? ' · ' + this.resources.tightestQuota?.windowLabel : ''))
             .fontSize(Tokens.typeSize('label', this.isCompact))
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
@@ -400,7 +407,10 @@ export struct ResourcesPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-          Text(this.quotaResetText(quota) || ' ')
+          if (this.resources.tightestQuota?.accountLabel) {
+            QuotaAccountLabel({ label: this.resources.tightestQuota?.accountLabel || '', compact: this.isCompact })
+          }
+          Text(this.quotaResetText(this.resources.tightestQuota) || ' ')
             .fontSize(Tokens.typeSize('label', this.isCompact))
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
@@ -442,14 +452,7 @@ export struct ResourcesPage {
       radius: PhoneStyle.cardRadius
     })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
-    .accessibilityText(
-      tr('resources_tile_tightest_quota') + ': ' +
-        (quota
-          ? tr('resources_tile_quota_left').replace('{percent}', String(quota.remainingPercent)) + ' · ' + quota.accountName
-          : (this.resources.quotaLoaded
-              ? (this.resources.quotaError ? tr('resources_tile_quota_unavailable') : tr('resources_tile_no_quotas'))
-              : tr('resources_tile_loading')))
-    )
+    .accessibilityText(this.quotaAccessibility())
     .onClick(() => this.selectSection('quotas'))
     .id('resources.tile.quotas')
   }
@@ -553,9 +556,9 @@ export struct ResourcesPage {
         Scroll() {
           Column({ space: Tokens.spaceM }) {
             PersonaSectionLabel({ text: tr('sub_usage_heading') })
-            if (this.subscriptions.accounts.length > 0) {
+            if (this.resources.subscriptions.accounts.length > 0) {
               MachineSubscriptionCards({
-                source: this.subscriptions,
+                source: this.resources.subscriptions,
                 model: this.model,
                 active: this.active && this.resources.section === 'quotas'
               })

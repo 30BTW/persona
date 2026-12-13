@@ -627,3 +627,32 @@ test('4-Locale Strings parity, zero cross-file duplicates, and Harmony UI design
   assert.doesNotMatch(overPageSrc, /cpuTrend\.slice\(-12\)/);
   assert.match(overPageSrc, /this\.triggerOpenSchedules\(\)/);
 });
+
+test('the tightest quota carries its own optional label without changing quota selection', () => {
+  const parse = (label, earlier = 'Home') => resourcesCore.parseResourcesQuotaAccounts({ accounts: [
+    { id: 'one', name: 'Codex Pro', plan: 'Pro', account_label: earlier, windows: [{ label: '5h', used_percent: 19 }] },
+    { id: 'two', name: 'Codex Pro', plan: 'pro', account_label: label, account_key: 'hidden', windows: [{ label: '5h', used_percent: 81 }] }
+  ] });
+  for (const [value, text] of [['  Work  ', 'Work'], ['Lab', 'Lab'], [null, ''], [42, ''], ['文'.repeat(43), ''], [undefined, '']]) {
+    const accounts = parse(value);
+    assert.equal(accounts[1].accountLabel, text);
+    const quota = resourcesCore.selectTightestQuotaSummary(accounts, 0);
+    assert.equal(quota.accountLabel, text);
+    assert.equal(quota.accountName, 'Codex Pro');
+    assert.equal(quota.accountId, 'two');
+    assert.equal(quota.remainingPercent, 19);
+  }
+  const same = parse('Home');
+  assert.equal(resourcesCore.selectTightestQuotaSummary(same, 0).accountCount, 2);
+  const view = readFileSync(new URL('../entry/src/main/ets/components/ResourcesPage.ets', import.meta.url), 'utf8');
+  assert.match(view, /QuotaAccountLabel\(\{ label: this\.resources\.tightestQuota\?\.accountLabel/);
+  assert.match(view, /quotaAccessibility\(\): string[\s\S]{0,480}quota\.accountName, quota\.accountLabel/);
+});
+
+test('the live quota tile reads observed state on each label change and removal', () => {
+  const view = readFileSync(new URL('../entry/src/main/ets/components/ResourcesPage.ets', import.meta.url), 'utf8');
+  const tile = view.slice(view.indexOf('@Builder summaryTileQuota()'), view.indexOf(".id('resources.tile.quotas')"));
+  assert.doesNotMatch(tile, /summaryTileQuotaCard\(this\.resources\.tightestQuota\)/);
+  assert.match(tile, /if \(this\.resources\.tightestQuota\?\.accountLabel\)/);
+  assert.match(tile, /\.accessibilityText\(this\.quotaAccessibility\(\)\)/);
+});

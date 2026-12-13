@@ -1,3 +1,4 @@
+import { quotaAccountLabel, quotaAccountTitle } from '../core/SubscriptionQuota';
 import { ClientModel } from './ClientModel';
 import { Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
@@ -34,6 +35,8 @@ export class SubscriptionAccount {
   readonly provider:string;
   readonly snapshot:string;
   readonly name:string;
+  readonly title:string;
+  readonly accountLabel:string;
   readonly plan:string;
   readonly windows:SubscriptionWindow[];
   readonly sampled:number;
@@ -46,7 +49,10 @@ export class SubscriptionAccount {
   constructor(data:Record<string,Object>,hub:string) {
     this.snapshot=JSON.stringify(data);
     this.id=JSON.stringify([hub,Wire.text(data,'id')]); this.provider=Wire.text(data,'provider').toLowerCase(); this.name=Wire.text(data,'name');
-    const plan=Wire.text(data,'plan').trim(); this.plan=plan && !this.name.toLowerCase().includes(plan.toLowerCase()) ? plan : '';
+    const plan = Wire.text(data, 'plan').trim();
+    this.accountLabel = quotaAccountLabel(data['account_label']);
+    this.title = quotaAccountTitle(this.name, plan, this.accountLabel);
+    this.plan = plan && !this.title.toLowerCase().includes(plan.toLowerCase()) ? plan : '';
     this.sampled=Date.parse(Wire.text(data,'sampled_at')); this.staleAt=Date.parse(Wire.text(data,'stale_at')); this.stale=Wire.bool(data,'stale');
     this.problem=Wire.text(data,'problem');this.sources=Wire.strings(data,'sources');this.machines=Wire.strings(data,'machines');this.local=Wire.bool(data,'local');
     this.windows=Wire.rows(data,'windows').map((w:Record<string,Object>)=>new SubscriptionWindow(w));
@@ -111,6 +117,7 @@ export class MachineSubscriptionUsage {
   @Trace accounts:SubscriptionAccount[]=[];
   @Trace hidden:string[]=[];
   @Trace filterReady:boolean=false;
+  lastReadFailed: boolean = false;
   private persisted:string[]=[];
   private hubs:Map<string,HubUsageSnapshot>=new Map();
   private source='';
@@ -152,19 +159,29 @@ export class MachineSubscriptionUsage {
       if (saved && saved.owner===owner && saved.scope===owner.scope()) next.set(owner.profile.id,saved);
     });
     if (next.size!==this.hubs.size) { this.hubs=new Map(next);this.accounts=Array.from(next.values()).flatMap((a:HubUsageSnapshot)=>a.accounts); }
+    let failed = false, answered = false;
     await Promise.all(owners.map(async(owner:ClientModel)=>{
       if (!owner.connected) return;
       const generation=owner.connectionGeneration(),scope=owner.scope(),hub=owner.profile.id;
       try {
         const response=await owner.repo().call('/api/v1/usage/windows');
-        if (owner.owns(generation,scope) && (!Wire.has(response,'accounts') || response['accounts']===null || Array.isArray(response['accounts']))) next.set(hub,new HubUsageSnapshot(owner,Wire.rows(response,'accounts').map((r:Record<string,Object>)=>new SubscriptionAccount(r,hub))));
+        if (!owner.owns(generation,scope)) return;
+        if (!Wire.has(response,'accounts') || response['accounts']===null || Array.isArray(response['accounts'])) {
+          next.set(hub,new HubUsageSnapshot(owner,Wire.rows(response,'accounts').map((r:Record<string,Object>)=>new SubscriptionAccount(r,hub))));
+          answered = true;
+        } else failed = true;
       } catch (error) {
-        if (error instanceof HttpFailure && error.status===404 && owner.owns(generation,scope)) next.delete(hub);
+        if (!owner.owns(generation,scope)) return;
+        if (error instanceof HttpFailure && (error.status===404 || error.status===405)) {
+          next.delete(hub);
+          answered = true;
+        } else failed = true;
       }
     }));
     if (this.loadRevision!==run || !client.owns(epoch,base)) return;
     const live=client.directoryOwners();this.hubs=new Map();const all:SubscriptionAccount[]=[];
     live.forEach((owner:ClientModel)=>{const part=next.get(owner.profile.id);if (part && part.owner===owner && part.scope===owner.scope()) {this.hubs.set(owner.profile.id,part);all.push(...part.accounts);}});
+    this.lastReadFailed = failed && !answered;
     this.accounts=all;
   }
   cancel():void { this.loadRevision++;this.source='';this.lastFetch=0; }

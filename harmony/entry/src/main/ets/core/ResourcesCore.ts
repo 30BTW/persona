@@ -6,6 +6,7 @@
  * Zero ArkUI / `@kit.*` dependencies so every rule is unit-tested directly under Node.
  */
 
+import { quotaAccountLabel, quotaAccountTitle } from './SubscriptionQuota';
 import {
   buildResourcesTodayCurve,
   evaluateResourcesTodaySummary,
@@ -259,6 +260,7 @@ export interface ResourcesQuotaAccountInput {
   readonly provider: string;
   readonly name: string;
   readonly plan: string;
+  readonly accountLabel?: string;
   readonly windows: ResourcesQuotaWindowInput[];
   readonly sampledAtMs: number | null;
   readonly stale: boolean;
@@ -273,6 +275,7 @@ export interface ResourcesQuotaTileSummary {
   readonly accountId: string;
   readonly provider: string;
   readonly accountName: string;
+  readonly accountLabel: string;
   readonly windowLabel: string;
   readonly model: string;
   readonly usedPercent: number;
@@ -341,6 +344,7 @@ export function parseResourcesQuotaAccounts(raw: Object | null | undefined): Res
       provider: asText(obj['provider']).trim().toLowerCase(),
       name: asText(obj['name']).trim(),
       plan: asText(obj['plan']).trim(),
+      accountLabel: quotaAccountLabel(obj['account_label']),
       windows,
       sampledAtMs: parseIsoTimeMs(obj['sampled_at']),
       stale: asBool(obj['stale']),
@@ -487,7 +491,8 @@ export function selectTightestQuotaSummary(
   return {
     accountId: best.account.id,
     provider: best.account.provider,
-    accountName: best.account.name || best.account.provider || 'Account',
+    accountName: quotaAccountTitle(best.account.name || best.account.provider || 'Account', best.account.plan, best.account.accountLabel || ''),
+    accountLabel: best.account.accountLabel || '',
     windowLabel: best.tightness.window.label,
     model: best.tightness.window.model,
     usedPercent: best.tightness.window.usedPercent,

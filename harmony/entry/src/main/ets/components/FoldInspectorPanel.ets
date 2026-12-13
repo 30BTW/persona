@@ -14,6 +14,7 @@ import { MachineAlert, MachineReading, formatGpuSummaryText, machineAlerts, mach
 import type { MachineGpuReading, MachineProblem } from '../models/MachineDashboard';
 import { MachineAlertChips } from './MachineOpsSections';
 import { MachineLimitSheet } from './MachineLimitSheet';
+import { QuotaAccountLabel } from './MachineSubscriptionCards';
 import { SubscriptionAccount, SubscriptionWindow, usageProviderTitle } from '../models/MachineSubscriptionUsage';
 import { SessionWorkspace } from '../models/SessionWorkspace';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -141,12 +142,13 @@ export struct FoldInspectorPanel {
     }
   }
 
-  @Monitor('model.connected', 'model.profile')
+  @Monitor('model', 'model.connected', 'model.profile')
   connectionStateChanged(): void {
+    this.telemetryRevision++;
+    this.telemetryLoading = false;
+    this.usageAccounts = [];
     if (!this.model.profile.id) {
-      this.telemetryRevision++;
       this.machineReadings = new Map();
-      this.usageAccounts = [];
       return;
     }
     if (this.workbenchTab === 2 && this.model.connected) {
@@ -1531,7 +1533,7 @@ export struct FoldInspectorPanel {
             ForEach(this.usageAccounts, (account: SubscriptionAccount) => {
               Column({ space: Tokens.spaceSm }) {
                 Row({ space: Tokens.spaceSm }) {
-                  Text(account.name || usageProviderTitle(account.provider, 'AI'))
+                  Text(account.title || usageProviderTitle(account.provider, 'AI'))
                     .fontSize(Tokens.typeSize('caption', this.isCompactPane))
                     .minFontScale(Tokens.typeMinScale('caption'))
                     .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1544,6 +1546,7 @@ export struct FoldInspectorPanel {
                     PersonaStatusPill({ tone: 'neutral', label: account.plan })
                   }
                 }.width('100%')
+                if (account.accountLabel) QuotaAccountLabel({ label: account.accountLabel, compact: this.isCompactPane })
                 ForEach(account.liveWindows(Date.now()).slice(0, 2), (w: SubscriptionWindow) => {
                   this.usageWindowRow(w)
                 }, (w: SubscriptionWindow) => w.label + ':' + String(w.minutes) + ':' + String(w.percent))
