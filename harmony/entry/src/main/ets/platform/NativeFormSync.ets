@@ -303,9 +303,8 @@ export function buildWidgetSnapshotFromModel(model: ClientModel): WidgetSnapshot
       if (!fallbackTitle && row.title) fallbackTitle = row.title;
     }
   }
-  if (model.pendingDecisions.length > needsYouCount) {
-    needsYouCount = model.pendingDecisions.length;
-  }
+  // The Agents badge's number (docs/design/DESIGN_SYSTEM.md, "One number"), not the open session's pending requests.
+  if (typeof model.agentsNeedsYouTotal === 'function') needsYouCount = model.agentsNeedsYouTotal((): boolean => false);
   if (!topTitle) {
     topTitle = fallbackTitle || model.selected.title || '';
   }
@@ -387,7 +386,8 @@ export function buildWidgetCardsSnapshotFromModel(
     todos: todos,
     agents: agents,
     computers: computers,
-    pendingDecisionsCount: model.pendingDecisions.length,
+    agentsNeedsYouCount: typeof model.agentsNeedsYouTotal === 'function'
+      ? model.agentsNeedsYouTotal((): boolean => false) : undefined,
     todayTokens: resolveWidgetTodayTokens(model),
     pendingToggles: pendingToggles,
     reconcilePendingCount: model.unresolvedWrites.length + pendingToggles.length,

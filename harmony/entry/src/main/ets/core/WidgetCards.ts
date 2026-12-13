@@ -117,7 +117,12 @@ export interface WidgetCardsBuildInput {
   todos?: readonly WidgetTodoSource[];
   agents?: readonly WidgetAgentSource[];
   computers?: readonly WidgetComputerSource[];
-  pendingDecisionsCount?: number;
+  /**
+   * The Agents badge's number (`counts_view`'s `agents_needs_you`, or that badge's own local fallback). When given,
+   * the widget's Needs you count is this number, so the widget and the app never say two numbers
+   * (docs/design/DESIGN_SYSTEM.md, "One number").
+   */
+  agentsNeedsYouCount?: number;
   todayTokens?: number;
   pendingToggles?: readonly WidgetPendingTodoToggle[];
   reconcilePendingCount?: number;
@@ -362,9 +367,8 @@ export function buildWidgetCardsSnapshot(input: WidgetCardsBuildInput): WidgetCa
       if (!topFallback) topFallback = agent;
     }
   }
-  const pendingDecisions = clampNonNegativeInt(input.pendingDecisionsCount, 0);
-  if (pendingDecisions > needsYouCount) {
-    needsYouCount = pendingDecisions;
+  if (input.agentsNeedsYouCount !== undefined) {
+    needsYouCount = clampNonNegativeInt(input.agentsNeedsYouCount, needsYouCount);
   }
   const chosenAgent = topNeeds || topWorking || topFallback;
   const topAgentState = topNeeds

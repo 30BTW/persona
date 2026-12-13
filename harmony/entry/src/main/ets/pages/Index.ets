@@ -1280,12 +1280,10 @@ struct Index {
   }
   @Computed get waitingAgentCount():number {
     const bound=this.agentWorkspace.isBoundTo(this.model);
-    return this.model.directoryOwners().reduce((total:number,owner:ClientModel) =>
-      total+owner.phoneAgentBadge((row:ResourceRow, space:string) => bound && this.agentWorkspace.isMuted(row,space)),0);
+    return this.model.agentsNeedsYouTotal((row:ResourceRow, space:string) => bound && this.agentWorkspace.isMuted(row,space));
   }
   @Computed get waitingPersonaCardsCount():number {
-    return this.model.directoryOwners().reduce((total:number,owner:ClientModel) =>
-      total+owner.phonePersonaCardsBadge(),0);
+    return this.model.personaCardsTotal();
   }
   @Monitor('model.ready', 'model.mainId', 'model.mainMachineId', 'model.connected') mainAvailabilityChanged(): void {
     this.ensureMainDestination();

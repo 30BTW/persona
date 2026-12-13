@@ -398,18 +398,36 @@ export function shouldDockChecklistSideBySide(
 }
 
 /**
+ * The numbers the dock's header and overflow line draw for its Assistant questions and waiting agents. They are the
+ * shared counts the Persona dot and the Agents badge draw (`counts_view`'s `persona_cards` and `agents_needs_you`,
+ * or the same local fallback those badges use), so the dock never says a number of its own
+ * (docs/design/DESIGN_SYSTEM.md, "One number").
+ */
+export interface ShellNeedsYouCounts {
+  readonly questions: number;
+  readonly agents: number;
+}
+
+function sharedCount(value: number | undefined, local: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? Math.floor(value) : local;
+}
+
+/**
  * Selects up to `maxVisible` (1..3) urgent items for the ShellNeedsYou dock:
  * questions with evidence first, then waiting unmuted agents and active Inbox action-tier items.
+ * With `counts`, the questions and agents it counts are the shared numbers; it shows no more rows of a kind than
+ * that number, and the rest of the number is what the overflow line says.
  */
 export function selectShellNeedsYouItems(
   agentItems: readonly ShellNeedsYouInputItem[],
   inboxItems: readonly ShellNeedsYouInputItem[],
   maxVisible: number = 3,
   hideInbox: boolean = false,
-  assistantItems: readonly ShellNeedsYouInputItem[] = []
+  assistantItems: readonly ShellNeedsYouInputItem[] = [],
+  counts?: ShellNeedsYouCounts
 ): ShellNeedsYouSummary {
   const cap = Math.max(1, Math.min(3, Math.floor(Number.isFinite(maxVisible) ? maxVisible : 3)));
-  const agents = agentItems
+  const localAgents = agentItems
     .filter((item: ShellNeedsYouInputItem) => !item.muted && !item.done)
     .slice()
     .sort((a: ShellNeedsYouInputItem, b: ShellNeedsYouInputItem) => b.updatedAtMs - a.updatedAtMs);
@@ -420,20 +438,27 @@ export function selectShellNeedsYouItems(
       .slice()
       .sort((a: ShellNeedsYouInputItem, b: ShellNeedsYouInputItem) => b.updatedAtMs - a.updatedAtMs);
 
-  const questions = assistantItems.slice().sort((a: ShellNeedsYouInputItem, b: ShellNeedsYouInputItem) =>
+  const localQuestions = assistantItems.slice().sort((a: ShellNeedsYouInputItem, b: ShellNeedsYouInputItem) =>
     b.updatedAtMs - a.updatedAtMs);
+  const questionCount = sharedCount(counts?.questions, localQuestions.length);
+  const agentCount = sharedCount(counts?.agents, localAgents.length);
+  const questions = localQuestions.slice(0, questionCount);
+  const agents = localAgents.slice(0, agentCount);
   const combined = questions.concat(agents, inbox);
   const visible = combined.slice(0, cap);
-  const hidden = combined.slice(cap);
-  const hiddenAgents = hidden.filter((item: ShellNeedsYouInputItem) => item.kind === 'agent').length;
-  const hiddenQuestions = hidden.some((item: ShellNeedsYouInputItem) => item.kind === 'assistant');
+  const totalCount = questionCount + agentCount + inbox.length;
+  const hiddenCount = Math.max(0, totalCount - visible.length);
+  const hiddenAgents = Math.max(0, agentCount -
+    visible.filter((item: ShellNeedsYouInputItem) => item.kind === 'agent').length);
+  const hiddenQuestions = questionCount >
+    visible.filter((item: ShellNeedsYouInputItem) => item.kind === 'assistant').length;
   const overflowTarget: 'chats' | 'agents' | 'inbox' = hiddenQuestions ? 'chats' :
-    hidden.length > 0 && hiddenAgents === hidden.length ? 'agents' : 'inbox';
+    hiddenCount > 0 && hiddenAgents === hiddenCount ? 'agents' : 'inbox';
 
   return {
     visible,
-    totalCount: combined.length,
-    hiddenCount: hidden.length,
+    totalCount,
+    hiddenCount,
     overflowTarget,
     overflowUsesNeedsYouCopy: hiddenAgents > 0 || hiddenQuestions
   };

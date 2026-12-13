@@ -775,7 +775,7 @@ items:
         note: "`CountsViewRepository` and `ShellCounts` consume server `counts_view` snapshots across primary navigation surfaces with old-hub fallback."
       harmony:
         status: shipped
-        note: "`CountsView.ts` and `ClientModel.ets` advertise `counts_view` and consume per-manager `counts` snapshots across primary navigation and summary counters with legacy fallback."
+        note: "`CountsView.ts` and `ClientModel.ets` advertise `counts_view` and consume per-manager `counts` snapshots across primary navigation and summary counters with legacy fallback. The home Needs you dock and the widgets draw the same `agents_needs_you` and `persona_cards` numbers (issue 31053)."
     exit_bar: Primary navigation reads authoritative snapshots for the available count IDs. The iOS fallback requires an old-hub hello, and composite counts require every input.
     evidence:
       issues: [15397, 18022]

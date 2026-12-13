@@ -2163,6 +2163,14 @@ export class ClientModel {
     }
     return count;
   }
+  /** The Agents badge's number over every assistant this directory lists: the dock, the widget and the tab draw it. */
+  agentsNeedsYouTotal(muted: (row: ResourceRow, space: string) => boolean): number {
+    return this.directoryOwners().reduce((total: number, owner: ClientModel) => total + owner.phoneAgentBadge(muted), 0);
+  }
+  /** The Persona dot's number (`persona_cards`) over every assistant this directory lists. */
+  personaCardsTotal(): number {
+    return this.directoryOwners().reduce((total: number, owner: ClientModel) => total + owner.phonePersonaCardsBadge(), 0);
+  }
   phoneNeedsYouBadge(muted: (row: ResourceRow, space: string) => boolean): number {
     return this.phoneAgentBadge(muted) + this.phonePersonaCardsBadge();
   }

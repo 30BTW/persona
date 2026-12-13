@@ -159,7 +159,10 @@ export struct ShellNeedsYou {
       else if (entry.input.kind === 'agent') agents.push(entry.input);
       else inbox.push(entry.input);
     });
-    return selectShellNeedsYouItems(agents, inbox, this.maxVisible, !this.model.inboxPageVisible(), questions);
+    return selectShellNeedsYouItems(agents, inbox, this.maxVisible, !this.model.inboxPageVisible(), questions, {
+      questions: this.model.personaCardsTotal(),
+      agents: this.model.agentsNeedsYouTotal((row: ResourceRow): boolean => Wire.bool(row.data(), 'muted'))
+    });
   }
 
   private itemSymbol(item: ShellNeedsYouInputItem): Resource {

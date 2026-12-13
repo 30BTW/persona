@@ -1414,6 +1414,11 @@ on upgrade; existing shared structured-question components and explicit decision
   - **One number**: the drawer's and sidebar's To-dos row, the folded Pages heading, the Needs you header, the guard
     line and the iOS 26 subtitle show the same N, from one source; with several assistants it is counted from the
     current assistant's rows, the ones the list shows (`docs/apple/ios.md` "To-dos (V1, #10465)").
+  - **One number on HarmonyOS**: the Agents tab's badge, the home Needs you dock's header and overflow line and the
+    widgets say the same Needs you number, the Agents badge's (`agents_needs_you`, or the badge's local fallback); the
+    dock's Assistant questions are the Persona dot's number (`persona_cards`). The dock adds only its Inbox action
+    items on top, and shows no more rows of a kind than its count. Why: the dock added its own rows and the widget
+    swapped in the open session's pending requests, so the home screen and the tab bar said two numbers.
   - The page is chosen once, when it is made: a hub that starts listing `todo_view` while today's To-dos is up, or
     while a to-do is pushed over it, changes it the next time To-dos opens, never under the owner's eyes; meanwhile the
     drawer's and sidebar's To-dos number stays today's, so the page and the drawer never say two numbers.
@@ -3322,6 +3327,8 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
   parent's dock, "From side session · <title>". It is counted once under the parent, and a link to it, its
   notification and its Needs you row open the parent's page with that side shown. A request of a row that belongs to a
   side (`folded_side`, its own Codex child) goes with that side.
+  Counted once under the parent holds on every client that draws the hub's `agents_needs_you` (web, Apple, Android and
+  HarmonyOS); where the request is shown is the web's rule above.
   **To-dos** (iOS, hubs with `todo_view`, from #10465's switch-on; `docs/design/proposals/todos-redesign.md` 3.7): a
   to-do is the home of the requests the to-do itself raises: a decision, Check the result, Didn't start, a sign-in,
   proposed steps and a possible duplicate. Their card (`AskCard`) sits on the to-do's page under its state line. Its
