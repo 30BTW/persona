@@ -971,9 +971,9 @@
 3. **Rollout**: The selected Manager advertises the route only with a supporting Hub. An older Hub or Manager hides the entry (404).
 4. **Client status**:
    - **Server** (`shipped`): Plans the defaults, overrides, scheduled tasks and presets with the override evaluator and writes them in one transaction.
-   - **Web** (`shipped`): The Everyday models card previews, applies and undoes; a 409 reloads the catalog for the new revision, and a failed Undo is said on its banner (#30107, #30154). It says each source's health and quota, folds out the conversations that will follow, and has the cross-agent switch.
+   - **Web** (`shipped`): The Everyday models card previews, applies and undoes; a 409 reloads the catalog for the new revision, and a failed Undo is said on its banner (#30107, #30154). It says each source's health and quota, supports balanced-pool mode (2-3 sources) when advertised, folds out the conversations that will follow with pick source and time, and has the cross-agent switch.
    - **iOS** (`gap`): Generated PersonaWire contract only; no Settings entry yet.
-   - **Android** (`shipped`): Settings › Model configuration has a Switch all models page (source, model, thinking level, options off by default, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away. Sources say their health and quota, the preview folds out the conversations that will follow, and the cross-agent switch sits under the options.
+   - **Android** (`shipped`): Settings › Model configuration has a Switch all models page (single-source or balanced-pool mode with 2-3 sources when advertised, model, thinking level, options off by default, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away. Sources say their health and quota, the preview folds out the conversations that will follow with pick source and time, and the cross-agent switch sits under the options.
    - **Harmony** (`n/a`): No Harmony reader uses the model catalog yet.
 5. **Exit bar**: A real Postgres run covers a preview, an apply with overrides, scheduled tasks and presets, an Undo, a stale revision and follow_defaults staying off by default.
 6. **Evidence**:

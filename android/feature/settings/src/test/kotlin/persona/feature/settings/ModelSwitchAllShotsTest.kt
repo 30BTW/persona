@@ -148,6 +148,85 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
         capture("conversations")
     }
 
+    /** Audit A8 + A14: balanced pool mode with auto-created profile, candidate pool preview, and pick source + legacy fallback. */
+    @Test fun balancedPoolAndPickSources() {
+        var dark by mutableStateOf(false)
+        val hub = SwitchAllFakeHub().apply {
+            switchAnswer = { request ->
+                persona.core.contracts.api.ModelSwitchAllOutcome.Done(switchResult(request.dryRun).copy(
+                    willCreateProfile = true,
+                    activeProfileId = "balanced",
+                    activeProfileName = "Balanced",
+                    changes = listOf(
+                        persona.core.contracts.generated.ModelSwitchChange(
+                            persona.core.contracts.generated.ModelSwitchTargetKind.Preset,
+                            "core", "core",
+                            persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-old", "high"),
+                            persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "xhigh"),
+                            afterCandidates = listOf(
+                                persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "xhigh"),
+                                persona.core.contracts.generated.ModelSwitchBinding("launcher.codex", "Codex", "codex-model", "xhigh"),
+                            ),
+                            balanced = true,
+                        ),
+                    ),
+                    conversations = followingPicks,
+                ))
+            }
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                Box(Modifier.testTag("shot").fillMaxSize().background(PersonaTheme.palette.background)) { ModelSwitchAllPage(model) {} }
+            }
+        }
+        fun capture(part: String) {
+            for (night in listOf(false, true)) {
+                dark = night
+                Snapshot.sendApplyNotifications(); rule.waitForIdle()
+                val bitmap = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
+                File(out(), "android-switch-all-$part-$lang-${if (night) "dark" else "light"}.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+            dark = false
+            Snapshot.sendApplyNotifications(); rule.waitForIdle()
+        }
+        fun scrollTo(key: String) { rule.onNode(hasScrollToKeyAction()).performScrollToKey(key); rule.waitForIdle() }
+        rule.waitForIdle()
+        rule.onNodeWithText(balancedModeLabel()).performClick()
+        rule.waitForIdle()
+        scrollTo("source-launcher.claude")
+        rule.onNodeWithTag("switch-all-balanced-source-launcher.claude").performClick()
+        rule.waitForIdle()
+        scrollTo("source-launcher.codex")
+        rule.onNodeWithTag("switch-all-balanced-source-launcher.codex").performClick()
+        rule.waitForIdle()
+        scrollTo("mode")
+        capture("balanced-picker")
+        scrollTo("actions")
+        rule.onNodeWithTag("switch-all-preview").assertIsEnabled()
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        scrollTo("will-create-profile")
+        rule.onNodeWithTag("switch-all-will-create-profile").assertExists()
+        scrollTo("change-preset-core")
+        rule.onNodeWithTag("switch-all-change-core").assertExists()
+        rule.onNodeWithTag("switch-all-balanced-badge-core", useUnmergedTree = true).assertExists()
+        capture("balanced-preview")
+        scrollTo("conversations")
+        rule.onNodeWithTag("switch-all-conversations").performClick()
+        rule.waitForIdle()
+        scrollTo("conversation-pro-main-1")
+        rule.onNodeWithTag("switch-all-conversation-main-1").assert(hasAnyDescendant(hasText(appSourceLabel(), substring = true)))
+        capture("balanced-conversations")
+    }
+
+    private fun balancedModeLabel() = when (lang) { "ja" -> "バランス使用"; "zh" -> "平衡使用"; else -> "Balanced pool" } // i18n-ignore: the shown label
+
+    private fun appSourceLabel() = when (lang) { "ja" -> "会話で選択"; "zh" -> "在对话里选的"; else -> "Chosen in the conversation" } // i18n-ignore: the shown label
+
     private fun quotaText() = when (lang) { "ja" -> "残り 62%"; "zh" -> "剩余 62%"; else -> "62% left" } // i18n-ignore: the shown label
 
     private fun undoLabel() = when (lang) { "ja" -> "元に戻す"; "zh" -> "撤销"; else -> "Undo" } // i18n-ignore: the shown label

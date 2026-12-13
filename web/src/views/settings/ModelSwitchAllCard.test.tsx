@@ -247,7 +247,7 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     await click("switch-all-conversations-toggle");
     const main = q("switch-all-conversation-session-1")!.textContent;
     expect(main).toContain("Main conversation");
-    expect(main).toContain("launcher.claude · claude-small · Model set");
+    expect(main).toContain("launcher.claude · claude-small · Chosen in the conversation ·");
     expect(q("switch-all-conversation-session-1")!.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-01T08:00:00Z");
     expect(q("switch-all-conversation-s-lead")?.textContent).toContain("Supervisor");
     expect(q("switch-all-conversation-s-lead")?.textContent).toContain("Hands off next message");
@@ -392,5 +392,92 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     await click("switch-all-open");
     expect(q("switch-all-will-skip")?.textContent).toBe("Pinned directions to skip: 1");
     expect(q("direction-pin-row-s-former-lead")).toBeNull();
+  });
+
+  it("hides balanced pool mode when the server does not advertise balanced", async () => {
+    const older = structuredClone(switchAll.ModelSwitchSources[0]) as { balanced?: boolean; sources: unknown[] };
+    delete older.balanced;
+    await render(catalog(true), [], { other: (url) => (url.includes("/switch-sources") ? json(older) : undefined) });
+    await click("switch-all-open");
+    expect(q("switch-all-mode-balanced")).toBeNull();
+    expect(q("switch-all-source")).not.toBeNull();
+  });
+
+  it("previews and applies a balanced pool with sources[], auto-created profile notice, and X-Persona-Manager", async () => {
+    const calls: { url: string; body?: unknown; method?: string; headers?: Headers }[] = [];
+    const balPreview = structuredClone(switchAll.ModelSwitchAllResult[0]) as Record<string, unknown>;
+    balPreview.will_create_profile = true;
+    balPreview.active_profile_id = "balanced";
+    balPreview.active_profile_name = "Balanced";
+    await render(catalog(true), calls, {
+      switchAll: (sent) => json(sent.dry_run
+        ? { ...balPreview, dry_run: true, applied: false, undo_receipt: undefined }
+        : { ...balPreview, dry_run: false, applied: true, created_profile: true, undo_receipt: "bal-receipt" }),
+    });
+    await click("switch-all-open");
+    // Default mode is single source.
+    expect(q("switch-all-source")).not.toBeNull();
+    await click("switch-all-mode-balanced");
+    expect(q("switch-all-balanced-picker")).not.toBeNull();
+    expect(q("switch-all-preview")).toHaveProperty("disabled", true);
+    // Checking 1 launcher + 1 API is still < 2 launcher/managed sources.
+    await click("switch-all-balanced-source-launcher.claude");
+    await click("switch-all-balanced-source-fixture-api");
+    expect(q("switch-all-preview")).toHaveProperty("disabled", true);
+    // Adding a second launcher/managed source enables preview and allows picking a per-source model.
+    await click("switch-all-balanced-source-launcher.channel");
+    await pick("switch-all-balanced-model-launcher.claude", "claude-small");
+    expect(q("switch-all-preview")).toHaveProperty("disabled", false);
+
+    await click("switch-all-preview");
+    const previewCall = calls.filter((c) => c.url.includes("/switch-all")).at(-1)!;
+    expect(previewCall.headers?.get(MANAGER_HEADER)).toBe("assistant");
+    expect(previewCall.body).toMatchObject({
+      provider: "launcher.claude",
+      sources: [
+        { provider: "launcher.claude", model: "claude-small" },
+        { provider: "fixture-api" },
+        { provider: "launcher.channel" },
+      ],
+      include_tiers: true,
+      dry_run: true,
+    });
+    expect(q("switch-all-will-create-profile")?.textContent).toContain("Balanced");
+    expect(q("switch-all-balanced-badge-core")?.textContent).toBe("Balanced pool");
+    expect(q("switch-all-preview-list")?.textContent).toContain("Claude Code · claude-default · xhigh + Codex · codex-model · xhigh");
+
+    await click("switch-all-apply");
+    const applyCall = calls.filter((c) => c.url.includes("/switch-all")).at(-1)!;
+    expect(applyCall.headers?.get(MANAGER_HEADER)).toBe("assistant");
+    expect(applyCall.body).toMatchObject({ dry_run: false, sources: [{ provider: "launcher.claude", model: "claude-small" }, { provider: "fixture-api" }, { provider: "launcher.channel" }] });
+
+    await click("switch-all-undo");
+    const restoreCall = calls.find((c) => c.url.includes("/overrides/restore"))!;
+    expect(restoreCall.headers?.get(MANAGER_HEADER)).toBe("assistant");
+    expect(restoreCall.body).toEqual({ undo_receipt: "bal-receipt" });
+  });
+
+  it("shows pick source and time in conversation preview and handles legacy picks without a source", async () => {
+    const hourAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const preview = structuredClone(switchAll.ModelSwitchAllResult[0]) as { conversations: Record<string, unknown>[] };
+    preview.conversations = [
+      { session_id: "s-app", machine_id: "server", title: "Main chat", current: { provider: "launcher.claude", provider_name: "Claude Code", model: "claude-small" }, role: "main", source: "app", picked_at: hourAgo },
+      { session_id: "s-tier", machine_id: "server", title: "Tier run", current: { provider: "launcher.claude", provider_name: "Claude Code", model: "claude-small" }, role: "other", source: "tier", picked_at: hourAgo },
+      { session_id: "s-chat", machine_id: "server", title: "Lark cmd", current: { provider: "launcher.claude", provider_name: "Claude Code", model: "claude-small" }, role: "supervisor", source: "chat" },
+      { session_id: "s-lastgood", machine_id: "server", title: "Restored", current: { provider: "launcher.claude", provider_name: "Claude Code", model: "claude-small" }, role: "other", source: "last_good", picked_at: hourAgo },
+      { session_id: "s-legacy", machine_id: "server", title: "Older pick", current: { provider: "launcher.claude", provider_name: "Claude Code", model: "claude-small" }, role: "other", picked_at: hourAgo },
+    ];
+    await render(catalog(true), [], { switchAll: () => json({ ...preview, dry_run: true, applied: false, undo_receipt: undefined }) });
+    await click("switch-all-open");
+    await pick("switch-all-source", "launcher.claude");
+    await click("switch-all-followDefaults");
+    await click("switch-all-preview");
+    await click("switch-all-conversations-toggle");
+    expect(q("switch-all-conversation-s-app")?.textContent).toContain("Chosen in the conversation ·");
+    expect(q("switch-all-conversation-s-tier")?.textContent).toContain("Started on a tier ·");
+    expect(q("switch-all-conversation-s-chat")?.textContent).toContain("Set by a chat command");
+    expect(q("switch-all-conversation-s-lastgood")?.textContent).toContain("Put back on the last working setting ·");
+    // Legacy pick without source falls back to "Model set <time>" without error.
+    expect(q("switch-all-conversation-s-legacy")?.textContent).toContain("Model set ");
   });
 });

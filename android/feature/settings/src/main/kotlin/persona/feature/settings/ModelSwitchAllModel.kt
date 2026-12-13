@@ -16,6 +16,8 @@ import persona.core.contracts.generated.ModelDirectionPins
 import persona.core.contracts.generated.ModelSwitchAllRequest
 import persona.core.contracts.generated.ModelSwitchAllResult
 import persona.core.contracts.generated.ModelSwitchSource
+import persona.core.contracts.generated.ModelSwitchSourceGroup
+import persona.core.contracts.generated.ModelSwitchSourceTarget
 import persona.core.designsystem.failureReasonText
 
 /**
@@ -36,8 +38,8 @@ internal class ModelSwitchAllModel(
     suspend fun loadSources() {
         if (state.value.sources != null) return
         try {
-            val sources = api.switchSources().sources
-            mutable.update { it.copy(sources = sources, error = null) }
+            val response = api.switchSources()
+            mutable.update { it.copy(sources = response.sources, balancedSupported = response.balanced == true, error = null) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) } }
     }
@@ -120,6 +122,19 @@ internal class ModelSwitchAllModel(
     fun pickSource(provider: String) = choose { it.copy(provider = provider, model = "", effort = "") }
     fun pickModel(model: String) = choose { it.copy(model = model, effort = "") }
     fun pickEffort(effort: String) = choose { it.copy(effort = effort) }
+    fun pickMode(mode: ModelSwitchAllMode) = choose { it.copy(mode = mode) }
+    fun toggleBalancedSource(provider: String) = choose { choice ->
+        val existing = choice.balancedSources.any { it.provider == provider }
+        val next = when {
+            existing -> choice.balancedSources.filterNot { it.provider == provider }
+            choice.balancedSources.size >= 3 -> choice.balancedSources
+            else -> choice.balancedSources + ModelBalancedPick(provider)
+        }
+        choice.copy(balancedSources = next)
+    }
+    fun pickBalancedModel(provider: String, model: String) = choose { choice ->
+        choice.copy(balancedSources = choice.balancedSources.map { if (it.provider == provider) it.copy(model = model) else it })
+    }
 
     suspend fun preview() { val _ = send(dryRun = true) }
 
@@ -129,7 +144,7 @@ internal class ModelSwitchAllModel(
     private suspend fun send(dryRun: Boolean): Boolean {
         val now = state.value
         val rev = revision()
-        if (now.busy != null || now.choice.provider.isBlank() || rev.isNullOrBlank() || (!dryRun && now.preview == null)) return false
+        if (now.busy != null || !now.canPreview || rev.isNullOrBlank() || (!dryRun && now.preview == null)) return false
         mutable.update { it.copy(busy = if (dryRun) ModelSwitchAllBusy.Preview else ModelSwitchAllBusy.Apply, error = null, undoError = null) }
         return try {
             when (val outcome = api.switchAll(now.choice.request(dryRun, rev))) {
@@ -180,6 +195,10 @@ internal class ModelSwitchAllModel(
 
 internal enum class ModelSwitchAllBusy { Preview, Apply, Undo }
 
+internal enum class ModelSwitchAllMode { Single, Balanced }
+
+internal data class ModelBalancedPick(val provider: String, val model: String = "")
+
 /** A direction pin being set: the lead, its title, the launcher source and an optional model ("" is the source's default),
  *  and the effort the pin already has, kept as it is: the hub replaces the whole pin on save and this editor has no
  *  effort control. */
@@ -191,23 +210,36 @@ internal fun pinText(pin: ModelDirectionPin, sourceName: (String) -> String): St
 
 /** What the person chose; every option is off until they turn it on. */
 internal data class ModelSwitchAllChoice(
+    val mode: ModelSwitchAllMode = ModelSwitchAllMode.Single,
     val provider: String = "",
     val model: String = "",
     val effort: String = "",
+    val balancedSources: List<ModelBalancedPick> = emptyList(),
     val includeOverrides: Boolean = false,
     val includeTiers: Boolean = false,
     val clearRoutines: Boolean = false,
     val followDefaults: Boolean = false,
 ) {
-    fun request(dryRun: Boolean, revision: String) = ModelSwitchAllRequest(
-        provider = provider, model = model.ifBlank { null }, effort = effort.ifBlank { null },
-        includeOverrides = includeOverrides, includeTiers = includeTiers, followDefaults = followDefaults,
-        clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
-    )
+    fun request(dryRun: Boolean, revision: String) = if (mode == ModelSwitchAllMode.Balanced && balancedSources.isNotEmpty()) {
+        ModelSwitchAllRequest(
+            provider = balancedSources.first().provider,
+            sources = balancedSources.map { ModelSwitchSourceTarget(provider = it.provider, model = it.model.ifBlank { null }) },
+            includeOverrides = includeOverrides, includeTiers = true, followDefaults = followDefaults,
+            clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
+        )
+    } else {
+        ModelSwitchAllRequest(
+            provider = provider, model = model.ifBlank { null }, effort = effort.ifBlank { null },
+            includeOverrides = includeOverrides, includeTiers = includeTiers, followDefaults = followDefaults,
+            clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
+        )
+    }
 }
 
 internal data class ModelSwitchAllState(
     val sources: List<ModelSwitchSource>? = null,
+    /** True when the server advertises balanced-pool support on switch-sources. */
+    val balancedSupported: Boolean = false,
     val choice: ModelSwitchAllChoice = ModelSwitchAllChoice(),
     val preview: ModelSwitchAllResult? = null,
     val applied: ModelSwitchAllResult? = null,
@@ -245,7 +277,18 @@ internal data class ModelSwitchAllState(
     /** Launcher sources a direction can be pinned to (the server refuses the rest). */
     val pinSources: List<ModelSwitchSource> get() =
         sources.orEmpty().filter { it.provider.startsWith("launcher.") && it.health != persona.core.contracts.generated.ModelSwitchSourceHealth.Down }
+    val isBalanced: Boolean get() = balancedSupported && choice.mode == ModelSwitchAllMode.Balanced
+    val balancedLauncherCount: Int get() = choice.balancedSources.count { pick ->
+        val group = sources?.firstOrNull { it.provider == pick.provider }?.group
+        group == ModelSwitchSourceGroup.Launcher || group == ModelSwitchSourceGroup.Managed
+    }
+    val canPreview: Boolean get() = if (isBalanced) {
+        choice.balancedSources.size in 2..3 && balancedLauncherCount >= 2
+    } else {
+        choice.provider.isNotBlank()
+    }
     val source: ModelSwitchSource? get() = sources?.firstOrNull { it.provider == choice.provider }
     val efforts: List<String> get() = source?.models?.firstOrNull { it.id == choice.model }?.efforts.orEmpty()
-    val canApply: Boolean get() = busy == null && preview != null && (preview.changes.isNotEmpty() || preview.conversations.isNotEmpty())
+    val canApply: Boolean get() = busy == null && preview != null &&
+        (preview.changes.isNotEmpty() || preview.conversations.isNotEmpty() || preview.willCreateProfile == true)
 }

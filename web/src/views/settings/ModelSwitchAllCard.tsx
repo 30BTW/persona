@@ -16,6 +16,7 @@ import type {
   ModelDirectionLead,
   ModelDirectionPin,
   ModelDirectionPins,
+  ModelPickSource,
   ModelSwitchAllRequest,
   ModelSwitchAllResult,
   ModelSwitchBinding,
@@ -47,6 +48,24 @@ interface PinDraft {
   effort: string;
 }
 
+interface BalancedPick {
+  provider: string;
+  model: string;
+}
+
+const PICK_SOURCE_KEYS: Record<ModelPickSource, string> = {
+  app: "settings-modelconfiguration.switch_all_pick_source_app",
+  start: "settings-modelconfiguration.switch_all_pick_source_start",
+  tier: "settings-modelconfiguration.switch_all_pick_source_tier",
+  switch: "settings-modelconfiguration.switch_all_pick_source_switch",
+  chat: "settings-modelconfiguration.switch_all_pick_source_chat",
+  last_good: "settings-modelconfiguration.switch_all_pick_source_last_good",
+};
+
+function pickSourceLabel(source?: ModelPickSource): string {
+  return source && source in PICK_SOURCE_KEYS ? t(PICK_SOURCE_KEYS[source]) : "";
+}
+
 /** What the list says about a source besides its name: its health when not ok, and the quota it has left. */
 export function sourceStatus(s: Pick<ModelSwitchSource, "health" | "health_note" | "quota_left_percent">): string {
   const parts: string[] = [];
@@ -70,6 +89,9 @@ function bindingText(b: ModelSwitchBinding): string {
 export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?: string; revision: string; onChanged: () => Promise<unknown> | void }) {
   const [open, setOpen] = useState(false);
   const [sources, setSources] = useState<ModelSwitchSource[] | null>(null);
+  const [balancedSupported, setBalancedSupported] = useState(false);
+  const [mode, setMode] = useState<"single" | "balanced">("single");
+  const [balancedPicks, setBalancedPicks] = useState<BalancedPick[]>([]);
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -124,7 +146,11 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     if (!open || sources) return;
     let live = true;
     modelSwitchSources(manager).then(
-      (body) => live && setSources(body.sources ?? []),
+      (body) => {
+        if (!live) return;
+        setSources(body.sources ?? []);
+        setBalancedSupported(body.balanced === true);
+      },
       (e) => live && setError(errorText(e)),
     );
     return () => { live = false; };
@@ -133,12 +159,39 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const source = sources?.find((s) => s.provider === provider);
   const efforts = useMemo(() => source?.models.find((m) => m.id === model)?.efforts ?? [], [source, model]);
   const choose = (next: () => void) => { next(); setPreview(null); setError(""); };
+  const isBalanced = balancedSupported && mode === "balanced";
+  const balancedLauncherCount = balancedPicks.filter((p) => {
+    const s = sources?.find((x) => x.provider === p.provider);
+    return s?.group === "launcher" || s?.group === "managed";
+  }).length;
+  const canPreview = isBalanced
+    ? balancedPicks.length >= 2 && balancedPicks.length <= 3 && balancedLauncherCount >= 2
+    : Boolean(provider);
 
-  const request = (dry: boolean, rev: string): ModelSwitchAllRequest => ({
-    provider, model: model || undefined, effort: effort || undefined, include_overrides: options.includeOverrides,
-    include_tiers: options.includeTiers, clear_routine_overrides: options.clearRoutines, follow_defaults: options.followDefaults,
-    dry_run: dry, expected_revision: rev,
-  });
+  const toggleBalanced = (prov: string) => choose(() => setBalancedPicks((prev) => {
+    if (prev.some((p) => p.provider === prov)) return prev.filter((p) => p.provider !== prov);
+    if (prev.length >= 3) return prev;
+    return [...prev, { provider: prov, model: "" }];
+  }));
+  const setBalancedModel = (prov: string, nextModel: string) => choose(() =>
+    setBalancedPicks((prev) => prev.map((p) => (p.provider === prov ? { ...p, model: nextModel } : p))));
+
+  const request = (dry: boolean, rev: string): ModelSwitchAllRequest => (isBalanced
+    ? {
+      provider: balancedPicks[0]?.provider ?? "",
+      sources: balancedPicks.map((p) => ({ provider: p.provider, model: p.model || undefined })),
+      include_overrides: options.includeOverrides,
+      include_tiers: true,
+      clear_routine_overrides: options.clearRoutines,
+      follow_defaults: options.followDefaults,
+      dry_run: dry,
+      expected_revision: rev,
+    }
+    : {
+      provider, model: model || undefined, effort: effort || undefined, include_overrides: options.includeOverrides,
+      include_tiers: options.includeTiers, clear_routine_overrides: options.clearRoutines, follow_defaults: options.followDefaults,
+      dry_run: dry, expected_revision: rev,
+    });
 
   // A 409 means the models changed since the catalog was read: reload it for the new revision, then preview again.
   const fail = async (e: unknown) => {
@@ -253,7 +306,21 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       </div>
       <p className="mb-3 text-submeta leading-relaxed text-ink-3">{t("settings-modelconfiguration.switch_all_intro")}</p>
       {!sources && !error && <p className="text-meta text-ink-3">{t("settings-modelconfiguration.switch_all_loading")}</p>}
-      {sources && (
+      {sources && balancedSupported && (
+        <div role="radiogroup" aria-label={t("settings-modelconfiguration.switch_all_title")} className="mb-2.5 inline-flex flex-wrap gap-1 rounded-control bg-inset p-0.5">
+          {(["single", "balanced"] as const).map((nextMode) => {
+            const active = mode === nextMode;
+            return (
+              <button key={nextMode} type="button" role="radio" aria-checked={active} data-testid={`switch-all-mode-${nextMode}`}
+                className={`rounded-control px-2.5 py-1 text-submeta font-medium transition-colors ${active ? "bg-surface text-ink shadow-sm" : "text-ink-3 hover:text-ink"}`}
+                onClick={() => choose(() => setMode(nextMode))}>
+                {t(`settings-modelconfiguration.switch_all_mode_${nextMode}`)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {sources && !isBalanced && (
         <div className="grid gap-2 sm:grid-cols-3">
           <select aria-label={t("settings-modelconfiguration.switch_all_source")} data-testid="switch-all-source" className={pickerInputClass}
             value={provider} onChange={(e) => choose(() => { setProvider(e.target.value); setModel(""); setEffort(""); })}>
@@ -283,14 +350,73 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
           </select>
         </div>
       )}
-      {source && sourceStatus(source) && (
+      {sources && isBalanced && (
+        <div data-testid="switch-all-balanced-picker" className="space-y-2">
+          <p className="text-submeta leading-relaxed text-ink-3">{t("settings-modelconfiguration.switch_all_balanced_intro")}</p>
+          {(["launcher", "managed", "api"] as const).map((group) => {
+            const list = sources.filter((s) => s.group === group);
+            if (list.length === 0) return null;
+            return (
+              <div key={group} className="rounded-control bg-inset px-2.5 py-1.5">
+                <p className="mb-1 text-submeta font-medium text-ink-2">{t(`settings-modelconfiguration.switch_all_group_${group}`)}</p>
+                <ul className="divide-y divide-line">
+                  {list.map((s) => {
+                    const picked = balancedPicks.find((p) => p.provider === s.provider);
+                    const checked = Boolean(picked);
+                    const disabled = s.health === "down" || (!checked && balancedPicks.length >= 3);
+                    const status = sourceStatus(s);
+                    return (
+                      <li key={s.provider} className="py-1.5">
+                        <label className={`flex items-start gap-2 text-meta ${disabled ? "text-ink-3 opacity-60" : "text-ink"}`}>
+                          <input type="checkbox" className="mt-1 shrink-0" checked={checked} disabled={disabled}
+                            data-testid={`switch-all-balanced-source-${s.provider}`} onChange={() => toggleBalanced(s.provider)} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block break-words">{s.name}</span>
+                            {status && (
+                              <span className={`block text-submeta ${s.health === "ok" ? "text-ink-3" : "text-orange"}`}>{status}</span>
+                            )}
+                          </span>
+                        </label>
+                        {checked && s.models.length > 0 && (
+                          <div className="mt-1.5 pl-6">
+                            <select aria-label={`${s.name} ${t("settings-modelconfiguration.switch_all_model")}`}
+                              data-testid={`switch-all-balanced-model-${s.provider}`} className={pickerInputClass}
+                              value={picked?.model ?? ""} onChange={(e) => setBalancedModel(s.provider, e.target.value)}>
+                              <option value="">{t("settings-modelconfiguration.switch_all_source_default")}</option>
+                              {s.models.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
+                            </select>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })}
+          {!canPreview && (
+            <p data-testid="switch-all-balanced-hint" className="text-submeta text-ink-3">
+              {t("settings-modelconfiguration.switch_all_balanced_min_hint")}
+            </p>
+          )}
+        </div>
+      )}
+      {!isBalanced && source && sourceStatus(source) && (
         <p data-testid="switch-all-source-status" className={`mt-1 text-submeta ${source.health === "ok" ? "text-ink-3" : "text-orange"}`}>
           {source.name}: {sourceStatus(source)}
         </p>
       )}
       <div className="mt-2">
         {check("includeOverrides", t("settings-modelconfiguration.switch_all_include_overrides"))}
-        {check("includeTiers", t("settings-modelconfiguration.switch_all_include_tiers"))}
+        {isBalanced ? (
+          <label className="flex items-start gap-2 py-1 text-meta text-ink-3">
+            <input type="checkbox" className="mt-1" checked disabled data-testid="switch-all-includeTiers" />
+            <span className="min-w-0">
+              {t("settings-modelconfiguration.switch_all_include_tiers")}
+              <span className="block text-submeta text-ink-3">{t("settings-modelconfiguration.switch_all_balanced_tiers_included")}</span>
+            </span>
+          </label>
+        ) : check("includeTiers", t("settings-modelconfiguration.switch_all_include_tiers"))}
         {check("clearRoutines", t("settings-modelconfiguration.switch_all_clear_routines"))}
         {check("followDefaults", t("settings-modelconfiguration.switch_all_follow"), t("settings-modelconfiguration.switch_all_follow_hint"))}
       </div>
@@ -303,10 +429,10 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       {preview && <PreviewList result={preview} />}
       <WillSkip directions={counts.directions} conversations={options.followDefaults ? counts.conversations : 0} />
       <div className="mt-3 flex flex-wrap justify-end gap-2">
-        <Button tone="secondary" size="sm" testId="switch-all-preview" disabled={!provider || busy !== ""} busy={busy === "preview"} onClick={() => void runPreview()}>
+        <Button tone="secondary" size="sm" testId="switch-all-preview" disabled={!canPreview || busy !== ""} busy={busy === "preview"} onClick={() => void runPreview()}>
           {t("settings-modelconfiguration.switch_all_preview")}
         </Button>
-        <Button tone="primary" size="sm" testId="switch-all-apply" disabled={!preview || preview.changes.length === 0 && preview.conversations.length === 0 || busy !== ""}
+        <Button tone="primary" size="sm" testId="switch-all-apply" disabled={!preview || preview.changes.length === 0 && preview.conversations.length === 0 && !preview.will_create_profile || busy !== ""}
           busy={busy === "apply"} onClick={() => void runApply()}>
           {t("settings-modelconfiguration.switch_all_apply", { count: formatNumber(preview?.changes.length ?? 0) })}
         </Button>
@@ -325,11 +451,25 @@ function PreviewList({ result }: { result: ModelSwitchAllResult }) {
           ? t("settings-modelconfiguration.switch_all_nothing")
           : t("settings-modelconfiguration.switch_all_changes", { count: formatNumber(result.changes.length) })}
       </p>
+      {result.will_create_profile && (
+        <p data-testid="switch-all-will-create-profile" className="mb-1.5 text-submeta text-ink-2">
+          {t("settings-modelconfiguration.switch_all_will_create_profile", { name: result.active_profile_name || result.active_profile_id || "" })}
+        </p>
+      )}
       <ul className="divide-y divide-line">
         {result.changes.map((c) => (
           <li key={`${c.kind}:${c.id}`} className="py-1.5 text-submeta">
-            <span className="text-ink">{c.name}</span>
-            <span className="block break-words text-ink-3">{bindingText(c.before)} → {bindingText(c.after)}</span>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+              <span className="text-ink">{c.name}</span>
+              {c.balanced && (
+                <span data-testid={`switch-all-balanced-badge-${c.id}`} className="rounded-control bg-surface px-1.5 text-ink-2">
+                  {t("settings-modelconfiguration.switch_all_balanced_pool_badge")}
+                </span>
+              )}
+            </div>
+            <span className="block break-words text-ink-3">
+              {bindingText(c.before)} → {c.after_candidates && c.after_candidates.length > 0 ? c.after_candidates.map(bindingText).join(" + ") : bindingText(c.after)}
+            </span>
           </li>
         ))}
       </ul>
@@ -374,6 +514,7 @@ function PreviewList({ result }: { result: ModelSwitchAllResult }) {
  *  next turn does (another launcher of the same agent, or a handoff to another kind of agent). */
 function ConversationRow({ pick }: { pick: ModelConversationPick }) {
   const role = pick.role === "main" || pick.role === "supervisor" ? t(`settings-modelconfiguration.switch_all_role_${pick.role}`) : "";
+  const sourceLabel = pickSourceLabel(pick.source);
   const when = relativeTime(pick.picked_at);
   const badges = [
     pick.other_engine && t("settings-modelconfiguration.switch_all_other_engine"),
@@ -387,7 +528,13 @@ function ConversationRow({ pick }: { pick: ModelConversationPick }) {
       </div>
       <span className="block break-words text-ink-3">
         {bindingText(pick.current)}
-        {when && <> · <time dateTime={pick.picked_at} title={exactTime(pick.picked_at)}>{t("settings-modelconfiguration.switch_all_picked_at", { time: when })}</time></>}
+        {sourceLabel && when && (
+          <> · {sourceLabel} · <time dateTime={pick.picked_at} title={exactTime(pick.picked_at)}>{when}</time></>
+        )}
+        {sourceLabel && !when && <> · {sourceLabel}</>}
+        {!sourceLabel && when && (
+          <> · <time dateTime={pick.picked_at} title={exactTime(pick.picked_at)}>{t("settings-modelconfiguration.switch_all_picked_at", { time: when })}</time></>
+        )}
       </span>
       {badges.length > 0 && (
         <span className="mt-0.5 flex flex-wrap gap-1">

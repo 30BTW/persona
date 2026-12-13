@@ -458,13 +458,16 @@ samples live in `schema/wire/model-switch-all.schema.json` and `spec/fixtures/mo
   after a `409` so the next preview carries the new revision, and say a failed Undo where Undo was, taking Undo away
   when the receipt expired (`410`) or the rows changed since (`409`). An older Hub or Manager hides the entry.
   Both also say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen,
-  fold out the preview's `conversations` with their role, model, `picked_at` and next turn ("New launcher next turn"
+  offer a Single source / Balanced pool mode switch when `switch-sources` advertises `balanced: true` (picking 2–3
+  sources with at least two launchers or managed sources, showing the auto-created profile notice and balanced pool
+  candidates in the preview), fold out the preview's `conversations` with their role, model, pick `source` and
+  `picked_at` ("Source · Time", falling back to time-only for older picks) and next turn ("New launcher next turn"
   for `launcher_change`, "Hands off next message" for `other_engine`; a pinned conversation stays under the pinned
   skips only), and offer `assistant.follow_defaults_across_agents` as a switch under the options. That switch is a
   setting of its own, saved at once with `PUT /api/v1/assistant` rather than sent with the switch, and drops the
   preview; when `GET /api/v1/assistant/segments` says conversation segments are off, a note says it cannot take
   effect yet ("Handing off to another kind of agent" below). A server without the setting shows no switch
-  (`web/e2e/switch-all-gaps.mjs`).
+  (`web/e2e/switch-all-gaps.mjs`, `web/e2e/switch-all-balance.mjs`).
 
 ### Direction pins
 

@@ -294,5 +294,18 @@
   "switch_all_other_engine": "下一条消息交接",
   "switch_all_across_title": "默认换成另一种 Agent 时也跟过去",
   "switch_all_across_hint": "默认换成另一种 Agent（比如 Claude Code 换成 Codex）时，主对话和跟随默认的主管会在下一条消息交接过去。关闭时它们留在原来的 Agent 上。",
-  "switch_all_across_needs_segments": "需要打开对话分段，这台服务器上现在是关的。打开之前，对话会留在原来的 Agent 上。"
+  "switch_all_across_needs_segments": "需要打开对话分段，这台服务器上现在是关的。打开之前，对话会留在原来的 Agent 上。",
+  "switch_all_mode_single": "单模型",
+  "switch_all_mode_balanced": "平衡使用",
+  "switch_all_balanced_intro": "勾选 2–3 个来源（至少 2 个 Agent 启动器或托管来源），组成跨家族、按剩余额度配速的平衡池。当前没有启用方案时会自动建一个，撤销时一并清掉。",
+  "switch_all_balanced_min_hint": "请勾选 2–3 个来源，其中至少 2 个是启动器或托管来源。",
+  "switch_all_balanced_tiers_included": "平衡使用模式下自动包含。",
+  "switch_all_balanced_pool_badge": "平衡池",
+  "switch_all_will_create_profile": "将自动创建并启用「{name}」方案（撤销时一并清除）。",
+  "switch_all_pick_source_app": "在对话里选的",
+  "switch_all_pick_source_start": "开始时选的",
+  "switch_all_pick_source_tier": "按档位开始的",
+  "switch_all_pick_source_switch": "会话切换写入的",
+  "switch_all_pick_source_chat": "聊天命令设置的",
+  "switch_all_pick_source_last_good": "恢复到上次可用设置"
 }

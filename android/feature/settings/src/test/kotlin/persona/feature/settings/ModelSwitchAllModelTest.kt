@@ -200,4 +200,51 @@ class ModelSwitchAllModelTest {
         m.toggleConversations()
         assertTrue(m.state.value.conversationsOpen)
     }
+
+    // Audit A8: balanced pool mode requires 2-3 sources (at least 2 launcher/managed), sends sources[], and hides on older hubs.
+    @Test fun balancedModeRequiresTwoLaunchersSendsSourcesAndHidesOnOlderHub() = runTest {
+        val oldHub = SwitchAllFakeHub().apply { balancedSourcesSupported = false }
+        val oldModel = model(oldHub)
+        oldModel.loadSources()
+        assertFalse(oldModel.state.value.balancedSupported)
+        assertFalse(oldModel.state.value.isBalanced)
+
+        val hub = SwitchAllFakeHub().apply {
+            switchAnswer = { req ->
+                persona.core.contracts.api.ModelSwitchAllOutcome.Done(
+                    switchResult(req.dryRun).copy(willCreateProfile = true, activeProfileId = "balanced", activeProfileName = "Balanced"),
+                )
+            }
+        }
+        val m = model(hub)
+        m.loadSources()
+        assertTrue(m.state.value.balancedSupported)
+        // Default mode stays Single.
+        assertEquals(ModelSwitchAllMode.Single, m.state.value.choice.mode)
+        m.pickMode(ModelSwitchAllMode.Balanced)
+        assertTrue(m.state.value.isBalanced)
+        assertFalse(m.state.value.canPreview)
+        m.toggleBalancedSource("launcher.claude")
+        assertFalse(m.state.value.canPreview)
+        m.toggleBalancedSource("launcher.codex")
+        m.pickBalancedModel("launcher.claude", "claude-default")
+        assertTrue(m.state.value.canPreview)
+
+        m.preview()
+        val req = hub.requests.last()
+        assertEquals("launcher.claude", req.provider)
+        assertEquals(true, req.includeTiers)
+        assertEquals(listOf(
+            ModelSwitchSourceTarget("launcher.claude", model = "claude-default"),
+            ModelSwitchSourceTarget("launcher.codex"),
+        ), req.sources)
+        assertTrue(m.state.value.canApply)
+        assertTrue(m.apply())
+        assertEquals(listOf(
+            ModelSwitchSourceTarget("launcher.claude", model = "claude-default"),
+            ModelSwitchSourceTarget("launcher.codex"),
+        ), hub.requests.last().sources)
+        m.undo()
+        assertEquals(listOf(ModelOverrideUndoReceipt("receipt-1")), hub.restored)
+    }
 }

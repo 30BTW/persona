@@ -90,4 +90,17 @@
     <string name="settings_switch_all_across_hint">When the defaults move to another kind of agent (Claude Code to Codex, say), the main conversation and the supervisors that follow them are handed off on their next message. Off: they stay on their agent.</string>
     <string name="settings_switch_all_across_needs_segments">Needs conversation segments, which are off on this server. Until they are on, conversations stay on their agent.</string>
     <string name="settings_switch_all_across_save_failed">Couldn\'t save: %1$s</string>
+    <string name="settings_switch_all_mode_single">Single source</string>
+    <string name="settings_switch_all_mode_balanced">Balanced pool</string>
+    <string name="settings_switch_all_balanced_intro">Choose 2–3 sources (at least 2 Agent launchers or managed sources) to pace work across them by remaining quota. If no model profile is active, one is created and removed if you undo.</string>
+    <string name="settings_switch_all_balanced_min_hint">Choose 2–3 sources, including at least 2 launcher or managed sources.</string>
+    <string name="settings_switch_all_balanced_tiers_included">Always included in Balanced pool mode.</string>
+    <string name="settings_switch_all_balanced_pool_badge">Balanced pool</string>
+    <string name="settings_switch_all_will_create_profile">Will create and activate the “%1$s” profile (removed if you undo).</string>
+    <string name="settings_switch_all_pick_source_app">Chosen in the conversation</string>
+    <string name="settings_switch_all_pick_source_start">Started on this model</string>
+    <string name="settings_switch_all_pick_source_tier">Started on a tier</string>
+    <string name="settings_switch_all_pick_source_switch">Set by a conversation switch</string>
+    <string name="settings_switch_all_pick_source_chat">Set by a chat command</string>
+    <string name="settings_switch_all_pick_source_last_good">Put back on the last working setting</string>
 </resources>
