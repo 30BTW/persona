@@ -247,3 +247,28 @@ func TestTurnRecallLedgerCrossChannelAndRestart(t *testing.T) {
 		t.Fatal("blank session must be ignored")
 	}
 }
+
+func TestTurnRecallLedgerTurnContext(t *testing.T) {
+	var nilLedger *TurnRecallLedger
+	if q, cwd := nilLedger.TurnContext("sess-a"); q != "" || cwd != "" {
+		t.Fatalf("nil ledger TurnContext = (%q, %q), want empty", q, cwd)
+	}
+	led := NewTurnRecallLedger(4)
+	if q, cwd := led.TurnContext("sess-a"); q != "" || cwd != "" {
+		t.Fatalf("untracked session TurnContext = (%q, %q), want empty", q, cwd)
+	}
+	led.BeginTurnWithContext("sess-a", nil, "  check proj-alpha  ", " /work/proj-alpha ")
+	if q, cwd := led.TurnContext("sess-a"); q != "check proj-alpha" || cwd != "/work/proj-alpha" {
+		t.Fatalf("turn 1 TurnContext = (%q, %q)", q, cwd)
+	}
+	// A new turn replaces query and cwd so previous turn context never leaks forward.
+	led.BeginTurnWithContext("sess-a", nil, "general question", "")
+	if q, cwd := led.TurnContext("sess-a"); q != "general question" || cwd != "" {
+		t.Fatalf("turn 2 TurnContext = (%q, %q), want replaced values", q, cwd)
+	}
+	// Plain BeginTurn clears both fields.
+	led.BeginTurn("sess-a", nil)
+	if q, cwd := led.TurnContext("sess-a"); q != "" || cwd != "" {
+		t.Fatalf("turn 3 TurnContext = (%q, %q), want cleared", q, cwd)
+	}
+}

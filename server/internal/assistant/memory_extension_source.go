@@ -10,9 +10,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extmgr"
+	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Memory-extension source (#13586): extmgr reads memory_sources, memoryExtensionBatchOf maps pages, and the cache serves standing, dispatch, Inbox and recall assemblies.
@@ -51,7 +52,11 @@ var errMemorySourcesSlow = errors.New("the memory sources did not answer in time
 // setMemorySources makes the extensions' manager e the memory extension's source when it reads memory sources.
 func (s *Service) setMemorySources(e any) {
 	if r, ok := e.(memorySourceReader); ok {
-		s.memoryExtension = &memoryExtensionCache{r: r, logf: s.logf}
+		c := &memoryExtensionCache{r: r, logf: s.logf}
+		s.memoryExtension = c
+		if n, ok := e.(interface{ OnMemorySourcesChanged(func(context.Context)) }); ok {
+			n.OnMemorySourcesChanged(func(ctx context.Context) { c.cache().NotifyChange(ctx) })
+		}
 	}
 }
 
@@ -275,14 +280,63 @@ type recalledMemory struct {
 	Extension string `json:"-"`
 }
 
-// resolveRecallProject determines the effective project filter (slug and optional KB display name) for a recall call: explicitProject always wins; when empty, a leader conversation falls back to its bound direction project while main chat and unbound sessions stay empty.
-func (s *Service) resolveRecallProject(ctx context.Context, session, explicitProject string) (string, string) {
-	var boundSlug, boundName string
+// resolveRecallProject determines the effective project filter for a recall call: explicitProject always wins; leaders fall back to their bound project; non-leader sessions auto-fill only when bindings or the turn message uniquely hit one known project.
+func (s *Service) resolveRecallProject(ctx context.Context, machine, session, explicitProject, tag string) (string, string) {
 	isLeader := s.isLeader(ctx, session)
-	if isLeader {
-		boundSlug, boundName = s.leaderBoundProject(ctx, session)
+	if isLeader || memrecall.NormalizeProject(explicitProject) != "" || memrecall.IsExplicitGlobalProject(explicitProject) {
+		var boundSlug, boundName string
+		if isLeader {
+			boundSlug, boundName = s.leaderBoundProject(ctx, session)
+		}
+		return memrecall.ResolveProject(explicitProject, isLeader, boundSlug, boundName)
 	}
-	return memrecall.ResolveProject(explicitProject, isLeader, boundSlug, boundName)
+	return memrecall.ResolveProjectWithContext("", false, "", "", s.nonLeaderProjectContext(ctx, machine, session, tag))
+}
+
+func (s *Service) nonLeaderProjectContext(ctx context.Context, machine, session, tag string) memrecall.ProjectContext {
+	var bound, catalog []memrecall.KnownProject
+	addKB := func(dst *[]memrecall.KnownProject, ps []*kb.Project) {
+		for _, p := range ps {
+			if p != nil && p.Live() && p.Status != "ignored" {
+				*dst = append(*dst, memrecall.NewKnownProject(p.Slug, oneLine(p.Name), p.Aliases...))
+			}
+		}
+	}
+	canon := s.canonical(machine)
+	if parent, side, _, _ := s.asideParent(ctx, canon, session); side && s.isLeader(ctx, parent) {
+		if slug, name := s.leaderBoundProject(ctx, parent); slug != "" || name != "" {
+			bound = append(bound, memrecall.NewKnownProject(slug, name))
+		}
+	}
+	query, cwd := s.live.turnRecall.TurnContext(session)
+	e, _ := s.knowledge.Get(ctx)
+	if blocks, end := compat.FindLeadingContextBlocks(query); len(blocks) > 0 {
+		for _, blk := range blocks {
+			if a := contextAttrs(blk.Attrs()); a["kind"] == "workspace" && e != nil && strings.TrimSpace(a["cwd"]) != "" {
+				addKB(&bound, e.ProjectsForWork(s.canonical(strings.TrimSpace(a["machine"])), strings.TrimSpace(a["cwd"])))
+			}
+		}
+		query = strings.TrimSpace(query[end:])
+	} else if strings.HasPrefix(strings.TrimSpace(query), "<") && contextTagRe.MatchString(query) {
+		query = ""
+	}
+	if e != nil {
+		if cwd == "" {
+			if ss, ok := s.nodeSession(canon, session); ok {
+				cwd = sessionDir(ss)
+			}
+		}
+		if cwd != "" {
+			addKB(&bound, e.ProjectsForWork(canon, cwd))
+		}
+		if !s.isMain(ctx, session) {
+			if t, ok := s.taskOf(ctx, canon, session); ok {
+				addKB(&bound, s.projectsForTask(ctx, e, t, canon, ""))
+			}
+		}
+		addKB(&catalog, e.Store.Projects())
+	}
+	return memrecall.NewProjectContext(bound, query, tag, catalog)
 }
 
 // recallExtensionMemory recalls extension memory entries for session with an optional explicit project slug.
@@ -301,25 +355,6 @@ func (s *Service) recallExtensionMemoryFor(ctx context.Context, session, tag, pr
 	if len(a.Entries) == 0 {
 		return nil
 	}
-	terms := memrecall.UniqueQueryTerms(tag)
-	normSlug := memrecall.NormalizeProject(projectSlug)
-	hasActiveProject := normSlug != "" || strings.TrimSpace(projectName) != ""
-	if len(terms) == 0 && !hasActiveProject {
-		var out []recalledMemory
-		s.live.turnRecall.SelectAndCommit(session, func(delivered func(string, string) bool, commit func(string, string)) {
-			elig := make([]proto.AssistantEntry, 0, len(a.Entries))
-			for _, e := range a.Entries {
-				if !delivered(string(e.ID), normalizeMemoryLine(e.Text)) {
-					elig = append(elig, e)
-				}
-			}
-			for _, e := range memoryapp.MostImportantWithin(elig, memoryRecallMax) {
-				commit(string(e.ID), normalizeMemoryLine(e.Text))
-				out = append(out, recalledMemory{ID: string(e.ID), Text: e.Text, Extension: e.MemoryExtension})
-			}
-		})
-		return out
-	}
 	byID := make(map[string]memoryExtensionEntry, len(b.Entries))
 	for _, orig := range b.Entries {
 		byID[memoryExtensionIDPrefix+orig.ID] = orig
@@ -331,15 +366,12 @@ func (s *Service) recallExtensionMemoryFor(ctx context.Context, session, tag, pr
 			string(e.ID), orig.ID, e.Text, orig.Facet, orig.Tags, orig.Categories, e.MemoryExtension, orig.Rank, idx,
 		).WithMatchText(orig.Text))
 	}
-	picked := memrecall.SelectRecallWithMode(
+	picked := memrecall.SelectRecallOrRecent(
 		memrecall.RecallSNREnabled(os.Getenv),
 		candidates, tag, projectSlug, projectName,
 		&s.live.turnRecall, session, memoryRecallMax, normalizeMemoryLine,
 	)
-	if len(picked) == 0 {
-		return nil
-	}
-	out := make([]recalledMemory, 0, len(picked))
+	var out []recalledMemory
 	for _, p := range picked {
 		out = append(out, recalledMemory{ID: p.ID(), Text: p.Text(), Extension: p.Extension()})
 	}

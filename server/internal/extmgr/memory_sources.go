@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -58,9 +60,167 @@ type MemorySourceRead struct {
 
 // The bounds of one page as memory.schema.json states them: a page's own fields beyond them fail the answer.
 const (
-	memoryPageEntriesMost = 500
-	memoryAfterMost       = 512
+	memoryPageEntriesMost  = 500
+	memoryAfterMost        = 512
+	memorySourceCacheFresh = time.Minute
 )
+
+// memoryChangedEvent is the optional JSON payload carried by a memory extension's
+// "memory.changed" notification (extwire.EventMemoryChanged). All fields are optional so
+// simple emitters can send an empty object while delta-aware extensions can scope
+// invalidation to one contribution and deduplicate repeated or out-of-order updates via
+// a monotonically increasing data_generation.
+type memoryChangedEvent struct {
+	Contribution   string `json:"contribution,omitempty"`
+	DataGeneration uint64 `json:"data_generation,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+type memorySourceKey struct {
+	extension    string
+	contribution string
+}
+
+type memorySourceState struct {
+	runtime  *hubExtension
+	procGen  uint64
+	lastGen  uint64
+	dirty    bool
+	dirtySeq uint64
+	cached   MemorySourceRead
+	cachedAt time.Time
+	cachedOK bool
+}
+
+type memorySourcesTracker struct {
+	mu              sync.Mutex
+	entries         map[memorySourceKey]*memorySourceState
+	targetedPending bool
+	now             func() time.Time
+	caller          func(extension string) memoryCaller
+	procGen         func(*hubExtension) uint64
+}
+
+func (t *memorySourcesTracker) procGeneration(hp *hubExtension) uint64 {
+	if t.procGen != nil {
+		return t.procGen(hp)
+	}
+	if hp == nil || hp.proc == nil {
+		return 0
+	}
+	return hp.proc.Generation()
+}
+
+func (t *memorySourcesTracker) clock() time.Time {
+	if t.now != nil {
+		return t.now()
+	}
+	return time.Now()
+}
+
+func (t *memorySourcesTracker) dropExtension(ids ...string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.targetedPending = false
+	for key := range t.entries {
+		if slices.Contains(ids, key.extension) {
+			delete(t.entries, key)
+		}
+	}
+}
+
+func (t *memorySourcesTracker) markChanged(hp *hubExtension, keys []memorySourceKey, dataGen uint64) bool {
+	procGen := t.procGeneration(hp)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.entries == nil {
+		t.entries = map[memorySourceKey]*memorySourceState{}
+	}
+	changed := false
+	for _, key := range keys {
+		st := t.entries[key]
+		if st == nil {
+			st = &memorySourceState{runtime: hp, procGen: procGen}
+			t.entries[key] = st
+		} else if st.runtime != hp || st.procGen != procGen {
+			// A replacement runtime or an in-place host.Proc restart/reconnect starts a fresh
+			// data_generation sequence; never reject gen=1 or reuse pre-restart cached entries.
+			st.runtime = hp
+			st.procGen = procGen
+			st.lastGen = 0
+			st.cachedOK = false
+		}
+		if dataGen > 0 {
+			if dataGen <= st.lastGen {
+				continue
+			}
+			st.lastGen = dataGen
+		}
+		st.dirty = true
+		st.dirtySeq++
+		st.cachedOK = false
+		changed = true
+	}
+	if changed {
+		t.targetedPending = true
+	}
+	return changed
+}
+
+func (t *memorySourcesTracker) takeTargeted() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	targeted := t.targetedPending
+	t.targetedPending = false
+	return targeted
+}
+
+func (t *memorySourcesTracker) beginRead(key memorySourceKey, hp *hubExtension, targeted bool, now time.Time) (cached MemorySourceRead, reuse bool, seq uint64, procGen uint64) {
+	procGen = t.procGeneration(hp)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := t.entries[key]
+	if st == nil {
+		st = &memorySourceState{runtime: hp, procGen: procGen}
+		if t.entries == nil {
+			t.entries = map[memorySourceKey]*memorySourceState{}
+		}
+		t.entries[key] = st
+	} else if st.runtime != hp || st.procGen != procGen {
+		st.runtime = hp
+		st.procGen = procGen
+		st.lastGen = 0
+		st.cachedOK = false
+	}
+	if targeted && !st.dirty && st.cachedOK && now.Sub(st.cachedAt) < memorySourceCacheFresh {
+		return cloneMemorySourceRead(st.cached), true, st.dirtySeq, procGen
+	}
+	return MemorySourceRead{}, false, st.dirtySeq, procGen
+}
+
+func (t *memorySourcesTracker) finishRead(key memorySourceKey, hp *hubExtension, seq, procGen uint64, read MemorySourceRead, now time.Time) {
+	curProcGen := t.procGeneration(hp)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st := t.entries[key]
+	if st == nil || st.runtime != hp || st.procGen != procGen || curProcGen != procGen || st.dirtySeq != seq {
+		return
+	}
+	if read.Err != nil {
+		st.cachedOK = false
+		return
+	}
+	st.dirty = false
+	st.cached = cloneMemorySourceRead(read)
+	st.cachedAt = now
+	st.cachedOK = true
+}
+
+func cloneMemorySourceRead(r MemorySourceRead) MemorySourceRead {
+	r.Pages = slices.Clone(r.Pages)
+	r.Drops = maps.Clone(r.Drops)
+	return r
+}
 
 // memorySourceGeneration changes whenever an extension changes (installed, upgraded, removed, switched, set up), so
 // the assistant's cache of what the memory sources answered is read again (memory_extension_source.go there).
@@ -69,16 +229,98 @@ var memorySourceGeneration atomic.Uint64
 // memorySourcesChanged is told by changed: the memory sources are read again at the next assembly.
 func memorySourcesChanged() { memorySourceGeneration.Add(1) }
 
+// memorySourcesConfigChanged drops per-source cache entries for the changed extension and bumps the configuration generation.
+func (ps *extensions) memorySourcesConfigChanged(c extension.Change) {
+	if ps != nil {
+		if c.Old != nil && c.Old.Record.ID != "" && c.Old.Record.ID != c.ID {
+			ps.memory.dropExtension(c.ID, c.Old.Record.ID)
+		} else {
+			ps.memory.dropExtension(c.ID)
+		}
+	}
+	memorySourcesChanged()
+}
+
 // MemorySourcesGeneration is the extensions' generation: a different one means a cached read may be out of date.
 func (h *Manager) MemorySourcesGeneration() uint64 { return memorySourceGeneration.Load() }
+
+// OnMemorySourcesChanged registers a non-blocking callback invoked whenever a running memory extension reports a
+// live data mutation via the "memory.changed" event so downstream caches can refresh immediately without waiting
+// for the periodic polling interval.
+func (h *Manager) OnMemorySourcesChanged(fn func(context.Context)) {
+	if fn == nil {
+		h.memorySourcesChangedCb.Store(nil)
+		return
+	}
+	h.memorySourcesChangedCb.Store(&fn)
+}
+
+func (h *Manager) notifyMemorySourcesChanged(ctx context.Context) {
+	if h == nil {
+		return
+	}
+	if cb := h.memorySourcesChangedCb.Load(); cb != nil && *cb != nil {
+		(*cb)(ctx)
+	}
+}
+
+// memoryChanged handles a running extension's "memory.changed" notification (extwire.EventMemoryChanged): it verifies
+// that the sender declares memory_sources, resolves the target contribution(s), deduplicates monotonic data_generation
+// values per process instance, invalidates only the affected source(s), and notifies downstream caches to refresh.
+func (ps *extensions) memoryChanged(hp *hubExtension, p *extension.Extension, params json.RawMessage) {
+	if ps == nil || hp == nil || p == nil {
+		return
+	}
+	id := p.Record.ID
+	if !extension.DeclaresMemorySources(p) {
+		if hp.memChangedWarned.CompareAndSwap(false, true) {
+			ps.logf("plugin %s: memory.changed ignored: extension does not declare memory_sources", id)
+		}
+		return
+	}
+	var ev memoryChangedEvent
+	if trimmed := strings.TrimSpace(string(params)); trimmed != "" && trimmed != "null" {
+		if err := json.Unmarshal(params, &ev); err != nil {
+			if hp.memChangedWarned.CompareAndSwap(false, true) {
+				ps.logf("plugin %s: memory.changed ignored: malformed params: %v", id, err)
+			}
+			return
+		}
+	}
+	contrib := strings.TrimSpace(ev.Contribution)
+	var keys []memorySourceKey
+	for _, src := range ps.reg.MemorySources() {
+		if !src.On || src.Extension != id {
+			continue
+		}
+		if contrib != "" && src.Contribution != contrib {
+			continue
+		}
+		keys = append(keys, memorySourceKey{extension: src.Extension, contribution: src.Contribution})
+	}
+	if len(keys) == 0 {
+		if contrib != "" && hp.memChangedWarned.CompareAndSwap(false, true) {
+			ps.logf("plugin %s: memory.changed ignored: unknown or disabled contribution %q", id, contrib)
+		}
+		return
+	}
+	if !ps.memory.markChanged(hp, keys, ev.DataGeneration) {
+		return
+	}
+	if ps.h != nil {
+		ps.h.notifyMemorySourcesChanged(ps.runtimeContext(nil))
+	}
+}
 
 // errMemoryNotStarted is the one read before the extensions have started: nothing can be told yet, so the caller asks
 // again soon rather than keeping "no memory sources".
 var errMemoryNotStarted = errors.New("the extensions have not started")
 
-// MemorySourceReads reads every memory_sources contribution that is on, one after another, by extension id. A
-// contribution whose program does not run, or whose read fails, says why and is logged; before startup there is one
-// read, failed with errMemoryNotStarted.
+// MemorySourceReads reads every memory_sources contribution that is on, one after another, by extension id. When
+// triggered by a live memory.changed event, unchanged healthy sibling sources whose cached read is still within the
+// periodic freshness window are reused so only the invalidated source(s) are re-read; periodic polling and config
+// refreshes read every active source. A contribution whose program does not run, or whose read fails, says why and
+// is logged; before startup there is one read, failed with errMemoryNotStarted.
 func (h *Manager) MemorySourceReads(ctx context.Context, b MemoryReadBounds) []MemorySourceRead {
 	if !h.startedNow() {
 		return []MemorySourceRead{{Err: errMemoryNotStarted}}
@@ -87,25 +329,41 @@ func (h *Manager) MemorySourceReads(ctx context.Context, b MemoryReadBounds) []M
 		return nil
 	}
 	ps := h.extensions
+	targeted := ps.memory.takeTargeted()
+	now := ps.memory.clock()
 	var out []MemorySourceRead
 	for _, src := range ps.reg.MemorySources() {
 		if !src.On {
 			continue
 		}
-		r := MemorySourceRead{Extension: src.Extension, Contribution: src.Contribution, Name: src.ExtensionName}
-		if hp := ps.get(src.Extension); hp == nil || hp.proc == nil {
-			r.Err = errors.New("its program does not run")
+		key := memorySourceKey{extension: src.Extension, contribution: src.Contribution}
+		hp := ps.get(src.Extension)
+		var caller memoryCaller
+		if ps.memory.caller != nil {
+			caller = ps.memory.caller(src.Extension)
+		} else if hp != nil && hp.proc != nil {
+			caller = hp.proc
+		}
+		if cached, reuse, seq, procGen := ps.memory.beginRead(key, hp, targeted, now); reuse && caller != nil {
+			out = append(out, cached)
+			continue
 		} else {
-			r.Pages, r.Err = readMemoryPagesCollect(ctx, hp.proc, src.Contribution, b, &r.Drops)
+			r := MemorySourceRead{Extension: src.Extension, Contribution: src.Contribution, Name: src.ExtensionName}
+			if caller == nil {
+				r.Err = errors.New("its program does not run")
+			} else {
+				r.Pages, r.Err = readMemoryPagesCollect(ctx, caller, src.Contribution, b, &r.Drops)
+			}
+			ps.memory.finishRead(key, hp, seq, procGen, r, ps.memory.clock())
+			if r.Err != nil {
+				r.Pages = nil
+				ps.logf("plugin %s: memory.entries: none of its entries used this time: %v", src.Extension, r.Err)
+			} else if len(r.Drops) > 0 {
+				ps.logf("plugin %s: memory.entries: ignored undecodable applicability dimensions (entries kept): %s",
+					src.Extension, memoryDropsSummary(r.Drops))
+			}
+			out = append(out, r)
 		}
-		if r.Err != nil {
-			r.Pages = nil
-			ps.logf("plugin %s: memory.entries: none of its entries used this time: %v", src.Extension, r.Err)
-		} else if len(r.Drops) > 0 {
-			ps.logf("plugin %s: memory.entries: ignored undecodable applicability dimensions (entries kept): %s",
-				src.Extension, memoryDropsSummary(r.Drops))
-		}
-		out = append(out, r)
 	}
 	return out
 }

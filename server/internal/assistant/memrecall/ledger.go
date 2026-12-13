@@ -81,6 +81,8 @@ type sessionSlot struct {
 	delivered  map[string]bool
 	normTexts  map[string]bool
 	tier1Bytes int
+	turnQuery  string
+	turnCwd    string
 	elem       *list.Element // guarded by TurnRecallLedger.mu
 }
 
@@ -149,6 +151,13 @@ func (l *TurnRecallLedger) lookupSlot(session string) *sessionSlot {
 // delivered set from Context()'s TurnDedup snapshot. Callers must not invoke BeginTurn
 // for Ack or RecoveryOnly Context() calls.
 func (l *TurnRecallLedger) BeginTurn(session string, delivered *TurnDedup) uint64 {
+	return l.BeginTurnWithContext(session, delivered, "", "")
+}
+
+// BeginTurnWithContext starts a new turn for session like BeginTurn and records the
+// single-turn user query and working directory for downstream recall helpers within the
+// same turn. Both values are replaced on every new turn so prior turns never leak forward.
+func (l *TurnRecallLedger) BeginTurnWithContext(session string, delivered *TurnDedup, query, cwd string) uint64 {
 	session = strings.TrimSpace(session)
 	if l == nil || session == "" {
 		return 0
@@ -170,7 +179,27 @@ func (l *TurnRecallLedger) BeginTurn(session string, delivered *TurnDedup) uint6
 	slot.delivered = nextIDs
 	slot.normTexts = nextTexts
 	slot.tier1Bytes = 0
+	slot.turnQuery = strings.TrimSpace(query)
+	slot.turnCwd = strings.TrimSpace(cwd)
 	return slot.turnGen
+}
+
+// TurnContext returns the single-turn query and working directory recorded by the most
+// recent BeginTurnWithContext for session (empty strings if untracked or unset).
+func (l *TurnRecallLedger) TurnContext(session string) (query, cwd string) {
+	session = strings.TrimSpace(session)
+	if l == nil || session == "" {
+		return "", ""
+	}
+	l.mu.Lock()
+	slot := l.slots[session]
+	l.mu.Unlock()
+	if slot == nil {
+		return "", ""
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	return slot.turnQuery, slot.turnCwd
 }
 
 // SessionGen returns the current turn generation for session (0 if untracked or evicted).

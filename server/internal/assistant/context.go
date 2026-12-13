@@ -67,7 +67,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 					text = appendSnapshotSection(text, s.topics().Section(ctx, p.MachineID, p.SessionID, track))
 				}
 			}
-			s.live.turnRecall.BeginTurn(p.SessionID, dedup)
+			s.live.turnRecall.BeginTurnWithContext(p.SessionID, dedup, p.Query, p.Cwd)
 			return s.contextResult(ctx, p, text, "", false)
 		}
 		snapshot, revision = s.contextSnapshotRev(ctx, s.snapshotScope(ctx, p.SessionID), background, s.isMain(ctx, p.SessionID), leaderDirect, mainKnown, p.MachineID, p.SessionID, func() string {
@@ -88,7 +88,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 			}
 		}
 	}
-	s.live.turnRecall.BeginTurn(p.SessionID, dedup)
+	s.live.turnRecall.BeginTurnWithContext(p.SessionID, dedup, p.Query, p.Cwd)
 	modelLed := s.modelLedOrchestration(ctx)
 	c := prompts.AssistantContext{ScheduledWorkPlan: cleanRound && s.settings(ctx).workGuideOn(), ModelLed: modelLed, Autonomous: s.autonomousOrchestration(ctx), Snapshot: snapshot, Owner: s.owner(ctx),
 		Main: s.isMain(ctx, p.SessionID), Leader: s.isLeader(ctx, p.SessionID), Background: background, Direct: direct || leaderDirect, Language: answerLanguage(s.hello(ctx).Locale)}

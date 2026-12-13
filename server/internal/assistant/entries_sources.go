@@ -191,7 +191,7 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 			if p.By != "" || p.Trust != "" || (p.Status != "" && p.Status != "active") {
 				memoryOmitted = "ledger_filters"
 			} else {
-				projectSlug, projectName := s.resolveRecallProject(ctx, session, p.Project)
+				projectSlug, projectName := s.resolveRecallProject(ctx, machine, session, p.Project, p.Tag)
 				memory = s.recallExtensionMemoryFor(ctx, session, p.Tag, projectSlug, projectName)
 			}
 			if len(memory) > 0 {

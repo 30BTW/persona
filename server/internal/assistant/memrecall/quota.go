@@ -249,6 +249,54 @@ func SelectRecallWithMode(
 	return SelectRecallLegacy(entries, query, projectSlug, projectName, ledger, session, maxBytes, normText)
 }
 
+// SelectRecallOrRecent runs SelectRecallWithMode when query or active project is present,
+// or falls back to taking the most important undelivered suffix within maxBytes (matching
+// the unfiltered recall fallback) while committing chosen entries to ledger.
+func SelectRecallOrRecent(
+	snrEnabled bool,
+	entries []RecallEntry,
+	query string,
+	projectSlug, projectName string,
+	ledger *TurnRecallLedger,
+	session string,
+	maxBytes int,
+	normText func(string) string,
+) []SelectedEntry {
+	if len(entries) == 0 || maxBytes <= 0 {
+		return nil
+	}
+	if normText == nil {
+		normText = defaultNormText
+	}
+	if len(UniqueQueryTerms(query)) > 0 || NormalizeProject(projectSlug) != "" || strings.TrimSpace(projectName) != "" {
+		return SelectRecallWithMode(snrEnabled, entries, query, projectSlug, projectName, ledger, session, maxBytes, normText)
+	}
+	var out []SelectedEntry
+	ledger.SelectAndCommit(session, func(delivered func(string, string) bool, commit func(string, string)) {
+		elig := make([]RecallEntry, 0, len(entries))
+		norms := make([]string, 0, len(entries))
+		for _, e := range entries {
+			n := normText(e.text)
+			if !delivered(e.id, n) {
+				elig = append(elig, e)
+				norms = append(norms, n)
+			}
+		}
+		start, left := len(elig), maxBytes
+		for i := len(elig) - 1; i >= 0; i-- {
+			if left -= len(elig[i].text); left < 0 {
+				break
+			}
+			start = i
+		}
+		for i := start; i < len(elig); i++ {
+			commit(elig[i].id, norms[i])
+			out = append(out, SelectedEntry{entry: elig[i]})
+		}
+	})
+	return out
+}
+
 // SelectRecallLegacy executes the legacy linear-score recall ranking and greedy byte
 // packing while honoring project-scope exclusion and per-turn deduplication.
 func SelectRecallLegacy(
@@ -799,4 +847,21 @@ func selectWithinBudget(
 	}
 
 	return selected, tier1Added
+}
+
+// OrderForAssembly orders entries with standing items first and higher rank first
+// (preserving input order among ties), then reverses the slice so the assembler can
+// iterate oldest-first while spending newest/most-important entries first.
+func OrderForAssembly[T any](items []T, standing func(T) bool, rank func(T) int) {
+	slices.SortStableFunc(items, func(x, y T) int {
+		xs, ys := standing(x), standing(y)
+		if xs != ys {
+			if xs {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(rank(y), rank(x))
+	})
+	slices.Reverse(items)
 }

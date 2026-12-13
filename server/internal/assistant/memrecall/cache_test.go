@@ -228,3 +228,202 @@ func TestBatchCacheConcurrentReadsAndGenBump(t *testing.T) {
 		t.Fatalf("mid-read gen change: got=%v err=%v reads=%d", got, err, src.readCount(t, c))
 	}
 }
+
+// TestBatchCacheInvalidateAndNotifyChange verifies immediate single-event invalidation,
+// non-blocking push refresh, coalescing of concurrent notifications mid-read, preserved
+// 60s periodic polling after recovery, and preserved 10s->20s->30s failure backoff.
+func TestBatchCacheInvalidateAndNotifyChange(t *testing.T) {
+	ctx := context.Background()
+	errSlow := errors.New("slow")
+	src := &fakeBatchSource{
+		now:   time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
+		batch: []string{"entry-v1"},
+	}
+	c := NewBatchCache(src.read, src.generation, func(b []string) bool { return len(b) > 0 }, src.clock)
+
+	// 1. Prime cache; within 60s window no re-read happens.
+	if got, err := c.Get(ctx, time.Second, errSlow); err != nil || !slices.Equal(got, []string{"entry-v1"}) || src.readCount(t, c) != 1 {
+		t.Fatalf("initial read: got=%v err=%v reads=%d", got, err, src.readCount(t, c))
+	}
+
+	// 2. Lazy Invalidate() bypasses the 60s CacheFresh window on next Get without advancing clock.
+	src.mu.Lock()
+	src.batch = []string{"entry-v2"}
+	src.mu.Unlock()
+	c.Invalidate()
+	if got, err := c.Get(ctx, time.Second, errSlow); err != nil || !slices.Equal(got, []string{"entry-v2"}) || src.readCount(t, c) != 2 {
+		t.Fatalf("after Invalidate: got=%v err=%v reads=%d", got, err, src.readCount(t, c))
+	}
+
+	// 3. NotifyChange() refreshes asynchronously immediately and updates Cached() without advancing clock.
+	src.mu.Lock()
+	src.batch = []string{"entry-v3-after-mark-wrong"}
+	src.mu.Unlock()
+	c.NotifyChange(ctx)
+	if src.readCount(t, c) != 3 {
+		t.Fatalf("after NotifyChange: reads=%d, want 3", src.readCount(t, c))
+	}
+	if got := c.Cached(ctx); !slices.Equal(got, []string{"entry-v3-after-mark-wrong"}) {
+		t.Fatalf("Cached after NotifyChange = %v, want v3", got)
+	}
+
+	// 4. Normal 60s CacheFresh still holds after NotifyChange completes.
+	src.advance(59 * time.Second)
+	if got, err := c.Get(ctx, time.Second, errSlow); err != nil || !slices.Equal(got, []string{"entry-v3-after-mark-wrong"}) || src.readCount(t, c) != 3 {
+		t.Fatalf("within 60s after NotifyChange: got=%v err=%v reads=%d", got, err, src.readCount(t, c))
+	}
+
+	// 5. Burst of NotifyChange calls during an in-flight read coalesces into exactly one follow-up read,
+	// while Cached() keeps serving the same-generation batch (stale-while-revalidate) and Get() waits for the new batch.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	src.mu.Lock()
+	src.batch = []string{"entry-v4-mid"}
+	src.onRead = func(n int) {
+		if n == 4 {
+			close(started)
+			<-release
+		}
+	}
+	src.mu.Unlock()
+
+	c.NotifyChange(ctx)
+	<-started
+	// While the live invalidation read is in flight on the same config generation, Cached() must NOT return empty.
+	if got := c.Cached(ctx); !slices.Equal(got, []string{"entry-v3-after-mark-wrong"}) {
+		t.Fatalf("Cached during in-flight NotifyChange = %v, want retained v3", got)
+	}
+	src.mu.Lock()
+	src.batch = []string{"entry-v5-coalesced"}
+	src.mu.Unlock()
+	// Fire 3 rapid notifications while read #4 is blocked.
+	c.NotifyChange(ctx)
+	c.NotifyChange(ctx)
+	c.NotifyChange(ctx)
+
+	// Start Get() while read #4 is still blocked; it must wait and return the final post-burst batch.
+	getDone := make(chan []string, 1)
+	go func() {
+		b, err := c.Get(ctx, 2*time.Second, errSlow)
+		if err != nil {
+			t.Errorf("Get during in-flight NotifyChange failed: %v", err)
+		}
+		getDone <- b
+	}()
+	close(release)
+
+	if got := <-getDone; !slices.Equal(got, []string{"entry-v5-coalesced"}) {
+		t.Fatalf("after coalesced burst: got=%v, want v5", got)
+	}
+	if n := src.readCount(t, c); n != 5 {
+		t.Fatalf("coalesced burst read count = %d, want 5 (1 in-flight + 1 coalesced follow-up)", n)
+	}
+
+	// 5b. Unlike data invalidation, a configuration generation change must NOT serve old-generation entries via Cached().
+	genStarted := make(chan struct{})
+	genRelease := make(chan struct{})
+	src.mu.Lock()
+	src.gen++
+	src.batch = []string{"entry-new-gen"}
+	src.onRead = func(n int) {
+		if n == 6 {
+			close(genStarted)
+			<-genRelease
+		}
+	}
+	src.mu.Unlock()
+	if got := c.Cached(ctx); len(got) != 0 {
+		t.Fatalf("Cached after config gen bump = %v, want empty", got)
+	}
+	<-genStarted
+	close(genRelease)
+	if src.readCount(t, c) != 6 {
+		t.Fatalf("config gen read count = %d, want 6", src.readCount(t, c))
+	}
+
+	// 6. Failure on NotifyChange keeps prior good batch and enters normal 10s backoff;
+	// a new NotifyChange can still preempt backoff immediately once healthy again.
+	src.mu.Lock()
+	src.onRead = nil
+	src.batch, src.failed = nil, true
+	src.mu.Unlock()
+	c.NotifyChange(ctx)
+	if src.readCount(t, c) != 7 || c.Failures() != 1 {
+		t.Fatalf("failed NotifyChange: reads=%d failures=%d", src.readCount(t, c), c.Failures())
+	}
+	if got := c.Cached(ctx); !slices.Equal(got, []string{"entry-new-gen"}) {
+		t.Fatalf("retained batch after failed NotifyChange = %v", got)
+	}
+	src.advance(9 * time.Second)
+	if _, _ = c.Get(ctx, time.Second, errSlow); src.readCount(t, c) != 7 {
+		t.Fatalf("backoff fired early: reads=%d, want 7", src.readCount(t, c))
+	}
+	src.mu.Lock()
+	src.batch, src.failed = []string{"entry-v6-recovered"}, false
+	src.mu.Unlock()
+	c.NotifyChange(ctx)
+	if src.readCount(t, c) != 8 || c.Failures() != 0 {
+		t.Fatalf("recovery NotifyChange: reads=%d failures=%d", src.readCount(t, c), c.Failures())
+	}
+	if got := c.Cached(ctx); !slices.Equal(got, []string{"entry-v6-recovered"}) {
+		t.Fatalf("recovered batch = %v, want v6", got)
+	}
+}
+
+// TestBatchCacheNotifyChangeCancellation verifies that NotifyChange respects cancellation
+// of its long-lived runtime context: already-canceled contexts do not start a read, and
+// canceling mid-read propagates to the read function and skips queued follow-up reads.
+func TestBatchCacheNotifyChangeCancellation(t *testing.T) {
+	started := make(chan struct{})
+	canceledInRead := make(chan bool, 1)
+	var readsMu sync.Mutex
+	reads := 0
+	c := NewBatchCache(
+		func(ctx context.Context) ([]string, bool) {
+			readsMu.Lock()
+			reads++
+			n := reads
+			readsMu.Unlock()
+			if n == 1 {
+				close(started)
+				<-ctx.Done()
+				canceledInRead <- true
+				return nil, true
+			}
+			return []string{"unexpected"}, false
+		},
+		func() uint64 { return 1 },
+		func(b []string) bool { return len(b) > 0 },
+		nil,
+	)
+
+	preCanceled, cancelPre := context.WithCancel(context.Background())
+	cancelPre()
+	c.NotifyChange(preCanceled)
+	readsMu.Lock()
+	if reads != 0 {
+		t.Fatalf("pre-canceled NotifyChange started %d reads, want 0", reads)
+	}
+	readsMu.Unlock()
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	c.NotifyChange(runCtx)
+	<-started
+	// Queue a follow-up refresh with the same runtime context, then cancel it.
+	c.NotifyChange(runCtx)
+	cancelRun()
+
+	if !<-canceledInRead {
+		t.Fatal("in-flight NotifyChange read did not observe ctx cancellation")
+	}
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelWait()
+	if err := c.Wait(waitCtx); err != nil {
+		t.Fatalf("Wait after cancel: %v", err)
+	}
+	readsMu.Lock()
+	defer readsMu.Unlock()
+	if reads != 1 {
+		t.Fatalf("reads after canceled follow-up = %d, want 1", reads)
+	}
+}

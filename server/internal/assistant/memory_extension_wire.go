@@ -1,13 +1,13 @@
 package assistant
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 )
 
 // memory.entries answers (schema/extension/memory.schema.json, docs/extensions/extensions.md
@@ -39,12 +39,6 @@ func memoryExtensionBatchOf(pages []wire.MemoryEntriesResult) memoryExtensionBat
 func memoryExtensionBatchOfReported(pages []wire.MemoryEntriesResult) (memoryExtensionBatch, map[string]int) {
 	b := memoryExtensionBatch{Tagged: len(pages) > 0}
 	var drops map[string]int
-	type ranked struct {
-		e        memoryExtensionEntry
-		standing bool
-		rank     int
-	}
-	var keep []ranked
 	seen := map[string]bool{}
 	for _, p := range pages {
 		b.Tagged = b.Tagged && p.Tagged
@@ -56,22 +50,10 @@ func memoryExtensionBatchOfReported(pages []wire.MemoryEntriesResult) (memoryExt
 				continue
 			}
 			seen[e.ID] = true
-			keep = append(keep, ranked{e, w.Standing, w.Rank})
+			b.Entries = append(b.Entries, e)
 		}
 	}
-	slices.SortStableFunc(keep, func(x, y ranked) int {
-		if x.standing != y.standing {
-			if x.standing {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(y.rank, x.rank)
-	})
-	slices.Reverse(keep)
-	for _, k := range keep {
-		b.Entries = append(b.Entries, k.e)
-	}
+	memrecall.OrderForAssembly(b.Entries, func(e memoryExtensionEntry) bool { return e.Standing }, func(e memoryExtensionEntry) int { return e.Rank })
 	return b, drops
 }
 

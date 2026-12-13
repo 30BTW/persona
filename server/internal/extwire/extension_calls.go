@@ -22,6 +22,7 @@ const (
 	MethodShortcutRun       = "shortcut.run"
 	MethodOffloadCancel     = "offload.cancel"
 	MethodMemoryEntries     = "memory.entries"
+	EventMemoryChanged      = "memory.changed"
 	MethodAuthStatus        = "auth.status"
 	MethodAuthStep          = "auth.step"
 	MethodAuthLogout        = "auth.logout"

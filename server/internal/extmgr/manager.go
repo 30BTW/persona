@@ -293,6 +293,9 @@ type Manager struct {
 	leaseGrants       leaseGrants
 	extensionLeaseNow func() time.Time
 
+	// memorySourcesChangedCb notifies downstream memory caches of live memory.changed events (memory_sources.go).
+	memorySourcesChangedCb atomic.Pointer[func(context.Context)]
+
 	// kbPostsMu drains admitted connector posts before disabling ingestion and deleting saved content.
 	kbPostsMu sync.RWMutex
 

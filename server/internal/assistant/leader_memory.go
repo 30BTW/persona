@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -139,33 +138,17 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 		checkDedup = s.standingTurnDedup(ctx, session, b)
 	}
 	visible := s.nonSensitiveExtensionEntries(ctx, session, b, f)
-	type matched struct {
-		entry memoryExtensionEntry
-		order int
-	}
-	var hits []matched
-	for idx, e := range visible {
-		if checkDedup.Has(memoryExtensionIDPrefix+e.ID, normalizeMemoryLine(e.Text)) {
-			continue
-		}
-		if _, ok := memrecall.EntryProjectMatch(e.Tags, slug, name); ok {
-			hits = append(hits, matched{entry: e, order: idx})
-		}
-	}
-	slices.SortStableFunc(hits, func(x, y matched) int {
-		if c := cmp.Compare(y.entry.Rank, x.entry.Rank); c != 0 {
-			return c
-		}
-		return cmp.Compare(y.order, x.order)
+	hits := memrecall.SelectProjectEntries(visible, slug, name, checkDedup, func(e memoryExtensionEntry) (string, string, []string, int) {
+		return memoryExtensionIDPrefix + e.ID, normalizeMemoryLine(e.Text), e.Tags, e.Rank
 	})
-	for _, h := range hits {
-		text := h.entry.Text
+	for _, entry := range hits {
+		text := entry.Text
 		if f.MemoryCheck {
-			text += memoryapp.ProvenanceTail(h.entry.Where, f.MemoryPlace, f.MemoryMain, f.MemoryLang)
+			text += memoryapp.ProvenanceTail(entry.Where, f.MemoryPlace, f.MemoryMain, f.MemoryLang)
 		}
-		if addLine("project/"+slug+"/memory/"+h.entry.ID, text, f.MemoryCheck) {
-			dedup.Add(memoryExtensionIDPrefix+h.entry.ID, normalizeMemoryLine(h.entry.Text))
-			delivered = append(delivered, proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + h.entry.ID), MemoryExtension: h.entry.Source})
+		if addLine("project/"+slug+"/memory/"+entry.ID, text, f.MemoryCheck) {
+			dedup.Add(memoryExtensionIDPrefix+entry.ID, normalizeMemoryLine(entry.Text))
+			delivered = append(delivered, proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + entry.ID), MemoryExtension: entry.Source})
 		}
 		if left == 0 {
 			break
