@@ -515,7 +515,9 @@ func TestDistBudget(t *testing.T) {
 	// rotate channel with its persisted native-session chain and merged transcripts in `opencode/lib/{supervision,
 	// companion}.js`, and the supervision_policy_rotates cap and context_reset passthrough in runtime-sdk) adds
 	// 2,553 B packed (460,545 B -> 463,098 B, measured by the releasecheck job on PR #30546 head 321ab734d4).
-	const budget = 463_098
+	// Kiro per-turn credit notices and subscription usage windows (`integrations/kiro/lib/runtime.js`, `items.js`,
+	// `acp.js` and the new `usage.js`) add 2,493 B packed (463,098 B -> 465,591 B, measured on 7a718f4a5).
+	const budget = 465_591
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
