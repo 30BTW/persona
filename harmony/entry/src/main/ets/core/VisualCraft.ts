@@ -65,6 +65,7 @@ export interface OdometerStepFormat {
 }
 
 export interface ApprovalStepperChoice {
+  readonly preview?: string;
   readonly key: string;
   readonly label: string;
   readonly detail?: string;

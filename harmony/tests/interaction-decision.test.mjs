@@ -360,3 +360,109 @@ test('agent cards use the actual question header and one-tap sends share the sam
   form.sendPermission('deny');assert.deepEqual(submitted,['answer','deny']);
   admitted=false;form.sendPermission('allow');assert.deepEqual(submitted,['answer','deny']);
 });
+
+test('option previews stay with the exact question and label, outside answers and screen dialogs', () => {
+  const key = '  Layout? ', preview = '  ┌─┐\n  │A│\n\n  └─┘';
+  const wire = { id: 'q', kind: 'question', format: 'markdown', questions: [
+    { question: key, options: [{ label: 'A', description: 'Narrow', preview }, { label: 'B' }] },
+    { question: 'Keep?', multi_select: true, body: 'Notes', options: [
+      { label: 'A', preview: '**literal**' }, { label: 'B', preview: '  # Just text' }
+    ] }
+  ] };
+  for (const card of [decision(wire), decodeInteractionDecision(wire)]) {
+    const choices = interactionQuestionOptions(card, key);
+    assert.equal(choices[0].preview, preview);
+    assert.equal(choices[0].detail, 'Narrow');
+    assert.equal(choices[0].key, 'A');
+    assert.equal(choices[1].preview, '');
+    assert.deepEqual(interactionQuestionOptions(card, 'Keep?').map(c => c.preview), ['**literal**', '  # Just text']);
+    assert.deepEqual(interactionQuestionOptions(card, key.trim()), []);
+    assert.deepEqual(interactionResolution(card, 'answer', { [key]: 'A', 'Keep?': 'A, B', preview }),
+      { answers: { [key]: 'A', 'Keep?': 'A, B' } });
+    assert.equal(interactionQuestionPresentation(card).bodies.get('Keep?').body, 'Notes');
+  }
+  const screen = decision({ kind: 'screen', dialog: { options: [{ key: '1', label: 'A', preview }] } });
+  assert.equal(interactionScreenOptions(screen)[0].preview, '');
+});
+
+test('only a nonblank option preview requires a full card, including a later question or choice', () => {
+  for (const preview of [undefined, null, {}, [], true, 5, '', ' \n\t', '  X', '~~~\n\n~~~']) {
+    const option = { label: 'B', preview };
+    const q = { question: 'Pick?', options: [{ label: 'A' }, option] };
+    const visible = typeof preview === 'string' && preview.trim().length > 0;
+    for (const questions of [[q], [{ question: 'First?' }, q]]) {
+      const card = decision({ kind: 'question', questions });
+      assert.equal(interactionRequiresCardInput(card), visible);
+      assert.equal(interactionQuestionOptions(card, q.question)[1].preview, visible ? preview : '');
+    }
+  }
+});
+
+test('reanswering a delegated question reads the same preview but only picks a label', async () => {
+  const { parseDelegatedQuestions, initialReanswerPicks } = await import('../entry/src/main/ets/core/DelegateDecisions.ts');
+  const preview = '  one\n    two';
+  const rows = parseDelegatedQuestions({ interaction: { questions: [{ question: 'Pick?',
+    options: [{ label: 'A', preview }, { label: 'B', preview: { text: 'invalid' } }] }] } });
+  assert.equal(rows[0].options[0].preview, preview);
+  assert.ok(!rows[0].options[1].preview);
+  assert.deepEqual(initialReanswerPicks(rows, { 'Pick?': 'A' }).picked[0], ['A']);
+});
+
+test('monospace examples retain blank lines and indentation, stripping only a single outer fence', async () => {
+  const { questionOptionText } = await import('../entry/src/main/ets/models/InteractionDecision.ets');
+  const content = '  **Heading**\n    [link](https://example.invalid)\n\n\t* item  ';
+  assert.equal(questionOptionText('\n\n' + content + '\n   \n'), content);
+  assert.equal(questionOptionText('~~~text\n' + content + '\n~~~'), content);
+  assert.equal(questionOptionText('```ts\r\n  const x = 1;\r\n```'), '  const x = 1;');
+  for (const plain of ['~~~\n1\n~~~\n~~~\n2\n~~~', '```\n  A\n~', '  exact spaces  ', '表'.repeat(400)]) {
+    assert.equal(questionOptionText(plain), plain);
+  }
+  for (const blank of ['', '   \n', '~~~\n \n~~~']) assert.equal(questionOptionText(blank), '');
+});
+
+test('the stepper refreshes illustrated options without reusing another question or changing choice keys', () => {
+  const src = readFileSync(new URL('../entry/src/main/ets/components/InteractionDecisionForm.ets', import.meta.url), 'utf8');
+  const method = src.match(/^  private beautifulStepperQuestions\([^]*?^  }/m)[0];
+  const Form = new Function('interactionQuestionHeader',
+    'return ' + stripTypeScriptTypes('class Form {' + method + '}'))(interactionQuestionHeader);
+  const card = preview => decision({ id: 'q', kind: 'question', questions: [
+    { question: 'Layout?', options: [{ label: 'A', preview }] }, { question: 'Style?', options: [{ label: 'A' }] }
+  ] });
+  const form = Object.assign(new Form(), {
+    request: card('first'), cardActions: () => ({}), recommendedChoicesFor: () => [],
+    questionChoices(field) { return interactionQuestionOptions(this.request, field.key); }
+  });
+  const first = form.beautifulStepperQuestions();
+  assert.equal(first[0].choices[0].preview, 'first');
+  assert.equal(first[1].choices[0].preview, undefined);
+  assert.equal(first, form.beautifulStepperQuestions());
+  for (const preview of ['second', undefined]) {
+    form.request = card(preview);
+    const choice = form.beautifulStepperQuestions()[0].choices[0];
+    assert.equal(choice.preview, preview);
+    assert.equal(choice.key, 'A');
+  }
+});
+
+test('the same read-only option well follows each answer row and owns only its disclosure', () => {
+  const component = name => readFileSync(new URL('../entry/src/main/ets/components/' + name + '.ets', import.meta.url), 'utf8');
+  const well = component('QuestionOptionPreview');
+  assert.match(well, /Text\(this.content\)\s*\.fontFamily\('monospace'\)/);
+  assert.match(well, /onToggle: .*this\.expanded = !this\.expanded/);
+  assert.match(well, /accessibleLabel: .*this\.label/);
+  assert.doesNotMatch(well, /MarkdownText|\.onClick\(|onPick|submit\(|onLink|\.onTouch\(/);
+  const form = component('InteractionDecisionForm');
+  assert.match(form, /this\.questionChoice\(field, choice\)\s*this\.optionPreview\(questionIndex, choice, index\)/);
+  assert.match(form, /\.id\('interaction.question.'\+field.key\+'.'\+choice.label\)\s*this\.optionPreview\(this.questionPage, choice, i\)/);
+  assert.match(component('BeautifulUI'), /onPick: .*\n\s*}\)\s*if \(choice.preview\) \{\s*QuestionOptionPreview/);
+  assert.match(component('DelegateViews'), /\.id\('delegate.reanswer.opt.'.*\n\s*if \(opt.preview\) \{\s*QuestionOptionPreview/);
+});
+
+test('a new snapshot or question remounts value-bound builders, even when all labels match', () => {
+  const read = name => readFileSync(new URL('../entry/src/main/ets/components/' + name + '.ets', import.meta.url), 'utf8');
+  const form = read('InteractionDecisionForm');
+  const stepper = read('BeautifulUI');
+  assert.doesNotMatch(form, /this\.request\.fields\.indexOf\(field\)/);
+  assert.match(form, /ForEach\(this\.request\.fields\.slice\(this\.questionPage, this\.questionPage \+ 1\)[^]*?String\(this\.questionVersion\) \+ '\.' \+ String\(this\.questionPage\)/);
+  assert.match(stepper, /ForEach\(\[this\.activeQuestion!\][^]*?this\.questionBody\(question\)[^]*?this\.identity \+ '\.' \+ String\(this\.stepIndex\)/);
+});

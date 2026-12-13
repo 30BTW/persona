@@ -1,3 +1,4 @@
+import { QuestionOptionPreview } from './QuestionOptionPreview';
 import { accessibility } from '@kit.AccessibilityKit';
 import { ColorMetrics, FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import type { AnimatorResult } from '@kit.ArkUI';
@@ -1005,7 +1006,7 @@ export struct BeautifulApprovalCard {
       Column({ space: Tokens.spaceXs }) {
         ForEach(
           question.choices.slice(),
-          (choice: ApprovalStepperChoice) => {
+          (choice: ApprovalStepperChoice, index: number) => {
             BeautifulApprovalChoiceRow({
               questionKey: question.key,
               multiSelect: question.multiSelect,
@@ -1014,8 +1015,14 @@ export struct BeautifulApprovalCard {
               interactive: this.canRespond && !this.busy,
               onPick: () => this.pickChoice(question, choice)
             })
+            if (choice.preview) {
+              QuestionOptionPreview({
+                preview: choice.preview, label: choice.label,
+                identity: this.identity + '.preview.' + String(this.stepIndex) + '.' + String(index)
+              })
+            }
           },
-          (choice: ApprovalStepperChoice) => question.key + ':' + choice.key + ':' + choice.label
+          (choice: ApprovalStepperChoice, index: number) => String(index) + ':' + choice.key
         )
 
         if (question.allowsCustom) {
@@ -1198,7 +1205,10 @@ export struct BeautifulApprovalCard {
   build() {
     if (this.activeQuestion) {
       Column({ space: Tokens.spaceM }) {
-        this.questionBody(this.activeQuestion!)
+        // ArkUI passes the builder's question by value. Replace that binding on a new card or page.
+        ForEach([this.activeQuestion!], (question: ApprovalStepperQuestion) => {
+          this.questionBody(question)
+        }, (_question: ApprovalStepperQuestion) => this.identity + '.' + String(this.stepIndex))
         Divider().color(Colors.beautifulCardRing).strokeWidth(0.5)
         this.footerBar()
       }

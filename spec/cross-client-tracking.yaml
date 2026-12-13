@@ -2003,16 +2003,31 @@ items:
         status: gap
         note: Ignores the field; the question card shows labels and descriptions only.
       harmony:
-        status: gap
-        note: Ignores the field; the question card shows labels and descriptions only.
+        status: experiment
+        note: "HarmonyOS shows each preview in a separate foldable monospace block in question forms, the stepper and delegated replies from live events or history. The queue and XiaoYi leave illustrated choices to the full card (#30859)."
     exit_bar: Every client shows an option's preview under it, lines kept and folded when long, without making the preview an answer control.
     evidence:
-      issues: [27102]
+      issues: [27102, 30859]
       paths:
         - server/internal/proto/interaction.go
         - server/internal/node/t3codebridge_questions.go
         - web/src/views/chat/Interactions.tsx
         - docs/protocol/protocol.md
+        - harmony/entry/src/main/ets/models/InteractionDecision.ets
+        - harmony/entry/src/main/ets/components/QuestionOptionPreview.ets
+        - harmony/entry/src/main/ets/components/InteractionDecisionForm.ets
+        - harmony/entry/src/main/ets/components/BeautifulUI.ets
+        - harmony/entry/src/main/ets/components/DelegateViews.ets
+        - harmony/entry/src/main/ets/core/XiaoYiInteractiveCardState.ts
+        - harmony/entry/src/main/ets/core/DelegateDecisions.ts
+        - harmony/tests/wave27b-secrets-diff-delegate.test.mjs
+        - harmony/entry/src/main/ets/components/Conversation.ets
+        - harmony/entry/src/main/ets/components/InteractionHistoryPage.ets
+        - harmony/entry/src/main/ets/models/InteractionHistory.ets
+        - harmony/tests/interaction-history.test.mjs
+        - harmony/tests/interaction-decision.test.mjs
+        - harmony/tests/agent-decision-queue.test.mjs
+        - harmony/tests/wave34c-xiaoyi2-lockscreen-liveform.test.mjs
   - id: published-pages-owner-device-enrollment
     title: Published pages enroll the owner's device on a single-owner hub and explain approval on other hubs
     priority: P2

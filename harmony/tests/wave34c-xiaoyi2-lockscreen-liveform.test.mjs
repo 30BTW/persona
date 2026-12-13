@@ -575,3 +575,18 @@ test('6. module.json5, main_pages.json, and 4-locale xiaoyi2_lockscreen.json reg
     }
   }
 });
+
+test('XiaoYi hands the entire question to the app when even a hidden option needs a preview', () => {
+  const base = { cardType: 'question', decisionId: 'q', questionKey: 'Layout?' };
+  const labels = ['One', 'Two', 'Three', 'Four'];
+  const illustrated = { label: 'Five', preview: '  five\n  rows' };
+  for (const options of [[illustrated, 'Two'], [...labels, illustrated]]) {
+    for (const input of [{ options }, { choices: options }, { options: labels, questions: [{ options }] }]) {
+      assert.deepEqual(parseAgentCardPayload({ ...base, ...input }).questionOptions, []);
+    }
+  }
+  for (const preview of [null, ' \t\n', 42, undefined]) {
+    const payload = parseAgentCardPayload({ ...base, options: [{ label: 'One', preview }, 'Two'] });
+    assert.deepEqual(payload.questionOptions.map(item => item.label), ['One', 'Two']);
+  }
+});

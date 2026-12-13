@@ -1,3 +1,4 @@
+import type { DelegatedAnswer } from '../core/DelegateDecisions';
 import type { TranscriptItem } from '../core/Domain';
 import type { InteractionAnsweredVia } from '../core/SupervisionFleet';
 import { answeredViaToWire, parseAnsweredVia } from '../core/SupervisionFleet';
@@ -29,6 +30,41 @@ function historyEnvelope(source: Record<string, Object>, interaction: Record<str
 }
 
 function sessionId(row: ResourceRow): string { return row.session || row.id; }
+
+/** One binding per presentation. ArkUI can still refresh the sheet while it is closing. */
+@ObservedV2
+export class ReanswerSession {
+  readonly answer: DelegatedAnswer;
+  private readonly owner: ClientModel;
+  private readonly target: string;
+  @Trace busy: boolean = false;
+  @Trace error: string = '';
+
+  constructor(model: ClientModel, answer: DelegatedAnswer) {
+    this.owner = model;
+    this.target = model.target();
+    this.answer = answer;
+  }
+
+  matches(model: ClientModel): boolean {
+    const row = this.owner.selected;
+    return model === this.owner && this.owner.target() === this.target && row.machine === this.answer.machineId &&
+      sessionId(row) === this.answer.sessionId && (!this.answer.group || this.answer.group === this.owner.profile.id) &&
+      (!this.answer.manager || this.answer.manager === (row.manager || this.owner.profile.manager));
+  }
+
+  async submit(changes: Record<string, string>, current: () => boolean): Promise<boolean> {
+    if (this.busy || !current() || !this.matches(this.owner)) return false;
+    this.busy = true;
+    this.error = '';
+    const error = await this.owner.reanswerDelegated(this.answer, changes);
+    if (!current() || !this.matches(this.owner)) return false;
+    if (!error) return true;
+    this.busy = false;
+    this.error = error;
+    return false;
+  }
+}
 
 function redactedWireResolution(request: Decision, source: Record<string, Object>, outcome: Record<string, Object>): Record<string, Object> {
   const raw = Wire.object(source, 'resolution'), safe = Wire.payload([], []);

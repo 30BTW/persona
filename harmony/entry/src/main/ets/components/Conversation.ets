@@ -96,6 +96,7 @@ import { QuestionWorkspace, QuestionSheet } from '../models/QuestionWorkspace';
 import { InteractionDecisionForm } from './InteractionDecisionForm';
 import { ConversationQuestionCard } from './QuestionContextCard';
 import { AgentPendingCards } from './AgentPendingCards';
+import { ReanswerSession } from '../models/InteractionHistory';
 import { DelegatedCard, ReanswerSheet } from './DelegateViews';
 import type { DelegatedAnswer } from '../core/DelegateDecisions';
 import { AssistantFeedModel, resolveFeedPlan } from '../models/AssistantFeed';
@@ -1514,9 +1515,7 @@ export struct Conversation {
   @Local questions: QuestionWorkspace = new QuestionWorkspace();
   @Local questionInset: number = 0;
   @Local private reanswerOpen: boolean = false;
-  @Local private reanswerTarget: DelegatedAnswer | undefined = undefined;
-  @Local private reanswerBusy: boolean = false;
-  @Local private reanswerError: string = '';
+  @Local private reanswerTarget: ReanswerSession | undefined = undefined;
   private questionNodeId: string = 'chat.question.' + util.generateRandomUUID();
   private questionLayoutReady: boolean = false;
   private presentedQuestion: QuestionSheet | undefined;
@@ -2156,7 +2155,11 @@ export struct Conversation {
   }
   @Monitor('model.decision') decisionChanged(): void { this.measuredDecision = ''; this.refreshFeed(); this.scheduleReading(); }
   @Monitor('active', 'model.selected', 'model.profile', 'model.connected', 'model.personaQuestions')
-  questionsContextChanged(): void { if (this.liftOpen && !this.currentLift()) this.closeOwnedLift(); this.questions.sync(this.model, this.active); }
+  questionsContextChanged(): void {
+    if (this.reanswerOpen && (!this.active || !this.reanswerTarget?.matches(this.model))) this.reanswerOpen = false;
+    if (this.liftOpen && !this.currentLift()) this.closeOwnedLift();
+    this.questions.sync(this.model, this.active);
+  }
   @Monitor('model.personaQuestions') personaQuestionsChanged(): void {
     this.syncTimeline(); this.refreshFeed();
     this.timelinePositionChanged();
@@ -3359,6 +3362,7 @@ export struct Conversation {
   }
   aboutToDisappear(): void {
     this.highlightsStore.dispose();
+    this.reanswerOpen = false;
     this.setComposerTextInputFocus(false, false);
     this.setComposerTextInputFocus(true, false);
     this.clipboardOffer.setInlineComposerFocus(false);
@@ -4540,8 +4544,7 @@ export struct Conversation {
                   answer: answer,
                   reanswered: this.model.reansweredFor(answer.id),
                   onChangeAnswer: () => {
-                    this.reanswerTarget = answer;
-                    this.reanswerError = '';
+                    this.reanswerTarget = new ReanswerSession(this.model, answer);
                     this.reanswerOpen = true;
                   },
                   onDismiss: () => { this.model.dropDelegated(answer.id); },
@@ -5528,34 +5531,29 @@ export struct Conversation {
     }.width('100%').height('100%').padding({ bottom: this.questionInset + Tokens.page }).id(this.questionNodeId)
       .onAreaChange(() => this.measureQuestion())
   }
-  private async submitReanswer(changed: Record<string, string>): Promise<void> {
-    if (!this.reanswerTarget || this.reanswerBusy) return;
-    this.reanswerBusy = true;
-    this.reanswerError = '';
-    const err = await this.model.reanswerDelegated(this.reanswerTarget, changed);
-    this.reanswerBusy = false;
-    if (err) {
-      this.reanswerError = err;
-      return;
-    }
+  private async submitReanswer(session: ReanswerSession, changed: Record<string, string>): Promise<void> {
+    const current = (): boolean => this.active && this.reanswerOpen && this.reanswerTarget === session &&
+      session.matches(this.model);
+    if (!await session.submit(changed, current) || !current()) return;
     this.reanswerOpen = false;
-    this.reanswerTarget = undefined;
     try {
       this.getUIContext().getPromptAction().showToast({ message: tr('delegate_sent_toast') });
     } catch (_) {}
   }
 
+  @Builder reanswerEditor(session: ReanswerSession) {
+    ReanswerSheet({
+      answer: session.answer,
+      reanswered: this.model.reansweredFor(session.answer.id),
+      busy: session.busy,
+      errorKey: session.error,
+      onSubmit: (changed: Record<string, string>) => { void this.submitReanswer(session, changed); },
+      onCancel: () => { if (this.reanswerTarget === session) this.reanswerOpen = false; }
+    })
+  }
+
   @Builder reanswerSheetContent() {
-    if (this.reanswerTarget) {
-      ReanswerSheet({
-        answer: this.reanswerTarget,
-        reanswered: this.model.reansweredFor(this.reanswerTarget.id),
-        busy: this.reanswerBusy,
-        errorKey: this.reanswerError,
-        onSubmit: (changed: Record<string, string>) => { void this.submitReanswer(changed); },
-        onCancel: () => { this.reanswerOpen = false; }
-      })
-    }
+    if (this.reanswerTarget) this.reanswerEditor(this.reanswerTarget)
   }
 
   // Shell ComposerRoundButton uses its own ink/canvas pair in every style.
@@ -6993,9 +6991,7 @@ export struct Conversation {
           height: SheetSize.LARGE,
           showClose: true,
           onDisappear: () => {
-            this.reanswerTarget = undefined;
-            this.reanswerError = '';
-            this.reanswerBusy = false;
+            if (!this.reanswerOpen) this.reanswerTarget = undefined;
           }
         })
       Column().width(0).height(0)

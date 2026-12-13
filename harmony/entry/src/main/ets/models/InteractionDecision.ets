@@ -110,6 +110,11 @@ export function parseResolutionInfo(raw: Record<string, Object>): InteractionRes
   };
 }
 
+function optionPreview(option: Record<string, Object>): string {
+  const preview = Wire.text(option, 'preview');
+  return preview.trim() ? preview : '';
+}
+
 export function parseDelegatedQuestions(raw: Record<string, Object>): DelegatedQuestion[] {
   const nested = Wire.object(raw, 'interaction');
   const ix = Object.keys(nested).length > 0 ? nested : raw;
@@ -119,10 +124,11 @@ export function parseDelegatedQuestions(raw: Record<string, Object>): DelegatedQ
     if (!question) continue;
     const options: DelegatedQuestionOption[] = [];
     for (const opt of Wire.rows(row, 'options')) {
-      const label = typeof opt['label'] === 'string' ? (opt['label'] as string) : '';
+      const label = Wire.text(opt, 'label');
       if (!label) continue;
-      const desc = typeof opt['description'] === 'string' ? (opt['description'] as string) : '';
-      options.push({ label, description: desc });
+      const description = Wire.text(opt, 'description');
+      const preview = optionPreview(opt);
+      options.push(preview ? { label, description, preview } : { label, description });
     }
     questions.push({
       question,
@@ -154,6 +160,7 @@ export function reanswerErrorKey(status: number, code: string, userMessage: stri
 
 /** A key is the value sent to a screen dialog; label is only what the person sees. */
 export class InteractionChoice {
+  preview: string = '';
   key: string = '';
   label: string = '';
   detail: string = '';
@@ -420,7 +427,8 @@ export function interactionRequiresCardInput(request: Decision): boolean {
   if (tool === SECRET_HANDOFF_TOOL || tool === SECRET_RUN_TOOL || Wire.bool(data, 'requires_input')) return true;
   if (request.kind === 'question') {
     return !!request.contextView || Wire.rows(data, 'questions').some((question: Record<string, Object>) =>
-      !!Wire.text(question, 'body').trim());
+      !!Wire.text(question, 'body').trim() ||
+      Wire.rows(question, 'options').some((option: Record<string, Object>) => !!optionPreview(option)));
   }
   if (request.kind === 'permission' && (interactionHasSenderOptions(request) || interactionHasEditableText(request) || interactionHasVoiceLintHardBlocks(request))) return true;
   return request.kind === 'permission' && request.fields.some((field: DecisionField) => field.required);
@@ -625,6 +633,21 @@ export function interactionQuestionPresentation(request: Decision): InteractionQ
     }
   }
   return { format: Wire.text(data, 'format') === 'markdown' ? 'markdown' : 'plain', bodies };
+}
+
+/** Match Web's option well. Only remove a fence enclosing the entire example. */
+export function questionOptionText(raw: string): string {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  let first = 0, last = lines.length - 1;
+  while (first <= last && !lines[first].trim()) first++;
+  while (last >= first && !lines[last].trim()) last--;
+  if (first > last) return '';
+  const fence = /^\s*(`{3,}|~{3,})/.exec(lines[first]);
+  if (fence && last > first && !lines[first].slice(fence[0].length).includes('`') && lines[last].trim() === fence[1]) {
+    const inner = lines.slice(first + 1, last).join('\n');
+    if (!inner.includes(fence[1])) return inner.trim() ? inner : '';
+  }
+  return lines.slice(first, last + 1).join('\n');
 }
 
 export interface QuestionBodyDisclosure {
@@ -1270,6 +1293,7 @@ function questionOptions(data: Record<string, Object>, key: string): Interaction
   if (!question) return [];
   return Wire.rows(question, 'options').map((item: Record<string, Object>) => {
     const choice = optionFrom(item);
+    choice.preview = optionPreview(item);
     choice.key = choice.label;
     choice.kind = Wire.text(item, 'action');
     return choice;

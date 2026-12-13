@@ -763,3 +763,100 @@ test('Harmony UI guardrails, zero hex literals, and 4-locale secrets_diff_delega
     assert.deepEqual(keyLists[i], keyLists[0], `${locales[i]} locale keys mismatch base`);
   }
 });
+
+test('live delegated cards and history keep the same previews and send only changed answers', async () => {
+  const model = createClient();
+  const sent = [];
+  globalThis.__w27bTransportHandler = async req => {
+    sent.push(req);
+    return { ok: true };
+  };
+  model.repository = new HubRepository(new EndpointConfig('https://hub.example', 'hub-1', '', '', 'work'));
+  model.profile = new HubProfile('hub-1', 'Example', 'https://hub.example', '', '', '', 'work');
+  model.connected = true;
+  model.selected = new ResourceRow('s1', 'Agent', 'session');
+  model.selected.machine = 'm1';
+  model.selected.session = 's1';
+  model.sessions = [model.selected];
+  model.queueRefresh = () => {};
+  const key = '  Layout? ';
+  const mockup = '  Monday\n    09:30  Read\n\n    11:00  Write';
+  const interaction = { id: 'layout', kind: 'question', machine_id: 'm1', session_id: 's1', manager: 'work',
+    questions: [{ question: key, multi_select: true, options: [
+      { label: 'List', description: 'In order', preview: mockup },
+      { label: 'Board', preview: '  **literal**' }, { label: 'Other', preview: ' \t\n' },
+      { label: 'Legacy' }, { label: 'Invalid', preview: { text: 'invalid' } }
+    ] }, { question: 'Color?', options: [{ label: 'Blue', preview: 'Blue' }] }] };
+  const frame = { type: 'interaction_resolved', status: 'resolved', interaction,
+    resolution: { answered_by: 'assistant', answers: { [key]: 'List', 'Color?': 'Blue' } } };
+  model.event(JSON.stringify(frame));
+  const [live] = model.delegatedForSelected();
+  assert.equal(live.questions[0].options[0].preview, mockup);
+  assert.deepEqual(live.questions[0].options.map(o => o.preview), [mockup, '  **literal**', undefined, undefined, undefined]);
+  assert.equal(live.questions[0].question, key);
+  assert.equal(live.questions[0].options[0].description, 'In order');
+  const [history] = DelegateDecisions.parseDelegatedHistory([frame]);
+  assert.deepEqual(history.questions, live.questions);
+  const state = DelegateDecisions.initialReanswerState(live);
+  assert.deepEqual(state.picked, [['List'], ['Blue']]);
+  assert.deepEqual(DelegateDecisions.changedReanswerForState(live, undefined, state.picked, state.custom), {});
+  assert.equal(sent.length, 0);
+  state.picked[0].push('Board');
+  const edits = DelegateDecisions.changedReanswerForState(live, undefined, state.picked, state.custom);
+  assert.deepEqual(edits, { [key]: 'List, Board' });
+  assert.equal(await model.reanswerDelegated(live, edits), '');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, '/api/v1/interactions/layout/reanswer?manager=work');
+  assert.deepEqual(sent[0].body, { answers: { [key]: 'List, Board' } });
+  assert.equal(model.reansweredFor(live.id)[key], 'List, Board');
+  model.selected.session = 'other';
+  assert.equal(model.delegatedForSelected().length, 0);
+});
+
+test('a resolution with only an id retains the pending option preview and ignores duplicate deliveries', () => {
+  const model = createClient();
+  model.profile = new HubProfile('hub-1', 'Example', 'https://hub.example', '', '', '', 'work');
+  model.selected = new ResourceRow('s1', 'Agent', 'session');
+  model.selected.machine = 'm1';
+  model.selected.session = 's1';
+  model.connected = true;
+  model.queueRefresh = () => {};
+  const pending = { id: 'layout', kind: 'question', machine_id: 'm1', session_id: 's1',
+    questions: [{ question: 'Layout?', options: [{ label: 'List', preview: '  item' }] }] };
+  model.pendingDecisions = [decodeInteractionDecision(pending)];
+  const frame = { type: 'interaction_resolved', id: pending.id, resolution: {
+    answered_by: 'assistant', answers: { 'Layout?': 'List' }
+  } };
+  model.event(JSON.stringify(frame));
+  model.event(JSON.stringify(frame));
+  const rows = model.delegatedForSelected();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].questions[0].options[0].preview, '  item');
+});
+
+test('an already resolved delegation keeps the original illustration and the assistant’s actual answer', async () => {
+  const model = createClient();
+  const sent = [];
+  globalThis.__w27bTransportHandler = async req => {
+    sent.push(req);
+    return { already: true, resolution: { answered_by: 'assistant', answers: { 'Layout?': 'List' } } };
+  };
+  model.repository = new HubRepository(new EndpointConfig('https://hub.example', 'hub-1', '', '', 'work'));
+  model.profile = new HubProfile('hub-1', 'Example', 'https://hub.example', '', '', '', 'work');
+  model.connected = true;
+  model.selected = new ResourceRow('s1', 'Agent', 'session');
+  model.selected.machine = 'm1';
+  model.selected.session = 's1';
+  model.loadChat = async () => {};
+  const decision = decodeInteractionDecision({ interaction: {
+    id: 'layout', kind: 'question', machine_id: 'm1', session_id: 's1', manager: 'work',
+    questions: [{ question: 'Layout?', options: [{ label: 'List', preview: '  one' }, { label: 'Board' }] }]
+  } });
+  model.decision = decision;
+  await model.answer('answer', { 'Layout?': 'Board' }, decision, undefined, true);
+  assert.deepEqual(sent.map(row => row.body), [{ answers: { 'Layout?': 'Board' } }]);
+  const [live] = model.delegatedForSelected();
+  assert.equal(live.questions[0].options[0].preview, '  one');
+  assert.equal(live.answers['Layout?'], 'List');
+  assert.deepEqual(DelegateDecisions.initialReanswerState(live).picked, [['List']]);
+});

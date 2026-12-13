@@ -26,6 +26,7 @@ export interface DelegateLine {
 }
 
 export interface DelegatedQuestionOption {
+  readonly preview?: string;
   readonly label: string;
   readonly description: string;
 }
@@ -148,14 +149,16 @@ export function parseDelegatedQuestions(raw: Record<string, Object>): DelegatedQ
   const ix = unwrapInteraction(raw);
   const questions: DelegatedQuestion[] = [];
   for (const row of rawRows(ix, 'questions')) {
-    const question = trimmedText(row, 'question');
-    if (!question) continue;
+    // The question is the exact answer key, including any surrounding spaces.
+    const question = typeof row['question'] === 'string' ? (row['question'] as string) : '';
+    if (!question.trim()) continue;
     const options: DelegatedQuestionOption[] = [];
     for (const opt of rawRows(row, 'options')) {
       const label = typeof opt['label'] === 'string' ? (opt['label'] as string) : '';
       if (!label) continue;
       const desc = typeof opt['description'] === 'string' ? (opt['description'] as string) : '';
-      options.push({ label, description: desc });
+      const preview = typeof opt['preview'] === 'string' ? (opt['preview'] as string) : '';
+      options.push(preview.trim() ? { label, description: desc, preview } : { label, description: desc });
     }
     questions.push({
       question,

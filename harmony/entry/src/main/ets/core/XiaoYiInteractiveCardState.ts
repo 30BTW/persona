@@ -342,11 +342,25 @@ export function parsePlanSteps(map: Record<string, Object>): XiaoYiCardPlanStep[
   return out;
 }
 
+function hasOptionPreview(options: Object | undefined): boolean {
+  return Array.isArray(options) && (options as Object[]).some((opt: Object) =>
+    !!opt && typeof opt === 'object' && !!readStr(opt as Record<string, Object>, 'preview').trim());
+}
+
+// Like OneTapQuestion, check the entire question before the four-choice display limit.
+// A notification may include both the shortcut labels and the original questions.
+function requiresOptionPreview(map: Record<string, Object>): boolean {
+  if (hasOptionPreview(map['options']) || hasOptionPreview(map['choices'])) return true;
+  const questions = map['questions'];
+  return Array.isArray(questions) && (questions as Object[]).some((item: Object) =>
+    !!item && typeof item === 'object' && hasOptionPreview((item as Record<string, Object>)['options']));
+}
+
 /** Parse bounded quick-choice options (`<= 4`) for the `question` card variant. */
 export function parseQuestionOptions(map: Record<string, Object>): XiaoYiCardQuestionOption[] {
   const out: XiaoYiCardQuestionOption[] = [];
   const raw = map['options'] || map['choices'];
-  if (!Array.isArray(raw)) return out;
+  if (!Array.isArray(raw) || requiresOptionPreview(map)) return out;
   const items = raw as Object[];
   for (let i = 0; i < items.length && out.length < MAX_QUESTION_OPTIONS; i++) {
     const item = items[i];

@@ -1,3 +1,4 @@
+import { QuestionOptionPreview } from './QuestionOptionPreview';
 import type {
   DelegateLine,
   DelegatedAnswer,
@@ -304,6 +305,7 @@ export struct ReanswerSheet {
   @Param errorKey: string = '';
   @Event onSubmit: (changed: Record<string, string>) => void = (_changed: Record<string, string>) => {};
   @Event onCancel: () => void = () => {};
+  @Local private answerVersion: number = 0;
   @Local private picked: string[][] = [];
   @Local private custom: string[] = [];
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -314,6 +316,7 @@ export struct ReanswerSheet {
 
   @Monitor('answer')
   answerChanged(): void {
+    this.answerVersion++;
     this.syncInitialState();
   }
 
@@ -438,6 +441,12 @@ export struct ReanswerSheet {
                       this.selectOption(qIndex, q, opt.label);
                     })
                     .id('delegate.reanswer.opt.' + String(qIndex) + '.' + String(oIndex))
+                    if (opt.preview) {
+                      QuestionOptionPreview({
+                        preview: opt.preview, label: opt.label,
+                        identity: 'delegate.reanswer.preview.' + String(qIndex) + '.' + String(oIndex)
+                      })
+                    }
 
                     Divider().color(Colors.divider).strokeWidth(0.5)
                   }.width('100%')
@@ -461,7 +470,7 @@ export struct ReanswerSheet {
               .borderRadius(12)
               .clip(true)
             }.width('100%').alignItems(HorizontalAlign.Start)
-          }, (q: DelegatedQuestion, qIndex: number) => String(qIndex) + ':' + q.question)
+          }, (q: DelegatedQuestion, qIndex: number) => String(this.answerVersion) + ':' + String(qIndex) + ':' + q.question)
 
           Text(tr('delegate_change_hint'))
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
