@@ -399,6 +399,10 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 				if r := s.Resolve(m.RuleID); r != nil && r.Status != StatusRetired {
 					probe := *e
 					probe.LedgerRef = r.ID
+					mc, mcOK := entry.ParseMemoryClassV06(m.MemoryClass)
+					if mcOK {
+						entry.ApplyMemoryClassV06(&probe, mc)
+					}
 					ar := AccountFromEntryWithPolicy(s, st, &probe, rel, asOf, pol)
 					if ar.Tombstoned {
 						res.Skipped++
@@ -408,16 +412,31 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 					if ar.RuleID != "" {
 						targetID = ar.RuleID
 					}
-					if tr := s.Resolve(targetID); tr != nil && tr.PermissionPolarity != PermissionGrantOrRelax {
+					tr := s.Resolve(targetID)
+					if tr != nil && tr.PermissionPolarity != PermissionGrantOrRelax {
 						if pp := entry.ClassifyPermissionPolarity(tr.Text, m.PermissionPolarity); pp != "" {
 							if pp != PermissionGrantOrRelax || !grantHintBlockedByRestriction(tr.PermissionPolarity, tr.Text) {
 								tr.PermissionPolarity = pp
 							}
 						}
 					}
-					if !opt.ReadOnlyEntries {
-						if mc, ok := entry.ParseMemoryClassV06(m.MemoryClass); ok {
-							entry.ApplyMemoryClassV06(e, mc)
+					if !opt.ReadOnlyEntries && mcOK {
+						entry.ApplyMemoryClassV06(e, mc)
+					}
+					effectiveMC := mc
+					if !mcOK {
+						effectiveMC = entry.ClassifyMemoryClassV06(&probe)
+					}
+					if tr != nil && len(ar.Proposals) > 0 {
+						if blocked, _ := s.isPromoteHardBlocked(tr, st, effectiveMC); blocked {
+							filtered := ar.Proposals[:0]
+							for _, p := range ar.Proposals {
+								if p.Kind == PropRulePromoteHard {
+									continue
+								}
+								filtered = append(filtered, p)
+							}
+							ar.Proposals = filtered
 						}
 					}
 					recordLink(e, targetID)
@@ -466,7 +485,7 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 				if pp := resolveObservationPermissionPolarity("", text, m.PermissionPolarity); pp != "" {
 					ev.PermissionPolarity = pp
 				}
-				ar := RecordWithPolicy(s, ev, asOf, pol)
+				ar := RecordWithStorePolicy(s, st, ev, asOf, pol)
 				if ar.Tombstoned {
 					res.Skipped++
 					continue
@@ -1111,7 +1130,7 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 	}
 	isViolation := entry.IsWorkMethodFacet(e.Facet) &&
 		strings.EqualFold(e.Type, "correction")
-	return ObservationEvent{
+	obs := ObservationEvent{
 		EntryID:            e.ID,
 		LedgerRef:          e.LedgerRef,
 		Rel:                rel,
@@ -1144,6 +1163,8 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 		PermissionPolarity: entry.ClassifyEntryPermissionPolarity(e, ""),
 		IsAdhocShell:       entry.IsAdhocIncidentShell(e),
 	}
+	PopulateExplicitHardCue(st, e, &obs)
+	return obs
 }
 
 func entryQuotes(st *store.State, e *entry.Entry, limit int) []string {
