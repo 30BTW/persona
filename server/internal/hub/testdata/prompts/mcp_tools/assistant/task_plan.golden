@@ -40,8 +40,7 @@
               "description": "Chinese card title, \u003c20 chars."
             },
             "context": {
-              "type": "string",
-              "description": "extra facts"
+              "type": "string"
             },
             "prompt": {
               "type": "string",
@@ -76,7 +75,7 @@
             "placement_constraints": {
               "type": "object",
               "additionalProperties": false,
-              "description": "when machine omitted",
+              "description": "if no machine",
               "properties": {
                 "os": {
                   "type": "string",
@@ -353,7 +352,7 @@
             },
             "why": {
               "type": "string",
-              "description": "Chinese reason: machine, dir, model."
+              "description": "Chinese reason: machine/dir/model."
             },
             "done_when": {
               "type": "array",
@@ -446,7 +445,7 @@
             },
             "part_of": {
               "type": "string",
-              "description": "matter root for separately accepted work"
+              "description": "matter root; separate acceptance"
             },
             "after": {
               "type": "array",
@@ -457,7 +456,7 @@
             },
             "todo_id": {
               "type": "string",
-              "description": "own todo without live Agent"
+              "description": "own todo, no live Agent"
             },
             "inbox_item": {
               "type": "string",
@@ -473,7 +472,8 @@
                 "standard",
                 "fast",
                 "ultrafast"
-              ]
+              ],
+              "description": "speed: standard/fast/ultrafast"
             },
             "effort": {
               "type": "string"
