@@ -2,8 +2,9 @@
 
 Status for #3465. H1 shipped in #3494, #3519 and #3530, H2 in #3561 (`docs/assistant/todos.md` "Concerns"), and P1 in #3609.
 The H3 New agent and progress work shipped in #3608 and #3679. The New chat offer strip proposed below never shipped,
-and #11700 removed its background classifier from #3607. The owner pins an ordinary chat to make it a direction.
-See `docs/assistant/unified-entry.md` "Pin a chat as a direction", "New agent goes under a leader" and "Names and progress".
+and #11700 removed its background classifier from #3607. The owner makes a chat a direction explicitly; pinning
+does not give it a leadership role (#31269). See `docs/assistant/unified-entry.md` "Ordinary pins and directions",
+"New agent goes under a leader" and "Names and progress".
 The proposal covers the hub, prompts, web, iOS, Mac and Android plus a contract with work-log extensions.
 
 ## 1. Goal
@@ -12,7 +13,7 @@ The proposal covers the hub, prompts, web, iOS, Mac and Android plus a contract 
 it got, and what is waiting for their decision, without asking "how's it going?".
 
 Terms. *Secretary*: the main chat. *Leader*: a side conversation in `assistant.leaders` (`docs/assistant/unified-entry.md`
-"Leader conversations"). **One leader is one direction**; every new chat opens one, a peer of the existing leaders.
+"Leader conversations"). **One leader is one direction**; new chats start as ordinary conversations.
 (This is not a *manager*, which here means a whole assistant process, `docs/assistant/managers.md`.) *Task*: a to-do
 with supervision, worked by agents. *Concern*: something the owner raised in the main chat and wants an answer to.
 
