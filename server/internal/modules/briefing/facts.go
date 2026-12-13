@@ -4,10 +4,10 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -44,242 +44,58 @@ const (
 // out its facts without them.
 var FleetWait = 20
 
-// book holds the facts of the runs under way: by task from the start of the run, by conversation once it is sent.
-type book struct {
-	mu        sync.Mutex
-	byTask    map[string]*modapi.BriefRun
-	bySession map[string]*modapi.BriefRun
-}
-
-// runner owns one manager's briefing fact gathering, feed writing, fallback and run retention.
-type runner struct {
-	logf     func(format string, args ...any)
-	tasks    modapi.TaskPort
-	todos    modapi.TodoPort
-	inbox    modapi.InboxPort
-	later    modapi.LaterPort
-	schedule modapi.SchedulePort
-	feed     modapi.FeedPort
-	delivery modapi.DeliveryPort
-	dayRecap modapi.DayRecapPort
-	prompts  modapi.PromptPort
-	book     book
-}
-
-var _ modapi.ScheduleFactsRunner = (*runner)(nil)
-var _ modapi.ScheduleFactsPreflight = (*runner)(nil)
-
-func newRunner(h modapi.Host) *runner {
-	r := &runner{
-		logf: func(string, ...any) {},
-	}
-	if h != nil {
-		r.logf = h.Logf
-		r.tasks = h.Tasks()
-		r.todos = h.Todos()
-		r.inbox = h.Inbox()
-		r.later = h.Later()
-		r.schedule = h.Schedule()
-		r.feed = h.Feed()
-		r.delivery = h.Delivery()
-		r.dayRecap = h.DayRecap()
-		r.prompts = h.Prompts()
-	}
-	return r
-}
-
-// FactsAt works out the facts for a run that starts at now. self is the routine that is running: its own earlier failed
-// attempt (this run is its retry) is not news.
 func (r *runner) FactsAt(ctx context.Context, now time.Time, self string) *modapi.BriefSnapshot {
-	if r.tasks == nil {
-		return &modapi.BriefSnapshot{At: now, Loc: time.UTC, Changed: map[string]string{}, Asks: map[string]modapi.BriefAsk{}}
-	}
-	l, web, loc := r.tasks.BotLang(ctx), r.tasks.WebBase(ctx), r.tasks.Location(ctx)
-	if loc == nil {
-		loc = time.UTC
-	}
-	f := &modapi.BriefSnapshot{
-		At:             now,
-		Lang:           l,
-		Web:            web,
-		Loc:            loc,
-		WaitingUnknown: !r.tasks.FleetReady(),
-		Changed:        map[string]string{},
-		Asks:           map[string]modapi.BriefAsk{},
-	}
-	if digest, err := r.tasks.OverviewDigest(ctx, "category", 10); err == nil {
-		f.Overview = &digest
-	}
-	f.OverviewCharts = r.tasks.FeishuCardChartsEnabled(ctx)
-	if r.tasks.FeishuPushesOn(ctx) {
-		f.Card = true
-	}
-	waiting := map[string]bool{}
-	for _, row := range r.tasks.BoardRows(ctx, l, web, now) {
-		if row.Blocking {
-			if !f.WaitingUnknown {
-				f.Waiting = append(f.Waiting, row)
-			}
-		} else {
-			f.Accept = append(f.Accept, row)
-			waiting[row.ID] = true
-			if a, ok := r.tasks.AskCopy(row.ID, l); ok {
-				f.Changed[row.ID], f.Asks[row.ID] = a.Changed, a
-			}
-		}
-	}
-	if r.later != nil {
-		f.Later, f.LaterTotal = r.later.Rows(ctx, l, web, now, RowsMax)
-	}
-	since := now.Add(-Window)
-	for _, d := range r.tasks.TodayFinished(ctx, since, loc) {
-		if !waiting[d.ID] {
-			f.Done = append(f.Done, d)
-		}
-	}
-	f.DoneTotal = len(f.Done)
-	if len(f.Done) > RowsMax {
-		f.Done = f.Done[:RowsMax]
-	}
-	failed, total := r.tasks.TodayFailures(ctx, since, loc)
-	for _, x := range failed {
-		if x.Kind == "routine" && x.ID == self {
-			total--
-			continue
-		}
-		f.Failed = append(f.Failed, x)
-	}
-	f.FailedTotal = total
-	f.Progress, f.ProgressTotal = r.progress(ctx, waiting)
-	f.NorthStar = r.tasks.NorthStar(ctx, now, loc, l)
-	f.NorthStarLines = f.NorthStar.Lines
-	f.Confirmations = r.tasks.Confirmations(ctx, now, loc, l)
-	f.ConfirmationLines = f.Confirmations.Lines
-	f.Leaders = r.tasks.Leaders(ctx, now)
-	f.Directions, f.DisabledRoutines = r.tasks.Directions(ctx, now, l, web)
-	if r.inbox != nil {
-		f.SourceSync = r.inbox.SourceSyncFacts(ctx, now, l)
-		f.InboxWaiting, f.InboxDue = r.Following(r.inbox.FollowingSignals(ctx), now, loc)
-	}
-	if self == "evening" { // the day's recap was written for it, 30 minutes before (kb_day.go)
-		f.Day = r.Day(ctx, now, loc)
-	}
-	if r.todos != nil && (self == "morning" || self == "evening") {
-		f.DeferredSupervision = r.todos.DeferredSupervision(ctx, now)
-	}
-	if topics, ok := r.tasks.(modapi.TopicProgressPort); ok {
-		f.TopicProgress = topics.TopicProgress(ctx, self)
-	}
-	f.Captures = r.tasks.Captures(ctx, l, since)
-	return f
+	facts, _ := r.snapshotAt(ctx, now, self)
+	return facts
 }
 
-// Following makes the model's two read-only Inbox follow-up lists. waiting is the longest-waiting matters over a day
-// old; due is today's checks in the owner's zone, plus matters already handed back for a check or a follow-up call. One
-// matter may belong in both lists. Neither the input's order nor any item is changed.
-func (r *runner) Following(items []modapi.BriefInboxSignal, now time.Time, loc *time.Location) (waiting, due []modapi.BriefFollow) {
-	return Following(items, now, loc)
+func (r *runner) snapshotAt(ctx context.Context, now time.Time, self string) (*modapi.BriefSnapshot, bool) {
+	if r.source == nil {
+		return &modapi.BriefSnapshot{At: now, Loc: time.UTC, Changed: map[string]string{}, Asks: map[string]modapi.BriefAsk{}}, false
+	}
+	read := r.source.read(ctx, now, self)
+	facts := &read.snapshot
+	if read.truncated {
+		facts.SourceSync = append(slices.Clone(facts.SourceSync), incomplete(facts.Lang))
+	}
+	facts.InboxWaiting = modelFollows(read.waiting, facts.Lang)
+	facts.InboxDue = modelFollows(read.due, facts.Lang)
+	if self == "evening" {
+		facts.Day = r.Day(ctx, now, facts.Loc)
+	}
+	return facts, read.truncated
 }
 
-// Following is the pure Inbox follow-up filter/sorter used by the briefing module.
-func Following(items []modapi.BriefInboxSignal, now time.Time, loc *time.Location) (waiting, due []modapi.BriefFollow) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	y, m, d := now.In(loc).Date()
-	day := dateStart(y, m, d, loc)
-	nextDay := dateStart(y, m, d+1, loc)
-	waitedBefore := now.Add(-24 * time.Hour)
-	var waitingItems, dueItems []modapi.BriefInboxSignal
-	for _, it := range items {
-		if !it.Open {
-			continue
-		}
-		if it.Now == inboxNowWaiting && it.WaitingSince != nil && it.WaitingSince.Before(waitedBefore) {
-			waitingItems = append(waitingItems, it)
-		}
-		isDue := it.Now == inboxNowCheckDue || it.Now == inboxNowFollowUpAsk
-		if it.Now == inboxNowWaiting && it.CheckAt != nil {
-			at := it.CheckAt
-			isDue = isDue || !at.Before(day) && at.Before(nextDay)
-		}
-		if isDue {
-			dueItems = append(dueItems, it)
-		}
-	}
-	slices.SortStableFunc(waitingItems, func(a, b modapi.BriefInboxSignal) int {
-		if c := a.WaitingSince.Compare(*b.WaitingSince); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	slices.SortStableFunc(dueItems, func(a, b modapi.BriefInboxSignal) int {
-		aAt, bAt := a.CheckAt, b.CheckAt
+func incomplete(lang string) string {
+	return i18n.T(i18n.Lang(lang), "assistant-conversation_topics.incomplete")
+}
+
+func modelFollows(section factRows[modapi.BriefFollow], lang string) []modapi.BriefFollow {
+	rows := section.rows
+	if more := section.total - len(rows); more > 0 && len(rows) > 0 {
+		rows = slices.Clone(rows)
+		last := &rows[len(rows)-1]
+		tail := "\n  " + i18n.T(i18n.Lang(lang), "assistant-feishu_cards.board_more", i18n.Args{"count": more})
 		switch {
-		case aAt == nil && bAt == nil:
-			return strings.Compare(a.ID, b.ID)
-		case aAt == nil:
-			return 1
-		case bAt == nil:
-			return -1
-		}
-		if c := aAt.Compare(*bAt); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	row := func(it modapi.BriefInboxSignal) modapi.BriefFollow {
-		return modapi.BriefFollow{
-			Title: clip(oneLine(it.Title), 60),
-			Who:   clip(oneLine(it.Who), 80),
-			Next:  clip(oneLine(it.Next), 80),
+		case last.Next != "":
+			last.Next += tail
+		case last.Who != "":
+			last.Who += tail
+		default:
+			last.Title += tail
 		}
 	}
-	for i, it := range waitingItems {
-		if i >= FollowingMax {
-			break
-		}
-		waiting = append(waiting, row(it))
-	}
-	for i, it := range dueItems {
-		if i >= FollowingMax {
-			break
-		}
-		due = append(due, row(it))
-	}
-	return waiting, due
+	return rows
 }
 
-// progress are the open tasks whose Agents are working, the longest open first (those waiting to be verified are listed
-// there, not here), cut at ProgressMax, and how many there are.
-func (r *runner) progress(ctx context.Context, skip map[string]bool) ([]modapi.BriefTaskProgress, int) {
-	if r.todos == nil {
-		return nil, 0
-	}
-	var open []modapi.BriefTodoProgress
-	for _, t := range r.todos.OpenProgressTodos(ctx) {
-		if !skip[t.ID] {
-			open = append(open, t)
+func (r *runner) waitForFleet(ctx context.Context) {
+	for remaining := FleetWait; r.source != nil && remaining > 0 && !r.source.fleetReady(); remaining-- {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
 		}
 	}
-	slices.SortFunc(open, func(a, b modapi.BriefTodoProgress) int {
-		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	var out []modapi.BriefTaskProgress
-	total := 0
-	for _, t := range open {
-		if !t.Active {
-			continue
-		}
-		total++
-		if len(out) < ProgressMax {
-			out = append(out, modapi.BriefTaskProgress{ID: t.ID, Title: t.Title, Stage: t.Stage, StageKind: t.StageKind})
-		}
-	}
-	return out, total
 }
 
 // Start works out the facts for the run of task that is starting, and returns them as the model is given them.
@@ -289,17 +105,9 @@ func (r *runner) Start(ctx context.Context, task modapi.BriefTaskInfo, now time.
 }
 
 func (r *runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo, now time.Time, skip func() bool) (string, bool) {
-	if r.tasks != nil {
-		for i := 0; i < FleetWait && !r.tasks.FleetReady(); i++ { // just after a restart the cards waiting are not read yet
-			select {
-			case <-ctx.Done():
-				i = FleetWait
-			case <-time.After(time.Second):
-			}
-		}
-	}
-	run := &modapi.BriefRun{Facts: r.FactsAt(ctx, now, task.ID), Label: task.Label, FallbackLabel: task.FallbackLabel}
-	f := run.Facts
+	r.waitForFleet(ctx)
+	f, truncated := r.snapshotAt(ctx, now, task.ID)
+	run := &modapi.BriefRun{Facts: f, Label: task.Label, FallbackLabel: task.FallbackLabel}
 	f.Contributions = task.Contributions
 	if r.tasks != nil {
 		// The week's block is marked told when the run ends normally (Reached).
@@ -311,7 +119,7 @@ func (r *runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo
 			}
 		}
 		// What the briefs say since the last briefing, told once: only a real run moves the mark, not a look at the facts.
-		f.Briefs, f.BriefsDone = r.tasks.TaskBriefDigest(ctx, now, f.Loc, true)
+		f.Briefs, f.BriefsDone = r.tasks.TaskBriefDigest(ctx, now, f.Loc, !truncated && ctx.Err() == nil)
 	}
 	r.SetTaskRun(task.ID, run)
 	return r.ModelText(f), false
@@ -331,124 +139,11 @@ func (r *runner) Sent(scheduled modapi.BriefScheduleRun) {
 	}
 }
 
-// attach moves the run of task id from the tasks to conversation session, nil when there is none.
-func (r *runner) attach(id, session string) *modapi.BriefRun {
-	b := &r.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	run := b.byTask[id]
-	if run == nil || session == "" {
-		return nil
-	}
-	delete(b.byTask, id)
-	if b.bySession == nil {
-		b.bySession = map[string]*modapi.BriefRun{}
-	}
-	for k, existing := range b.bySession { // the old ones go
-		if time.Since(existing.Facts.At) > Keep {
-			delete(b.bySession, k)
-		}
-	}
-	b.bySession[session] = run
-	return run
-}
-
-// of is the facts of the run that conversation session is on, nil when it is on none (or the run is too old).
-func (r *runner) of(session string) *modapi.BriefRun {
-	b := &r.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	run := b.bySession[session]
-	if run == nil || run.Facts == nil || time.Since(run.Facts.At) > Keep {
-		return nil
-	}
-	return run
-}
-
-// HasSession says whether session currently holds an unexpired briefing run.
-func (r *runner) HasSession(session string) bool { return r.of(session) != nil }
-
-// SessionRun returns the unexpired retained run for session, if any.
-func (r *runner) SessionRun(session string) *modapi.BriefRun { return r.of(session) }
-
-// SetSessionRun stores run under session (used by integration tests).
-func (r *runner) SetSessionRun(session string, run *modapi.BriefRun) {
-	b := &r.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.bySession == nil {
-		b.bySession = map[string]*modapi.BriefRun{}
-	}
-	if run == nil {
-		delete(b.bySession, session)
-		return
-	}
-	b.bySession[session] = run
-}
-
-// SetTaskRun stores run under taskID.
-func (r *runner) SetTaskRun(taskID string, run *modapi.BriefRun) {
-	b := &r.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.byTask == nil {
-		b.byTask = map[string]*modapi.BriefRun{}
-	}
-	if run == nil {
-		delete(b.byTask, taskID)
-		return
-	}
-	b.byTask[taskID] = run
-}
-
-// TaskRunCount reports how many pending by-task snapshots are retained.
-func (r *runner) TaskRunCount() int {
-	b := &r.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.byTask)
-}
-
-// ofTask is the snapshot after Start/StartReport but before Sent attaches it to a conversation. Model resolution and
-// conversation-start failures use it: there is no new session to look up yet.
-func (r *runner) ofTask(id string) *modapi.BriefRun {
-	b := &r.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	run := b.byTask[id]
-	if run == nil || run.Facts == nil || time.Since(run.Facts.At) > Keep {
-		return nil
-	}
-	return run
-}
-
 func (r *runner) stripContext(s string) string {
 	if r.prompts != nil {
 		return r.prompts.StripContext(s)
 	}
 	return s
-}
-
-// Claim takes the facts for the routine's own successful turn once. The second result says this retained turn already
-// owns its briefing send, so a repeated completion must not fall back to an ordinary mirrored card. Other turns, failed
-// runs and expired unclaimed facts keep the ordinary answer path. Report snapshots are fallback-only.
-func (r *runner) Claim(session, asked, turn string, cut bool) (*modapi.BriefRun, bool) {
-	b := &r.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	run := b.bySession[session]
-	if run == nil {
-		return nil, false
-	}
-	if run.MirrorTurn != "" {
-		return nil, run.MirrorTurn == turn
-	}
-	if run.FallbackOnly || cut || run.Facts == nil || time.Since(run.Facts.At) > Keep ||
-		!strings.HasPrefix(strings.TrimSpace(r.stripContext(asked)), "⏰") {
-		return nil, false
-	}
-	run.MirrorTurn = turn
-	return run, false
 }
 
 // Grace is the minutes remindAcceptance waits after briefingClock (start, in minutes of the day) on the day of local:
@@ -486,10 +181,8 @@ func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
 		WaitingUnknown: f.WaitingUnknown,
 		Card:           f.Card,
 	}
-	for _, row := range f.Waiting {
-		if len(b.Waiting) < ModelRows {
-			b.Waiting = append(b.Waiting, r.prompts.BoardRowPlain(f.Lang, len(b.Waiting)+1, row))
-		}
+	for index, row := range first(f.Waiting, ModelRows) {
+		b.Waiting = append(b.Waiting, r.prompts.BoardRowPlain(f.Lang, index+1, row))
 	}
 	for _, d := range f.Done {
 		b.Done = append(b.Done, clip(oneLine(d.Title), 60))
@@ -515,12 +208,14 @@ func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
 	for _, p := range f.Progress {
 		b.Progress = append(b.Progress, modapi.BriefProgress{Title: clip(oneLine(p.Title), 60), Stage: p.Stage})
 	}
-	for _, row := range f.Accept {
-		if len(b.Accept) < ModelRows {
-			b.Accept = append(b.Accept, modapi.BriefAccept{Line: r.prompts.BoardRowPlain(f.Lang, len(b.Accept)+1, row), Changed: f.Changed[row.ID]})
-		}
+	for index, row := range first(f.Accept, ModelRows) {
+		b.Accept = append(b.Accept, modapi.BriefAccept{Line: r.prompts.BoardRowPlain(f.Lang, index+1, row), Changed: f.Changed[row.ID]})
 	}
-	return r.prompts.RenderBriefFacts(b)
+	text := r.prompts.RenderBriefFacts(b)
+	if len(f.SourceSync) != 0 {
+		text += "\n" + incomplete(f.Lang)
+	}
+	return text
 }
 
 func (r *runner) confirmationSummary(lang string, c modapi.BriefConfirmations) string {
@@ -552,7 +247,13 @@ func (r *runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
 	add("count_accept", len(f.Accept))
 	add("count_later", f.LaterTotal)
 	add("count_topics", len(f.TopicProgress))
+	if len(f.SourceSync) != 0 {
+		parts = append(parts, incomplete(lang))
+	}
 	if len(parts) == 0 {
+		if f.WaitingUnknown {
+			return r.prompts.Translate(lang, "assistant-briefing.waiting_unknown", nil)
+		}
 		return r.prompts.Translate(lang, "assistant-briefing.count_none", nil)
 	}
 	return strings.Join(parts, r.prompts.Translate(lang, "assistant-briefing.count_sep", nil))
@@ -563,19 +264,17 @@ func (r *runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
 // a message the owner sent into the conversation later. With that push the briefing has reached the owner: the
 // decisions that waited for one are no longer held (delivery.MarkListed).
 func (r *runner) Push(session, lang string, report bool) string {
-	run := r.of(session)
-	b := &r.book
-	b.mu.Lock()
-	if !report || run == nil || run.FallbackOnly || run.Pushed {
-		b.mu.Unlock()
+	if !report {
 		return ""
 	}
-	run.Pushed = true
-	b.mu.Unlock()
-	if r.delivery != nil {
-		r.delivery.MarkListed(run.Facts)
+	facts := r.book.takePush(session)
+	if facts == nil {
+		return ""
 	}
-	return r.CountsIn(run.Facts, lang)
+	if r.delivery != nil {
+		r.delivery.MarkListed(facts)
+	}
+	return r.CountsIn(facts, lang)
 }
 
 // Reached: the turn of the routine run that conversation session is on ended normally (watchScheduledRun). Its `brief`

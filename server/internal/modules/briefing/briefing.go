@@ -3,8 +3,10 @@
 package briefing
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -22,6 +24,51 @@ func (Module) Info() modapi.Info {
 		panic("briefing: module.json: " + err.Error()) // embedded and tested: never at run time
 	}
 	return info
+}
+
+type routineTasks interface {
+	FeishuPushesOn(context.Context) bool
+	TaskBriefDigest(context.Context, time.Time, *time.Location, bool) ([]modapi.BriefTask, []modapi.BriefTask)
+	SetupFor(context.Context, time.Time, *time.Location, string, string) *modapi.BriefSetup
+	SetupTold(*modapi.BriefSetup, time.Time)
+}
+
+type feedTodos interface {
+	TodoTitle(string) (string, bool)
+	StalePRFollowups(context.Context, time.Time, string) []modapi.BriefPRFollowup
+	SupervisionBriefed(context.Context, []string, time.Time)
+}
+
+type runner struct {
+	logf     func(format string, args ...any)
+	source   factSource
+	tasks    routineTasks
+	todos    feedTodos
+	schedule modapi.SchedulePort
+	feed     modapi.FeedPort
+	delivery modapi.DeliveryPort
+	prompts  modapi.PromptPort
+	book     book
+}
+
+var _ modapi.ScheduleFactsRunner = (*runner)(nil)
+var _ modapi.ScheduleFactsPreflight = (*runner)(nil)
+
+func newRunner(host modapi.Host) *runner {
+	if host == nil {
+		return &runner{logf: func(string, ...any) {}}
+	}
+	tasks, todos := host.Tasks(), host.Todos()
+	return &runner{
+		logf:     host.Logf,
+		source:   hostFacts{tasks: tasks, todos: todos, inbox: host.Inbox(), later: host.Later(), dayRecap: host.DayRecap()},
+		tasks:    tasks,
+		todos:    todos,
+		schedule: host.Schedule(),
+		feed:     host.Feed(),
+		delivery: host.Delivery(),
+		prompts:  host.Prompts(),
+	}
 }
 
 // Register adds the wait setting and the routine facts' wait rules and runtime runner.

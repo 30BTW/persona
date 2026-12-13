@@ -103,7 +103,7 @@ func (runner *runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 
 	// Waiting for you: the board's rows that hold an Agent up.
 	var waiting []briefBlock
-	for i, r := range f.Waiting {
+	for i, r := range first(f.Waiting, RowsMax) {
 		waiting = append(waiting, briefBlock{md: runner.prompts.BoardRowMarkdown(f.Lang, i+1, r), plain: runner.prompts.BoardRowPlain(f.Lang, i+1, r)})
 	}
 	if f.WaitingUnknown { // the cards waiting were not read yet: it does not say that none waits
@@ -146,7 +146,7 @@ func (runner *runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 
 	// To verify, each row with its Accept button.
 	var accept []briefBlock
-	for i, r := range f.Accept {
+	for i, r := range first(f.Accept, RowsMax) {
 		md := runner.prompts.BoardRowMarkdown(f.Lang, i+1, r)
 		btnLabel := i18n.T(l, "assistant-reports.accept_pass")
 		a, asked := f.Asks[r.ID]

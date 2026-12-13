@@ -87,11 +87,13 @@ func TestBriefingPreflightKeepsDigestUntilItRuns(t *testing.T) {
 		{name: "new task brief", digest: []modapi.BriefTask{{}}, allow: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tasks := &fakeTasks{fleetReady: true, digest: tc.digest}
+			host := newFakeHost(t)
+			tasks := host.tasks
+			tasks.digest = tc.digest
 			if tc.waiting {
 				tasks.board = []modapi.BriefBoardRow{{Blocking: true}}
 			}
-			r := &runner{tasks: tasks}
+			r := newRunner(host)
 			checked := false
 			_, skipped := r.StartUnlessQuiet(ctx, task, now, func() bool {
 				checked = true

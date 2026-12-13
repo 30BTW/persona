@@ -32,13 +32,20 @@ const (
 // Day is today's all-day recording as the evening routine's facts say it, at now in the owner's zone loc; nil without
 // one today (or without the knowledge base).
 func (r *runner) Day(ctx context.Context, now time.Time, loc *time.Location) *modapi.BriefDay {
-	if r.dayRecap == nil {
+	if r.source == nil {
 		return nil
 	}
 	if loc == nil {
 		loc = time.UTC
 	}
-	recs := r.dayRecap.TodaysRecordings(ctx, now, loc)
+	day := r.source.day(ctx, now, loc)
+	if day != nil {
+		r.BoundDay(day)
+	}
+	return day
+}
+
+func dayFrom(recs []modapi.BriefDayRecording, now time.Time, loc *time.Location) *modapi.BriefDay {
 	if len(recs) == 0 {
 		return nil
 	}
@@ -135,7 +142,6 @@ func (r *runner) Day(ctx context.Context, now time.Time, loc *time.Location) *mo
 	for _, x := range actions {
 		d.Actions = append(d.Actions, x.a)
 	}
-	r.BoundDay(d)
 	return d
 }
 
