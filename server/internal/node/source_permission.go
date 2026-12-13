@@ -67,13 +67,13 @@ func (n *Node) sourcePermissionWith(pids []int, parent func(int) (int, error), s
 		}
 		roots[pid] = c.SessionID
 	}
-	nearest := ""
+	nearest, nearestPID := "", 0
 	for _, pid := range pids {
 		if ambiguous[pid] {
 			return proto.SourcePermission{}
 		}
 		if id, ok := roots[pid]; ok {
-			nearest = id
+			nearest, nearestPID = id, pid
 			break
 		}
 	}
@@ -85,7 +85,12 @@ func (n *Node) sourcePermissionWith(pids []int, parent func(int) (int, error), s
 			return found
 		}
 	}
-	if nearest != session {
+	// The Claude session the words are in, whose mode is read: the call's own, or its T3 Code thread's (t3codeThreadOf).
+	claude := session
+	if c, ok := liveByPID[nearestPID]; ok && nearest != session && n.t3codeThreadOf(c, parent) == session {
+		claude = nearest
+	}
+	if nearest != claude {
 		return proto.SourcePermission{}
 	}
 	n.mu.Lock()
@@ -111,14 +116,14 @@ func (n *Node) sourcePermissionWith(pids []int, parent func(int) (int, error), s
 	}
 	for _, pid := range pids {
 		c, ok := liveByPID[pid]
-		if !ok || c.SessionID != session {
+		if !ok || c.SessionID != claude {
 			continue
 		}
 		mark := sourceGeneration(c.pid)
 		if !sourceRegistryMatches(c, mark) {
 			continue
 		}
-		evidence.Class = permissionClass(peerSessionModeAt(context.Background(), n, c, session))
+		evidence.Class = permissionClass(peerSessionModeAt(context.Background(), n, c, claude))
 		evidence.Generation = fmt.Sprintf("%d/%s", c.pid, mark)
 		// Recheck after reading the transcript: never attest a reused process id.
 		if evidence.Valid() && sourceGeneration(c.pid) == mark {

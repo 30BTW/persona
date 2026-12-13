@@ -6,6 +6,7 @@ package runtimeextras
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -88,4 +89,80 @@ func Resumable(id string, argv []string, validID func(string) bool) bool {
 		}
 	}
 	return size <= 4096
+}
+
+// Transcripts reads transcript from each runtime.sessions row: the Claude session holding the row's conversation, for
+// a row names takes (the node's rules for a runtime session id and a Claude session id).
+func Transcripts(params json.RawMessage, names func(id, t string) bool) map[string]string {
+	var p struct {
+		Sessions []struct {
+			SessionID  string `json:"session_id"`
+			Transcript string `json:"transcript"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, s := range p.Sessions {
+		if names(s.SessionID, s.Transcript) {
+			out[s.SessionID] = s.Transcript
+		}
+	}
+	return out
+}
+
+// A row's conversation may have run in other Claude sessions before its transcript: a T3 Code thread whose provider
+// thread T3 Code replaced (its first message edited and sent again, its provider session started anew) goes on in a
+// new Claude session, and the earlier one's transcript stays on this machine (node/t3codebridge_transcripts.go). The
+// row names them (earlier_transcripts, newest first, beside its transcript), and the node names them on the row's
+// aliases (node/runtimealiases.go): it lists none of them beside it, and the manager shows no archive record under
+// them. A row that names no transcript names none.
+
+// EarlierMost bounds the earlier sessions one row names: a thread's provider threads, far more than a thread is
+// replaced.
+const EarlierMost = 32
+
+// EarlierTranscripts reads earlier_transcripts from each row that names a transcript (names), by id (CleanEarlier);
+// nil when none does.
+func EarlierTranscripts(params json.RawMessage, names func(id, t string) bool, validID func(string) bool) map[string][]string {
+	var p struct {
+		Sessions []struct {
+			SessionID  string          `json:"session_id"`
+			Transcript string          `json:"transcript"`
+			Earlier    json.RawMessage `json:"earlier_transcripts"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return nil
+	}
+	var out map[string][]string
+	for _, s := range p.Sessions {
+		var ids []string
+		if !names(s.SessionID, s.Transcript) || json.Unmarshal(s.Earlier, &ids) != nil {
+			continue
+		}
+		if e := CleanEarlier(s.Transcript, ids, validID); e != nil {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[s.SessionID] = e
+		}
+	}
+	return out
+}
+
+// CleanEarlier is the earlier sessions a row with transcript t names: ids validID takes (Claude's own), each once,
+// never t, in the order named, at most EarlierMost; nil when none is left.
+func CleanEarlier(t string, ids []string, validID func(string) bool) []string {
+	var out []string
+	for _, id := range ids {
+		if len(out) == EarlierMost {
+			break
+		}
+		if id != t && validID(id) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }

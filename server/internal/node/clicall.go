@@ -674,7 +674,11 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 				}
 			} else if session == "" && c != nil {
 				if pid, err := peerPID(c); err == nil {
-					session, _ = n.runtimeAgentCaller(lineage(pid, parentPID), req, "")
+					line := lineage(pid, parentPID)
+					var inRuntime bool
+					if session, inRuntime = n.runtimeAgentCaller(line, req, ""); !inRuntime {
+						session = n.runtimeClaudeCaller(line)
+					}
 				}
 			}
 		}
@@ -833,8 +837,8 @@ func (n *Node) a2aAgentCallerCtx(ctx context.Context, pid int, parent func(int) 
 	// and sourcePermission attributes permissions to the nearest live Claude PID.
 	for _, ancestor := range line {
 		if c, ok := n.liveClaudeForPID(ancestor); ok {
-			if (claimed == "" || claimed == c.SessionID) && !n.isAssistantSession(c.SessionID) {
-				return c.SessionID
+			if id, ok := n.claudeCallerSession(c, parent); ok && (claimed == "" || claimed == id || claimed == c.SessionID) {
+				return id
 			}
 			return ""
 		}
@@ -850,6 +854,33 @@ func (n *Node) a2aAgentCallerCtx(ctx context.Context, pid int, parent func(int) 
 	if req.Pane != "" {
 		if id := n.paneCaller(req.Pane); id != "" && (claimed == "" || claimed == id) && !n.isAssistantSession(id) && n.paneMatchesHostProcesses(ctx, req.Pane, line) {
 			return id
+		}
+	}
+	return ""
+}
+
+// claudeCallerSession is the session live claude c calls as: its T3 Code thread (t3codeThreadOf), which Persona lists
+// and whose A2A tasks, to-dos and cards these are, else its own Claude session. Nothing the caller says picks it. ok is
+// false for an assistant conversation either way: its authority comes only from assistantCaller.
+func (n *Node) claudeCallerSession(c claudeProc, parent func(int) (int, error)) (string, bool) {
+	if n.isAssistantSession(c.SessionID) {
+		return "", false
+	}
+	if t := n.t3codeThreadOf(c, parent); t != "" {
+		return t, !n.isAssistantSession(t) && !n.runtimeAssistant(t)
+	}
+	return c.SessionID, true
+}
+
+// runtimeClaudeCaller is the T3 Code thread whose claude is the nearest one above an Agent tool's caller in line; ""
+// otherwise: the Agent tools need a session Persona lists, and a Claude session alone is none.
+func (n *Node) runtimeClaudeCaller(line []int) string {
+	for _, pid := range line {
+		if c, ok := n.liveClaudeForPID(pid); ok {
+			if id, ok := n.claudeCallerSession(c, parentPID); ok && id != c.SessionID {
+				return id
+			}
+			return ""
 		}
 	}
 	return ""

@@ -630,6 +630,16 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   missing receipt) return `delivered: "unknown"` without falling back so the message is never delivered twice. A new thread goes to the
   T3 project whose folder is the deepest one holding the chosen directory, in the permission mode picked (below), else that project's
   default mode; a directory outside every T3 project is refused.
+- **Calls from a thread** (`node/clicall.go`, `claudeCallerSession`; `node/runtimetranscript.go`, `t3codeThreadOf`): a thread on
+  Claude has no Persona MCP tools, so its Agent runs `personad tool <name>`, as Codex does. Its claude is in no pane and no Codex thread,
+  and its Claude session is not one Persona lists: Persona lists the thread, whose row names that session as its transcript (above). The
+  node binds such a call to the thread itself: the live claude nearest the caller in its process lineage, that claude's session from
+  Claude's own session file, the bridge's one row naming that session, and that claude being a child of the T3 server the bridge reads
+  (the pid in its runtime state). Anything else goes as before: no such row or two, or a claude elsewhere that resumed the thread's
+  session (in a terminal, or nested under a thread's claude), which speaks for itself. Before, an A2A call went as the Claude session
+  (an `a2a_send` recorded a sender nobody lists, `a2a_report` found no task addressed to it) and the Agent tools of the thread's to-do
+  (`todo_decisions`, `report_to_supervisor` and the rest of `callerTools`) were refused as if no Agent had called them. The permission
+  evidence of a send (`source_permission`) is the thread's, its class read from the mode the Claude session runs in.
 - **Provider and model of a new thread** (`node/t3codebridge_models.go`): T3 Code starts a thread with the model its caller passes, else
   its default model for the project, options and all: the project's own, else the default for all projects (Settings › Threads › New
   threads › Model); it refuses a start when there is neither ("Pass modelSelection: the project has no default model"). That default may be

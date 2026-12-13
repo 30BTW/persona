@@ -1498,8 +1498,9 @@ func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 	p.Sessions = make([]extras, 0, rows)
 	if json.Unmarshal(params, &p) != nil {
 		unlisted, said := unlistedTranscripts(params)
-		return rowExtras{resume: resumeArgvs(params), transcripts: runtimeTranscripts(params),
-			earlier: earlierTranscripts(params), threads: runtimeCodexThreads(params), unlisted: unlisted, unlistedSaid: said}
+		return rowExtras{resume: resumeArgvs(params), transcripts: runtimeextras.Transcripts(params, namesTranscript),
+			earlier: runtimeextras.EarlierTranscripts(params, namesTranscript, validID), threads: runtimeCodexThreads(params),
+			unlisted: unlisted, unlistedSaid: said}
 	}
 	x := rowExtras{resume: map[string][]string{}, transcripts: map[string]string{}, unlisted: unlistedSet(p.Unlisted), unlistedSaid: p.Unlisted != nil}
 	for _, s := range p.Sessions {
@@ -1508,7 +1509,7 @@ func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 		}
 		if namesTranscript(s.SessionID, s.Transcript) {
 			x.transcripts[s.SessionID] = s.Transcript
-			if e := cleanEarlier(s.Transcript, s.Earlier); e != nil {
+			if e := runtimeextras.CleanEarlier(s.Transcript, s.Earlier, validID); e != nil {
 				if x.earlier == nil { // few rows name one: no map until a row does
 					x.earlier = map[string][]string{}
 				}

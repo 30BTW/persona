@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 )
 
 // runtimePushBudget is what a push of 300 sessions may allocate (TestRuntimeSessionsPushAllocatesOneList).
@@ -116,8 +118,9 @@ func TestRuntimeRowExtrasReadsAsEachAlone(t *testing.T) {
 	} {
 		got := runtimeRowExtras(json.RawMessage(params), 4)
 		unlisted, said := unlistedTranscripts(json.RawMessage(params))
-		each := rowExtras{resumeArgvs(json.RawMessage(params)), runtimeTranscripts(json.RawMessage(params)),
-			earlierTranscripts(json.RawMessage(params)), runtimeCodexThreads(json.RawMessage(params)), unlisted, said}
+		each := rowExtras{resumeArgvs(json.RawMessage(params)), runtimeextras.Transcripts(json.RawMessage(params), namesTranscript),
+			runtimeextras.EarlierTranscripts(json.RawMessage(params), namesTranscript, validID),
+			runtimeCodexThreads(json.RawMessage(params)), unlisted, said}
 		if !reflect.DeepEqual(got, each) {
 			t.Errorf("%s:\nread %+v\nwas  %+v", params, got, each)
 		}
