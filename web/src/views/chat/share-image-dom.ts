@@ -43,7 +43,7 @@ const HIGHLIGHT_BLOCKS = "p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, [da
 const HIGHLIGHT_SKIP = "[data-redact-id], pre, .code-block, [data-code-block], .share-ellipsis, [data-export-brand-footer], .quote-hl, .katex, svg";
 const PLACEHOLDER_SPLIT_RE = /\[(?:redacted|email|phone|card|ID|IP|已隐藏|已遮盖|邮箱|手机号|银行卡|证件号|メール|電話|カード|秘匿)\]|<token>|~\/?|••••/gi;
 
-const DELETE_SKIP_SELECTOR = "[data-share-speaker], [data-code-bar], [data-table-copy], [data-quote-copy], .quote-mark, [data-html-card-actions], [data-export-brand-footer], .share-live-brush-overlay, .share-delete-hover-overlay, [data-share-page-break]";
+const DELETE_SKIP_SELECTOR = "[data-share-speaker], [data-code-bar], [data-table-copy], [data-quote-copy], [data-html-card-actions], [data-export-brand-footer], .share-live-brush-overlay, .share-delete-hover-overlay, [data-share-page-break]";
 const ATOMIC_BLOCK_SELECTOR = '[data-export-block-key="heading"], .code-block, [data-code-block], [data-mermaid], .katex-display, [data-html-card], [data-assistant-card], [data-viz-card], figure, h1, h2, h3, h4, h5, h6, p, tr, hr';
 const BLOCK_DESCENDANT_SELECTOR = "p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, pre, table, .md-table, .code-block, [data-code-block], [data-mermaid], .katex-display, figure, hr";
 const VISIBLE_MEDIA_SELECTOR = "img, svg, canvas, video, audio, iframe, math, .katex, [data-mermaid], .code-block, [data-code-block], [data-html-card], [data-assistant-card], [data-viz-card], hr";

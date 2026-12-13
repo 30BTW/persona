@@ -92,12 +92,12 @@ describe("reply blocks (#2984)", () => {
     expect(host.querySelector("pre code")!.hasAttribute("data-gap")).toBe(false);
   });
 
-  it("a quote has its mark; a long one folds, opens on a click and folds again", async () => {
+  it("a quote has no decorative mark and folds and reopens when long", async () => {
     // jsdom lays nothing out: the quote's words say they are tall
     const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400);
     try {
       await draw("> 短的引用");
-      expect(host.querySelector("[data-reply-quote] > svg")).not.toBeNull();
+      expect(host.querySelector("[data-reply-quote] > svg")).toBeNull();
       await draw("> 很长的引用\n\n正文");
       const body = host.querySelector("[data-reply-quote] > div") as HTMLElement;
       expect(body.style.maxHeight).toBe("104px");

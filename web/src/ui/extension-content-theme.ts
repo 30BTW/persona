@@ -77,7 +77,7 @@ const PROSE_BUTTON = `:is(
   ${REPLY_IMAGES} button:is([data-reply-picture], [data-local-image-retry]), ${IMAGE_GATE}
 )[type="button"]`;
 const PROSE_ICON = `:is(
-  svg[aria-hidden="true"]:is(a:is(.path-link, .entity-link) .path-link-glyph, ${QUOTE} > .quote-mark, ${PROSE_BUTTON} svg),
+  svg[aria-hidden="true"]:is(a:is(.path-link, .entity-link) .path-link-glyph, ${PROSE_BUTTON} svg),
   .katex > .katex-html[aria-hidden="true"] svg
 )`;
 const PROSE_ELEMENTS = `:is(
@@ -143,7 +143,7 @@ function surfaceRules(root: string, scope: keyof typeof SURFACES, tokens: ThemeT
     // Quotes and tables read on the validated content surface. Fences keep their own inset and syntax palette.
     `${selector} :is(blockquote, th) { background: none; }`,
     `${selector} :is(blockquote, hr, th, td) { border-color: color-mix(in srgb, currentColor ${BORDER.strong}%, transparent); }`,
-    `${selector} ${QUOTE} > :is(.quote-mark, [data-quote-fold]) { color: inherit; }`,
+    `${selector} ${QUOTE} > [data-quote-fold] { color: inherit; }`,
     `${selector} :is(.code-block, pre, table) { box-shadow: none; }`,
     `${selector} pre {
       color: var(--ink);

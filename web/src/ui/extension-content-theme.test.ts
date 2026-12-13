@@ -125,7 +125,7 @@ const toolIcon = '<svg aria-hidden="true"><g><rect/><path/></g></svg>';
 const entityLink = '<a id="todo-link" class="entity-link" href="/todos/todo_review"><span class="path-link-start"><svg class="path-link-glyph" aria-hidden="true"><path/></svg>R</span>eview</a>';
 const blocks = `<blockquote id="quote-block" data-reply-quote>
     <div><p id="quote-text">Keep a copy.</p></div>
-    <button type="button" data-quote-copy>${toolIcon}</button><svg class="quote-mark" aria-hidden="true"><path/></svg>
+    <button type="button" data-quote-copy>${toolIcon}</button>
     <button type="button" data-quote-fold aria-expanded="false">${toolIcon}</button>
   </blockquote>
   <div id="fence" class="code-block" data-code-block>
