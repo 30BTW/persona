@@ -218,6 +218,19 @@ outcome and alert marker persist in `codex_wake_recovery` by machine and session
 budget on the next recovery call; there is no worker that reconstructs and replays an arbitrary original wake message,
 so the existing send/watch retry still owns that delivery and passes through this barrier.
 
+A confirmed resume arms an in-memory **wake fence** (`codexgoal.WakeFenceBook`) keyed by the bare wait generation (the
+`wake:` namespace and any `:retryN` suffix are normalized away). A coalesced pause sync that still observes the old
+parked state and carries the same generation is suppressed while the fence is live, including a same-process node
+reconnect reconciliation, because the wait outcome, the runtime clear and the turn-start write are committed a few
+seconds apart and a late pause otherwise re-pauses the goal 1–3 s into the wake turn; the Agent then reads
+"goal paused" and ends the task (#30468). The fence matches the exact wait identity, so a genuinely new wait gets a
+new generation and is paused normally; the fence is cleared when a later sync observes the task outside the wait and
+expires after ten minutes as a lost-event safety net. A manager restart drops the in-memory fence, after which the
+post-restart reconnect reconciliation authoritatively re-applies the current wait state. If the goal was paused on
+entry and the barrier did not resume it (`unchanged`: the pause is the owner's manual one, or an old node without goal
+sync), the wake text gets one idempotent note that a paused goal does not pause the task; owner card answers are never
+annotated.
+
 Watch `match` remains one literal byte substring. New admission directs ambiguous `|` alternatives to `match_any` (up to 32
 nonempty literal substrings, any hit) or `match_regex` (Go RE2, compiled at admission). Use the corresponding trigger
 and field. Historical stored conditions keep their literal semantics. The node matches across full command output;
