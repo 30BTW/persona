@@ -2,6 +2,8 @@ package persona.core.designsystem
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -55,6 +57,7 @@ fun JSettingsSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
             onClearFocus = { restoration.clearFocus() },
             showDragHandle = false,
             sheetGesturesEnabled = false,
+            toastModifier = Modifier.statusBarsPadding().padding(top = ToastTopBarClearance),
         ) {
             JSettingsPresentationFrame(presentation, onDismiss, restoration) { settingsContent() }
         }
