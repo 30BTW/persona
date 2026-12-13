@@ -1737,7 +1737,8 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   closes it before the drawer. Colors and sizes are existing tokens; iOS and Android keep the earlier used-percent cards
   until they follow (`docs/server/usage-windows.md`, "Provider cards and the reset timeline").
 - Android (#6378) offers the same **Separate** and **Merged** values under **Settings › Appearance › Sidebar**.
-  Separate is the Android default at every width. Merged uses the current left drawer and the regular window's
+  An explicit choice wins; with none saved, compact windows default to Separate and regular windows to Merged.
+  Merged uses the current left drawer and the regular window's
   existing beside or overlay policy. Main conversation stays above the scrollable Pages, Persona Chats and Agents.
   The first two sections keep their folds on the device. `JSidebarSectionHeading` gives all three headings one
   sidebar row's height and `Space.s` above. The Agents list supplies its rows, filters, grouping and actions, with one
