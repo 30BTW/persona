@@ -77,33 +77,111 @@ func (n *Node) directSession(session string) bool {
 	return n.directPrompt(cwd)
 }
 
-// directDynamicName reports a command whose only reason for a card is a program name an expansion supplies ($TOOL,
-// "$DIR/run"): nothing in it names a gate or lark-cli, it holds no gated or CLI call and no command or process
-// substitution (so no command supplies its program name), and it sets no executable-loading environment. Such a command
-// is no different from a script whose code it does not show, which the gate leaves to the usual permission flow; under
-// the direct launch the dynamic name is treated the same way. held covers what always asks: a gate write, a call past
-// its boundary, the gateway's owner approval, a space, remote or guest conversation, and the Inbox.
+// directDynamicName reports a command whose only reason for a card is a bare program name an expansion supplies ($TOOL,
+// "$DIR/run"): nothing in it names a gate or lark-cli, it holds no gated or CLI call, no command or process
+// substitution (so no command supplies its program name), no indirect execution wrapper (eval, source/., sh -c, ssh,
+// env, sudo, exec, xargs, timeout, command, builtin, nohup, nice, stdbuf, time, setsid, busybox, …), and it sets no
+// executable-loading environment. Such a command is no different from a script whose code it does not show, which the
+// gate leaves to the usual permission flow; under the direct launch the dynamic name is treated the same way. held
+// covers what always asks: a gate write, a call past its boundary, the gateway's owner approval, a space, remote or
+// guest conversation, and the Inbox.
 func directDynamicName(cfg proto.AssistantLark, v larkVerdict, command string, held bool) bool {
 	return !held && v.dynamic && v.deny == "" && !v.unparsed && !v.unsure && !v.cliWrite && !v.suspectOutbound &&
 		len(v.calls) == 0 && len(v.unread) == 0 && !v.nonCallMentionsGateOrCLI && !v.executableEnv &&
-		!textMentionsGateOrCLI(cfg.Gates, command) && !shellRunsSubstitution(command)
+		!textMentionsGateOrCLI(cfg.Gates, command) && !shellDisallowsDirectDynamic(command)
 }
 
-// shellRunsSubstitution reports whether command holds a command substitution ($(…), `…`) or a process substitution
-// (<(…), >(…)) anywhere, or does not parse: what such a substitution prints could be the program name, or anything
-// else, so directDynamicName leaves the command to the standard gate.
-func shellRunsSubstitution(command string) bool {
+// shellDisallowsDirectDynamic reports whether command holds anything directDynamicName must leave on the standard gate:
+// unparsable shell syntax, a command or process substitution ($(…), `…`, <(…), >(…)), a time clause, or indirect
+// execution through a command wrapper (env, sudo, exec, xargs, timeout, command, builtin, nohup, nice, stdbuf, setsid,
+// busybox, …), eval, source/., a shell's -c/--command script, or ssh's remote command.
+func shellDisallowsDirectDynamic(command string) bool {
+	return shellDisallowsDirectDynamicAt(command, 0, false)
+}
+
+// shellDisallowsDirectDynamicAt walks command's shell AST. When disallowBareDynamic is true (inside a nested shell -c or
+// ssh remote command), even a bare expanded program name is disallowed so indirect shell execution always keeps the
+// standard gate.
+func shellDisallowsDirectDynamicAt(command string, depth int, disallowBareDynamic bool) bool {
+	if depth > 8 {
+		return true
+	}
 	tree, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
 		return true
 	}
-	found := false
+	disallowed := false
 	syntax.Walk(tree, func(node syntax.Node) bool {
-		switch node.(type) {
-		case *syntax.CmdSubst, *syntax.ProcSubst:
-			found = true
+		if disallowed {
+			return false
 		}
-		return !found
+		switch n := node.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.TimeClause:
+			disallowed = true
+		case *syntax.CallExpr:
+			if len(n.Args) == 0 {
+				return true
+			}
+			words := make([]string, len(n.Args))
+			dyn := make([]bool, len(n.Args))
+			for i, word := range n.Args {
+				words[i], dyn[i] = executionWord(word)
+			}
+			rest := words
+			wrapped := false
+			for len(rest) > 0 {
+				rest[0] = strings.TrimPrefix(rest[0], "=")
+				if _, ok := commandWrappers[filepath.Base(rest[0])]; !ok {
+					break
+				}
+				wrapped = true
+				var parsed bool
+				rest, parsed = unwrapCommand(rest)
+				if !parsed {
+					// Unknown wrapper flag (such as env -S "$C" or env --unknown "$C"): keep the gate card.
+					disallowed = true
+					return false
+				}
+			}
+			if len(rest) == 0 {
+				return true // e.g. `command -v "$C"` (lookup only, runs nothing)
+			}
+			offset := len(words) - len(rest)
+			if (wrapped || disallowBareDynamic) && (dyn[offset] || dynamicCommandName(rest[0])) {
+				disallowed = true
+				return false
+			}
+			base := filepath.Base(rest[0])
+			switch {
+			case base == "eval":
+				disallowed = true
+			case base == "source" || base == ".":
+				for i, arg := range rest[1:] {
+					if dyn[offset+1+i] || dynamicCommandName(arg) {
+						disallowed = true
+						break
+					}
+				}
+			case shellScriptIndex(rest) >= 0:
+				idx := shellScriptIndex(rest)
+				if dyn[offset+idx] || shellDisallowsDirectDynamicAt(rest[idx], depth+1, true) {
+					disallowed = true
+				}
+			case base == "ssh":
+				if remote, ok := sshRemoteCommand(rest[1:]); ok && remote != "" {
+					for i := 1; i < len(rest); i++ {
+						if dyn[offset+i] || dynamicCommandName(rest[i]) {
+							disallowed = true
+							break
+						}
+					}
+					if !disallowed && shellDisallowsDirectDynamicAt(remote, depth+1, true) {
+						disallowed = true
+					}
+				}
+			}
+		}
+		return !disallowed
 	})
-	return found
+	return disallowed
 }

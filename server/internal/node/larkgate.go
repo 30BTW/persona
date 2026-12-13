@@ -428,7 +428,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		needsApproval := write || boundary || v.cliWrite || gatewayApproval || opaque
 		if needsApproval && !hasUserMessageSend && !v.suspectOutbound &&
 			directDynamicName(cfg, v, analysisCommand, write || boundary || gatewayTier2 != nil || confirmWrites || origin == originInbox ||
-				(command != analysisCommand && (textMentionsGateOrCLI(cfg.Gates, command) || shellRunsSubstitution(command)))) &&
+				(command != analysisCommand && (textMentionsGateOrCLI(cfg.Gates, command) || shellDisallowsDirectDynamic(command)))) &&
 			n.directSession(session) {
 			return larkCheckOutcome{}, nil
 		}
