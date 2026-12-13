@@ -91,14 +91,6 @@ func (c *Component) RetryIndexAt(machine, session string, at time.Time) {
 	c.search.retry[searchKey{machine, session}] = at
 }
 
-// RetryIndexOf is when machine's conversation session is read again after a failed read; false when it does not wait.
-func (c *Component) RetryIndexOf(machine, session string) (time.Time, bool) {
-	c.search.mu.Lock()
-	defer c.search.mu.Unlock()
-	at, ok := c.search.retry[searchKey{machine, session}]
-	return at, ok
-}
-
 // ClearIndexRetries lets every conversation whose read failed be read again at the next sweep.
 func (c *Component) ClearIndexRetries() {
 	c.search.mu.Lock()
