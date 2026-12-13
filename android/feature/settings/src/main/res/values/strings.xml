@@ -52,4 +52,9 @@
     <string name="settings_ext_schedule_held">Waiting until the extension can run</string>
     <string name="settings_ext_point_schedules">Automatic run</string>
     <string name="settings_ext_point_notification_categories">Alert</string>
+    <string name="settings_ext_chart_references">References: %1$s</string>
+    <string name="settings_ext_chart_reference_line">Reference line at %1$s</string>
+    <string name="settings_ext_chart_reference_line_labeled">%1$s, reference line at %2$s</string>
+    <string name="settings_ext_chart_reference_band">Reference range %1$s to %2$s</string>
+    <string name="settings_ext_chart_reference_band_labeled">%1$s, reference range %2$s to %3$s</string>
 </resources>

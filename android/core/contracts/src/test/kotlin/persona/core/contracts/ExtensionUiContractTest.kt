@@ -147,4 +147,76 @@ class ExtensionUiContractTest {
         )
         assertNull(plain.iconColor)
     }
+
+    // UI version 17: chart reference lines and bands, per-series kind/axis, right_unit, missing points and unknown values.
+    @Test fun theSchemasVersionSeventeenChartExampleReadsAndPreservesUnknownValues() {
+        assertEquals(17, persona.core.contracts.api.ExtensionUi.SupportedVersion)
+        val strict = Json { ignoreUnknownKeys = false }
+        val file = java.io.File(System.getProperty("persona.repo.root"), "schema/extension/examples/View.v17-chart-annotations.json")
+        val raw = JsonCodec.parseToJsonElement(file.readText())
+        val view = strict.decodeFromJsonElement(persona.core.contracts.api.ExtensionView.serializer(), raw)
+        val chart = view.sections.single().items.single()
+        assertEquals("chart", chart.type)
+        assertEquals("bar", chart.kind)
+        assertEquals("steps", chart.unit)
+        assertEquals("h", chart.rightUnit)
+        val line = chart.referenceLines!!.single()
+        assertEquals(8000.0, line.value, 0.0)
+        assertEquals("Goal", line.label)
+        assertEquals("positive", line.tone)
+        assertNull(line.axis)
+        val band = chart.referenceBands!!.single()
+        assertEquals(7.0, band.from, 0.0)
+        assertEquals(9.0, band.to, 0.0)
+        assertEquals("Normal", band.label)
+        assertEquals(persona.core.contracts.generated.ExtensionChartAxis.Right, band.axis)
+        val steps = chart.series!![0]
+        assertNull(steps.kind)
+        assertNull(steps.axis)
+        assertEquals(true, steps.points[1].missing)
+        val sleep = chart.series[1]
+        assertEquals(persona.core.contracts.generated.ExtensionChartSeriesKind.Line, sleep.kind)
+        assertEquals(persona.core.contracts.generated.ExtensionChartAxis.Right, sleep.axis)
+
+        // Omitted value with missing:true and explicit value:null both decode as missing without becoming zero data.
+        val omittedValue = strict.decodeFromString(
+            persona.core.contracts.api.ExtensionChartPoint.serializer(),
+            """{"label":"Tue","missing":true}""",
+        )
+        assertEquals(0.0, omittedValue.value, 0.0)
+        assertEquals(true, omittedValue.missing)
+        val nullValue = strict.decodeFromString(
+            persona.core.contracts.api.ExtensionChartPoint.serializer(),
+            """{"label":"Wed","value":null}""",
+        )
+        assertEquals(0.0, nullValue.value, 0.0)
+        assertEquals(true, nullValue.missing)
+        val explicitZero = strict.decodeFromString(
+            persona.core.contracts.api.ExtensionChartPoint.serializer(),
+            """{"label":"Thu","value":0,"missing":false}""",
+        )
+        assertEquals(0.0, explicitZero.value, 0.0)
+        assertEquals(false, explicitZero.missing)
+
+        // Older charts without v17 fields keep all optional fields null for rolling-upgrade compatibility.
+        val legacy = strict.decodeFromString(
+            persona.core.contracts.api.ExtensionViewItem.serializer(),
+            """{"type":"chart","kind":"line","unit":"ms","series":[{"name":"P95","points":[{"label":"Mon","value":42}]}]}""",
+        )
+        assertNull(legacy.rightUnit)
+        assertNull(legacy.referenceLines)
+        assertNull(legacy.referenceBands)
+        assertNull(legacy.series!!.single().kind)
+        assertNull(legacy.series.single().axis)
+        assertNull(legacy.series.single().points.single().missing)
+
+        // Unknown axis and series kind values decode to Unknown instead of breaking the view (negative fixture).
+        val unknown = JsonCodec.decodeFromString(
+            persona.core.contracts.api.ExtensionView.serializer(),
+            """{"sections":[{"items":[{"type":"chart","kind":"line","series":[{"kind":"future_radar","axis":"top","points":[{"label":"Mon","value":1}]}]}]}]}""",
+        ).sections.single().items.single()
+        val unknownSeries = unknown.series!!.single()
+        assertEquals(persona.core.contracts.generated.ExtensionChartSeriesKind.Unknown("future_radar"), unknownSeries.kind)
+        assertEquals(persona.core.contracts.generated.ExtensionChartAxis.Unknown("top"), unknownSeries.axis)
+    }
 }

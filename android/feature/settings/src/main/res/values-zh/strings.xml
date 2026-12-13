@@ -50,4 +50,9 @@
     <string name="settings_ext_schedule_held">等扩展可以运行时再开始</string>
     <string name="settings_ext_point_schedules">自动运行</string>
     <string name="settings_ext_point_notification_categories">提醒</string>
+    <string name="settings_ext_chart_references">参考注记：%1$s</string>
+    <string name="settings_ext_chart_reference_line">参考线 %1$s</string>
+    <string name="settings_ext_chart_reference_line_labeled">%1$s，参考线 %2$s</string>
+    <string name="settings_ext_chart_reference_band">参考区间 %1$s 至 %2$s</string>
+    <string name="settings_ext_chart_reference_band_labeled">%1$s，参考区间 %2$s 至 %3$s</string>
 </resources>

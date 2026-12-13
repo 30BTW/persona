@@ -435,8 +435,11 @@ items:
         status: gap
         note: Receives fitted charts until the renderer advertises UI v17.
       android:
-        status: gap
-        note: Receives fitted charts until the renderer advertises UI v17.
+        status: shipped
+        note: >-
+          Advertises UI v17 and renders reference lines and bands, mixed bar/line/area series, independent left and
+          right axes and units, and missing-point gaps with dash readouts and touch inspection. Legacy single-axis
+          charts keep JChart unchanged.
       harmony:
         status: gap
         note: Receives fitted charts until the renderer advertises UI v17.

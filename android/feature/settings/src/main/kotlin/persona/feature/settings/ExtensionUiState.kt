@@ -919,6 +919,10 @@ internal object ExtensionViewText {
 
     private fun tokenUnit(unit: String?): Boolean = unit?.trim()?.equals("tokens", ignoreCase = true) == true
 
+    /** Axis tick formatter shared by legacy and UI v17 charts. */
+    fun chartAxisNumber(value: Double, unit: String?, locale: java.util.Locale = java.util.Locale.ENGLISH): String =
+        chartNumber(value, unit, locale)
+
     private fun chartNumber(value: Double, unit: String?, locale: java.util.Locale): String =
         if (!tokenUnit(unit)) ChartMath.compact(value, locale)
         else if (!value.isFinite()) "—"

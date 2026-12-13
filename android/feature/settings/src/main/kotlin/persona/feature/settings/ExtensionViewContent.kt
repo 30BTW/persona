@@ -550,10 +550,21 @@ internal fun ExtensionViewColumn(state: ExtensionViewState, handle: ExtensionVie
     }
 }
 
-/** A chart from the design system; a card's is short, with no scale. */
+/** A chart from the design system; UI v17 mixed/dual-axis/annotated XY charts use [ExtensionChartV17]. */
 @Composable
 private fun ChartItem(item: ExtensionViewItem, modifier: Modifier, compact: Boolean) {
     val locale = currentLocale
+    val v17 = remember(item, locale) { ExtensionChartV17Math.build(item, locale) }
+    if (v17 != null) {
+        ExtensionChartV17(
+            model = v17,
+            modifier = modifier,
+            compact = compact,
+            title = item.title?.takeIf { it.isNotBlank() },
+            detail = item.detail?.takeIf { it.isNotBlank() },
+        )
+        return
+    }
     val data = remember(item, locale) { ExtensionViewText.chart(item, locale) } ?: return
     JChart(data, modifier, compact = compact, title = item.title?.takeIf { it.isNotBlank() }, detail = item.detail?.takeIf { it.isNotBlank() })
 }

@@ -240,9 +240,9 @@ class ExtensionUIStreamControllerTest {
         controller.close()
     }
 
-    @Test fun v16PageAdvertisementKeepsNativeStreamV1At15AndRejectsHeaderThumbnail() = runTest {
-        assertEquals(16, ExtensionUi.SupportedVersion)
-        assertEquals(16, persona.core.hub.HttpExtensionManagement.UI_VERSION)
+    @Test fun v17PageAdvertisementKeepsNativeStreamV1At15AndRejectsV16AndV17Fields() = runTest {
+        assertEquals(17, ExtensionUi.SupportedVersion)
+        assertEquals(17, persona.core.hub.HttpExtensionManagement.UI_VERSION)
         assertEquals(15, NativeStreamUiVersion)
         val connection = Connection()
         val controller = controller(connection)
@@ -254,6 +254,10 @@ class ExtensionUIStreamControllerTest {
             """{"sections":[{"key":"albums","items":[{"type":"header","key":"album","title":"Field recordings","thumbnail":{"ref":"coast-cover","aspect":"wide"}}]}]}"""
         ).jsonObject
         assertThrows(IllegalArgumentException::class.java) { NativeStreamSchema.validate("UIStreamView", headerWithThumbnail) }
+        val chartWithV17 = JsonCodec.parseToJsonElement(
+            """{"sections":[{"key":"health","items":[{"type":"chart","key":"week","kind":"bar","right_unit":"h","reference_lines":[{"value":8000}],"series":[{"points":[{"label":"Mon","value":9000}]}]}]}]}"""
+        ).jsonObject
+        assertThrows(IllegalArgumentException::class.java) { NativeStreamSchema.validate("UIStreamView", chartWithV17) }
         controller.close()
     }
 

@@ -11,7 +11,7 @@ import persona.core.contracts.api.*
 import persona.core.contracts.generated.*
 import persona.core.contracts.stream.*
 
-/** Native stream protocol 1 keeps UI version 15; header thumbnails (v16) are snapshot-only. */
+/** Native stream protocol 1 keeps UI version 15; header thumbnails (v16) and v17 chart fields are snapshot-only. */
 internal const val NativeStreamUiVersion = 15
 
 /** One entry-owned, authenticated socket adapter. No separate socket or extension code executes here. */

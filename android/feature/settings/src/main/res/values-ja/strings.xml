@@ -50,4 +50,9 @@
     <string name="settings_ext_schedule_held">拡張機能が実行できるまで待機中</string>
     <string name="settings_ext_point_schedules">自動実行</string>
     <string name="settings_ext_point_notification_categories">通知</string>
+    <string name="settings_ext_chart_references">参考注記：%1$s</string>
+    <string name="settings_ext_chart_reference_line">基準線 %1$s</string>
+    <string name="settings_ext_chart_reference_line_labeled">%1$s、基準線 %2$s</string>
+    <string name="settings_ext_chart_reference_band">基準範囲 %1$s～%2$s</string>
+    <string name="settings_ext_chart_reference_band_labeled">%1$s、基準範囲 %2$s～%3$s</string>
 </resources>
