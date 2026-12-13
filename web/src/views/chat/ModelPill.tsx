@@ -437,6 +437,13 @@ export const AssistantModelPill = memo(function AssistantModelPill({
     toast(t("chat-modelpill.pick_dropped", { launcher: picked }), "info");
   }, [key, picked, info, session, kept]);
   const setup = assistantSetup(chat, info);
+  // The panel unmounts on acceptance. Keep the request beside the confirmed setup until the conversation updates.
+  const source = JSON.stringify([key, setup.provider, setup.runtime, setup.channel, setup.model, setup.effort]);
+  const [request, setRequest] = useState<{ source: string; target: PillSetup }>();
+  const pendingSwitch = request?.source === source ? request.target : undefined;
+  useEffect(() => {
+    if (request && request.source !== source) setRequest(undefined);
+  }, [request, source]);
   const catalogLauncher = findAssistantLauncher(info, setup.provider)?.name ?? canonicalLauncher(setup.provider);
   const realCatalogLauncher = Boolean(catalogLauncher) && !isExecutionProviderId(catalogLauncher);
   const modelHost = realCatalogLauncher ? assistantModelHost(session, catalogLauncher) : undefined;
@@ -494,10 +501,12 @@ export const AssistantModelPill = memo(function AssistantModelPill({
   const workflow = view.engine === "codex" && view.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
-      <ModelPill current={view} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
+      <ModelPill current={view} pending={pendingSwitch} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
       {shown && anchor && (
         <AssistantModelPanel
           chat={chat}
+          pendingSwitch={pendingSwitch}
+          onSwitchRequested={(target) => setRequest({ source, target })}
           mid={mid}
           defaultMachineId={machineId ?? assistant?.machine_id}
           fixedMachine={fixedMachine}

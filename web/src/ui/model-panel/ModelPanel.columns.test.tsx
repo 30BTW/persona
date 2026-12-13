@@ -661,7 +661,8 @@ it("keeps an elapsed quota estimate disabled in its family until the catalog con
   const onPick = vi.fn(async () => true);
   const current = { provider: "agy", model: "gemini-4-neon-medium" };
   const render = (limits: Record<string, string | null>) => {
-    const provider = { ...agy, models: agy.models!.map((m) => ({ ...m, unavailable: modelQuotaReason(limits, m.id) })) };
+    const list: LauncherModels = { agent: "agy", models: [], unavailable_models: limits };
+    const provider = { ...agy, models: agy.models!.map((m) => ({ ...m, unavailable: modelQuotaReason(list, m.id) })) };
     act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={[provider]} state={{ ...state, current }} scope="assistant" onPick={onPick} />));
   };
   render({ "gemini-4-neon-high": new Date(Date.now() - 3600_000).toISOString() });
