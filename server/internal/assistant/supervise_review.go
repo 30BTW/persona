@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
+	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -147,14 +148,15 @@ type taskReviewCall struct {
 	recommendedHasFollowUp bool
 }
 
-// checkTaskReviewParkAdmission applies the stricter supervisor-park gates. Agent-owned wait_until and old persisted
-// evidence do not pass through this entry point. A running turn is refused rather than awaited inside the review.
+// checkTaskReviewParkAdmission: the stricter supervisor-park gates on read evidence (never nil); a linked card the owner
+// has (verifyParkInteraction) is the wait itself. Agent wait_until and old evidence skip it; running turns are refused.
 func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Parked) error {
-	if p.Evidence == nil || !strings.EqualFold(p.Evidence.NextActor, nextActorExternal) {
-		return errors.New("parked is refused: evidence.next_actor must be external; use needs_user for owner action or rework for internal work")
-	}
-	if !parkEvidenceHasExternalObject(p.Evidence) {
-		return errors.New("parked is refused: no observable external object; name a source URL, sent contact, PR/deploy/event binding or runnable watch, not only a target label and clock")
+	s.fleet.mu.Lock()
+	c := s.fleet.interactions[p.Evidence.InteractionID]
+	ownerHasCard := p.Evidence.NextActor == "owner" && c != nil && c.told && !c.claimed
+	s.fleet.mu.Unlock()
+	if err := parkwatch.Admission(p.Evidence.NextActor, parkEvidenceHasExternalObject(p.Evidence), ownerHasCard); err != nil {
+		return err
 	}
 	for _, a := range t.Agents {
 		if a.ReleasedAt != nil || a.DismissedAt != nil || a.SessionID == "" {

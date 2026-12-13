@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -26,7 +27,7 @@ func waitsForSupervisor(t Todo, w *assistantwire.TaskWaitState) bool {
 	if t.Supervision != nil {
 		sup = t.Supervision.Supervisor
 	}
-	return taskapp.WaitsForSupervisor(sup, w, parkPathSegments)
+	return taskapp.WaitsForSupervisor(sup, w, schedule.ParkPathSegments)
 }
 
 func runtimeWaitPR(ref string) (string, bool) { return taskapp.RuntimeWaitPR(ref) }

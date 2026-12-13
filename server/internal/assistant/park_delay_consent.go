@@ -18,7 +18,6 @@ import (
 // Internal-delay date parks (#24561): a date is not evidence that someone else must act. When the supervisor says
 // that its own or its Agent's next step can wait, the hub asks the owner before suppressing supervision. This is
 // deliberately narrow: explicit next_actor=internal, or an unconditional statement that the work can continue now.
-// A genuine external date window needs no URL and keeps parking exactly as before.
 
 const (
 	nextActorInternal = "internal"

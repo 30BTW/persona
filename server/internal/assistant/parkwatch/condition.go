@@ -8,6 +8,21 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// Admission is the evidence half of a supervisor's park gate (#29639): someone outside takes the next step
+// (next_actor external) and the park names an observable object (ExternalObject). A linked owner card that the owner
+// has and nobody has answered yet (#29829, ownerHasCard) is the wait itself and needs neither; the caller verifies it.
+func Admission(nextActor string, externalObject, ownerHasCard bool) error {
+	switch {
+	case ownerHasCard:
+		return nil
+	case !strings.EqualFold(nextActor, "external"):
+		return errors.New("parked is refused: evidence.next_actor must be external; use needs_user for owner action or rework for internal work")
+	case !externalObject:
+		return errors.New("parked is refused: no observable external object; name a source URL, sent contact, PR/deploy/event binding or runnable watch, not only a target label and clock")
+	}
+	return nil
+}
+
 // ExternalObject reports whether a structurally validated park names something observable beyond its own target and
 // clock. Other kinds have their required contact/URL/watch checked by the root's evidence validator.
 func ExternalObject(kind, sourceURL string, otherBinding bool) bool {
