@@ -3,6 +3,7 @@ package voice
 import (
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -170,10 +171,11 @@ func firstDeclared(names, declared []string) string {
 
 // avatarExpressNew chooses the expression of reply t as it begins at the avatar (mu held): from what its TTS turn was
 // given so far, or the upstream's caption of it once its first sentence came (avatarUpText chooses it later
-// otherwise). Without expressions declared, or with controls refused, it shows none.
+// otherwise). Without expressions declared, or with controls refused, it shows none; nor within avatarAskedHold of
+// an expression the user asked for (the avatar_expression tool, avatar_controls.go), which it would replace.
 func (c *conversation) avatarExpressNew(t *avatarTurn) {
 	a := c.av
-	if len(a.ctl.expressions) == 0 || a.ctlOff {
+	if len(a.ctl.expressions) == 0 || a.ctlOff || !a.asked.IsZero() && time.Since(a.asked) < avatarAskedHold {
 		t.exprSet = true
 		return
 	}

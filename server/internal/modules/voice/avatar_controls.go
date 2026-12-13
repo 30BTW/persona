@@ -15,10 +15,11 @@ import (
 
 // Avatar controls v1 (docs/assistant/voice.md 5.13 "Controls"): an avatar service may declare, in its start answer,
 // the expressions it can show and the appearance variants (looks) it has. While a session that declared them is up,
-// the extension sends each reply's expression right before that reply's audio (avatar_expression.go), and a look the
-// user asks for (the change_look tool), as LiveKit RPCs to the avatar participant, on the session's sender: in order
-// with the replies' streams, without waiting for their answers. A service that declares none, or answers that it takes
-// none (RPC error 1400), is sent none, and its calls are as they always were.
+// the extension sends each reply's expression right before that reply's audio (avatar_expression.go), an expression
+// the user asks for (the avatar_expression tool) and a look the user asks for (the change_look tool), as LiveKit RPCs to
+// the avatar participant, on the session's sender: in order with the replies' streams, without waiting for their
+// answers. A service that declares none, or answers that it takes none (RPC error 1400), is sent none, and its calls
+// are as they always were.
 
 // The control messages' RPC methods; their payloads are JSON well under 1 KB.
 const (
@@ -169,10 +170,11 @@ func avatarCtlAnswerOf(out *string, err error, took time.Duration) avatarCtlAnsw
 }
 
 // avatarCtlJoined takes what session s's service declared (mu held), and keeps its looks, when it has more than one,
-// for the upstream sessions that start from now on (Plugin.avatarLooks: they declare change_look with them).
+// and its expressions, when it has any, for the upstream sessions that start from now on (Plugin.avatarLooks,
+// Plugin.avatarExpressions: they declare change_look and avatar_expression with them).
 func (c *conversation) avatarCtlJoined(s int, link avatarLink) {
 	a := c.av
-	a.ctl, a.ctlOff, a.ctlSent = avatarControls{}, false, nil
+	a.ctl, a.ctlOff, a.ctlSent, a.asked = avatarControls{}, false, nil, time.Time{}
 	if cl, ok := link.(avatarControlLink); ok {
 		a.ctl = cl.controls()
 	}
@@ -181,6 +183,12 @@ func (c *conversation) avatarCtlJoined(s int, link avatarLink) {
 		c.pl.avatarLooks.Store(&looks)
 	} else {
 		c.pl.avatarLooks.Store(nil)
+	}
+	if len(a.ctl.expressions) > 0 {
+		names := slices.Clone(a.ctl.expressions)
+		c.pl.avatarExpressions.Store(&names)
+	} else {
+		c.pl.avatarExpressions.Store(nil)
 	}
 	if len(a.ctl.expressions) > 0 || len(a.ctl.looks) > 0 {
 		c.logf("avatar: session %d takes controls: %d expressions, %d looks", s, len(a.ctl.expressions), len(a.ctl.looks))
@@ -269,14 +277,17 @@ func (pl *Plugin) knownLooks() []string {
 
 // lookDecl is change_look's declaration with the looks the service has as its variant's choices (none known: d as it
 // is, and the service checks the id).
-func lookDecl(d toolDecl, looks []string) toolDecl {
+func lookDecl(d toolDecl, looks []string) toolDecl { return enumDecl(d, "variant", looks) }
+
+// enumDecl is declaration d with values as the choices (enum) of its parameter param (no values: d as it is).
+func enumDecl(d toolDecl, param string, values []string) toolDecl {
 	var schema map[string]any
-	if len(looks) == 0 || json.Unmarshal(d.Parameters, &schema) != nil {
+	if len(values) == 0 || json.Unmarshal(d.Parameters, &schema) != nil {
 		return d
 	}
 	if props, ok := schema["properties"].(map[string]any); ok {
-		if v, ok := props["variant"].(map[string]any); ok {
-			v["enum"] = looks
+		if v, ok := props[param].(map[string]any); ok {
+			v["enum"] = values
 		}
 	}
 	if b, err := json.Marshal(schema); err == nil {
@@ -338,4 +349,76 @@ func (c *conversation) runLookTool(gen int, e event) {
 	}
 	// The session may end before the message goes (its sender drops what waits): the model is told all the same.
 	time.AfterFunc(avatarCtlMost+time.Second, func() { answer("failed") })
+}
+
+// The tool the voice model shows an expression or a gesture with when the user asks for one ("smile", "give me a nod";
+// mcp/voice/avatar_expression), declared only on a call that negotiated the avatar while the service is known to show
+// expressions. The rule still chooses each reply's own expression (avatar_expression.go): the tool is for an explicit
+// request only, which the model would otherwise hand over to the conversation and the face show tens of seconds late.
+const expressionTool = "avatar_expression"
+
+// avatarAskedHold: a reply that begins at the avatar this soon after an expression the model showed on request shows
+// none of the rule's (avatarExpressNew), so the face the user asked for is not replaced by the one of the reply's
+// opening ("Sure!" nods).
+var avatarAskedHold = 3 * time.Second
+
+// withExpressionTool is tools with avatar_expression when the call negotiated the avatar and the avatar service's last
+// session declared expressions (Plugin.avatarExpressions); tools as they are otherwise.
+func (c *conversation) withExpressionTool(tools []string) []string {
+	if !c.typed.Load() || len(c.pl.knownExpressions()) == 0 {
+		return tools
+	}
+	return append(slices.Clone(tools), expressionTool)
+}
+
+// knownExpressions are the expressions the avatar service's last session declared (nil when it declared none, and
+// before any session).
+func (pl *Plugin) knownExpressions() []string {
+	if l := pl.avatarExpressions.Load(); l != nil {
+		return *l
+	}
+	return nil
+}
+
+// expressionDecl is avatar_expression's declaration with the expressions the service shows as its name's choices (none
+// known: d as it is).
+func expressionDecl(d toolDecl, names []string) toolDecl { return enumDecl(d, "name", names) }
+
+// runExpressionTool answers the model's avatar_expression (mu held): the expression goes on the current session's
+// sender at once, right after what was queued for it before (the replies' streams), when that session declared it and
+// the per-second limit lets it; and the model is told at once, without waiting for the avatar's answer (logged as every
+// control's is), so it speaks while the face moves.
+func (c *conversation) runExpressionTool(gen int, e event) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	badArgs := json.Unmarshal([]byte(e.args), &in) != nil
+	delete(c.delegations, e.id)
+	lang := string(c.language())
+	var names []string
+	if c.av != nil {
+		names = slices.Clone(c.av.ctl.expressions)
+	}
+	name := "-" // the log's: a name, never the model's other words
+	if avatarExpressionName.MatchString(in.Name) {
+		name = in.Name
+	}
+	a, code := c.av, ""
+	switch {
+	case badArgs || !avatarExpressionName.MatchString(in.Name):
+		code = "bad_args"
+	case a == nil || a.send == nil || a.ctlOff || len(a.ctl.expressions) == 0:
+		code = "unavailable" // no avatar session up now, or its service shows no expressions
+	case !slices.Contains(a.ctl.expressions, in.Name):
+		code = "unknown_expression"
+	case !c.avatarControl(avatarCtlExpression, in.Name, map[string]any{"name": in.Name}, nil):
+		code = "failed" // avatarCtlPerSecond went in the last second
+	default:
+		a.asked = time.Now()
+	}
+	go func() { // without mu
+		c.logf("call %s: avatar_expression %s: %s", firstNonEmpty(e.callID, "-"), name, firstNonEmpty(code, "sent"))
+		out := prompts.RenderVoiceToolResult(prompts.VoiceToolResult{Lang: lang, Tool: expressionTool, Code: code, Expressions: names})
+		c.deliver(&sentWords{words: plainWords(out), delegation: e.id, gen: gen, onCall: true})
+	}()
 }

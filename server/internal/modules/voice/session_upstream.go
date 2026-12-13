@@ -283,8 +283,11 @@ func (c *conversation) startSession(ctx context.Context, up upLink, w wire, p *P
 	instr, arts := c.instructionsWithArtifacts(in, tools)
 	decls := toolDecls(tools, c.meeting != nil, string(c.language()))
 	for i, d := range decls {
-		if d.Name == lookTool {
+		switch d.Name {
+		case lookTool:
 			decls[i] = lookDecl(d, c.pl.knownLooks()) // the looks the service has (avatar_controls.go)
+		case expressionTool:
+			decls[i] = expressionDecl(d, c.pl.knownExpressions()) // the expressions it shows
 		}
 	}
 	s := session{Model: model, Voice: voice, InputRate: p.inputRate(), Instructions: instr, Tools: decls, TextOnly: textOnly}
@@ -314,7 +317,8 @@ func (c *conversation) instructionsWithArtifacts(in prompts.VoiceInstructions, t
 		return fitMeeting(meetingInstructions(in, len(tools) > 0, continuous, wakeNames, artifacts)), artifacts
 	}
 	in.Tools = c.toolMode(tools)
-	in.Looks = in.Avatar && slices.Contains(tools, lookTool) // it can change the avatar's look (avatar_controls.go)
+	in.Looks = in.Avatar && slices.Contains(tools, lookTool)             // it can change the avatar's look (avatar_controls.go)
+	in.Expressions = in.Avatar && slices.Contains(tools, expressionTool) // it can show an expression when asked
 	return fitInstructions(in), nil
 }
 
@@ -522,8 +526,9 @@ func (c *conversation) toolSet() []string {
 	case c.version >= 2:
 		// Bound to a conversation: what hands work over goes to it (delegate_task); send_to_agent and ask_persona would
 		// go past it. The measured service hands nothing over without a tool (docs/lessons/voice.md "Other behavior").
-		// A call with the avatar whose service has looks to switch between can change them (change_look).
-		return c.withLookTool(boundTools)
+		// A call with the avatar whose service has looks to switch between can change them (change_look), and one whose
+		// service shows expressions can show one the user asks for (avatar_expression).
+		return c.withExpressionTool(c.withLookTool(boundTools))
 	case c.role == "" || c.role == roleFull:
 		return toolNames
 	}

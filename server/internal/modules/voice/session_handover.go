@@ -21,6 +21,10 @@ func (c *conversation) runTool(gen int, e event) {
 		c.runLookTool(gen, e)
 		return
 	}
+	if e.name == expressionTool && c.av != nil {
+		c.runExpressionTool(gen, e) // as change_look: answered whatever the service declares now
+		return
+	}
 	if !slices.Contains(c.toolSet(), e.name) {
 		c.logf("call %s: %s is a tool this session did not declare: ignored", firstNonEmpty(e.callID, "-"), e.name)
 		return

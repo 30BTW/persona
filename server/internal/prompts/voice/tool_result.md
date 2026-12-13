@@ -15,6 +15,18 @@ Not changed: give variant, one of the looks it lists.
 {{- else -}}
 Done: your look is changing now. Say so in a few words.
 {{- end -}}
+{{- else if eq .Tool "avatar_expression" -}}
+{{- if eq .Code "unknown_expression" -}}
+There is no such expression. The ones there are: {{range $i, $n := .Expressions}}{{if $i}}, {{end}}{{$n}}{{end}}. If one of them is what the user asked for, call avatar_expression with it; otherwise tell the user so in a few words.
+{{- else if eq .Code "unavailable" -}}
+Your face cannot show expressions right now. Tell the user so in a few words.
+{{- else if eq .Code "failed" -}}
+Your face did not show it. Tell the user so in a few words.
+{{- else if eq .Code "bad_args" -}}
+Not shown: give name, one of the expressions it lists.
+{{- else -}}
+Sent: your face is showing it now. Answer the user in a few words as usual.
+{{- end -}}
 {{- else if eq .Code "bad_args" -}}
 {{if eq .Tool "send_to_agent"}}Not sent: machine_id, session_id and text are all needed.{{else if eq .Tool "search_knowledge"}}Not searched: give a query.{{else}}Its arguments are not what it takes.{{end}}
 {{- else if eq .Code "unknown_tool" -}}
@@ -57,6 +69,18 @@ No agent is running.
 {{- else -}}
 変えました：いま見た目が切り替わっています。短くそう伝えてください。
 {{- end -}}
+{{- else if eq .Tool "avatar_expression" -}}
+{{- if eq .Code "unknown_expression" -}}
+その表情はありません。ある表情：{{range $i, $n := .Expressions}}{{if $i}}、{{end}}{{$n}}{{end}}。ユーザーが頼んだものがあればそれで avatar_expression をもう一度呼び、なければ短くそう伝えてください。
+{{- else if eq .Code "unavailable" -}}
+いまは表情を変えられません。短くそう伝えてください。
+{{- else if eq .Code "failed" -}}
+表情は変わりませんでした。短くそう伝えてください。
+{{- else if eq .Code "bad_args" -}}
+変えていません：name に挙げられた表情のどれかを指定してください。
+{{- else -}}
+送りました：いま顔がその表情をしています。いつもどおり短くユーザーに応えてください。
+{{- end -}}
 {{- else if eq .Code "bad_args" -}}
 {{if eq .Tool "send_to_agent"}}送っていません：machine_id、session_id、text がすべて必要です。{{else if eq .Tool "search_knowledge"}}検索していません：query が必要です。{{else}}引数が正しくありません。{{end}}
 {{- else if eq .Code "unknown_tool" -}}
@@ -98,6 +122,18 @@ No agent is running.
 没有换：variant 要取列出的造型之一。
 {{- else -}}
 换好了：造型正在切换。用一两句话告诉用户。
+{{- end -}}
+{{- else if eq .Tool "avatar_expression" -}}
+{{- if eq .Code "unknown_expression" -}}
+没有这个表情。有的表情：{{range $i, $n := .Expressions}}{{if $i}}、{{end}}{{$n}}{{end}}。其中有用户要的，就用它再调用 avatar_expression；没有的话，用一两句话告诉用户。
+{{- else if eq .Code "unavailable" -}}
+现在做不了表情，用一两句话告诉用户。
+{{- else if eq .Code "failed" -}}
+表情没做成，用一两句话告诉用户。
+{{- else if eq .Code "bad_args" -}}
+没有做：name 要取列出的表情之一。
+{{- else -}}
+已发出：你的脸正在做这个表情。照常用一两句话回应用户。
 {{- end -}}
 {{- else if eq .Code "bad_args" -}}
 {{if eq .Tool "send_to_agent"}}没有发：machine_id、session_id、text 都要有。{{else if eq .Tool "search_knowledge"}}没有查：要给 query。{{else}}参数不对。{{end}}

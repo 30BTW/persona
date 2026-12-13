@@ -116,10 +116,12 @@ type avatarStage struct {
 	video, said, setting avatarVideoSize
 	// ctl is what the current session's service declared it takes (avatar_controls.go; zero: nothing, and nothing is
 	// sent); ctlOff: it answered that it takes no controls (RPC error 1400), so none go to it any more; ctlSent: when
-	// the control messages of the last second went (at most avatarCtlPerSecond).
+	// the control messages of the last second went (at most avatarCtlPerSecond); asked: when the model last sent it an
+	// expression the user asked for (avatar_expression; zero: none), which the rule's next one does not replace.
 	ctl     avatarControls
 	ctlOff  bool
 	ctlSent []time.Time
+	asked   time.Time
 	// upLead is the opening of the upstream's reply under way, as its caption says it (a call without TTS whose
 	// service marks its replies), read for its expression (avatar_expression.go); upLeadDone: enough of it came.
 	upLead     string
@@ -461,7 +463,7 @@ func (c *conversation) avatarStopLocked(reason string, flush bool) {
 	a.clearing, a.clearTimer, a.tail, a.tailUntil, a.clearAt = 0, nil, 0, time.Time{}, time.Time{}
 	a.keyOwed, a.lastKey = false, time.Time{}
 	// The next session declares its own controls.
-	a.ctl, a.ctlOff, a.ctlSent = avatarControls{}, false, nil
+	a.ctl, a.ctlOff, a.ctlSent, a.asked = avatarControls{}, false, nil, time.Time{}
 	outcome := "dropped" // the call pauses or ends
 	if flush {
 		outcome = "the avatar went away"

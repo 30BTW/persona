@@ -1519,7 +1519,7 @@ and nobody uploads a picture. A service without it gives no poster, and every ca
 
 **Controls** (`avatar_controls.go`, `avatar_expression.go`; avatar controls v1, optional for the service). A service
 may declare the expressions it can show and the looks (appearance variants) it has, and the extension then drives
-them: an expression with each reply, and a look when the user asks for one. A service that declares none is sent none,
+them: an expression with each reply, an expression or a look when the user asks for one. A service that declares none is sent none,
 and its calls are exactly as before; so are calls that did not negotiate the avatar, dictation and meeting calls, and
 calls while the avatar is off.
 
@@ -1540,7 +1540,8 @@ calls while the avatar is off.
   every control message for the rest of that session, logged once; the next session (a wake) is read again. None of
   this ends the call or changes anything else in it.
 - **Expressions, which**: at most one per reply the avatar speaks, chosen by a fixed rule from the reply's opening (its
-  first sentence, at most 80 characters); nothing is asked of the model and nothing is added to what it is told. The
+  first sentence, at most 80 characters); the rule asks nothing of the model (an expression the user asks for is the
+  model's, "Expressions on request" below). The
   rule knows tones by cues in English, Chinese and Japanese and a few emoji: an apology or bad news shows nothing; a
   surprise shows `surprised` (else `eyes_wide`); joy, thanks or a laugh `smile`; an answer that begins with yes `nod`
   (else `smile`); thinking it over or hedging `thinking` (else `tilt`); an opening that asks the user something `tilt`
@@ -1552,7 +1553,38 @@ calls while the avatar is off.
   before the stream as with TTS; otherwise it goes as soon as the sentence comes, onto the stream already open, and
   starts where the reply's audio has reached at the avatar. A reply that waits for a clear's answer takes its
   expression with it when it goes. A cut reply's expression that has not started is dropped at the avatar, as its
-  audio is.
+  audio is. A reply that begins at the avatar within 3 s of an expression the model sent on request shows none of the
+  rule's, so the reply that answers the request ("Sure!", which the rule would nod to) does not replace the face the
+  user asked for.
+- **Expressions on request** (#31102): an avatar call's upstream sessions declare the function tool `avatar_expression`
+  (`mcp/voice/avatar_expression`, English single-source) when the service's last session declared expressions, with
+  those names as its `name` choices (`enum`); with the avatar on screen the instructions' avatar line says that its
+  expression follows its words by itself and that an expression or a gesture the user asks for is that tool's, instead
+  of that the expression cannot change ("What the model is told" below). It is for an explicit request ("smile",
+  "give me a nod"), which the model would otherwise hand over to the conversation and the face show tens of seconds
+  late; its description tells the model never to call it for its own replies, whose expressions the rule chooses. When
+  the model calls it, the extension puts `persona.avatar.expression` `{"name"}` on the current session's sender at
+  once, right after what was queued for it (it lands where the speech already sent to the avatar has reached), within
+  the 10-a-second limit, and answers the call at once, without waiting for the avatar's answer, so the model speaks
+  while the face moves (`voice/tool_result`): sent; no such expression (`unknown_expression`, with the ones the current
+  session declared: the model may call again with one of them); not now (`unavailable`: no session up, its controls
+  stopped, or it declared none); not sent (`failed`: the limit was reached); or `bad_args`. A name is never sent unless
+  the current session declared it; the avatar's answer is only logged. Like `change_look` it is learnt from an avatar
+  session's start answer and offered only to the upstream sessions that start after it: on the first avatar call after
+  the extension starts, and on the first after the service is switched to a character with other expressions, it is
+  declared from that call's next session (a reconnect, a wake), and a name of the earlier character that the current
+  session did not declare is answered `unknown_expression`. Which upstream dialects carry it:
+  - `live`: declared in `session.start`; the model calls it inside a client delegation (`response.event`
+    `function_call`), answered by that delegation's `session.commentary.append`.
+  - `realtime`: declared in `session.update`; called with `response.function_call_arguments.done`, answered by a
+    `function_call_output` item and `response.create`.
+  - Volcengine (`volc`): declared in `session.create`; called with `response.function_call_arguments.done`, answered by
+    a tool item.
+  - `codex` and `fake` take no function tools (codex's model hands work over only as delegations), so they have no such
+    tool, nor does a provider whose `tools` is off or whose service refused function tools at a session's start: there
+    a request for an expression is handed over to the conversation as before.
+  - The avatar side: the `generic` dialect's start answer is what declares expressions; a dialect without that answer
+    declares none, and no session then declares the tool.
 - **Looks**: an avatar call's upstream sessions declare the function tool `change_look` (`mcp/voice/change_look`) when
   the service's last session declared more than one look, with those looks' ids as its `variant` choices (`enum`); with
   the avatar on screen the instructions' avatar line adds that what it wears and the background can change when the
@@ -1575,7 +1607,8 @@ calls while the avatar is off.
   again, as at a call's start ("Poster" above), and the `avatar` frame then carries its new version.
 - **Log** (names and numbers only, never the reply's words): `avatar: session N takes controls: E expressions, L
   looks`, one line per message `avatar ctl: <method> <name> -> ok|<error> in Nms`, `avatar: session N does not take
-  controls (RPC error 1400): none are sent to it from now on`, and `call C: change_look <id>: ok|<code>`.
+  controls (RPC error 1400): none are sent to it from now on`, `call C: change_look <id>: ok|<code>`, and
+  `call C: avatar_expression <name>: sent|<code>`.
 
 **The session** (`avatar_stage.go`, `avatar_link.go`, `avatar_dialects.go`):
 
@@ -1640,7 +1673,9 @@ calls while the avatar is off.
   shows without video: the screen shows its image, an animated face made from a portrait whose lips move with its
   voice while the video plays; it cannot see the screen or change the face, does not know what the portrait looks
   like, never says it is voice only, and mentions it only when asked or relevant; a session that declares
-  `change_look` ("Controls" above) is also told that what it wears and the background can change when the user asks.
+  `change_look` ("Controls" above) is also told that what it wears and the background can change when the user asks,
+  and one that declares `avatar_expression` that its expression follows its words by itself and that an expression or
+  a gesture the user asks for is that tool's (its line then no longer says the expression cannot change).
   Without that, the instructions are byte for byte a call's without the avatar, which say nothing about a face or
   about being voice only. When a session
   learns it depends on its dialect:
