@@ -95,13 +95,19 @@ func endedRunHub(t *testing.T) (*Service, *pagedHub, *[]map[string]any, *channel
 	f.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true})
 	r := &channel.Run{ID: "examplechat_m9", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m9",
 		MsgIDs: []string{"examplechat-m9"}, Started: now.Add(-time.Minute), Seen: true}
-	prog := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
+	liveRun(s, r, &chanLive{})
+	return s, h, sent, r, func(d time.Duration) { now = now.Add(d) }
+}
+
+// liveRun keeps r among the channels' runs with prog as its live state, as a watched run has.
+func liveRun(s *Service, r *channel.Run, prog *chanLive) *chanLive {
+	prog.mu, prog.checking, prog.done = newChanMutex(), newChanMutex(), make(chan struct{})
 	s.chans.mu.Lock()
+	defer s.chans.mu.Unlock()
 	s.loadChannelStateLocked(context.Background())
 	s.chans.st.Runs = append(s.chans.st.Runs, r)
 	s.chans.live = map[string]*chanLive{r.ID: prog}
-	s.chans.mu.Unlock()
-	return s, h, sent, r, func(d time.Duration) { now = now.Add(d) }
+	return prog
 }
 
 func sentText(sent []map[string]any) string {
@@ -1011,17 +1017,11 @@ func cotHub(t *testing.T, refuse bool) (*Service, *[]map[string]any, *[]string) 
 
 func cotRun(s *Service) (*channel.Run, *chanLive) {
 	r := &channel.Run{ID: "fb_m1", Channel: channel.Feishu, MachineID: "server", SessionID: "c1", ReplyTo: "om_m1", Label: "Persona", Started: time.Now()}
-	prog := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{}), items: []proto.Item{
+	return r, liveRun(s, r, &chanLive{items: []proto.Item{
 		{ID: "a", Role: "assistant", Kind: proto.KindThinking, Text: "想一想"},
 		{ID: "b", Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu1", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"ls"}`)},
 		{ID: "c", Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu1"},
-	}, steps: []string{"运行 `ls`"}}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	s.chans.st.Runs = append(s.chans.st.Runs, r)
-	s.chans.live = map[string]*chanLive{r.ID: prog}
-	s.chans.mu.Unlock()
-	return r, prog
+	}, steps: []string{"运行 `ls`"}})
 }
 
 const (

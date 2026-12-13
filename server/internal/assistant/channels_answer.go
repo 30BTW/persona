@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -262,8 +263,8 @@ func (s *Service) readTurn(ctx context.Context, r *channel.Run) (channel.Reading
 
 // finishChannelRun sends a run's answer and ends it, or — held — keeps it for the turn its background work starts.
 // The run stays until its answer is handed to the hub: a sink that can't be reached now (the bus, the hub, a
-// plugin's program restarting) is tried again on the next look, for a while (channelAnswerTries), with the same
-// refs (a plugin sends a ref once).
+// plugin's program restarting, a channel not listed for now) is tried again on the next look, for a while
+// (channelAnswerTries), with the same refs (a plugin sends a ref once). Giving up, and an end that sends nothing, are logged.
 // It reports an unrelated end only after its cleanup completed; a pending retry still owns the turn.
 func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelated bool) {
 	c := &s.chans
@@ -306,12 +307,15 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	sink, err := s.sinkFor(ctx, r.Channel)
+	if err == nil && sink == nil {
+		err = errNoChannel // not listed now: uninstalled, or between two starts of its extension. Not dropped unsaid.
+	}
 	if err != nil {
 		if s.answerAgain(prog, now) {
 			s.logf("channels: %s: where to answer: %v; trying again", r.ID, err)
 			return
 		}
-		s.logf("channels: %s: where to answer: %v; giving up on it", r.ID, err)
+		s.logf("channels: %s: where to answer: %v; giving up on it: its answer (%d bytes) is not sent", r.ID, err, len(res.Answer))
 	}
 	if sink != nil {
 		quiet := res.Quiet || strings.TrimSpace(res.Answer) == "" && res.Note == "" && snap.Held
@@ -366,6 +370,9 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	if res.Held {
 		return
 	}
+	if res.End == channel.EndUnrelated {
+		s.logf("channels: %s: an ordinary user turn took over the conversation it waited on: ended with nothing more sent", r.ID)
+	}
 	close(prog.done)
 	if id := r.Ext["clarify"]; id != "" {
 		s.clarificationChannelEnded(id, r.ID)
@@ -392,16 +399,7 @@ func (s *Service) answerAgain(prog *chanLive, now time.Time) bool {
 	return now.Sub(prog.failing) < channelAnswerTries
 }
 
-func cloneExt(m map[string]string) map[string]string {
-	if m == nil {
-		return nil
-	}
-	out := make(map[string]string, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
+func cloneExt(m map[string]string) map[string]string { return maps.Clone(m) }
 
 // channelAnswered: the conversation's turn is (or just was) answered in a channel, so the sync mirror leaves it
 // alone (the hub's finished push goes by the same, from the snapshot). "Just": within the finished push's delay.

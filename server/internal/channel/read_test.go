@@ -1204,3 +1204,62 @@ func TestRunHistoryTransitionsOnRenumber(t *testing.T) {
 		t.Fatalf("Fold across history rewrite should keep smaller Base and earlier BaseHistory: %+v", later)
 	}
 }
+
+// A message another sender put into the conversation while the run's turn worked (a supervision digest, a message
+// typed in the app) is taken into that turn and carries its own client_msg_id, as every send does. It does not end the
+// run's span: the turn's last words answer the run's message too. Read as a boundary, the run answered with the passing
+// line written before it, and the real answer, here after a context compaction, was never sent (#31323).
+func TestReadTurnKeepsTurnThroughAbsorbedForeignMessage(t *testing.T) {
+	absorbed := func(id string, source *proto.MessageSource) proto.Item {
+		return proto.Item{Role: "user", Kind: proto.KindText, Text: "taken in mid-turn", ClientMsgID: id, Queued: true, Source: source}
+	}
+	compacted := proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.CompactedNotice, Compact: &proto.Compact{Trigger: "auto", PreTokens: 170000}}
+	summary := proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.CompactSummaryNotice}
+	duration := proto.Item{Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{DurationMS: 500}}
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+		want  string
+	}{
+		{"a message from another sender, then a compaction", []proto.Item{
+			userSays("feishu-1", "how is every machine doing?"), agentSays("Checking each machine now."), toolUse, toolResult,
+			absorbed("app-7", nil), toolUse, toolResult, compacted, summary,
+			agentSays("All three machines are healthy; the last deploy finished an hour ago."), duration,
+		}, "All three machines are healthy; the last deploy finished an hour ago."},
+		{"a supervision digest", []proto.Item{
+			userSays("feishu-1", "how is every machine doing?"), agentSays("Checking each machine now."), toolUse, toolResult,
+			absorbed("supervise-3", &proto.MessageSource{Kind: proto.SourceSupervision}),
+			agentSays("All three machines are healthy."), duration,
+		}, "All three machines are healthy."},
+		{"no words before it", []proto.Item{
+			userSays("feishu-1", "how is every machine doing?"), toolUse, toolResult, absorbed("app-7", nil), toolUse, toolResult,
+			agentSays("All three machines are healthy."),
+		}, "All three machines are healthy."},
+		// What already bounded the span still does: the run's turn answered before the other message, which then got
+		// an answer of its own.
+		{"queued after the answer", []proto.Item{
+			userSays("feishu-1", "how is every machine doing?"), toolUse, toolResult, agentSays("All three machines are healthy."),
+			absorbed("app-7", nil), agentSays("That one is for the app."),
+		}, "All three machines are healthy."},
+		{"another request after the turn", []proto.Item{
+			userSays("feishu-1", "how is every machine doing?"), agentSays("Checking each machine now."), toolUse, toolResult,
+			userSays("app-7", "a separate request"), agentSays("That one is for the app."),
+		}, "Checking each machine now."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Run{MsgIDs: []string{"feishu-1"}, Started: t0, Seen: true}
+			rd, err := ReadTurn(context.Background(), &pagedSource{page: 4, items: numbered(tc.items...)}, r)
+			if err != nil || !rd.Found || rd.Answer != tc.want {
+				t.Fatalf("answer = %q, want %q (%+v, %v)", rd.Answer, tc.want, rd, err)
+			}
+		})
+	}
+	// Each message of a folded run keeps the same rule for its own part.
+	folded := numbered(
+		userSays("feishu-1", "first"), agentSays("First answer."), duration,
+		userSays("feishu-2", "second"), agentSays("Looking."), toolUse, toolResult, absorbed("app-7", nil), agentSays("Second answer."),
+	)
+	if got, all := RunAnswer(&Run{MsgIDs: []string{"feishu-1", "feishu-2"}}, folded); !all || texts(got) != "First answer.|Second answer." {
+		t.Fatalf("folded run = %q, all=%v", texts(got), all)
+	}
+}

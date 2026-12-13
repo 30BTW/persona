@@ -1362,6 +1362,22 @@ func (noPlans) FeedConversations(context.Context, []string, []string) (map[strin
 	return map[string][]string{}, nil
 }
 
+// logCounter keeps s's log lines and answers how many contain part.
+func logCounter(s *Service) func(part string) int {
+	var mu sync.Mutex
+	var lines []string
+	s.logf = func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}
+	return func(part string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return !strings.Contains(l, part) }))
+	}
+}
+
 // newTestService is an assistant on f with an in-memory store.
 // testLogf is t.Logf until the test ends, nothing after: the service's goroutines (a run's watcher, a snapshot being
 // published) can still log when the test is over, and t.Logf then panics and fails the whole package.

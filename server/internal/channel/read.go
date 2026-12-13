@@ -290,13 +290,18 @@ func isCIWakeID(id string) bool {
 // untagged user input unless the run is following continuation turns. Explicit manager continuations and wakes
 // remain within the current span, while supervision turns and separate requests bound it. Folded parts retain the
 // legacy handling of untagged inputs within a known part.
+//
+// A message the agent took into the turn while it worked (Queued: another sender's, a supervision digest) is no next
+// request: the turn goes on and its last words answer the run's message too, so the span runs through it. Bounding
+// there sent the passing line written before it as the answer and never the real one (#31323). Only a span that
+// already ended in the assistant's words stops at it: that turn answered, and what follows answers the other message.
 func trimRunPart(items []proto.Item, standalone bool) []proto.Item {
 	for i := 1; i < len(items); i++ {
 		it := items[i]
 		if isSupervisionTurnStart(it) {
 			return items[:i]
 		}
-		if isContinuationTurnStart(it) {
+		if isContinuationTurnStart(it) || takenMidTurn(items[:i], it) {
 			continue
 		}
 		if it.ClientMsgID != "" {
@@ -310,6 +315,12 @@ func trimRunPart(items []proto.Item, standalone bool) []proto.Item {
 		}
 	}
 	return items
+}
+
+// takenMidTurn: it is another message's text or picture that went into the turn before still at work (it had not
+// answered yet), not the start of a turn of its own.
+func takenMidTurn(before []proto.Item, it proto.Item) bool {
+	return it.Queued && it.Role == "user" && it.ClientMsgID != "" && it.ClientMsgID != before[0].ClientMsgID && !endsInWords(before)
 }
 
 // RunAnswer is the answer to r's messages and whether they are in the transcript. A folded run takes each of its

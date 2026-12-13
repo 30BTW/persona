@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // A turn reported over before its last words are in the transcript waits for them (the owner's 20:52 turn: tool
@@ -97,5 +98,21 @@ func TestSettleWaitStartsAgainAfterWorking(t *testing.T) {
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 0 || r.Asked() {
 		t.Fatalf("the old wait counted: sent %v, asked %v", *sent, r.Asked())
+	}
+}
+
+// A message another sender put in mid-turn (it carries its own client_msg_id) and a context compaction after it do not end
+// the run's turn: the answer is the words after them, not the passing line before, sent in its place before (#31323).
+func TestChannelRunAnswersAfterAnAbsorbedMessageAndCompaction(t *testing.T) {
+	s, h, sent, r, _ := endedRunHub(t)
+	h.items = append(h.items[:1],
+		proto.Item{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Checking each machine now."},
+		proto.Item{ID: "t3", Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu1", ToolName: "Bash"}, proto.Item{ID: "r4", Seq: 4, Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu1"},
+		proto.Item{ID: "q5", Seq: 5, Role: "user", Kind: proto.KindText, Text: "from the app, mid-turn", ClientMsgID: "app-7", Queued: true},
+		proto.Item{ID: "n6", Seq: 6, Role: "system", Kind: proto.KindNotice, Text: transcript.CompactedNotice, Compact: &proto.Compact{Trigger: "auto"}}, proto.Item{ID: "n7", Seq: 7, Role: "system", Kind: proto.KindNotice, Text: transcript.CompactSummaryNotice},
+		proto.Item{ID: "a8", Seq: 8, Role: "assistant", Kind: proto.KindText, Text: "All three machines are healthy."})
+	s.checkChannelRun(r.ID)
+	if got := sentText(*sent); got != "All three machines are healthy." || len(s.channelRuns("examplechat")) != 0 {
+		t.Fatalf("sent %q, runs %+v", got, s.channelRuns("examplechat"))
 	}
 }

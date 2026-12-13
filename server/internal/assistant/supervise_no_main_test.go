@@ -6,36 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// noMainLog keeps s's log lines and answers how many contain part.
-func noMainLog(s *Service) func(part string) int {
-	var mu sync.Mutex
-	var lines []string
-	s.logf = func(format string, args ...any) {
-		mu.Lock()
-		defer mu.Unlock()
-		lines = append(lines, fmt.Sprintf(format, args...))
-	}
-	return func(part string) int {
-		mu.Lock()
-		defer mu.Unlock()
-		n := 0
-		for _, l := range lines {
-			if strings.Contains(l, part) {
-				n++
-			}
-		}
-		return n
-	}
-}
 
 // With no main conversation set, a task a side conversation dispatched with task_plan whose start fails (here at its
 // workspace) is told to that conversation within the normal digest delay, instead of waiting for a main conversation
@@ -87,7 +63,7 @@ func TestFailedStartWithoutAMainConversationGoesToTheDispatchingConversation(t *
 // conversation is back, what waited goes to it; the log says once that signals wait, and nothing says it still waits.
 func TestWithoutAMainConversationOnlyWhatNobodyCanBeToldWaits(t *testing.T) {
 	s, f := newQuietService(t)
-	logged := noMainLog(s)
+	logged := logCounter(s)
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.Main = "" })
 	f.known["side1"] = true

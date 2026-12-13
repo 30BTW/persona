@@ -100,12 +100,7 @@ func heldRunHub(t *testing.T, continuation []proto.Item, background int, pageSiz
 	f.setSessions("server", sess)
 	r := &channel.Run{ID: "examplechat_m9", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m9",
 		Base: 2, Started: now.Add(-time.Minute), Held: true}
-	prog := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	s.chans.st.Runs = append(s.chans.st.Runs, r)
-	s.chans.live = map[string]*chanLive{r.ID: prog}
-	s.chans.mu.Unlock()
+	liveRun(s, r, &chanLive{})
 	return s, sent, r
 }
 
@@ -164,8 +159,12 @@ func TestCheckChannelRunRestoredHeldIgnoresUnrelatedUserTurn(t *testing.T) {
 		}
 	}
 	s.chans.mu.Unlock()
+	logged := logCounter(s)
 	s.checkChannelRun(restored.ID)
 	assertHeldRunFinishedQuietly(t, s, sent)
+	if logged("an ordinary user turn took over the conversation it waited on: ended with nothing more sent") != 1 {
+		t.Error("the end that sends nothing left no log line (#31323)")
+	}
 }
 
 // A real task notification is a wake notice, not user text. Its continuation is still read and answered: final when
