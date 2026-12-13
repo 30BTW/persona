@@ -368,25 +368,27 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
     val hostAbilities: StateFlow<HostAbilitiesSnapshot> = _hostAbilities.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val panes: TerminalPanes = object : TerminalPanes {
-        override val available: Flow<Boolean> = stacks.stacks.flatMapLatest { list ->
+    val panes: TerminalPanes = routedTerminalPanes(
+        available = stacks.stacks.flatMapLatest { list ->
             if (list.isEmpty()) flowOf(false)
             else combine(list.map { it.connection.serverFeatures }) { features -> features.any { HttpTerminalPanes.TERMINAL_PANES in it } }
-        }.distinctUntilChanged()
-        override fun lists(machineId: String) =
+        }.distinctUntilChanged(),
+        lists = { machineId ->
             stacks.of(machineId)?.connection?.serverFeatures?.value?.contains(HttpTerminalPanes.TERMINAL_PANES) == true
-        override fun opensNewSpaces(machineId: String) =
+        },
+        opensNewSpaces = { machineId ->
             HttpTerminalPanes.offersNewSpace(stacks.of(machineId)?.connection?.serverFeatures?.value.orEmpty())
-        override suspend fun panes(machineId: String) =
-            stacks.use(GroupKeys.namespaceOf(machineId)) { HttpTerminalPanes(it.connection).panes(GroupKeys.raw(machineId)) }
-                .also { response -> _hostAbilities.update { it.remember(machineId, response) } }
-        override suspend fun newTab(machineId: String, workspaceId: String, kind: String?, cwd: String?) =
-            stacks.use(GroupKeys.namespaceOf(machineId)) { HttpTerminalPanes(it.connection).newTab(GroupKeys.raw(machineId), workspaceId, kind, cwd) }
-        override suspend fun close(machineId: String, pane: String) =
-            stacks.use(GroupKeys.namespaceOf(machineId)) { HttpTerminalPanes(it.connection).close(GroupKeys.raw(machineId), pane) }
-        override suspend fun closeFinished(machineId: String, preview: Boolean, panes: List<String>) =
-            stacks.use(GroupKeys.namespaceOf(machineId)) { HttpTerminalPanes(it.connection).closeFinished(GroupKeys.raw(machineId), preview, panes) }
-    }
+        },
+        canWrite = { machineId ->
+            stacks.of(machineId)?.connection?.currentHello?.value?.hello?.readOnly != true
+        },
+        onPanesRead = { machineId, response ->
+            _hostAbilities.update { it.remember(machineId, response) }
+        },
+        use = { namespace, block ->
+            stacks.use(namespace) { block(HttpTerminalPanes(it.connection)) }
+        },
+    )
 
     val files: SessionFiles = routedFiles { stacks.of(it)?.files }
 
@@ -433,6 +435,65 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
             val history = of(stack).history(GroupKeys.raw(machineId), range)
             return history.copy(metrics = stack.names.metrics(history.metrics))
         }
+    }
+}
+
+/**
+ * [MergedShellServices.panes]: routes every [TerminalPanes] call to the hub group owning [machineId] with its
+ * un-namespaced machine id (`GroupKeys.raw`). Every method is forwarded, including default-implemented node actions,
+ * so multi-hub calls never fall back to the interface defaults.
+ */
+internal fun routedTerminalPanes(
+    available: Flow<Boolean>,
+    lists: (String) -> Boolean = { true },
+    opensNewSpaces: (String) -> Boolean = { true },
+    canWrite: (String) -> Boolean = { true },
+    onPanesRead: (machineId: String, PanesResponse) -> Unit = { _, _ -> },
+    use: suspend (namespace: String?, block: suspend (TerminalPanes) -> Any?) -> Any?,
+): TerminalPanes = object : TerminalPanes {
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> call(machineId: String, block: suspend (TerminalPanes, String) -> T): T =
+        use(GroupKeys.namespaceOf(machineId)) { target -> block(target, GroupKeys.raw(machineId)) } as T
+
+    override val available: Flow<Boolean> = available
+    override fun lists(machineId: String): Boolean = lists(machineId)
+    override fun opensNewSpaces(machineId: String): Boolean = opensNewSpaces(machineId)
+    override fun canWrite(machineId: String): Boolean = canWrite(machineId)
+
+    override suspend fun panes(machineId: String): PanesResponse =
+        call(machineId) { target, raw -> target.panes(raw) }
+            .also { response -> onPanesRead(machineId, response) }
+
+    override suspend fun newTab(machineId: String, workspaceId: String, kind: String?, cwd: String?): NewPaneTab =
+        call(machineId) { target, raw -> target.newTab(raw, workspaceId, kind, cwd) }
+
+    override suspend fun close(machineId: String, pane: String) {
+        call(machineId) { target, raw -> target.close(raw, pane) }
+    }
+
+    override suspend fun closeFinished(machineId: String, preview: Boolean, panes: List<String>): FinishedPanes =
+        call(machineId) { target, raw -> target.closeFinished(raw, preview, panes) }
+
+    override suspend fun splitPane(machineId: String, pane: String, direction: PaneSplitDirection): PaneSplitResult =
+        call(machineId) { target, raw -> target.splitPane(raw, pane, direction) }
+
+    override suspend fun runAgentInPane(machineId: String, pane: String, launcher: String): PaneAgentResult =
+        call(machineId) { target, raw -> target.runAgentInPane(raw, pane, launcher) }
+
+    override suspend fun gitPaneAction(
+        machineId: String,
+        op: PaneGitOp,
+        pane: String?,
+        workspaceId: String?,
+        kind: String?,
+    ): PaneGitResult = call(machineId) { target, raw -> target.gitPaneAction(raw, op, pane, workspaceId, kind) }
+
+    override suspend fun closeTab(machineId: String, tabId: String, kind: String?) {
+        call(machineId) { target, raw -> target.closeTab(raw, tabId, kind) }
+    }
+
+    override suspend fun renameTab(machineId: String, tabId: String, label: String, kind: String?) {
+        call(machineId) { target, raw -> target.renameTab(raw, tabId, label, kind) }
     }
 }
 

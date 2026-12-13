@@ -12,10 +12,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HttpTerminalPanesTest {
-    private fun <T> withHub(timeouts: MutableList<Long?> = mutableListOf(), block: suspend (MockWebServer, HttpTerminalPanes) -> T): T = runBlocking {
+    private fun <T> withHub(
+        timeouts: MutableList<Long?> = mutableListOf(),
+        writable: Boolean = true,
+        block: suspend (MockWebServer, HttpTerminalPanes) -> T,
+    ): T = runBlocking {
         MockWebServer().use { server ->
             val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
-            block(server, HttpTerminalPanes(flowOf(true)) { path, method, body, timeout ->
+            block(server, HttpTerminalPanes(flowOf(true), writable = { writable }) { path, method, body, timeout ->
                 timeouts += timeout
                 http.newCall(Request.Builder().url(server.url(path)).method(method, body).build()).execute()
             })
@@ -104,5 +108,102 @@ class HttpTerminalPanesTest {
             panes.close("desk", "w1:p2")
         }
         assertEquals(listOf(70L, 70L, 35L), timeouts)
+    }
+
+    @Test fun splitAgentGitAndTabActionsMatchServerRoutesTimeoutsAndNormalizeMachineIds() {
+        val timeouts = mutableListOf<Long?>()
+        withHub(timeouts) { server, panes ->
+            // 1. panes/split (right + down, secondary hub suffix stripped, path segment encoded)
+            server.enqueue(MockResponse().setBody("""{"pane":"w1:p5","terminal":"pane:w1:p5"}"""))
+            val split = panes.splitPane("desk/a~g01234567", "w1:p2", PaneSplitDirection.Right)
+            assertEquals(PaneSplitResult("w1:p5", "pane:w1:p5"), split)
+            server.takeRequest().let {
+                assertEquals("POST", it.method)
+                assertEquals("/api/v1/machines/desk%2Fa/panes/split", it.path)
+                assertEquals(Json.parseToJsonElement("""{"pane":"w1:p2","direction":"right"}"""), Json.parseToJsonElement(it.body.readUtf8()))
+            }
+
+            server.enqueue(MockResponse().setBody("""{"pane":"w1:p6","terminal":"pane:w1:p6"}"""))
+            assertEquals("w1:p6", panes.splitPane("desk", "w1:p2", PaneSplitDirection.Down).pane)
+            assertEquals(Json.parseToJsonElement("""{"pane":"w1:p2","direction":"down"}"""), Json.parseToJsonElement(server.takeRequest().body.readUtf8()))
+
+            // 2. panes/agent (120s hub timeout -> 130s client timeout)
+            server.enqueue(MockResponse().setBody("""{"session_id":"sess-9"}"""))
+            assertEquals(PaneAgentResult("sess-9"), panes.runAgentInPane("desk~gdeadbeef", "w1:p2", "claude"))
+            server.takeRequest().let {
+                assertEquals("POST", it.method)
+                assertEquals("/api/v1/machines/desk/panes/agent", it.path)
+                assertEquals(Json.parseToJsonElement("""{"pane":"w1:p2","launcher":"claude"}"""), Json.parseToJsonElement(it.body.readUtf8()))
+            }
+
+            // 3. panes/git (90s hub timeout -> 100s client timeout; pane target and workspace+kind target)
+            server.enqueue(MockResponse().setBody("""{"op":"pull","outcome":"pulled","message":"Pulled","output":"Fast-forward"}"""))
+            val pullRes = panes.gitPaneAction("desk~g01234567", PaneGitOp.Pull, pane = "w1:p2")
+            assertEquals(PaneGitResult("pull", "pulled", "Pulled", "Fast-forward"), pullRes)
+            server.takeRequest().let {
+                assertEquals("POST", it.method)
+                assertEquals("/api/v1/machines/desk/panes/git", it.path)
+                assertEquals(Json.parseToJsonElement("""{"op":"pull","pane":"w1:p2"}"""), Json.parseToJsonElement(it.body.readUtf8()))
+            }
+
+            server.enqueue(MockResponse().setBody("""{"op":"push","outcome":"pushed","message":"Pushed"}"""))
+            val pushRes = panes.gitPaneAction("desk", PaneGitOp.Push, workspaceId = "w1", kind = "orca")
+            assertEquals("pushed", pushRes.outcome)
+            server.takeRequest().let {
+                assertEquals("/api/v1/machines/desk/panes/git", it.path)
+                assertEquals(Json.parseToJsonElement("""{"op":"push","workspace_id":"w1","kind":"orca"}"""), Json.parseToJsonElement(it.body.readUtf8()))
+            }
+
+            server.enqueue(MockResponse().setBody("""{"op":"fetch","outcome":"fetched","message":"Fetched"}"""))
+            assertEquals("fetched", panes.gitPaneAction("desk", PaneGitOp.Fetch, pane = "w1:p2").outcome)
+            server.takeRequest()
+
+            // 4. tabs/close
+            server.enqueue(MockResponse().setBody("{}"))
+            panes.closeTab("desk/b~gabcdef01", "w1:t2", kind = "herdr")
+            server.takeRequest().let {
+                assertEquals("POST", it.method)
+                assertEquals("/api/v1/machines/desk%2Fb/tabs/close", it.path)
+                assertEquals(Json.parseToJsonElement("""{"tab_id":"w1:t2","kind":"herdr"}"""), Json.parseToJsonElement(it.body.readUtf8()))
+            }
+
+            // 5. tabs/rename (collapses whitespace; omits kind when null)
+            server.enqueue(MockResponse().setBody("{}"))
+            panes.renameTab("desk~gabcdef01", "w1:t2", "  build \n logs  ")
+            server.takeRequest().let {
+                assertEquals("POST", it.method)
+                assertEquals("/api/v1/machines/desk/tabs/rename", it.path)
+                assertEquals(Json.parseToJsonElement("""{"tab_id":"w1:t2","label":"build logs"}"""), Json.parseToJsonElement(it.body.readUtf8()))
+            }
+        }
+        assertEquals(listOf(35L, 35L, 130L, 100L, 100L, 100L, 35L, 35L), timeouts)
+    }
+
+    @Test fun nodeActionsPropagateHubErrorsAndValidateInputs() = withHub(writable = false) { server, panes ->
+        assertFalse(panes.canWrite("desk"))
+
+        // Validation guards never hit the network
+        assertTrue(runCatching { panes.renameTab("desk", "w1:t1", "   \n ") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { panes.renameTab("desk", "w1:t1", "a".repeat(81)) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { panes.gitPaneAction("desk", PaneGitOp.Fetch) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { panes.splitPane("desk", " ", PaneSplitDirection.Right) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { panes.runAgentInPane("desk", "w1:p1", " ") }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { panes.closeTab("desk", " ") }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+
+        // Error responses become HubFailure with status and message
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"pane is not at a shell prompt","code":"pane_not_at_prompt"}"""))
+        val agentErr = runCatching { panes.runAgentInPane("desk", "w1:p2", "claude") }.exceptionOrNull() as HubFailure
+        assertEquals(409, agentErr.status)
+        assertEquals("pane_not_at_prompt", agentErr.code)
+
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"changing a computer's terminals needs a full device"}"""))
+        val forbidden = runCatching { panes.splitPane("desk", "w1:p2", PaneSplitDirection.Right) }.exceptionOrNull() as HubFailure
+        assertEquals(403, forbidden.status)
+
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"HEAD is detached","code":"detached_head"}"""))
+        val gitErr = runCatching { panes.gitPaneAction("desk", PaneGitOp.Push, pane = "w1:p2") }.exceptionOrNull() as HubFailure
+        assertEquals(409, gitErr.status)
+        assertEquals("detached_head", gitErr.code)
     }
 }

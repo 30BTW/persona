@@ -52,6 +52,8 @@ import persona.core.moduleapi.SecondaryAction.TerminalWrap
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.contracts.SessionKey
+import persona.core.contracts.api.PaneGitOp
+import persona.core.contracts.api.PaneSplitDirection
 import persona.core.contracts.api.TerminalTransport
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
@@ -60,9 +62,30 @@ import kotlin.math.roundToInt
 import persona.core.terminal.ModifierState
 import persona.core.terminal.TerminalModifiers
 
+/**
+ * Node quick actions exposed in a standalone terminal's top-bar overflow menu (`web/src/views/session/terminal/PaneActions.tsx`),
+ * gated by [persona.core.domain.engines.HostAbilities] and full-device write access.
+ */
+class TerminalPaneQuickActions(
+    val canSplit: Boolean = false,
+    val canGit: Boolean = false,
+    val canClose: Boolean = false,
+    val branch: String = "",
+    val busy: Boolean = false,
+    val onSplit: (PaneSplitDirection) -> Unit = {},
+    val onGit: (PaneGitOp) -> Unit = {},
+    val onClosePane: () -> Unit = {},
+) {
+    val hasAny: Boolean get() = canSplit || canGit || canClose
+}
+
 @Composable
-fun TerminalScreen(model: TerminalViewModel, onBack: () -> Unit, sessionTitle: String = model.key.sessionId) =
-    TerminalPage(model, onBack, sessionTitle, grab = null)
+fun TerminalScreen(
+    model: TerminalViewModel,
+    onBack: () -> Unit,
+    sessionTitle: String = model.key.sessionId,
+    paneActions: TerminalPaneQuickActions? = null,
+) = TerminalPage(model, onBack, sessionTitle, grab = null, paneActions = paneActions)
 
 /**
  * The terminal, as a page of its own ([grab] null: the title, what it shows and the controls in the page's bar) or over
@@ -76,6 +99,7 @@ internal fun TerminalPage(
     grab: TerminalGrab?,
     /** Resume in Terminal (#5565): resume once when the not-running state offers it. */
     resumeOnOpen: Boolean = false,
+    paneActions: TerminalPaneQuickActions? = null,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -86,6 +110,9 @@ internal fun TerminalPage(
     var paste by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf<String?>(null) }
     var display by remember { mutableStateOf(false) }
+    var showGitSheet by remember { mutableStateOf(false) }
+    var confirmGitPush by remember { mutableStateOf(false) }
+    var confirmClosePane by remember { mutableStateOf(false) }
     // Keyed by the session and whether this open asked to resume: a rotation after a failed resume keeps the flag and
     // does not fire again; closing (resumeOnOpen false) or a later Resume in Terminal starts a fresh attempt.
     var resumedOnOpen by rememberSaveable(model.key.machineId, model.key.sessionId, resumeOnOpen) { mutableStateOf(false) }
@@ -132,6 +159,11 @@ internal fun TerminalPage(
     }
     val displayLabel = stringResource(R.string.terminal_display_settings)
     val wrapLabel = stringResource(R.string.terminal_wrap)
+    val paneActionsLabel = stringResource(R.string.terminal_panes_pane_actions)
+    val splitRightLabel = stringResource(R.string.terminal_panes_split_right)
+    val splitDownLabel = stringResource(R.string.terminal_panes_split_down)
+    val gitLabel = stringResource(R.string.terminal_git_section)
+    val closeThisPaneLabel = stringResource(R.string.terminal_close_this_pane)
     val tools: @Composable () -> Unit = {
         JIconButton(PhIcons.Copy, stringResource(R.string.terminal_select_text), { selecting = model.screenText() }, enabled = state.loaded)
         for (action in placement.order(listOf(TerminalSettings, TerminalWrap)).filter(placement::pinned)) {
@@ -142,16 +174,41 @@ internal fun TerminalPage(
                 else -> Unit
             }
         }
+        val activePaneActions = paneActions?.takeIf { it.hasAny && state.online }
         val actions = buildList {
             if (placement.more(TerminalSettings)) add(JAction(displayLabel, PersonaIcons.options) { display = true })
             if (!placement.shown(TerminalSettings) && placement.more(TerminalWrap)) {
                 add(JAction(wrapLabel, PersonaIcons.fixedOrder, enabled = !active, checked = wrap) { wrap = !wrap })
             }
+            if (activePaneActions != null) {
+                val hadDisplayActions = isNotEmpty()
+                if (activePaneActions.canSplit) {
+                    add(JAction(splitRightLabel, PersonaIcons.sidebar, enabled = !activePaneActions.busy, separatorBefore = hadDisplayActions) {
+                        activePaneActions.onSplit(PaneSplitDirection.Right)
+                    })
+                    add(JAction(splitDownLabel, PersonaIcons.space, enabled = !activePaneActions.busy) {
+                        activePaneActions.onSplit(PaneSplitDirection.Down)
+                    })
+                }
+                if (activePaneActions.canGit) {
+                    add(JAction(gitLabel, PersonaIcons.gitBranch, enabled = !activePaneActions.busy,
+                        separatorBefore = !activePaneActions.canSplit && hadDisplayActions) {
+                        showGitSheet = true
+                    })
+                }
+                if (activePaneActions.canClose) {
+                    add(JAction(closeThisPaneLabel, PersonaIcons.close, destructive = true,
+                        enabled = !activePaneActions.busy, separatorBefore = isNotEmpty()) {
+                        confirmClosePane = true
+                    })
+                }
+            }
         }
         if (actions.isNotEmpty()) {
             var open by remember { mutableStateOf(false) }
             Box {
-                JIconButton(PersonaIcons.moreMenu, displayLabel, { open = true })
+                JIconButton(PersonaIcons.moreMenu, if (activePaneActions != null) paneActionsLabel else displayLabel,
+                    { open = true }, enabled = activePaneActions?.busy != true)
                 JMenu(open, { open = false }, actions)
             }
         }
@@ -200,6 +257,53 @@ internal fun TerminalPage(
         confirm = stringResource(R.string.terminal_paste) to { model.type(text); paste = null }) }
     selecting?.let { text -> TerminalSelectText(text) { selecting = null } }
     if (display) TerminalDisplaySheet(state.fontSize, model::font, wrap, { wrap = it }, showWrap = placement.more(TerminalWrap), wrapEnabled = !active, onDismiss = { display = false })
+    if (showGitSheet && paneActions != null && paneActions.canGit) {
+        val gitTitle = if (paneActions.branch.isNotBlank()) {
+            stringResource(R.string.terminal_git_section_branch, paneActions.branch)
+        } else {
+            stringResource(R.string.terminal_git_section)
+        }
+        JActionSheet(
+            actions = listOf(
+                JAction(stringResource(R.string.terminal_git_fetch), PersonaIcons.retry, enabled = !paneActions.busy) {
+                    paneActions.onGit(PaneGitOp.Fetch)
+                },
+                JAction(stringResource(R.string.terminal_git_pull), PersonaIcons.down, enabled = !paneActions.busy) {
+                    paneActions.onGit(PaneGitOp.Pull)
+                },
+                JAction(stringResource(R.string.terminal_git_push), PersonaIcons.send, enabled = !paneActions.busy) {
+                    confirmGitPush = true
+                },
+            ),
+            onDismiss = { showGitSheet = false },
+            title = gitTitle,
+        )
+    }
+    if (confirmGitPush && paneActions != null && paneActions.canGit) {
+        GitPushConfirmDialog(
+            branch = paneActions.branch,
+            busy = paneActions.busy,
+            onDismiss = { confirmGitPush = false },
+            onConfirm = {
+                confirmGitPush = false
+                paneActions.onGit(PaneGitOp.Push)
+            },
+        )
+    }
+    if (confirmClosePane && paneActions != null && paneActions.canClose) {
+        JDialog(
+            onDismiss = { confirmClosePane = false },
+            title = stringResource(R.string.terminal_panes_close_title, sessionTitle),
+            text = stringResource(R.string.terminal_panes_close_detail),
+            destructive = true,
+            confirmEnabled = !paneActions.busy,
+            confirmLoading = paneActions.busy,
+            confirm = stringResource(R.string.terminal_close) to {
+                confirmClosePane = false
+                paneActions.onClosePane()
+            },
+        )
+    }
 }
 
 /**

@@ -1270,7 +1270,9 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                 panes = shell.terminalPanes.takeIf { session.demo == null }, sessions = session.sessions,
                 routed = shell::groupTerminal,
                 resumer = SessionTerminalResumer({ session.sessions.sessions.value }, { session.agentsWiring.state.value.creation },
-                    { session.sessions.machines.value })) }
+                    { session.sessions.machines.value }),
+                machines = session.machines.takeIf { session.demo == null },
+                hostAbilities = session.hostAbilities) }
                 ?: run {
                     entry<TerminalRoute> { UnavailablePage(stringResource(R.string.app_demo_no_terminal), navigator) }
                     entry<persona.core.navigation.TerminalPanesRoute> { UnavailablePage(stringResource(R.string.app_demo_no_terminal), navigator) }

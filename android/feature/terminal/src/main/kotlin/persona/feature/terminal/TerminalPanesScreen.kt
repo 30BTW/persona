@@ -19,12 +19,20 @@ import persona.core.moduleapi.SecondaryAction
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.contracts.AgentState
+import persona.core.contracts.api.PaneGitOp
+import persona.core.contracts.api.PaneSplitDirection
 import persona.core.contracts.api.isPaneAddress
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcons
 import persona.core.designsystem.icons.PersonaIcons
+import persona.core.navigation.ChatRoute
 import persona.core.navigation.Navigator
 import persona.core.navigation.TerminalRoute
+
+private data class TabTarget(val machineId: String, val space: TermSpace, val tab: TermTab)
+private data class PaneTarget(val machineId: String, val space: TermSpace, val tab: TermTab, val pane: TermPane)
+private data class SpaceTarget(val machineId: String, val space: TermSpace)
+private data class GitPushTarget(val machineId: String, val pane: String?, val workspaceId: String?, val kind: String?, val branch: String)
 
 /**
  * "Terminal" (docs/integrations/terminal.md "Standalone terminal"): machine -> workspace -> tab -> pane, agents and plain shells, each opened in the
@@ -37,7 +45,17 @@ fun TerminalPanesScreen(model: TerminalPanesViewModel, navigator: Navigator) {
     val confirmation by model.confirmation.collectAsStateWithLifecycle()
     val closing by model.closing.collectAsStateWithLifecycle()
     val closingMachine by model.closingMachine.collectAsStateWithLifecycle()
+    val acting by model.acting.collectAsStateWithLifecycle()
+    val runHereLaunchers by model.runHereLaunchers.collectAsStateWithLifecycle()
+    val actionBusy = closing || acting
     var closePane by remember { mutableStateOf<TermPane?>(null) }
+    var spaceMenuTarget by remember { mutableStateOf<SpaceTarget?>(null) }
+    var tabMenuTarget by remember { mutableStateOf<TabTarget?>(null) }
+    var paneMenuTarget by remember { mutableStateOf<PaneTarget?>(null) }
+    var renameTabTarget by remember { mutableStateOf<TabTarget?>(null) }
+    var closeTabTarget by remember { mutableStateOf<TabTarget?>(null) }
+    var runAgentTarget by remember { mutableStateOf<PaneTarget?>(null) }
+    var gitPushTarget by remember { mutableStateOf<GitPushTarget?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.poll() } }
     val feedback = LocalAppFeedback.current
@@ -47,11 +65,43 @@ fun TerminalPanesScreen(model: TerminalPanesViewModel, navigator: Navigator) {
             when (event) {
                 is TerminalPanesEvent.Open -> navigator.navigate(TerminalRoute(event.machineId, event.terminal,
                     event.title.ifEmpty { resources.getString(R.string.terminal_panes_untitled) }))
-                is TerminalPanesEvent.NewTabFailed -> feedback?.notice(resources.getString(R.string.terminal_panes_new_tab_failed, event.error))
-                is TerminalPanesEvent.CloseFailed -> feedback?.notice(resources.getString(R.string.terminal_panes_close_failed, event.error))
+                is TerminalPanesEvent.NewTabFailed -> feedback?.notice(resources.getString(R.string.terminal_panes_new_tab_failed, event.error), FeedbackStyle.Error)
+                is TerminalPanesEvent.CloseFailed -> feedback?.notice(resources.getString(R.string.terminal_panes_close_failed, event.error), FeedbackStyle.Error)
                 is TerminalPanesEvent.Closed -> feedback?.notice(resources.getQuantityString(R.plurals.terminal_panes_closed, event.count, event.count) +
-                    if (event.kept == 0) "" else " " + resources.getQuantityString(R.plurals.terminal_panes_kept, event.kept, event.kept))
+                    if (event.kept == 0) "" else " " + resources.getQuantityString(R.plurals.terminal_panes_kept, event.kept, event.kept), FeedbackStyle.Success)
                 TerminalPanesEvent.NoFinished -> feedback?.notice(resources.getString(R.string.terminal_panes_no_finished))
+                is TerminalPanesEvent.SplitCreated -> {
+                    val message = resources.getString(R.string.terminal_panes_split_created)
+                    val openAction = FeedbackAction(resources.getString(R.string.terminal_panes_open_split)) {
+                        navigator.navigate(TerminalRoute(event.machineId, event.terminal,
+                            event.title.ifEmpty { resources.getString(R.string.terminal_panes_untitled) }))
+                    }
+                    if (feedback?.notice(message, openAction, FeedbackStyle.Success) != true) {
+                        feedback?.notice(message, FeedbackStyle.Success)
+                    }
+                }
+                is TerminalPanesEvent.SplitFailed -> feedback?.notice(resources.getString(R.string.terminal_panes_split_failed, event.error), FeedbackStyle.Error)
+                is TerminalPanesEvent.AgentStarted -> {
+                    runAgentTarget = null
+                    feedback?.notice(resources.getString(R.string.terminal_panes_started_in_pane, event.displayName), FeedbackStyle.Success)
+                    if (event.sessionId.isNotEmpty()) navigator.navigate(ChatRoute(event.machineId, event.sessionId))
+                }
+                is TerminalPanesEvent.AgentStartFailed -> feedback?.notice(resources.getString(R.string.terminal_panes_start_failed, event.error), FeedbackStyle.Error)
+                is TerminalPanesEvent.GitFinished -> feedback?.notice(formatGitOutcome(resources, event.op, event.result), FeedbackStyle.Success)
+                is TerminalPanesEvent.GitFailed -> feedback?.notice(formatGitFailure(resources, event.op, event.error), FeedbackStyle.Error)
+                TerminalPanesEvent.TabClosed -> {
+                    closeTabTarget = null
+                    feedback?.notice(resources.getString(R.string.terminal_panes_tab_closed), FeedbackStyle.Success)
+                }
+                is TerminalPanesEvent.CloseTabFailed -> {
+                    closeTabTarget = null
+                    feedback?.notice(resources.getString(R.string.terminal_panes_close_tab_failed, event.error), FeedbackStyle.Error)
+                }
+                TerminalPanesEvent.TabRenamed -> {
+                    renameTabTarget = null
+                    feedback?.notice(resources.getString(R.string.terminal_panes_tab_renamed), FeedbackStyle.Success)
+                }
+                is TerminalPanesEvent.RenameTabFailed -> feedback?.notice(resources.getString(R.string.terminal_panes_rename_failed, event.error), FeedbackStyle.Error)
             }
         }
     }
@@ -68,12 +118,13 @@ fun TerminalPanesScreen(model: TerminalPanesViewModel, navigator: Navigator) {
         }
         for (entry in state.machines) {
             val machine = entry.machine
+            val canWrite = entry.canWrite
             item("machine-${machine.id}", contentType = "machine") {
                 Column {
                     JSectionHeader(machine.displayName, trailing = if (machine.online) null else stringResource(R.string.terminal_panes_offline))
-                    if (machine.online && hasFinished(entry.listing?.response)) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (canWrite && hasFinished(entry.listing?.response)) Row(verticalAlignment = Alignment.CenterVertically) {
                         JTextButton(stringResource(R.string.terminal_panes_close_finished),
-                            { model.previewFinished(machine.id) }, enabled = !closing)
+                            { model.previewFinished(machine.id) }, enabled = !actionBusy)
                         if (closingMachine == machine.id) JSpinner(Modifier.size(Tokens.Space.Standard.l))
                     }
                 }
@@ -86,7 +137,7 @@ fun TerminalPanesScreen(model: TerminalPanesViewModel, navigator: Navigator) {
                     JNotice(listing.error, status = Status.NeedsYou, actionLabel = stringResource(R.string.terminal_retry), onAction = model::refresh)
                 }
                 entry.spaces.isEmpty() -> item("none-${machine.id}", contentType = "note") {
-                    val kind = if (model.opensNewSpaces(machine.id)) homeShellHost(listing.response) else null
+                    val kind = if (canWrite && model.opensNewSpaces(machine.id)) homeShellHost(listing.response) else null
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Note(stringResource(if (kind == null) R.string.terminal_panes_no_panes_agent else R.string.terminal_panes_no_panes),
                             Modifier.weight(1f))
@@ -97,19 +148,40 @@ fun TerminalPanesScreen(model: TerminalPanesViewModel, navigator: Navigator) {
             }
             for (space in entry.spaces) {
                 item(spaceItemKey(machine.id, space), contentType = "space") {
-                    SpaceHeader(space, opening = state.opening != null, thisOne = state.opening == openingKey(machine.id, space), placement = newPlacement) {
-                        model.newTab(machine.id, space)
-                    }
+                    SpaceHeader(
+                        space = space,
+                        canWrite = canWrite,
+                        opening = state.opening != null,
+                        thisOne = state.opening == openingKey(machine.id, space),
+                        actionBusy = actionBusy,
+                        placement = newPlacement,
+                        onNewTab = { model.newTab(machine.id, space) },
+                        onActions = if (canWrite && space.canGit) ({ spaceMenuTarget = SpaceTarget(machine.id, space) }) else null,
+                    )
                 }
                 for (tab in space.tabs) {
-                    // A tab named like its workspace, the only one there, needs no heading of its own.
-                    if (space.tabs.size > 1 || tab.label != space.label) item(tabItemKey(machine.id, space, tab), contentType = "tab") {
-                        Note(stringResource(R.string.terminal_panes_tab, tab.label))
+                    val hasTabActions = canWrite && (tab.canRename || tab.canClose)
+                    // A tab named like its workspace, the only one there, needs no heading unless it offers tab actions.
+                    if (space.tabs.size > 1 || tab.label != space.label || hasTabActions) {
+                        item(tabItemKey(machine.id, space, tab), contentType = "tab") {
+                            TabHeader(
+                                tab = tab,
+                                enabled = !actionBusy,
+                                onActions = if (hasTabActions) ({ tabMenuTarget = TabTarget(machine.id, space, tab) }) else null,
+                            )
+                        }
                     }
                     tab.panes.forEachIndexed { index, pane ->
+                        val hasPaneActions = canWrite && (pane.canSplit || pane.canRunHere || pane.canGit)
                         item(paneItemKey(machine.id, space, pane), contentType = "pane") {
                             JGroupItem(GroupPosition.of(index, tab.panes.size)) {
-                                PaneRow(pane, untitled, enabled = !closing, onClose = if (pane.canClose) ({ closePane = pane }) else null) {
+                                PaneRow(
+                                    pane = pane,
+                                    untitled = untitled,
+                                    enabled = !actionBusy,
+                                    onActions = if (hasPaneActions) ({ paneMenuTarget = PaneTarget(machine.id, space, tab, pane) }) else null,
+                                    onClose = if (canWrite && pane.canClose) ({ closePane = pane }) else null,
+                                ) {
                                     // A session's terminal is titled by the session; a pane by its place.
                                     navigator.navigate(TerminalRoute(pane.key.machineId, pane.key.sessionId,
                                         if (pane.key.isPaneAddress) paneTrail(space, tab, pane, untitled) else ""))
@@ -121,6 +193,116 @@ fun TerminalPanesScreen(model: TerminalPanesViewModel, navigator: Navigator) {
             }
         }
     }
+    spaceMenuTarget?.let { target ->
+        val gitSection = gitSectionLabel(target.space.branch)
+        val actions = listOf(
+            JAction(stringResource(R.string.terminal_git_fetch), PersonaIcons.retry, enabled = !actionBusy, section = gitSection) {
+                model.runGitAction(target.machineId, PaneGitOp.Fetch, workspaceId = target.space.id, kind = target.space.host.ifEmpty { null })
+            },
+            JAction(stringResource(R.string.terminal_git_pull), PersonaIcons.down, enabled = !actionBusy) {
+                model.runGitAction(target.machineId, PaneGitOp.Pull, workspaceId = target.space.id, kind = target.space.host.ifEmpty { null })
+            },
+            JAction(stringResource(R.string.terminal_git_push), PersonaIcons.send, enabled = !actionBusy) {
+                gitPushTarget = GitPushTarget(target.machineId, pane = null, workspaceId = target.space.id,
+                    kind = target.space.host.ifEmpty { null }, branch = target.space.branch)
+            },
+        )
+        JActionSheet(actions = actions, onDismiss = { spaceMenuTarget = null }, title = target.space.label)
+    }
+    tabMenuTarget?.let { target ->
+        val actions = buildList {
+            if (target.tab.canRename) {
+                add(JAction(stringResource(R.string.terminal_panes_rename_tab), PersonaIcons.edit, enabled = !actionBusy) {
+                    renameTabTarget = target
+                })
+            }
+            if (target.tab.canClose) {
+                add(JAction(stringResource(R.string.terminal_panes_close_tab), PersonaIcons.close, destructive = true,
+                    enabled = !actionBusy, separatorBefore = isNotEmpty()) {
+                    closeTabTarget = target
+                })
+            }
+        }
+        if (actions.isNotEmpty()) {
+            JActionSheet(actions = actions, onDismiss = { tabMenuTarget = null }, title = target.tab.label)
+        } else {
+            tabMenuTarget = null
+        }
+    }
+    paneMenuTarget?.let { target ->
+        val pane = target.pane
+        val gitSection = gitSectionLabel(target.space.branch)
+        val actions = buildList {
+            if (pane.canSplit) {
+                add(JAction(stringResource(R.string.terminal_panes_split_right), PersonaIcons.sidebar, enabled = !actionBusy) {
+                    model.splitPane(target.machineId, pane.pane, PaneSplitDirection.Right, target.space.label)
+                })
+                add(JAction(stringResource(R.string.terminal_panes_split_down), PersonaIcons.space, enabled = !actionBusy) {
+                    model.splitPane(target.machineId, pane.pane, PaneSplitDirection.Down, target.space.label)
+                })
+            }
+            if (pane.canRunHere) {
+                add(JAction(stringResource(R.string.terminal_panes_run_agent_here), PersonaIcons.agents, enabled = !actionBusy) {
+                    model.loadLaunchersForRunHere(target.machineId)
+                    runAgentTarget = target
+                })
+            }
+            if (pane.canGit) {
+                add(JAction(stringResource(R.string.terminal_git_fetch), PersonaIcons.retry, enabled = !actionBusy, section = gitSection) {
+                    model.runGitAction(target.machineId, PaneGitOp.Fetch, pane = pane.pane)
+                })
+                add(JAction(stringResource(R.string.terminal_git_pull), PersonaIcons.down, enabled = !actionBusy) {
+                    model.runGitAction(target.machineId, PaneGitOp.Pull, pane = pane.pane)
+                })
+                add(JAction(stringResource(R.string.terminal_git_push), PersonaIcons.send, enabled = !actionBusy) {
+                    gitPushTarget = GitPushTarget(target.machineId, pane = pane.pane, workspaceId = null, kind = null, branch = target.space.branch)
+                })
+            }
+        }
+        if (actions.isNotEmpty()) {
+            JActionSheet(actions = actions, onDismiss = { paneMenuTarget = null }, title = paneLabel(pane, untitled))
+        } else {
+            paneMenuTarget = null
+        }
+    }
+    renameTabTarget?.let { target ->
+        RenameTabSheet(
+            initialLabel = target.tab.label,
+            busy = actionBusy,
+            onDismiss = { if (!actionBusy) renameTabTarget = null },
+            onSave = { newLabel -> model.renameTab(target.machineId, target.tab.id, newLabel, target.space.host.ifEmpty { null }) },
+        )
+    }
+    closeTabTarget?.let { target ->
+        CloseTabDialog(
+            tabLabel = target.tab.label,
+            paneCount = target.tab.panes.size,
+            busy = actionBusy,
+            onDismiss = { if (!actionBusy) closeTabTarget = null },
+            onConfirm = { model.closeTab(target.machineId, target.tab.id, target.space.host.ifEmpty { null }) },
+        )
+    }
+    runAgentTarget?.let { target ->
+        RunAgentHereSheet(
+            state = runHereLaunchers,
+            busy = actionBusy,
+            onDismiss = { if (!actionBusy) runAgentTarget = null },
+            onRun = { launcher, displayName ->
+                model.runAgentInPane(target.machineId, target.pane.pane, launcher, displayName)
+            },
+        )
+    }
+    gitPushTarget?.let { target ->
+        GitPushConfirmDialog(
+            branch = target.branch,
+            busy = actionBusy,
+            onDismiss = { if (!actionBusy) gitPushTarget = null },
+            onConfirm = {
+                gitPushTarget = null
+                model.runGitAction(target.machineId, PaneGitOp.Push, pane = target.pane, workspaceId = target.workspaceId, kind = target.kind)
+            },
+        )
+    }
     closePane?.let { pane ->
         JDialog(onDismiss = { closePane = null }, title = stringResource(R.string.terminal_panes_close_title, paneLabel(pane, untitled)),
             text = stringResource(R.string.terminal_panes_close_detail), destructive = true,
@@ -129,11 +311,16 @@ fun TerminalPanesScreen(model: TerminalPanesViewModel, navigator: Navigator) {
     confirmation?.let { confirmed ->
         JDialog(onDismiss = model::dismissFinished,
             title = pluralStringResource(R.plurals.terminal_panes_finish_title, confirmed.preview.closed.size, confirmed.preview.closed.size), destructive = true,
-            confirmEnabled = !closing,
+            confirmEnabled = !actionBusy,
             confirm = stringResource(R.string.terminal_panes_confirm_close) to model::confirmFinished,
             content = { FinishedPreview(confirmed, untitled) })
     }
 }
+
+@Composable
+private fun gitSectionLabel(branch: String): String =
+    if (branch.isNotBlank()) stringResource(R.string.terminal_git_section_branch, branch)
+    else stringResource(R.string.terminal_git_section)
 
 @Composable
 internal fun FinishedPreview(confirmed: FinishedConfirmation, untitled: String) {
@@ -152,7 +339,16 @@ internal fun FinishedPreview(confirmed: FinishedConfirmation, untitled: String) 
 }
 
 @Composable
-private fun SpaceHeader(space: TermSpace, opening: Boolean, thisOne: Boolean, placement: UIPlacementVisibility, onNewTab: () -> Unit) {
+private fun SpaceHeader(
+    space: TermSpace,
+    canWrite: Boolean,
+    opening: Boolean,
+    thisOne: Boolean,
+    actionBusy: Boolean,
+    placement: UIPlacementVisibility,
+    onNewTab: () -> Unit,
+    onActions: (() -> Unit)?,
+) {
     Row(Modifier.fillMaxWidth().padding(top = Tokens.Space.m, bottom = Tokens.Space.xs, start = Tokens.Space.xs),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -160,7 +356,32 @@ private fun SpaceHeader(space: TermSpace, opening: Boolean, thisOne: Boolean, pl
             if (space.branch.isNotEmpty()) Text(space.branch, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
-        if (space.canOpen) OpenButton(stringResource(R.string.terminal_panes_new_tab), opening, thisOne, placement, onNewTab)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (canWrite && space.canOpen) OpenButton(stringResource(R.string.terminal_panes_new_tab), opening, thisOne, placement, onNewTab)
+            onActions?.let { open ->
+                JIconButton(PersonaIcons.more, stringResource(R.string.terminal_panes_workspace_actions), open, enabled = !actionBusy)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabHeader(tab: TermTab, enabled: Boolean, onActions: (() -> Unit)?) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.terminal_panes_tab, tab.label),
+            modifier = Modifier.weight(1f).padding(vertical = Tokens.Space.s),
+            style = PersonaTheme.type.caption,
+            color = PersonaTheme.palette.ink3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        onActions?.let { open ->
+            JIconButton(PersonaIcons.more, stringResource(R.string.terminal_panes_tab_actions), open, enabled = enabled)
+        }
     }
 }
 
@@ -180,11 +401,30 @@ private fun OpenButton(label: String, opening: Boolean, thisOne: Boolean, placem
 }
 
 @Composable
-private fun PaneRow(pane: TermPane, untitled: String, enabled: Boolean, onClose: (() -> Unit)?, onOpen: () -> Unit) {
+private fun PaneRow(
+    pane: TermPane,
+    untitled: String,
+    enabled: Boolean,
+    onActions: (() -> Unit)?,
+    onClose: (() -> Unit)?,
+    onOpen: () -> Unit,
+) {
     val status = pane.state?.let(::statusOf)
     val subtitle = paneSubtitle(pane)
+    val trailing: (@Composable () -> Unit)? = if (onActions != null || onClose != null) {
+        {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                onActions?.let { open ->
+                    JIconButton(PersonaIcons.more, stringResource(R.string.terminal_panes_pane_actions), open, enabled = enabled)
+                }
+                onClose?.let { close ->
+                    JIconButton(PersonaIcons.close, stringResource(R.string.terminal_close), close, enabled = enabled)
+                }
+            }
+        }
+    } else null
     JRow(paneLabel(pane, untitled), subtitle = subtitle.ifEmpty { null }, onClick = onOpen,
-        trailing = onClose?.let { close -> { JIconButton(PersonaIcons.close, stringResource(R.string.terminal_close), close, enabled = enabled) } },
+        trailing = trailing,
         leading = {
             if (status != null) JStatusDot(status)
             else JIcon(PhIcons.TerminalWindow, null, size = Tokens.Space.l, tint = PersonaTheme.palette.ink2, decorative = true)

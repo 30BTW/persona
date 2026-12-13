@@ -290,9 +290,20 @@ data class AgentLauncher(
     val source: String? = null,
     /** Whether a runtime launcher can receive separate task follow-up supervision instructions. */
     @SerialName("supervision_policy") val supervisionPolicy: Boolean = false,
+    /** Whether the node can start this launcher inside an existing shell pane (`panes.agent`, #5504). */
+    @SerialName("run_here") val runHere: Boolean = false,
 ) {
     /** What people read for it: its display name, else its startup name (the web's `providerTitle`). */
     val title: String get() = launcherTitle(name, agentType, displayName?.trim()?.takeIf(String::isNotEmpty), baseUrl, source)
+
+    /**
+     * Whether this launcher can be started in an existing plain shell pane (`web/src/lib/node-actions.ts`
+     * `launchableHere`): Claude Code launchers and launchers whose node reports `run_here = true`, excluding
+     * desktop-app launchers that never type into a terminal.
+     */
+    val canRunHere: Boolean
+        get() = source != "claude_desktop" && source != "codex_app" &&
+            (runHere || agentType.ifBlank { "claude" } == "claude")
 }
 
 /**

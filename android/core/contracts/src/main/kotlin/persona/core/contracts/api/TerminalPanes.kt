@@ -20,6 +20,9 @@ interface TerminalPanes {
     /** Whether the hub offers `new_space`; an unknown feature list offers it. */
     fun opensNewSpaces(machineId: String): Boolean = true
 
+    /** Whether this device can perform mutating terminal actions on [machineId]'s hub (full device, not read-only). */
+    fun canWrite(machineId: String): Boolean = true
+
     /** `GET /api/v1/machines/{mid}/panes`. */
     suspend fun panes(machineId: String): PanesResponse
 
@@ -35,6 +38,31 @@ interface TerminalPanes {
     /** Full devices only. Preview first, then send only the pane ids that the user confirmed. */
     suspend fun closeFinished(machineId: String, preview: Boolean = false, panes: List<String> = emptyList()): FinishedPanes =
         error("Closing finished terminals is unavailable")
+
+    /** `POST /api/v1/machines/{mid}/panes/split {pane, direction}` splits [pane] side-by-side or stacked. */
+    suspend fun splitPane(machineId: String, pane: String, direction: PaneSplitDirection): PaneSplitResult =
+        error("Splitting panes is unavailable")
+
+    /** `POST /api/v1/machines/{mid}/panes/agent {pane, launcher}` starts an agent in a plain shell [pane]. */
+    suspend fun runAgentInPane(machineId: String, pane: String, launcher: String): PaneAgentResult =
+        error("Running an agent in a pane is unavailable")
+
+    /** `POST /api/v1/machines/{mid}/panes/git {op, pane?, workspace_id?, kind?}` runs fetch, pull, or push. */
+    suspend fun gitPaneAction(
+        machineId: String,
+        op: PaneGitOp,
+        pane: String? = null,
+        workspaceId: String? = null,
+        kind: String? = null,
+    ): PaneGitResult = error("Git actions are unavailable")
+
+    /** `POST /api/v1/machines/{mid}/tabs/close {tab_id, kind?}` closes a whole tab and every pane in it. */
+    suspend fun closeTab(machineId: String, tabId: String, kind: String? = null): Unit =
+        error("Closing tabs is unavailable")
+
+    /** `POST /api/v1/machines/{mid}/tabs/rename {tab_id, label, kind?}` renames a tab (1..80 characters). */
+    suspend fun renameTab(machineId: String, tabId: String, label: String, kind: String? = null): Unit =
+        error("Renaming tabs is unavailable")
 }
 
 /** What `GET /api/v1/machines/{mid}/panes` answers (server proto.PanesResponse); ids are the host's own. */
@@ -146,6 +174,56 @@ data class NewPaneTab(
     val terminal: String,
     @SerialName("tab_id") val tabId: String? = null,
 )
+
+/** Direction for `POST /api/v1/machines/{mid}/panes/split`. */
+enum class PaneSplitDirection(val wire: String) {
+    Right("right"),
+    Down("down"),
+}
+
+/** What `POST …/panes/split` opened (`server/internal/proto/panes.go` `PaneSplitResult`). */
+@Serializable
+data class PaneSplitResult(
+    val pane: String,
+    val terminal: String,
+)
+
+/** What `POST …/panes/agent` started (`server/internal/node/node.go` `panes.agent`). */
+@Serializable
+data class PaneAgentResult(
+    @SerialName("session_id") val sessionId: String = "",
+)
+
+/** Git operation for `POST /api/v1/machines/{mid}/panes/git`. */
+enum class PaneGitOp(val wire: String) {
+    Fetch("fetch"),
+    Pull("pull"),
+    Push("push"),
+}
+
+/** What `POST …/panes/git` did (`server/internal/proto/panes.go` `PaneGitResult`). */
+@Serializable
+data class PaneGitResult(
+    val op: String = "",
+    val outcome: String = "",
+    val message: String = "",
+    val output: String = "",
+) {
+    companion object {
+        const val OUTCOME_FETCHED = "fetched"
+        const val OUTCOME_UP_TO_DATE = "up_to_date"
+        const val OUTCOME_PULLED = "pulled"
+        const val OUTCOME_NOTHING_TO_PUSH = "nothing_to_push"
+        const val OUTCOME_PUSHED = "pushed"
+    }
+}
+
+/** Maximum Unicode code-point length of a tab label (`server/internal/node/panes_actions.go` `maxLabel`). */
+const val MAX_TAB_LABEL_LENGTH = 80
+
+/** Collapses whitespace runs to single spaces and trims ends, matching `node.renameTab`. */
+fun normalizeTabLabel(label: String): String =
+    label.trim().replace(Regex("\\s+"), " ")
 
 /**
  * A terminal opened by pane instead of by session (docs/protocol/protocol.md "Terminal stream"): a pane with no agent has no session id,
