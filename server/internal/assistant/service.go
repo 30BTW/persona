@@ -597,12 +597,11 @@ type Service struct {
 
 	// rec is the recording module (recording.go, internal/recordinghost); nil without it. meetingModel stands in for
 	// the meeting.answer model in tests (nil: the configured one).
-	rec              recordingLayer
-	healthMod        healthhost.Layer // the Health module, nil without it (health_layer.go)
-	healthCatalogDir string
-	execPools        execpoolhost.Layer // the execution pools module, nil without it (execpool_layer.go)
-	recOpts          recordingOptions   // Options' recording knobs, for the module's Host
-	meetingModel     kb.Model
+	rec          recordingLayer
+	healthMod    healthhost.Layer   // the Health module, nil without it (health_layer.go)
+	execPools    execpoolhost.Layer // the execution pools module, nil without it (execpool_layer.go)
+	recOpts      recordingOptions   // Options' recording knobs, for the module's Host
+	meetingModel kb.Model
 	// speakerTurnsImport is kb.speaker_turns_import read once at start (off by default); no app or PUT /api/v1/assistant
 	// can change it.
 	speakerTurnsImport atomic.Bool
@@ -631,7 +630,6 @@ func New(o Options) *Service {
 	s := &Service{moduleSwitch: moduleswitch.Off(o.ModulesOff...), hub: o.Hub, logf: o.Logf, epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
 		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, herdrSessions: o.HerdrSessions, orcaChats: o.OrcaChats, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig,
 		decisionScratchRoot: o.DecisionScratchRoot,
-		healthCatalogDir:    o.HealthCatalogDir,
 		machineHandoffWake:  make(chan struct{}, 1), a2aWake: make(chan struct{}, 1), a2aLogicalWrites: make(chan struct{}, 4),
 		devicesList: devicelist.New[devicesListReply](time.Now)}
 	s.knowledge = newKnowledge(s, o.KB) // the knowledge base (knowledge_wire.go); it opens when first needed
@@ -728,7 +726,7 @@ func New(o Options) *Service {
 	s.startRoutes()
 	s.capabilityInventory().InventoryRoutes(s.handle)
 	s.workouts().Routes()
-	s.healthRoutes() // the Health module (health_layer.go)
+	s.healthRoutes(o.HealthCatalogDir) // the Health module (health_layer.go)
 	s.schedule().ScheduleRoutes()
 	s.schedule().ScheduleGrantRoutes()
 	s.overviewDigestRoutes() // PR-D2: server-owned overview digest (overviewdigest component)

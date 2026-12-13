@@ -401,7 +401,7 @@ func TestCardLedgerSkipsHeldPushes(t *testing.T) {
 	if sent, err := s.pushDecisionErr(ctx, "todo_held"); err != nil || !sent {
 		t.Fatalf("pushDecisionAbout held: sent=%v err=%v", sent, err)
 	}
-	if _, err := (healthHost{s}).Notify(ctx, Notification{Kind: assistantwire.NotifyHealthWater, Title: "water", SessionID: "conv1"}); err != nil {
+	if _, err := (healthHost{s: s}).Notify(ctx, Notification{Kind: assistantwire.NotifyHealthWater, Title: "water", SessionID: "conv1"}); err != nil {
 		t.Fatalf("healthHost.Notify held: %v", err)
 	}
 	if err := s.remindReply("mac", proto.Session{SessionID: "sess_reply", Title: "Agent", Asks: "ready?", UpdatedAt: time.Now().UTC()}); err != nil {
@@ -472,7 +472,7 @@ func TestCardLedgerSkipsHeldPushes(t *testing.T) {
 	if _, err := s.pushDecisionErr(ctx, "todo_held"); err == nil {
 		t.Fatal("expected pushDecisionAbout error")
 	}
-	if _, err := (healthHost{s}).Notify(ctx, Notification{Kind: assistantwire.NotifyHealthWater, Title: "water err", SessionID: "conv1"}); err == nil {
+	if _, err := (healthHost{s: s}).Notify(ctx, Notification{Kind: assistantwire.NotifyHealthWater, Title: "water err", SessionID: "conv1"}); err == nil {
 		t.Fatal("expected healthHost.Notify error")
 	}
 	if err := s.remindReply("mac", proto.Session{SessionID: "sess_reply_err", Title: "Agent", Asks: "ready?", UpdatedAt: time.Now().UTC()}); err == nil {

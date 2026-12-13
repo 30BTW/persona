@@ -36,8 +36,8 @@ import (
 
 // healthRoutes makes the module's layer, unless the build has no module or the modules row switches it off (the port
 // asks the switch, moduleswitch, as every provider seam does), and registers its routes in the core's order.
-func (s *Service) healthRoutes() {
-	if l, ok := healthhost.New(s.moduleSwitch, healthHost{s}); ok {
+func (s *Service) healthRoutes(catalogDir string) {
+	if l, ok := healthhost.New(s.moduleSwitch, healthHost{s: s, catalogDir: catalogDir}); ok {
 		s.healthMod = l
 		l.Routes(s.handle)
 	}
@@ -106,9 +106,13 @@ func withHealth(caps []string, svc *Service) []string {
 }
 
 // healthHost is the core as the Health module reaches it (healthhost.Host).
-type healthHost struct{ s *Service }
+type healthHost struct {
+	s          *Service
+	catalogDir string // Options.HealthCatalogDir; the module reads it once, when it is made (health.New)
+}
 
 func (h healthHost) Logf(format string, args ...any) { h.s.logf(format, args...) }
+func (h healthHost) CatalogDirectory() string        { return h.catalogDir }
 
 func (h healthHost) Settings() healthhost.Settings {
 	if st := h.s.store(); st != nil {
@@ -179,8 +183,6 @@ func (s *Service) healthStrengthAtlasChanged(ctx context.Context) {
 		s.healthMod.StrengthAtlasChanged(ctx)
 	}
 }
-
-func (h healthHost) CatalogDirectory() string { return h.s.healthCatalogDir }
 
 func (h healthHost) RunCtx() context.Context { return h.s.runCtx() }
 
