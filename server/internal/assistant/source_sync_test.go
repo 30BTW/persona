@@ -14,8 +14,15 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
+// syncHostExt is what sourceSyncLoop asks of the extension host.
+type syncHostExt interface {
+	ExtensionTools
+	sourceSyncQueue
+	Started() <-chan struct{}
+}
+
 type abortingSyncHost struct {
-	*extmgr.Manager
+	syncHostExt
 	stopped chan struct{}
 }
 

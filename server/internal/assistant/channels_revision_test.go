@@ -244,22 +244,18 @@ func TestConcurrentChannelPutsUseOneRevision(t *testing.T) {
 	}
 }
 
-type channelStoreWithLostCommitReply struct {
-	*memStore
-	loseReply sync.Once
-}
-
-func (s *channelStoreWithLostCommitReply) PutSetting(ctx context.Context, key string, value any) error {
-	err := s.memStore.PutSetting(ctx, key, value)
-	if err == nil && key == channelsKey {
-		s.loseReply.Do(func() { err = errors.New("lost commit reply") })
-	}
-	return err
-}
-
 func TestChannelRevisionReloadsAfterLostCommitReply(t *testing.T) {
 	_, f, _ := threadsChannelService(t, true)
-	s := newServiceOn(t, f, &channelStoreWithLostCommitReply{memStore: &memStore{}})
+	var loseReply sync.Once
+	st := &memOver{memStore: &memStore{}}
+	st.putSetting = func(ctx context.Context, key string, value any) error {
+		err := st.memStore.PutSetting(ctx, key, value)
+		if err == nil && key == channelsKey {
+			loseReply.Do(func() { err = errors.New("lost commit reply") })
+		}
+		return err
+	}
+	s := newServiceOn(t, f, st)
 	before := getChannelDetail(t, s, "examplechat")
 	const path = "/api/v1/channels/examplechat"
 	draft := fmt.Sprintf(`{"expected_revision":%q,"thread_idle_hours":12}`, before.Revision)

@@ -14,31 +14,25 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-type delayedTriageSettingsStore struct {
-	*memStore
-	started chan struct{}
-	resume  chan struct{}
-	first   atomic.Bool
-}
-
-func (st *delayedTriageSettingsStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	ok, err := st.memStore.Setting(ctx, key, out)
-	if key == triageSettingKey && st.first.CompareAndSwap(false, true) {
-		close(st.started)
-		select {
-		case <-st.resume:
-		case <-ctx.Done():
-			return false, ctx.Err()
-		}
-	}
-	return ok, err
-}
-
 func TestTriageSettingsDelayedReadKeepsCompletedPut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	st := &delayedTriageSettingsStore{memStore: &memStore{}, started: make(chan struct{}), resume: make(chan struct{})}
-	resume := sync.OnceFunc(func() { close(st.resume) })
+	started, resumeRead := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	st := &memOver{memStore: &memStore{}}
+	st.setting = func(ctx context.Context, key string, out any) (bool, error) {
+		ok, err := st.memStore.Setting(ctx, key, out)
+		if key == triageSettingKey && first.CompareAndSwap(false, true) {
+			close(started)
+			select {
+			case <-resumeRead:
+			case <-ctx.Done():
+				return false, ctx.Err()
+			}
+		}
+		return ok, err
+	}
+	resume := sync.OnceFunc(func() { close(resumeRead) })
 	defer resume()
 	s := newServiceOn(t, newFakeHub(), st)
 	type result struct {
@@ -51,7 +45,7 @@ func TestTriageSettingsDelayedReadKeepsCompletedPut(t *testing.T) {
 		done <- result{sw, err}
 	}()
 	select {
-	case <-st.started:
+	case <-started:
 	case <-ctx.Done():
 		t.Fatal("initial settings read did not start")
 	}

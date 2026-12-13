@@ -5,43 +5,16 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// notificationsReadFailStore fails every read of the notifications log while failRead is set, as a store that cannot
-// be reached does.
-type notificationsReadFailStore struct {
-	memStore
-	mu       sync.Mutex
-	failRead bool
-}
-
-func (s *notificationsReadFailStore) setFailRead(v bool) {
-	s.mu.Lock()
-	s.failRead = v
-	s.mu.Unlock()
-}
-
-func (s *notificationsReadFailStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	s.mu.Lock()
-	fail := s.failRead && key == notifylog.LogSettingKey
-	s.mu.Unlock()
-	if fail {
-		return false, errors.New("transient notifications read failure")
-	}
-	return s.memStore.Setting(ctx, key, out)
-}
 
 func TestNotificationsLogRecordsNotifyUserAndAcks(t *testing.T) {
 	hub := newFakeHub()

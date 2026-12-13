@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -430,48 +431,43 @@ func TestBriefFallbackIsRecordedWithTheDeliveryResult(t *testing.T) {
 	}
 }
 
-// slowNotifStore holds every write of the notification log until released: a Postgres write that takes long.
-type slowNotifStore struct {
-	memStore
-	mu      sync.Mutex
-	hold    chan struct{} // closed to let writes through; nil: no hold
-	started chan struct{} // receives once per write that began
-}
-
-func (s *slowNotifStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == notifylog.LogSettingKey {
-		s.mu.Lock()
-		hold := s.hold
-		s.mu.Unlock()
-		if hold != nil {
-			select {
-			case s.started <- struct{}{}:
-			default:
-			}
-			<-hold
-		}
-	}
-	return s.memStore.PutSetting(ctx, key, value)
-}
-
 // A turn reads the log's last published view: while a notification's write holds the log's lock in Postgres, the turn
 // is not held up, and sees what was recorded before the write began.
 func TestSnapshotNotifiedDoesNotWaitForAPostgresWrite(t *testing.T) {
-	st := &slowNotifStore{started: make(chan struct{}, 1)}
+	// st holds every write of the notification log until released: a Postgres write that takes long.
+	var mu sync.Mutex
+	var held chan struct{}            // closed to let writes through; nil: no hold
+	started := make(chan struct{}, 1) // receives once per write that began
+	st := &memOver{memStore: &memStore{}}
+	st.putSetting = func(ctx context.Context, key string, value any) error {
+		if key == notifylog.LogSettingKey {
+			mu.Lock()
+			hold := held
+			mu.Unlock()
+			if hold != nil {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-hold
+			}
+		}
+		return st.memStore.PutSetting(ctx, key, value)
+	}
 	s := newServiceOn(t, newFakeHub(), st)
 	ctx := context.Background()
 	s.recordNotification(ctx, notificationEntry{id: "ntf_1", kind: assistantwire.NotificationKindNotifyUser, source: cardNotifyUser, title: "First", spaceKnown: true})
 	hold := make(chan struct{})
-	st.mu.Lock()
-	st.hold = hold
-	st.mu.Unlock()
+	mu.Lock()
+	held = hold
+	mu.Unlock()
 	written := make(chan struct{})
 	go func() {
 		defer close(written)
 		s.recordNotification(ctx, notificationEntry{id: "ntf_2", kind: assistantwire.NotificationKindNotifyUser, source: cardNotifyUser, title: "Second", spaceKnown: true})
 	}()
 	select {
-	case <-st.started:
+	case <-started:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the write never began")
 	}
@@ -492,12 +488,38 @@ func TestSnapshotNotifiedDoesNotWaitForAPostgresWrite(t *testing.T) {
 	<-written
 }
 
+// notificationsReadFail fails every read of the notifications log of its store while failRead is set, as a store that
+// cannot be reached does.
+type notificationsReadFail struct {
+	mu       sync.Mutex
+	failRead bool
+}
+
+func (s *notificationsReadFail) setFailRead(v bool) {
+	s.mu.Lock()
+	s.failRead = v
+	s.mu.Unlock()
+}
+
+func (s *notificationsReadFail) store() *memOver {
+	m := &memStore{}
+	return &memOver{memStore: m, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		s.mu.Lock()
+		fail := s.failRead && key == notifylog.LogSettingKey
+		s.mu.Unlock()
+		if fail {
+			return false, errors.New("transient notifications read failure")
+		}
+		return m.Setting(ctx, key, out)
+	}}
+}
+
 // A log that has not been read yet is unavailable, not empty: the node reports a section that went missing as gone.
 // The first message starts the read; once it is in, an empty window is an empty one.
 func TestSnapshotNotifiedUnavailableIsNotEmpty(t *testing.T) {
-	st := &notificationsReadFailStore{}
-	st.setFailRead(true)
-	s := newServiceOn(t, newFakeHub(), st)
+	reads := &notificationsReadFail{}
+	reads.setFailRead(true)
+	s := newServiceOn(t, newFakeHub(), reads.store())
 	ctx := context.Background()
 	got, total, ok := s.snapshotNotified(ctx, time.Now())
 	if ok || len(got) != 0 || total != 0 {
@@ -507,7 +529,7 @@ func TestSnapshotNotifiedUnavailableIsNotEmpty(t *testing.T) {
 	if !strings.Contains(line, "暂时读不到") {
 		t.Fatalf("unavailable is silent, which the node reads as gone: %q", line)
 	}
-	st.setFailRead(false)
+	reads.setFailRead(false)
 	waitFor(t, "the log to be read", func() bool {
 		_, _, ok := s.snapshotNotified(ctx, time.Now())
 		return ok

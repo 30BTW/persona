@@ -109,8 +109,9 @@ func chatAliasAppCallsFixtureM8(t *testing.T) (*Component, *appCallsHostM8, *set
 	return s, h, st
 }
 
-// recover is the root's providerReadFailureStore.recover (models_read_failure_test): managed-provider reads work
-// again. serviceHost's copy of the store left it out until the tests that call it moved here.
+// recover is the root's providerReadFaults.recover (models_read_failure_test), and also ends the afterWrite mode,
+// which only these tests use: managed-provider reads work again. serviceHost's copy of the store left it out until
+// the tests that call it moved here.
 func (st *providerReadFailureStore) recover() {
 	st.faultMu.Lock()
 	defer st.faultMu.Unlock()

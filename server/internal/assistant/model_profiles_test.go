@@ -151,28 +151,27 @@ func TestModelProfileSwitchRollbackPreservesSecretsAndNewConversationProfile(t *
 	}
 }
 
-// profileFailureStore fails one read or the entire atomic batch, without bypassing memStore's atomic behavior.
-type profileFailureStore struct {
-	*memStore
+// profileFailures fail one read or the entire atomic batch of their store, without bypassing memStore's atomic behavior.
+type profileFailures struct {
 	readKey    string
 	writeError error
 	readError  error
 	batches    int
 }
 
-func (st *profileFailureStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == st.readKey {
-		return false, st.readError
-	}
-	return st.memStore.Setting(ctx, key, out)
-}
-
-func (st *profileFailureStore) PutSettings(ctx context.Context, values map[string]any) error {
-	st.batches++
-	if st.writeError != nil {
-		return st.writeError
-	}
-	return st.memStore.PutSettings(ctx, values)
+func (st *profileFailures) store(m *memStore) *memOver {
+	return &memOver{memStore: m, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == st.readKey {
+			return false, st.readError
+		}
+		return m.Setting(ctx, key, out)
+	}, putSettings: func(ctx context.Context, values map[string]any) error {
+		st.batches++
+		if st.writeError != nil {
+			return st.writeError
+		}
+		return m.PutSettings(ctx, values)
+	}}
 }
 
 // Embedding only Store deliberately hides PutSettings, like a store without transaction support.
@@ -205,15 +204,16 @@ func TestModelProfilesFailuresAreAtomicAndPropagated(t *testing.T) {
 					t.Fatal(err)
 				}
 				failed := errors.New("test database failure")
-				failing := &profileFailureStore{memStore: st.memStore, readError: failed}
+				faults := &profileFailures{readError: failed}
+				failing := faults.store(st.memStore)
 				s.setStore(func() Store { return failing })
 				switch failure {
 				case "write":
-					failing.writeError = failed
+					faults.writeError = failed
 				case "non-atomic":
 					s.setStore(func() Store { return nonAtomicProfileStore{Store: failing} })
 				default:
-					failing.readKey = failure
+					faults.readKey = failure
 				}
 				before, puts := profileStoreSnapshot(st.memStore)
 				cached := &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}
@@ -270,7 +270,8 @@ func TestModelProfileMissingLauncherRejectedBeforeTransaction(t *testing.T) {
 					Profile: "before", Purposes: purposes, Launchers: launchers}}); err != nil {
 					t.Fatal(err)
 				}
-				fs := &profileFailureStore{memStore: st.memStore}
+				faults := &profileFailures{}
+				fs := faults.store(st.memStore)
 				s.setStore(func() Store { return fs })
 				before, puts := profileStoreSnapshot(st.memStore)
 				var err error
@@ -279,8 +280,8 @@ func TestModelProfileMissingLauncherRejectedBeforeTransaction(t *testing.T) {
 				} else {
 					_, err = s.models().ApplyModelProfile(ctx, "selected", models.ProfileActor{})
 				}
-				if err == nil || fs.batches != 0 {
-					t.Fatalf("missing launcher was not rejected before writing: %v, batches %d", err, fs.batches)
+				if err == nil || faults.batches != 0 {
+					t.Fatalf("missing launcher was not rejected before writing: %v, batches %d", err, faults.batches)
 				}
 				requireProfileStoreUnchanged(t, st.memStore, before, puts)
 				if f.eventTypes() != "" {

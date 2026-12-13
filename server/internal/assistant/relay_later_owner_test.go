@@ -92,7 +92,7 @@ func sentTextFor(f *fakeHub, id string) string {
 // <persona-context> block, consumes them (and deletes its owner: LaterSends reservation) only once the node accepts
 // the message, and publishes a snapshot that clears queuedRelays without starting any extra manager turn.
 func TestOwnerSendCarriesAndDrainsQuietRelay(t *testing.T) {
-	st := newCountingRelayStore()
+	st, relay := newCountingRelayStore()
 	s, f := newQuietServiceOn(t, st)
 	f.known["conv2"] = true
 	f.setSessions("server",
@@ -142,7 +142,7 @@ func TestOwnerSendCarriesAndDrainsQuietRelay(t *testing.T) {
 	f.mu.Lock()
 	snapsBefore := len(f.snaps)
 	f.mu.Unlock()
-	writesBeforeSettle := st.relayWrites()
+	writesBeforeSettle := relay.writes()
 
 	reportConv1(s, "owner-msg-1", assistantwire.ConversationDelivered)
 
@@ -153,7 +153,7 @@ func TestOwnerSendCarriesAndDrainsQuietRelay(t *testing.T) {
 	if n := laterSendsCount(s); n != 0 {
 		t.Fatalf("LaterSends after ConversationDelivered = %d, want 0", n)
 	}
-	if got := st.relayWrites() - writesBeforeSettle; got != 1 {
+	if got := relay.writes() - writesBeforeSettle; got != 1 {
 		t.Fatalf("settlement relay writes = %d, want 1 combined save", got)
 	}
 	persisted := storedRelayState(t, st)
@@ -180,11 +180,11 @@ func TestOwnerSendCarriesAndDrainsQuietRelay(t *testing.T) {
 // Reproduces the high-rate owner messaging scenario: 300 delivered owner sends with nothing queued write nothing to
 // LaterSends, trigger zero relay state saves, and keep the serialized relay state at 2 B ("{}").
 func TestOwnerSendEmptyQueueZeroRelayWritesAndNoBloat(t *testing.T) {
-	st := newCountingRelayStore()
+	st, relay := newCountingRelayStore()
 	if err := st.memStore.PutSetting(context.Background(), relayKey, relayState{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(st.relayRaw()); got != 2 {
+	if got := len(relay.raw()); got != 2 {
 		t.Fatalf("initial relay state size = %d B, want 2 B", got)
 	}
 	s, f := newQuietServiceOn(t, st)
@@ -198,13 +198,13 @@ func TestOwnerSendEmptyQueueZeroRelayWritesAndNoBloat(t *testing.T) {
 		}
 		reportConv1(s, id, assistantwire.ConversationDelivered)
 	}
-	if got := st.relayWrites(); got != 0 {
+	if got := relay.writes(); got != 0 {
 		t.Fatalf("relay state written %d times across %d empty-queue owner sends, want 0", got, sends)
 	}
 	if got := laterSendsCount(s); got != 0 {
 		t.Fatalf("LaterSends = %d after %d empty-queue owner sends, want 0", got, sends)
 	}
-	if raw := st.relayRaw(); len(raw) != 2 || string(raw) != "{}" {
+	if raw := relay.raw(); len(raw) != 2 || string(raw) != "{}" {
 		t.Fatalf("relay state bloated to %d B (%q), want 2 B (\"{}\")", len(raw), string(raw))
 	}
 	reloaded, _ := newQuietServiceOn(t, st)
@@ -268,7 +268,7 @@ func TestOwnerSendFailureAndCommandsKeepQuietRelay(t *testing.T) {
 //     up newly arrived quiet relays because the node may still deduplicate client_msg_id.
 func TestOwnerSendRetryIdempotentAndPreservesNewQuietRelays(t *testing.T) {
 	t.Run("with_initial_quiet_relay", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, _ := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		setIdleConv1(f)
 		keepConv1Later(t, s, "Original quiet note.")
@@ -316,15 +316,15 @@ func TestOwnerSendRetryIdempotentAndPreservesNewQuietRelays(t *testing.T) {
 	})
 
 	t.Run("initially_empty_after_failed_send", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, relay := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		setIdleConv1(f)
 
 		if firstText := sendOwnerText(t, s, "Owner prompt", "empty-fail-1"); firstText != "Owner prompt" {
 			t.Fatalf("unexpected context on empty Later: %q", firstText)
 		}
-		if st.relayWrites() != 0 || laterSendsCount(s) != 0 {
-			t.Fatalf("empty-queue send wrote relay state: writes=%d LaterSends=%d", st.relayWrites(), laterSendsCount(s))
+		if relay.writes() != 0 || laterSendsCount(s) != 0 {
+			t.Fatalf("empty-queue send wrote relay state: writes=%d LaterSends=%d", relay.writes(), laterSendsCount(s))
 		}
 
 		// Refused before typing: nothing reached the node. A quiet relay arrives before the retry.
@@ -342,14 +342,14 @@ func TestOwnerSendRetryIdempotentAndPreservesNewQuietRelays(t *testing.T) {
 	})
 
 	t.Run("initially_empty_in_doubt_owner_retry", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, relay := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		setIdleConv1(f)
 
 		// Attempt 1 had nothing queued and ended with unknown outcome; hub keeps it with CodeDeliveryUnknown (TriedAt set).
 		_ = sendOwnerText(t, s, "Did this land?", "empty-doubt-1")
-		if st.relayWrites() != 0 || laterSendsCount(s) != 0 {
-			t.Fatalf("empty-queue send wrote relay state: writes=%d LaterSends=%d", st.relayWrites(), laterSendsCount(s))
+		if relay.writes() != 0 || laterSendsCount(s) != 0 {
+			t.Fatalf("empty-queue send wrote relay state: writes=%d LaterSends=%d", relay.writes(), laterSendsCount(s))
 		}
 		reportConv1(s, "empty-doubt-1", assistantwire.ConversationUnknown)
 		keepUndeliveredConv1(t, s, "Did this land?", "empty-doubt-1", assistantwire.CodeDeliveryUnknown, time.Now().Add(-time.Second))
@@ -379,7 +379,7 @@ func TestOwnerSendRetryIdempotentAndPreservesNewQuietRelays(t *testing.T) {
 // instead of risking non-idempotent duplicate carry, and non-assistant Agent sessions never attach or consume quiet
 // relays even if SendParams is invoked.
 func TestOwnerSendWithoutClientMsgIDAndNonAssistantGuard(t *testing.T) {
-	st := newCountingRelayStore()
+	st, relay := newCountingRelayStore()
 	s, f := newQuietServiceOn(t, st)
 	f.setSessions("server",
 		proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
@@ -389,7 +389,7 @@ func TestOwnerSendWithoutClientMsgIDAndNonAssistantGuard(t *testing.T) {
 	if _, ok := s.keepRelayLater("agent1", relayMsg{From: "conv2", FromTitle: "Lead", Text: "Must stay untouched.", At: time.Now().UTC()}); !ok {
 		t.Fatal("could not keep agent1 note")
 	}
-	writesBefore := st.relayWrites()
+	writesBefore := relay.writes()
 
 	// Non-assistant Agent session is unaffected.
 	agentParams, err := requestSendParams(t, s, "server", "agent1", map[string]any{"text": "Run tests", "client_msg_id": "agent-1"})
@@ -413,9 +413,9 @@ func TestOwnerSendWithoutClientMsgIDAndNonAssistantGuard(t *testing.T) {
 		}
 		reportConv1(s, "", assistantwire.ConversationDelivered)
 	}
-	if len(laterFor(s, "conv1")) != 1 || laterSendsCount(s) != 0 || st.relayWrites() != writesBefore {
+	if len(laterFor(s, "conv1")) != 1 || laterSendsCount(s) != 0 || relay.writes() != writesBefore {
 		t.Fatalf("unnamed sends disturbed relay state: Later=%d LaterSends=%d extraWrites=%d",
-			len(laterFor(s, "conv1")), laterSendsCount(s), st.relayWrites()-writesBefore)
+			len(laterFor(s, "conv1")), laterSendsCount(s), relay.writes()-writesBefore)
 	}
 
 	// Next named owner send carries and drains the quiet relay cleanly.
@@ -432,7 +432,7 @@ func TestOwnerSendWithoutClientMsgIDAndNonAssistantGuard(t *testing.T) {
 // that degraded during a relay read outage must never drop quiet messages that were not actually carried.
 func TestOwnerSendReusedClientMsgIDNonCarryingDoesNotDropQuietRelay(t *testing.T) {
 	t.Run("slash_command_reuses_failed_id", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, _ := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		setIdleConv1(f)
 		keepConv1Later(t, s, "Do not drop on /compact.")
@@ -467,7 +467,7 @@ func TestOwnerSendReusedClientMsgIDNonCarryingDoesNotDropQuietRelay(t *testing.T
 	})
 
 	t.Run("public_turn_reuses_failed_id", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, _ := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		setIdleConv1(f)
 		keepConv1Later(t, s, "Do not drop on public turn.")
@@ -486,7 +486,7 @@ func TestOwnerSendReusedClientMsgIDNonCarryingDoesNotDropQuietRelay(t *testing.T
 	})
 
 	t.Run("kept_undelivered_reservation_survives_stale_slash_command", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, _ := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		setIdleConv1(f)
 		keepConv1Later(t, s, "Kept in doubt.")
@@ -510,7 +510,7 @@ func TestOwnerSendReusedClientMsgIDNonCarryingDoesNotDropQuietRelay(t *testing.T
 	})
 
 	t.Run("read_outage_degrade_recovery_before_delivered_does_not_drop_later", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, _ := newCountingRelayStore()
 		seed, fSeed := newQuietServiceOn(t, st)
 		setIdleConv1(fSeed)
 		keepConv1Later(t, seed, "Must survive degraded retry.")
@@ -648,7 +648,7 @@ func TestOwnerRelayLaterExpiresSoonerThanManagerOnceID(t *testing.T) {
 // failures; when quiet messages ARE waiting and saving the carry reservation fails, the send still fails closed.
 func TestOwnerSendStorageResilienceVsCarryFailClosed(t *testing.T) {
 	t.Run("empty_queue_ignores_write_failure", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, relay := newCountingRelayStore()
 		s, f := newQuietServiceOn(t, st)
 		setIdleConv1(f)
 		st.FailPuts(errors.New("database read-only"))
@@ -656,13 +656,13 @@ func TestOwnerSendStorageResilienceVsCarryFailClosed(t *testing.T) {
 		if got := sendOwnerText(t, s, "Still works when relay store is read-only", "empty-readonly-1"); got != "Still works when relay store is read-only" {
 			t.Fatalf("unexpected text: %q", got)
 		}
-		if st.relayWrites() != 0 {
-			t.Fatalf("empty-queue send attempted %d relay writes, want 0", st.relayWrites())
+		if relay.writes() != 0 {
+			t.Fatalf("empty-queue send attempted %d relay writes, want 0", relay.writes())
 		}
 	})
 
 	t.Run("unreadable_relay_state_degrades_without_losing_later", func(t *testing.T) {
-		st := newCountingRelayStore()
+		st, _ := newCountingRelayStore()
 		seed, _ := newQuietServiceOn(t, st)
 		keepConv1Later(t, seed, "Safe while unreadable.")
 

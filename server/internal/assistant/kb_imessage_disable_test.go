@@ -143,8 +143,9 @@ type archiveDropBegin struct {
 	release     sync.Once
 }
 
+// archiveSwitchStore holds the faults of the rig's store (over): its imessage.ai reads and writes, its reservation writes.
 type archiveSwitchStore struct {
-	*memStore
+	over               *memOver
 	writes             chan bool
 	failAfterWrite     atomic.Bool
 	failAIRead         atomic.Bool
@@ -156,14 +157,14 @@ type archiveSwitchStore struct {
 	releaseOnce        sync.Once
 }
 
-func (s *archiveSwitchStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+func (s *archiveSwitchStore) setting(ctx context.Context, key string, out any) (bool, error) {
 	if key == "imessage.ai" && s.failAIRead.Load() {
 		return false, errors.New("synthetic settings read failure")
 	}
-	return s.memStore.Setting(ctx, key, out)
+	return s.over.memStore.Setting(ctx, key, out)
 }
 
-func (s *archiveSwitchStore) PutSetting(ctx context.Context, key string, value any) error {
+func (s *archiveSwitchStore) putSetting(ctx context.Context, key string, value any) error {
 	if key == "imessage.archive_reservations" && s.stallReservation.Load() {
 		s.stallOnce.Do(func() { close(s.reservationEntered) })
 		select {
@@ -172,7 +173,7 @@ func (s *archiveSwitchStore) PutSetting(ctx context.Context, key string, value a
 			return ctx.Err()
 		}
 	}
-	if err := s.memStore.PutSetting(ctx, key, value); err != nil {
+	if err := s.over.memStore.PutSetting(ctx, key, value); err != nil {
 		return err
 	}
 	if on, ok := value.(bool); key == "imessage.ai" && ok {
@@ -207,8 +208,9 @@ func newArchiveSwitchRigMode(t *testing.T, remote bool, mode string, oldPeer boo
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	node := &archiveSwitchNode{entered: make(chan struct{}), release: make(chan struct{})}
-	store := &archiveSwitchStore{memStore: &memStore{}, writes: make(chan bool, 32),
+	store := &archiveSwitchStore{writes: make(chan bool, 32),
 		reservationEntered: make(chan struct{}), reservationRelease: make(chan struct{})}
+	store.over = &memOver{memStore: &memStore{}, setting: store.setting, putSetting: store.putSetting}
 	var ext Extensions
 	var srv *httptest.Server
 	if remote {
@@ -264,11 +266,11 @@ func newArchiveSwitchRigMode(t *testing.T, remote bool, mode string, oldPeer boo
 		hub = srv.URL
 	}
 	bh := NewBusHub(BusOptions{Hub: hub, Token: "synthetic", Backoff: 10 * time.Millisecond})
-	s := New(Options{Hub: bh, Store: func() Store { return store }, KB: &knowledge.Options{Dir: t.TempDir()}})
+	s := New(Options{Hub: bh, Store: func() Store { return store.over }, KB: &knowledge.Options{Dir: t.TempDir()}})
 	s.inbox.init()
 	bh.svc = s
 	h := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{IMessage: &imessagewire.Config{Machine: "example"}},
-		Store: store, Devices: node, Assistant: bh.Answer, AssistantEvent: bh.TellLocal})
+		Store: store.over, Devices: node, Assistant: bh.Answer, AssistantEvent: bh.TellLocal})
 	delayed := &delayedArchiveReply{Extensions: h, mode: mode, returned: make(chan struct{}), release: make(chan struct{})}
 	ext = h
 	if mode != "" {
@@ -437,7 +439,7 @@ func TestIMessageUncertainOffRetiresPendingPage(t *testing.T) {
 		t.Fatalf("an uncertain settings write returned success: %s", w.Body.String())
 	}
 	var saved bool
-	if ok, err := r.store.memStore.Setting(r.ctx, "imessage.ai", &saved); !ok || err != nil || saved {
+	if ok, err := r.store.over.memStore.Setting(r.ctx, "imessage.ai", &saved); !ok || err != nil || saved {
 		t.Fatalf("the synthetic off was not persisted: saved=%v found=%v err=%v", saved, ok, err)
 	}
 	// Even after a subsequent on, the page admitted before the failed off is retired.

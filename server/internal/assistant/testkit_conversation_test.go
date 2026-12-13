@@ -1955,35 +1955,33 @@ func (d *dispatchPolicyHarness) send(t *testing.T, from, to, args string) string
 	return res.Content[0].Text
 }
 
-// relayTries records the once_id of every assistant.send try into conversation to.
-// countingRelayStore wraps memStore to count PutSetting calls on relayKey and inspect its serialized size.
-type countingRelayStore struct {
-	*memStore
+// relayCount counts the PutSetting calls on relayKey of a newCountingRelayStore, and reads its serialized size.
+type relayCount struct {
+	mem        *memStore
 	cntMu      sync.Mutex
 	relayWrite int
 }
 
-func newCountingRelayStore() *countingRelayStore {
-	return &countingRelayStore{memStore: &memStore{}}
+func newCountingRelayStore() (*memOver, *relayCount) {
+	c := &relayCount{mem: &memStore{}}
+	return &memOver{memStore: c.mem, putSetting: func(ctx context.Context, key string, v any) error {
+		if key == relayKey {
+			c.cntMu.Lock()
+			c.relayWrite++
+			c.cntMu.Unlock()
+		}
+		return c.mem.PutSetting(ctx, key, v)
+	}}, c
 }
 
-func (c *countingRelayStore) PutSetting(ctx context.Context, key string, v any) error {
-	if key == relayKey {
-		c.cntMu.Lock()
-		c.relayWrite++
-		c.cntMu.Unlock()
-	}
-	return c.memStore.PutSetting(ctx, key, v)
-}
-
-func (c *countingRelayStore) relayWrites() int {
+func (c *relayCount) writes() int {
 	c.cntMu.Lock()
 	defer c.cntMu.Unlock()
 	return c.relayWrite
 }
 
-func (c *countingRelayStore) relayRaw() []byte {
-	stored, _ := c.memStore.Raw(relayKey)
+func (c *relayCount) raw() []byte {
+	stored, _ := c.mem.Raw(relayKey)
 	return slices.Clone(stored)
 }
 
@@ -2015,6 +2013,7 @@ func snapshotQueuedFor(snap Snapshot, id string) []string {
 	return nil
 }
 
+// relayTries records the once_id of every assistant.send try into conversation to.
 func relayTries(f *fakeHub, to string) *[]string {
 	var ids []string
 	f.mu.Lock()

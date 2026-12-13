@@ -17,27 +17,22 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 )
 
-type skipFixtureStore struct {
-	memStore
-	failBatch atomic.Bool
-}
-
-func (st *skipFixtureStore) PutSettings(ctx context.Context, values map[string]any) error {
-	if st.failBatch.Load() {
-		return errors.New("injected failure persisting owner skip and schedule")
-	}
-	return st.memStore.PutSettings(ctx, values)
-}
-
-func skipFixture(t *testing.T, task schedule.Task) (*Service, *fakeHub, *skipFixtureStore) {
+func skipFixture(t *testing.T, task schedule.Task) (*Service, *fakeHub, *memOver, *atomic.Bool) {
 	t.Helper()
-	st := &skipFixtureStore{}
+	failBatch := new(atomic.Bool)
+	st := &memOver{memStore: &memStore{}}
+	st.putSettings = func(ctx context.Context, values map[string]any) error {
+		if failBatch.Load() {
+			return errors.New("injected failure persisting owner skip and schedule")
+		}
+		return st.memStore.PutSettings(ctx, values)
+	}
 	if err := st.PutSetting(t.Context(), schedule.TasksKey, []schedule.Task{task}); err != nil {
 		t.Fatal(err)
 	}
 	f := readyHub()
 	f.settings = &Settings{Timezone: "UTC"}
-	return newServiceOn(t, f, st), f, st
+	return newServiceOn(t, f, st), f, st, failBatch
 }
 
 func skipRequest(t *testing.T, s *Service, method, path, role, body string, status int) schedule.Task {
@@ -79,7 +74,7 @@ func TestScheduleSkipNextConsumesOnlyOneOccurrence(t *testing.T) {
 			task := schedule.Task{ID: "plan", Title: "Follow progress", Prompt: "Check the work.", Repeat: repeat, Enabled: true,
 				At: now.Add(time.Hour), Time: now.Add(2 * time.Hour).Format("15:04"), EveryMinutes: 30,
 				Cron: fmt.Sprintf("%d,%d * * * *", minute, minute+30)}
-			s, f, st := skipFixture(t, task)
+			s, f, st, _ := skipFixture(t, task)
 			ctx := t.Context()
 			at := task.Next(now, time.UTC)
 			markSkip(t, s, task.ID, at)
@@ -126,7 +121,7 @@ func TestScheduleSkipNextOlderMarkDoesNotSuppressOverdueRun(t *testing.T) {
 			task := schedule.Task{ID: "plan", Title: "Follow progress", Prompt: "Check the work.", Repeat: repeat, Enabled: true,
 				At: now.Add(time.Hour), Time: now.Add(2 * time.Hour).Format("15:04"), EveryMinutes: 30,
 				Cron: fmt.Sprintf("%d,%d * * * *", minute, minute+30)}
-			s, _, _ := skipFixture(t, task)
+			s, _, _, _ := skipFixture(t, task)
 			at := task.Next(now, time.UTC)
 			markSkip(t, s, task.ID, at)
 			n := 30 * time.Minute
@@ -147,7 +142,7 @@ func TestScheduleSkipNextOlderMarkDoesNotSuppressOverdueRun(t *testing.T) {
 func TestScheduleSkipNextRunNowAndAtomicWriteFailure(t *testing.T) {
 	at := time.Now().UTC().Add(time.Hour)
 	task := schedule.Task{ID: "plan", Title: "Follow progress", Prompt: "Check the work.", Repeat: schedule.RepeatInterval, Enabled: true, At: at, EveryMinutes: 30}
-	s, f, st := skipFixture(t, task)
+	s, f, st, failBatch := skipFixture(t, task)
 	ctx := t.Context()
 	saved := markSkip(t, s, task.ID, at)
 	if w := scheduleRequest(s, "POST", "tasks/plan/run", "{}"); w.Code != 200 {
@@ -157,14 +152,14 @@ func TestScheduleSkipNextRunNowAndAtomicWriteFailure(t *testing.T) {
 	if len(runs) != 1 || !runs[0].Manual || len(tasks) != 1 || tasks[0].SkipNextToken != saved.SkipNextToken || !tasks[0].At.Equal(at) {
 		t.Fatalf("Run now consumed the marked occurrence: tasks=%+v runs=%+v", tasks, runs)
 	}
-	st.failBatch.Store(true)
+	failBatch.Store(true)
 	s.schedule().RunDue(ctx, at.Add(time.Minute))
 	s.schedule().SchedState().Inflight.Wait()
 	if tasks, runs = scheduleState(s); len(runs) != 1 || tasks[0].SkipNextToken != saved.SkipNextToken ||
 		!s.schedule().NextDue(ctx, at.Add(time.Minute)).Equal(at) {
 		t.Fatalf("failure did not retain the pending operation for retry: tasks=%+v runs=%+v", tasks, runs)
 	}
-	st.failBatch.Store(false)
+	failBatch.Store(false)
 	restarted := newServiceOn(t, f, st)
 	restarted.schedule().RunDue(ctx, at.Add(time.Minute))
 	restarted.schedule().SchedState().Inflight.Wait()
@@ -178,7 +173,7 @@ func TestScheduleSkipNextConcurrentMarksArmOnceAndConsumeBeforeOwnerHold(t *test
 	at := time.Now().UTC().Add(time.Hour)
 	task := schedule.Task{ID: "plan", Title: "Follow progress", Prompt: "Check the work.", Repeat: schedule.RepeatInterval,
 		Enabled: true, At: at, EveryMinutes: 30, SessionID: "owner-chat"}
-	s, f, _ := skipFixture(t, task)
+	s, f, _, _ := skipFixture(t, task)
 	ctx := t.Context()
 	type result struct {
 		changed bool

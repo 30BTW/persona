@@ -267,32 +267,22 @@ func TestMainAutoRotateYieldsToInputDuringHistoryRead(t *testing.T) {
 	}
 }
 
-type idleRotationTestStore struct {
-	*memStore
-	beforeCommit func(context.Context) error
-}
-
-func (st *idleRotationTestStore) PutSettings(ctx context.Context, values map[string]any) error {
-	if _, rotating := values[mainHandoffKey]; rotating {
-		if err := st.beforeCommit(ctx); err != nil {
-			return err
-		}
-	}
-	return st.memStore.PutSettings(ctx, values)
-}
-
 func TestMainAutoRotateCommitRefusesInputWithNoDelivery(t *testing.T) {
 	committing, resume := make(chan struct{}), make(chan struct{})
 	writeErr := errors.New("rotation transaction failed")
-	st := &idleRotationTestStore{memStore: &memStore{}, beforeCommit: func(ctx context.Context) error {
-		close(committing)
-		select {
-		case <-resume:
-			return writeErr
-		case <-ctx.Done():
-			return ctx.Err()
+	st := &memOver{memStore: &memStore{}}
+	st.putSettings = func(ctx context.Context, values map[string]any) error {
+		if _, rotating := values[mainHandoffKey]; rotating {
+			close(committing)
+			select {
+			case <-resume:
+				return writeErr
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-	}}
+		return st.memStore.PutSettings(ctx, values)
+	}
 	f := newFakeHub().withMachine()
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 	now := time.Now().UTC().Truncate(time.Second)

@@ -1326,15 +1326,6 @@ func TestLegacyCodexFallbackReportReadsAsNotice(t *testing.T) {
 	}
 }
 
-type legacyFeedByRefStore struct {
-	*memStore
-	rows []db.FeedRow
-}
-
-func (f *legacyFeedByRefStore) FeedByRef(context.Context, string, []string, int) ([]db.FeedRow, error) {
-	return slices.Clone(f.rows), nil
-}
-
 func TestLegacyCodexFallbackTimelineStoreFiltersNotice(t *testing.T) {
 	for _, lang := range i18n.Langs {
 		t.Run(string(lang), func(t *testing.T) {
@@ -1342,13 +1333,13 @@ func TestLegacyCodexFallbackTimelineStoreFiltersNotice(t *testing.T) {
 			at := time.Now().UTC().Add(-time.Minute)
 			legacyBody, _ := json.Marshal(reportBody{Kind: upReportProgress, Text: i18n.T(lang, "assistant-tasks.codex_effort_terminal")})
 			doneBody, _ := json.Marshal(reportBody{Kind: upReportDone, Text: "Export verified."})
-			st := &legacyFeedByRefStore{
-				memStore: &memStore{},
-				rows: []db.FeedRow{
-					{ID: "done", Conversation: "owner", At: at.Add(time.Second), Kind: feedReport, Ref: "todo_effort", Body: doneBody},
-					{ID: "legacy", Conversation: "owner", At: at, Kind: feedReport, Body: legacyBody},
-				},
+			rows := []db.FeedRow{
+				{ID: "done", Conversation: "owner", At: at.Add(time.Second), Kind: feedReport, Ref: "todo_effort", Body: doneBody},
+				{ID: "legacy", Conversation: "owner", At: at, Kind: feedReport, Body: legacyBody},
 			}
+			st := &memOver{memStore: &memStore{}, feedByRef: func(context.Context, string, []string, int) ([]db.FeedRow, error) {
+				return slices.Clone(rows), nil
+			}}
 			s, _ := newTaskServiceOn(t, st)
 			timeline, err := s.todoFeed(ctx, "todo_effort", false)
 			if err != nil || len(timeline) != 1 || timeline[0].ID != "done" {

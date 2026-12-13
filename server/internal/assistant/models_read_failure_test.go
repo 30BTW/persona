@@ -19,40 +19,32 @@ import (
 
 // Only managed-provider reads fail; writes and unrelated settings remain available.
 // A selected read fails once, so an unchecked reread can appear healthy again.
-type providerReadFailureStore struct {
-	*memStore
-	faultMu           sync.Mutex
-	reads, failAt     int
-	afterWrite, wrote bool
+type providerReadFaults struct {
+	mem           *memStore
+	faultMu       sync.Mutex
+	reads, failAt int
 }
 
-func (st *providerReadFailureStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == models.LaunchersManagedKey {
-		st.faultMu.Lock()
-		st.reads++
-		fail := st.failAt == st.reads || st.failAt < 0 || st.afterWrite && st.wrote
-		st.faultMu.Unlock()
-		if fail {
-			return false, errors.New("synthetic managed-provider read failure")
+// store is mem with st's read faults.
+func (st *providerReadFaults) store() *memOver {
+	return &memOver{memStore: st.mem, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == models.LaunchersManagedKey {
+			st.faultMu.Lock()
+			st.reads++
+			fail := st.failAt == st.reads || st.failAt < 0
+			st.faultMu.Unlock()
+			if fail {
+				return false, errors.New("synthetic managed-provider read failure")
+			}
 		}
-	}
-	return st.memStore.Setting(ctx, key, out)
+		return st.mem.Setting(ctx, key, out)
+	}}
 }
 
-func (st *providerReadFailureStore) PutSetting(ctx context.Context, key string, value any) error {
-	err := st.memStore.PutSetting(ctx, key, value)
-	if err == nil && key == models.LaunchersManagedKey {
-		st.faultMu.Lock()
-		st.wrote = true
-		st.faultMu.Unlock()
-	}
-	return err
-}
-
-func (st *providerReadFailureStore) recover() {
+func (st *providerReadFaults) recover() {
 	st.faultMu.Lock()
 	defer st.faultMu.Unlock()
-	st.failAt, st.afterWrite = 0, false
+	st.failAt = 0
 }
 
 func providerSettings(st *memStore) (map[string][]byte, int) {
@@ -87,7 +79,7 @@ func (h providerReadHub) DeviceCall(ctx context.Context, call DeviceCall) (json.
 
 // Both API and runnable providers are seeded through the real handlers. Every secret is synthetic.
 // Only the launcher has custom headers: direct API providers reject that unsupported setting.
-func providerReadFixture(t *testing.T) (*Service, *fakeHub, *providerReadFailureStore) {
+func providerReadFixture(t *testing.T) (*Service, *fakeHub, *providerReadFaults) {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	f.ownModels = true
@@ -109,15 +101,16 @@ func providerReadFixture(t *testing.T) (*Service, *fakeHub, *providerReadFailure
 	}
 	// Settle display caches before counting mutation effects.
 	s.models().LauncherViews(context.Background())
-	fault := &providerReadFailureStore{memStore: st.memStore}
-	s.setStore(func() Store { return fault })
+	fault := &providerReadFaults{mem: st.memStore}
+	over := fault.store()
+	s.setStore(func() Store { return over })
 	return s, f, fault
 }
 
 func TestProviderReadFailureReconnectKeepsNodeConfiguration(t *testing.T) {
 	s, f, st := providerReadFixture(t)
 	ctx := context.Background()
-	before, writes := providerSettings(st.memStore)
+	before, writes := providerSettings(st.mem)
 	pushes := providerPushes(f)
 	st.failAt = -1
 	if calls := s.models().ManagedNodeCalls(ctx, "server"); len(calls) != 0 {
@@ -126,7 +119,7 @@ func TestProviderReadFailureReconnectKeepsNodeConfiguration(t *testing.T) {
 	if nodes, err := s.models().ManagedForNodes(ctx); err == nil || nodes != nil {
 		t.Fatal("node preparation hid its read failure")
 	}
-	after, afterWrites := providerSettings(st.memStore)
+	after, afterWrites := providerSettings(st.mem)
 	if writes != afterWrites || !reflect.DeepEqual(before, after) || !reflect.DeepEqual(pushes, providerPushes(f)) {
 		t.Fatal("failed reconnect read mutated settings or the node")
 	}
@@ -146,7 +139,7 @@ func TestProviderReadFailureReconnectKeepsNodeConfiguration(t *testing.T) {
 	if len(got) != len(pushes)+1 || !bytes.Equal(got[len(got)-1].Params, pushes[len(pushes)-1].Params) {
 		t.Error("recovered reconnect changed the complete node payload")
 	}
-	s.trustSrc = &trustStore{memStore: st.memStore, pending: []string{"pending_example"}}
+	s.trustSrc = &trustStore{memStore: st.mem, pending: []string{"pending_example"}}
 	reads := st.reads
 	if calls := s.models().ManagedNodeCalls(ctx, "pending_example"); len(calls) != 0 || st.reads != reads {
 		t.Error("pending computer received or read credentials")
