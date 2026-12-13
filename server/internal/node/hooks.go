@@ -1164,7 +1164,7 @@ func (n *Node) dispatchReadonlyDecision(ctx context.Context, in hookInput) (any,
 		return nil, false
 	}
 	st, ok := n.state.get(in.SessionID)
-	if !ok || !st.DispatchReadonly || !readonlyguard.ShouldDeny(in.ToolName, in.ToolInput, cmp.Or(in.Cwd, st.Cwd)) {
+	if !ok || !st.DispatchReadonly || !readonlyguard.ShouldDeny(in.ToolName, in.ToolInput, cmp.Or(in.Cwd, st.Cwd), n.dir, identity.DataDir(n.home)) {
 		return nil, false
 	}
 	n.logf("refused %s for readonly dispatch %s before execution", in.ToolName, short(in.SessionID))

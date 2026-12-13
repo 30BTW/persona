@@ -1,6 +1,4 @@
-// Package readonlycmd tells whether a Bash command is a strictly read-only inspection (git show/diff/log, gh pr view,
-// rg/grep/cat inside the workspace), for the capability step of a card's route (docs/assistant/unified-entry.md, "One
-// route for every card"). It fails closed on anything it cannot read.
+// Package readonlycmd classifies Bash inspections for permission cards and read-only dispatches.
 //
 //persona:layer library
 package readonlycmd
@@ -20,6 +18,10 @@ import (
 // within the task workspace). It fails closed on any unparseable syntax, command substitution,
 // output redirection, inline environment override, mutating subcommand, dangerous flag, or credential path.
 func Safe(raw json.RawMessage, cwd string) bool {
+	return scope{}.safe(raw, cwd)
+}
+
+func (policy scope) safe(raw json.RawMessage, cwd string) bool {
 	if len(raw) == 0 {
 		return false
 	}
@@ -29,7 +31,7 @@ func Safe(raw json.RawMessage, cwd string) bool {
 	if json.Unmarshal(raw, &in) != nil {
 		return false
 	}
-	cmd := strings.TrimSpace(in.Command)
+	cmd := strings.Trim(in.Command, " \t\n")
 	if cmd == "" {
 		return false
 	}
@@ -51,7 +53,7 @@ func Safe(raw json.RawMessage, cwd string) bool {
 		if shellcmd.CommandIndex(seg.Words, map[string]string{}) != 0 {
 			return false
 		}
-		if !safeReadonlySegment(seg.Words, cwd) {
+		if !policy.safeReadonlySegment(seg.Words, cwd) {
 			return false
 		}
 	}
@@ -59,10 +61,10 @@ func Safe(raw json.RawMessage, cwd string) bool {
 }
 
 func safeReadonlyRedirect(redirect string) bool {
-	if strings.TrimSpace(redirect) == "" {
+	if redirect == "" {
 		return true
 	}
-	for _, tok := range strings.Fields(redirect) {
+	for _, tok := range strings.Split(redirect, " ") {
 		switch tok {
 		case "2>&1", "1>&2", ">&2", ">/dev/null", "1>/dev/null", "2>/dev/null", "&>/dev/null":
 		default:
@@ -134,54 +136,60 @@ func matchesLongFlagPrefix(flag, blocked string, minLen int) bool {
 	return len(flag) >= minLen && strings.HasPrefix(blocked, flag)
 }
 
-func safeReadonlySegment(words []string, cwd string) bool {
+func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
+	if metadataOnly(words) && (policy.local() || words[0] != "find") {
+		return true
+	}
+	if words[0] == "find" {
+		return policy.local() && policy.safeFind(words[1:], cwd)
+	}
 	switch words[0] {
 	case "git":
-		return safeReadonlyGit(words[1:], cwd)
+		return policy.safeReadonlyGit(words[1:], cwd)
 	case "gh":
 		return safeReadonlyGH(words[1:])
 	case "rg":
-		return safeReadonlySearch(words[1:], cwd, true)
+		return policy.safeReadonlySearch(words[1:], cwd, true)
 	case "grep", "egrep", "fgrep":
-		return safeReadonlySearch(words[1:], cwd, false)
+		return policy.safeReadonlySearch(words[1:], cwd, false)
 	case "sort":
-		return safeReadonlySort(words[1:], cwd)
+		return policy.safeReadonlySort(words[1:], cwd)
 	case "uniq":
-		return safeReadonlyUniq(words[1:], cwd)
+		return policy.safeReadonlyUniq(words[1:], cwd)
 	case "cut":
-		return safeReadonlyCut(words[1:], cwd)
+		return policy.safeReadonlyCut(words[1:], cwd)
 	case "tr":
 		return safeReadonlyTr(words[1:])
 	case "nl":
-		return safeReadonlyNl(words[1:], cwd)
+		return policy.safeReadonlyNl(words[1:], cwd)
 	case "diff":
-		return safeReadonlyDiff(words[1:], cwd)
+		return policy.safeReadonlyDiff(words[1:], cwd)
 	case "cmp":
-		return safeReadonlyCmp(words[1:], cwd)
+		return policy.safeReadonlyCmp(words[1:], cwd)
 	case "comm":
-		return safeReadonlyComm(words[1:], cwd)
+		return policy.safeReadonlyComm(words[1:], cwd)
 	case "paste":
-		return safeReadonlyPaste(words[1:], cwd)
+		return policy.safeReadonlyPaste(words[1:], cwd)
 	case "tac":
-		return safeReadonlyTac(words[1:], cwd)
+		return policy.safeReadonlyTac(words[1:], cwd)
 	case "rev":
-		return safeReadonlyStrictFileTool(words[1:], cwd, "", "", nil, nil, -1)
+		return policy.safeReadonlyStrictFileTool(words[1:], cwd, "", "", nil, nil, -1)
 	case "fold":
-		return safeReadonlyFold(words[1:], cwd)
+		return policy.safeReadonlyFold(words[1:], cwd)
 	case "fmt":
-		return safeReadonlyFmt(words[1:], cwd)
+		return policy.safeReadonlyFmt(words[1:], cwd)
 	case "expand":
-		return safeReadonlyExpand(words[1:], cwd)
+		return policy.safeReadonlyExpand(words[1:], cwd)
 	case "unexpand":
-		return safeReadonlyUnexpand(words[1:], cwd)
+		return policy.safeReadonlyUnexpand(words[1:], cwd)
 	case "stat":
-		return safeReadonlyStat(words[1:], cwd)
+		return policy.safeReadonlyStat(words[1:], cwd)
 	case "file":
-		return safeReadonlyFile(words[1:], cwd)
+		return policy.safeReadonlyFile(words[1:], cwd)
 	case "sha1sum", "sha256sum", "sha512sum", "md5sum":
-		return safeReadonlyChecksum(words[1:], cwd, false)
+		return policy.safeReadonlyChecksum(words[1:], cwd, false)
 	case "shasum":
-		return safeReadonlyChecksum(words[1:], cwd, true)
+		return policy.safeReadonlyChecksum(words[1:], cwd, true)
 	case "basename", "dirname":
 		return safeReadonlyPathNameUtil(words[0], words[1:])
 	case "uname":
@@ -201,23 +209,23 @@ func safeReadonlySegment(words []string, cwd string) bool {
 	case "true", "false":
 		return len(words) == 1
 	case "cat":
-		return safeReadonlyFileTool(words[1:], cwd, false, false, false, nil)
+		return policy.safeReadonlyFileTool(words[1:], cwd, false, false, false, nil)
 	case "head":
-		return safeReadonlyFileTool(words[1:], cwd, false, false, false, map[string]bool{
+		return policy.safeReadonlyFileTool(words[1:], cwd, false, false, false, map[string]bool{
 			"-n": true, "-c": true, "--lines": true, "--bytes": true,
 		})
 	case "tail":
-		return safeReadonlyFileTool(words[1:], cwd, true, false, false, map[string]bool{
+		return policy.safeReadonlyFileTool(words[1:], cwd, true, false, false, map[string]bool{
 			"-n": true, "-c": true, "--lines": true, "--bytes": true,
 		})
 	case "ls":
 		// Do not include --color (optional =WHEN only, never consumes the next token) or -w / -I
 		// (take no argument on BSD/macOS ls). Reject -L/-H/--dereference symlink following.
-		return safeReadonlyFileTool(words[1:], cwd, false, false, true, map[string]bool{
+		return policy.safeReadonlyFileTool(words[1:], cwd, false, false, true, map[string]bool{
 			"--ignore": true, "--time-style": true, "--sort": true, "--format": true, "--width": true,
 		})
 	case "wc":
-		return safeReadonlyFileTool(words[1:], cwd, false, true, false, nil)
+		return policy.safeReadonlyFileTool(words[1:], cwd, false, true, false, nil)
 	case "pwd":
 		for _, a := range words[1:] {
 			if a != "-L" && a != "-P" {
@@ -230,7 +238,7 @@ func safeReadonlySegment(words []string, cwd string) bool {
 	}
 }
 
-func safeReadonlyGit(args []string, cwd string) bool {
+func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 	if readonlyGuardedDir(cwd) {
 		return false
 	}
@@ -247,23 +255,27 @@ func safeReadonlyGit(args []string, cwd string) bool {
 				return false
 			}
 			next := args[i+1]
+			base := curCwd
 			if filepath.IsAbs(next) {
-				if !safeReadonlyPath(next, cwd) {
+				base = cwd
+			}
+			if !validPathSyntax(next, base, false) {
+				return false
+			}
+			if policy.local() {
+				resolved, ok := policy.resolve(next, base)
+				if !ok || !within(resolved, base) {
+					return false
+				}
+				curCwd = resolved
+			} else {
+				if !policy.inWorkspace(next, base) {
 					return false
 				}
 				curCwd = filepath.Clean(next)
-			} else {
-				if !safeReadonlyPath(next, curCwd) {
-					return false
+				if !filepath.IsAbs(next) {
+					curCwd = filepath.Join(base, filepath.FromSlash(normalizeReadonlySlash(next)))
 				}
-				if curCwd != "" {
-					curCwd = filepath.Join(curCwd, filepath.FromSlash(normalizeReadonlySlash(next)))
-				} else {
-					curCwd = next
-				}
-			}
-			if readonlyGuardedDir(curCwd) {
-				return false
 			}
 			i += 2
 			continue
@@ -278,21 +290,24 @@ func safeReadonlyGit(args []string, cwd string) bool {
 		return false
 	}
 	sub := args[i]
+	if len(args) > i+1 && args[i+1] == "--help" {
+		return false
+	}
 	switch sub {
 	case "branch":
-		return safeReadonlyGitBranch(args[i+1:], curCwd)
+		return policy.safeReadonlyGitBranch(args[i+1:], curCwd)
 	case "tag":
-		return safeReadonlyGitTag(args[i+1:], curCwd)
+		return policy.safeReadonlyGitTag(args[i+1:], curCwd)
 	case "symbolic-ref":
-		return safeReadonlyGitSymbolicRef(args[i+1:], curCwd)
+		return policy.safeReadonlyGitSymbolicRef(args[i+1:], curCwd)
 	case "remote":
-		return safeReadonlyGitRemote(args[i+1:], curCwd)
+		return policy.safeReadonlyGitRemote(args[i+1:], curCwd)
 	case "stash":
-		return safeReadonlyGitStash(args[i+1:], curCwd)
+		return policy.safeReadonlyGitStash(args[i+1:], curCwd)
 	case "worktree":
 		return safeReadonlyGitWorktree(args[i+1:])
 	case "reflog":
-		return safeReadonlyGitReflog(args[i+1:], curCwd)
+		return policy.safeReadonlyGitReflog(args[i+1:], curCwd)
 	case "show", "diff", "diff-tree", "diff-index", "diff-files", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref", "cherry":
 	default:
 		return false
@@ -321,7 +336,7 @@ func safeReadonlyGit(args []string, cwd string) bool {
 			}
 			if strings.HasPrefix(a, "--") {
 				flag, _, hasVal := strings.Cut(a, "=")
-				if matchesLongFlagPrefix(flag, "--ext-diff", len("--ext")) ||
+				if flag == "--help" || matchesLongFlagPrefix(flag, "--ext-diff", len("--ext")) ||
 					matchesLongFlagPrefix(flag, "--textconv", len("--textc")) ||
 					matchesLongFlagPrefix(flag, "--no-index", len("--no-i")) ||
 					matchesLongFlagPrefix(flag, "--output", len("--out")) ||
@@ -501,14 +516,14 @@ func safeReadonlyGit(args []string, cwd string) bool {
 				continue
 			}
 		}
-		if !safeReadonlyGitArg(a, curCwd) {
+		if !policy.safeReadonlyGitArg(a, curCwd) {
 			return false
 		}
 	}
 	return true
 }
 
-func safeReadonlyGitBranch(args []string, curCwd string) bool {
+func (policy scope) safeReadonlyGitBranch(args []string, curCwd string) bool {
 	hasList := false
 	posCount := 0
 	afterEnd := false
@@ -531,18 +546,18 @@ func safeReadonlyGitBranch(args []string, curCwd string) bool {
 				"--column", "--no-column", "--ignore-case", "--omit-empty":
 			case "--merged", "--no-merged":
 				hasList = true
-				if inline && val != "" && !safeReadonlyGitArg(val, curCwd) {
+				if inline && val != "" && !policy.safeReadonlyGitArg(val, curCwd) {
 					return false
 				}
 			case "--contains", "--no-contains", "--points-at":
 				hasList = true
 				if inline {
-					if val != "" && !safeReadonlyGitArg(val, curCwd) {
+					if val != "" && !policy.safeReadonlyGitArg(val, curCwd) {
 						return false
 					}
 				} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 					i++
-					if !safeReadonlyGitArg(args[i], curCwd) {
+					if !policy.safeReadonlyGitArg(args[i], curCwd) {
 						return false
 					}
 				}
@@ -570,7 +585,7 @@ func safeReadonlyGitBranch(args []string, curCwd string) bool {
 			}
 			continue
 		}
-		if !safeReadonlyGitArg(arg, curCwd) {
+		if !policy.safeReadonlyGitArg(arg, curCwd) {
 			return false
 		}
 		posCount++
@@ -578,7 +593,7 @@ func safeReadonlyGitBranch(args []string, curCwd string) bool {
 	return posCount == 0 || hasList
 }
 
-func safeReadonlyGitTag(args []string, curCwd string) bool {
+func (policy scope) safeReadonlyGitTag(args []string, curCwd string) bool {
 	if len(args) == 0 {
 		return true
 	}
@@ -602,18 +617,18 @@ func safeReadonlyGitTag(args []string, curCwd string) bool {
 			case "--color", "--no-color", "--column", "--no-column", "--ignore-case":
 			case "--merged", "--no-merged":
 				hasList = true
-				if inline && val != "" && !safeReadonlyGitArg(val, curCwd) {
+				if inline && val != "" && !policy.safeReadonlyGitArg(val, curCwd) {
 					return false
 				}
 			case "--contains", "--no-contains", "--points-at":
 				hasList = true
 				if inline {
-					if val != "" && !safeReadonlyGitArg(val, curCwd) {
+					if val != "" && !policy.safeReadonlyGitArg(val, curCwd) {
 						return false
 					}
 				} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 					i++
-					if !safeReadonlyGitArg(args[i], curCwd) {
+					if !policy.safeReadonlyGitArg(args[i], curCwd) {
 						return false
 					}
 				}
@@ -649,7 +664,7 @@ func safeReadonlyGitTag(args []string, curCwd string) bool {
 			}
 			continue
 		}
-		if !safeReadonlyGitArg(arg, curCwd) {
+		if !policy.safeReadonlyGitArg(arg, curCwd) {
 			return false
 		}
 		posCount++
@@ -657,7 +672,7 @@ func safeReadonlyGitTag(args []string, curCwd string) bool {
 	return posCount == 0 || hasList
 }
 
-func safeReadonlyGitSymbolicRef(args []string, curCwd string) bool {
+func (policy scope) safeReadonlyGitSymbolicRef(args []string, curCwd string) bool {
 	posCount := 0
 	afterEnd := false
 	for i := 0; i < len(args); i++ {
@@ -674,7 +689,7 @@ func safeReadonlyGitSymbolicRef(args []string, curCwd string) bool {
 			}
 			continue
 		}
-		if !safeReadonlyGitArg(arg, curCwd) {
+		if !policy.safeReadonlyGitArg(arg, curCwd) {
 			return false
 		}
 		posCount++
@@ -682,7 +697,7 @@ func safeReadonlyGitSymbolicRef(args []string, curCwd string) bool {
 	return posCount <= 1
 }
 
-func safeReadonlyGitRemote(args []string, curCwd string) bool {
+func (policy scope) safeReadonlyGitRemote(args []string, curCwd string) bool {
 	if len(args) == 0 {
 		return true
 	}
@@ -700,7 +715,7 @@ func safeReadonlyGitRemote(args []string, curCwd string) bool {
 				}
 				continue
 			}
-			if !safeReadonlyGitArg(arg, curCwd) {
+			if !policy.safeReadonlyGitArg(arg, curCwd) {
 				return false
 			}
 			posCount++
@@ -715,15 +730,15 @@ func safeReadonlyGitRemote(args []string, curCwd string) bool {
 	return true
 }
 
-func safeReadonlyGitStash(args []string, curCwd string) bool {
+func (policy scope) safeReadonlyGitStash(args []string, curCwd string) bool {
 	if len(args) == 0 {
 		return false
 	}
 	switch args[0] {
 	case "list":
-		return safeReadonlyGit(append([]string{"log"}, args[1:]...), curCwd)
+		return policy.safeReadonlyGit(append([]string{"log"}, args[1:]...), curCwd)
 	case "show":
-		return safeReadonlyGit(append([]string{"diff"}, args[1:]...), curCwd)
+		return policy.safeReadonlyGit(append([]string{"diff"}, args[1:]...), curCwd)
 	default:
 		return false
 	}
@@ -743,7 +758,7 @@ func safeReadonlyGitWorktree(args []string) bool {
 	return true
 }
 
-func safeReadonlyGitReflog(args []string, curCwd string) bool {
+func (policy scope) safeReadonlyGitReflog(args []string, curCwd string) bool {
 	if len(args) == 0 {
 		return true
 	}
@@ -751,13 +766,13 @@ func safeReadonlyGitReflog(args []string, curCwd string) bool {
 	case "list":
 		return len(args) == 1
 	case "exists":
-		return len(args) == 2 && !strings.HasPrefix(args[1], "-") && safeReadonlyGitArg(args[1], curCwd)
+		return len(args) == 2 && !strings.HasPrefix(args[1], "-") && policy.safeReadonlyGitArg(args[1], curCwd)
 	case "expire", "delete", "drop", "write":
 		return false
 	case "show":
 		args = args[1:]
 	}
-	return safeReadonlyGit(append([]string{"log"}, args...), curCwd)
+	return policy.safeReadonlyGit(append([]string{"log"}, args...), curCwd)
 }
 
 func gitArgEmbeddedPaths(arg string) []string {
@@ -806,7 +821,7 @@ func gitArgEmbeddedPaths(arg string) []string {
 // so implicit --no-index paths (such as `git diff /dev/null /etc/passwd` or `.env`) and
 // tilde/traversal/credential paths cannot escape the task workspace, while allowing quoted
 // tracked-only git pathspecs (such as `git diff -- '*.go'`).
-func safeReadonlyGitArg(arg, cwd string) bool {
+func (policy scope) safeReadonlyGitArg(arg, cwd string) bool {
 	if arg == "" || strings.ContainsRune(arg, '\x00') || strings.HasPrefix(arg, "~") || strings.ContainsRune(arg, '$') {
 		return false
 	}
@@ -819,6 +834,9 @@ func safeReadonlyGitArg(arg, cwd string) bool {
 		}
 	}
 	for _, sub := range gitArgEmbeddedPaths(arg) {
+		if policy.local() && !policy.inWorkspace(sub, cwd) {
+			return false
+		}
 		if strings.HasPrefix(sub, "~") || strings.ContainsRune(sub, '\\') || isUnsafeCrossOSOrUNCPath(sub) || hasWindowsDrivePrefix(sub) || readonlyGuardedTarget(sub, cwd) {
 			return false
 		}
@@ -828,23 +846,7 @@ func safeReadonlyGitArg(arg, cwd string) bool {
 			}
 		}
 	}
-	if filepath.IsAbs(arg) {
-		if cwd == "" || !filepath.IsAbs(cwd) {
-			return false
-		}
-		cleanCwd := filepath.Clean(cwd)
-		cleanArg := filepath.Clean(arg)
-		rel, err := filepath.Rel(cleanCwd, cleanArg)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-			return false
-		}
-		for _, seg := range strings.Split(normalizeReadonlySlash(rel), "/") {
-			if seg == ".." || readonlyCredentialSegment(seg) {
-				return false
-			}
-		}
-	}
-	return true
+	return policy.inWorkspace(arg, cwd)
 }
 
 func ghShortValueFlags(cmd, sub string) string {
@@ -990,7 +992,7 @@ func safeReadonlyGH(args []string) bool {
 	return true
 }
 
-func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
+func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 	if readonlyGuardedDir(cwd) {
 		return false
 	}
@@ -1070,6 +1072,9 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 					matchesLongFlagPrefix(flag, "--dereference-recursive", len("--der"))) {
 					return false
 				}
+				if !isRG && flag != "--regexp" && matchesLongFlagPrefix(flag, "--regexp", 3) {
+					return false
+				}
 				if flag == "--regexp" {
 					hasPatternFlag = true
 					if !hasVal {
@@ -1143,18 +1148,25 @@ func safeReadonlySearch(args []string, cwd string, isRG bool) bool {
 		}
 		pos = pos[1:]
 	}
+	if len(pos) == 0 && policy.local() {
+		return policy.readPath(".", cwd, true)
+	}
 	for _, p := range pos {
-		if !safeReadonlyPath(p, cwd) {
+		if !policy.readPath(p, cwd, true) {
 			return false
 		}
 	}
 	return true
 }
 
-func safeReadonlyFileTool(args []string, cwd string, noFollow, rejectFiles0, noDeref bool, valueFlags map[string]bool) bool {
+func (policy scope) safeReadonlyFileTool(args []string, cwd string, noFollow, rejectFiles0, noDeref bool, valueFlags map[string]bool) bool {
 	if readonlyGuardedDir(cwd) {
 		return false
 	}
+	// GNU ls accepts recursive flags after paths. Collect all operands
+	// before applying one traversal policy to the entire invocation.
+	var operands []string
+	recursive := false
 	endOfFlags := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1165,6 +1177,9 @@ func safeReadonlyFileTool(args []string, cwd string, noFollow, rejectFiles0, noD
 			}
 			if strings.HasPrefix(a, "--") {
 				flag, _, hasVal := strings.Cut(a, "=")
+				if noDeref && matchesLongFlagPrefix(flag, "--recursive", 3) {
+					recursive = true
+				}
 				if noFollow && (matchesLongFlagPrefix(flag, "--follow", len("--f")) || matchesLongFlagPrefix(flag, "--pid", len("--p"))) {
 					return false
 				}
@@ -1186,6 +1201,14 @@ func safeReadonlyFileTool(args []string, cwd string, noFollow, rejectFiles0, noD
 				if noFollow && strings.ContainsAny(a[1:], "fF") {
 					return false
 				}
+				if noDeref && strings.Contains(a[1:], "R") {
+					recursive = true
+				}
+				// -I and -w take a value on GNU ls but not on every BSD.
+				// Do not let an ambiguous value hide the next option.
+				if noDeref && strings.ContainsAny(a[1:], "Iw") && i+1 < len(args) && args[i+1] == "--" {
+					return false
+				}
 				if noDeref && strings.ContainsAny(a[1:], "LH") {
 					return false
 				}
@@ -1198,14 +1221,17 @@ func safeReadonlyFileTool(args []string, cwd string, noFollow, rejectFiles0, noD
 				continue
 			}
 		}
-		if !safeReadonlyPath(a, cwd) {
+		operands = append(operands, a)
+	}
+	for _, a := range operands {
+		if !policy.readPath(a, cwd, recursive) {
 			return false
 		}
 	}
-	return true
+	return !recursive || len(operands) > 0 || policy.readPath(".", cwd, true)
 }
 
-func safeReadonlyStrictFileTool(args []string, cwd, shortBool, shortVal string, longFlags, longInlineOK map[string]bool, maxFiles int) bool {
+func (policy scope) safeReadonlyStrictFileTool(args []string, cwd, shortBool, shortVal string, longFlags, longInlineOK map[string]bool, maxFiles int) bool {
 	if readonlyGuardedDir(cwd) {
 		return false
 	}
@@ -1275,16 +1301,16 @@ func safeReadonlyStrictFileTool(args []string, cwd, shortBool, shortVal string, 
 		return false
 	}
 	for _, f := range files {
-		if (f.afterEnd || f.val != "-") && !safeReadonlyPath(f.val, cwd) {
+		if (f.afterEnd || f.val != "-") && !policy.workspacePath(f.val, cwd) {
 			return false
 		}
 	}
 	return true
 }
 
-func safeReadonlySort(args []string, cwd string) bool {
+func (policy scope) safeReadonlySort(args []string, cwd string) bool {
 	// Rejects -o/--output, --compress-program, --files0-from, -T/--temporary-directory, --random-source.
-	return safeReadonlyStrictFileTool(args, cwd, "bdfgiMhnRrVcCmsuz", "ktS", map[string]bool{
+	return policy.safeReadonlyStrictFileTool(args, cwd, "bdfgiMhnRrVcCmsuz", "ktS", map[string]bool{
 		"--ignore-leading-blanks": false, "--dictionary-order": false, "--ignore-case": false,
 		"--general-numeric-sort": false, "--ignore-nonprinting": false, "--month-sort": false,
 		"--human-numeric-sort": false, "--numeric-sort": false, "--random-sort": false,
@@ -1295,17 +1321,17 @@ func safeReadonlySort(args []string, cwd string) bool {
 	}, map[string]bool{"--check": true}, -1)
 }
 
-func safeReadonlyUniq(args []string, cwd string) bool {
+func (policy scope) safeReadonlyUniq(args []string, cwd string) bool {
 	// At most 1 positional operand: a second operand is an output file path.
-	return safeReadonlyStrictFileTool(args, cwd, "cdDiuz", "fsw", map[string]bool{
+	return policy.safeReadonlyStrictFileTool(args, cwd, "cdDiuz", "fsw", map[string]bool{
 		"--count": false, "--repeated": false, "--all-repeated": false, "--group": false,
 		"--ignore-case": false, "--unique": false, "--zero-terminated": false,
 		"--skip-fields": true, "--skip-chars": true, "--check-chars": true,
 	}, map[string]bool{"--all-repeated": true, "--group": true}, 1)
 }
 
-func safeReadonlyCut(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "nsz", "bcfd", map[string]bool{
+func (policy scope) safeReadonlyCut(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "nsz", "bcfd", map[string]bool{
 		"--complement": false, "--only-delimited": false, "--zero-terminated": false,
 		"--bytes": true, "--characters": true, "--fields": true, "--delimiter": true, "--output-delimiter": true,
 	}, nil, -1)
@@ -1357,8 +1383,8 @@ func safeReadonlyTr(args []string) bool {
 	return posCount >= 1 && posCount <= 2
 }
 
-func safeReadonlyNl(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "p", "bdfhilnsvw", map[string]bool{
+func (policy scope) safeReadonlyNl(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "p", "bdfhilnsvw", map[string]bool{
 		"--body-numbering": true, "--section-delimiter": true, "--footer-numbering": true,
 		"--header-numbering": true, "--line-increment": true, "--join-blank-lines": true,
 		"--number-format": true, "--no-renumber": false, "--number-separator": true,
@@ -1366,9 +1392,9 @@ func safeReadonlyNl(args []string, cwd string) bool {
 	}, nil, -1)
 }
 
-func safeReadonlyDiff(args []string, cwd string) bool {
+func (policy scope) safeReadonlyDiff(args []string, cwd string) bool {
 	// File-to-file non-recursive diff only: rejects -r/--recursive, --from-file, --to-file, -X/--exclude-from.
-	return safeReadonlyStrictFileTool(args, cwd, "abBcdeEinpNqstuwyZ", "CUWLFI", map[string]bool{
+	return policy.safeReadonlyStrictFileTool(args, cwd, "abBcdeEinpNqstuwyZ", "CUWLFI", map[string]bool{
 		"--brief": false, "--report-identical-files": false, "--unified": false, "--context": false,
 		"--minimal": false, "--ignore-case": false, "--ignore-space-change": false,
 		"--ignore-all-space": false, "--ignore-blank-lines": false, "--ignore-trailing-space": false,
@@ -1381,82 +1407,82 @@ func safeReadonlyDiff(args []string, cwd string) bool {
 	}, map[string]bool{"--unified": true, "--context": true, "--color": true}, 2)
 }
 
-func safeReadonlyCmp(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "bls", "in", map[string]bool{
+func (policy scope) safeReadonlyCmp(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "bls", "in", map[string]bool{
 		"--print-bytes": false, "--verbose": false, "--quiet": false, "--silent": false,
 		"--ignore-initial": true, "--bytes": true,
 	}, nil, 2)
 }
 
-func safeReadonlyComm(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "123iz", "", map[string]bool{
+func (policy scope) safeReadonlyComm(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "123iz", "", map[string]bool{
 		"--check-order": false, "--nocheck-order": false, "--total": false,
 		"--zero-terminated": false, "--output-delimiter": true,
 	}, nil, 2)
 }
 
-func safeReadonlyPaste(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "sz", "d", map[string]bool{
+func (policy scope) safeReadonlyPaste(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "sz", "d", map[string]bool{
 		"--serial": false, "--zero-terminated": false, "--delimiters": true,
 	}, nil, -1)
 }
 
-func safeReadonlyTac(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "br", "s", map[string]bool{
+func (policy scope) safeReadonlyTac(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "br", "s", map[string]bool{
 		"--before": false, "--regex": false, "--separator": true,
 	}, nil, -1)
 }
 
-func safeReadonlyFold(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "bs", "w", map[string]bool{
+func (policy scope) safeReadonlyFold(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "bs", "w", map[string]bool{
 		"--bytes": false, "--spaces": false, "--width": true,
 	}, nil, -1)
 }
 
-func safeReadonlyFmt(args []string, cwd string) bool {
+func (policy scope) safeReadonlyFmt(args []string, cwd string) bool {
 	// Reject -p fail-closed: BSD/macOS fmt -p is boolean while GNU fmt -p takes a prefix argument; --prefix remains available.
-	return safeReadonlyStrictFileTool(args, cwd, "cstu", "wg", map[string]bool{
+	return policy.safeReadonlyStrictFileTool(args, cwd, "cstu", "wg", map[string]bool{
 		"--crown-margin": false, "--split-only": false, "--tagged-paragraph": false, "--uniform-spacing": false,
 		"--width": true, "--goal": true, "--prefix": true,
 	}, nil, -1)
 }
 
-func safeReadonlyExpand(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "i", "t", map[string]bool{
+func (policy scope) safeReadonlyExpand(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "i", "t", map[string]bool{
 		"--initial": false, "--tabs": true,
 	}, nil, -1)
 }
 
-func safeReadonlyUnexpand(args []string, cwd string) bool {
-	return safeReadonlyStrictFileTool(args, cwd, "a", "t", map[string]bool{
+func (policy scope) safeReadonlyUnexpand(args []string, cwd string) bool {
+	return policy.safeReadonlyStrictFileTool(args, cwd, "a", "t", map[string]bool{
 		"--all": false, "--first-only": false, "--tabs": true,
 	}, nil, -1)
 }
 
-func safeReadonlyStat(args []string, cwd string) bool {
+func (policy scope) safeReadonlyStat(args []string, cwd string) bool {
 	// Rejects -L/--dereference (symlink following) as well as -f and -t (whose arity differs between GNU and BSD/macOS stat).
-	return safeReadonlyStrictFileTool(args, cwd, "xsrln", "c", map[string]bool{
+	return policy.safeReadonlyStrictFileTool(args, cwd, "xsrln", "c", map[string]bool{
 		"--format": true, "--printf": true, "--terse": false, "--file-system": false,
 	}, nil, -1)
 }
 
-func safeReadonlyFile(args []string, cwd string) bool {
+func (policy scope) safeReadonlyFile(args []string, cwd string) bool {
 	// Rejects -L/--dereference, -f/--files-from, -m/--magic-file, -z/-Z/--uncompress, and -s/--special-files.
-	return safeReadonlyStrictFileTool(args, cwd, "biIhkN0", "", map[string]bool{
+	return policy.safeReadonlyStrictFileTool(args, cwd, "biIhkN0", "", map[string]bool{
 		"--brief": false, "--mime": false, "--mime-type": false, "--mime-encoding": false,
 		"--no-dereference": false, "--keep-going": false, "--no-pad": false, "--print0": false,
 	}, nil, -1)
 }
 
-func safeReadonlyChecksum(args []string, cwd string, isShasum bool) bool {
+func (policy scope) safeReadonlyChecksum(args []string, cwd string, isShasum bool) bool {
 	// Hashing workspace files only: rejects -c/--check (which reads paths from inside the checksum file).
 	if isShasum {
-		return safeReadonlyStrictFileTool(args, cwd, "btU0", "a", map[string]bool{
+		return policy.safeReadonlyStrictFileTool(args, cwd, "btU0", "a", map[string]bool{
 			"--algorithm": true, "--binary": false, "--text": false,
 			"--UNIVERSAL": false, "--01": false, "--tag": false,
 		}, nil, -1)
 	}
-	return safeReadonlyStrictFileTool(args, cwd, "btz", "", map[string]bool{
+	return policy.safeReadonlyStrictFileTool(args, cwd, "btz", "", map[string]bool{
 		"--binary": false, "--text": false, "--tag": false, "--zero": false,
 	}, nil, -1)
 }
@@ -1875,7 +1901,7 @@ func readonlyGuardedTarget(arg, cwd string) bool {
 	return false
 }
 
-func safeReadonlyPath(arg, cwd string) bool {
+func validPathSyntax(arg, cwd string, allowParent bool) bool {
 	if arg == "" || strings.ContainsRune(arg, '\x00') {
 		return false
 	}
@@ -1886,27 +1912,15 @@ func safeReadonlyPath(arg, cwd string) bool {
 		return false
 	}
 	for _, seg := range strings.Split(normalizeReadonlySlash(arg), "/") {
-		if seg == ".." || readonlyCredentialSegment(seg) {
+		if (!allowParent && seg == "..") || readonlyCredentialSegment(seg) {
 			return false
-		}
-	}
-	if filepath.IsAbs(arg) {
-		if cwd == "" || !filepath.IsAbs(cwd) {
-			return false
-		}
-		cleanCwd := filepath.Clean(cwd)
-		cleanArg := filepath.Clean(arg)
-		rel, err := filepath.Rel(cleanCwd, cleanArg)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-			return false
-		}
-		for _, seg := range strings.Split(normalizeReadonlySlash(rel), "/") {
-			if seg == ".." || readonlyCredentialSegment(seg) {
-				return false
-			}
 		}
 	}
 	return true
+}
+
+func (policy scope) workspacePath(arg, cwd string) bool {
+	return validPathSyntax(arg, cwd, false) && policy.inWorkspace(arg, cwd)
 }
 
 func readonlyGuardedDir(dir string) bool {
