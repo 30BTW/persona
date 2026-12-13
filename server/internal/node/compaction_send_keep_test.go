@@ -11,14 +11,9 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// #21579: when an owner send hits a condition that normally replaces the process (here the CLAUDE.md digest went
-// stale after start), a process that is mid-compaction must be kept: the message is written to it and Claude Code
-// queues it behind the compaction. Killing the compacting process instead leaves session.compaction=running forever
-// (the replacement carries no compaction flags). The process must not be restarted, which the fake CLI records by
-// appending one argv line per spawn.
+// #21579: a restart during compaction would orphan its running status.
 func TestAssistantSendKeepsCompactingProcessForRestart(t *testing.T) {
-	f := cliTest(t)
-	cwd := t.TempDir()
+	f, cwd := cliTestBash(t), t.TempDir()
 	id, err := f.n.assistantSend(context.Background(), "", cwd, "claude", "first hello", nil, "", "", cliExec())
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +30,6 @@ func TestAssistantSendKeepsCompactingProcessForRestart(t *testing.T) {
 	if p == nil {
 		t.Fatal("no process for the conversation")
 	}
-	startedPID := p.cmd.Process.Pid
 
 	// Simulate an in-place main-chat compaction on the live process and its session record.
 	startedAt := time.Now().UTC().Add(-time.Second)
@@ -55,21 +49,8 @@ func TestAssistantSendKeepsCompactingProcessForRestart(t *testing.T) {
 		t.Fatalf("send during compaction: %v", err)
 	}
 
-	// The same process must still own the conversation and be alive (not stopped and replaced).
-	p2 := f.proc(id)
-	if p2 == nil {
-		t.Fatal("process disappeared after the send")
-	}
-	if p2 != p {
-		t.Fatalf("the compacting process was replaced: old pid=%d new pid=%d", startedPID, p2.cmd.Process.Pid)
-	}
-	if !p2.alive() {
-		t.Fatal("the retained compacting process is not alive")
-	}
-	select {
-	case <-p2.exited:
-		t.Fatal("the retained compacting process exited")
-	default:
+	if f.proc(id) != p || !p.alive() {
+		t.Fatal("compacting process was stopped or replaced")
 	}
 
 	// The owner message was delivered to the retained process's stdin.
@@ -89,5 +70,84 @@ func TestAssistantSendKeepsCompactingProcessForRestart(t *testing.T) {
 	f.n.sweepCompactions()
 	if c := f.session(t, id).Compaction; c == nil || c.State != proto.CompactionRunning {
 		t.Fatalf("sweep ended the compaction the live process still owns: %+v", c)
+	}
+}
+
+func TestMCPSchemaStaleResumesOnlyWhenIdle(t *testing.T) {
+	f, cwd := cliTestBash(t), t.TempDir()
+	send := func(id string) string {
+		t.Helper()
+		id, err := f.n.assistantSend(t.Context(), id, cwd, "claude", "hello", nil, "", "", cliExec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.idle(t, id)
+		return id
+	}
+	f.fh.setCatalog("first", nil)
+	id := send("")
+	p := f.proc(id)
+	writeFakeClaudeTranscript(t, f.n, id)
+	send(id)
+	checkKept := func() {
+		t.Helper()
+		if f.proc(id) != p || !p.alive() || p.startupCatalog() != "first" {
+			t.Fatal("active process replaced or marked current")
+		}
+	}
+	checkKept()
+	manual := func(on bool) { p.mu.Lock(); p.manual = on; p.mu.Unlock() }
+	f.fh.setCatalog("second", nil)
+	manual(true)
+	send(id)
+	checkKept()
+	manual(false)
+	// Work begins during the RPC, after the initial idle check.
+	f.fh.setCatalog("second", func() { manual(true) })
+	send(id)
+	checkKept()
+	manual(false)
+	// A live hook is only visible to stopSettled's final check.
+	leave := make(chan func(), 1)
+	f.fh.setCatalog("second", func() { leave <- f.n.hookFlights.enter(id) })
+	send(id)
+	checkKept()
+	select {
+	case release := <-leave:
+		release()
+	default:
+		t.Fatal("no probe during hook race")
+	}
+	send(id)
+	resumed := f.proc(id)
+	if resumed == p || resumed.startupCatalog() != "second" {
+		t.Fatal("idle process did not refresh")
+	}
+	send(id)
+	if f.proc(id) != resumed || strings.Count(f.file("cli-argv"), "--resume "+id) != 1 {
+		t.Fatal("expected exactly one resume")
+	}
+}
+
+func TestWarmSpareRejectsStaleCatalog(t *testing.T) {
+	f, cwd := cliTestBash(t), t.TempDir()
+	f.fh.setCatalog("before", nil)
+	if err := f.n.assistantWarm(cwd, "claude", cliExec()); err != nil {
+		t.Fatal(err)
+	}
+	f.n.mu.Lock()
+	spare := f.n.spare
+	f.n.mu.Unlock()
+	if spare == nil || spare.startupCatalog() != "before" {
+		t.Fatal("missing warm snapshot")
+	}
+	f.fh.setCatalog("after", nil)
+	id, err := f.n.assistantSend(t.Context(), "", cwd, "claude", "hello", nil, "", "", cliExec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t, id)
+	if id == spare.id || f.proc(id).startupCatalog() != "after" || spare.startupCatalog() != "before" {
+		t.Fatal("stale spare was adopted or relabeled")
 	}
 }

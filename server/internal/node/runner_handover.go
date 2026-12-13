@@ -92,6 +92,7 @@ type runnerRecord struct {
 	ProcKey         string                        `json:"proc_key,omitempty"`
 	SupervisionRole assistantwire.SupervisionRole `json:"supervision_role,omitempty"`
 	Instructions    string                        `json:"instructions,omitempty"`
+	CatalogDigest   string                        `json:"catalog_digest,omitempty"`
 	CanBypass       bool                          `json:"can_bypass,omitempty"`
 	Busy            bool                          `json:"busy,omitempty"`
 	FinalMessage    bool                          `json:"final_message,omitempty"`
@@ -242,6 +243,7 @@ func (p *assistantProc) snapshot(cursor uint64, gp *gateProxy) runnerRecord {
 		WritePolicy: p.writeLaunchPolicy, Origin: p.origin, Endpoint: p.endpoint, TUI: p.tui, CacheBase: r.ends.CacheBase, Gate: r.ends.GateBase != ""}
 	p.mu.Lock()
 	rec.LastActive = p.lastActive.UTC()
+	rec.CatalogDigest = p.catalogDigest
 	rec.Mode, rec.Effort, rec.Model, rec.Fingerprint, rec.ProcKey = p.mode, p.effort, p.model, p.fingerprint, p.procKey
 	rec.SupervisionRole = p.model.SupervisionRole
 	rec.Instructions, rec.CanBypass, rec.Busy, rec.FinalMessage = p.instructions, p.canBypass, p.busy, p.finalMessage
@@ -928,7 +930,7 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: rec.Launcher, cwd: rec.Cwd, cmd: cmd, stdin: runner,
 		exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive,
 		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
-		instructions: rec.Instructions, personaMCPOnly: rec.PersonaMCPOnly, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet},
+		instructions: rec.Instructions, catalogDigest: rec.CatalogDigest, personaMCPOnly: rec.PersonaMCPOnly, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet},
 		writeLaunchPolicy: rec.WritePolicy,
 		guest:             rec.Guest, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint, tui: rec.TUI,
 		busy: rec.Busy, finalMessage: rec.FinalMessage, context: rec.Context, tasks: slices.Clone(rec.Tasks), tasksObserved: rec.TasksObserved,

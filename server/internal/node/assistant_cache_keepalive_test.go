@@ -960,10 +960,11 @@ func TestCacheWarmRecyclingRetainsFailureBeforeReplacement(t *testing.T) {
 }
 
 func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
-	for _, stage := range []string{"result", "next send", "idle release"} {
+	for _, stage := range []string{"result", "next send", "idle release", "during compaction"} {
 		t.Run(stage, func(t *testing.T) {
 			f := cliTestBash(t)
 			f.fakeLaunch(t)
+			f.fh.setCatalog("launch", nil)
 			const launcher = "cache-gateway"
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPost && r.URL.Path == "/private-provider-path/v1/messages" {
@@ -993,6 +994,24 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			writeFile(t, path, `{"type":"user","message":{"role":"user","content":"initial turn"}}`+"\n")
 			f.n.setPath(id, path)
 
+			var done chan error
+			if stage == "during compaction" {
+				done = make(chan error, 1)
+				first.mu.Lock()
+				first.context = idleCompactPolicy.ContextTokens
+				first.mu.Unlock()
+				f.n.state.update(id, func(st *sessionState) bool {
+					st.IdleCompaction = &idleCompactionState{Policy: idleCompactPolicy, Since: time.Now().Add(-time.Hour), Tokens: idleCompactPolicy.ContextTokens}
+					return true
+				})
+				writeFile(t, filepath.Join(f.dir, "hold"), "")
+				input := idleCompactionInput{At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceFollowup}}
+				go func() {
+					_, err := f.n.assistantSend(context.WithValue(ctx, idleCompactionInputKey{}, input), id, cwd, launcher, "continue directly", nil, "", "", e)
+					done <- err
+				}()
+				cliWait(t, "idle compaction", func() bool { return strings.Contains(f.file("stdin.jsonl"), `"/compact"`) })
+			}
 			// Leave the real CLI alive while its forwarder fails twice.
 			for i := range 2 {
 				req, err := http.NewRequestWithContext(ctx, http.MethodPost, first.cacheProxy.BaseURL()+"/v1/messages", strings.NewReader(cacheFixtureBody))
@@ -1048,11 +1067,17 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 					t.Fatal("idle release tried compacting with the tripped proxy")
 				}
 			}
-			if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "continue directly", nil, "", "", e); err != nil {
+			if done != nil {
+				if err := os.Remove(filepath.Join(f.dir, "hold")); err != nil {
+					t.Fatal(err)
+				}
+				idleCompactStream(f.n, first, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"post_tokens":90000}}`, `{"type":"result","subtype":"success"}`)
+				idleCompactAwait(t, done)
+			} else if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "continue directly", nil, "", "", e); err != nil {
 				t.Fatal(err)
 			}
 			p := f.proc(id)
-			if p == nil || p == first || first.alive() || p.cacheProxy != nil {
+			if p == nil || p == first || first.alive() || p.cacheProxy != nil || p.startupCatalog() != "launch" {
 				t.Fatal("next message did not replace the tripped CLI with a direct one")
 			}
 			settings, err := readLauncherSettings(filepath.Join(f.n.dir, "launcher-settings", "assistant-compact-"+id+".json"), cwd, f.n.home)

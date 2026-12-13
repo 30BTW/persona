@@ -71,6 +71,7 @@ func TestClaudeCompactionResult(t *testing.T) {
 func TestColdAssistantCompactionUsesCurrentManagedWindow(t *testing.T) {
 	f := cliTestBash(t)
 	f.fakeLaunch(t)
+	f.fh.setCatalog("compact", nil)
 	const launcher = "compact-gateway"
 	f.n.setManaged([]proto.ManagedLauncher{{Name: launcher, Model: "example-model"}})
 	for _, tc := range []struct {
@@ -96,8 +97,8 @@ func TestColdAssistantCompactionUsesCurrentManagedWindow(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := f.proc(id)
-			if p == nil {
-				t.Fatal("cold compaction did not start Claude")
+			if p == nil || p.startupCatalog() != "compact" {
+				t.Fatal("cold compaction did not start Claude with the catalog")
 			}
 			if got := envValue(p.cmd.Env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW"); got != strconv.Itoa(tc.want) {
 				t.Fatalf("cold compaction window = %q, want %d", got, tc.want)

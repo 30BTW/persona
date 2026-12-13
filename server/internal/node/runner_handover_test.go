@@ -97,6 +97,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	defer cancel()
 
 	a := residentFixture(t, dir, "v1")
+	a.fh.setCatalog("launch", nil)
 	writeScript(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+fakeCLI, 0700)
 	cliDir := a.dir // the CLI keeps the environment it started with
 	id := newUUID()
@@ -163,7 +164,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	if err == nil {
 		err = json.Unmarshal(b, &rec)
 	}
-	if err != nil || rec.RunnerPID != meta.PID || rec.LastSeq == 0 || !rec.Busy || !rec.Gate {
+	if err != nil || rec.CatalogDigest != "launch" || rec.RunnerPID != meta.PID || rec.LastSeq == 0 || !rec.Busy || !rec.Gate {
 		t.Fatalf("handover record %+v (%v)", rec, err)
 	}
 	if fi, err := os.Stat(runnerRecordPath(dir, id)); err != nil || fi.Mode().Perm() != 0o600 {
@@ -222,7 +223,7 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	bf.n.installRunnerAdoptions()
 	adopted := bf.n.keeper.adopt(bf.n)
 	bf.n.resumeAssistants(adopted)
-	if len(adopted) != 1 || adopted[0].id != id {
+	if len(adopted) != 1 || adopted[0].id != id || adopted[0].startupCatalog() != "launch" {
 		t.Fatalf("adopted %v", adopted)
 	}
 	q := adopted[0]

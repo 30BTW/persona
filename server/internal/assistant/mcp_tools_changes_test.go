@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -14,8 +15,7 @@ import (
 
 func TestLeaderToolWatchDoesNotCacheStateReadFailure(t *testing.T) {
 	ft := newFleetTest(t)
-	s := ft.s
-	ctx := context.Background()
+	s, ctx := ft.s, t.Context()
 	cursor, _ := s.mcpChanges.Snapshot()
 	s.mcpChanges.Notify()
 	ft.st.FailSettings(errors.New("database down"))
@@ -25,29 +25,30 @@ func TestLeaderToolWatchDoesNotCacheStateReadFailure(t *testing.T) {
 	}
 	ft.st.FailSettings(nil)
 	// No further task-link change: retrying the unconsumed cursor must recover.
-	recovered := s.sessionMCPToolsSince(ctx, "mac", "leader", false, false, cursor)
-	if recovered["error"] != nil || recovered["revision"] == nil || recovered["unchanged"] == true {
-		t.Fatalf("state recovery needs another link change: %+v", recovered)
-	}
+	discoveryTools(t, s.sessionMCPToolsSince(ctx, "mac", "leader", false, false, cursor))
 }
 
 func TestLeaderToolWatchCancellationAndRestart(t *testing.T) {
 	s, _ := newQuietService(t)
-	cursor, changed := s.mcpChanges.Snapshot()
-	ctx, cancel := context.WithCancel(context.Background())
+	first := s.sessionMCPToolsSince(t.Context(), "box", "unknown", false, false, "")
+	_, cursor := discoveryTools(t, first)
+	digest := first["catalog_digest"].(string)
+	if digest == "" || !strings.Contains(cursor, ":catalog_digest="+digest) {
+		t.Fatal("cursor omits catalog")
+	}
+	discoveryTools(t, s.sessionMCPToolsSince(t.Context(), "box", "unknown", false, false, strings.Replace(cursor, digest, "previous", 1)))
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	got := s.sessionMCPToolsSince(ctx, "box", "unknown", false, false, cursor)
 	if got["unchanged"] != true || got["revision"] != cursor {
 		t.Fatalf("cancelled watch: %+v", got)
 	}
-	select {
-	case <-changed:
+	if next, _ := s.mcpChanges.Snapshot(); !strings.HasPrefix(cursor, next+":") {
 		t.Fatal("cancellation changed rights")
-	default:
 	}
 	other, _ := newQuietService(t)
 	restarted := other.sessionMCPToolsSince(context.Background(), "box", "unknown", false, false, cursor)
-	if restarted["revision"] == cursor || restarted["unchanged"] == true {
+	if restarted["revision"] == cursor || restarted["unchanged"] == true || restarted["catalog_digest"] != digest {
 		t.Fatalf("restart did not invalidate the old cursor: %+v", restarted)
 	}
 }
@@ -133,11 +134,9 @@ func TestLeaderWatchRegisteredBeforeLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cursor, _ := s.mcpChanges.Snapshot()
-	watchCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	_, cursor := discoveryTools(t, s.sessionMCPToolsSince(ctx, "box", "leader", false, false, ""))
 	result := make(chan map[string]any, 1)
-	go func() { result <- s.sessionMCPToolsSince(watchCtx, "box", "leader", false, false, cursor) }()
+	go func() { result <- s.sessionMCPToolsSince(t.Context(), "box", "leader", false, false, cursor) }()
 	if err := s.linkPlanAgent(ctx, PlanTask{TodoID: todo.ID, Role: roleLeader}, "box", "leader", false); err != nil {
 		t.Fatal(err)
 	}

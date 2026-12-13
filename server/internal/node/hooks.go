@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -546,11 +545,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			res = proto.TextResult("Persona hub error: "+err.Error(), true)
 		}
 		if res.IsError && res.ErrorKind == toolschema.Outdated {
-			c := &n.toolVisibility
-			c.mu.Lock()
-			c.evictSessionSnapshotsLocked(mcpSID)
-			maps.DeleteFunc(c.flights, func(k mcpFlightKey, _ *mcpDiscoverFlight) bool { return k.key.session == mcpSID })
-			c.mu.Unlock()
+			n.toolVisibility.evictSession(mcpSID)
 		}
 		n.toolViews.stripResult(viewSession, req.Name, &res)
 		resp = res

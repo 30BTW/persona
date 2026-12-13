@@ -67,7 +67,8 @@ func TestAssistantColdStartControlTimeoutRetries(t *testing.T) {
 }
 
 func testAssistantColdStartControlTimeoutRetries(t *testing.T, text string) {
-	f := cliTest(t)
+	f := cliTestBash(t)
+	f.fh.setCatalog("retry", nil)
 	shortControlWaits(t)
 	prefix := `if [ "$PERSONA_ASSISTANT" = 1 ]; then
  echo start >> "$CLI_FAKE_DIR/starts"
@@ -88,6 +89,9 @@ fi
 		t.Fatal(err)
 	}
 	f.idle(t, id)
+	if f.proc(id).startupCatalog() != "retry" {
+		t.Fatal("retry dropped the startup catalog")
+	}
 	controlTranscript(t, f, id)
 	checkControlState(t, f, id, "acceptEdits", "high")
 	if got := strings.Count(f.file("starts"), "start"); got != 2 {

@@ -499,6 +499,10 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if !p.WithVisibility {
 			delete(out, "tool_visibility")
 		}
+		if p.CatalogOnly {
+			delete(out, "tools")
+			return out, true, nil
+		}
 		if p.ToolSet == assistantwire.ToolSetDesktop {
 			return out, true, nil
 		}

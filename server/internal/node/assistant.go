@@ -137,8 +137,9 @@ type assistantProc struct {
 	// instructions is the digest of the CLAUDE.md / AGENTS.md in cwd when it started (instructionsDigest): the agent
 	// reads them only at start, so once the hub rewrites them (new prompts, assistant.prepare) the next idle message
 	// resumes the conversation in a fresh process (instructionsStale).
-	instructions string
-	mcpRevision  string // the prepared MCP configuration read at process startup
+	instructions  string
+	catalogDigest string // startup snapshot, protected by mu
+	mcpRevision   string // the prepared MCP configuration read at process startup
 	// noAskSkills and noAsk: the assistant's skills its no-ask rules came from (--allowedTools, assistantTools) and what
 	// those rules were (assistantskills.NoAskKey) when it started: they too are read only at start, so once a granted
 	// skill comes, changes or goes, the next idle message resumes it in a fresh process (instructionsStale).
@@ -1440,24 +1441,35 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		n.awaitRoundTurn(ctx, p)
 	}
 	currentExecution := execution
+	// Active turns keep their startup snapshot. Check again on the first idle send.
+	mcpSchemaStale := false
+	if p != nil && resume {
+		p.mu.Lock()
+		idle := !p.workingLocked() && !p.releaseCompaction
+		p.mu.Unlock()
+		if idle {
+			mcpSchemaStale = n.staleCatalog(ctx, p)
+		}
+	}
 	// Pin only a process this send can actually retain. A restart for tools, permissions, instructions, categories or recovery must
 	// use the manager's current revision, never the old process's binding in a new process.
 	categoriesStale := guest == nil && n.categoriesStale(p, cwd)
 	instructionsStale := p != nil && (p.instructionsStale() || p.agent == "claude" && p.mcpRevision != n.preparedMCPMounts(cwd).Revision)
-	if proto.IsExternalLauncher(launcher) && p != nil && p.alive() && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale {
+	if proto.IsExternalLauncher(launcher) && p != nil && p.alive() && !otherTools && !mcpSchemaStale && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale {
 		execution = pinExternalExecution(p, launcher, execution)
 	}
 	writePolicyStale := p != nil && (p.agent == "claude" || p.agent == "codex") && !p.writeLaunchPolicy.Equal(n.assistantWriteLaunchPolicy(ctx, execution))
-	if p != nil && !otherTools && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !writePolicyStale && !n.toolSearchStale(p) {
+	if p != nil && !otherTools && !mcpSchemaStale && !restartForRecovery && !p.needsRestartFor(want) && !instructionsStale && !categoriesStale && !writePolicyStale && !n.toolSearchStale(p) {
 		n.liveSwitch(ctx, p, launcher, execution) // L0: only the model or effort changed, into the running process
 	}
 	executionChanged := p != nil && (p.launcher != launcher || p.fingerprint != n.executionFingerprint(launcher, execution) || n.tuiEffortStale(p, execution))
-	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || instructionsStale || otherTools || n.toolSearchStale(p) || categoriesStale || writePolicyStale) {
+	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || instructionsStale || mcpSchemaStale || otherTools || n.toolSearchStale(p) || categoriesStale || writePolicyStale) {
 		// What makes it stale, read before anything below stops it: logged only if it is replaced.
 		var stale restartWhy
 		stale.when(!p.alive(), "dead")
 		stale.when(executionChanged, "execution")
 		stale.when(p.needsRestartFor(want), "mode")
+		stale.when(mcpSchemaStale, "mcp_schema")
 		stale.when(instructionsStale, "instructions")
 		stale.when(otherTools, "tools")
 		stale.when(n.toolSearchStale(p), "tool_search")
@@ -1517,7 +1529,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			// the conversation permanently deadlocked (HTTP 409) with no Stop action and no way to send a turn to end it.
 			active = false
 		}
-		active = active || roleChanged && (pendingAsks || turnRunning)
+		active = active || mcpSchemaStale && (p.workingLocked() || p.releaseCompaction) || roleChanged && (pendingAsks || turnRunning)
 		cleanCodexTasks := p.cx != nil && len(p.tasks) > 0
 		tasksRevision, tasksEmpty := p.tasksRevision, p.tasksEmptyLocked()
 		p.mu.Unlock()
@@ -1530,7 +1542,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			same.StyleInstructions = styleWas
 			restyled = p.fingerprint == n.executionFingerprint(launcher, same)
 		}
-		if otherTools && !active && alive && !restartForRecovery && p.agent != "codex" {
+		if (otherTools || mcpSchemaStale) && !active && alive && !restartForRecovery && p.agent != "codex" {
 			active = !n.stopSettled(ctx, p) // once it settled: one that began to work meanwhile is not cut
 		}
 		// #20009: a done resident Claude can retain a stale non-empty task inventory when the
