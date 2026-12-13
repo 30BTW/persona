@@ -2,6 +2,17 @@
 
 > 实现与本地隔离验证清单。基线为 `39a706a338`；改名提交为 `5969be6293`。验收范围为服务端、脚本、网页及 Android 协议／逻辑；原生系统升级边界另由 #6152／#6192 验证。本清单不授权部署、上传或恢复发布循环。
 
+## Client protocol 2 (#30273)
+
+`client_protocol = 2` means the client no longer depends on the legacy `todos_v2`, `integrations_v2` or
+`settings_v2` wire fields. It handles runtime admission refusals and asks for confirmation before a Hub upgrade
+that would disconnect clients. Web, Android, HarmonyOS, iOS and native macOS have completed this work. Web,
+Android and HarmonyOS now advertise protocol 2; the two Apple clients roll out the declaration separately.
+
+`min_hub_protocol = 1` keeps these clients compatible with an N-1 Hub. The Hub still advertises `Protocol = 1`
+and leaves `MinClientProtocol = 0`, so older clients remain admitted. Raising `MinClientProtocol` to `2` and
+removing the legacy server fields require a separate cutover after real upgrade checks on all five clients.
+
 ## Persona chat totals (#26180)
 
 The main-space assistant response may include `sidebar.unarchived_chat_count`; `assistant_settings` broadcasts carry

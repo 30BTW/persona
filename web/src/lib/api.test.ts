@@ -117,7 +117,7 @@ describe("readable hub errors", () => {
     expect(new Headers(fetch.mock.calls[1][1].headers).get("X-Persona-Features")).toBe("agent_message_hold");
     expect(new Headers(fetch.mock.calls[0][1].headers).get("X-Persona-Client-Protocol")).toBe(String(CLIENT_PROTOCOL));
     expect(new Headers(fetch.mock.calls[0][1].headers).get("X-Persona-Min-Hub-Protocol")).toBe(String(MIN_HUB_PROTOCOL));
-    expect(CLIENT_PROTOCOL).toBe(1);
+    expect(CLIENT_PROTOCOL).toBe(2);
     expect(MIN_HUB_PROTOCOL).toBe(1);
   });
 
@@ -127,7 +127,7 @@ describe("readable hub errors", () => {
         code: "app_too_old",
         error: "Hub updated. Reload this page to continue.",
         hub_protocol: 2,
-        min_client_protocol: 2,
+        min_client_protocol: 3,
       }), { status: 409 }))
       .mockImplementation(() => Promise.resolve(new Response("{}", { status: 200 })));
     vi.stubGlobal("fetch", fetcher);

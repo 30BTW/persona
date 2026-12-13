@@ -443,7 +443,7 @@ test('Settings › Translation payload stays isolated to { translate } across al
 });
 
 test('#21232 HubTransport hello constants, HubCompat evaluation, and ClientModel hello compat banner state work accurately', () => {
-  assert.equal(CLIENT_PROTOCOL, 1);
+  assert.equal(CLIENT_PROTOCOL, 2);
   assert.equal(MIN_HUB_PROTOCOL, 1);
   const transportSrc = readEts('platform/HubTransport.ets');
   assert.match(transportSrc, /identity\['client_protocol'\]\s*=\s*CLIENT_PROTOCOL/);

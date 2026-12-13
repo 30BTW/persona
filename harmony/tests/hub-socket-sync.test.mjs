@@ -72,7 +72,7 @@ test('a zero build waits for the admission error and close instead of accepting 
 
 test('an incompatible protocol still delivers the diagnostic hello', () => {
   const stream = endpoint('/api/v1/ws', 'expected');
-  const hello = { ...rejectionHello, min_app_build: 0, min_client_protocol: 2 };
+  const hello = { ...rejectionHello, min_app_build: 0, min_client_protocol: 3 };
   const messages = [];
   stream.messageCallback = text => messages.push(JSON.parse(text));
   receive(stream, Buffer.concat([upgrade, frame(Buffer.from(JSON.stringify(hello)))]));
@@ -81,7 +81,7 @@ test('an incompatible protocol still delivers the diagnostic hello', () => {
 
 test('only a diagnostic rejection may omit the expected Hub identity', () => {
   for (const hello of [
-    { ...rejectionHello, features: [], min_client_protocol: 2 },
+    { ...rejectionHello, features: [], min_client_protocol: 3 },
     { ...rejectionHello, features: ['client_hello'] },
     { ...rejectionHello, min_app_build: 0 },
     { ...rejectionHello, hub_id: 'other' },

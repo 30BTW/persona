@@ -1,7 +1,7 @@
 // The socket's side of #1574: a drop is invisible inside the grace, a restart retries at once, and a resumed hello
 // refetches nothing while an ordinary one refreshes everything as before.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appSocketReady, syncConversationFeatures, applyMachine, checkSocket, connect, disconnect, getState, onAppSocket, onHello, onPrivateUIStream, onHubEvent, reconnectNow, refresh, refreshAssistant, refreshTodos, reset, send } from "./store";
+import { appSocketReady, syncConversationFeatures, applyMachine, checkSocket, connect, disconnect, evaluateHubCompat, getState, onAppSocket, onHello, onPrivateUIStream, onHubEvent, reconnectNow, refresh, refreshAssistant, refreshTodos, reset, send } from "./store";
 import { clientCompatRefusal, isWriteBlockedByCompat } from "./api";
 import { offlineNow } from "./feedback";
 import { liveEntry, resetLive } from "./live";
@@ -208,12 +208,12 @@ describe("reconnecting", () => {
   });
   it("first connect sends no resume point; reconnects resume from the last broadcast seen", () => {
     const s = online();
-    expect(s.url).toBe("ws://hub/api/v1/ws?features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors&platform=web&client_protocol=1&min_hub_protocol=1"); // the session list comes as deltas; status lines are pushed
+    expect(s.url).toBe("ws://hub/api/v1/ws?features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors&platform=web&client_protocol=2&min_hub_protocol=1"); // the session list comes as deltas; status lines are pushed
     s.push({ type: "todos", event_seq: 6 });
     s.push({ type: "items", machine_id: "m", session_id: "x", items: [] });
     s.drop();
     vi.advanceTimersByTime(600);
-    expect(last().url).toBe("ws://hub/api/v1/ws?event_stream=s1&event_seq=6&features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors&platform=web&client_protocol=1&min_hub_protocol=1");
+    expect(last().url).toBe("ws://hub/api/v1/ws?event_stream=s1&event_seq=6&features=sessions_list,sessions_list_changes,sessions_delta,session_live,extension_ui_stream_v1,persona_contracts_v1,approval_mirrors&platform=web&client_protocol=2&min_hub_protocol=1");
   });
 
   it("an ordinary drop stays invisible for 8 s, then shows as before", () => {
@@ -1050,7 +1050,7 @@ describe("protocol reporting, runtime admission, and N-1 decoding", () => {
     connect();
     const s = last();
     expect(new URL(s.url).searchParams.get("platform")).toBe("web");
-    expect(s.url).toContain("client_protocol=1");
+    expect(s.url).toContain("client_protocol=2");
     expect(s.url).toContain("min_hub_protocol=1");
 
     s.open();
@@ -1059,9 +1059,15 @@ describe("protocol reporting, runtime admission, and N-1 decoding", () => {
     expect(hello).toMatchObject({
       type: "client_hello",
       platform: "web",
-      client_protocol: 1,
+      client_protocol: 2,
       min_hub_protocol: 1,
     });
+  });
+
+  it("admits this client but rejects a protocol-1 tab at a client floor of 2", () => {
+    const hello = { protocol: 1, min_client_protocol: 2 };
+    expect(evaluateHubCompat(hello)).toBeNull();
+    expect(evaluateHubCompat(hello, 1)).toBe("app_too_old");
   });
 
   it("tolerates an N-1 protocol-1 Hub hello omitting min_client_protocol and records newer hello fields", () => {
@@ -1124,19 +1130,19 @@ describe("protocol reporting, runtime admission, and N-1 decoding", () => {
       server_version: "v3.0.0",
       build: 42,
       protocol: 2,
-      min_client_protocol: 2,
+      min_client_protocol: 3,
       min_app_build: 500,
     });
     expect(appSocketReady()).toBe(false);
     expect(getState().compatIssue).toMatchObject({ code: "app_too_old" });
     expect(getState().hubProtocol).toBe(2);
-    expect(getState().minClientProtocol).toBe(2);
+    expect(getState().minClientProtocol).toBe(3);
     expect(getState().minAppBuild).toBe(500);
     expect(isWriteBlockedByCompat()).toBe(true);
     expect(fetcher).not.toHaveBeenCalled();
 
-    s.push({ type: "error", code: "app_too_old", error: "Hub requires protocol 2" });
-    expect(clientCompatRefusal()).toMatchObject({ code: "app_too_old", message: "Hub requires protocol 2" });
+    s.push({ type: "error", code: "app_too_old", error: "Hub requires protocol 3" });
+    expect(clientCompatRefusal()).toMatchObject({ code: "app_too_old", message: "Hub requires protocol 3" });
 
     // Outgoing WS writes are dropped while blocked by app_too_old.
     const sentBefore = s.sent.length;

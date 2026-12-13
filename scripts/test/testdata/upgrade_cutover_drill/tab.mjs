@@ -16,6 +16,10 @@ try {
   if (hello) {
     assert(await page.evaluate(value => window.probe.legacy(value), hello));
   } else {
+    await page.route('**/api/v1/**', async route => {
+      const headers = await route.request().allHeaders();
+      await route.continue({ headers: { ...headers, 'x-persona-client-protocol': '1' } });
+    });
     await page.evaluate(token => window.probe.prepare(token), process.env.CUTOVER_DRILL_TOKEN);
     writeFileSync('tab-ready', '');
     while (!existsSync('tab-resume')) await setTimeout(100);
