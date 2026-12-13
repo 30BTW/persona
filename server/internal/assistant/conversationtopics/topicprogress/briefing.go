@@ -7,10 +7,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// BriefingPort supplies the optional module capability through existing host callbacks.
+// BriefingPort reads the durable topic projection for routine snapshots.
 type BriefingPort struct {
 	space   func(context.Context, string) (string, bool)
 	storeFn func() platform.Store
@@ -23,8 +22,6 @@ func NewBriefingPort(space func(context.Context, string) (string, bool), store f
 	reader JourneyReader, manager string) BriefingPort {
 	return BriefingPort{space: space, storeFn: store, logfFn: logf, reader: reader, manager: manager}
 }
-
-var _ modapi.TopicProgressPort = BriefingPort{}
 
 type briefingStore interface {
 	AssistantConversationTopicProgressForBriefing(context.Context, string, int) ([]db.AssistantConversationTopicProgressRow, error)

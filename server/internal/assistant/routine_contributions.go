@@ -25,24 +25,28 @@ func (s *Service) prepareRoutineFacts(ctx context.Context, task *schedule.Task, 
 		lang = string(s.botLang(ctx))
 		task.RoutineContributions = source.RoutineContributions(ctx, day, lang)
 	}
-	facts, briefing := s.moduleKernel(ctx).ScheduleFacts()
+	runner, briefing := s.briefingRunner(ctx)
 	includeAgedDecisions := task.Facts && task.Repeat == schedule.RepeatDaily && briefing
 	if includeAgedDecisions {
 		task.AgedDecisions = s.agedDecisionBrief(ctx, at)
 	}
 	var base string
-	if preflight, ok := facts.Runner.(modapi.ScheduleFactsPreflight); ok && skip != nil && task.AgedDecisions == "" {
+	if briefing {
+		if task.AgedDecisions != "" {
+			skip = nil
+		}
 		var skipped bool
-		base, skipped = preflight.StartUnlessQuiet(ctx, s.briefTaskInfo(ctx, *task), at, skip)
+		base, skipped, briefing = runner.Prepare(ctx, s.briefTaskInfo(ctx, *task), at, skip)
 		if skipped {
 			return true
 		}
-	} else {
-		base = s.runFacts(ctx, *task, at)
+	}
+	if !briefing && task.Report {
+		base = s.northStarRunFacts(ctx, at)
 	}
 	task.PreparedBriefing = briefing
 	task.FactsText = prompts.RenderRoutineContributions(base, lang, task.RoutineContributions)
-	if includeAgedDecisions {
+	if includeAgedDecisions && briefing {
 		task.FactsText = strings.TrimSpace(task.FactsText + "\n\n" + task.AgedDecisions)
 	}
 	return false

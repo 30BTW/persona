@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -14,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// New briefings use the active schedule facts runner. Delivery callbacks use the retained runner for work it accepted.
+// New runs require the active installation. Delivery callbacks finish accepted work from the retained snapshot.
 
 type (
 	briefFacts = modapi.BriefSnapshot
@@ -50,22 +51,6 @@ func briefScheduleRun(r schedule.ScheduleRun) modapi.BriefScheduleRun {
 		Retried:   r.Retried,
 		Manual:    r.Manual,
 	}
-}
-
-func (s *Service) briefStart(ctx context.Context, t schedule.Task, now time.Time) string {
-	r, ok := s.briefingRunner(ctx)
-	if !ok {
-		return ""
-	}
-	return r.Start(ctx, s.briefTaskInfo(ctx, t), now)
-}
-
-func (s *Service) briefReportStart(ctx context.Context, t schedule.Task, now time.Time) string {
-	r, ok := s.briefingRunner(ctx)
-	if !ok {
-		return ""
-	}
-	return r.StartReport(ctx, s.briefTaskInfo(ctx, t), now)
 }
 
 func (s *Service) briefSent(run schedule.ScheduleRun) {
@@ -173,8 +158,8 @@ func (s *Service) scheduleCards(f *briefFacts, label, answer, header, openLabel,
 	return r.RenderCards(f, label, answer, header, openLabel, openURL)
 }
 
-func (s *Service) retainedBriefingRunner() modapi.ScheduleFactsRunner {
-	return s.moduleRuntime.Current().RetainedScheduleFactsRunner()
+func (s *Service) retainedBriefingRunner() *briefingadapt.Runner {
+	return s.backgroundComponents.briefing
 }
 
 // briefAsked notes that the briefing card with the Accept buttons of the tasks shown went out: those tasks are not

@@ -128,7 +128,7 @@ SERVER = {
     # device commands on the computers (internal/modules/all/node, checked as node commands by core-only-smoke) and
     # Register adds nothing on the manager. So what the gate sees of each is its hello flag and the manager's module line,
     # as for lark and screen-share; an empty row is the honest one, not a missing one (#16243).
-    "briefing": {},
+    "briefing": {"hot_alias": True},
     "office": {},
     "phone-extra": {},
     "engines-extra": {},

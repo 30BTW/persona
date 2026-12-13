@@ -928,7 +928,7 @@ An extension can run other Lark bots for the owner (an Inbox bot, a notification
 
 ## Morning and evening briefings (`facts`)
 
-With a scheduled task's `facts` setting on, its run has a part Persona fixes and computes, and the model only writes a sentence or two on top. It is on for the default morning and evening routines of a new hub. On an existing hub, `UpgradeDefaultRoutines` updates a prompt and turns `facts` on when the saved prompt matches an earlier default byte for byte. An edited routine keeps its saved prompt and `facts` setting. `PUT /api/v1/assistant/tasks/{id}` sets `facts` only when the body includes it. See `server/internal/assistant/briefing.go` and `server/internal/modules/briefing/card.go`.
+With a scheduled task's `facts` setting on, its run has a part Persona fixes and computes, and the model only writes a sentence or two on top. It is on for the default morning and evening routines of a new hub. On an existing hub, `UpgradeDefaultRoutines` updates a prompt and turns `facts` on when the saved prompt matches an earlier default byte for byte. An edited routine keeps its saved prompt and `facts` setting. `PUT /api/v1/assistant/tasks/{id}` sets `facts` only when the body includes it. See `server/internal/assistant/briefing.go` and `server/internal/assistant/briefingadapt/card.go`.
 
 The default Morning briefing combines today's Lark and iPhone calendar events, removes duplicates, and highlights meetings that may need preparation. For automatic preparation, open **Scheduled Tasks**, choose **+ → Meeting prep**, and save it as a separate routine with its own schedule and push settings. The template asks Persona to schedule preparation 10 minutes before each meeting that needs it.
 

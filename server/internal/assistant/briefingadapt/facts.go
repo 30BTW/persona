@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"
@@ -44,12 +44,17 @@ const (
 // out its facts without them.
 var FleetWait = 20
 
-func (r *runner) FactsAt(ctx context.Context, now time.Time, self string) *modapi.BriefSnapshot {
-	facts, _ := r.snapshotAt(ctx, now, self)
+func (r *Runner) FactsAt(ctx context.Context, now time.Time, self string) *modapi.BriefSnapshot {
+	facts, truncated := r.snapshotAt(ctx, now, self)
+	if call := r.resolve(ctx); call != nil {
+		if _, err := call.prepare(ctx, facts, false, truncated); err != nil {
+			r.logf("briefing: preview: %v", err)
+		}
+	}
 	return facts
 }
 
-func (r *runner) snapshotAt(ctx context.Context, now time.Time, self string) (*modapi.BriefSnapshot, bool) {
+func (r *Runner) snapshotAt(ctx context.Context, now time.Time, self string) (*modapi.BriefSnapshot, bool) {
 	if r.source == nil {
 		return &modapi.BriefSnapshot{At: now, Loc: time.UTC, Changed: map[string]string{}, Asks: map[string]modapi.BriefAsk{}}, false
 	}
@@ -88,7 +93,7 @@ func modelFollows(section factRows[modapi.BriefFollow], lang string) []modapi.Br
 	return rows
 }
 
-func (r *runner) waitForFleet(ctx context.Context) {
+func (r *Runner) waitForFleet(ctx context.Context) {
 	for remaining := FleetWait; r.source != nil && remaining > 0 && !r.source.fleetReady(); remaining-- {
 		select {
 		case <-ctx.Done():
@@ -98,15 +103,17 @@ func (r *runner) waitForFleet(ctx context.Context) {
 	}
 }
 
-// Start works out the facts for the run of task that is starting, and returns them as the model is given them.
-func (r *runner) Start(ctx context.Context, task modapi.BriefTaskInfo, now time.Time) string {
-	text, _ := r.StartUnlessQuiet(ctx, task, now, nil)
-	return text
-}
-
-func (r *runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo, now time.Time, skip func() bool) (string, bool) {
+func (r *Runner) Prepare(ctx context.Context, task modapi.BriefTaskInfo, now time.Time, skip func() bool) (string, bool, bool) {
+	call := r.resolve(ctx)
+	if call == nil {
+		return "", false, false
+	}
+	if task.Report && !task.Facts {
+		text, prepared := r.startReport(ctx, call, task, now)
+		return text, false, prepared
+	}
 	if run := r.ofTask(task.ID); run != nil && !run.FallbackOnly && run.Facts.At.Equal(now) {
-		return r.ModelText(run.Facts), false
+		return r.ModelText(run.Facts), false, true
 	}
 	r.waitForFleet(ctx)
 	f, truncated := r.snapshotAt(ctx, now, task.ID)
@@ -115,24 +122,31 @@ func (r *runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo
 	if r.tasks != nil {
 		// The week's block is marked told when the run ends normally (Reached).
 		f.Setup = r.tasks.SetupFor(ctx, now, f.Loc, f.Lang, f.Web)
-		if skip != nil && !hasReportableFacts(f) && ctx.Err() == nil {
+	}
+	decision, err := call.prepare(ctx, f, false, truncated)
+	if err != nil {
+		r.logf("briefing: prepare facts: %v", err)
+		return "", false, false
+	}
+	if r.tasks != nil {
+		if skip != nil && decision.Quiet && ctx.Err() == nil {
 			open, done := r.tasks.TaskBriefDigest(ctx, now, f.Loc, false)
 			if len(open) == 0 && len(done) == 0 && ctx.Err() == nil && skip() {
-				return "", true
+				return "", true, false
 			}
 		}
 		// What the briefs say since the last briefing, told once: only a real run moves the mark, not a look at the facts.
-		f.Briefs, f.BriefsDone = r.tasks.TaskBriefDigest(ctx, now, f.Loc, !truncated && ctx.Err() == nil)
+		f.Briefs, f.BriefsDone = r.tasks.TaskBriefDigest(ctx, now, f.Loc, decision.Checkpoint && ctx.Err() == nil)
 	}
 	r.SetTaskRun(task.ID, run)
-	return r.ModelText(f), false
+	return r.ModelText(f), false, true
 }
 
 // Sent: the run of task id went into conversation session; its facts are said when that conversation's turn ends, and
 // are written into the conversation as a `brief` item at once (feed.go), whether or not a Lark card follows. The retry
 // of a run that failed (retried) adds no item: the conversation has the first one, and the retry's facts are the card's
 // and the model's.
-func (r *runner) Sent(scheduled modapi.BriefScheduleRun) {
+func (r *Runner) Sent(scheduled modapi.BriefScheduleRun) {
 	run := r.attach(scheduled)
 	if run == nil {
 		return
@@ -142,7 +156,7 @@ func (r *runner) Sent(scheduled modapi.BriefScheduleRun) {
 	}
 }
 
-func (r *runner) stripContext(s string) string {
+func (r *Runner) stripContext(s string) string {
 	if r.prompts != nil {
 		return r.prompts.StripContext(s)
 	}
@@ -152,7 +166,7 @@ func (r *runner) stripContext(s string) string {
 // Grace is the minutes remindAcceptance waits after briefingClock (start, in minutes of the day) on the day of local:
 // Grace when the morning routine has facts on, is due that day and its card can go out (the Lark bot is on with its
 // pushes), else none; never past the end of the day.
-func (r *runner) Grace(ctx context.Context, local time.Time, start int) int {
+func (r *Runner) Grace(ctx context.Context, local time.Time, start int) int {
 	if r.tasks == nil || r.schedule == nil || !r.tasks.FeishuPushesOn(ctx) {
 		return 0
 	}
@@ -168,7 +182,7 @@ func (r *runner) Grace(ctx context.Context, local time.Time, start int) int {
 
 // ModelText is the facts as the model is given them (prompts assistant/routine_facts): the card's rows plus the
 // model-only follow-ups, briefs and optional day recap.
-func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
+func (r *Runner) ModelText(f *modapi.BriefSnapshot) string {
 	if f == nil || r.prompts == nil {
 		return ""
 	}
@@ -184,7 +198,7 @@ func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
 		WaitingUnknown: f.WaitingUnknown,
 		Card:           f.Card,
 	}
-	for index, row := range first(f.Waiting, ModelRows) {
+	for index, row := range first(f.Waiting, f.WaitingRows) {
 		b.Waiting = append(b.Waiting, r.prompts.BoardRowPlain(f.Lang, index+1, row))
 	}
 	for _, d := range f.Done {
@@ -211,7 +225,7 @@ func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
 	for _, p := range f.Progress {
 		b.Progress = append(b.Progress, modapi.BriefProgress{Title: clip(oneLine(p.Title), 60), Stage: p.Stage})
 	}
-	for index, row := range first(f.Accept, ModelRows) {
+	for index, row := range first(f.Accept, f.AcceptRows) {
 		b.Accept = append(b.Accept, modapi.BriefAccept{Line: r.prompts.BoardRowPlain(f.Lang, index+1, row), Changed: f.Changed[row.ID]})
 	}
 	text := r.prompts.RenderBriefFacts(b)
@@ -221,7 +235,7 @@ func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
 	return text
 }
 
-func (r *runner) confirmationSummary(lang string, c modapi.BriefConfirmations) string {
+func (r *Runner) confirmationSummary(lang string, c modapi.BriefConfirmations) string {
 	if r.prompts == nil {
 		return c.Summary
 	}
@@ -232,32 +246,26 @@ func (r *runner) confirmationSummary(lang string, c modapi.BriefConfirmations) s
 }
 
 // CountsIn is the counts the push and the chat list say, in lang: "waiting for you 3 · not through 1 · to verify 2".
-func (r *runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
+func (r *Runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
 	if f == nil || r.prompts == nil {
 		return ""
 	}
 	var parts []string
-	add := func(key string, n int) {
-		if n > 0 {
-			parts = append(parts, r.prompts.Translate(lang, "assistant-briefing."+key, map[string]any{"n": n}))
+	counts := map[string]int{"waiting": len(f.Waiting), "failed": f.FailedTotal, "done": f.DoneTotal,
+		"accept": len(f.Accept), "later": f.LaterTotal, "topics": len(f.TopicProgress)}
+	for _, section := range f.SummarySections {
+		switch section {
+		case "incomplete":
+			parts = append(parts, incomplete(lang))
+		case "waiting_unknown":
+			parts = append(parts, r.prompts.Translate(lang, "assistant-briefing.waiting_unknown", nil))
+		case "none":
+			parts = append(parts, r.prompts.Translate(lang, "assistant-briefing.count_none", nil))
+		default:
+			if count := counts[section]; count > 0 {
+				parts = append(parts, r.prompts.Translate(lang, "assistant-briefing.count_"+section, map[string]any{"n": count}))
+			}
 		}
-	}
-	if !f.WaitingUnknown {
-		add("count_waiting", len(f.Waiting))
-	}
-	add("count_failed", f.FailedTotal)
-	add("count_done", f.DoneTotal)
-	add("count_accept", len(f.Accept))
-	add("count_later", f.LaterTotal)
-	add("count_topics", len(f.TopicProgress))
-	if len(f.SourceSync) != 0 {
-		parts = append(parts, incomplete(lang))
-	}
-	if len(parts) == 0 {
-		if f.WaitingUnknown {
-			return r.prompts.Translate(lang, "assistant-briefing.waiting_unknown", nil)
-		}
-		return r.prompts.Translate(lang, "assistant-briefing.count_none", nil)
 	}
 	return strings.Join(parts, r.prompts.Translate(lang, "assistant-briefing.count_sep", nil))
 }
@@ -266,7 +274,7 @@ func (r *runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
 // out, "" when it is on none or its counts were said already. report: the turn is the one a scheduled run started, not
 // a message the owner sent into the conversation later. With that push the briefing has reached the owner: the
 // decisions that waited for one are no longer held (delivery.MarkListed).
-func (r *runner) Push(session, lang string, report bool) string {
+func (r *Runner) Push(session, lang string, report bool) string {
 	if !report {
 		return ""
 	}
@@ -283,7 +291,7 @@ func (r *runner) Push(session, lang string, report bool) string {
 // Reached: the turn of the routine run that conversation session is on ended normally (watchScheduledRun). Its `brief`
 // item, written when the run was sent, is in the conversation with the week's setup block, and the model was given the
 // block's lines: the block is told (setupTold).
-func (r *runner) Reached(session string) {
+func (r *Runner) Reached(session string) {
 	if run := r.of(session); run != nil && r.tasks != nil {
 		r.tasks.SetupTold(run.Facts.Setup, run.Facts.At)
 	}

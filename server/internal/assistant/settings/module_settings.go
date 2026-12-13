@@ -26,10 +26,18 @@ var profileSettings = map[string]struct{ card, applied string }{
 }
 
 type moduleValueHost interface {
+	BriefingSetting(context.Context) (modapi.Setting, bool)
 	Store() platform.Store
 	Hello(context.Context) assistantwire.Hello
 	ReadModuleValue(context.Context, string) json.RawMessage
 	UpdateModuleValue(context.Context, string, func(*ModuleValue) error) error
+}
+
+func (values ModuleValues) setting(ctx context.Context, key string) (modapi.Setting, bool) {
+	if key == BriefingWaitsKey {
+		return values.host.BriefingSetting(ctx)
+	}
+	return values.modules.Setting(key)
 }
 
 type weeklySettings interface {
@@ -66,7 +74,7 @@ func (values ModuleValues) Hidden(ctx context.Context, key string) bool {
 	if _, known := profileSettings[key]; !known {
 		return false
 	}
-	_, loaded := values.modules.Setting(key)
+	_, loaded := values.setting(ctx, key)
 	return !loaded
 }
 
@@ -79,7 +87,7 @@ func (values ModuleValues) Get(ctx context.Context, key string) (string, error) 
 		raw, err := json.Marshal(value)
 		return string(raw), err
 	}
-	setting, ok := values.modules.Setting(key)
+	setting, ok := values.setting(ctx, key)
 	if !ok {
 		return "", UnavailableModuleSetting(key)
 	}
@@ -110,7 +118,7 @@ func (values ModuleValues) Prepare(ctx context.Context, key string, raw json.Raw
 	if key == WeeklyReviewKey {
 		return values.weekly.PrepareChange(ctx, raw)
 	}
-	setting, ok := values.modules.Setting(key)
+	setting, ok := values.setting(ctx, key)
 	if !ok {
 		return nil, "", UnavailableModuleSetting(key)
 	}

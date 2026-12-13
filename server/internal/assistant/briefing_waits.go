@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -190,7 +190,7 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 }
 
 func (s *Service) briefTaskWait(ctx context.Context, t Todo, agents []proto.Session, cards []proto.Interaction, queue *TaskQueue,
-	now time.Time, waits modapi.WaitRules, reachable map[string]bool, lists map[string]map[string]proto.Session, failed map[string]bool) (prompts.BriefWait, bool) {
+	now time.Time, waits briefingadapt.WaitRules, reachable map[string]bool, lists map[string]map[string]proto.Session, failed map[string]bool) (prompts.BriefWait, bool) {
 	base := prompts.BriefWait{TodoID: t.ID, Title: clip(oneLine(t.Title), 80)}
 	v := t.Supervision
 	if v != nil {

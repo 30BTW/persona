@@ -28,12 +28,12 @@ func TestModuleSettingsSurviveUnloadingAndReset(t *testing.T) {
 	hub := newBatchTestHub("en", false, assistant.Device{ID: "server", Online: true})
 	var modules []modapi.Module
 	for _, module := range kernel.Builtin() {
-		if id := module.Info().ID; id == "briefing" || id == "task-workspace" {
+		if id := module.Info().ID; id == "task-workspace" {
 			modules = append(modules, module)
 		}
 	}
-	if len(modules) != 2 {
-		t.Skip("requires briefing and task workspace")
+	if len(modules) != 1 {
+		t.Skip("requires task workspace")
 	}
 	start := func() *assistant.Service {
 		return assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: modules, Logf: safeBatchLogf(t)})
@@ -63,7 +63,6 @@ func TestModuleSettingsSurviveUnloadingAndReset(t *testing.T) {
 		}
 	}
 	values := map[string]string{
-		"assistant.briefing_waits":        `{"stalled_minutes":25,"silent_minutes":150,"orphan_minutes":12,"card_minutes":4,"max_rows":7}`,
 		modapi.OwnerWordsProgressAwayKey:  "3.5",
 		modapi.OwnerWordsTriageEnabledKey: "true",
 		modapi.OwnerWordsTriageEveryKey:   "30",

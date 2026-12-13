@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"encoding/json"
@@ -36,7 +36,7 @@ type briefBlock struct {
 }
 
 // RenderCards renders one logical card, then paginates it after adding the conversation button.
-func (r *runner) RenderCards(f *modapi.BriefSnapshot, label, answer, header, openLabel, openURL string) ([]modapi.BriefCardPage, string, []string) {
+func (r *Runner) RenderCards(f *modapi.BriefSnapshot, label, answer, header, openLabel, openURL string) ([]modapi.BriefCardPage, string, []string) {
 	card, plain, shown := r.briefCardWithHeader(f, label, answer, header)
 	if openURL != "" {
 		card.Buttons(botcard.PageBtn(openLabel, openURL))
@@ -50,7 +50,7 @@ func (r *runner) RenderCards(f *modapi.BriefSnapshot, label, answer, header, ope
 
 // briefCardWithHeader is briefCard with a fixed first line in place of the usual routine title. The model-failure
 // fallback uses it: both the Feishu title and the plain-text body's first line say the model was unavailable.
-func (runner *runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer, header string) (card *botcard.Card, fallback string, shown []string) {
+func (runner *Runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer, header string) (card *botcard.Card, fallback string, shown []string) {
 	l := i18n.Lang(f.Lang)
 	color := botcard.Blue
 	if len(f.Waiting) > 0 {

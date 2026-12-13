@@ -223,53 +223,49 @@ func TestHeldDecisionStaysHeldWhenItsBriefingIsSwitchedOff(t *testing.T) {
 // hours.
 func TestHeldDecisionIsPushedWhenNoBriefingListsIt(t *testing.T) {
 	needsLarkLayer(t)
-	for _, c := range []struct {
-		name  string
-		off   bool
-		after time.Duration
-	}{
-		{"no briefing ran within 24 hours", false, 24 * time.Hour},
-	} {
-		s, f, todo, posts, _ := conclusionService(t, false)
-		briefingOn(s, true)
-		waitsForReview(t, s, f, todo.ID, "两种走法。")
-		reviewTask(t, s, todo.ID, waitingDecision())
-		s.accept.mu.Lock()
-		s.accept.asks[todo.ID].Deadline = time.Time{} // only what is tested ends the wait
-		s.accept.mu.Unlock()
-		s.sweepWaitingDecisions(time.Now().Add(time.Minute))
-		if n := deadlinePushes(f, todo.ID); n != 0 {
-			t.Fatalf("%s: pushed while a briefing was still to come", c.name)
-		}
-		if c.off {
-			briefingOn(s, false)
-		}
-		at := time.Now().Add(c.after)
-		f.mu.Lock()
-		f.failNotify = 1 // the hub does not take the first push: the decision stays held and the next sweep pushes it
-		f.mu.Unlock()
+	s, f, todo, posts, _ := conclusionService(t, false)
+	briefingOn(s, true)
+	waitsForReview(t, s, f, todo.ID, "两种走法。")
+	reviewTask(t, s, todo.ID, waitingDecision())
+	s.accept.mu.Lock()
+	s.accept.asks[todo.ID].Deadline = time.Time{} // only what is tested ends the wait
+	s.accept.mu.Unlock()
+	s.sweepWaitingDecisions(time.Now().Add(time.Minute))
+	if n := deadlinePushes(f, todo.ID); n != 0 {
+		t.Fatalf("pushed while a briefing was still to come")
+	}
+	at := time.Now().Add(decisionWaitFor)
+	if !briefingCompiled() {
 		s.sweepWaitingDecisions(at)
-		if a := askOf(s, todo.ID); !a.ForBriefing || deadlinePushes(f, todo.ID) != 0 {
-			t.Fatalf("%s: a push the hub did not take ended the wait: %+v", c.name, a)
+		if !askOf(s, todo.ID).ForBriefing || deadlinePushes(f, todo.ID) != 0 || len(cardsWith(posts(), rolloutReason)) != 0 {
+			t.Fatal("without a briefing the decision should stay in Needs you without a push or card")
 		}
-		at = at.Add(time.Minute)
-		s.sweepWaitingDecisions(at)
-		s.sweepWaitingDecisions(at.Add(time.Hour))
-		if n := deadlinePushes(f, todo.ID); n != 1 {
-			t.Errorf("%s: %d pushes, want 1", c.name, n)
-		}
-		// Its card is due from the push, as a raised decision's is from its ask: the next tick posts it, once.
-		if a := askOf(s, todo.ID); a.ForBriefing || a.NoCard || !a.PushedAt.Equal(at) {
-			t.Fatalf("%s: ask %+v", c.name, a)
-		}
-		s.retryAcceptance(at.Add(10 * time.Minute))
-		s.retryAcceptance(at.Add(20 * time.Minute))
-		if cards := cardsWith(posts(), rolloutReason); len(cards) != 1 {
-			t.Errorf("%s: %d cards, want 1", c.name, len(cards))
-		}
-		if a := askOf(s, todo.ID); a.NoCard || a.MessageID == "" || !a.AcceptedAt.IsZero() {
-			t.Errorf("%s: ask %+v", c.name, a)
-		}
+		return
+	}
+	f.mu.Lock()
+	f.failNotify = 1 // the hub does not take the first push: the decision stays held and the next sweep pushes it
+	f.mu.Unlock()
+	s.sweepWaitingDecisions(at)
+	if a := askOf(s, todo.ID); !a.ForBriefing || deadlinePushes(f, todo.ID) != 0 {
+		t.Fatalf("a push the hub did not take ended the wait: %+v", a)
+	}
+	at = at.Add(time.Minute)
+	s.sweepWaitingDecisions(at)
+	s.sweepWaitingDecisions(at.Add(time.Hour))
+	if n := deadlinePushes(f, todo.ID); n != 1 {
+		t.Errorf("%d pushes, want 1", n)
+	}
+	// Its card is due from the push, as a raised decision's is from its ask: the next tick posts it, once.
+	if a := askOf(s, todo.ID); a.ForBriefing || a.NoCard || !a.PushedAt.Equal(at) {
+		t.Fatalf("ask %+v", a)
+	}
+	s.retryAcceptance(at.Add(10 * time.Minute))
+	s.retryAcceptance(at.Add(20 * time.Minute))
+	if cards := cardsWith(posts(), rolloutReason); len(cards) != 1 {
+		t.Errorf("%d cards, want 1", len(cards))
+	}
+	if a := askOf(s, todo.ID); a.NoCard || a.MessageID == "" || !a.AcceptedAt.IsZero() {
+		t.Errorf("ask %+v", a)
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/kernel"
+	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
@@ -334,13 +334,13 @@ func (s *Service) briefBodyOf(f *briefFacts, title string) briefBody {
 }
 
 func (s *Service) briefSetSessionRun(session string, run *briefRun) {
-	if r, ok := s.briefingRunner(context.Background()); ok {
+	if r := s.retainedBriefingRunner(); r != nil {
 		r.SetSessionRun(session, run)
 	}
 }
 
 func (s *Service) briefSetTaskRun(taskID string, run *briefRun) {
-	if r, ok := s.briefingRunner(context.Background()); ok {
+	if r := s.retainedBriefingRunner(); r != nil {
 		r.SetTaskRun(taskID, run)
 	}
 }
@@ -353,15 +353,10 @@ func (s *Service) briefTaskRunCount() int {
 	return r.TaskRunCount()
 }
 
-func briefRunnerForTest(t *testing.T) modapi.ScheduleFactsRunner {
+func briefRunnerForTest(t *testing.T) *briefingadapt.Runner {
 	t.Helper()
 	needsBriefingModule(t)
-	k := kernel.NewWithPorts(kernel.Builtin(), nil, modapi.Ports{Prompts: briefPromptPort{}}, t.Logf)
-	f, ok := k.ScheduleFacts()
-	if !ok || f.Runner == nil {
-		t.Fatal("briefing module runner not registered")
-	}
-	return f.Runner
+	return newTestService(t, newFakeHub().withMachine()).backgroundComponents.briefing
 }
 
 func briefFollowing(t *testing.T, items []InboxItem, now time.Time, loc *time.Location) (waiting, due []prompts.BriefFollow) {

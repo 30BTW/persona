@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"encoding/json"
@@ -11,7 +11,7 @@ import (
 
 func TestCardLinksBriefProjection(t *testing.T) {
 	links := []proto.TodoCardLink{{Label: "Search", URL: "https://example.com/search"}, {Label: "API", URL: "https://example.com/api"}}
-	r := &runner{}
+	r := &Runner{}
 	body := r.Body(&modapi.BriefSnapshot{At: time.Now(), Accept: []modapi.BriefBoardRow{{ID: "task", Asked: time.Now()}}, Asks: map[string]modapi.BriefAsk{"task": {Links: links}}}, "Brief")
 	raw, err := json.Marshal(body)
 	if err != nil {

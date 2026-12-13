@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"testing"
@@ -20,7 +20,7 @@ func TestBriefingPreflightReportableFacts(t *testing.T) {
 		DisabledRoutines: []modapi.BriefDisabledRoutine{{ID: "evening"}},
 		Setup:            &modapi.BriefSetup{Week: "2026-12-01"},
 	}
-	if hasReportableFacts(&metadata) {
+	if !testPlan(t, &metadata).Quiet {
 		t.Fatal("metadata and routine explanatory lines should allow a quiet skip")
 	}
 	for _, tc := range []struct {
@@ -63,7 +63,7 @@ func TestBriefingPreflightReportableFacts(t *testing.T) {
 		{"new capture", modapi.BriefSnapshot{Captures: []string{"Follow up after lunch"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if !hasReportableFacts(&tc.fact) {
+			if testPlan(t, &tc.fact).Quiet {
 				t.Fatal("signal would have been skipped")
 			}
 		})

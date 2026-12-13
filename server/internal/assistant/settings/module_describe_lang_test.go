@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -44,6 +45,9 @@ func TestModuleSettingCardLinesInTheOwnersLanguage(t *testing.T) {
 			zh:    "早晚报停滞清单：停滞 20 分钟，无动静 120 分钟，离线 10 分钟，卡片未答 3 分钟，每类最多 15 行 → 停滞 25 分钟，无动静 150 分钟，离线 12 分钟，卡片未答 4 分钟，每类最多 7 行"},
 	} {
 		m, ok := k.Setting(c.key)
+		if c.key == briefingadapt.SettingKey {
+			m, ok = briefingadapt.Setting(catalogPrompts{}), true
+		}
 		if !ok {
 			t.Logf("%s: no module in this build has it (%s)", c.key, k.Skipped(c.key))
 			continue

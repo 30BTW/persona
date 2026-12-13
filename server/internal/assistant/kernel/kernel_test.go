@@ -25,8 +25,6 @@ func (f fake) Register(h modapi.Host) error {
 	return f.reg(h)
 }
 
-type rules struct{ modapi.WaitRules }
-
 func TestLoaderKeepsRegistrationAcrossSnapshots(t *testing.T) {
 	const route = "GET /api/v1/test"
 	registrations := 0
@@ -57,15 +55,12 @@ func setting(key string) modapi.Setting {
 }
 
 func info(id string, settings ...string) modapi.Info {
-	return modapi.Info{ID: id, API: modapi.API, Origin: modapi.OriginBuiltin, Settings: settings, Schedules: []string{modapi.ScheduleFactsName}}
+	return modapi.Info{ID: id, API: modapi.API, Origin: modapi.OriginBuiltin, Settings: settings}
 }
 
 func full(id string) fake {
 	return fake{info: info(id, "x."+id), reg: func(h modapi.Host) error {
-		if err := h.AddSetting(setting("x." + id)); err != nil {
-			return err
-		}
-		return h.AddScheduleFacts(modapi.ScheduleFacts{Setting: "x." + id, Waits: func(json.RawMessage) modapi.WaitRules { return rules{} }})
+		return h.AddSetting(setting("x." + id))
 	}}
 }
 
@@ -76,9 +71,6 @@ func TestLoadsAndServes(t *testing.T) {
 	}
 	if _, ok := k.Setting("x.a"); !ok {
 		t.Fatal("setting not served")
-	}
-	if f, ok := k.ScheduleFacts(); !ok || f.Setting != "x.a" {
-		t.Fatalf("facts not served: %+v", f)
 	}
 }
 
@@ -129,9 +121,6 @@ func TestAbsentModulesAddNothing(t *testing.T) {
 	}
 	if _, ok := k.Setting("x.b"); ok {
 		t.Fatal("a failed module's setting is served")
-	}
-	if _, ok := k.ScheduleFacts(); ok {
-		t.Fatal("schedule facts served with no module loaded")
 	}
 	for id, want := range map[string]string{"a": "switched off", "b": "register: boom", "c": "not in the manifest", "d": "prompt_sections",
 		"e": "module API", "f": "needs a", "g": "only built-in"} {
@@ -292,9 +281,6 @@ func TestNilKernelHasNothing(t *testing.T) {
 	if _, ok := k.Setting("x"); ok {
 		t.Fatal("a nil kernel served a setting")
 	}
-	if _, ok := k.ScheduleFacts(); ok {
-		t.Fatal("a nil kernel served facts")
-	}
 }
 
 // A module listed before what it needs still loads, after it; a cycle of needs loads neither; a module that wants
@@ -339,35 +325,27 @@ func TestDuplicateIDKeepsTheFirst(t *testing.T) {
 	}
 }
 
-type fakeRunner struct{ modapi.ScheduleFactsRunner }
-type fakeFeedPort struct{ modapi.FeedPort }
 type fakePromptPort struct{ modapi.PromptPort }
 
-// NewWithPorts hands narrow core ports to Host during registration and serves the module's registered Runner.
-func TestNewWithPortsServesPortsAndRunner(t *testing.T) {
-	wantFeed := fakeFeedPort{}
-	wantPrompt := fakePromptPort{}
-	wantRunner := fakeRunner{}
-	var gotFeed modapi.FeedPort
-	var gotPrompt modapi.PromptPort
-	m := fake{info: info("b", "x.b"), reg: func(h modapi.Host) error {
-		gotFeed, gotPrompt = h.Feed(), h.Prompts()
-		if err := h.AddSetting(setting("x.b")); err != nil {
-			return err
-		}
-		return h.AddScheduleFacts(modapi.ScheduleFacts{
-			Setting: "x.b",
-			Waits:   func(json.RawMessage) modapi.WaitRules { return rules{} },
-			Runner:  wantRunner,
-		})
+func TestNewWithPortsServesPrompts(t *testing.T) {
+	want := fakePromptPort{}
+	var got modapi.PromptPort
+	module := fake{info: info("b", "x.b"), reg: func(host modapi.Host) error {
+		got = host.Prompts()
+		return host.AddSetting(setting("x.b"))
 	}}
-	k := NewWithPorts([]modapi.Module{m}, nil, modapi.Ports{Feed: wantFeed, Prompts: wantPrompt}, t.Logf)
-	if !k.Loaded("b") || gotFeed != wantFeed || gotPrompt != wantPrompt {
-		t.Fatalf("ports not forwarded: loaded=%v feed=%v prompt=%v", k.Loaded("b"), gotFeed, gotPrompt)
+	loaded := NewWithPorts([]modapi.Module{module}, nil, modapi.Ports{Prompts: want}, t.Logf)
+	if !loaded.Loaded("b") || got != want {
+		t.Fatalf("prompt port not forwarded: %v", got)
 	}
-	f, ok := k.ScheduleFacts()
-	if !ok || f.Runner != wantRunner {
-		t.Fatalf("runner not served: ok=%v runner=%v", ok, f.Runner)
+}
+
+func TestLegacyScheduleSlotIsUnserved(t *testing.T) {
+	module := full("legacy")
+	module.info.Schedules = []string{"facts"}
+	loaded := New([]modapi.Module{module}, nil, t.Logf)
+	if loaded.Loaded("legacy") || !strings.Contains(loaded.Skipped("legacy"), "schedules facts") {
+		t.Fatal("legacy schedule was admitted")
 	}
 }
 

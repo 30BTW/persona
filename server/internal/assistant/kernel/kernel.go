@@ -6,7 +6,6 @@ package kernel
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -59,10 +58,8 @@ func served(info modapi.Info) error {
 			names = append(names, name)
 		}
 	}
-	for _, s := range info.Schedules {
-		if s != modapi.ScheduleFactsName {
-			names = append(names, "schedules "+s)
-		}
+	for _, name := range info.Schedules {
+		names = append(names, "schedules "+name)
 	}
 	if len(names) == 0 {
 		return nil
@@ -75,13 +72,13 @@ const switchedOffReason = "switched off"
 
 // Kernel is an immutable index of the loaded modules and what they added.
 type Kernel struct {
-	manifests  []modapi.Info
-	loaded     []LoadedModule
-	optIn      []string // ids of valid built-in modules handed to NewWithOptions with "default": "off"
-	hot        []string
-	skipped    map[string]string // id → why it is not loaded
-	settings   map[string]modapi.Setting
-	facts      *modapi.ScheduleFacts
+	manifests []modapi.Info
+	loaded    []LoadedModule
+	optIn     []string // ids of valid built-in modules handed to NewWithOptions with "default": "off"
+	hot       []string
+	skipped   map[string]string // id → why it is not loaded
+	settings  map[string]modapi.Setting
+
 	routes     map[string]http.HandlerFunc
 	routeOrder []string
 	tools      map[string]*modapi.MCPTool
@@ -236,9 +233,6 @@ func (k *Kernel) take(h *host, check Check) error {
 			return fmt.Errorf("setting %s is another module's", key)
 		}
 	}
-	if h.facts != nil && k.facts != nil {
-		return errors.New("another module gives the routine facts")
-	}
 	for pattern := range h.routes {
 		if _, ok := k.routes[pattern]; ok {
 			return fmt.Errorf("route %s is another module's", pattern)
@@ -261,9 +255,6 @@ func (k *Kernel) take(h *host, check Check) error {
 	}
 	for key, s := range h.settings {
 		k.settings[key] = s
-	}
-	if h.facts != nil {
-		k.facts = h.facts
 	}
 	for pattern, handler := range h.routes {
 		k.routes[pattern] = handler
@@ -360,14 +351,6 @@ func (k *Kernel) Setting(key string) (modapi.Setting, bool) {
 	return s, ok
 }
 
-// ScheduleFacts is the loaded routine-facts contribution, if any.
-func (k *Kernel) ScheduleFacts() (modapi.ScheduleFacts, bool) {
-	if k == nil || k.facts == nil {
-		return modapi.ScheduleFacts{}, false
-	}
-	return *k.facts, true
-}
-
 // HubRoutes are the loaded modules' route patterns in registration order.
 func (k *Kernel) HubRoutes() []string {
 	if k == nil {
@@ -439,9 +422,9 @@ func (k *Kernel) BackgroundJobs() []modapi.BackgroundJob {
 
 // host is modapi.Host for one module while it registers: it takes only what the module's manifest declares.
 type host struct {
-	info       modapi.Info
-	settings   map[string]modapi.Setting
-	facts      *modapi.ScheduleFacts
+	info     modapi.Info
+	settings map[string]modapi.Setting
+
 	routes     map[string]http.HandlerFunc
 	routeOrder []string
 	tools      map[string]*modapi.MCPTool
@@ -455,12 +438,6 @@ type host struct {
 func (h *host) Logf(format string, args ...any)            { h.logf(h.info.ID+": "+format, args...) }
 func (h *host) Tasks() modapi.TaskPort                     { return h.ports.Tasks }
 func (h *host) Todos() modapi.TodoPort                     { return h.ports.Todos }
-func (h *host) Inbox() modapi.InboxPort                    { return h.ports.Inbox }
-func (h *host) Later() modapi.LaterPort                    { return h.ports.Later }
-func (h *host) Schedule() modapi.SchedulePort              { return h.ports.Schedule }
-func (h *host) Feed() modapi.FeedPort                      { return h.ports.Feed }
-func (h *host) Delivery() modapi.DeliveryPort              { return h.ports.Delivery }
-func (h *host) DayRecap() modapi.DayRecapPort              { return h.ports.DayRecap }
 func (h *host) Prompts() modapi.PromptPort                 { return h.ports.Prompts }
 func (h *host) OwnerUtterances() modapi.OwnerUtterancePort { return h.ports.OwnerUtterances }
 
@@ -475,21 +452,6 @@ func (h *host) AddSetting(s modapi.Setting) error {
 		return fmt.Errorf("setting %q added twice", s.Key)
 	}
 	h.settings[s.Key] = s
-	return nil
-}
-
-func (h *host) AddScheduleFacts(f modapi.ScheduleFacts) error {
-	switch {
-	case !slices.Contains(h.info.Schedules, modapi.ScheduleFactsName):
-		return fmt.Errorf("schedules %q is not in the manifest", modapi.ScheduleFactsName)
-	case f.Waits == nil:
-		return errors.New("schedule facts need Waits")
-	case f.Setting != "" && !slices.Contains(h.info.Settings, f.Setting):
-		return fmt.Errorf("schedule facts read setting %q, which is not in the manifest", f.Setting)
-	case h.facts != nil:
-		return errors.New("schedule facts added twice")
-	}
-	h.facts = &f
 	return nil
 }
 

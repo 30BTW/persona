@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"

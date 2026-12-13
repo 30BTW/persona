@@ -115,7 +115,6 @@ internal/modelhttp
 internal/modelretry
 internal/modules/all
 internal/modules/all/node
-internal/modules/briefing
 internal/modules/github
 internal/modules/health
 internal/modules/imessage

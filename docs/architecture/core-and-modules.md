@@ -115,7 +115,7 @@ missing quietly.
 | `hub_routes` | Yes | `Host.AddHubRoute(pattern, handler)`: the assistant serves the declared `METHOD /api/v1/…` route only while the module is loaded |
 | `mcp_tools` | Yes | `Host.AddMCPTool(modapi.MCPTool)`: the assistant lists and dispatches the declared tool only while the module is loaded ("Assistant tools" below). A module whose tools run through its own provider seam instead passes the manifest names to that seam's `Provide` and lists them through the seam's switch-aware `Tools` (the knowledge-history module's `kb_history_*` via `knowledgeuihost.Tools`) |
 | `background_jobs` | Yes | `Host.AddBackgroundJob(name, run)`: all jobs of one module share a child context of `Service.Run`. When a module is unloaded, the manager withdraws its contributions, cancels the jobs, and waits for them to exit before it can start that owner again |
-| `schedules`: `facts` | Yes | `Host.AddScheduleFacts(modapi.ScheduleFacts)`: the wait rules and `ScheduleFactsRunner` for scheduled routines with facts or reports, using narrow `Host` ports (`Tasks`, `Todos`, `Inbox`, `Later`, `Schedule`, `Feed`, `Delivery`, `DayRecap`, `Prompts`) |
+| `schedules`: `facts` | No | The daily briefing is a standard extension. The existing scheduler supplies occurrences, not a module registration. |
 | `schedules` (others), `prompt_sections`, `db_migrations`, `i18n_namespaces`, `node_programs`, `channel_kinds`, `frame_handlers`, `push_categories`, `shell_places`, `chat_card_kinds`, `composer_actions`, `chat_accessories` | Not yet | Declared but not served: each gets a `Host` method when its first module moves (#13408 remaining work, #13400 to #13403) |
 
 Extensions get the same-purpose capabilities as extension points rather than module slots: an extension declares `schedules` jobs (armed and paused with the extension by the extension manager, #13402) and `notification_categories` alert kinds (#13402), while the `schedules` and `push_categories` module slots in the table stay unserved for built-in modules.
@@ -310,7 +310,7 @@ Persona Core is a product on its own: a hub built without any module starts, ser
   One module left out: `-tags persona_without_<id>`.
 - **Run**: the core-only `persona-hub run` (or `personad hub run`) with a `hub.json` as for any hub (docs/operations/config.md);
   keep `persona-manager` beside `persona-hub` and the hub starts it. The manager's log says `modules: loaded none`
-  (a default build: `modules: loaded briefing, voice, volc`, …).
+  (a default build: `modules: loaded task-workspace, voice, volc`, …).
 - **Install**: a release has the core alone as install packages beside the full ones (the core edition:
   `core-latest.json`, `core-personad-<os>-<arch>.gz`, …), `install.sh --core` installs them, and an install keeps its
   edition through every update. [core-install.md](../operations/core-install.md) is the document;
@@ -590,23 +590,21 @@ platform compiles cannot hide a violation (`TestModuleGuardsSeeEveryBuild` prove
 
 ### The briefing pilot
 
-The daily briefing is a built-in module (#13430, decision 3; #13845). The scheduler calls its runner through
-`modapi`. The runner prepares the facts, feed item and paginated message cards for delivery.
+The daily briefing is a default-on standard extension (#30994). `server/extensions/briefing` and
+`server/cmd/briefing` ship the same manifest and program. The legacy switch selects the active installation,
+including an official market replacement. The old module is not registered alongside it.
 
-- **The module owns** (`server/internal/modules/briefing`): the `assistant.briefing_waits` setting (its type, defaults,
-  validation and card text), the wait rules of the briefing's per-direction rows, routine fact gathering (`FactsAt`,
-  Inbox follow-up filtering, in-progress sorting, per-run retention and schedule lifecycle hooks), the evening day
-  recording summary (`Day`, `BoundDay`), the `brief` feed item body and writer, the model-failure fallback lifecycle,
-  card rendering and pagination, and the `POST /api/v1/later/{id}/handled` feed action registered through `AddHubRoute`.
-- **The core keeps** the stored value (the `briefing_waits` field of the assistant's settings, byte for byte as before),
-  the setting's description in `persona_settings`, the ledgers behind the narrow `modapi.Ports` adapters
-  (`server/internal/assistant/modules_ports.go`), transport retries and the shared `POST /api/v1/todos/{id}/accept`
-  action used by ordinary to-do reviews and decisions.
-- **With the module absent** a routine with facts on opens with no facts and keeps no briefing run, so its answer goes
-  out as a routine with facts off does (no brief item, no briefing rows on the Lark card); a daily report gets the north
-  star's lines alone; the acceptance reminders wait for no briefing; `assistant.briefing_waits` is hidden from
-  `persona_settings` but stays stored. The later-item action returns 404. Conversation history still serves stored
-  brief items and the shared to-do acceptance action stays available. `server/internal/assistant/modules_test.go` covers each of these.
+- **Facts.** `server/internal/assistant/briefingadapt` reads the existing bounded sources once per run. The program
+  receives only counts, timestamps and flags, never conversation text, task identifiers, credentials or a hub grant.
+  It selects the summary sections and model row limits, decides whether a quiet skip is possible and returns a
+  digest checkpoint decision. An incomplete read cannot silently advance the digest. Cards, prompts and pushes
+  render the same retained snapshot, including the owner's private rows and localized text.
+- **Trigger and delivery.** The original routine still owns the schedule, manual runs, leases, retries and targets.
+  There is no second timer. Feed writes, card and push claims and failure notifications keep the routine ID and
+  UTC due instant as their identity. Disabling the extension stops new work without dropping an admitted delivery.
+- **Settings and history.** `assistant.briefing_waits` keeps its stored value, validation and approval flow. When the
+  extension is absent or off, the setting is hidden, facts runs have no briefing, reports keep their north star lines
+  and acceptance reminders do not wait. Stored brief items and the actions on historical cards remain available.
 
 ### Volcengine speech
 

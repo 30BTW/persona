@@ -54,6 +54,7 @@ module second-opinion
 module web-publishing
 
 # Module roots and independently packaged standard extensions.
+go server/extensions/briefing briefing
 go server/extensions/cache-monitor cache-monitor
 go server/extensions/office/... office
 go server/extensions/second-opinion second-opinion
@@ -71,6 +72,7 @@ go sdk/go core
 go sdk/go/ext core
 go sdk/go/exttest core
 go sdk/go/wire core
+go server/cmd/briefing briefing
 go server/cmd/password-wasm core
 go server/cmd/persona-carrier core
 go server/cmd/persona-hub core
@@ -147,6 +149,7 @@ go server/internal/assistant/behaviorevents core
 go server/internal/assistant/botmuxowner core
 go server/internal/assistant/boundthread core
 go server/internal/assistant/boundthread/boundthreadadapt core
+go server/internal/assistant/briefingadapt core
 go server/internal/assistant/callerror core
 go server/internal/assistant/capability core
 go server/internal/assistant/capability/capabilityadapt core

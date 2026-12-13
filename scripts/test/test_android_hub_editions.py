@@ -55,7 +55,7 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
         # The modules the r6-r8 cloud runs observed loaded on a fresh full hub, plus web-publishing (#24819), a
         # built-in that loads by default and stays idle until configured.
         observed = {
-            "briefing", "engines-extra", "github", "health", "imessage", "knowledge-history",
+            "engines-extra", "github", "health", "imessage", "knowledge-history",
             "lark", "mail", "office", "phone-extra", "recording", "screen-share",
             "voice", "volc", "web-publishing",
         }

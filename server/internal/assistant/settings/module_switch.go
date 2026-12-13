@@ -24,7 +24,7 @@ type ModuleSwitch db.ModuleSwitch
 const cacheMonitorAlias = "cache-monitor"
 
 func BuiltinModuleAliases() []string {
-	return []string{"weekly-review", cacheMonitorAlias, "second-opinion", "web-publishing"}
+	return []string{"weekly-review", cacheMonitorAlias, "second-opinion", "web-publishing", "briefing"}
 }
 
 func BuiltinBootstraps(weekly extension.BuiltinBootstrap) map[string]extension.BuiltinBootstrap {
@@ -33,6 +33,7 @@ func BuiltinBootstraps(weekly extension.BuiltinBootstrap) map[string]extension.B
 		cacheMonitorAlias: db.BootstrapOptInBuiltin,
 		"second-opinion":  db.BootstrapDefaultOnBuiltin,
 		"web-publishing":  db.BootstrapDefaultOnBuiltin,
+		"briefing":        db.BootstrapDefaultOnBuiltin,
 	}
 }
 

@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"
@@ -28,7 +28,7 @@ func topicProgressFixture() assistantwire.ConversationTopicProgress {
 func TestTopicProgressVisibleCopyTrilingual(t *testing.T) {
 	row := topicProgressFixture()
 	for lang, want := range map[string]string{"en": "Changed:", "zh-Hans": "变化：", "ja": "変化："} {
-		lines := (&runner{}).topicProgressLines(lang, []assistantwire.ConversationTopicProgress{row})
+		lines := (&Runner{}).topicProgressLines(lang, []assistantwire.ConversationTopicProgress{row})
 		if len(lines) != 1 || !strings.Contains(lines[0], want) || strings.Contains(lines[0], "assistant-briefing.") {
 			t.Fatalf("%s topic copy = %q", lang, lines)
 		}

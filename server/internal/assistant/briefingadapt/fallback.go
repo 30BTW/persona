@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"
@@ -8,25 +8,28 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// StartReport keeps a Report's ordinary model input unchanged (north-star lines only), while retaining the full fixed
-// snapshot for a possible model-failure fallback. Sent attaches it without a normal feed item, Claim and Push ignore it
-// on success, so a successful Report has exactly its old card/feed/push behavior.
-func (r *runner) StartReport(ctx context.Context, task modapi.BriefTaskInfo, now time.Time) string {
+func (r *Runner) startReport(ctx context.Context, call Call, task modapi.BriefTaskInfo, now time.Time) (string, bool) {
 	run := r.ofTask(task.ID)
 	if run == nil || !run.FallbackOnly || !run.Facts.At.Equal(now) {
-		run = &modapi.BriefRun{Facts: r.FactsAt(ctx, now, task.ID), Label: task.Label, FallbackLabel: task.FallbackLabel, FallbackOnly: true}
-		run.Facts.Contributions = task.Contributions
+		facts, truncated := r.snapshotAt(ctx, now, task.ID)
+		facts.Contributions = task.Contributions
+		decision, err := call.prepare(ctx, facts, true, truncated)
+		if err != nil {
+			r.logf("briefing: prepare report: %v", err)
+			return "", false
+		}
+		run = &modapi.BriefRun{Facts: facts, Label: task.Label, FallbackLabel: task.FallbackLabel, FallbackOnly: decision.FallbackOnly}
 		r.SetTaskRun(task.ID, run)
 	}
 	if !run.Facts.NorthStar.HasStore || r.prompts == nil {
-		return ""
+		return "", true
 	}
-	return r.prompts.RenderNorthStarFacts(run.Facts.NorthStarLines)
+	return r.prompts.RenderNorthStarFacts(run.Facts.NorthStarLines), true
 }
 
 // IsFailure says this scheduled turn has full fixed facts whose model answer failed. Its ordinary error mirror and
 // finished push are suppressed; watchScheduledRun sends the one durable fallback instead.
-func (r *runner) IsFailure(session, asked string, cut bool) bool {
+func (r *Runner) IsFailure(session, asked string, cut bool) bool {
 	if !cut || r.of(session) == nil {
 		return false
 	}
@@ -36,13 +39,13 @@ func (r *runner) IsFailure(session, asked string, cut bool) bool {
 // Fallback is the one notification path for a failed Facts/Report turn. Retry failures and a new hub on the same store
 // see the same routine+due receipt. A later successful retry still uses briefMirror/briefPush normally and does not
 // retract this card.
-func (r *runner) Fallback(ctx context.Context, scheduled modapi.BriefScheduleRun, task modapi.BriefTaskInfo, device modapi.BriefDevice) {
+func (r *Runner) Fallback(ctx context.Context, scheduled modapi.BriefScheduleRun, task modapi.BriefTaskInfo, device modapi.BriefDevice) {
 	r.fallbackRun(ctx, scheduled, task, device, r.book.forOccurrence(scheduled), true)
 }
 
 // fallbackRun delivers one retained snapshot. A started turn finds it by session; a run that failed before its
 // conversation started passes the by-task snapshot directly. Both consume the same routine+due receipt.
-func (r *runner) fallbackRun(ctx context.Context, scheduled modapi.BriefScheduleRun, task modapi.BriefTaskInfo, device modapi.BriefDevice, run *modapi.BriefRun, started bool) {
+func (r *Runner) fallbackRun(ctx context.Context, scheduled modapi.BriefScheduleRun, task modapi.BriefTaskInfo, device modapi.BriefDevice, run *modapi.BriefRun, started bool) {
 	if !task.Facts && !task.Report {
 		return
 	}
@@ -88,7 +91,7 @@ func (r *runner) fallbackRun(ctx context.Context, scheduled modapi.BriefSchedule
 // NotStarted covers model resolution and conversation-start failures, where no watcher exists. The fixed facts go to
 // the task's conversation, or main when this run intended to create one. A Facts/Report retry keeps the original due;
 // ordinary tasks never enter this path and retain oneOffNotStarted's old failure notification and retry behavior.
-func (r *runner) NotStarted(ctx context.Context, task modapi.BriefTaskInfo, failed modapi.BriefScheduleRun, retry bool) {
+func (r *Runner) NotStarted(ctx context.Context, task modapi.BriefTaskInfo, failed modapi.BriefScheduleRun, retry bool) {
 	scheduled := failed
 	if r.schedule != nil {
 		if sid, mid, mname, ok := r.schedule.ResolveFallbackTarget(ctx, task, failed); ok {

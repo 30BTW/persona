@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"slices"
@@ -69,7 +69,7 @@ func progress(rows []modapi.BriefTodoProgress, skip map[string]bool) ([]modapi.B
 	return shown, active.total
 }
 
-func (r *runner) Following(items []modapi.BriefInboxSignal, now time.Time, loc *time.Location) (waiting, due []modapi.BriefFollow) {
+func (r *Runner) Following(items []modapi.BriefInboxSignal, now time.Time, loc *time.Location) (waiting, due []modapi.BriefFollow) {
 	return Following(items, now, loc)
 }
 

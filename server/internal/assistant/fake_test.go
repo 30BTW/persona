@@ -1467,6 +1467,9 @@ func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 	}
 	s.handoffs = newFailingHandoffStore(nil, nil, nil)
 	installTestTrackKinds(s)
+	if s.backgroundComponents.briefing != nil && !s.moduleRuntime.Current().SwitchedOff("briefing") {
+		s.backgroundComponents.briefing = s.newBriefing(testBriefing)
+	}
 	f.fakeModel(t)
 	// These tests are about what a plan does once it exists; what task_plan requires of a brief is task_brief_test.go's,
 	// which turns this off.

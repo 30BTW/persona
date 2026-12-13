@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The `brief` item of a routine's conversation (modules/briefing/feed.go): the apps' copy of the card, written whether or not the
+// The `brief` item of a routine's conversation (briefingadapt/feed.go): the apps' copy of the card, written whether or not the
 // Lark bot is on.
 
 // With the Lark bot's switches off the routine still writes its facts into its conversation: the same rows as the card has,

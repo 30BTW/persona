@@ -141,10 +141,11 @@ func TestLaterNeedsABriefingThatListsIt(t *testing.T) {
 			t.Fatalf("%s: %+v", c.name, res)
 		}
 		queued := len(s.laterOpen(context.Background(), time.Now())) == 1
-		if queued != c.queued {
-			t.Errorf("%s: queued %v, want %v", c.name, queued, c.queued)
+		wantQueue := c.queued && briefingCompiled()
+		if queued != wantQueue {
+			t.Errorf("%s: queued %v, want %v", c.name, queued, wantQueue)
 		}
-		if c.queued {
+		if wantQueue {
 			continue
 		}
 		waitFor(t, c.name+": the message", func() bool { return len(f.notices()) == 1 })

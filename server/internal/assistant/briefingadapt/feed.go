@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"cmp"
@@ -17,7 +17,7 @@ import (
 
 // Body is the facts as a `brief` item's JSON body. Existing fields retain their historical encoding; topic_progress is
 // additive and omitted when empty.
-func (r *runner) Body(f *modapi.BriefSnapshot, title string) modapi.BriefBody {
+func (r *Runner) Body(f *modapi.BriefSnapshot, title string) modapi.BriefBody {
 	if f == nil {
 		return modapi.BriefBody{}
 	}
@@ -136,7 +136,7 @@ func (r *runner) Body(f *modapi.BriefSnapshot, title string) modapi.BriefBody {
 }
 
 // writeFeed writes a run's facts into its conversation, with the time it was sent as its time: after the run's ⏰ message.
-func (r *runner) writeFeed(ctx context.Context, run modapi.BriefScheduleRun, title, notice string, f *modapi.BriefSnapshot, prefix string) {
+func (r *Runner) writeFeed(ctx context.Context, run modapi.BriefScheduleRun, title, notice string, f *modapi.BriefSnapshot, prefix string) {
 	if r.delivery.appendOnce == nil {
 		return
 	}
@@ -161,7 +161,7 @@ func sourceSyncText(f *modapi.BriefSnapshot) string {
 
 // Both the normal and fallback brief keep the same adjacent notice. The chat's
 // existing notice renderer also displays it on clients that predate this section.
-func (r *runner) writeSourceSync(ctx context.Context, run modapi.BriefScheduleRun, f *modapi.BriefSnapshot) {
+func (r *Runner) writeSourceSync(ctx context.Context, run modapi.BriefScheduleRun, f *modapi.BriefSnapshot) {
 	if len(f.SourceSync) == 0 {
 		return
 	}
@@ -172,7 +172,7 @@ func (r *runner) writeSourceSync(ctx context.Context, run modapi.BriefScheduleRu
 	}
 }
 
-func (r *runner) supervisionBriefed(ctx context.Context, f *modapi.BriefSnapshot) {
+func (r *Runner) supervisionBriefed(ctx context.Context, f *modapi.BriefSnapshot) {
 	if r.todos == nil || f == nil || len(f.DeferredSupervision) == 0 {
 		return
 	}

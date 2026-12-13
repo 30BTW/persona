@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -358,7 +358,7 @@ func TestBriefTaskCardWaitIdentityAndPrivacy(t *testing.T) {
 	}
 }
 
-// briefingWaitsJSON is the briefing module's setting as persona_settings shows it (internal/modules/briefing Waits).
+// briefingWaitsJSON is the briefing extension's setting as persona_settings shows it.
 type briefingWaitsJSON struct {
 	StalledMinutes int `json:"stalled_minutes"`
 	SilentMinutes  int `json:"silent_minutes"`
@@ -368,7 +368,7 @@ type briefingWaitsJSON struct {
 }
 
 // defaultTestWaits are the briefing module's wait rules with nothing set.
-func defaultTestWaits(t *testing.T, s *Service) modapi.WaitRules {
+func defaultTestWaits(t *testing.T, s *Service) briefingadapt.WaitRules {
 	t.Helper()
 	needsBriefingModule(t)
 	w, ok := s.briefingWaits(t.Context(), Settings{})

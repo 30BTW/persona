@@ -1,11 +1,10 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -15,16 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
-
-func TestManifest(t *testing.T) {
-	info := Module{}.Info()
-	if info.ID != "briefing" || info.API != modapi.API || info.Origin != modapi.OriginBuiltin {
-		t.Fatalf("manifest: %+v", info)
-	}
-	if len(info.Settings) != 1 || info.Settings[0] != SettingKey || len(info.Schedules) != 1 || info.Schedules[0] != modapi.ScheduleFactsName {
-		t.Fatalf("manifest slots: %+v", info)
-	}
-}
 
 // The value persona_settings shows is the defaults until a value is stored, and stored values come back as written.
 func TestSettingValueAndCheck(t *testing.T) {
@@ -54,19 +43,19 @@ func TestSettingValueAndCheck(t *testing.T) {
 }
 
 func TestRules(t *testing.T) {
-	w := waitsOf(nil)
+	w := WaitsOf(nil)
 	if w.CardAfter() != 3*time.Minute || w.OrphanAfter() != 10*time.Minute || w.StalledAfter(0) != 20*time.Minute ||
 		w.SilentAfter(0) != 2*time.Hour || w.StalledAfter(40) != time.Hour || w.SilentAfter(100) != 150*time.Minute {
 		t.Fatalf("rules %+v", w)
 	}
-	if got := waitsOf(json.RawMessage(`not json`)); got != Defaults() {
+	if got := WaitsOf(json.RawMessage(`not json`)); got != Defaults() {
 		t.Fatalf("unreadable stored value: %+v", got)
 	}
 }
 
 func TestWaitsOfDefaultsAndFoldBounds(t *testing.T) {
 	def := Defaults()
-	if got := waitsOf(json.RawMessage(`{"stalled_minutes":30}`)); got != (Waits{
+	if got := WaitsOf(json.RawMessage(`{"stalled_minutes":30}`)); got != (waits{
 		StalledMinutes: 30,
 		SilentMinutes:  def.SilentMinutes,
 		OrphanMinutes:  def.OrphanMinutes,
@@ -76,11 +65,11 @@ func TestWaitsOfDefaultsAndFoldBounds(t *testing.T) {
 		t.Errorf("partial stored waits = %+v", got)
 	}
 	for _, raw := range []string{`{}`, ` null `} {
-		if got := waitsOf(json.RawMessage(raw)); got != def {
-			t.Errorf("waitsOf(%s) = %+v, want defaults %+v", raw, got, def)
+		if got := WaitsOf(json.RawMessage(raw)); got != def {
+			t.Errorf("WaitsOf(%s) = %+v, want defaults %+v", raw, got, def)
 		}
 	}
-	if got := waitsOf(json.RawMessage(`{"stalled_minutes":0,"silent_minutes":10081,"orphan_minutes":-5,"card_minutes":4,"max_rows":-3}`)); got != (Waits{
+	if got := WaitsOf(json.RawMessage(`{"stalled_minutes":0,"silent_minutes":10081,"orphan_minutes":-5,"card_minutes":4,"max_rows":-3}`)); got != (waits{
 		StalledMinutes: def.StalledMinutes,
 		SilentMinutes:  def.SilentMinutes,
 		OrphanMinutes:  def.OrphanMinutes,
@@ -97,7 +86,7 @@ func TestWaitsOfDefaultsAndFoldBounds(t *testing.T) {
 			{Kind: "stalled", Since: now.Add(time.Minute), TodoID: "other-2"},
 		},
 	}
-	(Waits{MaxRows: -1}).FoldDirection(&d)
+	(waits{MaxRows: -1}).FoldDirection(&d)
 	if len(d.Waits) != 0 || d.More != 2 {
 		t.Errorf("negative MaxRows fold: kept=%d more=%d, want 0 and 2", len(d.Waits), d.More)
 	}
@@ -136,12 +125,8 @@ func TestFoldKeepsEveryOwnerWait(t *testing.T) {
 	}
 }
 
-// ---- fake modapi.Host & narrow ports for standalone module unit tests ----
-
 type fakeHost struct {
 	t        *testing.T
-	setting  *modapi.Setting
-	facts    *modapi.ScheduleFacts
 	tasks    *fakeTasks
 	todos    *fakeTodos
 	inbox    *fakeInbox
@@ -169,22 +154,28 @@ func newFakeHost(t *testing.T) *fakeHost {
 	}
 }
 
-func (h *fakeHost) Logf(format string, args ...any)                            { h.t.Logf(format, args...) }
-func (h *fakeHost) AddSetting(s modapi.Setting) error                          { h.setting = &s; return nil }
-func (h *fakeHost) AddScheduleFacts(f modapi.ScheduleFacts) error              { h.facts = &f; return nil }
-func (h *fakeHost) AddHubRoute(string, http.HandlerFunc) error                 { return nil }
-func (h *fakeHost) AddMCPTool(modapi.MCPTool) error                            { return nil }
-func (h *fakeHost) AddBackgroundJob(string, func(context.Context) error) error { return nil }
-func (h *fakeHost) Tasks() modapi.TaskPort                                     { return h.tasks }
-func (h *fakeHost) Todos() modapi.TodoPort                                     { return h.todos }
-func (h *fakeHost) Inbox() modapi.InboxPort                                    { return h.inbox }
-func (h *fakeHost) Later() modapi.LaterPort                                    { return h.later }
-func (h *fakeHost) Schedule() modapi.SchedulePort                              { return h.schedule }
-func (h *fakeHost) Feed() modapi.FeedPort                                      { return h.feed }
-func (h *fakeHost) Delivery() modapi.DeliveryPort                              { return h.delivery }
-func (h *fakeHost) DayRecap() modapi.DayRecapPort                              { return h.dayRecap }
-func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort                 { return nil }
-func (h *fakeHost) Prompts() modapi.PromptPort                                 { return h.prompts }
+func newRunner(host *fakeHost) *Runner {
+	if host == nil {
+		return &Runner{logf: func(string, ...any) {}, resolve: testResolve}
+	}
+	return New(testResolve, host.t.Logf, host.tasks, host.todos, host.inbox, host.later, host.dayRecap, host.schedule, host.feed, host.delivery, host.prompts)
+}
+
+func (r *Runner) Start(ctx context.Context, task modapi.BriefTaskInfo, now time.Time) string {
+	text, _ := r.StartUnlessQuiet(ctx, task, now, nil)
+	return text
+}
+
+func (r *Runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo, now time.Time, skip func() bool) (string, bool) {
+	text, skipped, _ := r.Prepare(ctx, task, now, skip)
+	return text, skipped
+}
+
+func (r *Runner) StartReport(ctx context.Context, task modapi.BriefTaskInfo, now time.Time) string {
+	task.Facts, task.Report = false, true
+	text, _, _ := r.Prepare(ctx, task, now, nil)
+	return text
+}
 
 type fakeTasks struct {
 	lang, web    string
@@ -260,14 +251,11 @@ func (f *fakeTasks) TopicProgress(context.Context, string) []assistantwire.Conve
 }
 
 type fakeTodos struct {
-	modapi.TodoPort
 	open      []modapi.BriefTodoProgress
 	titles    map[string]string
 	followups []modapi.BriefPRFollowup
 }
 
-func (f *fakeTodos) InventoryLoaded() bool                                        { return true }
-func (f *fakeTodos) Personal() modapi.PersonalTodoPort                            { return nil }
 func (f *fakeTodos) OpenProgressTodos(context.Context) []modapi.BriefTodoProgress { return f.open }
 func (f *fakeTodos) TodoTitle(id string) (string, bool)                           { v, ok := f.titles[id]; return v, ok }
 func (f *fakeTodos) StalePRFollowups(context.Context, time.Time, string) []modapi.BriefPRFollowup {
@@ -293,10 +281,7 @@ func TestSourceSyncFactsSurviveModelFailure(t *testing.T) {
 	h := newFakeHost(t)
 	const line = "Mail is behind. Open Settings › Inbox Sources."
 	h.inbox.sourceSync = []string{line}
-	if err := (Module{}).Register(h); err != nil {
-		t.Fatal(err)
-	}
-	r := h.facts.Runner
+	r := newRunner(h)
 	now := time.Now().UTC()
 	task := modapi.BriefTaskInfo{ID: "daily", Label: "Daily", Report: true}
 	r.StartReport(ctx, task, now)
@@ -370,10 +355,6 @@ type fakeFeedEntry struct {
 }
 type fakeFeed struct{ items []fakeFeedEntry }
 
-func (f *fakeFeed) Append(_ context.Context, session, kind, ref string, body any) error {
-	f.items = append(f.items, fakeFeedEntry{session: session, kind: kind, ref: ref, body: body})
-	return nil
-}
 func (f *fakeFeed) AppendOnce(_ context.Context, id, session, kind, ref string, body any) error {
 	f.items = append(f.items, fakeFeedEntry{id: id, session: session, kind: kind, ref: ref, body: body})
 	return nil
@@ -442,7 +423,6 @@ func (f *fakeDayRecap) TodaysRecordings(context.Context, time.Time, *time.Locati
 }
 
 type fakePrompts struct {
-	modapi.PromptPort
 	lastBrief modapi.BriefFacts
 }
 
@@ -513,10 +493,7 @@ func TestRunnerLifecycleAndWireJSON(t *testing.T) {
 		{ID: "todo_p1", Title: "Older", Stage: "review", CreatedAt: now.Add(-2 * time.Hour), Active: true},
 	}
 
-	if err := (Module{}).Register(h); err != nil {
-		t.Fatal(err)
-	}
-	r := h.facts.Runner
+	r := newRunner(h)
 	model := r.Start(context.Background(), modapi.BriefTaskInfo{ID: "morning", Label: "Morning", Facts: true}, now)
 	if !h.tasks.digestMarked || model != "facts:waiting=1,done=1,failed=1,accept=1,later=0" {
 		t.Fatalf("Start: digestMarked=%v model=%q", h.tasks.digestMarked, model)
@@ -572,10 +549,7 @@ func TestRunnerLifecycleAndWireJSON(t *testing.T) {
 func TestRunnerFallbackAndNotStarted(t *testing.T) {
 	h := newFakeHost(t)
 	h.tasks.northStar = modapi.BriefNorthStar{Lines: []string{"NS line"}, HasStore: true}
-	if err := (Module{}).Register(h); err != nil {
-		t.Fatal(err)
-	}
-	r := h.facts.Runner
+	r := newRunner(h)
 	now := time.Now().UTC()
 	due := now.Truncate(time.Minute)
 	task := modapi.BriefTaskInfo{ID: "daily", Label: "Daily", Report: true}
@@ -616,10 +590,7 @@ func TestDayMergesAndBounds(t *testing.T) {
 		},
 		{ID: "r2", Part: 2, StartedAt: start.Add(2 * time.Hour), Duration: 1800, Chars: 0, SpanStart: start.Add(2 * time.Hour), SpanEnd: now},
 	}
-	if err := (Module{}).Register(h); err != nil {
-		t.Fatal(err)
-	}
-	day := h.facts.Runner.Day(context.Background(), now, time.UTC)
+	day := newRunner(h).Day(context.Background(), now, time.UTC)
 	if day == nil || day.From != "08:00" || day.To != "20:00" || day.Transcribed != "10:30" ||
 		len(day.Parts) != 2 || day.Parts[1].State != "none" || day.Parts[1].Recorded != 30 ||
 		len(day.Timeline) != 1 || !day.Timeline[0].Meeting || len(day.Actions) != 1 || len(day.Gaps) != 1 {
@@ -685,10 +656,7 @@ func TestGapNormalizationWaitsValidationAndLaterRouteGuards(t *testing.T) {
 			},
 		},
 	}
-	if err := (Module{}).Register(h); err != nil {
-		t.Fatal(err)
-	}
-	day := h.facts.Runner.Day(context.Background(), now, time.UTC)
+	day := newRunner(h).Day(context.Background(), now, time.UTC)
 	if len(day.Gaps) > DayReasons {
 		t.Fatalf("len(day.Gaps) = %d, exceeds DayReasons (%d): %+v", len(day.Gaps), DayReasons, day.Gaps)
 	}

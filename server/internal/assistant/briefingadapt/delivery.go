@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"
@@ -27,7 +27,7 @@ type delivery struct {
 	mirror     func(context.Context, assistantwire.LarkMirror, string, []modapi.BriefCardPage, string, func())
 }
 
-func newDelivery(schedule modapi.SchedulePort, feed modapi.FeedPort, port modapi.DeliveryPort) delivery {
+func newDelivery(schedule schedule, feed feedWriter, port channels) delivery {
 	var out delivery
 	if schedule != nil {
 		out.claim = schedule.ClaimFallbackReceipt
@@ -58,7 +58,7 @@ func (out delivery) admit(channel, occurrence string) bool {
 	return out.claim != nil && out.claim(ctx, "sent:"+channel+":"+occurrence)
 }
 
-func (r *runner) PostMirror(ctx context.Context, to assistantwire.LarkMirror, lang string, pages []modapi.BriefCardPage, key string, sent func()) {
+func (r *Runner) PostMirror(ctx context.Context, to assistantwire.LarkMirror, lang string, pages []modapi.BriefCardPage, key string, sent func()) {
 	if r.delivery.mirror != nil {
 		r.delivery.mirror(ctx, to, lang, pages, key, sent)
 	}

@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"strings"
@@ -7,14 +7,14 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-func (r *runner) topicProgressText(lang, key string, args map[string]any) string {
+func (r *Runner) topicProgressText(lang, key string, args map[string]any) string {
 	if r.prompts != nil {
 		return r.prompts.Translate(lang, "assistant-briefing."+key, args)
 	}
 	return i18n.T(i18n.Lang(lang), "assistant-briefing."+key, i18n.Args(args))
 }
 
-func (r *runner) topicProgressNext(lang string, row assistantwire.ConversationTopicProgress) string {
+func (r *Runner) topicProgressNext(lang string, row assistantwire.ConversationTopicProgress) string {
 	if row.NextAction == nil {
 		return row.Next
 	}
@@ -41,7 +41,7 @@ func (r *runner) topicProgressNext(lang string, row assistantwire.ConversationTo
 	return text
 }
 
-func (r *runner) topicProgressBlocker(lang string, blocker assistantwire.ConversationTopicProgressBlocker) string {
+func (r *Runner) topicProgressBlocker(lang string, blocker assistantwire.ConversationTopicProgressBlocker) string {
 	kind := blocker.Kind
 	switch kind {
 	case "owner_decision", "manual_wait", "external_pr", "pr_merged", "todo_done", "todo_stage", "merge_train", "write_conflict":
@@ -60,7 +60,7 @@ func (r *runner) topicProgressBlocker(lang string, blocker assistantwire.Convers
 }
 
 // topicProgressLines is the single owner-language row projection shared by model facts and rich/plain cards.
-func (r *runner) topicProgressLines(lang string, rows []assistantwire.ConversationTopicProgress) []string {
+func (r *Runner) topicProgressLines(lang string, rows []assistantwire.ConversationTopicProgress) []string {
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
 		lines := []string{clip(oneLine(row.Title), 160)}

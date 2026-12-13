@@ -314,7 +314,7 @@ func TestBriefReportFactsAreFallbackOnly(t *testing.T) {
 	s := newStorelessService(t, f)
 	initBriefFallbackState(s)
 	task := schedule.Task{ID: "evening-report", Title: "Evening report", Repeat: schedule.RepeatDaily, Report: true}
-	if model := s.briefReportStart(ctx, task, time.Now().UTC()); model != "" {
+	if model := s.runFacts(ctx, task, time.Now().UTC()); model != "" {
 		t.Fatalf("Report without a north-star store got different model input: %q", model)
 	}
 	s.briefSent(schedule.ScheduleRun{RefID: task.ID, SessionID: "s-report", Due: time.Now()})

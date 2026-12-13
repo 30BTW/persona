@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// TodaysRecordings implements modapi.DayRecapPort for the briefing module.
+// TodaysRecordings reads the day recording summaries for the evening routine.
 func (c *Component) TodaysRecordings(ctx context.Context, now time.Time, loc *time.Location) []modapi.BriefDayRecording {
 	e, err := c.Get(ctx)
 	if err != nil {

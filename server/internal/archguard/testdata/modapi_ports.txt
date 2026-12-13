@@ -1,17 +1,10 @@
 # Legacy modapi *Port interfaces: name, direct method count, sorted method names. No embeds.
-DayRecapPort 1 TodaysRecordings
-DeliveryPort 3 MarkListed PostMirror SendFallback
-FeedPort 2 Append AppendOnce
-InboxPort 2 FollowingSignals SourceSyncFacts
-LaterPort 1 Rows
 OwnerUtterancePort 10 CorrectOwnerUtterance LatestOwnerUtteranceWindow OwnerUtterances OwnerWordsProgress RunOwnerUtteranceTriage SeeOwnerWordsTask SortOwnerUtterance TaskOwnerUtterances TriageOwnerUtteranceWindow TriageOwnerUtterances
 OwnerWordsProgressPort 10 Apply Finish Presence Read Run SortApply SortDone SortItems Start Write
 PersonalTodoPort 13 ClearSomeday Create Delegate Delete Edit Get Handoff HandoffOffers ImportReminders List Location Restore Someday
-PromptPort 9 BoardRowMarkdown BoardRowPlain BriefDayRunes OpenStageBar RenderBriefFacts RenderNorthStarFacts StripContext ToolPrompt Translate
-SchedulePort 4 ClaimFallbackReceipt MorningFactsDue ResolveFallbackTarget RetryNotStarted
-TaskPort 19 AskCopy BoardRows BotLang Captures Confirmations Directions FeishuCardChartsEnabled FeishuPushesOn FleetReady Leaders Location NorthStar OverviewDigest SetupFor SetupTold TaskBriefDigest TodayFailures TodayFinished WebBase
-TodoPort 12 DeferredSupervision InventoryLoaded OpenProgressTodos Personal StalePRFollowups SupervisionBriefed TodoTitle WorkspaceBoard WorkspaceConfig WorkspaceGovernance WorkspaceHistory WorkspaceOrchestration
-TopicProgressPort 1 TopicProgress
+PromptPort 2 ToolPrompt Translate
+TaskPort 1 FleetReady
+TodoPort 8 InventoryLoaded Personal TodoTitle WorkspaceBoard WorkspaceConfig WorkspaceGovernance WorkspaceHistory WorkspaceOrchestration
 WorkspaceConfigPort 16 AttentionPrefs CheckTarget CreateDirection Direction Directions EditDirectionNotes EditProfile EndDirection Manager Profile ProposeAttentionPrefs ProposeDirectionNotes ProposeProfile RenameDirection SaveAttentionPrefs WriteError
 WorkspaceGovernancePort 8 AnswerDecision CheckTarget ConfirmWrite DecisionGroups Reorganize Retitle TaskTimeline WriteError
 WorkspaceOrchestrationPort 8 CheckTarget Hierarchy MergeTasks MergeTrain SetParent SplitTask WriteConflicts WriteError

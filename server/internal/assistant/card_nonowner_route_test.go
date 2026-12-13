@@ -729,12 +729,12 @@ func TestScheduleFailedGoesToSupervisorOrMainAndBriefFallbackStillPushes(t *test
 	// Six-class briefing fallback (owner-subscribed briefing failed to start) still pushes.
 	briefTask := schedule.Task{ID: "brief_1", Title: "Morning briefing", Repeat: schedule.RepeatDaily, Facts: true}
 	now := time.Now()
-	s.briefReportStart(ctx, briefTask, now)
+	s.runFacts(ctx, briefTask, now)
 	s.briefNotStarted(ctx, briefTask,
 		schedule.ScheduleRun{ID: "run_3", RefID: briefTask.ID, Due: now, Error: "machine offline"},
 		false,
 	)
-	if !s.moduleRuntime.Current().Kernel().Loaded("briefing") {
+	if !s.briefingOn() {
 		if c := cardsToday(t, s)[cardBriefFallback]; c.N != 0 || len(f.pushed()) != 0 || s.briefTaskRunCount() != 0 {
 			t.Fatalf("briefing hooks without their module produced a fallback: ledger=%+v pushes=%d runs=%d", c, len(f.pushed()), s.briefTaskRunCount())
 		}

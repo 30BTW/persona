@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"cmp"
@@ -31,7 +31,7 @@ const (
 
 // Day is today's all-day recording as the evening routine's facts say it, at now in the owner's zone loc; nil without
 // one today (or without the knowledge base).
-func (r *runner) Day(ctx context.Context, now time.Time, loc *time.Location) *modapi.BriefDay {
+func (r *Runner) Day(ctx context.Context, now time.Time, loc *time.Location) *modapi.BriefDay {
 	if r.source == nil {
 		return nil
 	}
@@ -198,7 +198,7 @@ func dayGaps(gaps []dayGap, clock func(time.Time) string) []modapi.BriefDayGap {
 // DayReasons gap reasons (those with the least time go, counted together): with the reasons, the summaries and the
 // titles clipped, that is well within it. Then while it is longer the timeline's entries from the middle of the day go
 // (its start and its latest hours say the most), then the last suggested to-dos, then the summaries are cut short.
-func (r *runner) BoundDay(d *modapi.BriefDay) {
+func (r *Runner) BoundDay(d *modapi.BriefDay) {
 	runes := func(day *modapi.BriefDay) int {
 		if r.prompts == nil {
 			return 0

@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"
@@ -224,7 +224,8 @@ func TestFleetWaitAndEmptySources(t *testing.T) {
 	if facts := empty.FactsAt(t.Context(), now, "evening"); facts.At != now || facts.Loc != time.UTC || facts.Day != nil || empty.ModelText(facts) != "" {
 		t.Fatalf("empty sources = %+v", facts)
 	}
-	partial := &runner{source: hostFacts{later: &fakeLater{total: 3}}}
+	partial := newRunner(nil)
+	partial.source = hostFacts{later: &fakeLater{total: 3}}
 	if facts := partial.FactsAt(t.Context(), now, "morning"); facts.LaterTotal != 3 || facts.Loc != time.UTC {
 		t.Fatalf("unrelated port loss dropped later count: %+v", facts)
 	}
@@ -312,6 +313,7 @@ func TestClaimReceiptOutlivesFactsButNotItsOwnKeep(t *testing.T) {
 func TestConcurrentRunClaimsAndPushes(t *testing.T) {
 	run := newRunner(newFakeHost(t))
 	input := &modapi.BriefRun{Facts: &modapi.BriefSnapshot{At: time.Now(), DoneTotal: 17}}
+	testPlan(t, input.Facts)
 	run.SetTaskRun("morning", input)
 	var attached, claimed, pushed atomic.Int32
 	var group sync.WaitGroup

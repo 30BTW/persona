@@ -1,4 +1,4 @@
-package briefing
+package briefingadapt
 
 import (
 	"context"
@@ -21,11 +21,11 @@ type factRead struct {
 }
 
 type hostFacts struct {
-	tasks    modapi.TaskPort
-	todos    modapi.TodoPort
-	inbox    modapi.InboxPort
-	later    modapi.LaterPort
-	dayRecap modapi.DayRecapPort
+	tasks    taskReader
+	todos    todoReader
+	inbox    inboxReader
+	later    laterReader
+	dayRecap dayReader
 }
 
 func (source hostFacts) fleetReady() bool {
@@ -78,9 +78,7 @@ func (source hostFacts) read(ctx context.Context, now time.Time, self string) fa
 		facts.ConfirmationLines = facts.Confirmations.Lines
 		facts.Leaders = tasks.Leaders(ctx, now)
 		facts.Directions, facts.DisabledRoutines = tasks.Directions(ctx, now, facts.Lang, facts.Web)
-		if topics, ok := tasks.(modapi.TopicProgressPort); ok {
-			facts.TopicProgress = topics.TopicProgress(ctx, self)
-		}
+		facts.TopicProgress = tasks.TopicProgress(ctx, self)
 		facts.Captures = tasks.Captures(ctx, facts.Lang, since)
 	}
 	if source.later != nil {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -107,27 +106,6 @@ func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
 func (s *Service) appSendRefused(machine, session string, err error) {
 	s.availability().AvailOwnerFailed(machine, session) // availability/availability.go
 	s.northStar().RecordSendAsync(machine, session, "resume", northstar.OriginApp, false, northstar.OutcomeFailed, northstar.ErrCode(err), err.Error())
-}
-
-// runFacts are the facts a task's run opens with: a routine with facts on has the briefing's (briefing.go), which open
-// with the north star; a daily report (Task.Report, such as a dot's) has the north star's lines alone; any other task
-// none. Without the briefing module (modules.go) a routine with facts on opens with none, and a daily report with the
-// north star's lines alone, keeping no snapshot for a fallback.
-func (s *Service) runFacts(ctx context.Context, t schedule.Task, now time.Time) string {
-	ctx = s.moduleRuntime.Capture(ctx)
-	_, briefing := s.moduleKernel(ctx).ScheduleFacts()
-	switch {
-	case !briefing:
-		if t.Report {
-			return s.northStarRunFacts(ctx, now)
-		}
-		return ""
-	case t.Facts:
-		return s.briefStart(ctx, t, now)
-	case t.Report:
-		return s.briefReportStart(ctx, t, now)
-	}
-	return ""
 }
 
 // northStarRunFacts is the north star's lines as a daily report's run is given them; "" without a database.

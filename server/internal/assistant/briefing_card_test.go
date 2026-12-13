@@ -17,7 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The Lark card of a routine with facts (modules/briefing/card.go). All ids are placeholders.
+// The Lark card of a routine with facts (briefingadapt/card.go). All ids are placeholders.
 
 // With facts on, the routine's answer goes to Lark as one card made by Persona: the model's summary on top, under it the
 // waiting cards, the last twelve hours and the task to verify with its Accept button.
@@ -326,9 +326,10 @@ func TestBriefCardWire(t *testing.T) {
 	needsBriefingModule(t)
 	at := time.Date(2026, 1, 2, 8, 30, 0, 123000000, time.UTC)
 	f := &modapi.BriefSnapshot{At: at, Lang: "en", Web: "https://example.com",
-		Waiting:       []modapi.BriefBoardRow{{Summary: "Allow *edit*?", From: "Agent", Waited: 75 * time.Minute, Nudged: true}},
-		Accept:        []modapi.BriefBoardRow{{ID: "review", Summary: "Check result", Asked: at, Link: "https://example.com/todos/review"}},
-		ProgressTotal: 1, Progress: []modapi.BriefTaskProgress{{ID: "work", Title: "Ship report", Stage: "review"}},
+		SummarySections: []string{"waiting", "accept"},
+		Waiting:         []modapi.BriefBoardRow{{Summary: "Allow *edit*?", From: "Agent", Waited: 75 * time.Minute, Nudged: true}},
+		Accept:          []modapi.BriefBoardRow{{ID: "review", Summary: "Check result", Asked: at, Link: "https://example.com/todos/review"}},
+		ProgressTotal:   1, Progress: []modapi.BriefTaskProgress{{ID: "work", Title: "Ship report", Stage: "review"}},
 	}
 	s := newTestService(t, newFakeHub().withMachine())
 	card, _, _ := s.briefCard(f, "Morning", "Today's **summary**.")

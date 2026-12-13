@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -124,12 +123,6 @@ func (i Info) DefaultOff() bool {
 	return i.Default == DefaultOff
 }
 
-// Schedule names a Schedules entry the host knows.
-const (
-	// ScheduleFactsName is the facts a scheduled routine with facts on opens with (Host.AddScheduleFacts).
-	ScheduleFactsName = "facts"
-)
-
 // Module is a built-in feature module: its manifest and its registration. The manager registers a compiled-in
 // module when it is first eligible to load and keeps its successful registration for the life of the manager.
 // Everything the module adds goes through h during Register. A module that returns an error is left out whole.
@@ -146,8 +139,6 @@ type Host interface {
 	Logf(format string, args ...any)
 	// AddSetting serves one of Info.Settings.
 	AddSetting(Setting) error
-	// AddScheduleFacts serves Info.Schedules' ScheduleFactsName entry.
-	AddScheduleFacts(ScheduleFacts) error
 	// AddHubRoute serves one declared "METHOD /api/v1/…" route while the module is loaded.
 	AddHubRoute(pattern string, handler http.HandlerFunc) error
 	// AddMCPTool serves one declared assistant tool (Info.MCPTools names it) while the module is loaded.
@@ -159,12 +150,6 @@ type Host interface {
 	// Narrow core ports a module uses at run time (each may be nil in registration-only tests).
 	Tasks() TaskPort
 	Todos() TodoPort
-	Inbox() InboxPort
-	Later() LaterPort
-	Schedule() SchedulePort
-	Feed() FeedPort
-	Delivery() DeliveryPort
-	DayRecap() DayRecapPort
 	Prompts() PromptPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go): built-in modules only.
 	OwnerUtterances() OwnerUtterancePort
@@ -198,34 +183,6 @@ type Setting struct {
 	// Describe is a value in force (Value's) on one line, for the before / after approval card, in lang: the language
 	// the card is shown in, an i18n code (en, zh-Hans, ja). A module words it through its Host's Prompts().Translate.
 	Describe func(value json.RawMessage, lang string) string
-}
-
-// ScheduleFacts is a module's part in the facts a scheduled routine with facts on opens with (the briefing). The core
-// owns the ledgers (to-dos, cards, agents, queues, schedule); the module gathers the briefing snapshot, builds its feed
-// item, manages per-run retention and model-failure fallbacks, and decides when stopped work counts as waiting. Without
-// it, such a routine opens with no facts.
-type ScheduleFacts struct {
-	// Setting is the key of the module's Setting the rules read ("" for none).
-	Setting string
-	// Waits are the wait rules for the setting's stored value (nil: never set).
-	Waits func(stored json.RawMessage) WaitRules
-	// Runner owns the briefing's fact gathering, feed item, fallback and schedule lifecycle hooks (optional for
-	// wait-only test modules).
-	Runner ScheduleFactsRunner
-}
-
-// WaitRules say when stopped work is waiting and how many rows a direction shows.
-type WaitRules interface {
-	// CardAfter is how long an unanswered card waits before it is a row.
-	CardAfter() time.Duration
-	// OrphanAfter is how long a task whose computer is offline waits before it is a row.
-	OrphanAfter() time.Duration
-	// StalledAfter and SilentAfter are how long a working, or any other, latest session may stay quiet; expectMinutes
-	// is the task's own expectation (0: none).
-	StalledAfter(expectMinutes int) time.Duration
-	SilentAfter(expectMinutes int) time.Duration
-	// FoldDirection orders the rows and counts those beyond the direction's display limit.
-	FoldDirection(*BriefDirection)
 }
 
 // ClientModules are the ids of the feature modules that live only in the clients (web, iOS, Android): the server has

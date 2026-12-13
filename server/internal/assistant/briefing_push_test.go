@@ -19,7 +19,8 @@ func TestBriefRoutinePushSaysTheCounts(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	fastDone(ft)
 	ft.s.briefSetSessionRun("s1", &briefRun{Facts: &briefFacts{At: time.Now(), Lang: string(i18n.ZhHans),
-		Waiting: make([]modapi.BriefBoardRow, 3), Failed: []modapi.BriefFailure{{ID: "r1"}}, FailedTotal: 1, Accept: make([]modapi.BriefBoardRow, 2)}})
+		SummarySections: []string{"waiting", "failed", "accept"},
+		Waiting:         make([]modapi.BriefBoardRow, 3), Failed: []modapi.BriefFailure{{ID: "r1"}}, FailedTotal: 1, Accept: make([]modapi.BriefBoardRow, 2)}})
 	work := proto.Session{SessionID: "s1", Title: "早报", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1",
 		UpdatedAt: time.Now()}
 	turn := func(session, text string) {
@@ -51,7 +52,7 @@ func TestBriefRoutinePushLeavesOtherTurnsAlone(t *testing.T) {
 	needsBriefingModule(t)
 	ft := newFleetTestNoStore(t)
 	fastDone(ft)
-	ft.s.briefSetSessionRun("s1", &briefRun{Facts: &briefFacts{At: time.Now(), Lang: string(i18n.ZhHans), Waiting: make([]modapi.BriefBoardRow, 3)}})
+	ft.s.briefSetSessionRun("s1", &briefRun{Facts: &briefFacts{At: time.Now(), Lang: string(i18n.ZhHans), SummarySections: []string{"waiting"}, Waiting: make([]modapi.BriefBoardRow, 3)}})
 	turn := func(text string, asks bool) {
 		w := proto.Session{SessionID: "s1", Title: "早报", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1", UpdatedAt: time.Now()}
 		ft.sessions("mac", w)
