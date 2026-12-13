@@ -13,6 +13,24 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
+func TestMachineUsageRequiresSeparateConsent(t *testing.T) {
+	const scope = "machines.usage.read"
+	legacy := &Manifest{ID: "example", Version: "1.0.0", Permissions: Permissions{HubAPI: true}}
+	installed := &Extension{Manifest: legacy, Full: legacy, Record: Record{Granted: legacy.Permissions, GrantedDigest: Digest(legacy)}}
+	next := &Manifest{ID: legacy.ID, Version: "1.1.0", Permissions: Permissions{Hub: []string{scope}}}
+	if legacy.Permissions.Covers(next.Permissions) || slices.Contains(EveryScope(), scope) || !MorePermissions(installed, next) {
+		t.Fatal("legacy hub access must not cover machine usage")
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		title, ok := ScopeTitleIn(lang, scope)
+		if !ok || title == "" || !slices.ContainsFunc(AddedIn(lang, legacy, next), func(line PermissionLine) bool {
+			return line.Key == "hub" && strings.Contains(line.Detail, title)
+		}) {
+			t.Errorf("%s: missing machine usage consent", lang)
+		}
+	}
+}
+
 func TestActivityScopesRequireSeparateConsent(t *testing.T) {
 	legacy := &Manifest{ID: "example", Version: "1.0.0", Permissions: Permissions{HubAPI: true}}
 	installed := &Extension{Manifest: legacy, Full: legacy, Record: Record{Granted: legacy.Permissions, GrantedDigest: Digest(legacy)}}
@@ -144,7 +162,7 @@ func TestRegistrySnapshotKeepsProcessState(t *testing.T) {
 func TestEveryScopeLeavesOutThePermissionMode(t *testing.T) {
 	every := EveryScope()
 	excluded := []string{ScopeKBImportStatus, ScopeKBPutSpeakerTurns, ScopeKBReadRecordingAudio, ScopeKBAckRecordingAudio, ScopeKBRegenerateRecap, ScopeAgentsArchiveIdle, ScopeAgentsPermissionMode, ScopePushGrading, ScopeAssistantStartDefaults, ScopeDecisionsRaise, ScopeDispatchGuard, ScopeMachinesPair, ScopeLaunchersRead, ScopeBrowserRun, ScopeMarketRefreshOwn, ScopeSpaces, ScopeTasksSchedule, ScopeLarkMessagesRead, ScopeBotsFeishuHandoff, ScopeHealthArchiveRead, ScopeAssistantEntriesWrite, ScopeConversationsQuietWrite, ScopeStyleWrite, ScopeAppointmentsRead, ScopeAppointmentsManage, ScopeAppointmentsCall,
-		ScopeActivityOwnerActivity, ScopeActivityOwnerWords, ScopeActivityAgentConclusions, ScopeActivityOwnerAgentWords, ScopeActivityChatDays, ScopeActivityProjectActivity, ScopeActivityMeetingMinutes}
+		ScopeMachineUsageRead, ScopeActivityOwnerActivity, ScopeActivityOwnerWords, ScopeActivityAgentConclusions, ScopeActivityOwnerAgentWords, ScopeActivityChatDays, ScopeActivityProjectActivity, ScopeActivityMeetingMinutes}
 	for _, named := range excluded {
 		if slices.Contains(every, named) || !slices.Contains(HubScopes, named) || InEveryScope(named) {
 			t.Fatalf("every scope has %s: %v", named, every)

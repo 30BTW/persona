@@ -86,6 +86,7 @@
   "scope_agents_control": "驱动 Agent（新建、发消息、打断、回答提问和批准），只能由你决定的卡片（付款、删除、以你的名义发送、表单和密码）除外，这些它只能拒绝",
   "scope_agents_permission_mode": "更改它自己开的对话的权限模式",
   "scope_machines_read": "看你的各台电脑（在不在线、负载）",
+  "scope_machine_usage_read": "读取你选定的本机上近 7 天的模型用量和请求时间",
   "scope_machines_pair": "配对新电脑（仍需你确认后生效）",
   "scope_launchers_read": "查看启动器选择器里的模型供应商（只给名称和模型；不含密钥、网关地址、代理或机器细节）",
   "scope_browser_run": "在已配对电脑的浏览器隔离空间里执行脚本",

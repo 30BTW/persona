@@ -1,5 +1,3 @@
-//go:build !persona_without_cache_monitor && !persona_core_only
-
 package node
 
 import (

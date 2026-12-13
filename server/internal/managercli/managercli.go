@@ -14,17 +14,23 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/clitext"
+	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/manager"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/memguard"
+	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/procs"
 	"github.com/nwverse/persona/server/internal/tunnel"
 	"github.com/nwverse/persona/server/internal/update"
 	"github.com/nwverse/persona/server/internal/upgrade"
 )
+
+func init() {
+	extmgr.ProvideLocalUsage(node.PrepareLocalUsage)
+}
 
 // Assistant is `assistant [drop-shared-tables … | north-star … | search-reindex | owner-utterances backfill|triage …]`: the
 // built-in manager on the hub's bus (the hub starts it, token on stdin), the cleanup of its old tables in the hub's

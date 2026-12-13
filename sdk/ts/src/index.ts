@@ -14,7 +14,7 @@ import { PageBridge, isComponentPage, componentSnapshot, type ComponentPage } fr
 export { componentPage } from "./page-bridge.ts";
 
 export type * from "./wire.ts";
-export { COMPONENT_TYPES, ERROR_CODES, TONES } from "./wire.ts";
+export { COMPONENT_TYPES, ERROR_CODES, TONES, usageMachineID } from "./wire.ts";
 
 /** The version of the process protocol this SDK speaks. */
 export const PROTOCOL = 1;
@@ -319,6 +319,10 @@ export class Hub {
         reject(err);
       }
     });
+  }
+
+  machineUsageSnapshot(params: wire.MachineUsageParams): Promise<wire.MachineUsageSnapshot> {
+    return this.call<wire.MachineUsageSnapshot>("machines.usage_snapshot", params);
   }
 
   /** Sends the hub an event (connector.changed, …). */

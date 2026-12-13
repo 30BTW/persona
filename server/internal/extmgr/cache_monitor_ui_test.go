@@ -6,12 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/builtinext"
@@ -61,7 +58,7 @@ func TestCacheMonitorFollowsLiveModuleSwitch(t *testing.T) {
 	if !inBuild {
 		t.Skip("cache monitor not linked in this build")
 	}
-	cacheMonitorSessionFixture(t)
+	localUsageSessionFixture(t)
 	page, card := m.UIContributions()
 	h, other := newTestManager(t), newTestManager(t)
 	off := h.modules()
@@ -143,38 +140,13 @@ func TestCacheMonitorFollowsLiveModuleSwitch(t *testing.T) {
 	}
 }
 
-func cacheMonitorSessionFixture(t *testing.T) {
-	t.Helper()
-	home := t.TempDir()
-	for name, value := range map[string]string{
-		"HOME": home, "USERPROFILE": home, "PERSONA_HOME": filepath.Join(home, ".persona"),
-		"PERSONA_NODE_SESSION_DIR": "", "CLAUDE_CONFIG_DIR": "", "XDG_DATA_HOME": "",
-		"PI_CODING_AGENT_DIR": "", "ANTIGRAVITY_CLI_CONFIG_DIR": "", "PERSONA_OPENCODE_DB": "",
-	} {
-		t.Setenv(name, value)
-	}
-	cwd := filepath.Join(home, "project")
-	path := filepath.Join(home, ".pi", "agent", "sessions", "project", "time_session.jsonl")
-	for _, dir := range []string{cwd, filepath.Dir(path)} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	first, _ := json.Marshal(map[string]string{"type": "session", "cwd": cwd})
-	next := `{"type":"message","id":"step","timestamp":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano) +
-		`","message":{"role":"assistant","model":"gpt-5.4","usage":{"input":10,"cacheRead":90}}}`
-	if err := os.WriteFile(path, []byte(string(first)+"\n"+next+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestCacheMonitorProtocolOnWebAndIOS(t *testing.T) {
 	id := builtinext.CacheMonitorID
 	m, inBuild := builtinext.CacheMonitorExtension(moduleswitch.Set{})
 	if !inBuild {
 		t.Skip("cache monitor not linked in this build")
 	}
-	cacheMonitorSessionFixture(t)
+	localUsageSessionFixture(t)
 	pageID, overviewID := m.UIContributions()
 	h := newTestManager(t)
 	store := &cacheMonitorTestStore{extensionStore: newExtensionStore()}

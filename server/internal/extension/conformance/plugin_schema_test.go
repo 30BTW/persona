@@ -300,6 +300,8 @@ var goTypes = map[string]any{
 	"MachinesPairLinkResult": wire.MachinesPairLinkResult{},
 	"MachinesStatusParams":   wire.MachinesStatusParams{},
 	"MachinesStatusResult":   wire.MachinesStatusResult{},
+	"MachineUsageParams":     wire.MachineUsageParams{},
+	"MachineUsageSnapshot":   wire.MachineUsageSnapshot{},
 
 	// The manager decodes an extension's browser calls into the generated wire types and answers with them
 	// (extmgr/extension_browser.go).

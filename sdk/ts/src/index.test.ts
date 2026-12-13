@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { componentPage, connect, decodeState, encodeState, ExtError, image, isWidget, open, values, type Program } from "./index.ts";
+import { componentPage, connect, decodeState, encodeState, ExtError, Hub, image, isWidget, open, usageMachineID, values, type Program } from "./index.ts";
 import { View } from "./components.ts";
 import { conversationScopeID, inboxScopeChannelID, inboxScopeLocalID, inboxScopeMachineID, inboxScopeSessionID, workspaceObjectRef } from "./wire.ts";
 
@@ -42,6 +42,17 @@ const prog = (): Program => ({
       },
     },
   },
+});
+
+test("machine usage sends only the selected computer and preserves truncation", async () => {
+  const hub = new Hub((line) => {
+    const frame = JSON.parse(line);
+    expect(frame.method).toBe("machines.usage_snapshot");
+    expect(frame.params).toEqual({ machine_id: "here" });
+    hub.answer({ id: frame.id, result: { as_of: "2026-01-01T00:00:00Z", entries: [], truncated: true } });
+  });
+  const snapshot = await hub.machineUsageSnapshot({ machine_id: usageMachineID("here") });
+  expect(snapshot.truncated).toBe(true);
 });
 
 test("the protocol", async () => {

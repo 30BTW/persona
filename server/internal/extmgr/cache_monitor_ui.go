@@ -3,16 +3,12 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
-	"slices"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
@@ -77,34 +73,8 @@ func (ps *extensions) cacheMonitorUI(p *extension.Extension) func(context.Contex
 	}
 	render := m.NewView()
 	return func(ctx context.Context, params extension.UIParams) *extension.View {
-		tracks, ok := ps.h.cacheMonitorTracks(ctx)
+		tracks, ok := ps.h.usageTrackDirs(ctx)
 		return render(ctx, wire.UIParams{Contribution: params.Contribution, State: params.State,
 			Action: params.Action, Values: params.Values, Locale: params.Locale}, tracks, ok)
 	}
-}
-
-func (h *Manager) cacheMonitorTracks(ctx context.Context) ([]string, bool) {
-	st, ok := h.store.(interface {
-		Tracks(context.Context) ([]db.Track, error)
-	})
-	if !ok {
-		return nil, false
-	}
-	tracks, err := st.Tracks(ctx)
-	if err != nil {
-		return nil, false
-	}
-	var dirs []string
-	for _, t := range tracks {
-		if t.DirName == "" && !t.Builtin {
-			if !identity.ValidTrackSlug(t.Slug) {
-				return nil, false
-			}
-			dirs = append(dirs, filepath.Join(identity.TracksDirName(h.opts.ManagerID), t.Slug))
-		} else if t.DirName != "" {
-			dirs = append(dirs, t.DirName)
-		}
-	}
-	slices.Sort(dirs)
-	return slices.Compact(dirs), true
 }

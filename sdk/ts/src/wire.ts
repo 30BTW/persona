@@ -10496,6 +10496,84 @@ export interface AssistantDataStatusResult {
 }
 
 /**
+ * The exact local computer ID selected by the owner for usage reads.
+ */
+export type UsageMachineID = string & { readonly __brand: "UsageMachineID" };
+/** A UsageMachineID from its raw string. */
+export function usageMachineID(raw: string): UsageMachineID {
+  return raw as UsageMachineID;
+}
+
+/**
+ * Requires machines.usage.read by name and the exact local computer ID the owner saved in usage_machine. No aliases,
+ * paths or remote targets. At most 256 bytes.
+ */
+export interface MachineUsageParams {
+  machine_id: UsageMachineID;
+}
+
+/**
+ * The last seven days of local model requests, oldest first, counted once across copied histories. At most 1 MiB. If
+ * truncated, only a recent suffix is present; do not report it as complete.
+ */
+export interface MachineUsageSnapshot {
+  as_of: string;
+  entries: MachineUsageEntry[];
+  truncated: boolean;
+}
+
+export type MachineUsageEngine = "claude" | "codex" | "traex" | "pi" | "omp" | "opencode" | "agy";
+export const MACHINE_USAGE_ENGINES: readonly MachineUsageEngine[] = ["claude", "codex", "traex", "pi", "omp", "opencode", "agy"];
+
+/** A MachineUsageEngine this app does not know, kept as it came. */
+export interface UnknownMachineUsageEngine {
+  unknown: string;
+}
+
+/** A raw MachineUsageEngine: one this app knows, or UnknownMachineUsageEngine with the raw value. */
+export function parseMachineUsageEngine(raw: string): MachineUsageEngine | UnknownMachineUsageEngine {
+  const known = MACHINE_USAGE_ENGINES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownMachineUsageEngine = { unknown: raw };
+  return unknown;
+}
+
+export type MachineUsageModel = "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6" | "claude-opus-4-5" | "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-haiku-4-5" | "gpt-5" | "gpt-5.1" | "gpt-5.2" | "gpt-5.3-codex" | "gpt-5.2-codex" | "gpt-5.4" | "gpt-5.4-mini" | "gemini-2.5-pro" | "gemini-2.5-flash" | "gemini-3-pro-preview" | "gemini-3-flash-preview" | "gemini-3.1-pro-preview" | "other";
+export const MACHINE_USAGE_MODELS: readonly MachineUsageModel[] = ["claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-haiku-4-5", "gpt-5", "gpt-5.1", "gpt-5.2", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4", "gpt-5.4-mini", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview", "gemini-3.1-pro-preview", "other"];
+
+/** A MachineUsageModel this app does not know, kept as it came. */
+export interface UnknownMachineUsageModel {
+  unknown: string;
+}
+
+/** A raw MachineUsageModel: one this app knows, or UnknownMachineUsageModel with the raw value. */
+export function parseMachineUsageModel(raw: string): MachineUsageModel | UnknownMachineUsageModel {
+  const known = MACHINE_USAGE_MODELS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownMachineUsageModel = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Non-overlapping token counts. Age and the preceding request gap in the same session are rounded up to milliseconds.
+ * Gap is capped at seven days and absent for a first request. Custom model IDs become other.
+ */
+export interface MachineUsageEntry {
+  engine: MachineUsageEngine;
+  model: MachineUsageModel;
+  age_ms: number;
+  gap_ms?: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+/**
  * machines.pair_link (machines.pair): request a one-time persona://link?... pairing link for a pending link computer.
  */
 export interface MachinesPairLinkParams {
@@ -13934,6 +14012,7 @@ export const CALLS: Record<string, Call> = {
   "assistant.data_status": { from: "program", params: "AssistantDataStatusParams", result: "AssistantDataStatusResult" },
   "machines.pair_link": { from: "program", params: "MachinesPairLinkParams", result: "MachinesPairLinkResult" },
   "machines.status": { from: "program", params: "MachinesStatusParams", result: "MachinesStatusResult" },
+  "machines.usage_snapshot": { from: "program", params: "MachineUsageParams", result: "MachineUsageSnapshot" },
   "browser.machines": { from: "program", params: "BrowserMachinesParams", result: "BrowserMachinesResult" },
   "browser.run": { from: "program", params: "BrowserRunParams", result: "BrowserRunResult" },
   "device.relay.devices": { from: "program", params: "DeviceRelayDevicesParams", result: "DeviceRelayDevicesResult" },

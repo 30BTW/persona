@@ -10167,6 +10167,104 @@ type AssistantDataStatusResult struct {
 	Items []AssistantDataItem `json:"items"`
 }
 
+// UsageMachineID: the exact local computer ID selected by the owner for usage reads.
+type UsageMachineID string
+
+// String returns the ID as it is on the wire.
+func (v UsageMachineID) String() string { return string(v) }
+
+// MachineUsageParams: requires machines.usage.read by name and the exact local computer ID the owner saved in
+// usage_machine. No aliases, paths or remote targets. At most 256 bytes.
+type MachineUsageParams struct {
+	MachineID UsageMachineID `json:"machine_id"`
+}
+
+// MachineUsageSnapshot: the last seven days of local model requests, oldest first, counted once across copied
+// histories. At most 1 MiB. If truncated, only a recent suffix is present; do not report it as complete.
+type MachineUsageSnapshot struct {
+	AsOf      time.Time           `json:"as_of"`
+	Entries   []MachineUsageEntry `json:"entries"`
+	Truncated bool                `json:"truncated"`
+}
+
+// MachineUsageEngine is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type MachineUsageEngine string
+
+const (
+	MachineUsageEngineClaude   MachineUsageEngine = "claude"
+	MachineUsageEngineCodex    MachineUsageEngine = "codex"
+	MachineUsageEngineTraex    MachineUsageEngine = "traex"
+	MachineUsageEnginePi       MachineUsageEngine = "pi"
+	MachineUsageEngineOmp      MachineUsageEngine = "omp"
+	MachineUsageEngineOpencode MachineUsageEngine = "opencode"
+	MachineUsageEngineAgy      MachineUsageEngine = "agy"
+)
+
+// MachineUsageEngines are the values of MachineUsageEngine, in order.
+var MachineUsageEngines = []MachineUsageEngine{MachineUsageEngineClaude, MachineUsageEngineCodex, MachineUsageEngineTraex, MachineUsageEnginePi, MachineUsageEngineOmp, MachineUsageEngineOpencode, MachineUsageEngineAgy}
+
+// Valid reports whether v is one of MachineUsageEngines.
+func (v MachineUsageEngine) Valid() bool {
+	switch v {
+	case MachineUsageEngineClaude, MachineUsageEngineCodex, MachineUsageEngineTraex, MachineUsageEnginePi, MachineUsageEngineOmp, MachineUsageEngineOpencode, MachineUsageEngineAgy:
+		return true
+	}
+	return false
+}
+
+// MachineUsageModel is a closed set of values.
+// A value this side does not know keeps its raw string and is not Valid.
+type MachineUsageModel string
+
+const (
+	MachineUsageModelClaudeOpus48        MachineUsageModel = "claude-opus-4-8"
+	MachineUsageModelClaudeOpus47        MachineUsageModel = "claude-opus-4-7"
+	MachineUsageModelClaudeOpus46        MachineUsageModel = "claude-opus-4-6"
+	MachineUsageModelClaudeOpus45        MachineUsageModel = "claude-opus-4-5"
+	MachineUsageModelClaudeSonnet46      MachineUsageModel = "claude-sonnet-4-6"
+	MachineUsageModelClaudeSonnet45      MachineUsageModel = "claude-sonnet-4-5"
+	MachineUsageModelClaudeHaiku45       MachineUsageModel = "claude-haiku-4-5"
+	MachineUsageModelGpt5                MachineUsageModel = "gpt-5"
+	MachineUsageModelGpt51               MachineUsageModel = "gpt-5.1"
+	MachineUsageModelGpt52               MachineUsageModel = "gpt-5.2"
+	MachineUsageModelGpt53Codex          MachineUsageModel = "gpt-5.3-codex"
+	MachineUsageModelGpt52Codex          MachineUsageModel = "gpt-5.2-codex"
+	MachineUsageModelGpt54               MachineUsageModel = "gpt-5.4"
+	MachineUsageModelGpt54Mini           MachineUsageModel = "gpt-5.4-mini"
+	MachineUsageModelGemini25Pro         MachineUsageModel = "gemini-2.5-pro"
+	MachineUsageModelGemini25Flash       MachineUsageModel = "gemini-2.5-flash"
+	MachineUsageModelGemini3ProPreview   MachineUsageModel = "gemini-3-pro-preview"
+	MachineUsageModelGemini3FlashPreview MachineUsageModel = "gemini-3-flash-preview"
+	MachineUsageModelGemini31ProPreview  MachineUsageModel = "gemini-3.1-pro-preview"
+	MachineUsageModelOther               MachineUsageModel = "other"
+)
+
+// MachineUsageModels are the values of MachineUsageModel, in order.
+var MachineUsageModels = []MachineUsageModel{MachineUsageModelClaudeOpus48, MachineUsageModelClaudeOpus47, MachineUsageModelClaudeOpus46, MachineUsageModelClaudeOpus45, MachineUsageModelClaudeSonnet46, MachineUsageModelClaudeSonnet45, MachineUsageModelClaudeHaiku45, MachineUsageModelGpt5, MachineUsageModelGpt51, MachineUsageModelGpt52, MachineUsageModelGpt53Codex, MachineUsageModelGpt52Codex, MachineUsageModelGpt54, MachineUsageModelGpt54Mini, MachineUsageModelGemini25Pro, MachineUsageModelGemini25Flash, MachineUsageModelGemini3ProPreview, MachineUsageModelGemini3FlashPreview, MachineUsageModelGemini31ProPreview, MachineUsageModelOther}
+
+// Valid reports whether v is one of MachineUsageModels.
+func (v MachineUsageModel) Valid() bool {
+	switch v {
+	case MachineUsageModelClaudeOpus48, MachineUsageModelClaudeOpus47, MachineUsageModelClaudeOpus46, MachineUsageModelClaudeOpus45, MachineUsageModelClaudeSonnet46, MachineUsageModelClaudeSonnet45, MachineUsageModelClaudeHaiku45, MachineUsageModelGpt5, MachineUsageModelGpt51, MachineUsageModelGpt52, MachineUsageModelGpt53Codex, MachineUsageModelGpt52Codex, MachineUsageModelGpt54, MachineUsageModelGpt54Mini, MachineUsageModelGemini25Pro, MachineUsageModelGemini25Flash, MachineUsageModelGemini3ProPreview, MachineUsageModelGemini3FlashPreview, MachineUsageModelGemini31ProPreview, MachineUsageModelOther:
+		return true
+	}
+	return false
+}
+
+// MachineUsageEntry: non-overlapping token counts. Age and the preceding request gap in the same session are rounded
+// up to milliseconds. Gap is capped at seven days and absent for a first request. Custom model IDs become other.
+type MachineUsageEntry struct {
+	Engine     MachineUsageEngine `json:"engine"`
+	Model      MachineUsageModel  `json:"model"`
+	AgeMs      int64              `json:"age_ms"`
+	GapMs      *int64             `json:"gap_ms,omitempty"`
+	Input      int64              `json:"input"`
+	Output     int64              `json:"output"`
+	CacheRead  int64              `json:"cache_read"`
+	CacheWrite int64              `json:"cache_write"`
+}
+
 // MachinesPairLinkParams: machines.pair_link (machines.pair): request a one-time persona://link?... pairing link for
 // a pending link computer.
 type MachinesPairLinkParams struct {
@@ -14620,6 +14718,9 @@ var newDef = map[string]func() any{
 	"AssistantDataStatusParams":       func() any { return new(AssistantDataStatusParams) },
 	"AssistantDataItem":               func() any { return new(AssistantDataItem) },
 	"AssistantDataStatusResult":       func() any { return new(AssistantDataStatusResult) },
+	"MachineUsageParams":              func() any { return new(MachineUsageParams) },
+	"MachineUsageSnapshot":            func() any { return new(MachineUsageSnapshot) },
+	"MachineUsageEntry":               func() any { return new(MachineUsageEntry) },
 	"MachinesPairLinkParams":          func() any { return new(MachinesPairLinkParams) },
 	"MachinesPairLinkResult":          func() any { return new(MachinesPairLinkResult) },
 	"MachinesStatusParams":            func() any { return new(MachinesStatusParams) },
@@ -14911,6 +15012,7 @@ var Calls = map[string]Call{
 	"assistant.data_status":            {Name: "assistant.data_status", From: "program", Params: "AssistantDataStatusParams", Result: "AssistantDataStatusResult"},
 	"machines.pair_link":               {Name: "machines.pair_link", From: "program", Params: "MachinesPairLinkParams", Result: "MachinesPairLinkResult"},
 	"machines.status":                  {Name: "machines.status", From: "program", Params: "MachinesStatusParams", Result: "MachinesStatusResult"},
+	"machines.usage_snapshot":          {Name: "machines.usage_snapshot", From: "program", Params: "MachineUsageParams", Result: "MachineUsageSnapshot"},
 	"browser.machines":                 {Name: "browser.machines", From: "program", Params: "BrowserMachinesParams", Result: "BrowserMachinesResult"},
 	"browser.run":                      {Name: "browser.run", From: "program", Params: "BrowserRunParams", Result: "BrowserRunResult"},
 	"device.relay.devices":             {Name: "device.relay.devices", From: "program", Params: "DeviceRelayDevicesParams", Result: "DeviceRelayDevicesResult"},

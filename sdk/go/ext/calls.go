@@ -323,6 +323,10 @@ func (h *Hub) MachinesStatus(ctx context.Context, p wire.MachinesStatusParams) (
 	return callHub[wire.MachinesStatusResult](ctx, h, "machines.status", p)
 }
 
+func (h *Hub) MachineUsageSnapshot(ctx context.Context, params wire.MachineUsageParams) (wire.MachineUsageSnapshot, error) {
+	return callHub[wire.MachineUsageSnapshot](ctx, h, "machines.usage_snapshot", params)
+}
+
 // BrowserMachines lists computers that have a browser backend enabled (permission browser.run; #12866).
 func (h *Hub) BrowserMachines(ctx context.Context, p wire.BrowserMachinesParams) (wire.BrowserMachinesResult, error) {
 	return callHub[wire.BrowserMachinesResult](ctx, h, "browser.machines", p)
