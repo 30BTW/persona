@@ -20,6 +20,7 @@ import persona.core.moduleapi.project
 
 enum class MessageFooterAction(placementName: String, @StringRes val label: Int, val defaultVisibility: UIPlacementVisibility = UIPlacementVisibility.More) {
     Copy("copy", R.string.chat_menu_copy, UIPlacementVisibility.Pinned),
+    Translate("translate", R.string.chat_menu_translate, UIPlacementVisibility.Hidden),
     SelectText("select-text", R.string.chat_menu_select),
     Quote("quote", R.string.chat_menu_quote, UIPlacementVisibility.Pinned),
     Forward("forward", R.string.chat_menu_forward),

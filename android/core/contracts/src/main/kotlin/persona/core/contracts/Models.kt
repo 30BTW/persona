@@ -1206,6 +1206,12 @@ data class Item(
     val model: String? = null,
     /** What the model requests this item stands for used (#5426). Older hubs omit it. */
     val usage: List<TokenUsage> = emptyList(),
+    /**
+     * The language the assistant text reply is written in ("zh", "ja", or "en"), read off its words by the node and
+     * forwarded by the hub (`server/internal/textlang`, `docs/protocol/protocol.md` "text_lang", #21695, #21713).
+     * Absent when the hub cannot tell, on non-assistant items, and from older hubs/nodes.
+     */
+    @SerialName("text_lang") val textLang: String? = null,
     val narration: Boolean? = null,
     @SerialName("codex_heartbeat_quiet") val codexHeartbeatQuiet: Boolean? = null,
     @SerialName("source_fingerprint") val sourceFingerprint: String? = null,

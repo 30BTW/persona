@@ -100,6 +100,7 @@ internal suspend fun createChatWiring(
     usage: suspend () -> List<persona.core.contracts.api.UsageAccount>,
     /** The phone's own delete for Undo on a calendar quick result (iOS `CalendarTool.remove`); null: no Undo. */
     quickResults: PhoneQuickResults? = null,
+    translationSettings: TranslationSettings? = null,
 ): ChatAppBindings {
     fun current() = isCurrent()
     val composer = data.messages.connectComposer { transport ->
@@ -135,7 +136,9 @@ internal suspend fun createChatWiring(
             repositories.snapshots.todoCache(), quickResults = quickResults),
         execution = persona.core.hub.HttpExecutionConfig(connection),
         review = persona.core.hub.HttpReviewApi(connection, ::current),
-        uiPlacements = persona.core.hub.UIPlacementsReader(data.coroutineScope, connection))
+        uiPlacements = persona.core.hub.UIPlacementsReader(data.coroutineScope, connection),
+        translation = HttpTranslationTransport(connection),
+        translationSettings = translationSettings)
 }
 
 /** Resolve each operation against the current route and reject late replies from a previous route. */

@@ -260,7 +260,7 @@ func TestPublicRecommendationPreservesNativeFooterComposerAndTabDefaults(t *test
 		composer string
 	}{
 		{"android", []assistantwire.UIPlacementScope{"android:compact", "android:regular"}, `
-			core/message.copy=pinned core/message.fork=pinned core/message.quote=pinned core/message.turn-usage=pinned
+			core/message.copy=pinned core/message.fork=pinned core/message.quote=pinned core/message.translate=hidden core/message.turn-usage=pinned
 			core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=pinned
 			core/message.select-text=more core/message.use-as-context=more core/message.rewind-conversation=more
 			core/message.rewind-code=more core/message.delete=more`, composer},

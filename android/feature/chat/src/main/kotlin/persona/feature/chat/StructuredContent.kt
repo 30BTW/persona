@@ -93,6 +93,8 @@ internal fun MessageContent(item: Item, user: Boolean, update: ChatTextUpdate? =
     val prepared = rememberMessagePresentation(item, user, update, whole, hideCloseout)
     val (_, _, model, target, preparedImages, _, cards, ownReply) = prepared
     val canonicalId = target.canonicalId
+    val translationState = if (!user && !LocalInPicture.current) LocalReplyTranslation.current?.stateOf(item.id) else null
+    val shownTarget = if (translationState?.visible == true) target.copy(text = translationState.copiedText()) else target
     val body: @Composable () -> Unit = {
         CompositionLocalProvider(LocalMessageImageGallery provides preparedImages.gallery) {
             PickableMessageColumn(target, Modifier.fillMaxWidth().messageMenu(target)) {
@@ -100,10 +102,14 @@ internal fun MessageContent(item: Item, user: Boolean, update: ChatTextUpdate? =
                 // a reply still being written: its quotes do not fold yet (#2984)
                 CompositionLocalProvider(LocalReplyStreaming provides (update?.streaming == true)) {
                     // "Select" selects these words where they are
-                    SelectableWords(target) {
+                    SelectableWords(shownTarget) {
                         Column(Modifier.fillMaxWidth()) {
-                            MessageParts(model.parts, user, item.id, boxed = boxed, streaming = update?.streaming == true,
-                                ancillaryCards = cards, ownReply = ownReply, canonicalId = canonicalId)
+                            if (translationState != null && translationState.visible) {
+                                ReplyTranslationBody(translationState, item.id, boxed = boxed, ownReply = ownReply)
+                            } else {
+                                MessageParts(model.parts, user, item.id, boxed = boxed, streaming = update?.streaming == true,
+                                    ancillaryCards = cards, ownReply = ownReply, canonicalId = canonicalId)
+                            }
                         }
                     }
                 }

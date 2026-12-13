@@ -143,6 +143,8 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     fun closeFiles() { pane = null; openedFileMachine = null; openedPath = null; openedLine = null }
     if (editor != null && storedComposer == null) return
     val hostAbilities by session.hostAbilities.collectAsStateWithLifecycle()
+    val translationSettings = wiring?.translationSettings
+    val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value
     // ultracode's quota line (#582) reads this chat's hub
     androidx.compose.runtime.CompositionLocalProvider(
         persona.feature.chat.LocalUsageRead provides wiring?.usage,
@@ -215,7 +217,12 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                                 SettingsPageRoute(SettingsPage.StandingAuthorizations)
                         })
                     },
-                    preferHerdrTabName = preferHerdrTabName),
+                    preferHerdrTabName = preferHerdrTabName,
+                    translation = wiring?.translation,
+                    replyTranslationMode = translationPrefs?.replyMode ?: ReplyTranslationMode.Bilingual,
+                    onReplyTranslationModeChange = translationSettings?.let { settings ->
+                        { mode -> settings.update { it.copy(replyMode = mode) } }
+                    }),
                 renderStyle = if (assistant) ChatRenderStyle.Assistant else ChatRenderStyle.Agent,
                 composerState = composer, composerService = wiring?.composer,
                 onDraftChanged = editor?.let { it::changed },

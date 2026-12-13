@@ -97,6 +97,14 @@ data class ChatChromeBindings(
     val collaborationRolesEnabled: Boolean = false,
     val handoffTasks: persona.core.domain.tasks.TasksStore? = null,
     val handoffManager: String = "",
+    /** Reply translation transport (`POST /api/v1/translate/message`) scoped to this chat's hub group; null when unavailable. */
+    val translation: persona.core.contracts.api.TranslationTransport? = null,
+    /** Optional reply translation target override; null or blank falls back to the interface language. */
+    val translationTarget: String? = null,
+    /** Default display mode (Bilingual vs Translation only) and persistence callback for reply translations. */
+    val replyTranslationMode: persona.core.contracts.api.ReplyTranslationMode =
+        persona.core.contracts.api.ReplyTranslationMode.Bilingual,
+    val onReplyTranslationModeChange: ((persona.core.contracts.api.ReplyTranslationMode) -> Unit)? = null,
 )
 
 /** Where a branch made by "Branch to new chat" opens: an assistant's branch is an assistant conversation, an agent's an agent chat. */

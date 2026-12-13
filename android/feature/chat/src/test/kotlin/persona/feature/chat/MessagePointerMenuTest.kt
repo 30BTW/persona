@@ -195,6 +195,7 @@ class MessagePointerMenuTest {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
                         assertEquals(target.text, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                     }
+                    MessageAction.Translate -> Unit
                     MessageAction.Select -> {
                         assertEquals(target, menu.selecting)
                         assertNull(menu.target)

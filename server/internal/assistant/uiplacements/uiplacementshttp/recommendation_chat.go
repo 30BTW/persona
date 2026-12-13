@@ -97,7 +97,7 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement(messageCopy, pinned, "web", "android", "harmony", "ios"),
 				hostedPlacement(messageFork, pinned, "web", "android", "harmony", "ios"),
 				hostedPlacement(messageQuote, pinned, "web", "android", "harmony", "ios"),
-				hostedPlacement("core/message.translate", pinned, "web", "harmony", "ios"),
+				hostedPlacement("core/message.translate", pinned, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/message.turn-usage", pinned, "web", "android", "harmony", "ios"),
 				web("core/message.pin", more),
 				hostedPlacement("core/message.forward", more, "web", "android", "harmony", "ios"),
@@ -248,6 +248,10 @@ func nativeChatDefaults() []assistantwire.UIPlacementBucket {
 		{ID: messageQuote, Visibility: more},
 		{ID: messageEdit, Visibility: more},
 	}
+	// Newly supported on Android: opt-in through Interface Layout (#28869).
+	androidMessageDefaults := []assistantwire.UIPlacementEntry{
+		{ID: "core/message.translate", Visibility: hidden},
+	}
 	return []assistantwire.UIPlacementBucket{
 		{
 			Scope: "android:compact", RegionID: ConversationHeader,
@@ -289,6 +293,8 @@ func nativeChatDefaults() []assistantwire.UIPlacementBucket {
 			Scope: "macos:regular", RegionID: ConversationHeader,
 			Entries: []assistantwire.UIPlacementEntry{{ID: conversationTerminal, Visibility: pinned}},
 		},
+		{Scope: "android:compact", RegionID: messageFooter, Entries: androidMessageDefaults},
+		{Scope: "android:regular", RegionID: messageFooter, Entries: androidMessageDefaults},
 		{Scope: "harmony:compact", RegionID: messageFooter, Entries: messageMenuDefaults},
 		{Scope: "harmony:regular", RegionID: messageFooter, Entries: messageMenuDefaults},
 		{Scope: "ios:compact", RegionID: messageFooter, Entries: messageMenuDefaults},

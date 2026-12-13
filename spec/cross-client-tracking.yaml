@@ -1286,8 +1286,8 @@ items:
         status: shipped
         note: "`ReplyLanguage.offersTranslation` and `ReplyTranslations.menuAction` in `Views/Chat/ReplyUsage.swift`; Translate in the long-press bar."
       android:
-        status: gap
-        note: "Shows Translate under every finished reply; follow-up #21713."
+        status: shipped
+        note: "`Item.textLang`, `ReplyLanguage.offersTranslation`, `HttpTranslationTransport` streaming `/api/v1/translate/message`, `ReplyTranslationManager`, and `MessageActionBar`/`MessageMenu` hide the inline Translate button when `text_lang` matches the interface language family, offer Translate in the reply menu instead, bring the button back while translating/showing, and replay the shared fixture (#21713)."
       harmony:
         status: shipped
         note: "`ReplyTranslation.ts` (`offersReplyTranslation`), `ClientModel.ets`, and `Conversation.ets` read `text_lang`, hide the inline Translate button when matching the interface language family, keep Translate in the reply menu, and pass the shared fixture."
@@ -1299,6 +1299,9 @@ items:
         - server/internal/node/text_lang.go
         - web/src/lib/reply-translation.ts
         - apple/Persona/Views/Chat/ReplyUsage.swift
+        - android/core/domain/src/main/kotlin/persona/core/domain/translate/ReplyLanguage.kt
+        - android/core/domain/src/test/kotlin/persona/core/domain/translate/ReplyLanguageFixtureTest.kt
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/ReplyTranslationManager.kt
         - harmony/entry/src/main/ets/core/ReplyTranslation.ts
         - harmony/entry/src/main/ets/components/Conversation.ets
         - harmony/tests/reply-translation-protocol.test.mjs

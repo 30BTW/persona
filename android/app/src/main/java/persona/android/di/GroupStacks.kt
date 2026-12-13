@@ -64,7 +64,11 @@ class GroupStack internal constructor(
 /** Builds and closes a [GroupStack] for every open group (ConnectionRuntime.groups). */
 @Singleton
 @OptIn(ExperimentalCoroutinesApi::class)
-class GroupStacks @Inject constructor(application: Application, private val runtime: ConnectionRuntime) {
+class GroupStacks @Inject constructor(
+    application: Application,
+    private val runtime: ConnectionRuntime,
+    private val translationSettings: TranslationSettings,
+) {
     private val app = application as PersonaApp
     internal fun machines(stack: GroupStack) = app.quota.machines(stack.data, stack.connection)
 
@@ -139,7 +143,8 @@ class GroupStacks @Inject constructor(application: Application, private val runt
             // The conversation's Undo of the assistant's calendar write (iOS `CalendarTool.remove`): this phone's own
             // delete, so it is not a tool call that would ask the user to confirm again. The current group's phone is the
             // only phone these cards can undo on: a card made on another phone has no event here and says so.
-            quickResults = persona.core.contracts.api.PhoneQuickResults { id -> AndroidPhoneTools(app) { true }.removeCalendarEvent(id) })
+            quickResults = persona.core.contracts.api.PhoneQuickResults { id -> AndroidPhoneTools(app) { true }.removeCalendarEvent(id) },
+            translationSettings = translationSettings)
         val sidebarNavigation = SidebarNavigationRepository(
             api = HttpNavigationApi(connection) { current() },
             connection = view,

@@ -260,6 +260,9 @@ internal fun MessageMenuSheet(
     val resources = LocalResources.current
     val layout = messageFooterPlacement()
     val usage = LocalReplyUsage.current
+    val replyAnswers = LocalReplyAnswers.current
+    val translationHost = LocalReplyTranslation.current
+    val rowActions = LocalChatRowActions.current
     var usageOpen by remember { mutableStateOf<ReplyUsageView?>(null) }
     val separateCode = layout.separatesCodeRewind()
     val dontSend = PersonaTheme.style == AppStyle.Glass
@@ -267,6 +270,25 @@ internal fun MessageMenuSheet(
     fun actionRows(at: MessageTarget): List<Pair<MessageAction, JAction>> {
         val eligibility = eligibilityOf?.invoke(at)
         val replyUsage = usage[at.id]
+        val starItem = at.starItem
+        val canTranslateReply = translationHost != null &&
+            !at.user &&
+            at.pending == null &&
+            starItem != null &&
+            at.id in replyAnswers &&
+            (at.text.isNotBlank() || at.cut != null)
+        val translationState = if (canTranslateReply) translationHost?.stateOf(at.id) else null
+        val translateChoice = layout.choice(MessageFooterAction.Translate)
+        val showTranslateInMenu = canTranslateReply && when (translateChoice) {
+            UIPlacementVisibility.More -> true
+            UIPlacementVisibility.Pinned -> translationHost?.offersInlineButton(starItem) != true
+            else -> false
+        }
+        val translateLabel = if (!showTranslateInMenu) null else when {
+            translationState?.running == true -> resources.getString(R.string.chat_menu_stop_translating)
+            translationState?.shown == true && translationState.visible -> resources.getString(R.string.chat_menu_show_original)
+            else -> resources.getString(R.string.chat_menu_translate)
+        }
         val extras = MessageExtras(
             fork = onFork != null, rewind = rewind != null, rewindBlock = rewind?.block,
             delete = onDelete != null, editPending = onEditPending != null, dontSend = dontSend,
@@ -274,10 +296,17 @@ internal fun MessageMenuSheet(
             eligibility = eligibility, viewingHistory = viewingHistory,
             rewindCode = separateCode && (eligibility?.canRewindCode ?: (rewind?.code == true)),
             usage = replyUsage?.takeIf { layout.choice(MessageFooterAction.TurnUsage) == UIPlacementVisibility.More },
+            translateLabel = translateLabel,
         )
         return messageActionRows(at, writes, onForward != null, resources, extras) { action ->
             when (action) {
-                MessageAction.Copy -> { copy(at.text, null) }
+                MessageAction.Copy -> {
+                    val copyText = if (translationState?.visible == true) translationState.copiedText() else at.text
+                    copy(copyText, null)
+                }
+                MessageAction.Translate -> if (starItem != null) {
+                    translationHost?.toggle(starItem, at, rowActions?.fullText)
+                }
                 MessageAction.Select -> menu.select(at)
                 MessageAction.Quote -> onQuote(at)
                 MessageAction.Share -> {
@@ -358,6 +387,7 @@ internal fun messagePicture(target: MessageTarget, source: ShareCardSource): Mes
 
 internal enum class MessageAction(@StringRes val label: Int, val placement: MessageFooterAction) {
     Copy(R.string.chat_menu_copy, MessageFooterAction.Copy),
+    Translate(R.string.chat_menu_translate, MessageFooterAction.Translate),
     Select(R.string.chat_menu_select, MessageFooterAction.SelectText),
     Quote(R.string.chat_menu_quote, MessageFooterAction.Quote),
     Forward(R.string.chat_menu_forward, MessageFooterAction.Forward),
@@ -382,7 +412,8 @@ internal fun ChatActionPlacement.inMessageMenu(action: MessageAction, fromFooter
     when (choice(action.placement)) {
         UIPlacementVisibility.Hidden -> false
         // The long-press menu remains available even when a message has no visible toolbar.
-        UIPlacementVisibility.Pinned -> !fromFooter || action.placement.defaultVisibility == UIPlacementVisibility.Pinned
+        // Translate is only emitted into actionRows when its inline button is hidden by text_lang (#21713).
+        UIPlacementVisibility.Pinned -> !fromFooter || action == MessageAction.Translate || action.placement.defaultVisibility == UIPlacementVisibility.Pinned
         else -> true
     }
 
@@ -407,6 +438,7 @@ internal data class MessageExtras(
     val viewingHistory: Boolean = false,
     val rewindCode: Boolean = false,
     val usage: ReplyUsageView? = null,
+    val translateLabel: String? = null,
 )
 
 /** The menu's actions for [target]: [writes] for the composer ones, [forward] when "Forward" is offered. */
@@ -420,6 +452,7 @@ internal fun messageActions(target: MessageTarget, writes: Boolean, forward: Boo
     }
     if (target.text.isNotBlank()) {
         add(MessageAction.Copy)
+        if (extras.translateLabel != null) add(MessageAction.Translate)
         add(MessageAction.Select)
         if (writes) add(MessageAction.Quote)
         if (extras.usage != null) add(MessageAction.Usage)
@@ -475,6 +508,7 @@ private fun messageActionRows(target: MessageTarget, writes: Boolean, forward: B
             action == MessageAction.Delete && target.pending?.allows(DeliveryAction.Cancel) == true ->
                 resources.getString(if (extras.dontSend) R.string.chat_outbox_dont_send else R.string.chat_delivery_cancel)
             action == MessageAction.Usage -> requireNotNull(extras.usage).actionLabel
+            action == MessageAction.Translate -> requireNotNull(extras.translateLabel)
             else -> resources.getString(action.label)
         }
         val enabled = when (action) {
@@ -484,6 +518,7 @@ private fun messageActionRows(target: MessageTarget, writes: Boolean, forward: B
         }
         action to JAction(label, when (action) {
             MessageAction.Copy -> PhIcons.Copy
+            MessageAction.Translate -> PersonaIcons.translate
             MessageAction.Select -> PhIcons.CursorText
             MessageAction.Quote -> PhIcons.Quotes
             MessageAction.Forward -> PhIcons.ArrowBendUpRight

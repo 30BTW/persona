@@ -83,6 +83,10 @@ data class ChatAppBindings(
     val execution: ExecutionConfig? = null,
     val review: ReviewApi? = null,
     val uiPlacements: persona.core.contracts.UIPlacementEditor? = null,
+    /** Reply translation transport scoped to this hub group's connection; null when unavailable. */
+    val translation: TranslationTransport? = null,
+    /** Phone-local translation preferences (reply display mode); null when unavailable. */
+    val translationSettings: TranslationSettings? = null,
 )
 
 interface ChatWiringSource {
@@ -285,6 +289,8 @@ fun ChatDestination(
     // The next card another chat waits on you with, after answering here (Persona's conversation in the Assistant tab).
     val elsewhere = LocalWaitingElsewhere.current.takeUnless { historyReadOnly }
     val activeReview = resolveChatReviewApi(wiring?.review, LocalReviewApi.current, historyReadOnly)
+    val translationSettings = wiring?.translationSettings
+    val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value
     androidx.compose.runtime.CompositionLocalProvider(
         LocalUsageRead provides wiring?.usage,
         LocalReviewApi provides activeReview,
@@ -344,7 +350,12 @@ fun ChatDestination(
                     agentShares = sharing,
                     inboxTrays = services.inboxTrays(), inboxScope = wiring?.scope?.path,
                     waiting = elsewhere?.waiting.orEmpty(), onOpenRequest = elsewhere?.open,
-                    review = wiring?.review.takeUnless { historyReadOnly }),
+                    review = wiring?.review.takeUnless { historyReadOnly },
+                    translation = wiring?.translation,
+                    replyTranslationMode = translationPrefs?.replyMode ?: ReplyTranslationMode.Bilingual,
+                    onReplyTranslationModeChange = translationSettings?.let { settings ->
+                        { mode -> settings.update { it.copy(replyMode = mode) } }
+                    }),
                 renderStyle = style,
                 embedded = embedded, showTopBar = showTopBar,
                 historyReadOnly = historyReadOnly, historyFooter = historyFooter, historySession = historySession,

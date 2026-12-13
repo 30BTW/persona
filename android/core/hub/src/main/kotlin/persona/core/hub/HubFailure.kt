@@ -28,7 +28,7 @@ class HubFailure(
     override val code: String? = null,
     val retryable: Boolean = true,
     override val delivered: String? = null,
-    val retryAfterSeconds: Long? = null,
+    override val retryAfterSeconds: Long? = null,
     cause: Throwable? = null,
     /** The input the hub refused (`field` of its error body) and its reason (`message`), when it names one. */
     val field: String? = null,

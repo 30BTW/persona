@@ -277,7 +277,8 @@ internal fun LazyListScope.earlierEngineHistory(
         val (window, line) = entry
         item(key = entry.key, contentType = line.contentType()) {
             CompositionLocalProvider(LocalChatRowActions provides null, LocalChatChildren provides null,
-                LocalChatSubagents provides null, LocalChatWorkflows provides null, LocalReplyUsage provides emptyMap()) {
+                LocalChatSubagents provides null, LocalChatWorkflows provides null, LocalReplyUsage provides emptyMap(),
+                LocalReplyAnswers provides emptySet(), LocalReplyTranslation provides null) {
                 fun expand(item: Item) { scope.launch { history.store.expand(window, item) } }
                 val work = line as? ChatLine.Work
                 val folding = history.store.folding.filter { it.window == window }.mapTo(hashSetOf()) { it.item }

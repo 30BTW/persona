@@ -1175,6 +1175,13 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
     }
     val rewindEdit = ctx.rewindEdit
     val jumpToCall = remember(pageLinks.callJumps) { pageLinks.callJumps::jump }
+    val replyAnswers = rememberReplyAnswers(ctx.viewSnapshot.items, ctx.liveAnswerId)
+    val replyTranslation = rememberReplyTranslationHost(
+        transport = chrome.translation,
+        preferredTarget = chrome.translationTarget,
+        defaultMode = chrome.replyTranslationMode,
+        onModeChanged = chrome.onReplyTranslationModeChange,
+    )
     CompositionLocalProvider(
         LocalChatMarkdownCache provides ctx.pageReader.markdownCache,
         LocalChatRowActions provides ctx.messageActions.actions,
@@ -1192,6 +1199,8 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         LocalChatJumpToCall provides jumpToCall,
         LocalToolNames provides pageLinks.toolNames,
         LocalReplyUsage provides ctx.replyUsage,
+        LocalReplyAnswers provides replyAnswers,
+        LocalReplyTranslation provides replyTranslation,
         LocalMessageFooterPlacement provides rememberChatActionPlacement(MessageFooterAction.region),
         LocalLiveAnswerId provides ctx.liveAnswerId,
         LocalChatChildren provides ctx.childCards,

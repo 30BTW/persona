@@ -187,8 +187,13 @@ internal fun ChatPageReaderContent(
         else null
     val restoreLineKey = savedReplyBlock(chatList)?.let { transcriptLineKey(it) as? String }
     val replyStreams = rememberProjectedReplyStreams(key, snapshot, projectedFrom)
-    val excludeFromTiling: (ChatLine, Item) -> Boolean = remember(decodedBotmux, turnFix, lines) {
-        { line, item -> (decodedBotmux && isBotmuxNothingToSend(item)) || (turnFix != null && line == lines.firstOrNull()) }
+    val translatedIds = LocalReplyTranslation.current?.visibleItemIds().orEmpty()
+    val excludeFromTiling: (ChatLine, Item) -> Boolean = remember(decodedBotmux, turnFix, lines, translatedIds) {
+        { line, item ->
+            (decodedBotmux && isBotmuxNothingToSend(item)) ||
+                (turnFix != null && line == lines.firstOrNull()) ||
+                item.id in translatedIds
+        }
     }
     PrepareVisibleReplies(virtualReplies, list, lines, restoreLineKey, replyStreams.text, textUpdates,
         replyStreams.ids, closeoutReplyId, chatList, excludeFromTiling)
