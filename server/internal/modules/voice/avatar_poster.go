@@ -61,6 +61,7 @@ type avatarPosters struct {
 	url      string // <avatar_url>/poster
 	avatarID string
 	key      string
+	video    avatarVideoSize // avatar_video's <W>x<H> (zero: none): a poster of another aspect is logged as such
 	client   *http.Client
 	logf     func(string, ...any)
 	changed  func() // after the poster's version changed, never with mu held
@@ -79,7 +80,7 @@ func newAvatarPosters(ep AvatarEndpoint, client *http.Client, logf func(string, 
 		return nil
 	}
 	return &avatarPosters{url: strings.TrimRight(ep.url, "/") + "/poster", avatarID: ep.avatarID, key: ep.key,
-		client: client, logf: logf, changed: changed, base: context.Background}
+		video: ep.size, client: client, logf: logf, changed: changed, base: context.Background}
 }
 
 // version is the current poster's version, "" when there is none.
@@ -220,7 +221,17 @@ func (p *avatarPosters) fetch(ctx context.Context, etag string) (what int, img *
 	}
 	sum := sha256.Sum256(body)
 	img = &avatarPoster{body: body, ctype: ctype, version: hex.EncodeToString(sum[:8]), etag: posterETag(resp.Header.Get("ETag"))}
-	return posterNew, img, fmt.Sprintf("%s, %d bytes, %dx%d", strings.TrimPrefix(ctype, "image/"), len(body), w, h)
+	why = fmt.Sprintf("%s, %d bytes, %dx%d", strings.TrimPrefix(ctype, "image/"), len(body), w, h)
+	if v := p.video; v.known() && !sameAspect(w, h, v) {
+		why += ", not the video's aspect " + v.String() // the apps fit it in the video's box: it shows with bars
+	}
+	return posterNew, img, why
+}
+
+// sameAspect: a w x h picture has v's aspect ratio, within 1%.
+func sameAspect(w, h int, v avatarVideoSize) bool {
+	a, b := w*v.height, h*v.width
+	return max(a-b, b-a)*100 <= max(a, b)
 }
 
 // posterSize reads the picture's size from its header: body must be a picture of ctype (one of the three), at most

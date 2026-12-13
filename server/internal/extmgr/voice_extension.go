@@ -133,7 +133,7 @@ func voiceAvatarPropertiesSchema() string {
 		{"avatar_room_url", field{"type": "string", "title": t("room_url_title"), "description": t("room_url_description"),
 			"pattern": `^wss?://[^/?#@\s]+(/[^?#\s]*)?$`}},
 		{"avatar_video", field{"type": "string", "title": t("video_title"), "description": t("video_description"),
-			"pattern": `^[0-9]{3,4}@[0-9]{1,2}$`}},
+			"pattern": `^[0-9]{3,4}(x[0-9]{3,4})?@[0-9]{1,2}$`}},
 	} {
 		b, _ := json.Marshal(f.spec)
 		out += `,"` + f.name + `":` + string(b)

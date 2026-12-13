@@ -34,6 +34,8 @@ type avatarLink interface {
 	clearBuffer(answered func(ok bool)) error
 	// requestKeyframe asks the avatar's video track for a keyframe (PLI).
 	requestKeyframe()
+	// videoSize is the size of the video the service said it will send when it started (zero: it did not say).
+	videoSize() avatarVideoSize
 	// close ends the session: the dialect's end, the avatar removed from the room, the room deleted, the extension
 	// gone from it. Best effort, bounded in time.
 	close()

@@ -6612,7 +6612,7 @@ can set addresses, keys and switches; admin has a switch too:
 | `avatar_dialect` | How the session starts and ends at the service: `generic` (default, the only one in v1); another value warns `avatar_dialect` and leaves the avatar off |
 | `avatar_id` | Optional avatar id at the service (`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`, else warns `avatar_id` and is not sent) |
 | `avatar_room_url` | The LiveKit server (`ws://` or `wss://`) where calls meet the avatar; its RoomService is called on the same host over `http(s)://` |
-| `avatar_video` | `<max side>@<fps>` asked of the service, default `720@25` (128–1920, 1–60; else warns `avatar_video`) |
+| `avatar_video` | `<max side>@<fps>` or `<width>x<height>@<fps>` (such as `448x768@25`; width and height multiples of 16) asked of the service, default `720@25` (sides 128–1920, 1–60; else warns `avatar_video`) |
 | Secret `avatar_key` | Optional key sent only to `avatar_url` and its `/poster` (`generic`: `Authorization: Bearer`) |
 | Secrets `avatar_room_api_key`, `avatar_room_api_secret` | The LiveKit server's API key and secret: they sign each call's room tokens on the hub's machine and are never sent. Without both (or without `avatar_room_url`) the avatar is off with warning `avatar_room_keys` |
 

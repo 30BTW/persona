@@ -248,6 +248,7 @@ func TestVoiceManifest(t *testing.T) {
 		`{"tts_url":"http://127.0.0.1:8880/prefix/v1/audio/speech","tts_model":"org/model-v1","tts_sample_rate":8000}`,
 		`{"tts_url":"http://[::1]:8880","tts_sample_rate":48000}`,
 		`{"avatar_url":"https://avatar.example.com/launch","avatar_dialect":"generic","avatar_id":"anna","avatar_room_url":"wss://rooms.example.com","avatar_video":"720@25"}`,
+		`{"avatar_video":"448x768@25"}`,
 		`{"avatar_url":"http://127.0.0.1:8790/launch","avatar_room_url":"ws://127.0.0.1:7880"}`} {
 		if err := schema.Check(json.RawMessage(ok)); err != nil {
 			t.Errorf("%s: %v", ok, err)
@@ -261,7 +262,7 @@ func TestVoiceManifest(t *testing.T) {
 		`{"tts_default_voice":"has space"}`, `{"tts_sample_rate":7999}`, `{"tts_sample_rate":48001}`,
 		`{"avatar_url":"wss://avatar.example.com"}`, `{"avatar_url":"https://user:pass@avatar.example.com"}`,
 		`{"avatar_dialect":"acme"}`, `{"avatar_id":"has space"}`, `{"avatar_room_url":"https://rooms.example.com"}`,
-		`{"avatar_video":"720p"}`, `{"avatar_key":"in the config"}`, `{"avatar_room_api_secret":"in the config"}`} {
+		`{"avatar_video":"720p"}`, `{"avatar_video":"448x768"}`, `{"avatar_video":"448*768@25"}`, `{"avatar_key":"in the config"}`, `{"avatar_room_api_secret":"in the config"}`} {
 		if err := schema.Check(json.RawMessage(bad)); err == nil {
 			t.Errorf("%s: taken", bad)
 		}

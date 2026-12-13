@@ -275,7 +275,8 @@ func TestAvatarPosterFetchServeAndRevalidate(t *testing.T) {
 			t.Fatalf("the log carries %q:\n%s", secret, out)
 		}
 	}
-	for _, line := range []string{"avatar: poster " + v + " (png, ", "avatar: poster " + v2 + " (jpeg, ", "avatar: no poster (HTTP 404)"} {
+	for _, line := range []string{"avatar: poster " + v + " (png, ", "avatar: poster " + v2 + " (jpeg, ", ", 64x64)", ", 48x64)",
+		"avatar: no poster (HTTP 404)"} {
 		if !strings.Contains(out, line) {
 			t.Fatalf("the log has no %q:\n%s", line, out)
 		}

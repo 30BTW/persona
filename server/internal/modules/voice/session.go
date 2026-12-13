@@ -466,7 +466,7 @@ func (c *conversation) negotiate(s *startFrame) error {
 	c.version = 2
 	if !meeting && s.Avatar.takes() && c.pl.cfg.HasAvatar() {
 		// The avatar stage (avatar_stage.go): from here on every binary frame to the app is typed.
-		c.av = newAvatarStage()
+		c.av = newAvatarStage(c.pl.cfg.Avatar().size)
 		c.typed.Store(true)
 		c.pl.avatarCalls.Store(c.av.token, c)
 		c.pl.posters.refresh() // the avatar's poster as the service has it now, in the background (avatar_poster.go)

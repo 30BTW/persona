@@ -1326,7 +1326,7 @@ for it, a call is exactly as before. The iPhone side is #29298; this section is 
 | `avatar_dialect` | Form | How the session is started and ended: `generic` (the default, below). Cloud services get their own dialect later; an unknown one warns (`avatar_dialect`) and turns the avatar off. |
 | `avatar_id` | Form | The service's avatar id, sent as is; empty: the service's default. `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`, else warns (`avatar_id`) and is not sent. |
 | `avatar_room_url` | Form | The LiveKit server, `ws://` or `wss://`. Its RoomService is called at the same host over `http(s)://`. A remote avatar service must be able to reach it too. |
-| `avatar_video` | Form | `<max side>@<fps>`, default `720@25` (max side 128–1920, fps 1–60); sent to the service as a wish, not enforced. A bad value warns (`avatar_video`) and the default is used. |
+| `avatar_video` | Form | `<max side>@<fps>` or `<width>x<height>@<fps>` (such as `448x768@25`, portrait), default `720@25` (each side 128–1920, width and height multiples of 16, fps 1–60); sent to the service as a wish, not enforced ("Video size" below). A bad value warns (`avatar_video`) and the default is used. |
 | Secret `avatar_key` | Extension secret | Optional; sent only to `avatar_url` (`generic`: `Authorization: Bearer`). |
 | Secrets `avatar_room_api_key`, `avatar_room_api_secret` | Extension secrets | The LiveKit API key and secret. They only sign tokens on the extension's machine (HS256 JWTs) and never leave it. |
 
@@ -1340,9 +1340,9 @@ extension and its calls run as before.
   lists name `h264` and `opus` and the avatar is on; otherwise the field is ignored.
 - Taken, `ready.features` adds `"avatar"` and `ready` carries `"avatar": {"state": "starting", "token": "<32 hex>"}`
   (`state` and `reason` as the `avatar` frame below, as they are when `ready` goes: usually `starting`, `off` with its
-  reason if the session already failed; the token names this call's video socket), and `"poster": "<16 hex>"` while
-  the extension has the avatar's portrait ("Poster" below). Not taken, `ready` is byte for byte
-  as before, and so is everything after it.
+  reason if the session already failed; the token names this call's video socket), `"poster": "<16 hex>"` while
+  the extension has the avatar's portrait ("Poster" below), and `"video": {"width": W, "height": H}` while the video's
+  size is known ("Video size" below). Not taken, `ready` is byte for byte as before, and so is everything after it.
 - Everything below applies only to a call whose `ready.features` lists `avatar`, for the whole call, whatever the
   avatar's state.
 
@@ -1362,9 +1362,30 @@ below); within one, a gap in `pts_us` (the avatar's encoder sends nothing for si
 
 | Frame | Direction | What |
 | --- | --- | --- |
-| `{"type":"avatar","state":"starting"\|"live"\|"off","reason":"…","poster":"…"}` | ext → app | The avatar's state when it changes after `ready`. `starting`: a session is being set up (at the start and on a wake), or the app does not show the avatar and the call keeps none for it ("Shown or not" below); `live`: its first video frame came; `off`: the call goes on with voice only. `reason` comes only with `off`, for logs: `create_failed`, `create_timeout`, `join_failed`, `no_video`, `lost`, `paused`. `poster` is the current poster's version, absent when there is none; a change of poster alone sends the frame again with the state unchanged ("Poster" below). Whenever the state is not `live` the app shows the poster, or without one its own avatar (`CallAvatar`). |
+| `{"type":"avatar","state":"starting"\|"live"\|"off","reason":"…","poster":"…","video":{"width":W,"height":H}}` | ext → app | The avatar's state when it changes after `ready`. `starting`: a session is being set up (at the start and on a wake), or the app does not show the avatar and the call keeps none for it ("Shown or not" below); `live`: its first video frame came; `off`: the call goes on with voice only. `reason` comes only with `off`, for logs: `create_failed`, `create_timeout`, `join_failed`, `no_video`, `lost`, `paused`. `poster` is the current poster's version, absent when there is none; a change of poster alone sends the frame again with the state unchanged ("Poster" below). `video` is the video's expected size, absent when not known; a change of it alone sends the frame again with the state unchanged ("Video size" below). Whenever the state is not `live` the app shows the poster, or without one its own avatar (`CallAvatar`). |
 | `{"type":"avatar_view","on":true\|false}` | app → ext | Whether the app shows the video (the call page is visible). After negotiation the extension relays no video until `on: true`, and stops at `on: false`. While the app says it does not show it, the replies are voice (PCM) and the call keeps no avatar session ("Shown or not" below). Ignored on a call that did not negotiate. |
 | `{"type":"clear","gen":N}` | ext → app | `clear` gains `gen`: N is the highest reply generation begun so far (0 when none). As before, the app drops all audio it has queued (PCM and Opus); from then on it also drops Opus frames, and hides video frames, whose `gen` is not 0 and is ≤ N. A call that did not negotiate gets `{"type":"clear"}` as before. |
+
+**Video size.** The avatar's video need not be square: a service may send any size, such as 448x768 portrait at 25 fps,
+and the apps lay it out by its real aspect ratio. Everything here is optional on both sides: a service and an app that
+know nothing of it are as before, and a square video looks as it did.
+
+- `avatar_video` `<width>x<height>@<fps>` asks for that size: the `generic` dialect's start sends `video.width` and
+  `video.height` beside `max_side` (the longer of the two), `fps` and `codec` ("The session" below). A service that
+  knows them renders exactly that size; one that does not ignores them and goes by `max_side`. `<max side>@<fps>` asks
+  for the longer side only, as before, and sends no `width` or `height`.
+- The service may say in its start's answer the size it will actually send: `"video": {"width": W, "height": H}`
+  (each side 1–4096; anything else names no size).
+- The video's **expected size** is that answer's when the current session gave one, else the setting's
+  `<width>x<height>`, else unknown. `ready.avatar.video` and every `avatar` frame carry it as
+  `{"width": W, "height": H}` while it is known, whatever the state, and leave it out while it is not. A session that
+  answers with another size than the app was last told (it joins after `ready` when it is slower than the upstream's
+  connect) sends the app an `avatar` frame with the state as it is and the new `video`, before its first video frame.
+- **In the app**: the avatar's box has the video's aspect ratio: by `video` until the first decodable frame, then by
+  the decoded frame's real size (which can change at a keyframe, and the box follows it); with neither, a square (a
+  service from before this sends square video). The video is fitted in the box (aspect-fit, centred), and so is the
+  poster, which has the video's aspect ratio and framing ("Poster" below), so the box keeps its shape from the poster to
+  the first frame.
 
 **Reply generations (`gen`).** Each reply the extension pushes to the avatar gets the call's next generation, 1, 2, 3
 and so on, never reused and never 0. Opus frames carry their reply's `gen`. Video frames carry the `gen` of the reply
@@ -1455,7 +1476,7 @@ and nobody uploads a picture. A service without it gives no poster, and every ca
 
   | Answer | What the extension does |
   | --- | --- |
-  | `200` with `Content-Type` `image/png`, `image/jpeg` or `image/webp`, bytes of that type, at most 4 MiB and 4096 pixels a side; optional `ETag` (any form, sent back as is) | The picture a session started now would render for that avatar is the poster |
+  | `200` with `Content-Type` `image/png`, `image/jpeg` or `image/webp`, bytes of that type, at most 4 MiB and 4096 pixels a side; optional `ETag` (any form, sent back as is) | The picture a session started now would render for that avatar is the poster: the same aspect ratio and framing as its video (the same crop of the same character), at any scale |
   | `304` | Unchanged |
   | `5xx`, no answer within 5 s, no connection | The poster it has stays (none stays none) |
   | Anything else: `404` or `405` (a service without the endpoint), another `4xx`, a redirect, a `200` the first row refuses | No poster |
@@ -1466,8 +1487,10 @@ and nobody uploads a picture. A service without it gives no poster, and every ca
   `ready` never waits for it. One request at a time: a call that starts while one is under way takes that one's answer.
 - **What it keeps**: the picture, its type and the service's ETag, in memory only (a restart asks again). Its version
   is the first 16 hex digits of the picture's SHA-256, so the same picture keeps its version whatever the ETag says.
-  The log says what changed, never the address or the key: `avatar: poster <version> (png, N bytes, WxH)`,
-  `avatar: no poster (HTTP 404)`, `avatar: poster kept (timed out)` (`no poster yet` when it had none).
+  The log says what changed, never the address or the key: `avatar: poster <version> (png, N bytes, WxH)`, with
+  `, not the video's aspect <width>x<height>` added when `avatar_video` names a size whose aspect ratio the picture's
+  is not (within 1%), `avatar: no poster (HTTP 404)`, `avatar: poster kept (timed out)` (`no poster yet` when it had
+  none).
 - **To a call**: `ready.avatar.poster` and every `avatar` frame carry `"poster": "<version>"` while the extension has
   one (absent: none). When the poster changes while a call is on (its start's request brought another picture, or
   none), the call gets an `avatar` frame with its state and reason as they are and the new `poster` (absent when it is
@@ -1482,10 +1505,11 @@ and nobody uploads a picture. A service without it gives no poster, and every ca
   `304`; no poster, `404 {"code":"avatar_poster_none"}`. An app may add `?v=<version>` to key its own cache: it is
   ignored, the answer is the current poster, and its ETag says which. Each extension keeps and serves its own; the
   hub's route reaches only the extension its id names.
-- **In the app**: with a poster, the square video frame shows it wherever it showed the app's own avatar on a call that
+- **In the app**: with a poster, the avatar's box shows it wherever it showed the app's own avatar on a call that
   negotiated the avatar: before the first decodable frame, after more than 1 s without one, during a reply spoken as
   PCM, after a `clear`, while the state is `starting` or `off`, and where the device shows no video at all (Reduce
-  Motion, Low Power Mode). It is fitted as the video is (aspect-fit in the same square, centred), so video and poster
+  Motion, Low Power Mode). It is fitted as the video is (aspect-fit in the same box at the video's aspect ratio, centred;
+  "Video size" above), so video and poster
   change by a cross-fade in place, nothing moving. While its version is known but its picture is still loading the
   frame shows its plain backdrop, not the app's own avatar; a picture that does not load, or no poster, is the app's
   own avatar as before. An app may keep the last poster for its next call, but forgets it when a call names none or
@@ -1502,8 +1526,9 @@ and nobody uploads a picture. A service without it gives no poster, and every ca
   reliable user packets (at most 15,000 bytes each) to the avatar on topic `persona.warmup`, stopping if the session
   closes. The room is deleted when the session ends.
 - `generic` dialect: `POST <avatar_url>` with `Authorization: Bearer <avatar_key>` when set and JSON
-  `{"room_name","url","token","agent_identity","avatar_id","audio":{"sample_rate","channels":1},"video":{"max_side","fps","codec":"h264"}}`;
-  2xx with an optional `{"session_id"}`. It ends with `DELETE <avatar_url>/<session_id>` when a session id came
+  `{"room_name","url","token","agent_identity","avatar_id","audio":{"sample_rate","channels":1},"video":{"max_side","fps","codec":"h264","width","height"}}`
+  (`width` and `height` only when `avatar_video` names them; "Video size" above);
+  2xx with an optional `{"session_id","video":{"width","height"}}`. It ends with `DELETE <avatar_url>/<session_id>` when a session id came
   (best effort, at most 2 s, beside the room's calls), then `RemoveParticipant` and `DeleteRoom` (each with its own
   5 s, so a hung service never keeps the room), which end any service. Redirects are not followed (the key goes to
   `avatar_url` only). LiveKit's example dispatcher (`POST /launch {room_name,url,token}`) takes it as is; extra fields
@@ -1572,7 +1597,8 @@ and nobody uploads a picture. A service without it gives no poster, and every ca
   the one place every speech source counts). The start of the speech for the barge-in rule's settle window (#29002)
   is the reply's first relayed audio only: the avatar's packets come at real time, so the app running out between two
   of them (jitter, the encoder's silence) is not a new start, as it is for PCM sent ahead of time.
-- **Log** (numbers only, never text, addresses or keys): per session `avatar: session N joined in …` and `first video …
+- **Log** (numbers only, never text, addresses or keys): per session `avatar: session N joined in …` (with `, video WxH` when its answer
+  named a size) and `first video …
   after its join`, or why it did not start (`create_failed`, `create_timeout`, `join_failed`, with an HTTP status or
   `timed out` / `could not connect`); when the app does not show it
   `avatar: session N ended: the app does not show the avatar; voice from now on` (`stopped while starting` for a dial
