@@ -61,7 +61,17 @@ func Bind(host Host, extensions func() any, appCall func(context.Context, string
 
 func (port *Port) installation(ctx context.Context) (extmgr.Installation, bool) {
 	if port != nil && port.extensions != nil {
-		if host, ok := port.extensions().(installationHost); ok {
+		extensions := port.extensions()
+		// A manager that is still starting has no web publishing yet. Its start lists the assistant's tools (a
+		// connector's tool may not shadow one), so waiting for it here would keep it from ever finishing.
+		if starting, ok := extensions.(interface{ Started() <-chan struct{} }); ok {
+			select {
+			case <-starting.Started():
+			default:
+				return extmgr.Installation{}, false
+			}
+		}
+		if host, ok := extensions.(installationHost); ok {
 			slot, err := host.BuiltinInstallation(ctx, ID)
 			return slot, err == nil && slot.Enabled()
 		}
