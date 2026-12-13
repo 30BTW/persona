@@ -1,6 +1,7 @@
 // Loaded when a sidebar conversation menu opens; the first screen does not carry its delete and arrange controls (#12017).
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { COMPACT_FEATURE, NEW_MAIN_FEATURE } from "../lib/compaction";
+import { canConvertDirectionToPin, canPinConversation, endDirectionAndPin, isConversationPinned, setConversationPinned } from "../lib/assistant-conversation-pins";
 import { groupOf } from "../lib/conversation-group-actions";
 import { groupWriteCurrent, type GroupWriteContext } from "../lib/conversation-groups-scope";
 import type { GroupEditorSource } from "./use-sidebar-groups";
@@ -138,6 +139,7 @@ export interface ConversationRowMenuProps {
   s: Session;
   main: boolean;
   leader?: boolean;
+  pinned?: boolean;
   builtIn?: boolean;
   anchor: HTMLElement;
   at?: MenuAt;
@@ -435,6 +437,9 @@ interface ConversationRowMenuBodyProps {
   s: Session;
   main: boolean;
   leader?: boolean;
+  pinned?: boolean;
+  canPin: boolean;
+  canConvertToPin: boolean;
   builtIn?: boolean;
   at: MenuAt;
   canDelete: boolean;
@@ -472,6 +477,9 @@ function ConversationRowMenuBody({
   s,
   main,
   leader,
+  pinned,
+  canPin,
+  canConvertToPin,
   builtIn,
   at,
   canDelete,
@@ -533,6 +541,10 @@ function ConversationRowMenuBody({
       fenceAsync(isOpCurrent, () => Promise.resolve((depsRef.current?.menuDeps?.refresh ?? conversationMenuDeps.refresh)()), undefined),
     lead: (session, on) =>
       fenceAsync(isOpCurrent, () => Promise.resolve((depsRef.current?.menuDeps?.lead ?? conversationMenuDeps.lead)(session, on)), undefined),
+    pin: (session, on) =>
+      fenceAsync(isOpCurrent, () => Promise.resolve((depsRef.current?.menuDeps?.pin ?? setConversationPinned)(session, on)), undefined),
+    endAndPin: (session) =>
+      fenceAsync(isOpCurrent, () => Promise.resolve((depsRef.current?.menuDeps?.endAndPin ?? endDirectionAndPin)(session)), undefined),
     compact: (session) =>
       fenceAsync(isOpCurrent, () => Promise.resolve((depsRef.current?.menuDeps?.compact ?? conversationMenuDeps.compact!)(session)), undefined),
     clearMain: (session) =>
@@ -583,6 +595,9 @@ function ConversationRowMenuBody({
         {
           main,
           leader,
+          pinned,
+          canPin,
+          canConvertToPin,
           builtIn,
           canDelete,
           onDelete: openDelete,
@@ -712,7 +727,12 @@ function sidebarGroupMenu(source: NonNullable<ConversationRowMenuProps["groupSou
 }
 
 /** The menu of a row (`at`: where a right click opened it; without it, beside `anchor`). */
-export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onClose, order, leaderOrder, groups, group, onGroup, groupSource, onNavigate, deps }: ConversationRowMenuProps) {
+export function ConversationRowMenu({ s, main, leader, pinned, builtIn, anchor, at, onClose, order, leaderOrder, groups, group, onGroup, groupSource, onNavigate, deps }: ConversationRowMenuProps) {
+  const assistant = useStore((st) => st.assistant);
+  const readOnlySession = useStore((st) => st.readOnlySession);
+  const effectivePinned = pinned ?? isConversationPinned(assistant, s.session_id);
+  const canPin = canPinConversation(s, { assistant, main, leader, builtIn, readOnly: readOnlySession });
+  const canConvertToPin = canConvertDirectionToPin(s, { assistant, main, leader, builtIn, readOnly: readOnlySession });
   const trackedScope = useTrackedScope(deps?.scopeKey, deps?.subscribeScopeKey);
   const rowScope = JSON.stringify([trackedScope.token, s.machine_id, s.session_id, s.manager ?? "", main, Boolean(builtIn)]);
   const [scope, setScope] = useState<{ key: string; epoch: number }>(() => ({ key: rowScope, epoch: 1 }));
@@ -915,6 +935,9 @@ export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onCl
       s={s}
       main={main}
       leader={leader}
+      pinned={effectivePinned}
+      canPin={canPin}
+      canConvertToPin={canConvertToPin}
       builtIn={builtIn}
       at={p}
       canDelete={canDelete}

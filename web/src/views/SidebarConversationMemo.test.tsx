@@ -88,7 +88,6 @@ const hubPush = (msg: Record<string, unknown>) => {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem("assistant.pinned", '["pinned"]');
   draftReads.clear();
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));

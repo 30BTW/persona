@@ -6,8 +6,9 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { useCloseOnBack } from "../../lib/back-close";
 import { autoOrigin, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter } from "../../lib/conversation-origins";
-import { pinOrder, usePinnedConversations } from "../../lib/conversation-pins";
+import { resolveSidebarPinnedConversations } from "../../lib/assistant-conversation-pins";
 import { conversationTitle, groupByDay } from "../../lib/conversations";
+import { sidebarLeaders } from "../sidebar-persona-order";
 import { activityOf, shortTime } from "../../lib/format";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
 import { href, navigate, type Route } from "../../lib/router";
@@ -52,9 +53,8 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const machines = useStore((st) => st.machines);
-  const assistantMachine = useStore((st) => st.assistant?.machine_id);
-  const leaders = useStore((st) => st.assistant?.leaders);
-  const pins = usePinnedConversations();
+  const assistant = useStore((st) => st.assistant);
+  const assistantMachine = assistant?.machine_id;
   const [query, setQuery] = useState("");
   const [composingSearch, setComposingSearch] = useState(false);
   const [filter, setFilter] = useState<OriginFilter>("all");
@@ -71,21 +71,34 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     opener.current?.focus({ preventScroll: true });
   });
 
-  // Filter first, then keep pins in sidebar order and place the remaining chats under their dates.
+  // Filter first, then separate Directions and server-backed Pinned chats ahead of date groups.
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const shown = chats.filter((s) => (!originFilters || matchesOrigin(s, filter, background))
       && (!q || `${conversationTitle(s)}\n${s.last_text ?? ""}`.toLowerCase().includes(q)));
     const byId = new Map(shown.map((s) => [s.session_id, s]));
-    const pinned = pinOrder(leaders, pins).flatMap((id) => {
+    const leaderIds = sidebarLeaders(assistant);
+    const directions = leaderIds.flatMap((id) => {
       const chat = byId.get(id);
       if (!chat) return [];
       byId.delete(id);
       return [chat];
     });
+    const pinned = resolveSidebarPinnedConversations({
+      pins: assistant?.pinned_conversations,
+      main: assistant?.main,
+      backgroundSupervisor: assistant?.background_supervisor,
+      leaders: leaderIds,
+      conversations: [...byId.values()],
+    });
+    for (const chat of pinned) byId.delete(chat.session_id);
     const days = groupByDay([...byId.values()], new Date());
-    return pinned.length ? [{ title: t("sidebar.pinned"), items: pinned }, ...days] : days;
-  }, [chats, query, originFilters, filter, background, leaders, pins]);
+    const out: { title: string; items: Session[] }[] = [];
+    if (directions.length) out.push({ title: t("sidebar.directions"), items: directions });
+    if (pinned.length) out.push({ title: t("sidebar.pinned_section"), items: pinned });
+    out.push(...days);
+    return out;
+  }, [chats, query, originFilters, filter, background, assistant]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
   useLayoutEffect(() => {

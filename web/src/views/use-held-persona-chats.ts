@@ -35,20 +35,21 @@ export function useHeldPersonaChats(
   mutes: AgentMutes,
   openId?: string,
   treeRunningIds?: ReadonlySet<string>,
+  pinnedIds?: ReadonlySet<string>,
 ): HeldPersonaChats {
   const live = useMemo(
     () => new Map(conversations.map((c): [string, HeldChat] => [c.session_id, { time: c.updated_at, kind: alwaysKind(c, mutes, treeRunningIds?.has(c.session_id)) }])),
     [conversations, mutes, treeRunningIds],
   );
   const held = useRef(live);
-  if (!frozen || (openId !== undefined && live.has(openId) && !held.current.has(openId))) held.current = live;
+  if (!frozen || held.current.size === 0 || (openId !== undefined && live.has(openId) && !held.current.has(openId))) held.current = live;
   const order = held.current;
   return useMemo(() => {
     if (order === live) return { conversations };
     return {
-      conversations: conversations.filter((c) => order.has(c.session_id)),
+      conversations: conversations.filter((c) => order.has(c.session_id) || Boolean(pinnedIds?.has(c.session_id))),
       timeOf: (c) => (order.has(c.session_id) ? order.get(c.session_id)!.time : c.updated_at),
       kindOf: (c) => (order.has(c.session_id) ? order.get(c.session_id)!.kind : alwaysKind(c, mutes, treeRunningIds?.has(c.session_id))),
     };
-  }, [conversations, order, live, mutes, treeRunningIds]);
+  }, [conversations, order, live, mutes, treeRunningIds, pinnedIds]);
 }

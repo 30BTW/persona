@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 // Conversation-row actions load with the sidebar menu or History, not with the first screen.
 import { errorText } from "../lib/api";
+import { endDirectionAndPin, setConversationPinned } from "../lib/assistant-conversation-pins";
 import { conversationPage } from "../lib/conversation-page";
 import { openInNewTabItems } from "../lib/open-in-tab";
 import { href, mainChatHref } from "../lib/router";
@@ -23,38 +24,112 @@ const reread = (deps: ConversationMenuDeps) => void deps.refresh().catch(() => {
 /** A running conversation can be ended (iOS `status.isLive`). */
 export const conversationLive = (s: Session) => s.status !== "offline";
 
-/** 设为常驻 / 取消常驻 for a conversation that is not the main one (`leader`: it is one now). Both ask a second time
- * before the hub call (#6214): the first choice only arms the row, the second runs it, and the detail says what moves —
- * unpinning sends the chat back to 最近 and returns its open tasks to the main chat's supervision, nothing deleted. */
-export function leaderItem(s: Session, leader: boolean, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem {
+/** Immediate ordinary conversation Pin / Unpin (no secondary confirmation, no task handback). */
+export function pinItem(s: Session, pinned: boolean, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem {
+  const title = sessionTitle(s);
+  const runPin = deps.pin ?? setConversationPinned;
+  return (
+    // ui-placement-ok: host-owned ordinary conversation pin toggle outside sidebar-conversation-menu placements
+    {
+      key: "pin",
+      label: pinned ? t("conversation-menu.unpin") : t("conversation-menu.pin"),
+      icon: "pin",
+      accel: "p",
+      onSelect: async () => {
+        try {
+          await runPin(s, !pinned);
+          deps.notify(pinned ? t("conversation-menu.unpinned", { title }) : t("conversation-menu.pinned", { title }), "ok");
+        } catch (e) {
+          deps.notify(t("conversation-menu.pin_failed", { error: errorText(e) }), "error");
+        }
+        reread(deps);
+      },
+    }
+  );
+}
+
+/** Converts a real direction to an ordinary pin via atomic `/directions/{id}/end-and-pin` (never legacy `/end`). */
+export function convertDirectionToPinItem(s: Session, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem {
+  const title = sessionTitle(s);
+  const runConvert = deps.endAndPin ?? endDirectionAndPin;
+  return (
+    // ui-placement-ok: host-owned direction-to-pin conversion outside sidebar-conversation-menu placements
+    {
+      key: "convert-to-pin",
+      label: t("conversation-menu.convert_to_pin"),
+      icon: "pin",
+      confirm: t("conversation-menu.convert_to_pin_confirm"),
+      confirmDetail: t("conversation-menu.convert_to_pin_confirm_detail"),
+      inline: true,
+      onSelect: async () => {
+        try {
+          await runConvert(s);
+          deps.notify(t("conversation-menu.converted_to_pin", { title }), "ok");
+        } catch (e) {
+          deps.notify(t("conversation-menu.convert_to_pin_failed", { error: errorText(e) }), "error");
+        }
+        reread(deps);
+      },
+    }
+  );
+}
+
+/** Make direction… / End direction… for a conversation that is not the main one (`leader`: it is one now). Both ask a
+ *  second time before the hub call (#6214, #31269): the first choice arms the row, the second runs it. */
+export function leaderItem(
+  s: Session,
+  leader: boolean,
+  deps: ConversationMenuDeps = conversationMenuDeps,
+  opts?: { pinned?: boolean },
+): MenuItem {
   const title = sessionTitle(s);
   return (
-    // ui-placement-ok: host-owned direction leader toggle outside sidebar-conversation-menu placements
+    // ui-placement-ok: host-owned direction role toggle outside sidebar-conversation-menu placements
     {
-    key: "leader",
-    label: leader ? t("conversation-menu.end_leader") : t("conversation-menu.make_leader"),
-    icon: "pin",
-    accel: "p",
-    confirm: leader ? t("conversation-menu.end_leader_confirm") : t("conversation-menu.make_leader_confirm"),
-    confirmDetail: leader
-      ? t("conversation-menu.end_leader_confirm_detail")
-      : t("conversation-menu.make_leader_confirm_detail"),
-    // The menu stays open while the hub call runs, shows a refusal in place, and closes only on success.
-    inline: true,
-    onSelect: async () => {
-      try {
-        await deps.lead(s, !leader);
-        deps.notify(leader ? t("conversation-menu.leader_ended", { title }) : t("conversation-menu.leader_made", { title }), "ok");
-      } catch (e) {
-        deps.notify(t("conversation-menu.leader_failed", { error: errorText(e) }), "error");
-      }
-      reread(deps);
-    },
-  });
+      key: "leader",
+      label: leader ? t("conversation-menu.end_leader") : t("conversation-menu.make_leader"),
+      icon: "target",
+      confirm: leader ? t("conversation-menu.end_leader_confirm") : t("conversation-menu.make_leader_confirm"),
+      confirmDetail: leader
+        ? t("conversation-menu.end_leader_confirm_detail")
+        : opts?.pinned
+          ? t("conversation-menu.make_leader_from_pin_confirm_detail")
+          : t("conversation-menu.make_leader_confirm_detail"),
+      // The menu stays open while the hub call runs, shows a refusal in place, and closes only on success.
+      inline: true,
+      onSelect: async () => {
+        try {
+          await deps.lead(s, !leader);
+          deps.notify(leader ? t("conversation-menu.leader_ended", { title }) : t("conversation-menu.leader_made", { title }), "ok");
+        } catch (e) {
+          deps.notify(t("conversation-menu.leader_failed", { error: errorText(e) }), "error");
+        }
+        reread(deps);
+      },
+    }
+  );
+}
+
+/** The independent pin and direction role actions for a non-main, non-built-in conversation (#31269). */
+export function conversationRoleItems(
+  s: Session,
+  o: Pick<ConversationMenuOptions, "leader" | "pinned" | "canPin" | "canConvertToPin">,
+  deps: ConversationMenuDeps = conversationMenuDeps,
+): MenuItem[] {
+  if (o.leader) {
+    return [
+      ...(o.canConvertToPin ? [convertDirectionToPinItem(s, deps)] : []),
+      leaderItem(s, true, deps),
+    ];
+  }
+  return [
+    ...(o.canPin ? [pinItem(s, !!o.pinned, deps)] : []),
+    leaderItem(s, false, deps, { pinned: o.pinned }),
+  ];
 }
 
 /** `leader`: the conversation is a direction leader now. `builtIn`: it is the background supervisor, which the hub keeps
- *  listed and running: no leader toggle, Rename, Archive, main actions, or End. */
+ *  listed and running: no pin/direction toggle, Rename, Archive, main actions, or End. */
 export function conversationMenuItems(s: Session, o: ConversationMenuOptions, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem[] {
   const copyBase: MenuItem =
     // ui-placement-ok: projected through core/navigation.conversation-copy-id
@@ -70,10 +145,20 @@ export function conversationMenuItems(s: Session, o: ConversationMenuOptions, de
   const tab = openInNewTabItems(o.main ? mainChatHref() : href(conversationPage(s.session_id, s.machine_id, s.manager, undefined, true)));
   const first = (items: MenuItem[]) => (tab.length && items.length ? [...tab, { ...items[0], divider: true }, ...items.slice(1)] : [...tab, ...items]);
   if (o.builtIn) return first([...read, copyBase]);
+  const archiveBase = conversationArchiveItem(s, deps);
+  const archiveItem: MenuItem = o.leader
+    ? {
+        ...archiveBase,
+        label: t("conversation-menu.direction_archive"),
+        confirm: t("conversation-menu.direction_archive_confirm"),
+        confirmDetail: t("conversation-menu.direction_archive_confirm_detail"),
+        inline: true,
+      }
+    : archiveBase;
   const own: MenuItem[] = o.main
     ? assistantContextItems(s, o, true, deps)
     : [
-        leaderItem(s, !!o.leader, deps),
+        ...conversationRoleItems(s, o, deps),
         ...(!o.leader && o.onMoveToDirection
           ? [
               // ui-placement-ok: projected through core/navigation.conversation-move-direction
@@ -102,7 +187,7 @@ export function conversationMenuItems(s: Session, o: ConversationMenuOptions, de
             },
           },
         },
-        conversationArchiveItem(s, deps),
+        archiveItem,
       ];
   const copy: MenuItem = o.main && own.length > 0 ? { ...copyBase, divider: true } : copyBase;
   return first([

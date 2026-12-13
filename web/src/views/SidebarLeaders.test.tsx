@@ -148,7 +148,7 @@ describe("the leader conversations in the sidebar", () => {
     await renderSidebar();
     expect(rowIds()).toEqual(["lead-a", "lead-b", "newest", "mine"]);
     expect(headings()).toEqual([t("sidebar.directions"), t("sidebar.recent_chats")]);
-    expect(t("sidebar.directions")).toBe("置顶");
+    expect(t("sidebar.directions")).toBe("方向");
     expect(t("sidebar.recent_chats")).toBe("最近");
     expect(row("lead-a").textContent).toContain("Product");
     // what it has waiting on you in words; what runs under it is the arc alone, never "在做 N" as well (#6626)
@@ -177,7 +177,7 @@ describe("the leader conversations in the sidebar", () => {
       help.click();
       await vi.dynamicImportSettled();
     });
-    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toContain("不含主对话、置顶");
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toContain("不含主对话、方向、置顶");
     expect(recentHeading().getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -635,23 +635,24 @@ describe("the leader conversations in the sidebar", () => {
     expect(link!.parentElement!.textContent).toContain(t("sidebar.persona_chats"));
   });
 
-  it("are made and ended from the menu through the hub: 取消常驻 asks again, never 置顶 (#6214)", async () => {
+  it("are made and ended from the menu through the hub: 结束方向… asks again, and legacy hubs hide 置顶 (#6214, #31269)", async () => {
     await renderSidebar();
     act(() => row("lead-a").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
     await flush();
-    const unpin = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
-      .find((el) => el.textContent?.includes("取消常驻"));
+    const endDir = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
+      .find((el) => el.textContent?.includes("结束方向…"));
     // The row menu is lazy; wait for its module before exercising the same two-step action.
-    await vi.waitFor(() => expect(unpin()).toBeDefined());
+    await vi.waitFor(() => expect(endDir()).toBeDefined());
+    // Legacy hub (conversation_pins_supported omitted) hides Convert to pin…
     expect([...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
       .some((el) => el.textContent?.includes("置顶"))).toBe(false);
-    // the first tap only arms the row and says what moves; nothing has reached the hub
-    act(() => unpin()!.click());
+    // the first tap only arms the row and says what happens; nothing has reached the hub
+    act(() => endDir()!.click());
     await flush();
     const asking = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
-      .find((el) => el.textContent?.includes("确认取消常驻"));
+      .find((el) => el.textContent?.includes("确认结束方向"));
     expect(asking).toBeTruthy();
-    expect(asking!.textContent).toContain("最近");
+    expect(asking!.textContent).toContain("尝试交回主对话");
     expect(posts).toEqual([]);
     // the second tap runs the end call
     act(() => asking!.click());

@@ -10,7 +10,7 @@ import { chosenManager, defaultKnown, defaultManager, fromShownManager, MANAGER_
 import { BASE } from "./base";
 import { todoReadsChanged } from "./todo-read-changes";
 import { mainConversationMachine, clearMemoryPages, discardFeedCache, feedCacheScope, readFeedCache } from "./feed-cache";
-import { clearAssistantSnapshot, readAssistantSnapshot, writeAssistantSnapshot } from "./assistant-snapshot";
+import { clearAssistantSnapshot, filterOrdinaryPins, normalizeConversationPins, readAssistantSnapshot, writeAssistantSnapshot } from "./assistant-snapshot";
 import { trackDefaultAssistantRead } from "./dictation-config";
 import { useRef, useSyncExternalStore } from "react";
 import { AGENTS_PAGE_COUNTS_FEATURE, agentsChanged, refreshAgentPrefs, refreshAgentSessionsOnHello, resetAgents, setAgentListMode, setPersonalPageCounts } from "./agents";
@@ -1288,18 +1288,42 @@ if (typeof window !== "undefined") {
 /** The tree read again: its leaders become the assistant's (a new one not listed yet: the assistant is read again). */
 /** When the socket last opened. */
 let socketOpenedAt = 0;
+/** Monotonic counter bumped whenever a fresh assistant profile or role mutation lands, preventing stale tree reads from overwriting newer roles. */
+let assistantRoleRev = 0;
 
 async function followDirections(changed = false) {
   if (pageOf() !== "") return; // the tree is the default assistant's (docs/protocol/protocol.md)
+  const roleRevBefore = assistantRoleRev;
   const ids = await readDirectionTree(changed, changed ? undefined : socketOpenedAt);
   const a = state.assistant;
   if (!ids || !a) return;
+  const currentLeaders = (a.leaders ?? []).filter((id) => id !== a.main);
+  const differs = JSON.stringify(ids) !== JSON.stringify(currentLeaders);
+  // A newer assistant profile or optimistic role mutation landed while this direction tree read was in flight:
+  // never roll back leaders/pinned_conversations to an older tree snapshot. Reconcile if this came from a push.
+  if (assistantRoleRev !== roleRevBefore) {
+    if (changed && differs) void refreshAssistant({ coalesce: true }).catch(() => {});
+    return;
+  }
   const known = new Set(a.conversations.map((c) => c.session_id));
   for (const s of state.sessions[a.machine_id] ?? []) {
     if (s.assistant && !s.space && !s.archived && sameManager(s.manager, a.manager) && availableConversation(s)) known.add(s.session_id);
   }
-  if (JSON.stringify(ids) !== JSON.stringify((a.leaders ?? []).filter((id) => id !== a.main))) {
-    set({ assistant: { ...a, leaders: ids } });
+  if (differs) {
+    const pinned_conversations = filterOrdinaryPins(a.pinned_conversations, { ...a, leaders: ids });
+    const pinConflict = a.pinned_conversations !== undefined
+      && (pinned_conversations?.length ?? 0) !== a.pinned_conversations.length;
+    set({
+      assistant: {
+        ...a,
+        leaders: ids,
+        ...(pinned_conversations !== undefined ? { pinned_conversations } : {}),
+      },
+    });
+    // On new-protocol managers, reconcile the full role snapshot so leaders and pinned_conversations stay atomic.
+    if (a.conversation_pins_supported && (changed || pinConflict)) {
+      void refreshAssistant({ coalesce: true }).catch(() => {});
+    }
   }
   if (ids.some((id) => !known.has(id) && !isExternalDirection(id))) void refreshAssistant().catch(() => {});
 }
@@ -1445,8 +1469,11 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
       }
       if (typeof msg.manager !== "string" || !msg.manager) break;
       if (!defaultKnown() || fromShownManager(msg)) {
+        keptAssistants.delete(managerHeaderFor("/assistant") ?? "");
         assistantAsked.forget();
         void refreshAssistant({ coalesce: true }).catch(() => {});
+      } else {
+        keptAssistants.delete(msg.manager);
       }
       void refreshTodos({ invalidate: true });
       break;
@@ -1773,10 +1800,20 @@ export function markConversationDeleted(mid: string, sid: string) {
   delete outbox[key(mid, sid)];
   const taskRows = { ...state.taskRows };
   delete taskRows[id];
-  for (const [manager, info] of assistantByManager) assistantByManager.set(manager, { ...info, conversations: info.conversations.filter(availableConversation) });
+  for (const [manager, info] of assistantByManager) {
+    assistantByManager.set(manager, {
+      ...info,
+      conversations: info.conversations.filter(availableConversation),
+      ...(info.pinned_conversations ? { pinned_conversations: info.pinned_conversations.filter((pin) => pin.conversation_id !== sid) } : {}),
+    });
+  }
   send({ type: "unsubscribe", machine_id: mid, session_id: sid });
   sessionListeners.delete(key(mid, sid));
-  set({ outbox, taskRows, sessions: state.sessions, sessionSummaries: state.sessionSummaries, assistant: state.assistant });
+  const nextAssistant = state.assistant?.pinned_conversations?.some((pin) => pin.conversation_id === sid)
+    ? { ...state.assistant, pinned_conversations: state.assistant.pinned_conversations.filter((pin) => pin.conversation_id !== sid) }
+    : state.assistant;
+  if (nextAssistant !== state.assistant) assistantRoleRev++;
+  set({ outbox, taskRows, sessions: state.sessions, sessionSummaries: state.sessionSummaries, assistant: nextAssistant });
 }
 
 // A deleted conversation leaves the list right away; the hub's next sessions push agrees (docs/protocol/protocol.md DELETE /sessions).
@@ -1843,9 +1880,24 @@ export function upsertSession(s: Session, opts: { undelivered?: boolean } = {}) 
  */
 export function setConversationArchived(machineId: string, sessionId: string, archived: boolean) {
   const list = state.sessions[machineId];
-  if (!list?.some((x) => x.session_id === sessionId)) return;
+  if (!list?.some((x) => x.session_id === sessionId)) {
+    if (archived && state.assistant?.pinned_conversations?.some((pin) => pin.conversation_id === sessionId)) {
+      assistantRoleRev++;
+      patchAssistant({ pinned_conversations: state.assistant.pinned_conversations.filter((pin) => pin.conversation_id !== sessionId) });
+    }
+    return;
+  }
   const next = list.map((x) => (x.session_id === sessionId ? { ...x, archived } : x));
-  set({ sessions: { ...state.sessions, [machineId]: next }, ...syncAssistant(machineId, next) });
+  const synced = syncAssistant(machineId, next);
+  const currentAssistant = synced.assistant ?? state.assistant;
+  if (archived && currentAssistant?.pinned_conversations?.some((pin) => pin.conversation_id === sessionId)) {
+    assistantRoleRev++;
+    synced.assistant = {
+      ...currentAssistant,
+      pinned_conversations: currentAssistant.pinned_conversations.filter((pin) => pin.conversation_id !== sessionId),
+    };
+  }
+  set({ sessions: { ...state.sessions, [machineId]: next }, ...synced });
 }
 
 /** What became of each conversation the assistant was read again for (unlistedConversations), by the page it was read
@@ -2540,8 +2592,16 @@ export function patchAssistant(patch: Partial<Omit<AssistantInfo, "conversations
   const a = state.assistant;
   if (!a) return;
   if (patch.settings_revision && patch.settings_revision !== a.settings_revision) assistantAsked.forget();
+  if ("leaders" in patch || "pinned_conversations" in patch || "main" in patch || "background_supervisor" in patch) {
+    assistantRoleRev++;
+  }
   // A Labs receipt can be newer than the last profile response.
-  const assistant = { ...a, ...(state.labsSeen && { labs_seen: state.labsSeen }), ...patch };
+  const merged = { ...a, ...(state.labsSeen && { labs_seen: state.labsSeen }), ...patch };
+  const pinned_conversations = filterOrdinaryPins(normalizeConversationPins(merged.pinned_conversations), merged);
+  const assistant = {
+    ...merged,
+    ...(pinned_conversations !== undefined ? { pinned_conversations } : {}),
+  };
   cacheAssistant(assistant.manager || cacheKey(), assistant);
   set({ assistant });
 }
@@ -2574,6 +2634,7 @@ let shownProfileOwner: string | undefined;
 function showAssistant(assistant: AssistantInfo | null, fetched = false, read?: KeptAssistant, owner?: string) {
   // Cached views are display-only until this page receives a profile for the current credential.
   shownProfileOwner = owner;
+  assistantRoleRev++;
   if (shownAssistantRead && shownAssistantRead !== read) shownAssistantRead.view = state.assistant ?? undefined;
   if (read) read.view = undefined;
   shownAssistantRead = read;
@@ -2678,7 +2739,12 @@ async function readAssistant(from: string, coalesce: boolean, reconcile?: Assist
     else keptAssistants.delete(route);
     // Keep live rows and local settings laid over this exact 200, including when returning to its page.
     const view = (accepted && (accepted === shownAssistantRead ? state.assistant : accepted.view)) ?? a;
-    const assistant = { ...view, conversations: (view.conversations ?? []).filter(availableConversation) };
+    const normalizedPins = filterOrdinaryPins(normalizeConversationPins(view.pinned_conversations), view);
+    const assistant = {
+      ...view,
+      ...(normalizedPins !== undefined ? { pinned_conversations: normalizedPins } : {}),
+      conversations: (view.conversations ?? []).filter(availableConversation),
+    };
     // A sidebar push received during this request is newer than its snapshot.
     const pushedSidebar = sidebarUpdates.get(manager || messageManager({}));
     if (pushedSidebar && pushedSidebar.revision > sidebarBefore) assistant.sidebar = pushedSidebar.sidebar;
@@ -2955,6 +3021,7 @@ export function reset() {
   pushedHidden = false;
   resetPushedTodos();
   assistantAsked.forget();
+  assistantRoleRev++;
   clearAssistantReads();
   shownProfileOwner = undefined;
   assistantByManager.clear();

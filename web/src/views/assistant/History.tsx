@@ -19,7 +19,8 @@ import { markRead, onHubEvent, refreshAssistant, useStore } from "../../lib/stor
 import { manualRead } from "../../lib/manual-read";
 import { isResumed } from "../../lib/reconnect";
 import type { AssistantInfo, Session } from "../../lib/types";
-import { ConversationDeleteConfirmation, leaderItem } from "../ConversationMenuItems";
+import { canConvertDirectionToPin, canPinConversation, isConversationPinned } from "../../lib/assistant-conversation-pins";
+import { ConversationDeleteConfirmation, conversationRoleItems } from "../ConversationMenuItems";
 import { GroupCount } from "../SidebarSection";
 import { Button, Collapse, copyText, cx, Dialog, IconButton, Loading, Menu, StatePill, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { InfoTip } from "../../ui/InfoTip";
@@ -546,8 +547,12 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
   // opened by the hub itself (#3758, #5195): what opened it, in the channel's place, as on its sidebar row; decided as the
   // filters decide it, the background supervisor with the scheduled tasks' whatever its row says (#5082)
   const origin = autoOrigin(s, builtIn ? s.session_id : undefined);
-  // the chats outside the sidebar live here: 设为常驻 puts one in its 常驻 group (#4331)
-  const leader = useStore((x) => !!x.assistant?.leaders?.includes(s.session_id));
+  const assistant = useStore((x) => x.assistant);
+  const readOnlySession = useStore((x) => x.readOnlySession);
+  const leader = !main && !builtIn && !!assistant?.leaders?.includes(s.session_id);
+  const pinned = !main && !builtIn && !leader && isConversationPinned(assistant, s.session_id);
+  const canPin = canPinConversation(s, { assistant, main, leader, builtIn, readOnly: readOnlySession });
+  const canConvertToPin = canConvertDirectionToPin(s, { assistant, main, leader, builtIn, readOnly: readOnlySession });
   const own = !main && !builtIn;
   const canDelete = useCanDeleteConversation(s, main, builtIn);
   const topicsNeedsAction = hasTopicsNeedsAction(s) ? s.topic_summary!.needs_action : 0;
@@ -567,7 +572,7 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
   const items: MenuItem[] = [
     // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's header
     ...(manualRead() && st === "unread" ? [{ key: "mark-read", label: t("mark-read.action"), icon: "check" as const, onSelect: () => markRead(s.machine_id, s.session_id) }] : []),
-    ...(own && !s.archived ? [leaderItem(s, leader)] : []),
+    ...(own && !s.archived ? conversationRoleItems(s, { leader, pinned, canPin, canConvertToPin }) : []),
     ...(own ? [{ key: "rename", label: t("assistant-history.rename_ellipsis"), icon: "pencil" as const, onSelect: () => onRename(s) }] : []),
     // tags are user labels the main chat carries too; only the built-in supervisor keeps its copy-id-only menu
     ...(!builtIn ? [{ key: "tags", label: t("assistant-history.edit_tags_ellipsis"), icon: "tag" as const, onSelect: () => onEditTags(s) }] : []),
@@ -613,6 +618,12 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
             {/* the two marks the sidebar row carries and this page did not (#25035): pinned (the sidebar says it by the
                 group a chat sits in, which a flat page has no room for) and the to-do a chat works on */}
             {leader && (
+              <span data-testid="row-direction" title={t("sidebar.direction_badge")} className="shrink-0 text-accent">
+                <Icon name="target" size={11} stroke={2.3} />
+                <span className="sr-only">{t("sidebar.direction_badge")}</span>
+              </span>
+            )}
+            {pinned && (
               <span data-testid="row-pinned" title={t("sidebar.pinned")} className="shrink-0 text-accent">
                 <Icon name="pin" size={11} stroke={2.3} />
                 <span className="sr-only">{t("sidebar.pinned")}</span>

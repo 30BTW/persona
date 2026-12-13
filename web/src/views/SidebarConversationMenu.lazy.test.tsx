@@ -68,7 +68,6 @@ const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem("assistant.pinned", '["pinned"]');
   localStorage.setItem("persona.agentGrouping", "machine");
   posts = [];
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {

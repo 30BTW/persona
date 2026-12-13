@@ -74,17 +74,28 @@ afterEach(() => {
 });
 
 describe("All Persona chats rows", () => {
-  it("marks a pinned chat and the chat a to-do is being worked on, and nothing on the others", async () => {
-    hub.fetched = [conv("main"), conv("lead"), conv("with-todo", { todo: { id: "t1", title: "给物业的报修邮件" } }), conv("plain")];
+  it("distinguishes direction badges from ordinary pinned badges and to-do marks", async () => {
+    hub.fetched = [conv("main"), conv("lead"), conv("pinned"), conv("with-todo", { todo: { id: "t1", title: "给物业的报修邮件" } }), conv("plain")];
     hub.state = {
-      assistant: { machine_id: "server", main: "main", conversations: hub.fetched, leaders: ["lead"] },
+      assistant: {
+        machine_id: "server",
+        main: "main",
+        conversations: hub.fetched,
+        leaders: ["lead"],
+        pinned_conversations: [{ conversation_id: "pinned", machine_id: "server" }],
+      },
       sessions: { server: hub.fetched },
     };
     await mount();
 
-    expect(mark("lead", "row-pinned")).not.toBeNull();
-    expect(mark("lead", "row-pinned")?.getAttribute("title")).toBe(t("sidebar.pinned"));
+    expect(mark("lead", "row-direction")).not.toBeNull();
+    expect(mark("lead", "row-direction")?.getAttribute("title")).toBe(t("sidebar.direction_badge"));
+    expect(mark("lead", "row-pinned")).toBeNull();
+    expect(mark("pinned", "row-pinned")).not.toBeNull();
+    expect(mark("pinned", "row-pinned")?.getAttribute("title")).toBe(t("sidebar.pinned"));
+    expect(mark("pinned", "row-direction")).toBeNull();
     expect(mark("plain", "row-pinned")).toBeNull();
+    expect(mark("plain", "row-direction")).toBeNull();
     expect(mark("with-todo", "row-pinned")).toBeNull();
 
     // the to-do's title is what the mark says, as the sidebar row says it

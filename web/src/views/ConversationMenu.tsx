@@ -21,6 +21,10 @@ export interface ConversationMenuDeps {
   refresh: () => Promise<unknown>;
   /** Makes the conversation a direction leader or ends it, on the hub for every device. */
   lead: (s: Session, on: boolean) => Promise<unknown>;
+  /** Pins or unpins an ordinary conversation on the hub for every device (#31269). */
+  pin?: (s: Session, on: boolean) => Promise<unknown>;
+  /** Atomically ends a real direction and pins the conversation (#31269). */
+  endAndPin?: (s: Session) => Promise<unknown>;
   /** Compacts the conversation's context on the hub. */
   compact?: (s: Session) => Promise<unknown>;
   /** Clears the main conversation's context in place on the hub. */
@@ -95,6 +99,9 @@ export function conversationArchiveItem(s: Session, deps: ConversationMenuDeps =
 export interface ConversationMenuOptions {
   main: boolean;
   leader?: boolean;
+  pinned?: boolean;
+  canPin?: boolean;
+  canConvertToPin?: boolean;
   builtIn?: boolean;
   canDelete?: boolean;
   onDelete?: () => void;

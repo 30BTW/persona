@@ -11,7 +11,7 @@ import type { Session } from "../lib/types";
 import type { ToastAction } from "../ui/atoms";
 import { activation, rowLabel } from "../ui/menu-model";
 import type { ConversationMenuDeps } from "./ConversationMenu";
-import { conversationMenuItems, leaderItem } from "./ConversationMenuItems";
+import { conversationMenuItems, convertDirectionToPinItem, leaderItem, pinItem } from "./ConversationMenuItems";
 
 const conv = (o: Partial<Session> = {}) => ({ machine_id: "hub", session_id: "c1", title: "周报", status: "idle", assistant: true, ...o }) as Session;
 
@@ -25,6 +25,8 @@ function deps(over: Partial<ConversationMenuDeps> = {}) {
     end: async (s) => void calls.push(`end:${s.session_id}`),
     refresh: async () => void calls.push("refresh"),
     lead: async (s, on) => void calls.push(`${on ? "make" : "end"}:${s.session_id}`),
+    pin: async (s, on) => void calls.push(`${on ? "pin" : "unpin"}:${s.session_id}`),
+    endAndPin: async (s) => void calls.push(`endAndPin:${s.session_id}`),
     copy: (text) => void calls.push(`copy:${text}`),
     notify: (text, tone, action) => {
       calls.push(`${tone}:${text}`);
@@ -37,50 +39,91 @@ function deps(over: Partial<ConversationMenuDeps> = {}) {
 
 
 describe("a Persona conversation's sidebar menu (iOS AssistantSidebar)", () => {
-  it("offers 设为常驻, 重命名…, 归档, 复制会话 ID and 结束… for a running conversation, and never the word 置顶", () => {
-    const items = conversationMenuItems(conv(), { main: false });
-    expect(items.map((i) => i.label)).toEqual(["在新标签页打开", "设为常驻", "重命名…", "归档", "复制会话 ID", "结束…"]);
+  it("offers independent Pin, Make direction…, Rename…, Archive, Copy session ID and End… when pins are supported", () => {
+    const items = conversationMenuItems(conv(), { main: false, canPin: true });
+    expect(items.map((i) => i.label)).toEqual(["在新标签页打开", "置顶", "设为方向…", "重命名…", "归档", "复制会话 ID", "结束…"]);
+    expect(items.find((i) => i.key === "pin")?.confirm).toBeUndefined();
     expect(items.find((i) => i.key === "end")).toMatchObject({ danger: true, confirm: "确认结束", inline: true });
   });
 
-  it("gives the main conversation only 复制会话 ID and 结束…", () => {
-    expect(conversationMenuItems(conv(), { main: true }).map((i) => i.key)).toEqual(["open-tab", "copy", "end"]);
+  it("hides ordinary Pin and Convert to pin on legacy hubs while keeping direction actions", () => {
+    expect(conversationMenuItems(conv(), { main: false, canPin: false }).map((i) => i.label)).toEqual([
+      "在新标签页打开", "设为方向…", "重命名…", "归档", "复制会话 ID", "结束…",
+    ]);
+    expect(conversationMenuItems(conv({ status: "offline" }), { main: false, leader: true, canConvertToPin: false }).map((i) => i.label)).toEqual([
+      "在新标签页打开", "结束方向…", "重命名…", "归档…", "复制会话 ID",
+    ]);
   });
 
-  it("has no 结束… once it has stopped", () => {
-    expect(conversationMenuItems(conv({ status: "offline" }), { main: false, leader: true }).map((i) => i.label)).toEqual(["在新标签页打开", "取消常驻", "重命名…", "归档", "复制会话 ID"]);
+  it("offers immediate Unpin and Make direction… for an ordinary pinned chat", () => {
+    const items = conversationMenuItems(conv(), { main: false, pinned: true, canPin: true });
+    expect(items.map((i) => i.label)).toEqual(["在新标签页打开", "取消置顶", "设为方向…", "重命名…", "归档", "复制会话 ID", "结束…"]);
+    expect(items.find((i) => i.key === "pin")?.confirm).toBeUndefined();
+    expect(items.find((i) => i.key === "leader")?.confirmDetail).toContain("结束普通置顶");
   });
 
-  it("asks a second time before pinning or unpinning, and says what moves (#6214)", () => {
+  it("offers Convert to pin…, End direction…, and confirmed Archive… for a real direction", () => {
+    const items = conversationMenuItems(conv({ status: "offline" }), { main: false, leader: true, canConvertToPin: true });
+    expect(items.map((i) => i.label)).toEqual(["在新标签页打开", "转为普通置顶…", "结束方向…", "重命名…", "归档…", "复制会话 ID"]);
+    expect(items.find((i) => i.key === "convert-to-pin")).toMatchObject({ confirm: "确认转为普通置顶", inline: true });
+    expect(items.find((i) => i.key === "archive")).toMatchObject({ confirm: "确认归档方向", inline: true });
+  });
+
+  it("gives the main conversation only 复制会话 ID and 结束… (no ordinary pin)", () => {
+    expect(conversationMenuItems(conv(), { main: true, canPin: true }).map((i) => i.key)).toEqual(["open-tab", "copy", "end"]);
+  });
+
+  it("runs immediate Pin / Unpin without confirmation and converts a direction via endAndPin", async () => {
+    const { d, calls } = deps();
+    const pin = pinItem(conv(), false, d);
+    expect(activation(pin, null)).toBe("run");
+    await pin.onSelect();
+    expect(calls).toEqual(["pin:c1", "ok:已置顶「周报」", "refresh"]);
+
+    calls.length = 0;
+    const unpin = pinItem(conv(), true, d);
+    expect(activation(unpin, null)).toBe("run");
+    await unpin.onSelect();
+    expect(calls).toEqual(["unpin:c1", "ok:已取消置顶「周报」", "refresh"]);
+
+    calls.length = 0;
+    const convert = convertDirectionToPinItem(conv(), d);
+    expect(activation(convert, null)).toBe("confirm");
+    expect(activation(convert, "convert-to-pin")).toBe("run");
+    expect(convert.confirmDetail).toContain("尝试交回主对话");
+    await convert.onSelect();
+    expect(calls).toEqual(["endAndPin:c1", "ok:已将「周报」转为普通置顶", "refresh"]);
+  });
+
+  it("asks a second time before making or ending a direction (#6214, #31269)", () => {
     const make = leaderItem(conv(), false);
     const end = leaderItem(conv(), true);
-    expect(make).toMatchObject({ confirm: "确认设为常驻", inline: true });
-    expect(end).toMatchObject({ confirm: "确认取消常驻", inline: true });
-    expect(make.confirmDetail).toContain("常驻");
-    expect(end.confirmDetail).toContain("最近");
-    expect(end.confirmDetail).toContain("主对话");
+    expect(make).toMatchObject({ confirm: "确认设为方向", inline: true });
+    expect(end).toMatchObject({ confirm: "确认结束方向", inline: true });
+    expect(make.confirmDetail).toContain("单独跟进");
+    expect(end.confirmDetail).toContain("尝试交回主对话");
     // the first choice only arms the row; the second runs it
     expect(activation(make, null)).toBe("confirm");
     expect(activation(make, "leader")).toBe("run");
-    expect(rowLabel(make, "leader")).toBe("确认设为常驻");
+    expect(rowLabel(make, "leader")).toBe("确认设为方向");
     expect(activation(end, null)).toBe("confirm");
     expect(activation(end, "leader")).toBe("run");
-    expect(rowLabel(end, "leader")).toBe("确认取消常驻");
+    expect(rowLabel(end, "leader")).toBe("确认结束方向");
   });
 
-  it("makes a chat a lead (常驻) and ends one through the hub, says so, then reads the list again", async () => {
+  it("makes a chat a direction and ends one through the hub, says so, then reads the list again", async () => {
     const { d, calls } = deps();
     await conversationMenuItems(conv(), { main: false }, d).find((i) => i.key === "leader")!.onSelect();
-    expect(calls).toEqual(["make:c1", "ok:已将「周报」设为常驻", "refresh"]);
+    expect(calls).toEqual(["make:c1", "ok:已将「周报」设为方向", "refresh"]);
     calls.length = 0;
     await leaderItem(conv(), true, d).onSelect();
-    expect(calls).toEqual(["end:c1", "ok:已取消「周报」的常驻状态，进行中的任务已交回主对话督办", "refresh"]);
+    expect(calls).toEqual(["end:c1", "ok:已结束方向「周报」", "refresh"]);
   });
 
   it("says so when the hub refuses", async () => {
     const { d, calls } = deps({ lead: async () => { throw new Error("at most 20 directions: end one first"); } });
     await leaderItem(conv(), false, d).onSelect();
-    expect(calls).toEqual(["error:更改常驻状态失败：at most 20 directions: end one first", "refresh"]);
+    expect(calls).toEqual(["error:更改方向失败：at most 20 directions: end one first", "refresh"]);
   });
 
   it("renames, archives, copies the id and ends through the hub, then reads the list again", async () => {

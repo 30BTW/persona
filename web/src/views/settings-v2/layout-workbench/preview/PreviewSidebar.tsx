@@ -679,7 +679,7 @@ export function PreviewSidebar({
               <span className="min-w-0 flex-1 truncate font-medium text-ink">{t("settings-ui-layout.item_sidebar_main_chat")}</span>
             </button>
 
-            {/* Ordered conversation subsections: Pinned, Tag Groups, Waiting, Recent */}
+            {/* Ordered conversation subsections: Directions & Pinned, Tag Groups, Waiting, Recent */}
             <div
               data-conv-indent={convIndent.anchor}
               data-preview-conv-indent={`${convIndent.heading_units}:${convIndent.row_units}:${convIndent.anchor}`}
@@ -701,7 +701,7 @@ export function PreviewSidebar({
                     onClick={pickItem("core/navigation.sidebar-conversations", sectionEntry.item.id)}
                   >
                     <div data-conv-heading="" className="flex items-center gap-1 px-2 py-0.5 text-submeta font-semibold text-ink-3">
-                      <span className="truncate">{t("sidebar.pinned_section")}</span>
+                      <span className="truncate">{t("sidebar.directions")}</span>
                     </div>
                     <div data-conv-rows="" className="flex flex-col gap-px">
                       <div className="sidebar-direction">
@@ -779,6 +779,11 @@ export function PreviewSidebar({
                           </div>
                         )}
                       </div>
+                    </div>
+                    <div data-conv-heading="" className="mt-1 flex items-center gap-1 px-2 py-0.5 text-submeta font-semibold text-ink-3">
+                      <span className="truncate">{t("sidebar.pinned_section")}</span>
+                    </div>
+                    <div data-conv-rows="" className="flex flex-col gap-px">
                       <div
                         data-preview-conv-row="pinned-plain"
                         className="flex items-center gap-2 rounded-row px-2 py-1 text-label text-ink-2"

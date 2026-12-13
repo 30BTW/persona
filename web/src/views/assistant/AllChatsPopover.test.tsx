@@ -6,7 +6,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
-import { togglePinnedConversation, unpinAllConversations } from "../../lib/conversation-pins";
 import { getState } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { AllChatsPopover } from "./AllChatsPopover";
@@ -37,7 +36,6 @@ beforeEach(() => {
 afterEach(async () => {
   act(() => root.unmount());
   getState().assistant = assistantBefore;
-  unpinAllConversations();
   host.remove();
   side.remove();
   await initI18n("zh-Hans");
@@ -108,10 +106,15 @@ describe("All Persona chats beside the sidebar", () => {
     expect([...rows].map((r) => r.querySelector("[data-origin-mark]")?.getAttribute("data-origin-mark"))).toEqual(["lark_agent", "task", undefined]);
   });
 
-  it("uses sidebar pin order ahead of date groups without duplicating chats", () => {
-    getState().assistant = { leaders: ["a", "b"] } as NonNullable<ReturnType<typeof getState>["assistant"]>;
-    togglePinnedConversation("c");
-    togglePinnedConversation("a");
+  it("separates server directions and pinned chats ahead of date groups without duplicating chats", () => {
+    getState().assistant = {
+      machine_id: "m1",
+      leaders: ["a", "b"],
+      pinned_conversations: [
+        { conversation_id: "c", machine_id: "m1" },
+        { conversation_id: "a", machine_id: "m1" },
+      ],
+    } as NonNullable<ReturnType<typeof getState>["assistant"]>;
     draw(true, vi.fn(), [
       chat("new", "Release notes", { updated_at: "2026-12-08T10:00:00Z" }),
       chat("b", "Build updates", { updated_at: "2026-12-07T10:00:00Z" }),
@@ -119,9 +122,13 @@ describe("All Persona chats beside the sidebar", () => {
       chat("c", "Reading list"),
     ]);
     const groups = panel()!.querySelectorAll<HTMLElement>('[role="group"]');
-    expect(groups[0].getAttribute("aria-label")).toBe(t("sidebar.pinned"));
+    expect(groups[0].getAttribute("aria-label")).toBe(t("sidebar.directions"));
     expect(options(groups[0]).map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Release checklist"), expect.stringContaining("Build updates"), expect.stringContaining("Reading list"),
+      expect.stringContaining("Release checklist"), expect.stringContaining("Build updates"),
+    ]);
+    expect(groups[1].getAttribute("aria-label")).toBe(t("sidebar.pinned_section"));
+    expect(options(groups[1]).map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Reading list"),
     ]);
     expect(options()).toHaveLength(4);
     expect(options().at(-1)?.textContent).toContain("Release notes");
@@ -131,20 +138,31 @@ describe("All Persona chats beside the sidebar", () => {
     expect(options()[0].textContent).toContain("Release checklist");
     expect(options()[1].textContent).toContain("Release notes");
     search("notes");
-    expect(panel()!.querySelector('[role="group"]')?.getAttribute("aria-label")).not.toBe(t("sidebar.pinned"));
+    expect(panel()!.querySelector('[role="group"]')?.getAttribute("aria-label")).not.toBe(t("sidebar.directions"));
+    expect(panel()!.querySelector('[role="group"]')?.getAttribute("aria-label")).not.toBe(t("sidebar.pinned_section"));
   });
 
   it.each([
-    ["en", "Search titles or last messages", "Clear search", "Pinned"],
-    ["zh-Hans", "搜索标题或最新消息", "清除搜索", "已置顶"],
-    ["ja", "タイトルや最後のメッセージを検索", "検索をクリア", "ピン留め済み"],
-  ])("localizes the %s search and pinned group and keeps focus when clearing", async (lang, placeholder, clear, pinned) => {
+    ["en", "Search titles or last messages", "Clear search", "Directions", "Pinned"],
+    ["zh-Hans", "搜索标题或最新消息", "清除搜索", "方向", "置顶"],
+    ["ja", "タイトルや最後のメッセージを検索", "検索をクリア", "方向", "ピン留め"],
+  ])("localizes the %s search, directions, and pinned groups and keeps focus when clearing", async (lang, placeholder, clear, directions, pinned) => {
     await initI18n(lang);
-    togglePinnedConversation("a");
-    const onClose = draw(true, vi.fn(), [chat("a", "Planning", { last_text: "Draft schedule" }), chat("b", "Reviews")]);
+    getState().assistant = {
+      machine_id: "m1",
+      leaders: ["d"],
+      pinned_conversations: [{ conversation_id: "a", machine_id: "m1" }],
+    } as NonNullable<ReturnType<typeof getState>["assistant"]>;
+    const onClose = draw(true, vi.fn(), [
+      chat("d", "Roadmap"),
+      chat("a", "Planning", { last_text: "Draft schedule" }),
+      chat("b", "Reviews"),
+    ]);
     expect(input().placeholder).toBe(placeholder);
     const clearButton = () => panel()!.querySelector<HTMLButtonElement>(`button[aria-label="${clear}"]`);
     expect(clearButton()).toBeNull();
+    const initialGroups = [...panel()!.querySelectorAll<HTMLElement>('[role="group"]')].map((g) => g.getAttribute("aria-label"));
+    expect(initialGroups.slice(0, 2)).toEqual([directions, pinned]);
     search("DRAFT");
     expect(options()).toHaveLength(1);
     expect(panel()!.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe(pinned);
@@ -156,7 +174,7 @@ describe("All Persona chats beside the sidebar", () => {
     expect(input().value).toBe("");
     expect(document.activeElement).toBe(input());
     expect(clearButton()).toBeNull();
-    expect(options()).toHaveLength(2);
+    expect(options()).toHaveLength(3);
     expect(onClose).not.toHaveBeenCalled();
   });
 

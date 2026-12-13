@@ -85,7 +85,6 @@ const openIdleSpaces = async () => {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem("assistant.pinned", '["pinned"]');
   localStorage.setItem("persona.agentGrouping", "machine");
   localStorage.setItem("sidebar.terminals", "1");
   vi.stubGlobal("fetch", vi.fn((url: string) => json(answers[new URL(url, "http://x").pathname] ?? {})));

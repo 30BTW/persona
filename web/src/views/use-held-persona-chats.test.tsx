@@ -68,4 +68,9 @@ describe("useHeldPersonaChats", () => {
     expect(order(chats, true, undefined, { running: new Set(), recentCount: 1 }).ids).toEqual(["a", "c"]);
     expect(order(chats, false, undefined, { running: new Set(), recentCount: 1 }).ids).toEqual(["a"]);
   });
+
+  it("never freezes an empty initial conversation list while the pointer rests over the sidebar during load", () => {
+    expect(order([], true).ids).toEqual([]);
+    expect(order([chat("a", 3), chat("b", 2)], true).ids).toEqual(["a", "b"]);
+  });
 });

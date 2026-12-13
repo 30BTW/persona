@@ -113,14 +113,18 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
   );
 });
 
-export default function SidebarDirectionContents({ node, mode, agentSessions, showDetailLink, showDirectionDetails = true, reg, hover, go, onNavigate }: Pick<SidebarDirectionFiledProps, "agentSessions" | "reg" | "hover" | "go"> & { node: Direction; mode: "pinned" | "main" | "conversation"; showDetailLink: boolean; showDirectionDetails?: boolean; onNavigate?: () => void }) {
+export default function SidebarDirectionContents({ node, mode, agentSessions, showDetailLink, showDirectionDetails = true, isHiddenFiledSession, reg, hover, go, onNavigate }: Pick<SidebarDirectionFiledProps, "agentSessions" | "reg" | "hover" | "go"> & { node: Direction; mode: "pinned" | "main" | "conversation"; showDetailLink: boolean; showDirectionDetails?: boolean; isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean; onNavigate?: () => void }) {
+  const visibleSessions = useMemo(() => {
+    const list = node.sessions ?? [];
+    return isHiddenFiledSession ? list.filter((s) => !isHiddenFiledSession(s)) : list;
+  }, [node.sessions, isHiddenFiledSession]);
   const { todos, direct } = useMemo(() => {
     const sessions = new Map(agentSessions.map((s) => [`${s.machine_id}/${s.session_id}`, s]));
     const placed = new Set<string>();
     const todos = (node.tasks ?? []).map((td) => directionTaskNode(td, sessions, placed, { keyPrefix: "direction:task:", folded: true, standIns: true }));
-    const direct = mode === "pinned" ? [] : directionAgentNodes(orderFiledSessions(node.sessions ?? []), sessions, placed, true);
+    const direct = mode === "pinned" ? [] : directionAgentNodes(orderFiledSessions(visibleSessions), sessions, placed, true);
     return { todos, direct };
-  }, [agentSessions, mode, node.sessions, node.tasks]);
+  }, [agentSessions, mode, node.tasks, visibleSessions]);
   const row = { keyPrefix: `d:${node.id}:`, reg, hover, go };
   return <>
     {todos.map((td) => mode === "conversation" && td.sessions.length === 1 && td.todoId ? (
@@ -129,6 +133,6 @@ export default function SidebarDirectionContents({ node, mode, agentSessions, sh
       <TreeTodoRows key={td.key} td={td} alignDirectionEnd={mode === "pinned"} activeKey="" onNavigate={onNavigate} {...row} />
     ))}
     {direct.map(({ key, session }) => <ConversationAgentRow key={key} session={session} {...row} />)}
-    {showDetailLink && <SidebarDirectionFiled directionId={node.id} hasTasks={todos.length > 0} showDirectionDetails={showDirectionDetails} sessions={node.sessions ?? []} agentSessions={agentSessions} reg={reg} hover={hover} go={go} />}
+    {showDetailLink && <SidebarDirectionFiled directionId={node.id} hasTasks={todos.length > 0} showDirectionDetails={showDirectionDetails} sessions={visibleSessions} agentSessions={agentSessions} reg={reg} hover={hover} go={go} />}
   </>;
 }

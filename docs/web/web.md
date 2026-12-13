@@ -1815,7 +1815,7 @@ sheet from the bottom on a phone): the message, then **Persona** (the main chat,
 **New agent…**, then the chats in the sidebar's order and under its headings (#28723, `lib/forward-targets.ts`; a chat
 that takes messages, its computer online, never this chat, Health's or an archived one). **Persona chats** as the
 sidebar's block lists them (`views/sidebar-persona-order.ts`, the one function the sidebar draws its block from:
-Pinned, the tag groups, Waiting for you, Recent), then **Agents** as the sidebar's Agents block draws them now, whatever
+Directions, Pinned, the tag groups, Waiting for you, Recent; hiding any sidebar section moves its chats into Other Persona chats without dropping or duplicating targets), then **Agents** as the sidebar's Agents block draws them now, whatever
 the grouping, sort or filter (`lib/sidebar-order.ts`: the block's rows note themselves through the `reg` they already
 call, and each top-level group puts a hidden mark where it starts with its heading and every Agent in it,
 `views/SidebarOrderMark.tsx`). A folded group's chats are listed in its place. What the sidebar does not show follows:
@@ -4596,7 +4596,7 @@ Compared item by item with iOS as the reference and Android for comparison. #297
 | --- | --- | --- | --- |
 | New chat page (greeting, devices, suggestions), main chat, token-by-token streaming | Yes | — | The new chat input box can attach files and @ sessions (#2978) |
 | Chat history: search, main chat pinned, rename, archive / unarchive | Yes | #297 | `/history` |
-| Menu on sidebar chat rows (pin / unpin, rename, archive, copy session ID, end), pinning | Yes | #2988 | Pins are stored in the current browser (on the device on iOS); no swipe-left to archive (the web has no swipe gestures); row menus on the all-chats page have no pin or end |
+| Menu on sidebar chat rows (pin / unpin, direction role, rename, archive, copy session ID, end), pinning | Yes | #2988, #31269 | Ordinary conversation pins sync through the hub (`pinned_conversations` and `/api/v1/assistant/conversations/{id}/pin`, plus `/directions/{id}/end-and-pin`) whenever `conversation_pins_supported` is true; legacy hubs hide pin/convert actions without speculative writes. Browser-local `assistant.pinned` storage is retired. No swipe-left to archive (the web has no swipe gestures). |
 | Switching launcher / model inside a chat | Yes | #433 | The launcher capsule under the input box; the choice does not survive a refresh (iOS also keeps it only in memory) |
 | Scheduled tasks, one-off follow-ups, watches, run history | Yes | #297, #21594 | `/routines` |
 | Memory, About me | Yes | #297 | Settings › Assistant |

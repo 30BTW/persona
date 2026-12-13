@@ -30,6 +30,7 @@ let listed: Session;
 /** More of the user's chats the hub lists: Recent's, as they are not leaders. */
 let others: Session[];
 let leaders: string[];
+let pinnedConversations: { conversation_id: string; machine_id: string }[];
 let directionNeedsYou: number;
 /** The leaders the direction tree says something runs under (#6626); undefined: the hub has no tree. */
 let running: string[] | undefined;
@@ -52,12 +53,13 @@ beforeEach(() => {
   listed = { ...conversation };
   others = [];
   leaders = ["review"];
+  pinnedConversations = [];
   directionNeedsYou = 0;
   running = undefined;
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     const path = new URL(url, "http://example.com").pathname;
     const chats = [main, listed, ...others];
-    const data = path === "/api/v1/assistant" ? { machine_id: "hub", online: true, main: "main", leaders, conversations: chats }
+    const data = path === "/api/v1/assistant" ? { machine_id: "hub", online: true, main: "main", leaders, pinned_conversations: pinnedConversations, conversations: chats }
       : path === "/api/v1/sessions" ? { sessions: chats }
       : path === "/api/v1/machines" ? { machines: [{ id: "hub", name: "Hub", online: true }] }
       : path === "/api/v1/assistant/directions/tree" && running ? { directions: [
@@ -97,7 +99,8 @@ describe("a working assistant conversation's sidebar mark", () => {
   ])("updates $name without losing its timestamp or idle icon", async ({ pinned, active, legacy }) => {
     if (pinned) {
       listed.origin = "lark_agent";
-      localStorage.setItem("assistant.pinned", '["review"]');
+      leaders = [];
+      pinnedConversations = [{ conversation_id: "review", machine_id: "hub" }];
     }
     if (legacy) delete listed.state;
     await show(active);

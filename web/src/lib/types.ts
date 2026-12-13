@@ -1500,6 +1500,24 @@ export interface ConversationGroup {
   color: ConversationGroupColor;
 }
 
+/** One server-owned ordinary pinned Persona conversation reference (assistantwire.ConversationPin, #31269). */
+export interface ConversationPin {
+  conversation_id: string;
+  machine_id: string;
+}
+
+/** Receipt returned by POST / DELETE /api/v1/assistant/conversations/{id}/pin (#31269). */
+export interface ConversationPinReceipt {
+  conversation_id: string;
+  pinned: boolean;
+  changed: boolean;
+}
+
+/** Receipt returned by POST /api/v1/assistant/directions/{id}/end-and-pin (#31269). */
+export interface EndAndPinReceipt extends ConversationPinReceipt {
+  ended: boolean;
+}
+
 /** The colors a group takes, named as the --hue-* tokens (the hub's assistantwire.ConversationGroupColors). */
 export type ConversationGroupColor = "gray" | "blue" | "green" | "amber" | "orange" | "pink" | "purple" | "teal";
 
@@ -1548,6 +1566,10 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** The current directions' opaque ids, in hub order: a conversation-backed id indexes `conversations`; an external
    *  one has no Persona conversation and gets its target from the direction tree or `/assistant/leaders` (#8236). */
   leaders?: string[];
+  /** Ordinary pinned Persona conversations in hub order (newest pin first; edited via pin endpoints, read-only on PUT/PATCH, #31269). */
+  pinned_conversations?: ConversationPin[];
+  /** True when both the current Hub and Manager support ordinary conversation pins and end-and-pin (#31269). */
+  conversation_pins_supported?: boolean;
   /** "Fold background rounds" in effect (#4314, docs/assistant/assistant.md "Background rounds"); absent from an older hub, which means on. */
   main_background_folded?: boolean;
   /** "Follow-up messages while replying" in effect. Off by default and absent from older managers. */

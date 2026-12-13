@@ -150,8 +150,18 @@ export function autoConversations(conversations: readonly Session[], main: strin
  *  entry on Scheduled Tasks and stay in "All chats", so they no longer crowd Recent), by last activity (equal times by
  *  id, as iOS). The sidebar shows the first ones (lib/sidebar-recent.ts, #5146). `withTasks`: the user's "Show scheduled
  *  task chats" (#8324, `assistant.recent_task_chats`) brings the background supervisor and the tasks' chats back, by time. */
-export function recentConversations(conversations: readonly Session[], main: string | undefined, leaders: readonly string[], background?: string, withTasks = false, order?: readonly string[], timeOf: (c: Session) => string | undefined = (c) => c.updated_at): Session[] {
+export function recentConversations(
+  conversations: readonly Session[],
+  main: string | undefined,
+  leaders: readonly string[],
+  background?: string,
+  withTasks = false,
+  order?: readonly string[],
+  timeOf: (c: Session) => string | undefined = (c) => c.updated_at,
+  excluded?: readonly string[] | ReadonlySet<string>,
+): Session[] {
   const lead = new Set(leaders);
+  if (excluded) for (const id of excluded) lead.add(id);
   const recent = conversations
     .filter((c) => c.session_id !== main && !lead.has(c.session_id) && !c.archived
       && (withTasks || (!(background && c.session_id === background) && autoOrigin(c, background) !== "task")))

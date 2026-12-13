@@ -7,7 +7,7 @@ import { lazy, memo, Suspense, useEffect, useId, useMemo, useRef, useState, type
 import { t } from "../i18n";
 import type { SidebarDirectionEntry } from "../lib/direction-conversations";
 import { useDirectionSessionsOn } from "../lib/direction-sessions-gate";
-import { hasDirectionChildren, useDirectionTree, type Direction, type DirectionTree } from "../lib/direction-tree";
+import { useDirectionTree, type Direction, type DirectionFiledSession, type DirectionTree } from "../lib/direction-tree";
 import { useAgentSessions } from "../lib/sessions";
 import type { Session } from "../lib/types";
 import { useFolded } from "../lib/use-folded";
@@ -71,6 +71,8 @@ type Props = {
   features?: readonly string[];
   /** Drag handlers bound strictly to the direction header row so expanded subtree rows cannot trigger a reorder. */
   dragHeaderProps?: DragHeaderProps;
+  /** Filters out filed sessions already displayed in the top-level Pinned section of this sidebar container. */
+  isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean;
 };
 
 /** A 常驻 row and, with the tree, its disclosure and its tasks. */
@@ -93,12 +95,22 @@ function SidebarDirectionRowInner({ id, row, directionTree, agentSessions, dragH
   return <DirectionTasks key={id} id={id} row={row} node={node} agentSessions={agentSessions} dragHeaderProps={dragHeaderProps} {...p} />;
 }
 
-type MainChatTasksProps = Pick<Props, "row" | "reg" | "hover" | "go" | "onNavigate">;
+type MainChatTasksProps = Pick<Props, "row" | "reg" | "hover" | "go" | "onNavigate" | "isHiddenFiledSession">;
+
+function hasVisibleDirectionChildren(
+  node: Direction | undefined,
+  isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean,
+): node is Direction {
+  if (!node) return false;
+  if (node.tasks?.length) return true;
+  if (!node.sessions?.length) return false;
+  return isHiddenFiledSession ? node.sessions.some((s) => !isHiddenFiledSession(s)) : true;
+}
 
 /** The wide sidebar's main chat can fold open its secretary tasks. */
-export function SidebarMainChatTasks({ node, ...p }: MainChatTasksProps & { node?: Direction }) {
-  if (!hasDirectionChildren(node)) return <>{drawRow(p.row, null)}</>;
-  return <DirectionTasks key={node.id} id={node.id} name={t("sidebar.main_chat")} node={node} mode="main" {...p} />;
+export function SidebarMainChatTasks({ node, isHiddenFiledSession, ...p }: MainChatTasksProps & { node?: Direction }) {
+  if (!hasVisibleDirectionChildren(node, isHiddenFiledSession)) return <>{drawRow(p.row, null)}</>;
+  return <DirectionTasks key={node.id} id={node.id} name={t("sidebar.main_chat")} node={node} mode="main" isHiddenFiledSession={isHiddenFiledSession} {...p} />;
 }
 
 const CONVERSATION_SLOT = "sidebar-conversation-disclosure flex h-5 shrink-0 items-center justify-center [@media(pointer:coarse)]:h-11";
@@ -110,9 +122,9 @@ function drawRow(row: Props["row"], leading: React.ReactNode) {
   return <div className="flex items-center">{leading}<div className="min-w-0 flex-1">{row}</div></div>;
 }
 
-export function SidebarConversationRow({ node, reserveSlot, ...p }: Omit<Props, "directionTree" | "features" | "dragHeaderProps"> & { node?: Direction; reserveSlot: boolean }) {
-  if (!hasDirectionChildren(node)) return <>{drawRow(p.row, reserveSlot ? CONVERSATION_SPACER : null)}</>;
-  return <DirectionTasks key={p.id} node={node} mode="conversation" {...p} />;
+export function SidebarConversationRow({ node, reserveSlot, isHiddenFiledSession, ...p }: Omit<Props, "directionTree" | "features" | "dragHeaderProps"> & { node?: Direction; reserveSlot: boolean }) {
+  if (!hasVisibleDirectionChildren(node, isHiddenFiledSession)) return <>{drawRow(p.row, reserveSlot ? CONVERSATION_SPACER : null)}</>;
+  return <DirectionTasks key={p.id} node={node} mode="conversation" isHiddenFiledSession={isHiddenFiledSession} {...p} />;
 }
 
 export type SidebarDirectionsSectionProps = {
@@ -132,6 +144,8 @@ export type SidebarDirectionsSectionProps = {
   features?: readonly string[];
   /** Called with the new visible direction id order after a drag-and-drop reorder (#25389). */
   onReorder?: (order: string[]) => void;
+  /** Filters out filed sessions already displayed in the top-level Pinned section of this sidebar container. */
+  isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean;
 };
 
 /** Controlled pinned-directions section reusable across default sidebar and web_shells hosts. */
@@ -148,6 +162,7 @@ export function SidebarDirectionsSection({
   agentSessions,
   features,
   onReorder,
+  isHiddenFiledSession,
 }: SidebarDirectionsSectionProps) {
   const canReorder = Boolean(onReorder && directions.length > 1);
   const [drop, setDrop] = useState<DirectionDrop | null>(null);
@@ -194,6 +209,7 @@ export function SidebarDirectionsSection({
             directionTree,
             agentSessions,
             features,
+            isHiddenFiledSession,
           };
           if (!canReorder) return <SidebarDirectionRow key={d.id} {...rowProps} />;
           const dragging = activeDrop?.from === d.id;
@@ -287,7 +303,7 @@ function StoreDirectionTasks(p: DirectionTasksProps) {
   return <DirectionTasksView agentSessions={agentSessions} {...p} />;
 }
 
-const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, node, reg, hover, go, onNavigate, agentSessions, features, dragHeaderProps, mode = "pinned" }: DirectionTasksProps & { agentSessions: readonly Session[] }) {
+const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, node, reg, hover, go, onNavigate, agentSessions, features, dragHeaderProps, isHiddenFiledSession, mode = "pinned" }: DirectionTasksProps & { agentSessions: readonly Session[] }) {
   // only the saved fold (or folded): an open agent under it does not unfold it. Its rows are copies of the Agents list's,
   // which owns the open row (highlight, scroll to it): these register under their own keys and are never the open one
   const [folded, toggle] = useFolded(`direction:${id}`, true);
@@ -296,7 +312,16 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   const unified = mode !== "pinned";
   const sessionsEnabled = useDirectionSessionsOn(features);
   const showDetailLink = !unified && sessionsEnabled;
-  const hasDisclosure = convPlacement.showDirectionTodos && Boolean(node.tasks?.length || ((unified || showDetailLink) && node.sessions?.length));
+  const visibleSessionCount = useMemo(() => {
+    const list = node.sessions ?? [];
+    if (!list.length) return 0;
+    return isHiddenFiledSession ? list.filter((s) => !isHiddenFiledSession(s)).length : list.length;
+  }, [node.sessions, isHiddenFiledSession]);
+  const hasDisclosure = convPlacement.showDirectionTodos && Boolean(
+    node.tasks?.length
+    || (unified && visibleSessionCount > 0)
+    || (showDetailLink && (visibleSessionCount > 0 || (Boolean(node.sessions?.length) && convPlacement.showDirectionDetails))),
+  );
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
     e.preventDefault();
@@ -324,7 +349,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
         <Collapse open={!folded} sidebarFold>
           <div id={unified ? panelId : undefined} data-ui-placement={NAV_CONVERSATION_DIRECTION_TODOS} data-conversation-children={unified || undefined} className={cx("flex flex-col gap-px", unified ? "sidebar-conversation-children" : "sidebar-indent")} inert={folded || undefined}>
             <Suspense fallback={null}>
-              <SidebarDirectionContents node={node} mode={mode} agentSessions={agentSessions} showDetailLink={showDetailLink && !folded} showDirectionDetails={convPlacement.showDirectionDetails} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
+              <SidebarDirectionContents node={node} mode={mode} agentSessions={agentSessions} showDetailLink={showDetailLink && !folded} showDirectionDetails={convPlacement.showDirectionDetails} isHiddenFiledSession={isHiddenFiledSession} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
             </Suspense>
           </div>
         </Collapse>
