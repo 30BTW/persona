@@ -36,9 +36,9 @@ func (s *Service) rememberReplyInput(ctx context.Context, machine, sid, id strin
 }
 
 // recheckMissingReplies looks again at machine's conversations with a recent recorded input (fleet_sessions.go): one
-// recorded within relay_drain.go's ownerTurnMax, which a test may change, read here as the recheck always did.
-func (s *Service) recheckMissingReplies(ctx context.Context, machine string, list []proto.Session) {
-	s.missingReply().Recheck(ctx, machine, list, ownerTurnMax)
+// recorded within relay_drain.go's ownerTurnMax, read by the caller before the goroutine (a test's cleanup restores it).
+func (s *Service) recheckMissingReplies(ctx context.Context, machine string, list []proto.Session, within time.Duration) {
+	s.missingReply().Recheck(ctx, machine, list, within)
 }
 
 // missingReplyHost is the recovery's Host: the Service it forwards to, held in a field (platform_host.go says why).

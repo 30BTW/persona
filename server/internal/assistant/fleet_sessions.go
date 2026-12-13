@@ -167,7 +167,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		s.conversationAttention().Refresh(sess, mainSession, mainMachine)
 	}
 	if len(list) > 0 && (len(before) == 0 || reconnected) {
-		go s.recheckMissingReplies(context.Background(), machine, list)
+		go s.recheckMissingReplies(context.Background(), machine, list, ownerTurnMax)
 	}
 	for _, ref := range inlineUpdates {
 		s.inOrder(func() { go s.viewsComp().RegisterInlineTurn(context.Background(), ref) })
