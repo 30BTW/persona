@@ -79,8 +79,8 @@ func TestManifestAndHandshake(t *testing.T) {
 	if spec.ID != "personal-profile" || spec.Engines == nil || spec.Engines.ExtensionProtocol != 1 {
 		t.Fatal("expected personal-profile with extension protocol 1")
 	}
-	if spec.Version != "0.1.2" || spec.Engines.Persona != ">=202612071708" {
-		t.Fatalf("expected 0.1.2 to require Hub support for MCP tool sensitivity, got %s on %s", spec.Version, spec.Engines.Persona)
+	if spec.Version != "0.2.0" || spec.Engines.Persona != ">=202612071708" {
+		t.Fatalf("expected 0.2.0 to require Hub support for MCP tool sensitivity, got %s on %s", spec.Version, spec.Engines.Persona)
 	}
 	if spec.Runtime == nil || spec.Runtime.Mode != "process" || spec.Runtime.RPC != "stdio" || !slices.Equal(spec.ActivationEvents, []string{"on_call"}) {
 		t.Fatal("expected an on-demand local process speaking protocol 1 over stdio")
@@ -400,8 +400,8 @@ func TestPassphraseProbeUnlockManualAndIdleAutoLock(t *testing.T) {
 		t.Fatalf("unlock toast: got %q", unlockRes.Toast)
 	}
 	homeBody := assertValidView(t, unlockRes.View, passphrase, wrongPass)
-	if !strings.Contains(homeBody, "本人资料") || !strings.Contains(homeBody, "立即锁定") {
-		t.Fatalf("unlocked home missing record or lock button: %s", homeBody)
+	if !strings.Contains(homeBody, "小示") || !strings.Contains(homeBody, "立即锁定") {
+		t.Fatalf("unlocked home missing My Card or lock button: %s", homeBody)
 	}
 	var toolRes wire.MCPToolCallResult
 	if err := host.Call("mcp_tools.call", wire.MCPToolCallParams{
@@ -419,7 +419,7 @@ func TestPassphraseProbeUnlockManualAndIdleAutoLock(t *testing.T) {
 	if lockRes.Toast != "资料库已锁定" {
 		t.Fatalf("lock_now toast: got %q", lockRes.Toast)
 	}
-	assertValidView(t, lockRes.View, passphrase, "本人资料")
+	assertValidView(t, lockRes.View, passphrase, "本人资料", "小示")
 	if err := host.Call("mcp_tools.call", wire.MCPToolCallParams{
 		Contribution: "personalprofile_lookup",
 		Args:         wire.MCPToolArguments(`{"query":"小示"}`),
@@ -437,7 +437,7 @@ func TestPassphraseProbeUnlockManualAndIdleAutoLock(t *testing.T) {
 	if err := host.Call("ui.render", uiParams("", nil, ""), &midView); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(assertValidView(t, &midView, passphrase), "本人资料") {
+	if !strings.Contains(assertValidView(t, &midView, passphrase), "小示") {
 		t.Fatal("vault unexpectedly locked at 10m")
 	}
 	// +10m more (total 20m since unlock, only 10m since last activity): still unlocked!
@@ -445,7 +445,7 @@ func TestPassphraseProbeUnlockManualAndIdleAutoLock(t *testing.T) {
 	if err := host.Call("ui.render", uiParams("", nil, ""), &midView); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(assertValidView(t, &midView, passphrase), "本人资料") {
+	if !strings.Contains(assertValidView(t, &midView, passphrase), "小示") {
 		t.Fatal("vault unexpectedly locked at 10m after refresh")
 	}
 	// +15m idle: must auto-lock lazily on next snapshot (MCP tool or render)!
@@ -460,7 +460,7 @@ func TestPassphraseProbeUnlockManualAndIdleAutoLock(t *testing.T) {
 	if err := host.Call("ui.render", uiParams("", nil, ""), &autoLockedView); err != nil {
 		t.Fatal(err)
 	}
-	autoBody := assertValidView(t, &autoLockedView, passphrase, "本人资料")
+	autoBody := assertValidView(t, &autoLockedView, passphrase, "本人资料", "小示")
 	if !strings.Contains(autoBody, "超过 15 分钟无操作") || !strings.Contains(autoBody, "Argon2id 主密码保护") {
 		t.Fatalf("expected auto-lock notice on unlock screen, got: %s", autoBody)
 	}
