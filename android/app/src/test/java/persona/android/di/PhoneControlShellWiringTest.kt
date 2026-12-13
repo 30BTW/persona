@@ -59,5 +59,7 @@ class PhoneControlShellWiringTest {
         assertFalse("production binding must start dormant", first.isActive)
         assertFalse("production binding must not report ready while dormant", first.isReady)
         assertEquals(PrivilegedShellStatus.NotConfigured, first.state.value.status)
+        assertEquals(null, first.activeShell())
+        first.releaseAllDisplays()
     }
 }

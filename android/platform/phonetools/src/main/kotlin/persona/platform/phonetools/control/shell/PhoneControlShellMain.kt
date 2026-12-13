@@ -49,6 +49,7 @@ object PhoneControlShellMain {
         @Suppress("DEPRECATION")
         Looper.prepareMainLooper()
         val service = PhoneControlShellService(allowedUid = appUid)
+        Runtime.getRuntime().addShutdownHook(Thread { val _ = runCatching { service.releaseAll() } })
         val helper = Helper(service, packageName, appUid, certPin)
         helper.start(launchNonce)
         Looper.loop()

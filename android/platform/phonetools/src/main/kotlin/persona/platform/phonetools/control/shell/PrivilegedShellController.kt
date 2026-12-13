@@ -105,6 +105,8 @@ interface PrivilegedShellController {
     suspend fun probeIdentity(): PrivilegedShellIdentity?
     fun requestShizukuOrOpen(context: Context): Boolean
     fun openWirelessDebuggingSettings(context: Context): Boolean
+    fun activeShell(): IPhoneControlShell? = null
+    fun releaseAllDisplays() = Unit
 
     /** Dormant no-op implementation used when no privileged shell bridge is wired (e.g. unit tests). */
     object NoOp : PrivilegedShellController {
@@ -125,5 +127,7 @@ interface PrivilegedShellController {
         override suspend fun probeIdentity(): PrivilegedShellIdentity? = null
         override fun requestShizukuOrOpen(context: Context): Boolean = false
         override fun openWirelessDebuggingSettings(context: Context): Boolean = false
+        override fun activeShell(): IPhoneControlShell? = null
+        override fun releaseAllDisplays() = Unit
     }
 }

@@ -53,6 +53,8 @@ data class ScreenSnapshot(
     val screenshotRedacted: Boolean = false,
     /** Physical display coordinates, one [left, top, right, bottom) rectangle per visible IME window. */
     val imeBounds: List<List<Int>> = emptyList(),
+    /** True when this snapshot was captured from an isolated background virtual display. */
+    val usingVirtualDisplay: Boolean = false,
 ) {
     fun findRef(ref: String): UiElement? = elements.firstOrNull { it.ref == ref }
 
@@ -162,4 +164,10 @@ interface ScreenPort {
 
     /** Drops cached node references when a task ends. */
     fun clearCaches() = Unit
+
+    /** Releases any lazily created background virtual display when a task ends or aborts. */
+    fun releaseVirtualDisplay() = Unit
+
+    /** True while actions and observations are currently routed to a background virtual display. */
+    fun isUsingVirtualDisplay(): Boolean = false
 }

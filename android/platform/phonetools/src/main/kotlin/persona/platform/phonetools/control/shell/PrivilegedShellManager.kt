@@ -104,6 +104,12 @@ class PrivilegedShellManager internal constructor(context: Context) : Privileged
 
     internal fun currentShell(): IPhoneControlShell? = hub.active.value?.shell
 
+    override fun activeShell(): IPhoneControlShell? = if (isActive) hub.active.value?.shell else null
+
+    override fun releaseAllDisplays() {
+        val _ = runCatching { hub.active.value?.shell?.releaseAll() }
+    }
+
     internal fun currentBackend(): PrivilegedShellBackend =
         hub.active.value?.backend ?: PrivilegedShellBackend.None
 

@@ -204,7 +204,7 @@ class PhoneControlExecutor(
             put("width", snap.width)
             put("height", snap.height)
             snap.topPackage?.let { put("top_package", it) }
-            put("using_virtual_display", false)
+            put("using_virtual_display", snap.usingVirtualDisplay)
             put("has_password_field", snap.hasPasswordField)
             put("ime_visible", snap.imeVisible)
             if (snap.imeVisible) putJsonArray("ime_bounds") {
@@ -603,6 +603,7 @@ class PhoneControlExecutor(
         setAttention(null)
         publish(status = "cancelled", summary = copy.stopped, active = false)
         lastSnapshot = null
+        screenRef.get()?.releaseVirtualDisplay()
         screenRef.get()?.clearCaches()
         onSessionLifecycle(false, true)
         return true
@@ -629,6 +630,7 @@ class PhoneControlExecutor(
         lastKnownStep = 0
         lastSnapshot = null
         lastApp = null
+        screenRef.get()?.releaseVirtualDisplay()
         screenRef.get()?.clearCaches()
     }
 

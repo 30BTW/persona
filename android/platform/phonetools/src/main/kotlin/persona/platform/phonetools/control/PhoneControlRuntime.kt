@@ -96,6 +96,16 @@ class PhoneControlRuntime(
     /** Observable state of the optional privileged shell layer (dormant by default). */
     val privilegedShellState: StateFlow<PrivilegedShellUiState> = privilegedShell.state
 
+    /** Strictly lazy background virtual display holder; allocates zero resources while idle or gated off. */
+    internal val virtualDisplay: PhoneControlVirtualDisplay = PhoneControlVirtualDisplay(
+        context = appContext,
+        shellProvider = { privilegedShell.activeShell() },
+        masterEnabledProvider = ::isEffectiveEnabled,
+        privilegedShellActiveProvider = PhoneControlGateState::isPrivilegedShellActive,
+        safePausedProvider = { PrivacySafePauseStore.paused.value },
+        accessibilityReadyProvider = { PhoneControlAccessibilityService.instance.value != null },
+    )
+
     private val deviceStateProvider: DeviceControlStateProvider = deviceStateProviderOverride ?: DeviceControlStateProvider {
         val pm = appContext.getSystemService(PowerManager::class.java)
         val km = appContext.getSystemService(KeyguardManager::class.java)
@@ -117,7 +127,12 @@ class PhoneControlRuntime(
 
     val executor: PhoneControlExecutor = PhoneControlExecutor(
         screenFactory = screenFactoryOverride ?: {
-            AndroidScreenController(context = appContext, notifications = PhoneControlGateState.notificationBuffer)
+            AndroidScreenController(
+                context = appContext,
+                notifications = PhoneControlGateState.notificationBuffer,
+                virtualDisplay = virtualDisplay,
+                shellProvider = { privilegedShell.activeShell() },
+            )
         },
         masterEnabledProvider = ::isEffectiveEnabled,
         safetyPolicyProvider = ::currentSafetyConfig,
@@ -149,8 +164,24 @@ class PhoneControlRuntime(
             }.distinctUntilChanged().collect { (master, otp, privileged) ->
                 PhoneControlGateState.update(master, otp)
                 PhoneControlGateState.updatePrivilegedShell(privileged)
+                if (!master || !privileged) {
+                    virtualDisplay.release()
+                    privilegedShell.releaseAllDisplays()
+                }
                 privilegedShell.setActive(master && privileged)
                 if (!master) tearDown(sendUnregister = registered)
+            }
+        }
+        scope.launch {
+            combine(
+                privilegedShell.state,
+                PhoneControlAccessibilityService.instance,
+            ) { shellState, a11y ->
+                shellState.isReady && a11y != null
+            }.distinctUntilChanged().collect { ready ->
+                if (!ready && virtualDisplay.isActive) {
+                    virtualDisplay.release()
+                }
             }
         }
         if (transport != null && !automation) {
@@ -374,6 +405,8 @@ class PhoneControlRuntime(
         inFlightJobs.values.forEach { it.cancel(CancellationException("control_disabled")) }
         inFlightJobs.clear()
         executor.resetSession()
+        virtualDisplay.release()
+        privilegedShell.releaseAllDisplays()
         setKeepAlive(false)
         if (sendUnregister && transport != null) {
             val _ = transport.unregister(CHANNEL)
@@ -383,6 +416,8 @@ class PhoneControlRuntime(
 
     override fun close() {
         PhoneControlNotificationBridge.unregister(notificationHandler)
+        virtualDisplay.release()
+        privilegedShell.releaseAllDisplays()
         privilegedShell.setActive(false)
         tearDown(sendUnregister = registered)
         overlay?.close()
