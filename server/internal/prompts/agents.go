@@ -609,3 +609,8 @@ func RenderPlaceholderReplyResume(language string, attempt, most int) string {
 		Attempt, Most int
 	}{language, attempt, most})
 }
+
+// RenderResourceLaneNotice tells one Agent about its lease without assigning it a task.
+func RenderResourceLaneNotice(kind, lane, id, reason, until string) string {
+	return render("agents/resource_lane", struct{ Kind, Lane, ID, Reason, Until string }{kind, lane, id, reason, until})
+}

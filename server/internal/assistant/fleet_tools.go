@@ -275,6 +275,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			tools = append(tools, s.healthTools(ctx, machine, session)...)
 			tools = append(tools, s.externalSources().SourceTools(ctx, machine, session)...)
 			tools = append(tools, s.externalSources().WatchTools(ctx, machine, session)...)
+			if ctx.Value(asideCallerKey{}) == nil && s.isMainOn(ctx, machine, session) {
+				tools = append(tools, toolsNamed([]string{assistantwire.ResourceLaneControlTool})...)
+			}
 			tools = append(tools, s.homeTerminalTools(ctx, machine, session)...)
 			tools = append(tools, s.inboxReconcileTools(ctx, machine, session)...)
 			tools = exttools.FilterMainSpace(s.guardTools(ctx, machine, session, tools), s.ext, s.agentCallerSpace(ctx, machine, session))
@@ -301,6 +304,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if hasA2A == nil && (session == "" && s.a2aMachineAllowed(ctx, cfg, s.canonical(machine)) ||
 			s.a2aToolAllowed(ctx, cfg, a2aRef{s.canonical(machine), session})) {
 			tools = append(tools, toolsNamed(assistantwire.A2AToolNames)...)
+			if !assistant && s.laneAgent(ctx, machine, session) {
+				tools = append(tools, toolsNamed([]string{assistantwire.ResourceLaneTool})...)
+			}
 		}
 		if assistant && toolSetOf(ctx) == toolSetSupervise {
 			tools = roundTools(tools)
@@ -395,6 +401,12 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 			return proto.TextResult("unknown tool "+name, true)
 		}
 		return s.Tool(ctx, ToolCall{Name: name, Arguments: args, MachineID: machine, SessionID: session})
+	}
+	if assistantwire.IsResourceLaneTool(name) {
+		if ctx.Value(verifiedLaneCallerKey{}) != session || ctx.Value(asideCallerKey{}) != nil {
+			return proto.TextResult("lane tool requires a verified conversation", true)
+		}
+		return s.resourceTool(ctx, machine, session, name, args)
 	}
 	if slices.Contains(resourceToolNames, name) {
 		return s.resourceTool(ctx, machine, session, name, args)

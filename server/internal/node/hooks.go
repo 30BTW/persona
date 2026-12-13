@@ -446,7 +446,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 					}
 				}
 			}
-			verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == assistantwire.WaitUntilTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
+			verifiedScope := assistantwire.IsResourceLaneTool(req.Name) || assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == assistantwire.WaitUntilTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
 			// A runtime's assistant conversation names its own session: a process of another conversation's worker does
 			// not get to act as this one (todo_create filed under the wrong chat). Check req.SessionID as well because
 			// mcpAssistantOf locks known runtime workers to their own attested session_id.
@@ -521,6 +521,9 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			mcpSID = n.guestMCPSessionID(sid)
 		}
 		params := req.MCPCallParams(mcpSID, assistant, guest, mcpOpID(req.OpID))
+		if !desktopAuth.isDesktop && assistantwire.IsResourceLaneTool(req.Name) {
+			params["verified_lane_caller"] = true
+		}
 		if req.Name == assistantwire.ExpandEventTool {
 			params["verified_event_caller"] = true
 		}
@@ -1578,7 +1581,7 @@ func isOnePasswordReadTool(name string) bool {
 }
 
 var callerTools = slices.Concat(assistantwire.AgentToolNames, assistantwire.A2AToolNames, onePasswordReadTools, []string{
-	"resource_status", "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel",
+	"resource_status", "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", assistantwire.ResourceLaneTool, assistantwire.ResourceLaneControlTool,
 	"dispatch_start", "dispatch_read", "task_plan", "task_review", "task_spawn", "secret_store", "file_transfer",
 	assistantwire.KBAgentSearch, assistantwire.KBAgentRead, assistantwire.ExpandEventTool, assistantwire.AgentCommunicationTool, assistantwire.ArtifactToolName,
 })

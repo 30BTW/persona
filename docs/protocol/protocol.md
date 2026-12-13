@@ -9536,7 +9536,62 @@ If the manager cannot be reached before admission, the explicit
 `PERSONA_GATE_SSH_TARGET`, `PERSONA_GATE_SSH_PORT` and
 `PERSONA_GATE_SSH_IDENTITY` fallback settings allow the original SSH queue with a
 `DEGRADED` notice. Once admitted, uncertainty never triggers a second submission.
-Deployment, browser and rate leases are not implemented by this interface.
+Deployment and full-test lanes have a separate tool contract.
+
+### Shared lanes for coding Agents (#30065)
+
+The owner uses the main conversation to register a named lane and set its capacity
+(1–64). There are no lanes by default. For example, the main conversation can call
+`resource_lane_control` with `{"action":"set","lane":"staging:example","capacity":1}`.
+Set capacity again to resize. Occupied slots include reservations, so shrinking below
+occupancy fails. Use `remove` on an empty lane to undo registration. Removing it keeps
+its history.
+
+From a coding Agent's terminal, run
+`personad tool resource_lane '{"action":"take","lane":"staging:example","task":"deploy"}'`.
+The node attests the caller to the manager with `verified_lane_caller` on `mcp.call`.
+Older nodes cannot use the new tools. The machine and session come from the connection
+and process identity. Tool arguments cannot supply a holder or priority. Agent calls
+require an allowed A2A endpoint. Guests and side chats cannot manage lanes.
+
+- One active request per lane, machine and session. A repeated take finds that request.
+  A grant returns a `lease_id`, fencing `token` and UTC `expires_at`. Use `renew` or
+  `release` with the lane, lease id and token. A lease lasts 15 minutes, renewable up
+  to an hour from grant. After that, take again. A stale change returns `fenced`.
+- A queued reply gives the lease id, one-based position and `estimated_wait_seconds`.
+  The estimate uses the earliest occupied deadline, assumes full use of reservations
+  and 15-minute grants ahead, and excludes renewals, returns and later reordering.
+  Wait for Persona without renewing or polling. The maximum queue wait is 90 minutes.
+  Use `cancel` to withdraw or `get` to recover a lost reply, with lane and lease id.
+- A free slot goes to the first waiter for 90 seconds. Persona sends an idle-only
+  system notice through A2A without opening a reply task. Use `claim` with the lane
+  and lease id. Only a granted response authorizes work. A missed reservation times
+  out and the next waiter gets a turn even if no Agent is making requests.
+- To bind a child process, pass its `pid` on take or claim. Repeat a bound PID at
+  claim. The node verifies session ancestry and records the process start mark.
+  A confirmed session end, process exit or reused PID releases the slot. A computer
+  becoming unreachable leaves the lease in force until its deadline.
+- The main conversation's `board` shows all lanes or a single lane, including holders,
+  reservations, waiters, elapsed milliseconds and up to 50 overdue events from the last
+  hour. Order is FIFO unless the owner moves a waiting lease to the front with `front`.
+  To preempt, use the exact lane, lease id and token from the board. Persona revokes
+  the grant and notifies its former holder. This cannot stop an external command.
+  Check ownership before irreversible work and keep the deployment target's own
+  lock or fencing checks where overlapping operations would be unsafe.
+- `events` takes a lane and returns its 50 newest events. Pass the oldest returned
+  `seq` as `before` for the next page. Each event records the time, lease, machine,
+  session, task and wait in milliseconds. A queue event's `behind` identifies
+  occupying leases and the preceding waiter at admission.
+
+Lanes share the runner's `resource_leases` storage, advisory lock and fencing sequence
+under a disjoint `lane:` namespace. The transaction also records the events that need
+notifications. A separate sweep runs every five seconds. It rotates through slow
+computers and contacts nodes outside the lock. When a send result is uncertain,
+it checks for a matching echo and only retries a confirmed miss. A late wake cannot grant a slot and a replayed tool call
+checks the original lease before returning a grant. Delivery is best effort until
+the reservation expires or, for a loss notice, for 15 minutes. Before rolling back
+the manager, drain active lanes. An older manager cannot send notices or reclaim
+lane leases, and the next upgraded manager checks deadlines on startup.
 
 ### Shared runner rollout checks
 

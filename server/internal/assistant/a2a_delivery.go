@@ -11,15 +11,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 const a2aConfirmFor = 10 * time.Minute
@@ -524,10 +523,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 			}
 			return deferOrExpire()
 		}
-		params := map[string]any{
-			"session_id": to.Session, "text": text, "client_msg_id": id, "message_source": a2aMessageSource(from),
-			"a2a_wake_on_send": true,
-		}
+		_, params := relaypriority.A2AParams(to.Session, text, id, a2aMessageSource(from), true, true)
 		s.putConversationCategories(ctx, to.Machine, to.Session, params)
 		if err := s.a2aAssistantWakeModel(ctx, to.Machine, to.Session, params); err != nil {
 			s.a2aWakes.finish(to, senderKey, now, true, a2aWakeModelWaitingReason)
@@ -570,9 +566,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 	if err := s.a2aSave(ctx, st, t); err != nil {
 		return false, err
 	}
-	params := map[string]any{
-		"session_id": to.Session, "text": text, "client_msg_id": id, "message_source": a2aMessageSource(from),
-	}
+	method, params := relaypriority.A2AParams(to.Session, text, id, a2aMessageSource(from), resume, sess.Capabilities != nil && sess.Capabilities.A2AWakeOnSend)
 	if e.Kind == "message" && urgent && (cfg.PriorityQueueEnabled() || cfg.UrgentInterruptEnabled()) {
 		params["a2a_priority"] = cmp.Or(t.Priority, relaypriority.Urgent)
 	}
@@ -580,23 +574,19 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 		params["a2a_interrupt"] = true
 		params["interject_background"] = true
 	}
-	if resume {
-		if sess.Capabilities.A2AWakeOnSend {
-			params["a2a_wake_on_send"] = true
-			return true, s.a2aSendNode(ctx, st, t.ID, e.Seq, to, "session.a2a.send", params)
-		}
+	if method == "session.a2a.wake" {
 		taskID, seq := t.ID, e.Seq
 		go func() {
 			ctx, cancel := context.WithTimeout(s.runCtx(), agentStartTimeout)
 			defer cancel()
-			if err := s.a2aSendNode(ctx, st, taskID, seq, to, "session.a2a.wake", params); err != nil {
+			if err := s.a2aSendNode(ctx, st, taskID, seq, to, method, params); err != nil {
 				s.logf("A2A wake %s: %v", taskID, err)
 			}
 			s.a2aSignal()
 		}()
 		return true, nil
 	}
-	return true, s.a2aSendNode(ctx, st, t.ID, e.Seq, to, "session.a2a.send", params)
+	return true, s.a2aSendNode(ctx, st, t.ID, e.Seq, to, method, params)
 }
 
 func a2aResumeAllowed(sess proto.Session, allowSubagent bool) bool {
@@ -609,41 +599,15 @@ func (s *Service) a2aSendNode(ctx context.Context, st a2aStore, taskID string, s
 }
 
 func (s *Service) a2aSendNodeWithOutcome(ctx context.Context, st a2aStore, taskID string, seq int, to a2aRef, method string, params map[string]any, assistantWake bool) (receipt, reason string, noDelivery bool, err error) {
-	var out struct {
-		Queued  bool
-		Session proto.Session
-	}
+	var out relaypriority.A2AReply
 	callErr := s.call(ctx, to.Machine, method, params, &out)
-	receipt, reason = a2aDelivered, ""
-	switch {
-	case callErr != nil && a2aNoDelivery(callErr):
-		noDelivery = true
-		receipt = a2aQueued
-		reason = "The node could not accept the request; waiting for a live, idle session."
-		var re *rpc.Error
-		switch {
-		case errors.As(callErr, &re) && re.Code == "a2a_turn_interrupted":
-			reason = a2aTurnInterruptedWaitingReason
-		case errors.As(callErr, &re) && re.Code == proto.CodeAgentStopped:
-			reason = a2aSessionStoppedWaitingReason
-			if assistantWake {
-				reason = a2aAssistantStoppedWaitingReason
-			}
-		case errors.Is(callErr, apierr.ErrOffline) || (errors.As(callErr, &re) && re.Code == devicewire.CodeMachineOffline):
-			reason = a2aComputerOfflineWaitingReason
-		case assistantWake && s.a2aOwnerTurnActive(to.Session, s.a2aWakes.clock()):
-			reason = a2aOwnerTurnWaitingReason
-		}
-	case callErr != nil:
-		receipt = a2aUncertain
-	case out.Queued:
-		receipt = a2aSending
-	case method == "session.a2a.wake" && (out.Session.SessionID != to.Session || out.Session.StartError != ""):
-		receipt = a2aUncertain
+	receipt, reason = out.Receipt(method, to.Session, callErr, assistantWake)
+	if assistantWake && reason == relaypriority.NodeBusyWaitingReason && s.a2aOwnerTurnActive(to.Session, s.a2aWakes.clock()) {
+		reason = a2aOwnerTurnWaitingReason
 	}
 	keep, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	return receipt, reason, noDelivery, s.a2aReceipt(keep, st, taskID, seq, receipt, reason)
+	return receipt, reason, receipt == a2aQueued, s.a2aReceipt(keep, st, taskID, seq, receipt, reason)
 }
 
 func a2aMessageSource(from a2aRef) *proto.MessageSource {
@@ -894,17 +858,7 @@ func (s *Service) a2aLaunched(ctx context.Context, st a2aStore, t *a2aTask, sess
 	return nil
 }
 
-func a2aNoDelivery(err error) bool {
-	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, ErrNoDevice) || errors.Is(err, rpc.ErrNotSent) {
-		return true
-	}
-	var re *rpc.Error
-	if !errors.As(err, &re) {
-		return false
-	}
-	return nodeDelivered(re) == "none" || re.Code == devicewire.CodeMachineOffline || re.Code == devicewire.CodeNoDevice ||
-		re.Code == "a2a_session_busy" || re.Code == "a2a_turn_interrupted" || re.Code == proto.CodeAgentStopped
-}
+func a2aNoDelivery(err error) bool { return callerror.A2ANoDelivery(err) }
 
 func a2aIdle(sess proto.Session) bool { return relaypriority.A2AIdle(sess) }
 

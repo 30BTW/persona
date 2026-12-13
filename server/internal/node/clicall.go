@@ -701,6 +701,9 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 			}
 			params := map[string]any{"name": req.Name, "args": req.Args, "session_id": mcpSID,
 				"assistant": assistant, "guest": isGuest}
+			if assistantwire.IsResourceLaneTool(req.Name) {
+				params["verified_lane_caller"] = true
+			}
 			if req.Name == assistantwire.ExpandEventTool {
 				params["verified_event_caller"] = true
 			}

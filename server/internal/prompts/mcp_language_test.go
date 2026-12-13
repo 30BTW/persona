@@ -33,6 +33,7 @@ func TestMCPLegacyBytes(t *testing.T) {
 	newTools = append(newTools, workspaceOrchestrationTools...)
 	newTools = append(newTools, workspaceGovernanceTools...)
 	newTools = append(newTools, workspaceProgressTools...)
+	newTools = append(newTools, "resource_lane", "resource_lane_control")
 	newTools = append(newTools, "expand_event", "agent_communication", "inbox_reconcile", "wait_until")
 	// MCP protocol folding meta-tools (#23568): synthesized by personad mcp, their definitions live under
 	// mcp/fold/ and are loaded like every other MCP prompt.
@@ -79,6 +80,10 @@ func TestMCPMeetingArtifactsAndReadDocGoldens(t *testing.T) {
 
 func TestMCPChannelReplyGoldens(t *testing.T) {
 	checkMCPLanguageGolden(t, "testdata/mcp_channel_reply.json", "channel_reply")
+}
+
+func TestMCPResourceLaneGoldens(t *testing.T) {
+	checkMCPLanguageGolden(t, "testdata/mcp_resource_lane.json", "resource_lane", "resource_lane_control")
 }
 
 func TestMCPExpandEventGoldens(t *testing.T) {

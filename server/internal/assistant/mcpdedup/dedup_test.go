@@ -799,3 +799,46 @@ func TestFlightStaleDetachTimerDoesNotCancelNewGraceWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestLaneCallerAttestationBindsReceipt(t *testing.T) {
+	verified, err := DecodeRequest(json.RawMessage(`{"name":"resource_lane","session_id":"a","verified_lane_caller":true}`))
+	if err != nil || !verified.VerifiedLaneCaller(false) {
+		t.Fatalf("verified: %v %v", verified, err)
+	}
+	unknown, err := DecodeRequest(json.RawMessage(`{"name":"resource_lane","session_id":"a"}`))
+	if err != nil || unknown.VerifiedLaneCaller(false) || Digest("computer", verified) == Digest("computer", unknown) {
+		t.Fatalf("unverified caller could use a verified receipt: %v %v", unknown, err)
+	}
+}
+
+func TestLaneRolesCannotCross(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		assistant, main, allowed bool
+	}{
+		{"resource_lane", false, false, true},
+		{"resource_lane", false, true, false},
+		{"resource_lane", true, false, false},
+		{"resource_lane_control", false, true, false},
+		{"resource_lane_control", true, false, false},
+		{"resource_lane_control", true, true, true},
+		{"unknown", false, false, false},
+	} {
+		r := Request{name: tc.name, sessionID: "session", assistant: tc.assistant, verifiedLaneCaller: true}
+		if r.VerifiedLaneCaller(tc.main) != tc.allowed {
+			t.Fatal(tc)
+		}
+		for _, invalidate := range []func(*Request){
+			func(p *Request) { p.verifiedLaneCaller = false },
+			func(p *Request) { p.visibilityUnattributed = true },
+			func(p *Request) { p.sessionID = "" },
+			func(p *Request) { p.guest = true },
+		} {
+			denied := r
+			invalidate(&denied)
+			if denied.VerifiedLaneCaller(tc.main) {
+				t.Fatalf("accepted unverified call: %v", tc)
+			}
+		}
+	}
+}

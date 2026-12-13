@@ -501,7 +501,7 @@ func TestCLICallAgentToolsRefuseUnknownCallers(t *testing.T) {
 		refused(name+" naming a known Codex thread", sockRequest{Name: name, CodexThreadID: thread}, "A2A requires a verified local session")
 	}
 	// expand_event reads a payload kept for the calling conversation (#21933), bound to the calling process the same way.
-	for _, name := range []string{assistantwire.ExpandEventTool, assistantwire.AgentCommunicationTool, "secret_store", "resource_status", "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", "onepassword_vaults", "onepassword_search", "onepassword_item"} {
+	for _, name := range []string{assistantwire.ExpandEventTool, assistantwire.AgentCommunicationTool, "secret_store", "resource_status", "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", assistantwire.ResourceLaneTool, assistantwire.ResourceLaneControlTool, "onepassword_vaults", "onepassword_search", "onepassword_item"} {
 		want := name + " requires a verified local Persona session"
 		refused(name+" naming an Agent's pane", sockRequest{Name: name, Pane: "w1:p1"}, want)
 		refused(name+" naming an Agent's session", sockRequest{Name: name, Pane: "w1:p1", SessionID: "sess-live"}, want)

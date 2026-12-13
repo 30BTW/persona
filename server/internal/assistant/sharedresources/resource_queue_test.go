@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/proto"
 	rq "github.com/nwverse/persona/server/internal/resourcequeue"
 )
 
@@ -80,8 +81,11 @@ type testHost struct {
 	nodes Nodes
 }
 
-func (h *testHost) Canonical(machine string) string { return machine }
-func (h *testHost) Nodes() Nodes                    { return h.nodes }
+func (h *testHost) LaneSession(ctx context.Context, machine, session string) (proto.Session, bool) {
+	row, _ := h.Session(ctx, machine, session)
+	return row, false
+}
+func (h *testHost) Nodes() Nodes { return h.nodes }
 
 func newTestHost(t *testing.T, st platform.Store) *testHost {
 	h := &testHost{FakeBase: platformtest.NewBase(t)}

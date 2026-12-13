@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	rq "github.com/nwverse/persona/server/internal/resourcequeue"
 )
@@ -71,43 +72,13 @@ func (c *Component) resourceRows(ctx context.Context, d rq.Definition, fn func(*
 	}
 	var reply rq.Reply
 	var leases []rq.Lease
-	originalBodies := map[string]string{}
 	snap := c.Mirror(ctx, d.ID)
 	err := st.Transaction(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "resource:"+d.ID); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `SELECT body FROM resource_leases WHERE resource=$1 AND (state IN ('queued','granted') OR updated_at > now()-interval '12 hours') ORDER BY seq`, d.ID)
+		book, err := lockLeases(ctx, tx, d.ID, true, "")
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var raw []byte
-			if err := rows.Scan(&raw); err != nil {
-				rows.Close()
-				return err
-			}
-			var l rq.Lease
-			if err := json.Unmarshal(raw, &l); err != nil {
-				rows.Close()
-				return err
-			}
-			leases = append(leases, l)
-			canonical, e := json.Marshal(l)
-			if e != nil {
-				rows.Close()
-				return e
-			}
-			originalBodies[l.ID] = string(canonical)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		heldBefore := map[string]bool{}
-		for _, l := range leases {
-			heldBefore[l.ID] = l.State == "granted"
-		}
+		leases = book.rows
 		var seq int64
 		if err := tx.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('resource_leases','seq'))`).Scan(&seq); err != nil {
 			return err
@@ -200,47 +171,8 @@ func (c *Component) resourceRows(ctx context.Context, d rq.Definition, fn func(*
 				}
 			}
 		}
-		// Request order and grant order differ under priority. A durable sequence fences grants in grant order,
-		// including after the recent-result window was pruned from this transaction's read.
-		for i := range leases {
-			l := &leases[i]
-			if l.State == "granted" && !heldBefore[l.ID] {
-				if err := tx.QueryRow(ctx, `SELECT nextval('resource_fence_tokens')`).Scan(&l.Token); err != nil {
-					return err
-				}
-			}
-		}
-		// Status polling does not rewrite unchanged leases or their retained result logs.
-		updates := map[string][]byte{}
-		for _, l := range leases {
-			body, e := json.Marshal(l)
-			if e != nil {
-				return e
-			}
-			if originalBodies[l.ID] != string(body) {
-				updates[l.ID] = body
-			}
-		}
-		// Expire old active rows before inserting replacements, preserving the partial unique index.
-		for _, l := range leases {
-			if updates[l.ID] != nil && originalBodies[l.ID] != "" && l.State != "queued" && l.State != "granted" {
-				if _, err := tx.Exec(ctx, `UPDATE resource_leases SET state=$2 WHERE id=$1`, l.ID, l.State); err != nil {
-					return err
-				}
-			}
-		}
-		for _, l := range leases {
-			body, changed := updates[l.ID]
-			if !changed {
-				continue
-			}
-			if tag, e := tx.Exec(ctx, `INSERT INTO resource_leases(id,resource,seq,state,dedupe_key,body) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET state=EXCLUDED.state,body=EXCLUDED.body,updated_at=CASE WHEN resource_leases.body IS DISTINCT FROM EXCLUDED.body THEN now() ELSE resource_leases.updated_at END WHERE resource_leases.resource=EXCLUDED.resource AND resource_leases.dedupe_key=EXCLUDED.dedupe_key`, l.ID, d.ID, l.Seq, l.State, l.Key, body); e != nil {
-				return e
-			} else if tag.RowsAffected() != 1 {
-				return errors.New("request ID already belongs to another key")
-			}
-		}
-		return nil
+		book.rows = leases
+		return book.save(ctx, tx)
 	})
 	if leases == nil {
 		leases = []rq.Lease{}
@@ -381,19 +313,20 @@ func (c *Component) Routes() {
 // Tool runs one of the ToolNames for session on machine.
 func (c *Component) Tool(ctx context.Context, machine, session, name string, args json.RawMessage) proto.ToolResult {
 	var in rq.Request
-	if err := json.Unmarshal(args, &in); err != nil {
-		return proto.TextResult(err.Error(), true)
-	}
 	var out any
 	var err error
-	if name == "resource_status" {
+	if assistantwire.IsResourceLaneTool(name) {
+		out, err = c.laneTool(ctx, machine, session, name == assistantwire.ResourceLaneControlTool, args)
+	} else if err = json.Unmarshal(args, &in); err != nil {
+		return proto.TextResult(err.Error(), true)
+	} else if name == "resource_status" {
 		var list []rq.Status
 		list, err = c.resourceStatus(ctx, in.Resource)
 		out = map[string]any{"resources": list}
 	} else {
 		in.Action = strings.TrimPrefix(name, "resource_")
 		in.Priority = 0
-		in.Holder.Machine = c.host.Canonical(machine)
+		in.Holder.Machine = machine
 		in.Holder.Session = session
 		out, err = c.resourceRequest(ctx, in)
 	}
@@ -407,6 +340,7 @@ func (c *Component) Tool(ctx context.Context, machine, session, name string, arg
 // Loop refreshes the mirrors, settles the external leases and tells the apps, at once and then every 15 seconds,
 // until ctx ends.
 func (c *Component) Loop(ctx context.Context) {
+	go c.laneLoop(ctx)
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for {

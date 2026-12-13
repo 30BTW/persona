@@ -380,6 +380,7 @@ func Digest(machine string, req Request) string {
 		VisibilitySessionID    string `json:"visibility_session_id"`
 		VisibilityUnattributed bool   `json:"visibility_unattributed"`
 		VerifiedEventCaller    bool   `json:"verified_event_caller"`
+		VerifiedLaneCaller     bool   `json:"verified_lane_caller,omitempty"`
 		CompactScheduleOnce    bool   `json:"compact_schedule_once,omitempty"`
 	}{
 		Machine:                machine,
@@ -391,6 +392,7 @@ func Digest(machine string, req Request) string {
 		VisibilitySessionID:    req.visibilitySessionID.String(),
 		VisibilityUnattributed: req.visibilityUnattributed,
 		VerifiedEventCaller:    req.verifiedEventCaller,
+		VerifiedLaneCaller:     req.verifiedLaneCaller,
 		CompactScheduleOnce:    req.compactScheduleOnce,
 	}
 	raw, _ := json.Marshal(payload)

@@ -29,10 +29,10 @@ const (
 	a2aComplete  = "completed"
 	a2aFailed    = "failed"
 	a2aCanceled  = "canceled"
-	a2aQueued    = "queued"
-	a2aSending   = "sending"
-	a2aDelivered = "delivered"
-	a2aUncertain = "uncertain"
+	a2aQueued    = relaypriority.A2AQueued
+	a2aSending   = relaypriority.A2ASending
+	a2aDelivered = relaypriority.A2ADelivered
+	a2aUncertain = relaypriority.A2AUncertain
 	a2aExpired   = "unconfirmed"
 	a2aDiscarded = "discarded"
 	a2aMaxText   = 12000

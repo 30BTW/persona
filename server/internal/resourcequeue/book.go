@@ -7,25 +7,22 @@ import (
 	"time"
 )
 
-// Advance preserves the external runner's hard locks: expired clients never imply a remote job was killed.
-func Advance(rows []Lease, capacity, external int, now time.Time) {
-	held := external
-	var token int64
-	for _, l := range rows {
-		if l.Token > token {
-			token = l.Token
-		}
-	}
-	Expire(rows, now)
+// Reserved reports a waiting session's exclusive, unclaimed slot. Only lanes reserve.
+func (l Lease) Reserved() bool { return l.State == "queued" && !l.ReservedAt.IsZero() }
+
+// Order counts occupied slots and orders the remaining local waiters for both
+// lane reservations and runner grants. Callers expire rows before admission.
+func Order(rows []Lease) (int, []int) {
+	held := 0
 	for i := range rows {
 		l := &rows[i]
-		if l.State == "granted" {
+		if l.State == "granted" || l.Reserved() {
 			held++
 		}
 	}
 	order := make([]int, 0)
 	for i := range rows {
-		if rows[i].State == "queued" && !rows[i].External {
+		if rows[i].State == "queued" && !rows[i].External && !rows[i].Reserved() {
 			order = append(order, i)
 		}
 	}
@@ -36,6 +33,21 @@ func Advance(rows []Lease, capacity, external int, now time.Time) {
 		}
 		return a.Seq < b.Seq
 	})
+
+	return held, order
+}
+
+// Advance preserves the external runner's hard locks: expired clients never imply a remote job was killed.
+func Advance(rows []Lease, capacity, external int, now time.Time) {
+	var token int64
+	for _, l := range rows {
+		if l.Token > token {
+			token = l.Token
+		}
+	}
+	Expire(rows, now)
+	held, order := Order(rows)
+	held += external
 	for _, i := range order {
 		if held >= capacity {
 			break

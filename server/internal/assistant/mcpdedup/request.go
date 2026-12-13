@@ -30,6 +30,7 @@ type Request struct {
 	visibilitySessionID    wireids.SessionID
 	visibilityUnattributed bool
 	verifiedEventCaller    bool
+	verifiedLaneCaller     bool
 	clientSchemaHash       string
 	clientSchemaSOTA       bool
 	clientSchemaCompact    bool
@@ -54,6 +55,7 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		VisibilitySessionID    wireids.SessionID        `json:"visibility_session_id"`
 		VisibilityUnattributed bool                     `json:"visibility_unattributed"`
 		VerifiedEventCaller    bool                     `json:"verified_event_caller"`
+		VerifiedLaneCaller     bool                     `json:"verified_lane_caller"`
 		ClientSchemaHash       string                   `json:"client_schema_hash"`
 		ClientSchemaSOTA       bool                     `json:"client_schema_sota"`
 		ClientSchemaCompact    bool                     `json:"client_schema_compact"`
@@ -78,6 +80,7 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		visibilitySessionID:    wire.VisibilitySessionID,
 		visibilityUnattributed: wire.VisibilityUnattributed,
 		verifiedEventCaller:    wire.VerifiedEventCaller,
+		verifiedLaneCaller:     wire.VerifiedLaneCaller,
 		clientSchemaHash:       wire.ClientSchemaHash,
 		clientSchemaSOTA:       wire.ClientSchemaSOTA,
 		clientSchemaCompact:    wire.ClientSchemaCompact,
@@ -110,6 +113,21 @@ func (r Request) VisibilitySessionID() wireids.SessionID   { return r.visibility
 func (r Request) VisibilityUnattributed() bool             { return r.visibilityUnattributed }
 func (r Request) VerifiedEventCaller() bool                { return r.verifiedEventCaller }
 func (r Request) CompactScheduleOnce() bool                { return r.compactScheduleOnce }
+
+// VerifiedLaneCaller binds the node attestation to one role before a receipt
+// can be read. The manager supplies the current main-conversation decision.
+func (r Request) VerifiedLaneCaller(main bool) bool {
+	if !r.verifiedLaneCaller || r.visibilityUnattributed || r.sessionID == "" || r.guest {
+		return false
+	}
+	switch r.name {
+	case assistantwire.ResourceLaneTool:
+		return !main && !r.assistant
+	case assistantwire.ResourceLaneControlTool:
+		return main && r.assistant
+	}
+	return false
+}
 
 // CallIDString returns the decoded string call_id, or "" if absent or non-string.
 func (r Request) CallIDString() string {

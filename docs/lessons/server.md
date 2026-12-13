@@ -3682,6 +3682,8 @@ is not evidence of isolation.
 
 - Register non-session runner RPCs through `nodeRPC` in the resource domain file. Adding a case to `Node.handleMethod` bypasses the domain registration rule and fails the central-list freeze even when the node package tests pass. Include the architecture-guard shard when adding a node RPC.
 
+- A lane wake is an invitation. Keep the reservation under the same resource lock as admission, and mint the fencing token only on claim. An MCP retry can replay an old successful receipt after expiry or preemption. Read the original lease again before returning a cached grant. A delayed process probe must still match the token, renewal deadline and process start mark it observed (#30065).
+
 ## A switch outcome does not mean its sweep released every row lock (#15138)
 
 `logicalSweep` starts background reconciliation; a batch reaching `switched` does not join that goroutine.
