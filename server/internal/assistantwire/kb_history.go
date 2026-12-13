@@ -18,6 +18,50 @@ type KBHistory struct {
 	Sources []KBHistorySource `json:"-"`
 }
 
+// KBHistoryMedia says whether a source's history pages may download and store their attachments. The zero value is
+// unset, which keeps the connector's capability, as before the setting existed; "on" is the same. Only "off" skips
+// every history image and attachment fetch for the source. In manager.json it stays the boolean #30028 shipped
+// (true is "on", false is "off"), so a build from before this type still reads what a newer manager writes.
+type KBHistoryMedia string
+
+const (
+	KBHistoryMediaUnset KBHistoryMedia = ""
+	KBHistoryMediaOn    KBHistoryMedia = "on"
+	KBHistoryMediaOff   KBHistoryMedia = "off"
+)
+
+// Allows reports whether the setting lets the source fetch history attachments: every value but "off" does.
+func (m KBHistoryMedia) Allows() bool { return m != KBHistoryMediaOff }
+
+// MarshalJSON writes the boolean older builds read (null when unset; a struct field omits it then).
+func (m KBHistoryMedia) MarshalJSON() ([]byte, error) {
+	switch m {
+	case KBHistoryMediaOn:
+		return []byte("true"), nil
+	case KBHistoryMediaOff:
+		return []byte("false"), nil
+	case KBHistoryMediaUnset:
+		return []byte("null"), nil
+	}
+	return nil, fmt.Errorf("kb.history media %q", string(m))
+}
+
+// UnmarshalJSON reads the boolean, "on" or "off" as well, or null for unset; anything else is refused, as the boolean
+// field refused it.
+func (m *KBHistoryMedia) UnmarshalJSON(b []byte) error {
+	switch string(bytes.TrimSpace(b)) {
+	case "true", `"on"`:
+		*m = KBHistoryMediaOn
+	case "false", `"off"`:
+		*m = KBHistoryMediaOff
+	case "null":
+		*m = KBHistoryMediaUnset
+	default:
+		return fmt.Errorf("media: want true or false, got %s", b)
+	}
+	return nil
+}
+
 // KBHistorySource is one connector's entry in kb.history.sources: its pacing profile and overrides. Every range is
 // [least, most], drawn afresh each time; a field left out keeps the profile's.
 type KBHistorySource struct {
@@ -27,9 +71,8 @@ type KBHistorySource struct {
 	// NeedsSearchIndex (default true): the source waits for the knowledge base's persistent search index, since its
 	// history is large enough to make search too slow without one. false runs it before the index exists.
 	NeedsSearchIndex *bool `json:"needs_search_index,omitempty"`
-	// Media: whether history pages' attachments may be downloaded and stored. Nil keeps the connector's capability
-	// and the existing behavior; false skips every history image/attachment fetch for this source.
-	Media *bool `json:"media,omitempty"`
+	// Media: whether history pages' attachments may be downloaded and stored (KBHistoryMedia).
+	Media KBHistoryMedia `json:"media,omitempty"`
 	// PageLimit is the page size asked for (a hint: a source may return more or fewer).
 	PageLimit int `json:"page_limit,omitempty"`
 	// VerySlowMS overrides the profile threshold in milliseconds. Zero keeps the profile default.

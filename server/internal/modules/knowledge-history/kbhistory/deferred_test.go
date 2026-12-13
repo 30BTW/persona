@@ -147,8 +147,7 @@ func TestHistoryMediaDisabledPerSource(t *testing.T) {
 	src := &fakeHistory{info: assistantwire.ArchiveSource{ID: testSource, History: true, Media: true},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs}}
 	ht := newHistoryTest(t, src)
-	off := false
-	ht.cfg.Sources[0].Media = &off
+	ht.cfg.Sources[0].Media = assistantwire.KBHistoryMediaOff
 	ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
 	ht.plan(true, nil)
 	ht.run()

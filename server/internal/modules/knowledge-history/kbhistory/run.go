@@ -422,7 +422,7 @@ func (d *historyDriver) pauseWait(code string) time.Duration {
 // mediaEnabled says whether this source's history imports may fetch attachments. The connector must offer media,
 // and kb.history.sources.<source>.media may explicitly turn it off; omitted keeps the existing behavior.
 func (d *historyDriver) mediaEnabled() bool {
-	return d.info.Media && (d.sourceCfg.Media == nil || *d.sourceCfg.Media)
+	return d.info.Media && d.sourceCfg.Media.Allows()
 }
 
 // write writes msgs of the chat (WriteHistory, with the source's images when it hands them over). When an image's
