@@ -45,14 +45,26 @@ func startWeekly(test *testing.T, database *db.DB) *weeklyClient {
 
 func startWeeklyWith(test *testing.T, database *db.DB, zone *time.Location, assistant func(context.Context, string, json.RawMessage) (json.RawMessage, error)) *weeklyClient {
 	test.Helper()
+	return startWeeklyAt(test, database, zone, assistant, weeklyHome(test), "")
+}
+
+func weeklyHome(test *testing.T) string {
+	test.Helper()
 	dir, err := os.MkdirTemp("", "wr-")
 	if err != nil {
 		test.Fatal(err)
 	}
 	test.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func startWeeklyAt(test *testing.T, database *db.DB, zone *time.Location, assistant func(context.Context, string, json.RawMessage) (json.RawMessage, error), dir, caFile string) *weeklyClient {
+	test.Helper()
 	client := &weeklyClient{mux: http.NewServeMux()}
+	config := &extmgr.Config{Listen: ":18660", Token: rand.Text(), PublicURL: "http://hub.example:18660"}
+	config.ExtensionMarket.CAFile = caFile
 	host := extmgr.New(extmgr.Options{
-		Dir: dir, Store: database, Config: &extmgr.Config{Listen: ":18660", Token: rand.Text(), PublicURL: "http://hub.example:18660"},
+		Dir: dir, Store: database, Config: config,
 		BuiltinBootstraps:    map[string]extension.BuiltinBootstrap{WeeklyID: WeeklyBootstrap(true, zone)},
 		BuiltinModuleAliases: []string{WeeklyID}, Timezone: zone.String, Lang: func() i18n.Lang { return i18n.En },
 		Assistant: func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {

@@ -73,7 +73,7 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 	cur := r.extensions[m.ID]
 	if cur != nil && cur.Record.Source != SourceDev {
 		r.mu.Unlock()
-		return nil, fmt.Errorf("已经有一个叫 %s 的扩展（%s）：开发时换一个 id，或先停用、卸载它", m.ID, cur.Record.Source)
+		return nil, errOfKind(ErrIdentity, "已经有一个叫 %s 的扩展（%s）：开发时换一个 id，或先停用、卸载它", m.ID, cur.Record.Source)
 	}
 	if err := r.conflicts(m); err != nil {
 		r.mu.Unlock()

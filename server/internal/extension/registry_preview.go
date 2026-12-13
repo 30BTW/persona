@@ -401,7 +401,7 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 		marketID != "" && m.Version == cur.Record.Version
 	switch {
 	case upgrade == "" && cur != nil && (!r.yielding(cur) || r.handoffs[m.ID]):
-		return fail(fmt.Errorf("已经有一个叫 %s 的扩展（%s）：要换新版本用升级", m.ID, cur.Record.Source))
+		return fail(errOfKind(ErrIdentity, "已经有一个叫 %s 的扩展（%s）：要换新版本用升级", m.ID, cur.Record.Source))
 	case upgrade != "" && upgrade != m.ID && renameFrom == "":
 		return fail(fmt.Errorf("这个包是 %s，不是 %s", m.ID, upgrade))
 	case upgrade != "" && !pv.builtinHandoff && (cur == nil || cur.Record.Source != SourceInstalled):

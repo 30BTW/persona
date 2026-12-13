@@ -54,6 +54,7 @@
 /sdk/go/ @chyroc @szupzj18
 /server/ @chyroc @szupzj18
 /server/extensions/
+/server/cmd/weekly-review/
 /server/internal/lark/
 /server/internal/orcart/
 /server/internal/protectedapps/

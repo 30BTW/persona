@@ -1,14 +1,46 @@
 package extmgr
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
+	"testing/synctest"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+func TestInstallationWaitsForHTTPListener(test *testing.T) {
+	socket := filepath.Join(shortTempDir(test), "http.sock")
+	synctest.Test(test, func(test *testing.T) {
+		runtime := &hubExtension{socket: socket}
+		runtime.setProxy("example")
+		request, err := new(Manager).installationRequest(httptest.NewRequest("POST", "/", nil), "/action")
+		if err != nil {
+			test.Fatal(err)
+		}
+		connected := make(chan error, 1)
+		go func() {
+			conn, err := runtime.proxyTransport.DialContext(request.Context(), "", "")
+			if err == nil {
+				conn.Close()
+			}
+			connected <- err
+		}()
+		synctest.Wait()
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			test.Fatal(err)
+		}
+		defer listener.Close()
+		if err := <-connected; err != nil {
+			test.Fatal(err)
+		}
+	})
+}
 
 func TestInstallationCallerBoundary(test *testing.T) {
 	manager := &Manager{}

@@ -1,5 +1,13 @@
 # Lessons: extension settings lifecycle
 
+- An RPC initialization reply does not prove that a program's HTTP listener has bound its socket (#30447).
+  For an installation request, allow the first health interval for a missing or refusing Unix socket to appear.
+  Retry only the dial, never a request that might already have reached the program.
+
+- Revoke appointment bindings on deletion of the exact installation, not on disable or a change of provider
+  (#30447). The binding owns the call receipts, not the personal to-do or call history. A check that only tries
+  to access an old binding from a fresh installation misses orphaned rows: count them immediately after uninstall.
+
 - Test a cutover with an already booked meeting while a review is being regenerated (#30447). A `preparing`
   review can still own a live appointment. Adopt it before activation just like a ready review, or the resumed
   clock will miss the call. Run the real binary too: its build version must not override the manifest version.

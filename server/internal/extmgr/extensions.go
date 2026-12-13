@@ -1117,8 +1117,22 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 func (hp *hubExtension) setProxy(id string) {
 	socket := hp.socket
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", socket)
+		var dialer net.Dialer
+		conn, err := dialer.DialContext(ctx, "unix", socket)
+		if err == nil || ctx.Value(installationHTTP{}) == nil {
+			return conn, err
+		}
+		startup, cancel := context.WithTimeout(ctx, host.HealthFirst)
+		defer cancel()
+		for errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+			select {
+			case <-startup.Done():
+				return nil, startup.Err()
+			case <-time.After(10 * time.Millisecond):
+				conn, err = dialer.DialContext(startup, "unix", socket)
+			}
+		}
+		return conn, err
 	}
 	hp.client = &http.Client{Transport: &http.Transport{DialContext: dial}, Timeout: 5 * time.Second}
 	hp.proxyTransport = &http.Transport{DialContext: dial}

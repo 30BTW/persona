@@ -296,3 +296,27 @@ rings meetings; there is no second scheduler or dual write.
   and an approved write must still match the installation and storage revision. `Project` and `Switch` use the
   trusted capability alias for `module.weekly-review` and `/api/v1/assistant/modules`, not a second saved switch.
   Notification taps keep the Hub-validated review destination `/reviews/<id>`; the guest cannot choose a URL.
+
+## Marketplace package
+
+The compiled program and the standalone executable both call `weeklyreview.Run`. To stage a package for the current
+platform, run these commands from `server/`:
+
+```sh
+bundle=$(mktemp -d)
+go build -o "$bundle/weekly-review" ./cmd/weekly-review
+"$bundle/weekly-review" manifest > "$bundle/persona-extension.json"
+mkdir "$bundle/locales"
+cp extensions/weekly-review/locales/*.json "$bundle/locales/"
+(cd "$bundle" && zip -r weekly-review.zip persona-extension.json locales weekly-review)
+```
+
+The binary embeds the prompts and message catalogs. The signed catalog binds the manifest to the archive's platform,
+size and SHA-256. A local build or upload cannot replace the built-in. With `PERSONA_TEST_DATABASE_URL` pointing to
+a disposable PostgreSQL database, `go test -race ./internal/assistant/reviews -run TestWeeklyMarket` builds the same
+sources in an offline module and exercises a test-only signing key and a local HTTPS package server.
+
+Rollback and disable preserve the installation. To remove an installed package after rollback, first switch the
+disabled built-in back to the verified package; handoff does not enable it. Uninstall revokes appointment bindings
+without deleting personal to-dos. A verified reinstall needs an explicit owner restore to use retained business data.
+Purge removes active and retained spaces, but never clears the migration marker.

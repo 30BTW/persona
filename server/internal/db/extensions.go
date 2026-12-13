@@ -262,6 +262,9 @@ func deleteExtension(ctx context.Context, tx pgx.Tx, key string, expected *exten
 	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM todo_appointments WHERE installation=$1 AND installed_at=$2`, key, installed); err != nil {
+		return err
+	}
 	return revokeExtensionBindings(ctx, tx, key, installed)
 }
 
