@@ -790,8 +790,10 @@ would otherwise refresh the list at a time nobody can predict. `inbox_suggest`, 
 conversations must call every round, is deferred too (it had few calls on the measured install), so each such
 conversation spends one ToolSearch call before its first suggestion. It cannot stay up front for those conversations only: a process lists its
 tools when it starts (a spare before it has a conversation), before the manager notes where the conversation came from
-(`originSet`, which `assistant/start.go` calls once the node has answered). Add it to `coreTools` if the AI twin's
-conversations show failed or extra calls.
+(`originSet`, which `assistant/start.go` calls once the node has answered). If the AI twin's conversations show
+failed or extra calls, add it to their scene's core (`sceneCores` in `server/internal/toolfold/core.go`, held to
+the pinned scene byte budgets in `toolfold/scene.go`); `toolfold.LegacyCoreTools` only decides with
+`assistant.tool_folding` off.
 
 Tool watches wake on changes to the effective discovery preferences (#24881). At the MCP boundary, sort each
 advertised catalog by name before sending it and keep active sessions quiet when only descriptions change in the
