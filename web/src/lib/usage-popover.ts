@@ -1,6 +1,6 @@
 // Popover-only pure helpers for subscription usage cards and the reset timeline (#13173, #13870, #13964).
 // Kept in a separate module so UsagePopover's lazy chunk owns them instead of the cold first screen.
-import { t as tr } from "../i18n";
+import { formatDate, t as tr } from "../i18n";
 import { canAliasUsageAccount, canonicalUsageProvider, isHistoricalCodexReading, windowMinutes, type UsageAccount, type UsageWindow } from "./usage-windows";
 
 const PLAN_ACRONYMS = new Set(["api", "ai", "vip", "gpt", "llm", "mcp", "sso", "cli", "ide"]);
@@ -146,12 +146,28 @@ export function timelinePosition(ms: number): number {
 }
 
 /** Time left as a short label: "45m", "1.5h", "2d 3h" (each language's units). */
-export function remainingText(ms: number): string {
+export function remainingText(ms: number, compact = false): string {
+  if (ms <= 0) return tr("usage.due");
   const mins = Math.ceil(ms / 60_000);
-  if (mins < 60) return tr("usage.minutes", { m: Math.max(1, mins) });
+  if (mins < 60) return tr(compact ? "usage.tick_minutes" : "usage.minutes", { m: mins });
   const hours = ms / HOUR_MS;
-  if (hours < 24) return tr("usage.hours", { h: Math.round(hours * 10) / 10 });
-  const d = Math.floor(hours / 24);
-  const h = Math.round(hours - d * 24);
-  return h === 0 ? tr("usage.days", { d }) : tr("usage.days_hours", { d, h });
+  const decimalHours = Math.round(hours * 10) / 10;
+  if (decimalHours < 24) return tr(compact ? "usage.tick_hours" : "usage.hours", { h: decimalHours });
+  const roundedHours = Math.round(hours);
+  const d = Math.floor(roundedHours / 24);
+  const h = roundedHours % 24;
+  if (h === 0) return tr(compact ? "usage.tick_days" : "usage.days", { d });
+  return tr(compact ? "usage.tick_days_hours" : "usage.days_hours", { d, h });
+}
+
+/** Popover reset copy uses the same duration as the timeline, with a clock time for today's longer waits. */
+export function popoverResetLabel(resetsAt: string | undefined, now: number): string {
+  const at = resetsAt ? Date.parse(resetsAt) : NaN;
+  if (!Number.isFinite(at)) return "";
+  const ms = at - now;
+  if (ms <= 0) return tr("usage.due");
+  if (Math.ceil(ms / 60_000) >= 60 && new Date(at).toDateString() === new Date(now).toDateString()) {
+    return tr("usage.reset_at", { time: formatDate(at, { timeStyle: "short" }) });
+  }
+  return tr("usage.reset_in", { countdown: remainingText(ms) });
 }

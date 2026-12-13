@@ -16,7 +16,7 @@ import { refreshUsageWindows } from "../lib/usage-refresh";
 import { queryAGYQuota } from "../lib/manual-quota";
 import { QuotaRecheckButton } from "../ui/QuotaRecheckButton";
 import { accountPace } from "../lib/usage-pace";
-import { groupByProvider, planNote, providerTitle, remainingText, TIMELINE_CAP_MS, TIMELINE_TICKS_HOURS, timelinePosition, type PopoverAccount, type ProviderGroup } from "../lib/usage-popover";
+import { groupByProvider, planNote, popoverResetLabel as resetLabel, providerTitle, remainingText, TIMELINE_CAP_MS, TIMELINE_TICKS_HOURS, timelinePosition, type PopoverAccount, type ProviderGroup } from "../lib/usage-popover";
 import {
   buildUsageTable,
   createUsageAliasStore,
@@ -27,6 +27,7 @@ import {
   setUsageTimelineOpen,
   setUsageViewMode,
   shouldMergeSingleAccountHeader,
+  shortPoolLabel,
   tableWindowSubLabel,
   useUsageTimelineOpen,
   useUsageViewMode,
@@ -35,7 +36,7 @@ import {
   type UsageViewMode,
 } from "../lib/usage-popover-model";
 import { isWindowPaused, unifiedTimeline, type TimelineLane, type UnifiedTimelineRow } from "../lib/usage-timeline";
-import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinnableUsageAccount, liveAccounts, protectReserve, remainingPercent, remainingTone, resetLabel, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageItems, setUsagePercentScale, sourceNames, togglePinnedUsageAccount, usageCanRefresh, usageWindowPinId, usedPercent, usePinnedUsageAccounts, useUsagePercentScale, useUsageWindows, windowKey, type UnconnectedProvider, type UsageAccount, type UsagePercentScale, type UsageWindow } from "../lib/usage-windows";
+import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinnableUsageAccount, liveAccounts, protectReserve, remainingPercent, remainingTone, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageItems, setUsagePercentScale, sourceNames, togglePinnedUsageAccount, usageCanRefresh, usageWindowPinId, usedPercent, usePinnedUsageAccounts, useUsagePercentScale, useUsageWindows, windowKey, type UnconnectedProvider, type UsageAccount, type UsagePercentScale, type UsageWindow } from "../lib/usage-windows";
 import { mediaMatches, NARROW } from "../lib/viewport";
 import { AgentMark } from "../ui/AgentMark";
 import { Collapse, cx, IconButton } from "../ui/atoms";
@@ -414,16 +415,7 @@ export function visibleTimelineTickHours(axisWidthPx: number | null, labelWidths
 export function compactResetText(resetsAt: string | undefined, now: number): string {
   const at = resetsAt ? Date.parse(resetsAt) : NaN;
   if (!Number.isFinite(at)) return "";
-  const ms = at - now;
-  if (ms <= 0) return tr("usage.due");
-  const mins = Math.ceil(ms / 60_000);
-  if (mins < 60) return tr("usage.tick_minutes", { m: Math.max(1, mins) });
-  const hours = ms / HOUR_MS;
-  if (hours < DAY_HOURS) return tr("usage.tick_hours", { h: Math.round(hours * 10) / 10 });
-  const d = Math.floor(hours / DAY_HOURS);
-  const h = Math.round(hours - d * DAY_HOURS);
-  if (h >= DAY_HOURS) return tr("usage.tick_days", { d: d + 1 });
-  return h === 0 ? tr("usage.tick_days", { d }) : tr("usage.tick_days_hours", { d, h });
+  return remainingText(at - now, true);
 }
 
 function problemText(a: UsageAccount): string {
@@ -2496,33 +2488,42 @@ export function UnifiedTimeline({
         {rows.map((r, i) => {
           const providerBreak = i > 0 && rows[i - 1].provider !== r.provider;
           const parts = r.lanes.map((l) => formatLaneSummary(l, now));
+          const firstPool = i === 0 || rows[i - 1].account.id !== r.account.id || providerBreak;
+          const poolName = r.pool ? r.pool.name || tr("usage.table_plan_window") : "";
           const plan = planNote(r.account);
           const name = r.account.alias ?? r.account.name;
           const shaded = i % 2 === 0;
           return (
             <div
-              key={r.account.id}
+              key={JSON.stringify([r.provider, r.account.id, r.pool?.key])}
               data-timeline-row={r.account.id}
               data-timeline-provider={r.provider}
               data-timeline-paused={r.paused ? "true" : undefined}
               role="img"
-              aria-label={`${name}: ${parts.join("; ")}`}
-              title={parts.join("\n")}
+              aria-label={`${[name, poolName].filter(Boolean).join(" · ")}: ${parts.join("; ")}`}
+              title={[poolName, ...parts].filter(Boolean).join("\n")}
               className={cx("usage-timeline-grid relative min-h-7 items-center py-0.5", shaded && "rounded-md bg-inset")}
             >
               {providerBreak && <span aria-hidden data-timeline-provider-divider className="absolute inset-x-0 top-0 z-[2] border-t border-line" />}
               <span className="z-[1] flex min-w-0 flex-col justify-center pr-2 pl-1.5 text-submeta leading-tight text-ink-2">
-                <span className="flex min-w-0 items-center gap-1.5" title={name}>
-                  <span aria-hidden data-timeline-provider-dot={r.provider} className="size-1.5 shrink-0 rounded-full" style={{ background: providerHue(r.provider) }} />
-                  <span data-timeline-account-name className="min-w-0 truncate">{r.displayName}</span>
-                </span>
-                {r.account.account_label && <small data-usage-account-label className="truncate pl-3 text-ink-2" title={r.account.account_label}>{r.account.account_label}</small>}
-                {plan && <small className="truncate pl-3 text-ink-3">{plan}</small>}
+                {firstPool && (
+                  <>
+                    <span className="flex min-w-0 items-center gap-1.5" title={name}>
+                      <span aria-hidden data-timeline-provider-dot={r.provider} className="size-1.5 shrink-0 rounded-full" style={{ background: providerHue(r.provider) }} />
+                      <span data-timeline-account-name className="min-w-0 truncate">{r.displayName}</span>
+                    </span>
+                    {r.account.account_label && <small data-usage-account-label className="truncate pl-3 text-ink-2" title={r.account.account_label}>{r.account.account_label}</small>}
+                    {plan && <small className="truncate pl-3 text-ink-3">{plan}</small>}
+                  </>
+                )}
+                {r.pool && <span data-timeline-pool className="break-words pl-3" title={poolName}>{shortPoolLabel(poolName)}</span>}
               </span>
               <div className="relative z-[2] flex min-w-0 flex-col justify-center gap-0.5">
                 {r.lanes.map((l) => {
                   const color = l.long ? LANE_COLOR.long : LANE_COLOR.short;
                   const end = `${l.end * 100}%`;
+                  const dotRadius = "calc(var(--spacing) * 1.25)";
+                  const dotCenter = `clamp(${dotRadius}, ${end}, calc(100% - ${dotRadius}))`;
                   return (
                     <span key={l.key} data-timeline-lane={l.label} aria-hidden className="relative block">
                       <span className="mx-1 grid" style={{ gridTemplateColumns: `${l.end}fr auto ${1 - l.end}fr` }}>
@@ -2535,7 +2536,7 @@ export function UnifiedTimeline({
                         <span
                           data-timeline-dot={l.paused ? "paused" : "active"}
                           className="absolute top-0 size-2.5 -translate-x-1/2 rounded-full border-2 bg-surface"
-                          style={l.paused ? { left: end, borderColor: "var(--orange)", background: "var(--orange)" } : { left: end, borderColor: color }}
+                          style={l.paused ? { left: dotCenter, borderColor: "var(--orange)", background: "var(--orange)" } : { left: dotCenter, borderColor: color }}
                         />
                       </span>
                     </span>

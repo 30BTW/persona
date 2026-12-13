@@ -10,7 +10,7 @@ import { chooseManager } from "../lib/manager-choice";
 import { onDraftEvent, type DraftEvent } from "../lib/drafts";
 import { openFirstScreenGateForRoute } from "../lib/first-screen-gate";
 import { closePanel } from "../lib/panel";
-import { timelinePosition } from "../lib/usage-popover";
+import { remainingText, timelinePosition } from "../lib/usage-popover";
 import { createUsageAliasStore, resetUsageTimelineOpen, resetUsageViewMode, USAGE_TIMELINE_OPEN_KEY, USAGE_VIEW_MODE_KEY } from "../lib/usage-popover-model";
 import { PINNED_USAGE_ACCOUNTS_KEY, remainingTone, resetPinnedUsageAccounts, resetUsagePercentScale, setUsagePercentScale, USAGE_PERCENT_SCALE_KEY, usageWindowPinId, type UsageAccount, type UnconnectedProvider } from "../lib/usage-windows";
 import { SidePanel } from "./SidePanel";
@@ -735,6 +735,7 @@ describe("user-selected pinned usage accounts (#12418)", () => {
       expect(stripBtn().textContent).toContain("7d");
       expect(stripBtn().textContent).toContain("75%");
       expect(stripBtn().textContent).not.toContain("12%");
+      expect(stripBtn().querySelector('[role="progressbar"] [data-agent-mark="gemini"]')).not.toBeNull();
       expect(stripBtn().querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("75");
       expect(stripBtn().querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toContain("Antigravity · Gemini Models 7d");
       expect(stripBtn().querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toContain("剩余 75%");
@@ -923,7 +924,7 @@ describe("user-selected pinned usage accounts (#12418)", () => {
 });
 
 describe("provider cards and single unified reset timeline (V2)", () => {
-  it("renders a single unified timeline at the bottom across all provider cards with provider dividers, stripped prefixes, and multi-model merging", () => {
+  it("renders a single unified timeline at the bottom across all provider cards with provider dividers, stripped prefixes, and separate model pools", () => {
     const claude = (id: string, name: string, h7: number, paused = false): UsageAccount => ({
       ...account(id, 10, paused ? 96 : 20, { provider: "claude", name, plan: "Max" }),
       windows: [
@@ -938,8 +939,10 @@ describe("provider cards and single unified reset timeline (V2)", () => {
       plan: "Ultra",
       sampled_at: iso(-12_000),
       windows: [
-        { label: "5h", window_minutes: 300, used_percent: 25, resets_at: iso(4 * H), model: "Claude" },
-        { label: "5h", window_minutes: 300, used_percent: 40, resets_at: iso(2 * H), model: "Gemini Pro" },
+        { label: "5h", window_minutes: 300, used_percent: 25, resets_at: iso(4 * H), model: "Claude and GPT models" },
+        { label: "7d", window_minutes: 10080, used_percent: 25, resets_at: iso(143.6 * H), model: "Claude and GPT models" },
+        { label: "5h", window_minutes: 300, used_percent: 40, resets_at: iso(2 * H), group: "Gemini Models" },
+        { label: "7d", window_minutes: 10080, used_percent: 40, resets_at: iso(167.9 * H), group: "Gemini Models" },
       ],
     };
     const codex = account("c1", 10, 20, { provider: "codex", name: "Codex #alpha", plan: "Plus" });
@@ -961,31 +964,36 @@ describe("provider cards and single unified reset timeline (V2)", () => {
     const timelines = [...host.querySelectorAll("[data-usage-timeline]")];
     expect(timelines).toHaveLength(1);
 
-    // Row order: claude(2 sooner), claude(1 later), agy(ag1), codex(c1)
+    // Two pools share the Antigravity account label and timeline axis.
     const rows = [...timelines[0].querySelectorAll("[data-timeline-row]")];
-    expect(rows.map((r) => r.getAttribute("data-timeline-row"))).toEqual(["2", "1", "ag1", "c1"]);
+    expect(rows.map((r) => r.getAttribute("data-timeline-row"))).toEqual(["2", "1", "ag1", "ag1", "c1"]);
 
-    // Hairline provider dividers ONLY when provider changes (indices 2 and 3, not 0 or 1)
+    // Provider dividers appear between providers and keep the account's two pools together.
     expect(rows[0].querySelector("[data-timeline-provider-divider]")).toBeNull();
     expect(rows[1].querySelector("[data-timeline-provider-divider]")).toBeNull();
     expect(rows[2].querySelector("[data-timeline-provider-divider]")).not.toBeNull();
-    expect(rows[3].querySelector("[data-timeline-provider-divider]")).not.toBeNull();
+    expect(rows[3].querySelector("[data-timeline-provider-divider]")).toBeNull();
+    expect(rows[4].querySelector("[data-timeline-provider-divider]")).not.toBeNull();
 
     // Name column: 6px provider dot + stripped prefix + plan subtitle
     expect(rows[0].querySelector("[data-timeline-account-name]")?.textContent).toBe("#sooner");
     expect(rows[1].querySelector("[data-timeline-account-name]")?.textContent).toBe("#later");
     expect(rows[2].querySelector("[data-timeline-account-name]")?.textContent).toBe("Main");
-    expect(rows[3].querySelector("[data-timeline-account-name]")?.textContent).toBe("#alpha");
-    expect(rows[3].querySelector<HTMLElement>('[data-timeline-provider-dot="codex"]')?.classList.contains("size-1.5")).toBe(true);
-    expect(rows[3].querySelector<HTMLElement>('[data-timeline-provider-dot="codex"]')?.style.background).toBe("var(--hue-green)");
+    expect(rows[3].querySelector("[data-timeline-account-name]")).toBeNull();
+    expect(rows[4].querySelector("[data-timeline-account-name]")?.textContent).toBe("#alpha");
+    expect(rows[4].querySelector<HTMLElement>('[data-timeline-provider-dot="codex"]')?.classList.contains("size-1.5")).toBe(true);
+    expect(rows[4].querySelector<HTMLElement>('[data-timeline-provider-dot="codex"]')?.style.background).toBe("var(--hue-green)");
 
-    // Multi-model Antigravity row: merged into 1 5h lane taking earliest reset (2h) and listing both models in tooltip
-    const agyLanes = [...rows[2].querySelectorAll("[data-timeline-lane]")];
-    expect(agyLanes).toHaveLength(1);
-    expect(agyLanes[0].getAttribute("data-timeline-lane")).toBe("5h");
-    expect(agyLanes[0].querySelector("[data-timeline-remaining]")?.textContent).toBe("2 小时");
-    expect(rows[2].getAttribute("title")).toContain("Gemini Pro");
-    expect(rows[2].getAttribute("title")).toContain("Claude");
+    for (const [row, pool, fullName, countdowns] of [
+      [rows[2], "Gemini", "Gemini Models", ["2 小时", "7 天"]],
+      [rows[3], "Claude & GPT", "Claude and GPT models", ["4 小时", "6 天"]],
+    ] as const) {
+      expect(row.querySelector("[data-timeline-pool]")?.textContent).toBe(pool);
+      expect(row.getAttribute("aria-label")).toContain(fullName);
+      expect([...row.querySelectorAll("[data-timeline-lane]")].map((lane) => lane.getAttribute("data-timeline-lane"))).toEqual(["5h", "7d"]);
+      expect([...row.querySelectorAll("[data-timeline-remaining]")].map((el) => el.textContent)).toEqual(countdowns);
+    }
+    expect(rows[4].querySelector("[data-timeline-pool]")).toBeNull();
 
     // Paused end dot is per lane: account "2" has its 7d at the protection line, its 5h is healthy (teal)
     const lanes0 = [...rows[0].querySelectorAll<HTMLElement>("[data-timeline-lane]")];
@@ -1002,9 +1010,9 @@ describe("provider cards and single unified reset timeline (V2)", () => {
   });
 
   it.each([
-    ["zh-Hans", "剩余额度（按 7d 重置时间由近到远）", ["现在", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4 小时", "4 天 16 小时", "6 天 24 小时"], ["5h 窗口恢复", "7d 窗口恢复", "30d 窗口恢复", "现在", "保护线"], "达到此阈值时将自动暂停调度"],
-    ["en", "Remaining (by 7d reset, soonest first)", ["Now", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4h", "4d 16h", "6d 24h"], ["5h window resets", "7d window resets", "30d window resets", "Now", "Protection line"], "Scheduling pauses automatically at this limit"],
-    ["ja", "残り（7d リセットが早い順）", ["今", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4時間", "4日16時間", "6日24時間"], ["5h 枠リセット", "7d 枠リセット", "30d 枠リセット", "今", "保護ライン"], "この上限に達すると自動で一時停止します"],
+    ["zh-Hans", "剩余额度（按 7d 重置时间由近到远）", ["现在", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4 小时", "4 天 16 小时", "7 天"], ["5h 窗口恢复", "7d 窗口恢复", "30d 窗口恢复", "现在", "保护线"], "达到此阈值时将自动暂停调度"],
+    ["en", "Remaining (by 7d reset, soonest first)", ["Now", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4h", "4d 16h", "7d"], ["5h window resets", "7d window resets", "30d window resets", "Now", "Protection line"], "Scheduling pauses automatically at this limit"],
+    ["ja", "残り（7d リセットが早い順）", ["今", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4時間", "4日16時間", "7日"], ["5h 枠リセット", "7d 枠リセット", "30d 枠リセット", "今", "保護ライン"], "この上限に達すると自動で一時停止します"],
   ])("renders card header dot, remaining sort subtitle, short-unit ticks and dynamic legend in %s", async (lang, subtitle, ticks, countdowns, legendLabels, protectTitle) => {
     await initI18n(lang);
     try {
@@ -1131,6 +1139,21 @@ describe("provider cards and single unified reset timeline (V2)", () => {
     host.innerHTML = renderToStaticMarkup(<UsagePopover accounts={[dayOnly]} now={NOW} defaultTimelineOpen />);
     const items = [...host.querySelectorAll<HTMLElement>("[data-legend-item]")].map((el) => el.textContent);
     expect(items).toEqual(["1d 窗口恢复", "现在", "保护线"]);
+  });
+
+  it.each([
+    ["en", ["59m", "23.9h", "1d", "1d", "1d 7h", "6d", "7d"]],
+    ["zh-Hans", ["59 分钟", "23.9 小时", "1 天", "1 天", "1 天 7 小时", "6 天", "7 天"]],
+    ["ja", ["59分", "23.9時間", "1日", "1日", "1日7時間", "6日", "7日"]],
+  ])("rounds card and timeline countdowns consistently in %s", async (lang, countdowns) => {
+    await initI18n(lang);
+    try {
+      const durations = [59 * 60_000, ...[23.9, 23.96, 24, 30.6, 143.6, 167.9].map((h) => h * H)];
+      expect(durations.map((ms) => remainingText(ms))).toEqual(countdowns);
+      expect(durations.map((ms) => compactResetText(iso(ms), NOW))).toEqual(["59m", "23.9h", "1d", "1d", "1d 7h", "6d", "7d"]);
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 
   it("adapts reset copy for narrow (<300px) container cards while letting the meter shrink before short countdowns", () => {
@@ -1775,7 +1798,7 @@ describe("grouped windows, extension metadata, compact views, and collapsible ti
       const timeline = host.querySelector("[data-usage-timeline]")!;
       expect(timeline).not.toBeNull();
       expect(timeline.querySelector(".usage-timeline-grid")).not.toBeNull();
-      expect(timeline.querySelectorAll("[data-timeline-row]")).toHaveLength(3);
+      expect(timeline.querySelectorAll("[data-timeline-row]")).toHaveLength(5);
       // Normalized plan in timeline row subtitle
       expect(timeline.textContent).toContain("Max");
       expect(timeline.textContent).not.toContain(">max<");

@@ -612,21 +612,25 @@ describe("provider cards and the reset timeline (#13173)", () => {
     expect(custom).toBe(false);
     expect(items.map((item) => item.account.id)).toEqual(["seat"]);
   });
-  it("merges multi-model windows of the same kind into one lane taking the earliest reset, while dropping missing/ended resets", () => {
+  it("keeps same-duration resets and paused state separate by model pool", () => {
     const empty = acct("e", "Empty", "claude", [win("5h", 300, 1), win("7d", 10080, 1, -H)]);
     expect(providerTimeline([empty], NOW)).toEqual([]);
 
     const agy = acct("ag", "Antigravity · Main", "antigravity", [
-      { ...win("5h", 300, 30, 4 * H), model: "Claude" },
+      { ...win("5h", 300, 96, 4 * H), model: "Claude", protect_percent: 95 },
       { ...win("5h", 300, 45, 2 * H), model: "Gemini Pro" },
-      { ...win("7d", 10080, 10, 48 * H), model: "Partner" },
+      { ...win("7d", 10080, 10, 48 * H), model: " claude " },
+      { ...win("7d", 10080, 10, 100 * H), model: "Gemini Pro" },
+      { ...win("7d", 10080, 10, -H), group: "Expired" },
     ]);
     const rows = providerTimeline([agy], NOW);
-    expect(rows).toHaveLength(1);
-    expect(rows[0].lanes.map((l) => [l.label, l.long, l.remainingMs, l.models.map((m) => m.model)])).toEqual([
-      ["5h", false, 2 * H, ["Gemini Pro", "Claude"]],
-      ["7d", true, 48 * H, ["Partner"]],
+    expect(rows.map((row) => [row.pool?.name, row.lanes.map((l) => [l.label, l.remainingMs, l.paused])])).toEqual([
+      ["Claude", [["5h", 4 * H, true], ["7d", 48 * H, false]]],
+      ["Gemini Pro", [["5h", 2 * H, false], ["7d", 100 * H, false]]],
     ]);
+    const [singlePool] = providerTimeline([{ ...agy, windows: [agy.windows[0], agy.windows[2]] }], NOW);
+    expect(singlePool.pool).toBeUndefined();
+    expect(singlePool.lanes.map((l) => l.label)).toEqual(["5h", "7d"]);
   });
   it("builds a single unified timeline in provider-card and account order with stripped prefixes and paused flags", () => {
     const codex1 = acct("c1", "Codex #alpha", "codex", [
