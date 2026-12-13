@@ -27,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import persona.core.contracts.Hello
+import persona.core.contracts.InboxExternalEntity
 import persona.core.contracts.InboxLinkedTask
 import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
@@ -35,13 +36,22 @@ import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.ConnectionState
+import persona.core.contracts.api.ExternalNode
+import persona.core.contracts.api.ExternalRef
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.InboxActionsTransport
 import persona.core.contracts.api.InboxAssistantConnection
 import persona.core.contracts.api.InboxAssistantTransport
+import persona.core.contracts.api.InboxCreateTaskRequest
+import persona.core.contracts.api.InboxCreatedTask
 import persona.core.contracts.api.InboxDoneTarget
+import persona.core.contracts.api.InboxEntityBindingRequest
 import persona.core.contracts.api.InboxItemContext
+import persona.core.contracts.api.InboxPersonalTodoCreated
+import persona.core.contracts.api.InboxPersonalTodoRequest
+import persona.core.contracts.api.InboxTaskCandidate
+import persona.core.contracts.api.InboxTaskLinkRequest
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.MailReplyTarget
 import persona.core.contracts.api.RequestManager
@@ -274,6 +284,78 @@ class InboxTaskLinkGovernanceRepositoryTest {
         }
     }
 
+    @Test fun linkRebindCreateTaskAndCreatePersonalTodoRefreshProjectionAndPinManager() = runTest {
+        val initial = buildJsonObject {
+            put("id", "item-1")
+            put("version", "v7")
+            put("source", "github")
+            put("kind", "thread")
+            put("title", "PR #1")
+            put("preview", "Ready")
+            put("status", "action")
+            put("linked_tasks", buildJsonArray { add(suggestedTaskJson("t1")) })
+        }
+        val fixture = Fixture(this, initial)
+        try {
+            fixture.repository.refresh()
+            fixture.actions.activeTasks = listOf(
+                InboxTaskCandidate("t1", "Suggested t1", "active"),
+                InboxTaskCandidate("t2", "Release train", "working"),
+            )
+            fixture.actions.sections = listOf("Errands", "Work")
+
+            assertEquals(2, fixture.repository.listActiveTasks("item-1").size)
+            assertEquals(listOf("Errands", "Work"), fixture.repository.listPersonalTodoSections("item-1"))
+
+            // Entity link binds external entity first, then links with forwardOnce forced false and refreshes item.
+            val entity = InboxExternalEntity(
+                ref = ExternalRef("github", container = ExternalNode("repository", "org/repo"), item = ExternalNode("pull_request", "1")),
+                kind = "pull_request",
+                label = "Pull request",
+                name = "PR #1",
+                detail = "org/repo",
+                defaultBind = true,
+            )
+            fixture.transport.itemPayload = initialItemJson(linkedTasks = listOf(entityTaskJson("t2", "b2")))
+            fixture.repository.linkTaskToItem("item-1", "t2", markDone = false, forwardOnce = true, entity = entity)
+            assertEquals(1, fixture.actions.bindEntityCalls.size)
+            assertEquals("t2", fixture.actions.bindEntityCalls.single().first)
+            assertEquals("PR #1", fixture.actions.bindEntityCalls.single().second.label)
+            assertEquals(1, fixture.actions.linkCalls.size)
+            assertFalse(fixture.actions.linkCalls.single().second.forwardOnce)
+            assertEquals("v7", fixture.actions.linkCalls.single().second.version)
+            assertEquals("t2", fixture.repository.snapshot.value.records.single().event.linkedTasks.single().id)
+
+            // Rebind moves link from t1 -> t2 and refreshes projection.
+            fixture.repository.rebindTaskLink("item-1", InboxLinkedTask(id = "t1", via = "link", linkState = "confirmed"), "t2")
+            assertEquals(listOf(Triple("t1", "item-1", "t2")), fixture.actions.rebindCalls)
+
+            // Create task from Inbox sends title/notes/bindEntity and refreshes item.
+            val createdTask = fixture.repository.createTaskFromItem(
+                itemId = "item-1",
+                title = "Ship PR #1",
+                notes = "Ready",
+                markDone = true,
+                bindEntity = entity.ref,
+            )
+            assertEquals("todo_created", createdTask.id)
+            assertEquals("Ship PR #1", fixture.actions.createTaskCalls.single().first.title)
+            assertTrue(fixture.actions.createTaskCalls.single().first.markDone)
+
+            // Create personal to-do sends dueDate/section and refreshes item + list.
+            val createdTodo = fixture.repository.createPersonalTodoFromItem(
+                itemId = "item-1",
+                title = "Follow up PR #1",
+                dueDate = "2026-12-14",
+                section = "Work",
+            )
+            assertEquals("pt_created", createdTodo?.todoId)
+            assertEquals("Work", fixture.actions.createTodoCalls.single().first.section)
+        } finally {
+            fixture.close()
+        }
+    }
+
     private fun entityTaskJson(id: String, bindingId: String?) = buildJsonObject {
         put("id", id)
         put("title", "Entity task")
@@ -315,14 +397,46 @@ class InboxTaskLinkGovernanceRepositoryTest {
     private class FakeActions(var role: String?) : InboxActionsTransport {
         val confirmCalls = mutableListOf<Triple<String, String, String?>>()
         val unlinkCalls = mutableListOf<Triple<String, String, String?>>()
+        val rebindCalls = mutableListOf<Triple<String, String, String>>()
+        val bindEntityCalls = mutableListOf<Triple<String, InboxEntityBindingRequest, String?>>()
+        val linkCalls = mutableListOf<Triple<String, InboxTaskLinkRequest, String?>>()
+        val createTaskCalls = mutableListOf<Pair<InboxCreateTaskRequest, String?>>()
+        val createTodoCalls = mutableListOf<Pair<InboxPersonalTodoRequest, String?>>()
         val deleteBindingCalls = mutableListOf<Pair<String, String?>>()
         val confirmGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+        var activeTasks: List<InboxTaskCandidate> = emptyList()
+        var sections: List<String> = emptyList()
         var confirmFailure: Throwable? = null
         var deleteBindingFailure: Throwable? = null
 
         override suspend fun collectNow() = Unit
         override suspend fun context(itemId: String) = InboxItemContext("")
         override suspend fun viewerRole(): String? = role
+
+        override suspend fun listActiveTasks(manager: String?, limit: Int): List<InboxTaskCandidate> = activeTasks
+
+        override suspend fun bindInboxEntityToTask(taskId: String, request: InboxEntityBindingRequest, manager: String?) {
+            bindEntityCalls += Triple(taskId, request, manager)
+        }
+
+        override suspend fun linkInboxItemToTask(taskId: String, request: InboxTaskLinkRequest, manager: String?) {
+            linkCalls += Triple(taskId, request, manager)
+        }
+
+        override suspend fun createTaskFromInbox(request: InboxCreateTaskRequest, manager: String?): InboxCreatedTask {
+            createTaskCalls += request to manager
+            return InboxCreatedTask("todo_created", request.title)
+        }
+
+        override suspend fun createPersonalTodoFromInbox(
+            request: InboxPersonalTodoRequest,
+            manager: String?,
+        ): InboxPersonalTodoCreated {
+            createTodoCalls += request to manager
+            return InboxPersonalTodoCreated("pt_created", request.title.orEmpty())
+        }
+
+        override suspend fun listPersonalTodoSections(manager: String?): List<String> = sections
 
         override suspend fun confirmInboxTaskLink(taskId: String, inboxId: String, manager: String?) {
             confirmCalls += Triple(taskId, inboxId, manager)
@@ -332,6 +446,10 @@ class InboxTaskLinkGovernanceRepositoryTest {
 
         override suspend fun unlinkInboxTaskLink(taskId: String, inboxId: String, manager: String?) {
             unlinkCalls += Triple(taskId, inboxId, manager)
+        }
+
+        override suspend fun rebindInboxTaskLink(taskId: String, inboxId: String, toTaskId: String, manager: String?) {
+            rebindCalls += Triple(taskId, inboxId, toTaskId)
         }
 
         override suspend fun deleteExternalBinding(bindingId: String, manager: String?) {

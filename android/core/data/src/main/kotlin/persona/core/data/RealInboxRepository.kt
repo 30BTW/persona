@@ -4,6 +4,7 @@ import persona.core.contracts.CoreText
 import persona.core.contracts.CoreText.Key
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.InboxEvent
+import persona.core.contracts.InboxExternalEntity
 import persona.core.contracts.InboxLinkedTask
 import persona.core.contracts.LarkEvent
 import persona.core.contracts.ManagersEvent
@@ -1364,6 +1365,144 @@ class RealInboxRepository(
         runTaskLinkGovernance(itemId, task) { act, hubItemId, manager ->
             act.rebindInboxTaskLink(task.id, hubItemId, toTaskId, manager)
         }
+
+    override suspend fun listActiveTasks(itemId: String): List<InboxTaskCandidate> {
+        val transport = requireTransport()
+        val act = checkNotNull(actions) { "Task inbox governance unavailable" }
+        val old = recordOf(itemId)
+        val hubItemId = old?.hubItemId ?: InboxItemKey.hubId(itemId)
+        val targetManager = taskLinkTargetManager(old, itemId, hubItemId)
+        if (!owns(transport)) throw CancellationException("Pairing changed")
+        return act.listActiveTasks(manager = targetManager)
+    }
+
+    override suspend fun linkTaskToItem(
+        itemId: String,
+        taskId: String,
+        markDone: Boolean,
+        forwardOnce: Boolean,
+        entity: InboxExternalEntity?,
+    ) {
+        val cleanTaskId = taskId.trim()
+        require(cleanTaskId.isNotEmpty()) { "Task id is blank" }
+        runInboxTaskWrite(itemId, reloadList = markDone) { act, old, hubItemId, manager ->
+            if (entity != null) {
+                act.bindInboxEntityToTask(
+                    taskId = cleanTaskId,
+                    request = InboxEntityBindingRequest(
+                        externalRef = entity.ref,
+                        label = entity.name?.trim()?.takeIf { it.isNotEmpty() },
+                        detail = entity.detail?.trim()?.takeIf { it.isNotEmpty() },
+                    ),
+                    manager = manager,
+                )
+            }
+            act.linkInboxItemToTask(
+                taskId = cleanTaskId,
+                request = InboxTaskLinkRequest(
+                    itemId = hubItemId,
+                    version = old?.item?.version,
+                    markDone = markDone,
+                    forwardOnce = if (entity != null) false else forwardOnce,
+                ),
+                manager = manager,
+            )
+        }
+    }
+
+    override suspend fun createTaskFromItem(
+        itemId: String,
+        title: String,
+        notes: String?,
+        directionId: String?,
+        partOf: String?,
+        markDone: Boolean,
+        bindEntity: ExternalRef?,
+    ): InboxCreatedTask = runInboxTaskWrite(itemId, reloadList = markDone) { act, old, hubItemId, manager ->
+        act.createTaskFromInbox(
+            request = InboxCreateTaskRequest(
+                itemId = hubItemId,
+                version = old?.item?.version,
+                title = title,
+                notes = notes,
+                directionId = directionId,
+                partOf = partOf,
+                markDone = markDone,
+                bindEntity = bindEntity,
+            ),
+            manager = manager,
+        )
+    }
+
+    override suspend fun createPersonalTodoFromItem(
+        itemId: String,
+        title: String?,
+        dueAt: String?,
+        dueDate: String?,
+        section: String?,
+    ): InboxPersonalTodoCreated? = runInboxTaskWrite(itemId, reloadList = true) { act, old, hubItemId, manager ->
+        act.createPersonalTodoFromInbox(
+            request = InboxPersonalTodoRequest(
+                itemId = hubItemId,
+                version = old?.item?.version,
+                title = title,
+                dueAt = dueAt,
+                dueDate = dueDate,
+                section = section,
+            ),
+            manager = manager,
+        )
+    }
+
+    override suspend fun listPersonalTodoSections(itemId: String): List<String> {
+        val transport = connection.current.value ?: return emptyList()
+        val act = actions ?: return emptyList()
+        val old = recordOf(itemId)
+        val hubItemId = old?.hubItemId ?: InboxItemKey.hubId(itemId)
+        val targetManager = taskLinkTargetManager(old, itemId, hubItemId)
+        if (!owns(transport)) throw CancellationException("Pairing changed")
+        return act.listPersonalTodoSections(manager = targetManager)
+    }
+
+    private suspend fun <T> runInboxTaskWrite(
+        itemId: String,
+        reloadList: Boolean,
+        action: suspend (InboxActionsTransport, InboxRecord?, hubItemId: String, manager: String?) -> T,
+    ): T {
+        val transport = requireTransport()
+        val act = checkNotNull(actions) { "Task inbox governance unavailable" }
+        val old = recordOf(itemId)
+        val appItemId = old?.item?.id ?: itemId
+        val hubItemId = old?.hubItemId ?: InboxItemKey.hubId(itemId)
+        val targetManager = taskLinkTargetManager(old, itemId, hubItemId)
+        if (!owns(transport)) throw CancellationException("Pairing changed")
+        var result: T? = null
+        var mutationFailure: Throwable? = null
+        try {
+            result = action(act, old, hubItemId, targetManager)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutationFailure = error
+        }
+        if (mutationFailure != null && isAuthFailure(mutationFailure)) {
+            throw mutationFailure
+        }
+        if (!owns(transport)) throw CancellationException("Pairing changed")
+        try {
+            refreshItemProjection(transport, appItemId, hubItemId, targetManager, old)
+            if (reloadList && mutationFailure == null) {
+                quietly { refresh() }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (refreshError: Exception) {
+            if (mutationFailure == null && isAuthFailure(refreshError)) throw refreshError
+        }
+        if (mutationFailure != null) throw mutationFailure
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
 
     /** A tree is one manager's line: raw hub ids become the same app ids as the merged list, never request targets. */
     private fun lineageRecord(data: JsonObject, transport: InboxAssistantTransport, owner: InboxRecord): InboxRecord {

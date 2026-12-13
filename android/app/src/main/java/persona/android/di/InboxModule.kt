@@ -338,6 +338,33 @@ class InboxDataOwner @Inject constructor(
             use { it.inbox.unlinkTaskLink(itemId, task) }
         override suspend fun rebindTaskLink(itemId: String, task: persona.core.contracts.InboxLinkedTask, toTaskId: String) =
             use { it.inbox.rebindTaskLink(itemId, task, toTaskId) }
+        override suspend fun listActiveTasks(itemId: String) =
+            use { it.inbox.listActiveTasks(itemId) }
+        override suspend fun linkTaskToItem(
+            itemId: String,
+            taskId: String,
+            markDone: Boolean,
+            forwardOnce: Boolean,
+            entity: persona.core.contracts.InboxExternalEntity?,
+        ) = use { it.inbox.linkTaskToItem(itemId, taskId, markDone, forwardOnce, entity) }
+        override suspend fun createTaskFromItem(
+            itemId: String,
+            title: String,
+            notes: String?,
+            directionId: String?,
+            partOf: String?,
+            markDone: Boolean,
+            bindEntity: ExternalRef?,
+        ) = use { it.inbox.createTaskFromItem(itemId, title, notes, directionId, partOf, markDone, bindEntity) }
+        override suspend fun createPersonalTodoFromItem(
+            itemId: String,
+            title: String?,
+            dueAt: String?,
+            dueDate: String?,
+            section: String?,
+        ) = use { it.inbox.createPersonalTodoFromItem(itemId, title, dueAt, dueDate, section) }
+        override suspend fun listPersonalTodoSections(itemId: String) =
+            use { it.inbox.listPersonalTodoSections(itemId) }
         override suspend fun handOff(request: InboxHandOffRequest): persona.core.contracts.SessionKey? = use { it.inbox.handOff(request) }
         override suspend fun momentsPost(postId: String, manager: String?) = use { it.inbox.momentsPost(postId, manager) }
         override suspend fun momentsComments(postId: String, manager: String?) = use { it.inbox.momentsComments(postId, manager) }

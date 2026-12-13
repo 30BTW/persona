@@ -130,4 +130,57 @@ class InboxLinkedTaskWireTest {
         assertEquals(true, manager.tasksWriteRoutesV1)
         assertEquals(true, manager.tasksInboxV1)
     }
+
+    @Test fun decodesLinkedPersonalTodosAndExternalEntitiesAndDropsMalformedEntries() {
+        val raw = JsonCodec.parseToJsonElement(
+            """{
+                "id": "mail:acc1:42",
+                "linked_personal_todos": [
+                    {"id": "todo_p1", "title": "Follow up invoice", "done": false},
+                    {"id": "todo_p2", "title": "Archive receipt", "done": true},
+                    {"id": "", "title": "Drop blank"},
+                    "bad"
+                ],
+                "external_entities": [
+                    {
+                        "ref": {
+                            "provider": "mail",
+                            "channel": "acc1",
+                            "container": {"kind": "mailbox", "id": "INBOX"},
+                            "item": {"kind": "thread", "id": "sub:invoice"}
+                        },
+                        "kind": "thread",
+                        "label": "Mail thread",
+                        "name": "Q4 Invoice Review",
+                        "detail": "me@example.com · INBOX",
+                        "default_bind": true,
+                        "delivery_route": "supervisor_first"
+                    },
+                    {
+                        "ref": {"provider": ""},
+                        "kind": "thread",
+                        "label": "Drop blank provider"
+                    }
+                ]
+            }""",
+        ).jsonObject
+
+        val fields = inboxEventFields(raw)
+        assertEquals(2, fields.linkedPersonalTodos.size)
+        assertEquals("todo_p1", fields.linkedPersonalTodos[0].id)
+        assertEquals("Follow up invoice", fields.linkedPersonalTodos[0].title)
+        assertFalse(fields.linkedPersonalTodos[0].done)
+        assertTrue(fields.linkedPersonalTodos[1].done)
+
+        assertEquals(1, fields.externalEntities.size)
+        val entity = fields.externalEntities.single()
+        assertEquals("mail", entity.ref.provider)
+        assertEquals("acc1", entity.ref.channel)
+        assertEquals("INBOX", entity.ref.container?.id)
+        assertEquals("sub:invoice", entity.ref.item?.id)
+        assertEquals("Q4 Invoice Review", entity.name)
+        assertEquals("me@example.com · INBOX", entity.detail)
+        assertTrue(entity.defaultBind)
+        assertEquals("supervisor_first", entity.deliveryRoute)
+    }
 }

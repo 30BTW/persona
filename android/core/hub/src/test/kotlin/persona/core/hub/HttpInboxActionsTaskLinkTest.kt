@@ -8,6 +8,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.fail
 import org.junit.Test
 import persona.core.contracts.api.AssistantManagerChoice
+import persona.core.contracts.api.ExternalNode
+import persona.core.contracts.api.ExternalRef
+import persona.core.contracts.api.InboxCreateTaskRequest
+import persona.core.contracts.api.InboxEntityBindingRequest
+import persona.core.contracts.api.InboxPersonalTodoRequest
+import persona.core.contracts.api.InboxTaskLinkRequest
 import persona.core.contracts.api.RequestManager
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
 
@@ -160,6 +166,152 @@ class HttpInboxActionsTaskLinkTest {
                     fail("Expected IllegalArgumentException for '$bad'")
                 } catch (_: IllegalArgumentException) {
                 }
+            }
+        }
+    }
+
+    @Test fun inboxTaskWorkflowEndpointsMatchServerContractAndIsolateManagers() = runBlocking {
+        try {
+            AssistantManagerChoice.choose("hub-test", "mgr-secondary", "assistant")
+            MockWebServer().use { server ->
+                val transport = transportFor(server, hubId = "hub-test")
+                server.enqueue(
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"tasks":[{"id":"t-1","title":"Ship v2","phase":"working"},{"id":"t-2","title":"Review docs","phase":"needs_you"}]}""",
+                    ),
+                )
+                server.enqueue(MockResponse().setResponseCode(201).setBody("""{"binding":{"id":"b-1"},"link":{"id":"l-1"}}"""))
+                server.enqueue(MockResponse().setResponseCode(200).setBody("""{"links":[{"id":"l-2"}]}"""))
+                server.enqueue(
+                    MockResponse().setResponseCode(201).setBody(
+                        """{"task":{"id":"todo_new1","title":"Prepare release"},"links":[]}""",
+                    ),
+                )
+                server.enqueue(
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"changed":[],"todos":[{"item":{"id":"item-1"},"todo":{"id":"pt_1","title":"Call vendor"}}]}""",
+                    ),
+                )
+                server.enqueue(
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"items":[{"id":"pt_1","section":"Errands"},{"id":"pt_2","section":"Work"},{"id":"pt_3","section":"Errands"}]}""",
+                    ),
+                )
+
+                withContext(RequestManager("mgr-outer")) {
+                    val active = transport.listActiveTasks(manager = "mgr-work", limit = 50)
+                    assertEquals(2, active.size)
+                    assertEquals("t-1", active[0].id)
+                    assertEquals("Ship v2", active[0].title)
+                    assertEquals("working", active[0].phase)
+                    val listReq = server.takeRequest()
+                    assertEquals("GET", listReq.method)
+                    assertEquals("/api/v1/tasks?filter=active&limit=50", listReq.path)
+                    assertEquals("mgr-work", listReq.getHeader(ManagerHeader))
+                    assertNull(listReq.requestUrl?.queryParameter(ManagerQuery))
+
+                    val ref = ExternalRef(
+                        provider = "github",
+                        container = ExternalNode("repository", "org/repo"),
+                        item = ExternalNode("pull_request", "42"),
+                    )
+                    transport.bindInboxEntityToTask(
+                        taskId = "t-1",
+                        request = InboxEntityBindingRequest(externalRef = ref, label = "PR #42", detail = "org/repo"),
+                        manager = null,
+                    )
+                    val bindReq = server.takeRequest()
+                    assertEquals("POST", bindReq.method)
+                    assertEquals("/api/v1/tasks/t-1/inbox-entity-binding", bindReq.path)
+                    assertEquals(
+                        """{"external_ref":{"provider":"github","container":{"kind":"repository","id":"org/repo"},"item":{"kind":"pull_request","id":"42"}},"label":"PR #42","detail":"org/repo"}""",
+                        bindReq.body.readUtf8(),
+                    )
+                    assertNull(bindReq.getHeader(ManagerHeader))
+
+                    transport.linkInboxItemToTask(
+                        taskId = "t-1",
+                        request = InboxTaskLinkRequest(itemId = "item-1", version = "v3", markDone = true, forwardOnce = true),
+                        manager = "mgr-work",
+                    )
+                    val linkReq = server.takeRequest()
+                    assertEquals("POST", linkReq.method)
+                    assertEquals("/api/v1/tasks/t-1/inbox-items", linkReq.path)
+                    assertEquals(
+                        """{"items":[{"id":"item-1","version":"v3"}],"mark_done":true,"forward_once":true}""",
+                        linkReq.body.readUtf8(),
+                    )
+                    assertEquals("mgr-work", linkReq.getHeader(ManagerHeader))
+
+                    val created = transport.createTaskFromInbox(
+                        request = InboxCreateTaskRequest(
+                            itemId = "item-1",
+                            version = "v3",
+                            title = "Prepare release",
+                            notes = "From inbox summary",
+                            markDone = true,
+                            bindEntity = ref,
+                        ),
+                        manager = "mgr-work",
+                    )
+                    assertEquals("todo_new1", created.id)
+                    assertEquals("Prepare release", created.title)
+                    val createReq = server.takeRequest()
+                    assertEquals("POST", createReq.method)
+                    assertEquals("/api/v1/tasks/from-inbox", createReq.path)
+                    assertEquals(
+                        """{"items":[{"id":"item-1","version":"v3"}],"title":"Prepare release","notes":"From inbox summary","mark_done":true,"bind_entity":{"provider":"github","container":{"kind":"repository","id":"org/repo"},"item":{"kind":"pull_request","id":"42"}}}""",
+                        createReq.body.readUtf8(),
+                    )
+                    assertEquals("mgr-work", createReq.getHeader(ManagerHeader))
+
+                    val todo = transport.createPersonalTodoFromInbox(
+                        request = InboxPersonalTodoRequest(
+                            itemId = "item-1",
+                            version = "v3",
+                            title = "Call vendor",
+                            dueDate = "2026-12-14",
+                            section = "Errands",
+                        ),
+                        manager = null,
+                    )
+                    assertEquals("pt_1", todo?.todoId)
+                    assertEquals("Call vendor", todo?.title)
+                    val todoReq = server.takeRequest()
+                    assertEquals("POST", todoReq.method)
+                    assertEquals("/api/v1/inbox/todo", todoReq.path)
+                    assertEquals(
+                        """{"items":[{"id":"item-1","version":"v3","title":"Call vendor"}],"due_date":"2026-12-14","section":"Errands"}""",
+                        todoReq.body.readUtf8(),
+                    )
+                    assertNull(todoReq.getHeader(ManagerHeader))
+
+                    val sections = transport.listPersonalTodoSections(manager = "mgr-work")
+                    assertEquals(listOf("Errands", "Work"), sections)
+                    val secReq = server.takeRequest()
+                    assertEquals("GET", secReq.method)
+                    assertEquals("/api/v1/modules/personal-todos/items", secReq.path)
+                    assertEquals("mgr-work", secReq.getHeader(ManagerHeader))
+                }
+            }
+        } finally {
+            AssistantManagerChoice.reset()
+        }
+    }
+
+    @Test fun listPersonalTodoSectionsDegradesGracefullyOnOlderHubsAndPropagates401() = runBlocking {
+        MockWebServer().use { server ->
+            val transport = transportFor(server)
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
+            assertEquals(emptyList<String>(), transport.listPersonalTodoSections())
+
+            server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"unauthorized"}"""))
+            try {
+                transport.listPersonalTodoSections()
+                fail("Expected PairingExpired on 401")
+            } catch (err: HubFailure) {
+                assertEquals(HubError.PairingExpired, err.kind)
+                assertEquals(401, err.status)
             }
         }
     }

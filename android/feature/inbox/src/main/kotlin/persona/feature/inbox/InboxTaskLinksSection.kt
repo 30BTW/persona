@@ -38,6 +38,7 @@ import persona.core.domain.inbox.resolveLeaderSessionTarget
 import persona.core.inbox.InboxRecord
 import persona.core.inbox.InboxTaskLinkKey
 import persona.core.navigation.Navigator
+import persona.core.navigation.PersonalTodoDetailRoute
 import persona.core.navigation.TodoDetailRoute
 
 /** Maps a linked task's rolling progress state / phase to the design system's semantic status token. */
@@ -163,6 +164,7 @@ internal fun InboxActiveFollowCard(
  * Governance buttons are strictly fail-closed behind [canGovern] (`tasks_inbox_v1` + `viewerRole == "full"` + not read-only)
  * and per-`(inboxId, taskId)` in-flight tracking.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InboxTaskLinksSection(
     record: InboxRecord,
@@ -174,15 +176,25 @@ internal fun InboxTaskLinksSection(
     onMutated: () -> Unit,
     isRouteActive: () -> Boolean,
     modifier: Modifier = Modifier,
+    canAddPersonalTodo: Boolean = false,
+    personalTodosAvailable: Boolean = false,
 ) {
     val confirmed = record.event.linkedTasks.filter(::isConfirmedTaskLink)
     val suggested = record.event.linkedTasks.filter(::isSuggestedTaskLink)
-    if (confirmed.isEmpty() && suggested.isEmpty()) return
+    val linkedPersonalTodos = record.event.linkedPersonalTodos
+    if (confirmed.isEmpty() && suggested.isEmpty() && linkedPersonalTodos.isEmpty() && !canGovern && !canAddPersonalTodo) return
 
     val inFlight by repository.taskLinkInFlight.collectAsStateWithLifecycle()
     var pendingActions by remember(record.item.id) { mutableStateOf<Map<String, PendingTaskLinkAction>>(emptyMap()) }
+    var showLinkSheet by remember(record.item.id) { mutableStateOf(false) }
+    var rebindTarget by remember(record.item.id) { mutableStateOf<InboxLinkedTask?>(null) }
+    var showCreateTaskSheet by remember(record.item.id) { mutableStateOf(false) }
+    var showAddTodoSheet by remember(record.item.id) { mutableStateOf(false) }
     val feedback = LocalAppFeedback.current
     val res = LocalResources.current
+    val managerRoster = LocalManagerRoster.current
+    val personalTodoManager = record.manager?.trim()?.takeIf { it.isNotEmpty() }
+        ?: managerRoster?.defaultManagerId?.takeIf { it.isNotBlank() }
 
     fun runGovernance(task: InboxLinkedTask, confirm: Boolean) {
         val action = if (confirm) PendingTaskLinkAction.Confirm else PendingTaskLinkAction.Remove
@@ -217,6 +229,39 @@ internal fun InboxTaskLinksSection(
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+        if (canGovern || canAddPersonalTodo) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            ) {
+                if (canGovern) {
+                    JButton(
+                        text = stringResource(R.string.inbox_task_action_link),
+                        onClick = { showLinkSheet = true },
+                        kind = JButtonKind.Secondary,
+                        size = JButtonSize.Small,
+                        icon = PersonaIcons.link,
+                    )
+                    JButton(
+                        text = stringResource(R.string.inbox_task_action_create),
+                        onClick = { showCreateTaskSheet = true },
+                        kind = JButtonKind.Secondary,
+                        size = JButtonSize.Small,
+                        icon = PersonaIcons.add,
+                    )
+                }
+                if (canAddPersonalTodo) {
+                    JButton(
+                        text = stringResource(R.string.inbox_task_action_add_todo),
+                        onClick = { showAddTodoSheet = true },
+                        kind = JButtonKind.Secondary,
+                        size = JButtonSize.Small,
+                        icon = PersonaIcons.todo,
+                    )
+                }
+            }
+        }
         if (confirmed.isNotEmpty()) {
             JSectionHeader(stringResource(R.string.inbox_linked_tasks_section), count = confirmed.size)
             confirmed.forEach { task ->
@@ -232,6 +277,7 @@ internal fun InboxTaskLinksSection(
                         navigator.navigate(inboxConversationRoute(machineId, sessionId, record.item.id))
                     },
                     onConfirm = { runGovernance(task, confirm = true) },
+                    onRebind = { rebindTarget = task },
                     onRemove = { runGovernance(task, confirm = false) },
                 )
             }
@@ -251,10 +297,65 @@ internal fun InboxTaskLinksSection(
                         navigator.navigate(inboxConversationRoute(machineId, sessionId, record.item.id))
                     },
                     onConfirm = { runGovernance(task, confirm = true) },
+                    onRebind = { rebindTarget = task },
                     onRemove = { runGovernance(task, confirm = false) },
                 )
             }
         }
+        if (linkedPersonalTodos.isNotEmpty()) {
+            JSectionHeader(stringResource(R.string.inbox_linked_personal_todos_section), count = linkedPersonalTodos.size)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                linkedPersonalTodos.forEachIndexed { index, todo ->
+                    val openTodo = if (personalTodosAvailable && personalTodoManager != null) {
+                        { navigator.navigate(PersonalTodoDetailRoute(personalTodoManager, todo.id)) }
+                    } else null
+                    JGroupItem(GroupPosition.of(index, linkedPersonalTodos.size)) {
+                        JRow(
+                            title = todo.title.ifBlank { todo.id },
+                            leadingIcon = PersonaIcons.todo,
+                            trailing = if (todo.done) ({ JTag(stringResource(R.string.inbox_personal_todo_done)) }) else null,
+                            onClick = openTodo,
+                            chevron = openTodo != null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLinkSheet || rebindTarget != null) {
+        InboxLinkTaskSheet(
+            record = record,
+            repository = repository,
+            rebindFrom = rebindTarget,
+            actionScope = actionScope,
+            isRouteActive = isRouteActive,
+            onMutated = onMutated,
+            onDismiss = {
+                showLinkSheet = false
+                rebindTarget = null
+            },
+        )
+    }
+    if (showCreateTaskSheet) {
+        InboxCreateTaskSheet(
+            record = record,
+            repository = repository,
+            actionScope = actionScope,
+            isRouteActive = isRouteActive,
+            onMutated = onMutated,
+            onDismiss = { showCreateTaskSheet = false },
+        )
+    }
+    if (showAddTodoSheet) {
+        InboxAddTodoSheet(
+            record = record,
+            repository = repository,
+            actionScope = actionScope,
+            isRouteActive = isRouteActive,
+            onMutated = onMutated,
+            onDismiss = { showAddTodoSheet = false },
+        )
     }
 }
 
@@ -269,6 +370,7 @@ private fun InboxLinkedTaskCard(
     onOpenTask: () -> Unit,
     onOpenLeader: (machineId: String, sessionId: String) -> Unit,
     onConfirm: () -> Unit,
+    onRebind: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val palette = PersonaTheme.palette
@@ -347,7 +449,7 @@ private fun InboxLinkedTaskCard(
                 JTag(leaderName)
             }
         }
-        if (gov.canConfirm || gov.canDismiss || gov.canUnlink || gov.canStopFollowing) {
+        if (gov.hasAnyAction) {
             Spacer(Modifier.padding(top = Tokens.Space.s))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -362,6 +464,15 @@ private fun InboxLinkedTaskCard(
                         size = JButtonSize.Small,
                         enabled = !busy,
                         loading = busy && pendingAction == PendingTaskLinkAction.Confirm,
+                    )
+                }
+                if (gov.canRebind) {
+                    JButton(
+                        text = stringResource(R.string.inbox_task_rebind),
+                        onClick = onRebind,
+                        kind = JButtonKind.Quiet,
+                        size = JButtonSize.Small,
+                        enabled = !busy,
                     )
                 }
                 if (gov.canDismiss) {

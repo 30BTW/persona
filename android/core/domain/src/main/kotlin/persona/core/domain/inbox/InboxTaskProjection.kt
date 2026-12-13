@@ -1,12 +1,20 @@
 package persona.core.domain.inbox
 
+import persona.core.contracts.InboxExternalEntity
 import persona.core.contracts.InboxFollow
 import persona.core.contracts.InboxLinkedTask
 import persona.core.contracts.api.ManagerRoster
+import persona.core.contracts.api.PersonalTodosModule
 import persona.core.contracts.parseTime
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /** Canonical capability key advertised by hubs/managers that support Task-to-Inbox governance routes. */
 const val CAPABILITY_TASKS_INBOX = "tasks_inbox_v1"
+
+/** Maximum rune/code-point length accepted by the server for Personal To-dos section names. */
+const val PERSONAL_TODO_SECTION_MAX = 64
 
 /** Known `InboxItem.now` keys mapped across server, Web, HarmonyOS, and Android. */
 val KnownInboxNowKeys: Set<String> = setOf(
@@ -259,4 +267,106 @@ fun inboxTaskLinkGovernance(task: InboxLinkedTask, canGovern: Boolean): InboxTas
         canStopFollowing = isEntity && hasBindingId,
         canRebind = !isEntity && (confirmed || suggested),
     )
+}
+
+/**
+ * Resolves whether the target manager (or default hub when no roster entry matches) currently enables
+ * `module.personal-todos`. Older hubs without `module.personal-todos` resolve to false so the entry stays hidden.
+ */
+fun supportsInboxPersonalTodos(
+    features: Set<String>,
+    roster: ManagerRoster?,
+    manager: String?,
+): Boolean {
+    val targetId = manager?.trim()?.takeIf { it.isNotEmpty() } ?: roster?.defaultManagerId
+    val entry = targetId?.let { id -> roster?.manager(id) }
+    if (entry != null) {
+        if (!entry.online) return false
+        val flags = entry.moduleFeatures
+        if (flags != null) return PersonalTodosModule.FEATURE in flags
+        return entry.id == roster?.defaultManagerId && PersonalTodosModule.FEATURE in features
+    }
+    return PersonalTodosModule.FEATURE in features
+}
+
+/**
+ * Fail-closed gate for creating a Personal To-do from an Inbox item: requires `module.personal-todos` enabled,
+ * an open (not done) item, verified `viewerRole == "full"`, and a non-read-only session.
+ */
+fun canCreateInboxPersonalTodo(
+    personalTodosAvailable: Boolean,
+    viewerRole: String?,
+    isDone: Boolean,
+    readOnly: Boolean = false,
+): Boolean = personalTodosAvailable && !isDone && !readOnly && viewerRole == "full"
+
+/** Stable selection key for an external entity option across Inbox-to-Task sheets. */
+fun inboxExternalEntityKey(entity: InboxExternalEntity): String = listOf(
+    entity.ref.provider,
+    entity.ref.channel.orEmpty(),
+    entity.ref.container?.kind.orEmpty(),
+    entity.ref.container?.id.orEmpty(),
+    entity.ref.item?.kind.orEmpty(),
+    entity.ref.item?.id.orEmpty(),
+).joinToString("\u001F")
+
+/** Picks the default bindable entity: first with `default_bind == true`, else the first entity. */
+fun defaultInboxExternalEntity(entities: List<InboxExternalEntity>): InboxExternalEntity? =
+    entities.firstOrNull { it.defaultBind } ?: entities.firstOrNull()
+
+/** Concrete display metadata for an external entity, degrading cleanly on older hubs without `name`/`detail`. */
+data class InboxEntityDisplay(
+    val name: String,
+    val label: String?,
+    val detail: String?,
+    val isMailThread: Boolean,
+)
+
+fun formatInboxExternalEntity(entity: InboxExternalEntity): InboxEntityDisplay {
+    val provider = entity.ref.provider.trim().lowercase()
+    val kind = entity.kind.trim().lowercase()
+    val rawName = entity.name?.trim().orEmpty()
+    val rawLabel = entity.label.trim()
+    val rawDetail = entity.detail?.trim().orEmpty()
+    val fallbackName = rawLabel.ifEmpty { null }
+        ?: rawDetail.ifEmpty { null }
+        ?: entity.ref.item?.id?.trim()?.ifEmpty { null }
+        ?: entity.ref.container?.id?.trim()?.ifEmpty { null }
+        ?: entity.kind.trim().ifEmpty { null }
+        ?: entity.ref.provider
+    val name = rawName.ifEmpty { fallbackName }
+    val label = rawLabel.takeIf { it.isNotEmpty() && it != name }
+    val detail = rawDetail.takeIf { it.isNotEmpty() && it != name }
+    val isMailThread = (provider == "mail" || provider == "email") && (kind == "thread" || kind == "mail_thread")
+    return InboxEntityDisplay(name = name, label = label, detail = detail, isMailThread = isMailThread)
+}
+
+/** Prefills Task notes from an Inbox item's summary or preview (aligned with Web `prefillNotesFromInbox`). */
+fun prefillInboxTaskNotes(summary: String?, preview: String): String =
+    summary?.trim()?.takeIf { it.isNotEmpty() } ?: preview.trim()
+
+/** Due options offered by the Inbox "Add to to-dos" sheet, aligned with Web `InboxTodoDialog`. */
+enum class InboxTodoDueChoice {
+    InOneHour,
+    Today,
+    Tomorrow,
+    None,
+}
+
+/** Computes `(dueAt, dueDate)` wire fields in the user's zone (aligned with Web `dueBody`). */
+fun computeInboxTodoDue(
+    choice: InboxTodoDueChoice,
+    now: Instant,
+    zone: ZoneId,
+): Pair<String?, String?> = when (choice) {
+    InboxTodoDueChoice.InOneHour -> now.plus(1, ChronoUnit.HOURS).toString() to null
+    InboxTodoDueChoice.Today -> null to now.atZone(zone).toLocalDate().toString()
+    InboxTodoDueChoice.Tomorrow -> null to now.atZone(zone).toLocalDate().plusDays(1).toString()
+    InboxTodoDueChoice.None -> null to null
+}
+
+/** Validates Personal To-dos section length against the server's 64-rune ceiling. */
+fun isValidPersonalTodoSection(section: String): Boolean {
+    val trimmed = section.trim()
+    return trimmed.codePointCount(0, trimmed.length) <= PERSONAL_TODO_SECTION_MAX
 }

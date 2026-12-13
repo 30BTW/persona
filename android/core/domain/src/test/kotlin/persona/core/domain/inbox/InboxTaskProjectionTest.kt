@@ -5,10 +5,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.InboxExternalEntity
 import persona.core.contracts.InboxFollow
 import persona.core.contracts.InboxLinkedTask
+import persona.core.contracts.api.ExternalNode
+import persona.core.contracts.api.ExternalRef
 import persona.core.contracts.api.HubManager
 import persona.core.contracts.api.ManagerRoster
+import persona.core.contracts.api.PersonalTodosModule
+import java.time.Instant
+import java.time.ZoneOffset
 import persona.core.domain.ServerWordedRefusalCodes
 
 class InboxTaskProjectionTest {
@@ -203,5 +209,80 @@ class InboxTaskProjectionTest {
         assertTrue("inbox_item_not_found" in ServerWordedRefusalCodes)
         assertTrue("inbox_item_changed" in ServerWordedRefusalCodes)
         assertTrue("tasks_contracts_unavailable" in ServerWordedRefusalCodes)
+    }
+
+    @Test fun personalTodoGatingEntityFormattingDueComputationAndSectionValidation() {
+        val roster = ManagerRoster(
+            managers = listOf(
+                HubManager(
+                    id = "assistant",
+                    online = true,
+                    isDefault = true,
+                    moduleFeatures = setOf(PersonalTodosModule.FEATURE),
+                ),
+                HubManager(
+                    id = "work",
+                    online = true,
+                    moduleFeatures = emptySet(),
+                ),
+                HubManager(
+                    id = "offline",
+                    online = false,
+                    moduleFeatures = setOf(PersonalTodosModule.FEATURE),
+                ),
+                HubManager(
+                    id = "legacy",
+                    online = true,
+                    moduleFeatures = null,
+                ),
+            ),
+            defaultId = "assistant",
+        )
+        assertTrue(supportsInboxPersonalTodos(emptySet(), roster, null))
+        assertTrue(supportsInboxPersonalTodos(emptySet(), roster, "assistant"))
+        assertFalse(supportsInboxPersonalTodos(setOf(PersonalTodosModule.FEATURE), roster, "work"))
+        assertFalse(supportsInboxPersonalTodos(setOf(PersonalTodosModule.FEATURE), roster, "offline"))
+        assertFalse(supportsInboxPersonalTodos(setOf(PersonalTodosModule.FEATURE), roster, "legacy"))
+        assertTrue(supportsInboxPersonalTodos(setOf(PersonalTodosModule.FEATURE), null, null))
+        assertFalse(supportsInboxPersonalTodos(emptySet(), null, null))
+
+        assertTrue(canCreateInboxPersonalTodo(personalTodosAvailable = true, viewerRole = "full", isDone = false))
+        assertFalse(canCreateInboxPersonalTodo(personalTodosAvailable = false, viewerRole = "full", isDone = false))
+        assertFalse(canCreateInboxPersonalTodo(personalTodosAvailable = true, viewerRole = "full", isDone = true))
+        assertFalse(canCreateInboxPersonalTodo(personalTodosAvailable = true, viewerRole = "readonly", isDone = false))
+        assertFalse(canCreateInboxPersonalTodo(personalTodosAvailable = true, viewerRole = null, isDone = false))
+
+        val mailEntity = InboxExternalEntity(
+            ref = ExternalRef(
+                provider = "mail",
+                channel = "acc1",
+                container = ExternalNode("mailbox", "INBOX"),
+                item = ExternalNode("thread", "sub:release"),
+            ),
+            kind = "thread",
+            label = "Mail thread",
+            name = "Release checklist",
+            detail = "me@example.com · INBOX",
+            defaultBind = true,
+            deliveryRoute = "supervisor_first",
+        )
+        val display = formatInboxExternalEntity(mailEntity)
+        assertEquals("Release checklist", display.name)
+        assertEquals("Mail thread", display.label)
+        assertEquals("me@example.com · INBOX", display.detail)
+        assertTrue(display.isMailThread)
+        assertEquals(mailEntity, defaultInboxExternalEntity(listOf(mailEntity.copy(defaultBind = false), mailEntity)))
+
+        val now = Instant.parse("2026-12-13T10:30:00Z")
+        assertEquals("2026-12-13T11:30:00Z" to null, computeInboxTodoDue(InboxTodoDueChoice.InOneHour, now, ZoneOffset.UTC))
+        assertEquals(null to "2026-12-13", computeInboxTodoDue(InboxTodoDueChoice.Today, now, ZoneOffset.UTC))
+        assertEquals(null to "2026-12-14", computeInboxTodoDue(InboxTodoDueChoice.Tomorrow, now, ZoneOffset.UTC))
+        assertEquals(null to null, computeInboxTodoDue(InboxTodoDueChoice.None, now, ZoneOffset.UTC))
+
+        assertTrue(isValidPersonalTodoSection(""))
+        assertTrue(isValidPersonalTodoSection("a".repeat(64)))
+        assertFalse(isValidPersonalTodoSection("a".repeat(65)))
+        assertEquals("Summary text", prefillInboxTaskNotes("  Summary text  ", "Preview"))
+        assertEquals("Preview", prefillInboxTaskNotes("   ", "  Preview  "))
     }
 }

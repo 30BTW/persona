@@ -41,6 +41,33 @@ internal class PinnedInboxRepository(val base: InboxRepository, val pins: Manage
         withContext(pins) { base.unlinkTaskLink(itemId, task) }
     override suspend fun rebindTaskLink(itemId: String, task: persona.core.contracts.InboxLinkedTask, toTaskId: String) =
         withContext(pins) { base.rebindTaskLink(itemId, task, toTaskId) }
+    override suspend fun listActiveTasks(itemId: String) =
+        withContext(pins) { base.listActiveTasks(itemId) }
+    override suspend fun linkTaskToItem(
+        itemId: String,
+        taskId: String,
+        markDone: Boolean,
+        forwardOnce: Boolean,
+        entity: persona.core.contracts.InboxExternalEntity?,
+    ) = withContext(pins) { base.linkTaskToItem(itemId, taskId, markDone, forwardOnce, entity) }
+    override suspend fun createTaskFromItem(
+        itemId: String,
+        title: String,
+        notes: String?,
+        directionId: String?,
+        partOf: String?,
+        markDone: Boolean,
+        bindEntity: persona.core.contracts.api.ExternalRef?,
+    ) = withContext(pins) { base.createTaskFromItem(itemId, title, notes, directionId, partOf, markDone, bindEntity) }
+    override suspend fun createPersonalTodoFromItem(
+        itemId: String,
+        title: String?,
+        dueAt: String?,
+        dueDate: String?,
+        section: String?,
+    ) = withContext(pins) { base.createPersonalTodoFromItem(itemId, title, dueAt, dueDate, section) }
+    override suspend fun listPersonalTodoSections(itemId: String) =
+        withContext(pins) { base.listPersonalTodoSections(itemId) }
     override fun peekInboxSenders(itemId: String, version: Long?, manager: String?) =
         base.peekInboxSenders(itemId, version, manager ?: pins.manager(listOf("inbox", InboxItemKey.hubId(itemId), "senders")))
     override suspend fun inboxSenders(itemId: String, version: Long?, force: Boolean) =
