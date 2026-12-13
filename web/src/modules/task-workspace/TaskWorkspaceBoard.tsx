@@ -714,6 +714,21 @@ export function TaskWorkspaceBoard({
     [board, activeDirectionId],
   );
 
+  const [directionDoneExpanded, setDirectionDoneExpanded] = useState<boolean>();
+  const directionDoneCount = activeDirectionId ? canvasBoard?.counts.done ?? 0 : 0;
+  const directionDoneOpen = directionDoneExpanded ?? (canvasBoard?.counts.open_total === 0);
+  const directionDoneRef = useRef<HTMLButtonElement>(null);
+  const directionFeed = useWorkspaceHistoryFeed({
+    enabled: directionDoneCount > 0 && directionDoneOpen && canvasTab === "overview" && !selectedId && (!narrow || narrowCanvasOpen),
+    status: "done",
+    direction: activeDirectionId,
+    repositories: repositoryFilters,
+    q: "",
+    manager,
+    owner,
+    refreshKey: historyRefreshKey,
+  });
+
   const scopedTaskIds = useMemo(
     () => collectDirectionScopedTaskIds(activeDirectionId, board, unfilteredSnap?.board),
     [activeDirectionId, board, unfilteredSnap?.board],
@@ -784,6 +799,7 @@ export function TaskWorkspaceBoard({
 
   const openWorkspaceScope = useCallback(
     (nextDirectionId: string, tab?: WorkspaceCanvasTab) => {
+      setDirectionDoneExpanded(undefined);
       setActiveDirectionId(nextDirectionId);
       if (tab) setCanvasTab(tab);
       else if (focused && nextDirectionId) setCanvasTab("overview");
@@ -1527,6 +1543,34 @@ export function TaskWorkspaceBoard({
         canWrite={canWrite}
         loading={isColdLoading}
         board={canvasBoard}
+        directionHistory={directionDoneCount > 0 && (
+          <section className="flex flex-col gap-2" data-testid="tw-direction-history">
+            <DisclosureHeader
+              ref={directionDoneRef}
+              open={directionDoneOpen}
+              onToggle={() => setDirectionDoneExpanded(!directionDoneOpen)}
+              className="tw-overview-heading flex min-h-7 items-center gap-2"
+            >
+              {t("task-workspace.done_fold_label", { count: directionDoneCount })}
+            </DisclosureHeader>
+            <DisclosureBody open={directionDoneOpen} lazy className="tw-overview-list">
+              {renderHistoryFeed({
+                status: "done",
+                feed: directionFeed,
+                items: directionFeed.fallback404
+                  ? (doneDirectionBuckets.find((bucket) => bucket.id === activeDirectionId)?.tasks ?? [])
+                      .map((task) => sidebarTaskToHistoryItem(task, "done"))
+                  : directionFeed.items,
+                hideDirection: true,
+              })}
+            </DisclosureBody>
+          </section>
+        )}
+        onShowDirectionHistory={() => {
+          setDirectionDoneExpanded(true);
+          directionDoneRef.current?.focus({ preventScroll: true });
+          directionDoneRef.current?.scrollIntoView?.({ block: "start" });
+        }}
         focused={focused}
         activeTab={canvasTab}
         onSelectTab={setCanvasTab}
