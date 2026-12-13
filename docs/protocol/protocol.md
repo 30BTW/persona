@@ -372,7 +372,7 @@ session list. Ordinary coding Agents and extensions cannot call it.
 
 `GET /api/v1/assistant/health/intake/changes?space=health&after=<seq>&limit=<n>` requires full device credentials
 and always targets the default manager, without a manager header or query. `after` is exclusive and nonnegative;
-`limit` defaults to 100 (1–1000). The result is `{changes: [HealthIntakeEntry], next, has_more}`. Entries are in ascending
+`limit` defaults to 100 (1–1000). The result is `{changes: [HealthIntakeRow], next, has_more}`. Entries are in ascending
 `seq` order, including revoked records with `deleted_at`. The stream gives current record states, so a record added
 and revoked before the read may appear only as a tombstone. `next` is the last sequence in the page, or the requested
 `after` for an empty page. Use `next` to paginate; sequence gaps are valid, and row counts are not cursors.
@@ -2924,7 +2924,7 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 | GET | `/api/v1/assistant/health/intake?days=7&space=health` | `{items:[id],water:{today,goal,entries},protein:{today,goal,entries},days:[{date,water,protein}],zone,water_extension?}`. Full or answer role; no extension scope. See "Health intake" for types, defaults and limits. Omit manager selection to use the default; `space` does not route. |
 | POST | `/api/v1/assistant/health/intake?space=health` | `{id,kind,amount?,at?,note?}` → `{entry,today:{water,protein},zone}`. The caller's UUID makes retries idempotent, including after undo. Full or answer role; see "Health intake". Omit manager selection to use the default; `space` does not route. |
 | DELETE | `/api/v1/assistant/health/intake/{id}?space=health` | Undo from any date → `{today:{water,protein},zone}`. Repeating an undo succeeds; unknown id 404. Full role only; see "Health intake". Omit manager selection to use the default; `space` does not route. |
-| GET | `/api/v1/assistant/health/intake/changes?after=0&limit=100&space=health` | `{changes:[HealthIntakeEntry],next,has_more}`: current row states after the cursor, ordered by `seq`, including undo markers. Full role only; see "Health intake". Omit manager selection to use the default; `space` does not route. |
+| GET | `/api/v1/assistant/health/intake/changes?after=0&limit=100&space=health` | `{changes:[HealthIntakeRow],next,has_more}`: current row states after the cursor, ordered by `seq`, including undo markers. Full role only; see "Health intake". Omit manager selection to use the default; `space` does not route. |
 | POST | `/api/v1/assistant/health/intake/ui?space=health` | `{context?,state?,action?,values?}` → an extension-page action result `{view,toast?}`. The manager draws water and protein pages under reserved `-health-intake/pages`. Full role only; see "Intake detail pages". Omit manager selection to use the default; `space` does not route. |
 | POST | `/api/v1/assistant/health/intake/import?space=health` | No body → `{imported,extension_disabled,settings}`. Move legacy water records and settings, then keep the extension off. Full role only; see "Water extension import". Omit manager selection to use the default. |
 | POST | `/api/v1/assistant/health/water/reminder?space=health` | `{reminder:string,action:"drink"\|"snooze"\|"log",amount?:string}` → `{toast:string}`. Fixed `HEALTH_WATER` notification buttons; full role only; see "Water reminders". Omit manager selection to use the default; `space` does not route. |
@@ -4098,7 +4098,7 @@ manager, even while another manager is selected in the app. The hub selects a ma
 that header/query, or the default when both are absent; `space=health` does not select a
 manager. Clients may retain it as a context marker, but must still omit manager selection.
 
-`HealthIntakeEntry` is the stored record returned by POST, today's `entries`, and the changes feed:
+`HealthIntakeRow` is the stored record returned by POST, today's `entries`, and the changes feed:
 
 | Field | JSON type | Meaning |
 | --- | --- | --- |

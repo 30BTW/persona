@@ -27,7 +27,7 @@ Three optional hub integrations: Lark gateway (third-party user-authenticated we
 | Moments links | `LarkMomentsCard` / `LarkMomentsPostView` | Shared-post preview opens one post / comments; no browsable feed |
 | User-related Moments | Inbox via extension, formerly hub inbox_moments.go; knowledge | Comments on own post, replies / mentions: one event per post, AI sorting / comment drafts, Send posts comment back (`docs/assistant/inbox.md` “Moments”) |
 | Other links | `LinkSheet` WebView | Minutes / events / tasks / approvals in in-app web cards |
-| AI Lark tools | Hub, `server/internal/lark` / assistant `lark_api` | Read-only search / read messages, docs, Moments, calendar, Minutes as context |
+| AI Lark tools | With the Lark gateway extension: its skill and MCP `lark_chats` / `lark_messages` / `lark_search`; without a gateway: official lark-cli through the assistant's `lark-cli` wrapper and the read-only `larkcli` connector (`larkcli_chats` / `larkcli_messages` / `larkcli_search` in `server/internal/modules/lark/connector/larkcli`; `server/internal/lark` holds only the hub config) | Read-only search / read messages, docs, Moments, calendar, Minutes as context |
 | Persona in Lark | Bot (`docs/extensions/bots.md`) | DM self-built bot = main chat; extra Persona entry, not copied Lark feature |
 
 `FeishuLinks.route(_:)` routes docs→`.doc`, Moments `…/client/moments/detail?postId=`→`.momentsPost`, others nil→web. `FeishuRoute` only chat / doc / profile / momentsPost, destinations from individual messages / links.

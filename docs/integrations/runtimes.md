@@ -1229,7 +1229,7 @@ When run from that store without `--no-update`, the companion reports `persona-a
 installs the version `personad` carries as the new `current` ("Auto-update (optional)" above), waits for active ACP turns,
 availability probes, rewinds, phone permission cards and finite background work to finish, then stops `agy acp` and exits so
 its supervisor restarts it on the new code; direct launches outside the store leave self-update off. Finite background work
-is what the node's drain counts above, found in every session an `agy acp` process has loaded (`acpFiniteBackground`): a
+is what the node's drain counts above, found in every session an `agy acp` process has loaded; the companion's own check for this wait is `acpProtected(acp, true)` in `integrations/antigravity/lib/runtime.js` (the node-side `agyFiniteBackground` in `server/internal/node/agybridge.go` only reads the session rows the companion reports): a
 command matched to its call, a workflow, a subagent, never a `schedule`, and only tasks started after that process did
 (#17138), since stopping the process stops them all; an unreadable summary database counts as work, as in the
 stalled-prompt recovery. `updateDrainMaxMs` (10 minutes by default) still bounds that wait. The same work keeps the

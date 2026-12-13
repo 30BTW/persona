@@ -55,7 +55,8 @@ allocation back with `persona_core_bytes_free` on every path. `displayAnswer` ta
 label. These synchronous calls run on their caller, so sizable projections stay off the main actor. No production
 client calls them yet.
 
-The test-only replay in `ProjectionBindingReplay` and `TranscriptProjectionReplay` reads the unchanged fixtures and
+The test-only `ProjectionBindingReplay` harness (its `turns()` and `taskIndex()` extensions live in
+`TranscriptProjectionReplay.swift`) reads the unchanged fixtures and
 compares complete expected objects, including exact array order and integer-vs-boolean distinctions. It pins exact
 case-name manifests, exercises malformed input in each domain, and catches deliberately wrong expected objects through
 the same comparison. `PersonaCoreProjectionTests` runs this on macOS through the real C XCFramework:

@@ -16,7 +16,7 @@ Delegate has two outcomes only (answer, ask), so it has no middle class.
 
 Real, rendered by the production code: the assistant's CLAUDE.md and supervision policy (system prompt), the context block, the task run
 (`prompts.RenderTaskRun`) or supervision message (`prompts.RenderSupervise`), the delegate prompts, and the assistant's tool list (the hub's
-tool goldens). The model's calls are read by the production parsers: `parseNotifyUserArgs`, `parseAskEscalateArgs`, `escalateLevel` and
+tool goldens). The model's calls are read by the production parsers: `pushgrade.ParseArgs`, `parseAskEscalateArgs`, `escalateLevel` and
 `judgeDelegateWith` (red-line rules included).
 
 Stand-ins: the snapshot does not yet carry what was notified recently, where the owner is looking, or what the owner answered in a chat.
