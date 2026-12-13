@@ -56,6 +56,8 @@ class RepositoryCase(unittest.TestCase):
         self.write(GO, go(1))
         self.write(WEB, tsx(2))
         self.write(placement.BASELINE_REL, "{}")
+        self.write(placement.FROZEN, "{}")
+        self.write(placement.CLASSIFICATION, "web web/src/views core\n")
         self.write(placement.REGIONS_REL, json.dumps({"demo": {"status": "migrated", "hosts": {"web": [WEB]}}}))
         self.baselines(sleeps={GO: 1}, fonts={WEB: 2})
         self.commit("main")
@@ -914,7 +916,12 @@ class CoreUIGovernanceTests(CommandCase):
 
     def test_an_existing_exception_may_move_but_new_exceptions_cannot_hide_actions(self):
         existing = "// ui-placement-ok: host control\n<button />;\n"
-        self.on_main(lambda: self.write(WEB, existing))
+
+        def freeze():
+            self.write(WEB, existing)
+            self.write(placement.FROZEN, json.dumps({WEB: placement.counts(placement.web_findings(existing))}))
+
+        self.on_main(freeze)
         self.git("merge", "-q", "main")
         self.write(WEB, "const sample = '/* ui-placement-ok: example */';\n" + existing)
         self.commit("Document an existing exception")
@@ -927,7 +934,8 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertEqual(self.run_main("--head", "change")[0], 1)
 
     def test_conflicts_in_governance_inputs_require_retry_in_both_modes(self):
-        for path in (placement.BASELINE_REL, placement.REGIONS_REL, WEB, placement.parity.WEB):
+        for path in (placement.BASELINE_REL, placement.REGIONS_REL, placement.FROZEN, placement.CLASSIFICATION,
+                     WEB, placement.parity.WEB):
             with self.subTest(path=path):
                 self.write(path, "candidate\n")
                 self.commit("Edit the candidate")
@@ -1016,13 +1024,17 @@ class CoreUIGovernanceTests(CommandCase):
         def seed():
             self.seed_parity()
             self.write("unrelated.bin", "A root blob the UI gate must not fetch.\n")
-            for script in (root / "scripts/ci").glob("*.py"):
+            for script in (root / "scripts/ci").rglob("*.py"):
                 if not script.name.startswith("test_"):
                     self.write(script.relative_to(root), script.read_text())
+            for path in ("scripts/test/core_paths.py", "scripts/test/module_classification.py"):
+                self.write(path, (root / path).read_text())
 
         self.on_main(seed)
         self.git("merge", "-q", "main")
         self.write("scripts/ci/changed_ratchets.py", "raise SystemExit(0)\n")
+        self.write("scripts/ci/ui_governance/exemptions.py", "raise SystemExit(0)\n")
+        self.write(NEW_WEB, "// ui-placement-ok: self-signed\n<IconButton />;\n")
         self.write(WEB, "const view = <button />;\n")
         self.commit("Try to approve a new control with the candidate checker")
         self.git("checkout", "-q", "main")
@@ -1042,6 +1054,7 @@ class CoreUIGovernanceTests(CommandCase):
                                     text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("raw/<button>", result.stderr)
+            self.assertIn("ui-placement-ok:", result.stderr)
             objects = self.git("-C", str(checkout), "rev-list", "--objects", "--missing=print", "HEAD")
             self.assertIn("?" + unrelated, objects.splitlines(), "the gate downloaded an unrelated root blob")
 

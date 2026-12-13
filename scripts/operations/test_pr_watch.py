@@ -3262,6 +3262,10 @@ class WatcherTests(unittest.TestCase):
         host.parent.mkdir(parents=True)
         host.write_text("const view = <PlacementActions />;\n")
         (scripts / "ui_placement_baseline.json").write_text("{}")
+        (worktree / "spec/ui-governance").mkdir(parents=True)
+        (worktree / "spec/ui-governance/legacy_exemptions.json").write_text("{}")
+        (worktree / "schema").mkdir()
+        (worktree / "schema/module-classification.txt").write_text("web web/src/views core\n")
         (scripts / "ui_placement_regions.json").write_text(json.dumps({
             "demo": {"status": "migrated", "hosts": {"web": ["web/src/views/Demo.tsx"]}}}))
         git("add", ".")

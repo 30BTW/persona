@@ -41,6 +41,7 @@ jobs:
           fi
           echo "Checking $base + $head with guards from $base"
           git -C "$GITHUB_WORKSPACE" archive --prefix=scripts/ci/ "$base:scripts/ci" | tar -x -C "$RUNNER_TEMP"
+          git -C "$GITHUB_WORKSPACE" archive --prefix=scripts/test/ "$base:scripts/test" core_paths.py module_classification.py | tar -x -C "$RUNNER_TEMP"
           python3 -I -B - "$RUNNER_TEMP/scripts/ci" "$base" "$GITHUB_WORKSPACE" <<'PY'
           import sys
           sys.path.insert(0, sys.argv[1])

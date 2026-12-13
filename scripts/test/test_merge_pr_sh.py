@@ -76,6 +76,10 @@ class MergePrTests(unittest.TestCase):
         (self.repo / "scripts/ci").mkdir()
         for name in RATCHET_SCRIPTS:
             shutil.copy2(SCRIPTS / "ci" / name, self.repo / "scripts/ci" / name)
+        shutil.copytree(SCRIPTS / "ci/ui_governance", self.repo / "scripts/ci/ui_governance",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        (self.repo / "spec/ui-governance").mkdir(parents=True)
+        (self.repo / "spec/ui-governance/legacy_exemptions.json").write_text("{}\n")
         for rel in ("scripts/test/core_paths.py", "scripts/test/module_classification.py", "scripts/ci/android-shards.py",
                     "schema/core-paths.txt", "schema/module-classification.txt", "android/settings.gradle.kts"):
             (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -292,6 +296,20 @@ class MergePrTests(unittest.TestCase):
         result, calls = self.merge_pr(self.view(self.open_pr(files={GO_TEST: wait % " // sleep-ok: the child exits"})))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.merges(calls)), 1)
+
+    def test_a_new_component_cannot_sign_its_own_placement_exemption(self):
+        (self.repo / "scripts/ci/ui_placement_baseline.json").write_text("{}\n")
+        (self.repo / "scripts/ci/ui_placement_regions.json").write_text(
+            json.dumps({"header": {"status": "pending", "hosts": {"web": []}}}))
+        self.git("add", "scripts/ci")
+        self.git("commit", "-q", "-m", "Freeze placement exemptions")
+        self.git("push", "-q", "origin", "main")
+        source = "export const Toggle = () => <>{/* ui-placement-ok: self-signed */}<IconButton /></>;"
+        head = self.open_pr(files={"web/src/views/chat/ChatWidthToggle.tsx": source})
+        result, calls = self.merge_pr(self.view(head))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("New or reassigned inline exemptions", result.stderr)
+        self.assertEqual(self.merges(calls), [])
 
     def test_an_unformatted_go_file_blocks_the_merge(self):
         """The Go files the PR changes under server/ must be gofmt-formatted (merge_gofmt.py); formatted, it merges."""
