@@ -455,6 +455,7 @@ export struct MarkdownText {
     this.prevText = this.text; this.prevExtractSlots = this.extractTranslationSlots; this.parseBlocks(); this.syncTranslationAttachment(); }
   aboutToReuse(): void {
     this.disposed = false;
+    this.blocks = [];
     this.prevText = this.text;
     this.prevExtractSlots = this.extractTranslationSlots;
     this.parseBlocks();
@@ -505,7 +506,9 @@ export struct MarkdownText {
     const replaced = modeChanged || isMarkdownMessageReplacement(this.prevText, nextText);
     this.prevText = nextText;
     this.prevExtractSlots = nextExtract;
-    if (replaced) { this.clearSelectionSafely(); this.cache.reset(); }
+    // A replaced text (a recycled bubble now showing another message) must not keep the old block wrappers:
+    // their ForEach items were built from the old values and would go on showing the earlier message.
+    if (replaced) { this.clearSelectionSafely(); this.cache.reset(); this.blocks = []; }
     this.readSequence++; this.original = ''; this.pending = false; this.unavailable = false;
     this.parseBlocks();
   }
@@ -601,7 +604,7 @@ export struct MarkdownText {
     this.refreshShortFileLabels(parsed);
     const keys = new Map<MarkdownBlock, string>();
     parsed.forEach((block: MarkdownBlock, index: number) => {
-      const value = this.ownMessage || block.kind === 'table' ? block.kind : block.source;
+      const value = block.kind === 'table' ? block.kind : block.source;
       keys.set(block, entries ? entries[index].key : String(index) + ':' + value + (extractSlots ? ':slotted' : ''));
     });
     this.blocks = reconcileBoundRows(this.blocks, parsed, (b: MarkdownBlock) => keys.get(b)!, this, this, 'text', 'text');
