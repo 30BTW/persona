@@ -13221,6 +13221,10 @@
       "value": "{n} 次工具调用"
     },
     {
+      "name": "activity_read_named",
+      "value": "读取了 {name}"
+    },
+    {
       "name": "browser_script",
       "value": "运行了页面脚本"
     },

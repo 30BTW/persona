@@ -1159,7 +1159,7 @@ export type TranscriptDisplayRow =
   | { kind: 'collaboration'; id: string; step: ToolInspectionStep; handle: string }
   | { kind: 'input' | 'narration' | 'reply' | 'image' | 'event' | 'next_step'; id: string; item: TranscriptItem; proposal?: NextStepProposal; duration?: TranscriptItem; processIds?: string[]; leadIds?: string[]; partialProcess?: boolean; supervisionActivity?: SupervisionActivity };
 
-/** A viewed image forms its own disclosure when it interrupts a run of file or command activity. */
+/** A viewed image forms its own disclosure when it interrupts a run of file or command activity (not in Claude sessions, whose desktop transcript keeps it in the group). */
 export function isImageInspection(step: ToolInspectionStep): boolean {
   const name = String(step.use.tool_name ?? step.use.tool ?? step.use.name ?? '').toLowerCase().replace(/^functions\./, '');
   return name === 'view_image' || name === 'imageview' || ((name === 'read' || name === 'read_file') && step.images.length > 0);
@@ -1395,7 +1395,7 @@ export function projectTranscriptRows(input: readonly TranscriptItem[], live: bo
           }
           const name = String(step.use.tool_name ?? step.use.tool ?? step.use.name ?? '').toLowerCase().replace(/^functions\./, '');
           const next = ['todowrite', 'update_plan', 'mcp__ccd_turn__update_plan', 'taskcreate', 'taskupdate', 'tasklist'].includes(name) ? 'plan' :
-            isImageInspection(step) ? 'image' : 'activity';
+            isImageInspection(step) && !claude ? 'image' : 'activity';
           if (family && family !== next) flush();
           family = next;
         }

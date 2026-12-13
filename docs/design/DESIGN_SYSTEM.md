@@ -3072,7 +3072,9 @@ transcript reads: "Ran page script on localhost", "Captured page", "Zoomed in on
 in, resized browser"), four at most and then "N more". The raw `mcp__server__tool` name stays in the step's detail sheet.
 A step whose result brought pictures back shows the first as a small tile at its row's end
 (`Tokens.toolThumbnailWidth` × `Tokens.toolThumbnailHeight`, 40 × 26 vp, before the row's chevron), and a closed group line the first two; each opens the
-conversation's photo viewer.
+conversation's photo viewer. In a Claude session a picture the model reads stays a row of its group, "Read pc3.jpeg", and the
+group line names it when it is the group's only picture ("Ran 1 command, read pc3.jpeg"; #31090); other agents keep a
+viewed image as a line of its own.
 
 A tool row says what its call came to when the node sends `outcome` (#4303, `docs/protocol/protocol.md` "Tool
 outcomes"). Only a call that ran and failed turns the row and its chip red, and its result says "Exit code N". A call

@@ -13221,6 +13221,10 @@
       "value": "ツール呼び出し {n} 件"
     },
     {
+      "name": "activity_read_named",
+      "value": "{name} を読み取り"
+    },
+    {
       "name": "browser_script",
       "value": "ページスクリプトを実行"
     },

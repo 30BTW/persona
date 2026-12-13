@@ -240,7 +240,7 @@ export function browserStepActions(use: TranscriptItem, t: NamingWords): Browser
 
 const summaryLimit = 4;
 
-function lowerFirst(phrase: string): string {
+export function lowerFirst(phrase: string): string {
   // English phrases continue a sentence; "URL"-style words and scripts without case stay as they are.
   return /^[A-Z][a-z]/.test(phrase) ? phrase.charAt(0).toLowerCase() + phrase.slice(1) : phrase;
 }

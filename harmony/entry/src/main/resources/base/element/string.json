@@ -13221,6 +13221,10 @@
       "value": "{n} tool calls"
     },
     {
+      "name": "activity_read_named",
+      "value": "Read {name}"
+    },
+    {
       "name": "browser_script",
       "value": "Ran page script"
     },

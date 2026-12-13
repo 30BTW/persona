@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue, ToolInspectionStep, ToolTurnProjection, WorkInspectionStep, TranscriptItem } from './Domain';
-import { browserAction, browserStepActions, browserSummary, browserTool, mcpDisplayName, mcpName } from './ToolNaming.ts';
+import { browserAction, browserStepActions, browserSummary, browserTool, lowerFirst, mcpDisplayName, mcpName } from './ToolNaming.ts';
 import type { BrowserAction } from './ToolNaming.ts';
 
 function record(value: JsonValue | undefined): JsonObject | undefined {
@@ -168,12 +168,21 @@ export function recordedAction(step: ToolInspectionStep, t: WorkWords): string {
   if (workToolStatus(step, false) !== 'done') return workAction(step.use, t);
   if (isBrowserStep(step.use)) return browserLabel(step.use, t, step.result?.text || '') || workAction(step.use, t);
   const kind = activityKind(step);
+  if (kind === 'image' && readImageName(step)) return t('activity_detail_read');
   if (kind === 'image' || kind === 'read') return t('activity_detail_' + kind);
   if (kind === 'search') {
     const input = toolInput(step.use), path = firstText(input, ['path', 'cwd', 'directory']);
     if (path && firstText(input, ['pattern', 'query'])) return t('activity_search_in').replace('{path}', path);
   }
   return workAction(step.use, t);
+}
+const imageFile = /\.(?:png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/i;
+function fileName(path: string): string { return path.split(/[/\\]/).pop() || path; }
+/** The name of the picture file a Read step opened, as the desktop transcript names it ("Read pc3.jpeg"). */
+function readImageName(step: ToolInspectionStep): string {
+  if (!/^(?:functions\.)?(?:read|read_file|readfile)$/i.test(workToolName(step.use))) return '';
+  const path = firstText(toolInput(step.use), ['file_path', 'path']);
+  return path && (imageFile.test(path) || step.images.length > 0) ? fileName(path) : '';
 }
 function activityCount(kind: ActivityKind, count: number, t: WorkWords): string {
   const group = ['shell', 'read', 'edit', 'search', 'image', 'fetch'].includes(kind) ? kind : 'other';
@@ -208,6 +217,10 @@ export function activityHeading(work: ToolTurnProjection, t: WorkWords): Activit
   // A group of the Claude browser's calls reads as what they did ("Ran page script 4 times, captured page").
   const browserActions: BrowserAction[] = [];
   let browserOnly = true;
+  // A single picture read by file reads by its name ("read pc3.jpeg").
+  const imageNames: string[] = [];
+  const countPhrase = (kind: ActivityKind, count: number): string => kind === 'image' && count === 1 && imageNames.length === 1 && imageNames[0]
+    ? t('activity_read_named').replace('{name}', () => imageNames[0]) : activityCount(kind, count, t);
   for (const step of work.inspectionSteps) {
     if (step.kind === 'fold') {
       folded += step.toolCount;
@@ -236,6 +249,7 @@ export function activityHeading(work: ToolTurnProjection, t: WorkWords): Activit
     } else if (workStatusFailed(status)) {
       result.failures++;
     } else if (status !== 'done') exception = status;
+    if (kind === 'image') imageNames.push(readImageName(step));
     if (isBrowserStep(step.use)) browserActions.push(...browserStepActions(step.use, t));
     else browserOnly = false;
     const category = ['shell','read','edit','search','image','fetch'].includes(kind) ? kind : 'tool';
@@ -262,9 +276,11 @@ export function activityHeading(work: ToolTurnProjection, t: WorkWords): Activit
       if (description && (result.kind === 'shell' || result.kind === 'agent')) result.title = description.split('\n', 1)[0];
       else if (result.kind === 'shell' && workTarget(only.use)) result.title = t('activity_ran_command').replace('{command}', () => workTarget(only!.use));
       else result.title = ['shell','read','edit','search','image','fetch'].includes(result.kind) ?
-        activityCount(result.kind, counts.get(result.kind) || 1, t) : workAction(only.use, t);
+        countPhrase(result.kind, counts.get(result.kind) || 1) : workAction(only.use, t);
     } else {
-      result.title = Array.from(counts, ([kind, count]) => activityCount(kind, count, t)).join(t('activity_separator'));
+      // Later phrases continue the sentence ("Ran 1 command, read pc3.jpeg"), as the desktop transcript reads.
+      result.title = Array.from(counts, ([kind, count], index: number) => index ? lowerFirst(countPhrase(kind, count)) : countPhrase(kind, count))
+        .join(t('activity_separator'));
     }
   } else {
     result.title = notice || t('work_summary');
@@ -322,6 +338,8 @@ export function workTarget(use: TranscriptItem): string {
       }
     }
   }
+  // A picture file reads by its name, as the desktop transcript shows it ("Read pc3.jpeg").
+  if (kind === 'read' && imageFile.test(subject)) subject = fileName(subject);
   if (kind === 'agent') subject = firstText(input, ['name', 'description', 'agent_path', 'subagent_type']) || subject;
   if (kind === 'wait') subject = firstText(input, ['duration', 'name']) || subject;
   if (kind === 'skill') subject = firstText(input, ['skill', 'name']) || subject;
