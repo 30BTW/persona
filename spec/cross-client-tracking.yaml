@@ -730,7 +730,7 @@ items:
     evidence:
       issues: [14802, 22476, 18024, 28451]
       paths:
-        - server/internal/assistant/integrations_compat.go
+        - server/internal/assistant/integrationscompat/integrations_compat.go
         - server/internal/assistant/capability_routes.go
         - server/internal/assistant/channels_revision_test.go
         - server/internal/extmgr/extension_compat.go

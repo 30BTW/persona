@@ -2634,7 +2634,7 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		if to := s.queuedSwitchOf(r.m.ID, c.SessionID); to != "" { // agents_switch queued it for the end of its turn
 			fmt.Fprintf(&b, " · switch_queued=%s", to)
 		}
-		if reset, ok := usageLimitReset(c); ok { // stopped on its subscription's usage limit (usage_limit.go)
+		if reset, ok := usageLimitReset(c); ok { // stopped on its subscription's usage limit (limitwait)
 			fmt.Fprintf(&b, " · usage_limit resets_at=%s", reset.Format(time.RFC3339))
 		} else if c.TurnErrorKind == proto.TurnErrorUsageLimit && c.TurnError != "" {
 			b.WriteString(" · usage_limit")

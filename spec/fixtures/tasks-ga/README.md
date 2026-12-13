@@ -27,7 +27,7 @@ regression samples serve people upgrading Persona and maintainers checking compa
 the corresponding `expected_todos_v2: false` or `expected_tasks_kernel: false` returns `409 configuration_conflict`.
 Each conflict contains a nonempty `error` message. The fixture includes a launcher, a conversation opened by an
 extension, and a time zone in the same patch. Rejection takes place before model saves, conversation-origin changes,
-settings writes, broadcasts, or snapshot publication. [Integrations handler](../../../server/internal/assistant/integrations_compat.go) · [HTTP fixture](../../../server/internal/hub/tasks_ga_baseline_test.go)
+settings writes, broadcasts, or snapshot publication. [Integrations handler](../../../server/internal/assistant/integrationscompat/integrations_compat.go) · [HTTP fixture](../../../server/internal/hub/tasks_ga_baseline_test.go)
 
 An accepted `true` write or a `tasks_kernel: null` reset can accompany other settings edits while preserving the saved
 Labs values. The six attention preferences are independently writable. [Profile lifecycle](../../../server/internal/assistant/profile_tasks_kernel_test.go)

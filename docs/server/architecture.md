@@ -2455,6 +2455,17 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   tool call with the package's `AsToolCall` itself. The root's tests of a silent node stay in the root (they run tool
   calls on a whole `Service` through a hub whose node never answers, and read the devices' resource samples); the
   bound, the tests' waits and the error's text are the package's own tests.
+- **The usage-limit waits** are `assistant/limitwait` (#31033), application code with no `Host`: it completes what a
+  session list says of a subscription's usage limit (`DecorateLimit`), says when the limit resets, whether the
+  session waits it out or is taken up after it and when the manager continues its work, and reads the
+  provider-advertised recovery time a failed scheduled run may wait for. `usage_limit.go` moved whole, its function
+  bodies unchanged; the root reads the names it calls through aliases under their old names in `fleet.go`, so no
+  caller changed. It cannot join `usagelimit`, which `models` imports.
+- **The Integrations v2 settings compatibility** is `assistant/integrationscompat` (#31033): the value older clients
+  read, the refusal of a write that turns it off or expected another value, and the expected revision an older
+  channel editor leaves out. `integrations_compat.go` moved whole; `profile.go`, `profile_write.go` and
+  `channels_routes.go` call the package. The routes' test `integrations_compat_test.go` stays in the root: it drives
+  the profile and channel routes on a whole `Service`.
 - **The attachments** are `assistant/attachments` (#7891, #2437, `docs/assistant/unified-entry.md` "Attachments"): which
   paths on the assistant's computer an agent may be handed as the user's attachments (the conversation's pictures, the
   node's uploads, or a path a message of the user's carries), the paths a text names that count too, and the hand-off:

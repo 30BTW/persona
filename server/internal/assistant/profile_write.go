@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
+	"github.com/nwverse/persona/server/internal/assistant/integrationscompat"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -148,7 +149,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusConflict, "settings_v2_graduated", i18n.Err("assistant-profile.settings_v2_graduated"))
 		return
 	}
-	if !acceptIntegrationsV2Write(w, in.IntegrationsV2, in.ExpectedIntegrationsV2) {
+	if !integrationscompat.AcceptIntegrationsV2Write(w, in.IntegrationsV2, in.ExpectedIntegrationsV2) {
 		return
 	}
 	if (in.TodosV2 != nil && in.ExpectedTodosV2 != nil && !*in.ExpectedTodosV2) ||

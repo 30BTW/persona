@@ -709,7 +709,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		list[i].TurnError, list[i].TurnErrorKind = turnError(list[i])
 		// A task Agent's turn with no output: interrupted or stopped, not done (silent_turns.go, #10187).
 		putQuietTurn(&list[i], quiet, lang)
-		decorateLimit(&list[i]) // a subscription's usage limit and when it resets (usage_limit.go)
+		decorateLimit(&list[i]) // a subscription's usage limit and when it resets (limitwait)
 		list[i].TurnErrorCode = sessionTurnErrorCode(list[i])
 		putUpstreamTurn(&list[i], upstream)
 		if list[i].TurnError != "" {

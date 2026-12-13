@@ -485,6 +485,15 @@ var movedClusters = []struct {
 		"appUploadName", "textPath", "isHomeAttachmentPath", "hasUnsafeAttachmentPath", "attachmentRules",
 		"attachmentPathSlashes", "isPathLeftBoundary", "isPathRightDelim", "isPathRightBoundary", "saidContainsPath",
 		"replaceAttachmentPaths", "isPicturePath"}},
+	// The usage-limit waits (#31033): when a subscription's usage limit resets, whether a session waits it out or is
+	// taken up after it, when the manager continues, and a failed scheduled run's provider recovery time. usage_limit.go
+	// moved whole; the root reads the names it calls through aliases under their old names (fleet.go), so the row lists
+	// only the two names that left without one.
+	{"assistant", "assistant/limitwait", []string{"usage_limit"}, []string{"usageLimitTurnText", "maxScheduledRecoveryHorizon"}},
+	// The Integrations v2 settings compatibility (#31033): integrations_compat.go moved whole and its three callers name
+	// the package; the root's route test integrations_compat_test.go stays.
+	{"assistant", "assistant/integrationscompat", []string{"integrations_compat"}, []string{"integrationsV2CompatibilityValue",
+		"acceptIntegrationsV2Write", "channelExpectedRevision"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

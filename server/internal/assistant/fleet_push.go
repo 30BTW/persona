@@ -262,7 +262,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		sess.Background = append([]proto.BackgroundTask{{ID: "completion-children", Kind: proto.BackgroundTaskKindAgent}}, sess.Background...)
 	}
 	if ok && limitTakenUp(sess, time.Now()) {
-		// A usage limit stopped it until the reset, and its CLI or the manager goes on with it then (usage_limit.go): the
+		// A usage limit stopped it until the reset, and its CLI or the manager goes on with it then (limitwait): the
 		// work did not finish, and nothing is the user's to do. The turn stays followed, so the end after the reset is
 		// the one pushed, timed from this start. One nothing takes up is pushed below, as a usage limit (doneAlert).
 		return

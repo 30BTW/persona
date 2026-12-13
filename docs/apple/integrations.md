@@ -25,7 +25,7 @@ Protocol sources are [the assistant routes](../../server/internal/assistant/inte
 [extension configuration routes](../../server/internal/extmgr/extension_routes.go),
 [Web projection decoding](../../web/src/lib/integrations-projection.ts) and
 [Web capability negotiation](../../web/src/views/settings/integrations/useIntegrationProjection.ts).
-The GA behavior also follows [the server settings compatibility rule](../../server/internal/assistant/integrations_compat.go).
+The GA behavior also follows [the server settings compatibility rule](../../server/internal/assistant/integrationscompat/integrations_compat.go).
 
 ## Store contract for the Settings UI
 

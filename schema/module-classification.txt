@@ -234,6 +234,7 @@ go server/internal/assistant/infotag core
 go server/internal/assistant/infotagwait core
 go server/internal/assistant/instprep core
 go server/internal/assistant/instprep/integration core
+go server/internal/assistant/integrationscompat core
 go server/internal/assistant/inturn core
 go server/internal/assistant/isolatedreview core
 go server/internal/assistant/kblark core
@@ -260,6 +261,7 @@ go server/internal/assistant/infotagcap core
 go server/internal/assistant/integrationcatalog core
 go server/internal/assistant/integrationcatalog/integration core
 go server/internal/assistant/lifecycle core
+go server/internal/assistant/limitwait core
 go server/internal/assistant/linkroles core
 go server/internal/assistant/livecalls core
 go server/internal/assistant/livesnapshot core

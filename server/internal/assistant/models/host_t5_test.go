@@ -108,7 +108,7 @@ func latestTurnErrorT5(sess proto.Session) (text, kind string) {
 	return "", ""
 }
 
-// decorateLimitT5 is the root's decorateLimit (usage_limit.go), with its usageLimitTurnText.
+// decorateLimitT5 is limitwait.DecorateLimit (the root's decorateLimit), with its usageLimitTurnText.
 func decorateLimitT5(sess *proto.Session) {
 	if sess.TurnErrorKind == "" {
 		if kind, _ := transcript.GatewayErrorKind(sess.TurnError, sess.UpdatedAt); kind != "" {

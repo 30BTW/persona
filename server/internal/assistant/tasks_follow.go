@@ -988,7 +988,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			return settleLater // "Continue" goes by itself (agents_work.go): the receipt waits for how that ends
 		}
 		if now := time.Now(); limitTakenUp(c, now) {
-			// A usage limit stopped it until the reset, and its CLI or the manager goes on then (usage_limit.go): the
+			// A usage limit stopped it until the reset, and its CLI or the manager goes on then (limitwait): the
 			// receipt waits for how that ends. Looked at again once the wait is over, so a turn that did not go on after
 			// all (the continue cancelled) still gets its receipt.
 			s.taskTurnEndedAfter(ctx, machine, sid, limitLookAgain(c, now))

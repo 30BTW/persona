@@ -455,7 +455,7 @@ func reported(task *prompts.SnapshotTask, p *TaskProgress, lead proto.Session, l
 }
 
 // taskState follows docs/assistant/todos.md "State calculation rules"(clients compute the same). One more for the
-// assistant: an agent a usage limit stopped until its reset (usage_limit.go) is not interrupted for the user to
+// assistant: an agent a usage limit stopped until its reset (limitwait) is not interrupted for the user to
 // continue. It waits for the reset (its CLI or the manager goes on then), and a "Continue" before it is refused at once.
 func taskState(t Todo, agents []proto.Session) string {
 	if t.failedStart() {
