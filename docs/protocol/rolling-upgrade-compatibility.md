@@ -598,7 +598,7 @@ still ends its current membership as before.
 ### Launcher default models (#4663)
 
 A launcher with no explicit model has an empty `model` on the wire; display text is never a model ID. Older nodes and
-shell helpers could send the Chinese placeholder `默认` instead. Every client treats that legacy value exactly like an
+shell helpers could send the Chinese placeholder `默认` instead. Every client treats that legacy value exactly like an <!-- i18n-ignore -->
 empty model: the launcher's own default applies, its existing localized Default presentation is used, and no placeholder
 is sent as a model pick. Explicit model IDs are unchanged in both directions.
 
@@ -956,29 +956,29 @@ The rule fields of `GET`/`PUT /api/v1/assistant/start-defaults` and of the neste
 - Semantics are not loosened: `assistant.start_defaults` is still granted by name only, an extension's policy still must expire within an hour, unknown fields are still a 400 on the strict route, and the preview writes no state. Aliases are never silently merged; a genuine value conflict must be resolved by the writer.
 - Candidate selection reads one `startCandidateSource` interface (`start_candidates.go`); a future dynamic candidates source implements it and changes none of the fields or compatibility rules in this section.
 
-## 配置、目录、服务与升级渠道
+## Configuration, directories, services and upgrade channels
 
-| 标识 | 旧名 | 新名 | 新实现读旧安装 | 与旧实现共存／回退 |
+| Identifier | Old name | New name | New implementation reads the old installation | Coexistence / fallback with the old implementation |
 | --- | --- | --- | --- | --- |
-| 环境变量 | `JARVIS_*` | `PERSONA_*` | 新值优先（显式空值也优先），否则旧值 | 给旧子进程发送同值别名 |
-| 运行目录 | `~/.jarvis` | `~/.persona` | 保留已有真实目录和 symlink，不分裂状态 | 无旧目录的新安装建立兼容入口，不搬用户数据 |
-| 构建配置 | `~/.config/jarvis/config.json` | `~/.config/persona/config.json` | 明确配置优先，旧文件 fallback | 不重新配对、不新建凭据 |
-| 可执行文件 | `jarvisd`, `jarvis-link`, `jarvisd-wechat` | `personad`, `persona-link`, `personad-wechat` | 旧入口别名 | 旧路径仍能启动新二进制 |
-| systemd / launchd | `jarvisd{,-node}`, `jarvis-link`, `com.jarvis.{hub,node,manager.*}` | `personad{,-node}`, `persona-link`, `com.persona.…` | 优先已安装服务，避免双启动 | 新装后的旧 installer 再安装不在滚动升级授权范围，另列边界 |
-| Postgres 容器／卷／账号／库 | `jarvis-postgres`, `jarvis-pgdata`, `jarvis` | `persona-postgres`, `persona-pgdata`, `persona` | 沿用配置的 URL 和已有容器／卷，不初始化另一套状态 | 已有 URL 不改写，旧角色仍连接同库 |
-| 二进制下载产物 | `jarvisd-<os>-<arch>.gz`, `jarvis-link-…`, `jarvisd-wechat-…` | `personad-…`, `persona-link-…`, `personad-wechat-…` | 接受 manifest 的旧产物名，保持摘要校验 | 仅 GET 404 可名称 fallback；摘要失败不能降级 |
-| APK | `jarvis.apk` | `persona.apk` | 下载路径／文件名 alias | Android 注册 package 不因显示名改变 |
+| Environment variables | `JARVIS_*` | `PERSONA_*` | The new value wins (an explicit empty value wins too); otherwise the old value | Send an alias carrying the same value to old child processes |
+| Runtime directory | `~/.jarvis` | `~/.persona` | Keep the existing real directory and symlinks; do not split state | A new install with no old directory creates a compatibility entry point and does not move user data |
+| Build configuration | `~/.config/jarvis/config.json` | `~/.config/persona/config.json` | Explicit configuration takes precedence; the old file is the fallback | Do not re-pair or create new credentials |
+| Executables | `jarvisd`, `jarvis-link`, `jarvisd-wechat` | `personad`, `persona-link`, `personad-wechat` | Aliases for the old entry points | Old paths still launch the new binary |
+| systemd / launchd | `jarvisd{,-node}`, `jarvis-link`, `com.jarvis.{hub,node,manager.*}` | `personad{,-node}`, `persona-link`, `com.persona.…` | Prefer the installed service to avoid a double start | Reinstalling with the old installer after a fresh install is outside the rolling-upgrade authorization and is recorded as a separate boundary |
+| Postgres container / volume / role / database | `jarvis-postgres`, `jarvis-pgdata`, `jarvis` | `persona-postgres`, `persona-pgdata`, `persona` | Keep using the configured URL and the existing container/volume; do not initialize a second set of state | Do not rewrite existing URLs; old roles still connect to the same database |
+| Binary download artifacts | `jarvisd-<os>-<arch>.gz`, `jarvis-link-…`, `jarvisd-wechat-…` | `personad-…`, `persona-link-…`, `personad-wechat-…` | Accept the manifest's old artifact names and keep digest verification | A name fallback is allowed only on a GET 404; a digest failure must not downgrade |
+| APK | `jarvis.apk` | `persona.apk` | Download path/file-name aliases | The registered Android package does not change with the display name |
 
-## 网页与 Android 本地边界
+## Web and Android local-state boundaries
 
-| 标识 | 旧名 | 新名 | 新实现读旧状态 | 写入／安全约束 |
+| Identifier | Old name | New name | New implementation reads old state | Write / security constraints |
 | --- | --- | --- | --- | --- |
-| 网页登录 | `jarvis.token`, `jarvis.tokenId` | `persona.token`, `persona.tokenId` | canonical 存在（包括空串）优先；旧 token 的 ID 只与同一旧 token 一起迁移 | 写两套，退出清两套；不把旧 ID 配到新的 token |
-| 网页外观与筛选 | `jarvis.theme`, `jarvis.agents.prefs`, `jarvis.agentGrouping`, `jarvis.agentFilter`, `jarvis.files.view` | 相应 `persona.…` 精确键 | 只读登记的键，不按 prefix 扫描任意 storage | 外观同步 bootstrap 在首帧前读旧 theme，不接触凭据；修改双写 |
-| 网页新对话草稿 | `draft:jarvis-new` | `draft:persona-new` | Composer 实际读旧键，canonical presence 优先 | 双写，保留其他会话草稿键 |
-| Android 分栏偏好 | `jarvis-panes`, `split.jarvis` | `persona-panes`, `split.persona` | canonical preference／值存在时优先，否则读旧；普通 pane key 不改 | 保存当前键，不清空旧 AppData |
-| Android 已排队确认 | `jarvis.phone.confirm` | `persona.phone.confirm` | receiver 双读 action，既有 data scheme 不加限制 | 保持 live callback 和锁屏授权限制；不自动批准 |
-| Android 更新缓存 | `jarvis-update-*.apk` | `persona-update-*.apk` | 两类都视为更新包 | 清理不当成普通 AppData；不改变 package／签名身份 |
+| Web sign-in | `jarvis.token`, `jarvis.tokenId` | `persona.token`, `persona.tokenId` | An existing canonical value (including an empty string) wins; an old token's ID is migrated only together with that same old token | Write both sets; sign-out clears both sets; do not pair an old ID with a new token |
+| Web appearance and filters | `jarvis.theme`, `jarvis.agents.prefs`, `jarvis.agentGrouping`, `jarvis.agentFilter`, `jarvis.files.view` | The corresponding exact `persona.…` keys | Read only the registered keys; do not scan arbitrary storage by prefix | The synchronous appearance bootstrap reads the old theme before the first frame and does not touch credentials; changes are dual-written |
+| Web new-conversation draft | `draft:jarvis-new` | `draft:persona-new` | The Composer actually reads the old key; canonical presence takes precedence | Dual-write; keep the other conversation draft keys |
+| Android pane split preferences | `jarvis-panes`, `split.jarvis` | `persona-panes`, `split.persona` | When the canonical preference/value exists it wins; otherwise read the old one; ordinary pane keys are unchanged | Save under the current key; do not wipe the old AppData |
+| Android queued confirmations | `jarvis.phone.confirm` | `persona.phone.confirm` | The receiver dual-reads the action; the existing data scheme is not restricted further | Keep the live callback and lock-screen authorization restrictions; do not auto-approve |
+| Android update cache | `jarvis-update-*.apk` | `persona-update-*.apk` | Treat both kinds as update packages | Cleanup keeps them (they count as non-clearable AppData); do not change the package/signature identity |
 
 ## Side-session fold (`sessions_side_fold`, #7944)
 
@@ -1181,9 +1181,9 @@ The capability advertises support. The selected Assistant's separate `collaborat
 the trial (absent or false is off). An older client can omit it in partial settings updates. Disabling the trial
 leaves persisted roles and the supervision purpose binding in place. Existing profile tiers remain available.
 
-## Apple 端交接
+## Apple handoff
 
-原生协议兼容跟踪 #6192；本地状态与系统身份跟踪 #6152。Apple 的实现应遵循上述能力和字节约定；本清单不替它们宣称 Keychain、Intent、偏好、Shortcut、旧 controls、活动或 watch 在途数据已经验证。
+Native protocol compatibility is tracked by the previous tracker's #6192; local state and system identity are tracked by the previous tracker's #6152. Apple's implementation should follow the capabilities and byte conventions above; this checklist does not claim on their behalf that Keychain, Intents, preferences, Shortcuts, legacy controls, Live Activities or in-flight Watch data have been verified.
 
 ## Handoff for a to-do continuation (#26447)
 
@@ -1223,21 +1223,21 @@ set `manual` to true through `PUT /api/v1/read-settings`, then request `POST /ap
 candidate (409). Pass these four JSON values as `app.client_hello`, `app.hello`, `app.read_settings` and
 `app.update_conflict` in the object named by `PERSONA_WIRE_APP_IN`. Never include headers or credentials.
 
-## 可重复验证
+## Reproducible verification
 
 ```sh
-# 显式提供私有 Postgres 管理连接；脚本只创建／删除随机命名的 fixture 库。
+# Provide the private Postgres admin connection explicitly; the script only creates/drops randomly named fixture databases.
 python3 -I scripts/test/test_rolling_compatibility.py --workspace <private-workspace> --real-nodes
-# 新网页和 Android 使用真实旧 hub；Gradle 额外参数只通过环境配置。
+# New web and Android clients use a real old hub; extra Gradle arguments are configured only through the environment.
 python3 -I scripts/test/test_rolling_compatibility.py --workspace <private-workspace> --clients --android --case old
 ```
 
-脚本需要 `PERSONA_COMPAT_DATABASE_URL`；可用 `--old-bin` / `--new-bin` 复用已经构建的二进制。真实 node 使用已缓存的公共 Debian image，不挂载宿主 HOME／socket／PID，不拉取 image。Android 的 `PERSONA_COMPAT_GRADLE_ARGS` 接收本机构建参数；每个 case 先清除测试结果再运行，避免 Gradle 把不同私有 endpoint 的探针当成 up-to-date。诊断和凭据只写到 0700 私有 workspace，超时有明确失败结果。
+The script requires `PERSONA_COMPAT_DATABASE_URL`; `--old-bin` / `--new-bin` can reuse already-built binaries. Real nodes use the cached public Debian image and do not mount the host HOME, sockets or PID namespace, and the image is not pulled. Android's `PERSONA_COMPAT_GRADLE_ARGS` takes local build arguments; each case clears test results before running, so Gradle does not treat the probes for different private endpoints as up-to-date. Diagnostics and credentials are written only to the 0700 private workspace, and a timeout produces an explicit failure result.
 
-细项命令、合成截图、初次失败与修正、最终结果和未验证项见 [本地验收记录](../archive/operations/rolling-upgrade-compatibility-verification.md)。
+For the detailed commands, synthetic screenshots, initial failures and fixes, final results and unverified items, see the [local acceptance record](../archive/operations/rolling-upgrade-compatibility-verification.md).
 
-## 验证与边界
+## Verification and boundaries
 
-本地隔离验收通过：8 个真实 hub／manager 与 fixture／真实 node 组合；新网页和 Android 分别对真实旧 hub＋旧／新 manager 完成实际发送、同 ID 重试仅执行一次和 `done` receipt；服务端 91 包、9,179 个通过测试事件（含子测试）、零失败，53 个可选／平台／helper 跳过；网页 5,025 通过、1 可选 live 跳过，构建通过；Android 10 个模块 2,501 通过、零失败、8 个可选 live 跳过（1 个本兼容探针、7 个新主分支的原生扩展 showcase 场景），APK 重新打包通过。可选 live 探针随后在显式私有环境中另行执行，不把默认跳过当作实测。
+Local isolated acceptance passed: eight combinations of real hubs/managers with fixture or real nodes; against a real old hub with old and new managers, the new web and Android clients each completed a real send, a same-ID retry that executed only once, and the `done` receipt; the server had 91 packages and 9,179 passing test events (including subtests), zero failures, and 53 optional/platform/helper skips; the web had 5,025 passes and one optional live skip, and its build passed; Android had 2,501 passes across 10 modules, zero failures and eight optional live skips (one is this compatibility probe and seven are native-extension showcase scenarios newly added on main), and APK repackaging passed. The optional live probes were then run separately in an explicit private environment; default skips are not counted as executed tests.
 
-网页最终深浅色截图已经查看，只有合成 fixture 数据。SDK、runtime 集成、配置／安装／发布产物及精确标识／隐私／文档路径守卫通过；最初失败和修正细节保留在验收记录。CI 停用，未运行，不能写为通过。没有线上验证或部署；没有 Android 真机／模拟器原地升级与视觉验收，原生系统身份、Watch 在途传输及 Xcode 26.0 验证不由本线程宣称完成。
+The final light and dark web screenshots were inspected and contain only synthetic fixture data. The SDK, runtime integration, configuration/install/release artifacts and the exact-identifier/privacy/doc-path guards passed; details of the initial failures and their fixes remain in the acceptance record. CI is disabled and was not run, so it must not be written as passed. There was no production verification or deployment; there was no Android real-device/emulator in-place upgrade or visual acceptance, and native system identity, Watch in-flight transfers and Xcode 26.0 verification are not claimed as complete here.
