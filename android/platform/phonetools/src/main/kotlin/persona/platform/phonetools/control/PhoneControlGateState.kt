@@ -13,6 +13,11 @@ object PhoneControlGateState {
     /** Recent notifications for verification codes; memory only, cleared whenever control or OTP reading turns off. */
     val notificationBuffer: NotificationBuffer = NotificationBuffer()
 
+    /** Hides any live remote-control task overlay (for example when Safe Pause triggers). */
+    fun hideActiveOverlay() {
+        TaskStatusOverlay.hideActive()
+    }
+
     fun isMasterEnabled(): Boolean = masterEnabled.get()
 
     fun isOtpAllowed(): Boolean = otpAllowed.get()

@@ -337,6 +337,11 @@ class TaskStatusOverlay(
         /** Hides the live overlay, if any, while [block] runs. */
         suspend fun <T> hidingActive(block: suspend () -> T): T = active.get()?.hiddenWhile(block) ?: block()
 
+        /** Immediately hides the live overlay, if any (for example when Safe Pause triggers). */
+        fun hideActive() {
+            active.get()?.hide()
+        }
+
         /** Asks the live overlay, if any, to check that its window is still there ([recheckWindow]). */
         fun recheckActiveWindow() {
             active.get()?.recheckWindow()

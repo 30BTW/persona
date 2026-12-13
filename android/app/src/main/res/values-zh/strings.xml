@@ -236,4 +236,21 @@
     <string name="app_ext_collab_action_unavailable">当前视图暂未接入此操作，你的草稿仍会保留。</string>
     <string name="app_ext_collab_action_failed">暂时无法完成操作，你的草稿已保留，请稍后重试。</string>
     <string name="app_ext_collab_open_failed">暂时无法打开这段对话，请稍后重试。</string>
+    <string name="app_safe_pause_channel">安全暂停</string>
+    <string name="app_safe_pause_tcp_adb_manual_title">电脑的远程调试没有恢复</string>
+    <string name="app_safe_pause_tcp_adb_manual_text">安全暂停已把开关恢复原样，但这台手机不再在 %1$d 端口接受网络调试。请用 USB 连上电脑执行「adb tcpip %1$d」，再重新「adb connect」。</string>
+    <string name="app_safe_pause_list_separator">、</string>
+    <string name="app_safe_pause_report_done_title">已安全暂停 · 已关闭 %1$d 项</string>
+    <string name="app_safe_pause_report_partial_title">安全暂停：有 %1$d 项没关掉</string>
+    <string name="app_safe_pause_report_nothing_title">已安全暂停</string>
+    <string name="app_safe_pause_report_nothing_text">银行 App 检测的开关本来就都关着。</string>
+    <string name="app_safe_pause_report_turned_off">已关闭：%1$s。</string>
+    <string name="app_safe_pause_report_left_on">没关掉：%1$s。</string>
+    <string name="app_safe_pause_report_fix_grant">Persona 还没有「修改系统设置」权限。点这里前往系统设置手动关闭，或通过 ADB 授予一次 WRITE_SECURE_SETTINGS 权限。</string>
+    <string name="app_safe_pause_report_fix_refused">系统没让 Persona 修改这几项，点这里前往 设置 › 开发者选项 手动关闭。</string>
+    <string name="app_safe_pause_restore_action">恢复</string>
+    <string name="app_safe_pause_switch_accessibility">无障碍服务</string>
+    <string name="app_safe_pause_switch_wireless">无线调试</string>
+    <string name="app_safe_pause_switch_usb">USB 调试</string>
+    <string name="app_safe_pause_switch_developer">开发者选项</string>
 </resources>

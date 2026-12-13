@@ -126,8 +126,12 @@ class PhoneControlRuntime(
         PhoneControlNotificationBridge.register(notificationHandler)
         PhoneControlGateState.update(master = isEffectiveEnabled(), otp = settings.allowNotificationOtpAutoLogin.value)
         scope.launch {
-            combine(settings.remoteControlEnabled, settings.allowNotificationOtpAutoLogin) { master, otp ->
-                (!automation && master) to otp
+            combine(
+                settings.remoteControlEnabled,
+                settings.allowNotificationOtpAutoLogin,
+                PrivacySafePauseStore.paused,
+            ) { master, otp, safePaused ->
+                (!automation && master && !safePaused) to otp
             }.distinctUntilChanged().collect { (master, otp) ->
                 PhoneControlGateState.update(master, otp)
                 if (!master) tearDown(sendUnregister = registered)
@@ -162,6 +166,7 @@ class PhoneControlRuntime(
                             permissionRevision,
                             PhoneControlAccessibilityService.instance,
                             PhoneControlNotificationListener.isConnected,
+                            PrivacySafePauseStore.paused,
                         ),
                     ) { _ -> buildRegistrationOrNull() }
                         .distinctUntilChanged()
@@ -217,7 +222,7 @@ class PhoneControlRuntime(
         }
     }
 
-    fun isEffectiveEnabled(): Boolean = !automation && settings.remoteControlEnabled.value
+    fun isEffectiveEnabled(): Boolean = !automation && settings.remoteControlEnabled.value && !PrivacySafePauseStore.paused.value
 
     fun currentSafetyConfig(): SafetyGateConfig = SafetyGateConfig(
         allowNotificationOtpAutoLogin = settings.allowNotificationOtpAutoLogin.value,

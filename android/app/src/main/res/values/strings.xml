@@ -237,4 +237,21 @@
     <string name="app_ext_collab_action_unavailable">This action isn\'t connected in this view yet. Your draft remains saved.</string>
     <string name="app_ext_collab_action_failed">Couldn\'t complete that right now. Your draft is still saved—please try again.</string>
     <string name="app_ext_collab_open_failed">Couldn\'t open this discussion right now. Please try again.</string>
+    <string name="app_safe_pause_channel">Safe Pause</string>
+    <string name="app_safe_pause_tcp_adb_manual_title">Computer debugging didn\'t come back</string>
+    <string name="app_safe_pause_tcp_adb_manual_text">Safe Pause restored your switches, but this phone no longer accepts debugging over the network on port %1$d. Connect it to the computer with USB and run “adb tcpip %1$d”, then “adb connect” again.</string>
+    <string name="app_safe_pause_list_separator">", "</string>
+    <string name="app_safe_pause_report_done_title">Safe Pause on · %1$d turned off</string>
+    <string name="app_safe_pause_report_partial_title">Safe Pause: %1$d still on</string>
+    <string name="app_safe_pause_report_nothing_title">Safe Pause on</string>
+    <string name="app_safe_pause_report_nothing_text">The switches banking apps check were already off.</string>
+    <string name="app_safe_pause_report_turned_off">Turned off: %1$s.</string>
+    <string name="app_safe_pause_report_left_on">Still on: %1$s.</string>
+    <string name="app_safe_pause_report_fix_grant">Persona can\'t change system settings yet. Tap here to turn these off in system settings, or grant WRITE_SECURE_SETTINGS once via ADB.</string>
+    <string name="app_safe_pause_report_fix_refused">The system didn\'t let Persona change these. Tap here to turn them off in Settings › Developer options.</string>
+    <string name="app_safe_pause_restore_action">Restore</string>
+    <string name="app_safe_pause_switch_accessibility">accessibility services</string>
+    <string name="app_safe_pause_switch_wireless">wireless debugging</string>
+    <string name="app_safe_pause_switch_usb">USB debugging</string>
+    <string name="app_safe_pause_switch_developer">developer options</string>
 </resources>

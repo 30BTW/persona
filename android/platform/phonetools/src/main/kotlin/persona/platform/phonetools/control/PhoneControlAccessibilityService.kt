@@ -10,7 +10,6 @@ import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -43,6 +42,7 @@ class PhoneControlAccessibilityService : AccessibilityService() {
         _instance.value = this
         syncEditorFlag()
         TaskStatusOverlay.recheckActiveWindow()
+        PrivacySafePauseStore.onAccessibilityServiceConnected(this)
     }
 
     // Dynamic flag only while remote control is enabled. This does not replace the user's keyboard.
@@ -70,11 +70,13 @@ class PhoneControlAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         val _ = _instance.compareAndSet(this, null)
         TaskStatusOverlay.recheckActiveWindow()
+        PrivacySafePauseStore.onAccessibilityServiceDisconnected()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         val _ = _instance.compareAndSet(this, null)
+        PrivacySafePauseStore.onAccessibilityServiceDisconnected()
         super.onDestroy()
     }
 
@@ -252,15 +254,27 @@ class PhoneControlAccessibilityService : AccessibilityService() {
         val instance: StateFlow<PhoneControlAccessibilityService?> = _instance.asStateFlow()
 
         /** Whether the person enabled the service in Android's accessibility settings (bound or not yet bound). */
-        fun isEnabled(context: Context): Boolean {
-            if (_instance.value != null) return true
-            val component = ComponentName(context, PhoneControlAccessibilityService::class.java)
-            val enabled = runCatching {
-                Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            }.getOrNull().orEmpty()
-            return enabled.split(':').any { entry ->
-                entry.isNotBlank() && ComponentName.unflattenFromString(entry) == component
+        fun isEnabled(context: Context): Boolean =
+            PrivacySafePauseStore.isAccessibilityServiceEnabled(
+                context = context,
+                component = ComponentName(context, PhoneControlAccessibilityService::class.java),
+                liveBound = _instance.value != null,
+            )
+
+        internal var disableSelfInvoker: (AccessibilityService) -> Unit = { service ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                service.disableSelf()
             }
+        }
+
+        /** Calls official AccessibilityService.disableSelf() when API >= 24 and an instance is live. */
+        fun requestDisableSelf(): Boolean {
+            val current = _instance.value ?: return false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+            return runCatching {
+                disableSelfInvoker(current)
+                true
+            }.getOrDefault(false)
         }
 
         internal const val SCREENSHOT_THROTTLE_RETRY_DELAY_MS = 1_050L

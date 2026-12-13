@@ -430,6 +430,7 @@ internal interface SurfacesDependencies {
     fun pairing(): PairingService
     fun surfaces(): SurfacesRuntime
     fun mainChatTray(): MainChatTraySource
+    fun safePause(): persona.platform.phonetools.control.SafePauseController
 
     companion object {
         fun of(context: Context): SurfacesDependencies =

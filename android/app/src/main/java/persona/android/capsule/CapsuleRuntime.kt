@@ -5,6 +5,8 @@ import android.app.Application
 import android.app.AppOpsManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalUriHandler
@@ -25,6 +27,7 @@ import persona.feature.chat.ChatWiringSource
 import persona.feature.settings.ExtensionCapsuleCards
 import persona.platform.capsule.*
 import persona.platform.notify.Notify
+import persona.platform.phonetools.control.PrivacySafePauseStore
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -57,6 +60,26 @@ class CapsuleRuntime @Inject constructor(
         app.startActivity(Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
+
+    /** Immediately hides any active floating capsule overlay when Banking Safe Pause is triggered. */
+    fun hideForSafePause() {
+        mutableFullScreen.value = false
+        mutablePresentation.value?.source?.fullScreen(false)
+        CapsuleKeeperReminder.clear(app)
+        Notify.capsuleVisible(app, false)
+        Notify.requireCapsuleConnection(app, false)
+        val activeHost = host
+        host = null
+        if (activeHost != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                val _ = runCatching { activeHost.close() }
+            } else {
+                val _ = Handler(Looper.getMainLooper()).post {
+                    val _ = runCatching { activeHost.close() }
+                }
+            }
+        }
+    }
     internal fun leaveFullScreen() {
         mutableFullScreen.value = false
         mutablePresentation.value?.source?.fullScreen(false)
@@ -82,7 +105,10 @@ class CapsuleRuntime @Inject constructor(
         permission.value = CapsulePermission.granted(app)
         keeper.value = CapsuleKeeper.enabled(app)
         if (!permission.value) CapsuleNoticeMemory.clearPending(app)
-        Notify.requireCapsuleConnection(app, preferences.mode.value != CapsuleMode.Off && permission.value)
+        Notify.requireCapsuleConnection(
+            app,
+            preferences.mode.value != CapsuleMode.Off && permission.value && !PrivacySafePauseStore.isPaused(app),
+        )
         host?.refreshPermission()
     }
     fun start() {
@@ -94,9 +120,19 @@ class CapsuleRuntime @Inject constructor(
         app.getSystemService(AppOpsManager::class.java).startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
             app.packageName, permissionChanged)
         if (preferences.mode.value == CapsuleMode.Off || !permission.value) CapsuleNoticeMemory.clearPending(app)
-        Notify.requireCapsuleConnection(app, preferences.mode.value != CapsuleMode.Off && permission.value)
+        Notify.requireCapsuleConnection(
+            app,
+            preferences.mode.value != CapsuleMode.Off && permission.value && !PrivacySafePauseStore.isPaused(app),
+        )
         app.scope.launch(Dispatchers.Main.immediate) {
-            combine(services.session, preferences.mode, permission) { session, mode, granted -> session.takeIf { mode != CapsuleMode.Off && granted } }
+            combine(
+                services.session,
+                preferences.mode,
+                permission,
+                PrivacySafePauseStore.paused,
+            ) { session, mode, granted, safePaused ->
+                session.takeIf { mode != CapsuleMode.Off && granted && !safePaused }
+            }
                 .distinctUntilChanged().collectLatest { session ->
                 if (session == null) return@collectLatest
                 coroutineScope {

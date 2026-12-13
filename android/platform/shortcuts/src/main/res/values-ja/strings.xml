@@ -81,4 +81,14 @@
     <string name="shortcuts_widget_configure_no_matches_hint">別のキーワードを試すか検索をクリアしてください。</string>
     <string name="shortcuts_widget_binding_missing_hint">この会話はアーカイブまたは削除されました。タップして再選択してください。</string>
     <string name="shortcuts_widget_binding_missing_short">利用不可 · タップで再選択</string>
+    <string name="shortcuts_safe_pause_widget_label">安全一時停止</string>
+    <string name="shortcuts_safe_pause_widget_description">バンキング安全一時停止：ユーザー補助、デバッグ、開発者向けオプションをワンタップでオフにし、もう一度タップで元に戻します。</string>
+    <string name="shortcuts_safe_pause_widget_subtitle_normal">タップでまとめてオフ</string>
+    <string name="shortcuts_safe_pause_widget_paused_title">安全一時停止中</string>
+    <string name="shortcuts_safe_pause_widget_paused_subtitle">タップで復元</string>
+    <string name="shortcuts_safe_pause_widget_paused_partial">一部オンのまま · タップで復元</string>
+    <string name="shortcuts_safe_pause_widget_paused_short">停止中</string>
+    <string name="shortcuts_safe_pause_widget_normal_short">一時停止</string>
+    <string name="shortcuts_safe_pause_widget_action_pause">停止</string>
+    <string name="shortcuts_safe_pause_widget_action_restore">復元</string>
 </resources>

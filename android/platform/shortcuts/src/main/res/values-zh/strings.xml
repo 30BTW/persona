@@ -81,4 +81,14 @@
     <string name="shortcuts_widget_configure_no_matches_hint">换个关键词试试，或清空搜索框。</string>
     <string name="shortcuts_widget_binding_missing_hint">该对话已归档或移除，点击重新选择。</string>
     <string name="shortcuts_widget_binding_missing_short">已失效 · 点击重选</string>
+    <string name="shortcuts_safe_pause_widget_label">安全暂停</string>
+    <string name="shortcuts_safe_pause_widget_description">银行安全暂停：一键关闭无障碍、调试与开发者选项，再点一下按原样恢复。</string>
+    <string name="shortcuts_safe_pause_widget_subtitle_normal">点按一键全关</string>
+    <string name="shortcuts_safe_pause_widget_paused_title">已安全暂停</string>
+    <string name="shortcuts_safe_pause_widget_paused_subtitle">点按恢复</string>
+    <string name="shortcuts_safe_pause_widget_paused_partial">有开关没关掉 · 点按恢复</string>
+    <string name="shortcuts_safe_pause_widget_paused_short">已暂停</string>
+    <string name="shortcuts_safe_pause_widget_normal_short">安全暂停</string>
+    <string name="shortcuts_safe_pause_widget_action_pause">暂停</string>
+    <string name="shortcuts_safe_pause_widget_action_restore">恢复</string>
 </resources>

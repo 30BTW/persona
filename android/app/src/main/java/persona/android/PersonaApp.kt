@@ -92,6 +92,8 @@ class PersonaApp : Application() {
         persona.core.domain.answer.AnswerAdapters.install(AnswerSelection.choose(this))
         super.onCreate()
         developingPersona.start()
+        persona.platform.phonetools.control.PrivacySafePauseStore.initialize(this)
+        persona.platform.shortcuts.SafePauseWidget.refreshAsync(this)
         // The core modules' words (errors, the data repositories' state) in the shown language (docs/protocol/i18n.md).
         persona.core.contracts.CoreText.words = { it.resolve(this) }
         pairings = PairingStore(this)
@@ -142,6 +144,7 @@ class PersonaApp : Application() {
                         previousStyleAccent = styleAccent
                         persona.platform.shortcuts.PersonaWidget.refreshAppearance(this@PersonaApp)
                         persona.platform.shortcuts.AskPersonaWidget.refreshAppearance(this@PersonaApp)
+                        persona.platform.shortcuts.SafePauseWidget.refreshAppearance(this@PersonaApp)
                     }
                     persona.platform.shortcuts.MainChatWidget.refreshAppearance(this@PersonaApp)
                 }

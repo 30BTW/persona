@@ -236,4 +236,21 @@
     <string name="app_ext_collab_action_unavailable">この画面ではまだこの操作を利用できません。下書きは保持されます。</string>
     <string name="app_ext_collab_action_failed">現在は操作を完了できませんでした。下書きは保持されています。もう一度お試しください。</string>
     <string name="app_ext_collab_open_failed">現在この会話を開けません。もう一度お試しください。</string>
+    <string name="app_safe_pause_channel">安全一時停止</string>
+    <string name="app_safe_pause_tcp_adb_manual_title">パソコンからのデバッグ接続が戻りませんでした</string>
+    <string name="app_safe_pause_tcp_adb_manual_text">安全一時停止はスイッチを元に戻しましたが、この端末はポート %1$d でのネットワークデバッグを受け付けなくなりました。USB でパソコンにつなぎ「adb tcpip %1$d」を実行してから、もう一度「adb connect」してください。</string>
+    <string name="app_safe_pause_list_separator">、</string>
+    <string name="app_safe_pause_report_done_title">安全一時停止中 · %1$d 項目をオフ</string>
+    <string name="app_safe_pause_report_partial_title">安全一時停止：%1$d 項目がオンのまま</string>
+    <string name="app_safe_pause_report_nothing_title">安全一時停止中</string>
+    <string name="app_safe_pause_report_nothing_text">銀行アプリが確認するスイッチは、もともとすべてオフでした。</string>
+    <string name="app_safe_pause_report_turned_off">オフにしたもの：%1$s。</string>
+    <string name="app_safe_pause_report_left_on">オンのまま：%1$s。</string>
+    <string name="app_safe_pause_report_fix_grant">Persona にはまだシステム設定を変更する権限がありません。ここをタップしてシステム設定で手動オフにするか、ADB で一度 WRITE_SECURE_SETTINGS を許可してください。</string>
+    <string name="app_safe_pause_report_fix_refused">システムがこれらの変更を許可しませんでした。ここをタップして 設定 › 開発者向けオプション で手動オフにしてください。</string>
+    <string name="app_safe_pause_restore_action">復元</string>
+    <string name="app_safe_pause_switch_accessibility">ユーザー補助サービス</string>
+    <string name="app_safe_pause_switch_wireless">ワイヤレスデバッグ</string>
+    <string name="app_safe_pause_switch_usb">USB デバッグ</string>
+    <string name="app_safe_pause_switch_developer">開発者向けオプション</string>
 </resources>

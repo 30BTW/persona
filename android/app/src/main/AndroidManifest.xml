@@ -141,6 +141,15 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget" />
         </receiver>
 
+        <!-- Safe pause for ADB automation: only the shell user and the system hold DUMP. -->
+        <receiver
+            android:name="persona.android.privacy.SafePauseShellReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <receiver
+            android:name="persona.android.privacy.SafePauseRestoreReceiver"
+            android:exported="false" />
+
         <receiver
             android:name="persona.android.capsule.CapsuleKeeperUpdateReceiver"
             android:exported="true">
