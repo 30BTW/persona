@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -419,5 +420,89 @@ func TestLocalTaskWorkspaceRecoversMaterializingBareWorktreeAndRejectsSymlinkedC
 	}
 	if got := workspaceCall(t, n, "inspect", req); got.Error == nil || got.Error.Code != "git_layout_mismatch" {
 		t.Fatalf("symlinked config.worktree was accepted: %+v", got)
+	}
+}
+
+func TestLocalTaskWorkspaceMissingObjects(t *testing.T) {
+	for _, partial := range []bool{true, false} {
+		name := "missing loose blob"
+		if partial {
+			name = "partial clone"
+		}
+		t.Run(name, func(t *testing.T) {
+			home := workspaceTemp(t)
+			n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+			repo := workspaceRemote(t, "trunk")
+			// A partial clone can still lack historical blobs after the target is hydrated.
+			if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("new version\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			workspaceGit(t, repo, "commit", "-am", "Update file")
+			oid := strings.TrimSpace(workspaceGit(t, repo, "rev-parse", "HEAD:file.txt"))
+			blob := filepath.Join(repo, ".git", "objects", oid[:2], oid[2:])
+			if partial {
+				workspaceGit(t, repo, "config", "uploadpack.allowFilter", "true")
+				clone := filepath.Join(workspaceTemp(t), "partial")
+				workspaceGit(t, home, "clone", "--no-local", "--no-checkout", "--filter=blob:none", repo, clone)
+				repo = clone
+			} else if err := os.Rename(blob, blob+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			missing := func() bool {
+				return strings.Contains(workspaceGit(t, repo, "rev-list", "--objects", "--no-walk", "--missing=print", "HEAD"), "?"+oid)
+			}
+			if !missing() {
+				t.Fatal("fixture must lack the checkout blob")
+			}
+			src := localWorkspaceSource(t, n, repo, "")
+			plan := localWorkspacePlan(t, n, src, "")
+			req := taskworkspace.Request{WorkspaceID: "ws_missing", OperationID: "op_missing", Plan: plan}
+			got := workspaceCall(t, n, "prepare", req)
+			if got.Error == nil || got.Error.Code != "local_objects_missing" || got.Error.Stage != "worktree" ||
+				got.Error.Reason == "" || strings.Contains(got.Error.Reason, oid) || got.Repositories[0].State != "source_ready" {
+				t.Fatalf("missing recovery information: %+v", got)
+			}
+			if !missing() {
+				t.Fatal("prepare fetched from the local repository's remote")
+			}
+			if tip, err := managedworkspace.RefTip(t.Context(), repo, "refs/heads/"+plan.Repositories[0].TaskBranch); err != nil || tip != "" {
+				t.Fatalf("preflight left a branch: %q, %v", tip, err)
+			}
+			path := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID), "receipt.json")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var journal workspaceJournal
+			if err := json.Unmarshal(raw, &journal); err != nil {
+				t.Fatal(err)
+			}
+			if summary := journal.LastGitStderrSummary; summary == "" || summary == "unrecognized git diagnostic" ||
+				strings.Contains(summary, oid) || strings.Contains(summary, repo) {
+				t.Fatalf("unexpected diagnostic %q", summary)
+			}
+			if partial {
+				workspaceGit(t, repo, "fetch", "--no-tags", "origin", oid)
+			} else if err := os.Rename(blob+".saved", blob); err != nil {
+				t.Fatal(err)
+			}
+			if retry := workspaceCall(t, n, "prepare", req); retry.Error != nil || retry.State != "ready" {
+				t.Fatalf("retry after restoring blob: %+v", retry)
+			}
+		})
+	}
+}
+
+func TestLocalTaskWorkspaceGitIsolation(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file:ext:https")
+	t.Setenv("GIT_NO_LAZY_FETCH", "0")
+	root := workspaceTemp(t)
+	e := workspaceExecutor{path: filepath.Join(root, "receipt.json")}
+	e.journal.LocalGitIdentity = "local"
+	cmd := e.workspaceGitCommand(t.Context(), root, "rev-list", "--objects", "HEAD")
+	env := cmd.Environ()
+	if !slices.Contains(env, "GIT_NO_LAZY_FETCH=1") || !slices.Contains(env, "GIT_ALLOW_PROTOCOL=") ||
+		!slices.Contains(cmd.Args, "core.hooksPath="+filepath.Join(root, "hooks")) {
+		t.Fatal("local Git must disable lazy fetch, all transports and repository hooks")
 	}
 }

@@ -27,6 +27,44 @@ func workspaceGitFailureSummary(stderr string, timedOut bool) string {
 	return workspaceGitTimeoutSummary + ", " + summary
 }
 
+// Use fixed labels for object failures even when Git puts a path or object ID
+// between the words of the diagnostic.
+func workspaceMissingObjectDiagnostic(text string) string {
+	for _, phrase := range [...]string{
+		"promisor remote",
+		"promisor object",
+		"partial clone",
+		"partial-clone",
+		"lazy fetching disabled",
+		"lazy fetch disabled",
+		"lazy fetch is disabled",
+		"lazy fetching is disabled",
+		"git_no_lazy_fetch",
+		"missing blob",
+		"missing tree",
+		"missing commit",
+		"missing object",
+		"bad object",
+		"bad tree object",
+		"invalid object",
+		"missing promisor",
+		"unable to read blob",
+		"unable to read tree",
+		"unable to read sha1 file",
+		"could not read object",
+		"could not fetch object",
+		"unable to read object",
+		"failed to read object",
+		"lazy-fetch",
+		"lazy fetch",
+	} {
+		if strings.Contains(text, phrase) {
+			return phrase
+		}
+	}
+	return ""
+}
+
 // Git, remotes and credential helpers can write arbitrary text to stderr.
 // Persist only recognized diagnostic phrases so URLs, headers, and unlabeled
 // secrets cannot flow from the subprocess into the receipt.
@@ -36,7 +74,16 @@ func workspaceGitStderrSummary(stderr string) string {
 		return ""
 	}
 	var summary strings.Builder
+	summary.WriteString(workspaceMissingObjectDiagnostic(normalized))
+	// Protocol names can be arbitrary remote helpers. Never copy them into the receipt.
+	if strings.Contains(normalized, "transport '") && strings.Contains(normalized, "' not allowed") {
+		if summary.Len() != 0 {
+			summary.WriteString(", ")
+		}
+		summary.WriteString("transport not allowed")
+	}
 	for _, phrase := range [...]string{
+		"protocol not allowed",
 		"authentication failed",
 		"could not read username",
 		"terminal prompts disabled",

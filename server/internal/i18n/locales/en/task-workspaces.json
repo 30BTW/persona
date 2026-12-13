@@ -1,3 +1,4 @@
 {
+  "local_objects_missing": "The local repository is missing Git objects for this commit. Fetch the missing objects from a trusted remote or use a full clone, then retry.",
   "invalid": "The workspace could not be prepared. Check its status and available recovery actions."
 }

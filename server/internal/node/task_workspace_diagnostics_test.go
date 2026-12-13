@@ -91,3 +91,20 @@ func TestWorkspaceGitFailureSummaryTimeoutLabel(t *testing.T) {
 		t.Fatalf("non-timeout summary %q must not carry the timeout label", got)
 	}
 }
+
+func TestWorkspaceGitObjectDiagnostics(t *testing.T) {
+	for stderr, want := range map[string]string{
+		"warning: lazy fetching disabled; some objects may not be available":                                "lazy fetching disabled",
+		"fatal: could not fetch abc123 from promisor remote https://secret.invalid":                         "promisor remote",
+		"fatal: missing blob object 'abc123'":                                                               "missing blob",
+		"fatal: bad tree object abc123":                                                                     "bad tree object",
+		"fatal: unable to read sha1 file of /private/file (abc123)":                                         "unable to read sha1 file",
+		"fatal: partial clone failed for /private/path":                                                     "partial clone",
+		"fatal: transport 'ext' not allowed":                                                                "transport not allowed",
+		"fatal: transport 'private-helper' not allowed\nfatal: could not fetch abc123 from promisor remote": "promisor remote, transport not allowed",
+	} {
+		if got := workspaceGitFailureSummary(stderr, false); got != want {
+			t.Errorf("summary = %q, want %q", got, want)
+		}
+	}
+}

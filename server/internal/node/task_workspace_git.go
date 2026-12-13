@@ -65,12 +65,20 @@ func (e *workspaceExecutor) materialize(ctx context.Context, r *taskworkspace.In
 		// unmodified branch only after proving no worktree has it checked out.
 		args = []string{"worktree", "add", "--", r.Path, r.TaskBranch}
 	}
+	if r.Input.Local != nil {
+		// Local remotes and their helpers are outside the workspace trust boundary.
+		// Check only this snapshot offline before Git can leave a new branch behind.
+		// Quiet suppresses the object list, which can exceed the command output limit.
+		if _, err := e.git(ctx, r.CommonDir, "rev-list", "--objects", "--no-walk", "--quiet", "--missing=error", r.ResolvedCommit, "--"); err != nil {
+			return e.checkoutFailure(r, "inspection_failed")
+		}
+	}
 	r.State = "materializing"
 	if err := e.save(); err != nil {
 		return "persistence_failed"
 	}
 	if _, err := e.git(ctx, r.CommonDir, args...); err != nil {
-		return "worktree_failed"
+		return e.checkoutFailure(r, "worktree_failed")
 	}
 	id, err := workspaceFileID(r.Path)
 	if err != nil {
@@ -96,6 +104,14 @@ func (e *workspaceExecutor) materialize(ctx context.Context, r *taskworkspace.In
 		return "persistence_failed"
 	}
 	return e.inspect(ctx, r)
+}
+
+// An object can also disappear between the preflight and checkout.
+func (e *workspaceExecutor) checkoutFailure(r *taskworkspace.Instance, fallback string) string {
+	if r.Input.Local != nil && workspaceMissingObjectDiagnostic(e.journal.LastGitStderrSummary) != "" {
+		return "local_objects_missing"
+	}
+	return fallback
 }
 
 // workspaceWorktreeAdded runs between `git worktree add` and its verification;
