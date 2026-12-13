@@ -57,6 +57,9 @@ Pitfalls, odd behavior and the trade-offs made at the time (formerly in `CLAUDE.
   and reported "chat not loaded"): before starting a mock, check with `lsof -nP -iTCP:<port> -sTCP:LISTEN`; on failure read the mock's log, not just the test error.
   Stop your own mock by port (`kill $(lsof -t -iTCP:<port> -sTCP:LISTEN)`), not `pkill -f mock_hub.py`: it also kills mocks other lanes are using (hit on 2026-10-31).
   A remote `pkill -f <path>` over ssh also matches the `bash -c '…'` ssh itself started (its command line contains the same path), killing this ssh along with the commands after it: stop by the recorded pid / process group.
+- Transcript redaction needs consistent IDs across records, but only the replacements in the current text need
+  protection from word substitution. Building a pattern from the entire session for each field made the time to
+  redact plain messages grow quadratically. Test repeated references with a mapping that refuses a full scan (#30792).
 - Scripts must run on macOS's bundled Python 3.9 (#579: an `X | None` annotation blocked a TestFlight release). `scripts/test/test_script_layout.py` parses them as 3.9 and requires `from __future__ import annotations` for `X | Y` annotations; it cannot see `|` outside annotations (`isinstance(x, int | str)`, `A = int | None`): use a tuple / `Optional`. On 3.9 `datetime.fromisoformat` takes only 3 or 6 fractional digits; pad Go's RFC 3339 times to 6 (`ts` in `redact_transcript.py`).
 - Worktrees for deploying the site / releasing must be created on a freshly fetched `origin/main` (2026-11-04): `git worktree add --detach … origin/main` uses the locally recorded `origin/main`,
   which can be behind after a few minutes without a fetch. That time the `SITE_ONLY=1 publish.sh` worktree was 7 minutes older than #1164 (Hong Kong entry, relay trusting the IP forwarded by the entry); `wrangler deploy` replaced the live
