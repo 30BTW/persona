@@ -171,9 +171,9 @@ func TestEnsureDeliveryEvidenceReportDonePersistsAndReviewReuses(t *testing.T) {
 	ctx, sha := context.Background(), "fedcba9876543210fedcba9876543210fedcba98"
 	s, f, todo, forge, commitCalls, gateCalls := newDeliveryVerifyFixture(t, "https://github.com/o/r/pull/77", sha)
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Status: proto.StatusDone})
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	s.noteProgress(ctx, todo.ID, TaskProgress{Kind: upReportDone, Text: "shipped", Evidence: []string{"commit: " + sha}, At: now})
-	sig := superviseSignal{Todo: todo.ID, Kind: sigReport, Report: upReportDone, Key: now.Format(time.RFC3339Nano), At: now, Detail: "shipped", Evidence: []string{"commit: " + sha}}
+	now, detail := time.Now().UTC().Truncate(time.Microsecond), "shipped, compare https://github.com/o/r/pull/9"
+	s.noteProgress(ctx, todo.ID, TaskProgress{Kind: upReportDone, Text: detail, Evidence: []string{"commit: " + sha}, At: now})
+	sig := superviseSignal{Todo: todo.ID, Kind: sigReport, Report: upReportDone, Key: now.Format(time.RFC3339Nano), At: now, Detail: detail, Evidence: []string{"commit: " + sha}}
 	entry, ok := s.digestEntryRecheck(ctx, sig, "", false)
 	if !ok || !strings.Contains(entry.DeliveryEvidence, "pr: verified") || !strings.Contains(entry.DeliveryEvidence, "commit: verified") {
 		t.Fatalf("report digest entry = %+v, ok=%v", entry, ok)
