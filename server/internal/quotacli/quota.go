@@ -665,6 +665,14 @@ func fetchSnapshot(
 		}
 	}
 
+	if len(usage.Accounts) == 0 {
+		if fallback, cacheErr := loadOfflineUsageCache(deps, now); cacheErr == nil && len(fallback.Accounts) > 0 {
+			usage = fallback
+			snap.source = "offline_cache"
+			snap.notices = append(snap.notices, "hub returned no quota accounts yet; showing local cache")
+		}
+	}
+
 	snap.usage = usage
 
 	var health healthResponse

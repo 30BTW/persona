@@ -227,3 +227,93 @@ func TestExactIDAndSafeBinding(t *testing.T) {
 		t.Fatalf("missing created ID: %v", err)
 	}
 }
+
+func TestLocalHubJSONDiscoveryAndRemoteTokenGuard(t *testing.T) {
+	const localTok = "local-hub-secret-token-xyz"
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if gotAuth != "Bearer "+localTok {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == todosPath {
+			io.WriteString(w, rows)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	home := t.TempDir()
+	listenAddr := strings.TrimPrefix(srv.URL, "http://")
+	cfgBytes, err := json.Marshal(localHubConfig{Listen: listenAddr, Token: localTok})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "hub.json"), cfgBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PERSONA_HOME", home)
+	t.Setenv("PERSONA_TODO_HUB", "")
+	t.Setenv("PERSONA_TODO_TOKEN", "")
+	t.Chdir(t.TempDir())
+
+	// 1. Zero-config local hub.json auto-discovery succeeds without env vars or flags.
+	var out strings.Builder
+	if err := Run(t.Context(), []string{"ls"}, nil, &out); err != nil {
+		t.Fatalf("local hub.json discovery failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "Garden") || strings.Contains(out.String(), localTok) {
+		t.Fatalf("unexpected output or token leak: %q", out.String())
+	}
+
+	// 2. Explicit loopback --hub without token still borrows local hub.json token.
+	out.Reset()
+	if err := Run(t.Context(), []string{"ls", "--hub", srv.URL, "--json"}, nil, &out); err != nil {
+		t.Fatalf("loopback --hub with local token failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "Garden") || strings.Contains(out.String(), localTok) {
+		t.Fatalf("unexpected loopback output or token leak: %q", out.String())
+	}
+
+	// 3. Guard: explicit non-loopback --hub must NEVER borrow local hub.json's master token.
+	out.Reset()
+	err = Run(t.Context(), []string{"ls", "--hub", "https://hub.example.com"}, nil, &out)
+	if err == nil || strings.Contains(err.Error(), localTok) || strings.Contains(out.String(), localTok) {
+		t.Fatalf("expected error without borrowing or leaking local token, got err=%v out=%q", err, out.String())
+	}
+
+	// 4. Guard: explicit non-loopback PERSONA_TODO_HUB must NEVER borrow local hub.json's master token.
+	t.Setenv("PERSONA_TODO_HUB", "https://hub.example.com")
+	out.Reset()
+	err = Run(t.Context(), []string{"ls"}, nil, &out)
+	if err == nil || strings.Contains(err.Error(), localTok) || strings.Contains(out.String(), localTok) {
+		t.Fatalf("expected error for non-loopback env hub without borrowing local token, got err=%v out=%q", err, out.String())
+	}
+
+	// 5. Explicit --hub and --token-file override both local hub.json and env vars.
+	const overrideTok = "explicit-override-token-123"
+	overrideSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+overrideTok {
+			http.Error(w, `{"error":"wrong token"}`, http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"todos":[{"id":"todo_ov1","title":"Override"}]}`)
+	}))
+	t.Cleanup(overrideSrv.Close)
+
+	tokFile := filepath.Join(t.TempDir(), "override-token")
+	if err := os.WriteFile(tokFile, []byte(overrideTok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PERSONA_TODO_TOKEN", "wrong-env-token")
+	out.Reset()
+	if err := Run(t.Context(), []string{"ls", "--hub", overrideSrv.URL, "--token-file", tokFile}, nil, &out); err != nil {
+		t.Fatalf("explicit flags did not override env/hub.json: %v", err)
+	}
+	if !strings.Contains(out.String(), "Override") || strings.Contains(out.String(), overrideTok) || strings.Contains(out.String(), localTok) {
+		t.Fatalf("unexpected override output or token leak: %q", out.String())
+	}
+}

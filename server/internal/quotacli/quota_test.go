@@ -523,6 +523,157 @@ func TestOfflineCacheAndUnreachableFallback(t *testing.T) {
 	}
 }
 
+func TestColdStartEmptyAccountsFallbackKeepsLiveHealth(t *testing.T) {
+	now := fixedNow()
+	tokenFile := writeTempToken(t, "tok-cold-start-fixture")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case usageWindowsPath:
+			_ = json.NewEncoder(w).Encode(hubResponse{
+				CheckedAt:  ptrTime(now),
+				CanRefresh: ptrBool(true),
+				Accounts:   []usageAccountWire{},
+			})
+		case launchersHealthPath:
+			_ = json.NewEncoder(w).Encode(healthResponse{
+				Records: []launcherHealthWire{
+					{Machine: "box-a", Launcher: "codex-main", Agent: "codex", State: "ok"},
+					{
+						Machine: "box-a", Launcher: "claude-cooling", Agent: "claude",
+						State: "blocked", Kind: "usage_limit",
+						ResetsAt: ptrTime(now.Add(20 * time.Minute)),
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	cachePath := filepath.Join(home, "usage", "windows.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cached := hubResponse{
+		CheckedAt: ptrTime(now.Add(-5 * time.Minute)),
+		Accounts: []usageAccountWire{
+			{
+				ID:        "codex-cached",
+				Provider:  "codex",
+				Name:      "Codex Cached",
+				Launchers: []string{"codex-main"},
+				SampledAt: ptrTime(now.Add(-5 * time.Minute)),
+				StaleAt:   ptrTime(now.Add(25 * time.Minute)),
+				Windows:   []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 20, ResetsAt: ptrTime(now.Add(2 * time.Hour))}},
+			},
+			{
+				ID:        "claude-cached",
+				Provider:  "claude",
+				Name:      "Claude Cached",
+				Launchers: []string{"claude-cooling"},
+				SampledAt: ptrTime(now.Add(-5 * time.Minute)),
+				StaleAt:   ptrTime(now.Add(25 * time.Minute)),
+				Windows:   []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 10, ResetsAt: ptrTime(now.Add(2 * time.Hour))}},
+			},
+		},
+	}
+	raw, err := json.Marshal(cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := testDeps(home, now, nil)
+
+	// 1. status --json falls back to local cache with notice and preserves live launcher health.
+	var out bytes.Buffer
+	if err := runWithDeps(t.Context(), []string{"status", "--hub", srv.URL, "--token-file", tokenFile, "--json"}, &out, deps); err != nil {
+		t.Fatalf("cold-start status --json failed: %v", err)
+	}
+	var statusPayload struct {
+		OK       bool              `json:"ok"`
+		Source   string            `json:"source"`
+		Offline  bool              `json:"offline"`
+		Notices  []string          `json:"notices"`
+		Accounts []enrichedAccount `json:"accounts"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &statusPayload); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, out.String())
+	}
+	if !statusPayload.OK || statusPayload.Source != "offline_cache" || statusPayload.Offline || len(statusPayload.Accounts) != 2 {
+		t.Fatalf("unexpected cold-start status payload: %+v", statusPayload)
+	}
+	if !strings.Contains(strings.Join(statusPayload.Notices, "\n"), "hub returned no quota accounts yet; showing local cache") {
+		t.Fatalf("missing cold-start fallback notice: %v", statusPayload.Notices)
+	}
+	liveHealthFound := 0
+	for _, acct := range statusPayload.Accounts {
+		if len(acct.Health) > 0 {
+			liveHealthFound++
+		}
+	}
+	if liveHealthFound != 2 {
+		t.Fatalf("expected live launcher health on both cached accounts, got %+v", statusPayload.Accounts)
+	}
+
+	// 2. status text shows notice and live health (not n/a (offline)).
+	out.Reset()
+	if err := runWithDeps(t.Context(), []string{"status", "--hub", srv.URL, "--token-file", tokenFile}, &out, deps); err != nil {
+		t.Fatalf("cold-start status text failed: %v", err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "hub returned no quota accounts yet; showing local cache") ||
+		!strings.Contains(text, "codex-main=ok") ||
+		strings.Contains(text, "n/a (offline)") {
+		t.Fatalf("unexpected cold-start text output:\n%s", text)
+	}
+
+	// 3. check uses cached quota AND live health (codex-main OK, claude-cooling UNHEALTHY).
+	out.Reset()
+	if err := runWithDeps(t.Context(), []string{"check", "codex-main", "claude-cooling", "--hub", srv.URL, "--token-file", tokenFile, "--json"}, &out, deps); err != nil {
+		t.Fatalf("cold-start check failed: %v", err)
+	}
+	var checkPayload struct {
+		Source  string        `json:"source"`
+		Notices []string      `json:"notices"`
+		Results []checkResult `json:"results"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &checkPayload); err != nil {
+		t.Fatal(err)
+	}
+	if checkPayload.Source != "offline_cache" || len(checkPayload.Results) != 2 {
+		t.Fatalf("unexpected cold-start check payload: %+v", checkPayload)
+	}
+	if checkPayload.Results[0].Verdict != verdictOK || checkPayload.Results[1].Verdict != verdictUnhealthy {
+		t.Fatalf("expected OK for codex-main and UNHEALTHY for claude-cooling, got %+v", checkPayload.Results)
+	}
+
+	// 4. When local cache is missing, empty Hub response remains empty without error.
+	noCacheDeps := testDeps(t.TempDir(), now, nil)
+	out.Reset()
+	if err := runWithDeps(t.Context(), []string{"status", "--hub", srv.URL, "--token-file", tokenFile, "--json"}, &out, noCacheDeps); err != nil {
+		t.Fatalf("empty hub without cache should not fail: %v", err)
+	}
+	statusPayload = struct {
+		OK       bool              `json:"ok"`
+		Source   string            `json:"source"`
+		Offline  bool              `json:"offline"`
+		Notices  []string          `json:"notices"`
+		Accounts []enrichedAccount `json:"accounts"`
+	}{}
+	if err := json.Unmarshal(out.Bytes(), &statusPayload); err != nil {
+		t.Fatal(err)
+	}
+	if !statusPayload.OK || statusPayload.Source != "hub" || len(statusPayload.Accounts) != 0 || len(statusPayload.Notices) != 0 {
+		t.Fatalf("unexpected empty-hub no-cache payload: %+v", statusPayload)
+	}
+}
+
 func TestLocalHubJSONDiscoveryAndRemoteTokenGuard(t *testing.T) {
 	now := fixedNow()
 	const localTok = "local-hub-secret-token-xyz"

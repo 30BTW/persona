@@ -10,14 +10,27 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/clitext"
 	"github.com/nwverse/persona/server/internal/hubclient"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/managerconf"
 )
+
+const maxHubConfigBytes = 1 << 20
+
+type localHubConfig struct {
+	Listen string `json:"listen"`
+	Token  string `json:"token"`
+}
 
 const Usage = "  personad todo ls|show|new|note|decide|done|bind|unbind|bindings  (personad todo -h)"
 
@@ -138,13 +151,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	if o.command == "bindings" || o.command == "unbind" {
 		return local(o, out)
 	}
-	base, err := hubclient.BaseURL(o.hub)
+	base, token, err := resolveHubConfig(o.hub, o.tokenFile, lang, help)
 	if err != nil {
-		return clitext.UsageError(help)
-	}
-	token, err := hubclient.Token(o.tokenFile, "PERSONA_TODO_TOKEN")
-	if err != nil {
-		return errors.New(i18n.T(lang, "todo-cli.token"))
+		return err
 	}
 	if o.stdin {
 		b, err := io.ReadAll(io.LimitReader(in, maxBytes+1))
@@ -158,6 +167,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	var result strings.Builder
 	err = o.execute(ctx, client, &result)
 	if err != nil {
+		if token != "" && strings.Contains(err.Error(), token) {
+			return errors.New(strings.ReplaceAll(err.Error(), token, "[redacted]"))
+		}
 		return err
 	}
 	if strings.Contains(result.String(), token) {
@@ -165,6 +177,119 @@ func Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 	}
 	_, err = io.WriteString(out, result.String())
 	return err
+}
+
+func resolveHubConfig(rawHub, tokenFile string, lang i18n.Lang, help string) (*url.URL, string, error) {
+	rawHub = strings.TrimSpace(rawHub)
+	var base *url.URL
+	var err error
+	if rawHub != "" {
+		base, err = hubclient.BaseURL(rawHub)
+		if err != nil {
+			return nil, "", clitext.UsageError(help)
+		}
+	}
+
+	var token string
+	if tokenFile != "" {
+		token, err = hubclient.Token(tokenFile, "")
+		if err != nil {
+			return nil, "", errors.New(i18n.T(lang, "todo-cli.token"))
+		}
+	} else if strings.TrimSpace(os.Getenv("PERSONA_TODO_TOKEN")) != "" {
+		token, err = hubclient.Token("", "PERSONA_TODO_TOKEN")
+		if err != nil {
+			return nil, "", errors.New(i18n.T(lang, "todo-cli.token"))
+		}
+	}
+
+	// Only read local hub.json when URL is unset or points to loopback, so a local
+	// master token is never sent to an arbitrary remote --hub URL.
+	allowLocalConfig := base == nil || isLoopbackURL(base)
+	if (base == nil || token == "") && allowLocalConfig {
+		cfg, cfgErr := readLocalHubConfig(identity.HomeDir())
+		if cfgErr != nil {
+			if base == nil {
+				return nil, "", clitext.UsageError(help)
+			}
+			return nil, "", errors.New(i18n.T(lang, "todo-cli.token"))
+		}
+		if base == nil {
+			base, err = resolveLocalHubURL(cfg.Listen)
+			if err != nil {
+				return nil, "", clitext.UsageError(help)
+			}
+		}
+		if token == "" {
+			token, err = parseBoundedToken(cfg.Token)
+			if err != nil {
+				return nil, "", errors.New(i18n.T(lang, "todo-cli.token"))
+			}
+		}
+	}
+
+	if base == nil {
+		return nil, "", clitext.UsageError(help)
+	}
+	if token == "" {
+		return nil, "", errors.New(i18n.T(lang, "todo-cli.token"))
+	}
+	return base, token, nil
+}
+
+func readLocalHubConfig(homeDir string) (localHubConfig, error) {
+	path := filepath.Join(homeDir, "hub.json")
+	f, err := os.Open(path)
+	if err != nil {
+		return localHubConfig{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxHubConfigBytes+1))
+	if err != nil || int64(len(data)) > maxHubConfigBytes {
+		return localHubConfig{}, errors.New("cannot read local hub config")
+	}
+	var cfg localHubConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return localHubConfig{}, err
+	}
+	return cfg, nil
+}
+
+func resolveLocalHubURL(listen string) (*url.URL, error) {
+	candidate := managerconf.CLIHubURL(listen)
+	if u, err := hubclient.BaseURL(candidate); err == nil {
+		return u, nil
+	}
+	// If listen named a non-loopback local interface address, dial loopback on the same port
+	// so hubclient.BaseURL's loopback/HTTPS invariant holds.
+	if _, port, err := net.SplitHostPort(strings.TrimSpace(listen)); err == nil && port != "" {
+		if u, err := hubclient.BaseURL("http://" + net.JoinHostPort("127.0.0.1", port)); err == nil {
+			return u, nil
+		}
+	}
+	return hubclient.BaseURL("http://127.0.0.1:18660")
+}
+
+func isLoopbackURL(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func parseBoundedToken(raw string) (string, error) {
+	const maxTokenBytes = 4096
+	tok := strings.TrimSpace(raw)
+	if len(raw) > maxTokenBytes || tok == "" ||
+		strings.ContainsFunc(tok, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+		return "", errors.New("invalid token")
+	}
+	return tok, nil
 }
 
 func (o options) print(out io.Writer, value any, lines ...string) error {
