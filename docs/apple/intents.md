@@ -25,7 +25,7 @@ They do not need the app in the foreground and do not use WebSocket: each call l
 | `ClipboardIntents.swift` | Send Clipboard to Computer / Get Computer's Clipboard (#3064, `docs/apple/ios.md` "Clipboard with your computers"): optional computer (default: the one last sent to, else the first online one that shares its clipboard); Send takes optional Text instead of the clipboard, so a shortcut that starts with Get Clipboard never sees the paste prompt; Get writes the phone's clipboard and returns the text. Listed in Shortcuts, not as App Shortcut phrases; the network part is `ClipboardIntentFlow` (`ClipboardIntentsTests`) |
 | `HandleNotificationIntent.swift` | Handle Notification (#3848, below): an item into this device's Shortcuts subscription source; the network part is `ShortcutItemFlow`, the queue `ShortcutOutbox` (`HandleNotificationTests`) |
 | `IntentAnswerSnippet.swift` | The answer card for Ask Persona (question + full text) |
-| `PersonaShortcuts.swift` | `AppShortcutsProvider`, Chinese phrases and icons |
+| `PersonaShortcuts.swift` | `AppShortcutsProvider` with the English phrase literals and icons; the phrase translations live in `AppShortcuts.xcstrings` |
 
 ## Log Water (#13274)
 
@@ -150,7 +150,7 @@ The hub may only be reachable over a LAN, a VPN or an SSH tunnel: the intents us
 
 ## Phrases
 
-The App Shortcuts in `PersonaShortcuts` (visible in Spotlight, Siri and the Shortcuts app) are built as one list per platform; the iPhone list is capped at ten by Apple and `CallPersonaIntentTests.atMostTenAppShortcuts` pins the count, so the current titles and phrases are the `appShortcuts` builders in `PersonaShortcuts.swift`. The non-iOS list additionally keeps Ask Claude (as "Ask an Agent") and Run Extension Action; on the iPhone Ask Claude stays a Shortcuts action without an App Shortcut phrase. The original three phrase groups were:
+The App Shortcuts in `PersonaShortcuts` (visible in Spotlight, Siri and the Shortcuts app) are built as one list per platform; the iPhone list is capped at ten by Apple and `CallPersonaIntentTests.atMostTenAppShortcuts` pins the count, so the current titles and phrases are the `appShortcuts` builders in `PersonaShortcuts.swift`. The non-iOS list instead has Ask Claude (as "Ask an Agent") and Run Extension Action; on the iPhone Ask Claude stays a Shortcuts action without an App Shortcut phrase. The original three phrase groups were:
 
 - Ask Claude: "Ask Claude in Persona", "Persona, ask Claude", "Quick question for Claude in Persona"
 - "Persona status", "How's Persona doing", "Check progress in Persona"
@@ -172,8 +172,8 @@ The project sets `SWIFT_DEFAULT_ACTOR_ISOLATION=MainActor`, while the AppIntent 
 The fix is to mark each protocol member `nonisolated` (`init`, `perform`, `title`, `supportedModes`, `parameterSummary`, the query methods),
 and put the pure logic they call into a `nonisolated enum`. `@Parameter` wraps mutable stored properties, which cannot be `nonisolated`; leaving them on MainActor is fine.
 
-`OpenSessionIntent` is the only place that touches `AppModel`; it uses `await MainActor.run { … }` to call `AppModel.open`.
-Its `target` is a `SessionEntity` whose `id` looks like `machine/session`, the same shape as the DEBUG `-openSession` argument.
+`OpenSessionIntent` and `OpenPersonalAgentIntent` are the intents that touch `AppModel`; both use `await MainActor.run { … }` (`OpenSessionIntent` calls `AppModel.openExternal`).
+`OpenSessionIntent`'s `target` is a `SessionEntity` whose `id` looks like `machine/session`, the same shape as the DEBUG `-openSession` argument.
 
 ## Tests
 

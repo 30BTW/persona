@@ -757,7 +757,7 @@ diagnostics or credentials are recorded. The request shapes and roles are in
 
 ## Renaming a computer
 
-A computer's name is its hub.json `name`; its id never changes. It can be renamed from the admin page, the web app's machine details (and, once PR 2 lands, the iOS / Mac / Android ones), the computer's
+A computer's name is its hub.json `name`; its id never changes. It can be renamed from the admin page, the web app's machine details, and the iOS, Android and HarmonyOS machine details (the row appears when the hub advertises the `machine_rename` capability), as well as the computer's
 Persona Link (`persona-link name`, the Windows tray) — see [protocol.md](../protocol/protocol.md) "Renaming a computer" and [link.md](../operations/link.md) "The computer's name". The hub writes hub.json and takes it at once:
 `hub/machine_rename.go` updates the entries it hands the manager and the name it shows (`Machine.name()`, never `cfg.Name`: the entry is read without a lock and stays as it was made); the manager keeps the machine
 when only the name changed (`sameConfig` ignores it) and tells the link (`endpoints`'s `machine_name`, part of `linkSays`); a member's rename reaches the center through its record: the manager renames the derived entry (`setName`, `devices/paths_group.go`) and the hub takes the devices state report's `Machine.Name` as-is for derived entries.

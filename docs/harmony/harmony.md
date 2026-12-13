@@ -172,7 +172,7 @@ Source-specific Inbox actions preserve manager, source, account, conversation an
 
 The current Todo contract can contain a Feishu `omt_*` thread binding without a root `om_*` message. The messaging API opens a thread by root message ID and exposes no verified mapping from that binding. Such a binding remains readable metadata with no fabricated read/reply operation. An explicit verified root message can use the existing thread API. This is a server/provider contract boundary, not a client-side ID conversion.
 
-Devices (Settings › Pairing › Devices, as on iOS, and found by Settings search; the drawer's Machines row opens Computers) lists the credentials signed in to the active Hub (`GET /api/v1/auth/tokens`): this device first, then by latest activity, with signed-out ones in a separate filter and search past ten rows. Each row names its kind, system and browser; Chrome, Firefox and Safari use tinted single-color marks and any other browser a generic glyph. Revoking needs a confirmation captured with the pairing and the row it names; a lost reply is resolved by reading the list again, never by repeating the delete, and revoking this device forgets the Hub. Machines remain a separate Settings page for computers.
+Devices (Settings › Devices › Devices & Pairing › Devices, as on iOS, and found by Settings search; the drawer's Machines row opens Computers) lists the credentials signed in to the active Hub (`GET /api/v1/auth/tokens`): this device first, then by latest activity, with signed-out ones in a separate filter and search past ten rows. Each row names its kind, system and browser; Chrome, Firefox and Safari use tinted single-color marks and any other browser a generic glyph. Revoking needs a confirmation captured with the pairing and the row it names; a lost reply is resolved by reading the list again, never by repeating the delete, and revoking this device forgets the Hub. Machines remain a separate Settings page for computers.
 
 **Scan web login code** on the Devices page approves a browser sign-in when the Hub advertises `browser_qr_match`. The system scanner reads `persona://browser-login?hub=…&request=…`; the client never connects to an address taken from the code and rejects a code for another Hub. Allow sends `show_number`, then shows the two-digit number the browser must type until it is confirmed, voided or expired; Deny, Cancel or closing the sheet ends a pending request on the Hub that received it. A scan, request or open sheet belongs to the Hub connection and pairing that started it: a change of Hub, pairing or destination closes it instead of approving elsewhere.
 
@@ -243,7 +243,7 @@ The native composer stacks input, Send and Attach at an effective application fo
 
 ## Verification
 
-On an API 26 phone, open Settings › Computers with a stable roster and the sheet closed. From `harmony/`, run
+On an API 26 phone, open Settings › Devices › Machines with a stable roster and the sheet closed. From `harmony/`, run
 `python3 scripts/check-layout-motion.py '<hdc target>' machines` to compare native card bounds during refresh and
 after returning from a detail. Use `computer` on the same page or `pair` on the first-run homepage to switch the
 system or connection method four times and verify that the form anchors remain within one physical pixel.
