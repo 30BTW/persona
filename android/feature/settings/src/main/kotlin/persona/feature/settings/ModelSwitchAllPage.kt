@@ -18,7 +18,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
 import persona.core.contracts.generated.ModelConversationPick
 import persona.core.contracts.generated.ModelConversationRole
 import persona.core.contracts.generated.ModelDirectionLead
@@ -316,7 +315,7 @@ private fun LazyListScope.directionPins(
         val id = lead.directionId.raw
         val pin = state.pins?.pins.orEmpty().firstOrNull { it.directionId == lead.directionId }
         item("pin-$id") {
-            JGroupItem(GroupPosition.of(index, leads.size), Modifier.padding(top = if (index == 0) Tokens.Space.s else 0.dp)) {
+            JGroupItem(GroupPosition.of(index, leads.size), Modifier.padding(top = if (index == 0) Tokens.Space.s else Tokens.Space.flush)) {
                 JRow(lead.title, Modifier.testTag("direction-pin-row-$id"),
                     subtitle = pin?.let { pinText(it, sourceName) } ?: stringResource(R.string.settings_switch_all_direction_follows),
                     chevron = false, enabled = state.pinBusy == null,
@@ -325,7 +324,7 @@ private fun LazyListScope.directionPins(
                             if (pin != null) JTextButton(stringResource(R.string.settings_switch_all_direction_unpin),
                                 { scope.launch { model.clearPin(lead)?.let(say) } }, Modifier.testTag("direction-unpin-$id"))
                             JTextButton(stringResource(if (pin != null) R.string.settings_switch_all_direction_edit else R.string.settings_switch_all_direction_pin),
-                                { model.editPin(ModelPinDraft(id, lead.title, pin?.provider ?: state.pinSources.firstOrNull()?.provider.orEmpty(), pin?.model.orEmpty())) },
+                                { model.editPin(ModelPinDraft(id, lead.title, pin?.provider ?: state.pinSources.firstOrNull()?.provider.orEmpty(), pin?.model.orEmpty(), pin?.effort.orEmpty())) },
                                 Modifier.testTag("direction-pin-$id"))
                         }
                     })

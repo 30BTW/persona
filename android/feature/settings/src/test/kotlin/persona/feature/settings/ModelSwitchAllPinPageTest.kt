@@ -28,6 +28,34 @@ import persona.core.designsystem.PersonaTheme
 class ModelSwitchAllPinPageTest {
     @get:Rule val rule = createComposeRule()
 
+    // Edit opens the editor with the pin's own effort, and saving sends it back (#30537 review).
+    @Test fun editingAPinFromThePageKeepsItsEffort() {
+        val hub = SwitchAllFakeHub().apply {
+            pins = mutableListOf(persona.core.contracts.generated.ModelDirectionPin(SessionID("lead-1"), "launcher.claude", "claude-default", "high"))
+            leads = listOf(ModelDirectionLead(SessionID("lead-1"), "Release lead", pinned = true))
+            picks = emptyList()
+        }
+        var revision = hub.revision
+        val model = ModelSwitchAllModel(hub, { revision }, { revision = hub.catalog().overridesRevision ?: revision })
+        val notices = mutableListOf<String>()
+        rule.setContent {
+            CompositionLocalProvider(LocalAppFeedback provides object : AppFeedback {
+                override fun failure(error: Throwable, operation: Boolean) = false
+                override fun notice(message: String): Boolean { notices += message; return true }
+            }) {
+                PersonaTheme { ModelSwitchAllPage(model) {} }
+            }
+        }
+        val list = rule.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasTestTag("direction-pin-lead-1"))
+        rule.onNodeWithTag("direction-pin-lead-1").performClick()
+        list.performScrollToNode(hasTestTag("direction-pin-save"))
+        rule.onNodeWithTag("direction-pin-save").performClick()
+        rule.waitUntil(5_000) { notices.isNotEmpty() }
+        assertEquals(listOf(persona.core.contracts.generated.ModelDirectionPinRequest("launcher.claude", "claude-default", "high")), hub.pinRequests)
+        assertEquals(listOf("Pinned “Release lead” to Claude Code · claude-default · high"), notices)
+    }
+
     @Test fun savingAPinReloadsTheRowAndSaysSoAfterTheEditorCloses() {
         val hub = SwitchAllFakeHub().apply {
             pins = mutableListOf()

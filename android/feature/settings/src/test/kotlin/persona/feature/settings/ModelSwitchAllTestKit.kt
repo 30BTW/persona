@@ -15,9 +15,12 @@ internal class SwitchAllFakeHub(var revision: String = "rev-1") : ModelConfigura
     var restoreAnswer: ModelRestoreOutcome = ModelRestoreOutcome.Restored
     /** Null: an older hub without direction pins or conversation picks (Unsupported). */
     var pins: MutableList<ModelDirectionPin>? = null
-    var leads: List<ModelDirectionLead> = emptyList()
+    /** Every direction lead; null as an older hub leaves the list out. */
+    var leads: List<ModelDirectionLead>? = null
     var picks: List<ModelConversationPick>? = null
     val pinCalls = mutableListOf<String>()
+    /** Every PUT body, as sent. */
+    val pinRequests = mutableListOf<ModelDirectionPinRequest>()
     /**
      * Each pin read waits two frames first, as a network call does, so a screen recomposes in the middle of a save.
      * Only for calls made from a composition's scope, which has the frame clock.
@@ -41,6 +44,7 @@ internal class SwitchAllFakeHub(var revision: String = "rev-1") : ModelConfigura
     }
     override suspend fun putDirectionPin(direction: String, request: ModelDirectionPinRequest): ModelDirectionPin {
         pinCalls += "PUT $direction ${request.provider} ${request.model}"
+        pinRequests += request
         val pin = ModelDirectionPin(SessionID(direction), request.provider, request.model, request.effort)
         val list = pins ?: throw ModelConfigurationUnsupported()
         list.removeAll { it.directionId.raw == direction }

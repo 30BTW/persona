@@ -286,7 +286,7 @@ fun JGroupItem(
                             // The top highlight runs round the corners and fades down them, as a separate card's edge does. A
                             // straight line stopped where the corners begin and read as a stray divider over the card.
                             val r = radius.toPx()
-                            val edge = Brush.verticalGradient(listOf(palette.strokeTop.copy(alpha = 0.6f), Color.Transparent), endY = r)
+                            val edge = Brush.verticalGradient(listOf(palette.strokeTop.copy(alpha = 0.6f), palette.strokeTop.copy(alpha = 0f)), endY = r)
                             clipRect(bottom = r) { drawOutline(shape.createOutline(size, layoutDirection, this), edge, style = Stroke(1.dp.toPx())) }
                         }
                         if (!separate && !position.first && showTopDivider) drawLine(palette.line, Offset((dividerInset ?: 16.dp).toPx(), 0f), Offset(size.width - 16.dp.toPx(), 0f), 1.dp.toPx())

@@ -90,7 +90,7 @@ internal class ModelSwitchAllModel(
         if (state.value.pinBusy != null || draft.provider.isBlank()) return null
         mutable.update { it.copy(pinBusy = draft.direction, error = null) }
         return try {
-            val pin = api.putDirectionPin(draft.direction, ModelDirectionPinRequest(provider = draft.provider, model = draft.model.ifBlank { null }))
+            val pin = api.putDirectionPin(draft.direction, ModelDirectionPinRequest(provider = draft.provider, model = draft.model.ifBlank { null }, effort = draft.effort.ifBlank { null }))
             loadPins()
             mutable.update { it.copy(pinDraft = null, preview = null) }
             ResText.of(R.string.settings_switch_all_direction_pin_saved, draft.name, pinText(pin, sourceName))
@@ -180,8 +180,10 @@ internal class ModelSwitchAllModel(
 
 internal enum class ModelSwitchAllBusy { Preview, Apply, Undo }
 
-/** A direction pin being set: the lead, its title, the launcher source and an optional model ("" is the source's default). */
-internal data class ModelPinDraft(val direction: String, val name: String, val provider: String, val model: String = "")
+/** A direction pin being set: the lead, its title, the launcher source and an optional model ("" is the source's default),
+ *  and the effort the pin already has, kept as it is: the hub replaces the whole pin on save and this editor has no
+ *  effort control. */
+internal data class ModelPinDraft(val direction: String, val name: String, val provider: String, val model: String = "", val effort: String = "")
 
 /** "Claude Code · claude-small · high": a pin as the page says it. */
 internal fun pinText(pin: ModelDirectionPin, sourceName: (String) -> String): String =
@@ -228,11 +230,16 @@ internal data class ModelSwitchAllState(
     /** The preview's list of conversations that will follow is open (folded by default). */
     val conversationsOpen: Boolean = false,
 ) {
-    /** Directions with a pin: Switch all models skips each one. */
-    val pinnedDirections: Int get() = pins?.pins.orEmpty().map { it.directionId }.toSet().size
-    /** Conversations (not direction leads) pinned to their own model: following the defaults skips each one. */
+    /** Current direction leads with a pin: Switch all models skips each one. The hub keeps a former lead's pin but skips
+     *  only current leads, so with the server's leads list only theirs count; an older hub without it counts every pin. */
+    private val pinnedLeads: Set<persona.core.contracts.generated.SessionID> get() {
+        val current = pins?.leads?.map { it.directionId }?.toSet()
+        return pins?.pins.orEmpty().map { it.directionId }.filter { current == null || it in current }.toSet()
+    }
+    val pinnedDirections: Int get() = pinnedLeads.size
+    /** Conversations (not pinned direction leads) pinned to their own model: following the defaults skips each one. */
     val pinnedConversations: Int get() {
-        val leads = pins?.pins.orEmpty().map { it.directionId }.toSet()
+        val leads = pinnedLeads
         return picks?.conversations.orEmpty().count { it.pinned == true && it.sessionId !in leads }
     }
     /** Launcher sources a direction can be pinned to (the server refuses the rest). */

@@ -123,6 +123,40 @@ class ModelSwitchAllModelTest {
         assertEquals(listOf("PUT lead-2 launcher.claude claude-default", "DELETE lead-2"), hub.pinCalls)
     }
 
+    // The hub replaces a whole pin on PUT, so editing one keeps the effort it was pinned with (#30537 review).
+    @Test fun editingAPinKeepsItsEffort() = runTest {
+        val hub = SwitchAllFakeHub().apply {
+            pins = mutableListOf(ModelDirectionPin(SessionID("lead-1"), "launcher.claude", "claude-default", "high"))
+            leads = listOf(ModelDirectionLead(SessionID("lead-1"), "Release lead", pinned = true))
+            picks = emptyList()
+        }
+        val m = model(hub)
+        m.loadSources(); m.loadPins()
+        m.editPin(ModelPinDraft("lead-1", "Release lead", "launcher.claude", "claude-small", effort = "high"))
+        val saved = m.savePin { if (it == "launcher.claude") "Claude Code" else it }
+        assertEquals(listOf(ModelDirectionPinRequest("launcher.claude", "claude-small", "high")), hub.pinRequests)
+        assertEquals(listOf("Release lead", "Claude Code · claude-small · high"), saved?.args)
+        assertEquals("high", m.state.value.pins?.pins?.single()?.effort)
+    }
+
+    // The hub keeps a former lead's pin but skips only current leads, so only theirs count (#30537 review); a
+    // former lead's own pinned pick counts as a conversation, and an older hub without leads counts every pin.
+    @Test fun countsOnlyCurrentLeadsPins() = runTest {
+        val hub = SwitchAllFakeHub().apply {
+            pins = mutableListOf(ModelDirectionPin(SessionID("lead-1"), "launcher.claude"), ModelDirectionPin(SessionID("former"), "launcher.claude"))
+            leads = listOf(ModelDirectionLead(SessionID("lead-1"), "Release lead", pinned = true))
+            picks = listOf(conversationPick("former", "Old direction", true), conversationPick("lead-1", "Release lead", true, ModelConversationRole.Supervisor))
+        }
+        val m = model(hub)
+        m.loadPins()
+        assertEquals(1, m.state.value.pinnedDirections)
+        assertEquals(1, m.state.value.pinnedConversations)
+        hub.leads = null
+        m.loadPins()
+        assertEquals(2, m.state.value.pinnedDirections)
+        assertEquals(0, m.state.value.pinnedConversations)
+    }
+
     @Test fun onlyLauncherSourcesThatAreUpCanBePinned() = runTest {
         val m = model(SwitchAllFakeHub())
         m.loadSources()
