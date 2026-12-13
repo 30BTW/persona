@@ -40,13 +40,14 @@ const (
 )
 
 var (
-	errA2AUnavailable = errors.New("A2A is unavailable for this session")
-	errA2ANotFound    = errors.New("A2A task not found")
-	errA2AConflict    = errors.New("A2A task changed, retry with the same message_id")
-	errA2ACancel      = errors.New("the A2A task cannot be canceled while its turn may be running")
-	errA2AInvalid     = errors.New("invalid A2A request")
-	errA2ADuplicate   = errors.New("message_id already identifies a different A2A message")
-	errA2ATrackDir    = fmt.Errorf("%w: an assistant or space root folder cannot host an A2A Agent; choose a project folder or a subdirectory under the space's work directory for cwd", errA2AUnavailable)
+	errA2AUnavailable    = errors.New("A2A is unavailable for this session")
+	errA2ANotFound       = errors.New("A2A task not found")
+	errA2AConflict       = errors.New("A2A task changed, retry with the same message_id")
+	errA2ACancel         = errors.New("the A2A task cannot be canceled while its turn may be running")
+	errA2AInvalid        = errors.New("invalid A2A request")
+	errA2ADuplicate      = errors.New("message_id already identifies a different A2A message")
+	errA2ATrackDir       = fmt.Errorf("%w: an assistant or space root folder cannot host an A2A Agent; choose a project folder or a subdirectory under the space's work directory for cwd", errA2AUnavailable)
+	errA2ALaunchDisabled = fmt.Errorf("%w: starting new A2A subagent sessions is disabled by configuration", errA2AUnavailable)
 )
 
 type a2aStore interface {
@@ -413,6 +414,22 @@ func (s *Service) a2aValidateSendOpts(ctx context.Context, c a2aCaller, opts a2a
 	return opts, nil
 }
 
+func validateA2ALaunchTarget(s *Service, ctx context.Context, cfg assistantwire.A2AConfig, caller, to a2aRef, contextID string, launch *a2aLaunch) (Device, error) {
+	if caller.Session == "" || to.Session != "" || contextID != "" {
+		return Device{}, errA2AInvalid
+	}
+	dev, ok := s.machineByName(ctx, to.Machine)
+	cwd, perm, err := relaypriority.ValidateA2ALaunchParams(caller.Session, to.Machine, to.Session, contextID, launch.CWD, launch.PermissionMode, dev.ID, dev.Home, ok && s.a2aMachineAllowed(ctx, cfg, to.Machine), errA2AInvalid, errA2AUnavailable)
+	if err != nil {
+		return Device{}, err
+	}
+	launch.CWD, launch.PermissionMode, launch.Subagent = cwd, perm, true
+	if s.agentWorkdirBlocked(ctx, dev, launch.CWD) {
+		return Device{}, errA2ATrackDir
+	}
+	return dev, nil
+}
+
 func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, to a2aRef, id, contextID, text string, wake bool, launch *a2aLaunch, sendOpts ...a2aSendOpts) (*a2aTask, error) {
 	if !relaypriority.ValidA2AID(id) || !relaypriority.ValidA2AText(text) || contextID != "" && !relaypriority.ValidA2AID(contextID) {
 		return nil, errA2AInvalid
@@ -420,26 +437,13 @@ func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A
 	var opts a2aSendOpts
 	if len(sendOpts) > 0 {
 		var err error
-		opts, err = s.a2aValidateSendOpts(ctx, c, sendOpts[0])
-		if err != nil {
+		if opts, err = s.a2aValidateSendOpts(ctx, c, sendOpts[0]); err != nil {
 			return nil, err
 		}
 	}
 	if launch != nil {
-		if c.Ref.Session == "" || to.Session != "" || contextID != "" {
-			return nil, errA2AInvalid
-		}
-		dev, ok := s.machineByName(ctx, to.Machine)
-		if !ok || dev.ID != to.Machine || !s.a2aMachineAllowed(ctx, cfg, to.Machine) || !relaypriority.ValidA2AText(launch.CWD) {
-			return nil, errA2AUnavailable
-		}
-		launch.PermissionMode = strings.TrimSpace(launch.PermissionMode)
-		launch.Subagent = true
-		launch.CWD = proto.ExpandHome(launch.CWD, dev.Home)
-		if s.agentWorkdirBlocked(ctx, dev, launch.CWD) {
-			// Assistant home and space root directories host assistant conversations, not agents;
-			// subdirectories under a space's configured WorkDirRoot (default "<space>/work/") are allowed.
-			return nil, errA2ATrackDir
+		if _, err := validateA2ALaunchTarget(s, ctx, cfg, c.Ref, to, contextID, launch); err != nil {
+			return nil, err
 		}
 		// Check for an idempotent retry BEFORE validating current launch toggle or caller permission,
 		// so a caller recovering from a lost launch reply is never blocked by later policy/mode changes.
@@ -447,14 +451,13 @@ func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A
 			return a2aCheckRetry(old, err, to, contextID, text, wake, launch, opts)
 		}
 		if !cfg.LaunchAllowed() {
-			return nil, fmt.Errorf("%w: starting new A2A subagent sessions is disabled by configuration", errA2AUnavailable)
+			return nil, errA2ALaunchDisabled
 		}
 		if launch.PermissionMode != "" {
-			mode, err := s.a2aLaunchPermissionMode(ctx, c.Ref, launch.PermissionMode)
-			if err != nil {
+			var err error
+			if launch.PermissionMode, err = s.a2aLaunchPermissionMode(ctx, c.Ref, launch.PermissionMode); err != nil {
 				return nil, err
 			}
-			launch.PermissionMode = mode
 		}
 		if launch.CallerCeiling == "" {
 			launch.CallerCeiling, launch.CallerCeilingSource = s.callerCapabilityCeiling(ctx, c.Ref.Machine, c.Ref.Session)

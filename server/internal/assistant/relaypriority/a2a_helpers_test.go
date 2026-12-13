@@ -72,3 +72,41 @@ func TestResolveLaunchPermissionModeAndListParams(t *testing.T) {
 		t.Fatalf("ParseA2AListParams(101) = %v, want invalid", err)
 	}
 }
+
+func TestValidateA2ALaunchParams(t *testing.T) {
+	errInv := errors.New("invalid")
+	errUnavail := errors.New("unavailable")
+
+	cwd, perm, err := ValidateA2ALaunchParams("caller-1", "box", "", "", "~/projects/app", " plan ", "box", "/home/me", true, errInv, errUnavail)
+	if err != nil || cwd != "/home/me/projects/app" || perm != "plan" {
+		t.Fatalf("valid tilde launch = (%q, %q, %v), want (/home/me/projects/app, plan, nil)", cwd, perm, err)
+	}
+
+	cases := []struct {
+		name     string
+		caller   string
+		machine  string
+		session  string
+		ctxID    string
+		cwd      string
+		resolved string
+		allowed  bool
+		wantErr  error
+	}{
+		{"empty_caller", "", "box", "", "", "/code/app", "box", true, errInv},
+		{"target_session_with_cwd", "caller-1", "box", "sess-1", "", "/code/app", "box", true, errInv},
+		{"context_id_with_cwd", "caller-1", "box", "", "ctx-1", "/code/app", "box", true, errInv},
+		{"missing_machine", "caller-1", "", "", "", "/code/app", "", false, errUnavail},
+		{"machine_name_mismatch", "caller-1", "Box Display", "", "", "/code/app", "box", true, errUnavail},
+		{"machine_disallowed", "caller-1", "box", "", "", "/code/app", "box", false, errUnavail},
+		{"blank_cwd", "caller-1", "box", "", "", "   ", "box", true, errUnavail},
+		{"control_char_cwd", "caller-1", "box", "", "", "/code/\x00app", "box", true, errUnavail},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := ValidateA2ALaunchParams(tc.caller, tc.machine, tc.session, tc.ctxID, tc.cwd, "", tc.resolved, "/home/me", tc.allowed, errInv, errUnavail); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("ValidateA2ALaunchParams(%s) err = %v, want %v", tc.name, err, tc.wantErr)
+			}
+		})
+	}
+}

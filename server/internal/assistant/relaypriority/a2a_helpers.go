@@ -578,6 +578,18 @@ func ResolveLaunchPermissionMode(requested string, proofValid bool, proofSession
 	return requested, nil
 }
 
+// ValidateA2ALaunchParams validates deterministic A2A launch request inputs and normalizes
+// permission_mode and cwd (expanding a leading "~" against machineHome).
+func ValidateA2ALaunchParams(callerSession, targetMachine, targetSession, contextID, rawCWD, rawPermissionMode, resolvedMachineID, machineHome string, machineAllowed bool, errInvalid, errUnavailable error) (cwd, permissionMode string, err error) {
+	if callerSession == "" || targetSession != "" || contextID != "" {
+		return "", "", errInvalid
+	}
+	if resolvedMachineID == "" || resolvedMachineID != targetMachine || !machineAllowed || !ValidA2AText(rawCWD) {
+		return "", "", errUnavailable
+	}
+	return proto.ExpandHome(rawCWD, machineHome), strings.TrimSpace(rawPermissionMode), nil
+}
+
 // ParseA2AListParams validates ListTasks paging and status filter parameters.
 func ParseA2AListParams(pageSize int, pageToken, status string, errInvalid error) (int, string, error) {
 	limit := pageSize
