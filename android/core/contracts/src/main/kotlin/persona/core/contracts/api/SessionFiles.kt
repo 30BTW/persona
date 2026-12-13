@@ -31,6 +31,15 @@ class InlineFileBudget(val maxBytes: Int, metadataBytes: Int = 16 * 1024) {
 /** Hub hello capability announcing read-only archive directory listing and single-entry streaming. */
 const val FILE_ARCHIVE_FEATURE = "file_archive"
 
+/** Hub hello capability announcing folder creation (`POST /api/v1/machines/{mid}/files/mkdir`). */
+const val FILE_MKDIR_FEATURE = "file_mkdir"
+
+/** Hub hello capability announcing text file creation and revision-safe writes (`POST /api/v1/machines/{mid}/files/write`). */
+const val FILE_WRITE_FEATURE = "file_write"
+
+/** Maximum text file size opened in the inline editor (1 MiB, matching web and iOS). */
+const val MAX_TEXT_EDIT_BYTES = 1L shl 20
+
 /** Default single-entry decompressed streaming ceiling enforced by the node (50 MiB). */
 const val ARCHIVE_DEFAULT_MAX_ENTRY_BYTES = 50L shl 20
 
@@ -160,6 +169,29 @@ interface SessionFiles {
         throw UnsupportedOperationException("trash")
     /** `POST …/files/restore` (Undo): what [trash] took put back where it was; the paths it is at again. */
     suspend fun restore(machineId: String, trashIds: List<String>): List<String> = throw UnsupportedOperationException("restore")
+    /** Whether [makeFolder] works for [machineId] (its hub's `file_mkdir` capability). */
+    fun createsFolders(machineId: String): Boolean = false
+    /**
+     * `POST …/files/mkdir` (docs/protocol/protocol.md "Changing files"): creates folder [name] inside [directory]
+     * and returns its path. Throws [SessionFileExistsException] on `409 exists`.
+     */
+    suspend fun makeFolder(machineId: String, cwd: String, directory: String, name: String): String =
+        throw UnsupportedOperationException("makeFolder")
+    /** Whether [writeTextFile] works for [machineId] (its hub's `file_write` capability). */
+    fun writesTextFiles(machineId: String): Boolean = false
+    /**
+     * `POST …/files/write` (docs/protocol/protocol.md "Changing files"): creates a new text file (`options.create`)
+     * or replaces an existing one only while it still matches `options.revision` / `options.sha256` (unless
+     * `options.force`). Throws [SessionFileExistsException] on `409 exists` and [SessionFileChangedException] on
+     * `409 file_changed`.
+     */
+    suspend fun writeTextFile(
+        machineId: String,
+        cwd: String,
+        path: String,
+        text: String,
+        options: SessionFileWriteOptions = SessionFileWriteOptions(),
+    ): SessionWrittenFile = throw UnsupportedOperationException("writeTextFile")
     /** Whether [review] works for [machineId] (its hub's `git_review` feature): Compare Runs and Branch review. */
     fun reviewsChanges(machineId: String): Boolean = false
     /**
@@ -250,6 +282,38 @@ enum class SessionMoveConflictPolicy { KeepBoth, Replace }
 @Serializable data class SessionTrashedFiles(val trashed: List<SessionTrashedFile> = emptyList())
 
 @Serializable data class SessionRestoredFiles(val restored: List<SessionFilePath> = emptyList())
+
+/** Options for `POST /api/v1/machines/{mid}/files/write`. */
+data class SessionFileWriteOptions(
+    val create: Boolean = false,
+    val revision: String? = null,
+    val sha256: String? = null,
+    val force: Boolean = false,
+)
+
+/** Answer of `POST /api/v1/machines/{mid}/files/write`: the file's new metadata for subsequent revision checks. */
+@Serializable data class SessionWrittenFile(
+    val path: String,
+    val size: Long = 0,
+    val revision: String = "",
+    val mtime: String? = null,
+    val sha256: String? = null,
+)
+
+/** Refusal from `files/mkdir` or `files/write` when a target path already exists (`409 exists`). */
+class SessionFileExistsException(
+    val name: String,
+    message: String? = null,
+    cause: Throwable? = null,
+) : Exception(message ?: name, cause)
+
+/** Refusal from `files/write` when the file changed on the machine since it was opened (`409 file_changed`). */
+class SessionFileChangedException(
+    val revision: String? = null,
+    val mtime: String? = null,
+    message: String? = null,
+    cause: Throwable? = null,
+) : Exception(message ?: "file_changed", cause)
 
 /** `GET /api/v1/machines/{id}/git/blob`: the version's copy in the node's cache, or `missing`. */
 @Serializable data class SessionGitBlob(val path: String? = null, val size: Long = 0, val missing: Boolean = false)

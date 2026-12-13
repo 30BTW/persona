@@ -728,6 +728,17 @@ internal fun SessionFiles.inGroup(names: GroupNames): SessionFiles {
             source.move(names.rawMachine(machineId), cwd, path, directory, conflict)
         override suspend fun trash(machineId: String, cwd: String, paths: List<String>) = source.trash(names.rawMachine(machineId), cwd, paths)
         override suspend fun restore(machineId: String, trashIds: List<String>) = source.restore(names.rawMachine(machineId), trashIds)
+        override fun createsFolders(machineId: String) = source.createsFolders(names.rawMachine(machineId))
+        override suspend fun makeFolder(machineId: String, cwd: String, directory: String, name: String) =
+            source.makeFolder(names.rawMachine(machineId), cwd, directory, name)
+        override fun writesTextFiles(machineId: String) = source.writesTextFiles(names.rawMachine(machineId))
+        override suspend fun writeTextFile(
+            machineId: String,
+            cwd: String,
+            path: String,
+            text: String,
+            options: SessionFileWriteOptions,
+        ) = source.writeTextFile(names.rawMachine(machineId), cwd, path, text, options)
         override fun reviewsChanges(machineId: String) = source.reviewsChanges(names.rawMachine(machineId))
         override suspend fun review(machineId: String, cwd: String, target: GitReviewTargetSpec) =
             source.review(names.rawMachine(machineId), cwd, target)

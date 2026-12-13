@@ -27,6 +27,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.SessionFileExistsException
 import persona.core.hub.HubFailure
 
 // File changes in the browser (docs/protocol/protocol.md "Changing files", iOS FolderEdits). The machine allows them
@@ -40,7 +41,7 @@ internal fun nameProblem(name: String): NameProblem? {
     return when {
         n.isEmpty() -> NameProblem.Empty
         n == "." || n == ".." -> NameProblem.Dots
-        '/' in n || '\u0000' in n -> NameProblem.Slash
+        '/' in n || '\\' in n || '\u0000' in n -> NameProblem.Slash
         else -> null
     }
 }
@@ -51,6 +52,8 @@ internal sealed interface EditRefusal {
     data object ReadOnly : EditRefusal
     /** The name is taken there (409 `exists`): the hub's `name`, or the name asked for when the hub gave none. */
     data class Exists(val name: String) : EditRefusal
+    /** The file exceeds the server's write ceiling (`too_large`). */
+    data object TooLarge : EditRefusal
     /** The file, or the trashed copy Undo looks for, is gone (404 `not_found`). */
     data object Gone : EditRefusal
     /** The computer's personad predates these changes: the hub's words, which name the computer (409 `node_outdated`). */
@@ -68,12 +71,16 @@ internal sealed interface EditRefusal {
 
 /** [error] as an [EditRefusal]; [name] is the name asked for, said by a 409 `exists` whose body names none. */
 internal fun editRefusal(error: Throwable, name: String?): EditRefusal {
+    if (error is SessionFileExistsException) {
+        return EditRefusal.Exists(error.name.ifBlank { name.orEmpty() })
+    }
     val failure = (error as? HubFailure) ?: generateSequence(error) { it.cause }.take(8).filterIsInstance<HubFailure>().firstOrNull()
             ?: return EditRefusal.Other(error)
     val status = failure.status ?: 0
     return when {
         failure.code == "read_only" -> EditRefusal.ReadOnly
         failure.code == "exists" -> EditRefusal.Exists(bodyName(failure.body) ?: name.orEmpty())
+        failure.code == "too_large" -> EditRefusal.TooLarge
         failure.code == "not_found" -> EditRefusal.Gone
         failure.code == "node_outdated" -> EditRefusal.NodeOutdated(failure.message)
         failure.code == null && status == 404 -> EditRefusal.HubTooOld
@@ -103,6 +110,7 @@ internal fun nameProblemText(resources: Resources, problem: NameProblem): String
 internal fun editRefusalText(resources: Resources, refusal: EditRefusal): String = when (refusal) {
     EditRefusal.ReadOnly -> resources.getString(R.string.files_edit_read_only)
     is EditRefusal.Exists -> resources.getString(R.string.files_edit_exists, refusal.name)
+    EditRefusal.TooLarge -> resources.getString(R.string.files_edit_too_large)
     EditRefusal.Gone -> resources.getString(R.string.files_edit_gone)
     is EditRefusal.NodeOutdated -> refusal.message
     EditRefusal.HubTooOld -> resources.getString(R.string.files_edit_hub_too_old)

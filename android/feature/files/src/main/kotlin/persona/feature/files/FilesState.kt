@@ -23,7 +23,7 @@ const val WORKTREE = "WORKTREE"
 /** A page shown over the browser. Pages stack: a commit's file opens over the commit, a linked file over its README. */
 sealed interface FileSelection {
     /** [line] (1-based): opened from a message's `path:12`, the text scrolls to that line and marks it. */
-    data class File(val path: String, val line: Int? = null) : FileSelection
+    data class File(val path: String, val line: Int? = null, val startEditing: Boolean = false) : FileSelection
     data class Diff(val file: SessionGitFile, val staged: Boolean) : FileSelection
     data class Commit(val hash: String) : FileSelection
     /** One file of a commit: its part of the commit's diff (the commit is read once and kept). */
@@ -593,6 +593,84 @@ class FilesController(
 
     /** Whether this machine's hub offers file changes (`file_edit`). */
     val editsFiles: Boolean get() = api.editsFiles(machineId)
+
+    /** Whether this machine's hub offers folder creation (`file_mkdir`). */
+    val createsFolders: Boolean get() = api.createsFolders(machineId)
+
+    /** Whether this machine's hub offers text file creation and inline writes (`file_write`). */
+    val writesTextFiles: Boolean get() = api.writesTextFiles(machineId)
+
+    /** Creates folder [name] inside [directory] (`files/mkdir`) and refreshes the listing. */
+    suspend fun createFolder(directory: String, name: String): String {
+        val created = api.makeFolder(machineId, cwd, directory, name)
+        listings.remove(directory)
+        listings.remove(state.value.here)
+        directory()
+        refreshGit()
+        return created
+    }
+
+    /** Creates an empty text file [name] inside [directory] (`files/write` with `create=true`) and refreshes. */
+    suspend fun createTextFile(directory: String, name: String): SessionWrittenFile {
+        val target = joinRemotePath(directory, name)
+        val written = api.writeTextFile(machineId, cwd, target, "", SessionFileWriteOptions(create = true))
+        listings.remove(directory)
+        listings.remove(state.value.here)
+        contents[written.path] = SessionFileContent(
+            path = written.path,
+            name = FilesPaths.name(written.path),
+            size = written.size,
+            text = "",
+            revision = written.revision.ifBlank { null },
+        )
+        directory()
+        refreshGit()
+        return written
+    }
+
+    /** Opens a freshly created text file immediately into the inline editor using its local initial state. */
+    fun openCreatedTextFile(written: SessionWrittenFile) {
+        val cached = contents[written.path] ?: SessionFileContent(
+            path = written.path,
+            name = FilesPaths.name(written.path),
+            size = written.size,
+            text = "",
+            revision = written.revision.ifBlank { null },
+        ).also { contents[written.path] = it }
+        contents[written.path] = cached
+        show(state.value.stack + FileSelection.File(written.path, startEditing = true), fresh = false)
+    }
+
+    /** Writes [text] to [path] (`files/write`) and invalidates cached previews and listings. */
+    suspend fun writeTextFile(
+        path: String,
+        text: String,
+        options: SessionFileWriteOptions = SessionFileWriteOptions(),
+    ): SessionWrittenFile {
+        val written = api.writeTextFile(machineId, cwd, path, text, options)
+        contents.remove(path)
+        if (written.path != path) contents.remove(written.path)
+        listings.clear()
+        directory()
+        refreshGit()
+        return written
+    }
+
+    /** Reloads the currently previewed file after saving, saving a copy, or discarding local edits. */
+    fun reloadAfterEdit() {
+        val now = state.value
+        val updatedStack = now.stack.mapIndexed { index, entry ->
+            if (index == now.stack.lastIndex && entry is FileSelection.File && entry.startEditing) {
+                entry.copy(startEditing = false)
+            } else entry
+        }
+        val top = updatedStack.lastOrNull() as? FileSelection.File
+        if (top != null) contents.remove(top.path)
+        listings.clear()
+        directory()
+        refreshGit()
+        show(updatedStack, fresh = true)
+    }
 
     private val mutableMove = MutableStateFlow<FileMove?>(null)
     internal val moveStatus = mutableMove.asStateFlow()
