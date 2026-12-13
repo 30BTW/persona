@@ -1,7 +1,6 @@
 package taskapp
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -122,44 +121,62 @@ func personalTodoMaterialKey(raw string) (key string, recognized bool) {
 	return normalized, db.PersonalTodoLarkMaterial(parsed)
 }
 
-func personalTodoLinkMaterials(link *db.TaskLinkRow, receipts []modapi.PersonalTodoMaterialReceipt) (bool, error) {
+func (source personalTodoSnapshot) linkMaterials(link *db.TaskLinkRow) (bool, []modapi.PersonalTodoMaterialReceipt, error) {
 	var meta map[string]json.RawMessage
 	if len(link.MetaJSON) > 0 {
 		if err := json.Unmarshal(link.MetaJSON, &meta); err != nil {
-			return false, err
+			return false, nil, err
 		}
 	}
-	const field = "material_receipts"
-	previous := meta[field]
-	if len(receipts) == 0 {
-		if len(previous) == 0 {
-			return false, nil
+	var prior []modapi.PersonalTodoMaterialReceipt
+	if raw := meta["material_receipts"]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &prior); err != nil {
+			return false, nil, err
 		}
-		delete(meta, field)
-	} else {
-		next, err := json.Marshal(receipts)
+	}
+	revision, err := source.revision()
+	if err != nil {
+		return false, nil, err
+	}
+	receipts := source.Receipts
+	if len(prior) > 0 && !slices.Equal(prior, receipts) {
+		receipts, err = mergeLinkedMaterials(prior, receipts)
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
-		var oldReceipts []modapi.PersonalTodoMaterialReceipt
-		if len(previous) != 0 {
-			if err := json.Unmarshal(previous, &oldReceipts); err != nil {
-				return false, err
-			}
-			old, err := json.Marshal(oldReceipts)
-			if err != nil {
-				return false, err
-			}
-			if bytes.Equal(old, next) {
-				return false, nil
-			}
-		}
-		if meta == nil {
-			meta = make(map[string]json.RawMessage)
-		}
-		meta[field] = next
 	}
-	raw, err := json.Marshal(meta)
-	link.MetaJSON = raw
-	return true, err
+	encoded, err := json.Marshal(revision)
+	if err != nil {
+		return false, nil, err
+	}
+	if string(meta["source_revision"]) == string(encoded) && slices.Equal(prior, receipts) {
+		return false, receipts, nil
+	}
+	if meta == nil {
+		meta = make(map[string]json.RawMessage)
+	}
+	meta["source_revision"] = encoded
+	if len(receipts) > 0 {
+		meta["material_receipts"], err = json.Marshal(receipts)
+		if err != nil {
+			return false, nil, err
+		}
+	}
+	link.MetaJSON, err = json.Marshal(meta)
+	return true, receipts, err
+}
+
+func mergeLinkedMaterials(prior, current []modapi.PersonalTodoMaterialReceipt) ([]modapi.PersonalTodoMaterialReceipt, error) {
+	batch := make(map[int]modapi.PersonalTodoMaterialReceipt, len(prior)+len(current))
+	for index, receipt := range slices.Concat(prior, current) {
+		if receipt.CanonicalRef == "" {
+			receipt.CanonicalRef = db.NormalizePersonalTodoMaterialRef(receipt.URL)
+		}
+		batch[index] = receipt
+	}
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		return nil, err
+	}
+	return PersonalTodoMaterials("", "", raw)
 }

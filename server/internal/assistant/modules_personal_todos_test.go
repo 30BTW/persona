@@ -407,19 +407,21 @@ func TestPersonalTodosReminderLoopAcrossLiveSwitches(t *testing.T) {
 	if !personalModuleCompiled() {
 		t.Skip("personal-todos is excluded from this build")
 	}
-	d := todoTestDB(t)
-	st := repositorystore.New(d)
-	setPersonalModule(t, st, true, ModuleSwitch{Enabled: []string{personalModuleID}})
+	st := repositorystore.New(todoTestDB(t))
+	setPersonalModule(t, st, true, ModuleSwitch{Enabled: modapi.TasksExperimentModules()})
 	e := personalTodoEnv(t, st)
 	past := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
 	schedule := func(title string) string {
-		raw, err := json.Marshal(map[string]any{"title": title, "remind_at": past})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
+		return string(mustMarshal(map[string]any{"title": title, "remind_at": past}))
 	}
 	first := personalRequest[personalItemResponse](t, e, "POST", personalItems, schedule("First checklist reminder"), 201).Item
+	mixed := personalRequest[personalItemResponse](t, e, "POST", personalItems, schedule("Shared reminder"), 201).Item
+	e.must("PATCH", "/api/v1/todos/"+string(mixed.ID), `{"item_type":"task"}`)
+	for range 2 {
+		for _, id := range []modapi.PersonalTodoID{first.ID, mixed.ID} {
+			personalRequest[personalDelegationResponse](t, e, "POST", personalItems+"/"+string(id)+"/delegate", "", 200)
+		}
+	}
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); e.s.Run(ctx) }()
@@ -439,21 +441,19 @@ func TestPersonalTodosReminderLoopAcrossLiveSwitches(t *testing.T) {
 		})
 	}
 	awaitReminder(string(first.ID))
+	awaitReminder(string(mixed.ID))
 	switchTestModule(t, e.s, personalModuleID, false)
-	var created struct{ Todo Todo }
-	if err := json.Unmarshal(e.must("POST", "/api/v1/todos", schedule("Core reminder while off")).Body.Bytes(), &created); err != nil {
-		t.Fatal(err)
-	}
+	created := personalRequest[struct{ Todo Todo }](t, e, "POST", "/api/v1/todos", schedule("Core reminder while off"), 200)
 	awaitReminder(created.Todo.ID)
 	switchTestModule(t, e.s, personalModuleID, true)
 	next := personalRequest[personalItemResponse](t, e, "POST", personalItems, schedule("Another checklist reminder"), 201).Item
 	awaitReminder(string(next.ID))
-	for _, id := range []string{string(first.ID), created.Todo.ID, string(next.ID)} {
+	for _, id := range []string{string(first.ID), string(mixed.ID), created.Todo.ID, string(next.ID)} {
 		if got := e.get(id); got.RemindedAt == nil {
 			t.Fatalf("reminder for %s was delivered without a claim", id)
 		}
 	}
-	if pushes := e.f.pushed(); len(pushes) != 3 {
+	if pushes := e.f.pushed(); len(pushes) != 4 {
 		t.Fatalf("expected one push per reminder, got %+v", pushes)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -101,50 +100,31 @@ func (p personalTodoPort) project(ctx context.Context, rows []Todo) ([]modapi.Pe
 			return nil, err
 		}
 	}
-	var repositories map[string][]repository.TaskRepository
-	if store, ok := st.(todoRepositoryBatchStore); ok {
-		var err error
-		repositories, err = store.ListTodoRepositories(ctx, ids)
+	work, err := taskapp.PersonalTodoExecution(ctx, st, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range rows {
+		execution := work[t.ID] || workspaceHasTaskWork(t, false)
+		if !execution {
+			_, execution = p.s.briefOfTodo(t.ID)
+		}
+		fields, captured := details[t.ID]
+		class := taskapp.ClassifyTodo(todoRowOf(t), captured, execution)
+		if !class.HasPersonal() {
+			continue
+		}
+		item, err := class.Project(personalTodoItem(t), fields)
 		if err != nil {
 			return nil, err
 		}
-	}
-	for _, t := range rows {
-		if isAskTodo(t.ID) || t.isConcern() {
-			continue
-		}
-		task := strings.TrimSpace(t.ItemType) == db.ItemTypeTask || workspaceHasTaskWork(t, len(repositories[t.ID]) > 0)
-		if !task {
-			// The brief book also holds history that has no agent or plan on the to-do row.
-			_, task = p.s.briefOfTodo(t.ID)
-		}
-		fields, captured := details[t.ID]
-		if personalTodoMember(t, task, captured) {
-			item := personalTodoItem(t, task)
-			if captured {
-				item.Section = fields.Section
-				if err := json.Unmarshal(fields.Checklist, &item.Checklist); err != nil {
-					return nil, err
-				}
-				if err := json.Unmarshal(fields.Handoffs, &item.Handoffs); err != nil {
-					return nil, err
-				}
-			}
-			receipts, err := taskapp.PersonalTodoMaterials(t.Title, t.Notes, fields.MaterialReceipts)
-			if err != nil {
-				return nil, err
-			}
-			item.MaterialReceipts = receipts
-			out = append(out, item)
-		}
+		out = append(out, item)
 	}
 	return out, nil
 }
 
-// Mixed legacy rows can have both a personal schedule and Core Task execution.
 func personalTodoMember(t Todo, task, captured bool) bool {
-	return !task || captured || strings.TrimSpace(t.ItemType) == db.ItemTypePersonal ||
-		t.DueAt != nil || t.DueDate != "" || t.RemindAt != nil || t.Priority != ""
+	return taskapp.ClassifyTodo(todoRowOf(t), captured, task).HasPersonal()
 }
 
 // addLinkedTasks projects just the linked tasks in one pass through the Core Task read model.
@@ -202,13 +182,12 @@ func (p personalTodoPort) projectOne(ctx context.Context, t Todo) (modapi.Person
 	return items[0], nil
 }
 
-func personalTodoItem(t Todo, scheduleOnly bool) modapi.PersonalTodo {
+func personalTodoItem(t Todo) modapi.PersonalTodo {
 	return modapi.PersonalTodo{ID: modapi.PersonalTodoID(t.ID), Title: t.Title, Notes: t.Notes,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, DoneAt: modapi.PersonalTodoTimeOf(t.DoneAt),
 		DueAt: modapi.PersonalTodoTimeOf(t.DueAt), DueDate: t.DueDate, RemindAt: modapi.PersonalTodoTimeOf(t.RemindAt),
 		RemindedAt: modapi.PersonalTodoTimeOf(t.RemindedAt), Priority: t.Priority,
-		SomedayUntil: modapi.PersonalTodoTimeOf(t.SomedayUntil), RestoredAt: modapi.PersonalTodoTimeOf(t.RestoredAt),
-		ScheduleOnly: scheduleOnly}
+		SomedayUntil: modapi.PersonalTodoTimeOf(t.SomedayUntil), RestoredAt: modapi.PersonalTodoTimeOf(t.RestoredAt)}
 }
 
 // legacyTodoDate keeps omission distinct from explicit null when handing dates to the existing plan parser.

@@ -6,10 +6,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
+
+func WorkspaceBoardFilter(query modapi.WorkspaceBoardQuery) func(modapi.WorkspaceDirectionID, []repositorywire.TaskRepository) bool {
+	selected := WorkspaceRepositorySet(query.Repository, query.Repositories)
+	return func(direction modapi.WorkspaceDirectionID, repos []repositorywire.TaskRepository) bool {
+		return (query.Direction == "" || query.Direction == direction) && WorkspaceRepositoryMatches(repos, selected)
+	}
+}
 
 // WorkspaceRepositorySet combines the board's single and repeated repository selections.
 func WorkspaceRepositorySet(primary modapi.WorkspaceRepositoryID, repositories []modapi.WorkspaceRepositoryID) map[modapi.WorkspaceRepositoryID]struct{} {
@@ -38,8 +46,7 @@ func WorkspaceRepositoryLabel(repo repositorywire.TaskRepository) string {
 	return cmp.Or(repo.SourceSnapshot.Identity.Path, repo.DirectoryAlias, repo.RepoID)
 }
 
-// WorkspaceAgentProgressAt finds the latest report or visible activity of a linked Agent.
-func WorkspaceAgentProgressAt(last time.Time, sessions []proto.Session, linked func(proto.Session) bool) time.Time {
+func WorkspaceBoardProgressAt(row db.TodoRow, last time.Time, sessions []proto.Session, linked func(proto.Session) bool) time.Time {
 	for _, session := range sessions {
 		if strings.TrimSpace(session.Activity) == "" && strings.TrimSpace(session.LastText) == "" || !linked(session) {
 			continue
@@ -52,5 +59,8 @@ func WorkspaceAgentProgressAt(last time.Time, sessions []proto.Session, linked f
 			last = at
 		}
 	}
-	return last
+	if last.IsZero() && row.Responsible != nil && strings.TrimSpace(row.Notes) != "" {
+		last = row.UpdatedAt
+	}
+	return cmp.Or(last, row.CreatedAt)
 }

@@ -58,12 +58,11 @@ func (port briefTodoPort) WorkspaceBoard(ctx context.Context, query modapi.Works
 	if err != nil {
 		return nil, err
 	}
-	selectedRepos := taskapp.WorkspaceRepositorySet(query.Repository, query.Repositories)
+	matches := taskapp.WorkspaceBoardFilter(query)
 	matched := read.rows[:0]
 	filtered := todoProjection{repos: read.repos}
 	for i, row := range read.rows {
-		if !read.tasks[i].listed || (query.Direction != "" && row.EffectiveDirectionID != string(query.Direction)) ||
-			!taskapp.WorkspaceRepositoryMatches(read.repos[row.ID], selectedRepos) {
+		if !read.tasks[i].listed || !matches(modapi.WorkspaceDirectionID(row.EffectiveDirectionID), read.repos[row.ID]) {
 			continue
 		}
 		if query.StaleAfter != 0 {
@@ -112,13 +111,9 @@ func workspaceBoardProgressAt(task Todo, sessions []proto.Session) time.Time {
 		cmp.Or(strings.TrimSpace(sv.Progress.Line), strings.TrimSpace(sv.Progress.Text)) != "" {
 		last = sv.Progress.At
 	}
-	last = taskapp.WorkspaceAgentProgressAt(last, sessions, func(session proto.Session) bool {
+	return taskapp.WorkspaceBoardProgressAt(todoRowOf(task), last, sessions, func(session proto.Session) bool {
 		return slices.ContainsFunc(task.Agents, func(agent TodoAgent) bool {
 			return agent.MachineID == session.MachineID && agent.SessionID == session.SessionID && agent.ReleasedAt == nil
 		})
 	})
-	if last.IsZero() && task.Responsible != nil && strings.TrimSpace(task.Notes) != "" {
-		last = task.UpdatedAt
-	}
-	return cmp.Or(last, task.CreatedAt)
 }

@@ -2,16 +2,15 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 func (p personalTodoPort) handoffItem(ctx context.Context, id modapi.PersonalTodoID) (modapi.PersonalTodo, error) {
@@ -75,23 +74,9 @@ func (p personalTodoPort) Handoff(ctx context.Context, id modapi.PersonalTodoID,
 }
 
 func personalTodoHandoffInput(id modapi.PersonalTodoID, in modapi.PersonalTodoHandoffRequest) (string, db.PersonalTodoHandoff, string, error) {
-	text := strings.TrimSpace(in.Text)
-	to := db.PersonalTodoHandoff{Kind: string(modapi.PersonalTodoHandoffMain)}
-	key := "main\n" + text
-	if in.Session == nil {
-		if text == "" {
-			return "", to, "", modapi.ErrPersonalTodoInvalid
-		}
-	} else {
-		to.MachineID = strings.TrimSpace(in.Session.MachineID)
-		to.SessionID = strings.TrimSpace(in.Session.SessionID)
-		to.Kind, to.Title = string(in.Kind), clip(oneLine(in.Title), 80)
-		if text != "" || to.MachineID == "" || to.SessionID == "" ||
-			(in.Kind != modapi.PersonalTodoHandoffConversation && in.Kind != modapi.PersonalTodoHandoffAgent) ||
-			strings.ContainsAny(to.MachineID+to.SessionID+to.Title, "\x00\r\n") {
-			return "", to, "", modapi.ErrPersonalTodoInvalid
-		}
-		key = "record\n" + to.MachineID + "\n" + to.SessionID + "\n" + to.Kind
+	text, to, key, err := taskapp.PersonalTodoHandoffInput(in)
+	if err != nil {
+		return "", to, "", err
 	}
 	if clientID := strings.TrimSpace(string(in.ClientID)); clientID != "" {
 		if validClientID(clientID) {
@@ -132,7 +117,7 @@ func (p personalTodoPort) deliverHandoff(ctx context.Context, store personalTodo
 	}
 	if receipt.Kind == string(modapi.PersonalTodoHandoffMain) {
 		lang := i18n.From(ctx).Or(p.s.lang(ctx))
-		message, err := renderPersonalTodoHandoff(item, text, lang)
+		message, err := taskapp.RenderPersonalTodoHandoff(item, text, lang)
 		if err != nil {
 			return modapi.PersonalTodoHandoffResult{}, err
 		}
@@ -145,34 +130,4 @@ func (p personalTodoPort) deliverHandoff(ctx context.Context, store personalTodo
 		p.s.todoChangedSoon()
 	}
 	return modapi.PersonalTodoHandoffResult{Session: session, Reused: reused || !recorded}, err
-}
-
-func renderPersonalTodoHandoff(item modapi.PersonalTodo, text string, lang i18n.Lang) (string, error) {
-	data := struct {
-		ID        modapi.PersonalTodoID     `json:"personal_todo_id"`
-		Title     string                    `json:"title"`
-		Section   string                    `json:"section"`
-		DueAt     modapi.PersonalTodoTime   `json:"due_at"`
-		DueDate   string                    `json:"due_date"`
-		Notes     string                    `json:"notes"`
-		Open      []modapi.PersonalTodoStep `json:"open_checklist"`
-		Completed []modapi.PersonalTodoStep `json:"completed_checklist"`
-	}{
-		ID: item.ID, Title: item.Title, Section: item.Section, DueAt: item.DueAt, DueDate: item.DueDate, Notes: item.Notes,
-		Open: []modapi.PersonalTodoStep{}, Completed: []modapi.PersonalTodoStep{},
-	}
-	for _, step := range item.Checklist {
-		if step.Done {
-			data.Completed = append(data.Completed, step)
-		} else {
-			data.Open = append(data.Open, step)
-		}
-	}
-	raw, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	return prompts.RenderPersonalTodoHandoff(prompts.PersonalTodoHandoff{
-		Lang: string(lang), Title: clip(oneLine(item.Title), 80), Details: string(raw), Text: text,
-	}), nil
 }

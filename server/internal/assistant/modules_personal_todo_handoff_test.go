@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -266,10 +267,8 @@ func TestGoldenPersonalTodoHandoff(t *testing.T) {
 		Checklist: []modapi.PersonalTodoStep{{ID: "check", Title: "Check opening hours"}, {ID: "call", Title: "Call the shop", Done: true}},
 	}
 	for _, lang := range []i18n.Lang{"en", "zh-Hans", "ja"} {
-		text, err := renderPersonalTodoHandoff(item, "Find a time to go.", lang)
-		if err != nil {
-			t.Fatal(err)
-		}
+		text, err := taskapp.RenderPersonalTodoHandoff(item, "Find a time to go.", lang)
+		mustDo(t, err)
 		golden(t, "personal_todo_handoff."+string(lang), text)
 	}
 }
