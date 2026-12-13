@@ -1,7 +1,7 @@
 import { notificationManager } from '@kit.NotificationKit';
 import { bundleManager, common, wantAgent } from '@kit.AbilityKit';
 import type { ClientModel } from '../models/ClientModel';
-import { Wire } from '../models/Wire';
+import { ResourceRow, Wire } from '../models/Wire';
 import { tr } from '../design/Strings';
 import { isHubStateKey } from '../core/StorageOwnership';
 import { EXTENSION_NOTIFY_CATEGORIES_FEATURE } from '../core/NotificationSettings';
@@ -79,12 +79,31 @@ export class NativeNotifications {
     try { await notificationManager.cancel(id); }
     catch (error) { if (Wire.number(Wire.record(error as Object), 'code') !== 1600007) throw new Error('notifications_unavailable'); }
   }
+  /** Where tapping a session's notification goes: a folded child (a Codex subagent, a tab team's worker, a side session)
+   *  is followed and answered in the chat it folds under, so that one opens. A child the list has not caught up with yet
+   *  is looked up on the hub first; a session neither the list nor the hub knows opens nothing. */
+  private async sessionTarget(model: ClientModel, catalog: ResourceRow[], row: ResourceRow | undefined, machine: string,
+    session: string, profile: string, manager: string): Promise<Record<string, Object>> {
+    const known = row || (machine && session && typeof model.resolveSessionByIds === 'function'
+      ? await model.resolveSessionByIds(machine, session).catch((): undefined => undefined) : undefined);
+    const home = known ? this.foldedHome(model, catalog, known) : undefined, dest = home || known;
+    return Wire.payload(['profile', 'manager', 'machine', 'session'], [profile, manager, dest ? dest.machine : '', dest ? (dest.session || dest.id) : '']);
+  }
+  private foldedHome(model: ClientModel, catalog: ResourceRow[], row: ResourceRow): ResourceRow | undefined {
+    const data = row.data(), sideFold = (model.features || []).includes('sessions_side_fold');
+    const folded = Wire.text(data, 'folded_under'), as = Wire.text(data, 'folded_as'), side = Wire.text(data, 'folded_side');
+    const under = as === 'side' ? (sideFold ? folded : '') : side && !sideFold ? side : folded;
+    if (!under) return undefined;
+    const home = (under === folded && Wire.text(data, 'folded_under_machine_id')) || row.machine;
+    return catalog.find((item: ResourceRow) => item.machine === home && (item.session || item.id) === under);
+  }
   async receive(model: ClientModel, data: Record<string, Object>): Promise<void> {
     if (!model.alerts || !this.granted || model.demo || !model.profile.id || Wire.text(data, 'type') !== 'notify') return;
     const owner = Wire.text(data, 'manager');
     if (owner && owner !== model.profile.manager) return;
     const machine = Wire.text(data, 'machine_id'), session = Wire.text(data, 'session_id');
-    const row = model.sessions.concat(model.conversations).find((item) => item.machine === machine && (item.session || item.id) === session);
+    const catalog = model.sessions.concat(model.conversations);
+    const row = catalog.find((item) => item.machine === machine && (item.session || item.id) === session);
     if (row && Wire.bool(row.data(), 'quiet')) return;
     const key = this.identity(model, data); if (this.seen.includes(key) || this.inFlight.has(key)) return;
     this.inFlight.add(key);
@@ -101,7 +120,7 @@ export class NativeNotifications {
             ['profile', 'manager', 'notificationCategory', 'link', 'recording_id'],
             [profile, manager, MEETING_GUARD_CATEGORY, rawLink || '/meetings', guardRecordingId]
           )
-        : Wire.payload(['profile', 'manager', 'machine', 'session'], [profile, manager, row ? machine : '', row ? session : '']);
+        : await this.sessionTarget(model, catalog, row, machine, session, profile, manager);
       const agent = await wantAgent.getWantAgent({ wants: [{ bundleName: info.name, abilityName: 'EntryAbility', action: NOTIFICATION_ACTION, parameters: target }],
         actionType: wantAgent.OperationType.START_ABILITY, requestCode: id, actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG] });
       let actionButtons: Array<notificationManager.NotificationActionButton> | undefined = undefined;
