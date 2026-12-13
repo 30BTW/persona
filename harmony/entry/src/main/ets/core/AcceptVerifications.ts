@@ -60,10 +60,45 @@ function num(obj: Record<string, Object>, key: string): number {
   return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : 0;
 }
 
+export type AcceptanceRecheckReason = 'repository' | 'links' | 'completion' | 'delivery';
+
+export interface AcceptanceRecheckView {
+  readonly reason: AcceptanceRecheckReason;
+  readonly requestedAt: string;
+  readonly queued: boolean;
+}
+
+export function parseAcceptanceRecheck(todo: Record<string, Object> | undefined): AcceptanceRecheckView | undefined {
+  if (!todo) return undefined;
+  const sup = asObj(todo['supervision']);
+  const raw = sup['acceptance_recheck'];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, Object>;
+  const rawReason = text(obj, 'reason').trim();
+  const reason: AcceptanceRecheckReason =
+    rawReason === 'repository' || rawReason === 'links' || rawReason === 'completion' ? rawReason : 'delivery';
+  const requestedAt = text(obj, 'requested_at').trim();
+  const queued = obj['queued'] === true;
+  return { reason, requestedAt, queued };
+}
+
+export function acceptanceRecheckReasonKey(reason: AcceptanceRecheckReason): string {
+  switch (reason) {
+    case 'repository': return 'brief_row_recheck_reason_repository';
+    case 'links': return 'brief_row_recheck_reason_links';
+    case 'completion': return 'brief_row_recheck_reason_completion';
+    default: return 'brief_row_recheck_reason_delivery';
+  }
+}
+
+export function acceptanceRecheckDetailKey(queued: boolean): string {
+  return queued ? 'brief_row_recheck_queued' : 'brief_row_recheck_retrying';
+}
+
 /**
  * Returns the verification payload item for a plain `user_check` to-do row, or
  * `undefined` if the row has closed, has active agent asks, is not `user_check`,
- * or carries a non-verification ask (`decide` / `cannot`).
+ * is waiting for supervisor acceptance recheck, or carries a non-verification ask (`decide` / `cannot`).
  */
 export function verificationItem(
   todo: Record<string, Object>,
@@ -73,6 +108,7 @@ export function verificationItem(
   if (!id) return undefined;
   if (text(todo, 'done_at').trim()) return undefined;
   if (asks > 0) return undefined;
+  if (parseAcceptanceRecheck(todo)) return undefined;
 
   const sup = asObj(todo['supervision']);
   const reviewState = text(sup, 'state').trim();

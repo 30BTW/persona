@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import persona.core.contracts.AcceptanceRecheck
 import persona.core.contracts.FeedItem
 import persona.core.contracts.Todo
 import persona.core.contracts.parseTime
@@ -82,7 +83,65 @@ fun ReviewTag(todo: Todo, modifier: Modifier = Modifier) {
     val stage = todo.reviewStage ?: return
     val sup = todo.supervision ?: return
     val count = sup.checkCount()?.let { (met, all) -> " · $met/$all" }.orEmpty()
-    JTag(stage.label(sup.round) + count, stage.tone, modifier.testTag("review-tag"))
+    val label = if (stage == ReviewStage.UserCheck && sup.acceptanceRecheck != null) {
+        stringResource(R.string.chat_review_recheck_waiting)
+    } else {
+        stage.label(sup.round)
+    }
+    JTag(label + count, stage.tone, modifier.testTag("review-tag"))
+}
+
+@Composable
+internal fun acceptanceRecheckHeadline(recheck: AcceptanceRecheck): String {
+    val reason = when (recheck.reason) {
+        "repository" -> stringResource(R.string.chat_review_recheck_reason_repository)
+        "links" -> stringResource(R.string.chat_review_recheck_reason_links)
+        "completion" -> stringResource(R.string.chat_review_recheck_reason_completion)
+        else -> stringResource(R.string.chat_review_recheck_reason_delivery)
+    }
+    return stringResource(R.string.chat_review_recheck_returned, reason)
+}
+
+/** Inline supervisor recheck status shown on To Verify cards and Task Detail checklists. */
+@Composable
+internal fun AcceptanceRecheckStatus(
+    recheck: AcceptanceRecheck?,
+    todoId: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = PersonaTheme.palette
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(PersonaTheme.shapes.controlShape)
+            .background(palette.sunken)
+            .padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.s)
+            .testTag("acceptance-recheck-$todoId"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        verticalAlignment = Alignment.Top,
+    ) {
+        JIcon(
+            PhIcons.Clock,
+            decorative = true,
+            size = Tokens.Size.iconXS,
+            tint = palette.needsYou.dot,
+            modifier = Modifier.padding(top = Tokens.Space.xxs),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+            Text(
+                if (recheck != null) acceptanceRecheckHeadline(recheck) else stringResource(R.string.chat_review_recheck_loading),
+                style = PersonaTheme.type.caption,
+                color = palette.ink,
+            )
+            if (recheck != null) {
+                Text(
+                    stringResource(if (recheck.queued) R.string.chat_review_recheck_queued else R.string.chat_review_recheck_retrying),
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink2,
+                )
+            }
+        }
+    }
 }
 
 /** The task's criteria, each as its latest review found it, its auto-review, and any active decision second opinion. */
@@ -111,6 +170,9 @@ fun ReviewChecklist(todo: Todo, modifier: Modifier = Modifier) {
             AutoReviewRunningBadge(todo)
             if (sup.expectMinutes > 0) Text(stringResource(R.string.chat_review_expect, sup.expectMinutes), style = PersonaTheme.type.micro,
                 color = PersonaTheme.palette.ink3, maxLines = 1)
+        }
+        sup.acceptanceRecheck?.let { recheck ->
+            AcceptanceRecheckStatus(recheck = recheck, todoId = todo.id)
         }
         if (list.isEmpty()) Text(stringResource(R.string.chat_review_none), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3)
         SelectionContainer {

@@ -268,6 +268,10 @@ class TasksStore(
     val busy = MutableStateFlow<Set<String>>(emptySet())
     private val _briefOutcomes = MutableStateFlow<Map<String, BriefOutcome>>(emptyMap())
     val briefOutcomes = _briefOutcomes.asStateFlow()
+
+    /** Transient local state after a 422 `todo_accept_delivery_changed` refusal while reloading `acceptance_recheck`. */
+    private val _awaitingAcceptanceRecheck = MutableStateFlow<Map<String, String?>>(emptyMap())
+    val awaitingAcceptanceRecheck = _awaitingAcceptanceRecheck.asStateFlow()
     private val _ruleAnswers = MutableStateFlow<Map<String, RuleAnswer>>(emptyMap())
     /**
      * Card → the answer given here to the suggested rule it carried. Kept by the card, never by the suggestion's id: the
@@ -1295,7 +1299,18 @@ class TasksStore(
         if (ask.askedAt.isBlank()) return
         act("accept:${todo.id}", onError) {
             if (_todos.value.firstOrNull { it.id == todo.id }?.ask != ask) { onChanged(); return@act }
-            api.acceptTask(todo.id, ask.askedAt)
+            try {
+                api.acceptTask(todo.id, ask.askedAt)
+            } catch (error: Throwable) {
+                val coded = hubCodedFailure(error)
+                if (coded?.status == 422 && coded.code == "todo_accept_delivery_changed") {
+                    _awaitingAcceptanceRecheck.update { it + (todo.id to todo.supervision?.updatedAt) }
+                    reloadTodos()
+                    return@act
+                }
+                throw error
+            }
+            _awaitingAcceptanceRecheck.update { it - todo.id }
             synchronized(todosLock) {
                 acceptedAsks += todo.id to ask.askedAt
                 _todos.update { rows -> rows.map { if (it.id == todo.id && it.ask == ask) it.copy(ask = null) else it } }
@@ -1346,6 +1361,13 @@ class TasksStore(
                 _briefOutcomes.update { it + (key to BriefOutcome.Taken) }
                 reloadTodos()
             } catch (error: Throwable) {
+                val coded = hubCodedFailure(error)
+                if (coded?.status == 422 && coded.code == "todo_accept_delivery_changed") {
+                    val seenAt = _todos.value.firstOrNull { it.id == todoId }?.supervision?.updatedAt
+                    _awaitingAcceptanceRecheck.update { it + (todoId to seenAt) }
+                    reloadTodos()
+                    return@act
+                }
                 if (!briefActionTerminal(key, error)) throw error
             }
         }

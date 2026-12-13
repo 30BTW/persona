@@ -493,6 +493,14 @@ data class TaskReview(
  * out), what done means, how long it should take, and its review: [state] "" while it goes on, then pending_review,
  * rework ([round] counts them), needs_user, accepted or cancelled.
  */
+/** Durable acceptance recheck waiting on the assigned supervisor after a changed delivery. */
+@Serializable
+data class AcceptanceRecheck(
+    val reason: String = "delivery",
+    @WireTime @SerialName("requested_at") val requestedAt: String? = null,
+    val queued: Boolean = false,
+)
+
 @KeepGeneratedSerializer
 @Serializable(with = SupervisionSerializer::class)
 data class Supervision(
@@ -511,6 +519,8 @@ data class Supervision(
     @SerialName("auto_review") val autoReview: AutoReview? = null,
     /** List-row indicator that an automatic independent review is currently running. */
     @SerialName("auto_review_running") val autoReviewRunning: Boolean = false,
+    /** Durable acceptance recheck request waiting on the assigned supervisor. */
+    @SerialName("acceptance_recheck") val acceptanceRecheck: AcceptanceRecheck? = null,
 ) {
     /** True when either the compact list-row flag or the full [autoReview] record indicates an active run. */
     val isAutoReviewRunning: Boolean get() = autoReviewRunning || autoReview?.isRunning == true

@@ -77,15 +77,16 @@ func TestOwnerPassWithMergedDeliveryAndOfflineAgent(t *testing.T) {
 }
 
 // Multiple review rounds and an earlier criterion approval preserve the whole-task Pass.
-// An actual delivery revision change still requires a fresh supervisor review.
+// Pure repository metadata edits do not block Pass, while an actual delivery change still requires a fresh review.
 func TestOwnerPassRepositoryBackedRound(t *testing.T) {
-	for _, scenario := range []string{"current proof", "repository metadata after review", "offset ask", "unmerged current delivery"} {
+	for _, scenario := range []string{"current proof", "repository metadata only after review", "new delivery link after review", "offset ask", "unmerged current delivery"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			store := repositorystore.New(todoTestDB(t))
 			s, f, todo, _, _ := conclusionServiceOn(t, store, false)
 			s.deploy.forge = &fakeForge{merged: true, issueState: "closed"}
 			const pr = "https://github.com/example/app/pull/42"
+			const extraPR = "https://github.com/example/app/pull/43"
 			const issue = "https://github.com/example/app/issues/7"
 			if _, _, err := store.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{{URL: pr, Role: repository.LinkRoleDelivery}, {URL: issue, Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {
 				t.Fatal(err)
@@ -110,7 +111,7 @@ func TestOwnerPassRepositoryBackedRound(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if scenario == "repository metadata after review" || scenario == "unmerged current delivery" {
+			if scenario == "repository metadata only after review" {
 				saved, err := store.TodoRepositories(ctx, todo.ID)
 				if err != nil {
 					t.Fatal(err)
@@ -121,9 +122,20 @@ func TestOwnerPassRepositoryBackedRound(t *testing.T) {
 				}
 				proof := triageLatestReview(todoNow(s, todo.ID).Supervision).VerifiedDelivery
 				if proof == nil || proof.RepoRevision == nil || updated.Revision <= *proof.RepoRevision {
+					t.Fatal("fixture did not bump repository revision")
+				}
+				t.Logf("deferred repository revision=%d; current revision=%d; metadata-only title edit", *proof.RepoRevision, updated.Revision)
+			}
+			if scenario == "new delivery link after review" || scenario == "unmerged current delivery" {
+				updated, _, err := store.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{{URL: extraPR, Role: repository.LinkRoleDelivery}}, "explicit")
+				if err != nil {
+					t.Fatal(err)
+				}
+				proof := triageLatestReview(todoNow(s, todo.ID).Supervision).VerifiedDelivery
+				if proof == nil || proof.RepoRevision == nil || updated.Revision <= *proof.RepoRevision {
 					t.Fatal("fixture did not retain an older delivery snapshot")
 				}
-				t.Logf("deferred repository revision=%d; current revision=%d; first criterion approved by user", *proof.RepoRevision, updated.Revision)
+				t.Logf("deferred repository revision=%d; current revision=%d; added delivery link", *proof.RepoRevision, updated.Revision)
 			}
 			if scenario == "offset ask" {
 				s.accept.mu.Lock()
@@ -142,7 +154,7 @@ func TestOwnerPassRepositoryBackedRound(t *testing.T) {
 			ask := askOf(s, todo.ID)
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todo.ID+"/accept", strings.NewReader(`{"asked_at":"`+ask.AskedAt.Format(timeKeyLayout)+`"}`)))
-			if scenario == "unmerged current delivery" || scenario == "repository metadata after review" {
+			if scenario == "unmerged current delivery" || scenario == "new delivery link after review" {
 				code := "todo_accept_delivery_changed"
 				if rec.Code != 422 || !strings.Contains(rec.Body.String(), code) {
 					t.Fatalf("unsafe Pass: %d %s", rec.Code, rec.Body.String())

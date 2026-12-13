@@ -438,12 +438,37 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 			b.mu.Unlock()
 			return acceptResult{}, db.ErrTodoDeliveryChanged
 		}
-		delivery = review.VerifiedDelivery
-		_, tracksLinks := s.store().(todoRepositoryStore)
-		if delivery == nil || delivery.Gate == "" || delivery.Stage == nil || tracksLinks && delivery.RepoRevision == nil {
-			b.mu.Unlock()
-			return acceptResult{}, db.ErrTodoDeliveryChanged
+		askedSnapshot := a.AskedAt
+		reviewAt := review.At
+		savedDelivery := review.VerifiedDelivery
+		b.mu.Unlock()
+		resolved, resolveErr := s.resolveOwnerPassDelivery(ctx, t, savedDelivery)
+		if resolveErr != nil {
+			return acceptResult{}, resolveErr
 		}
+		t, todoOK = s.todoNow(id)
+		b.mu.Lock()
+		if !s.loadAcceptLocked(ctx) {
+			b.mu.Unlock()
+			return acceptResult{}, errAcceptStore
+		}
+		a, ok = b.asks[id]
+		resumeOwnerPass = ok && todoOK && ownerPassPending(a, t)
+		ownerCheck = todoOK && t.Supervision != nil && (t.Supervision.State == reviewUserCheck || resumeOwnerPass)
+		if !ok || !a.AskedAt.Equal(askedSnapshot) ||
+			!a.AcceptedAt.IsZero() && !resumeOwnerPass || (todoOK && acceptAskStale(a, t)) ||
+			(card != "" && card != a.MessageID && !slices.Contains(a.Messages, card)) {
+			b.mu.Unlock()
+			return acceptResult{}, nil
+		}
+		if ownerCheck && !decideAsk(a) && !a.Conclusion && t.DoneAt == nil {
+			curReview := ownerDeliveryReview(t.Supervision)
+			if curReview == nil || !curReview.At.Equal(reviewAt) || curReview.Cannot || a.Outcome == outcomeCannot || curReview.DeliveryRecheck != nil {
+				b.mu.Unlock()
+				return acceptResult{}, db.ErrTodoDeliveryChanged
+			}
+		}
+		delivery = resolved
 	}
 	if findingErr != nil && ownerCheck && !decideAsk(a) && !a.Conclusion {
 		b.mu.Unlock()

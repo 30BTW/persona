@@ -165,6 +165,7 @@ export class BriefRowLedger {
       const failure=cause as Object as Record<string,Object>, status=Wire.number(failure,'status'), fields=Wire.object(failure,'fields');
       if (Wire.bool(failure,'resultPending')) outcome='pending';
       else if (Wire.bool(failure,'resultUnknown') || Wire.text(failure,'code')==='send_in_doubt') outcome='unknown';
+      else if (action==='accept' && status===422 && Wire.text(failure,'code')==='todo_accept_delivery_changed') { outcome='recheck_waiting'; refresh=true; }
       else if (action==='accept' && status===423 && Wire.bool(fields,'recorded') && Wire.text(fields,'delivered')==='none') outcome='recorded_blocked';
       else if (action!=='complete' && status===409) outcome='already';
       else if (action!=='complete' && status===404) outcome='unsupported';

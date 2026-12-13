@@ -20,6 +20,11 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { BriefOpenButton, BriefRowActions } from './BriefRowActions';
 import { CardLinksView } from './CardLinksView';
 import { sanitizeCardDeliverableUrl } from '../core/CardLinks';
+import {
+  acceptanceRecheckDetailKey,
+  acceptanceRecheckReasonKey,
+  parseAcceptanceRecheck
+} from '../core/AcceptVerifications';
 
 @ComponentV2
 export struct VerifyDrawerSheet {
@@ -580,6 +585,37 @@ export struct VerifyDrawerSheet {
               }.layoutWeight(1)
             } else {
               Column({ space: Tokens.spaceXs }) {
+                if (parseAcceptanceRecheck(this.resolveLinkedTodo()) || this.feed.decisionOutcome(this.verifyReturnKey()) === 'recheck_waiting') {
+                  Column({ space: Tokens.spaceXs }) {
+                    Text(
+                      parseAcceptanceRecheck(this.resolveLinkedTodo())
+                        ? tr('brief_row_recheck_returned').replace(
+                            '{reason}',
+                            tr(acceptanceRecheckReasonKey(parseAcceptanceRecheck(this.resolveLinkedTodo())!.reason))
+                          )
+                        : tr('brief_row_recheck_loading')
+                    )
+                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Colors.ink)
+                      .width('100%')
+                    if (parseAcceptanceRecheck(this.resolveLinkedTodo())) {
+                      Text(tr(acceptanceRecheckDetailKey(parseAcceptanceRecheck(this.resolveLinkedTodo())!.queued)))
+                        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                        .minFontScale(Tokens.typeMinScale('caption'))
+                        .maxFontScale(Tokens.typeMaxScale('caption'))
+                        .fontColor(Colors.secondary)
+                        .width('100%')
+                    }
+                  }
+                  .width('100%')
+                  .padding(Tokens.spaceS)
+                  .backgroundColor(Colors.subtle)
+                  .borderRadius(Tokens.radiusControl)
+                  .id('verify.drawer.recheck')
+                }
                 Flex({
                   wrap: FlexWrap.Wrap,
                   justifyContent: FlexAlign.End,
@@ -626,7 +662,13 @@ export struct VerifyDrawerSheet {
                       .minFontScale(Tokens.typeMinScale('caption'))
                       .maxFontScale(Tokens.typeMaxScale('caption'))
                       .accessibilityText(tr('card_action_verify_pass') + ' ' + Wire.text(this.row, 'title'))
-                      .enabled(this.active && this.model.connected && this.feed.decisionOutcome(this.verifyReturnKey()) !== 'busy')
+                      .enabled(
+                        this.active &&
+                        this.model.connected &&
+                        !parseAcceptanceRecheck(this.resolveLinkedTodo()) &&
+                        this.feed.decisionOutcome(this.verifyReturnKey()) !== 'busy' &&
+                        this.feed.decisionOutcome(this.verifyReturnKey()) !== 'recheck_waiting'
+                      )
                       .onClick(() => {
                         Haptics.tap();
                         void this.feed.answerTodoDecision(this.verifyTodoId(), this.verifyAskedAt(), '');

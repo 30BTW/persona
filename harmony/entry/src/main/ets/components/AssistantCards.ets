@@ -27,6 +27,11 @@ import { CardDetailsFormat, CardDetailsSheet } from './CardDetailsSheet';
 import { CardLinksView } from './CardLinksView';
 import { Disclosure, DisclosureChevron } from './Disclosure';
 import { VerifyDrawerSheet } from './VerifyDrawerSheet';
+import {
+  acceptanceRecheckDetailKey,
+  acceptanceRecheckReasonKey,
+  parseAcceptanceRecheck
+} from '../core/AcceptVerifications';
 import type { CardDeliverableLink } from '../core/CardLinks';
 import { extractBriefRowDeliverables } from '../core/CardLinks';
 import type {
@@ -3098,8 +3103,44 @@ export struct AssistantCards {
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  private todoAcceptanceRecheckHeadline(todo: Record<string, Object>): string {
+    const recheck = parseAcceptanceRecheck(todo);
+    if (!recheck) return tr('brief_row_recheck_loading');
+    return tr('brief_row_recheck_returned').replace('{reason}', tr(acceptanceRecheckReasonKey(recheck.reason)));
+  }
+
+  private todoAcceptanceRecheckWaiting(entry: TaskTrayRow, todo: Record<string, Object>): boolean {
+    if (parseAcceptanceRecheck(todo)) return true;
+    const key = this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'));
+    return this.feed.decisionOutcome(key) === 'recheck_waiting';
+  }
+
   @Builder trayTodoVerifyBody(entry: TaskTrayRow, todo: Record<string, Object>) {
     Column({ space: Tokens.spaceS }) {
+      if (this.todoAcceptanceRecheckWaiting(entry, todo)) {
+        Column({ space: Tokens.spaceXs }) {
+          Text(this.todoAcceptanceRecheckHeadline(todo))
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.ink)
+            .width('100%')
+          if (parseAcceptanceRecheck(todo)) {
+            Text(tr(acceptanceRecheckDetailKey(parseAcceptanceRecheck(todo)!.queued)))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .width('100%')
+          }
+        }
+        .width('100%')
+        .padding(Tokens.spaceS)
+        .backgroundColor(Colors.subtle)
+        .borderRadius(Tokens.radiusControl)
+        .id('tray.verify.recheck.' + entry.id)
+      }
       if (this.todoVerifyRow(todo)['verdict']) {
         Text(foldCardText(Wire.text(this.todoVerifyRow(todo), 'verdict'), { maxLines: 3 }).text)
           .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
@@ -3319,7 +3360,10 @@ export struct AssistantCards {
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
             .accessibilityText(tr('card_action_verify_pass') + ' ' + entry.title)
-            .enabled(this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy')
+            .enabled(
+              !this.todoAcceptanceRecheckWaiting(entry, todo) &&
+              this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy'
+            )
             .onClick(() => {
               const ask = Wire.object(todo, 'ask');
               void this.feed.answerTodoDecision(entry.id, Wire.text(ask, 'asked_at'), '');

@@ -41,6 +41,9 @@ struct ReviewChecklist: View {
                             .fixedSize()
                     }
                 }
+                if let recheck = sup.acceptanceRecheck {
+                    AcceptanceRecheckBanner(recheck: recheck, todoID: todo.id)
+                }
                 if list.isEmpty {
                     Text("No criteria were given")
                         .font(Theme.Font.caption)
@@ -67,6 +70,74 @@ struct ReviewChecklist: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("review-checklist")
         }
+    }
+}
+
+/// Inline supervisor recheck status shown on To Verify cards, Brief acceptance rows, and task details.
+struct AcceptanceRecheckBanner: View {
+    var recheck: TaskSupervision.AcceptanceRecheck?
+    var todoID: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+            ThemedIcon(Theme.Icon.time)
+                .font(Theme.Font.captionStrong)
+                .foregroundStyle(Theme.cautionText)
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text(recheck?.headline ?? TaskSupervision.AcceptanceRecheck.loadingHeadline)
+                    .font(Theme.Font.captionStrong)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let recheck {
+                    Text(recheck.queueDetail)
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.vertical, Theme.Space.s)
+        .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("acceptance.recheck.\(todoID)")
+    }
+}
+
+/// Contextual inline Pass error displayed inside the card above its footer instead of overlaying chat content.
+struct InlineAcceptanceErrorBanner: View {
+    var message: String
+    var todoID: String
+    var dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+            ThemedIcon(Theme.Icon.errorFilled)
+                .font(Theme.Font.captionStrong)
+                .foregroundStyle(Theme.danger)
+            Text(message)
+                .font(Theme.Font.caption)
+                .foregroundStyle(Theme.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) {
+                ThemedIcon(Theme.Icon.close)
+                    .font(Theme.Font.labelStrong)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Dismiss"))
+            .accessibilityIdentifier("acceptance.error.dismiss.\(todoID)")
+        }
+        .padding(.leading, Theme.Space.m)
+        .padding(.trailing, Theme.Space.xs)
+        .padding(.vertical, Theme.Space.xs)
+        .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("acceptance.error.\(todoID)")
     }
 }
 

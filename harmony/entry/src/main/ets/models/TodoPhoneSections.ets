@@ -116,7 +116,8 @@ function phoneRowStatus(todo:TodoWorkspaceItem,row:TodoPhoneRowContext,states:Se
     case 'accepted': row.reviewTone='positive'; break;
     default: review='ongoing'; row.reviewTone='neutral'; break;
   }
-  row.reviewKey=review==='accepted' ? 'phone_todo_row_accepted' : review==='pending_review' ? 'agent_task_review' : 'phone_todo_review_'+review;
+  const hasRecheck = !!sup['acceptance_recheck'] && typeof sup['acceptance_recheck']==='object' && !Array.isArray(sup['acceptance_recheck']);
+  row.reviewKey=review==='accepted' ? 'phone_todo_row_accepted' : review==='pending_review' ? 'agent_task_review' : (review==='user_check' && hasRecheck) ? 'phone_todo_review_recheck_waiting' : 'phone_todo_review_'+review;
   row.reviewRound=Math.max(1, Wire.number(sup,'round'));
   row.reviewCount=reviewCount(sup,reviews,accepted);
 }

@@ -264,6 +264,24 @@ struct SupervisionTests {
         #expect(malformed.supervision != nil && malformed.supervision?.autoReview == nil)
     }
 
+    @Test func decodesAcceptanceRecheckAndUpdatesReviewBadge() throws {
+        let t = try todo(#"""
+        {"id":"todo_rc","title":"验收任务","agents":[],"supervision":{
+          "supervisor":"main","state":"user_check","round":1,"reviews":[],
+          "acceptance_recheck":{"reason":"links","requested_at":"2026-12-13T08:00:00Z","queued":true}
+        }}
+        """#)
+        let recheck = try #require(t.supervision?.acceptanceRecheck)
+        #expect(recheck.reason == "links" && recheck.queued == true && recheck.requestedAt != nil)
+        #expect(t.reviewBadge?.label == TaskSupervision.AcceptanceRecheck.waitingBadge)
+        #expect(t.reviewBadge?.tone == .caution)
+        let retrying = try todo(#"{"id":"todo_rc2","title":"x","agents":[],"supervision":{"supervisor":"main","state":"user_check","acceptance_recheck":{"reason":"delivery","queued":false}}}"#)
+        #expect(retrying.supervision?.acceptanceRecheck?.reason == "delivery")
+        #expect(retrying.supervision?.acceptanceRecheck?.queued == false)
+        let malformed = try todo(#"{"id":"todo_rc3","title":"x","agents":[],"supervision":{"supervisor":"main","state":"user_check","acceptance_recheck":"bad"}}"#)
+        #expect(malformed.supervision != nil && malformed.supervision?.acceptanceRecheck == nil)
+    }
+
     @Test func planTaskEffortAndTodoAskHeadlineDetailRoundTripForSecondOpinionHash() throws {
         let taskJSON = #"{"title":"Deploy <v2> & verify /api/v1","prompt":"Run rollout\nwith checks","machine":"m1","cwd":"/repo/app","launcher":"claude","model":"opus","effort":"high","permission":"default","readonly":false}"#
         let task = try JSON.decoder.decode(PlanTask.self, from: Data(taskJSON.utf8))

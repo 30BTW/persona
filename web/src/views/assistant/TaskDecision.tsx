@@ -213,7 +213,7 @@ export default function NeedsYouParts(props: NeedsYouPartProps) {
       <button type="button" data-needs-row={rowKey} {...countsOpenAttr} onClick={() => openTask(task.id)} className="flex min-w-0 items-center gap-2 rounded-control bg-field px-3 py-2 text-left text-sm hover:bg-hover">
         <StatusMark state="needs_you" />
         <span className="min-w-0 flex-1 truncate">{task.title}</span>
-        <span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_user_check")}</span>
+        <span className="shrink-0 text-xs text-ink-2">{t(task.supervision?.acceptance_recheck ? "assistant-brief.recheck_waiting" : "assistant-tasks.review_user_check")}</span>
       </button>
       <CriterionSummary todo={task} />
       </div>

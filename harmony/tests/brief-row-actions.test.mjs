@@ -152,3 +152,10 @@ test('a receipt belongs to the task owner even when two managers use the same id
   s.client.todos=[first];assert.equal(s.feed.briefOutcome('accept',s.row),'accepted');assert.equal(await s.act('accept'),false);
   assert.deepEqual(written.map(x=>x[0]),['first','second']);
 });
+
+test('422 todo_accept_delivery_changed sets recheck_waiting without error and refreshes todos',async()=>{
+  const s=await scenario(()=>{throw Object.assign(new Error('delivery changed'),{status:422,code:'todo_accept_delivery_changed'})});
+  assert.equal(await s.act('accept'),false);
+  assert.equal(s.feed.briefOutcome('accept',s.row),'recheck_waiting');
+  assert.equal(s.feed.briefError('accept',s.row),'');
+});

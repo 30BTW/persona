@@ -14,7 +14,7 @@ vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast }));
 import { FeedLineView } from "./Tasks";
-import { NeedsYouBody } from "./TaskRows";
+import { NeedsYouBody, VerifyPassRow } from "./TaskRows";
 import { AcceptRow, meta } from "./Brief";
 import { getState, putTodo, reset, updateTodoCache } from "../../lib/store";
 import { defaultManager, noteConversation } from "../../lib/manager-choice";
@@ -130,6 +130,16 @@ describe("a brief item", () => {
     const pass = [...host.querySelectorAll("button")].find((b) => b.textContent === t("assistant-tasks.verify_pass"))!;
     expect(pass.disabled).toBe(true);
     expect(host.querySelector('[role="status"]')?.textContent).toContain("交付链接有变化");
+  });
+
+  it("shows acceptance recheck status and disables Pass in the verify drawer fallback row", async () => {
+    const task: Todo = { id: "drawer-recheck", title: "Report", created_at: ASKED, updated_at: ASKED,
+      supervision: { supervisor: "main", state: "user_check", acceptance_recheck: { reason: "delivery", requested_at: ASKED, queued: false } } };
+    await act(async () => root.render(<VerifyPassRow todo={task} verifyDrawerContent={<div>Details</div>} />));
+    const pass = [...host.querySelectorAll("button")].find((b) => b.textContent === t("assistant-tasks.verify_pass"))!;
+    expect(pass.disabled).toBe(true);
+    expect(host.querySelector('[data-acceptance-recheck]')?.textContent).toContain("交付内容有变化");
+    expect(host.querySelector('[data-acceptance-recheck]')?.textContent).toContain("会自动重试");
   });
 
   it("keeps ordinary decision detail directly readable in briefing rows", () => {

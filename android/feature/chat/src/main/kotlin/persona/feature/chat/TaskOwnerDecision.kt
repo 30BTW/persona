@@ -53,6 +53,11 @@ internal fun TaskOwnerDecision(
         return
     }
     val busy by host.tasks.busy.collectAsStateWithLifecycle()
+    val awaitingRecheckMap by host.tasks.awaitingAcceptanceRecheck.collectAsStateWithLifecycle()
+    val recheck = todo.supervision?.acceptanceRecheck
+    val localAwaitingRecheck = todo.id in awaitingRecheckMap &&
+        awaitingRecheckMap[todo.id].let { seen -> seen == null || todo.supervision?.updatedAt == null || todo.supervision?.updatedAt == seen }
+    val recheckWaiting = recheck != null || localAwaitingRecheck
     val resources = LocalResources.current
     val palette = PersonaTheme.palette
     val parsed = remember(ask.verdict) { parseTaskVerdict(ask.verdict) }
@@ -101,6 +106,9 @@ internal fun TaskOwnerDecision(
                 }
             }
             TodoCardLinks(ask.links, ask.link)
+            if (recheckWaiting) {
+                AcceptanceRecheckStatus(recheck = recheck, todoId = todo.id)
+            }
             if (ask.askedAt.isNotBlank() && (ask.outcome != "decide" || !ask.recommend.isNullOrBlank())) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                     JButton(
@@ -113,7 +121,7 @@ internal fun TaskOwnerDecision(
                         Modifier.fillMaxWidth().testTag("assistant-accept-${todo.id}"),
                         kind = JButtonKind.Primary,
                         size = JButtonSize.Medium,
-                        enabled = enabled,
+                        enabled = enabled && !recheckWaiting,
                         loading = "accept:${todo.id}" in busy,
                     )
                     if (onOpen != null) {

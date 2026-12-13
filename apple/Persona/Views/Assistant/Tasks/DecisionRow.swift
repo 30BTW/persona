@@ -395,7 +395,7 @@ struct TodoAskRow: View {
             if AssistantEntries.isCalmUserCheck(todo) {
                 ToVerifyCardView(todo: todo, ask: ask, group: group, open: open, showsTitle: showsTitle)
             } else {
-                BriefAcceptRow(row: ask.row(for: todo), group: group, open: open, decision: deferrable ? todo : nil, card: ask.card,
+                BriefAcceptRow(row: ask.row(for: todo), group: group, open: open, decision: deferrable ? todo : nil, verification: todo, card: ask.card,
                                showsTitle: showsTitle)
             }
         } else {

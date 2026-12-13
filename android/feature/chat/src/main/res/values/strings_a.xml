@@ -527,6 +527,15 @@
     <string name="chat_review_rework">Rework round %1$d</string>
     <string name="chat_review_needs_user">Needs your call</string>
     <string name="chat_review_user_check">Awaiting your verification</string>
+    <string name="chat_review_recheck_waiting">Returned to supervisor</string>
+    <string name="chat_review_recheck_returned">Returned to supervisor: %1$s</string>
+    <string name="chat_review_recheck_reason_repository">Delivery associations changed</string>
+    <string name="chat_review_recheck_reason_links">Delivery links changed</string>
+    <string name="chat_review_recheck_reason_completion">Completion requirements changed</string>
+    <string name="chat_review_recheck_reason_delivery">Delivery changed</string>
+    <string name="chat_review_recheck_loading">Checking the review request status…</string>
+    <string name="chat_review_recheck_queued">The review request is queued for your supervisor. Pass will be available after a fresh review.</string>
+    <string name="chat_review_recheck_retrying">The request is waiting to send and will retry automatically. Pass will be available after a fresh review.</string>
     <string name="chat_review_accepted">Accepted</string>
     <string name="chat_review_cancelled">Cancelled</string>
     <string name="chat_review_line">Review</string>

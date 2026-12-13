@@ -60,6 +60,16 @@ struct ToVerifyCardView: View {
     private var isPassBusy: Bool { passOutcome == .busy }
     private var isReturnBusy: Bool { returns.isBusy(roundKey) }
     private var isAnyBusy: Bool { isPassBusy || isReturnBusy }
+    private var isAwaitingRecheck: Bool {
+        actions.isAwaitingRecheck(accepting: todo.id, askedAt: ask?.askedAt, group: group,
+                                  supervisionUpdatedAt: todo.supervision?.updatedAt)
+    }
+    private var isRecheckWaiting: Bool {
+        todo.supervision?.acceptanceRecheck != nil || isAwaitingRecheck
+    }
+    private var passInlineError: String? {
+        actions.inlineError(accepting: todo.id, askedAt: ask?.askedAt, group: group)
+    }
 
     private var isPassSettled: Bool {
         switch passOutcome {
@@ -124,6 +134,14 @@ struct ToVerifyCardView: View {
                 }
                 if card.forBriefing {
                     BriefHeldMark(id: todo.id)
+                }
+                if isRecheckWaiting {
+                    AcceptanceRecheckBanner(recheck: card.acceptanceRecheck, todoID: todo.id)
+                }
+                if let errorMessage = passInlineError, !isRecheckWaiting {
+                    InlineAcceptanceErrorBanner(message: errorMessage, todoID: todo.id) {
+                        actions.clearInlineError(accepting: todo.id, askedAt: ask?.askedAt, group: group)
+                    }
                 }
                 footer(card)
                 if let route = card.returnRoute, returns.isOpen(roundKey), !isPassSettled, !isReturnSettled {
@@ -347,9 +365,9 @@ struct ToVerifyCardView: View {
             Haptics.tap()
             Task {
                 if let row = briefRow, row.askedAt?.isEmpty == false {
-                    await actions.accept(row, group: group)
+                    await actions.accept(row, group: group, inlineError: true, supervisionUpdatedAt: todo.supervision?.updatedAt)
                 } else {
-                    await actions.passDirectly(todoID: todo.id, group: group)
+                    await actions.passDirectly(todoID: todo.id, group: group, inlineError: true, supervisionUpdatedAt: todo.supervision?.updatedAt)
                 }
             }
         } label: {
@@ -362,7 +380,7 @@ struct ToVerifyCardView: View {
         }
         .font(Theme.Font.captionStrong)
         .themedButton(prominent: true)
-        .disabled(isAnyBusy)
+        .disabled(isAnyBusy || isRecheckWaiting)
         .accessibilityLabel(String(localized: "Pass: \(todo.title) [To Verify]"))
         .accessibilityIdentifier("brief.accept.\(todo.id)")
     }

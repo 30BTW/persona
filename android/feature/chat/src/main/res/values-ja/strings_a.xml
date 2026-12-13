@@ -496,6 +496,15 @@
     <string name="chat_review_rework">差し戻し %1$d 回目</string>
     <string name="chat_review_needs_user">判断待ち</string>
     <string name="chat_review_user_check">あなたの確認待ち</string>
+    <string name="chat_review_recheck_waiting">監督者の再確認待ち</string>
+    <string name="chat_review_recheck_returned">監督者の再確認待ち：%1$s</string>
+    <string name="chat_review_recheck_reason_repository">成果物の関連情報が変更されました</string>
+    <string name="chat_review_recheck_reason_links">成果物のリンクが変更されました</string>
+    <string name="chat_review_recheck_reason_completion">完了条件が変更されました</string>
+    <string name="chat_review_recheck_reason_delivery">成果物が変更されました</string>
+    <string name="chat_review_recheck_loading">再確認の依頼状況を確認中…</string>
+    <string name="chat_review_recheck_queued">再確認の依頼は監督者への通知待ちです。再確認後に承認できます。</string>
+    <string name="chat_review_recheck_retrying">依頼の送信待ちです。自動的に再試行し、再確認後に承認できます。</string>
     <string name="chat_review_accepted">検収済み</string>
     <string name="chat_review_cancelled">取り消し</string>
     <string name="chat_review_line">検収</string>

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -55,37 +56,169 @@ func pendingDeliveryRecheck(v *Supervision) *deliveryRecheck {
 }
 
 func deliveryRecheckKey(at time.Time, delivery *reviewDelivery) string {
+	var keyDelivery *reviewDelivery
+	if delivery != nil {
+		cp := *delivery
+		// Pure metadata bumps (e.g. PR title refresh) increment RepoRevision without changing
+		// the substantive delivery. Key on the substantive delivery snapshot when available.
+		if cp.DeliverySnapshot {
+			cp.RepoRevision = nil
+			cp.Stage = nil
+		}
+		keyDelivery = &cp
+	}
 	raw, _ := json.Marshal(struct {
 		At       time.Time
 		Delivery *reviewDelivery
-	}{at.UTC(), delivery})
+	}{at.UTC(), keyDelivery})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
 
+func prHeadsChanged(before, after map[string]string) bool {
+	for k, oldHead := range before {
+		if oldHead == "" {
+			continue
+		}
+		if newHead := after[k]; newHead != "" && newHead != oldHead {
+			return true
+		}
+	}
+	return false
+}
+
+func legacyStageCoversDelivery(stage *db.TodoReviewStage, current *reviewDelivery) bool {
+	if stage == nil || current == nil || len(current.DeliveryIssues) > 0 {
+		return false
+	}
+	allowed := map[string]bool{}
+	for _, raw := range append([]string{stage.PR}, stage.PRs...) {
+		if key := normalizePRKey(raw); key != "" {
+			allowed[key] = true
+		}
+	}
+	for _, pr := range current.DeliveryPRs {
+		if !allowed[pr] {
+			return false
+		}
+	}
+	return true
+}
+
 func deliveryChangeReason(before, after *reviewDelivery) string {
-	if before == nil || before.Stage == nil {
+	if before == nil || after == nil {
+		return "delivery"
+	}
+	if before.CompletionMode != after.CompletionMode || (before.Gate != "" && !taskapp.DeliveryGateCovers(before.Gate, after.Gate)) {
+		return "completion"
+	}
+	if before.DeliverySnapshot && after.DeliverySnapshot {
+		if !slices.Equal(before.DeliveryPRs, after.DeliveryPRs) || !slices.Equal(before.DeliveryIssues, after.DeliveryIssues) {
+			if before.Stage != nil && after.Stage != nil &&
+				(before.Stage.PR != after.Stage.PR || !slices.Equal(before.Stage.PRs, after.Stage.PRs)) {
+				return "links"
+			}
+			return "repository"
+		}
+		if prHeadsChanged(before.PRHeads, after.PRHeads) {
+			return "delivery"
+		}
+		if before.Gate == "" {
+			return "delivery"
+		}
+		return ""
+	}
+	if before.Stage == nil {
+		return "delivery"
+	}
+	if after.Stage == nil || before.Stage.PR != after.Stage.PR || !slices.Equal(before.Stage.PRs, after.Stage.PRs) {
+		return "links"
+	}
+	if before.Gate == "" {
 		return "delivery"
 	}
 	if (before.RepoRevision == nil) != (after.RepoRevision == nil) || before.RepoRevision != nil && *before.RepoRevision != *after.RepoRevision {
 		return "repository"
-	}
-	if before.Stage.PR != after.Stage.PR || !slices.Equal(before.Stage.PRs, after.Stage.PRs) {
-		return "links"
-	}
-	if before.CompletionMode != after.CompletionMode || !taskapp.DeliveryGateCovers(before.Gate, after.Gate) {
-		return "completion"
 	}
 	return ""
 }
 
 func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDelivery, error) {
 	brief, _ := s.committedBriefOfTodo(t.ID)
-	_, _, _, revision, err := s.todoLinkedDeliveryRefs(ctx, t.ID, t.PRURL)
+	links, issues, excluded, revision, err := s.todoLinkedDeliveryRefs(ctx, t.ID, t.PRURL)
 	if err != nil {
 		return nil, err
 	}
-	return s.deliveryProof(ctx, t, brief.CompletionModeNow, revision)
+	prs := deliveryPRURLs(t, links, excluded)
+	return s.deliveryProof(ctx, t, brief.CompletionModeNow, revision, prs, issues)
+}
+
+func (s *Service) resolveOwnerPassDelivery(ctx context.Context, t Todo, saved *reviewDelivery) (*reviewDelivery, error) {
+	current, err := s.currentRecheckDelivery(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	_, tracksLinks := s.store().(todoRepositoryStore)
+	legacyIncomplete := saved == nil || saved.Gate == "" || saved.Stage == nil || !saved.DeliverySnapshot || (tracksLinks && saved.RepoRevision == nil)
+
+	if !legacyIncomplete {
+		switch deliveryChangeReason(saved, current) {
+		case "":
+			// Substantive delivery is unchanged. Refresh RepoRevision and Stage for the closure
+			// transaction guard so non-substantive metadata updates (such as PR title refreshes or
+			// reference-link edits) do not block Pass while concurrent writes remain guarded.
+			resolved := *current
+			resolved.Gate = saved.Gate
+			return &resolved, nil
+		case "repository":
+			return nil, db.ErrTodoRepositoryRevision
+		default:
+			return nil, db.ErrTodoDeliveryChanged
+		}
+	}
+
+	// Legacy or schema-upgraded review record (missing VerifiedDelivery, Gate, Stage, DeliverySnapshot, or RepoRevision).
+	// If any preserved fields already indicate a substantive or policy change, reject immediately without forge I/O.
+	if saved != nil {
+		if saved.CompletionMode != current.CompletionMode || (saved.Gate != "" && !taskapp.DeliveryGateCovers(saved.Gate, current.Gate)) {
+			return nil, db.ErrTodoDeliveryChanged
+		}
+		if saved.Stage != nil && current.Stage != nil &&
+			(saved.Stage.PR != current.Stage.PR || !slices.Equal(saved.Stage.PRs, current.Stage.PRs)) {
+			return nil, db.ErrTodoDeliveryChanged
+		}
+		if saved.DeliverySnapshot {
+			if !slices.Equal(saved.DeliveryPRs, current.DeliveryPRs) || !slices.Equal(saved.DeliveryIssues, current.DeliveryIssues) {
+				return nil, db.ErrTodoRepositoryRevision
+			}
+			if prHeadsChanged(saved.PRHeads, current.PRHeads) {
+				return nil, db.ErrTodoDeliveryChanged
+			}
+		} else if saved.Stage != nil && tracksLinks && saved.RepoRevision != nil && current.RepoRevision != nil && *saved.RepoRevision != *current.RepoRevision {
+			if !legacyStageCoversDelivery(saved.Stage, current) {
+				return nil, db.ErrTodoRepositoryRevision
+			}
+		}
+	}
+
+	// A pre-snapshot proof whose Gate, Stage, and RepoRevision still match needs no external forge check.
+	if saved != nil && saved.Gate != "" && saved.Stage != nil &&
+		(!tracksLinks || (saved.RepoRevision != nil && current.RepoRevision != nil && *saved.RepoRevision == *current.RepoRevision)) {
+		resolved := *current
+		resolved.Gate = saved.Gate
+		return &resolved, nil
+	}
+
+	// Re-verify legacy tasks lacking proof fields live against the current delivery gate and mode.
+	qualified, err := s.qualifyDelivery(ctx, t)
+	if err != nil {
+		var lookupErr *deliveryLookupError
+		if errors.As(err, &lookupErr) {
+			return nil, fmt.Errorf("%w: %w", errAcceptStore, err)
+		}
+		return nil, db.ErrTodoDeliveryChanged
+	}
+	return qualified, nil
 }
 
 func (s *Service) checkLocalDelivery(ctx context.Context, id string, proof *reviewDelivery) error {

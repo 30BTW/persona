@@ -183,4 +183,27 @@ describe("a supervised task", () => {
     expect(reviewed({ id: "rv_1", state: "cancelled" })).not.toContain("auto-review");
   });
 
+  it("renders acceptance_recheck status inside ReviewChecklist including compact mode", () => {
+    const waitingTodo: Todo = {
+      ...todo,
+      supervision: {
+        supervisor: "main",
+        state: "user_check",
+        done_when: [],
+        acceptance_recheck: { reason: "repository", requested_at: "2026-12-13T08:00:00Z", queued: true },
+      },
+    };
+    const full = renderToStaticMarkup(<ReviewChecklist todo={waitingTodo} />);
+    expect(full).toContain("data-acceptance-recheck");
+    expect(full).toContain("交付关联信息有变化");
+    expect(full).toContain("主管通知队列");
+    const compact = renderToStaticMarkup(<ReviewChecklist todo={waitingTodo} compact />);
+    expect(compact).toContain("data-acceptance-recheck");
+    const retrying = renderToStaticMarkup(
+      <ReviewChecklist todo={{ ...waitingTodo, supervision: { ...waitingTodo.supervision!, acceptance_recheck: { reason: "delivery", requested_at: "2026-12-13T08:00:00Z", queued: false } } }} />,
+    );
+    expect(retrying).toContain("交付内容有变化");
+    expect(retrying).toContain("会自动重试");
+  });
+
 });

@@ -450,4 +450,51 @@ struct ToVerifyPresentationTests {
         #expect(todo.ask?.visualEvidence?.screenshots.first?.label == "After")
         #expect(todo.ask?.visualEvidence?.links.first?.kind == .preview)
     }
+
+    @Test func projectsAcceptanceRecheckOntoCardAndFoldedSubtitle() throws {
+        let recheck = TaskSupervision.AcceptanceRecheck(reason: "repository", queued: true)
+        let todo = TodoItem(
+            id: "todo_recheck",
+            title: "Ship release",
+            supervision: TaskSupervision(supervisor: "main", state: "user_check", acceptanceRecheck: recheck)
+        )
+        let card = ToVerifyPresentation.project(todo: todo, ask: nil)
+        #expect(card.acceptanceRecheck == recheck)
+        #expect(card.foldedSubtitle == recheck.headline)
+    }
+
+    @Test func deliveryChangedRefusalEntersRecheckStateWithoutGlobalToastAndInlineErrorsStayOnCard() async {
+        final class Box {
+            var toasts: [String] = []
+            var reloads = 0
+        }
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/todos/todo_rc/accept") { _ in
+            throw APIError(status: 422, message: "Delivery changed", fields: ["code": "todo_accept_delivery_changed"])
+        }
+        hub.on("POST", "/api/v1/todos/todo_err/accept") { _ in
+            throw APIError(status: 503, message: "Storage busy")
+        }
+        let box = Box()
+        let actions = BriefActions(
+            api: { _ in hub.client },
+            failed: { box.toasts.append($0) },
+            taken: { box.reloads += 1 }
+        )
+        let seenAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let recheckRow = BriefBody.Row(id: "todo_rc", title: "Release", askedAt: "2026-12-13T08:00:00Z")
+        await actions.accept(recheckRow, group: "", inlineError: true, supervisionUpdatedAt: seenAt)
+        #expect(box.toasts.isEmpty)
+        #expect(box.reloads == 1)
+        #expect(actions.isAwaitingRecheck(accepting: "todo_rc", askedAt: recheckRow.askedAt, group: "", supervisionUpdatedAt: seenAt))
+        // A newer supervision update clears stale local recheck waiting.
+        #expect(!actions.isAwaitingRecheck(accepting: "todo_rc", askedAt: recheckRow.askedAt, group: "", supervisionUpdatedAt: seenAt.addingTimeInterval(5)))
+
+        let errRow = BriefBody.Row(id: "todo_err", title: "Release", askedAt: "2026-12-13T08:00:00Z")
+        await actions.accept(errRow, group: "", inlineError: true)
+        #expect(box.toasts.isEmpty)
+        #expect(actions.inlineError(accepting: "todo_err", askedAt: errRow.askedAt, group: "") != nil)
+        actions.clearInlineError(accepting: "todo_err", askedAt: errRow.askedAt, group: "")
+        #expect(actions.inlineError(accepting: "todo_err", askedAt: errRow.askedAt, group: "") == nil)
+    }
 }

@@ -26,10 +26,14 @@ func (s *Service) deliveryGateForMode(ctx context.Context, mode assistantwire.Co
 
 // reviewDelivery identifies the delivery inputs used outside the closure transaction.
 type reviewDelivery struct {
-	Gate           string                       `json:"gate,omitempty"`
-	RepoRevision   *int64                       `json:"repo_revision,omitempty"`
-	Stage          *db.TodoReviewStage          `json:"stage,omitempty"`
-	CompletionMode assistantwire.CompletionMode `json:"completion_mode,omitempty"`
+	Gate             string                       `json:"gate,omitempty"`
+	RepoRevision     *int64                       `json:"repo_revision,omitempty"`
+	Stage            *db.TodoReviewStage          `json:"stage,omitempty"`
+	CompletionMode   assistantwire.CompletionMode `json:"completion_mode,omitempty"`
+	DeliverySnapshot bool                         `json:"delivery_snapshot,omitempty"`
+	DeliveryPRs      []string                     `json:"delivery_prs,omitempty"`
+	DeliveryIssues   []string                     `json:"delivery_issues,omitempty"`
+	PRHeads          map[string]string            `json:"pr_heads,omitempty"`
 }
 
 func (p *reviewDelivery) guard(g db.TodoReviewGuard) db.TodoReviewGuard {
@@ -60,13 +64,85 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 	return nil
 }
 
-func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.CompletionMode, revision *int64) (*reviewDelivery, error) {
+func canonicalDeliveryPRs(prs []string) []string {
+	if len(prs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(prs))
+	out := make([]string, 0, len(prs))
+	for _, raw := range prs {
+		key := normalizePRKey(raw)
+		if key == "" {
+			key = strings.TrimSpace(raw)
+		}
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return out
+}
+
+func canonicalDeliveryIssues(issues []string) []string {
+	if len(issues) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(issues))
+	out := make([]string, 0, len(issues))
+	for _, raw := range issues {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return out
+}
+
+func observedDeliveryPRHeads(t Todo, prs []string) map[string]string {
+	var heads map[string]string
+	for _, pr := range prs {
+		key := normalizePRKey(pr)
+		if key == "" {
+			continue
+		}
+		if f, ok := todoObservedPRState(t, pr); ok {
+			if head := strings.TrimSpace(f.HeadOID); head != "" {
+				if heads == nil {
+					heads = map[string]string{}
+				}
+				heads[key] = head
+			}
+		}
+	}
+	return heads
+}
+
+func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.CompletionMode, revision *int64, prs, issues []string) (*reviewDelivery, error) {
 	profile, ok := s.prefs.profile.Reload(ctx, s.store, withProfileDigest, s.logf)
 	if !ok {
 		return nil, errors.New("delivery settings could not be read; retry the review")
 	}
-	return &reviewDelivery{Gate: taskapp.EffectiveDeliveryGate(deliveryGateOf(profile.Value()), mode), CompletionMode: mode,
-		RepoRevision: revision, Stage: &db.TodoReviewStage{PR: t.PRURL, PRs: slices.Clone(t.PRs)}}, nil
+	return &reviewDelivery{
+		Gate:             taskapp.EffectiveDeliveryGate(deliveryGateOf(profile.Value()), mode),
+		CompletionMode:   mode,
+		RepoRevision:     revision,
+		Stage:            &db.TodoReviewStage{PR: t.PRURL, PRs: slices.Clone(t.PRs)},
+		DeliverySnapshot: true,
+		DeliveryPRs:      canonicalDeliveryPRs(prs),
+		DeliveryIssues:   canonicalDeliveryIssues(issues),
+		PRHeads:          observedDeliveryPRHeads(t, prs),
+	}, nil
 }
 
 func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery, error) {
@@ -76,7 +152,8 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 	if err != nil {
 		return nil, err
 	}
-	proof, err := s.deliveryProof(ctx, t, mode, revision)
+	prs := deliveryPRURLs(t, links, excluded)
+	proof, err := s.deliveryProof(ctx, t, mode, revision, prs, issues)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +180,6 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 			return s.qualifyDelivery(ctx, current)
 		}
 	}
-	prs := deliveryPRURLs(t, links, excluded)
 	if taskapp.RequiresDeliveryPR(mode) && len(prs) == 0 {
 		return nil, fmt.Errorf("task %s requires a delivery PR for %s; bind the actual delivery and retry task_review", t.ID, mode)
 	}

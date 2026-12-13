@@ -14,6 +14,7 @@ import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { DisclosureSection } from "../../ui/DisclosureSection";
 import { AcceptanceEvidence } from "./AcceptanceEvidence";
+import { acceptanceRecheckText } from "./acceptance-recheck";
 import { ReviewBadge } from "./Supervision";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 
@@ -57,8 +58,9 @@ export function ReviewChecklist({
   const extras = todo.done_at ? resultExtras(todo) : undefined;
   const hasReviewNote = Boolean(review?.note && review.note !== todo.ask?.summary);
   const hasAutoReview = Boolean(autoReviewLine(sup));
+  const recheck = sup.acceptance_recheck;
   if (todo.goal_review) return verificationDetails ? null : <section data-testid="review-goal" className="mt-3 text-meta"><TaskGoal todo={todo} /><TaskDeliverables todo={todo} /></section>;
-  if (compact && list.length === 0 && !extras && !parked && !hasReviewNote && !hasAutoReview) {
+  if (compact && list.length === 0 && !extras && !parked && !hasReviewNote && !hasAutoReview && !recheck) {
     return (
       <section
         data-testid="review-checklist"
@@ -110,6 +112,12 @@ export function ReviewChecklist({
           </span>
         ) : null}
       </div>
+      {recheck && (
+        <div role="status" data-acceptance-recheck className="mt-2 rounded-control border border-line bg-field p-2.5 text-meta leading-relaxed">
+          <div className="font-medium text-ink">{acceptanceRecheckText(sup)}</div>
+          <div className="mt-1 text-label text-ink-2">{t(recheck.queued ? "assistant-brief.recheck_queued" : "assistant-brief.recheck_retrying")}</div>
+        </div>
+      )}
       {list.length === 0 ? (
         <p className="mt-2 text-[12.5px] text-ink-3">{t("assistant-tasks.review_none")}</p>
       ) : (

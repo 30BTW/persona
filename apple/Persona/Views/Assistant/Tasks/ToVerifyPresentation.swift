@@ -81,6 +81,7 @@ nonisolated enum ToVerifyPresentation {
         var waitedSeconds: Int
         var forBriefing: Bool
         var isBoilerplateSummary: Bool
+        var acceptanceRecheck: TaskSupervision.AcceptanceRecheck?
     }
 
     // MARK: - Projection
@@ -91,6 +92,7 @@ nonisolated enum ToVerifyPresentation {
         let deliverables = Self.deliverables(todo: todo, ask: ask, row: row, group: group)
         let criteria = Self.criteriaSummary(todo.supervision)
         let route = returnRoute(todo: todo, ask: ask, features: features)
+        let recheck = todo.supervision?.acceptanceRecheck
         let waited: Int
         if let row, row.waitedS > 0 {
             waited = row.waitedS
@@ -103,13 +105,14 @@ nonisolated enum ToVerifyPresentation {
         }
         return Card(
             summary: extracted.text,
-            foldedSubtitle: extracted.text,
+            foldedSubtitle: recheck?.headline ?? extracted.text,
             deliverables: deliverables,
             criteria: criteria,
             returnRoute: route,
             waitedSeconds: waited,
             forBriefing: ask?.isForBriefing ?? row?.forBriefing ?? false,
-            isBoilerplateSummary: extracted.isBoilerplate
+            isBoilerplateSummary: extracted.isBoilerplate,
+            acceptanceRecheck: recheck
         )
     }
 

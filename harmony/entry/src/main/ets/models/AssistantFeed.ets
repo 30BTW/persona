@@ -2674,6 +2674,11 @@ export class AssistantFeedModel {
         await this.refreshTodos(run);
         return false;
       }
+      if (status === 422 && code === 'todo_accept_delivery_changed') {
+        this.decisionOutcomes = this.replaceStringMap(this.decisionOutcomes, key, 'recheck_waiting');
+        await this.refreshTodos(run);
+        return false;
+      }
       this.decisionOutcomes = this.replaceStringMap(this.decisionOutcomes, key, '');
       this.decisionErrors = this.replaceStringMap(
         this.decisionErrors,

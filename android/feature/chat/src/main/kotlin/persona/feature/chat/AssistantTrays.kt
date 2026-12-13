@@ -513,8 +513,9 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                                             TrayOutcomeRow(entry, host, enabled, taskBusy)
                                         else -> {
                                             val readyToVerify = stringResource(R.string.chat_tray_ready_to_verify)
+                                            val recheck = todo.supervision?.acceptanceRecheck
                                             val parsed = todo.ask?.verdict?.let { trayVerdictText(it, readyToVerify) }
-                                            val subtitle = parsed?.text ?: gate ?: row?.text.orEmpty()
+                                            val subtitle = recheck?.let { acceptanceRecheckHeadline(it) } ?: parsed?.text ?: gate ?: row?.text.orEmpty()
                                             TrayDecisionRow(
                                                 todo.title,
                                                 subtitle,

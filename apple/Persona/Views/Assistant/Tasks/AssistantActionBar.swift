@@ -1272,8 +1272,10 @@ struct AssistantActionBar: View {
                     // Calm To Verify row (#23511): warm indicator dot, real conclusion subtitle, shared DisclosureChevron,
                     // opening in place into summary + deliverables preview + folded criteria + Open / Return / Pass.
                     let ask = todo.openAsk
-                    let summary = ToVerifyPresentation.summary(todo: todo, ask: ask, row: ask?.row(for: todo)).text
-                    opening(row.id, title: todo.title, detail: String(localized: "To Verify"), tint: nil, subtitle: summary,
+                    let recheck = todo.supervision?.acceptanceRecheck
+                    let summary = recheck?.headline ?? ToVerifyPresentation.summary(todo: todo, ask: ask, row: ask?.row(for: todo)).text
+                    let rowDetail = recheck != nil ? TaskSupervision.AcceptanceRecheck.waitingBadge : String(localized: "To Verify")
+                    opening(row.id, title: todo.title, detail: rowDetail, tint: nil, subtitle: summary,
                             mark: {
                                 Circle()
                                     .fill(Theme.caution)

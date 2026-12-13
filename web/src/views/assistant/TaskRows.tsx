@@ -433,9 +433,13 @@ export function VerifyPassRow({ todo, rowKey, countsOpenAttr, verifyDrawerConten
   };
   if (verifyDrawerContent != null) return (
     <VerifyDrawerLayout actions={<>
-      <Button tone="primary" size="sm" className="touch-hit font-normal!" busy={busy} disabled={busy} onClick={pass}>{t("assistant-tasks.verify_pass")}</Button>
+      <Button tone="primary" size="sm" className="touch-hit font-normal!" busy={busy} disabled={busy || !!recheck} onClick={pass}>{t("assistant-tasks.verify_pass")}</Button>
       <GoalReturn todo={todo} disabled={busy} />
     </>}>
+      {recheck && <div role="status" data-acceptance-recheck className="rounded-control border border-line bg-surface p-3 text-sm leading-relaxed">
+        <div className="font-medium text-ink">{acceptanceRecheckText(todo.supervision)}</div>
+        <div className="mt-1 text-label text-ink-2">{t(recheck.queued ? "assistant-brief.recheck_queued" : "assistant-brief.recheck_retrying")}</div>
+      </div>}
       {verifyDrawerContent}
     </VerifyDrawerLayout>
   );
@@ -506,7 +510,7 @@ export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenC
     <button type="button" data-needs-row={rowKey} {...taskOpenAttr} onClick={() => openTask(todo.id)} className="flex min-w-0 items-center gap-2 rounded-control bg-field px-3 py-2 text-left text-sm hover:bg-hover">
       <StatusMark state="needs_you" />
       <span className="min-w-0 flex-1 truncate">{todo.title}</span>
-      <span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_user_check")}</span>
+      <span className="shrink-0 text-xs text-ink-2">{t(todo.supervision?.acceptance_recheck ? "assistant-brief.recheck_waiting" : "assistant-tasks.review_user_check")}</span>
     </button>
   );
   // Both structured decisions and older review-only decisions have the same deferral controls.

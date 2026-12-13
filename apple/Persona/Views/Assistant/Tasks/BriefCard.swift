@@ -236,11 +236,31 @@ struct BriefAcceptRow: View {
     /// The to-do the row is about, where Later and Don't handle belong on it (the Needs You tray); nil in a brief card and
     /// on the board, which have no such buttons.
     var decision: TodoItem? = nil
+    /// The live to-do associated with this row (when known), used to project `acceptance_recheck`.
+    var verification: TodoItem? = nil
     /// The ask's card as the hub declares it (`TodoAsk.card`).
     var card: PendingCard? = nil
     /// False where a line right above already says the title (a Needs You row opened in place).
     var showsTitle = true
     private var actions: BriefActions { .shared }
+
+    private var liveTodo: TodoItem? {
+        verification ?? decision ?? TasksStore.shared.todos[row.id]
+    }
+
+    private var acceptanceRecheck: TaskSupervision.AcceptanceRecheck? {
+        liveTodo?.supervision?.acceptanceRecheck
+    }
+
+    private var isRecheckWaiting: Bool {
+        acceptanceRecheck != nil ||
+            actions.isAwaitingRecheck(accepting: row.id, askedAt: row.askedAt, group: group,
+                                      supervisionUpdatedAt: liveTodo?.supervision?.updatedAt)
+    }
+
+    private var passInlineError: String? {
+        actions.inlineError(accepting: row.id, askedAt: row.askedAt, group: group)
+    }
 
     var body: some View {
         if actions.outcome(accepting: row, group: group) != .completed {
@@ -255,6 +275,15 @@ struct BriefAcceptRow: View {
                 }
                 Text(briefMeta(row)).font(Theme.Font.caption).foregroundStyle(.secondary)
                 if row.forBriefing { BriefHeldMark(id: row.id) }
+                if isRecheckWaiting {
+                    AcceptanceRecheckBanner(recheck: acceptanceRecheck, todoID: row.id)
+                        .padding(.top, Theme.Space.xs)
+                } else if let errorMessage = passInlineError {
+                    InlineAcceptanceErrorBanner(message: errorMessage, todoID: row.id) {
+                        actions.clearInlineError(accepting: row.id, askedAt: row.askedAt, group: group)
+                    }
+                    .padding(.top, Theme.Space.xs)
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: Theme.Space.s) {
                         secondaryActions
@@ -346,14 +375,14 @@ struct BriefAcceptRow: View {
         case .marked?, .busy?, nil:
             let busy = actions.outcome(accepting: row, group: group) == .busy
             Button {
-                Task { await actions.accept(row, group: group) }
+                Task { await actions.accept(row, group: group, inlineError: true, supervisionUpdatedAt: liveTodo?.supervision?.updatedAt) }
             } label: {
                 Text(Self.label(take)).lineLimit(1).opacity(busy ? 0 : 1).buttonLabelHeight().frame(maxWidth: .infinity)
                     .overlay { if busy { ProgressView().controlSize(.small) } }
             }
             .font(Theme.Font.captionStrong)
             .themedButton(prominent: true)
-            .disabled(row.askedAt?.isEmpty != false || busy)
+            .disabled(row.askedAt?.isEmpty != false || busy || isRecheckWaiting)
             .accessibilityLabel(take == .recommendation ? String(localized: "Take the recommendation for \(row.title)") : String(localized: "Accept: \(row.title)"))
             .accessibilityIdentifier("brief.accept.\(row.id)")
         }
