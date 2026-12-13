@@ -67,7 +67,7 @@ function setup() {
     return job.promise;
   }};
   const model = {
-    profile:{id:'account',manager:'home'}, connected:true, demo:false, features:['meeting_live_view'],
+    profile:{id:'account',manager:'home'}, connected:true, demo:false, features:['meeting_attendance','meeting_conversation','meeting_live_view'],
     viewerRole:'full',generation:1, foreground:true, allowed:true, blocked:false, repository:repo,
     isAppInForeground(){return this.foreground}, isRecordingModuleAllowed(){return this.allowed},
     repo(){return this.repository}, scope(){return this.profile.id+'/'+this.profile.manager},
@@ -88,6 +88,57 @@ function setup() {
   }
   return {store,model,row,detail,reads,writes,observers,sync,emit,connected};
 }
+
+test('a meeting conversation can read, switch and follow the room without the live transcript view', async () => {
+  const {model, store, connected, reads, writes, emit} = setup();
+  model.features = ['meeting_attendance', 'meeting_conversation'];
+  await connected();
+  const update = store.choose('participant');
+  assert.equal(store.role, 'participant');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, base + '/attendance');
+  assert.deepEqual(writes[0].body, {attendance: 'participant'});
+  assert.equal(writes[0].admit(), true);
+  writes[0].resolve({attendance: 'participant', can_speak: true});
+  await update;
+  emit(['lines', 'topics'], 5);
+  assert.equal(reads.length, 1);
+  emit(['room'], 6);
+  assert.equal(reads[1].path, base + '/live?parts=room');
+  reads[1].resolve(live(6, 'listener', false));
+  await next();
+  assert.equal(store.role, 'listener');
+  assert.equal(store.switchable, false);
+  await store.choose('participant');
+  assert.equal(writes.length, 1);
+  store.close();
+});
+
+test('without a room the saved role is read-only, even with a mismatched live view flag', async () => {
+  for (const features of [[], ['meeting_attendance'], ['meeting_live_view']]) {
+    const {model, store, sync, reads, writes, observers} = setup();
+    model.features = features;
+    sync();
+    await store.choose('participant');
+    assert.equal(store.role, 'listener');
+    assert.equal(store.switchable, false);
+    assert.equal(reads.length + writes.length + observers.size, 0);
+  }
+});
+
+test('losing meeting conversation support cancels admission and invalidates the pending reply', async () => {
+  const {model, store, sync, connected, writes, observers} = setup();
+  await connected();
+  const pending = store.choose('participant');
+  model.features = ['meeting_attendance', 'meeting_live_view'];
+  assert.equal(writes[0].admit(), false);
+  sync();
+  writes[0].resolve({attendance: 'participant', can_speak: true});
+  await pending;
+  assert.equal(store.role, 'listener');
+  assert.equal(store.switchable, false);
+  assert.equal(observers.size, 0);
+});
 
 test('show the recorded role without network or controls when a meeting cannot switch',async()=>{
   for(const state of ['ended_at','trimmed_at','complete','transcribing','stopped_at','offline','read','answer_only','demo','unsupported','disabled','hidden','background','other manager','other account']){

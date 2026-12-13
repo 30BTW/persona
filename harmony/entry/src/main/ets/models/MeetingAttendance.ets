@@ -59,7 +59,7 @@ export class MeetingAttendance {
 
   private permitted(client: ClientModel, row: ResourceRow): boolean {
     return client.connected && !client.demo && client.isAppInForeground() && client.viewerRole === 'full' &&
-      client.isRecordingModuleAllowed() && client.features.includes('meeting_live_view') && !!client.profile.id &&
+      client.isRecordingModuleAllowed() && client.features.includes('meeting_conversation') && !!client.profile.id &&
       (!row.group || row.group === client.profile.id) &&
       (!row.manager || row.manager === (client.profile.manager || client.rosterDefaultId));
   }
