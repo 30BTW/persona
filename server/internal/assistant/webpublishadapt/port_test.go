@@ -41,6 +41,7 @@ type fakeHubClient struct {
 	unpublishRes assistantwire.ArtifactUnpublishResult
 	unpublishErr error
 	lastUnpub    assistantwire.ArtifactUnpublishParams
+	lastList     assistantwire.ArtifactConversationListParams
 	listRes      assistantwire.ArtifactConversationListResult
 	listErr      error
 	stateListRes assistantwire.ArtifactStateListResult
@@ -168,9 +169,10 @@ func (f *fakeHubClient) ArtifactsUnpublish(_ context.Context, p assistantwire.Ar
 	return f.unpublishRes, nil
 }
 
-func (f *fakeHubClient) ArtifactsConversationList(_ context.Context, _ assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
+func (f *fakeHubClient) ArtifactsConversationList(_ context.Context, params assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lastList = params
 	if f.listErr != nil {
 		return assistantwire.ArtifactConversationListResult{}, f.listErr
 	}
@@ -1014,6 +1016,10 @@ func TestPortFromViewListAndWithdraw(t *testing.T) {
 	if err != nil || listRes.Status != modapi.WebPublishOutcomeListed || len(listRes.Artifacts) != 1 {
 		t.Fatalf("list: res=%+v err=%v", listRes, err)
 	}
+	if hub.lastList.MachineID != "m1" || hub.lastList.ConversationID != "c1" || hub.lastList.SourceKind != assistantwire.ArtifactSourceAssistantTool ||
+		hub.lastList.MachineID != hub.lastSubmit.MachineID || hub.lastList.ConversationID != hub.lastSubmit.ConversationID || hub.lastList.SourceKind != hub.lastSubmit.SourceKind {
+		t.Fatalf("list and submission must use the same conversation: %+v, %+v", hub.lastList, hub.lastSubmit)
+	}
 
 	// withdraw action.
 	wdRes, err := p.Execute(context.Background(), modapi.WebPublishCaller{MachineID: "m1", SessionID: "c1"}, modapi.WebPublishRequest{
@@ -1084,8 +1090,13 @@ func TestPortUnpublishActionInteractiveOnlyAndScoping(t *testing.T) {
 	if err != nil || res.Status != modapi.WebPublishOutcomeUnpublished || res.ArtifactID != "art_live_1" {
 		t.Fatalf("interactive unpublish = (%+v, %v)", res, err)
 	}
-	if hub.lastUnpub.ArtifactID != "art_live_1" || hub.lastUnpub.ConversationID != "c1" || !hub.lastUnpub.Interactive || hub.lastUnpub.Reason != "No longer needed" {
+	if hub.lastUnpub.ArtifactID != "art_live_1" || hub.lastUnpub.MachineID != "m1" || hub.lastUnpub.ConversationID != "c1" || !hub.lastUnpub.Interactive || hub.lastUnpub.Reason != "No longer needed" {
 		t.Fatalf("unexpected unpublish params: %+v", hub.lastUnpub)
+	}
+	hub.unpublishRes = assistantwire.ArtifactUnpublishResult{ArtifactID: "art_live_1", Status: assistantwire.ArtifactStatusRevoked}
+	again, err := p.Execute(t.Context(), caller, modapi.WebPublishRequest{Action: modapi.WebPublishActionUnpublish, TargetArtifactID: "art_live_1"})
+	if err != nil || again.Status != modapi.WebPublishOutcomeUnpublished || again.Message != "This page was already unpublished." || again.URL != "" {
+		t.Fatalf("repeat unpublish = (%+v, %v)", again, err)
 	}
 
 	// Missing target_artifact_id fails cleanly.
@@ -1104,7 +1115,8 @@ func TestPortUnpublishActionInteractiveOnlyAndScoping(t *testing.T) {
 		{"background", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h2 := newFakeHost(newFakeHubClient())
+			client := newFakeHubClient()
+			h2 := newFakeHost(client)
 			h2.routine = tc.routine
 			h2.background = tc.background
 			p2 := webpublishadapt.NewPort(h2)
@@ -1113,6 +1125,9 @@ func TestPortUnpublishActionInteractiveOnlyAndScoping(t *testing.T) {
 				TargetArtifactID: "art_live_1",
 			}); err == nil || !strings.Contains(err.Error(), "interactive") {
 				t.Fatalf("%s unpublish err = %v, want interactive refusal", tc.name, err)
+			}
+			if client.lastUnpub.ArtifactID != "" {
+				t.Fatal("untrusted revoke reached the hub")
 			}
 		})
 	}

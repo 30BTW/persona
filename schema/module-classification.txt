@@ -540,6 +540,7 @@ go server/internal/host core
 go server/internal/hub core
 go server/internal/hub/clientop core
 go server/internal/hub/clientop/clientoptest core
+go server/internal/hub/publicshare core
 go server/internal/hub/transcripttext core
 go server/internal/hubcli core
 go server/internal/hubclient core

@@ -289,6 +289,12 @@ Assistant and Agent reads and writes go through the store in `server/internal/db
 
 Both built-in assistant conversations (`source_kind: "assistant_tool"`) and eligible coding Agent sessions on the owner's trusted computers (`source_kind: "agent_session"`) can draft pages with the `web_publish` MCP tool.
 
+### Published pages and review links
+
+`server/internal/assistant/webpublishadapt/snapshots.go` binds draft submission, status listing and unpublishing to the verified caller. Only an interactive owner Assistant conversation can unpublish through this tool. Submitting a draft does not grant permission to publish it.
+
+A review link (`/r/<token>`) opens a viewer, not a published HTML page. For each `/api/public/reviews/<token>` request, including asset reads, `server/internal/hub/publicshare` checks the stored token digest, revocation, expiry and any signed invitation. A reviewer cookie identifies the visitor; it does not replace the link or grant owner access. The viewer reads frozen Markdown and assets from Postgres, never the source conversation. Locking a review stops new comments, while revoking it denies reads too. A replacement snapshot gets its own link and does not redirect the old one.
+
 ### Caller identity and `source_path` defaults
 
 - Agent sessions (Claude Code, Codex, Antigravity CLI, and Antigravity Desktop) reach `web_publish` through Persona's local MCP server and node socket (`mcp.call` / `cli.call`). For Antigravity Desktop-opened conversations, the node reconciles a scoped `"persona-desktop"` entry in `~/.gemini/config/mcp_config.json` and restricts Desktop callers to the phase-1 allowlist (`web_publish` only, vouched by the local `antigravity-desktop` companion and kernel process lineage with strict live-session checks).

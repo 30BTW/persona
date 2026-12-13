@@ -35,14 +35,12 @@ const (
 // Human-only actions (publish, restore, republish, auto-update toggle, network widening,
 // enabling downloads) deliberately have no methods here.
 type HubClient interface {
+	SnapshotClient
 	ArtifactsConfig(ctx context.Context) (assistantwire.ArtifactBusConfig, error)
 	ArtifactsBlobsHas(ctx context.Context, p assistantwire.ArtifactBlobsHasParams) (assistantwire.ArtifactBlobsHasResult, error)
 	ArtifactsBlobPut(ctx context.Context, p assistantwire.ArtifactBlobPutParams) (assistantwire.ArtifactBlobPutResult, error)
-	ArtifactsDraftSubmit(ctx context.Context, p assistantwire.ArtifactDraftSubmitParams) (assistantwire.ArtifactDraftSubmitResult, error)
 	ArtifactsDraftBindCard(ctx context.Context, p assistantwire.ArtifactDraftBindCardParams) error
 	ArtifactsDraftWithdraw(ctx context.Context, p assistantwire.ArtifactDraftWithdrawParams) (assistantwire.ArtifactDraftWithdrawResult, error)
-	ArtifactsUnpublish(ctx context.Context, p assistantwire.ArtifactUnpublishParams) (assistantwire.ArtifactUnpublishResult, error)
-	ArtifactsConversationList(ctx context.Context, p assistantwire.ArtifactConversationListParams) (assistantwire.ArtifactConversationListResult, error)
 	ArtifactsStateList(ctx context.Context, p assistantwire.ArtifactStateListParams) (assistantwire.ArtifactStateListResult, error)
 	ArtifactsStateGet(ctx context.Context, p assistantwire.ArtifactStateGetParams) (assistantwire.ArtifactStateGetResult, error)
 	ArtifactsStateSet(ctx context.Context, p assistantwire.ArtifactStateSetParams) (assistantwire.ArtifactStateSetResult, error)
@@ -430,11 +428,7 @@ func (p *Port) Execute(ctx context.Context, caller modapi.WebPublishCaller, req 
 	}
 	switch action {
 	case modapi.WebPublishActionList:
-		res, err := hub.ArtifactsConversationList(ctx, assistantwire.ArtifactConversationListParams{
-			SourceKind:     resolved.SourceKind,
-			MachineID:      wireids.MachineID(resolved.CanonMachine),
-			ConversationID: wireids.ConversationID(resolved.SessionID),
-		})
+		res, err := resolved.listSnapshots(ctx, hub)
 		if err != nil {
 			return modapi.WebPublishResult{}, p.formatHubError(ctx, err)
 		}
@@ -480,19 +474,7 @@ func (p *Port) Execute(ctx context.Context, caller modapi.WebPublishCaller, req 
 		}, nil
 
 	case modapi.WebPublishActionUnpublish:
-		if resolved.SourceKind != assistantwire.ArtifactSourceAssistantTool || !resolved.Interactive {
-			return modapi.WebPublishResult{}, errors.New("web_publish: only interactive owner assistant conversations may unpublish a live page")
-		}
-		if strings.TrimSpace(string(req.TargetArtifactID)) == "" {
-			return modapi.WebPublishResult{}, errors.New("web_publish: target_artifact_id is required for action=unpublish")
-		}
-		res, err := hub.ArtifactsUnpublish(ctx, assistantwire.ArtifactUnpublishParams{
-			ArtifactID:     req.TargetArtifactID,
-			MachineID:      wireids.MachineID(resolved.CanonMachine),
-			ConversationID: wireids.ConversationID(resolved.SessionID),
-			Interactive:    resolved.Interactive,
-			Reason:         strings.TrimSpace(req.Note),
-		})
+		res, err := resolved.revokeSnapshot(ctx, hub, req.TargetArtifactID, req.Note)
 		if err != nil {
 			return modapi.WebPublishResult{}, p.formatHubError(ctx, err)
 		}
@@ -623,24 +605,15 @@ func (p *Port) executePublish(
 		return modapi.WebPublishResult{}, fmt.Errorf("web_publish: %w", err)
 	}
 
-	submitRes, err := hub.ArtifactsDraftSubmit(ctx, assistantwire.ArtifactDraftSubmitParams{
-		SourceKind:           resolved.SourceKind,
-		MachineID:            wireids.MachineID(resolved.CanonMachine),
-		SourceMachineName:    resolved.MachineName,
-		ConversationID:       wireids.ConversationID(resolved.SessionID),
-		SourceSessionTitle:   resolved.SessionTitle,
-		SourceTodoID:         resolved.TodoID,
-		SourceTodoTitle:      resolved.TodoTitle,
-		Interactive:          resolved.Interactive,
-		AllowAutoUpdateOptIn: resolved.Interactive,
-		TargetArtifactID:     req.TargetArtifactID,
-		Title:                title,
-		Summary:              summary,
-		NetworkLevel:         string(req.NetworkLevel),
-		DownloadsPolicy:      req.DownloadsPolicy,
-		SuggestedExpiryDays:  req.SuggestedExpiryDays,
-		Note:                 strings.TrimSpace(req.Note),
-		Files:                manifestEntries,
+	submitRes, err := resolved.submitSnapshot(ctx, hub, assistantwire.ArtifactDraftSubmitParams{
+		TargetArtifactID:    req.TargetArtifactID,
+		Title:               title,
+		Summary:             summary,
+		NetworkLevel:        string(req.NetworkLevel),
+		DownloadsPolicy:     req.DownloadsPolicy,
+		SuggestedExpiryDays: req.SuggestedExpiryDays,
+		Note:                strings.TrimSpace(req.Note),
+		Files:               manifestEntries,
 	})
 	if err != nil {
 		return modapi.WebPublishResult{}, p.formatHubError(ctx, err)

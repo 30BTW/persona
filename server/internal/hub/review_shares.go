@@ -1,16 +1,13 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"crypto/hkdf"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -31,16 +28,16 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/publicpage"
 	"github.com/nwverse/persona/server/internal/shareproof"
 )
 
 const (
-	publicReviewPrefix      = "/api/public/reviews/"
+	publicReviewPrefix      = publicshare.Prefix
 	reviewPagePrefix        = "/r/"
 	reviewAssetsPrefix      = "/review-assets/"
-	reviewCookieName        = "persona_review_anon"
 	reviewMaxBodyBytes      = 24 << 20
 	reviewMaxMarkdown       = 4 << 20
 	reviewMaxAssets         = 32
@@ -58,37 +55,21 @@ const (
 	reviewDigestBatchLimit  = 32
 )
 
-var reviewCSP = "default-src 'none'; script-src 'self'; style-src 'self' " + publicpage.UnavailableStyleHash() + "; connect-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
-
-var (
-	reviewTokenPattern      = lazyre.New(`^[A-Za-z0-9_-]{22,128}$`)
-	reviewAssetIDPattern    = lazyre.New(`^[A-Za-z0-9_-]{8,64}$`)
-	reviewSectionKeyPattern = lazyre.New(`^[A-Za-z0-9._:-]{1,128}$`)
-	reviewInviteIDPattern   = lazyre.New(`^[A-Za-z0-9_-]{1,64}$`)
-)
+var reviewSectionKeyPattern = lazyre.New(`^[A-Za-z0-9._:-]{1,128}$`)
 
 type reviewShareStore interface {
+	publicshare.Store
 	CreateReviewSnapshot(ctx context.Context, snap db.ReviewSnapshot, assets []db.ReviewSnapshotAsset) (db.ReviewSnapshot, error)
 	ListReviewSnapshots(ctx context.Context, sourceMachine, sourceSession string) ([]db.ReviewSnapshot, error)
 	ListReviewSnapshotsScoped(ctx context.Context, sourceMachine, sourceSession string, scope db.ReviewSnapshotListScope) ([]db.ReviewSnapshot, error)
 	ReviewSnapshotByID(ctx context.Context, id string) (*db.ReviewSnapshot, []db.ReviewSnapshotAsset, []db.ReviewComment, error)
-	ReviewSnapshotByTokenHash(ctx context.Context, tokenHash string) (*db.ReviewSnapshot, error)
 	UpdateReviewSnapshot(ctx context.Context, id string, upd db.ReviewSnapshotUpdate) (*db.ReviewSnapshot, error)
 	RevokeReviewSnapshot(ctx context.Context, id string) (*db.ReviewSnapshot, error)
-	ReviewSnapshotAssetsMeta(ctx context.Context, snapshotID string) ([]db.ReviewSnapshotAsset, error)
-	ReviewSnapshotAsset(ctx context.Context, snapshotID, assetID string) (*db.ReviewSnapshotAsset, error)
-	ReviewReviewerByCookieHash(ctx context.Context, cookieHash string) (*db.ReviewReviewerIdentity, error)
-	CreateReviewReviewer(ctx context.Context, id, cookieHash string) (*db.ReviewReviewerIdentity, error)
 	UpdateReviewReviewerName(ctx context.Context, snapshotID, reviewerID, displayName string) (*db.ReviewReviewerIdentity, error)
-	IsReviewUnlocked(ctx context.Context, snapshotID, reviewerID string, passcodeVersion int) (bool, error)
-	RecordReviewUnlock(ctx context.Context, snapshotID, reviewerID string, passcodeVersion int, inviteID string) error
-	ReviewComments(ctx context.Context, snapshotID, viewerReviewerID string) ([]db.ReviewComment, error)
 	CreateReviewComment(ctx context.Context, c db.ReviewComment) (db.ReviewComment, error)
 	CreateReviewInvite(ctx context.Context, inv db.ReviewSnapshotInvite) (db.ReviewSnapshotInvite, error)
 	ListReviewInvites(ctx context.Context, snapshotID string) ([]db.ReviewSnapshotInvite, error)
-	ReviewInviteByID(ctx context.Context, snapshotID, inviteID string) (*db.ReviewSnapshotInvite, error)
 	RevokeReviewInvite(ctx context.Context, snapshotID, inviteID string) (*db.ReviewSnapshotInvite, error)
-	MarkReviewInviteUsed(ctx context.Context, inviteID string, at time.Time) error
 	PendingReviewCommentDigests(ctx context.Context, createdBefore time.Time, limit int) ([]db.ReviewCommentDigestBatch, error)
 	MarkReviewCommentsDigested(ctx context.Context, commentIDs []string, at time.Time) error
 	MarkReviewSnapshotSeen(ctx context.Context, id string, at time.Time) (*db.ReviewSnapshot, error)
@@ -202,22 +183,6 @@ func (h *Hub) reviewInviteKey() []byte {
 	return h.review.inviteKey
 }
 
-func reviewInviteMAC(key []byte, snapshotID, inviteID, reviewerLabel string) []byte {
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("persona-review-invite/v1\n"))
-	mac.Write([]byte(snapshotID))
-	mac.Write([]byte("\n"))
-	mac.Write([]byte(inviteID))
-	mac.Write([]byte("\n"))
-	mac.Write([]byte(reviewerLabel))
-	return mac.Sum(nil)
-}
-
-func signReviewInviteToken(key []byte, snapshotID, inviteID, reviewerLabel string) string {
-	sig := base64.RawURLEncoding.EncodeToString(reviewInviteMAC(key, snapshotID, inviteID, reviewerLabel))
-	return inviteID + "." + sig
-}
-
 func (h *Hub) reviewIPSalt() string {
 	h.review.saltOnce.Do(func() {
 		if id := h.hubID(); id != "" {
@@ -238,25 +203,10 @@ func (h *Hub) reviewIPHash(r *http.Request, now time.Time) (sourceKey, ipHash st
 	return sourceKey, hex.EncodeToString(sum[:]), auth
 }
 
-func reviewHeaders(w http.ResponseWriter) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Robots-Tag", "noindex, noarchive, nofollow")
-	w.Header().Set("Content-Security-Policy", reviewCSP)
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	w.Header().Set("X-Frame-Options", "DENY")
-}
-
-func reviewJSONError(w http.ResponseWriter, status int, code, msg string) {
-	reviewHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "error": msg})
-}
-
-func reviewNotFound(w http.ResponseWriter) {
-	reviewJSONError(w, http.StatusNotFound, "not_found", "Review snapshot not found")
+func reviewHeaders(w http.ResponseWriter)  { publicshare.Headers(w) }
+func reviewNotFound(w http.ResponseWriter) { publicshare.NotFound(w) }
+func reviewJSONError(w http.ResponseWriter, status int, code, message string) {
+	publicshare.Error(w, status, code, message)
 }
 
 func isReviewPath(p string) bool {
@@ -271,7 +221,7 @@ func exactReviewPageToken(p, rawPath string) (string, bool) {
 		return "", false
 	}
 	rest, ok := strings.CutPrefix(p, reviewPagePrefix)
-	if !ok || !reviewTokenPattern.MatchString(rest) {
+	if !ok || !publicshare.ValidToken(rest) {
 		return "", false
 	}
 	return rest, true
@@ -297,42 +247,8 @@ func redactReviewPath(p string) string {
 	return p
 }
 
-func newReviewCapabilityToken() (raw, hash, preview string, err error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", "", "", err
-	}
-	raw = base64.RawURLEncoding.EncodeToString(b[:])
-	sum := sha256.Sum256([]byte(raw))
-	hash = hex.EncodeToString(sum[:])
-	preview = raw[:4] + "…" + raw[len(raw)-4:]
-	return raw, hash, preview, nil
-}
-
-func reviewTokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
-
-func reviewID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
-}
-
-func reviewSnapshotStatus(s db.ReviewSnapshot, now time.Time) string {
-	if s.RevokedAt != nil {
-		return "revoked"
-	}
-	if s.ExpiresAt != nil && !now.Before(*s.ExpiresAt) {
-		return "expired"
-	}
-	if s.Locked {
-		return "locked"
-	}
-	return "active"
+func reviewSnapshotStatus(snapshot db.ReviewSnapshot, now time.Time) string {
+	return string(publicshare.Status(snapshot, now))
 }
 
 func (h *Hub) reviewPublicURL(rawToken string) string {
@@ -559,7 +475,7 @@ func (h *Hub) createReviewShare(w http.ResponseWriter, r *http.Request, store re
 			writeErrCode(w, http.StatusBadRequest, "invalid_asset", errors.New("asset size out of bounds"))
 			return
 		}
-		mimeType, cleanData, err := validateAndSanitizeReviewAsset(in.MimeType, decoded)
+		mimeType, cleanData, err := publicshare.ValidateAsset(in.MimeType, decoded)
 		if err != nil {
 			writeErrCode(w, http.StatusBadRequest, "invalid_asset", err)
 			return
@@ -569,7 +485,7 @@ func (h *Hub) createReviewShare(w http.ResponseWriter, r *http.Request, store re
 			writeErrCode(w, http.StatusBadRequest, "asset_limit", errors.New("total asset size exceeds 16 MiB"))
 			return
 		}
-		aid, err := reviewID()
+		aid, err := publicshare.NewID()
 		if err != nil {
 			writeErrCode(w, http.StatusInternalServerError, "internal", err)
 			return
@@ -586,12 +502,12 @@ func (h *Hub) createReviewShare(w http.ResponseWriter, r *http.Request, store re
 		})
 	}
 
-	snapID, err := reviewID()
+	snapID, err := publicshare.NewID()
 	if err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "internal", err)
 		return
 	}
-	rawTok, tokHash, tokPreview, err := newReviewCapabilityToken()
+	rawTok, tokHash, tokPreview, err := publicshare.NewToken()
 	if err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "internal", err)
 		return
@@ -798,7 +714,7 @@ func (h *Hub) getReviewShare(w http.ResponseWriter, r *http.Request, store revie
 func (h *Hub) ownerReviewAsset(w http.ResponseWriter, r *http.Request, store reviewShareStore, _ principal) {
 	id := r.PathValue("id")
 	assetID := r.PathValue("asset_id")
-	if !reviewAssetIDPattern.MatchString(assetID) {
+	if !publicshare.ValidAssetID(assetID) {
 		writeErrCode(w, http.StatusNotFound, "not_found", errors.New("review asset not found"))
 		return
 	}
@@ -811,7 +727,7 @@ func (h *Hub) ownerReviewAsset(w http.ResponseWriter, r *http.Request, store rev
 		writeErrCode(w, http.StatusInternalServerError, "internal", errors.New("failed to load review asset"))
 		return
 	}
-	if !serveReviewAssetBytes(w, r, asset) {
+	if !publicshare.WriteAsset(w, r, asset) {
 		writeErrCode(w, http.StatusNotFound, "not_found", errors.New("review asset not found"))
 	}
 }
@@ -902,14 +818,14 @@ func (h *Hub) createOwnerReviewComment(w http.ResponseWriter, r *http.Request, s
 		sectionLabel = resolveCommentSectionLabelFromBlocks(sectionKey, "", "", blocks, labels)
 	}
 
-	cid, err := reviewID()
+	cid, err := publicshare.NewID()
 	if err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "internal", errors.New("failed to allocate comment id"))
 		return
 	}
 	evID := ""
 	if parentID != nil {
-		evID, _ = reviewID()
+		evID, _ = publicshare.NewID()
 	}
 	created, err := store.CreateReviewComment(r.Context(), db.ReviewComment{
 		ID:           cid,
@@ -999,7 +915,7 @@ func (h *Hub) updateReviewCommentResolution(w http.ResponseWriter, r *http.Reque
 	if actorName == "" {
 		actorName = "Author"
 	}
-	evID, err := reviewID()
+	evID, err := publicshare.NewID()
 	if err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "internal", errors.New("failed to allocate event id"))
 		return
@@ -1146,7 +1062,7 @@ func (h *Hub) reviewInviteSummary(inv db.ReviewSnapshotInvite, now time.Time) re
 		ReviewerLabel:  inv.ReviewerLabel,
 		BypassPasscode: inv.BypassPasscode,
 		Status:         reviewInviteStatus(inv, now),
-		SignedToken:    signReviewInviteToken(h.reviewInviteKey(), inv.SnapshotID, inv.ID, inv.ReviewerLabel),
+		SignedToken:    publicshare.SignInvite(h.reviewInviteKey(), inv.SnapshotID, inv.ID, inv.ReviewerLabel),
 		ExpiresAt:      inv.ExpiresAt,
 		RevokedAt:      inv.RevokedAt,
 		LastUsedAt:     inv.LastUsedAt,
@@ -1194,7 +1110,7 @@ func (h *Hub) createReviewInvite(w http.ResponseWriter, r *http.Request, store r
 		t := now.Add(time.Duration(*req.ExpiresInHours) * time.Hour)
 		expiresAt = &t
 	}
-	invID, err := reviewID()
+	invID, err := publicshare.NewID()
 	if err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "internal", err)
 		return
@@ -1297,336 +1213,26 @@ func (h *Hub) flushReviewShareDigest(w http.ResponseWriter, r *http.Request, sto
 	})
 }
 
+type reviewEndpoint struct {
+	hub   *Hub
+	store reviewShareStore
+}
+
 func (h *Hub) handlePublicReviewAPI(w http.ResponseWriter, r *http.Request) {
-	reviewHeaders(w)
-	if r.URL.RawPath != "" {
-		reviewNotFound(w)
-		return
-	}
-	rest, ok := strings.CutPrefix(r.URL.Path, publicReviewPrefix)
-	if !ok || rest == "" {
-		reviewNotFound(w)
-		return
-	}
-	token, tail, hasTail := strings.Cut(rest, "/")
-	wellFormed := reviewTokenPattern.MatchString(token)
-	tokenHash := ""
-	if wellFormed {
-		tokenHash = reviewTokenHash(token)
-	}
-	now := time.Now().UTC()
-	sourceKey, ipHash, authenticated := h.reviewIPHash(r, now)
+	store := h.reviewStore()
+	publicshare.Serve(w, r, store, reviewEndpoint{h, store})
+}
+
+func (endpoint reviewEndpoint) Admit(w http.ResponseWriter, r *http.Request, tokenHash string, now time.Time) (string, func(), bool) {
+	sourceKey, ipHash, authenticated := endpoint.hub.reviewIPHash(r, now)
 	if authenticated {
 		w.Header().Set(shareproof.Acknowledgement, shareproof.Accepted)
 	}
-	release, admitted := h.review.ingress.enter(sourceKey, tokenHash, now)
-	if !admitted {
-		w.Header().Set("Retry-After", "15")
-		reviewJSONError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests; please retry shortly")
-		return
-	}
-	defer release()
-
-	if !wellFormed {
-		reviewNotFound(w)
-		return
-	}
-	store := h.reviewStore()
-	if store == nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Review service is temporarily unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-	r = r.WithContext(ctx)
-
-	snap, err := store.ReviewSnapshotByTokenHash(ctx, tokenHash)
-	if errors.Is(err, db.ErrReviewNotFound) {
-		reviewNotFound(w)
-		return
-	}
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Review service is temporarily unavailable")
-		return
-	}
-	if snap.RevokedAt != nil {
-		reviewJSONError(w, http.StatusGone, "revoked", "This review link has been revoked")
-		return
-	}
-	if snap.ExpiresAt != nil && !now.Before(*snap.ExpiresAt) {
-		reviewJSONError(w, http.StatusGone, "expired", "This review link has expired")
-		return
-	}
-
-	var inv *db.ReviewSnapshotInvite
-	if rawInv := extractReviewInviteParam(r); rawInv != "" {
-		verified, errCode, errMsg, status := h.verifyReviewInvite(ctx, store, snap.ID, rawInv, now)
-		if errCode != "" {
-			reviewJSONError(w, status, errCode, errMsg)
-			return
-		}
-		inv = verified
-		_ = store.MarkReviewInviteUsed(ctx, inv.ID, now)
-	}
-
-	if !hasTail {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			reviewNotFound(w)
-			return
-		}
-		h.publicReviewGet(w, r, store, snap, inv, now)
-		return
-	}
-	if assetID, ok := strings.CutPrefix(tail, "assets/"); ok && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		if !reviewAssetIDPattern.MatchString(assetID) {
-			reviewNotFound(w)
-			return
-		}
-		h.publicReviewAsset(w, r, store, snap, inv, assetID)
-		return
-	}
-	switch {
-	case tail == "unlock" && r.Method == http.MethodPost:
-		h.publicReviewUnlock(w, r, store, snap, ipHash, now)
-	case tail == "profile" && r.Method == http.MethodPost:
-		h.publicReviewProfile(w, r, store, snap, inv)
-	case tail == "comments" && r.Method == http.MethodPost:
-		h.publicReviewCreateComment(w, r, store, snap, inv, ipHash, now)
-	default:
-		reviewNotFound(w)
-	}
+	release, admitted := endpoint.hub.review.ingress.enter(sourceKey, tokenHash, now)
+	return ipHash, release, admitted
 }
 
-func extractReviewInviteParam(r *http.Request) string {
-	if v := strings.TrimSpace(r.Header.Get("X-Review-Invite")); v != "" {
-		return v
-	}
-	return strings.TrimSpace(r.URL.Query().Get("inv"))
-}
-
-func (h *Hub) verifyReviewInvite(ctx context.Context, store reviewShareStore, snapshotID, rawInv string, now time.Time) (*db.ReviewSnapshotInvite, string, string, int) {
-	if len(rawInv) > 256 {
-		return nil, "invalid_invite", "Invalid review invite", http.StatusForbidden
-	}
-	inviteID, sigB64, ok := strings.Cut(rawInv, ".")
-	if !ok || !reviewInviteIDPattern.MatchString(inviteID) || sigB64 == "" || strings.Contains(sigB64, ".") {
-		return nil, "invalid_invite", "Invalid review invite", http.StatusForbidden
-	}
-	gotSig, err := base64.RawURLEncoding.DecodeString(sigB64)
-	if err != nil || len(gotSig) != sha256.Size {
-		return nil, "invalid_invite", "Invalid review invite", http.StatusForbidden
-	}
-	inv, err := store.ReviewInviteByID(ctx, snapshotID, inviteID)
-	if errors.Is(err, db.ErrReviewNotFound) {
-		return nil, "invalid_invite", "Invalid review invite", http.StatusForbidden
-	}
-	if err != nil {
-		return nil, "unavailable", "Review service is temporarily unavailable", http.StatusServiceUnavailable
-	}
-	wantSig := reviewInviteMAC(h.reviewInviteKey(), snapshotID, inv.ID, inv.ReviewerLabel)
-	if !hmac.Equal(gotSig, wantSig) {
-		return nil, "invalid_invite", "Invalid review invite", http.StatusForbidden
-	}
-	if inv.RevokedAt != nil {
-		return nil, "invite_revoked", "This review invite has been revoked", http.StatusForbidden
-	}
-	if inv.ExpiresAt != nil && !now.Before(*inv.ExpiresAt) {
-		return nil, "invite_expired", "This review invite has expired", http.StatusForbidden
-	}
-	return inv, "", "", 0
-}
-
-func (h *Hub) ensureReviewerIdentity(w http.ResponseWriter, r *http.Request, store reviewShareStore) (*db.ReviewReviewerIdentity, error) {
-	if c, err := r.Cookie(reviewCookieName); err == nil && reviewTokenPattern.MatchString(c.Value) {
-		sum := sha256.Sum256([]byte(c.Value))
-		if existing, err := store.ReviewReviewerByCookieHash(r.Context(), hex.EncodeToString(sum[:])); err != nil {
-			return nil, err
-		} else if existing != nil {
-			return existing, nil
-		}
-	}
-	var rawBytes [32]byte
-	if _, err := rand.Read(rawBytes[:]); err != nil {
-		return nil, err
-	}
-	rawCookie := base64.RawURLEncoding.EncodeToString(rawBytes[:])
-	sum := sha256.Sum256([]byte(rawCookie))
-	cookieHash := hex.EncodeToString(sum[:])
-	id, err := reviewID()
-	if err != nil {
-		return nil, err
-	}
-	reviewer, err := store.CreateReviewReviewer(r.Context(), id, cookieHash)
-	if err != nil {
-		return nil, err
-	}
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-	http.SetCookie(w, &http.Cookie{
-		Name:     reviewCookieName,
-		Value:    rawCookie,
-		Path:     publicReviewPrefix,
-		MaxAge:   90 * 24 * 3600,
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-	})
-	return reviewer, nil
-}
-
-func (h *Hub) existingReviewerIdentity(r *http.Request, store reviewShareStore) (*db.ReviewReviewerIdentity, error) {
-	c, err := r.Cookie(reviewCookieName)
-	if err != nil || !reviewTokenPattern.MatchString(c.Value) {
-		return nil, nil
-	}
-	sum := sha256.Sum256([]byte(c.Value))
-	return store.ReviewReviewerByCookieHash(r.Context(), hex.EncodeToString(sum[:]))
-}
-
-func reviewViewerPayload(displayName string, inv *db.ReviewSnapshotInvite) map[string]any {
-	viewer := map[string]any{
-		"display_name": displayName,
-		"has_name":     displayName != "",
-	}
-	if inv != nil {
-		viewer["invited_as"] = inv.ReviewerLabel
-	}
-	return viewer
-}
-
-func (h *Hub) ensureReviewUnlockedForViewer(ctx context.Context, store reviewShareStore, snap *db.ReviewSnapshot, reviewerID string, inv *db.ReviewSnapshotInvite, recordBypass bool) (bool, error) {
-	if !snap.HasPasscode {
-		return true, nil
-	}
-	unlocked, err := store.IsReviewUnlocked(ctx, snap.ID, reviewerID, snap.PasscodeVersion)
-	if err != nil {
-		return false, err
-	}
-	if !unlocked && inv != nil && inv.BypassPasscode {
-		if recordBypass {
-			if err := store.RecordReviewUnlock(ctx, snap.ID, reviewerID, snap.PasscodeVersion, inv.ID); err != nil {
-				return false, err
-			}
-		}
-		return true, nil
-	}
-	return unlocked, nil
-}
-
-func (h *Hub) publicReviewGet(w http.ResponseWriter, r *http.Request, store reviewShareStore, snap *db.ReviewSnapshot, inv *db.ReviewSnapshotInvite, now time.Time) {
-	reviewer, err := h.ensureReviewerIdentity(w, r, store)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to initialize reviewer session")
-		return
-	}
-	unlocked, err := h.ensureReviewUnlockedForViewer(r.Context(), store, snap, reviewer.ID, inv, true)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to check review unlock status")
-		return
-	}
-	viewer := reviewViewerPayload(reviewer.DisplayName, inv)
-	w.Header().Set("Content-Type", "application/json")
-	if !unlocked {
-		if r.Method == http.MethodHead {
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":            "passcode_required",
-			"requires_passcode": true,
-			"unlocked":          false,
-			"viewer":            viewer,
-		})
-		return
-	}
-	assets, err := store.ReviewSnapshotAssetsMeta(r.Context(), snap.ID)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to load review assets")
-		return
-	}
-	comments, err := store.ReviewComments(r.Context(), snap.ID, reviewer.ID)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to load review comments")
-		return
-	}
-	if r.Method == http.MethodHead {
-		return
-	}
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":            reviewSnapshotStatus(*snap, now),
-		"requires_passcode": snap.HasPasscode,
-		"unlocked":          true,
-		"locked":            snap.Locked,
-		"review": map[string]any{
-			"id":         snap.ID,
-			"title":      snap.Title,
-			"markdown":   snap.Markdown,
-			"locked":     snap.Locked,
-			"expires_at": snap.ExpiresAt,
-			"created_at": snap.CreatedAt,
-			"assets":     assets,
-		},
-		"comments": comments,
-		"viewer":   viewer,
-	})
-}
-
-func (h *Hub) publicReviewAsset(w http.ResponseWriter, r *http.Request, store reviewShareStore, snap *db.ReviewSnapshot, inv *db.ReviewSnapshotInvite, assetID string) {
-	if snap.HasPasscode {
-		bypass := inv != nil && inv.BypassPasscode
-		reviewer, err := h.existingReviewerIdentity(r, store)
-		if err != nil {
-			reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to verify reviewer session")
-			return
-		}
-		if reviewer == nil {
-			if !bypass {
-				reviewJSONError(w, http.StatusForbidden, "passcode_required", "Passcode unlock required")
-				return
-			}
-		} else {
-			unlocked, err := store.IsReviewUnlocked(r.Context(), snap.ID, reviewer.ID, snap.PasscodeVersion)
-			if err != nil {
-				reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to verify review unlock")
-				return
-			}
-			if !unlocked && !bypass {
-				reviewJSONError(w, http.StatusForbidden, "passcode_required", "Passcode unlock required")
-				return
-			}
-		}
-	}
-	asset, err := store.ReviewSnapshotAsset(r.Context(), snap.ID, assetID)
-	if errors.Is(err, db.ErrReviewNotFound) {
-		reviewNotFound(w)
-		return
-	}
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to load review asset")
-		return
-	}
-	if !serveReviewAssetBytes(w, r, asset) {
-		reviewNotFound(w)
-	}
-}
-
-func serveReviewAssetBytes(w http.ResponseWriter, r *http.Request, asset *db.ReviewSnapshotAsset) bool {
-	data := asset.Data
-	if asset.MimeType == "image/svg+xml" {
-		cleaned, err := sanitizeSVGBytes(asset.Data)
-		if err != nil {
-			return false
-		}
-		data = cleaned
-	}
-	reviewHeaders(w)
-	// Isolate standalone asset tabs via sandbox CSP while still allowing <img> rendering.
-	w.Header().Set("Content-Security-Policy", "sandbox")
-	w.Header().Set("Content-Type", asset.MimeType)
-	w.Header().Set("Content-Disposition", contentDisposition("inline", asset.Filename))
-	if r.Method == http.MethodGet {
-		_, _ = w.Write(data)
-	}
-	return true
-}
+func (endpoint reviewEndpoint) InviteKey() []byte { return endpoint.hub.reviewInviteKey() }
 
 func decodePublicJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
 	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
@@ -1646,12 +1252,7 @@ func decodePublicJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes 
 	return true
 }
 
-func (h *Hub) publicReviewUnlock(w http.ResponseWriter, r *http.Request, store reviewShareStore, snap *db.ReviewSnapshot, ipHash string, now time.Time) {
-	reviewer, err := h.ensureReviewerIdentity(w, r, store)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to initialize reviewer session")
-		return
-	}
+func (endpoint reviewEndpoint) Unlock(w http.ResponseWriter, r *http.Request, snap *db.ReviewSnapshot, reviewer *db.ReviewReviewerIdentity, ipHash string, now time.Time) {
 	var req struct {
 		Passcode string `json:"passcode"`
 	}
@@ -1664,8 +1265,8 @@ func (h *Hub) publicReviewUnlock(w http.ResponseWriter, r *http.Request, store r
 		return
 	}
 	// Strict brute-force limit per (ip_hash, snapshot_id) and per ip_hash.
-	if !h.review.unlockLimit.allow("unlock:"+ipHash+":"+snap.ID, 1.0/30.0, 5, now) ||
-		!h.review.unlockLimit.allow("unlock-ip:"+ipHash, 1.0/10.0, 15, now) {
+	if !endpoint.hub.review.unlockLimit.allow("unlock:"+ipHash+":"+snap.ID, 1.0/30.0, 5, now) ||
+		!endpoint.hub.review.unlockLimit.allow("unlock-ip:"+ipHash, 1.0/10.0, 15, now) {
 		w.Header().Set("Retry-After", "30")
 		reviewJSONError(w, http.StatusTooManyRequests, "rate_limited", "Too many unlock attempts; please wait before retrying")
 		return
@@ -1674,7 +1275,7 @@ func (h *Hub) publicReviewUnlock(w http.ResponseWriter, r *http.Request, store r
 		reviewJSONError(w, http.StatusForbidden, "invalid_passcode", "Incorrect passcode")
 		return
 	}
-	if err := store.RecordReviewUnlock(r.Context(), snap.ID, reviewer.ID, snap.PasscodeVersion, ""); err != nil {
+	if err := endpoint.store.RecordReviewUnlock(r.Context(), snap.ID, reviewer.ID, snap.PasscodeVersion, ""); err != nil {
 		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to save unlock state")
 		return
 	}
@@ -1682,21 +1283,7 @@ func (h *Hub) publicReviewUnlock(w http.ResponseWriter, r *http.Request, store r
 	_ = json.NewEncoder(w).Encode(map[string]any{"unlocked": true})
 }
 
-func (h *Hub) publicReviewProfile(w http.ResponseWriter, r *http.Request, store reviewShareStore, snap *db.ReviewSnapshot, inv *db.ReviewSnapshotInvite) {
-	reviewer, err := h.ensureReviewerIdentity(w, r, store)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to initialize reviewer session")
-		return
-	}
-	unlocked, err := h.ensureReviewUnlockedForViewer(r.Context(), store, snap, reviewer.ID, inv, false)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to verify review unlock")
-		return
-	}
-	if !unlocked {
-		reviewJSONError(w, http.StatusForbidden, "passcode_required", "Passcode unlock required")
-		return
-	}
+func (endpoint reviewEndpoint) Profile(w http.ResponseWriter, r *http.Request, snap *db.ReviewSnapshot, reviewer *db.ReviewReviewerIdentity, inv *db.ReviewSnapshotInvite) {
 	var req struct {
 		DisplayName string `json:"display_name"`
 	}
@@ -1708,36 +1295,18 @@ func (h *Hub) publicReviewProfile(w http.ResponseWriter, r *http.Request, store 
 		reviewJSONError(w, http.StatusBadRequest, "invalid_display_name", err.Error())
 		return
 	}
-	updated, err := store.UpdateReviewReviewerName(r.Context(), snap.ID, reviewer.ID, name)
+	updated, err := endpoint.store.UpdateReviewReviewerName(r.Context(), snap.ID, reviewer.ID, name)
 	if err != nil {
 		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to update display name")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"viewer": reviewViewerPayload(updated.DisplayName, inv),
+		"viewer": publicshare.Viewer(updated.DisplayName, inv),
 	})
 }
 
-func (h *Hub) publicReviewCreateComment(w http.ResponseWriter, r *http.Request, store reviewShareStore, snap *db.ReviewSnapshot, inv *db.ReviewSnapshotInvite, ipHash string, now time.Time) {
-	reviewer, err := h.ensureReviewerIdentity(w, r, store)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to initialize reviewer session")
-		return
-	}
-	unlocked, err := h.ensureReviewUnlockedForViewer(r.Context(), store, snap, reviewer.ID, inv, false)
-	if err != nil {
-		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to verify review unlock")
-		return
-	}
-	if !unlocked {
-		reviewJSONError(w, http.StatusForbidden, "passcode_required", "Passcode unlock required")
-		return
-	}
-	if snap.Locked {
-		reviewJSONError(w, http.StatusLocked, "locked", "Comments are locked for this review")
-		return
-	}
+func (endpoint reviewEndpoint) Comment(w http.ResponseWriter, r *http.Request, snap *db.ReviewSnapshot, reviewer *db.ReviewReviewerIdentity, inv *db.ReviewSnapshotInvite, ipHash string, now time.Time) {
 	var req struct {
 		SectionKey  string  `json:"section_key"`
 		ParentID    *string `json:"parent_id"`
@@ -1793,7 +1362,7 @@ func (h *Hub) publicReviewCreateComment(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		if name != reviewer.DisplayName {
-			updated, err := store.UpdateReviewReviewerName(r.Context(), snap.ID, reviewer.ID, name)
+			updated, err := endpoint.store.UpdateReviewReviewerName(r.Context(), snap.ID, reviewer.ID, name)
 			if err != nil {
 				reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to save display name")
 				return
@@ -1806,8 +1375,8 @@ func (h *Hub) publicReviewCreateComment(w http.ResponseWriter, r *http.Request, 
 		reviewJSONError(w, http.StatusBadRequest, "display_name_required", "Please enter a display name before commenting")
 		return
 	}
-	if !h.review.writeLimit.allow("comment-ip:"+ipHash, 1.0/3.0, 10, now) ||
-		!h.review.writeLimit.allow("comment-rev:"+reviewer.ID+":"+snap.ID, 1.0/2.0, 8, now) {
+	if !endpoint.hub.review.writeLimit.allow("comment-ip:"+ipHash, 1.0/3.0, 10, now) ||
+		!endpoint.hub.review.writeLimit.allow("comment-rev:"+reviewer.ID+":"+snap.ID, 1.0/2.0, 8, now) {
 		w.Header().Set("Retry-After", "5")
 		reviewJSONError(w, http.StatusTooManyRequests, "rate_limited", "Commenting too fast; please wait a moment")
 		return
@@ -1817,7 +1386,7 @@ func (h *Hub) publicReviewCreateComment(w http.ResponseWriter, r *http.Request, 
 		p := strings.TrimSpace(*req.ParentID)
 		parentID = &p
 	}
-	cid, err := reviewID()
+	cid, err := publicshare.NewID()
 	if err != nil {
 		reviewJSONError(w, http.StatusInternalServerError, "internal", "Failed to allocate comment ID")
 		return
@@ -1830,7 +1399,7 @@ func (h *Hub) publicReviewCreateComment(w http.ResponseWriter, r *http.Request, 
 	blocks := parseReviewMarkdownBlocks(snap.Markdown)
 	labels := reviewSectionLabels(snap.Markdown)
 	sectionLabel := resolveCommentSectionLabelFromBlocks(sectionKey, "", quoteText, blocks, labels)
-	created, err := store.CreateReviewComment(r.Context(), db.ReviewComment{
+	created, err := endpoint.store.CreateReviewComment(r.Context(), db.ReviewComment{
 		ID:           cid,
 		SnapshotID:   snap.ID,
 		ReviewerID:   reviewer.ID,
@@ -1858,12 +1427,12 @@ func (h *Hub) publicReviewCreateComment(w http.ResponseWriter, r *http.Request, 
 		reviewJSONError(w, http.StatusServiceUnavailable, "unavailable", "Failed to save comment")
 		return
 	}
-	h.wakeReviewDigest()
+	endpoint.hub.wakeReviewDigest()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"comment": created,
-		"viewer":  reviewViewerPayload(authorName, inv),
+		"viewer":  publicshare.Viewer(authorName, inv),
 	})
 }
 
@@ -2201,269 +1770,4 @@ func sanitizeAssetFilename(name, ref string) string {
 		base = base[:120]
 	}
 	return base
-}
-
-func validateAndSanitizeReviewAsset(declaredMime string, data []byte) (string, []byte, error) {
-	mt, _, err := mime.ParseMediaType(declaredMime)
-	if err != nil {
-		mt = ""
-	}
-	switch mt {
-	case "image/png":
-		if !bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
-			return "", nil, errors.New("PNG header mismatch")
-		}
-		return mt, data, nil
-	case "image/jpeg":
-		if !bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}) {
-			return "", nil, errors.New("JPEG header mismatch")
-		}
-		return mt, data, nil
-	case "image/gif":
-		if !bytes.HasPrefix(data, []byte("GIF87a")) && !bytes.HasPrefix(data, []byte("GIF89a")) {
-			return "", nil, errors.New("GIF header mismatch")
-		}
-		return mt, data, nil
-	case "image/webp":
-		if len(data) < 12 || !bytes.Equal(data[:4], []byte("RIFF")) || !bytes.Equal(data[8:12], []byte("WEBP")) {
-			return "", nil, errors.New("WEBP header mismatch")
-		}
-		return mt, data, nil
-	case "image/svg+xml":
-		clean, err := sanitizeSVGBytes(data)
-		if err != nil {
-			return "", nil, err
-		}
-		return mt, clean, nil
-	default:
-		return "", nil, errors.New("unsupported asset mime type")
-	}
-}
-
-var allowedSVGElements = map[string]bool{
-	"svg": true, "g": true, "path": true, "rect": true, "circle": true, "ellipse": true,
-	"line": true, "polyline": true, "polygon": true, "text": true, "tspan": true,
-	"defs": true, "lineargradient": true, "radialgradient": true, "stop": true,
-	"clippath": true, "mask": true, "pattern": true, "marker": true, "title": true,
-	"desc": true, "symbol": true, "use": true,
-}
-
-const (
-	svgXMLNamespace   = "http://www.w3.org/2000/svg"
-	xlinkXMLNamespace = "http://www.w3.org/1999/xlink"
-)
-
-var allowedSVGAttrs = map[string]bool{
-	"viewbox": true, "width": true, "height": true,
-	"x": true, "y": true, "x1": true, "y1": true, "x2": true, "y2": true,
-	"cx": true, "cy": true, "r": true, "rx": true, "ry": true,
-	"d": true, "points": true, "transform": true, "fill": true, "fill-opacity": true,
-	"fill-rule": true, "stroke": true, "stroke-width": true, "stroke-opacity": true,
-	"stroke-linecap": true, "stroke-linejoin": true, "stroke-dasharray": true,
-	"opacity": true, "id": true, "class": true, "preserveaspectratio": true,
-	"offset": true, "stop-color": true, "stop-opacity": true,
-	"gradientunits": true, "gradienttransform": true, "patternunits": true,
-	"clip-path": true, "mask": true, "marker-start": true, "marker-mid": true, "marker-end": true,
-	"markerwidth": true, "markerheight": true, "refx": true, "refy": true, "orient": true,
-	"font-family": true, "font-size": true, "font-weight": true, "text-anchor": true,
-	"dominant-baseline": true, "dx": true, "dy": true, "textlength": true,
-	"href": true, "xlink:href": true, "role": true, "aria-label": true,
-}
-
-var cssPresentationSVGAttrs = map[string]bool{
-	"fill": true, "stroke": true, "stop-color": true, "clip-path": true,
-	"mask": true, "marker-start": true, "marker-mid": true, "marker-end": true,
-	"transform": true, "gradienttransform": true, "font-family": true,
-}
-
-func isSafeSVGFragmentRef(val string) bool {
-	if len(val) < 2 || val[0] != '#' {
-		return false
-	}
-	for _, r := range val[1:] {
-		if r <= 0x20 || r == 0x7f {
-			return false
-		}
-		switch r {
-		case '#', '/', '\\', ':', '?', '&', '"', '\'', '(', ')', '<', '>', ';':
-			return false
-		}
-	}
-	return true
-}
-
-func allSVGURLsAreLocalFragments(val string) bool {
-	lower := strings.ToLower(val)
-	pos := 0
-	for {
-		rel := strings.Index(lower[pos:], "url(")
-		if rel < 0 {
-			return true
-		}
-		start := pos + rel + len("url(")
-		endRel := strings.IndexByte(lower[start:], ')')
-		if endRel < 0 {
-			return false
-		}
-		inner := strings.TrimSpace(lower[start : start+endRel])
-		if len(inner) >= 2 && ((inner[0] == '"' && inner[len(inner)-1] == '"') || (inner[0] == '\'' && inner[len(inner)-1] == '\'')) {
-			inner = strings.TrimSpace(inner[1 : len(inner)-1])
-		}
-		if !isSafeSVGFragmentRef(inner) {
-			return false
-		}
-		pos = start + endRel + 1
-	}
-}
-
-func stripASCIIControlsAndSpace(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] <= 0x20 || s[i] == 0x7f {
-			continue
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
-// sanitizeSVGBytes parses an SVG XML stream and strips active/scriptable elements
-// (<script>, <foreignObject>, etc.), foreign namespaces, event handlers (on*), external URLs, and unsafe attributes.
-func sanitizeSVGBytes(raw []byte) ([]byte, error) {
-	if !utf8.Valid(raw) {
-		return nil, errors.New("SVG must be valid UTF-8")
-	}
-	dec := xml.NewDecoder(bytes.NewReader(raw))
-	var out bytes.Buffer
-	enc := xml.NewEncoder(&out)
-	hasRootSVG := false
-	rootClosed := false
-	rootHasXLinkNS := false
-	depth := 0
-	skipDepth := 0
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, errors.New("invalid SVG XML")
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			if rootClosed {
-				return nil, errors.New("SVG must have a single root element")
-			}
-			allowedNS := t.Name.Space == "" || t.Name.Space == svgXMLNamespace
-			name := strings.ToLower(t.Name.Local)
-			if !hasRootSVG {
-				if skipDepth > 0 || name != "svg" || !allowedNS {
-					return nil, errors.New("SVG root element must be <svg>")
-				}
-				hasRootSVG = true
-			} else if skipDepth > 0 || !allowedNS || !allowedSVGElements[name] {
-				skipDepth++
-				continue
-			}
-			cleanAttrs := make([]xml.Attr, 0, len(t.Attr)+2)
-			seenAttrs := make(map[string]bool, len(t.Attr)+2)
-			if depth == 0 {
-				cleanAttrs = append(cleanAttrs, xml.Attr{Name: xml.Name{Local: "xmlns"}, Value: svgXMLNamespace})
-				seenAttrs["xmlns"] = true
-				for _, a := range t.Attr {
-					if strings.EqualFold(a.Name.Space, "xmlns") && strings.EqualFold(a.Name.Local, "xlink") && a.Value == xlinkXMLNamespace {
-						cleanAttrs = append(cleanAttrs, xml.Attr{Name: xml.Name{Local: "xmlns:xlink"}, Value: xlinkXMLNamespace})
-						seenAttrs["xmlns:xlink"] = true
-						rootHasXLinkNS = true
-						break
-					}
-				}
-			}
-			for _, a := range t.Attr {
-				if (a.Name.Space == "" && strings.EqualFold(a.Name.Local, "xmlns")) || strings.EqualFold(a.Name.Space, "xmlns") {
-					continue
-				}
-				attrLocal := strings.ToLower(a.Name.Local)
-				attrName := attrLocal
-				emitLocal := a.Name.Local
-				isXLink := false
-				if a.Name.Space != "" {
-					if a.Name.Space == xlinkXMLNamespace || strings.EqualFold(a.Name.Space, "xlink") {
-						attrName = "xlink:" + attrLocal
-						emitLocal = "xlink:" + a.Name.Local
-						isXLink = true
-					} else {
-						continue
-					}
-				}
-				if strings.HasPrefix(attrName, "on") || !allowedSVGAttrs[attrName] || seenAttrs[attrName] {
-					continue
-				}
-				val := strings.TrimSpace(a.Value)
-				if attrName == "href" || attrName == "xlink:href" {
-					// Only internal fragment references (#id) are permitted in frozen SVGs.
-					if !isSafeSVGFragmentRef(val) {
-						continue
-					}
-				}
-				compactLower := strings.ToLower(stripASCIIControlsAndSpace(val))
-				if strings.Contains(compactLower, "javascript:") || strings.Contains(compactLower, "vbscript:") || strings.Contains(compactLower, "data:") {
-					continue
-				}
-				if cssPresentationSVGAttrs[attrName] && strings.ContainsRune(val, '\\') {
-					continue
-				}
-				if strings.Contains(strings.ToLower(val), "url(") && !allSVGURLsAreLocalFragments(val) {
-					continue
-				}
-				if isXLink && !rootHasXLinkNS && !seenAttrs["xmlns:xlink"] {
-					cleanAttrs = append(cleanAttrs, xml.Attr{Name: xml.Name{Local: "xmlns:xlink"}, Value: xlinkXMLNamespace})
-					seenAttrs["xmlns:xlink"] = true
-				}
-				seenAttrs[attrName] = true
-				cleanAttrs = append(cleanAttrs, xml.Attr{Name: xml.Name{Local: emitLocal}, Value: a.Value})
-			}
-			outStart := xml.StartElement{Name: xml.Name{Local: t.Name.Local}, Attr: cleanAttrs}
-			if err := enc.EncodeToken(outStart); err != nil {
-				return nil, err
-			}
-			depth++
-		case xml.EndElement:
-			if skipDepth > 0 {
-				skipDepth--
-				continue
-			}
-			if err := enc.EncodeToken(xml.EndElement{Name: xml.Name{Local: t.Name.Local}}); err != nil {
-				return nil, err
-			}
-			depth--
-			if depth == 0 && hasRootSVG {
-				rootClosed = true
-			}
-		case xml.CharData:
-			if skipDepth > 0 {
-				continue
-			}
-			if !hasRootSVG || rootClosed {
-				if len(bytes.TrimSpace(t)) > 0 {
-					return nil, errors.New("invalid SVG XML")
-				}
-				continue
-			}
-			if err := enc.EncodeToken(t); err != nil {
-				return nil, err
-			}
-		case xml.Comment, xml.Directive, xml.ProcInst:
-			// Strip comments, DOCTYPE directives, and processing instructions.
-			continue
-		}
-	}
-	if !hasRootSVG {
-		return nil, errors.New("missing <svg> root element")
-	}
-	if err := enc.Flush(); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
 }
