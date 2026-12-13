@@ -25,6 +25,10 @@ var (
 	// bareInvalidArgument is the service's bare 400 as the Antigravity runtime words it (its whole generic message,
 	// nothing naming a cause), with the planned tool steps it names as not run when it names them.
 	bareInvalidArgument = lazyre.New(`^(?:INVALID_ARGUMENT \(code 400\): )?Request contains an invalid argument\.?(?: \(not run: [\w.:-]{1,80}(?:, [\w.:-]{1,80}){0,7}\))?$`)
+	// bareInvalidArgumentClipped is a bare 400 whose "(not run: ...)" tool list was clipped by textfmt.Clip when stored
+	// in Work.Wait (past 200 runes, ending in "…"). It stays anchored to the bare-400 prefix and "(not run: " tool-name
+	// syntax so cause-bearing 400 errors clipped with "…" never match.
+	bareInvalidArgumentClipped = lazyre.New(`^(?:INVALID_ARGUMENT \(code 400\): )?Request contains an invalid argument\.? \(not run: [\w.:-]{1,80}(?:, [\w.:-]{1,80})*(?:, ?)?…$`)
 )
 
 // DesyncWords: text is the runtime's words for a runtime step desync.
@@ -53,4 +57,11 @@ func DesyncTools(text string) []string {
 // words (a context or token limit, a picture, a sign-in, a cancel, another status) name a cause the user must see to.
 func InvalidArgumentWords(text string) bool {
 	return bareInvalidArgument.MatchString(strings.TrimSpace(text))
+}
+
+// InvalidArgumentWaitWords reports whether stored Work.Wait text represents a bare generic 400, either in full or
+// clipped inside its "(not run: ...)" tool list with a trailing ellipsis ("…") as textfmt.Clip stores it.
+func InvalidArgumentWaitWords(text string) bool {
+	text = strings.TrimSpace(text)
+	return bareInvalidArgument.MatchString(text) || bareInvalidArgumentClipped.MatchString(text)
 }

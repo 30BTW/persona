@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 const (
@@ -168,6 +169,85 @@ func TestCarriesTransientCountAndCarryCounts(t *testing.T) {
 	}
 	if r, _, _, _ := CarryCounts(cur, prev503, false, true, false, false, "agy", "", 2, 0, 0); r != 0 {
 		t.Fatalf("bare 400 after 503 retries = %d, want 0", r)
+	}
+
+	// Stored Work.Wait is clipped at 200 runes with a trailing "…" (textfmt.Clip); bare-400 retry carry must survive
+	// every legal clip boundary inside "(not run: ...)" while keeping InvalidArgumentWords strict and rejecting
+	// cause-bearing 400s clipped with "…".
+	prefix := bareText + " (not run: "
+	lead := prefix + strings.Repeat("a", 60) + ", "
+	rem := 200 - len([]rune(lead))
+	rawMidTool := prefix + strings.Repeat("a", 40) + ", " + strings.Repeat("b", 40) + ", " + strings.Repeat("c", 50) + ")"
+	clippedMidTool := textfmt.Clip(textfmt.OneLine(rawMidTool), 200)
+	if !strings.HasSuffix(clippedMidTool, "c…") {
+		t.Fatalf("mid-tool clip fixture = %q", clippedMidTool)
+	}
+	rawBeforeClose := lead + strings.Repeat("b", rem) + ")"
+	clippedBeforeClose := textfmt.Clip(textfmt.OneLine(rawBeforeClose), 200)
+	if !strings.HasSuffix(clippedBeforeClose, "b…") {
+		t.Fatalf("before-close clip fixture = %q", clippedBeforeClose)
+	}
+	rawAfterComma := lead + strings.Repeat("b", rem-1) + ", " + strings.Repeat("c", 20) + ")"
+	clippedAfterComma := textfmt.Clip(textfmt.OneLine(rawAfterComma), 200)
+	if !strings.HasSuffix(clippedAfterComma, ",…") {
+		t.Fatalf("after-comma clip fixture = %q", clippedAfterComma)
+	}
+	rawAfterSpace := lead + strings.Repeat("b", rem-2) + ", " + strings.Repeat("c", 20) + ")"
+	clippedAfterSpace := textfmt.Clip(textfmt.OneLine(rawAfterSpace), 200)
+	if !strings.HasSuffix(clippedAfterSpace, ", …") {
+		t.Fatalf("after-space clip fixture = %q", clippedAfterSpace)
+	}
+	clippedOver8 := textfmt.Clip(prefix+"tool_01_alpha_beta, tool_02_alpha_beta, tool_03_alpha_beta, tool_04_alpha_beta, tool_05_alpha_beta, tool_06_alpha_beta, tool_07_alpha_beta, tool_08_alpha_beta, tool_09_alpha_beta, tool_10_alpha_beta)", 200)
+	clippedOver8ShortNames := prefix + "t1, t2, t3, t4, t5, t6, t7, t8, t9, t10…"
+	clippedNoCodeNoDot := "Request contains an invalid argument (not run: " + strings.Repeat("tool_name_a, ", 12) + "tool_part…"
+	for _, clipped := range []string{
+		clippedMidTool,
+		clippedBeforeClose,
+		clippedAfterComma,
+		clippedAfterSpace,
+		clippedOver8,
+		clippedOver8ShortNames,
+		clippedNoCodeNoDot,
+		" " + clippedMidTool + "\n",
+	} {
+		if InvalidArgumentWords(clipped) {
+			t.Errorf("InvalidArgumentWords(%q) = true, want false for clipped wait", clipped)
+		}
+		if !InvalidArgumentWaitWords(clipped) {
+			t.Errorf("InvalidArgumentWaitWords(%q) = false, want true", clipped)
+		}
+		if !CarriesTransientCount(true, false, clipped) {
+			t.Errorf("CarriesTransientCount(true, false, %q) = false, want true", clipped)
+		}
+		prevClipped := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Wait: clipped}
+		if r, _, _, _ := CarryCounts(cur, prevClipped, false, true, false, false, "agy", "", 1, 0, 0); r != 1 {
+			t.Errorf("CarryCounts with clipped wait %q = %d, want 1", clipped, r)
+		}
+	}
+	for _, rejected := range []string{
+		"",
+		"Request contains an invalid argument: context too long…",
+		"Request contains an invalid argument. image too large…",
+		bareText + " The input token count exceeds the maximum…",
+		bareText + " (INVALID_MEDIA)…",
+		"INVALID_ARGUMENT (code 400): Request contains an invalid argument…",
+		prefix + "…",
+		prefix + ", …",
+		prefix + "a b…",
+		prefix + "run_command)…",
+		prefix + "run_command) extra reason…",
+		prefix + "run_command",
+		prefix + strings.Repeat("a", 81) + "…",
+		"FAILED_PRECONDITION (code 400): Request contains an invalid argument. (not run: run_command…",
+		"API Error: 503 Service Unavailable",
+		desyncText + " (not run: run_command…",
+	} {
+		if InvalidArgumentWaitWords(rejected) {
+			t.Errorf("InvalidArgumentWaitWords(%q) = true, want false", rejected)
+		}
+		if CarriesTransientCount(true, false, rejected) {
+			t.Errorf("CarriesTransientCount(true, false, %q) = true, want false", rejected)
+		}
 	}
 }
 

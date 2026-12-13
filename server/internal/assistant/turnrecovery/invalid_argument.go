@@ -83,7 +83,7 @@ func PickOtherModel(current string, rows []proto.AgentModel, unusable func(id st
 // another kind do not consume its bounded continues.
 func CarriesTransientCount(invalidArg, desync bool, lastWait string) bool {
 	if invalidArg {
-		return InvalidArgumentWords(lastWait)
+		return InvalidArgumentWaitWords(lastWait)
 	}
 	return !desync || DesyncWords(lastWait)
 }

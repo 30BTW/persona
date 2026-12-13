@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 const bare400Err = "INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: run_command)"
@@ -697,5 +698,63 @@ func TestAutonomousInvalidArgumentIgnoresPrior503Retries(t *testing.T) {
 	eSent, sends := wakeAndWait(t, hub, st, "s-after-503", true)
 	if len(sends) != 1 || sends[0]["model"] != nil || eSent.Retries != 1 {
 		t.Fatalf("first continue after prior 503 = %v (%+v), want same-model continue #1", sends, eSent)
+	}
+}
+
+// When a bare 400 lists enough planned tools to exceed Work.Wait's 200-rune clip (storing a trailing "…"), autonomous
+// must still carry its retry count across turns: 1 continue on the same model, 1 on another healthy model, then a hard
+// stop back to the Switch model / Retry card rather than retrying indefinitely.
+func TestAutonomousInvalidArgumentClippedWaitStillHonors1Plus1Bound(t *testing.T) {
+	t.Parallel()
+	const longBare400 = "INVALID_ARGUMENT (code 400): Request contains an invalid argument. (not run: mcp_github_search_repositories, mcp_github_get_pull_request_files, mcp_github_list_pull_request_reviews, mcp_persona_read_workspace_file, run_command)"
+	if len([]rune(longBare400)) <= 200 {
+		t.Fatalf("longBare400 fixture length = %d, want > 200 runes", len([]rune(longBare400)))
+	}
+	hub := newRecoveryHub(map[string][]proto.AgentModel{
+		"agy": {
+			{ID: "gemini-pro"},
+			{ID: "gemini-flash", Default: true},
+		},
+	})
+	st := newRecoveryStore()
+	seedConfig(t, st, settings.OrchestrationAutonomous, true, nil)
+	withLongErr := func(c *proto.Session) { c.TurnError = longBare400 }
+
+	// 1st long bare 400 -> stored Work.Wait is clipped with "…", continues once on the same model.
+	c1 := bareSession("s-long", 0, withLongErr)
+	e1 := triggerAndWaitTriage(t, hub, st, c1)
+	if e1.WakeAt == nil || e1.Work.On != proto.WaitTransient || !strings.HasSuffix(e1.Work.Wait, "…") {
+		t.Fatalf("first long bare 400 triage = %+v, want WaitTransient with clipped Wait ending in ellipsis", e1)
+	}
+	e1Sent, sends1 := wakeAndWait(t, hub, st, "s-long", true)
+	if len(sends1) != 1 || sends1[0]["model"] != nil || e1Sent.Retries != 1 {
+		t.Fatalf("first long bare 400 send = %v (entry %+v), want same-model continue with Retries=1", sends1, e1Sent)
+	}
+	if text, _ := sends1[0]["text"].(string); !strings.Contains(text, "run_command") || strings.Contains(text, "gemini-flash") {
+		t.Fatalf("first continue text = %q, want unclipped tool names without alternate model", text)
+	}
+
+	// 2nd long bare 400 -> carries Retries=1 despite clipped prev.Wait, continues once on gemini-flash.
+	c2 := bareSession("s-long", 1, withLongErr)
+	e2 := triggerAndWaitTriage(t, hub, st, c2)
+	if e2.WakeAt == nil || e2.Work.On != proto.WaitTransient || e2.Retries != 1 {
+		t.Fatalf("second long bare 400 triage = %+v, want WaitTransient carrying Retries=1", e2)
+	}
+	e2Sent, sends2 := wakeAndWait(t, hub, st, "s-long", true)
+	if len(sends2) != 1 || sends2[0]["model"] != "gemini-flash" || e2Sent.Retries != 2 {
+		t.Fatalf("second long bare 400 send = %v (entry %+v), want gemini-flash override with Retries=2", sends2, e2Sent)
+	}
+
+	// 3rd long bare 400 -> carries Retries=2, hits the hard 1+1 cap, and falls back to Switch model / Retry card.
+	c3 := bareSession("s-long", 2, withLongErr)
+	e3 := triggerAndWaitTriage(t, hub, st, c3)
+	wantAsk := i18n.T(i18n.En, "assistant-agents_work.upstream_invalid_argument_ask",
+		i18n.Args{"error": textfmt.Clip(textfmt.OneLine(longBare400), 200)})
+	if e3.WakeAt != nil || e3.Retries != 0 || e3.Work.On != proto.WaitUser ||
+		len(e3.Work.Questions) != 1 || e3.Work.Questions[0].Question != wantAsk || e3.InteractionID == "" || e3.Work.InteractionID == "" {
+		t.Fatalf("third long bare 400 triage = %+v, want stopped WaitUser card with upstream_invalid_argument_ask", e3)
+	}
+	if sends := hub.takeSends(); len(sends) != 0 {
+		t.Fatalf("long bare 400 continued past 1+1 bound: %v", sends)
 	}
 }
