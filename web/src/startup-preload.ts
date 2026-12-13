@@ -743,7 +743,17 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // by 68 B to the measured ja size plus 10 B of room.
 // On the 2026-12-13 main (ja 488,267 B, 38 B room), the chat reading-width pair adds 232 B of first-screen code
 // and CSS (ja 488,499 B); rebase to 488,528 B with 29 B of room.
-export const FIRST_SCREEN_BUDGET = 488_528;
+// #31235 follow-up measurement at b37bf869a0 (after #31234 merged): the
+// late-evening Labs/indent-grid ja catalog additions (#31173/#31175) and the
+// three-family balanced-routing wave shift the fullest language again. Two
+// identical local production builds reproduce en 486,539 B, ja 488,573 B
+// (45 B over 488,528), zh-Hans 487,239 B; the earlier e6d7b1ec11 measurement
+// (en 486,367 / ja 488,401 / zh-Hans 487,067) was also reproduced twice and
+// matches the failing cli-web-release run 49122669020. Move the ceiling to
+// measured ja plus the standard 10 B room: 488,528 -> 488,583 (+55).
+// Accounting only; the counting rule/generator are unchanged and #18108
+// still owns first-screen reclamation.
+export const FIRST_SCREEN_BUDGET = 488_583;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;
