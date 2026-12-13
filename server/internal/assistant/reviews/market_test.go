@@ -30,6 +30,10 @@ import (
 
 const weeklyAdmin = "/api/v1/extensions/" + WeeklyID + "/-/"
 
+// raceEnabled is set by race_test.go. The standalone worker is built with -race only when this test binary is: -race
+// needs cgo, and a machine without a C compiler (CGO_ENABLED=0) runs the tests without it.
+var raceEnabled bool
+
 func checkWeekly(test *testing.T, err error) {
 	test.Helper()
 	if err != nil {
@@ -48,7 +52,11 @@ func weeklyPackage(test *testing.T) string {
 	module := fmt.Sprintf("module github.com/nwverse/persona/server\n\ngo 1.27.1\nrequire github.com/nwverse/persona/sdk/go v0.0.0\nreplace github.com/nwverse/persona/sdk/go => %q\n", sdk)
 	checkWeekly(test, os.WriteFile(filepath.Join(source, "go.mod"), []byte(module), 0600))
 	binary := filepath.Join(bundle, WeeklyID)
-	build := exec.CommandContext(test.Context(), "go", "build", "-race", "-o", binary, "./cmd/weekly-review")
+	args := []string{"build"}
+	if raceEnabled {
+		args = append(args, "-race")
+	}
+	build := exec.CommandContext(test.Context(), "go", append(args, "-o", binary, "./cmd/weekly-review")...)
 	build.Dir, build.Env = source, append(os.Environ(), "GOWORK=off", "GOPROXY=off")
 	if output, err := build.CombinedOutput(); err != nil {
 		test.Fatalf("standalone build: %v: %s", err, output)
