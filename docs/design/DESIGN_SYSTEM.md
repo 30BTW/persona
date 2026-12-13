@@ -1154,8 +1154,9 @@ on upgrade; existing shared structured-question components and explicit decision
 
 - **Android Agents seen rows** (#12584): reading a visible Unread or Just finished row keeps it in place as Seen for the
   current visit. Fresh work takes its usual position and only unread work contributes to the Unread count. By state offers
-  **Clear Seen (N)** for its retained rows. Pull to refresh or change the list scope to start a new visit. Appearance →
-  Agents list → Seen Agents switches between keeping rows in place and moving them when a chat closes.
+  **Clear Seen (N)** for its retained rows. Pull to refresh or change the list scope to start a new visit. The
+  standalone **Seen Agents** section on Settings › Appearance switches between keeping rows in place and moving them
+  when a chat closes.
 
 - Web History (#10240) is an Agents destination for non-running sessions, grouped by local activity day. It shares folded sidebar state and visibility before filtering; day counts equal the displayed filtered rows, including only loaded content-search matches. The primary switch stays Assistant / Agents. Agents + offers New agent, New shell and Browse tabs; History never starts on a remembered terminal inventory (details in `docs/web/web.md`).
 
@@ -1501,7 +1502,7 @@ place on the list: it is held while open only, as every opened row was before.
   (#18021). A panel, a view change, or resolving a link to the same Agent's pane keeps the visit. Hover still freezes activity ordering.
   Going to the background keeps the visit. Mark All as Seen clears the rows it acts on, including the read rows.
   A row that resumes work, needs the user or finishes unseen goes where its state puts it.
-- **The native choice**: Settings › Appearance & Display › Agents List Layout › Seen Agents offers **Stay Until
+- **The native choice**: Settings › Appearance & Navigation › Agents List Layout › Seen Agents offers **Stay Until
   Refresh** or **Leave When the Chat Closes**. The one-time floating notice explains the setting and opens it.
   Web keeps rows for the current page automatically and still offers **Clear Seen (N)** for clearing them immediately;
   Settings › Agents › **Keep read Agents in Unread** (`keep_seen_unread` on `/api/v1/agents/display-settings`, off by
@@ -1517,7 +1518,7 @@ HarmonyOS with the shared core (#12583) keeps the behavior before #12514 until t
 
 #### The work-item row
 
-The Agents list, the Inbox's Agent section, the Assistant home and history show a session with the same content, in every Agents row style (Avatar, Two Lines, State Cards, Compact List; iOS's ⋯ › Display and Settings › Appearance › Agents List Layout, Android's ⋯ › Display and Settings › Interface style on Glass, where the parts each style draws come from `rowParts` in core/domain, #4338 A9):
+The Agents list, the Inbox's Agent section, the Assistant home and history show a session with the same content, in every Agents row style (Avatar, Two Lines, State Cards, Compact List; iOS's ⋯ › Display and Settings › Appearance & Navigation › Agents List Layout, Android's ⋯ › Display and Settings › Appearance › Agents list layout, where the parts each style draws come from `rowParts` in core/domain, #4338 A9):
 
 - Leading: one source mark, the Agent's bare colored brand mark (or a contact's avatar). For coding Agents, the row's live state sits at the top-right corner (`StatusMark` / `StatusDot`) and any hosting-engine cutout badge (`HostingEngineBadge`, section 3.8) sits at the bottom-right corner; iOS (`AgentAvatar`) and Android's Glass row (`AgentAvatar`) cut out the corner against the row's background so neither badge overlaps.
 - Line 1: the session's title, with the time on the right, localized ("6 min ago"). The compact Web sidebar uses that space for the title and preview. It keeps attention and unread badges, terminal tab identity and pinned direction counts visible at rest.

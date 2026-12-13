@@ -2733,7 +2733,8 @@ supervisor" below, `setup_suggest_tier.go`); every rule of this section holds fo
   the Lark card, to read the lines in the model's answer, which is the model's copy and not checked against the
   computed lines.
 - **Where a mechanism is turned on.** Session triage's three switches and the remembered kinds of task are on the
-  assistant's own settings page in the web app (`/settings?tab=persona`; iOS Settings › General, Android Settings › AI).
+  assistant's own settings page in the web app (`/settings?tab=persona`; iOS Settings › Automation & Safety,
+  Android Settings › Automation › Session triage, and Android Settings › Assistant profile for the remembered kinds).
   Standing authorizations are listed there too, and Apple (#7002) and Android (#9247) also list and revoke them from
   Settings and the assistant's profile. The lines name the switch by the label it has on the web page. The background
   supervisor's model is its purpose's page of Model Settings (`/settings?tab=models&purpose=assistant.supervise`). Leader

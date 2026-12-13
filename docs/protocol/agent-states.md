@@ -316,7 +316,7 @@ List order (the same for all three groupings): Needs you → Unread → Awaiting
   seen elsewhere (another device, herdr, the Codex app), drawn as Seen and left out of the section's count, until the
   list is refreshed: pull to refresh (reload on the web), the section's **Clear Seen**, a quick filter chosen, another computer, hub or
   assistant, a new launch. **Mark All as Seen** lets its rows go at once. This is the device's own display; the hub, the counts, the
-  badge and the Live Activity only know the state. Settings › Appearance & Display › Agents List Layout › Seen Agents
+  badge and the Live Activity only know the state. Settings › Appearance & Navigation › Agents List Layout › Seen Agents
   (on the web, Settings › Agents › List Display › Keep read Agents in Unread)
   has the behavior before it, **Leave When the Chat Closes**: only the open row keeps its place (`AppModel.heldInList`,
   #2213), and leaving its chat moves it to Seen. Android (#12584) and HarmonyOS (#12583) keep that
