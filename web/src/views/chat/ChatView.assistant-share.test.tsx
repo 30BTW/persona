@@ -128,6 +128,7 @@ describe("assistant conversation Share menu entry", () => {
       expect(btn).toBeTruthy();
       return btn!;
     });
+    expect(host.querySelector(`header[data-chat-header] button[aria-label="${t("chat-chatview.share_button")}"]`)).toBeNull();
     act(() => moreBtn.click());
     await openShare(shareLabel);
 
@@ -164,6 +165,7 @@ describe("assistant conversation Share menu entry", () => {
       expect(btn).toBeTruthy();
       return btn!;
     });
+    expect(host.querySelector(`header[data-chat-header] button[aria-label="${t("chat-chatview.share_button")}"]`)).toBeNull();
     act(() => titleMenu.click());
     await openShare(t("chat-chatview.share"));
 

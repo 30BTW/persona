@@ -271,7 +271,6 @@ func nativeChatDefaults() []assistantwire.UIPlacementBucket {
 			Scope: "ios:regular", RegionID: ConversationHeader,
 			Entries: []assistantwire.UIPlacementEntry{
 				{ID: conversationFiles, Visibility: more},
-				{ID: conversationShare, Visibility: pinned},
 			},
 		},
 		{

@@ -1,4 +1,4 @@
-recommendation 5de83b29b26de0cb4dbb5eb919f6cc05f7ff7ee18d99a34c25e0d67530d56f1e
+recommendation ba8865efc9866eefb89f3f7913620d2a2912b2f4987bcdd7383100fd90c2b24a
 global c114cdc8143df5572ae44b8fb2e369d5dff0d939fdf123853cf2b0458dec6bba
 compact cc75737a5237cecd99b058b5146337e82069115aecdf3c009536ba6d8681b062
 regular 8a1f3fc6deba8a78cd3a735f25bf8aa1c52ced824c756b96f12de672fb58667c
@@ -93,8 +93,8 @@ ios:compact core/inbox.detail-toolbar core/inbox.create-todo=more core/inbox.ope
 ios:compact core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned
 ios:compact core/tasks.detail-toolbar core/tasks.quiet=more core/tasks.delete=more core/tasks.handoff=pinned
 ios:compact core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=more
-ios:regular 91042c1a4fe7f405a31d8652b9dee0222f14190842e9a71cbe5fcd04a5cd3a0f
-ios:regular core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.share=pinned core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more
+ios:regular a8f932ea4a63df7882099c6ff1f584d72ea9b02d620051a2f1455c034597f333
+ios:regular core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.share=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more
 ios:regular core/message.footer core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.rewind-conversation=more core/message.rewind-code=more core/message.delete=more
 ios:regular core/message.process-blocks core/message.thinking-block=pinned core/message.work-steps=pinned core/message.answer-body=pinned core/message.turn-changes=pinned
 ios:regular core/composer.actions core/composer.open-attachments=pinned core/composer.model=pinned module/voice/dictation=pinned core/composer.expand=pinned core/composer.attach-local=more core/composer.reference-file=more core/composer.reference-session=more

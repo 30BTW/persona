@@ -151,6 +151,8 @@ final class TabBarLayoutTests: XCTestCase {
         XCTAssertFalse(app.systemTabBarShown, "the bar is still there after switching back:\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["shell-agents"].firstMatch.waitForExistence(timeout: 10),
                       "the old switch did not come back:\n\(app.debugDescription)")
+        XCTAssertFalse(element("assistant-top-share").exists,
+                       "the Assistant switch bar must not render a standalone Share button")
         shot("switched-back")
     }
 }

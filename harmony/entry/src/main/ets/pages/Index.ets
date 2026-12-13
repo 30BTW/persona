@@ -4469,7 +4469,7 @@ struct Index {
     return { onDisappear: () => this.closeChatActions(revision) };
   }
   @Computed get chatHeaderLayout(): ConversationHeaderLayout {
-    return conversationHeaderLayout(this.detailModel.publicPlacementRead, this.placementFormFactor(), this.detailModel.selected.kind === 'conversation');
+    return conversationHeaderLayout(this.detailModel.publicPlacementRead, this.placementFormFactor());
   }
   private startActionInTitle(): boolean {
     if (this.model.section === 0) return this.newChatInTitle();

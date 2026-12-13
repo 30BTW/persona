@@ -921,11 +921,11 @@ Inspired by dot and ChatGPT App (user-provided screenshots). Code in `Persona/Vi
   Copy shows a confirmation on the large avatar's name capsule or as a toast in the shell. Slow / offline networks replace the name with spinner + Waiting for network / Connecting… / Updating…,
   and the menu's first item becomes Connection details.
 - Left circular **Chat history** button opens the sidebar; right circular **New chat** button (disabled on the new-chat page). Both icon-only.
-- **Share conversation** is the title menu's first item. On a phone's drawer bar (the Tab Bar layout and the Sidebar layout,
-  `drawerRow`) it is the only Share entry: New Chat stands alone on the right, and the title capsule takes the room, as wide as
-  the name up to the space between the face and New Chat (#29040). The Assistant | Agents switch bar, the iPhone Duo side
-  rail and the iPad bar keep a round Share button too. In Agent sessions (`ChatView`), Share has no standalone top-bar button
-  and lives inside the `⋯` menu (`agent-share`, first item in `More` on iOS; #30772).
+- **Share conversation** is the title menu's first item (`assistant-share`, opening `AgentSharingSheet`). Persona
+  conversations render no standalone top-right Share button in any bar form (the Tab Bar / Sidebar drawer bar, the
+  Assistant | Agents switch bar, the iPhone Duo side rail, or the iPad bar; #29040, #31232), so the title capsule and
+  primary right-hand actions keep their room. In Agent sessions (`ChatView`), Share likewise has no standalone top-bar
+  button and lives inside the `⋯` menu (`agent-share`, first item in `More` on iOS; #30772).
 - **Assistant model menus** request `purpose=assistant` for both launchers and their models, including the new-chat
   composers and the typed-model sheet. They use the assistant catalog separately from New Agent's cached list: on a
   Paseo computer, a shell launcher can share a provider's name while running different credentials and models.

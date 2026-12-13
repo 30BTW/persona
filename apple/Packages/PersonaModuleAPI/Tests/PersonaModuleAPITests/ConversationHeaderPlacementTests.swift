@@ -43,7 +43,6 @@ struct ConversationHeaderPlacementTests {
         ]
         var wide = small
         wide[.newChat] = nil
-        wide[.share] = .pinned
         let expected: [AppleUIPlacementScope: [Action: UIPlacementVisibility]] = [
             .iPhone: small, .iPad: wide, .mac: [.terminal: .pinned],
         ]

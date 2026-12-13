@@ -41,9 +41,8 @@ public enum ConversationHeaderPlacement: String, CaseIterable, Sendable {
         guard isHosted(on: scope) else { return .hidden }
         switch self {
         case .overview, .newChat: return .pinned
-        case .share: return scope == .iPad ? .pinned : .more
         case .terminal: return scope == .mac ? .pinned : .more
-        case .files, .knowledge, .rename: return .more
+        case .files, .share, .knowledge, .rename: return .more
         }
     }
 }

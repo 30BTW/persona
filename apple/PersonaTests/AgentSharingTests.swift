@@ -1640,7 +1640,9 @@ struct AgentSharingTests {
             encoding: .utf8
         )
         #expect(topBarSource.contains("assistant-share"))
-        #expect(topBarSource.contains("assistant-top-share"))
+        #expect(topBarSource.contains("showsShareInMenu"))
+        #expect(!topBarSource.contains("assistant-top-share"))
+        #expect(!topBarSource.contains("showsShareShortcut"))
         #expect(topBarSource.contains("assistant-developer-menu"))
         #expect(topBarSource.contains("AgentSharingSheet("))
         #expect(topBarSource.contains("assistantKey:"))

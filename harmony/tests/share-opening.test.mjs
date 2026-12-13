@@ -284,16 +284,26 @@ test('address corrections stay editable on rejected writes and read back the ret
   }
   repo.write=async()=>ready;await address.save();assert.equal(address.site.ready,true);assert.equal(address.address,ready.origin);
 });
-test('a Persona header can offer Share, Agent defaults to More and the same sheet uses the active detail owner',()=>{
+test('Persona and Agent headers default Share to More while keeping the menu entry and active detail owner',()=>{
   for(const form of ['compact','regular']){
-    assert.ok(conversationHeaderLayout(undefined,form,true).pinned.includes('core/conversation.share'));
-    assert.equal(conversationHeaderLayout(undefined,form).visibility.get('core/conversation.share'),'more');
+    const layout=conversationHeaderLayout(undefined,form);
+    assert.ok(!layout.pinned.includes('core/conversation.share'));
+    assert.equal(layout.visibility.get('core/conversation.share'),'more');
+    const base=[{scope:'global',region_id:'core/conversation.header',entries:[{id:'core/conversation.share',visibility:'more',binding:{hosts:['harmony']}}]}];
+    const explicitPin=conversationHeaderLayout({
+      layout:{owner:{kind:'hub_public',hub_scope:'h',manager_id:''},revision:'r1',baseline:base,overrides:[
+        {scope:'harmony:'+form,region_id:'core/conversation.header',entries:[{id:'core/conversation.share',visibility:'pinned'}]}
+      ]},
+      recommendation:{digest:'d1',baseline:base}
+    },form);
+    assert.ok(explicitPin.pinned.includes('core/conversation.share'));
   }
   assert.equal(phoneSettingsLink('sharing_links'),'sharing_links');
   const index=src('ets/pages/Index.ets');
   assert.match(index,/agentShareOwner: this.detailModel/);
   assert.equal(index.match(/SharingAddressSettings\(\{/g).length,2);
   assert.match(src('ets/components/RemovalActions.ets'),/sheets\.unshift\(\{\s*title: tr\('share_action_share'\)/);
+  assert.match(src('ets/components/SessionReviewMenu.ets'),/item\.identity === 'chat\.actions\.share'/);
   assert.match(sheetText,/if \(m\.role === 'user'\)/);
   assert.doesNotMatch(sheetText,/ToggleType\.Checkbox/);
 });
