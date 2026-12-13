@@ -214,7 +214,7 @@ export function ExtensionChartV17({ item, compact }: { item: UIItem; compact?: b
     <ChartFrame item={item} compact={compact} colors={colors}>
       <div ref={box} className="relative">
         {width > 0 && (
-          <svg width={width} height={totalH} role="img" aria-label={summary} tabIndex={0} onKeyDown={key} onBlur={() => setHover(null)} className="block rounded-[4px] outline-none focus-visible:shadow-[0_0_0_2px_var(--accent)]">
+          <svg width={width} height={totalH} role="img" aria-label={summary} tabIndex={0} onKeyDown={key} onBlur={() => setHover(null)} className="block rounded outline-none focus-visible:ring-2 focus-visible:ring-accent">
             <g data-reference-bands>
               {referenceBands.map((band, i) => {
                 const side = band.axis ?? "left";
@@ -357,7 +357,7 @@ function SeriesTable({ item }: { item: UIItem }) {
   </table>;
 }
 
-const tipClass = "pointer-events-none absolute left-0 top-0 z-10 min-w-[96px] max-w-full overflow-hidden rounded-[8px] border border-tooltip-border bg-tooltip-bg px-2 py-1.5 text-submeta leading-tight whitespace-nowrap text-tooltip-fg shadow-raised";
+const tipClass = "pointer-events-none absolute left-0 top-0 z-10 min-w-[96px] max-w-full overflow-hidden rounded-control border border-tooltip-border bg-tooltip-bg px-2 py-1.5 text-submeta leading-tight whitespace-nowrap text-tooltip-fg shadow-raised";
 
 function tipStyle(x: number, plotX: number, plotW: number, need: number): React.CSSProperties {
   const w = Math.min(need, plotW);
@@ -386,7 +386,7 @@ function Tip({ item, at, x, plotX, plotW, colors }: { item: UIItem; at: number; 
     {order.map((k, i) => {
       const seriesKind = kindOf(series[k], kind);
       return <div key={k} className="flex items-center gap-1.5" data-tip-series={k}>
-        {seriesKind === "bar" || seriesKind === "area" ? <span aria-hidden className="inline-block size-2 shrink-0 rounded-[2px]" style={{ background: colors[k] }} /> : <span aria-hidden className="inline-block h-[2px] w-2.5 shrink-0 rounded-full" style={{ background: colors[k] }} />}
+        {seriesKind === "bar" || seriesKind === "area" ? <span aria-hidden className="inline-block size-2 shrink-0 rounded-xs" style={{ background: colors[k] }} /> : <span aria-hidden className="inline-block h-[2px] w-2.5 shrink-0 rounded-full" style={{ background: colors[k] }} />}
         {rows[i][0] && <span className="min-w-0 max-w-40 truncate text-tooltip-muted">{rows[i][0]}</span>}
         <span className="ms-auto min-w-0 truncate ps-3 font-medium tabular-nums">{rows[i][1]}</span>
       </div>;
