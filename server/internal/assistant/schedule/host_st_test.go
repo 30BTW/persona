@@ -324,6 +324,34 @@ func (h *modelsHostST) TaskTierCandidates(ctx context.Context, tier, machine str
 	return h.schedule.TaskTierCandidates(ctx, tier, machine, candidates, requireCatalog)
 }
 
+// A tier pick with one candidate reads that candidate's cached headroom (#31225), which asks the three below.
+
+// GatewayPool is the root's gatewayPool (gateway_quota_wait.go) with no admission group or managed channel saved, as in
+// every test here: no launcher draws on a gateway's quota pool.
+func (h *modelsHostST) GatewayPool(context.Context, string) (models.GatewayQuotaPool, bool) {
+	return models.GatewayQuotaPool{}, false
+}
+
+// HistoryTimeout is the root's historyTimeout (fleet_ix.go), which its TestMain does not shorten.
+func (h *modelsHostST) HistoryTimeout() time.Duration { return 5 * time.Second }
+
+// MachineByName is the root's machineByName (tools.go): the hub's machine with that id, else the one with that name or
+// SSH host in any case.
+func (h *modelsHostST) MachineByName(ctx context.Context, id string) (assistantwire.Device, bool) {
+	devices := h.FakeBase.DeviceList(ctx)
+	for _, m := range devices {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	for _, m := range devices {
+		if strings.EqualFold(m.Name, id) || strings.EqualFold(m.SSHHost, id) {
+			return m, true
+		}
+	}
+	return assistantwire.Device{}, false
+}
+
 // The root's Service in these tests has no device layer of its own (Options.Devices; s.devs nil): canonical names a
 // machine as given, and the device layer is none.
 

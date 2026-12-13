@@ -143,9 +143,6 @@ func (h *modelsHostSM) TaskViews(ctx context.Context) []assistantwire.TaskView {
 	return h.schedule.TaskViews(ctx)
 }
 
-// HistoryTimeout is the root's historyTimeout (fleet_ix.go), which its TestMain does not shorten.
-func (h *modelsHostSM) HistoryTimeout() time.Duration { return 5 * time.Second }
-
 // SecretRefs is the root's Service.refs: the provider extensions' launcher secrets, none here (the root's tests'
 // Service is given no extensions, SetExtensions).
 func (h *modelsHostSM) SecretRefs() models.LauncherSecrets { return nil }
