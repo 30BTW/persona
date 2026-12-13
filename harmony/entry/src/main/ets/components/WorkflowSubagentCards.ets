@@ -1,3 +1,4 @@
+import type { ChildCard } from '../core/ChildCards';
 import { LengthMetrics } from '@kit.ArkUI';
 import type { CollaborationCall } from '../core/CollaborationTranscript';
 import { collaborationRoleLabel } from '../core/CollaborationRoles';
@@ -658,5 +659,79 @@ export struct SubagentCard {
       this.onOpenAgent(this.subagent.session_id);
     })
     .id('subagent.card.' + this.subagent.id)
+  }
+}
+
+/** A child session (a Codex subagent, an Agent a Paseo Agent created) as a card in its parent's chat (core/ChildCards.ts).
+ *  Its status follows the child's row, so the card changes in place as the child works, finishes, fails or stops. */
+@ComponentV2
+export struct ChildSessionCard {
+  @Require @Param card: ChildCard;
+  @Event onOpen: (machine: string, session: string) => void = (_machine: string, _session: string): void => {};
+  @Local private env: NativeEnvironment = nativeEnvironment;
+
+  private statusGlyph(): Resource {
+    const status = this.card.status;
+    return status === 'running' ? $r('sys.symbol.clock') : status === 'failed' ? $r('sys.symbol.exclamationmark_circle_fill') :
+      status === 'stopped' ? Symbols.stop : $r('sys.symbol.checkmark_circle_fill');
+  }
+  private statusColor(): ResourceColor {
+    const status = this.card.status;
+    return status === 'running' ? Colors.working : status === 'failed' ? Colors.danger : status === 'stopped' ? Colors.secondary : Colors.positive;
+  }
+  private subtitleText(): string {
+    const parts = [this.card.agent, this.card.model, this.card.lastText].filter((part: string) => !!part);
+    return parts.length === 0 && this.card.status === 'running' ? tr('subagent_starting') : parts.join(' · ');
+  }
+
+  build() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Tokens.spaceS }) {
+        SymbolGlyph(this.statusGlyph()).fontSize('16vp').fontColor([this.statusColor()]).flexShrink(0)
+          .accessibilityText(tr('child_card_status_' + this.card.status))
+        Column({ space: 2 }) {
+          Text(this.card.title || tr('child_card_untitled'))
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontWeight(FontWeight.Medium).fontColor(Colors.ink)
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.subtitleText()) {
+            Text(this.subtitleText())
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(this.card.status === 'failed' ? Colors.danger : Colors.secondary)
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+          }
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        Text(tr('subagent_card_title'))
+          .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .fontColor(Colors.secondary)
+          .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, top: 2, bottom: 2 })
+          .backgroundColor(Colors.control)
+          .borderRadius(Tokens.radiusCapsule)
+          .flexShrink(0)
+        SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.link]).flexShrink(0)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .constraintSize({ minHeight: Tokens.controlBar })
+      .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
+    }
+    .width('100%')
+    .padding(0)
+    .backgroundColor(Colors.surface)
+    .borderRadius(Tokens.radiusCard)
+    .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: Tokens.radiusCard })
+    .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .accessibilityText([tr('subagent_card_title'), this.card.title || tr('child_card_untitled'), tr('child_card_status_' + this.card.status)].join(' · '))
+    .onClick((): void => {
+      Haptics.tap();
+      this.onOpen(this.card.machine, this.card.session);
+    })
+    .id('child.card.' + this.card.machine + '.' + this.card.session)
   }
 }

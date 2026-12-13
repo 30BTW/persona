@@ -175,7 +175,8 @@ import { WorkingArcSpinner } from './StatusMotionMarks';
 import { TurnChangesCard } from './WorkStepsCard';
 import { CloseoutCard } from './CloseoutCard';
 import { shownSessionCloseout, stripCloseoutBlock } from '../core/Closeout';
-import { WorkflowCallCard, WorkflowSection, SubagentCard, CollaborationRoleRow } from './WorkflowSubagentCards';
+import { WorkflowCallCard, WorkflowSection, SubagentCard, CollaborationRoleRow, ChildSessionCard } from './WorkflowSubagentCards';
+import { ChildCard, ChildRowInput, PlacementMessage, childCardsOf, placeChildCards } from '../core/ChildCards';
 import { buildSubagentPayload, parseSessionSubagents, parseSessionWorkflows, shownWorkflows, workflowRunId } from '../core/WorkflowCards';
 import type { SubagentItem, WorkflowRun } from '../core/WorkflowCards';
 import { BotmuxExternalTriggerBanner, BotmuxMessagesView } from './BotmuxMessagesView';
@@ -3708,6 +3709,9 @@ export struct Conversation {
   @Computed get visibleHeaderWorkflows(): WorkflowRun[] {
     return shownWorkflows(this.sessionWorkflows);
   }
+  // The child sessions folded under this one (core/ChildCards.ts): rows read only when the session list changes, placed per exchange.
+  @Computed get childCardRows(): ChildCard[] { const s = this.model.selected, sid = s.session || s.id; return s.kind !== 'session' ? [] : childCardsOf(this.model.sessions.filter((r: ResourceRow) => r.raw.includes(sid)).map((r: ResourceRow): ChildRowInput => ({ machine: r.machine, session: r.session || r.id, title: r.title, state: r.state, data: r.data() })), s.machine, sid, new Set<string>(this.sessionSubagents.map((a: SubagentItem) => a.session_id))); }
+  @Computed get childCardPlaces(): Map<string, ChildCard[]> { return placeChildCards(this.childCardRows.length ? this.model.messages.map((m: ChatMessage): PlacementMessage => ({ id: m.id, role: m.role, at: m.at })) : [], this.childCardRows, !this.model.hasMoreMessages); }
   @Computed get sessionSubagents(): SubagentItem[] {
     return parseSessionSubagents(this.currentSessionData as Object as Record<string, Object> | undefined);
   }
@@ -4713,22 +4717,10 @@ export struct Conversation {
         }.alignItems(VerticalAlign.Center).id('chat.work.' + entry.item.message!.id)
       } else if (entry.item.message!.work) {
         this.workBody(entry)
-        Repeat<WorkflowRun>(this.workflowsForWork(entry.item.message!.work!))
-          .each((wf: RepeatItem<WorkflowRun>) => {
-            WorkflowCallCard({
-              run: wf.item,
-              onOpenAgent: (sessionId: string): void => this.openSubagentSession(sessionId)
-            })
-          })
-          .key((run: WorkflowRun) => workflowRunId(run))
-        Repeat<SubagentItem>(this.subagentsForWork(entry.item.message!.work!))
-          .each((sub: RepeatItem<SubagentItem>) => {
-            SubagentCard({
-              subagent: sub.item,
-              onOpenAgent: (sessionId: string): void => this.openSubagentSession(sessionId)
-            })
-          })
-          .key((subagent: SubagentItem) => subagent.id)
+        Repeat<WorkflowRun>(this.workflowsForWork(entry.item.message!.work!)).each((wf: RepeatItem<WorkflowRun>) => {
+          WorkflowCallCard({ run: wf.item, onOpenAgent: (sessionId: string): void => this.openSubagentSession(sessionId) }) }).key((run: WorkflowRun) => workflowRunId(run))
+        Repeat<SubagentItem>(this.subagentsForWork(entry.item.message!.work!)).each((sub: RepeatItem<SubagentItem>) => {
+          SubagentCard({ subagent: sub.item, onOpenAgent: (sessionId: string): void => this.openSubagentSession(sessionId) }) }).key((subagent: SubagentItem) => subagent.id)
         if (this.model.botmuxDisplayMode === 'decode') {
           ForEach(extractBotmuxRepliesFromWork(entry.item.message!.work!), (reply: BotmuxSyntheticReply) => {
             BotmuxMessagesView({
@@ -4987,6 +4979,8 @@ export struct Conversation {
       if (entry.item.message!.localOperation && this.model.canCheckLocalMessage(entry.item.message!.localOperation)) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('checked')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('checked', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('checked')).bindTips(tr('checked')).onClick(() => this.confirmChecked(entry.item.message!.localOperation))
       if (entry.item.message!.localOperation && this.model.canRestoreMessage(entry.item.message!.localOperation)) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('restore_draft')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('restore_draft', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('restore_draft')).bindTips(tr('restore_draft')).onClick(() => this.restoreDraft(entry.item.message!))
       if (entry.item.message!.role === 'assistant' && this.cardReplyAttached(entry.item.id).length > 0) CardReplyAttachedList({ items: this.cardReplyAttached(entry.item.id), cardId: entry.item.id })
+      if (!entry.item.joinsNext) Repeat<ChildCard>(this.childCardPlaces.get(entry.item.message!.id) ?? []).each((child: RepeatItem<ChildCard>) => {
+        ChildSessionCard({ card: child.item, onOpen: (machine: string, session: string): void => this.openSubagentSession(session, machine) }) }).key((card: ChildCard) => card.machine + '/' + card.session + '/' + card.status)
     }.width('100%').alignItems(entry.item.message!.role === 'user' && !entry.item.message!.taskBrief ? HorizontalAlign.End : HorizontalAlign.Start)
       .padding({ left: Tokens.page, right: Tokens.page, top: entry.item.message!.work ? 0 : Tokens.fine, bottom: entry.item.message!.work ? 0 : Tokens.fine })
   }
