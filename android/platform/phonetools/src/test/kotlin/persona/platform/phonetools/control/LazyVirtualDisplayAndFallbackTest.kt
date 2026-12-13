@@ -77,6 +77,8 @@ class LazyVirtualDisplayAndFallbackTest {
         val injectedStrokes = mutableListOf<Int>()
         val injectedKeys = mutableListOf<Pair<Int, Int>>()
         val injectedTexts = mutableListOf<Pair<Int, String>>()
+        val movedToDefaultDisplays = mutableListOf<Int>()
+        var moveToDefaultResult = true
         val topPackages = mutableMapOf<Int, String>()
         var releaseAllCount = 0
 
@@ -138,6 +140,11 @@ class LazyVirtualDisplayAndFallbackTest {
         override fun injectText(displayId: Int, text: String?): Boolean {
             injectedTexts += displayId to text.orEmpty()
             return true
+        }
+
+        override fun moveTaskToDefaultDisplay(displayId: Int): Boolean {
+            movedToDefaultDisplays += displayId
+            return moveToDefaultResult && topPackages.containsKey(displayId)
         }
     }
 

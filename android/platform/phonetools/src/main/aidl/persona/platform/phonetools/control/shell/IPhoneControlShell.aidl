@@ -5,7 +5,8 @@ import android.view.Surface;
 // Optional resident uid-2000 shell channel for Android remote screen control.
 // PR-1 established identity, capabilities, releaseAll, and destroy (1..4).
 // PR-2 adds strictly lazy background VirtualDisplay lifecycle, targeted app launch,
-// and input injection scoped exclusively to displays owned by this service.
+// and input injection scoped exclusively to displays owned by this service (5..13).
+// PR-3 adds foreground task handoff from an owned virtual display back to DEFAULT_DISPLAY (14).
 interface IPhoneControlShell {
     int[] identity() = 1;
     String capabilities() = 2;
@@ -21,4 +22,5 @@ interface IPhoneControlShell {
     boolean injectStroke(int displayId, in int[] xs, in int[] ys, in long[] times) = 11;
     boolean injectKey(int displayId, int keyCode) = 12;
     boolean injectText(int displayId, String text) = 13;
+    boolean moveTaskToDefaultDisplay(int displayId) = 14;
 }

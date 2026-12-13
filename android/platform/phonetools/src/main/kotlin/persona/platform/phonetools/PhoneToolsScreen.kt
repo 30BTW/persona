@@ -65,7 +65,13 @@ fun PhoneToolsScreen(runtime: PhoneToolsRuntime, navigator: Navigator) {
                 Modifier.padding(bottom = 16.dp.dense), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
         }
         item(key = "remote_control") {
-            PhoneControlSection(runtime.settings, runtime.control::currentSnapshot, revision, onError = { error = it })
+            PhoneControlSection(
+                settings = runtime.settings,
+                snapshot = runtime.control::currentSnapshot,
+                revision = revision,
+                onError = { error = it },
+                privilegedShell = runtime.control.privilegedShell,
+            )
         }
         item(key = "data_section") { JSectionHeader(stringResource(R.string.phonetools_data_section), sub = true) }
         items(PhoneSource.entries, key = { it.name }) { source ->

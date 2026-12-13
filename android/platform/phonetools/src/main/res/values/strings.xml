@@ -145,4 +145,32 @@
     <string name="phonetools_control_notif_title_app">Persona needs you in %1$s</string>
     <string name="phonetools_overlay_collapse" translatable="false">−</string>
     <string name="phonetools_overlay_expand" translatable="false">+</string>
+    <string name="phonetools_vpreview_status_bg">Background</string>
+    <string name="phonetools_vpreview_starting">Starting background view…</string>
+    <string name="phonetools_vpreview_protected">Protected screen. Tap Take over to handle on main display.</string>
+    <string name="phonetools_vpreview_image_cd">Background task preview</string>
+    <string name="phonetools_bg_display_section">Background display</string>
+    <string name="phonetools_bg_display_switch_title">Run tasks on a background display</string>
+    <string name="phonetools_bg_display_switch_detail">Optional. Runs supported apps in a separate background view with a live mini preview so your main screen stays free. Falls back to the main screen when not set up.</string>
+    <string name="phonetools_bg_display_status_off">Off</string>
+    <string name="phonetools_bg_display_status_not_configured">Not set up</string>
+    <string name="phonetools_bg_display_status_pairing">Pairing…</string>
+    <string name="phonetools_bg_display_status_connecting">Connecting…</string>
+    <string name="phonetools_bg_display_status_awaiting_auth">Awaiting authorization</string>
+    <string name="phonetools_bg_display_status_ready">Ready</string>
+    <string name="phonetools_bg_display_status_wireless_off">Wireless debugging off</string>
+    <string name="phonetools_bg_display_status_failed">Needs attention</string>
+    <string name="phonetools_bg_display_backend_wireless">Connected via Wireless debugging</string>
+    <string name="phonetools_bg_display_backend_loopback">Connected via local ADB</string>
+    <string name="phonetools_bg_display_backend_shizuku">Connected via Shizuku</string>
+    <string name="phonetools_bg_display_pair_hint">Open Android Wireless debugging, tap “Pair device with pairing code”, then enter the 6-digit code below.</string>
+    <string name="phonetools_bg_display_code_label">6-digit pairing code</string>
+    <string name="phonetools_bg_display_port_label">Port (optional)</string>
+    <string name="phonetools_bg_display_port_detected">Detected port: %1$d</string>
+    <string name="phonetools_bg_display_action_pair">Pair</string>
+    <string name="phonetools_bg_display_action_connect">Reconnect</string>
+    <string name="phonetools_bg_display_action_unpair">Unpair</string>
+    <string name="phonetools_bg_display_action_wireless_settings">Wireless debugging</string>
+    <string name="phonetools_bg_display_action_shizuku">Use Shizuku</string>
+    <string name="phonetools_bg_display_pair_error">Could not pair. Check that Wireless debugging is on and the code matches.</string>
 </resources>

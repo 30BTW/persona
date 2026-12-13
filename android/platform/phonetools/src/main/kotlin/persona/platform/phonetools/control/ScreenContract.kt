@@ -168,6 +168,12 @@ interface ScreenPort {
     /** Releases any lazily created background virtual display when a task ends or aborts. */
     fun releaseVirtualDisplay() = Unit
 
+    /**
+     * Moves the active task running on the background virtual display back to the main screen
+     * for user takeover, then releases the virtual display. Returns true when a task was handed off.
+     */
+    fun bringVirtualTaskToForeground(): Boolean = false
+
     /** True while actions and observations are currently routed to a background virtual display. */
     fun isUsingVirtualDisplay(): Boolean = false
 }

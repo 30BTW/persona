@@ -68,6 +68,9 @@ class ShizukuPhoneControlService : IPhoneControlShell.Stub {
     override fun injectText(displayId: Int, text: String?): Boolean =
         delegate.injectText(displayId, text)
 
+    override fun moveTaskToDefaultDisplay(displayId: Int): Boolean =
+        delegate.moveTaskToDefaultDisplay(displayId)
+
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
         if (code == DESTROY_AIDL_TRANSACTION || code == DESTROY_RAW_TRANSACTION) {
             val caller = Binder.getCallingUid()

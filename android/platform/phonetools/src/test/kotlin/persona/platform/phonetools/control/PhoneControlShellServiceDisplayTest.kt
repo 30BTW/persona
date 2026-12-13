@@ -41,6 +41,8 @@ class PhoneControlShellServiceDisplayTest {
         val injectedStrokes = mutableListOf<Int>()
         val injectedKeys = mutableListOf<Pair<Int, Int>>()
         val injectedTexts = mutableListOf<Pair<Int, String>>()
+        val movedTaskIds = mutableListOf<Int>()
+        var moveTaskResult = true
         val topPackages = mutableMapOf<Int, String>()
         val topTaskIds = mutableMapOf<Int, Int>()
 
@@ -105,6 +107,11 @@ class PhoneControlShellServiceDisplayTest {
             injectedTexts += displayId to text
             return true
         }
+
+        override fun moveTaskToDefaultDisplay(taskId: Int): Boolean {
+            movedTaskIds += taskId
+            return moveTaskResult
+        }
     }
 
     private fun testSurface(): Surface = Surface(SurfaceTexture(0))
@@ -123,7 +130,37 @@ class PhoneControlShellServiceDisplayTest {
         assertTrue(PhoneControlShellService.CAPABILITY_SHELL_CHANNEL in caps)
         assertTrue(PhoneControlShellService.CAPABILITY_VIRTUAL_DISPLAY in caps)
         assertTrue(PhoneControlShellService.CAPABILITY_DISPLAY_INPUT in caps)
+        assertTrue(PhoneControlShellService.CAPABILITY_TASK_HANDOFF in caps)
         assertTrue("uid_2000" in caps)
+    }
+
+    @Test
+    fun moveTaskToDefaultDisplayEnforcesOwnershipAndMovesOwnedTopTask() {
+        val backend = FakeShellDisplayBackend()
+        val service = PhoneControlShellService(
+            allowedUid = 10444,
+            callingUidProvider = { 10444 },
+            myUidProvider = { 2000 },
+            myPidProvider = { 5555 },
+            sdkIntProvider = { Build.VERSION_CODES.UPSIDE_DOWN_CAKE },
+            backendFactory = { backend },
+            onDestroyProcess = {},
+        )
+
+        assertFalse(service.moveTaskToDefaultDisplay(Display.DEFAULT_DISPLAY))
+        assertFalse(service.moveTaskToDefaultDisplay(999))
+        assertTrue(backend.movedTaskIds.isEmpty())
+
+        val displayId = service.createDisplay(testSurface(), 1080, 2340, 420, "handoff-test")
+        assertFalse(service.moveTaskToDefaultDisplay(displayId))
+        assertTrue(backend.movedTaskIds.isEmpty())
+
+        assertEquals(PhoneControlShellService.START_OK, service.startApp(displayId, "com.example.shop"))
+        assertTrue(service.moveTaskToDefaultDisplay(displayId))
+        assertEquals(listOf(100 + displayId), backend.movedTaskIds)
+
+        service.releaseDisplay(displayId)
+        assertFalse(service.moveTaskToDefaultDisplay(displayId))
     }
 
     @Test

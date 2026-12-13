@@ -58,6 +58,7 @@ internal interface ShellDisplayBackend {
     fun injectStroke(displayId: Int, xs: IntArray, ys: IntArray, times: LongArray): Boolean
     fun injectKey(displayId: Int, keyCode: Int): Boolean
     fun injectText(displayId: Int, text: String): Boolean
+    fun moveTaskToDefaultDisplay(taskId: Int): Boolean
 }
 
 /**
@@ -111,6 +112,7 @@ internal class PhoneControlShellService(
             CAPABILITY_SHELL_CHANNEL,
             CAPABILITY_VIRTUAL_DISPLAY,
             CAPABILITY_DISPLAY_INPUT,
+            CAPABILITY_TASK_HANDOFF,
             "uid_$uid",
         ).joinToString(",")
     }
@@ -227,6 +229,14 @@ internal class PhoneControlShellService(
         return runCatching { backend.injectText(displayId, text!!) }.getOrDefault(false)
     }
 
+    override fun moveTaskToDefaultDisplay(displayId: Int): Boolean {
+        checkCaller()
+        if (!ownDisplay(displayId)) return false
+        val taskId = runCatching { backend.topTaskId(displayId) }.getOrDefault(-1)
+        if (taskId <= 0) return false
+        return runCatching { backend.moveTaskToDefaultDisplay(taskId) }.getOrDefault(false)
+    }
+
     override fun releaseAll() {
         checkCaller()
         val all = synchronized(displays) {
@@ -255,6 +265,7 @@ internal class PhoneControlShellService(
         const val CAPABILITY_SHELL_CHANNEL = "shell_channel"
         const val CAPABILITY_VIRTUAL_DISPLAY = "virtual_display"
         const val CAPABILITY_DISPLAY_INPUT = "display_input"
+        const val CAPABILITY_TASK_HANDOFF = "task_handoff"
 
         const val START_OK = 0
         const val START_IN_USE_ON_MAIN = 1
@@ -588,6 +599,27 @@ private class AndroidShellDisplayBackend : ShellDisplayBackend {
             if (injectedAll) return true
         }
         return exec("input", "-d", "$displayId", "text", PhoneControlShellService.escapeInputTextArg(text)) == 0
+    }
+
+    override fun moveTaskToDefaultDisplay(taskId: Int): Boolean {
+        if (taskId <= 0) return false
+        val moved = try {
+            val _ = taskManager.javaClass
+                .getMethod("moveRootTaskToDisplay", Int::class.java, Int::class.java)
+                .invoke(taskManager, taskId, Display.DEFAULT_DISPLAY)
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "moveRootTaskToDisplay unavailable, falling back to am", t)
+            exec("am", "display", "move-stack", "$taskId", "${Display.DEFAULT_DISPLAY}") == 0
+        }
+        if (moved) {
+            val _ = runCatching {
+                val _ = taskManager.javaClass
+                    .getMethod("moveTaskToFront", Int::class.java, Int::class.java)
+                    .invoke(taskManager, taskId, 0)
+            }
+        }
+        return moved
     }
 
     private fun pokeDisplay(displayId: Int): Boolean {

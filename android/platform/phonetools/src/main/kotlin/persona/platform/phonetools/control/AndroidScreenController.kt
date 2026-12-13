@@ -508,6 +508,25 @@ internal class AndroidScreenController(
         activeDisplayId = Display.DEFAULT_DISPLAY
     }
 
+    override fun bringVirtualTaskToForeground(): Boolean {
+        val vd = virtualDisplay ?: return false
+        if (vd.displayId.value == null && !isOnVirtualDisplay()) return false
+        val topPkg = vd.topTaskPackage()
+        var handedOff = vd.moveTopTaskToDefaultDisplay()
+        if (!handedOff && !topPkg.isNullOrBlank()) {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(topPkg)
+            if (launchIntent != null) {
+                val _ = launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                handedOff = runCatching {
+                    context.startActivity(launchIntent)
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        releaseVirtualDisplay()
+        return handedOff
+    }
+
     private suspend fun dispatchTap(a11y: PhoneControlAccessibilityService, x: Int, y: Int): Boolean {
         if (isOnVirtualDisplay()) {
             val sh = shellProvider()

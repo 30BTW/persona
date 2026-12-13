@@ -15,4 +15,6 @@
     <color name="phonetools_overlay_btn_primary">#FF2563EB</color>
     <color name="phonetools_overlay_btn_stop">#FFDC2626</color>
     <color name="phonetools_overlay_button_text">#FFFFFFFF</color>
+    <color name="phonetools_vpreview_surface">#FF020617</color>
+    <color name="phonetools_vpreview_placeholder_text">#FFCBD5E1</color>
 </resources>

@@ -90,6 +90,9 @@ class PhoneControlExecutor(
     val hasActiveSession: Boolean
         get() = _controlState.value.taskId != null
 
+    val isUsingVirtualDisplay: Boolean
+        get() = screenRef.get()?.isUsingVirtualDisplay() == true
+
     private fun screen(): ScreenPort {
         screenRef.get()?.let { return it }
         val created = screenFactory()
@@ -560,6 +563,10 @@ class PhoneControlExecutor(
     fun takeOverFromPhone(): Boolean {
         val cur = _controlState.value
         if (cur.taskId == null || cur.stopRequested) return false
+        val currentScreen = screenRef.get()
+        if (currentScreen?.isUsingVirtualDisplay() == true) {
+            val _ = currentScreen.bringVirtualTaskToForeground()
+        }
         // A request that needs the full screen gets it at once; anything else is handled in place first.
         val phase = if (attention?.fullscreen == true) HandoverPhase.FULLSCREEN else HandoverPhase.INLINE
         setControl(cur.copy(takeoverRequested = true, resumedFromPhone = false, handoverPhase = phase))

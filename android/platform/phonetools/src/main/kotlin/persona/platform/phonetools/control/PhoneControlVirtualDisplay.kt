@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,7 @@ internal interface VirtualDisplayFrameSurface : AutoCloseable {
     val surface: Surface?
     fun setOnFrameAvailable(handler: Handler?, listener: () -> Unit)
     fun acquireLatestInto(reuse: Bitmap?, bufferHeight: Int): Bitmap?
+    fun discardLatest() = Unit
 }
 
 private class ImageReaderFrameSurface(
@@ -61,6 +63,10 @@ private class ImageReaderFrameSurface(
         } finally {
             image.close()
         }
+    }
+
+    override fun discardLatest() {
+        val _ = runCatching { reader.acquireLatestImage()?.close() }
     }
 
     override fun close() {
@@ -108,9 +114,22 @@ internal class PhoneControlVirtualDisplay(
     private var fullFrame: Bitmap? = null
     private var hasFrame: Boolean = false
     private var lastFrameProcessMs: Long = 0L
+    private var trailingCaptureScheduled: Boolean = false
+    private var previewEnabled: Boolean = false
+    private var lastPreviewHash: Long = 0L
+    private var consecutiveBlackFrames: Int = 0
 
     private val _displayId = MutableStateFlow<Int?>(null)
     val displayId: StateFlow<Int?> = _displayId.asStateFlow()
+
+    private val _previewFrames = MutableStateFlow<Bitmap?>(null)
+    val previewFrames: StateFlow<Bitmap?> = _previewFrames.asStateFlow()
+
+    private val _previewProtected = MutableStateFlow(false)
+    val previewProtected: StateFlow<Boolean> = _previewProtected.asStateFlow()
+
+    internal val isPreviewEnabled: Boolean
+        get() = synchronized(lock) { previewEnabled }
 
     val isActive: Boolean
         get() = _displayId.value != null
@@ -207,6 +226,36 @@ internal class PhoneControlVirtualDisplay(
         return runCatching { sh.topTaskPackage(id) }.getOrNull()
     }
 
+    fun topTaskId(): Int {
+        val (id, sh) = synchronized(lock) { _displayId.value to activeShell }
+        if (id == null || sh == null) return -1
+        return runCatching { sh.topTaskId(id) }.getOrDefault(-1)
+    }
+
+    /** Moves the active virtual display's top task back to [Display.DEFAULT_DISPLAY] for user takeover. */
+    fun moveTopTaskToDefaultDisplay(): Boolean {
+        val (id, sh) = synchronized(lock) { _displayId.value to activeShell }
+        if (id == null || sh == null) return false
+        return runCatching { sh.moveTaskToDefaultDisplay(id) }.getOrDefault(false)
+    }
+
+    /**
+     * Enables or disables throttled upright thumbnail generation for the mini-screen preview overlay.
+     * While disabled, zero preview bitmaps are allocated and zero preview frames are emitted.
+     */
+    fun setPreviewEnabled(enabled: Boolean) = synchronized(lock) {
+        if (previewEnabled == enabled) return@synchronized
+        previewEnabled = enabled
+        if (!enabled) {
+            clearPreviewLocked()
+            return@synchronized
+        }
+        val bmp = fullFrame
+        if (_displayId.value != null && hasFrame && bmp != null && !bmp.isRecycled) {
+            publishPreviewLocked(bmp)
+        }
+    }
+
     fun latestFrameJpeg(
         maxEdge: Int = ScreenshotEncoder.DEFAULT_MAX_EDGE,
         quality: Int = ScreenshotEncoder.DEFAULT_QUALITY,
@@ -248,7 +297,40 @@ internal class PhoneControlVirtualDisplay(
         bufferWidth = 0
         bufferHeight = 0
         lastFrameProcessMs = 0L
+        trailingCaptureScheduled = false
+        clearPreviewLocked()
         tearDownThreadLocked()
+    }
+
+    private fun clearPreviewLocked() {
+        lastPreviewHash = 0L
+        consecutiveBlackFrames = 0
+        _previewFrames.value = null
+        _previewProtected.value = false
+    }
+
+    private fun publishPreviewLocked(source: Bitmap) {
+        if (!previewEnabled || _displayId.value == null) return
+        val geom = currentGeometry()
+        val (sampleHash, mostlyBlack) = sampleBitmapHashAndBlack(source, bufferWidth, bufferHeight)
+        if (mostlyBlack) {
+            consecutiveBlackFrames = (consecutiveBlackFrames + 1).coerceAtMost(10)
+            if (consecutiveBlackFrames >= PROTECTED_FRAME_THRESHOLD) {
+                _previewProtected.value = true
+            }
+        } else {
+            consecutiveBlackFrames = 0
+            _previewProtected.value = false
+        }
+        if (sampleHash != lastPreviewHash || _previewFrames.value == null) {
+            lastPreviewHash = sampleHash
+            _previewFrames.value = uprightDisplayFrame(
+                buffer = source,
+                geometry = geom,
+                maxWidth = PREVIEW_MAX_WIDTH_PX,
+                paint = paint,
+            )
+        }
     }
 
     private fun currentGeometry(): DisplayFrameGeometry {
@@ -274,6 +356,7 @@ internal class PhoneControlVirtualDisplay(
     }
 
     private fun tearDownThreadLocked() {
+        frameHandler?.removeCallbacksAndMessages(null)
         val _ = frameThread?.quitSafely()
         frameThread = null
         frameHandler = null
@@ -283,14 +366,58 @@ internal class PhoneControlVirtualDisplay(
         val now = SystemClock.uptimeMillis()
         synchronized(lock) {
             if (_displayId.value == null || frameSurface !== surface) return
-            if (frameMinIntervalMs > 0L && lastFrameProcessMs > 0L && now - lastFrameProcessMs < frameMinIntervalMs) {
+            val elapsed = now - lastFrameProcessMs
+            if (frameMinIntervalMs > 0L && lastFrameProcessMs > 0L && elapsed < frameMinIntervalMs) {
+                if (!trailingCaptureScheduled) {
+                    val handler = frameHandler
+                    if (handler != null) {
+                        trailingCaptureScheduled = true
+                        val delayMs = (frameMinIntervalMs - elapsed).coerceAtLeast(16L)
+                        val _ = handler.postDelayed({
+                            synchronized(lock) { trailingCaptureScheduled = false }
+                            captureFromSurface(surface)
+                        }, delayMs)
+                        return
+                    }
+                }
+                surface.discardLatest()
                 return
             }
             val updated = surface.acquireLatestInto(fullFrame, bufferHeight) ?: return
             fullFrame = updated
             hasFrame = true
             lastFrameProcessMs = now
+            if (previewEnabled) {
+                publishPreviewLocked(updated)
+            }
         }
+    }
+
+    private fun sampleBitmapHashAndBlack(bmp: Bitmap, contentW: Int, contentH: Int): Pair<Long, Boolean> {
+        val w = minOf(contentW, bmp.width)
+        val h = minOf(contentH, bmp.height)
+        if (w <= 0 || h <= 0) return 0L to false
+        var hash = -3750763034362895579L
+        val stepX = (w / 8).coerceAtLeast(1)
+        val stepY = (h / 8).coerceAtLeast(1)
+        var nonBlack = 0
+        var total = 0
+        var y = stepY / 2
+        while (y < h) {
+            var x = stepX / 2
+            while (x < w) {
+                val px = bmp[x, y]
+                hash = (hash xor px.toLong()) * 1099511628211L
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                if (r > 8 || g > 8 || b > 8) nonBlack++
+                total++
+                x += stepX
+            }
+            y += stepY
+        }
+        return hash to (total > 0 && nonBlack == 0)
     }
 
     private fun resolveMainDisplayGeometry(): Triple<Int, Int, Int> {
@@ -313,6 +440,8 @@ internal class PhoneControlVirtualDisplay(
         const val MAX_HEIGHT = 3200
         const val MIN_DPI = 160
         const val MAX_DPI = 640
+        internal const val PREVIEW_MAX_WIDTH_PX = 320
+        internal const val PROTECTED_FRAME_THRESHOLD = 2
         private const val FRAME_MIN_INTERVAL_MS = 180L
         private val labelSequence = AtomicInteger(0)
     }

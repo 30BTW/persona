@@ -32,6 +32,7 @@ import persona.core.designsystem.Status
 import persona.core.designsystem.Tokens
 import persona.platform.phonetools.PhoneToolSettings
 import persona.platform.phonetools.R
+import persona.platform.phonetools.control.shell.PrivilegedShellController
 
 /** What the status tag under the Remote screen control switch says. */
 internal enum class PhoneControlStatus { Off, NeedsAccessibility, Ready }
@@ -54,6 +55,7 @@ internal fun PhoneControlSection(
     snapshot: () -> DeviceControlSnapshot,
     revision: Int,
     onError: (String?) -> Unit,
+    privilegedShell: PrivilegedShellController = PrivilegedShellController.NoOp,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -175,6 +177,12 @@ internal fun PhoneControlSection(
                     Modifier.padding(horizontal = Tokens.Space.l).padding(bottom = Tokens.Space.l),
                     style = PersonaTheme.type.caption,
                     color = PersonaTheme.palette.ink3,
+                )
+                JDivider()
+                PrivilegedShellSection(
+                    settings = settings,
+                    controller = privilegedShell,
+                    onError = onError,
                 )
             }
         }

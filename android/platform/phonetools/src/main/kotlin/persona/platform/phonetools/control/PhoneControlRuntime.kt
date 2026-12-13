@@ -66,6 +66,9 @@ class PhoneControlRuntime(
     overlayFactory: ((TaskOverlayActions) -> TaskStatusOverlay)? = { actions -> TaskStatusOverlay(context.applicationContext, actions) },
     /** Optional privileged shell controller (built-in wireless ADB / Shizuku); stays dormant until explicitly gated on. */
     val privilegedShell: PrivilegedShellController = PrivilegedShellController.NoOp,
+    previewOverlayFactory: ((VirtualDisplayPreviewActions) -> VirtualDisplayPreviewOverlay)? = { actions ->
+        VirtualDisplayPreviewOverlay(context.applicationContext, actions)
+    },
 ) : AutoCloseable {
 
     private val appContext = context.applicationContext
@@ -78,6 +81,13 @@ class PhoneControlRuntime(
     private var disconnectGraceJob: Job? = null
     private val notifications = PhoneControlNotifications(appContext)
     private val overlay: TaskStatusOverlay? = if (automation) null else overlayFactory?.invoke(OverlayActions())
+    internal val previewOverlay: VirtualDisplayPreviewOverlay? =
+        if (automation) null else previewOverlayFactory?.invoke(PreviewActions())
+    private var previewFrameJob: Job? = null
+    @Volatile
+    private var lastOverlaySummary: OverlayTaskSummary = OverlayTaskSummary.Idle
+    @Volatile
+    private var previewOwnsOverlay: Boolean = false
     private val notificationHandler = PhoneControlNotificationHandler { action, taskId ->
         if (taskId.isEmpty() || taskId != executor.activeTaskId) return@PhoneControlNotificationHandler
         val _ = when (action) {
@@ -118,7 +128,7 @@ class PhoneControlRuntime(
             secure = km?.isDeviceSecure ?: false,
             helperAvailable = PhoneControlAccessibilityService.instance.value != null,
             userUnlocked = um?.isUserUnlocked ?: true,
-            overlayActive = overlay?.isShowing ?: false,
+            overlayActive = (overlay?.isShowing == true) || (previewOverlay?.isShowing == true),
             residentConnection = resident.value,
             permissions = permissionsProvider(),
             safetyPolicy = currentSafetyConfig(),
@@ -139,7 +149,7 @@ class PhoneControlRuntime(
         deviceStateProvider = deviceStateProvider,
         onSessionLifecycle = ::handleSessionLifecycle,
         handedOutCodes = PhoneControlGateState.notificationBuffer::consumedCodes,
-        onOverlayUpdate = { summary -> overlay?.update(summary) },
+        onOverlayUpdate = ::handleOverlayUpdate,
         onAttention = ::showAttention,
         copy = OverlayCopy.fromResources(appContext),
     )
@@ -165,11 +175,16 @@ class PhoneControlRuntime(
                 PhoneControlGateState.update(master, otp)
                 PhoneControlGateState.updatePrivilegedShell(privileged)
                 if (!master || !privileged) {
+                    stopVirtualPreview()
                     virtualDisplay.release()
                     privilegedShell.releaseAllDisplays()
                 }
                 privilegedShell.setActive(master && privileged)
-                if (!master) tearDown(sendUnregister = registered)
+                if (!master) {
+                    tearDown(sendUnregister = registered)
+                } else if (!privileged) {
+                    syncOverlays(lastOverlaySummary)
+                }
             }
         }
         scope.launch {
@@ -179,9 +194,15 @@ class PhoneControlRuntime(
             ) { shellState, a11y ->
                 shellState.isReady && a11y != null
             }.distinctUntilChanged().collect { ready ->
-                if (!ready && virtualDisplay.isActive) {
+                if (!ready && (virtualDisplay.isActive || previewOwnsOverlay)) {
                     virtualDisplay.release()
+                    syncOverlays(lastOverlaySummary)
                 }
+            }
+        }
+        scope.launch {
+            virtualDisplay.displayId.collect {
+                syncOverlays(lastOverlaySummary)
             }
         }
         if (transport != null && !automation) {
@@ -368,6 +389,70 @@ class PhoneControlRuntime(
         }
     }
 
+    private inner class PreviewActions : VirtualDisplayPreviewActions {
+        override fun onTakeOver() {
+            val _ = executor.takeOverFromPhone()
+        }
+
+        override fun onStop() {
+            val _ = executor.stopFromPhone()
+        }
+    }
+
+    private fun handleOverlayUpdate(summary: OverlayTaskSummary) {
+        lastOverlaySummary = summary
+        syncOverlays(summary)
+    }
+
+    private fun syncOverlays(summary: OverlayTaskSummary) {
+        val gateAllowed = isEffectiveEnabled() && PhoneControlGateState.isPrivilegedShellActive()
+        val usingVirtual = virtualDisplay.isActive || executor.isUsingVirtualDisplay
+        val preview = previewOverlay
+        val shouldUsePreview = preview != null &&
+            gateAllowed &&
+            usingVirtual &&
+            summary.active &&
+            !summary.takenOver &&
+            summary.taskId != null
+
+        if (shouldUsePreview) {
+            previewOwnsOverlay = true
+            overlay?.hide()
+            val _ = preview.update(summary, usingVirtualDisplay = true, gateAllowed = true)
+            startPreviewFrameCollection()
+            return
+        }
+
+        val wasPreviewOwned = previewOwnsOverlay
+        previewOwnsOverlay = false
+        stopVirtualPreview()
+        if (wasPreviewOwned && (!summary.active || !isEffectiveEnabled())) {
+            overlay?.hide()
+        } else {
+            overlay?.update(summary)
+        }
+    }
+
+    private fun startPreviewFrameCollection() {
+        virtualDisplay.setPreviewEnabled(true)
+        if (previewFrameJob?.isActive == true) return
+        previewFrameJob = scope.launch {
+            combine(
+                virtualDisplay.previewFrames,
+                virtualDisplay.previewProtected,
+            ) { frame, isProtected -> frame to isProtected }.collect { (frame, isProtected) ->
+                previewOverlay?.updateFrame(frame, isProtected)
+            }
+        }
+    }
+
+    private fun stopVirtualPreview() {
+        previewFrameJob?.cancel()
+        previewFrameJob = null
+        virtualDisplay.setPreviewEnabled(false)
+        previewOverlay?.hide()
+    }
+
     private fun handleSessionLifecycle(active: Boolean, terminal: Boolean) {
         cancelDisconnectGraceTimer()
         when {
@@ -404,6 +489,9 @@ class PhoneControlRuntime(
         cancelDisconnectGraceTimer()
         inFlightJobs.values.forEach { it.cancel(CancellationException("control_disabled")) }
         inFlightJobs.clear()
+        lastOverlaySummary = OverlayTaskSummary.Idle
+        previewOwnsOverlay = false
+        stopVirtualPreview()
         executor.resetSession()
         virtualDisplay.release()
         privilegedShell.releaseAllDisplays()
@@ -416,10 +504,12 @@ class PhoneControlRuntime(
 
     override fun close() {
         PhoneControlNotificationBridge.unregister(notificationHandler)
+        stopVirtualPreview()
         virtualDisplay.release()
         privilegedShell.releaseAllDisplays()
         privilegedShell.setActive(false)
         tearDown(sendUnregister = registered)
+        previewOverlay?.close()
         overlay?.close()
         notifications.cancelAttention()
         PhoneControlGateState.resetForShutdown()

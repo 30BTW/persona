@@ -62,4 +62,14 @@ class PhoneControlShellWiringTest {
         assertEquals(null, first.activeShell())
         first.releaseAllDisplays()
     }
+
+    @Test
+    fun aidlAndShellServicesPreserveTransactionsAndExposeHandoff() {
+        val aidl = read("android/platform/phonetools/src/main/aidl/persona/platform/phonetools/control/shell/IPhoneControlShell.aidl")
+        assertTrue(aidl.contains("boolean injectText(int displayId, String text) = 13;"))
+        assertTrue(aidl.contains("boolean moveTaskToDefaultDisplay(int displayId) = 14;"))
+
+        val shizuku = read("android/platform/phonetools/src/main/kotlin/persona/platform/phonetools/control/shell/ShizukuPhoneControlService.kt")
+        assertTrue(shizuku.contains("override fun moveTaskToDefaultDisplay(displayId: Int): Boolean"))
+    }
 }
