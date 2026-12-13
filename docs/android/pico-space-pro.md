@@ -236,7 +236,7 @@ You can also preview spatial CSS and multi-window affordances in a desktop brows
 
 ### 1. Regenerate layered 3D launcher icons (`PXRC-Package-R1001`)
 
-When updating the 1024 × 1024 background and foreground icon layers, regenerate the layer PNGs, their SDF maps and the `icon_3d_list` / `icon_sdf_list` arrays with PICO's official spatial icon tooling (see the PICO developer documentation for the current tool and its options), and replace the files under `android/spacepro/src/main/res/` in place.
+When updating the three 1024 × 1024 icon layers, regenerate the layer PNGs, their SDF maps and the `icon_3d_list` / `icon_sdf_list` arrays with PICO's official spatial icon tooling (see the PICO developer documentation for the current tool and its options), and replace the files under `android/spacepro/src/main/res/` in place.
 
 Confirm `array/icon_3d_list`, `array/icon_sdf_list`, `icon_3d_layer_{0,1,2}.png`, `icon_3d_sdf_{0,1,2}.png`, and `mipmap-xxxhdpi/ic_spatial_launcher.png` are present in the release APK via `aapt2 dump resources`.
 
