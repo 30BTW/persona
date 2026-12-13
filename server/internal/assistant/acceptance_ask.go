@@ -272,6 +272,9 @@ func (s *Service) acceptCard(ctx context.Context, t Todo, a acceptAsk, again boo
 	}
 	c.Markdown(i18n.T(l, "assistant-reports.accept_lines", i18n.Args{"changed": botcard.EscapeMarkdown(a.Changed), "link": link,
 		"how": botcard.EscapeMarkdown(how)}))
+	if notice := acceptedDeliveryNotice(l, t); notice != "" {
+		c.Markdown(botcard.EscapeMarkdown(strings.TrimSpace(notice)))
+	}
 	for _, item := range normalizedCardLinks(a.Link, a.Links) {
 		if item.URL != a.Link {
 			c.Markdown("[" + botcard.EscapeMarkdown(item.Label) + "](" + item.URL + ")")

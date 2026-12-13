@@ -313,8 +313,12 @@ func verifyPRs(ctx context.Context, hostFor PRHostFunc, c claims, now time.Time)
 		}
 		host, hostName := hostFor(ctx, prURL)
 		if host == nil {
-			check.Status, check.Reason = assistantwire.DeliveryUnverified, "unsupported_host"
+			check.Status, check.Reason = assistantwire.DeliveryUnverified, repository.PRFollowupReasonHostNotConnected
 			check.Summary = "PR status was not checked: no code host can read this link."
+			if err := ctx.Err(); err != nil {
+				check.Reason = "pr_read_failed"
+				check.Summary = "PR status was not checked: " + clipError(err.Error())
+			}
 			out = append(out, check)
 			continue
 		}
@@ -324,6 +328,9 @@ func verifyPRs(ctx context.Context, hostFor PRHostFunc, c claims, now time.Time)
 		if err != nil {
 			check.Status, check.Reason = assistantwire.DeliveryUnverified, "pr_read_failed"
 			check.Summary = "PR status was not checked: " + clipError(err.Error())
+			if errors.Is(err, repository.ErrReviewUnsupported) && repositoryOf(prURL).host != "github.com" {
+				check.Reason = repository.PRFollowupReasonHostNotConnected
+			}
 			check.Source = hostName
 			out = append(out, check)
 			continue
@@ -492,7 +499,10 @@ func commitChecks(c claims, observations []commitObservation, prs []assistantwir
 			check.Status, check.Reason = assistantwire.DeliveryUnverified, "commit_pr_head_unavailable"
 			check.Summary = "Commit " + short(ob.full) + " exists, but the PR head was not observed, so its revision agreement could not be verified."
 		case len(c.prURLs) > 0:
-			check.Status, check.Reason = assistantwire.DeliveryUnverified, "commit_pr_unavailable"
+			check.Status, check.Reason = assistantwire.DeliveryUnverified, "commit_pr_read_failed"
+			if pr != nil && pr.Reason == repository.PRFollowupReasonHostNotConnected {
+				check.Reason = repository.PRFollowupReasonHostNotConnected
+			}
 			check.Summary = "Commit " + short(ob.full) + " exists, but the PR revision could not be read for comparison."
 		default:
 			check.Status, check.Reason = assistantwire.DeliveryVerified, "commit_exists"
@@ -573,6 +583,9 @@ func verifyGate(ctx context.Context, call NodeCall, c claims, commits []commitOb
 	check.Status = assistantwire.DeliveryUnverified
 	check.Reason = nodeFailureReason(lastErr, "gate_unavailable")
 	check.Summary = "Gate status was not checked: " + clipError(errorString(lastErr))
+	if check.Reason == "verifier_not_configured" {
+		check.Reason = repository.PRFollowupReasonHostNotConnected
+	}
 	return check
 }
 

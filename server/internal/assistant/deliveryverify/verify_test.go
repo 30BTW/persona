@@ -252,7 +252,7 @@ func TestMissingVerifierAndTimeoutAreUnverified(t *testing.T) {
 		err  error
 		want string
 	}{
-		"not configured": {errors.New("no delivery gate verifier is configured for this repository"), "verifier_not_configured"},
+		"not configured": {errors.New("no delivery gate verifier is configured for this repository"), repository.PRFollowupReasonHostNotConnected},
 		"timeout":        {errors.New("delivery gate verifier timed out"), "node_timeout"},
 		"offline":        {errors.New("machine_offline: node is not connected"), "node_offline"},
 	} {
@@ -279,6 +279,29 @@ func TestPRReadFailureIsUnverifiedAndNeverMerged(t *testing.T) {
 	pr := checkOf(t, report, assistantwire.DeliveryCheckPR)
 	if pr.Status != assistantwire.DeliveryUnverified || pr.Reason != "pr_read_failed" || pr.PRState != "" {
 		t.Fatalf("PR = %+v", pr)
+	}
+}
+
+func TestCommitComparisonDistinguishesUnsupportedHostAndTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, prReason, commitReason string
+		err                          error
+	}{
+		{name: "unsupported", err: repository.ErrReviewUnsupported,
+			prReason: repository.PRFollowupReasonHostNotConnected, commitReason: repository.PRFollowupReasonHostNotConnected},
+		{name: "timeout", err: context.DeadlineExceeded, prReason: "pr_read_failed", commitReason: "commit_pr_read_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := &nodeAnswer{commit: repositorywire.DeliveryCommitExistsResult{Exists: true, FullSHA: headSHA}}
+			closeout := strings.ReplaceAll(closeoutWith("yes", headSHA), prURL, "https://git.example.test/team/app/merge_requests/3")
+			report := runCheck(t, closeout, repository.ReviewStatus{}, tc.err, node)
+			pr := checkOf(t, report, assistantwire.DeliveryCheckPR)
+			commit := checkOf(t, report, assistantwire.DeliveryCheckCommit)
+			if pr.Status != assistantwire.DeliveryUnverified || pr.Reason != tc.prReason ||
+				commit.Status != assistantwire.DeliveryUnverified || commit.Reason != tc.commitReason {
+				t.Fatalf("PR = %+v, commit = %+v", pr, commit)
+			}
+		})
 	}
 }
 

@@ -321,11 +321,7 @@ func TestPRFollowupHostNotConnectedOnCreation(t *testing.T) {
 		s.deploy.listPaths = []string{}
 		s.setTaskStage(context.Background(), todo.ID, "review", unsupportedMR)
 
-		if _, err := acceptReview(s, todo.ID, map[string]any{"link": unsupportedMR}); err == nil || !strings.Contains(err.Error(), "git.example.test") || len(followupRows(t, s)) != 0 {
-			t.Fatalf("unsupported host must block acceptance before follow-ups: %v", err)
-		}
-		setDeliveryGate(t, s, deliveryGateOff)
-		if _, err := acceptReview(s, todo.ID, nil); err != nil {
+		if _, err := acceptReview(s, todo.ID, map[string]any{"link": unsupportedMR}); err != nil {
 			t.Fatal(err)
 		}
 		rows := followupRows(t, s)

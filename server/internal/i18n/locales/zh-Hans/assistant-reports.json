@@ -195,7 +195,7 @@
   "delivery_host_unavailable": "任务 {task} 暂不能验收：无法核验 {pr}（{reason}）。{guidance}请由任务所有者决定，不要仅因无法核验就要求重新合并、部署、搁置或取消任务。",
   "accept_delivery_host": "代码托管平台未连接或暂不支持。任务所有者可连接对应平台，将不属于交付内容的链接改为参考（reference），或在「设置 › 自动化」中将 delivery_gate 设为 off。",
   "accept_delivery_query": "暂时无法核验交付状态，本次通过未生效。请稍后重试。",
-  "delivery_host_not_connected": " {pr} 的交付没有核对：Persona 还读不了 {host} 上的合并请求，以你的督办证据为准。",
+  "delivery_host_not_connected": " {pr} 所在的代码平台（{host}）未核验，以主管提供的证据为准。",
   "delivery_host_unchecked": " {pr} 的交付在 {host} 上没能核对（{reason}），以你的督办证据为准。",
   "decision_not_delivered": "用户已决定：{decision}。已记下，但没发到 Agent（{error}），也没有自动重发：等 Agent 能接收时由你转给它",
   "not_met": "**未达成**：{list}",

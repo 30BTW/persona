@@ -860,6 +860,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 			return "", err
 		}
 	}
+	reviewEvidence := delivery.withUncheckedPRs(nil, time.Now().UTC())
 	var closing *taskReviewClose
 	if verdict == reviewAccepted || verdict == reviewCancelled {
 		reason := cmp.Or(clip(oneLine(note), 80), "验收通过") // i18n-ignore: done_reason, as a conversation's review writes it
@@ -916,7 +917,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 				verdict, over, overSafetyCap, overCount = reviewNeedsUser, true, safetyCap, count
 			}
 		}
-		r := TaskReview{At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, VerifiedDelivery: delivery}
+		r := TaskReview{At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, VerifiedDelivery: delivery, DeliveryVerification: reviewEvidence}
 		if verdict == reviewAccepted && t.DoneAt == nil {
 			r.UnconfirmedOwnerInstructions = v.unconfirmedOwnerInstructions(t.Agents)
 		}
@@ -987,7 +988,8 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 			return fmt.Sprintf("Worker task %s is cancelled and closed; its conversation stays usable until its Agent is idle "+
 				"and the user has been inactive for 10 minutes, then it is stopped and archived (its terminal stays).", t.ID), nil
 		}
-		return fmt.Sprintf("Worker task %s is accepted and closed; its agent is stopped once it stays still (its terminal stays).", t.ID), nil
+		return fmt.Sprintf("Worker task %s is accepted and closed; its agent is stopped once it stays still (its terminal stays).", t.ID) +
+			uncheckedDeliveryNotice(s.lang(ctx), reviewEvidence), nil
 	case reviewNeedsUser:
 		why := cmp.Or(clip(oneLine(a.Reason), 200), clip(oneLine(note), 200))
 		n := cmp.Or(overCount, reworkCap)

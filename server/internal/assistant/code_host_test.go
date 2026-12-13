@@ -5,12 +5,14 @@ package assistant
 import (
 	"context"
 	"errors"
+	"html"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
@@ -31,23 +33,25 @@ func codeHostReviewService(t *testing.T, p *mergeRequestProvider, pr string) (*S
 
 func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		provider bool
-		state    string
-		off      bool
-		fail     error
-		pr       string
-		refuse   string
-		live     bool
+		name      string
+		provider  bool
+		state     string
+		off       bool
+		fail      error
+		pr        string
+		refuse    string
+		live      bool
+		unchecked bool
 	}{
 		{name: "open on a provider", provider: true, state: "open", pr: acmeMR, refuse: "not merged"},
 		{name: "closed on a provider", provider: true, state: "closed", pr: acmeMR, refuse: "not merged"},
 		{name: "merged on a provider", provider: true, state: "merged", pr: acmeMR},
 		{name: "provider merge satisfies inherited live", provider: true, state: "merged", pr: acmeMR, live: true},
-		{name: "provider without states", provider: true, pr: acmeMR, refuse: "code.acme.test"},
+		{name: "provider without states", provider: true, pr: acmeMR, unchecked: true},
+		{name: "provider times out", provider: true, pr: acmeMR, fail: context.DeadlineExceeded, refuse: "交付状态暂时无法验证"},
 		{name: "provider off", provider: true, state: "open", off: true, pr: acmeMR, refuse: "provider_off"},
 		{name: "provider fails", provider: true, state: "open", fail: &repository.ProviderError{Code: "not_signed_in", Provider: "Acme Code"}, pr: acmeMR, refuse: "not_signed_in"},
-		{name: "host no one reads", pr: "https://git.example.test/team/app/merge_requests/3", refuse: "git.example.test"},
+		{name: "host no one reads", pr: "https://git.example.test/team/app/merge_requests/3", live: true, unchecked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p *mergeRequestProvider
@@ -77,6 +81,50 @@ func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 			}
 			if got.DoneAt == nil {
 				t.Fatalf("not closed: %s", res)
+			}
+			if tc.unchecked {
+				r := triageLatestReview(got.Supervision)
+				if r == nil || r.Verdict != reviewAccepted || r.DeliveryVerification == nil ||
+					!slices.ContainsFunc(r.DeliveryVerification.Checks, func(c assistantwire.DeliveryCheck) bool {
+						return c.Kind == assistantwire.DeliveryCheckPR && c.URL == tc.pr &&
+							c.Status == assistantwire.DeliveryUnverified && c.Reason == repository.PRFollowupReasonHostNotConnected
+					}) {
+					t.Fatalf("acceptance did not record the unchecked MR: %+v", r)
+				}
+				const notice = "未核验，以主管提供的证据为准"
+				card := s.conclusionCard(t.Context(), got, acceptAsk{Conclusion: true}).JSON()
+				if !strings.Contains(res, notice) || !strings.Contains(card, notice) || !strings.Contains(html.UnescapeString(card), tc.pr) {
+					t.Fatalf("unchecked MR missing from the reply or card: %s; %s", res, card)
+				}
+			}
+		})
+	}
+}
+
+func TestUnsupportedDeliveryStillChecksGitHubPR(t *testing.T) {
+	const mr = "https://git.example.test/team/app/merge_requests/3"
+	for _, tc := range []struct {
+		name   string
+		forge  *fakeForge
+		refuse string
+	}{
+		{name: "merged", forge: &fakeForge{merged: true, sha: mergeSHA}},
+		{name: "open", forge: &fakeForge{}, refuse: "not merged"},
+		{name: "timeout", forge: &fakeForge{err: context.DeadlineExceeded}, refuse: "交付状态暂时无法验证"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, todo := codeHostReviewService(t, nil, mr)
+			s.deploy.forge = tc.forge
+			s.setTaskStage(t.Context(), todo.ID, "review", "https://github.com/o/r/pull/9")
+			// Make the unsupported MR primary so the gate encounters it before GitHub.
+			s.setTaskStage(t.Context(), todo.ID, "review", mr)
+			res, err := acceptReview(s, todo.ID, nil)
+			if tc.refuse == "" {
+				if err != nil || todoNow(s, todo.ID).DoneAt == nil {
+					t.Fatalf("merged GitHub PR and unchecked MR did not pass: %v; %s", err, res)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.refuse) || todoNow(s, todo.ID).DoneAt != nil {
+				t.Fatalf("GitHub gate result: %v; %s, want %q", err, res, tc.refuse)
 			}
 		})
 	}
@@ -145,7 +193,7 @@ func TestAcceptedReadsNodeAdapterDelivery(t *testing.T) {
 		{name: "current detail is merged", link: repositorywire.AdapterLinkOpen, detail: repositorywire.AdapterLinkMerged},
 		{name: "fallback is open", link: repositorywire.AdapterLinkOpen, blocked: true},
 		{name: "fallback is merged", link: repositorywire.AdapterLinkMerged},
-		{name: "state is unavailable", blocked: true},
+		{name: "adapter cannot read the state"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _, todo := newLinkedDeliveryTask(t, repository.TaskLink{

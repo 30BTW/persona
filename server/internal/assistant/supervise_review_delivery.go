@@ -34,6 +34,7 @@ type reviewDelivery struct {
 	DeliveryPRs      []string                     `json:"delivery_prs,omitempty"`
 	DeliveryIssues   []string                     `json:"delivery_issues,omitempty"`
 	PRHeads          map[string]string            `json:"pr_heads,omitempty"`
+	uncheckedPRs     []string                     // observations, stored in TaskReview.DeliveryVerification
 }
 
 func (p *reviewDelivery) guard(g db.TodoReviewGuard) db.TodoReviewGuard {
@@ -140,6 +141,11 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 	}
 	for _, pr := range prs {
 		if err := s.verifyDeliveryPR(ctx, t.ID, pr, gate, mode); err != nil {
+			if err == errReviewUnsupported {
+				proof.uncheckedPRs = append(proof.uncheckedPRs, pr)
+				recordFollowupWatchHint(ctx, pr, repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonUnsupportedHost)
+				continue
+			}
 			if legacy && pr == t.PRURL {
 				if current, cleanupErr := s.tryForgetNonPR(ctx, t, err); cleanupErr != nil {
 					return nil, cleanupErr
@@ -228,17 +234,77 @@ func (s *Service) verifyDeliveryPR(ctx context.Context, id, pr, gate string, mod
 	if !ciPRURL.MatchString(pr) {
 		wait, stop := providerCall(withProviderBudget(ctx))
 		s.awaitProviders(wait)
+		waitErr := wait.Err()
 		stop()
+		if waitErr != nil && !s.providersListed() {
+			return s.deliveryUnavailable(ctx, id, pr, waitErr)
+		}
 	}
 	host, _ := s.codeHostFor(ctx, pr)
 	if host == nil {
-		return s.deliveryUnavailable(ctx, id, pr, errReviewUnsupported)
+		if err := ctx.Err(); err != nil {
+			return s.deliveryUnavailable(ctx, id, pr, err)
+		}
+		return errReviewUnsupported
 	}
 	status, err := host.ReviewStatus(ctx, pr)
+	if errors.Is(err, errReviewUnsupported) && !ciPRURL.MatchString(pr) {
+		return errReviewUnsupported
+	}
 	if err != nil {
 		return s.deliveryUnavailable(ctx, id, pr, err)
 	}
 	return taskapp.CheckReviewPR(id, pr, gate, mode, status)
+}
+
+// withUncheckedPRs records the acceptance-time observation even when the optional
+// closeout report is absent or describes a different result.
+func (p *reviewDelivery) withUncheckedPRs(report *assistantwire.DeliveryVerification, now time.Time) *assistantwire.DeliveryVerification {
+	if p == nil || len(p.uncheckedPRs) == 0 {
+		return report
+	}
+	result := assistantwire.DeliveryVerification{SchemaVersion: assistantwire.DeliveryVerificationSchemaVersion, CheckedAt: now}
+	if report != nil {
+		result = *report
+		result.Checks = slices.Clone(report.Checks)
+	}
+	for _, pr := range p.uncheckedPRs {
+		check := assistantwire.DeliveryCheck{Kind: assistantwire.DeliveryCheckPR, Status: assistantwire.DeliveryUnverified,
+			Reason: repository.PRFollowupReasonHostNotConnected, URL: pr, Subject: pr, ObservedAt: now,
+			Summary: "This code platform was not verified."}
+		index := slices.IndexFunc(result.Checks, func(c assistantwire.DeliveryCheck) bool {
+			return c.Kind == assistantwire.DeliveryCheckPR && normalizePRKey(c.URL) == normalizePRKey(pr)
+		})
+		if index < 0 {
+			result.Checks = append(result.Checks, check)
+		} else {
+			result.Checks[index] = check
+		}
+	}
+	return &result
+}
+
+func uncheckedDeliveryNotice(lang i18n.Lang, report *assistantwire.DeliveryVerification) string {
+	if report == nil {
+		return ""
+	}
+	var notice strings.Builder
+	for _, check := range report.Checks {
+		if check.Kind == assistantwire.DeliveryCheckPR && check.Status == assistantwire.DeliveryUnverified &&
+			check.Reason == repository.PRFollowupReasonHostNotConnected {
+			if host, ok := repository.RemoteHost(check.URL); ok {
+				notice.WriteString(i18n.T(lang, "assistant-reports.delivery_host_not_connected", i18n.Args{"pr": check.URL, "host": host}))
+			}
+		}
+	}
+	return notice.String()
+}
+
+func acceptedDeliveryNotice(lang i18n.Lang, t Todo) string {
+	if review := triageLatestReview(t.Supervision); review != nil && review.Verdict == reviewAccepted {
+		return uncheckedDeliveryNotice(lang, review.DeliveryVerification)
+	}
+	return ""
 }
 
 // tryForgetNonPR checks whether a failing PR lookup on pr was actually a non-PR (e.g. an issue number saved as a PR);
