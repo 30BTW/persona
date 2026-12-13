@@ -1,6 +1,6 @@
 {
   "name": "agents_list",
-  "description": "Coding agents running on the user's computers (herdr) with state: needs_you (awaiting answer/approval), working, unread (finished, unseen), idle; done = finished in last 24h; muted = muted snapshot agents (both include work conclusion when known). Each line gives machine, session_id, project, title, last update and last message, plus launcher=, usage_limit (with resets_at when known; agent_switch moves it), and ultracode=on/off (omitted = unknown; on = multi-agent workflow, wait without nudging). Faster and more accurate than ssh + herdr. Output stays head+tail bounded (default 9000 bytes) with launcher health lines preserved at the end; paginate with offset/limit.\n\nIndented lines show pending interactions: questions include interaction_id (interaction_answer); approvals are given in the app.",
+  "description": "List coding Agents by state. Rows show machine, session_id, project, title, latest update/message, launcher, usage_limit (resets_at if known; use agent_switch) and ultracode (on = multi-agent, wait without nudging; absent = unknown). Done and muted include conclusions when known. Page with offset/limit; output keeps head, tail and launcher health (default 9000 bytes).\n\nAnswer questions by interaction_id with interaction_answer; approve in the app.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -9,6 +9,7 @@
         "enum": [
           "active",
           "needs_you",
+          "user_needs_you",
           "working",
           "unread",
           "idle",
@@ -17,7 +18,7 @@
           "archived",
           "all"
         ],
-        "description": "default active = needs_you+working+unread; done = 24h finished; muted = muted snapshot; archived = archived only; all = include archived"
+        "description": "needs_you: all waits including supervisor-held. user_needs_you: badge sessions, including terminal waits; folds children, excludes held-only, quiet and muted. Default active: needs_you+working+unread (finished unseen). done: last 24h. all includes archived."
       },
       "machine": {
         "type": "string"

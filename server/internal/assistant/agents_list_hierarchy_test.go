@@ -98,6 +98,13 @@ func TestAgentsListKeepsFoldedHelperApprovalOnParent(t *testing.T) {
 		!strings.Contains(got, "interaction_id=child-approval") {
 		t.Fatalf("the parent must keep the child's answerable approval without a second row:\n%s", got)
 	}
+	if user := s.describeAgents(t.Context(), userNeedsYou, "", ""); user != got {
+		t.Fatalf("the open child approval must count once under its parent:\n%s", user)
+	}
+	f.hubCards[0].Delegating = true
+	if user := s.describeAgents(t.Context(), userNeedsYou, "", ""); strings.Contains(user, "session_id=") {
+		t.Fatalf("a held child approval cannot turn into a parent terminal wait:\n%s", user)
+	}
 }
 
 func TestAgentsListKeepsCrossMachineFoldedApprovalOnParent(t *testing.T) {
@@ -129,5 +136,8 @@ func TestAgentsListKeepsCrossMachineFoldedApprovalOnParent(t *testing.T) {
 	if strings.Count(byParentMachine, "session_id=") != 1 || !strings.Contains(byParentMachine, "session_id=parent ") ||
 		!strings.Contains(byParentMachine, "interaction_id=cross-approval") {
 		t.Fatalf("agents_list(machine=mac) dropped cross-machine folded child approval:\n%s", byParentMachine)
+	}
+	if user := s.describeAgents(t.Context(), userNeedsYou, "mac", ""); user != byParentMachine {
+		t.Fatalf("the badge lost a cross-machine approval:\n%s", user)
 	}
 }

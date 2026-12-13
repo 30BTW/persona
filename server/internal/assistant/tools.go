@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
+	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -2371,6 +2372,19 @@ func (s *Service) describeAgentsFor(ctx context.Context, callerMachine, self, st
 	return s.describeAgentsPage(ctx, callerMachine, self, state, machine, query, scopeArg, 0, 0, 0, spaces...)
 }
 
+const userNeedsYou = "user_needs_you"
+
+func countedAgentRows(sessions []proto.Session, cards []proto.Interaction) map[[2]string]bool {
+	fleetcountadapt.AttachViews(sessions, func(*proto.Session) bool { return false }, cards)
+	counted := make(map[[2]string]bool)
+	for _, session := range sessions {
+		if view := session.View(); view != nil && view.Counted {
+			counted[[2]string{session.MachineID, session.SessionID}] = true
+		}
+	}
+	return counted
+}
+
 func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, state, machine, query, scopeArg string, limit, offset, maxBytes int, spaces ...string) string {
 	explicitSpace := len(spaces) > 0
 	callerSpace := ""
@@ -2409,12 +2423,19 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 	pendingOwn := map[[2]string][]pendingCard{}
 	pendingFolded := map[[2]string][]pendingCard{}
 	folded := map[[2]string]bool{}
+	var badgeCards []proto.Interaction
 	for _, ix := range res.Interactions {
 		if orcaOwnerItemCard(ix) {
 			continue // the owner answers this in Orca; listing its id invites an answer that cannot be delivered
 		}
 		if sp := identity.SpaceAt(ix.Cwd); sp != "" && sp != callerSpace && s.trackPolicy(ctx, sp).DenyMainRead {
 			continue
+		}
+		if state == userNeedsYou {
+			badgeCards = append(badgeCards, ix)
+			if ix.Delegating || ix.MirrorOf != "" || !ix.NeedsAnswer() {
+				continue
+			}
 		}
 		what := ix.Summary
 		if ix.Kind == proto.IxQuestion && len(ix.Questions) > 0 {
@@ -2450,6 +2471,7 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		c proto.Session
 	}
 	var rows []row
+	var legacySessions []proto.Session
 	listedSet := map[[2]string]bool{}
 	var offline, unresponsive []string
 	want, wanted := Device{}, false
@@ -2480,6 +2502,10 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 				continue
 			}
 			source := [2]string{m.ID, c.SessionID}
+			if state == userNeedsYou && (c.View() == nil || c.FoldedUnder() != "") {
+				c.MachineID = m.ID
+				legacySessions = append(legacySessions, c)
+			}
 			if c.FoldedUnder() != "" && (!explicitSpace || targetSpace == callerSpace) {
 				if _, tracked := folded[source]; tracked {
 					folded[source] = true
@@ -2532,6 +2558,13 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 			// Archived ones are out of the apps' lists: only "archived" lists them, and "all" with them marked.
 			switch state {
 			case "all":
+			case userNeedsYou:
+				if c.Quiet || muted[c.SessionID] || c.FoldedUnder() != "" || c.IsSubagent {
+					continue
+				}
+				if view := c.View(); view != nil && !view.Counted {
+					continue
+				}
 			case "archived":
 				if !c.Archived {
 					continue
@@ -2591,10 +2624,20 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 				if source := [2]string{childMid, c.SessionID}; c.FoldedUnder() != "" {
 					if _, tracked := folded[source]; tracked {
 						folded[source] = true
+						if state == userNeedsYou {
+							c.MachineID = childMid
+							legacySessions = append(legacySessions, c)
+						}
 					}
 				}
 			}
 		}
+	}
+	if state == userNeedsYou {
+		counted := countedAgentRows(legacySessions, badgeCards)
+		rows = slices.DeleteFunc(rows, func(candidate row) bool {
+			return candidate.c.View() == nil && !counted[[2]string{candidate.m.ID, candidate.c.SessionID}]
+		})
 	}
 	order := map[string]int{proto.StateNeedsYou: 0, proto.StateWorking: 1, proto.StateUnread: 2, proto.StateIdle: 3}
 	sort.SliceStable(rows, func(i, j int) bool {
