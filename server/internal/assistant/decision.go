@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -154,11 +153,11 @@ type reviewDecision struct {
 
 // decisionSpec holds the raw fields of a needs_user decision before validation and splitting.
 type decisionSpec struct {
-	WhyOwner, Headline, Reason, EvidenceDetail, Recommend, PriorDecision, NewContext, CostOfWaiting string
-	RequireBrief                                                                                    bool
-	Options                                                                                         []DecisionOption
-	OptionFollowUps                                                                                 []*compositeBotMessage
-	VisualEvidence                                                                                  *visualEvidence
+	WhyOwner, Headline, Reason, EvidenceDetail, Recommend, CostOfWaiting string
+	BriefMissing                                                         []string
+	Options                                                              []DecisionOption
+	OptionFollowUps                                                      []*compositeBotMessage
+	VisualEvidence                                                       *visualEvidence
 }
 
 // decisionPushLevel is the push level of a decision the owner is asked, by why it is theirs. Choosing what comes
@@ -316,17 +315,14 @@ func readDecisionSpec(in decisionSpec, modelLed bool) (reviewDecision, error) {
 	if modelLed && d.CostOfWaiting == "" {
 		d.CostOfWaiting = "Delayed until decided."
 	}
-	var missing []string
-	if in.RequireBrief {
-		missing = append(missing, decisionbrief.Missing(in.PriorDecision, in.NewContext, in.Recommend)...)
-	}
+	missing := in.BriefMissing
 	if !slices.Contains(whyOwners, d.WhyOwner) {
 		missing = append(missing, "why_owner (why only the user can decide: "+strings.Join(whyOwners, ", ")+")")
 	}
 	if d.Headline == "" {
 		missing = append(missing, "headline or reason (one sentence, <= 120 chars: what is to be decided)")
 	}
-	if d.Recommend == "" && !in.RequireBrief {
+	if d.Recommend == "" && in.BriefMissing == nil {
 		missing = append(missing, "recommend (the option you recommend)")
 	}
 	hasDuplicateOptionLabel := func(opts []DecisionOption) bool {

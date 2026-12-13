@@ -50,6 +50,7 @@ import (
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/toolfold"
+	"github.com/nwverse/persona/server/internal/toolschema"
 )
 
 // Tools only the assistant (the "Chat" tab's headless Claude) gets: asking on the phone (headless claude has no
@@ -181,7 +182,7 @@ func (s *Service) tool(ctx context.Context, call ToolCall) (ret proto.ToolResult
 	}
 	res, err := s.runTool(ctx, call.MachineID, call.SessionID, call.Name, args)
 	if err != nil {
-		return proto.TextResult(outwardText(outward, err.Error()), true)
+		return toolschema.Failure(err, outwardText(outward, err.Error()))
 	}
 	s.noteBackgroundToolProgress(ctx, call.SessionID, call.Name, args)
 	// A conversation that writes to other people never reads the private parts of a profile, whichever tool would
@@ -1888,10 +1889,10 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 	if err != nil {
 		return "", err
 	}
-	if err := decisionbrief.CheckAskUser(args, a.DecisionScope, a.OwnerAction); err != nil {
+	if err := s.maybeRedirectTaskAcceptanceAsk(ctx, sessionID, args); err != nil {
 		return "", err
 	}
-	if err := s.maybeRedirectTaskAcceptanceAsk(ctx, sessionID, args); err != nil {
+	if err := decisionbrief.ForAsk(ctx).CheckAskUser(args, a.DecisionScope, a.OwnerAction); err != nil {
 		return "", err
 	}
 	if a.DecisionScope == "internal" && s.justMeNow(machine, sessionID) {

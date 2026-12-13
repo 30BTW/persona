@@ -174,7 +174,7 @@ func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Pa
 // readTaskReviewArgs is every check on a task_review call that needs neither the database nor the task: what the hub
 // refuses before it looks the task up. The assistant's evaluation (notify_judgment_eval_test.go) reads a call with it,
 // so a call the hub would refuse never counts as one that reached the owner.
-func readTaskReviewArgs(args json.RawMessage, modelLed bool, now time.Time) (taskReviewCall, error) {
+func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool, now time.Time) (taskReviewCall, error) {
 	var a taskReviewArgs
 	if err := json.Unmarshal(args, &a); err != nil {
 		return taskReviewCall{}, fmt.Errorf("arguments: %v", err)
@@ -233,22 +233,21 @@ func readTaskReviewArgs(args json.RawMessage, modelLed bool, now time.Time) (tas
 			options[i] = opt.DecisionOption
 			followUps[i] = opt.FollowUpMessage
 		}
+		policy := decisionbrief.ForReview(ctx, a.Verdict == reviewNeedsUser)
 		d, err := readDecisionSpec(decisionSpec{
 			WhyOwner:        a.WhyOwner,
 			Headline:        a.Headline,
 			Reason:          a.Reason,
 			EvidenceDetail:  a.EvidenceDetail,
 			Recommend:       a.Recommend,
-			PriorDecision:   a.PriorDecision,
-			NewContext:      a.NewContext,
-			RequireBrief:    true,
+			BriefMissing:    policy.Missing(a.PriorDecision, a.NewContext, a.Recommend),
 			CostOfWaiting:   a.CostOfWaiting,
 			Options:         options,
 			OptionFollowUps: followUps,
 			VisualEvidence:  a.VisualEvidence,
 		}, modelLed)
 		if err != nil {
-			return taskReviewCall{}, err
+			return taskReviewCall{}, policy.Required(err)
 		}
 		decision, decided = d, true
 	}
@@ -294,7 +293,7 @@ func readTaskReviewArgs(args json.RawMessage, modelLed bool, now time.Time) (tas
 func (s *Service) toolTaskReview(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	modelLed := s.modelLedOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
-	rc, err := readTaskReviewArgs(args, modelLed, time.Now())
+	rc, err := readTaskReviewArgs(ctx, args, modelLed, time.Now())
 	if err != nil {
 		return "", err
 	}

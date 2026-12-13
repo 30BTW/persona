@@ -1,10 +1,14 @@
 package mcpdedup
 
 import (
+	"context"
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
+	"github.com/nwverse/persona/server/internal/toolschema"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -26,6 +30,9 @@ type Request struct {
 	visibilitySessionID    wireids.SessionID
 	visibilityUnattributed bool
 	verifiedEventCaller    bool
+	clientSchemaHash       string
+	clientSchemaSOTA       bool
+	clientSchemaCompact    bool
 	compactScheduleOnce    bool
 }
 
@@ -47,6 +54,9 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		VisibilitySessionID    wireids.SessionID        `json:"visibility_session_id"`
 		VisibilityUnattributed bool                     `json:"visibility_unattributed"`
 		VerifiedEventCaller    bool                     `json:"verified_event_caller"`
+		ClientSchemaHash       string                   `json:"client_schema_hash"`
+		ClientSchemaSOTA       bool                     `json:"client_schema_sota"`
+		ClientSchemaCompact    bool                     `json:"client_schema_compact"`
 		CompactScheduleOnce    bool                     `json:"compact_schedule_once"`
 	}
 	if err := json.Unmarshal(params, &wire); err != nil {
@@ -68,6 +78,9 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		visibilitySessionID:    wire.VisibilitySessionID,
 		visibilityUnattributed: wire.VisibilityUnattributed,
 		verifiedEventCaller:    wire.VerifiedEventCaller,
+		clientSchemaHash:       wire.ClientSchemaHash,
+		clientSchemaSOTA:       wire.ClientSchemaSOTA,
+		clientSchemaCompact:    wire.ClientSchemaCompact,
 		compactScheduleOnce:    wire.CompactScheduleOnce,
 	}, nil
 }
@@ -122,4 +135,18 @@ func (r Request) WithTransport(callID json.RawMessage, waitUpdates bool) Request
 	r.callID = callID
 	r.waitUpdates = waitUpdates
 	return r
+}
+
+// WithSchema uses the same session projection as discovery. Surface selection
+// and compact search summaries are independent transformations.
+func (r Request) WithSchema(ctx context.Context, machine string, scene toolfold.Scene,
+	catalog func(context.Context, string, string, bool, bool) ([]proto.Tool, error),
+	language func(context.Context) string, logf func(string, ...any)) context.Context {
+	return toolschema.WithClient(ctx, r.name, r.clientSchemaHash, r.clientSchemaCompact, func() ([]proto.Tool, error) {
+		tools, err := catalog(ctx, machine, r.sessionID, r.assistant, r.guest)
+		if err == nil && r.clientSchemaSOTA && r.assistant && !r.guest {
+			tools = foldadapt.Surface(scene, tools, language(ctx))
+		}
+		return tools, err
+	}, logf)
 }

@@ -35,6 +35,10 @@ type askUserWire struct {
 
 // CheckAskUser validates the raw arguments of an owner-decision ask_user call. Exempt calls pass.
 func CheckAskUser(raw []byte, decisionScope, ownerAction string) error {
+	return Policy{}.CheckAskUser(raw, decisionScope, ownerAction)
+}
+
+func (p Policy) CheckAskUser(raw []byte, decisionScope, ownerAction string) error {
 	if !AskUserRequired(decisionScope, ownerAction) {
 		return nil
 	}
@@ -46,8 +50,8 @@ func CheckAskUser(raw []byte, decisionScope, ownerAction string) error {
 	for i := range a.Questions {
 		recommends[i] = a.Questions[i].Recommend
 	}
-	if err := CheckQuestions(a.PriorDecision, a.NewContext, recommends); err != nil {
-		return err
+	if err := refuse(p.missing(a.PriorDecision, a.NewContext, recommends, true, true)); err != nil {
+		return p.Required(err)
 	}
 	for i, q := range a.Questions {
 		rec := strings.TrimSpace(q.Recommend)
@@ -62,7 +66,7 @@ func CheckAskUser(raw []byte, decisionScope, ownerAction string) error {
 			}
 		}
 		if !matched {
-			return fmt.Errorf("questions[%d].recommend must be the exact label of one of its options, so the card can mark it", i)
+			return p.Required(fmt.Errorf("questions[%d].recommend must be the exact label of one of its options, so the card can mark it", i))
 		}
 	}
 	return nil
@@ -79,18 +83,18 @@ func WithAskUserContext(l i18n.Lang, existing string, raw []byte) string {
 
 // Check validates one decision recommendation. It names every missing item at once.
 func Check(priorDecision, newContext, recommend string) error {
-	return refuse(missing(priorDecision, newContext, []string{recommend}, false, false))
+	return refuse(Policy{}.missing(priorDecision, newContext, []string{recommend}, false, false))
 }
 
 // Missing returns the same missing-item explanations for a caller that aggregates validation errors.
 // Task-review recommendations are exact option labels.
 func Missing(priorDecision, newContext, recommend string) []string {
-	return missing(priorDecision, newContext, []string{recommend}, false, true)
+	return Policy{}.missing(priorDecision, newContext, []string{recommend}, false, true)
 }
 
 // CheckQuestions validates an ask_user call's recommendations, one per question.
 func CheckQuestions(priorDecision, newContext string, recommends []string) error {
-	return refuse(missing(priorDecision, newContext, recommends, true, true))
+	return refuse(Policy{}.missing(priorDecision, newContext, recommends, true, true))
 }
 
 func refuse(missing []string) error {
@@ -100,13 +104,16 @@ func refuse(missing []string) error {
 	return fmt.Errorf("owner decision is missing required context: %s. Supply every listed field and retry", strings.Join(missing, "; "))
 }
 
-func missing(priorDecision, newContext string, recommends []string, questions, label bool) []string {
-	var out []string
+func (p Policy) missing(priorDecision, newContext string, recommends []string, questions, label bool) []string {
+	out := []string{}
 	if strings.TrimSpace(priorDecision) == "" {
 		out = append(out, `prior_decision (the owner's earlier decision or position and its date; say "none" or "not previously discussed" when there is none)`)
 	}
 	if strings.TrimSpace(newContext) == "" {
 		out = append(out, `new_context (what changed, or why the earlier decision does not cover this; e.g. "this request now covers production data")`)
+	}
+	if len(out) > 0 && p.ctx != nil && p.contextFields.Resolve(p.ctx, p.tool, refuse(out)) == nil {
+		out = out[:0]
 	}
 	for i, recommend := range recommends {
 		if strings.TrimSpace(recommend) != "" {
@@ -129,9 +136,13 @@ func missing(priorDecision, newContext string, recommends []string, questions, l
 // A batch made only of personal action, credential, secret/form or spending cards is exempt;
 // one ordinary decision card makes the batch an owner decision.
 func CheckEscalation(cards []proto.Interaction, priorDecision, newContext, recommend string) error {
+	return Policy{}.CheckEscalation(cards, priorDecision, newContext, recommend)
+}
+
+func (p Policy) CheckEscalation(cards []proto.Interaction, priorDecision, newContext, recommend string) error {
 	for _, ix := range cards {
 		if !PersonalAction(ix) {
-			return Check(priorDecision, newContext, recommend)
+			return p.Required(refuse(p.missing(priorDecision, newContext, []string{recommend}, false, false)))
 		}
 	}
 	return nil

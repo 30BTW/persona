@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -123,14 +124,7 @@ func (c *toolVisibilityCache) putSnapshotLocked(key mcpSnapshotKey, transport, e
 }
 
 func (c *toolVisibilityCache) evictSessionSnapshotsLocked(session string) {
-	if session == "" || len(c.snapshots) == 0 {
-		return
-	}
-	for k := range c.snapshots {
-		if k.session == session {
-			delete(c.snapshots, k)
-		}
-	}
+	maps.DeleteFunc(c.snapshots, func(k mcpSnapshotKey, _ *mcpSnapshotEntry) bool { return k.session == session })
 }
 
 func cloneMCPToolsReply(res assistantwire.MCPToolsReply) assistantwire.MCPToolsReply {
