@@ -24,6 +24,18 @@ import (
 // PaneEnv is the environment variable Tern sets in every block's processes: the block's number.
 const PaneEnv = "TERN_PANE"
 
+type Driver struct{}
+
+func (Driver) Kind() string { return host.Tern }
+
+func (Driver) Host(logf func(string, ...any)) host.Host {
+	client := terncli.New()
+	client.SetLog(logf)
+	return New(client)
+}
+
+func (Driver) Probe(ctx context.Context) proto.Engine { return Probe(ctx, terncli.New()) }
+
 // Host is Tern through its `tern` command line. A pane is a terminal block, its id the block's number — what Tern puts
 // in the block's processes as TERN_PANE. Spaces are Tern sessions and slots their tabs, from every open window (each
 // command names its window).

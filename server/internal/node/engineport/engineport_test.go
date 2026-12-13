@@ -2,6 +2,7 @@ package engineport
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
@@ -9,30 +10,94 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type stubProvider struct{}
+type stubDriver string
 
-func (stubProvider) TernHost(func(string, ...any)) host.Host { return nil }
-func (stubProvider) RexHost(func(string, ...any)) host.Host  { return nil }
-func (stubProvider) ProbeTern(context.Context) proto.Engine {
-	return proto.Engine{ID: proto.EngineTern, Available: true}
-}
-func (stubProvider) ProbeRex(context.Context) proto.Engine {
-	return proto.Engine{ID: proto.EngineRex, Available: true}
+func (kind stubDriver) Kind() string { return string(kind) }
+
+func (kind stubDriver) Host(logf func(string, ...any)) host.Host {
+	if logf != nil {
+		logf(string(kind))
+	}
+	return &stubHost{kind: string(kind)}
 }
 
-func TestPortRespectsSwitch(t *testing.T) {
-	p := moduleswitch.NewPort[Provider]("node/engineport/test")
-	if _, ok := p.Get(moduleswitch.Set{}); ok {
-		t.Fatal("empty port returned ok=true")
+func (kind stubDriver) Probe(ctx context.Context) proto.Engine {
+	return proto.Engine{ID: string(kind), Available: ctx.Err() == nil, Version: "1.2.3"}
+}
+
+type stubHost struct {
+	host.Host
+	kind string
+}
+
+func (stub *stubHost) Kind() string { return stub.kind }
+
+func TestDriverLookup(t *testing.T) {
+	registry := moduleswitch.NewPort[Drivers]("node/engineport/test")
+	if empty, ok := registry.Get(moduleswitch.Set{}); ok || empty.Lookup("left") != nil {
+		t.Fatal("a build without drivers returned a host capability")
 	}
-	p.Provide("engines-extra", stubProvider{})
-	if got, ok := p.Get(moduleswitch.Set{}); !ok || got == nil {
-		t.Fatalf("default set: got (%v, %v), want provider", got, ok)
+	registry.Provide("example", NewDrivers(stubDriver("left"), stubDriver("right")))
+	for _, test := range []struct {
+		features []string
+		enabled  bool
+	}{
+		{nil, true},
+		{[]string{"legacy"}, true},
+		{[]string{moduleswitch.Marker}, false},
+		{[]string{moduleswitch.Marker, "module.example"}, true},
+	} {
+		drivers, on := registry.Get(moduleswitch.FromFeatures(test.features, []string{"example"}))
+		if on != test.enabled || drivers.Lookup("unknown") != nil {
+			t.Fatalf("features %v: enabled=%t, unknown=%v", test.features, on, drivers.Lookup("unknown"))
+		}
+		for _, kind := range []string{"left", "right"} {
+			driver := drivers.Lookup(kind)
+			if (driver != nil) != test.enabled {
+				t.Fatalf("features %v: lookup %s = %v", test.features, kind, driver)
+			}
+			if driver == nil {
+				continue
+			}
+			var logged string
+			opened := driver.Host(func(format string, args ...any) { logged = format })
+			if opened.Kind() != kind || logged != kind || opened == driver.Host(nil) {
+				t.Errorf("factory for %s: host=%v log=%q", kind, opened, logged)
+			}
+			if got := driver.Probe(t.Context()); got != (proto.Engine{ID: kind, Available: true, Version: "1.2.3"}) {
+				t.Errorf("probe for %s: %+v", kind, got)
+			}
+		}
 	}
-	if _, ok := p.Get(moduleswitch.Off("engines-extra")); ok {
-		t.Fatal("switched off: got ok=true, want false")
+}
+
+func TestDuplicateDriverRejected(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a second driver silently replaced the first")
+		}
+	}()
+	NewDrivers(stubDriver("same"), stubDriver("same"))
+}
+
+func TestConcurrentDriverLookup(t *testing.T) {
+	registry := moduleswitch.NewPort[Drivers]("node/engineport/concurrent")
+	registry.Provide("example", NewDrivers(stubDriver("test")))
+	var group sync.WaitGroup
+	for _, disabled := range []string{"example", "another"} {
+		group.Go(func() {
+			for range 100 {
+				drivers, on := registry.Get(moduleswitch.Off(disabled))
+				driver := drivers.Lookup("test")
+				if on != (disabled != "example") || (driver != nil) != on {
+					t.Errorf("disabled %s: on=%t driver=%v", disabled, on, driver)
+					return
+				}
+				if on && driver.Probe(t.Context()).ID != driver.Host(nil).Kind() {
+					t.Error("probe and host disagree")
+				}
+			}
+		})
 	}
-	if got, ok := p.Get(moduleswitch.Off("other")); !ok || got == nil {
-		t.Fatalf("other module off: got (%v, %v), want provider", got, ok)
-	}
+	group.Wait()
 }

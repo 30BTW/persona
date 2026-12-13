@@ -27,6 +27,18 @@ import (
 // PaneEnv is the environment variable Rex sets in every terminal block's processes: the block's full ID ("block:<uuid>").
 const PaneEnv = "REX_BLOCK"
 
+type Driver struct{}
+
+func (Driver) Kind() string { return host.Rex }
+
+func (Driver) Host(logf func(string, ...any)) host.Host {
+	client := rexcli.New()
+	client.SetLog(logf)
+	return New(client)
+}
+
+func (Driver) Probe(ctx context.Context) proto.Engine { return Probe(ctx, rexcli.New()) }
+
 // Host is Rex driven through its `rex` command line and control API. A pane is a terminal block
 // (`com.superlogical.terminal`), its id the block's full ID ("block:<uuid>" — what Rex puts in the block's processes as
 // REX_BLOCK). Spaces are Rex sessions and slots their windows (tabs).

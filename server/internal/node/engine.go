@@ -34,17 +34,20 @@ import (
 type engineLog = func(string, ...any)
 
 type engineDriver struct {
-	newHost       func(engineLog) host.Host
-	probe         func(*Node, context.Context) proto.Engine
-	watch         func(*Node, context.Context)
-	requireModule func() error
+	newHost func(engineLog) host.Host
+	probe   func(*Node, context.Context) proto.Engine
+	watch   func(*Node, context.Context)
 }
 
 type engineRegistry map[string]engineDriver
 
 func (drivers engineRegistry) host(kind string, logf engineLog) host.Host {
-	if open := drivers[kind].newHost; open != nil {
-		return open(logf)
+	if driver, builtin := drivers[kind]; builtin {
+		if driver.newHost != nil {
+			return driver.newHost(logf)
+		}
+	} else if extra := extraDriver(kind); extra != nil {
+		return extra.Host(logf)
 	}
 	return nil
 }
@@ -59,14 +62,22 @@ func (drivers engineRegistry) hosts(choice proto.EngineChoice, logf engineLog) [
 	return hosts
 }
 
-func (drivers engineRegistry) optional(kind string) bool { return drivers[kind].requireModule != nil }
+func (drivers engineRegistry) optional(kind string) bool {
+	_, builtin := drivers[kind]
+	return !builtin
+}
 
 func (drivers engineRegistry) check(choice proto.EngineChoice) error {
 	for _, kind := range choice.Hosts {
-		if check := drivers[kind].requireModule; check != nil {
-			if err := check(); err != nil {
-				return err
-			}
+		if !drivers.optional(kind) {
+			continue
+		}
+		extra, on := extraEngines()
+		if !on {
+			return fmt.Errorf("engine %q is unavailable: module engines-extra is disabled", kind)
+		}
+		if extra.Lookup(kind) == nil {
+			return fmt.Errorf("engine %q is unavailable: no driver registered", kind)
 		}
 	}
 	return nil
@@ -463,8 +474,6 @@ var engineDrivers = engineRegistry{
 		},
 		probe: func(_ *Node, ctx context.Context) proto.Engine { return orcaEngine(ctx, orcaClient()) },
 	},
-	proto.EngineTern:   optionalDriver(proto.EngineTern, engineport.Provider.TernHost, engineport.Provider.ProbeTern),
-	proto.EngineRex:    optionalDriver(proto.EngineRex, engineport.Provider.RexHost, engineport.Provider.ProbeRex),
 	proto.EnginePaseo:  {probe: (*Node).paseoEngine},
 	proto.EngineCindy:  {probe: (*Node).cindyEngine},
 	proto.EngineT3Code: {probe: (*Node).t3codeEngine},
@@ -523,51 +532,37 @@ func (n *Node) engines(ctx context.Context, herdrVersion string) []proto.Engine 
 		{ID: proto.EngineHerdrBoth, Name: proto.EngineNames[proto.EngineHerdrBoth], Available: herdrAvailable && coreAvailable},
 	}
 	for _, kind := range proto.EngineHostIDs {
-		if probe := engineDrivers[kind].probe; probe != nil {
-			rows = append(rows, probe(n, ctx))
+		if driver, builtin := engineDrivers[kind]; !builtin {
+			rows = append(rows, probeExtraEngine(ctx, kind))
+		} else if driver.probe != nil {
+			rows = append(rows, driver.probe(n, ctx))
 		}
 	}
 	return rows
 }
 
-// extraEngines returns the engines-extra provider for the node's current module switch; tests may swap it.
-var extraEngines = func() (engineport.Provider, bool) {
+var extraEngines = func() (engineport.Drivers, bool) {
 	return engineport.Get(nodeModules())
+}
+
+func extraDriver(kind string) engineport.Driver {
+	drivers, _ := extraEngines()
+	return drivers.Lookup(kind)
 }
 
 // probeExtraEngines controls whether node.info probes external Tern/Rex binaries; TestMain disables it so unrelated
 // tests never invoke binaries installed on a developer's machine.
 var probeExtraEngines = true
 
-func optionalDriver(kind string, open func(engineport.Provider, engineLog) host.Host, probe func(engineport.Provider, context.Context) proto.Engine) engineDriver {
-	return engineDriver{
-		requireModule: func() error {
-			if _, on := extraEngines(); !on {
-				return fmt.Errorf("engine %q is unavailable: module engines-extra is disabled", kind)
-			}
-			return nil
-		},
-		newHost: func(logf engineLog) host.Host {
-			if provider, on := extraEngines(); on {
-				return open(provider, logf)
-			}
-			return nil
-		},
-		probe: func(_ *Node, ctx context.Context) proto.Engine {
-			if provider, on := extraEngines(); on && probeExtraEngines {
-				return probe(provider, ctx)
-			}
-			return proto.Engine{ID: kind, Name: proto.EngineNames[kind]}
-		},
+func probeExtraEngine(ctx context.Context, kind string) proto.Engine {
+	if driver := extraDriver(kind); driver != nil && probeExtraEngines {
+		return driver.Probe(ctx)
 	}
+	return proto.Engine{ID: kind, Name: proto.EngineNames[kind]}
 }
 
-func ternEngine(ctx context.Context) proto.Engine {
-	return engineDrivers[proto.EngineTern].probe(nil, ctx)
-}
-func rexEngine(ctx context.Context) proto.Engine {
-	return engineDrivers[proto.EngineRex].probe(nil, ctx)
-}
+func ternEngine(ctx context.Context) proto.Engine { return probeExtraEngine(ctx, proto.EngineTern) }
+func rexEngine(ctx context.Context) proto.Engine  { return probeExtraEngine(ctx, proto.EngineRex) }
 
 // orcaClient is the Orca runtime node.info asks; tests point it at a fake one.
 var orcaClient = orcart.New

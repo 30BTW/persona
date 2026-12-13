@@ -212,20 +212,6 @@ func TestClaudeInATernBlockIsTerns(t *testing.T) {
 	}
 }
 
-type fakeExtraProvider struct {
-	watchProvider
-	ternProbed, rexProbed int
-}
-
-func (p *fakeExtraProvider) ProbeTern(context.Context) proto.Engine {
-	p.ternProbed++
-	return proto.Engine{ID: proto.EngineTern, Name: proto.EngineNames[proto.EngineTern], Available: true, Version: "0.9.13"}
-}
-func (p *fakeExtraProvider) ProbeRex(context.Context) proto.Engine {
-	p.rexProbed++
-	return proto.Engine{ID: proto.EngineRex, Name: proto.EngineNames[proto.EngineRex], Available: true, Version: "0.1.0"}
-}
-
 // TestEnginesExtraDisabledDegradesCleanly verifies the degradation contract when engines-extra is switched off
 // (or excluded by build tags): node.info keeps the wire entries with Available=false without calling external
 // binaries, core engines work normally, and selecting Tern/Rex returns a clear error without panicking.
@@ -266,21 +252,25 @@ func TestEnginesExtraDisabledDegradesCleanly(t *testing.T) {
 		}
 	}
 
-	fake := &fakeExtraProvider{}
-	extraEngines = func() (engineport.Provider, bool) { return fake, true }
-	eTern, eRex := ternEngine(ctx), rexEngine(ctx)
-	if !eTern.Available || eTern.Version != "0.9.13" || fake.ternProbed != 1 {
-		t.Errorf("enabled ternEngine = %+v (probed=%d)", eTern, fake.ternProbed)
+	partial := engineport.NewDrivers(watchDriver(host.Tern))
+	extraEngines = func() (engineport.Drivers, bool) { return partial, true }
+	rows := n.engines(ctx, "")
+	if rows[4] != (proto.Engine{ID: "tern", Name: "Tern", Available: true, Version: "test"}) || rows[5] != byID[host.Rex] {
+		t.Fatalf("partial registration: %+v", rows)
 	}
-	if !eRex.Available || eRex.Version != "0.1.0" || fake.rexProbed != 1 {
-		t.Errorf("enabled rexEngine = %+v (probed=%d)", eRex, fake.rexProbed)
+	err := n.useEngine(ctx, host.Rex)
+	if err == nil || !strings.Contains(err.Error(), "no driver") || n.engine() != host.Orca || engineDrivers.host(host.Rex, nil) != nil {
+		t.Fatalf("missing driver changed the selection: %s, %v", n.engine(), err)
 	}
 }
 
-// watchStubHost is a bareHost that pushes changes: it counts the streams open on it.
 type watchStubHost struct {
-	bareHost
+	*launchHost
 	open, starts atomic.Int32
+}
+
+func newWatchHost(kind string) *watchStubHost {
+	return &watchStubHost{launchHost: &launchHost{setHost: newSetHost(kind)}}
 }
 
 func (h *watchStubHost) Watch(ctx context.Context, _ []host.PaneRef, _ func(bool)) error {
@@ -293,12 +283,10 @@ func (h *watchStubHost) Watch(ctx context.Context, _ []host.PaneRef, _ func(bool
 
 // The live module switch removes Tern and Rex together and restores only those hosts.
 func TestEnginesExtraRuntimeSwitch(t *testing.T) {
-	useWatchProvider(t, "module."+testExtraModule)
+	useWatchDrivers(t, "module."+testExtraModule)
 
 	n, _ := testNode(t)
-	core := &watchStubHost{bareHost: bareHost{kind: host.HerdrCore}}
-	tern := &watchStubHost{bareHost: bareHost{kind: host.Tern}}
-	rex := &watchStubHost{bareHost: bareHost{kind: host.Rex}}
+	core, tern, rex := newWatchHost(host.HerdrCore), newWatchHost(host.Tern), newWatchHost(host.Rex)
 	n.hosts = host.NewRegistry(core, tern, rex)
 	c := proto.EngineChoice{Hosts: []string{proto.EngineHerdrCore, proto.EngineTern, proto.EngineRex}, Default: proto.EngineHerdrCore}
 	n.eng.name, n.eng.set = proto.LegacyEngine(c), &c
@@ -378,19 +366,12 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 	}
 }
 
-type watchProvider struct{}
+type watchDriver string
 
-func (watchProvider) TernHost(func(string, ...any)) host.Host {
-	return &watchStubHost{bareHost: bareHost{kind: host.Tern}}
-}
-func (watchProvider) RexHost(func(string, ...any)) host.Host {
-	return &watchStubHost{bareHost: bareHost{kind: host.Rex}}
-}
-func (watchProvider) ProbeTern(context.Context) proto.Engine {
-	return proto.Engine{ID: proto.EngineTern, Name: proto.EngineNames[proto.EngineTern], Available: true}
-}
-func (watchProvider) ProbeRex(context.Context) proto.Engine {
-	return proto.Engine{ID: proto.EngineRex, Name: proto.EngineNames[proto.EngineRex], Available: true}
+func (kind watchDriver) Kind() string             { return string(kind) }
+func (kind watchDriver) Host(engineLog) host.Host { return newWatchHost(kind.Kind()) }
+func (kind watchDriver) Probe(context.Context) proto.Engine {
+	return proto.Engine{ID: kind.Kind(), Name: proto.EngineNames[kind.Kind()], Available: true, Version: "test"}
 }
 
 // gatedTernHost is a Tern stub whose Snapshot waits on release once entered is closed, so a test can change the
@@ -484,21 +465,17 @@ func TestEnginesExtraStaleHostRefreshDropped(t *testing.T) {
 
 const testExtraModule = "engines-extra-use-lock-test"
 
-var (
-	testExtraPortOnce sync.Once
-	testExtraPort     = moduleswitch.NewPort[engineport.Provider]("node/engineport/use-lock-test")
-)
+var extraPortForTest = sync.OnceValue(func() *moduleswitch.Port[engineport.Drivers] {
+	port := moduleswitch.NewPort[engineport.Drivers]("node/engineport/use-lock-test")
+	port.Provide(testExtraModule, engineport.NewDrivers(watchDriver(host.Tern), watchDriver(host.Rex)))
+	return port
+})
 
-func extraPortForTest() *moduleswitch.Port[engineport.Provider] {
-	testExtraPortOnce.Do(func() { testExtraPort.Provide(testExtraModule, watchProvider{}) })
-	return testExtraPort
-}
-
-func useWatchProvider(t *testing.T, flags ...string) {
+func useWatchDrivers(t *testing.T, flags ...string) {
 	t.Helper()
 	port := extraPortForTest()
 	prevExtra, prevHub, prevProbe := extraEngines, hubModules.Load(), probeExtraEngines
-	extraEngines = func() (engineport.Provider, bool) { return port.Get(nodeModules()) }
+	extraEngines = func() (engineport.Drivers, bool) { return port.Get(nodeModules()) }
 	t.Cleanup(func() {
 		extraEngines, probeExtraEngines = prevExtra, prevProbe
 		hubModules.Store(prevHub)
@@ -507,7 +484,7 @@ func useWatchProvider(t *testing.T, flags ...string) {
 }
 
 func TestEnginesExtraSavedChoiceSurvivesReconnect(t *testing.T) {
-	useWatchProvider(t)
+	useWatchDrivers(t)
 	n, _, _ := herdrNode(t)
 	n.sessionListingPending.Store(true)
 	hosts := []string{host.HerdrCore, host.Tern, host.Rex}
@@ -527,10 +504,22 @@ func TestEnginesExtraSavedChoiceSurvivesReconnect(t *testing.T) {
 	if n.hosts.Get(host.HerdrCore) != core || n.hosts.Get(host.Tern) == nil || n.hosts.Get(host.Rex) == nil {
 		t.Fatalf("hosts after the handoff = %v", n.hosts.All())
 	}
+	for _, kind := range []string{host.Tern, host.Rex} {
+		launcher := n.hosts.Get(kind).(*watchStubHost)
+		_, err := request(t, n, "session.start", map[string]any{"cwd": t.TempDir(), "host": kind, "prompt": "hi"})
+		if launcher.asked() != 1 {
+			t.Fatalf("start did not reach %s: %v", kind, err)
+		}
+		n.state.put(sidA, sessionState{Pane: kind + ":11", Cwd: t.TempDir()})
+		_, err = request(t, n, "session.start", map[string]any{"resume_session_id": sidA})
+		if launcher.asked() != 2 {
+			t.Fatalf("resume did not reach %s: %v", kind, err)
+		}
+	}
 }
 
 func TestEnginesExtraRuntimeAvailabilityReports(t *testing.T) {
-	useWatchProvider(t, "module."+testExtraModule)
+	useWatchDrivers(t, "module."+testExtraModule)
 	probeExtraEngines = true
 	on := []string{moduleswitch.Marker, "module." + testExtraModule}
 	off := []string{moduleswitch.Marker}
@@ -567,7 +556,7 @@ func TestEnginesExtraRuntimeAvailabilityReports(t *testing.T) {
 }
 
 func TestEnginesExtraTerminalEndReleasesEngineLocks(t *testing.T) {
-	useWatchProvider(t, "module."+testExtraModule)
+	useWatchDrivers(t, "module."+testExtraModule)
 	n, _ := testNode(t)
 	n.sessionListingPending.Store(true)
 	n.eng.name = proto.EngineTern
@@ -628,7 +617,7 @@ func TestEnginesExtraUseChecksSwitchUnderUseLock(t *testing.T) {
 
 	var extraChecks, unlockedChecks atomic.Int32
 	prevExtra := extraEngines
-	extraEngines = func() (engineport.Provider, bool) {
+	extraEngines = func() (engineport.Drivers, bool) {
 		extraChecks.Add(1)
 		if n.eng.use.TryLock() {
 			n.eng.use.Unlock()
