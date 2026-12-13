@@ -2103,3 +2103,113 @@ test('companion reads OpenCode 2.4+ session_part rows alongside legacy inline v2
   const item = await n.peer.call('session.item', { session_id: 'ses_v24_mixed', item_id: '4#4' })
   assert.equal(item.text, 'hydrated companion reply')
 })
+
+test('companion handles OpenCode 2.x ACP effort configOption (id="effort", category="thought_level") and refreshes acpEfforts on model switches', async (t) => {
+  const n = await startFakeNode(t)
+  const acp = new FakeAcpClient()
+  const modelEffortMap = {
+    'acme-plan/synth-pro': ['low', 'medium', 'high', 'xhigh', 'default'],
+    'acme-plan/synth-lite': ['low', 'high', 'default'],
+    'acme-plan/plain-chat': [],
+  }
+  acp.configModels = [
+    { value: 'acme-plan/synth-pro', name: 'Synth Pro' },
+    { value: 'acme-plan/synth-lite', name: 'Synth Lite' },
+    { value: 'acme-plan/plain-chat', name: 'Plain Chat' },
+  ]
+  const buildConfigOptions = (st) => {
+    const opts = [
+      { id: 'mode', category: 'mode', currentValue: st.mode, options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }] },
+      { id: 'model', category: 'model', currentValue: st.model, options: acp.configModels },
+    ]
+    const levels = modelEffortMap[st.model] || []
+    if (levels.length > 0) {
+      opts.push({
+        id: 'effort',
+        category: 'thought_level',
+        type: 'select',
+        currentValue: st.effort,
+        options: levels.map((value) => ({ value })),
+      })
+    }
+    return opts
+  }
+  acp.newSession = async ({ cwd, mcpServers }) => {
+    acp.calls.push(['newSession', { cwd, mcpServers }])
+    const sessionId = `ses_v25_${acp.nextId++}`
+    acp.loadedSessions.add(sessionId)
+    const st = { mode: 'build', model: 'acme-plan/synth-pro', effort: 'default' }
+    acp.sessionState.set(sessionId, st)
+    return { sessionId, configOptions: buildConfigOptions(st) }
+  }
+  acp.setConfigOption = async (sessionId, configId, value) => {
+    acp.calls.push(['setConfigOption', { sessionId, configId, value }])
+    const st = acp.sessionState.get(sessionId)
+    if (configId === 'model') {
+      st.model = value
+      st.effort = 'default'
+    } else if (configId === 'effort') {
+      st.effort = value
+    } else if (configId === 'mode') {
+      st.mode = value
+    }
+    return { configOptions: buildConfigOptions(st) }
+  }
+
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acp,
+    discoverModels: async () => [
+      { providerID: 'acme-plan', id: 'synth-pro', name: 'Synth Pro', variants: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }] },
+      { providerID: 'acme-plan', id: 'synth-lite', name: 'Synth Lite', variants: [{ id: 'low' }, { id: 'high' }] },
+      { providerID: 'acme-plan', id: 'plain-chat', name: 'Plain Chat' },
+    ],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  // 1. Initial session picks up configId="effort", efforts=["low","medium","high","xhigh"], and maps currentValue="default" to empty effort.
+  const started = await n.peer.call('session.start', { cwd: '/w/app' })
+  const sid = started.session.session_id
+  assert.equal(started.session.model, 'acme-plan/synth-pro')
+  assert.equal(started.session.effort, undefined)
+  assert.deepEqual(started.session.efforts, ['low', 'medium', 'high', 'xhigh'])
+  assert.equal(companion.live.get(sid).effortConfigId, 'effort')
+
+  // 2. Setting effort sends configId="effort" (not "variant").
+  acp.calls.length = 0
+  await n.peer.call('session.modes', { session_id: sid, effort: 'high' })
+  assert.deepEqual(
+    acp.calls.filter((c) => c[0] === 'setConfigOption').map((c) => [c[1].configId, c[1].value]),
+    [['effort', 'high']],
+  )
+  assert.equal(companion.live.get(sid).effort, 'high')
+
+  // 3. Switching to another reasoning model refreshes acpEfforts and resets effort from ACP's currentValue="default",
+  //    so re-selecting "high" on the new model still dispatches setConfigOption("effort", "high").
+  acp.calls.length = 0
+  await n.peer.call('session.modes', { session_id: sid, model: 'acme-plan/synth-lite' })
+  assert.deepEqual(companion.live.get(sid).acpEfforts, ['low', 'high'])
+  assert.equal(companion.live.get(sid).effort, '')
+
+  acp.calls.length = 0
+  await n.peer.call('session.modes', { session_id: sid, effort: 'high' })
+  assert.deepEqual(
+    acp.calls.filter((c) => c[0] === 'setConfigOption').map((c) => [c[1].configId, c[1].value]),
+    [['effort', 'high']],
+  )
+  assert.equal(companion.live.get(sid).effort, 'high')
+
+  // 4. Switching to a model with no effort option clears stale acpEfforts and effort.
+  await n.peer.call('session.modes', { session_id: sid, model: 'acme-plan/plain-chat' })
+  assert.deepEqual(companion.live.get(sid).acpEfforts, [])
+  assert.equal(companion.live.get(sid).effort, '')
+  await until('plain-chat session published without stale efforts', () => {
+    const row = n.last('runtime.sessions')?.sessions?.find((r) => r.session_id === sid)
+    return row && row.model === 'acme-plan/plain-chat' && row.efforts === undefined && row.effort === undefined
+  })
+})

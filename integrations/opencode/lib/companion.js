@@ -539,9 +539,14 @@ export function createOpencodeCompanion(options = {}) {
     const { models: acpModels, currentModel } = parseAcpModelOptions(configOptions)
     if (currentModel) s.model = currentModel
     const { configId: effortConfigId, currentEffort, efforts: acpEfforts } = parseAcpEffortOptions(configOptions)
-    if (effortConfigId) s.effortConfigId = effortConfigId
-    if (acpEfforts.length > 0) s.acpEfforts = acpEfforts
-    if (currentEffort) s.effort = currentEffort
+    if (effortConfigId) {
+      s.effortConfigId = effortConfigId
+      s.acpEfforts = acpEfforts
+      s.effort = currentEffort
+    } else if (currentModel || acpModels.length > 0) {
+      s.acpEfforts = []
+      s.effort = ''
+    }
     const modeOpt = configOptions.find((c) => c && (c.id === 'mode' || c.category === 'mode'))
     if (!preserveMode) {
       if (modeOpt?.currentValue === 'plan') s.mode = 'plan'

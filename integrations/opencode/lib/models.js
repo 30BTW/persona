@@ -137,6 +137,88 @@ export function extractEfforts(variants) {
   return PERSONA_EFFORTS.filter((e) => set.has(e))
 }
 
+function sanitizeLimit(limit) {
+  if (!limit || typeof limit !== 'object' || Array.isArray(limit)) return undefined
+  const out = {}
+  if (typeof limit.context === 'number' && Number.isFinite(limit.context)) out.context = limit.context
+  if (typeof limit.output === 'number' && Number.isFinite(limit.output)) out.output = limit.output
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function sanitizeVariants(variants) {
+  if (Array.isArray(variants)) {
+    const out = []
+    for (const v of variants) {
+      if (typeof v === 'string' && v.trim()) out.push(v.trim())
+      else if (typeof v?.id === 'string' && v.id.trim()) out.push({ id: v.id.trim() })
+    }
+    return out.length > 0 ? out : undefined
+  }
+  if (variants && typeof variants === 'object') {
+    const keys = Object.keys(variants)
+    if (keys.length === 0) return undefined
+    const out = {}
+    for (const k of keys) out[k] = {}
+    return out
+  }
+  return undefined
+}
+
+function hasStructuredModelMetadata(list) {
+  return Array.isArray(list) && list.some((m) => Boolean(m?.variants || m?.limit))
+}
+
+/**
+ * Parse JSON output of `opencode api model.list` (top-level array or `{ data: [...] }`).
+ * Strictly allowlists non-sensitive model metadata and drops fields such as `settings.apiKey`.
+ */
+export function parseApiModels(stdout) {
+  const text = String(stdout || '').trim()
+  if (!text) return []
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return []
+  }
+  const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.data) ? parsed.data : []
+  const out = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rawModelId = typeof item.modelID === 'string' ? item.modelID.trim() : ''
+    const rawItemId = typeof item.id === 'string' ? item.id.trim() : ''
+    let providerID = typeof item.providerID === 'string' ? item.providerID.trim() : ''
+    let id = rawModelId || rawItemId
+    if (!id) continue
+    if (!providerID) {
+      const splitFromModel = splitModelId(id)
+      const splitFromItem = splitModelId(rawItemId)
+      if (splitFromModel.providerID && splitFromModel.modelID) {
+        providerID = splitFromModel.providerID
+        id = splitFromModel.modelID
+      } else if (splitFromItem.providerID) {
+        providerID = splitFromItem.providerID
+        if (!rawModelId && splitFromItem.modelID) id = splitFromItem.modelID
+      }
+    } else if (id.startsWith(`${providerID}/`)) {
+      id = id.slice(providerID.length + 1)
+    }
+    if (!id) continue
+    const limit = sanitizeLimit(item.limit)
+    const variants = sanitizeVariants(item.variants)
+    out.push({
+      providerID,
+      id,
+      name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : id,
+      ...(typeof item.status === 'string' ? { status: item.status } : {}),
+      ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
+      ...(limit ? { limit } : {}),
+      ...(variants ? { variants } : {}),
+    })
+  }
+  return out
+}
+
 /**
  * Parse output of `opencode models --verbose` (or plain `opencode models`).
  * Verbose output alternates `<provider>/<model>` header lines and JSON objects.
@@ -177,14 +259,16 @@ export function parseCliModels(stdout) {
       try {
         const obj = JSON.parse(chunk.join('\n'))
         const { providerID, modelID } = splitModelId(line)
+        const limit = sanitizeLimit(obj.limit)
+        const variants = sanitizeVariants(obj.variants)
         out.push({
           providerID: obj.providerID || providerID,
-          id: obj.id || modelID,
+          id: obj.modelID || obj.id || modelID,
           name: obj.name || modelID,
           status: obj.status,
           enabled: obj.enabled,
-          limit: obj.limit,
-          variants: obj.variants,
+          limit,
+          variants,
         })
         continue
       } catch {
@@ -223,10 +307,12 @@ export function parseAcpEffortOptions(configOptions) {
   if (!Array.isArray(configOptions)) return { configId: '', currentEffort: '', efforts: [] }
   const opt = configOptions.find((c) => c && (
     c.id === 'variant' ||
+    c.id === 'effort' ||
     c.id === 'reasoning_effort' ||
     c.id === 'thought_level' ||
     c.category === 'reasoning' ||
-    c.category === 'effort'
+    c.category === 'effort' ||
+    c.category === 'thought_level'
   ))
   if (!opt) return { configId: '', currentEffort: '', efforts: [] }
   const rawCurrent = typeof opt.currentValue === 'string' ? opt.currentValue.trim().toLowerCase() : ''
@@ -250,8 +336,16 @@ export function normalizeModels(rawList, defaultModel = '') {
   for (const m of list) {
     if (!m || typeof m !== 'object') continue
     if (m.enabled === false) continue
-    const rawId = typeof m.id === 'string' ? m.id.trim() : ''
-    const providerID = typeof m.providerID === 'string' ? m.providerID.trim() : ''
+    const rawModelId = typeof m.modelID === 'string' ? m.modelID.trim() : ''
+    const rawItemId = typeof m.id === 'string' ? m.id.trim() : ''
+    let providerID = typeof m.providerID === 'string' ? m.providerID.trim() : ''
+    let rawId = rawModelId || rawItemId
+    if (!providerID && rawItemId && !rawId.includes('/')) {
+      const split = splitModelId(rawItemId)
+      if (split.providerID) providerID = split.providerID
+    } else if (providerID && rawId.startsWith(`${providerID}/`)) {
+      rawId = rawId.slice(providerID.length + 1)
+    }
     const qualified = typeof m.qualifiedId === 'string' && m.qualifiedId.trim()
       ? m.qualifiedId.trim()
       : qualifyModelId(providerID, rawId)
@@ -369,8 +463,12 @@ export function buildLauncher({ name = 'opencode', displayName = 'opencode', mod
   }
 }
 
-/** Discover available models by invoking `opencode models --verbose` (no prompt, no token spend). */
-export function discoverCliModels({ bin = 'opencode', env = process.env, timeoutMs = DEFAULT_CLI_TIMEOUT_MS, signal } = {}) {
+/**
+ * Discover available models via CLI (no prompt, no token spend).
+ * Prefers `opencode models --verbose` (1.x), falls back to `opencode api model.list` (2.x) when `--verbose`
+ * fails or omits structured metadata, and finally degrades to plain `opencode models`.
+ */
+export async function discoverCliModels({ bin = 'opencode', env = process.env, timeoutMs = DEFAULT_CLI_TIMEOUT_MS, signal } = {}) {
   const run = (args) => new Promise((resolve, reject) => {
     execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, signal }, (err, stdout, stderr) => {
       if (err) {
@@ -381,13 +479,25 @@ export function discoverCliModels({ bin = 'opencode', env = process.env, timeout
       resolve(stdout)
     })
   })
-  return run(['models', '--verbose']).then((out) => {
-    const parsed = parseCliModels(out)
-    if (parsed.length > 0) return parsed
-    return run(['models']).then(parseCliModels)
-  }, async (err) => {
+
+  let verboseModels = []
+  try {
+    const out = await run(['models', '--verbose'])
+    verboseModels = parseCliModels(out)
+    if (hasStructuredModelMetadata(verboseModels)) return verboseModels
+  } catch (err) {
     if (signal?.aborted) throw err
-    const out = await run(['models'])
-    return parseCliModels(out)
-  })
+  }
+
+  try {
+    const out = await run(['api', 'model.list'])
+    const apiModels = parseApiModels(out)
+    if (apiModels.length > 0) return apiModels
+  } catch (err) {
+    if (signal?.aborted) throw err
+  }
+
+  if (verboseModels.length > 0) return verboseModels
+  const out = await run(['models'])
+  return parseCliModels(out)
 }
