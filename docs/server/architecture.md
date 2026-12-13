@@ -1434,9 +1434,9 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   embeds `platform.Base` and declares only what it needs of the *other parts* on top of it. The root's adapter for a
   component's `Host` (`knowledgeHost` in `knowledge_wire.go`) holds the `*Service` in a field `s` and as its
   `platform.Base`, and its other methods call `h.s`. It does not embed `*Service`, which would make the compiler write
-  it a wrapper for each of the Service's thousands of methods: about 13,700 symbols per adapter (#23973). Only
+  it a wrapper for each of the Service's thousands of methods: about 13,700 symbols per adapter (#23973).
   `borrowHost` (`conversations.go`), the `spaceborrow` host for a private space's one-time read-only borrow (#29609),
-  still embeds it.
+  holds it in `s` too and forwards `Call` and `Lang`, which its `Host` declares rather than embedding `platform.Base`.
   The platform's testkit, `platform/platformtest`, is `MemStore` and `FakeBase` (with the calls, events, pushes and
   log lines it recorded), so a component's tests need no fake of the root package. The root keeps
   `type Store = platform.Store` in `aliases_platform.go`, whose alias list only shrinks: nothing new goes there, and a

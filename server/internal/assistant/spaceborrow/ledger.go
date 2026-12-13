@@ -154,9 +154,9 @@ func anyEnvelope(items []proto.Item) bool {
 	return false
 }
 
-// WithArgs is tools with the borrow_space argument added to conversation_read when on; tools itself when off or when
+// withArgs is tools with the borrow_space argument added to conversation_read when on; tools itself when off or when
 // the argument is there already.
-func WithArgs(tools []proto.Tool, on bool) []proto.Tool {
+func withArgs(tools []proto.Tool, on bool) []proto.Tool {
 	if !on {
 		return tools
 	}

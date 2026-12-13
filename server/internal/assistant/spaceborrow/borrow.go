@@ -13,7 +13,7 @@
 // ledger (ledger.go) records the borrow by conversation and by the owner's message that started its turn. Without
 // skips a borrow's whole turn on either sign, so a turn whose envelope was cut or compacted away is still skipped
 // while the ledger holds it; the envelope alone carries the mark across a restart. The root reaches this package
-// through Read, KBWrite and WithArgs; memory dreaming and chat search through Without.
+// through Read, KBWrite and Args; memory dreaming and chat search through Without.
 //
 //persona:layer application
 package spaceborrow
@@ -92,6 +92,11 @@ type Borrow struct {
 
 // New is borrowing on h.
 func New(h Host) Borrow { return Borrow{host: h, now: time.Now} }
+
+// Args is withArgs with the Host's switch: tools with borrow_space added to conversation_read while borrowing is on.
+func (b Borrow) Args(ctx context.Context, tools []proto.Tool) []proto.Tool {
+	return withArgs(tools, b.host.Enabled(ctx))
+}
 
 type readArgs struct {
 	Space        string `json:"borrow_space"`

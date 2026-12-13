@@ -152,7 +152,7 @@ func TestOffByDefaultNeverAsks(t *testing.T) {
 	if len(h.cards) != 0 || len(h.reads) != 0 || h.listCalls != 0 {
 		t.Fatalf("off: cards=%d reads=%d lists=%d, want none", len(h.cards), len(h.reads), h.listCalls)
 	}
-	if got := WithArgs([]proto.Tool{{Name: tool, InputSchema: json.RawMessage(`{"type":"object"}`)}}, false); string(got[0].InputSchema) != `{"type":"object"}` {
+	if got := withArgs([]proto.Tool{{Name: tool, InputSchema: json.RawMessage(`{"type":"object"}`)}}, false); string(got[0].InputSchema) != `{"type":"object"}` {
 		t.Fatalf("off: schema changed to %s", got[0].InputSchema)
 	}
 }
@@ -472,7 +472,7 @@ func TestWithArgsAddsBorrowSpaceOnlyToConversationRead(t *testing.T) {
 		{Name: tool, InputSchema: json.RawMessage(`{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`)},
 		{Name: "kb_update", InputSchema: json.RawMessage(`{"type":"object"}`)},
 	}
-	got := WithArgs(tools, true)
+	got := withArgs(tools, true)
 	var schema struct {
 		Required   []string                   `json:"required"`
 		Properties map[string]json.RawMessage `json:"properties"`
@@ -486,8 +486,23 @@ func TestWithArgsAddsBorrowSpaceOnlyToConversationRead(t *testing.T) {
 	if string(got[1].InputSchema) != `{"type":"object"}` || string(tools[0].InputSchema) == string(got[0].InputSchema) {
 		t.Fatal("another tool, or the caller's slice, was changed")
 	}
-	if again := WithArgs(got, true); string(again[0].InputSchema) != string(got[0].InputSchema) {
+	if again := withArgs(got, true); string(again[0].InputSchema) != string(got[0].InputSchema) {
 		t.Fatal("adding twice changed the schema")
+	}
+}
+
+func TestArgsFollowTheSwitch(t *testing.T) {
+	t.Parallel()
+	h, b := newHost(t, "main-args")
+	tools := []proto.Tool{{Name: tool, InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	h.enabled = false
+	if got := b.Args(context.Background(), tools); string(got[0].InputSchema) != `{"type":"object"}` {
+		t.Fatalf("off: schema changed to %s", got[0].InputSchema)
+	}
+	h.enabled = true
+	got, want := b.Args(context.Background(), tools), withArgs(tools, true)
+	if string(got[0].InputSchema) != string(want[0].InputSchema) || !strings.Contains(string(got[0].InputSchema), `"`+Arg+`"`) {
+		t.Fatalf("on: schema = %s, want %s", got[0].InputSchema, want[0].InputSchema)
 	}
 }
 
