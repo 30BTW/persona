@@ -1,4 +1,11 @@
 {
+  "slots": "选择允许刷新的内容",
+  "revoke": "撤销后台访问",
+  "revoked": "已撤销后台访问",
+  "granted": "已更新刷新权限",
+  "all_slots": "允许刷新当前全部读数和展示字段",
+  "only_reading": "仅允许刷新读数",
+  "only_slot": "仅允许刷新 {key}（{type}）",
   "alert_body": "{question}：{reading}",
   "alert_body_note": "{question}：{reading} — {note}",
   "alert_me": "触发时提醒",

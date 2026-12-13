@@ -122,6 +122,7 @@ func (d *DB) AddAssistantPageReading(ctx context.Context, r NewAssistantPageRead
 		if p.Paused {
 			return ErrAssistantPagePaused
 		}
+		r.At = pageContentWriteTime(ctx, p, r.At)
 		start, n := p.WritesWindowStart, p.WritesWindowN
 		if !r.At.Before(start.Add(assistantPageWriteWindow)) {
 			start, n = r.At, 0
@@ -141,11 +142,13 @@ func (d *DB) AddAssistantPageReading(ctx context.Context, r NewAssistantPageRead
 			return err
 		}
 		row, err := scanAssistantPage(tx.QueryRow(ctx, `UPDATE assistant_pages SET writes_window_start = $2,
+			refresh_asked_at = NULL, refresh_device = '', refresh_id = NULL,
 			writes_window_n = $3, updated_at = $4, content_at = $4 WHERE id = $1 RETURNING `+assistantPageColumns,
 			r.PageID, start, n+1, r.At), true)
 		if err != nil {
 			return err
 		}
+		row.ClearedRefresh = p.RefreshMark()
 		page, prev = row, before
 		return nil
 	})
@@ -170,7 +173,11 @@ func (d *DB) AssistantPageReadings(ctx context.Context, pageID string, limit int
 	if limit < 1 || limit > AssistantPageReadingsKept {
 		limit = AssistantPageReadingsKept
 	}
-	return collectAssistantPageReadings(d.pool.Query(ctx, `SELECT `+assistantPageReadingColumns+`
+	query := d.pool.Query
+	if tx, ok := ctx.Value(pageSlotTxKey{}).(pgx.Tx); ok {
+		query = tx.Query
+	}
+	return collectAssistantPageReadings(query(ctx, `SELECT `+assistantPageReadingColumns+`
 		FROM assistant_page_readings WHERE page_id = $1 ORDER BY at DESC, id DESC LIMIT $2`, pageID, limit))
 }
 

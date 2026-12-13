@@ -5,6 +5,16 @@ reading list, a weekly watch on prices. A conversation drafts one; the owner kee
 lives in the sidebar under **Dashboards**, and its buttons talk back to the conversation that keeps it. Issue #15017;
 phase 1 is described first, phase 2 (pages a routine refreshes, with alerts: #13020) in "Phase 2: watch pages (#13020)".
 
+## Choosing what a routine can refresh
+
+Open the kept dashboard and choose **Choose what can refresh**. Select readings only, a single named display field, or all currently eligible fields and readings. Each selection replaces the previous permission. **Stop background access** revokes access immediately, including while the page is paused. Resuming the page does not restore a revoked grant.
+
+Keeping a dashboard with a bound routine records the watch and eligible display fields present at that time. Older grants and routines subsequently attached by a writing conversation are limited to watch readings until the owner selects specific display fields. The routine can read the authorized readings and fields during its existing run window. Its `page` tool never returns taps, form values or button definitions. Only unambiguous plain `text` and `metric` components with the authorized key and type are replaceable. Changing the page layout, a link or an action requires the owning conversation.
+
+The manager locks the kept page and its grant together before using the existing reading and patch writers. Revocation and refresh are serialized. An already committed refresh remains visible. A refresh that reaches the lock after revocation, removal or pause cannot write. Use `expected_version` for a conditional refresh and `get` to inspect the currently authorized values.
+
+Each manual refresh gets a private database identifier. A display update completes only the request it cleared in the same transaction. If the request ends before its watcher starts, cleanup checks that identifier so it cannot discard a newer tap from the same device, even at the same timestamp. A replacement grant waits for the previous revocation to detach its watcher.
+
 ## Who it serves
 
 Everyday people first (the Assistant side): nothing to configure beyond one switch, no Agent, runtime or repository to
@@ -236,9 +246,9 @@ one), and a routine's `page_id` never changes. A bound routine:
 - never pushes and never posts to the Inbox: its push is `asked`, `notify_user` is not listed to its runs, its
   failures show on the page footer instead of a push, and its Inbox setting is off; `report`, `todo_id` and `push` /
   `inbox` other than those are refused;
-- runs in a conversation of its own (never the main conversation), whose prompt tells it which page it keeps, the
-  question, and the reading's shape for the display;
-- is skipped, without a push, while its page is a draft, paused or removed (the run history says so).
+- runs in its own conversation. The header lists the authorized display keys and types that still match the page.
+  Only a grant covering readings includes the watch question, format, unit or columns and the instruction to record a reading.
+- skips the run without a push if the page is a draft, paused or removed, or if no authorized fields remain.
 
 **With a draft.** The conversation calls `page create` (with the watch) and then, in the same turn,
 `schedule_routine` with the draft's `page_id`. The routine is stored but held: it does not run, and the draft's
@@ -311,9 +321,10 @@ A kept page's footer (phase 1's, the hub's own) adds, before Pin / Rename / Remo
 
 - with a routine: a line "Checked today 08:02 · next check today 20:00" (instead of "Updated …"), and **Refresh now**,
   which runs the routine now (owner action `persona.refresh`). It is answered in its request with the line "Checking
-  now…" (received), which stays while the run works and clears when the run writes a reading; a run that ended without
-  one leaves "The check didn't update the page", a failed one "The check failed" with **Retry**. At most 6 an hour a
-  page, and never while one is checking ("Already checking"). The tap, the run's start and the reading are timed apart
+  now…" (received), which clears when the routine records a reading or commits a display update. A display update
+  leaves reading history and alerts alone. Revoking access cancels the check and clears the pending request on disk.
+  A run that ends without an update leaves "The check didn't update the page". A failed check offers **Retry**.
+  A page accepts up to six checks an hour, one at a time. The tap, run start and update are timed separately
   (principle 7) and logged once a day as tap to start and start to reading, p50 / p95 / max (`pageRefreshDayLine`);
 - **Pause updates** (`persona.pause`): the page is paused by the owner; the routine's runs are skipped and every write
   is refused (`paused_by_owner`) until **Resume updates** (`persona.resume`). Paused, the footer says "Updates paused"

@@ -1819,9 +1819,8 @@ func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace strin
 // views/pages_ui.go).
 type RoutinePages interface {
 	AssistantPage(context.Context, string) (*db.AssistantPageRow, error)
-	BindAssistantPageRoutine(context.Context, string, string, time.Time) (*db.AssistantPageRow, bool, error)
-	UnbindAssistantPageByRoutine(context.Context, string, time.Time) (*db.AssistantPageRow, error)
-	GrantAssistantPageData(context.Context, db.AssistantPageGrantRow) (*db.AssistantPageGrantRow, error)
+	BindAssistantPageRoutineWithGrant(context.Context, string, string, time.Time, string) (*db.AssistantPageRow, bool, error)
+	HasAssistantPageDataGrant(context.Context, string, string, string) (bool, error)
 }
 
 // ToolScheduleRoutine adds a daily task from a conversation ("give me a morning briefing at 9 every day"), or changes one by id.
@@ -2277,7 +2276,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		}
 		if curPageTarget != nil {
 			if i < 0 {
-				bound, _, berr := pageSt.BindAssistantPageRoutine(applyCtx, curPageTarget.ID, t.ID, applyNow)
+				bound, _, berr := pageSt.BindAssistantPageRoutineWithGrant(applyCtx, curPageTarget.ID, t.ID, applyNow, pageGranter)
 				if berr != nil {
 					_, _ = s.DeleteTask(context.WithoutCancel(applyCtx), t.ID)
 					var already *db.AssistantPageRoutineBoundError
@@ -2293,21 +2292,11 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 						s.host.RedrawPageOffer(applyCtx, full, nil)
 					}
 				} else {
-					if _, gerr := pageSt.GrantAssistantPageData(applyCtx, db.AssistantPageGrantRow{
-						PageID:      bound.ID,
-						GranteeKind: db.AssistantPageGrantRoutine,
-						GranteeRef:  t.ID,
-						Rights:      db.AssistantPageRightData,
-						GrantedBy:   pageGranter,
-						CreatedAt:   applyNow,
-					}); gerr != nil {
-						_, _ = pageSt.UnbindAssistantPageByRoutine(context.WithoutCancel(applyCtx), t.ID, applyNow)
-						_, _ = s.DeleteTask(context.WithoutCancel(applyCtx), t.ID)
-						return "", gerr
-					}
 					if !t.Enabled && (a.Enabled == nil || *a.Enabled) {
-						s.host.ArmPageRoutine(applyCtx, bound.ID, t.ID, applyNow)
-						t.Enabled = true
+						if granted, err := pageSt.HasAssistantPageDataGrant(applyCtx, bound.ID, db.AssistantPageGrantRoutine, t.ID); err == nil && granted {
+							s.host.ArmPageRoutine(applyCtx, bound.ID, t.ID, applyNow)
+							t.Enabled = true
+						}
 					}
 					s.host.PageContentChanged(bound.ID)
 				}

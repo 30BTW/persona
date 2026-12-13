@@ -164,14 +164,8 @@ func pageState2(p string, v int64) string { return views.PageState{P: p, V: v}.E
 
 // item is the component keyed key in v ({} when it has none).
 func pageItem(v *wire.View, key string) wire.Component {
-	for _, s := range v.Sections {
-		for _, e := range s.Items {
-			if e.Key == key {
-				return e
-			}
-		}
-	}
-	return wire.Component{}
+	item, _ := sectionItemByKey(v, key)
+	return item
 }
 
 func pagesRefused(err error, status int) bool {
@@ -582,14 +576,7 @@ func createPage(t *testing.T, s *Service, database *db.DB, session, title string
 // postCardAction is the owner's tap on action of card in conversation, from the phone.
 func postCardAction(t *testing.T, s *Service, conversation, card, action string) (int, map[string]any) {
 	t.Helper()
-	body := fmt.Sprintf(`{"action":%q,"client_msg_id":"tap-%s"}`, action, randomHex(4))
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/"+conversation+"/views/"+card+"/actions", strings.NewReader(body))
-	r.Header.Set(extwire.HeaderDevice, "phone")
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, r)
-	out := map[string]any{}
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	return w.Code, out
+	return postCardActionValues(t, s, conversation, card, action, nil)
 }
 
 // Who gets and may call the page tool: the main conversation and ordinary conversations, while Dashboards are on, on
@@ -794,16 +781,7 @@ func TestPageCreatePreview(t *testing.T) {
 
 // runPageTool calls another assistant tool from conversation self on server.
 func runPageTool(s *Service, self, name string, args map[string]any) (string, error) {
-	raw, _ := json.Marshal(args)
-	res := s.Tool(context.Background(), ToolCall{Name: name, Arguments: raw, MachineID: "server", SessionID: self})
-	var b strings.Builder
-	for _, c := range res.Content {
-		b.WriteString(c.Text)
-	}
-	if res.IsError {
-		return "", errors.New(b.String())
-	}
-	return b.String(), nil
+	return callToolText(s, "server", self, name, args)
 }
 
 // update, get, list and remove: who may, the version check, the refusals, the taps get gives, and what the main

@@ -28,10 +28,64 @@ func (s *Component) pagePatchByWriter(ctx context.Context, st PageStore, c PageC
 	return s.pagePatch(ctx, st, p, db.AssistantPageWriter{Kind: db.AssistantPageByAgent, Machine: c.machine, Session: c.session}, in)
 }
 
+type pagePatchWrite struct {
+	*Component
+	writerItems bool
+	items       *db.AssistantPageRow
+}
+
+func (write *pagePatchWrite) pageWritten(updatedRow *db.AssistantPageRow) {
+	if write.writerItems {
+		write.items = updatedRow
+		return
+	}
+	write.Component.pageWritten(updatedRow)
+}
+
 // pagePatch writes a watch reading and/or replaces existing components of a kept, unpaused page's view by key.
 // Both writing conversations (ByAgent) and a bound routine's current run under its data-only grant (ByRoutine) pass
 // through here.
 func (c *Component) pagePatch(ctx context.Context, st PageStore, p *db.AssistantPageRow, writer db.AssistantPageWriter, in pageToolInput) (string, error) {
+	write := pagePatchWrite{Component: c}
+	if !HasNonNullJSON(in.Reading) {
+		if writer.Kind != db.AssistantPageByAgent {
+			return write.writePagePatch(ctx, st, p, writer, in)
+		}
+		write.writerItems = true
+	}
+	var reading *db.AssistantPageRow
+	var superseded int64
+	var result string
+	err := st.WithAssistantPageReading(ctx, func(locked context.Context) (*db.AssistantPageRow, error) {
+		var err error
+		result, err = write.writePagePatch(context.WithValue(locked, pendingPageReading{}, &reading), st, p, writer, in)
+		if err == nil && writer.Kind == db.AssistantPageByAgent {
+			row := reading
+			if row == nil {
+				row = write.items
+			}
+			superseded = c.pages.events.refresh.runBeforeWrite(row)
+		}
+		return reading, err
+	})
+	if err != nil {
+		return "", err
+	}
+	c.pages.events.refresh.supersedeTerminal(p.ID, superseded)
+	if reading != nil {
+		if writer.Kind == db.AssistantPageByAgent {
+			c.pageReadingCommitted(ctx, reading)
+		} else {
+			c.PageReadingWritten(ctx, reading)
+		}
+	}
+	if items := write.items; items != nil {
+		c.pageWritten(items)
+	}
+	return result, nil
+}
+
+func (c *pagePatchWrite) writePagePatch(ctx context.Context, st PageStore, p *db.AssistantPageRow, writer db.AssistantPageWriter, in pageToolInput) (string, error) {
 	switch {
 	case p.Status == db.AssistantPageDraft:
 		return "", PageWriteError(db.ErrAssistantPageNotKept)

@@ -175,10 +175,13 @@ type AssistantPageRow struct {
 	// OnOverview is whether the owner enabled this page's Overview card on the web.
 	OnOverview bool
 	// RoutineID is the scheduled routine bound to refresh this page ("" when none).
-	RoutineID string
+	RoutineID    string
+	RoutineEpoch int64
 	// RefreshAskedAt and RefreshDevice record an owner's pending manual refresh request.
 	RefreshAskedAt *time.Time
 	RefreshDevice  string
+	RefreshID      string            `json:"-"`
+	ClearedRefresh *AssistantPageRow `json:"-"`
 }
 
 // Listed is a removed page shown in Recently removed: one the owner had kept, removed by the owner, an Agent or with its
@@ -215,7 +218,7 @@ type AssistantPageWriter struct {
 const assistantPageSummary = `id, status, title, icon, icon_color, owner_kind, owner_machine, owner_ref, created_machine,
 	created_session, offer_view, why, version, pinned, pinned_at, paused, paused_by, kept_device, kept_at, writes_window_start,
 	writes_window_n, created_at, updated_at, content_at, removed_at, removed_by, removed_reason, watch, alert, on_overview,
-	routine_id, refresh_asked_at, refresh_device`
+	routine_id, routine_epoch, refresh_asked_at, refresh_device, COALESCE(refresh_id::text, '')`
 
 const assistantPageColumns = assistantPageSummary + `, view`
 
@@ -225,7 +228,7 @@ func scanAssistantPage(row pgx.Row, withView bool) (*AssistantPageRow, error) {
 	dest := []any{&p.ID, &p.Status, &p.Title, &p.Icon, &p.IconColor, &p.OwnerKind, &p.OwnerMachine, &p.OwnerRef,
 		&p.CreatedMachine, &p.CreatedSession, &p.OfferView, &p.Why, &p.Version, &p.Pinned, &p.PinnedAt, &p.Paused,
 		&p.PausedBy, &p.KeptDevice, &p.KeptAt, &p.WritesWindowStart, &p.WritesWindowN, &p.CreatedAt, &p.UpdatedAt, &p.ContentAt, &p.RemovedAt, &p.RemovedBy, &p.RemovedReason,
-		&watchRaw, &alertRaw, &p.OnOverview, &p.RoutineID, &p.RefreshAskedAt, &p.RefreshDevice}
+		&watchRaw, &alertRaw, &p.OnOverview, &p.RoutineID, &p.RoutineEpoch, &p.RefreshAskedAt, &p.RefreshDevice, &p.RefreshID}
 	if withView {
 		dest = append(dest, &p.View)
 	}
@@ -269,6 +272,12 @@ func collectAssistantPages(rows pgx.Rows, err error) ([]AssistantPageRow, error)
 
 // pagesTx runs fn in one transaction, under the pages' advisory lock when locked.
 func (d *DB) pagesTx(ctx context.Context, locked bool, fn func(pgx.Tx) error) error {
+	if tx, ok := ctx.Value(pageSlotTxKey{}).(pgx.Tx); ok {
+		if locked {
+			return ErrPageSlotDenied
+		}
+		return fn(tx)
+	}
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if locked {
 			if err := lockAssistantPages(ctx, tx); err != nil {
@@ -595,6 +604,7 @@ func (d *DB) updateAssistantPage(ctx context.Context, u AssistantPageUpdate, pat
 			nextWatch = nil
 			alertUpdate, alertParam = true, nil
 		}
+		u.At = pageContentWriteTime(ctx, p, u.At)
 		start, n := p.WritesWindowStart, p.WritesWindowN
 		if !u.At.Before(start.Add(assistantPageWriteWindow)) {
 			start, n = u.At, 0
@@ -634,8 +644,9 @@ func (d *DB) updateAssistantPage(ctx context.Context, u AssistantPageUpdate, pat
 
 // AssistantPageKeep is the owner's Keep on a draft's preview card.
 type AssistantPageKeep struct {
-	OfferView string
-	Device    string
+	RoutineSlots func(*AssistantPageRow) json.RawMessage `json:"-"`
+	OfferView    string
+	Device       string
 	// Pin also pins the page, unless AssistantPagesPinnedMost are pinned: it is then kept without.
 	Pin bool
 	// AlertOn enables the page's alert switch in the same tap as Keep.
@@ -701,7 +712,13 @@ func (d *DB) KeepAssistantPage(ctx context.Context, k AssistantPageKeep) (p *Ass
 		p, err = scanAssistantPage(tx.QueryRow(ctx, `UPDATE assistant_pages SET status = 'active', kept_device = $2,
 			kept_at = $3, pinned = $4, pinned_at = CASE WHEN $4 THEN $3::timestamptz END, on_overview = $5,
 			alert = CASE WHEN $6 THEN $7::jsonb ELSE alert END, updated_at = $3
-			WHERE id = $1 RETURNING `+assistantPageSummary, id, k.Device, at, pin, k.OnOverview, alertUpdate, alertParam), false)
+			WHERE id = $1 RETURNING `+assistantPageColumns, id, k.Device, at, pin, k.OnOverview, alertUpdate, alertParam), true)
+		if err == nil && p.RoutineID != "" && k.RoutineSlots != nil {
+			err = grantInitialPageRoutine(ctx, tx, p, cmp.Or(k.Device, "owner"), k.RoutineSlots(p), at)
+		}
+		if p != nil {
+			p.View = nil
+		}
 		changed = err == nil
 		return err
 	})
@@ -847,6 +864,7 @@ func (d *DB) RemoveAssistantPageWithReason(ctx context.Context, id, by, reason s
 			return ErrAssistantPageNotKept
 		}
 		p, err = scanAssistantPage(tx.QueryRow(ctx, `UPDATE assistant_pages SET status = 'removed', removed_at = $2,
+			refresh_asked_at = NULL, refresh_device = '', refresh_id = NULL,
 			removed_by = $3, removed_reason = $4, pinned = false, pinned_at = NULL, updated_at = $2 WHERE id = $1
 			RETURNING `+assistantPageSummary, id, at, by, reason), false)
 		if err != nil {
@@ -855,6 +873,7 @@ func (d *DB) RemoveAssistantPageWithReason(ctx context.Context, id, by, reason s
 		changed = true
 		return trimRecentlyRemoved(ctx, tx)
 	})
+	pageSlotCommitted(ctx, err)
 	return p, changed, err
 }
 
@@ -988,6 +1007,7 @@ func RemoveConversationAssistantPagesTx(ctx context.Context, tx pgx.Tx, machine,
 	}
 	at = at.UTC().Truncate(time.Microsecond)
 	out, err := collectAssistantPages(tx.Query(ctx, `UPDATE assistant_pages SET status = 'removed', removed_at = $3,
+		refresh_asked_at = NULL, refresh_device = '', refresh_id = NULL,
 		removed_by = 'conversation_deleted', pinned = false, pinned_at = NULL, updated_at = $3
 		WHERE `+conversationPageRemovalFilter+`
 		RETURNING `+assistantPageSummary, machine, conversation, at))
@@ -1009,7 +1029,11 @@ func mapTitleConflict(err error) error {
 
 // AssistantPage is one page with its contents.
 func (d *DB) AssistantPage(ctx context.Context, id string) (*AssistantPageRow, error) {
-	return scanAssistantPage(d.pool.QueryRow(ctx, `SELECT `+assistantPageColumns+` FROM assistant_pages WHERE id = $1`, id), true)
+	const query = `SELECT ` + assistantPageColumns + ` FROM assistant_pages WHERE id = $1`
+	if tx, ok := ctx.Value(pageSlotTxKey{}).(pgx.Tx); ok {
+		return scanAssistantPage(tx.QueryRow(ctx, query, id), true)
+	}
+	return scanAssistantPage(d.pool.QueryRow(ctx, query, id), true)
 }
 
 // AssistantPageByOffer is the page offered on the preview card view, with its contents.

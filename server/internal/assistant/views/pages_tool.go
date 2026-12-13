@@ -252,22 +252,12 @@ func (s *Component) ToolPage(ctx context.Context, machine, self string, args jso
 	if routine, routinePage, ok, err := s.host.PageRoutineOf(ctx, machine, self); err != nil {
 		return "", err
 	} else if ok {
-		page, runMachine, runSession, err := s.host.PageRoutineGrant(ctx, machine, self, routine, routinePage, in.Action, in.ID, false)
+		_, runMachine, runSession, err := s.host.PageRoutineGrant(ctx, machine, self, routine, routinePage, in.Action, in.ID, false)
 		if err != nil {
 			return "", err
 		}
-		st, _ := s.PageStore()
-		switch in.Action {
-		case "get":
-			return s.pageGetResponse(ctx, st, page, false)
-		case "patch":
-			return s.pagePatch(ctx, st, page, db.AssistantPageWriter{
-				Kind:    db.AssistantPageByRoutine,
-				Machine: runMachine,
-				Session: runSession,
-			}, in)
-		}
-		return "", fmt.Errorf("forbidden: a dashboard routine may only call page get and page patch on its own page (%s)", routinePage)
+		writer := db.AssistantPageWriter{Kind: db.AssistantPageByRoutine, Machine: runMachine, Session: runSession}
+		return s.usePageSlots(ctx, routine, writer, in, args)
 	}
 	c, err := s.PageCallerOf(ctx, machine, self, false)
 	if err != nil {
@@ -652,7 +642,13 @@ func (s *Component) pageRemove(ctx context.Context, st PageStore, c PageCaller, 
 		s.host.PageRoutineDeleted(ctx, row.ID, cmp.Or(row.RoutineID, p.RoutineID))
 		return assistantwire.ToolJSON(map[string]any{"status": row.Status})
 	}
-	row, changed, err := st.RemoveAssistantPageWithReason(ctx, p.ID, db.AssistantPageRemovedByAgent, reason, time.Now())
+	var row *db.AssistantPageRow
+	var changed bool
+	err = s.pages.events.refresh.changeSlots(ctx, p.ID, pageRoutineBinding{}, true, func(locked context.Context) error {
+		var err error
+		row, changed, err = st.RemoveAssistantPageWithReason(locked, p.ID, db.AssistantPageRemovedByAgent, reason, time.Now())
+		return err
+	})
 	if err != nil {
 		return "", PageWriteError(err)
 	}
@@ -952,6 +948,9 @@ func (c *Component) applyPageOffer(w http.ResponseWriter, r *http.Request, st Vi
 	onOverview := values[PageOfferFieldOverview] == "true"
 	device := r.Header.Get(extwire.HeaderDevice)
 	kept, changed, err := ps.KeepAssistantPage(ctx, db.AssistantPageKeep{
+		RoutineSlots: func(page *db.AssistantPageRow) json.RawMessage {
+			return PageJSON(declaredPageSlots(page))
+		},
 		OfferView:  a.Key,
 		Device:     device,
 		Pin:        a.Action == PageOfferKeepPin,
@@ -973,17 +972,9 @@ func (c *Component) applyPageOffer(w http.ResponseWriter, r *http.Request, st Vi
 	}
 	if changed {
 		if kept.RoutineID != "" {
-			if _, err := ps.GrantAssistantPageData(ctx, db.AssistantPageGrantRow{
-				PageID:      kept.ID,
-				GranteeKind: db.AssistantPageGrantRoutine,
-				GranteeRef:  kept.RoutineID,
-				Rights:      db.AssistantPageRightData,
-				GrantedBy:   cmp.Or(device, "owner"),
-				CreatedAt:   now,
-			}); err != nil {
-				c.host.Logf("assistant pages: grant routine %s on keep of %s: %v", kept.RoutineID, kept.ID, err)
+			if granted, err := ps.HasAssistantPageDataGrant(ctx, kept.ID, db.AssistantPageGrantRoutine, kept.RoutineID); err == nil && granted {
+				c.host.ArmPageRoutine(ctx, kept.ID, kept.RoutineID, now)
 			}
-			c.host.ArmPageRoutine(ctx, kept.ID, kept.RoutineID, now)
 		}
 		c.PagesListChanged(ctx)
 		pinned := ""
@@ -1108,7 +1099,7 @@ func pageRoutineTool(pageID string) proto.Tool {
 	return proto.Tool{
 		Name:        PageToolName,
 		Description: fmt.Sprintf("Read or patch dashboard %s (get and patch only; no create, update, list or remove).", pageID),
-		InputSchema: schema,
+		InputSchema: pageSlotSchema(schema, pageID),
 	}
 }
 
