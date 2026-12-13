@@ -321,16 +321,14 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 			}
 			resolution := proto.Resolution{Answers: answers, AnsweredBy: proto.AnsweredByAssistant, Reason: a.Reason}
 			cardreceipt.StampAttribution(s.lang(ctx), cardreceipt.KindQuestion, actor, &resolution)
-			if err := s.resolveRemembered(ix.ID, resolution, false); err != nil {
+			sent, err := s.resolveAttributed(ctx, ix, resolution, false, true)
+			if err != nil {
 				return "", err
 			}
-			sent := s.sendCardAttribution(ctx, ix, resolution.ReceiptMessage)
+
 			s.askAnswered(ctx, todo, self, ix, answers, a.Reason)
 			s.workEvent(ix.MachineID, ix.SessionID, "ask_supervisor_answered", map[string]any{"by": self, "card": ix.ID, "kind": ix.Kind})
-			delivery := "the attribution could not be sent to the Agent session"
-			if sent {
-				delivery = "the attribution was sent to the Agent runtime, with no model-read acknowledgement"
-			}
+			delivery := cardreceipt.Delivery(sent)
 			return fmt.Sprintf("Answered as your supervising decision, not as the user's own; %s.", delivery), nil
 		}
 		// The owner is in this turn (#18627, #17771). The main conversation does not answer it for them.
@@ -447,10 +445,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 	if routed {
 		who = "your supervising conversation"
 	}
-	delivery := "the attribution could not be sent to the Agent session"
-	if res.AttributionSent {
-		delivery = "the attribution was sent to the Agent runtime, with no model-read acknowledgement"
-	}
+	delivery := cardreceipt.Delivery(res.AttributionSent)
 	fmt.Fprintf(&b, "Answered by %s, not as the user's own answer; %s:\n", who, delivery)
 	for _, q := range ix.Questions {
 		fmt.Fprintf(&b, "- %s → %s\n", q.Question, answers[q.Question])
@@ -504,23 +499,7 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 		}
 		return "", err
 	}
-	verb := "Allowed"
-	switch {
-	case ix.Kind == proto.IxPlan && *allow:
-		verb = "Approved the plan"
-	case ix.Kind == proto.IxPlan:
-		verb = "Rejected the plan"
-	case !*allow:
-		verb = "Denied"
-	}
-	delivery := "the attribution could not be sent to the Agent session"
-	if attributionSent {
-		delivery = "the attribution was sent to the Agent runtime; no model-read acknowledgement is available"
-	}
-	if todo == "" {
-		return fmt.Sprintf("%s for the agent as an assistant decision, not the user's own; %s.", verb, delivery), nil
-	}
-	return fmt.Sprintf("%s for the agent as your supervising decision, not the user's own (task %s); %s.", verb, todo, delivery), nil
+	return cardreceipt.ApprovalResult(ix.Kind == proto.IxPlan, *allow, attributionSent, todo), nil
 }
 
 // answerScreenCard is interaction_answer on terminal dialog ix (a screen card): only the conversation supervising its

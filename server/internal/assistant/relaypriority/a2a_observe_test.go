@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -242,5 +243,30 @@ func TestShouldCaptureAuthCardsOnlyOnEntryOrLegacyBackfill(t *testing.T) {
 		if got := ShouldCaptureAuthCards(tc.previous, tc.next, tc.captured); got != tc.want {
 			t.Fatalf("ShouldCaptureAuthCards(%q,%q,%v)=%v want %v", tc.previous, tc.next, tc.captured, got, tc.want)
 		}
+	}
+}
+
+func TestReceiptPreservesOnlyItsOpenEpisode(t *testing.T) {
+	receipt := proto.Item{Role: "user", Kind: proto.KindText, Text: cardreceipt.AttributionText("ix", "Decision")}
+	items := append(observationTurn("", ""), receipt, proto.Item{Kind: proto.KindToolUse, ToolUseID: "next"})
+	if got := AuthCardIDs(items, "input-1", []proto.Interaction{{ID: "ix2", ToolUseID: "next"}}); len(got) != 1 {
+		t.Fatal(got)
+	}
+	if !a2aEpisodeCurrent(items, "input-1") {
+		t.Fatal("receipt split episode")
+	}
+	for _, other := range []proto.Item{
+		{Role: "user", Kind: proto.KindText, Text: "Decision"},
+		{Role: "user", Kind: proto.KindText, Text: prompts.MessageSourceText("Decision", cardreceipt.AttributionSource())},
+		{Role: "user", Kind: proto.KindText, ClientMsgID: "owner", Text: receipt.Text},
+	} {
+		next := append(items, other, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "unrelated"})
+		if a2aEpisodeCurrent(next, "input-1") || a2aTurn(next, "input-1").reply != "" {
+			t.Fatal("absorbed another turn")
+		}
+	}
+	late := append(observationTurn("answer", "end"), receipt, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "ack"})
+	if got := a2aTurn(late, "input-1"); got.current || !got.closed || got.reply != "answer" {
+		t.Fatal(got)
 	}
 }

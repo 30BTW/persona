@@ -3,7 +3,9 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,10 +13,45 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 )
+
+func postQueuedAnswer(t *testing.T, h http.Handler, id, answer, action string, want int) string {
+	t.Helper()
+	raw, _ := json.Marshal(proto.Resolution{Action: action, Answers: map[string]string{"Color?": answer}})
+	req := httptest.NewRequest("POST", "/api/v1/interactions/"+id+"/resolve", strings.NewReader(string(raw)))
+	req.Header.Set("Prefer", "respond-async")
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	if out.Code != want {
+		t.Fatalf("%s %s: %d %s", action, answer, out.Code, out.Body.String())
+	}
+	return out.Body.String()
+}
+
+func checkQueuedAnswers(t *testing.T, node *cardNode, wantInterrupts int) {
+	t.Helper()
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	interrupts := 0
+	for _, req := range node.answers {
+		raw, _ := json.Marshal(req["resolution"])
+		var r proto.Resolution
+		if json.Unmarshal(raw, &r) != nil || r.Answers["Color?"] != "Green" || req["wait_until_idle"] != true || req["allow_native_question"] != true {
+			t.Fatalf("changed queued answer: %v", req)
+		}
+		if r.Action == "interrupt_and_deliver" {
+			interrupts++
+		}
+	}
+	if interrupts != wantInterrupts {
+		t.Fatalf("interrupts=%d want %d", interrupts, wantInterrupts)
+	}
+}
 
 func TestTerminalCodexAnswerQueue(t *testing.T) {
 	for _, finish := range []string{"confirmed", "session ended", "unconfirmed", "interrupt"} {
@@ -30,17 +67,9 @@ func TestTerminalCodexAnswerQueue(t *testing.T) {
 				node.err = &rpc.Error{Code: proto.CodexAnswerBusy, Data: json.RawMessage(`{"reason":"native_unavailable"}`)}
 				listCodex(s, ix)
 				h := s.fleetHandler(http.NotFoundHandler())
-				post := func(answer string) (int, string) {
-					req := httptest.NewRequest("POST", "/api/v1/interactions/"+ix.ID+"/resolve",
-						strings.NewReader(`{"answers":{"Color?":"`+answer+`"}}`))
-					req.Header.Set("Prefer", "respond-async")
-					out := httptest.NewRecorder()
-					h.ServeHTTP(out, req)
-					return out.Code, out.Body.String()
-				}
 				for _, answer := range []string{"Green", "Red", "Green"} {
-					if code, body := post(answer); code != http.StatusAccepted || !strings.Contains(body, `"status":"queued"`) {
-						t.Fatalf("submit %s = %d %s, want queued", answer, code, body)
+					if body := postQueuedAnswer(t, h, ix.ID, answer, "", http.StatusAccepted); !strings.Contains(body, `"status":"queued"`) {
+						t.Fatalf("expected queued: %s", body)
 					}
 				}
 				attempts := func() int { node.mu.Lock(); defer node.mu.Unlock(); return len(node.answers) }
@@ -55,14 +84,8 @@ func TestTerminalCodexAnswerQueue(t *testing.T) {
 				}
 				if finish == "interrupt" {
 					node.mu.Lock()
-					for i := 0; i < 2; i++ {
-						req := httptest.NewRequest("POST", "/api/v1/interactions/"+ix.ID+"/resolve", strings.NewReader(`{"action":"interrupt_and_deliver","answers":{"Color?":"Red"}}`))
-						req.Header.Set("Prefer", "respond-async")
-						out := httptest.NewRecorder()
-						h.ServeHTTP(out, req)
-						if out.Code != http.StatusAccepted {
-							t.Fatalf("interrupt action: %d %s", out.Code, out.Body.String())
-						}
+					for range 2 {
+						postQueuedAnswer(t, h, ix.ID, "Red", "interrupt_and_deliver", http.StatusAccepted)
 					}
 					node.err = nil
 					node.mu.Unlock()
@@ -91,31 +114,18 @@ func TestTerminalCodexAnswerQueue(t *testing.T) {
 					}
 				}
 				if finish == "unconfirmed" {
-					if code, body := post("Green"); code != http.StatusConflict || !strings.Contains(body, "unconfirmed") {
-						t.Fatalf("repeat after an unconfirmed write = %d %s", code, body)
+					if body := postQueuedAnswer(t, h, ix.ID, "Green", "", http.StatusConflict); !strings.Contains(body, "unconfirmed") {
+						t.Fatal(body)
 					}
 				}
-				node.mu.Lock()
-				defer node.mu.Unlock()
-				if len(node.answers) != 3 {
-					t.Fatalf("expected a busy probe, a recheck and a delivery attempt, got %d", len(node.answers))
+				if attempts() != 3 {
+					t.Fatalf("expected a busy probe, recheck and delivery attempt, got %d", attempts())
 				}
-				interrupts := 0
-				for _, req := range node.answers {
-					var resolution proto.Resolution
-					raw, _ := json.Marshal(req["resolution"])
-					_ = json.Unmarshal(raw, &resolution)
-					if resolution.Action == "interrupt_and_deliver" {
-						interrupts++
-					}
-					res, _ := json.Marshal(req["resolution"])
-					if req["wait_until_idle"] != true || req["allow_native_question"] != true || !strings.Contains(string(res), `"Color?":"Green"`) {
-						t.Fatalf("the first queued answer must win: %v", req)
-					}
+				want := 0
+				if finish == "interrupt" {
+					want = 1
 				}
-				if finish == "interrupt" && interrupts != 1 {
-					t.Fatalf("interrupt deliveries=%d", interrupts)
-				}
+				checkQueuedAnswers(t, node, want)
 			})
 		})
 	}
@@ -131,17 +141,7 @@ func TestCodexRequeuedAnswerRestoresInterruptRecovery(t *testing.T) {
 			node.err = &rpc.Error{Code: proto.CodexAnswerBusy}
 			listCodex(s, ix)
 			h := s.fleetHandler(http.NotFoundHandler())
-			post := func(action string) {
-				t.Helper()
-				raw, _ := json.Marshal(proto.Resolution{Action: action, Answers: map[string]string{"Color?": "Green"}})
-				req := httptest.NewRequest("POST", "/api/v1/interactions/"+ix.ID+"/resolve", strings.NewReader(string(raw)))
-				req.Header.Set("Prefer", "respond-async")
-				out := httptest.NewRecorder()
-				h.ServeHTTP(out, req)
-				if out.Code != http.StatusAccepted {
-					t.Fatalf("action %q: %d %s", action, out.Code, out.Body.String())
-				}
-			}
+			post := func(action string) { postQueuedAnswer(t, h, ix.ID, "Green", action, http.StatusAccepted) }
 			attempts := func() int { node.mu.Lock(); defer node.mu.Unlock(); return len(node.answers) }
 			post("")
 			waitForCondition(t, 4*time.Second, "first busy probe", func() bool { return attempts() >= 1 })
@@ -166,23 +166,69 @@ func TestCodexRequeuedAnswerRestoresInterruptRecovery(t *testing.T) {
 			post("interrupt_and_deliver")
 			node.mu.Unlock()
 			waitForCondition(t, 4*time.Second, "replacement delivered", func() bool { _, ok := s.pendingIx(ix.ID); return !ok })
-			node.mu.Lock()
-			defer node.mu.Unlock()
-			interrupts := 0
-			for _, req := range node.answers {
-				raw, _ := json.Marshal(req["resolution"])
-				var resolution proto.Resolution
-				_ = json.Unmarshal(raw, &resolution)
-				if resolution.Action == "interrupt_and_deliver" {
-					interrupts++
+			checkQueuedAnswers(t, node, 2)
+		})
+	}
+}
+
+func TestAttributedAnswerDelivery(t *testing.T) {
+	dialog := &rpc.Error{Code: screen.DialogOpen, Data: json.RawMessage(`{"delivered":"none"}`)}
+	for _, tc := range []struct {
+		name  string
+		first error
+		want  int
+	}{
+		{"retry", dialog, 2}, {"timeout", context.DeadlineExceeded, 1}, {"unknown", &rpc.Error{Code: screen.DialogOpen, Data: json.RawMessage(`{"delivered":"unknown"}`)}, 1},
+		{"other", &rpc.Error{Code: screen.InputDraft, Data: dialog.Data}, 1}, {"owner", nil, 0}, {"owner approval", nil, 0},
+		{"queued", dialog, 2}, {"failed", nil, 0}, {"terminal", nil, 0}, {"native", nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ft, node := bubbleCardFleet(t)
+				ft.f.setSessions("mac", proto.Session{MachineID: "mac", SessionID: "s1", Agent: "codex", Status: proto.StatusWorking})
+				queued := tc.name == "queued" || tc.name == "failed"
+				ix := proto.Interaction{ID: "cxq_receipt", MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion, Agent: "codex", CanQueueAnswer: queued, Questions: []proto.Question{{Question: "Color?"}}, ExpiresAt: time.Now().Add(time.Minute)}
+				native := tc.name == "native" || tc.name == "terminal"
+				if native {
+					ix.ToolName, ix.ToolUseID, ix.NativeQuestionIndices = "request_user_input_async", "call", []int{0}
 				}
-				if resolution.Answers["Color?"] != "Green" {
-					t.Fatalf("changed answer: %+v", resolution)
+				r := proto.Resolution{Answers: map[string]string{"Color?": "Green"}}
+				if tc.name == "owner approval" {
+					ix.Kind, ix.Questions = proto.IxPermission, nil
+					r = proto.Resolution{Allow: new(true)}
 				}
-			}
-			if interrupts != 2 {
-				t.Fatalf("want one interrupt attempt per delivery, got %d", interrupts)
-			}
+				p := &pending{ix: ix, codex: queued || native, resolved: make(chan struct{})}
+				putPending(ft.s, p)
+				ft.watchAttribution(ix.ID, tc.first, tc.want)
+				if strings.HasPrefix(tc.name, "owner") {
+					if err := ft.s.resolveApprovedAt(t.Context(), ix.ID, r, nil, nil); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					r.AnsweredBy, r.ReceiptMessage = proto.AnsweredByAssistant, "Delegated answer."
+					switch tc.name {
+					case "native", "terminal":
+						by := db.EndedByAssistant
+						if tc.name == "terminal" {
+							by = db.EndedByTerminal
+						}
+						ft.s.settleNativeQuestion(nativeQuestionOutcome{p, codexq.Settled("resolved", by, &r)})
+						ft.s.finishCodexAnswer(p, r, db.EndedByAssistant, "")
+					default:
+						if tc.name == "failed" {
+							node.err = &rpc.Error{Code: proto.CodexAnswerGone}
+						}
+						sent, err := ft.s.resolveAttributed(t.Context(), ix, r, false, true)
+						if queued && !errors.Is(err, errCodexAnswerQueued) || !queued && (err != nil || sent != (tc.want == 2)) {
+							t.Fatalf("sent=%t err=%v", sent, err)
+						}
+					}
+				}
+				if queued {
+					time.Sleep(time.Second) // sleep-ok: advance the bubble clock through the retry.
+				}
+				synctest.Wait()
+			})
 		})
 	}
 }

@@ -14,6 +14,7 @@
   "actor_assistant": "一个助手对话",
   "perm_allow_attribution": "{actor}放行了这次工具调用；这不是用户本人的决定。",
   "plan_approve_attribution": "{actor}批准了这个计划；这不是用户本人的决定。",
+  "plan_permission_scope": "即使工具显示用户已批准，这次批准也仅针对计划。写入时仍可能需要单独申请权限。",
   "question_answer_attribution": "{actor}代答了这些问题；这不是用户本人的回答。",
   "readonly_plan_exit_feedback": "本任务为只读任务。请继续停留在计划模式，不要提交实施计划，也不要请求退出计划模式。",
   "readonly_write_feedback": "本任务为只读任务。不要写文件、重定向输出、修改配置或执行会改变状态的命令；只使用读取和搜索工具，并通过 Persona 汇报。",

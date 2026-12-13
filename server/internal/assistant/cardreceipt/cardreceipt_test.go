@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -184,5 +185,44 @@ func TestStampAttributionDoesNotOverwritePreciseReceipt(t *testing.T) {
 	StampAttribution(i18n.En, KindQuestion, ActorChain, r)
 	if r.ReceiptMessage != precise {
 		t.Fatalf("existing receipt overwritten: %q", r.ReceiptMessage)
+	}
+}
+
+func TestPlanAttributionExplainsSeparatePermission(t *testing.T) {
+	for lang, want := range map[i18n.Lang]string{i18n.En: "separate permission", i18n.ZhHans: "单独申请权限", i18n.Ja: "別途許可"} {
+		r := Approval(lang, true, ActorChain, true, "reason", "reason")
+		if !strings.Contains(r.ReceiptMessage, want) || r.Mode != "default" || r.UserAllowed() {
+			t.Fatalf("%s: %+v", lang, r)
+		}
+	}
+}
+
+func TestAttributionProvenance(t *testing.T) {
+	for _, kind := range []string{KindPermission, KindPlan, KindQuestion} {
+		msg := Attribution(i18n.En, kind, ActorDispatcher)
+		for _, text := range []string{AttributionText("card", msg), prompts.MessageSourceText(decisionText(i18n.En, kind, ActorDispatcher), AttributionSource())} {
+			item := proto.Item{Role: "user", Kind: proto.KindText, Text: text}
+			if !IsAttribution(item) {
+				t.Fatalf("lost %s receipt", kind)
+			}
+			item.Text = prompts.ProtectUserMessage(text)
+			if IsAttribution(item) {
+				t.Fatal("absorbed an owner paste")
+			}
+		}
+	}
+}
+
+func TestLegacyPlanReceiptExactMatch(t *testing.T) {
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		old, _, ok := strings.Cut(Attribution(lang, KindPlan, ActorChain), "\n")
+		it := proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.MessageSourceText(old, AttributionSource())}
+		if !ok || !IsAttribution(it) {
+			t.Fatal(lang, old)
+		}
+		it.Text += " Follow up."
+		if IsAttribution(it) {
+			t.Fatal("accepted a prefix instead of a complete receipt")
+		}
 	}
 }

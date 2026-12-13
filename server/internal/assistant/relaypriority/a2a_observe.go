@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -29,36 +30,43 @@ func a2aInputStart(items []proto.Item, id string) int {
 	return start
 }
 
+// A delegated answer is a tool-side notice in the open turn. If it
+// arrived after the native close, preserve that close and ignore any later
+// acknowledgement. Other notices and real user messages remain boundaries.
+func a2aBoundary(items []proto.Item, i int, episode bool) bool {
+	item := items[i]
+	if cardreceipt.IsAttribution(item) {
+		// Late receipts are distinguishable only when the engine emits a native turn end or interruption.
+		key, _ := transcript.LastTurnEnd(items[:i])
+		return key != ""
+	}
+	return item.Role == "user" && item.Kind != proto.KindToolResult || !episode && (item.Wake || item.Injected != nil)
+}
+
+func a2aEnd(items []proto.Item, start int, episode bool) int {
+	for i := start + 1; i < len(items); i++ {
+		if a2aBoundary(items, i, episode) {
+			return i
+		}
+	}
+	return len(items)
+}
+
 func a2aTurn(items []proto.Item, id string) a2aTurnView {
 	start := a2aInputStart(items, id)
 	if start < 0 {
 		return a2aTurnView{}
 	}
-	for i := start + 1; i < len(items); i++ {
-		item := items[i]
-		user := item.Role == "user" && item.Kind != proto.KindToolResult
-		if user || item.Wake || item.Injected != nil {
-			return a2aReadTurn(items[start:i], false)
-		}
-	}
-	return a2aReadTurn(items[start:], true)
+	end := a2aEnd(items, start, false)
+	return a2aReadTurn(items[start:end], end == len(items))
 }
 
 // a2aEpisodeCurrent reports whether the task input remains the latest owner-authored episode. Tool results and
 // system Wake notices do not start a new owner episode, so an agent can raise a second permission after a background
-// update. Any later user line (including a Persona-injected follow-up) is a new episode and must not absorb this card.
+// update. A delegated receipt stays in the open episode. A new user request ends it.
 func a2aEpisodeCurrent(items []proto.Item, id string) bool {
 	start := a2aInputStart(items, id)
-	if start < 0 {
-		return false
-	}
-	for i := start + 1; i < len(items); i++ {
-		item := items[i]
-		if item.Role == "user" && item.Kind != proto.KindToolResult {
-			return false
-		}
-	}
-	return true
+	return start >= 0 && a2aEnd(items, start, true) == len(items)
 }
 
 func a2aReadTurn(items []proto.Item, current bool) a2aTurnView {
@@ -99,15 +107,7 @@ func AuthCardIDs(items []proto.Item, inputID string, cards []proto.Interaction) 
 	if start < 0 {
 		return nil
 	}
-	end := len(items)
-	for i := start + 1; i < len(items); i++ {
-		item := items[i]
-		user := item.Role == "user" && item.Kind != proto.KindToolResult
-		if user || item.Wake || item.Injected != nil {
-			end = i
-			break
-		}
-	}
+	end := a2aEnd(items, start, false)
 	tools := make(map[string]bool)
 	for _, item := range items[start:end] {
 		if item.ToolUseID != "" {
@@ -178,8 +178,7 @@ func approvalContinuation(items []proto.Item, inputID string, ids []string) (a2a
 	interveningInput := false
 	for i := found + 1; i < len(items); i++ {
 		item := items[i]
-		user := item.Role == "user" && item.Kind != proto.KindToolResult
-		if user || item.Wake || item.Injected != nil {
+		if a2aBoundary(items, i, false) {
 			interveningInput = true
 		}
 		end := item.Kind == "turn_duration" || item.Kind == proto.KindNotice && item.Text == transcript.InterruptedNotice

@@ -11,9 +11,13 @@
 package cardreceipt
 
 import (
+	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -66,6 +70,15 @@ func Deny(lang i18n.Lang, kind, actor, feedback string) string {
 // was not the user. Owner, policy and default outcomes return "" because their native wording already says what
 // happened or the existing denial prefix covers them.
 func Attribution(lang i18n.Lang, kind, actor string) string {
+	msg := decisionText(lang, kind, actor)
+	if kind == KindPlan && msg != "" {
+		return msg + "\n" + i18n.T(lang, "agent-receipts.plan_permission_scope")
+	}
+	return msg
+}
+
+// decisionText also identifies the original single-sentence plan receipts written before the scope reminder.
+func decisionText(lang i18n.Lang, kind, actor string) string {
 	switch actor {
 	case ActorDispatcher, ActorChain, ActorAssistant:
 	default:
@@ -268,4 +281,99 @@ func StampDenyResolution(lang i18n.Lang, kind string, r *proto.Resolution, err e
 	if msg := DenyResolution(lang, kind, r); msg != "" {
 		r.ReceiptMessage = msg
 	}
+}
+
+const receiptPrefix = "card-receipt-"
+
+// AttributionText persists the receipt identity through transcript reloads. A notice alone
+// is insufficient: unrelated notices can start independent turns.
+func AttributionText(id, msg string) string {
+	return prompts.RelayMessageText(msg, AttributionSource(), receiptPrefix+id)
+}
+
+// IsAttribution requires both manager provenance and the dedicated delivery identity.
+func IsAttribution(item proto.Item) bool {
+	if item.Role != "user" || item.Kind != proto.KindText {
+		return false
+	}
+	src := prompts.ItemSource(item)
+	if src == nil || *src != *AttributionSource() {
+		return false
+	}
+	if id := prompts.RelayMessageID(item.Text); id != "" {
+		return strings.HasPrefix(id, receiptPrefix) && len(id) > len(receiptPrefix)
+	}
+	// Older managers wrote the notice envelope without a delivery ID. Recover
+	// only exact, attributed receipts, never a bare sentence or a generic notice.
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		for _, actor := range []string{ActorDispatcher, ActorChain, ActorAssistant} {
+			for _, kind := range []string{KindPermission, KindQuestion, KindPlan} {
+				if item.Text == prompts.MessageSourceText(decisionText(lang, kind, actor), src) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func Delivery(sent bool) string {
+	if sent {
+		return "the attribution was sent to the Agent runtime, with no model-read acknowledgement"
+	}
+	return "the attribution could not be sent to the Agent session"
+}
+
+func ApprovalResult(plan, allow, sent bool, todo string) string {
+	verb := "Allowed"
+	switch {
+	case plan && allow:
+		verb = "Approved the plan"
+	case plan:
+		verb = "Rejected the plan"
+	case !allow:
+		verb = "Denied"
+	}
+	actor := "an assistant decision"
+	if todo != "" {
+		actor = fmt.Sprintf("your supervising decision (task %s)", todo)
+	}
+	result := fmt.Sprintf("%s for the agent as %s, not the user's own; %s.", verb, actor, Delivery(sent))
+	if plan && allow {
+		result += " Writes may still require separate permission."
+	}
+	return result
+}
+
+// Approval keeps native answer fields separate from the localized attribution.
+func Approval(lang i18n.Lang, plan bool, actor string, allow bool, reason, sanitized string) proto.Resolution {
+	r := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: sanitized}
+	kind := KindPermission
+	if plan {
+		kind = KindPlan
+		r.Approve = &allow
+		if allow {
+			r.Mode = "default"
+		} else {
+			r.Feedback = reason
+		}
+	} else {
+		r.Allow = &allow
+		if !allow {
+			r.Message = reason
+		}
+	}
+	if allow {
+		StampAttribution(lang, kind, actor, &r)
+	} else {
+		r.ReceiptMessage = Deny(lang, kind, actor, reason)
+	}
+	return r
+}
+
+// Steer bounds the time a waiting hook can spend on the attribution send.
+func Steer(ctx context.Context, ix proto.Interaction, msg string, send func(context.Context, map[string]any) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return send(ctx, map[string]any{"session_id": ix.SessionID, "text": AttributionText(ix.ID, msg), "steer": true, "message_source": AttributionSource()})
 }

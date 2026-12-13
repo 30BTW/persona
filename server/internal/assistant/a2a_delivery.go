@@ -938,10 +938,12 @@ func (s *Service) a2aReceipt(ctx context.Context, st a2aStore, id string, seq in
 			return nil
 		}
 		e.Delivery = receipt
-		if len(reasons) != 0 {
+		if receipt == a2aQueued && a2aReportSuperseded(t, idx) {
+			e.Delivery, e.DeliveryReason = a2aDiscarded, ""
+		} else if len(reasons) != 0 {
 			e.DeliveryReason = reasons[0]
 		}
-		if receipt == a2aQueued {
+		if e.Delivery == a2aQueued {
 			if changed, err := s.a2aExpireDelivery(ctx, st, t, idx); changed || err != nil {
 				if errors.Is(err, errA2AConflict) {
 					continue

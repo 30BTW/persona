@@ -42,13 +42,14 @@ func (s *Service) answerQuestion(ctx context.Context, machine, session, id strin
 	if self != "" {
 		cardreceipt.StampAttribution(s.lang(ctx), cardreceipt.KindQuestion, actor, &r)
 	}
-	if err := s.resolve(id, r); err != nil {
+	sent, err := s.resolveAttributed(ctx, ix, r, true, self != "")
+	if err != nil {
 		if errors.Is(err, errNotPending) {
 			return false, false, nil
 		}
 		return false, false, err
 	}
-	sent := self != "" && s.sendCardAttribution(ctx, ix, r.ReceiptMessage) // delegates keep their existing answer path
+
 	return true, sent, nil
 }
 

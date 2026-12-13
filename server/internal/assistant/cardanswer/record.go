@@ -320,3 +320,65 @@ func ElicitationAnswer(l i18n.Lang, ix proto.Interaction, r proto.Resolution) st
 	}
 	return strings.Join(lines, "\n")
 }
+
+// RedactedValue stands for what was typed into a secret field (or a terminal) wherever the answer is kept or told.
+const RedactedValue = "<redacted>"
+
+// Redacted is the resolution as the history keeps it: secret fields say they were filled in, not what with. A secret
+// card's typed text is masked here too; a terminal's other text reaches the channels as typed and only the history masks
+// it (resolveRemembered's kept).
+func Redacted(ix proto.Interaction, r proto.Resolution) proto.Resolution {
+	if ix.Secret && r.Text != "" {
+		r.Text = RedactedValue
+	}
+	if len(r.Values) > 0 {
+		secret := map[string]bool{}
+		for _, f := range ix.Fields {
+			secret[f.Key] = f.Secret
+		}
+		vals := make(map[string]string, len(r.Values))
+		for k, v := range r.Values {
+			if secret[k] || SecretName(k) {
+				v = RedactedValue
+			}
+			vals[k] = v
+		}
+		r.Values = vals
+	}
+	if len(r.Content) > 0 {
+		var schema struct {
+			Properties map[string]struct {
+				Format    string `json:"format"`
+				WriteOnly bool   `json:"writeOnly"`
+			} `json:"properties"`
+		}
+		if ix.Elicitation != nil {
+			_ = json.Unmarshal(ix.Elicitation.RequestedSchema, &schema)
+		}
+		content := make(map[string]any, len(r.Content))
+		for k, v := range r.Content {
+			p := schema.Properties[k]
+			if p.Format == "password" || p.WriteOnly || SecretName(k) {
+				v = RedactedValue
+			}
+			content[k] = v
+		}
+		r.Content = content
+	}
+	return r
+}
+
+// Honest is r without an Always the card does not keep (AlwaysHonored false): an older app, or one that does not
+// read the field, may still send it, and the answer's history must not say "always allowed" for a grant no one keeps.
+// An approved plan likewise uses the mode its start recorded, not an older client's hard-coded mode.
+func Honest(ix proto.Interaction, r proto.Resolution) proto.Resolution {
+	if ix.Kind == proto.IxPlan && r.Approve != nil && *r.Approve {
+		if mode := proto.PlanAfterMode(ix.PlanThen); mode != "" {
+			r.Mode = mode
+		}
+	}
+	if ix.AlwaysHonored != nil && !*ix.AlwaysHonored {
+		r.Always = false
+	}
+	return r
+}

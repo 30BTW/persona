@@ -165,10 +165,12 @@ func (t a2aTask) participant(c a2aCaller) bool {
 
 func (t *a2aTask) append(e a2aEvent) {
 	e.Seq, e.At = len(t.Events)+1, time.Now().UTC()
-	if relaypriority.A2ATerminal(e.State) {
+	// A question replaces the waiting/resumed notices from the same exchange.
+	// Otherwise a busy sender can answer it while those notices block the answer in the FIFO.
+	if relaypriority.A2ATerminal(e.State) || e.State == a2aInput || e.Kind == "message" {
 		for i := range t.Events {
 			old := &t.Events[i]
-			if old.Kind != "message" && old.Delivery == a2aQueued {
+			if old.Delivery == a2aQueued && old.supersededBy(e) {
 				old.Delivery = a2aDiscarded
 			}
 		}
@@ -699,18 +701,7 @@ func a2aContinue(t *a2aTask, id, text string) (bool, error) {
 		}
 		return false, fmt.Errorf("%w: task is %s and not waiting for an answer", errA2AInvalid, t.State)
 	}
-	changed, err := a2aAppendOnce(t, ev)
-	if changed {
-		for i := len(t.Events) - 2; i >= 0; i-- {
-			if t.Events[i].State == a2aInput {
-				if t.Events[i].Delivery == a2aQueued {
-					t.Events[i].Delivery = a2aDiscarded
-				}
-				break
-			}
-		}
-	}
-	return changed, err
+	return a2aAppendOnce(t, ev)
 }
 
 func a2aCancel(t *a2aTask) (bool, error) {

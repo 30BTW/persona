@@ -142,7 +142,7 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 	if err := s.recordEndOccurrenceStrictBy(ix, status, by, kept); err != nil {
 		s.logf("record Codex answer delivery: %v", err)
 	}
-	s.notifyCodexSettled(p, ix, status, kept)
+	s.notifyCodexSettled(p, ix, status, by, kept)
 }
 
 func (s *Service) settleNativeQuestion(out nativeQuestionOutcome) {
@@ -165,17 +165,22 @@ func (s *Service) settleNativeQuestion(out nativeQuestionOutcome) {
 	}
 	s.fleet.mu.Unlock()
 	if out.Status() == "resolved" {
-		s.notifyCodexSettled(p, ix, out.Status(), out.Resolution())
+		s.notifyCodexSettled(p, ix, out.Status(), out.By(), out.Resolution())
 		return
 	}
 	s.finished(p)
 }
 
-func (s *Service) notifyCodexSettled(p *pending, ix proto.Interaction, status string, res *proto.Resolution) {
+func (s *Service) notifyCodexSettled(p *pending, ix proto.Interaction, status, by string, res *proto.Resolution) {
 	if res != nil {
 		s.channelsEnded(ix, res)
 	}
 	s.finished(p)
+	// Only the winning settlement owns the receipt. A native inventory update
+	// may settle the card on the bus reader, so never wait for a node call here.
+	if status == "resolved" && by == db.EndedByAssistant && res != nil && res.AnsweredBy == proto.AnsweredByAssistant && res.ReceiptMessage != "" {
+		go s.deliverAttribution(context.Background(), ix, res.ReceiptMessage, nil)
+	}
 	if res != nil {
 		s.interactionResolvedSoon(context.Background(), InteractionResolved{Interaction: ix, Resolution: *res, Status: status})
 	}

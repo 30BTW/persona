@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
@@ -4899,6 +4900,11 @@ func spaceA2ACall(t *testing.T, s *Service, from a2aRef, tool string, args map[s
 
 func processMemA2A(t *testing.T, s *Service, st *memA2AStore, cfg assistantwire.A2AConfig, id string) *a2aTask {
 	t.Helper()
+	return a2aProcessOne(t, s, st, cfg, id)
+}
+
+func a2aProcessOne(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, id string) *a2aTask {
+	t.Helper()
 	ctx := t.Context()
 	task, err := decodeA2A(st.A2AGet(ctx, id))
 	if err != nil || task == nil {
@@ -5283,3 +5289,44 @@ const resourceDefinitionsKey = sharedresources.DefinitionsSettingKey
 func resourceMirrorKey(id string) string { return sharedresources.MirrorSettingKey(id) }
 
 func stringOf(v any) string { s, _ := v.(string); return s }
+
+func (ft *fleetTest) watchAttribution(id string, first error, want int) {
+	ft.s.fleet.mu.Lock()
+	p := ft.s.fleet.interactions[id]
+	ft.s.fleet.mu.Unlock()
+	attempts := 0
+	ft.f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return nil, err
+		}
+		if m["steer"] != true || !cardreceipt.IsAttribution(proto.Item{Role: "user", Kind: proto.KindText, Text: stringOf(m["text"])}) {
+			return nil, nil
+		}
+		attempts++
+		if p.codex {
+			if _, ok := ft.s.pendingIx(id); ok {
+				ft.t.Error("attributed before settlement")
+			}
+		} else {
+			released := false
+			select {
+			case <-p.resolved:
+				released = true
+			default:
+			}
+			if released != (attempts > 1) {
+				ft.t.Errorf("attempt %d, released=%v", attempts, released)
+			}
+		}
+		if attempts == 1 {
+			return nil, first
+		}
+		return map[string]any{}, nil
+	})
+	ft.t.Cleanup(func() {
+		if attempts != want {
+			ft.t.Errorf("attribution attempts=%d want %d", attempts, want)
+		}
+	})
+}
