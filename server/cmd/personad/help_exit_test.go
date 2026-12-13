@@ -123,6 +123,9 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 			t.Errorf("%q: exit %d, output %q", args, code, out)
 		}
 	}
+	if out, code := run("todo", "show", "--help"); code != 0 || !strings.Contains(out, "personad todo show") {
+		t.Errorf("todo help: exit %d, output %q", code, out)
+	}
 	if out, code := run("release", "manifest", "--bogus"); code == 0 || !strings.Contains(out, "bogus") {
 		t.Errorf("a wrong flag: exit %d, output %q", code, out)
 	}

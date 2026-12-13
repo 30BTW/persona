@@ -146,7 +146,12 @@ func (c *Client) JSON(ctx context.Context, method, path string, query url.Values
 
 // PutJSON sends a single settings change and decodes the server's read-back.
 func (c *Client) PutJSON(ctx context.Context, path string, payload []byte, limit int64, out any) error {
-	resp, body, err := c.exchange(ctx, http.MethodPut, path, nil, "", payload, limit)
+	return c.WriteJSON(ctx, http.MethodPut, path, nil, payload, limit, out)
+}
+
+// WriteJSON sends one JSON change with routing parameters and decodes the read-back.
+func (c *Client) WriteJSON(ctx context.Context, method, path string, query url.Values, payload []byte, limit int64, out any) error {
+	resp, body, err := c.exchange(ctx, method, path, query, "", payload, limit)
 	if err != nil {
 		return err
 	}
