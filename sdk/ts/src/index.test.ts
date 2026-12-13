@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { componentPage, connect, decodeState, encodeState, ExtError, Hub, image, isWidget, open, usageMachineID, values, type Program } from "./index.ts";
 import { View } from "./components.ts";
+import type { SpeechInfo, SpeechProvider, SpeechSpeakParams } from "./wire.ts";
 import { conversationScopeID, inboxScopeChannelID, inboxScopeLocalID, inboxScopeMachineID, inboxScopeSessionID, reviewTicket, workspaceObjectRef } from "./wire.ts";
 
 // A hub's end of connect(): send a request, wait for its answer.
@@ -67,6 +68,24 @@ test("review sends only the invocation ticket, instructions and token limit", as
   const result = await hub.runReview(request);
   expect(result.snapshot.kind).toBe("plan");
   expect(result.text).toBe("Check rollback");
+});
+
+test("a speech provider receives the named secret separately from ordinary preferences", async () => {
+  const provider: SpeechProvider = { credential: "token", meeting_transcription: "listen" };
+  const request: SpeechSpeakParams = { text: "hello", lang: "en" };
+  const info: SpeechInfo = { protocol: 1, rate: 24000 };
+  const { call, sent } = harness({ ...prog(), init(init) {
+    expect(init.granted.hub).toEqual(["speech.provide"]);
+    expect(init.active?.transcription).toEqual([provider.meeting_transcription!]);
+    expect(init.secrets?.[provider.credential]).toBe("test-value");
+    expect(init.config).toEqual({ read_answers: true });
+    expect(init.hub.token).toBeUndefined();
+  } });
+  const reply = await call("initialize", { protocol: info.protocol, extension: { id: "example", version: "1.0.0" },
+    hub: { build: 1 }, granted: { hub: ["speech.provide"], network: ["speech.example.com"] }, active: { transcription: ["listen"] },
+    config: { read_answers: true }, secrets: { token: "test-value" } });
+  expect(reply.error).toBeUndefined();
+  expect(JSON.stringify([sent, request])).not.toContain("test-value");
 });
 
 test("the protocol", async () => {

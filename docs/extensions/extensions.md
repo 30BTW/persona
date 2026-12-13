@@ -6595,6 +6595,58 @@ in place of the voice extension's realtime voice or the phone's own. The built-i
 - **Which one**: an app reads the extensions list's `contributes.speech` and uses a running extension's contribution while its `/info` allows,
   before anything else; any failure falls back to what the app did before.
 
+### Standard speech providers
+
+For authors adding read-aloud or transcription with the owner's service key, use the existing `speech` and/or `transcription`
+points. This is not a voice conversation or a way to request recordings. A consumer calling `transcription.start` still needs
+`transcription`; that permission does not authorize a provider, and `speech.provide` does not authorize a consumer.
+
+Example manifest fragment for a local RPC program with an HTTP socket:
+
+```json
+{
+  "runtime": {"command": "bin/reader", "http": true},
+  "activation_events": ["on_startup"],
+  "permissions": {"hub": ["speech.provide"], "network": ["speech.example.com"]},
+  "contributes": {"speech": [{"id": "read"}], "transcription": [{"id": "listen"}]},
+  "secrets": [{"name": "key", "title": "Service key", "hint": "last4"}],
+  "settings_check": true,
+  "configuration": {
+    "type": "object",
+    "properties": {"read_answers": {"type": "boolean", "default": true}},
+    "x-speech-provider": {"credential": "key", "meeting_transcription": "listen"}
+  }
+}
+```
+
+- `credential` names the one fixed, optional secret, never its value or another installation. This lets the program answer
+  setup and check a proposed key before the first save. Read it from `initialize.secrets` or `settings.check` only. The
+  manager resolves stored references for this installation. It does not put the key in settings, environment variables or
+  the detail response. Do not return credentials in status, UI or audio responses. The host discards provider log lines
+  and replaces a rejected check's message. Without a key, expose setup in `/info`; the host refuses jobs and read-aloud.
+- Request just `speech.provide` and exact network hosts. No `hub_api`, wildcard, address setting, extra permission, node
+  or attached runtime. No hub token is issued. The native program must run sandboxed, even for a trusted package. Turning
+  isolation off blocks startup. Extra owner hosts cannot widen this allowlist. The manager checks live consent, installation,
+  settings revision, active contribution and current process before forwarding; an old process cannot initialize again.
+- Omit `meeting_transcription` unless the owner can select this transcription contribution for meetings. It names a local
+  contribution ID, not an arbitrary extension. The host adds a confirmed `meetings` switch to the device form. Its value
+  comes from Recording settings and is applied only after a successful settings save. Switching it off does not clear a
+  different provider. Neither `meetings` nor the credential name is an ordinary property. Voice, model and reading
+  preferences remain extension settings. The Assistant settings tool cannot change this switch.
+- The Go and TypeScript SDKs generate `SpeechProvider`, `SpeechInfo` and `SpeechSpeakParams`. Use the HTTP paths above
+  for full devices and the manager-only transcription socket described under “Transcription”. The declaration adds no
+  RPC for retrieving secrets or arbitrary recordings, and no new socket permission for Deno source extensions.
+
+**W1-08 handoff (#30994).** Move the existing `volc` manifest, translations and program into a default-off standard registration
+with the same extension ID, contribution IDs, `key`, settings and storage identity. Keep the existing host allowlist. Replace
+only the synthetic `meetings` property with the binding above. Preserve the recording installation pin and test upgrade,
+rollback and official handoff with saved keys. A new named permission requires explicit consent; do not substitute old
+full access or silently grant it. Once the standard registration owns the program, remove `extmgr/volc_extension.go` and
+the special cases in registration, detail, save and Assistant settings. Update setup, integration reads and the separate
+Voice upstream together: keep the existing trusted built-in or verified predecessor check, never trust an ID alone or
+share credentials with arbitrary providers. Remove `builtinext.Volc`, `ProvideVolc` and `VolcSpeech` (seven exports to four).
+The separate Voice recording experience does not move with this contract.
+
 ## Built-in voice extension (`personad voice`)
 
 personad includes a kind = `voice` extension, using a real-time service speaking the **GPT-Live protocol** (code `server/internal/modules/voice`, prompts

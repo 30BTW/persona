@@ -183,7 +183,8 @@ type hubExtension struct {
 	// standIn: its program is the built-in voice standing in for an outdated official voice package (voice_standin.go),
 	// decided when the program was started; it runs outside any sandbox and is restarted as the built-in is. Atomic:
 	// the voice upstreams' restart check reads it while a start may be setting it.
-	standIn atomic.Bool
+	standIn     atomic.Bool
+	speechReady atomic.Bool
 
 	// gateCommands are the commands of its assistant gates (the gate files' command), read when it starts, for an enabled
 	// extension without a problem whether or not it runs a program (the ones assistantGates reads): which writes the
@@ -480,6 +481,7 @@ func (ps *extensions) summaryView(ctx context.Context, p *extension.Extension) E
 		v.Status, v.NeedsSetup = extensionNeedsSetup, append(v.NeedsSetup, needsTriageModelSetup(ps.h.contextLang(ctx)))
 	}
 	if ps.h != nil {
+		ps.speechProviderView(ctx, p, &v)
 		ps.voiceView(ctx, p, &v)    // runs, but no conversation starts without an upstream (voice_extension.go)
 		ps.volcView(ctx, p, &v)     // runs, but nothing transcribes or reads aloud without a key (volc_extension.go)
 		ps.imessageView(ctx, p, &v) // no connector until its one Mac is picked (imessage_extension.go)
@@ -521,7 +523,7 @@ func (ps *extensions) view(ctx context.Context, p *extension.Extension) Extensio
 	for _, t := range ps.reg.Tools(p.Record.ID, p.Record.Version) {
 		v.Tools = append(v.Tools, ExtensionToolView{Name: t.Name, Title: t.Title, Version: t.Version, Reused: t.Reused})
 	}
-	if st := ps.sandboxOf(ctx, p); st.applies {
+	if st := ps.sandboxOf(ctx, sandboxProfile(p)); st.applies {
 		sv := st.SandboxView
 		v.Sandbox = &sv
 		if st.Why != "" {
@@ -612,7 +614,8 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	// do not: they stay when its addresses change (#28946).
 	reg.BoundSecrets = directUsageKeysToClear
 	reg.SecretNeeds = directUsageKeyNeedsURL
-	reg.SettingsCheck = ps.settingsCheck // settings_check (extension_settings_check.go)
+	reg.SettingsCheck = ps.checkProviderSettings
+	reg.MeetingTranscription = ps.meetingTranscription
 	// The official imessage package is the built-in Messages connector's hand-off successor with the same inbox
 	// admission (its Inbox items enter through the host's built-in path, not extension triage), and its manifest
 	// carries only the machines setting by the hand-off shape; exempt that verified official-market package from the
@@ -1103,6 +1106,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 				}
 			}
 		}
+		if p.SpeechProvider() != nil {
+			ps.bindSpeechProvider(p, hp, &spec, published)
+		}
 		hp.proc = host.Start(ctx, spec)
 		for _, l := range hp.links {
 			l.Proc = hp.proc
@@ -1110,6 +1116,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	}
 	if hp.socket != "" {
 		hp.setProxy(id)
+		if p.SpeechProvider() != nil {
+			ps.fenceSpeechHTTP(p, hp)
+		}
 	}
 	ps.addAgentSources(id, p.Manifest, hp) // before hp is published: its agentsrc.updated finds them
 	ps.mu.Lock()
@@ -1242,7 +1251,10 @@ func (ps *extensions) spec(ctx context.Context, p *extension.Extension, hp *hubE
 	if err == nil {
 		ps.applyResourcePolicy(p, &s)
 		if !hp.standIn.Load() { // the built-in standing in was chosen on the sandbox state read then (voiceStandIn)
-			err = ps.confine(ctx, p, hp, &s) // its sandbox and the egress proxy (extension_sandbox.go)
+			err = ps.confine(ctx, sandboxProfile(p), hp, &s)
+			if err == nil && p.SpeechProvider() != nil {
+				err = ps.restrictSpeechEgress(p.Record.ID, &s)
+			}
 		}
 	}
 	// The HTTP socket the manager hands out, where confine left it; the program binds it itself. One that serves only
@@ -1265,6 +1277,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		if snapshot, epoch := ps.reg.SnapshotExactWithSettingsEpoch(p.Record.ID); snapshot != nil {
 			p, settingsEpoch = snapshot, &epoch
 		}
+	}
+	if !p.SpeechAllowed() {
+		return host.Spec{}, extension.ErrSettingsMoved
 	}
 	standIn := false
 	if q := ps.voiceStandIn(ctx, p); q != nil { // an outdated official voice package: the built-in in its slot (voice_standin.go)
@@ -1409,7 +1424,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		}
 		if full := p.Record.Granted.FullHub(); full && !relayed {
 			s.Env = append(s.Env, hubEnv...)
-		} else if (full || len(p.Record.Granted.Hub) > 0) && ps.h != nil {
+		} else if (full || len(p.Record.Granted.Hub) > 0) && ps.h != nil && p.SpeechProvider() == nil {
 			start, err := ps.hubStartEnv(&hubToken, p, full)
 			if err != nil {
 				return s, err
@@ -1475,7 +1490,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		// An attached package granted the full token the old way (hub_api) gets one of every scope instead: never the
 		// hub's own, whatever runs on its sockets. One installed from remote: gets none, as before.
 		attachedFull := p.Record.AttachedPackage() && p.Record.Granted.FullHub()
-		if g := p.Record.Granted; (attachedFull || !g.FullHub() && len(g.Hub) > 0) && ps.h != nil {
+		if g := p.Record.Granted; (attachedFull || !g.FullHub() && len(g.Hub) > 0) && ps.h != nil && p.SpeechProvider() == nil {
 			url, err := ps.hubURL()
 			if err != nil {
 				return extension.InitializeParams{}, err

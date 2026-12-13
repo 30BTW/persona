@@ -303,6 +303,9 @@ func (m *Manifest) Validate() error {
 	var entryLists []Field
 	if schema, err := ParseSchema(m.Configuration); err == nil {
 		entryLists = schema.EntryListFields()
+		if err := m.checkSpeechProvider(schema); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if len(m.Secrets)+len(entryLists) > SecretsMost {
 		bad("secrets: more than %d fixed and entry-list declarations", SecretsMost)

@@ -20,6 +20,29 @@ import (
 	"time"
 )
 
+func TestRestrictToHosts(t *testing.T) {
+	proxy := &Proxy{}
+	defer proxy.Close()
+	if proxy.RestrictToHosts("reader") {
+		t.Fatal("restricted an absent registration")
+	}
+	hosts := []string{"speech.example.com"}
+	extra := []Target{{Host: "other.example.com"}}
+	proxy.Register("reader", Rule{Hosts: hosts, Hub: true, Owner: extra, Targets: extra})
+	if !proxy.RestrictToHosts("reader") {
+		t.Fatal("did not restrict the current registration")
+	}
+	proxy.SetOwner("reader", extra)
+	proxy.SetTargets("reader", extra)
+	if _, _, ok := proxy.Check("reader", extra, time.Minute); ok {
+		t.Fatal("settings check expanded a fixed host list")
+	}
+	rule, ok := proxy.rule("reader")
+	if !ok || rule.Hub || len(rule.Owner)+len(rule.Targets) != 0 || !slices.Equal(rule.Hosts, hosts) {
+		t.Fatalf("unexpected egress authority: %+v", rule)
+	}
+}
+
 // newProxy is a proxy whose open internet is the test server at target: every name resolves to 192.0.2.1, which
 // dials target (inside.example.com resolves to loopback).
 func newProxy(t *testing.T, target string, upstream func(*url.URL) (*url.URL, error)) *Proxy {

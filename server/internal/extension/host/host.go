@@ -139,7 +139,8 @@ type Spec struct {
 	// supervising goroutine: return quickly.
 	OnPaused func(RestartHealth)
 
-	Logf func(string, ...any)
+	Logf          func(string, ...any)
+	PrivateOutput bool
 	// Observe, when set, is told what the host sees of the plugin (docs/extensions/extensions.md "Runtime status"): every call, every
 	// run, every line of its log and of the host's own about it.
 	Observe Observer
@@ -1367,6 +1368,9 @@ func (p *Proc) initialize(ctx context.Context, s *session) error {
 	defer cancel()
 	var res extension.InitializeResult
 	if err := s.peer.Call(ictx, extension.MInitialize, params, &res); err != nil {
+		if p.spec.PrivateOutput {
+			return ErrNotRunning
+		}
 		var re *rpc.Error
 		if errors.As(err, &re) && re.Code == extension.CodeWrongProtocol {
 			return refused{i18n.Err("extension-status.wrong_protocol", i18n.Args{"err": re.Message})}
@@ -1701,6 +1705,9 @@ func (p *Proc) logLines(r io.ReadCloser) {
 
 // logLine passes on one line of the program's log; dropped means some of it was not kept.
 func (p *Proc) logLine(raw []byte, dropped bool) {
+	if p.spec.PrivateOutput {
+		return
+	}
 	line := strings.TrimSpace(string(raw))
 	if line == "" {
 		return

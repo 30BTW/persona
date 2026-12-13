@@ -11153,6 +11153,27 @@ type SurfaceStreamEnvelope struct {
 	Frame    *SurfaceStreamFrame `json:"frame,omitempty"`
 }
 
+// SpeechProvider: configuration.x-speech-provider: the installation's own fixed secret name, never its value.
+// Optionally bind the host's meeting switch to one declared transcription id.
+type SpeechProvider struct {
+	Credential           string `json:"credential"`
+	MeetingTranscription string `json:"meeting_transcription,omitempty"`
+}
+
+// SpeechInfo: GET /speech/{id}/info. A nonempty setup reason means the provider cannot speak yet.
+type SpeechInfo struct {
+	Protocol int    `json:"protocol"`
+	Rate     int    `json:"rate"`
+	Setup    string `json:"setup,omitempty"`
+}
+
+// SpeechSpeakParams: POST /speech/{id}/speak. The response streams mono PCM16 little-endian audio.
+type SpeechSpeakParams struct {
+	Text  string `json:"text"`
+	Voice string `json:"voice,omitempty"`
+	Lang  string `json:"lang,omitempty"`
+}
+
 // TranscriptionErrorCode: error.code of the transcription calls besides permission_denied (data {scope:
 // "transcription"}): invalid_params (a field missing or wrong, audio that is not base64 PCM16 or over 256 KiB a call,
 // a job that is not this extension's or no longer runs); assistant_offline (the manager is away: try again);
@@ -14867,6 +14888,9 @@ var newDef = map[string]func() any{
 	"UIPageSnapshot":                  func() any { return new(UIPageSnapshot) },
 	"SurfaceStreamFrame":              func() any { return new(SurfaceStreamFrame) },
 	"SurfaceStreamEnvelope":           func() any { return new(SurfaceStreamEnvelope) },
+	"SpeechProvider":                  func() any { return new(SpeechProvider) },
+	"SpeechInfo":                      func() any { return new(SpeechInfo) },
+	"SpeechSpeakParams":               func() any { return new(SpeechSpeakParams) },
 	"TranscriptionStartParams":        func() any { return new(TranscriptionStartParams) },
 	"TranscriptionStartResult":        func() any { return new(TranscriptionStartResult) },
 	"TranscriptionAudioParams":        func() any { return new(TranscriptionAudioParams) },

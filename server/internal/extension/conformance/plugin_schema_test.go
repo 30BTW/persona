@@ -302,6 +302,11 @@ var goTypes = map[string]any{
 	"MachinesStatusResult":   wire.MachinesStatusResult{},
 	"MachineUsageParams":     wire.MachineUsageParams{},
 	"MachineUsageSnapshot":   wire.MachineUsageSnapshot{},
+	"ReviewRunParams":        wire.ReviewRunParams{},
+	"ReviewRunResult":        wire.ReviewRunResult{},
+	"SpeechProvider":         wire.SpeechProvider{},
+	"SpeechInfo":             wire.SpeechInfo{},
+	"SpeechSpeakParams":      wire.SpeechSpeakParams{},
 
 	// The manager decodes an extension's browser calls into the generated wire types and answers with them
 	// (extmgr/extension_browser.go).
@@ -504,6 +509,9 @@ func TestPluginSchemasFollowTheGoTypes(t *testing.T) {
 		}
 	}
 	defs["ConnectorInitParams"] = true
+	defs["SpeechProvider"] = true
+	defs["SpeechInfo"] = true
+	defs["SpeechSpeakParams"] = true
 	names := make([]string, 0, len(defs))
 	for d := range defs {
 		names = append(names, d)

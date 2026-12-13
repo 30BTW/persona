@@ -196,7 +196,8 @@ type Registry struct {
 	// SettingsCheck asks an extension that declares settings_check whether its settings and secrets as they would be
 	// after a change work (#5906): an error saves nothing. Called outside the registry's operation, with the values in
 	// plain text, never kept.
-	SettingsCheck func(ctx context.Context, p *Extension, config json.RawMessage, secrets map[string]string) error
+	SettingsCheck        func(ctx context.Context, p *Extension, config json.RawMessage, secrets map[string]string) error
+	MeetingTranscription func(context.Context, *Extension, *bool) (bool, error)
 	// TriageRulesExempt says a package manifest does not need the conventional top-level triage_rules setting even
 	// though it contributes an inbox connector: its inbox role is admitted as a compiled-in connector's official
 	// hand-off successor and the host runs the same inbox admission as for the built-in (#16271, the imessage
@@ -323,6 +324,9 @@ func (r *Registry) AddStandardBuiltin(m *Manifest, enabled bool, translations Tr
 func (r *Registry) addBuiltin(m *Manifest, dir string, enabled bool, translations Translations, standard bool) error {
 	schema, err := ParseSchema(m.Configuration)
 	if err != nil {
+		return err
+	}
+	if err := m.checkSpeechProvider(schema); err != nil {
 		return err
 	}
 	r.mu.Lock()

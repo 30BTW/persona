@@ -11463,6 +11463,33 @@ export type SurfaceStreamEnvelope = {
 );
 
 /**
+ * configuration.x-speech-provider: the installation's own fixed secret name, never its value. Optionally bind the
+ * host's meeting switch to one declared transcription id.
+ */
+export interface SpeechProvider {
+  credential: string;
+  meeting_transcription?: string;
+}
+
+/**
+ * GET /speech/{id}/info. A nonempty setup reason means the provider cannot speak yet.
+ */
+export interface SpeechInfo {
+  protocol: 1;
+  rate: number;
+  setup?: string;
+}
+
+/**
+ * POST /speech/{id}/speak. The response streams mono PCM16 little-endian audio.
+ */
+export interface SpeechSpeakParams {
+  text: string;
+  voice?: string;
+  lang?: string;
+}
+
+/**
  * error.code of the transcription calls besides permission_denied (data {scope: "transcription"}): invalid_params (a
  * field missing or wrong, audio that is not base64 PCM16 or over 256 KiB a call, a job that is not this extension's
  * or no longer runs); assistant_offline (the manager is away: try again); transcription_unavailable (no transcription

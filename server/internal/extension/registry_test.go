@@ -221,7 +221,12 @@ func newTestRegistry(t *testing.T) (*Registry, *memStore, *[]Change) {
 	store := newMemStore()
 	r := NewRegistry(t.TempDir(), store, rot13{}, 202611100000)
 	var changes []Change
-	r.OnChange = func(c Change) { changes = append(changes, c) }
+	var changesMu sync.Mutex
+	r.OnChange = func(change Change) {
+		changesMu.Lock()
+		defer changesMu.Unlock()
+		changes = append(changes, change)
+	}
 	return r, store, &changes
 }
 

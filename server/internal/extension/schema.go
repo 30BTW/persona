@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -33,6 +34,7 @@ const (
 // editable only for clients that opt in; other clients receive a compatibility projection.
 type Schema struct {
 	Fields []Field `json:"fields"`
+	speech *wire.SpeechProvider
 }
 
 // Field is one property, as the form draws it.
@@ -140,7 +142,7 @@ func ParseSchema(raw json.RawMessage) (*Schema, error) {
 		return nil, errors.New("an object")
 	}
 	for k := range root {
-		if !slices.Contains([]string{"$schema", "type", "properties", "required", "title", "description"}, k) {
+		if !slices.Contains([]string{"$schema", "type", "properties", "required", "title", "description", "x-speech-provider"}, k) {
 			return nil, fmt.Errorf("%q is not in the subset the forms draw", k)
 		}
 	}
@@ -154,7 +156,16 @@ func ParseSchema(raw json.RawMessage) (*Schema, error) {
 	if err := validateEntryMigrationSources(fields); err != nil {
 		return nil, err
 	}
-	return &Schema{Fields: fields}, nil
+	schema := &Schema{Fields: fields}
+	if declaration, ok := root["x-speech-provider"]; ok {
+		if err := wire.ValidateJSON("SpeechProvider", declaration); err != nil {
+			return nil, fmt.Errorf("x-speech-provider: %w", err)
+		}
+		if err := strict(declaration, &schema.speech); err != nil {
+			return nil, err
+		}
+	}
+	return schema, nil
 }
 
 func typeOf(m map[string]json.RawMessage) string {
@@ -566,6 +577,13 @@ func optionalField(f Field) Field {
 // allowance only to entry lists and plain object lists it cannot edit. Their saved values are still type-, identity-
 // and bounds-checked.
 func (s *Schema) CheckPreservingEntries(raw json.RawMessage) error {
+	if s.hasMeetingSwitch() {
+		var err error
+		raw, _, err = meetingDraft(raw)
+		if err != nil {
+			return err
+		}
+	}
 	return s.CheckPreservingLists(raw, true, true)
 }
 
