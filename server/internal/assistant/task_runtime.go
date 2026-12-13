@@ -68,8 +68,19 @@ func taskRuntimeWork(t Todo, lang i18n.Lang) *proto.WorkState {
 
 func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, session, kind string,
 	phase assistantwire.TaskPhase, wait *assistantwire.TaskWaitState, deliveryPR string, block *taskRuntimeBlock, at time.Time) error {
+	// Goal continuations can keep a wait at turn start. A primary agent reporting
+	// resumed or finished work supersedes its declaration, not a provider's wait.
+	if phase == "" && wait == nil && t.Phase == assistantwire.TaskPhaseWaiting &&
+		!isObservedRuntimeWait(t, t.WaitState, t.runtimeObservedWait) && !s.isSpawnedSubagentWithActivePrimary(t, machine, session) {
+		switch kind {
+		case upReportProgress:
+			phase = assistantwire.TaskPhaseWorking
+		case upReportDone:
+			phase = assistantwire.TaskPhaseDone
+		}
+	}
 	if phase == "" && deliveryPR == "" && block == nil && t.hasTaskRuntime() {
-		return nil // reports omitting runtime fields leave the last explicit state in place
+		return nil
 	}
 	var initial assistantwire.TaskPhase
 	if phase == "" {
