@@ -9,16 +9,26 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/repositorywire"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Ownership reads the actual checkout and the node's signed-in GitHub identity,
 // not an agent's report or the PR URL it happened to mention.
 func (n *Node) gitPROwnership(ctx context.Context, cwd string, requested string) (map[string]any, error) {
+	explicit := requested != ""
+	selector := ""
+	if explicit {
+		_, link, err := parseGitPROwnershipURL(requested)
+		if err != nil {
+			return nil, err
+		}
+		selector = link.CanonicalURL
+	}
 	dir, err := n.gitDir(cwd)
 	if err != nil {
 		return nil, err
 	}
-	branch, err := git(ctx, dir, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := gitPRBranch(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -26,14 +36,8 @@ func (n *Node) gitPROwnership(ctx context.Context, cwd string, requested string)
 	if err != nil {
 		return nil, err
 	}
-	selector := strings.TrimSpace(branch)
-	explicit := requested != ""
-	if explicit {
-		id, link, e := repositorywire.ParseTaskLink(requested)
-		if e != nil || id.Provider != "github" || link.Kind != "pull_request" {
-			return nil, fmt.Errorf("invalid GitHub pull request URL")
-		}
-		selector = link.CanonicalURL
+	if !explicit {
+		selector = branch
 	}
 	var raw []byte
 	if explicit {
@@ -94,18 +98,26 @@ func (n *Node) gitPROwnership(ctx context.Context, cwd string, requested string)
 		return nil, err
 	}
 	return map[string]any{
-		"branch": strings.TrimSpace(branch), "head_oid": strings.TrimSpace(head), "viewer": strings.TrimSpace(string(viewer)),
+		"branch": branch, "head_oid": strings.TrimSpace(head), "viewer": strings.TrimSpace(string(viewer)),
 		"pr": map[string]string{"url": pr.URL, "author": pr.Author.Login, "head": pr.Head, "head_oid": pr.OID},
 	}, nil
+}
+
+func parseGitPROwnershipURL(raw string) (repositorywire.Identity, repositorywire.TaskLink, error) {
+	id, link, err := repositorywire.ParseTaskLink(raw)
+	if err != nil || id.Provider != "github" || link.Kind != "pull_request" {
+		return repositorywire.Identity{}, repositorywire.TaskLink{}, &rpc.Error{Code: "git_invalid_pr_url", Message: "invalid GitHub pull request URL"}
+	}
+	return id, link, nil
 }
 
 // Explicit delivery names a review, not the Agent's current checkout. Only the
 // authenticated author's review is proven here; automatic discovery still uses
 // gitPROwnership and its checkout/push guards.
 func (n *Node) gitPRURLIdentity(ctx context.Context, requested string) (map[string]any, error) {
-	id, link, err := repositorywire.ParseTaskLink(requested)
-	if err != nil || id.Provider != "github" || link.Kind != "pull_request" {
-		return nil, fmt.Errorf("invalid GitHub pull request URL")
+	id, link, err := parseGitPROwnershipURL(requested)
+	if err != nil {
+		return nil, err
 	}
 	instance, err := url.Parse(id.InstanceURL)
 	if err != nil || instance.Hostname() == "" {

@@ -3,10 +3,13 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestGitPROwnershipReadsNodeIdentityAndActualCheckout(t *testing.T) {
@@ -124,7 +127,7 @@ func TestExplicitDeliveryURLDoesNotReadCheckout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPullFixture(t)
 			calls := fakePRGh(t, tc.auth, fmt.Sprintf(`{"url":%q,"author":{"login":%q},"headRefName":"fix/login","headRefOid":%q,"headRepository":{"name":"web"},"headRepositoryOwner":{"login":"contributor"}}`, tc.address, tc.author, tc.oid))
-			args, _ := json.Marshal(map[string]any{"cwd": t.TempDir(), "ownership": true, "url_only": true, "pr_url": "https://github.com/acme/web/pull/42"})
+			args, _ := json.Marshal(map[string]any{"cwd": f.node.home, "ownership": true, "url_only": true, "pr_url": "https://github.com/acme/web/pull/42"})
 			got, err := f.node.gitWrite(t.Context(), methodGitPR, args)
 			if !tc.want {
 				if err == nil {
@@ -168,5 +171,31 @@ func TestExplicitDeliveryURLUsesGitHubHostname(t *testing.T) {
 				t.Fatalf("PR URL or authenticated-host selection changed: %v", got)
 			}
 		})
+	}
+}
+
+func TestGitPRRejectsInvalidInputsBeforeLookingUpPR(t *testing.T) {
+	f := newPullFixture(t)
+	calls := fakePRGh(t, "")
+	for _, tc := range []struct {
+		name, address, code string
+		ownership, urlOnly  bool
+	}{
+		{"invalid checkout candidate", "https://github.com/acme/web/issues/42", "git_invalid_pr_url", true, false},
+		{"invalid explicit delivery", "https://github.com/acme/web/issues/42", "git_invalid_pr_url", true, true},
+		{"no repository for ownership", "https://github.com/acme/web/pull/42", gitCodeNotRepo, true, false},
+		{"no repository for branch lookup", "", gitCodeNotRepo, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params, _ := json.Marshal(map[string]any{"cwd": t.TempDir(), "ownership": tc.ownership, "url_only": tc.urlOnly, "pr_url": tc.address})
+			_, err := f.node.handleMethod(t.Context(), methodGitPR, params)
+			var rpcErr *rpc.Error
+			if !errors.As(err, &rpcErr) || rpcErr.Code != tc.code {
+				t.Fatalf("got %v, want %s", err, tc.code)
+			}
+		})
+	}
+	if got := strings.Join(calls(), "\n"); got != "" {
+		t.Fatal("invalid inputs reached the GitHub CLI", got)
 	}
 }

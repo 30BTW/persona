@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -108,17 +109,37 @@ type GitPRComment struct {
 	At     time.Time `json:"at"`
 }
 
+// gitPRBranch classifies checkout failures before any provider lookup.
+func gitPRBranch(ctx context.Context, dir string) (string, error) {
+	args := []string{"symbolic-ref", "-q", "--short", "HEAD"}
+	branch, stderr, err := gitExec(ctx, dir, gitTimeout, args...)
+	if err == nil {
+		return strings.TrimSpace(branch), nil
+	}
+	words := strings.TrimSpace(stderr)
+	var exit *exec.ExitError
+	switch {
+	case strings.HasPrefix(words, "fatal: not a git repository"),
+		strings.HasPrefix(words, "fatal: cannot change to ") &&
+			(strings.HasSuffix(words, ": No such file or directory") || strings.HasSuffix(words, ": Not a directory")):
+		return "", &rpc.Error{Code: gitCodeNotRepo, Message: "pull request checkout is not a Git repository"}
+	case words == "" && errors.As(err, &exit) && exit.ExitCode() == 1:
+		return "", &rpc.Error{Code: gitCodeDetached, Message: "HEAD is detached: no branch"}
+	default:
+		return "", gitFailed(ctx, args, stderr, err)
+	}
+}
+
 // gitPR reads the current branch's pull request, or nil when there is none.
 func (n *Node) gitPR(ctx context.Context, cwd string) (map[string]any, error) {
 	dir, err := n.gitDir(cwd)
 	if err != nil {
 		return nil, err
 	}
-	branch, err := git(ctx, dir, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := gitPRBranch(ctx, dir)
 	if err != nil {
-		return nil, &rpc.Error{Code: gitCodeDetached, Message: "HEAD is detached: no branch"}
+		return nil, err
 	}
-	branch = strings.TrimSpace(branch)
 	var pr GitPR
 	if adapter, remote, ok := n.repoAdapters.gitPRAdapter(ctx, dir, branch); ok {
 		pr, err = n.readAdapterGitPR(ctx, adapter, remote, branch)

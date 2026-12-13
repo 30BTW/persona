@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// These exercise git.pr through its real Git and gh parsing. Missing paths,
-// non-repositories, and detached HEAD all map to git_detached today.
+// These exercise git.pr through its real Git and gh parsing.
 func TestGitPRPermanentSourceErrors(t *testing.T) {
 	f := newPullFixture(t)
 	missing := filepath.Join(f.node.home, "missing")
@@ -22,7 +21,7 @@ func TestGitPRPermanentSourceErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected error")
 			}
-			if code, _ := gitCodeOf(t, err); code != gitCodeDetached {
+			if code, _ := gitCodeOf(t, err); code != gitCodeNotRepo {
 				t.Fatalf("code %s: %v", code, err)
 			}
 		})

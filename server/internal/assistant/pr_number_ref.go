@@ -94,11 +94,6 @@ func sameReplyPR(a, b string) bool { return repository.SamePR(a, b) }
 
 // The checkout lookup uses gh. Other providers can supply native evidence without that lookup.
 func githubPROwnershipCandidate(raw string) bool {
-	host, _ := repository.RemoteHost(raw)
-	switch host {
-	case "github.com", "www.github.com", "api.github.com", "ssh.github.com":
-		return true
-	}
 	identity, link, err := repository.ParseTaskLink(raw)
 	return err == nil && identity.Provider == repository.GitHub && link.Kind == "pull_request"
 }

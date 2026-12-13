@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -371,9 +372,19 @@ func (s *Service) ownedTaskRepositoryLinkInputs(ctx context.Context, todo Todo, 
 			if pushCwd != "" {
 				cwd = pushCwd // a successful native push may run in another worktree
 			}
+			checkCheckout := sync.OnceValue(func() error { return s.checkTaskPRCheckout(ctx, machine, cwd) })
 			for _, candidate := range urls {
 				if proven[repository.CanonicalPR(candidate)] || !githubPROwnershipCandidate(candidate) {
 					continue
+				}
+				urlOnly := sameReplyPR(candidate, reportedPR)
+				if !urlOnly {
+					if err := checkCheckout(); err != nil {
+						if proofErr == nil {
+							proofErr = err
+						}
+						continue
+					}
 				}
 				var result struct {
 					URLVerified bool   `json:"url_verified"`
@@ -387,7 +398,7 @@ func (s *Service) ownedTaskRepositoryLinkInputs(ctx context.Context, todo Todo, 
 						HeadOID string `json:"head_oid"`
 					} `json:"pr"`
 				}
-				err := s.call(ctx, machine, "git.pr", map[string]any{"cwd": cwd, "ownership": true, "pr_url": candidate, "url_only": sameReplyPR(candidate, reportedPR)}, &result)
+				err := s.call(ctx, machine, "git.pr", map[string]any{"cwd": cwd, "ownership": true, "pr_url": candidate, "url_only": urlOnly}, &result)
 				if err != nil {
 					if proofErr == nil {
 						proofErr = err
@@ -397,7 +408,7 @@ func (s *Service) ownedTaskRepositoryLinkInputs(ctx context.Context, todo Todo, 
 				if pr := result.PR; pr != nil {
 					pushPath, pushSeen := pushed[pr.Head]
 					ownPush := pushSeen && (pushPath == cwd || pushPath == "" && cwd == sess.Cwd)
-					if sameReplyPR(candidate, reportedPR) && result.URLVerified && sameReplyPR(pr.URL, candidate) &&
+					if urlOnly && result.URLVerified && sameReplyPR(pr.URL, candidate) &&
 						result.Viewer != "" && strings.EqualFold(pr.Author, result.Viewer) && pr.Head != "" && pr.HeadOID != "" {
 						markNativePR(pr.URL)
 					}
@@ -425,6 +436,29 @@ func (s *Service) ownedTaskRepositoryLinkInputs(ctx context.Context, todo Todo, 
 		return nil, nil
 	}
 	return inputs, nil
+}
+
+// Read the actual node directory on each attempt. A directory can gain a checkout
+// or its first commit without changing the session or the report.
+func (s *Service) checkTaskPRCheckout(ctx context.Context, machine, cwd string) error {
+	if strings.TrimSpace(cwd) == "" {
+		return errors.New("pull request ownership needs a checkout directory")
+	}
+	var identity proto.RepositoryIdentity
+	if err := s.call(ctx, machine, proto.MethodGitStatus, proto.GitIdentityParams{Cwd: cwd, IdentityOnly: true}, &identity); err != nil {
+		return fmt.Errorf("read pull request checkout: %w", err)
+	}
+	// Older nodes answer with ordinary status. Let their ownership RPC verify
+	// the checkout as before when the versioned identity is unavailable.
+	if identity.Version == 1 {
+		if !identity.IsRepo {
+			return errors.New("pull request checkout is not a Git repository")
+		}
+		if identity.HeadOID == "" {
+			return errors.New("pull request checkout has no HEAD commit")
+		}
+	}
+	return nil
 }
 
 func taskRepositoryAgentLinkedAt(todo Todo, machine, session string) time.Time {
