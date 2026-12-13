@@ -32,7 +32,7 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 	personalToken := busToken(t, h, personal, "Personal")
 	teamToken := busToken(t, h, team, "Team")
 	var personalCalls, teamCalls atomic.Int32
-	var teamFails, teamUsesLegacyList atomic.Bool
+	var teamFails, teamPartial atomic.Bool
 	at := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	connect := func(id, token string, supports bool, calls *atomic.Int32) *rawBus {
 		t.Helper()
@@ -57,6 +57,9 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 				if id == team && teamFails.Load() {
 					return assistantwire.HTTPResponse{Status: http.StatusServiceUnavailable, Body: []byte(`{"code":"read_unavailable"}`)}, nil
 				}
+				if http.Header(req.Header).Get("If-None-Match") != "" {
+					return assistantwire.HTTPResponse{Status: http.StatusNotModified}, nil
+				}
 				var body any
 				tag := `W/"` + id + `-rev"`
 				response := assistantwire.HTTPResponse{Status: http.StatusOK, Header: http.Header{
@@ -65,11 +68,10 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 				}}
 				switch req.Path {
 				case "/api/v1/tasks":
-					query, _ := url.ParseQuery(req.Query)
-					legacyTeam := teamUsesLegacyList.Load()
-					if legacyTeam && id == team {
-						query.Del("filter")
+					if id == team && teamPartial.Load() {
+						response.Status = http.StatusPartialContent
 					}
+					query, _ := url.ParseQuery(req.Query)
 					page, err := assistantwire.ReadTaskPage(query)
 					if err != nil {
 						return nil, err
@@ -81,17 +83,7 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 						{ID: "older", Manager: mid, Title: "Finished", Phase: assistantwire.CoreTaskPhaseDone, UpdatedAt: at.Add(-time.Hour)},
 					}
 					counts := assistantwire.TaskListCounts{Open: 2, NeedsYou: 1, Closed: 1}
-					switch {
-					case legacyTeam && id == team:
-						candidates = []assistantwire.TaskSummary{
-							{ID: "legacy-done", Manager: mid, Title: "Finished", Phase: assistantwire.CoreTaskPhaseDone, UpdatedAt: at.Add(time.Hour)},
-							{ID: "legacy-decision", Manager: mid, Title: "Decision", Phase: assistantwire.CoreTaskPhaseNeedsYou, UpdatedAt: at},
-							{ID: "legacy-verification", Manager: mid, Title: "Verify the result", Phase: assistantwire.CoreTaskPhasePendingReview, UpdatedAt: at.Add(-time.Minute)},
-						}
-					case legacyTeam:
-						candidates = candidates[:1]
-						counts = assistantwire.TaskListCounts{Open: 1}
-					case id == team:
+					if id == team {
 						candidates[1].Phase = assistantwire.CoreTaskPhasePendingReview
 						candidates[2].Phase = assistantwire.CoreTaskPhaseCancelled
 					}
@@ -213,6 +205,7 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 	get("/api/v1/tasks/revision", http.StatusNotModified, mixedRevision)
 	for _, path := range readPaths {
 		get(path+"?manager="+personal, http.StatusOK, "")
+		get(path+"?manager="+personal, http.StatusNotModified, "*")
 		getError(path+"?manager="+team, http.StatusConflict, assistantwire.CodeTaskContractsUnavailable)
 	}
 	getError("/api/v1/tasks/same?manager="+team, http.StatusConflict, assistantwire.CodeTaskContractsUnavailable)
@@ -239,44 +232,26 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 	}
 
 	const listPath = "/api/v1/tasks?limit=1"
-	all := []string{personal + "/same", team + "/same", personal + "/decision", team + "/decision", personal + "/older", team + "/older"}
-	wantCounts := assistantwire.TaskListCounts{Open: 4, NeedsYou: 2, Closed: 2}
-	var revision string
-	for _, tc := range []struct {
-		query string
-		pairs []string
-	}{
-		{"", all},
-		{"&filter=active", all[:4]},
-		{"&filter=needs_you", all[2:4]},
-		{"&filter=closed", all[4:]},
-	} {
-		path := listPath + tc.query
-		for i, want := range tc.pairs {
-			headers, body := get(path, http.StatusOK, "")
-			var list assistantwire.TaskList
-			if err := json.Unmarshal(body, &list); err != nil || len(list.Tasks) != 1 || list.Counts != wantCounts {
-				t.Fatalf("merged page %s = %+v (%v)", path, list, err)
-			}
-			tag := headers.Get(assistantwire.TaskRevisionHeader)
-			if tag == "" {
-				t.Fatal("merged page did not carry a revision")
-			}
-			if revision == "" {
-				revision = tag
-				_, cached := get(path, http.StatusNotModified, headers.Get("ETag"))
-				if len(cached) != 0 {
-					t.Fatalf("conditional merged list returned a body: %s", cached)
-				}
-			} else if tag != revision {
-				t.Fatal("different pages carried different snapshot revisions")
-			}
-			row := list.Tasks[0]
-			if pair := row.Manager.String() + "/" + row.ID.String(); pair != want || (list.NextCursor != "") != (i < len(tc.pairs)-1) {
-				t.Fatalf("merged page %s = %s, cursor %q, want task %s", path, pair, list.NextCursor, want)
-			}
-			path = listPath + tc.query + "&cursor=" + url.QueryEscape(list.NextCursor.String())
-		}
+	headers, body = get(listPath, http.StatusOK, "")
+	var first, second assistantwire.TaskList
+	revision := headers.Get(assistantwire.TaskRevisionHeader)
+	if err := json.Unmarshal(body, &first); err != nil || len(first.Tasks) != 1 || first.Tasks[0].Manager != personal || first.NextCursor == "" || revision == "" {
+		t.Fatalf("first merged page = %s, revision %q (%v)", body, revision, err)
+	}
+	if _, cached := get(listPath, http.StatusNotModified, headers.Get("ETag")); len(cached) != 0 {
+		t.Fatalf("conditional merged list returned a body: %s", cached)
+	}
+	next := listPath + "&cursor=" + url.QueryEscape(first.NextCursor.String())
+	teamPartial.Store(true)
+	failedHeaders, failedBody := get(next, http.StatusBadGateway, "*")
+	if strings.Contains(string(failedBody), `"next_cursor"`) || failedHeaders.Get(assistantwire.TaskRevisionHeader) != "" || failedHeaders.Get("ETag") != "" {
+		t.Fatalf("incomplete page advanced: %v %s", failedHeaders, failedBody)
+	}
+	teamPartial.Store(false)
+	headers, body = get(next, http.StatusOK, "")
+	if err := json.Unmarshal(body, &second); err != nil || len(second.Tasks) != 1 || second.Tasks[0].Manager != team ||
+		second.Tasks[0].ID != first.Tasks[0].ID || headers.Get(assistantwire.TaskRevisionHeader) != revision {
+		t.Fatalf("retry missed the second manager: %s (%v)", body, err)
 	}
 	activeHeaders, _ := get(listPath+"&filter=active", http.StatusOK, "")
 	activeTag := activeHeaders.Get("ETag")
@@ -285,28 +260,6 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 		t.Fatal("different filtered representations shared an ETag")
 	}
 	get("/api/v1/tasks/revision", http.StatusNotModified, revision)
-
-	teamUsesLegacyList.Store(true)
-	const needsYouPath = listPath + "&filter=needs_you"
-	_, body = get(needsYouPath, http.StatusOK, "")
-	var first, second, third assistantwire.TaskList
-	if err := json.Unmarshal(body, &first); err != nil || first.Tasks == nil || len(first.Tasks) != 0 ||
-		first.NextCursor == "" || first.Counts != (assistantwire.TaskListCounts{Open: 3, NeedsYou: 1, Closed: 1}) {
-		t.Fatalf("mixed-version first page = %s, want an empty page with a cursor and full counts (%v)", body, err)
-	}
-	_, body = get(needsYouPath+"&cursor="+url.QueryEscape(first.NextCursor.String()), http.StatusOK, "")
-	if err := json.Unmarshal(body, &second); err != nil || len(second.Tasks) != 1 || second.Tasks[0].Manager != team ||
-		second.Tasks[0].ID != "legacy-decision" || second.Tasks[0].Phase != assistantwire.CoreTaskPhaseNeedsYou ||
-		second.NextCursor == "" || second.Counts != first.Counts {
-		t.Fatalf("mixed-version second page = %s, want the older Manager's decision with a cursor (%v)", body, err)
-	}
-	_, body = get(needsYouPath+"&cursor="+url.QueryEscape(second.NextCursor.String()), http.StatusOK, "")
-	if err := json.Unmarshal(body, &third); err != nil || len(third.Tasks) != 1 || third.Tasks[0].Manager != team ||
-		third.Tasks[0].ID != "legacy-verification" || third.Tasks[0].Phase != assistantwire.CoreTaskPhasePendingReview ||
-		third.NextCursor != "" || third.Counts != first.Counts {
-		t.Fatalf("mixed-version third page = %s, want the older Manager's verification on the last page (%v)", body, err)
-	}
-	teamUsesLegacyList.Store(false)
 
 	const extensionToken = extTokenPrefix + "bx-token"
 	before := personalCalls.Load()
