@@ -68,6 +68,35 @@ func TestConcurrentModulePUTsStayOnTheExplicitManager(t *testing.T) {
 	}
 }
 
+func TestModuleReplacementChecksInstallationAtApproval(test *testing.T) {
+	ctx, store := test.Context(), new(platformtest.MemStore)
+	const alias = "weekly-review"
+	legacy := settings.ModuleSwitch{Disabled: []string{alias, "glasses"}}
+	if off := legacy.OffFor(nil); !slices.Equal(off, []string{"glasses"}) {
+		test.Fatalf("legacy settings overrode the installation: %v", off)
+	}
+	changes := settings.NewModuleChanges(nil)
+	enabled := false
+	changes.BindAliases(func(_ context.Context, view *assistantwire.ModuleSwitchView) error {
+		view.HotReload = []string{alias}
+		if !enabled {
+			view.Disabled = []string{alias}
+		}
+		return nil
+	}, func(context.Context, assistantwire.ModuleSwitchUpdate, string) error {
+		test.Fatal("stale approval changed the installation")
+		return nil
+	})
+	proposal, err := changes.Prepare(ctx, store, new(kernel.Kernel), json.RawMessage(`{"disabled":["weekly-review","glasses"]}`))
+	if err != nil || proposal.Unchanged() {
+		test.Fatalf("prepare legacy replacement: %v", err)
+	}
+	enabled = true
+	if err := changes.Replace(ctx, store, proposal); !errors.Is(err, approval.ErrStale) || store.Puts() != 0 {
+		test.Fatalf("changed alias should invalidate approval before writing, got %v (%d writes)", err, store.Puts())
+	}
+}
+
 func TestPrepareModuleReplacementRejectsInvalidIDs(t *testing.T) {
 	st := &platformtest.MemStore{}
 	for _, tc := range []struct{ raw, want string }{

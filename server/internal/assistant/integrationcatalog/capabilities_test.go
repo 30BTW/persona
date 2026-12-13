@@ -130,6 +130,32 @@ func TestCapabilityEffectiveOfficialProvider(t *testing.T) {
 	assertEffective(t, project(NewModuleState(module, true, true, false, false)), "disabled", "disabled", "enable")
 }
 
+func TestCapabilityHotAliasUsesInstallationSwitch(t *testing.T) {
+	alias := assistantwire.IntegrationExtensionRead{ID: "alias", Origin: assistantwire.IntegrationOriginBuiltinExtension,
+		Provider: assistantwire.IntegrationModuleProvider{Module: "alias", Official: true, HotAlias: true}}
+	project := func(enabled bool, legacyOff ...string) assistantwire.CapabilityCatalogItem {
+		t.Helper()
+		input := Input{extensions: Read([]assistantwire.IntegrationExtensionRead{alias}, nil)}
+		item := capabilityDetail(t, NewCapabilities("assistant", input, nil, legacyOff, i18n.En), "extension", alias.ID).Item
+		state := item.ModuleLifecycle
+		if state == nil || !state.HotReload || state.RestartRequired || state.Enabled != enabled || state.Loaded != alias.Provider.Loaded {
+			t.Fatalf("availability=%+v provider=%+v lifecycle=%+v", alias.Availability, alias.Provider, state)
+		}
+		return item
+	}
+	alias.Availability = integrationUnavailable("not_connected")
+	assertEffective(t, project(true, "alias"), "unavailable", "not_connected", "inspect_error")
+	alias.Availability = integrationUnavailable("runtime_error")
+	assertEffective(t, project(true), "unavailable", "runtime_error", "inspect_error")
+	alias.Availability = assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateDisabled}
+	assertEffective(t, project(false), "disabled", "disabled", "enable")
+	alias.Availability, alias.Provider.Loaded = integrationAvailable(), true
+	alias.Blocker = assistantwire.CapabilityReasonCodeNoPermission
+	assertEffective(t, project(true), "permission_required", "no_permission", "grant_permission")
+	alias.Blocker = ""
+	assertEffective(t, project(true, "alias"), "ready", "", "none")
+}
+
 func TestCapabilityEffectiveRegisteredConnection(t *testing.T) {
 	input := Input{
 		extensions: Read([]assistantwire.IntegrationExtensionRead{

@@ -213,7 +213,7 @@ func (s *Service) ownModuleSetting(key, cardKey, applied string) ownSetting {
 
 func (s *Service) setModuleSwitch(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	st := s.store()
-	replacement, err := settings.PrepareModuleReplacement(ctx, st, s.moduleKernel(ctx), raw)
+	replacement, err := s.moduleChanges.Prepare(ctx, st, s.moduleKernel(ctx), raw)
 	if err != nil {
 		return nil, err
 	}
@@ -662,6 +662,9 @@ func (s *Service) managedOwnSettings(ctx context.Context) []ownSetting {
 }
 
 func (s *Service) lookupManagedOwnSetting(ctx context.Context, key string) (ownSetting, bool, error) {
+	if key == "assistant.modules" {
+		key = modulesKey
+	}
 	for _, setting := range s.managedOwnSettings(ctx) {
 		if setting.Key == key {
 			return setting, true, nil

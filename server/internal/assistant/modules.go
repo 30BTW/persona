@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -68,17 +69,12 @@ func readModuleSwitchFor(ctx context.Context, st Store, mods []modapi.Module, lo
 		logf("modules: reading assistant settings for inheritance: %v", err)
 	}
 	sw = ModuleSwitch(settings.SeedModuleSwitch(ctx, st, db.ModuleSwitch(sw), err == nil, cfg.hasTaskWorkspaceSettings(), logf))
-	return slices.DeleteFunc(sw.Off(mods), func(id string) bool { return id == reviews.WeeklyID })
+	return sw.Off(mods)
 }
 
 // getModuleSwitch is persona_settings' read of the saved module switch.
 func (s *Service) getModuleSwitch(ctx context.Context) (string, error) {
-	sw, err := settings.ReadModuleSwitch(ctx, s.store())
-	if err != nil {
-		return "", err
-	}
-	raw, err := json.Marshal(sw)
-	return string(raw), err
+	return s.moduleChanges.JSON(ctx, s.store())
 }
 
 // loadModules seals the Core route bindings and supplies the ports once per Manager.
@@ -96,6 +92,9 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 				hub.PublishManagerStatus()
 			}
 		})
+	})
+	s.moduleChanges.BindAliases(s.projectModuleAliases, func(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
+		return s.weeklyReviews().Switch(ctx, change, actor)
 	})
 }
 
@@ -133,10 +132,18 @@ func (s *Service) weeklyReviews() reviews.WeeklyCompat {
 	return reviews.NewWeeklyCompat(host)
 }
 
+func (s *Service) projectModuleAliases(ctx context.Context, view *assistantwire.ModuleSwitchView) error {
+	host, _ := s.ext.(*extmgr.Manager)
+	return host.ProjectModuleAliases(ctx, view)
+}
+
 func (s *Service) moduleFeatures() []string {
 	features := s.moduleRuntime.Current().Features()
-	if s.weeklyReviews().Enabled(s.runCtx()) {
-		features = append(features, "module."+reviews.WeeklyID)
+	var view assistantwire.ModuleSwitchView
+	if s.projectModuleAliases(s.runCtx(), &view) == nil {
+		for _, id := range view.Loaded {
+			features = append(features, "module."+id)
+		}
 	}
 	return features
 }

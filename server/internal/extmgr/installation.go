@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 )
 
@@ -36,7 +37,24 @@ func (manager *Manager) BuiltinInstallation(ctx context.Context, id string) (Ins
 func (slot Installation) Enabled() bool { return slot.provider.Record.Enabled }
 
 func (slot Installation) SetEnabled(ctx context.Context, enabled bool, actor string) error {
-	return slot.host.extensions.reg.SetBuiltinEnabled(ctx, slot.provider.Record, enabled, actor)
+	programs := slot.host.extensions
+	if err := programs.reg.SetBuiltinEnabled(ctx, slot.provider.Record, enabled, actor); err != nil || !enabled {
+		return err
+	}
+	if slot.host.waitForAlias(ctx, slot.provider.Record.ID) && slot.host.opts.ModuleAliasesChanged != nil {
+		slot.host.opts.ModuleAliasesChanged()
+	}
+	return nil
+}
+
+func (manager *Manager) waitForAlias(ctx context.Context, id string) bool {
+	runtime := manager.extensions.runtimeAt(id)
+	if runtime == nil || runtime.proc == nil || !runtime.proc.Spec().Startup {
+		return false
+	}
+	ready, cancel := context.WithTimeout(ctx, host.ReadyWithin)
+	defer cancel()
+	return runtime.proc.Wait(ready) == nil
 }
 
 func (slot Installation) Archive(ctx context.Context, key string, reference func([]byte) (string, int, error)) ([]byte, error) {
@@ -59,21 +77,43 @@ func (slot Installation) Archive(ctx context.Context, key string, reference func
 }
 
 func (slot Installation) Dispatch(out http.ResponseWriter, req *http.Request, path string) error {
-	row, host := slot.provider.Record, slot.host
-	programs := host.extensions
-	unlock := programs.lockRuntime(row.ID)
-	defer unlock()
-	runtime := programs.runtimeAt(row.ID)
-	if !row.Enabled || runtime == nil || runtime.proc == nil || runtime.proxy == nil ||
-		!runtime.recallNotBefore.Equal(row.InstalledAt) || !runtime.recordUpdatedAt.Equal(row.UpdatedAt) ||
-		programs.reg.SettingsMoved(row.ID, slot.epoch) {
-		return storage.ErrStale
-	}
-	forward, err := host.installationRequest(req, path)
+	forward, err := slot.host.installationRequest(req, path)
 	if err != nil {
 		return err
 	}
-	return host.dispatchHTTP(runtime, out, forward)
+	row, programs := slot.provider.Record, slot.host.extensions
+	unlock := programs.lockRuntime(row.ID)
+	runtime := programs.runtimeAt(row.ID)
+	if !row.Enabled || runtime == nil || runtime.proc == nil || runtime.proxy == nil ||
+		!runtime.recallNotBefore.Equal(row.InstalledAt) || !runtime.recordUpdatedAt.Equal(row.UpdatedAt) ||
+		runtime.settingsEpoch != nil && *runtime.settingsEpoch != slot.epoch ||
+		programs.reg.SettingsMoved(row.ID, slot.epoch) {
+		unlock()
+		return storage.ErrStale
+	}
+	lazy := runtime.proc.Spec().OnHTTP
+	if lazy {
+		unlock()
+	}
+	endHTTP, err := runtime.proc.BeginHTTP(forward.Context())
+	if !lazy {
+		unlock()
+	}
+	if err != nil {
+		return err
+	}
+	defer endHTTP()
+	ctx, cancel := context.WithTimeout(forward.Context(), host.ReadyWithin)
+	defer cancel()
+	if err := runtime.proc.Wait(ctx); err != nil {
+		return err
+	}
+	if programs.runtimeAt(row.ID) != runtime || programs.reg.SettingsMoved(row.ID, slot.epoch) {
+		return storage.ErrStale
+	}
+	slot.host.setCallerHeaders(forward)
+	runtime.serveExtensionHTTP(out, forward)
+	return nil
 }
 
 func (manager *Manager) installationRequest(req *http.Request, path string) (*http.Request, error) {

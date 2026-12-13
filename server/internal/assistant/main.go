@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/owndb"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -487,7 +488,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	// (as moveConfig read and checked them) and its own secret.key.
 	ext := peers.NewExtensions(extmgr.Options{Modules: moduleswitch.Off(modulesOff...), Dir: home, ConfigFile: o.ConfigFile, Config: o.ExtConfig, SecretKey: o.SecretKey,
 		BuiltinBootstraps:    map[string]extension.BuiltinBootstrap{reviews.WeeklyID: reviews.WeeklyBootstrap(writerLease.Epoch > 1, svc.location(ctx))},
-		BuiltinModuleAliases: []string{reviews.WeeklyID},
+		BuiltinModuleAliases: settings.BuiltinModuleAliases(),
 		ModuleAliasesChanged: bh.PublishManagerStatus,
 		Store:                database, Build: build, ManagerID: o.ID, HubURL: hub, HubClient: httpClient, HubProofKey: extwire.ProofKey(token), HubRemote: deploy != "child",
 		WorkspaceTurns: func() extmgr.WorkspaceTurns {
@@ -521,8 +522,8 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		Lang:     func() i18n.Lang { return svc.lang(context.Background()) },
 		Timezone: svc.userTZ,
 		Pages:    pages, LegacyUIPlaces: legacyUIPlacementFeed}, bh, svc)
+	bh.opts.Extensions = ext.SocketRelay(extmgr.Options{DialRelay: dialRelay, AssistantSocket: svc.ServeSocket, Logf: logf})
 	if ext != nil {
-		bh.opts.Extensions = ext
 		svc.SetExtensions(ext)
 		o.Errors.ext.Store(ext)
 		defer o.Errors.ext.Store(nil)

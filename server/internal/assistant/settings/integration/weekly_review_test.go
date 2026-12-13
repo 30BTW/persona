@@ -97,10 +97,65 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 		return callSettingsTool(ctx, service, "conversation", json.RawMessage(`{"action":"get","key":"assistant.weekly_review"}`))
 	}
 	checkSwitch("GET", "", false)
+	readModules := func(key string) db.ModuleSwitch {
+		test.Helper()
+		result := callSettingsTool(ctx, service, "conversation", map[string]string{"action": "get", "key": key})
+		var value db.ModuleSwitch
+		if result.IsError || len(result.Content) != 1 || json.Unmarshal([]byte(result.Content[0].Text), &value) != nil {
+			test.Fatalf("read %s: %+v", key, result)
+		}
+		return value
+	}
+	writeModules := func(value db.ModuleSwitch, beforeApproval func()) proto.ToolResult {
+		test.Helper()
+		done := make(chan proto.ToolResult, 1)
+		go func() {
+			done <- callSettingsTool(ctx, service, "conversation", map[string]any{"action": "set", "key": "assistant.modules", "value": value})
+		}()
+		select {
+		case result := <-done:
+			test.Fatalf("expected approval, got %+v", result)
+		case card := <-hub.cards:
+			if beforeApproval != nil {
+				beforeApproval()
+			}
+			answerCard(test, ctx, service, card.ID, true)
+		case <-time.After(10 * time.Second):
+			test.Fatal("no module approval card")
+		}
+		return <-done
+	}
+	legacy := readModules("assistant.modules")
+	if !slices.Contains(legacy.Disabled, reviews.WeeklyID) {
+		test.Fatalf("lost legacy choice: %+v", legacy)
+	}
+	legacy.Disabled = append(legacy.Disabled, "glasses")
+	if result := writeModules(legacy, nil); result.IsError {
+		test.Fatalf("change another module: %+v", result)
+	}
+	if got := readModules("modules"); !slices.Equal(got.Disabled, []string{"glasses", reviews.WeeklyID}) {
+		test.Fatalf("round trip: %+v", got)
+	}
+	var saved db.ModuleSwitch
+	if _, err := store.Setting(ctx, db.ModulesSettingKey, &saved); err != nil || !slices.Equal(saved.Disabled, []string{"glasses"}) {
+		test.Fatalf("unexpected second switch in legacy storage: %+v, %v", saved, err)
+	}
 	if !get().IsError || request("GET", "/api/v1/weekly-reviews", "").Code != http.StatusOK {
 		test.Fatal("disabled review must expose only history")
 	}
-	checkSwitch("PUT", `{"module":"weekly-review","state":"enabled"}`, true)
+	writeModules(db.ModuleSwitch{Disabled: []string{reviews.WeeklyID}}, func() {
+		checkSwitch("PUT", `{"module":"weekly-review","state":"enabled"}`, true)
+	})
+	if got := readModules("assistant.modules"); !slices.Equal(got.Disabled, saved.Disabled) {
+		test.Fatalf("tool did not reflect HTTP change: %+v", got)
+	}
+	if result := writeModules(legacy, nil); result.IsError {
+		test.Fatalf("disable alias: %+v", result)
+	}
+	checkSwitch("GET", "", false)
+	if result := writeModules(saved, nil); result.IsError {
+		test.Fatalf("enable alias: %+v", result)
+	}
 	checkSwitch("GET", "", true)
 	checkSetting := func(want string) {
 		test.Helper()
@@ -130,5 +185,10 @@ func TestWeeklyReviewSettingThroughAssistant(test *testing.T) {
 			test.Fatalf("approved write: %+v", result)
 		}
 		checkSetting(step.after)
+	}
+	cancel()
+	<-host.Stopped()
+	if response := request("GET", assistantwire.ModulesPath, ""); response.Code != http.StatusServiceUnavailable {
+		test.Fatalf("projection failure presented as a module list: %d %s", response.Code, response.Body)
 	}
 }

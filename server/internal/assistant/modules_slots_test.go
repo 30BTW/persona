@@ -189,6 +189,25 @@ func TestModuleSwitchSettingIsListedAndReadable(t *testing.T) {
 	}
 }
 
+func approveModuleSwitch(t *testing.T, service *Service, value string) (string, string) {
+	t.Helper()
+	ctx := t.Context()
+	done := make(chan string, 1)
+	go func() {
+		result := service.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main",
+			Arguments: json.RawMessage(`{"action":"set","key":"modules","value":` + value + `}`)})
+		done <- result.Content[0].Text
+	}()
+	card, ok := awaitCard(service)
+	if !ok {
+		t.Fatalf("%s: no approval card; tool returned %q", value, resultOf(t, done, 5*time.Second))
+	}
+	yes := true
+	_, err := service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(mustMarshal(proto.Resolution{Allow: &yes}))})
+	mustDo(t, err)
+	return card.Summary, resultOf(t, done, 5*time.Second)
+}
+
 func TestModuleSwitchSettingChangeAfterApproval(t *testing.T) {
 	ctx := context.Background()
 	st := &memStore{}
@@ -201,25 +220,11 @@ func TestModuleSwitchSettingChangeAfterApproval(t *testing.T) {
 	s := newService()
 	set := func(s *Service, value string, restartRequired bool) {
 		t.Helper()
-		done := make(chan string, 1)
-		go func() {
-			r := s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main",
-				Arguments: json.RawMessage(`{"action":"set","key":"modules","value":` + value + `}`)})
-			done <- r.Content[0].Text
-		}()
-		card, ok := awaitCard(s)
-		if !ok {
-			t.Fatalf("%s: no approval card; tool returned %q", value, <-done)
+		summary, out := approveModuleSwitch(t, s, value)
+		if !strings.Contains(summary, "next manager start") {
+			t.Errorf("%s: approval card does not state when the change applies: %q", value, summary)
 		}
-		if !strings.Contains(card.Summary, "next manager start") {
-			t.Errorf("%s: approval card does not state when the change applies: %q", value, card.Summary)
-		}
-		yes := true
-		if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID,
-			Answer: json.RawMessage(mustMarshal(proto.Resolution{Allow: &yes}))}); err != nil {
-			t.Fatal(err)
-		}
-		if out := resultOf(t, done, 5*time.Second); strings.Contains(out, "next manager start") != restartRequired {
+		if strings.Contains(out, "next manager start") != restartRequired {
 			t.Errorf("%s: applied result does not state when the change applies: %q", value, out)
 		}
 	}
@@ -296,22 +301,7 @@ func TestModuleSwitchSettingAcceptsClientOnlyIDs(t *testing.T) {
 	st := &memStore{}
 	f := newFakeHub().withMachine()
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Modules: []modapi.Module{}}))
-	done := make(chan string, 1)
-	go func() {
-		r := s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main",
-			Arguments: json.RawMessage(`{"action":"set","key":"modules","value":{"disabled":["` + ids[0] + `"]}}`)})
-		done <- r.Content[0].Text
-	}()
-	card, ok := awaitCard(s)
-	if !ok {
-		t.Fatalf("switching client-only module %s off made no approval card; tool returned %q", ids[0], <-done)
-	}
-	yes := true
-	if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID,
-		Answer: json.RawMessage(mustMarshal(proto.Resolution{Allow: &yes}))}); err != nil {
-		t.Fatal(err)
-	}
-	resultOf(t, done, 5*time.Second)
+	approveModuleSwitch(t, s, `{"disabled":["`+ids[0]+`"]}`)
 	off := ReadModuleSwitch(ctx, st, t.Logf)
 	if !slices.Equal(off, withOptIn(ids[0])) {
 		t.Fatalf("approved disabled list = %v", off)
@@ -378,28 +368,8 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 		}
 	}
 
-	approve := func(svc *Service, value string) {
-		t.Helper()
-		done := make(chan string, 1)
-		go func() {
-			r := svc.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main",
-				Arguments: json.RawMessage(`{"action":"set","key":"modules","value":` + value + `}`)})
-			done <- r.Content[0].Text
-		}()
-		card, ok := awaitCard(svc)
-		if !ok {
-			t.Fatalf("%s: no approval card; tool returned %q", value, <-done)
-		}
-		yes := true
-		if _, err := svc.Action(ctx, Action{Op: "answer", InteractionID: card.ID,
-			Answer: json.RawMessage(mustMarshal(proto.Resolution{Allow: &yes}))}); err != nil {
-			t.Fatal(err)
-		}
-		resultOf(t, done, 5*time.Second)
-	}
-
 	// Explicitly enable the manifest default-off module; it takes effect at the next start.
-	approve(s, `{"disabled":[],"enabled":["`+optInModID+`"]}`)
+	approveModuleSwitch(t, s, `{"disabled":[],"enabled":["`+optInModID+`"]}`)
 	if s.moduleRuntime.Current().Kernel().Loaded(optInModID) {
 		t.Fatal("running manager hot-loaded the opt-in module")
 	}
@@ -421,7 +391,7 @@ func TestManifestDefaultOffModuleFollowsSwitch(t *testing.T) {
 	}
 
 	// Restoring default turns it back off at the next start.
-	approve(on, `null`)
+	approveModuleSwitch(t, on, `null`)
 	off = readModuleSwitchFor(ctx, st, mods, t.Logf)
 	if !slices.Contains(off, optInModID) {
 		t.Fatalf("after null reset, opt-in module was not off: %v", off)

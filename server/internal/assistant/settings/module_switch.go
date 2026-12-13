@@ -20,6 +20,8 @@ import (
 // ModuleSwitch is the saved choice of which modules to run.
 type ModuleSwitch db.ModuleSwitch
 
+func BuiltinModuleAliases() []string { return []string{"weekly-review"} }
+
 // ModuleOptIns combines the opt-ins known by every build with those declared by its modules.
 func ModuleOptIns(extra []string) []string {
 	out := slices.Clone(modapi.OptInModules())
@@ -45,6 +47,7 @@ func (sw ModuleSwitch) Off(mods []modapi.Module) []string {
 // OffFor expands choices that imply other modules are off and includes opt-ins the owner did not enable.
 func (sw ModuleSwitch) OffFor(optIn []string) []string {
 	off := modapi.WithImpliedOff(sw.Disabled)
+	off = slices.DeleteFunc(off, func(id string) bool { return slices.Contains(BuiltinModuleAliases(), id) })
 	for _, id := range optIn {
 		if !slices.Contains(sw.Enabled, id) && !slices.Contains(off, id) {
 			off = append(off, id)
@@ -80,7 +83,7 @@ type moduleCatalog interface {
 
 // ValidateModuleSwitchID accepts modules in this build and IDs known to other providers or clients.
 func ValidateModuleSwitchID(catalog moduleCatalog, id string, optIn []string) error {
-	if catalog.Loaded(id) || catalog.Skipped(id) != "" || slices.Contains(modapi.ClientModules(), id) || slices.Contains(optIn, id) {
+	if catalog.Loaded(id) || catalog.Skipped(id) != "" || slices.Contains(modapi.ClientModules(), id) || slices.Contains(optIn, id) || slices.Contains(BuiltinModuleAliases(), id) {
 		return nil
 	}
 	var extensions []string
@@ -96,6 +99,7 @@ func ValidateModuleSwitchID(catalog moduleCatalog, id string, optIn []string) er
 
 // ModuleReplacement carries the exact before and after values shown on the approval card.
 type ModuleReplacement struct {
+	stored ModuleSwitch
 	before ModuleSwitch
 	after  ModuleSwitch
 }
@@ -130,7 +134,7 @@ func PrepareModuleReplacement(ctx context.Context, st platform.Store, catalog mo
 	if err != nil {
 		return ModuleReplacement{}, err
 	}
-	return ModuleReplacement{before: before, after: next.canonical()}, nil
+	return ModuleReplacement{stored: before, before: before, after: next.canonical()}, nil
 }
 
 // Unchanged reports whether the requested replacement already matches the saved choices.
@@ -167,8 +171,10 @@ type moduleSwitchUpdater interface {
 
 // ModuleChanges serializes the commit and subsequent runtime publication for one manager.
 type ModuleChanges struct {
-	mu      sync.Mutex
-	publish func(context.Context, ModuleSwitch) error
+	mu          sync.Mutex
+	publish     func(context.Context, ModuleSwitch) error
+	project     func(context.Context, *assistantwire.ModuleSwitchView) error
+	changeAlias func(context.Context, assistantwire.ModuleSwitchUpdate, string) error
 }
 
 // NewModuleChanges accepts an idempotent publisher. Cold managers pass nil and read the choices at startup.
@@ -176,8 +182,56 @@ func NewModuleChanges(publish func(context.Context, ModuleSwitch) error) *Module
 	return &ModuleChanges{publish: publish}
 }
 
+func (c *ModuleChanges) BindAliases(project func(context.Context, *assistantwire.ModuleSwitchView) error, change func(context.Context, assistantwire.ModuleSwitchUpdate, string) error) {
+	c.project, c.changeAlias = project, change
+}
+
+func (c *ModuleChanges) projected(ctx context.Context, sw ModuleSwitch) (ModuleSwitch, []string, error) {
+	if c.project == nil {
+		return sw, nil, nil
+	}
+	view := assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled}
+	if err := c.project(ctx, &view); err != nil {
+		return ModuleSwitch{}, nil, err
+	}
+	return ModuleSwitch{Disabled: view.Disabled, Enabled: view.Enabled}.canonical(), view.HotReload, nil
+}
+
+func (c *ModuleChanges) JSON(ctx context.Context, st platform.Store) (string, error) {
+	saved, err := ReadModuleSwitch(ctx, st)
+	if err != nil {
+		return "", err
+	}
+	projected, _, err := c.projected(ctx, saved)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(projected)
+	return string(raw), err
+}
+
+func (c *ModuleChanges) Prepare(ctx context.Context, st platform.Store, catalog moduleCatalog, raw json.RawMessage) (ModuleReplacement, error) {
+	proposal, err := PrepareModuleReplacement(ctx, st, catalog, raw)
+	if err == nil {
+		proposal.before, _, err = c.projected(ctx, proposal.stored)
+	}
+	return proposal, err
+}
+
 // Patch applies one validated module choice to the latest row.
 func (c *ModuleChanges) Patch(ctx context.Context, st platform.Store, in assistantwire.ModuleSwitchUpdate, optIn bool) (ModuleSwitch, error) {
+	return c.PatchAs(ctx, st, in, optIn, "")
+}
+
+func (c *ModuleChanges) PatchAs(ctx context.Context, st platform.Store, in assistantwire.ModuleSwitchUpdate, optIn bool, actor string) (ModuleSwitch, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if slices.Contains(BuiltinModuleAliases(), in.Module) {
+		if c.changeAlias == nil || c.changeAlias(ctx, in, actor) != nil {
+			return ModuleSwitch{}, ErrModuleSwitchUnavailable
+		}
+		return ReadModuleSwitch(ctx, st)
+	}
 	return c.update(ctx, st, func(sw ModuleSwitch) (ModuleSwitch, error) {
 		match := func(id string) bool { return id == in.Module }
 		sw.Enabled = slices.DeleteFunc(slices.Clone(sw.Enabled), match)
@@ -193,13 +247,46 @@ func (c *ModuleChanges) Patch(ctx context.Context, st platform.Store, in assista
 
 // Replace saves a full approved switch if the row still matches the approval's before value.
 func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal ModuleReplacement) error {
-	_, err := c.update(ctx, st, func(sw ModuleSwitch) (ModuleSwitch, error) {
-		if !sw.equal(proposal.before) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current, aliases, err := c.projected(ctx, proposal.stored)
+	if err != nil {
+		return err
+	}
+	if !current.equal(proposal.before) {
+		return approval.ErrStale
+	}
+	next := proposal.SavedSwitch()
+	var changes []assistantwire.ModuleSwitchUpdate
+	for _, id := range BuiltinModuleAliases() {
+		off := slices.Contains(next.Disabled, id)
+		if off != slices.Contains(current.Disabled, id) {
+			if c.changeAlias == nil || !slices.Contains(aliases, id) {
+				return ErrModuleSwitchUnavailable
+			}
+			state := assistantwire.ModuleSwitchStateEnabled
+			if off {
+				state = assistantwire.ModuleSwitchStateDisabled
+			}
+			changes = append(changes, assistantwire.ModuleSwitchUpdate{Module: id, State: state})
+		}
+	}
+	next.Disabled = slices.DeleteFunc(next.Disabled, func(id string) bool { return slices.Contains(aliases, id) })
+	_, err = c.update(ctx, st, func(sw ModuleSwitch) (ModuleSwitch, error) {
+		if !sw.equal(proposal.stored) {
 			return ModuleSwitch{}, approval.ErrStale
 		}
-		return proposal.after, nil
+		return next, nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	for _, change := range changes {
+		if err := c.changeAlias(ctx, change, "persona_settings"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *ModuleChanges) update(ctx context.Context, st platform.Store, edit func(ModuleSwitch) (ModuleSwitch, error)) (ModuleSwitch, error) {
@@ -207,9 +294,6 @@ func (c *ModuleChanges) update(ctx context.Context, st platform.Store, edit func
 	if !ok {
 		return ModuleSwitch{}, ErrModuleSwitchUnavailable
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	var saved ModuleSwitch
 	_, err := updater.UpdateSetting(ctx, db.ModulesSettingKey, func(raw json.RawMessage) (json.RawMessage, error) {
 		var current ModuleSwitch
