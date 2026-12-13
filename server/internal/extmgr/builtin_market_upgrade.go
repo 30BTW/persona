@@ -150,29 +150,12 @@ func imessageTriageRulesExempt(m *extension.Manifest, source extension.Source, v
 	return source.Kind == "market" && verifiedOfficial
 }
 
-// imessageStaysBuiltin says whether the built-in Messages extension's effective reader Mac still comes from
-// manager.json's imessage.machine, which the official package has no fallback for (#16271, T16271-8; Round-2
-// data-safety finding). imessageMachine uses the row's picked Mac only while the row is enabled and has one; in
-// every other built-in state (the row has no picked Mac, or the owner switched the row off even though a Mac is
-// saved) it resolves manager.json's machine. The hand-off carries the row's config and its enabled switch into the
-// successor, so offering the package when the effective reader depends on manager.json would drop that reader (the
-// successor inherits the disabled switch and cannot read manager.json). The upgrade is withheld and the built-in
-// keeps serving. Once the row is enabled with a picked Mac (the normal migrated state) the package's machines field
-// carries it. A verified successor is past this choice; builtinMarketUpgrade only reaches this gate for the current
-// built-in row.
 func (h *Manager) imessageStaysBuiltin(old *extension.Extension) bool {
 	if old == nil || old.Record.ID != imessagewire.ID || old.Record.Source != extension.SourceBuiltin {
 		return false
 	}
-	im := h.cfg.IMessage
-	if im == nil || !im.Configured() {
-		return false
-	}
-	// Mirror imessageMachine's resolution: the row's own Mac is the effective reader Mac only when the row is
-	// enabled and has a picked Mac. Otherwise the built-in reader falls back to manager.json and the package could
-	// not carry that Mac over, so the hand-off must not be offered.
-	rowMacOwnsReader := old.Record.Enabled && h.imessageRowPickedMac(old) != ""
-	return !rowMacOwnsReader
+	_, legacy := h.imessageSelection(old)
+	return legacy
 }
 
 // voiceStaysBuiltin says whether the built-in voice extension has something its official package cannot take over,

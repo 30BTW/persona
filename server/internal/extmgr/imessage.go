@@ -36,20 +36,20 @@ func (h *Manager) newIMessageRemote(cfg imessagewire.Config) (imessagewire.Remot
 	if newRemote == nil {
 		return nil, errNoIMessageModule
 	}
-	name := cfg.Machine
-	if m := h.localMachine(cfg.Machine); m != nil {
-		name = m.name()
-	}
-	c := newRemote(cfg, name, h.imessageCall(cfg.Machine))
+	c := newRemote(cfg, h.machineName(cfg.Machine), h.imessageCall(cfg.Machine))
 	c.SetZone(h.userLocation)
+	h.configureIMessageReader(c)
+	return c, nil
+}
+
+func (h *Manager) configureIMessageReader(reader interface{ SetAI(bool) }) {
 	on, err := h.imessageAI(context.Background())
 	if err != nil {
 		on = false
 		h.imessageAIPending.Store(true)
 	}
 	h.imessageArchive.init(on, h.store)
-	c.SetAI(on)
-	return c, nil
+	reader.SetAI(on)
 }
 
 func (h *Manager) addIMessage(cfg imessagewire.Config) error {
@@ -131,6 +131,15 @@ func (h *Manager) imessageCall(machine string) imessagewire.Caller {
 	return func(ctx context.Context, method string, params, out any) error {
 		m := h.localMachine(machine)
 		if m == nil {
+			return errNotAMachine
+		}
+		m.mu.Lock()
+		system := m.info.OS
+		m.mu.Unlock()
+		if system != "darwin" {
+			if system == "" && !m.isOnline() {
+				return imessagewire.ErrOffline
+			}
 			return errNotAMachine
 		}
 		err := m.callBuiltinProgram(ctx, imessageExtensionID, method, params, out)

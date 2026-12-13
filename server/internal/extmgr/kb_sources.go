@@ -73,18 +73,21 @@ func (h *Manager) kbSourcesCall(ctx context.Context, p assistantwire.AppCall) (j
 	case assistantwire.ConnectorsOwner:
 		out, err = h.kbConnectorOwner(ctx)
 	case assistantwire.ConnectorsChanges:
+		var res assistantwire.ChangesResult
+		if a.ID == imessagewire.ID {
+			if a.FenceVersion != assistantwire.ArchiveFenceV1 {
+				return nil, true, errors.New("iMessage archive requires commit fencing")
+			}
+			if res.Generation, err = h.imessageArchive.snapshot(ctx); err != nil {
+				return nil, true, err
+			}
+		}
 		var arch connector.Archive
 		if arch, err = h.kbArchive(ctx, a.ID); err == nil {
-			var res assistantwire.ChangesResult
-			if a.ID == imessagewire.ID {
-				if a.FenceVersion != assistantwire.ArchiveFenceV1 {
-					return nil, true, errors.New("iMessage archive requires commit fencing")
-				}
-				if res.Generation, err = h.imessageArchive.snapshot(ctx); err != nil {
-					return nil, true, err
-				}
-			}
 			res.Batches, res.Next, res.More, err = arch.Changes(ctx, a.Cursor, a.Limit)
+			if a.ID == imessagewire.ID && !h.imessageArchive.current(res.Generation) {
+				return nil, true, errIMessageArchiveRetired
+			}
 			var partial mailArchiveReadError
 			if errors.As(err, &partial) {
 				res.ReadError, res.More, err = connectorwire.SyncReadCode(partial), false, nil
@@ -146,7 +149,7 @@ func (h *Manager) kbArchives(ctx context.Context) assistantwire.Archives {
 	h.enforceIMessageVisibility()
 	h.reconcileIMessageAI(ctx)
 	for _, c := range h.connectors.All() {
-		if h.inboxVisibilityBlocksSource(c.ID()) {
+		if h.inboxVisibilityBlocksSource(c.ID()) || c.ID() == imessagewire.ID && !h.imessageArchiveAllowed(c) {
 			continue
 		}
 		a, archive := connector.As[connector.Archive](c)
@@ -195,6 +198,9 @@ func (h *Manager) kbArchive(ctx context.Context, id string) (connector.Archive, 
 		return nil, errArchiveOff
 	}
 	c := h.connectorByID(id)
+	if id == imessagewire.ID && !h.imessageArchiveAllowed(c) {
+		return nil, errArchiveOff
+	}
 	if c == nil && h.subs != nil && h.subs.IsSubscription(ctx, id) {
 		return subscriptionArchive{h.subs, id}, nil
 	}

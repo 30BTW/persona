@@ -74,7 +74,7 @@ func serveIMessageAIPluginForTest() {
 			return nil, nil
 		},
 		Namespaces: map[string]pserve.Handler{
-			"connector": func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+			"connector": func(_ context.Context, method string, raw json.RawMessage) (any, error) {
 				record(method)
 				switch method {
 				case "status":
@@ -83,6 +83,12 @@ func serveIMessageAIPluginForTest() {
 					return map[string]any{"things": []any{}}, nil
 				case "tools.list":
 					return map[string]any{"tools": []any{}}, nil
+				case "archive.changes":
+					var input struct{ Cursor string }
+					if err := json.Unmarshal(raw, &input); err != nil {
+						return nil, err
+					}
+					return map[string]string{"next": input.Cursor}, nil
 				}
 				return nil, pserve.UnknownMethod(method)
 			},
@@ -750,7 +756,7 @@ func assertIMessageSwitchConsistent(t *testing.T, h *Manager) {
 		return
 	}
 	c := h.connectors.Get(imessagewire.ID)
-	regime := h.imessageRegimeOf(c)
+	regime, _ := h.imessageRegimeOf(c)
 	p := h.imessageProvider.Load()
 	ai := p != nil && p.AI()
 	blocked := h.inboxVisibilityBlocksSource(imessagewire.ID)

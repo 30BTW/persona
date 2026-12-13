@@ -13,8 +13,7 @@ import (
 
 var port = moduleswitch.NewPort[imessagewire.Factory]("imessageport")
 
-// Provide sets the iMessage module's factory under its module id; the composition root calls it from init.
-func Provide(module string, f imessagewire.Factory) { port.Provide(module, f) }
+func Provide(factory imessagewire.Factory) { port.Provide(imessagewire.ID, factory) }
 
 // Factory is the iMessage module's factory, nil when this build has no iMessage module or s switched it off.
 func Factory(s moduleswitch.Set) imessagewire.Factory {

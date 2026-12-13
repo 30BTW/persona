@@ -13,8 +13,7 @@ import (
 
 var port = moduleswitch.NewPort[imessagewire.LocalConnector]("node/imessageport")
 
-// Provide sets the module's handler under its module id; the node's composition root calls it from init.
-func Provide(module string, f imessagewire.LocalConnector) { port.Provide(module, f) }
+func Provide(handler imessagewire.LocalConnector) { port.Provide(imessagewire.ID, handler) }
 
 // Serve is the module's handler, nil when this build has no iMessage module or s switched it off.
 func Serve(s moduleswitch.Set) imessagewire.LocalConnector {

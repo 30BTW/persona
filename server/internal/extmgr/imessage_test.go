@@ -439,7 +439,7 @@ func TestIMessageDedicatedDeleteCanRetryAfterCancellation(t *testing.T) {
 			close(finished)
 		}()
 		synctest.Wait()
-		if !h.imessageArchive.revoked.Load() {
+		if h.imessageArchive.generation.Load() != nil {
 			t.Fatal("delete did not reach the archive fence")
 		}
 		cancel()

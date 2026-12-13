@@ -59,23 +59,35 @@ func (l *imessageContextLock) unlock() { l.token <- struct{}{} }
 type imessageArchiveFence struct {
 	once       sync.Once
 	mu         imessageContextLock
-	revoked    atomic.Bool
-	enabled    bool
-	generation string
+	generation atomic.Pointer[string]
 	store      Store
 	loaded     bool
 	active     map[string]struct{}
 	drained    chan struct{}
 }
 
-func (f *imessageArchiveFence) init(enabled bool, store Store) {
+func (f *imessageArchiveFence) bind(store Store) {
 	f.once.Do(func() {
-		f.enabled = enabled
-		f.revoked.Store(!enabled)
-		f.generation = randomHex(16)
 		f.store = store
-		f.active = make(map[string]struct{})
 	})
+}
+
+func (f *imessageArchiveFence) init(enabled bool, store Store) {
+	f.bind(store)
+	if !enabled {
+		f.revoke()
+	} else if f.generation.Load() == nil {
+		f.generation.CompareAndSwap(nil, new(randomHex(16)))
+	}
+}
+
+func (f *imessageArchiveFence) revoke() {
+	f.generation.Store(nil)
+}
+
+func (f *imessageArchiveFence) current(generation string) bool {
+	active := f.generation.Load()
+	return active != nil && *active == generation
 }
 
 // loadLocked recovers reservations before accepting reads or acknowledging a
@@ -142,6 +154,9 @@ func (f *imessageArchiveFence) saveLocked(ctx context.Context, add, remove strin
 }
 
 func (f *imessageArchiveFence) snapshot(ctx context.Context) (string, error) {
+	if f.generation.Load() == nil {
+		return "", errIMessageArchiveRetired
+	}
 	if err := f.mu.lock(ctx); err != nil {
 		return "", err
 	}
@@ -152,10 +167,11 @@ func (f *imessageArchiveFence) snapshot(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if f.revoked.Load() || !f.enabled || f.generation == "" {
+	generation := f.generation.Load()
+	if generation == nil {
 		return "", errIMessageArchiveRetired
 	}
-	return f.generation, nil
+	return *generation, nil
 }
 
 func (f *imessageArchiveFence) begin(ctx context.Context, generation, token string) error {
@@ -169,7 +185,7 @@ func (f *imessageArchiveFence) begin(ctx context.Context, generation, token stri
 	if err := f.loadLocked(ctx); err != nil {
 		return err
 	}
-	if f.revoked.Load() || !f.enabled || generation == "" || generation != f.generation || token == "" {
+	if !f.current(generation) || token == "" {
 		return errIMessageArchiveRetired
 	}
 	if _, exists := f.active[token]; exists {
@@ -186,19 +202,26 @@ func (f *imessageArchiveFence) begin(ctx context.Context, generation, token stri
 		f.drained = make(chan struct{})
 	}
 	f.active[token] = struct{}{}
-	if f.revoked.Load() {
+	if !f.current(generation) {
 		return errIMessageArchiveRetired
 	}
 	return ctx.Err()
 }
 
 func (f *imessageArchiveFence) end(ctx context.Context, token string) error {
+	return f.release(ctx, "", token)
+}
+
+func (f *imessageArchiveFence) release(ctx context.Context, abortGeneration, token string) error {
 	if err := f.mu.lock(ctx); err != nil {
 		return err
 	}
 	defer f.mu.unlock()
 	if err := f.loadLocked(ctx); err != nil {
 		return err
+	}
+	if active := f.generation.Load(); active != nil && *active == abortGeneration {
+		f.generation.CompareAndSwap(active, new(randomHex(16)))
 	}
 	if _, ok := f.active[token]; !ok {
 		return nil
@@ -218,39 +241,16 @@ func (f *imessageArchiveFence) end(ctx context.Context, token string) error {
 // abort handles an unanswered begin: retiring the generation also rejects a
 // begin that arrives after the abort on a reordered or interrupted connection.
 func (f *imessageArchiveFence) abort(ctx context.Context, generation, token string) error {
-	if err := f.mu.lock(ctx); err != nil {
-		return err
-	}
-	defer f.mu.unlock()
-	if err := f.loadLocked(ctx); err != nil {
-		return err
-	}
-	if generation != "" && generation == f.generation {
-		f.generation = randomHex(16)
-	}
-	if _, ok := f.active[token]; ok {
-		if err := f.saveLocked(ctx, "", token); err != nil {
-			f.loaded = false
-			return err
-		}
-		delete(f.active, token)
-		if len(f.active) == 0 {
-			close(f.drained)
-			f.drained = nil
-		}
-	}
-	return nil
+	return f.release(ctx, generation, token)
 }
 
 func (f *imessageArchiveFence) retire(ctx context.Context) (<-chan struct{}, error) {
 	// Invalidate admissions before waiting for a database write holding mu.
 	// A cancelled request cannot leave its previous generation usable.
-	f.revoked.Store(true)
+	f.revoke()
 	if err := f.mu.lock(ctx); err != nil {
 		return nil, err
 	}
-	f.enabled = false
-	f.generation = randomHex(16)
 	if err := f.loadLocked(ctx); err != nil {
 		f.mu.unlock()
 		return nil, err
@@ -285,12 +285,7 @@ func (f *imessageArchiveFence) enable(ctx context.Context) error {
 		return err
 	}
 	defer f.mu.unlock()
-	if f.revoked.Load() {
-		// A previous retirement may have timed out before it acquired mu.
-		f.generation = randomHex(16)
-	}
-	f.enabled = true
-	f.revoked.Store(false)
+	f.generation.CompareAndSwap(nil, new(randomHex(16)))
 	return nil
 }
 
@@ -308,6 +303,7 @@ func (h *Manager) kbArchiveFenceCall(ctx context.Context, p assistantwire.AppCal
 	if _, err := hex.DecodeString(req.Token); err != nil {
 		return nil, true, errors.New("invalid archive reservation")
 	}
+	h.imessageArchive.bind(h.store)
 	switch p.Method {
 	case assistantwire.ConnectorsArchiveBegin:
 		if h.kbOff() {

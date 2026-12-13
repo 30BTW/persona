@@ -443,6 +443,80 @@ func TestIMessageArchiveFenceDeadlineWhileReservationStoreIsBusy(t *testing.T) {
 	}
 }
 
+func TestIMessageArchiveFenceReplaceDuringReservation(t *testing.T) {
+	ctx := t.Context()
+	store := &blockingArchiveFenceStore{memStore: newMemStore(), entered: make(chan struct{}), release: make(chan struct{})}
+	var fence imessageArchiveFence
+	fence.init(true, store)
+	generation, err := fence.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := randomHex(16)
+	begun := make(chan error, 1)
+	go func() { begun <- fence.begin(ctx, generation, token) }()
+	select {
+	case <-store.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reservation never reached the store")
+	}
+	fence.revoke()
+	fence.init(true, store)
+	close(store.release)
+	if err := <-begun; !errors.Is(err, errIMessageArchiveRetired) {
+		t.Fatalf("replacement admitted a blocked reservation: %v", err)
+	}
+	current, err := fence.snapshot(ctx)
+	if err != nil || current == generation {
+		t.Fatalf("replacement generation: %v", err)
+	}
+	if err := fence.abort(ctx, generation, token); err != nil || !fence.current(current) || len(fence.active) != 0 {
+		t.Fatalf("old abort affected the replacement: %v", err)
+	}
+}
+
+func TestIMessageArchiveRejectsInFlightCursorAfterSwitch(t *testing.T) {
+	needsIMessageModule(t)
+	manager, _ := imessageMarketHub(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	imessageNode(t, manager, func(method string, raw json.RawMessage) (any, error) {
+		if method != imessagewire.MethodChanges {
+			return imessageConnectorAnswer(method, raw)
+		}
+		close(started)
+		select {
+		case <-release:
+			return json.RawMessage(`{"next":"18"}`), nil
+		case <-t.Context().Done():
+			return nil, context.Canceled
+		}
+	})
+	setUpBuiltinIMessageRow(t, manager, []string{"mac"}, true)
+	result := make(chan error, 1)
+	go func() {
+		raw, _, err := manager.AppCall(t.Context(), assistantwire.AppCall{AppID: assistantwire.AppConnectors, Method: assistantwire.ConnectorsChanges,
+			Params: json.RawMessage(`{"id":"imessage","cursor":"17","fence_version":1}`)})
+		if len(raw) != 0 {
+			t.Errorf("retired reader returned a cursor: %s", raw)
+		}
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("read failed before the switch: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("read never reached the selected Mac")
+	}
+	if err := manager.extensions.reg.SetConfig(t.Context(), imessagewire.ID, mustIMessageMachinesJSON(t, "other"), "test"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-result; !errors.Is(err, errIMessageArchiveRetired) {
+		t.Fatalf("old cursor was not fenced: %v", err)
+	}
+}
+
 func TestIMessageArchiveFenceDoesNotDiscardCorruptReservations(t *testing.T) {
 	needsIMessageModule(t)
 	store := newMemStore()

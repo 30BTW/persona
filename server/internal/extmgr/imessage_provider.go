@@ -37,63 +37,44 @@ func approvedIMessageProvider(rec extension.Record, specOf func(string) (string,
 	return rec.ID == imessagewire.ID && officialPackage(rec, specOf)
 }
 
-// applyIMessageProvider reconciles the host-side Messages surface for an installed imessage row that owns the id
-// (applyIMessage's non-built-in branch, which holds imessageSettingsMu). The package's own connector is registered by
-// the generic extension path (extensions.go builds its proc.Conn and addExtensionConnector atomically swaps the
-// module Remote for it via Registry.Replace); here the providerReader bridge is created or replaced for the row's
-// picked Mac so /api/v1/imessage keeps answering from the package's scoped reader on every build, including
-// persona_core_only. Any row that is not an enabled approved official provider with exactly one picked Mac stops the
-// bridge and leaves h.imessageProvider nil; the routes then answer 404 not_configured as before.
-func (h *Manager) applyIMessageProvider(p *extension.Extension) {
-	ctx := context.Background()
-	// Every exit reconciles the registry switch after the bridge/fence state is settled. addExtensionConnector
-	// registers the Messages package off for the pre-bridge ownership window; this is the point where the package is
-	// allowed to run again at the derived value (stored generic switch AND Hand-to-Persona/visibility AND readiness).
-	settle := func() { h.applyIMessageHold(ctx) }
-	if p == nil || !p.Record.Enabled || !approvedIMessageProvider(p.Record, h.marketSpec) {
+func (h *Manager) applyIMessageProvider(machine string, revision time.Time) {
+	reader := h.imessageProvider.Load()
+	if reader != nil && reader.machineID == machine && reader.revision.Equal(revision) {
+		h.configureIMessageReader(reader)
+		return
+	}
+	h.imessageArchive.revoke()
+	if machine == "" {
 		h.replaceIMessageProviderLocked(nil)
-		settle()
 		return
 	}
-	var cfg struct {
-		Machines []string `json:"machines"`
-	}
-	_ = json.Unmarshal(p.Record.Config, &cfg)
-	if len(cfg.Machines) == 0 || cfg.Machines[0] == "" {
-		h.replaceIMessageProviderLocked(nil)
-		settle()
-		return
-	}
-	machineID := cfg.Machines[0]
-	name := machineID
-	if m := h.localMachine(machineID); m != nil {
-		name = m.name()
-	}
-	if cur := h.imessageProvider.Load(); cur != nil && cur.machineID == machineID {
-		// The same Mac: keep the reader and its status loop; re-apply the saved Hand-to-Persona choice and fence.
-		on, err := h.imessageAI(ctx)
-		if err != nil {
-			on = false
-			h.imessageAIPending.Store(true)
-		}
-		h.imessageArchive.init(on, h.store)
-		cur.SetAI(on)
-		settle()
-		return
-	}
-	reader := newProviderReader(h, machineID, name)
-	on, err := h.imessageAI(ctx)
-	if err != nil {
-		on = false
-		h.imessageAIPending.Store(true)
-	}
-	// Initialize the archive fence BEFORE the bridge is published and the hold is released (I3: a runnable package
-	// implies the fence generation matches the stored Hand-to-Persona choice).
-	h.imessageArchive.init(on, h.store)
-	reader.SetAI(on)
+	reader = newProviderReader(h, machine, h.machineName(machine))
+	reader.revision = revision
+	h.configureIMessageReader(reader)
 	h.replaceIMessageProviderLocked(reader)
-	// Publish the bridge first so the derivation reads the new atomic AI state, then reconcile the registry switch.
-	settle()
+}
+
+func (h *Manager) stopIMessageProviderForShutdown() {
+	if err := h.imessageSettingsMu.lock(context.Background()); err != nil {
+		return
+	}
+	defer h.imessageSettingsMu.unlock()
+	h.imessageArchive.revoke()
+	h.replaceIMessageProviderLocked(nil)
+}
+
+// imessageProviderMachineOnline pokes the providerReader's status loop when the Mac it reads just connected, the same
+// event the connector registry delivers to the module Remote via Registry.MachineOnline (NodeConnected in serve.go).
+// The bridge is not itself a registered connector (the package's proc.Conn is), so it needs the event source hooked
+// explicitly.
+func (h *Manager) imessageProviderMachineOnline(machine string) {
+	if err := h.imessageSettingsMu.lock(context.Background()); err != nil {
+		return
+	}
+	defer h.imessageSettingsMu.unlock()
+	if p := h.imessageProvider.Load(); p != nil {
+		p.MachineOnline(machine)
+	}
 }
 
 // replaceIMessageProviderLocked swaps the bridge. Callers hold imessageSettingsMu (applyIMessage / the shutdown and
@@ -112,11 +93,11 @@ func (h *Manager) replaceIMessageProviderLocked(next *providerReader) {
 // plain int constants (not a named primitive type) so the archguard app-named-primitive ratchet for this package
 // does not grow.
 const (
-	imessageRegimeNone     = iota // no connector registered under the id
-	imessageRegimeBuiltin         // the compiled-in imessagewire.Remote
-	imessageRegimePackage         // the approved official package's proc.Conn owned by the current row, enabled and with a picked Mac
-	imessageRegimeOther           // a proc.Conn owned by the current row, but the row is not an approved enabled provider with a Mac
-	imessageRegimeOutgoing        // a proc.Conn whose owner is no longer the current row (a rollback/restart swap in flight)
+	imessageRegimeNone    = iota // no connector registered under the id
+	imessageRegimeBuiltin        // the compiled-in imessagewire.Remote
+	imessageRegimePackage
+	imessageRegimeOther
+	imessageRegimeOutgoing // a proc.Conn whose owner is no longer the current row (a rollback/restart swap in flight)
 )
 
 // imessageSwitchRecord is the single derived view of the Messages switch state. It is written only under
@@ -142,48 +123,37 @@ type imessageSwitchRecord struct {
 	visibilityBlocked bool
 }
 
-// imessageRowPickedMac returns the first picked Mac of the current imessage row's config ("" when the row or its
-// machines config is absent/empty).
-func (h *Manager) imessageRowPickedMac(row *extension.Extension) string {
-	if row == nil {
-		return ""
-	}
-	var cfg struct {
-		Machines []string `json:"machines"`
-	}
-	_ = json.Unmarshal(row.Record.Config, &cfg)
-	if len(cfg.Machines) == 0 {
-		return ""
-	}
-	return cfg.Machines[0]
-}
-
-// imessageRegimeOf classifies the live connector c under id imessage. The id's Registry.off map is shared by the
-// module Remote and the package proc.Conn, so every derivation must first know which regime owns the id.
-func (h *Manager) imessageRegimeOf(c connector.Connector) int {
+func (h *Manager) imessageRegimeOf(c connector.Connector) (int, imessageSurface) {
 	if c == nil {
-		return imessageRegimeNone
+		return imessageRegimeNone, nil
 	}
-	if _, ok := c.(imessagewire.Remote); ok {
-		return imessageRegimeBuiltin
+	row := h.imessageRow()
+	if remote, ok := c.(imessagewire.Remote); ok {
+		if row == nil || row.Record.Source == extension.SourceBuiltin && remote.Machine() == h.imessageMachine(row) {
+			return imessageRegimeBuiltin, moduleIMessageSurface{remote}
+		}
+		return imessageRegimeBuiltin, nil
 	}
 	if _, ok := c.(*proc.Conn); !ok {
-		// Production registers only the module Remote or the package proc.Conn under the id; an unknown connector
-		// (test probes) follows the base generic-switch behaviour.
-		return imessageRegimeBuiltin
+		return imessageRegimeOther, nil
 	}
 	owner := h.extensions.ownerOf(c)
-	row := h.imessageRow()
-	if owner != nil && row != nil && owner.id == row.Record.ID {
-		if row.Record.Source != extension.SourceBuiltin && row.Record.Enabled &&
-			approvedIMessageProvider(row.Record, h.marketSpec) && h.imessageRowPickedMac(row) != "" {
-			return imessageRegimePackage
-		}
-		return imessageRegimeOther
+	if owner == nil || row == nil || owner.id != row.Record.ID || row.Record.Source == extension.SourceBuiltin || !owner.recordUpdatedAt.Equal(row.Record.UpdatedAt) {
+		return imessageRegimeOutgoing, nil
 	}
-	// The proc.Conn is not in the current runtime's connector set: applyRuntime deleted the old hubExtension before
-	// removing its connectors (a package restart) or a rollback is swapping it for the built-in Remote.
-	return imessageRegimeOutgoing
+	if !approvedIMessageProvider(row.Record, h.marketSpec) {
+		return imessageRegimeOther, nil
+	}
+	reader := h.imessageProvider.Load()
+	if reader == nil || reader.machineID != h.imessageMachine(row) || !reader.revision.Equal(row.Record.UpdatedAt) {
+		return imessageRegimePackage, nil
+	}
+	return imessageRegimePackage, reader
+}
+
+func (h *Manager) imessageArchiveAllowed(c connector.Connector) bool {
+	_, reader := h.imessageRegimeOf(c)
+	return reader != nil && reader.AI()
 }
 
 // imessageHeldBy reports the package-only hold for one published bridge snapshot: its Hand-to-Persona atomic is
@@ -214,8 +184,9 @@ func (h *Manager) imessageHeld(id string) bool {
 //	Outgoing:         E = false
 //	Builtin/Other/None: E = ¬U ∧ G                      (the base behaviour; the built-in enforces AI in-module, I4)
 func (h *Manager) imessageSwitchLocked(c connector.Connector, generic, unread bool) bool {
+	regime, reader := h.imessageRegimeOf(c)
 	rec := imessageSwitchRecord{
-		regime:            h.imessageRegimeOf(c),
+		regime:            regime,
 		known:             !unread,
 		generic:           generic && !unread,
 		unread:            unread,
@@ -223,14 +194,13 @@ func (h *Manager) imessageSwitchLocked(c connector.Connector, generic, unread bo
 	}
 	switch rec.regime {
 	case imessageRegimePackage:
-		p := h.imessageProvider.Load()
-		rec.ready = p != nil
+		rec.ready = reader != nil
 		rec.hostOff = true
 		// Authoritative V sampled under ch.mu; inboxVisibilityBlocksSource takes the connector Registry RLock,
 		// which the documented lock order allows after connectorChange(imessage).mu. The lock-free readers instead
 		// combine the live config with rec.visibilityCapable (imessageVisibilityBlockedLockFree).
 		rec.visibilityBlocked = h.inboxVisibilityBlocksSource(imessagewire.ID)
-		rec.effective = !unread && generic && p != nil && p.AI() && !rec.visibilityBlocked
+		rec.effective = rec.generic && rec.ready && reader.AI() && !rec.visibilityBlocked
 	case imessageRegimeOutgoing:
 		if prev := h.imessageSwitch.Load(); prev != nil {
 			rec.known, rec.generic = prev.known, prev.generic
@@ -312,7 +282,7 @@ func (h *Manager) applyIMessageHoldLocked(ctx context.Context, ch *connectorChan
 		}
 		return
 	}
-	regime := h.imessageRegimeOf(c)
+	regime, _ := h.imessageRegimeOf(c)
 	if regime == imessageRegimeOutgoing {
 		// The departing package must stay off for the atomic Replace/Remove; the derive copies the recorded G.
 		h.imessageSwitchLocked(c, prevGeneric(prev), false)
@@ -422,6 +392,7 @@ func imessageContentMethod(method string) bool {
 // hub-imessage.* keys; the zh-Hans text is byte-equal to the built-in Remote's hard-coded Chinese.
 type providerReader struct {
 	machineID string
+	revision  time.Time
 	name      string // the Mac's display name, used in the owner-facing text
 	call      imessagewire.Caller
 	userLang  func() i18n.Lang
@@ -643,15 +614,9 @@ func (p *providerReader) explain(err error, lang i18n.Lang) string {
 	}
 }
 
-// builtinNodeHandoffs are the built-in program ids whose node program an installed package of the same id may replace
-// on a node that announces them in node.info's builtin_handoffs (internal/node/builtin.go). The manager table mirrors
-// the node's fixed table so both sides apply the hand-off and its scope to the same ids. Only imessage is handed
-// off; cua, ego and iphone are never added.
-var builtinNodeHandoffs = []string{imessagewire.ID}
-
 // builtinNodeHandoff reports whether id is one of the built-in programs a package may take over.
 func builtinNodeHandoff(id string) bool {
-	return slices.Contains(builtinNodeHandoffs, id)
+	return id == imessagewire.ID
 }
 
 // handsOff reports whether m's node announced id in node.info's builtin_handoffs. An older node omits the additive
@@ -675,14 +640,11 @@ func imessageNodeCallScope(method string, params json.RawMessage) error {
 	var p struct {
 		Keep string `json:"keep"`
 	}
-	_ = json.Unmarshal(params, &p)
-	switch method {
-	case imessagewire.MethodList:
+	if method == imessagewire.MethodList {
 		return nil
-	case imessagewire.MethodChats, imessagewire.MethodOlder, imessagewire.MethodChanges, imessagewire.MethodSearch:
-		if p.Keep == imessagewire.KeepContacts {
-			return nil
-		}
+	}
+	if imessageContentMethod(method) && json.Unmarshal(params, &p) == nil && p.Keep == imessagewire.KeepContacts {
+		return nil
 	}
 	return &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: the Messages reader answers only connector.list, and connector.chats/older/changes/search with keep contacts"}
 }

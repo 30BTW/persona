@@ -38,7 +38,7 @@ func imessageMacOf(h *Manager) string {
 }
 
 // hub.json's imessage.machine moves into Settings › Extensions › Messages once (the name becomes the Mac's id, the
-// extension on), and is not put back after the user turns it off; turned off, Messages reads hub.json's again.
+// extension on), and is not put back after the user turns it off.
 func TestIMessageMigratesOnce(t *testing.T) {
 	needsIMessageModule(t)
 	ctx := context.Background()
@@ -54,19 +54,18 @@ func TestIMessageMigratesOnce(t *testing.T) {
 	if ok, _ := store.Setting(ctx, imessageMigratedKey, &done); !ok || !done {
 		t.Fatal("not marked")
 	}
-	// The user turns it off: Messages goes back to hub.json's.
 	if err := h.extensions.reg.SetEnabled(ctx, imessageExtensionID, false, "app"); err != nil {
 		t.Fatal(err)
 	}
-	if got := imessageMacOf(h); got != "示例 Mac" {
-		t.Fatalf("off: reads %q, want hub.json's", got)
+	if got := imessageMacOf(h); got != "" {
+		t.Fatalf("disabled reader fell back to %q", got)
 	}
 	// Started again on the same store: not moved again, still off.
 	h2 := imessageHub(t, store, "示例 Mac")
 	if p := h2.extensions.reg.Get(imessageExtensionID); p.Record.Enabled {
 		t.Fatal("turned on again by the move")
 	}
-	if got := imessageMacOf(h2); got != "示例 Mac" {
+	if got := imessageMacOf(h2); got != "" {
 		t.Fatalf("again: reads %q", got)
 	}
 }
