@@ -197,3 +197,69 @@ func TestSameRequest(t *testing.T) {
 		t.Fatal("sameRequest")
 	}
 }
+
+// A task's own start prompt carries a conversation source since #26538 (so the node does not report it as the owner
+// typing). The turn that answers it is the task's own work, not a side conversation: an Agent that finishes and
+// reports in prose, without report_to_supervisor, is judged on its final reply.
+func TestTaskDoneOwnStartPromptIsNotASideTurn(t *testing.T) {
+	s, f := newTaskService(t)
+	todo := startedTask(t, s, f)
+	ctx := context.Background()
+	s.superviseTodo(ctx, todo.ID, "conv1", []string{"Login test passes"}, 0)
+	start := startsOf(f)[0]
+	prompt, _ := start["prompt"].(string)
+	id, _ := start["client_msg_id"].(string)
+	if prompt == "" || !strings.HasPrefix(id, "task-start:") {
+		t.Fatalf("unexpected start: %v", start)
+	}
+	// As the node hands the line back: its client id and source from the echo ledger (node/echo.go).
+	f.setItems(proto.Item{Kind: proto.KindText, Role: "user", Text: prompt, ClientMsgID: id, Source: &proto.MessageSource{Kind: proto.SourceConversation}, TS: time.Now()},
+		proto.Item{Kind: proto.KindText, Role: "assistant", Text: "Fixed the login crash in landscape and added a regression test; the login test passes."})
+	replies, blocked, _ := s.taskReplies(ctx, todoNow(s, todo.ID))
+	if blocked || len(replies) != 1 || replies[0].Source != "" {
+		t.Fatalf("own start prompt read as a side turn: blocked=%v replies=%+v", blocked, replies)
+	}
+	f.judge = `{"verdict":"done","reason":"The login crash is fixed and tested"}`
+	c, err := s.judgeTaskDone(ctx, todoNow(s, todo.ID))
+	if err != nil || c.Verdict != verdictDone {
+		t.Fatalf("judged %+v, %v; want done from the model's reading of the final reply", c, err)
+	}
+}
+
+func TestTaskTurnSourceKeepsTheTaskOwnRoute(t *testing.T) {
+	todo := Todo{Origin: "conv1", Notes: "Fix the login crash in landscape and add a test.", Supervision: &Supervision{Supervisor: "conv-lead"}}
+	own := func(id string) *proto.MessageSource {
+		return &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: id}
+	}
+	for _, tc := range []struct {
+		name string
+		item proto.Item
+		want string
+	}{
+		{"task start", proto.Item{ClientMsgID: "task-start:k1", Source: own(""), Text: "Any start prompt"}, ""},
+		{"start with an inline wait", proto.Item{ClientMsgID: "wait_1", Source: own(""), Text: todo.Notes + "\n\nWhen done, report."}, ""},
+		{"handed by its own conversation", proto.Item{Source: own("conv1"), Text: "Please also check the tablet layout."}, ""},
+		{"rework from its supervisor", proto.Item{Source: own("conv-lead"), Text: "The test is missing; add it."}, ""},
+		{"another conversation", proto.Item{Source: own("conv2"), Text: "Did you handle a separate parser problem?"}, "side-conversation"},
+		{"unnamed conversation, other words", proto.Item{ClientMsgID: "wait_2", Source: own(""), Text: "Did you handle a separate parser problem?"}, "side-conversation"},
+	} {
+		tc.item.Kind, tc.item.Role = proto.KindText, "user"
+		if _, got := taskTurnSource(todo, []proto.Item{tc.item}); got != tc.want {
+			t.Errorf("%s: source %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A real side turn stays open, and says why in words, not with the verdict's own name ("not done: not done").
+func TestTaskDoneSideTurnSaysWhy(t *testing.T) {
+	s, f := newTaskService(t)
+	todo := startedTask(t, s, f)
+	ctx := context.Background()
+	s.superviseTodo(ctx, todo.ID, "conv1", []string{"Login test passes"}, 0)
+	f.setItems(proto.Item{Kind: proto.KindText, Role: "user", Text: "Did you handle a separate parser problem?", Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv2"}, TS: time.Now()},
+		proto.Item{Kind: proto.KindText, Role: "assistant", Text: "No, this session did not touch the parser."})
+	c, err := s.judgeTaskDone(ctx, todoNow(s, todo.ID))
+	if err != nil || c.Verdict != verdictNotDone || c.reasonKey != checkReasonSideTurn || c.Reason == verdictWords[verdictNotDone] || c.Reason == "" {
+		t.Fatalf("side turn judged %+v, %v", c, err)
+	}
+}

@@ -162,6 +162,7 @@ func (s *Service) taskReplies(ctx context.Context, t Todo) (out []taskDoneReply,
 				text = strings.Join(append([]string{text, report}, evidence...), "\n")
 			} else {
 				sideTurnBlocked = true
+				s.logf("task %s: last turn of %s/%s is a %s turn (from %q) without a done report for this task", t.ID, m.ID, a.SessionID, source, from)
 			}
 		}
 		if text == "" && listed {
@@ -285,7 +286,8 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (taskDoneCheck, err
 			c.unlinked = unlinked
 		}
 		if sideTurnBlocked {
-			s.logf("task %s: side-conversation reply without current task completion evidence: left open", t.ID)
+			c.Reason = i18n.T(s.lang(ctx), c.reasonKey) // why, not the verdict's own name ("not done: not done")
+			s.logf("task %s: side-turn reply without current task completion evidence: left open", t.ID)
 		}
 		return c, nil
 	}

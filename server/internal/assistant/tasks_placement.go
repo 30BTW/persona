@@ -801,9 +801,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}, t.Readonly)
 	}
 	params["cwd"], params["prompt"], params["tab_name"] = t.Cwd, prompt, localTabName(t.Title)
-	startID := "task-start:" + newStartSessionID()
+	startID := taskStartIDPrefix + newStartSessionID()
 	if t.startAttempt != nil {
-		startID = "task-start:" + string(t.startAttempt.Key)
+		startID = taskStartIDPrefix + string(t.startAttempt.Key)
 	}
 	params["client_msg_id"], params["message_source"] = cmp.Or(t.WaitInputID, startID), &proto.MessageSource{Kind: proto.SourceConversation}
 	if w := t.WorkspaceResolved; w != nil && w.WorkspaceID != "" {

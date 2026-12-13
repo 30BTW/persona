@@ -18,6 +18,9 @@ var (
 	loopInspectionRequest = lazyre.New(`^/loop(?:\s|$)`)
 )
 
+// taskStartIDPrefix starts the client message id of a task's first prompt (startTaskAgent).
+const taskStartIDPrefix = "task-start:"
+
 // A runtime's user role also carries peer messages and automated injections. Those
 // exchanges cannot hand over this task merely because their answer sounds final.
 // Persona and the recorded task supervisor may legitimately advance the task.
@@ -37,7 +40,9 @@ func taskTurnSource(t Todo, items []proto.Item) (from, source string) {
 			}
 		}
 		if source := prompts.ItemSource(it); source != nil && source.Kind == proto.SourceConversation {
-			return source.ConversationID, "side-conversation"
+			if !ownTaskInput(t, it, source) {
+				return source.ConversationID, "side-conversation"
+			}
 		} else if source != nil && source.Kind == proto.SourceMeeting {
 			return from, "meeting" // other people's words: the turn is never the task's (meeting_turns.go)
 		}
@@ -65,6 +70,19 @@ func taskTurnSource(t Todo, items []proto.Item) (from, source string) {
 		}
 	}
 	return from, ""
+}
+
+// ownTaskInput says whether a line with a conversation source (#26538) is the task's own input rather than another
+// conversation's: its start prompt (the start's client id, or its words), or words from the conversation that handed
+// it out or supervises it. The checks after the source (a side-conversation wrapping, a peer, an injection) still apply.
+func ownTaskInput(t Todo, it proto.Item, source *proto.MessageSource) bool {
+	switch id := source.ConversationID; {
+	case strings.HasPrefix(it.ClientMsgID, taskStartIDPrefix):
+		return true
+	case id != "" && (id == t.Origin || t.Supervision != nil && id == t.Supervision.Supervisor):
+		return true
+	}
+	return t.Notes != "" && sameRequest(it.Text, t.Notes)
 }
 
 // A side turn can still submit the task's actual completion report. Require a
