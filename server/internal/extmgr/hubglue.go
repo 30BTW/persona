@@ -56,15 +56,24 @@ func (h *Manager) mailTargets(ctx context.Context) []string {
 	return res.Targets
 }
 
-// pushLocalized sends every device a push in its language (build is called once per language).
+// pushLocalized sends every device a push in its language (build is called once per language), graded P1.
 func (h *Manager) pushLocalized(build func(i18n.Lang) map[string]any, collapseID string) {
+	h.pushLocalizedAt("", build, collapseID)
+}
+
+// pushLocalizedAt is pushLocalized graded level (assistantwire.LevelP0 / LevelP2; "" is P1). An older hub grades it P1.
+func (h *Manager) pushLocalizedAt(level string, build func(i18n.Lang) map[string]any, collapseID string) {
 	payloads := map[string]map[string]any{}
 	for _, l := range i18n.Langs {
 		payloads[string(l)] = build(l)
 	}
+	params := map[string]any{"payloads": payloads, "collapse_id": collapseID}
+	if level != "" {
+		params["level"] = level
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := h.callHub(ctx, extwire.HubPushLocalized, map[string]any{"payloads": payloads, "collapse_id": collapseID}, nil); err != nil {
+	if err := h.callHub(ctx, extwire.HubPushLocalized, params, nil); err != nil {
 		h.logf("push: %v", err)
 	}
 }

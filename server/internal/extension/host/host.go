@@ -133,6 +133,11 @@ type Spec struct {
 	OnEvent rpc.EventHandler
 	// OnUp is called each time it becomes ready.
 	OnUp func()
+	// OnPaused is called once each time auto-restart pauses (the crash or suspected-OOM breaker), with the health that
+	// paused it; only a manual restart starts it again, and a later pause calls this again. It runs on the
+	// supervising goroutine: return quickly.
+	OnPaused func(RestartHealth)
+
 	Logf func(string, ...any)
 	// Observe, when set, is told what the host sees of the plugin (docs/extensions/extensions.md "Runtime status"): every call, every
 	// run, every line of its log and of the host's own about it.
@@ -765,6 +770,7 @@ func (p *Proc) loop(ctx context.Context) {
 		}
 		var again time.Duration
 		paused := false
+		var pausedHealth RestartHealth // what paused it, as OnPaused hears it
 		if p.spec.attached() {
 			if time.Since(start) >= RanAWhile {
 				wait = RestartFirst
@@ -796,14 +802,15 @@ func (p *Proc) loop(ctx context.Context) {
 						"signal": ce.Signal,
 						"window": CrashWindow.String(),
 					})
-					p.setHealth(RestartHealth{
+					pausedHealth = RestartHealth{
 						paused:         true,
 						killedBySignal: ce.Signal,
 						suspectedOOM:   true,
 						oomKills:       kills,
 						recentCrashes:  len(rapidExits),
 						lastExitAt:     now,
-					})
+					}
+					p.setHealth(pausedHealth)
 					p.set(StateError, pauseErr.Error())
 					p.run(RunExit, fmt.Sprintf("killed_by_signal=%s suspected_oom=true: %s", ce.Signal, pauseErr.Error()))
 					p.note("killed_by_signal=%s suspected_oom=true (%d/%d in %s): auto-restart paused; manual restart required", ce.Signal, kills, OOMBreakerThreshold, CrashWindow)
@@ -838,13 +845,14 @@ func (p *Proc) loop(ctx context.Context) {
 						"count":  len(rapidExits),
 						"window": CrashWindow.String(),
 					})
-					p.setHealth(RestartHealth{
+					pausedHealth = RestartHealth{
 						paused:         true,
 						killedBySignal: sig,
 						oomKills:       len(oomExits),
 						recentCrashes:  len(rapidExits),
 						lastExitAt:     now,
-					})
+					}
+					p.setHealth(pausedHealth)
 					p.set(StateError, pauseErr.Error())
 					p.run(RunExit, pauseErr.Error())
 					p.note("%v (auto-restart paused after %d crashes in %s; manual restart required)", err, len(rapidExits), CrashWindow)
@@ -869,6 +877,9 @@ func (p *Proc) loop(ctx context.Context) {
 			}
 		}
 		if paused {
+			if p.spec.OnPaused != nil {
+				p.spec.OnPaused(pausedHealth)
+			}
 			select {
 			case <-ctx.Done():
 				p.set(StateStopped, "")

@@ -1066,7 +1066,14 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 			hp.status, hp.err = host.StateError, err.Error()
 			break
 		}
-		if spec.OnEvent != nil || spec.OnUp != nil {
+		if ps.h != nil {
+			name := func(l i18n.Lang) string { return p.L10n.Name(l, p.Full.Name) }
+			spec.OnPaused = func(health host.RestartHealth) {
+				oom, count, signal := pausedBy(health)
+				ps.h.extensionPaused(id, name, oom, count, signal, func() bool { return ps.runtimeAt(id) == hp })
+			}
+		}
+		if spec.OnEvent != nil || spec.OnUp != nil || spec.OnPaused != nil {
 			published = make(chan struct{})
 			if onEvent := spec.OnEvent; onEvent != nil {
 				spec.OnEvent = func(event string, params json.RawMessage) {
@@ -1082,6 +1089,16 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 					if ps.runtimeAt(id) == hp {
 						onUp()
 					}
+				}
+			}
+			if onPaused := spec.OnPaused; onPaused != nil {
+				spec.OnPaused = func(health host.RestartHealth) {
+					go func() { // off the supervisor: the push waits on the hub
+						<-published
+						if ps.runtimeAt(id) == hp {
+							onPaused(health)
+						}
+					}()
 				}
 			}
 		}

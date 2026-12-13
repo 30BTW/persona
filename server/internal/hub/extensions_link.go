@@ -1087,6 +1087,7 @@ func (h *Hub) extAppCall(ctx context.Context, from string, p assistantwire.AppCa
 		Extension     string                    `json:"extension"`
 		Request       json.RawMessage           `json:"request"`
 		Hash          string                    `json:"hash"`
+		Level         string                    `json:"level"`
 	}
 	if len(p.Params) > 0 {
 		if err := json.Unmarshal(p.Params, &a); err != nil {
@@ -1103,8 +1104,14 @@ func (h *Hub) extAppCall(ctx context.Context, from string, p assistantwire.AppCa
 				return nil, true, err
 			}
 		}
-		// the manager's extension's: not to the devices that turned that manager's pushes off
-		h.push.sendFrom(from, func(l i18n.Lang) map[string]any { return localizedPayload(a.Payloads, l) }, managerCollapseID(from, a.CollapseID), nil, quietNone, nil)
+		// the manager's extension's: not to the devices that turned that manager's pushes off. Graded P1 unless the manager
+		// says P0 or P2 (an extension that stopped and waits for the owner, extmgr extensionPaused).
+		level := assistantwire.LevelP1
+		if a.Level == assistantwire.LevelP0 || a.Level == assistantwire.LevelP2 {
+			level = a.Level
+		}
+		h.push.sendFromPolicy(from, pushPolicy{kind: kindAlert, level: level, manager: from},
+			func(l i18n.Lang) map[string]any { return localizedPayload(a.Payloads, l) }, managerCollapseID(from, a.CollapseID), nil, quietNone, nil, nil)
 		out = map[string]any{}
 	case extwire.HubPushBackground:
 		if err := h.pushPayloadAllowed(from, a.Payload); err != nil {
