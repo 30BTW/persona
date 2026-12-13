@@ -191,3 +191,44 @@ func BenchmarkBetterPathSteady(b *testing.B) {
 		}
 	}
 }
+
+// An entry that waits to be confirmed stays a computer of its own whatever uid its node reports, and its card carries
+// no uid: merged, its connection would carry a confirmed computer's calls, and the hub lists one card a uid, so the
+// apps would have none to confirm it on. It merges once the handover no longer lists it.
+func TestFleetRegroupKeepsAPendingEntryApart(t *testing.T) {
+	d := New(Options{Hub: &fakeHost{}})
+	old := newMachine(d, MachineConfig{ID: "old", Kind: "link"})
+	added := newMachine(d, MachineConfig{ID: "added", Kind: "link"})
+	d.addEntry(old)
+	d.addEntry(added)
+	handover := func(pending ...string) {
+		d.mu.Lock()
+		d.cfg.Pending = pending
+		d.mu.Unlock()
+		d.fleetRegroup()
+	}
+	// What the hub is told: each listed machine's uid, and the entries another one absorbed.
+	reported := func() string {
+		st, cards := d.states(), map[string]string{}
+		for _, s := range st.Machines {
+			cards[s.Machine.ID] = s.Machine.MachineUID
+		}
+		return fmt.Sprint(cards, st.Absorbed)
+	}
+	apart, merged := "map[added: old:shared] map[]", "map[old:shared] map[added:old]"
+
+	handover("added")
+	d.learnUID(cfgPath(old), "shared")
+	d.learnUID(cfgPath(added), "shared")
+	if got := d.machineByID("added"); got != added || reported() != apart || len(d.pathsOf(old)) != 1 {
+		t.Fatalf("pending: stands for %q, reported %s, %d paths to the confirmed computer", got.cfg.ID, reported(), len(d.pathsOf(old)))
+	}
+	handover() // confirmed
+	if got := d.machineByID("added"); got != old || reported() != merged || len(d.pathsOf(old)) != 2 {
+		t.Fatalf("confirmed: stands for %q, reported %s, %d paths to the computer", got.cfg.ID, reported(), len(d.pathsOf(old)))
+	}
+	handover("added") // pending after all: the hub could not say at first
+	if got := d.machineByID("added"); got != added || reported() != apart || len(d.pathsOf(old)) != 1 {
+		t.Fatalf("pending again: stands for %q, reported %s, %d paths to the confirmed computer", got.cfg.ID, reported(), len(d.pathsOf(old)))
+	}
+}

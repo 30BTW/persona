@@ -169,6 +169,10 @@ which other hubs are reachable and how far away, and computers in member records
 - **Deduplication**: after a path connects, `node.info` identifies the computer reached (`machine_uid`), remembered in `mesh.path_uids` in `settings` (path → uid). Paths with the same uid form **one machine**;
   paths with unknown uid count separately (unknown until first connection: both connect and bump each other once, then it is known). Older nodes without uid are not merged.
   If the uid changes on connection (a member changed this id to another computer), regroup and assign the path to the computer it actually reaches.
+  An entry that waits to be confirmed (`pending` in `devices.config`) is never merged: `machine_uid` is the node's own word, so until the owner confirms it
+  the uid is remembered and stands for nothing. The entry stays a computer of its own, with its own connection and a card that carries no `machine_uid`
+  (the hub lists one card a uid), and joins the others as one more path once it is confirmed (#31251; `waits` in `paths_group.go`, `TestFleetRegroupKeepsAPendingEntryApart`).
+  Until then it and another entry that reaches the same computer replace each other's connection, as two paths of unknown uid do.
 - **Machine id**: if a path is listed in the primary's hub.json, use its config id (with several there, use the first entry; later entries' ids also work and point to the same machine);
   if configured only on a member, use that member's config id, appending `@<slug of member name>` on collision (then the member hub_id's first 6 characters, then a number). Member-computer ids live in
   `mesh.machine_ids` in `settings` and survive restart.

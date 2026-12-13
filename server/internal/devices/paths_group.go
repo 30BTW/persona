@@ -106,6 +106,15 @@ func (d *Devices) saveFleetMap(uids bool) {
 		f.mu.Unlock()
 	}
 }
+
+// waits: the hub.json entry id waits for its owner to confirm it (the hub's handover; hub machine_trust.go). The uid
+// its node reports is the node's own word, so until then it is remembered and stands for nothing. The entry is not
+// grouped on it (fleetRegroup): its connection would carry a confirmed computer's calls. Nor is it on the entry's
+// card (decorate): the hub lists one card a uid, and the apps confirm or reject the entry on its own. It counts once
+// the handover no longer lists the entry. While the hub cannot say which wait (PendingUnknown) uids count as before:
+// it and the assistant keep every computer out until it can.
+func waits(cfg devicewire.Config, id string) bool { return slices.Contains(cfg.Pending, id) }
+
 func (d *Devices) fleetRegroup() {
 	f := &d.fleet
 	f.mu.Lock()
@@ -132,7 +141,7 @@ func (d *Devices) fleetRegroup() {
 	byKey := make(map[string]*group, len(all))
 	for _, p := range all {
 		k := "p:" + p.key
-		if uid := f.uids[p.key]; uid != "" {
+		if uid := f.uids[p.key]; uid != "" && (p.src == nil || !waits(cfgSnapshot, p.src.cfg.ID)) {
 			k = "u:" + uid
 		}
 		if byKey[k] == nil {

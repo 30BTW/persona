@@ -1418,7 +1418,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
            "kernel":"Darwin 25.1.0","arch":"arm64","model":"MacBook Pro","cpu":"Apple M4 Pro","cores":14,
            "memory":51539607552,"boot_time":1790000000,"timezone":"Asia/Shanghai"},
  // How the primary reaches this one (docs/server/mesh.md "Multiple paths to one computer", plan-hub-center.md 5): hub_id / hub_name is the hub it currently goes through (direct means the primary itself,
- // through a member means that member); machine_uid is the computer's own uid (old nodes don't have it); route.via is local | service | link | ssh | tailcat (hops 0) or
+ // through a member means that member); machine_uid is the computer's own uid (old nodes don't have it, nor does a computer waiting to be confirmed); route.via is local | service | link | ssh | tailcat (hops 0) or
  // hub (through a member, hops 1); rtt_ms is omitted when not measured. Present without linked hubs too (all this hub). id: the primary's id if the primary's hub.json has it; for ones configured only on a member, the member's
  // id, with @<member name> appended on collision. kind is the hub's: a computer configured only on a member. Old hubs don't have these fields
  "hub_id":"<hub UUID>","hub_name":"Home","machine_uid":"<UUID>","route":{"via":"service","hops":0,"rtt_ms":12},

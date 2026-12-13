@@ -209,6 +209,9 @@ func (d *Devices) decorate(m *Machine, s proto.Machine) proto.Machine {
 	if uid := m.nodeUID(); uid != "" {
 		s.MachineUID = uid
 	}
+	if waits(cfg, m.cfg.ID) {
+		s.MachineUID = "" // not on its card until it is confirmed
+	}
 	infos := d.pathInfos(m)
 	route := &proto.MachineRoute{Via: kindOf(m.cfg)}
 	if m.derived {
