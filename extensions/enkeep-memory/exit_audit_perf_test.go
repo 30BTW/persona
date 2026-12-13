@@ -105,6 +105,12 @@ func refProbeYieldedRecallDirect(st *store.State, src offlineExitSources, claims
 }
 
 func TestProbeYieldedRecall_IndexedParity(t *testing.T) {
+	// The recall ranking this parity check repeats classifies entries with regexps, which the race detector slows past
+	// the test step's -timeout=20m (well over 10 minutes for this test alone); scripts/ci.sh's limits step runs it
+	// without -race instead.
+	if raceEnabled {
+		t.Skip("race detector on: checked by scripts/ci.sh's limits step without -race")
+	}
 	const today = "2026-12-12"
 	st := &store.State{
 		Entries:    make(map[string]*entry.Entry, 520),
@@ -229,6 +235,12 @@ func TestProbeYieldedRecall_IndexedParity(t *testing.T) {
 }
 
 func TestExitAudit_SharedReadAndLookupCacheParity(t *testing.T) {
+	// The recall ranking this parity check repeats classifies entries with regexps, which the race detector slows past
+	// the test step's -timeout=20m (well over 10 minutes for this test alone); scripts/ci.sh's limits step runs it
+	// without -race instead.
+	if raceEnabled {
+		t.Skip("race detector on: checked by scripts/ci.sh's limits step without -race")
+	}
 	t.Setenv("ENKEEP_COLD_TIER", "on")
 	memsrc.ClearPagePoolCache()
 	const asOf = "2026-12-09"

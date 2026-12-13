@@ -232,6 +232,11 @@ func assertRecallResultsEqual(t *testing.T, q Query, want, got Result) {
 }
 
 func TestProbeYieldedRecall_IndexedParity(t *testing.T) {
+	// The ranking this parity check repeats classifies entries with regexps, which the race detector slows about 30
+	// times (over 4 minutes against under 10 seconds); scripts/ci.sh's limits step runs it without -race instead.
+	if raceEnabled {
+		t.Skip("race detector on: checked by scripts/ci.sh's limits step without -race")
+	}
 	st := buildParityRecallState()
 	idx := NewIndex(st)
 	if idx.BuildScans() != 1 {
