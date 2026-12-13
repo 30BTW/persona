@@ -138,6 +138,33 @@ export interface UIPlacementEntry {
   variant?: UIPlacementEntryVariantID;
 }
 
+export type UIPlacementIndentAnchor = "disclosure" | "dot";
+export const UIPLACEMENT_INDENT_ANCHORS: readonly UIPlacementIndentAnchor[] = ["disclosure", "dot"];
+
+/** A UIPlacementIndentAnchor this app does not know, kept as it came. */
+export interface UnknownUIPlacementIndentAnchor {
+  unknown: string;
+}
+
+/** A raw UIPlacementIndentAnchor: one this app knows, or UnknownUIPlacementIndentAnchor with the raw value. */
+export function parseUIPlacementIndentAnchor(raw: string): UIPlacementIndentAnchor | UnknownUIPlacementIndentAnchor {
+  const known = UIPLACEMENT_INDENT_ANCHORS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownUIPlacementIndentAnchor = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Region indentation in space.indentUnit steps. Each omitted field inherits independently; zero is explicit.
+ */
+export interface UIPlacementIndent {
+  heading_units?: number;
+  row_units?: number;
+  anchor?: UIPlacementIndentAnchor;
+}
+
 /**
  * One region in one scope. Absent leaves inherit. Entries define the base order. An explicit order permutes the named
  * entries in their occupied positions and retains the relative order of unnamed entries.
@@ -149,6 +176,7 @@ export interface UIPlacementBucket {
   order?: UIPlacementID[];
   limit?: number;
   variant?: UIPlacementVariantID;
+  indent?: UIPlacementIndent;
 }
 
 /**
@@ -185,6 +213,22 @@ export interface UIPlacementEntryChoices {
 }
 
 /**
+ * Allowed indentation and native defaults for exactly one scope and region.
+ */
+export interface UIPlacementIndentChoices {
+  scope: UIPlacementScope;
+  region_id: UIPlacementRegionID;
+  min_heading_units: number;
+  max_heading_units: number;
+  default_heading_units: number;
+  min_row_units: number;
+  max_row_units: number;
+  default_row_units: number;
+  anchors: UIPlacementIndentAnchor[];
+  default_anchor: UIPlacementIndentAnchor;
+}
+
+/**
  * Current recommendations and registered choices for this owner. Registered entries without a visible default appear
  * as hidden. Newly available entries and implementations have no effect on an accepted baseline until adopted.
  */
@@ -194,6 +238,7 @@ export interface UIPlacementRecommendation {
   baseline: UIPlacementBucket[];
   variant_choices?: UIPlacementVariantChoices[];
   entry_choices?: UIPlacementEntryChoices[];
+  indent_choices?: UIPlacementIndentChoices[];
 }
 
 export interface UIPlacementTarget {
@@ -205,10 +250,10 @@ export interface UIPlacementTarget {
 
 /**
  * A confirmed leaf. Binding adopts the recommended group and host applicability, and seeds visibility when the entry
- * has none. Order, slot and entry_variant are addressed by entry. Limit and variant are addressed by region.
+ * has none. Order, slot and entry_variant are addressed by entry. Limit, variant and indent are addressed by region.
  */
-export type UIPlacementLeaf = "binding" | "visibility" | "order" | "limit" | "variant" | "slot" | "entry_variant";
-export const UIPLACEMENT_LEAFS: readonly UIPlacementLeaf[] = ["binding", "visibility", "order", "limit", "variant", "slot", "entry_variant"];
+export type UIPlacementLeaf = "binding" | "visibility" | "order" | "limit" | "variant" | "slot" | "entry_variant" | "indent";
+export const UIPLACEMENT_LEAFS: readonly UIPlacementLeaf[] = ["binding", "visibility", "order", "limit", "variant", "slot", "entry_variant", "indent"];
 
 /** A UIPlacementLeaf this app does not know, kept as it came. */
 export interface UnknownUIPlacementLeaf {
@@ -240,9 +285,10 @@ export type UIPlacementOp =
   | UIPlacementSetVariant
   | UIPlacementSetSlot
   | UIPlacementSetEntryVariant
+  | UIPlacementSetIndent
   | UIPlacementClearOverride
   | UIPlacementAdoptRecommendation;
-export const UIPLACEMENT_OP_OPS: readonly string[] = ["set_visibility", "move_before", "set_limit", "set_variant", "set_slot", "set_entry_variant", "clear_override", "adopt_recommendation"];
+export const UIPLACEMENT_OP_OPS: readonly string[] = ["set_visibility", "move_before", "set_limit", "set_variant", "set_slot", "set_entry_variant", "set_indent", "clear_override", "adopt_recommendation"];
 
 /**
  * Set visibility on an accepted entry. A newly available binding can be added by confirming it in an adoption.
@@ -285,6 +331,15 @@ export interface UIPlacementSetEntryVariant {
   op: "set_entry_variant";
   target: UIPlacementTarget;
   variant: UIPlacementEntryVariantID;
+}
+
+/**
+ * Set the supplied indentation fields for a region. The target must omit the entry ID.
+ */
+export interface UIPlacementSetIndent {
+  op: "set_indent";
+  target: UIPlacementTarget;
+  indent: UIPlacementIndent;
 }
 
 /**

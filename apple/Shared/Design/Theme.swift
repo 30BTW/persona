@@ -245,6 +245,7 @@ nonisolated enum Theme {
         static let l: CGFloat = 16
         static let xl: CGFloat = 24
         static let xxl: CGFloat = 32
+        static let indentUnit: CGFloat = xs
         /// Between the lines of one row: title, preview, meta.
         static let lines: CGFloat = xs
         /// From a title to the content under it.

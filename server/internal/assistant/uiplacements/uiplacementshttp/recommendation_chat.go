@@ -162,7 +162,9 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 // accepted bindings: opening settings or changing a single leaf never opts in the whole region.
 func presentationRecommendation(public assistantwire.UIPlacementRecommendation) assistantwire.UIPlacementRecommendation {
 	const composerRegion = "core/composer.actions"
-	rec := assistantwire.UIPlacementRecommendation{Baseline: uiplacementsadapt.ComposerBaseline(public.Baseline)}
+	rec := assistantwire.UIPlacementRecommendation{
+		Baseline: uiplacementsadapt.ComposerBaseline(public.Baseline), IndentChoices: navigationIndentChoices(),
+	}
 	menu := []assistantwire.UIPlacementVisibility{pinned, more, hidden}
 	toggle := []assistantwire.UIPlacementVisibility{pinned, hidden}
 	add := func(defaults *assistantwire.UIPlacementBucket, id assistantwire.UIPlacementID, slot assistantwire.UIPlacementSlotID,

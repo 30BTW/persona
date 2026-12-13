@@ -29,6 +29,7 @@ func (s Sheet) Accept(v SheetVisitor) {
 type BucketVisitor interface {
 	VisitLocation(Scope, Key)
 	VisitStyle(opt.Option[Limit], opt.Option[Label])
+	VisitIndent(opt.Option[HeadingUnits], opt.Option[RowUnits], IndentAnchor)
 	VisitEntry(Entry)
 	VisitOrder(Key)
 }
@@ -38,6 +39,9 @@ func (b Bucket) Accept(v BucketVisitor) {
 	b.location.key.known()
 	v.VisitLocation(b.location.scope, b.location.key)
 	v.VisitStyle(b.style.limit, b.style.variant)
+	if indent := b.style.indent; indent != (Indent{}) {
+		v.VisitIndent(indent.heading, indent.row, indent.anchor)
+	}
 	for _, entry := range b.entries {
 		v.VisitEntry(entry)
 	}

@@ -15,13 +15,14 @@ type storedLayout struct {
 }
 
 type storedBucket struct {
-	Scope           assistantwire.UIPlacementScope         `json:"scope"`
-	RegionID        assistantwire.UIPlacementRegionID      `json:"region_id"`
-	Entries         []settingshape.Preserving[storedEntry] `json:"entries,omitempty"`
-	Order           []assistantwire.UIPlacementID          `json:"order,omitempty"`
-	StatusPositions []int                                  `json:"composer_status_positions,omitempty"`
-	Limit           *int                                   `json:"limit,omitempty"`
-	Variant         assistantwire.UIPlacementVariantID     `json:"variant,omitempty"`
+	Scope           assistantwire.UIPlacementScope                            `json:"scope"`
+	RegionID        assistantwire.UIPlacementRegionID                         `json:"region_id"`
+	Entries         []settingshape.Preserving[storedEntry]                    `json:"entries,omitempty"`
+	Order           []assistantwire.UIPlacementID                             `json:"order,omitempty"`
+	StatusPositions []int                                                     `json:"composer_status_positions,omitempty"`
+	Limit           *int                                                      `json:"limit,omitempty"`
+	Variant         assistantwire.UIPlacementVariantID                        `json:"variant,omitempty"`
+	Indent          *settingshape.Preserving[assistantwire.UIPlacementIndent] `json:"indent,omitempty"`
 }
 
 type storedEntry struct {
@@ -43,6 +44,9 @@ func bucketValues(buckets []settingshape.Preserving[storedBucket]) []assistantwi
 	for _, bucket := range buckets {
 		b := bucket.Value()
 		w := assistantwire.UIPlacementBucket{Scope: b.Scope, RegionID: b.RegionID, Order: b.Order, Limit: b.Limit, Variant: b.Variant}
+		if b.Indent != nil && b.Indent.Value() != (assistantwire.UIPlacementIndent{}) {
+			w.Indent = new(b.Indent.Value())
+		}
 		for _, entry := range b.Entries {
 			e := entry.Value()
 			value := assistantwire.UIPlacementEntry{ID: e.ID, Visibility: e.Visibility, Slot: e.Slot, Variant: e.Variant}
@@ -85,6 +89,15 @@ func mergeBuckets(before []settingshape.Preserving[storedBucket], after []assist
 			Scope: w.Scope, RegionID: w.RegionID, Order: w.Order, Limit: w.Limit, Variant: w.Variant,
 			StatusPositions: bucket.Value().StatusPositions,
 			Entries:         mergeEntries(bucket.Value().Entries, w.Entries),
+		}
+		var indent settingshape.Preserving[assistantwire.UIPlacementIndent]
+		if previous := bucket.Value().Indent; previous != nil {
+			indent = *previous
+		}
+		if w.Indent != nil {
+			value.Indent = new(indent.With(*w.Indent))
+		} else if len(indent.UnknownNames()) != 0 {
+			value.Indent = new(indent.With(assistantwire.UIPlacementIndent{}))
 		}
 		next = append(next, bucket.With(value))
 	}

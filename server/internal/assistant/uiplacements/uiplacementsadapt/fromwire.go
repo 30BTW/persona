@@ -59,6 +59,21 @@ func (d *decoder) entry(row assistantwire.UIPlacementEntry) (entry uiplacements.
 	return uiplacements.NewEntry(id, binding, uiplacements.NewEntryPresentation(visibility, slot, variant))
 }
 
+func (d *decoder) indent(value *assistantwire.UIPlacementIndent) (indent uiplacements.Indent) {
+	if value == nil {
+		return indent
+	}
+	heading := opt.None[uiplacements.HeadingUnits]()
+	if value.HeadingUnits != nil {
+		heading = opt.Some(read(d, uiplacements.ParseHeadingUnits(*value.HeadingUnits)))
+	}
+	row := opt.None[uiplacements.RowUnits]()
+	if value.RowUnits != nil {
+		row = opt.Some(read(d, uiplacements.ParseRowUnits(*value.RowUnits)))
+	}
+	return uiplacements.NewIndent(heading, row, uiplacements.ParseIndentAnchor(string(value.Anchor)))
+}
+
 func (d *decoder) sheet(rows []assistantwire.UIPlacementBucket) (sheet uiplacements.Sheet) {
 	buckets := make([]uiplacements.Bucket, 0, len(rows))
 	for _, row := range rows {
@@ -82,7 +97,8 @@ func (d *decoder) sheet(rows []assistantwire.UIPlacementBucket) (sheet uiplaceme
 		if d.err != nil {
 			return sheet
 		}
-		buckets = append(buckets, read(d, uiplacements.RestoreBucket(where, entries, order, uiplacements.NewStyle(limit, variant))))
+		style := uiplacements.NewStyle(limit, variant, d.indent(row.Indent))
+		buckets = append(buckets, read(d, uiplacements.RestoreBucket(where, entries, order, style)))
 		if d.err != nil {
 			return sheet
 		}
@@ -136,11 +152,23 @@ func readRecommendation(w assistantwire.UIPlacementRecommendation) (rec uiplacem
 		})
 		entries = append(entries, uiplacements.NewEntryChoices(target, slots, variants, visibilities))
 	}
+	indents := make([]uiplacements.IndentChoices, 0, len(w.IndentChoices))
+	for _, choice := range w.IndentChoices {
+		where := d.location(choice.Scope, choice.RegionID)
+		bounds := uiplacements.NewIndentBounds(
+			read(&d, uiplacements.ParseHeadingUnits(choice.MinHeadingUnits)), read(&d, uiplacements.ParseHeadingUnits(choice.MaxHeadingUnits)),
+			read(&d, uiplacements.ParseRowUnits(choice.MinRowUnits)), read(&d, uiplacements.ParseRowUnits(choice.MaxRowUnits)))
+		anchors := choiceList(choice.Anchors, func(anchor assistantwire.UIPlacementIndentAnchor) uiplacements.IndentAnchor {
+			return uiplacements.ParseIndentAnchor(string(anchor))
+		})
+		defaults := d.indent(&assistantwire.UIPlacementIndent{HeadingUnits: &choice.DefaultHeadingUnits, RowUnits: &choice.DefaultRowUnits, Anchor: choice.DefaultAnchor})
+		indents = append(indents, uiplacements.NewIndentChoices(where, bounds, anchors, defaults))
+	}
+	catalog := read(&d, uiplacements.NewChoices(choices, entries, indents))
 	if d.err != nil {
 		return rec, d.err
 	}
-	rec = read(&d, uiplacements.NewRecommendation(digest, baseline, choices, entries))
-	return rec, d.err
+	return uiplacements.NewRecommendation(digest, baseline, catalog), nil
 }
 
 func choiceList[Wire, Value any](items []Wire, parse func(Wire) Value) []Value {
@@ -211,6 +239,8 @@ func (d *decoder) command(w assistantwire.UIPlacementOp) uiplacements.Command {
 		return uiplacements.NewSetLimit(target, read(d, uiplacements.ParseLimit(*w.Limit)))
 	case assistantwire.UIPlacementOpSetVariant:
 		return uiplacements.NewSetVariant(target, uiplacements.ParseLabel(w.Variant.String()))
+	case assistantwire.UIPlacementOpSetIndent:
+		return uiplacements.NewSetIndent(target, d.indent(w.Indent))
 	case assistantwire.UIPlacementOpSetSlot:
 		return uiplacements.NewSetSlot(target, read(d, uiplacements.ParseSlot(w.Slot.String())))
 	case assistantwire.UIPlacementOpSetEntryVariant:

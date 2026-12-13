@@ -1,6 +1,7 @@
 package uiplacementsadapt_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -219,6 +220,50 @@ func patchLayout(t *testing.T, current uiplacementsadapt.Record, rec assistantwi
 		t.Fatalf("patch: rejection %v, error %v", updated.Rejection, err)
 	}
 	return updated
+}
+
+func TestIndentInheritsAcrossSheetsAndClearsOnlyTheLocalGrid(t *testing.T) {
+	const region = "core/actions"
+	target := assistantwire.UIPlacementTarget{Scope: "web:regular", RegionID: region}
+	rec := assistantwire.UIPlacementRecommendation{
+		Digest: "preview", Baseline: []assistantwire.UIPlacementBucket{{Scope: "global", RegionID: region}},
+		IndentChoices: []assistantwire.UIPlacementIndentChoices{{
+			Scope: target.Scope, RegionID: region, MaxHeadingUnits: 4, DefaultHeadingUnits: 3,
+			MaxRowUnits: 8, DefaultRowUnits: 6, Anchors: []assistantwire.UIPlacementIndentAnchor{"disclosure", "dot"}, DefaultAnchor: "disclosure",
+		}},
+	}
+	current, err := uiplacementsadapt.Initialize(uiplacementsadapt.Record{}, presentationOwner(), "initial", []assistantwire.UIPlacementBucket{
+		{Scope: "global", RegionID: region, Indent: &assistantwire.UIPlacementIndent{HeadingUnits: new(1), RowUnits: new(2), Anchor: "disclosure"}},
+		{Scope: "regular", RegionID: region, Indent: &assistantwire.UIPlacementIndent{RowUnits: new(5)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.EntryPresentation = true
+	set := func(indent assistantwire.UIPlacementIndent) assistantwire.UIPlacementOp {
+		return assistantwire.UIPlacementOp{Op: "set_indent", Target: &target, Indent: &indent}
+	}
+	updated := patchLayout(t, current, rec, "edited", set(assistantwire.UIPlacementIndent{HeadingUnits: new(0)}), set(assistantwire.UIPlacementIndent{Anchor: "dot"}))
+	if got := updated.Receipt.Layout.Overrides[0].Indent; got == nil || got.RowUnits != nil {
+		t.Fatalf("materialized inherited row units: %+v", got)
+	}
+	check := func(record uiplacementsadapt.Record, scope assistantwire.UIPlacementScope, heading, row int, anchor assistantwire.UIPlacementIndentAnchor) {
+		t.Helper()
+		projectionFixture{Scope: scope, Projection: []assistantwire.UIPlacementBucket{{Scope: scope, RegionID: region,
+			Indent: &assistantwire.UIPlacementIndent{HeadingUnits: &heading, RowUnits: &row, Anchor: anchor},
+		}}}.check(t, record, rec)
+	}
+	check(updated, "web:regular", 0, 5, "dot")
+	check(updated, "web:compact", 1, 2, "disclosure")
+	updated.Stored = bytes.Replace(updated.Stored, []byte(`"anchor":"dot"`), []byte(`"anchor":"dot","future":true`), 1)
+	reset := patchLayout(t, updated, rec, "reset", assistantwire.UIPlacementOp{Op: "clear_override", Target: &target, Leaf: "indent"})
+	if !bytes.Contains(reset.Stored, []byte(`"future":true`)) || reset.Receipt.Layout.Overrides[0].Indent != nil {
+		t.Fatalf("lost a newer field or leaked an empty grid: %s", reset.Stored)
+	}
+	check(reset, "web:regular", 1, 5, "disclosure")
+	adopted := patchLayout(t, reset, rec, "adopted", assistantwire.UIPlacementOp{Op: "adopt_recommendation", Revision: "reset", RecommendationDigest: rec.Digest,
+		Confirmed: []assistantwire.UIPlacementConfirmation{{Target: target, Leaf: "indent"}}})
+	check(adopted, "web:regular", 3, 6, "disclosure")
 }
 
 func TestEntryPresentationInheritsEachLeafAcrossSheets(t *testing.T) {

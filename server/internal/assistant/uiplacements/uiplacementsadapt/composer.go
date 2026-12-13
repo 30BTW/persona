@@ -215,10 +215,10 @@ func splitComposer(before []settingshape.Preserving[storedBucket], after []assis
 			put(bucket)
 			continue
 		}
-		actions := assistantwire.UIPlacementBucket{Scope: bucket.Scope, RegionID: composerActions, Limit: bucket.Limit, Variant: bucket.Variant}
+		actions := assistantwire.UIPlacementBucket{Scope: bucket.Scope, RegionID: composerActions, Limit: bucket.Limit, Variant: bucket.Variant, Indent: bucket.Indent}
 		bar := assistantwire.UIPlacementBucket{Scope: bucket.Scope, RegionID: composerStatus}
 		if index, exists := indices[bucketKey{bar.Scope, bar.RegionID}]; exists {
-			bar.Limit, bar.Variant = legacy[index].Limit, legacy[index].Variant
+			bar.Limit, bar.Variant, bar.Indent = legacy[index].Limit, legacy[index].Variant, legacy[index].Indent
 		}
 		for _, entry := range bucket.Entries {
 			if status[entry.ID] {
@@ -243,7 +243,7 @@ func splitComposer(before []settingshape.Preserving[storedBucket], after []assis
 		}
 		for _, part := range []assistantwire.UIPlacementBucket{actions, bar} {
 			_, existed := indices[bucketKey{part.Scope, part.RegionID}]
-			if existed || len(part.Entries)+len(part.Order) > 0 || part.Limit != nil || part.Variant != "" {
+			if existed || len(part.Entries)+len(part.Order) > 0 || part.Limit != nil || part.Variant != "" || part.Indent != nil {
 				put(part)
 			}
 		}
@@ -261,7 +261,8 @@ func splitComposer(before []settingshape.Preserving[storedBucket], after []assis
 
 // Downgrade only the response, never the input to Decide: a V1 order edit must not persist this fallback.
 func legacyPresentation(buckets []assistantwire.UIPlacementBucket) {
-	for _, bucket := range buckets {
+	for position, bucket := range buckets {
+		buckets[position].Indent = nil
 		for index := range bucket.Entries {
 			entry := &bucket.Entries[index]
 			entry.Slot, entry.Variant = "", ""

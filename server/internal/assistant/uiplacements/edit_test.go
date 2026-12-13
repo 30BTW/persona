@@ -9,6 +9,41 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
+func TestIndentGridAuthorizesOnlyOfferedFieldsAndLocations(t *testing.T) {
+	owner := domaintest.Ok(t, uiplacements.ParseOwner("hub_public", "example-hub", "layout-manager"))
+	revision := domaintest.Ok(t, uiplacements.ParseRevision("current"))
+	fresh := domaintest.Ok(t, uiplacements.ParseRevision("fresh"))
+	digest := domaintest.Ok(t, uiplacements.ParseDigest("preview"))
+	region := domaintest.Ok(t, uiplacements.ParseKey("core/actions"))
+	where := uiplacements.NewLocation(uiplacements.ParseScope("regular"), region)
+	var style uiplacements.Style
+	bucket := domaintest.Ok(t, uiplacements.RestoreBucket(where, nil, nil, style))
+	sheet := domaintest.Ok(t, uiplacements.RestoreSheet([]uiplacements.Bucket{bucket}))
+	var empty uiplacements.Sheet
+	layout := uiplacements.NewLayout(owner, revision, sheet, empty)
+	heading := domaintest.Ok(t, uiplacements.ParseHeadingUnits(12))
+	row := domaintest.Ok(t, uiplacements.ParseRowUnits(16))
+	domaintest.Fails(t, uiplacements.ParseHeadingUnits(13))
+	domaintest.Fails(t, uiplacements.ParseRowUnits(17))
+	dot := uiplacements.ParseIndentAnchor("dot")
+	defaults := uiplacements.NewIndent(opt.Some(heading), opt.Some(row), dot)
+	bounds := uiplacements.NewIndentBounds(heading, heading, row, row)
+	grid := uiplacements.NewIndentChoices(where, bounds, []uiplacements.IndentAnchor{dot}, defaults)
+	domaintest.Fails(t, uiplacements.NewChoices(nil, nil, []uiplacements.IndentChoices{grid, grid}))
+	choices := domaintest.Ok(t, uiplacements.NewChoices(nil, nil, []uiplacements.IndentChoices{grid}))
+	rec := uiplacements.NewRecommendation(digest, sheet, choices)
+	decide := func(location uiplacements.Location, indent uiplacements.Indent) outcome.Of[uiplacements.Layout, uiplacements.Fail] {
+		target := uiplacements.NewTarget(location, opt.None[uiplacements.Key]())
+		batch := uiplacements.NewBatch(owner, revision, []uiplacements.Command{uiplacements.NewSetIndent(target, indent)})
+		return uiplacements.Decide(layout, rec, batch, fresh)
+	}
+	domaintest.Ok(t, decide(where, defaults))
+	domaintest.Fails(t, decide(uiplacements.NewLocation(uiplacements.ParseScope("web:regular"), region), defaults))
+	var flush uiplacements.RowUnits
+	domaintest.Fails(t, decide(where, uiplacements.NewIndent(opt.None[uiplacements.HeadingUnits](), opt.Some(flush), dot)))
+	domaintest.Fails(t, decide(where, uiplacements.NewIndent(opt.Some(heading), opt.Some(row), uiplacements.ParseIndentAnchor("disclosure"))))
+}
+
 func TestClientEditsRequireAcceptedAndRecommendedHosts(t *testing.T) {
 	owner := domaintest.Ok(t, uiplacements.ParseOwner("hub_public", "example-hub", "layout-manager"))
 	revision := domaintest.Ok(t, uiplacements.ParseRevision("current"))
@@ -43,7 +78,7 @@ func TestClientEditsRequireAcceptedAndRecommendedHosts(t *testing.T) {
 	decide := func(accepted, recommended uiplacements.Sheet, commands ...uiplacements.Command) outcome.Of[uiplacements.Layout, uiplacements.Fail] {
 		var overrides uiplacements.Sheet
 		layout := uiplacements.NewLayout(owner, revision, accepted, overrides)
-		rec := domaintest.Ok(t, uiplacements.NewRecommendation(digest, recommended, nil, choices))
+		rec := uiplacements.NewRecommendation(digest, recommended, domaintest.Ok(t, uiplacements.NewChoices(nil, choices, nil)))
 		return uiplacements.Decide(layout, rec, uiplacements.NewBatch(owner, revision, commands), fresh)
 	}
 	webOnly, both := sheet(web), sheet(web, ios)
@@ -88,7 +123,8 @@ func TestClientEditsRequireAcceptedAndRecommendedHosts(t *testing.T) {
 		moved := domaintest.Ok(t, decide(both, both, uiplacements.NewMoveBefore(target("ios:compact", model), meter)))
 		clearOrder := uiplacements.NewClearOverride(uiplacements.NewConfirmation(compact, uiplacements.ParseLeaf("order")))
 		batch := uiplacements.NewBatch(owner, fresh, []uiplacements.Command{clearOrder})
-		rec := domaintest.Ok(t, uiplacements.NewRecommendation(digest, webOnly, nil, nil))
+		var empty uiplacements.Choices
+		rec := uiplacements.NewRecommendation(digest, webOnly, empty)
 		next := domaintest.Ok(t, uiplacements.ParseRevision("reset"))
 		domaintest.Ok(t, uiplacements.Decide(moved, rec, batch, next))
 	})

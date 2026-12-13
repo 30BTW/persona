@@ -61,11 +61,12 @@ func NewEntry(id Key, binding opt.Option[Binding], presentation EntryPresentatio
 type Style struct {
 	limit   opt.Option[Limit]
 	variant opt.Option[Label]
+	indent  Indent
 }
 
 // NewStyle sets the supplied region-wide leaves.
-func NewStyle(limit opt.Option[Limit], variant opt.Option[Label]) Style {
-	return Style{limit: limit, variant: variant}
+func NewStyle(limit opt.Option[Limit], variant opt.Option[Label], indent Indent) Style {
+	return Style{limit: limit, variant: variant, indent: indent}
 }
 
 // Bucket holds one region in one scope. The zero Bucket is no location.
@@ -233,19 +234,15 @@ func (choices EntryChoices) allows(value EntryPresentation) bool {
 	return choices.allowsVisibility(visibilityOf(value.visibility))
 }
 
-// Recommendation is the current offered layout and native choices for an owner. The zero Recommendation is unset.
-type Recommendation struct {
-	digest       Digest
-	baseline     Sheet
-	choices      []VariantChoices
-	entryChoices map[Target]EntryChoices
+// Choices indexes the available changes. The zero Choices is an empty catalog.
+type Choices struct {
+	variants []VariantChoices
+	entries  map[Target]EntryChoices
+	indents  map[Location]IndentChoices
 }
 
-// NewRecommendation binds the current recommendations and choices to their digest.
-func NewRecommendation(digest Digest, baseline Sheet, choices []VariantChoices, entries []EntryChoices) (out outcome.Of[Recommendation, Fail]) {
-	if digest == (Digest{}) {
-		defect.Raise("uiplacements.NewRecommendation", "the zero Digest")
-	}
+// NewChoices rejects ambiguous declarations before they can authorize an edit.
+func NewChoices(variants []VariantChoices, entries []EntryChoices, indents []IndentChoices) (out outcome.Of[Choices, Fail]) {
 	index := make(map[Target]EntryChoices, len(entries))
 	for _, entry := range entries {
 		target := entry.target
@@ -254,14 +251,37 @@ func NewRecommendation(digest Digest, baseline Sheet, choices []VariantChoices, 
 		}
 		index[target] = entry
 	}
-	return out.Ok(Recommendation{digest: digest, baseline: baseline, choices: slices.Clone(choices), entryChoices: index})
+	grids := make(map[Location]IndentChoices, len(indents))
+	for _, choice := range indents {
+		where := choice.location
+		if _, duplicate := grids[where]; duplicate || !where.scope.editable() || !choice.valid() {
+			return out.Err(bad("indentChoices"))
+		}
+		grids[where] = choice
+	}
+	return out.Ok(Choices{variants: slices.Clone(variants), entries: index, indents: grids})
+}
+
+// Recommendation is the current offered layout and native choices for an owner. The zero Recommendation is unset.
+type Recommendation struct {
+	digest   Digest
+	baseline Sheet
+	choices  Choices
+}
+
+// NewRecommendation binds the current recommendations and choices to their digest.
+func NewRecommendation(digest Digest, baseline Sheet, choices Choices) Recommendation {
+	if digest == (Digest{}) {
+		defect.Raise("uiplacements.NewRecommendation", "the zero Digest")
+	}
+	return Recommendation{digest: digest, baseline: baseline, choices: choices}
 }
 
 func (r Recommendation) choicesFor(target Target) EntryChoices {
 	var result EntryChoices
 	for _, scope := range target.location.scope.layers() {
 		target.location.scope = scope
-		choice, found := r.entryChoices[target]
+		choice, found := r.choices.entries[target]
 		if !found {
 			continue
 		}
@@ -291,7 +311,7 @@ func (r Recommendation) allowsVariant(where Location, variant Label) bool {
 		return true
 	}
 	scopes := where.scope.layers()
-	for _, choice := range r.choices {
+	for _, choice := range r.choices.variants {
 		if choice.location.key == where.key &&
 			slices.Contains(scopes, choice.location.scope) &&
 			slices.Contains(choice.variants, variant) {

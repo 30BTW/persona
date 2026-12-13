@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canReplayPlacementEdits, copyUIPlacementRegion } from "./ui-placements-edits";
+import { canReplayPlacementEdits, copyUIPlacementRegion, scopePlacementEdit } from "./ui-placements-edits";
+import { projectUIPlacements } from "./ui-placements-projection";
 import {
   uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
   type UIPlacementBucket, type UIPlacementEntry, type UIPlacementLayout,
@@ -26,6 +27,39 @@ function state() {
   };
   return { layout, recommendation: { digest: "current", baseline: [bucket] } };
 }
+
+describe("region indentation", () => {
+  it("overlays each field independently and keeps explicit zeroes", () => {
+    const { layout, recommendation } = state();
+    layout.baseline[0].indent = { heading_units: 3, row_units: 6, anchor: "disclosure" };
+    layout.overrides[0].indent = { row_units: 0 };
+    layout.overrides.push({ scope: uIPlacementScope("regular"), region_id, indent: { anchor: "dot" } });
+    expect(projectUIPlacements(layout, recommendation, from)[0].indent)
+      .toEqual({ heading_units: 3, row_units: 0, anchor: "dot" });
+    expect(projectUIPlacements(layout, recommendation, ios)[0].indent).toEqual(layout.baseline[0].indent);
+  });
+
+  it("scopes both edits and stops a replay when an inherited field changed", () => {
+    const edits = [
+      scopePlacementEdit({ op: "set_indent", target: { region_id }, indent: { heading_units: 0 } }, from),
+      scopePlacementEdit({ op: "clear_override", target: { region_id }, leaf: "indent" }, from),
+    ];
+    const snapshot = state();
+    const recommendation = { ...snapshot.recommendation, indent_choices: [{
+      scope: from, region_id, min_heading_units: 0, max_heading_units: 4, default_heading_units: 3,
+      min_row_units: 0, max_row_units: 8, default_row_units: 6, anchors: ["dot" as const], default_anchor: "dot" as const,
+    }] };
+    const original = { ...snapshot, recommendation };
+    const changed = { ...state(), recommendation };
+    changed.layout.baseline[0].indent = { anchor: "dot" };
+    for (const edit of edits) {
+      expect(edit).toMatchObject({ target: { region_id, scope: from } });
+      expect(canReplayPlacementEdits(original, original, [edit])).toBe(true);
+      expect(canReplayPlacementEdits(original, changed, [edit])).toBe(false);
+      expect(canReplayPlacementEdits(original, state(), [edit])).toBe(false);
+    }
+  });
+});
 
 describe("copying effective host bindings", () => {
   it("uses negotiated order for copy and refuses to replay across a changed interleaving", () => {

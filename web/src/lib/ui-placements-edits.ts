@@ -104,7 +104,7 @@ export function placementOrderEdits(
 type LeafEdit = Exclude<UIPlacementOp, UIPlacementAdoptRecommendation>;
 const editedLeaf = {
   set_visibility: "visibility", move_before: "order", set_limit: "limit", set_variant: "variant",
-  set_slot: "slot", set_entry_variant: "entry_variant",
+  set_slot: "slot", set_entry_variant: "entry_variant", set_indent: "indent",
 } as const satisfies Record<Exclude<LeafEdit["op"], "clear_override">, UIPlacementLeaf>;
 
 function observedLeaf(state: PublicPlacements, edit: LeafEdit, leaf: UIPlacementLeaf) {
@@ -132,6 +132,10 @@ function observedLeaf(state: PublicPlacements, edit: LeafEdit, leaf: UIPlacement
     values = [acceptedPlacementOrder(ids, buckets), overrides.at(-1)?.order ?? [], effective?.entries?.map((entry) => entry.id)];
   } else if (leaf === "visibility") {
     values = layers.map((bucket) => bucket?.entries?.find((entry) => entry.id === id)?.visibility);
+  } else if (leaf === "indent") {
+    const choice = state.recommendation.indent_choices?.find((item) => item.scope === scope && item.region_id === region_id);
+    if (!choice) return { values: "", anchorAvailable: false };
+    values = [choice, ...layers.map((bucket) => bucket?.indent)];
   } else if (leaf === "limit" || leaf === "variant") {
     values = layers.map((bucket) => bucket?.[leaf]);
   }

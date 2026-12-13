@@ -7,6 +7,20 @@ const (
 	phoneMessages assistantwire.UIPlacementID       = "core/navigation.phone-messages"
 )
 
+func navigationIndentChoices() []assistantwire.UIPlacementIndentChoices {
+	var choices []assistantwire.UIPlacementIndentChoices
+	for _, scope := range []assistantwire.UIPlacementScope{"web:regular", "web:compact"} {
+		choices = append(choices, assistantwire.UIPlacementIndentChoices{
+			Scope: scope, RegionID: "core/navigation.sidebar-conversations",
+			MinHeadingUnits: 0, MaxHeadingUnits: 4, DefaultHeadingUnits: 3,
+			MinRowUnits: 0, MaxRowUnits: 8, DefaultRowUnits: 6,
+			Anchors:       []assistantwire.UIPlacementIndentAnchor{assistantwire.UIPlacementIndentAnchorDisclosure, assistantwire.UIPlacementIndentAnchorDot},
+			DefaultAnchor: assistantwire.UIPlacementIndentAnchorDisclosure,
+		})
+	}
+	return choices
+}
+
 func globalNavigationBuckets() []assistantwire.UIPlacementBucket {
 	return []assistantwire.UIPlacementBucket{
 		{

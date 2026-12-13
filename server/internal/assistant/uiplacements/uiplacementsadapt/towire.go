@@ -46,6 +46,13 @@ func (v *bucketWire) VisitStyle(limit opt.Option[uiplacements.Limit], variant op
 	variant.Match(func(value uiplacements.Label) { v.value.Variant = assistantwire.UIPlacementVariantID(value.Wire()) }, func() {})
 }
 
+func (visitor *bucketWire) VisitIndent(heading opt.Option[uiplacements.HeadingUnits], row opt.Option[uiplacements.RowUnits], anchor uiplacements.IndentAnchor) {
+	indent := &assistantwire.UIPlacementIndent{Anchor: assistantwire.UIPlacementIndentAnchor(anchor.Wire())}
+	heading.Match(func(value uiplacements.HeadingUnits) { indent.HeadingUnits = new(value.Wire()) }, func() {})
+	row.Match(func(value uiplacements.RowUnits) { indent.RowUnits = new(value.Wire()) }, func() {})
+	visitor.value.Indent = indent
+}
+
 func (v *bucketWire) VisitEntry(entry uiplacements.Entry) {
 	e := entryWire{}
 	entry.Accept(&e)

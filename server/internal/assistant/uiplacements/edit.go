@@ -72,6 +72,11 @@ type setVariant struct {
 	variant Label
 }
 
+type setIndent struct {
+	target Target
+	indent Indent
+}
+
 type clearOverride struct{ confirmation Confirmation }
 
 type adoption struct {
@@ -103,6 +108,9 @@ func NewSetLimit(target Target, value Limit) Command { return setLimit{target, v
 
 // NewSetVariant changes a region's native variant.
 func NewSetVariant(target Target, value Label) Command { return setVariant{target, value} }
+
+// NewSetIndent changes only the supplied fields of a region's indentation.
+func NewSetIndent(target Target, value Indent) Command { return setIndent{target, value} }
 
 // NewClearOverride removes a recognized leaf from the addressed override layer.
 func NewClearOverride(confirmation Confirmation) Command { return clearOverride{confirmation} }
@@ -240,6 +248,18 @@ func (c setVariant) edit(l *Layout, r Recommendation) Fail {
 	return nil
 }
 
+func (command setIndent) edit(layout *Layout, rec Recommendation) Fail {
+	target := command.target
+	choice, offered := rec.choices.indents[target.location]
+	if !offered || !target.key.IsNone() || !target.knownRegion(rec) || !choice.allows(command.indent) {
+		return bad("indent")
+	}
+	bucket := layout.overrides.at(target.location)
+	bucket.style.indent = bucket.style.indent.overlay(command.indent)
+	layout.overrides = withBucket(layout.overrides, bucket)
+	return nil
+}
+
 func (c clearOverride) edit(l *Layout, r Recommendation) Fail {
 	confirmation := c.confirmation
 	if confirmation.leaf.leaf == "binding" || !confirmation.valid(*l, r) {
@@ -264,6 +284,9 @@ func (c Confirmation) valid(layout Layout, r Recommendation) bool {
 		return t.accepted(layout, r) && len(r.choicesFor(t).variants) != 0
 	case "limit", "variant":
 		return t.key.IsNone()
+	case "indent":
+		_, offered := r.choices.indents[t.location]
+		return t.key.IsNone() && offered
 	}
 	return false
 }
@@ -314,6 +337,11 @@ func clearLeaf(l *Layout, r Recommendation, c Confirmation) Fail {
 			return nil
 		}
 		bucket.style.limit = opt.None[Limit]()
+	case "indent":
+		if bucket.style.indent == (Indent{}) {
+			return nil
+		}
+		bucket.style.indent = Indent{}
 	case "variant":
 		if bucket.style.variant.IsNone() {
 			return nil
@@ -389,6 +417,12 @@ func adoptLeaf(l *Layout, r Recommendation, c Confirmation) Fail {
 			return bad("limit")
 		}
 		bucket.style.limit = recommended.style.limit
+	case "indent":
+		choice := r.choices.indents[t.location]
+		bucket.style.indent = choice.defaults.overlay(recommended.style.indent)
+		if !choice.allows(bucket.style.indent) {
+			return bad("indent")
+		}
 	case "variant":
 		if recommended.style.variant.IsNone() {
 			return bad("variant")

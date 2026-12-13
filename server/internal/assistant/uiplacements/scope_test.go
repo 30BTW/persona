@@ -30,7 +30,8 @@ func TestProjectAcceptsCanonicalScopeIDs(t *testing.T) {
 	digest := domaintest.Ok(t, uiplacements.ParseDigest("current-recommendation"))
 	var empty uiplacements.Sheet
 	layout := uiplacements.NewLayout(owner, revision, empty, empty)
-	recommendation := domaintest.Ok(t, uiplacements.NewRecommendation(digest, empty, nil, nil))
+	var choices uiplacements.Choices
+	recommendation := uiplacements.NewRecommendation(digest, empty, choices)
 	for _, sample := range fixture.Cases {
 		t.Run(strconv.Quote(sample.Input), func(t *testing.T) {
 			_, failure := outcome.Unpack(uiplacements.Project(layout, recommendation, uiplacements.ParseScope(sample.Input)))

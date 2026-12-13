@@ -75,6 +75,7 @@ func combine(where Location, layers []Bucket) Bucket {
 		if !layer.style.variant.IsNone() {
 			result.style.variant = layer.style.variant
 		}
+		result.style.indent = result.style.indent.overlay(layer.style.indent)
 	}
 	for _, layer := range layers {
 		for _, id := range layer.order {
