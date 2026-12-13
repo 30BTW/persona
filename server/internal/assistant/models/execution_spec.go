@@ -45,7 +45,7 @@ func BuiltinRuntimeCaps() []proto.RuntimeCapability {
 			Efforts: slices.Clone(proto.CodexEffortLevels), LiveSwitch: []string{"model", "effort"}, ResumeAcrossChannel: true,
 			StartOnly: slices.Clone(startOnly), Families: []string{"gpt"}, Managed: true},
 		{Runtime: "agy", Protocols: []proto.WireProtocol{proto.ProtocolGeminiNative}, EffortVia: proto.EffortACPConfig,
-			LiveSwitch: []string{"model"}, StartOnly: slices.Clone(startOnly), Families: []string{"gemini"}, Managed: true},
+			LiveSwitch: []string{"model"}, ResumeAcrossChannel: true, StartOnly: slices.Clone(startOnly), Families: []string{"gemini"}, Managed: true},
 	}
 }
 

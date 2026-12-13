@@ -56,7 +56,7 @@ export type AssistantModelNotice = (text: string, tone?: AssistantModelNoticeTon
 /** PUT …/model {launcher, model?, effort?, machine_id}: kept for the conversation. Drawn at once; put back, with the hub's
  *  words (out of the computer's scope, gone, another engine than the chat runs, can't run assistant chats…), if it says
  *  no. */
-async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotice): Promise<boolean> {
+async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotice, canSwitch: boolean): Promise<boolean | "handoff"> {
   const before = s.model_pick;
   // a pinned pick stays pinned when another model is picked (the hub keeps the pin; docs/assistant/model-config.md
   // "Pinning a conversation's model")
@@ -66,6 +66,7 @@ async function keepPick(s: Session, pick: ModelPick, notify: AssistantModelNotic
     return true;
   } catch (e) {
     upsertSession({ ...(getSession(s.machine_id, s.session_id) ?? s), model_pick: before });
+    if (canSwitch && e instanceof ApiError && e.body.reason === "explicit_switch_required" && e.body.delivered === "none") return "handoff";
     notify(t("chat-sessiondialogs.change_failed", { error: errorText(e) }), "error");
     return false;
   }
@@ -602,7 +603,11 @@ function AssistantModelPanelView({
       );
       return false;
     }
-    if (s && chat.kept && canSwitch && assistantSpecSwitchNeeded(s, pick, target, targetEngine)) {
+    if (s && chat.kept) {
+      if (!canSwitch || !assistantSpecSwitchNeeded(s, pick, target, targetEngine)) {
+        const result = onKeepPick ? await onKeepPick(s, pick) : await keepPick(s, pick, notify, canSwitch);
+        if (result !== "handoff") return result;
+      }
       const switchTarget: ModelPick = !pick.launcher && target ? { ...pick, launcher: target.name } : pick;
       const launcherName =
         provider?.name ||
@@ -626,7 +631,6 @@ function AssistantModelPanelView({
       setSwitchUncertain(false);
       return false; // Confirmation, not a model pick, owns the explicit operation.
     }
-    if (s && chat.kept) return onKeepPick ? Boolean(await onKeepPick(s, pick)) : keepPick(s, pick, notify);
     keepHere(pick);
     // an older hub keeps the effort on the session (what the effort chip did)
     if (s && pick.effort && pick.effort !== s.effort) return onSetEffort ? Boolean(await onSetEffort(s, pick.effort)) : setEffort(s, pick.effort, notify);

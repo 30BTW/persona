@@ -17,9 +17,9 @@ export function assistantSwitchNeeded(session: Session, target: Launcher, engine
   if (session.launcher?.startsWith("persona_ext_") || target.name.startsWith("persona_ext_")) return true;
   const runtimeTarget = !managedProvider(target.source) && !["", "zshrc", "path", "builtin"].includes(target.source ?? "");
   if (session.source_kind === "runtime") {
-    if (!runtimeTarget || session.source_instance_id !== target.source) return true;
-    const launcher = session.launcher?.trim() ?? "";
-    return session.source_instance_id === "agy" && launcher !== "" && launcher !== target.name;
+    // Local wrappers and managed channels share the AGY companion. The hub checks the target before saving.
+    if (session.source_instance_id === "agy" && assistantEngineId(engine) === "agy" && !runtimeTarget) return false;
+    return !runtimeTarget || session.source_instance_id !== target.source;
   }
   return runtimeTarget;
 }

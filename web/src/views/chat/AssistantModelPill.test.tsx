@@ -808,6 +808,27 @@ it("keeps the shared default when an older hub returns no main-purpose binding",
   expect(panel.props!.state.current?.model).toBe("haiku");
 });
 describe("explicit logical conversation switch", () => {
+  it.each([true, false])("tries the AGY pick before offering handoff (loaded=%s)", async loaded => {
+    getState().features.push("assistant_segments");
+    const original = fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/launchers?purpose=assistant")) return Promise.resolve(json({
+        launchers: [{ name: "agy", source: "agy", agent: "agy", assistant: true },
+          { name: "work", source: "path", agent: "agy", assistant: true }],
+        default: { provider: "agy" },
+      }));
+      return original(input, init);
+    });
+    await show(chat({ agent: "agy", launcher: "agy", source_kind: "runtime", source_instance_id: "agy" }));
+    await open();
+    if (!loaded) pickAnswer = () => json({ error: "Switch required", reason: "explicit_switch_required", delivered: "none" }, 409);
+    expect(await act(() => panel.props!.onPick({ provider: "work", model: "default" }))).toBe(loaded);
+    expect(sent("PUT")).toEqual([{ launcher: "work", machine_id: mid() }]);
+    expect(getSession(mid(), "c1")?.model_pick?.launcher).toBe(loaded ? "work" : undefined);
+    expect(panel.props!.held).toBe(!loaded);
+    expect(calls.some(c => c.url.endsWith("/switch"))).toBe(false);
+  });
+
   it("shows other engines on a capable hub and sends nothing before confirmation", async () => {
     getState().features.push("assistant_segments");
     await show(chat());

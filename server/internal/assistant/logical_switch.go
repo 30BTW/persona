@@ -50,6 +50,7 @@ type segmentHandoff struct {
 }
 
 type segmentTarget struct {
+	ResumeSession     string `json:"resume_session,omitempty"`
 	Registered        bool   `json:"registered"`
 	Engine            string `json:"engine"`
 	SupervisionPolicy bool   `json:"supervision_policy"`
@@ -62,11 +63,19 @@ func knownSegmentTarget(target segmentTarget) bool {
 	return target.Registered && target.Prepare && proto.AssistantEngineKind(target.Engine) != ""
 }
 func (s *Service) logicalTarget(ctx context.Context, machine, launcher string) (segmentTarget, error) {
+	return s.checkLogicalTarget(ctx, machine, launcher, "")
+}
+
+func (s *Service) checkLogicalTarget(ctx context.Context, machine, launcher, resume string) (segmentTarget, error) {
 	var target segmentTarget
 	if err := s.models().LauncherScopeErr(ctx, machine, launcher); err != nil {
 		return target, err
 	}
-	raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, 0), machine, "assistant.segment.check", map[string]any{"launcher": launcher})
+	params := map[string]any{"launcher": launcher}
+	if resume != "" {
+		params["resume_session"] = resume
+	}
+	raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, 0), machine, "assistant.segment.check", params)
 	if err != nil {
 		return target, err
 	}

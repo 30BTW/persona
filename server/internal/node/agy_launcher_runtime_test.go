@@ -685,6 +685,18 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 			_ = json.Unmarshal(raw, &p)
 			modelsCalls = append(modelsCalls, p)
 			return map[string]any{"agent": "agy", "models": []map[string]any{{"id": "acct-model"}}}, nil
+		case "session.check_resume":
+			var p struct {
+				Channel agyChannelSpec `json:"channel"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			switch p.Channel.Env["AGY_ACCOUNT"] {
+			case "b":
+				return map[string]string{"loaded_session": "agy-wrapper-test"}, nil
+			case "a":
+				return nil, errors.New("session not found")
+			}
+			return map[string]bool{"ok": true}, nil
 		case "session.start":
 			return map[string]any{"session": map[string]any{"session_id": "agy-wrapper-test", "cwd": n.home, "status": "idle"}}, nil
 		default:
@@ -825,6 +837,34 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 	startChEnv, _ := startCh["env"].(map[string]any)
 	if start["assistant"] != true || startCh["id"] != "agy-acct-a" || startCh["auth_mode"] != "oauth" || startChEnv["AGY_ACCOUNT"] != "a" {
 		t.Fatalf("session.start params = %+v", start)
+	}
+
+	const sid = "agy-wrapper-test"
+	for _, tc := range []struct {
+		launcher string
+		want     bool
+	}{{"agy-acct-b", true}, {"agy-acct-a", false}, {"agy", false}} {
+		raw, err := nodeCall(t, n, "assistant.segment.check", map[string]any{"launcher": tc.launcher, "resume_session": sid})
+		var reply struct {
+			Resume string `json:"resume_session"`
+		}
+		if err != nil || json.Unmarshal(raw, &reply) != nil || (reply.Resume == sid) != tc.want {
+			t.Fatalf("check %s: %s, %v", tc.launcher, raw, err)
+		}
+	}
+	if len(host.got("session.check_resume")) != 3 || len(host.got("session.send")) != 1 {
+		t.Fatal("resume checks must only load the target")
+	}
+	if _, err := nodeCall(t, n, "assistant.send", map[string]any{"session_id": sid, "launcher": "agy-acct-b", "text": "continue"}); err != nil {
+		t.Fatal(err)
+	}
+	sends := host.got("session.send")
+	var resumed struct {
+		Session string         `json:"session_id"`
+		Channel agyChannelSpec `json:"channel"`
+	}
+	if len(host.got("session.start")) != 1 || len(sends) != 2 || json.Unmarshal(sends[1], &resumed) != nil || resumed.Session != sid || resumed.Channel.Env["AGY_ACCOUNT"] != "b" {
+		t.Fatal("resume must send the original session to account B without starting another session")
 	}
 
 	companion.mu.Lock()

@@ -33,11 +33,24 @@ func (s *Service) logicalAdapterPick(ctx context.Context, machine string, row pr
 	if source == "" {
 		return logicalRefusal(ctx, "unknown_engine")
 	}
-	target, err := s.logicalTarget(ctx, machine, launcher)
+	var resume string
+	if row.Agent == "agy" && row.SourceKind == proto.SourceRuntime {
+		resume = row.SessionID
+		c, err := s.logicalPickConversation(ctx, row.MachineID, row.SessionID)
+		if err != nil {
+			return err
+		}
+		if c != nil {
+			active, _ := c.Active()
+			resume = active.SessionID
+		}
+	}
+	target, err := s.checkLogicalTarget(ctx, machine, launcher, resume)
 	if err != nil {
 		return err
 	}
-	if target.Engine != source {
+	// Older nodes omit the receipt. Never persist an unverified channel change.
+	if target.Engine != source || resume != "" && target.ResumeSession != resume {
 		return logicalRefusal(ctx, "explicit_switch_required")
 	}
 	return nil

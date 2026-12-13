@@ -290,7 +290,11 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 		if engine == "" || !registered {
 			return nil, refusal("unknown_engine", i18n.T(i18n.From(ctx), "assistant-conversation_segments.unknown_engine"), nil)
 		}
-		return map[string]any{"engine": engine, "registered": registered, "supervision_policy": policy, "prepare": true}, nil
+		result := map[string]any{"engine": engine, "registered": registered, "supervision_policy": policy, "prepare": true}
+		if id, _ := p["resume_session"].(string); id != "" && agent == agyAgent && n.canResumeAgy(ctx, runtime, launcher, id) {
+			result["resume_session"] = id
+		}
+		return result, nil
 	}
 	if operation == "" || len(operation) > 128 {
 		return nil, errors.New("invalid segment operation")

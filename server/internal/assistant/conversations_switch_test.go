@@ -1300,3 +1300,50 @@ func TestConversationSwitchCancelWhileWaitingForPreparation(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationSwitchAgyResumeOrHandoff(t *testing.T) {
+	for _, loaded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("loaded=%t", loaded), func(t *testing.T) {
+			r := newConversationSwitchTestRig(t)
+			launchers := agyWrapperLaunchers("path")
+			r.f.mu.Lock()
+			r.f.launcherList = launchers
+			r.f.mu.Unlock()
+			putRcLaunchers(t, r.s, map[string][]proto.Launcher{"server": launchers})
+			r.f.setSessions("server", proto.Session{SessionID: "fresh-chat", MachineID: "server", Assistant: true, Agent: "agy", Launcher: "agy", SourceKind: proto.SourceRuntime, SourceInstanceID: "agy", Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100})
+			var checked atomic.Bool
+			r.f.answerNode("assistant.segment.check", func(_ string, raw json.RawMessage) (any, error) {
+				var p map[string]any
+				if err := json.Unmarshal(raw, &p); err != nil {
+					return nil, err
+				}
+				result := segmentTarget{Registered: true, Prepare: true, Engine: "agy|runtime:agy", SupervisionPolicy: true}
+				if p["resume_session"] == "fresh-chat" && p["launcher"] == "agy-wrapper" {
+					checked.Store(true)
+					if loaded {
+						result.ResumeSession = "fresh-chat"
+					}
+				}
+				return result, nil
+			})
+			code, raw := conversationSwitchTestCall(t, r.s, http.MethodPost, "/api/v1/assistant/conversation-switches", "", `{"conversation_ids":["fresh-chat"],"launcher":"agy-wrapper"}`)
+			started := conversationSwitchTestDecode(t, code, raw)
+			conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"fresh-chat": convswitch.Switched})
+			state, _, err := r.s.convswitch().Load(t.Context())
+			if err != nil || len(state.Batches) != 1 || len(state.Batches[0].Items) != 1 {
+				t.Fatalf("batch: %+v, %v", state, err)
+			}
+			item := state.Batches[0].Items[0]
+			level, prepares, epoch := proto.SwitchResume, 0, int64(1)
+			if !loaded {
+				level, prepares, epoch = proto.SwitchHandoff, 1, 2
+			} else if item.SummarySource != "" || item.SummaryFallback != "" {
+				t.Fatal("a successful resume must not build a handoff summary")
+			}
+			if !checked.Load() || item.Level != level || item.EpochAfter() != epoch || len(conversationSwitchTestPreparations(r)) != prepares {
+				t.Fatalf("checked=%t, item=%+v, prepares=%d", checked.Load(), item, len(conversationSwitchTestPreparations(r)))
+			}
+			conversationSwitchTestNoSyntheticMessage(t, r)
+		})
+	}
+}

@@ -758,7 +758,9 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, st ports.Logi
 		}
 	}
 	if level := s.host.Models().ExecDecl(ctx).ClassifySwitch(current, target); !item.FreshSegment && level != models.SwitchHandoff {
-		return s.runConversationSwitchInPlace(ctx, item, level)
+		if done, handoff := s.runConversationSwitchInPlace(ctx, item, level, row.Agent); !handoff {
+			return done
+		}
 	}
 	item.Level = models.SwitchHandoff
 	opReply, err := s.host.BeginLogicalSwitch(ctx, item.Machine, item.ConversationID, LogicalSwitchRequest{
@@ -799,23 +801,27 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, st ports.Logi
 // runConversationSwitchInPlace switches item without a new segment (classifySwitch: live or resume): its target goes
 // on the conversation as its pick does, so the next turn runs on it in the same session and epoch, and the computer
 // switches the running process or restarts it on the same session. No summary is made, so it is switched at once.
-func (c *Component) runConversationSwitchInPlace(ctx context.Context, item *ConversationSwitchItem, level proto.SwitchLevel) bool {
+func (c *Component) runConversationSwitchInPlace(ctx context.Context, item *ConversationSwitchItem, level proto.SwitchLevel, agent string) (done, handoff bool) {
 	_, err := c.host.Models().PickModelWithSource(ctx, item.ConversationID, item.Machine, proto.ModelPick{
 		Runtime: item.Target.Runtime, Channel: item.Target.Channel, Launcher: item.Target.Launcher,
 		Model: item.Target.Model, Effort: item.Target.Effort,
 	}, c.host.Lang(ctx), assistantwire.ModelPickSourceSwitch)
 	if conversationSwitchBusyError(err) {
 		item.Outcome, item.Phase = Queued, ""
-		return false
+		return false, false
+	}
+	var refusal interface{ RefusalCode() string }
+	if agent == "agy" && level == models.SwitchResume && errors.As(err, &refusal) && refusal.RefusalCode() == "explicit_switch_required" {
+		return false, true
 	}
 	if err != nil {
 		item.Outcome, item.Phase, item.Reason = Refused, "rejected", err.Error()
-		return true
+		return true, false
 	}
 	item.Outcome, item.Phase, item.Reason, item.Level = Switched, "accepted", "", level
 	c.host.LogicalChanged()
 	c.host.HistoryWake()
-	return true
+	return true, false
 }
 
 // EpochAfter is the conversation's epoch once item switched: a handoff begins a new segment, a live switch or a

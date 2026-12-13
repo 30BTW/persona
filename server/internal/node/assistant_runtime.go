@@ -94,6 +94,28 @@ func (b *runtimeRegistry) discoveredAgyAssistant() *runtimeConn {
 	return h
 }
 
+// canResumeAgy asks the owning companion to load the session without sending input.
+// An unsupported check or a generic success without the session receipt requires a handoff.
+func (n *Node) canResumeAgy(ctx context.Context, h *runtimeConn, launcher, id string) bool {
+	if h == nil || h.remoteAgent() || h.isDaemon() || !n.runtimes.owns(h, id) {
+		return false
+	}
+	channel, err := n.agyChannelForRuntime(ctx, h, launcher)
+	if err != nil {
+		return false
+	}
+	params := map[string]any{"session_id": id}
+	if channel != nil {
+		params["channel"] = channel
+	}
+	var result struct {
+		Loaded string `json:"loaded_session"`
+	}
+	check, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return h.peer.Call(check, "session.check_resume", params, &result) == nil && result.Loaded == id
+}
+
 // runtimeAssistant: id is an assistant conversation a runtime runs.
 func (n *Node) runtimeAssistant(id string) bool { return n.runtimeAssistantIn(id, nil) }
 
@@ -447,6 +469,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	if agyChannel != nil {
 		turn["channel"] = agyChannel
+	} else if isAgy && !startedNew && st.Launcher != launcher {
+		// Omitting the channel keeps a warm worker on its previous account.
+		turn["native_channel"] = true
 	}
 	if pickedModel != "" {
 		turn["model"] = pickedModel

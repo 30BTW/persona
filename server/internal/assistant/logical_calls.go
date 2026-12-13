@@ -43,9 +43,13 @@ func logicalRefusal(ctx context.Context, code string) error {
 	if code == "busy" {
 		wire = assistantwire.CodeConversationBusy
 	}
+	data := json.RawMessage(`{"delivered":"none"}`)
+	if code == "explicit_switch_required" {
+		data = json.RawMessage(`{"delivered":"none","reason":"explicit_switch_required"}`)
+	}
 	return &logicalRefusalError{
 		code: code,
-		rpc:  &rpc.Error{Code: wire, Message: i18n.T(i18n.From(ctx), "assistant-conversation_segments."+code), Data: json.RawMessage(`{"delivered":"none"}`)},
+		rpc:  &rpc.Error{Code: wire, Message: i18n.T(i18n.From(ctx), "assistant-conversation_segments."+code), Data: data},
 	}
 }
 

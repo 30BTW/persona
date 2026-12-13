@@ -129,6 +129,10 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     return
   }
   if (msg.method === 'session/resume') {
+    if (process.env.GEMINI_API_KEY === 'isolated') {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Session not found' } })
+      return
+    }
     send({ jsonrpc: '2.0', id: msg.id, result: {} })
     return
   }
@@ -1623,4 +1627,32 @@ test('session.close handles post-archive closeSession auth failures, emits sessi
     assert.equal(runtime._debugStats().poolCount, 1, 'closed session must not pin non-default pool entry in acpPool.sessionPools')
     assert.equal(runtime._debugStats().clientCount, 1, 'closed session must not pin non-default client in clients')
   })
+})
+
+test('assistant checks the target channel without prompting or losing the source on refusal', async t => {
+  const { home, node, events } = await poolFixture(t)
+  const cwd = join(home, '.persona', 'assistant')
+  mkdirSync(cwd, { recursive: true })
+  const { session } = await node.peer.call('session.start', { cwd, assistant: true })
+  const session_id = session.session_id
+  const channel = id => ({ id, auth_mode: 'gemini-api-key', env: { GEMINI_API_KEY: id } })
+  const check = id => node.peer.call('session.check_resume', { session_id, channel: channel(id) })
+  await assert.rejects(check('isolated'), /Session not found/)
+  assert.deepEqual(await check('shared'), { loaded_session: session_id })
+  const resumed = events().filter(e => e.method === 'session/resume')
+  assert.equal(resumed.length, 2)
+  assert.ok(resumed.every(e => e.params.sessionId === toAgyId(session_id)))
+  assert.equal(events().filter(e => e.method === 'session/new').length, 1)
+  assert.ok(!events().some(e => e.method === 'session/prompt'))
+  await node.peer.call('session.send', { session_id, text: 'continue', assistant: true, channel: channel('shared') })
+  await until('target turn completed', () => events().some(e => e.kind === 'prompt_done'))
+  const prompt = events().find(e => e.method === 'session/prompt')
+  assert.equal(prompt.params.sessionId, toAgyId(session_id))
+  assert.equal(events().find(e => e.kind === 'spawn' && e.pid === prompt.pid).key, 'shared')
+  await node.peer.call('session.send', { session_id, text: 'back', assistant: true, native_channel: true })
+  await until('native turn completed', () => events().filter(e => e.kind === 'prompt_done').length === 2)
+  const back = events().filter(e => e.method === 'session/prompt').at(-1)
+  assert.equal(back.params.sessionId, toAgyId(session_id))
+  assert.equal(events().find(e => e.kind === 'spawn' && e.pid === back.pid).key, '')
+  assert.equal(events().filter(e => e.method === 'session/new').length, 1)
 })

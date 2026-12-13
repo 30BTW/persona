@@ -76,6 +76,8 @@ export function assistantSpecSwitchNeeded(
   }
   if (session.launcher?.startsWith("persona_ext_")) return true;
   if (session.source_kind === "runtime" && (pick.runtime || pick.channel)) {
+    if (session.source_instance_id === "agy" && assistantEngineId(targetEngine) === "agy" &&
+        !session.launcher?.startsWith("agy@") && !pick.channel?.startsWith("shell:agy@")) return false;
     return Boolean(pick.channel && pick.channel !== session.source_instance_id);
   }
   return false;

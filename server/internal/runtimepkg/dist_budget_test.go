@@ -533,7 +533,10 @@ func TestDistBudget(t *testing.T) {
 	// Preserving prior lastText across standalone /compact post-checkpoint PLANNER_RESPONSE steps in
 	// `integrations/antigravity/lib/map.js` (#30951) adds 82 B packed (470,573 B -> 470,655 B, measured on
 	// 87ac53e553 with Go 1.27.1).
-	const budget = 470_655
+	// Checking an Antigravity launcher can resume the existing session before saving a switch (#31035)
+	// and routing a return to the native channel in antigravity and runtime-sdk add 326 B packed
+	// (470,655 B on 5d0251151a to 470,981 B on 13c3468337, measured with Go 1.27.1).
+	const budget = 470_981
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
