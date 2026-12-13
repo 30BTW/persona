@@ -1202,6 +1202,86 @@ func TestParseClaudeLocalPlan(t *testing.T) {
 	}
 }
 
+func TestParseClaudeLocalAccountKey(t *testing.T) {
+	acctA := parseClaudeLocalPlan([]byte(`{"oauthAccount":{"accountUuid":"acct-uuid-1","organizationUuid":"org-uuid-1","emailAddress":"alice@example.com","planDisplayName":"Max"}}`))
+	acctAUpper := parseClaudeLocalPlan([]byte(`{"oauthAccount":{"accountUuid":" ACCT-UUID-1 ","organizationUuid":"ORG-UUID-1"}}`))
+	acctB := parseClaudeLocalPlan([]byte(`{"oauthAccount":{"accountUuid":"acct-uuid-2","organizationUuid":"org-uuid-1","planDisplayName":"Max"}}`))
+	acctAOtherOrg := parseClaudeLocalPlan([]byte(`{"oauthAccount":{"accountUuid":"acct-uuid-1","organizationUuid":"org-uuid-2"}}`))
+	noUUID := parseClaudeLocalPlan([]byte(`{"oauthAccount":{"emailAddress":"alice@example.com","planDisplayName":"Max"}}`))
+	badUUID := parseClaudeLocalPlan([]byte(`{"oauthAccount":{"accountUuid":"bad uuid\nwith space"}}`))
+
+	if acctA.accountKey == "" || len(acctA.accountKey) != 64 {
+		t.Fatalf("expected 64-hex SHA-256 accountKey, got %q", acctA.accountKey)
+	}
+	if strings.Contains(acctA.accountKey, "acct-uuid-1") || strings.Contains(acctA.accountKey, "alice") {
+		t.Fatalf("accountKey leaked raw identifier: %q", acctA.accountKey)
+	}
+	if acctA.accountKey != acctAUpper.accountKey {
+		t.Fatalf("expected case/whitespace-normalized accountKey match: %q vs %q", acctA.accountKey, acctAUpper.accountKey)
+	}
+	if acctA.accountKey == acctB.accountKey || acctA.accountKey == acctAOtherOrg.accountKey {
+		t.Fatalf("distinct accounts collided: A=%q B=%q otherOrg=%q", acctA.accountKey, acctB.accountKey, acctAOtherOrg.accountKey)
+	}
+	if noUUID.accountKey != "" || badUUID.accountKey != "" {
+		t.Fatalf("expected empty accountKey for missing/invalid UUID, got noUUID=%q badUUID=%q", noUUID.accountKey, badUUID.accountKey)
+	}
+}
+
+func TestDedupeClaudeUsageRespectsAccountKeys(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	r5 := now.Add(2 * time.Hour)
+	r5AfterReset := r5.Add(5 * time.Hour)
+
+	// Two distinct AccountKeys with identical reset seconds must NOT merge.
+	distinct := map[string]proto.UsageNodeAccount{
+		claudeStreamUsageKey("claude", "a"): {
+			AccountKey: "key-a", SourceKey: claudeStreamUsageKey("claude", "a"),
+			UsageAccount: proto.UsageAccount{
+				Provider: "claude", Name: "Claude Max", SampledAt: now,
+				Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 30, ResetsAt: &r5}},
+			},
+		},
+		claudeUsagePrefix + "b": {
+			AccountKey: "key-b", SourceKey: claudeUsagePrefix + "b",
+			UsageAccount: proto.UsageAccount{
+				Provider: "claude", Name: "Claude Pro", SampledAt: now.Add(-time.Minute),
+				Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 10, ResetsAt: &r5}},
+			},
+		},
+	}
+	dedupeClaudeUsage(distinct, now)
+	if len(distinct) != 2 {
+		t.Fatalf("distinct AccountKeys wrongly merged: %+v", distinct)
+	}
+
+	// Matching AccountKeys merge even when the newer reading rolled over to a new reset window.
+	sameKey := map[string]proto.UsageNodeAccount{
+		claudeStreamUsageKey("claude", "a"): {
+			AccountKey: "key-a", SourceKey: claudeStreamUsageKey("claude", "a"),
+			UsageAccount: proto.UsageAccount{
+				Provider: "claude", Name: "Claude", SampledAt: now,
+				Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 4, ResetsAt: &r5AfterReset}},
+			},
+		},
+		claudeUsagePrefix + "a": {
+			AccountKey: "key-a", SourceKey: claudeUsagePrefix + "a",
+			UsageAccount: proto.UsageAccount{
+				Provider: "claude", Name: "Claude Max", Plan: "max", SampledAt: now.Add(-10 * time.Minute),
+				Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 92, ResetsAt: &r5}},
+			},
+		},
+	}
+	dedupeClaudeUsage(sameKey, now)
+	if len(sameKey) != 1 {
+		t.Fatalf("matching AccountKeys did not merge across rollover: %+v", sameKey)
+	}
+	for _, got := range sameKey {
+		if got.AccountKey != "key-a" || got.Plan != "max" || got.Windows[0].UsedPercent != 4 {
+			t.Fatalf("unexpected merged account: %+v", got)
+		}
+	}
+}
+
 func TestReadClaudeLocalPlanAndApply(t *testing.T) {
 	home := t.TempDir()
 	custom := filepath.Join(home, "custom-claude")

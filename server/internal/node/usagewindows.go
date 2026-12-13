@@ -270,7 +270,7 @@ func mergeUsage(kept, found map[string]proto.UsageNodeAccount, now time.Time) ma
 		// expiry while its active plan window still identifies the same account. Named drops (Details != nil) own
 		// their own persona_account metadata and never inherit heuristic plans from unnamed CLI readings.
 		if isClaudeStatusKey(k) && hadPrev && previous.Details == nil && a.Details == nil &&
-			a.Plan == "" && previous.Plan != "" && sameClaudeAccount(previous.UsageAccount, a.UsageAccount) {
+			a.Plan == "" && previous.Plan != "" && sameClaudeNodeAccount(previous, a) {
 			a.Plan = previous.Plan
 			if a.Name == "" || a.Name == "Claude" {
 				a.Name = claudeAccountName(previous.Plan)
@@ -463,7 +463,7 @@ func (n *Node) collectUsageWindowsWithClaudeDirs(now time.Time, homes, claudeDir
 		}
 		if a, ok := parseClaudeStatusLimits(data, st.ModTime(), now); ok {
 			key := "claude:" + filepath.Base(p)
-			out[key] = proto.UsageNodeAccount{UsageAccount: a, Details: parseClaudeStatusAccount(data)}
+			out[key] = proto.UsageNodeAccount{UsageAccount: a, SourceKey: key, Details: parseClaudeStatusAccount(data)}
 			statusKeys = append(statusKeys, key)
 		}
 	}
@@ -472,13 +472,19 @@ func (n *Node) collectUsageWindowsWithClaudeDirs(now time.Time, homes, claudeDir
 	if len(statusKeys) == 1 {
 		key := statusKeys[0]
 		entry := out[key]
-		if entry.Plan == "" && entry.Details == nil {
+		if entry.Details == nil {
 			dirs := claudeDirs
 			if dirs == nil {
 				dirs = n.usageWindowClaudeDirs()
 			}
 			if len(dirs) == 1 {
-				applyClaudeLocalPlan(&entry.UsageAccount, readClaudeLocalPlan(n.claudeConfigPathForDir(dirs[0])))
+				local := readClaudeLocalPlan(n.claudeConfigPathForDir(dirs[0]))
+				if entry.Plan == "" {
+					applyClaudeLocalPlan(&entry.UsageAccount, local)
+				}
+				if entry.AccountKey == "" {
+					entry.AccountKey = local.accountKey
+				}
 				out[key] = entry
 			}
 		}

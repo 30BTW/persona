@@ -184,9 +184,10 @@ func (n *Node) collectClaudeCLIUsage(ctx context.Context, dirs []string, prevPro
 				},
 			}
 			if ok && len(acct.Windows) > 0 {
-				applyClaudeLocalPlan(&acct, readClaudeLocalPlan(claudeGlobalConfigPath(n.home, configDir)))
+				local := readClaudeLocalPlan(claudeGlobalConfigPath(n.home, configDir))
+				applyClaudeLocalPlan(&acct, local)
 				source := claudeUsagePrefix + codexUsageKey(t.real)
-				res.account = proto.UsageNodeAccount{UsageAccount: acct, SourceKey: source}
+				res.account = proto.UsageNodeAccount{UsageAccount: acct, AccountKey: local.accountKey, SourceKey: source}
 			}
 			results[i] = res
 			return nil
@@ -693,10 +694,12 @@ var (
 	claudeLocalPlanCache   = map[string]claudeLocalPlanEntry{}
 )
 
-// claudeLocalPlan is the non-secret subscription tier read from Claude Code's local global config (.claude.json).
+// claudeLocalPlan is the non-secret subscription tier and hashed account key read from Claude Code's local global
+// config (.claude.json).
 type claudeLocalPlan struct {
 	plan            string
 	fromDisplayName bool
+	accountKey      string
 }
 
 type claudeLocalPlanEntry struct {
@@ -828,9 +831,9 @@ func (n *Node) hasExplicitClaudeDefaultProfile(defaultUserDir string) bool {
 	return false
 }
 
-// readClaudeLocalPlan reads non-secret subscription tier metadata from Claude Code's local .claude.json oauthAccount
-// block without reading any credentials, tokens, emails, or account identifiers. Missing, unreadable, oversized, or
-// malformed files degrade silently to an empty plan.
+// readClaudeLocalPlan reads non-secret subscription tier and opaque account UUID metadata from Claude Code's local
+// .claude.json oauthAccount block without reading any credentials, tokens, or emails. The raw account UUID is hashed
+// immediately into an opaque SHA-256 AccountKey. Missing, unreadable, oversized, or malformed files degrade silently.
 func readClaudeLocalPlan(path string) claudeLocalPlan {
 	if path == "" {
 		return claudeLocalPlan{}
@@ -870,10 +873,12 @@ func readClaudeLocalPlan(path string) claudeLocalPlan {
 	return plan
 }
 
-// parseClaudeLocalPlan extracts the non-secret subscription tier from .claude.json bytes.
+// parseClaudeLocalPlan extracts the non-secret subscription tier and opaque hashed account key from .claude.json bytes.
 func parseClaudeLocalPlan(data []byte) claudeLocalPlan {
 	var cfg struct {
 		OAuthAccount *struct {
+			AccountUUID               string `json:"accountUuid"`
+			OrganizationUUID          string `json:"organizationUuid"`
 			PlanDisplayName           string `json:"planDisplayName"`
 			UserRateLimitTier         string `json:"userRateLimitTier"`
 			OrganizationRateLimitTier string `json:"organizationRateLimitTier"`
@@ -885,6 +890,7 @@ func parseClaudeLocalPlan(data []byte) claudeLocalPlan {
 		return claudeLocalPlan{}
 	}
 	a := cfg.OAuthAccount
+	accountKey := claudeLocalAccountKey(a.AccountUUID, a.OrganizationUUID)
 	inferred := ""
 	for _, raw := range []string{a.UserRateLimitTier, a.OrganizationRateLimitTier, a.OrganizationType, a.SeatTier} {
 		if p := normalizeClaudeTier(raw); p != "" {
@@ -895,14 +901,39 @@ func parseClaudeLocalPlan(data []byte) claudeLocalPlan {
 	if p := normalizeClaudePlan(a.PlanDisplayName); p != "" {
 		// Keep a same-family multiplier tier (e.g. "max 20x") when planDisplayName only names the family ("Claude Max").
 		if inferred != "" && strings.HasPrefix(inferred, p+" ") {
-			return claudeLocalPlan{plan: inferred, fromDisplayName: true}
+			return claudeLocalPlan{plan: inferred, fromDisplayName: true, accountKey: accountKey}
 		}
-		return claudeLocalPlan{plan: p, fromDisplayName: true}
+		return claudeLocalPlan{plan: p, fromDisplayName: true, accountKey: accountKey}
 	}
 	if inferred != "" {
-		return claudeLocalPlan{plan: inferred}
+		return claudeLocalPlan{plan: inferred, accountKey: accountKey}
 	}
-	return claudeLocalPlan{}
+	return claudeLocalPlan{accountKey: accountKey}
+}
+
+func sanitizeClaudeAccountUUID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 128 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] <= 0x20 || s[i] == 0x7f {
+			return ""
+		}
+	}
+	return s
+}
+
+func claudeLocalAccountKey(accountUUID, orgUUID string) string {
+	acct := sanitizeClaudeAccountUUID(accountUUID)
+	if acct == "" {
+		return ""
+	}
+	raw := "claude:" + strings.ToLower(acct)
+	if org := sanitizeClaudeAccountUUID(orgUUID); org != "" {
+		raw += "\x00" + strings.ToLower(org)
+	}
+	return codexUsageKey(raw)
 }
 
 // applyClaudeLocalPlan fills or refines a Claude UsageAccount's Plan and Name from non-secret local config metadata.
@@ -1344,7 +1375,7 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 	for _, sk := range statusKeys {
 		stAcct := accounts[sk]
 		for _, ck := range cliKeys {
-			if sameClaudeAccount(stAcct.UsageAccount, accounts[ck].UsageAccount) {
+			if sameClaudeNodeAccount(stAcct, accounts[ck]) {
 				cliMatchesByStatus[sk]++
 			}
 		}
@@ -1354,10 +1385,10 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 		if !ok {
 			continue
 		}
-		seats := namedDropsOf(accounts, statusKeys, cliAcct.UsageAccount)
+		seats := namedDropsOf(accounts, statusKeys, cliAcct)
 		matchingStatus := 0
 		for _, sk := range statusKeys {
-			if stAcct, ok := accounts[sk]; ok && sameClaudeAccount(stAcct.UsageAccount, cliAcct.UsageAccount) {
+			if stAcct, ok := accounts[sk]; ok && sameClaudeNodeAccount(stAcct, cliAcct) {
 				matchingStatus++
 			}
 		}
@@ -1365,7 +1396,12 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 			if matchingStatus != 1 || seats > 0 || stAcct.Details != nil || cliMatchesByStatus[sk] != 1 {
 				return
 			}
-			if applyCarriedClaudePlan(&stAcct, cliAcct) {
+			changed := applyCarriedClaudePlan(&stAcct, cliAcct)
+			if stAcct.AccountKey == "" && cliAcct.AccountKey != "" {
+				stAcct.AccountKey = cliAcct.AccountKey
+				changed = true
+			}
+			if changed {
 				accounts[sk] = stAcct
 			}
 		}
@@ -1376,7 +1412,7 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 			if !ok {
 				continue
 			}
-			if !sameClaudeAccount(stAcct.UsageAccount, cliAcct.UsageAccount) {
+			if !sameClaudeNodeAccount(stAcct, cliAcct) {
 				continue
 			}
 			if now.Sub(stAcct.SampledAt) <= claudeUsageStatusFresh {
@@ -1424,7 +1460,7 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 			if !ok {
 				continue
 			}
-			if !sameClaudeAccount(streamAcct.UsageAccount, cliAcct.UsageAccount) {
+			if !sameClaudeNodeAccount(streamAcct, cliAcct) {
 				continue
 			}
 			if streamAcct.SampledAt.After(cliAcct.SampledAt) {
@@ -1440,10 +1476,16 @@ func dedupeClaudeUsage(accounts map[string]proto.UsageNodeAccount, now time.Time
 }
 
 // mergeClaudeUsageAccount combines two readings of the same Claude account, taking primary's sample time and live
-// windows while preserving plan metadata and non-overlapping live windows (such as per-model weekly allowances) from
-// secondary.
+// windows while preserving account identity, plan metadata, and non-overlapping live windows (such as per-model weekly
+// allowances) from secondary.
 func mergeClaudeUsageAccount(primary, secondary proto.UsageNodeAccount, now time.Time) proto.UsageNodeAccount {
 	merged := primary
+	if merged.AccountKey == "" && secondary.AccountKey != "" {
+		merged.AccountKey = secondary.AccountKey
+	}
+	if merged.AccountKey == "" && strings.HasPrefix(secondary.SourceKey, claudeUsagePrefix) && !strings.HasPrefix(merged.SourceKey, claudeUsagePrefix) {
+		merged.SourceKey = secondary.SourceKey
+	}
 	if merged.Details == nil { // the name a drop handed on (dedupeClaudeUsage) stays with the account
 		merged.Details = secondary.Details
 	}
@@ -1496,12 +1538,12 @@ func sanitizeClaudeDetailsAccount(a *proto.UsageNodeAccount) bool {
 }
 
 // namedDropsOf counts the accounts (by email, without case) whose status-line drops name them and describe the same
-// account as reading a (sameClaudeAccount).
-func namedDropsOf(accounts map[string]proto.UsageNodeAccount, statusKeys []string, a proto.UsageAccount) int {
+// account as reading a (sameClaudeNodeAccount).
+func namedDropsOf(accounts map[string]proto.UsageNodeAccount, statusKeys []string, a proto.UsageNodeAccount) int {
 	emails := map[string]bool{}
 	for _, sk := range statusKeys {
 		st, ok := accounts[sk]
-		if ok && st.Details != nil && st.Details.Email != "" && sameClaudeAccount(st.UsageAccount, a) {
+		if ok && st.Details != nil && st.Details.Email != "" && sameClaudeNodeAccount(st, a) {
 			emails[strings.ToLower(st.Details.Email)] = true
 		}
 	}
@@ -1555,7 +1597,7 @@ func carryClaudeCLIPlansToStatus(accounts map[string]proto.UsageNodeAccount) {
 		matchedKey := ""
 		matches := 0
 		for _, sk := range statusKeys {
-			if sameClaudeAccount(accounts[sk].UsageAccount, cliAcct.UsageAccount) {
+			if sameClaudeNodeAccount(accounts[sk], cliAcct) {
 				matchedKey = sk
 				matches++
 			}
@@ -1569,7 +1611,7 @@ func carryClaudeCLIPlansToStatus(accounts map[string]proto.UsageNodeAccount) {
 		}
 		cliMatches := 0
 		for _, otherCK := range cliKeys {
-			if sameClaudeAccount(stAcct.UsageAccount, accounts[otherCK].UsageAccount) {
+			if sameClaudeNodeAccount(stAcct, accounts[otherCK]) {
 				cliMatches++
 			}
 		}
@@ -1580,6 +1622,15 @@ func carryClaudeCLIPlansToStatus(accounts map[string]proto.UsageNodeAccount) {
 			accounts[matchedKey] = stAcct
 		}
 	}
+}
+
+// sameClaudeNodeAccount reports whether two Claude node readings represent the same account. When both carry a
+// non-empty AccountKey, that key is authoritative; otherwise it falls back to window reset proximity.
+func sameClaudeNodeAccount(a, b proto.UsageNodeAccount) bool {
+	if a.AccountKey != "" && b.AccountKey != "" {
+		return a.AccountKey == b.AccountKey
+	}
+	return sameClaudeAccount(a.UsageAccount, b.UsageAccount)
 }
 
 // sameClaudeAccount reports whether two Claude readings share at least one plan window whose reset lands within 5s.

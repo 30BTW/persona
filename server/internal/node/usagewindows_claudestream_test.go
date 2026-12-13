@@ -256,3 +256,30 @@ func TestClaudeStreamUsageDoesNotLeakPlanAcrossDefaultAndPrivateProfiles(t *test
 		t.Fatalf("default profile = %+v, want ultra", defaultAcct)
 	}
 }
+
+func TestClaudeStreamAndCLIShareHashedAccountKey(t *testing.T) {
+	home := t.TempDir()
+	nodeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"),
+		[]byte(`{"oauthAccount":{"accountUuid":"acct-uuid-1","organizationUuid":"org-uuid-1","emailAddress":"alice@example.com","planDisplayName":"Max"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{home: home, dir: nodeDir}
+	now := time.Now().Truncate(time.Second)
+	n.claudeStreamUsage("claude", "default", claudeRateLimitLine(now, 0.25, 0.12), now)
+
+	n.usageWin.mu.Lock()
+	streamAcct := n.usageWin.accounts[claudeStreamUsageKey("claude", "default")]
+	n.usageWin.mu.Unlock()
+
+	local := readClaudeLocalPlan(claudeGlobalConfigPath(home, ""))
+	if streamAcct.AccountKey == "" || streamAcct.AccountKey != local.accountKey {
+		t.Fatalf("stream AccountKey = %q, want %q", streamAcct.AccountKey, local.accountKey)
+	}
+	if streamAcct.SourceKey != claudeStreamUsageKey("claude", "default") {
+		t.Fatalf("stream SourceKey = %q", streamAcct.SourceKey)
+	}
+	if strings.Contains(streamAcct.AccountKey, "acct-uuid-1") || strings.Contains(streamAcct.AccountKey, "alice") {
+		t.Fatalf("stream AccountKey leaked raw metadata: %q", streamAcct.AccountKey)
+	}
+}

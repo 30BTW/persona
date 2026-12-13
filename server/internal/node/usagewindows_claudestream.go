@@ -95,7 +95,8 @@ func (n *Node) claudeStreamUsage(launcher, configDir string, line []byte, now ti
 	if !ok {
 		return
 	}
-	applyClaudeLocalPlan(&a, n.claudeStreamLocalPlan(launcher, configDir))
+	local := n.claudeStreamLocalPlan(launcher, configDir)
+	applyClaudeLocalPlan(&a, local)
 	source := claudeStreamUsageKey(launcher, configDir)
 	n.restoreUsageWindows(now)
 	st := &n.usageWin
@@ -105,7 +106,7 @@ func (n *Node) claudeStreamUsage(launcher, configDir string, line []byte, now ti
 		return
 	}
 	accounts := st.copyAccounts()
-	accounts[source] = proto.UsageNodeAccount{UsageAccount: a}
+	accounts[source] = proto.UsageNodeAccount{UsageAccount: a, AccountKey: local.accountKey, SourceKey: source}
 	st.setAccounts(accounts, now)
 	st.mu.Unlock()
 	n.persistUsageWindows()

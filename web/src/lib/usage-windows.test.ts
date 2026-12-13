@@ -477,6 +477,75 @@ describe("pinned individual usage windows (#13870)", () => {
     ]);
   });
 
+  it("retains account and window pins across weekly resets and sub-second resets_at jitter when account IDs stay stable", () => {
+    const claudeBefore: UsageAccount = {
+      id: "claude-12345678",
+      provider: "claude",
+      name: "Claude Max",
+      sampled_at: at(-60_000),
+      windows: [
+        { label: "5h", window_minutes: 300, used_percent: 45, resets_at: "2026-11-05T15:00:59.934Z" },
+        { label: "7d", window_minutes: 10080, used_percent: 62, resets_at: "2026-11-10T15:00:59.934Z" },
+      ],
+    };
+    const agyBefore: UsageAccount = {
+      id: "antigravity-87654321",
+      provider: "antigravity",
+      name: "Google AI Ultra",
+      sampled_at: at(-60_000),
+      windows: [
+        { label: "7d", window_minutes: 10080, used_percent: 30, resets_at: "2026-11-10T15:00:00Z", model: "Gemini Models" },
+      ],
+    };
+    const claude7dPin = usageWindowPinId(claudeBefore.id, claudeBefore.windows[1]);
+    const agyGem7dPin = usageWindowPinId(agyBefore.id, agyBefore.windows[0]);
+    const pins = setPinnedUsageAccounts([claudeBefore.id, claude7dPin, agyGem7dPin]);
+
+    // 1. 66ms resets_at jitter across a whole-second boundary keeps all pins matched.
+    const claudeJitter: UsageAccount = {
+      ...claudeBefore,
+      windows: [
+        { ...claudeBefore.windows[0], used_percent: 46, resets_at: "2026-11-05T15:01:00.000Z" },
+        { ...claudeBefore.windows[1], used_percent: 63, resets_at: "2026-11-10T15:01:00.000Z" },
+      ],
+    };
+    const jitterSelected = selectSidebarUsageItems([claudeJitter, agyBefore], pins);
+    expect(jitterSelected.custom).toBe(true);
+    expect(jitterSelected.items.map((i) => [i.kind, i.key])).toEqual([
+      ["account", "claude-12345678"],
+      ["window", claude7dPin],
+      ["window", agyGem7dPin],
+    ]);
+
+    // 2. Brief gap where a pinned window just expired falls back without erasing stored pins, then recovers after rollover.
+    const afterExpiry = Date.parse("2026-11-10T15:01:05.000Z");
+    const liveDuringGap = liveAccounts([claudeJitter, agyBefore], afterExpiry);
+    expect(selectSidebarUsageItems(liveDuringGap, pins).custom).toBe(false);
+
+    const claudeNextWeek: UsageAccount = {
+      ...claudeBefore,
+      sampled_at: "2026-11-10T15:02:00.000Z",
+      windows: [
+        { label: "5h", window_minutes: 300, used_percent: 2, resets_at: "2026-11-10T20:00:00.000Z" },
+        { label: "7d", window_minutes: 10080, used_percent: 1, resets_at: "2026-11-17T15:00:00.000Z" },
+      ],
+    };
+    const agyNextWeek: UsageAccount = {
+      ...agyBefore,
+      sampled_at: "2026-11-10T15:02:00.000Z",
+      windows: [
+        { label: "7d", window_minutes: 10080, used_percent: 5, resets_at: "2026-11-17T15:00:00.000Z", model: "Gemini Models" },
+      ],
+    };
+    const recovered = selectSidebarUsageItems(liveAccounts([claudeNextWeek, agyNextWeek], Date.parse("2026-11-10T15:03:00.000Z")), pins);
+    expect(recovered.custom).toBe(true);
+    expect(recovered.items.map((i) => [i.kind, i.key])).toEqual([
+      ["account", "claude-12345678"],
+      ["window", claude7dPin],
+      ["window", agyGem7dPin],
+    ]);
+  });
+
   it("keeps in-memory pin state intact without reverting to stale storage when localStorage writes throw", () => {
     let stored: string | null = JSON.stringify(["codex"]);
     vi.stubGlobal("localStorage", {

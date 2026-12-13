@@ -287,13 +287,10 @@ func (u *usageWindowsHub) refresh(ctx context.Context, sources []usageSource, no
 			if acct.ReadingSource == proto.UsageReadingLocalFile && !validLocalFileUsageSource(sample.SourceKey) {
 				acct.ReadingSource = ""
 			}
-			if sample.SourceKey != "" && (acct.Provider == "codex" || isLocalFileUsage(acct)) {
+			if sample.SourceKey != "" {
 				acct.Origin = id + "/source/" + sample.SourceKey
 			}
 			reading := acct
-			if sample.SourceKey != "" {
-				reading.Origin = id + "/source/" + sample.SourceKey
-			}
 			if launchers := normalizeUsageNodeLaunchers(sample.Launchers); len(launchers) > 0 {
 				reading.MachineLaunchers = map[string][]string{id: launchers}
 			}
@@ -501,6 +498,50 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			delete(compMembers, left)
 		}
 	}
+	// Local samples of other providers carrying a verified AccountKey (for example Claude from .claude.json
+	// oauthAccount UUID metadata) belong to one account across machines, cli/stream collectors, window resets, and
+	// reset-time jitter.
+	type localAccountKey struct{ provider, key string }
+	byAccountKey := map[localAccountKey]int{}
+	for i, a := range live {
+		provider := canonicalUsageProvider(a.Provider)
+		if provider == "codex" || provider == antigravityUsageProvider || !a.Local || a.CodexAccountKey == "" || len(a.Sources) > 0 || a.Ref != "" {
+			continue
+		}
+		k := localAccountKey{provider, a.CodexAccountKey}
+		j, ok := byAccountKey[k]
+		if !ok {
+			byAccountKey[k] = i
+			continue
+		}
+		left, right := find(i), find(j)
+		if left == right {
+			continue
+		}
+		conflict := false
+		for _, aRef := range refs[left] {
+			for _, bRef := range refs[right] {
+				if sameSourceOtherAccount(aRef, bRef) {
+					conflict = true
+				}
+			}
+		}
+		for _, mi := range compMembers[left] {
+			for _, mj := range compMembers[right] {
+				if sameProviderAccountConflict(live[mi], live[mj]) {
+					conflict = true
+				}
+			}
+		}
+		if conflict {
+			continue
+		}
+		parent[left] = right
+		refs[right] = append(refs[right], refs[left]...)
+		delete(refs, left)
+		compMembers[right] = append(compMembers[right], compMembers[left]...)
+		delete(compMembers, left)
+	}
 	isSupersededKeyedAntigravity := func(i int) bool {
 		a := live[i]
 		return isIdentifiedAntigravitySample(a) && antigravityRep[a.CodexAccountKey] != i
@@ -612,6 +653,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			delete(compMembers, left)
 		}
 	}
+	mergeTolerantPlanAccounts(live, refs, compMembers, parent, find, isUnnamedSample)
 	mergeModelOnlyAccounts(live, modelOnlyInfos, parent, find)
 	mergeIdenticalAntigravityAccounts(live, parent, find, isSupersededKeyedAntigravity)
 	groups := map[int][]proto.UsageAccount{}
@@ -1325,6 +1367,267 @@ func modelOnlyComponentConflict(live []proto.UsageAccount, a, b int, find func(i
 	return false
 }
 
+// mergeTolerantPlanAccounts merges non-Codex, non-Antigravity plan-window components (such as Claude CLI and stream
+// readings) whose reset timestamps differ only by sub-minute jitter (within usagePassResetTolerance, 60s). Merging
+// requires at least one shared plan window within tolerance, agreement across every comparable window, no identity or
+// gateway-ref conflict, and no ambiguity with distinct identified accounts.
+func mergeTolerantPlanAccounts(
+	live []proto.UsageAccount,
+	refs map[int][]string,
+	compMembers map[int][]int,
+	parent []int,
+	find func(int) int,
+	isUnnamedSample func(proto.UsageAccount) bool,
+) {
+	type modelSlot struct {
+		minutes int
+		model   string
+	}
+	type compInfo struct {
+		root     int
+		provider string
+		named    bool
+		plan     map[int]time.Time
+		model    map[modelSlot]time.Time
+	}
+	roots := make([]int, 0, len(compMembers))
+	for r := range compMembers {
+		roots = append(roots, r)
+	}
+	slices.Sort(roots)
+
+	comps := make([]compInfo, 0, len(roots))
+	for _, r := range roots {
+		members := compMembers[r]
+		if len(members) == 0 {
+			continue
+		}
+		provider := canonicalUsageProvider(live[members[0]].Provider)
+		if provider == "" || provider == "codex" || provider == antigravityUsageProvider {
+			continue
+		}
+		eligible := true
+		named := false
+		for _, mi := range members {
+			a := live[mi]
+			if canonicalUsageProvider(a.Provider) != provider || isBalanceSample(a) || (a.Details != nil && a.Details.Email == "") {
+				eligible = false
+				break
+			}
+			if !isUnnamedSample(a) {
+				named = true
+			}
+		}
+		if !eligible {
+			continue
+		}
+		ordered := slices.Clone(members)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			ai, aj := live[ordered[i]], live[ordered[j]]
+			if !ai.SampledAt.Equal(aj.SampledAt) {
+				return ai.SampledAt.After(aj.SampledAt)
+			}
+			return ordered[i] < ordered[j]
+		})
+		plan := map[int]time.Time{}
+		model := map[modelSlot]time.Time{}
+		for _, mi := range ordered {
+			for _, w := range live[mi].Windows {
+				if w.ResetsAt == nil {
+					continue
+				}
+				if strings.TrimSpace(w.Model) == "" {
+					if _, ok := plan[w.WindowMinutes]; !ok {
+						plan[w.WindowMinutes] = *w.ResetsAt
+					}
+				} else {
+					s := modelSlot{w.WindowMinutes, usageWindowModelKey(provider, w.Model)}
+					if _, ok := model[s]; !ok {
+						model[s] = *w.ResetsAt
+					}
+				}
+			}
+		}
+		if len(plan) == 0 {
+			continue
+		}
+		comps = append(comps, compInfo{root: r, provider: provider, named: named, plan: plan, model: model})
+	}
+	if len(comps) < 2 {
+		return
+	}
+
+	pairConflict := func(u, v int) bool {
+		cu, cv := comps[u], comps[v]
+		if cu.provider != cv.provider {
+			return true
+		}
+		for _, aRef := range refs[cu.root] {
+			for _, bRef := range refs[cv.root] {
+				if sameSourceOtherAccount(aRef, bRef) {
+					return true
+				}
+			}
+		}
+		for _, mi := range compMembers[cu.root] {
+			for _, mj := range compMembers[cv.root] {
+				if sameProviderAccountConflict(live[mi], live[mj]) {
+					return true
+				}
+			}
+		}
+		for minutes, ru := range cu.plan {
+			if rv, ok := cv.plan[minutes]; ok && !withinPassResetTolerance(ru, rv) {
+				return true
+			}
+		}
+		for s, ru := range cu.model {
+			if rv, ok := cv.model[s]; ok && !withinPassResetTolerance(ru, rv) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// An unnamed component whose plan window lands within tolerance of two mutually conflicting identified accounts
+	// cannot say which of them it is, so it may only group with other unnamed components.
+	ambiguousNamed := make([]bool, len(comps))
+	for u, cu := range comps {
+		if cu.named {
+			continue
+		}
+		for minutes, ru := range cu.plan {
+			var hits []int
+			for n, cn := range comps {
+				if !cn.named || cn.provider != cu.provider {
+					continue
+				}
+				if rn, ok := cn.plan[minutes]; ok && withinPassResetTolerance(ru, rn) {
+					hits = append(hits, n)
+				}
+			}
+			for i := 0; i < len(hits) && !ambiguousNamed[u]; i++ {
+				for j := i + 1; j < len(hits); j++ {
+					if pairConflict(hits[i], hits[j]) {
+						ambiguousNamed[u] = true
+						break
+					}
+				}
+			}
+			if ambiguousNamed[u] {
+				break
+			}
+		}
+	}
+
+	adj := make([]map[int]struct{}, len(comps))
+	addEdge := func(u, v int) {
+		if adj[u] == nil {
+			adj[u] = map[int]struct{}{}
+		}
+		if adj[v] == nil {
+			adj[v] = map[int]struct{}{}
+		}
+		adj[u][v] = struct{}{}
+		adj[v][u] = struct{}{}
+	}
+	for u := range comps {
+		for v := u + 1; v < len(comps); v++ {
+			if comps[u].provider != comps[v].provider {
+				continue
+			}
+			if (!comps[u].named && comps[v].named && ambiguousNamed[u]) ||
+				(comps[u].named && !comps[v].named && ambiguousNamed[v]) {
+				continue
+			}
+			if pairConflict(u, v) {
+				continue
+			}
+			sharedPlan := false
+			for minutes := range comps[u].plan {
+				if _, ok := comps[v].plan[minutes]; ok {
+					sharedPlan = true
+					break
+				}
+			}
+			if sharedPlan {
+				addEdge(u, v)
+			}
+		}
+	}
+
+	ambiguous := make([]bool, len(comps))
+	for u, neighbors := range adj {
+		if len(neighbors) < 2 {
+			continue
+		}
+		list := make([]int, 0, len(neighbors))
+		for v := range neighbors {
+			list = append(list, v)
+		}
+		slices.Sort(list)
+		for i := 0; i < len(list) && !ambiguous[u]; i++ {
+			for j := i + 1; j < len(list); j++ {
+				if pairConflict(list[i], list[j]) {
+					ambiguous[u] = true
+					break
+				}
+			}
+		}
+	}
+
+	visited := make([]bool, len(comps))
+	for start := range comps {
+		if visited[start] || ambiguous[start] || len(adj[start]) == 0 {
+			continue
+		}
+		visited[start] = true
+		comp := []int{start}
+		for head := 0; head < len(comp); head++ {
+			u := comp[head]
+			neighbors := make([]int, 0, len(adj[u]))
+			for v := range adj[u] {
+				neighbors = append(neighbors, v)
+			}
+			slices.Sort(neighbors)
+			for _, v := range neighbors {
+				if visited[v] || ambiguous[v] {
+					continue
+				}
+				visited[v] = true
+				comp = append(comp, v)
+			}
+		}
+		if len(comp) < 2 {
+			continue
+		}
+		conflict := false
+		for i := 0; i < len(comp) && !conflict; i++ {
+			for j := i + 1; j < len(comp); j++ {
+				if pairConflict(comp[i], comp[j]) {
+					conflict = true
+					break
+				}
+			}
+		}
+		if conflict {
+			continue
+		}
+		root := find(comps[comp[0]].root)
+		for _, member := range comp[1:] {
+			other := find(comps[member].root)
+			if other == root {
+				continue
+			}
+			parent[other] = root
+			refs[root] = append(refs[root], refs[other]...)
+			delete(refs, other)
+			compMembers[root] = append(compMembers[root], compMembers[other]...)
+			delete(compMembers, other)
+		}
+	}
+}
+
 // mergeModelOnlyAccounts groups model-only accounts (samples with no plan window) across distinct sources only when
 // matches are unambiguous and every shared model-pool reset signature agrees. Any sample matching mutually conflicting
 // candidates, or any component containing an internal conflict, conservatively stays separate instead of performing a
@@ -1565,8 +1868,10 @@ func isLocalFileUsage(account proto.UsageAccount) bool {
 	return account.Local && account.ReadingSource == proto.UsageReadingLocalFile
 }
 
-// usageAccountID gives Codex and local file rows keys independent of quota windows. For other providers the longest
-// plan window, along with the gateway ref or the origin when needed, identifies the row (#1904).
+// usageAccountID assigns a stable, opaque row ID independent of quota window reset times whenever an account carries
+// a stable identity (local file, balance, Codex account/source, gateway ref, collector email, node AccountKey,
+// Antigravity identity, or local reporting origin). Only accounts with neither identity nor origin fall back to the
+// longest plan window (#1904).
 func usageAccountID(a proto.UsageAccount) string {
 	if isLocalFileUsage(a) {
 		digest := sha256.Sum256([]byte(a.Origin))
@@ -1582,6 +1887,19 @@ func usageAccountID(a proto.UsageAccount) string {
 		}
 		return usageRowID(a.Provider, key)
 	}
+	provider := canonicalUsageProvider(a.Provider)
+	switch {
+	case a.Ref != "":
+		return usageRowID(provider, provider+"|ref|"+a.Ref)
+	case usageDetailsEmail(a) != "":
+		return usageRowID(provider, provider+"|email|"+usageDetailsEmail(a))
+	case a.CodexAccountKey != "":
+		return usageRowID(provider, provider+"|account|"+a.CodexAccountKey)
+	case antigravityAccountIdentity(a) != "":
+		return usageRowID(provider, provider+"|identity|"+antigravityAccountIdentity(a))
+	case a.Origin != "":
+		return usageRowID(provider, provider+"|source|"+a.Origin)
+	}
 	w := a.Windows[len(a.Windows)-1]
 	for i := len(a.Windows) - 1; i >= 0; i-- { // the longest window of the plan itself, not of one model
 		if a.Windows[i].Model == "" {
@@ -1594,12 +1912,6 @@ func usageAccountID(a proto.UsageAccount) string {
 		resets = w.ResetsAt.Unix()
 	}
 	key := fmt.Sprintf("%s|%d|%d", a.Provider, w.WindowMinutes, resets)
-	switch {
-	case a.Ref != "":
-		key += "|" + a.Ref
-	case w.ResetsAt == nil:
-		key += "|" + cmp.Or(a.CodexAccountKey, antigravityAccountIdentity(a), a.Origin)
-	}
 	return usageRowID(a.Provider, key)
 }
 
