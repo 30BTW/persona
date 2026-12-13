@@ -79,7 +79,7 @@ import { toast } from "../../../ui/atoms";
 import { copyNotice, copyWith, osc52Text, transferFiles } from "../../../lib/terminal-clipboard";
 import { cjkFontStack, terminalFontReady } from "./cjk";
 import { browserClipboard, clipboardFiles } from "./clipboard";
-import { findDecorations, terminalColors } from "./colors";
+import { findDecorations, observePageColors, terminalColors } from "./colors";
 import { FileTransfer } from "./transfer";
 import { LocalTerminalOutput, terminalLocalProbes } from "./local-output";
 import { TerminalStreamOutput } from "./stream-output";
@@ -487,8 +487,7 @@ export class TerminalFeed {
     host.addEventListener("contextmenu", this.mouseContextMenu, true);
     host.addEventListener("click", this.click, true);
     // the page's scheme, or the terminal's Appearance, changed
-    const colors = new MutationObserver(this.recolor);
-    colors.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    const colors = observePageColors(this.recolor);
     const appearance = subscribeAppearance(this.recolor);
     const sizes = new ResizeObserver(() => {
       this.laidOut = true;

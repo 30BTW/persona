@@ -52,7 +52,7 @@ import {
 import { toast } from "../../../ui/atoms";
 import { cjkFontStack, terminalFontReady } from "./cjk";
 import { browserClipboard, clipboardFiles } from "./clipboard";
-import { findDecorations, pageDark, terminalColors } from "./colors";
+import { findDecorations, observePageColors, pageDark, terminalColors } from "./colors";
 import { FileTransfer } from "./transfer";
 import { TerminalWebgl, type TerminalRendererState } from "./webgl-manager";
 
@@ -287,19 +287,15 @@ export class FullFeed {
     const selected = term.onSelectionChange(() => this.patch({ selection: term.hasSelection() }));
     const results = search.onDidChangeResults((r) => this.found.query && this.patch({ find: { index: r.resultIndex, count: r.resultCount } }));
     term.attachCustomKeyEventHandler(this.key);
-    // The page's scheme changed: under "Match page" the terminal's did too, and the TUI hears it if it asked; under
-    // "Light" / "Dark" the terminal's is the same as before, so it hears nothing.
-    const colors = new MutationObserver(() => {
-      const report = this.recolor();
-      if (terminalAppearance() === "page" && this.schemeNotify) this.raw(report);
-    });
-    colors.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    // Appearance changed (Terminal settings): the TUI hears the new colors if it asked and they are not what it has
-    const appearance = subscribeAppearance(() => {
+    // A tone or surface change can leave the reported colors unchanged.
+    const refreshColors = () => {
       const before = this.told;
       const report = this.recolor();
       if (report !== before && this.schemeNotify) this.raw(report);
-    });
+    };
+    const colors = observePageColors(refreshColors);
+    const appearance = subscribeAppearance(refreshColors);
+
     const offs = [
       onHubEvent("herdr_state", this.onState),
       onHubEvent("herdr_data", this.onData),
