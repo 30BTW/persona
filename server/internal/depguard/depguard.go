@@ -47,8 +47,11 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/clientop"
 // The hub's backup quiesce and path validation use the same shared backup infrastructure as the manager; it pulls in
 // no manager business package. Upgrade owns install admission, rollback and candidate checks for both programs.
 // changelogwire is the What's New response contract shared by the hub, update and assistantwire.
-// toolschema is the stdlib-only check of MCP tool input schemas: the hub links internal/extension, which now uses it
+// toolschema is the check of MCP tool input schemas: the hub links internal/extension, which now uses it
 // to hold the manifest's mcp_tools declarations to what the stricter model APIs accept.
+// toolfold is the folding of Persona MCP tools (which stay direct, their compact schemas): stdlib-only pure functions
+// with no store, route, process or model call. The hub links it through toolschema, whose client schema fingerprint
+// compacts a schema with it (#31023, #31066).
 // cronrule is the shared 5-field cron rule (parse, match and owner-facing words): pure functions with no store,
 // route, process or model call; the hub links internal/extension, which validates the manifest's schedules with it.
 // sessionhost is the stdlib-only, IO-free persona.handover/v2 contract package linked by internal/proto for
@@ -62,7 +65,7 @@ var Shared = []string{"internal/acceptloop", "internal/agentviewwire", "internal
 	"internal/identity", "internal/kbwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/netaddr",
 	"internal/netproxy", "internal/nodegraphwire", "internal/nodeproto", "internal/operations/backup", "internal/osproc", "internal/pgdocker", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",
 	"internal/proto", "internal/recordingwire", "internal/repositorywire", "internal/rpc", "internal/screen", "internal/secretkey", "internal/sessionhistory", "internal/sessionhost", "internal/sessionlist", "internal/sessionorigin", "internal/sessionsearch", "internal/streams",
-	"internal/textfmt", "internal/tokenuse", "internal/toolschema", "internal/transcript", "internal/update", "internal/upgrade", "internal/wireids", "internal/workspaceboard"}
+	"internal/textfmt", "internal/tokenuse", "internal/toolfold", "internal/toolschema", "internal/transcript", "internal/update", "internal/upgrade", "internal/wireids", "internal/workspaceboard"}
 
 // HubExceptions are manager-side packages the hub still links, and may only shrink: internal/extension (and what it
 // pulls in) for the looks the hub serves and the database's extension types, until extensions are a part of their own.
