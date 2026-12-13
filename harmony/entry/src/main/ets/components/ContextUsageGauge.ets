@@ -49,7 +49,11 @@ export function contextLocations(model: ClientModel, lines: ContextLine[], hidde
   const register = (m: ChatMessage, lineId: string, batch?: WorkInspectionStep[]): void => {
     if (m.historical || m.ownerTarget !== owner || m.supervisionActivity || m.localOperation || m.held ||
       hidesBotmuxSentinel(m.text, m.role, model.botmuxDisplayMode)) return;
-    if (m.role === 'user' || m.role === 'assistant' || m.role === 'event') registerContextLine(locations, m.itemId, lineId);
+    // Standalone cards carry the tool use in itemId. Their receipts are not displayed as separate lines.
+    if (m.role === 'user' || m.role === 'assistant' || m.role === 'event' ||
+      (m.role === 'collaboration' && m.collaboration) || (m.role === 'next_step' && m.nextStep)) {
+      registerContextLine(locations, m.itemId, lineId);
+    }
     for (const recap of m.recaps) registerContextLine(locations, recap.id, lineId);
     if (!m.work) return;
     for (const step of batch || m.work.inspectionSteps) {
