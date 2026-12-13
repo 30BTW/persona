@@ -25,6 +25,65 @@ class RegistryTests(unittest.TestCase):
     def test_live_registry(self):
         registry.check()
 
+    def test_existing_destinations_and_ordinary_settings_are_not_registrations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for path, old, new in (
+                (registry.SETTINGS, 'category: "appearance", anchor: "ui-customization"',
+                 'category: "appearance", anchor: "new-item"'),
+                (registry.COMPAT, 'general: [', 'general: ["new-item", '),
+                (registry.ROUTER, 'export function routePath', 'export  function\nroutePath'),
+                (registry.APP, '<PageBoundary page="login"', "<PageBoundary\n page = 'login'"),
+                (registry.LABS, 'from "../../lib/labs-review-report"', "from  '../../lib/labs-review-report'"),
+                (registry.CATALOG, 'const UI_LABS', 'const\n UI_LABS'),
+                ('web/vite.public.config.ts', 'new URL("./public-share"', "new URL( './public-share'"),
+            ):
+                text = (ROOT / path).read_text()
+                self.assertIn(old, text)
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text.replace(old, new))
+            for path in registry.input_paths(file.relative_to(ROOT).as_posix() for directory in registry.INPUT_DIRS
+                                             for file in (ROOT / directory).iterdir() if file.is_file()):
+                if not (root / path).exists():
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).symlink_to(ROOT / path)
+            registry.check_domains(root, self.domains, self.definitions, base=ROOT, exists=lambda path: (ROOT / path).is_file())
+
+    def test_registered_page_removal_needs_a_unique_alias_on_a_live_page(self):
+        pages = copy.deepcopy(self.domains['pages']['entries'])
+        old = next(entry for entry in pages if entry['id'] == 'path:/login/device')
+        pages.remove(old)
+        with self.assertRaisesRegex(ValueError, 'alias.*path:/login/device'):
+            registry.check_page_upgrade(ROOT, ROOT, pages)
+        target = next(entry for entry in pages if entry['id'] == 'route:home')
+        target['aliases'] = [old['id']]
+        registry.check_page_upgrade(ROOT, ROOT, pages)
+        registry.validate(target, self.definitions['entry'], self.definitions, 'page')
+        target['aliases'].append('route:home')
+        with self.assertRaisesRegex(ValueError, 'alias'):
+            registry.check_page_upgrade(ROOT, ROOT, pages)
+
+    def test_trial_defaults_are_scoped_to_experiments_not_other_booleans(self):
+        trial = {'focused_directions'}
+        for text in ('{ id: "focused_directions", default: true }',
+                     'const defaults = { focused_directions: true };',
+                     'const enabled = saved.focused_directions ?? true;',
+                     'uiLabSource(manager, "focused_directions", true)'):
+            with self.subTest(text=text):
+                self.assertEqual(registry.enabled_trials(text, trial), trial)
+        self.assertFalse(registry.enabled_trials('const ready = true; const other = { id: "terminal", default: true };', trial))
+        self.assertFalse(registry.enabled_trials('const selected = saved.focused_directions === true;', trial))
+        self.assertFalse(registry.enabled_trials('save({ focused_directions: true });', trial))
+
+    def test_nested_cases_and_labels_are_not_new_routes(self):
+        cases = registry.route_cases('''
+            case "home":
+              switch (mode) { case "busy": return loading; }
+              return "case 'example'";
+            case 'profile': return view;
+        ''')
+        self.assertEqual(list(cases), ['home', 'profile'])
+
     def test_schema_cannot_silently_skip_validation(self):
         for rule in ({"$ref": "#/$defs/unknown"}, {"$ref": "#/$defs/text", "pattern": "ignored"},
                      {"enum": ["web", "web"]}, {"minLength": 1}, {"minItems": -1}, {"required": [False]},

@@ -42,21 +42,5 @@ jobs:
           echo "Checking $base + $head with guards from $base"
           git -C "$GITHUB_WORKSPACE" archive --prefix=scripts/ci/ "$base:scripts/ci" | tar -x -C "$RUNNER_TEMP"
           git -C "$GITHUB_WORKSPACE" archive --prefix=scripts/test/ "$base:scripts/test" core_paths.py module_classification.py | tar -x -C "$RUNNER_TEMP"
-          python3 -I -B - "$RUNNER_TEMP/scripts/ci" "$base" "$GITHUB_WORKSPACE" <<'PY'
-          import sys
-          sys.path.insert(0, sys.argv[1])
-          import changed_ratchets as guard
-
-          try:
-              change = guard.Change(guard.Repository(sys.argv[3]), sys.argv[2], "HEAD")
-              failures, notes = guard.ui_placement_failures(change)
-          except (guard.CheckError, OSError) as error:
-              print(f"Cannot verify Core UI Governance; retry after resolving: {error}", file=sys.stderr)
-              sys.exit(2)
-          if notes:
-              print("Cannot verify Core UI Governance; resolve and retry:", *notes, sep="\n", file=sys.stderr)
-              sys.exit(2)
-          if failures:
-              sys.exit("\n".join(failures))
-          print("Core UI Governance: no new violations")
-          PY
+          python3 -I -B "$RUNNER_TEMP/scripts/ci/changed_ratchets.py" --ui-only \
+            --root "$GITHUB_WORKSPACE" --base "$base" --head HEAD

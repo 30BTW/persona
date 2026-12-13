@@ -16,6 +16,10 @@
     "domain": {
       "type": "object", "additionalProperties": false, "required": ["entries"],
       "properties": {
+        "defaultCategory": {
+          "description": "Settings only: the category used by both the metadata lookup and the bare Settings route.",
+          "type": "string", "pattern": "^settings:[A-Za-z0-9_.-]+$"
+        },
         "entries": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/entry"}}
       }
     },
@@ -24,6 +28,10 @@
       "required": ["id", "classification", "owner", "hosts"],
       "properties": {
         "id": {"$ref": "#/$defs/identity"},
+        "aliases": {
+          "description": "Previous page identities or path:/... addresses retained by this destination.",
+          "type": "array", "items": {"$ref": "#/$defs/identity"}, "minItems": 1, "uniqueItems": true
+        },
         "classification": {"enum": ["required", "optional", "contextual", "preference", "page", "experiment"]},
         "owner": {"enum": ["ui_placements", "navprefs", "settings", "labs", "page"]},
         "hosts": {"type": "array", "items": {"$ref": "#/$defs/platform"}, "minItems": 1, "uniqueItems": true},

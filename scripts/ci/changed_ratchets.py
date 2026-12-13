@@ -20,6 +20,7 @@ A Go test file the change adds under a review-round name (`*_review8_test.go`, `
 The UI placement gate (#28869) checks merged bindings and defaults in each device scope. Newly supported optional
 entries must be hidden. Existing defaults cannot gain exposure, and protected entries must remain reachable.
 It also keeps migrated hosts guarded and holds their raw action and exemption counts to the base's counts or lower.
+The build-time ledger checks Core destinations, Settings categories and Labs against the same candidate tree.
 Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-only for the lightweight PR gate.
 
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
@@ -52,6 +53,7 @@ Exit codes: 0 the merge adds no ratchet failure, 1 it adds one (a line per file)
 """
 import argparse
 from collections import Counter
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -68,7 +70,7 @@ import everyday_copy_ratchet  # noqa: E402
 import docs_english_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
-from ui_governance import policy
+from ui_governance import policy, registry
 
 GIT_TIMEOUT = 120  # seconds for one git command; a large change lists and reads its files in a few
 LS_TREE_CHUNK = 500  # paths per git ls-tree call, well under any command-line limit
@@ -371,8 +373,8 @@ def ui_merged(change, paths):
     merged = {}
     for path, data in change.as_merged(sorted(paths)).items():
         if data is CONFLICT:
-            if (path.endswith(".go") and path not in placement.LEGACY_CONSTANTS and path not in placement.parity.SOURCES
-                    and not placement.parity.catalog_source(path)):
+            if (path.endswith(".go") and path != registry.GO_LABS and path not in placement.LEGACY_CONSTANTS
+                    and path not in placement.parity.SOURCES and not placement.parity.catalog_source(path)):
                 versions = (change.repo.blobs(rev, [path]).get(path, b"") for rev in
                             (change.base, change.head, change.ancestor))
                 if not any(placement.has_legacy_placement(text.decode("utf-8")) for text in versions):
@@ -380,6 +382,50 @@ def ui_merged(change, paths):
             raise CheckError(f"{path}: conflicts with the base; resolve the conflict and retry Core UI Governance")
         merged[path] = data
     return merged
+
+
+def ui_registry_failures(change):
+    """Scan only edited Web blobs; materialize declaration files only for a registry change."""
+    web = {path for path in change.touched if path.startswith("web/src/")}
+    changed = ui_merged(change, web) if web else {}
+    before = change.repo.blobs(change.base, web) if web else {}
+    failures = [f"{path}: build-time UI governance data cannot enter Web"
+                for path, data in changed.items() if data and
+                registry.web_references(data) - registry.web_references(before.get(path, b""))]
+    if not any(registry.relevant(path) for path in change.touched if path != placement.FROZEN):
+        return failures
+
+    @cache
+    def directory(rev, parent):
+        return set(change.repo.files_in(rev, [parent]))
+
+    touched = set(change.touched)
+
+    def exists(path):
+        return path in directory(change.head if path in touched else change.base, os.path.dirname(path))
+
+    paths = registry.input_paths(change.repo.files_in(change.base, registry.INPUT_DIRS) + change.touched)
+    merged = ui_merged(change, paths)
+    original = change.repo.blobs(change.base, paths)
+    with tempfile.TemporaryDirectory(prefix="ui-registry-") as temp:
+        base, candidate = Path(temp) / "base", Path(temp) / "candidate"
+        for root, files in ((base, original), (candidate, merged)):
+            for path, data in files.items():
+                if data is not None:
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_bytes(data)
+        try:
+            registry.check(candidate, base=base, exists=exists)
+        except (ValueError, re.error) as error:
+            failures.append(f"UI governance registry: {error}")
+        except (OSError, KeyError, IndexError, TypeError, AttributeError, StopIteration) as error:
+            raise CheckError(f"UI governance registry: cannot verify inputs ({error}); correct them and retry") from error
+    return failures
+
+
+def ui_governance_failures(change):
+    failures, notes = ui_placement_failures(change)
+    return failures + ui_registry_failures(change), notes
 
 
 def ui_parity_failures(change):
@@ -938,7 +984,7 @@ def check(root, base, head):
     """(failure lines, notes, number of files checked) for merging head onto base."""
     change = Change(Repository(root), base, head)
     failures, notes, checked = [], [], set()
-    for gate in (global_failures, ui_placement_failures, baseline_raises, round_files):
+    for gate in (global_failures, ui_governance_failures, baseline_raises, round_files):
         found, skipped = gate(change)
         failures.extend(found)
         notes.extend(skipped)
@@ -959,7 +1005,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.ui_only:
-            failures, notes = ui_placement_failures(Change(Repository(args.root), args.base, args.head))
+            failures, notes = ui_governance_failures(Change(Repository(args.root), args.base, args.head))
+            if notes:
+                raise CheckError("Cannot verify Core UI Governance; resolve and retry: " + "; ".join(notes))
         else:
             failures, notes, checked = check(args.root, args.base, args.head)
     except (CheckError, OSError) as error:

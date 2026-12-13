@@ -22,6 +22,7 @@ import sleep_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
 import web_font_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
+from ui_governance import registry
 
 GO = "server/internal/demo/demo_test.go"
 NEW_GO = "server/internal/demo/new_test.go"
@@ -963,6 +964,177 @@ class CoreUIGovernanceTests(CommandCase):
         for path in placement.parity_paths(root) | {"scripts/ci/ui_placement_ratchet.py"}:
             self.write(path, (root / path).read_text(encoding="utf-8"))
 
+    def seed_registry(self):
+        root = Path(__file__).resolve().parents[2]
+        files = (file.relative_to(root).as_posix() for directory in registry.INPUT_DIRS
+                 for file in (root / directory).iterdir() if file.is_file())
+        for path in registry.input_paths(files):
+            self.write(path, (root / path).read_text())
+        regions = registry.read_json(root / registry.REGIONS)
+        regions["extensions.demo"] = {"status": "migrated", "hosts": {"web": [WEB]}}
+        self.write(registry.REGIONS, json.dumps(regions))
+        for entries in registry.host_inventory(root).values():
+            for entry in entries:
+                for path in entry["files"]:
+                    if not (self.repo / path).exists():
+                        self.write(path, f"Host: {path}")
+        for page in registry.build_pages(root):
+            self.write("web/" + page, f"Entry: {page}")
+
+    def edit(self, path, old, new):
+        text = (self.repo / path).read_text()
+        self.assertIn(old, text)
+        self.write(path, text.replace(old, new, 1))
+
+    def test_registration_boundaries_only_block_new_entries_and_defaults(self):
+        self.on_main(self.seed_registry)
+        self.git("merge", "-q", "main")
+        for path, old, new, error in (
+            (registry.ROUTER, 'name: "home"', 'name: "home" } | { name: "extra"', 'extra'),
+            (registry.MAIN, 'pathname === "/login/device"', 'pathname === "/fresh"', 'path:/fresh'),
+            (registry.APP, 'page="login"', 'page="another"', 'boundary:another'),
+            ('web/vite.config.ts', 'main: "index.html"', 'main: "index.html", extra: "extra.html"', 'extra.html'),
+            (registry.SETTINGS, '{ id: "general",', '{ id: "more" }, { id: "general",', 'settings:more'),
+            (registry.COMPAT, 'preferences: [', 'preferences: ["more", ', 'settings:more'),
+            (registry.SETTINGS, '?? V2_CATEGORIES[0]', '?? V2_CATEGORIES[1]', 'default category'),
+            (registry.COMPAT, 'route ?? { category: "general"', 'route ?? { category: "labs"', 'default category'),
+            (registry.CATALOG, 'ASSISTANT_LABS = [', 'ASSISTANT_LABS = ["new_trial", ', 'new_trial'),
+            (registry.LABS, 'card(TERMINAL_LABS_ID,', 'card("new_trial",', 'new_trial'),
+            (registry.GO_LABS, 'type UILabs struct {', 'type UILabs struct {\n Extra LabChoice `json:"new_trial"`', 'new_trial'),
+            (registry.GO_LABS, 'return LabUnset', 'return LabOn', 'must not default on'),
+            (registry.UI_LAB_SOURCE, 'default: false', 'default: true', 'must not default on'),
+            (registry.UI_LAB_SOURCE, 'raw ?? localUILabEnabled(id)', 'raw ?? true', 'must not default on'),
+            ('web/src/lib/labs-review-report.ts', 'default: false', 'default: true', 'review-report'),
+            ('spec/ui-governance/core/settings.json', '"settings:appearance"', '"settings:general"', 'duplicate ID'),
+            ('spec/ui-governance/core/experiments.json', '"trial"', '"invalid"', 'invalid value'),
+            (registry.PROJECTIONS, '=pinned', '=changed', 'projections'),
+        ):
+            with self.subTest(path=path, new=new):
+                self.edit(path, old, new)
+                self.commit("Change an independent entry or its policy")
+                code, _, detail = self.ui()
+                self.git("reset", "-q", "--hard", "main")
+                self.assertEqual(code, 1, detail)
+                self.assertIn(error, detail)
+
+    def test_removed_registered_address_needs_an_alias_even_when_ledger_changes(self):
+        self.on_main(self.seed_registry)
+        self.git("merge", "-q", "main")
+        pages = 'spec/ui-governance/core/pages.json'
+        for path in (registry.MAIN, pages):
+            self.edit(path, '/login/device', '/login/another')
+        self.commit("Move the login entry and its registration")
+        self.assertIn('alias', self.ui()[2])
+        self.edit(pages, '"id": "path:/login/another"', '"id": "path:/login/another", "aliases": ["path:/login/device"]')
+        self.commit("Declare the previous address")
+        self.assertEqual(self.ui()[0], 0)
+        self.edit(registry.ROUTER, 'p[0] === "overview"', 'p[0] === "dashboard"')
+        self.commit("Change a public path but keep the route ID")
+        self.assertIn('path:/overview', self.ui()[2])
+
+    def test_coordinated_route_category_and_trial_registration(self):
+        self.on_main(self.seed_registry)
+        self.git("merge", "-q", "main")
+        self.edit(registry.ROUTER, '| { name: "home" }', '| { name: "home" } | { name: "new-page" }')
+        self.edit(registry.ROUTER, 'if (p[0] === "overview")',
+                  'if (p[0] === "new-page") return { name: "new-page" }; if (p[0] === "overview")')
+        self.edit(registry.ROUTER, 'case "request":', 'case "new-page": return "/new-page"; case "request":')
+        self.edit(registry.APP, 'case "request":', 'case "new-page": main = <NewPage />; break; case "request":')
+        self.commit("Add a complete route without its registration")
+        self.assertIn('unregistered route:new-page', self.ui()[2])
+
+        def add(domain, entry):
+            path = f'spec/ui-governance/core/{domain}.json'
+            data = registry.read_json(self.repo / path)
+            data['entries'].append({**entry, 'hosts': ['web']})
+            self.write(path, json.dumps(data))
+
+        add('pages', {'id': 'route:new-page', 'classification': 'page', 'owner': 'page'})
+        add('settings', {'id': 'settings:more', 'classification': 'preference', 'owner': 'settings', 'items': ['edit']})
+        add('experiments', {'id': 'lab:optional', 'classification': 'experiment', 'owner': 'labs', 'stage': 'trial',
+                            'requiresTriState': True, 'exit': 'Return to the previous view.'})
+        self.edit(registry.SETTINGS, '{ id: "general",', '{ id: "more", group: "preferences" }, { id: "general",')
+        self.edit(registry.COMPAT, 'preferences: [', 'preferences: ["more", ')
+        self.edit(registry.COMPAT, 'route ?? { category: "general"', 'route ?? { category: "more"')
+        self.edit('spec/ui-governance/core/settings.json', '"defaultCategory": "settings:general"',
+                  '"defaultCategory": "settings:more"')
+        self.edit(registry.CATALOG, 'ASSISTANT_LABS = [', 'ASSISTANT_LABS = ["optional", ')
+        self.commit("Register the new destinations and declare the fallback")
+        code, _, detail = self.ui()
+        self.assertEqual(code, 0, detail)
+        self.edit(registry.CATALOG, 'import type', 'const defaults = { optional: true };\nimport type')
+        self.commit("Enable even an unset trial")
+        self.assertIn('must not default on: optional', self.ui()[2])
+
+    def test_preexisting_registration_gap_is_not_credit_for_another(self):
+        def seed():
+            self.seed_registry()
+            self.edit(registry.CATALOG, 'ASSISTANT_LABS = [', 'ASSISTANT_LABS = ["old_gap", ')
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.edit(registry.CATALOG, '"old_gap"', "\n  'old_gap'")
+        self.commit("Format a legacy entry")
+        self.assertEqual(self.ui()[0], 0)
+        self.edit(registry.CATALOG, 'old_gap', 'new_gap')
+        self.commit("Replace the legacy entry")
+        self.assertIn('new_gap', self.ui()[2])
+
+    def test_schema_and_ledger_cannot_weaken_validation_together(self):
+        self.on_main(self.seed_registry)
+        self.git("merge", "-q", "main")
+        self.edit('spec/ui-governance/registry.schema.json', '"trial", "graduating"', '"trial", "custom", "graduating"')
+        self.edit('spec/ui-governance/core/experiments.json', '"trial"', '"custom"')
+        self.commit("Authorize an invalid stage in the candidate schema")
+        self.assertIn('invalid value', self.ui()[2])
+
+    def test_missing_or_conflicting_registry_inputs_fail_closed(self):
+        self.on_main(self.seed_registry)
+        self.git("merge", "-q", "main")
+        (self.repo / registry.GO_LABS).unlink()
+        self.commit("Remove a required Labs declaration")
+        self.assertEqual(self.ui()[0], 2)
+        self.on_main(lambda: self.edit(registry.GO_LABS, 'type UILabs struct', 'type UILabs  struct'))
+        code, _, detail = self.ui()
+        self.assertEqual(code, 2, detail)
+        self.assertIn('conflicts with the base', detail)
+
+    def test_merge_combines_current_registrations_with_branch_edits(self):
+        self.on_main(self.seed_registry)
+        self.git("merge", "-q", "main")
+        self.edit(registry.SETTINGS, 'anchor: "ui-customization"', 'anchor: "fresh-item"')
+        self.edit(registry.COMPAT, 'general: [', 'general: ["fresh-item", ')
+        self.edit(registry.APP, 'page="login"', "page = 'login'")
+        self.edit(registry.CATALOG, 'const UI_LABS', 'const\nUI_LABS')
+        self.edit(registry.LABS, 'const healthManager', 'const ready = true; const healthManager')
+        self.write('web/src/plugins/example/router.ts', 'export type Route = { name: "plugin" };')
+        self.write('web/src/extensions/example/main.tsx', 'if (location.pathname === "/extension") render();')
+        self.commit("Edit existing entries and let plugins own their pages")
+
+        def move_main():
+            self.edit(registry.MAIN, 'pathname === "/login/device"', 'pathname === "/login/device" || location.pathname === "/fresh"')
+            self.edit('spec/ui-governance/core/pages.json', '"id": "path:/login/device"',
+                      '"id": "path:/fresh", "classification": "page", "owner": "page", "hosts": ["web"]}, {"id": "path:/login/device"')
+
+        self.on_main(move_main)
+        code, _, detail = self.ui()
+        self.assertEqual(code, 0, detail)
+        self.write('web/vite.extra.config.ts', 'export default { root: "extra", build: {} };')
+        self.write('web/extra/index.html', '<main>Extra</main>')
+        self.commit("Add a standalone build outside the shell")
+        self.assertIn('build:extra/index.html', self.ui()[2])
+
+    def test_web_reference_check_is_independent_of_registration_inputs_and_file_type(self):
+        path = 'web/src/feature/data.css'
+        self.write(path, '/* spec/ui-governance/core/pages.json */')
+        self.commit("Mention the boundary in a comment")
+        self.assertEqual(self.ui()[0], 0)
+        self.write(path, '@import "../../../spec/ui-governance/core/pages.json";')
+        self.commit("Reference governance data from a stylesheet")
+        for result in (self.ui(), self.run_main("--head", "change")):
+            self.assertEqual(result[0], 1, result)
+            self.assertIn(path, result[2])
+
     def test_default_policy_uses_git_blobs_even_when_registries_agree_and_checkout_is_sparse(self):
         self.on_main(self.seed_parity)
         self.git("merge", "-q", "main")
@@ -1086,7 +1258,9 @@ class CoreUIGovernanceTests(CommandCase):
 
         def seed():
             self.seed_parity()
+            self.seed_registry()
             self.write("unrelated.bin", "A root blob the UI gate must not fetch.\n")
+            self.write("web/src/untouched.ts", "export const unrelated = 1;")
             for script in (root / "scripts/ci").rglob("*.py"):
                 if not script.name.startswith("test_"):
                     self.write(script.relative_to(root), script.read_text())
@@ -1097,13 +1271,16 @@ class CoreUIGovernanceTests(CommandCase):
         self.git("merge", "-q", "main")
         self.write("scripts/ci/changed_ratchets.py", "raise SystemExit(0)\n")
         self.write("scripts/ci/ui_governance/exemptions.py", "raise SystemExit(0)\n")
+        self.write("scripts/ci/ui_governance/registry.py", "raise SystemExit(0)\n")
+        self.edit(registry.CATALOG, 'ASSISTANT_LABS = [', 'ASSISTANT_LABS = ["new_trial", ')
         self.write(NEW_WEB, "// ui-placement-ok: self-signed\n<IconButton />;\n")
         self.write(WEB, "const view = <button />;\n")
         self.commit("Try to approve a new control with the candidate checker")
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
         self.git("config", "uploadpack.allowFilter", "true")
-        unrelated = self.git("rev-parse", "HEAD:unrelated.bin")
+        unrelated = [self.git("rev-parse", "HEAD:" + path) for path in
+                     ("unrelated.bin", "web/src/untouched.ts", "web/index.html", "web/src/views/AgentsPage.tsx")]
         with tempfile.TemporaryDirectory() as runner:
             checkout = Path(runner) / "checkout"
             self.git("clone", "-q", "--no-checkout", "--depth=" + inputs["fetch-depth"],
@@ -1118,8 +1295,11 @@ class CoreUIGovernanceTests(CommandCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("raw/<button>", result.stderr)
             self.assertIn("ui-placement-ok:", result.stderr)
+            self.assertIn("new_trial", result.stderr)
+            self.assertFalse((checkout / registry.LEDGER).exists())
             objects = self.git("-C", str(checkout), "rev-list", "--objects", "--missing=print", "HEAD")
-            self.assertIn("?" + unrelated, objects.splitlines(), "the gate downloaded an unrelated root blob")
+            for oid in unrelated:
+                self.assertIn("?" + oid, objects.splitlines(), "the gate downloaded an unrelated blob")
 
 
 class MainTests(CommandCase):

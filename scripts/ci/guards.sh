@@ -23,6 +23,7 @@ ci_run 'Web e2e networkidle waits' 60 python3 scripts/ci/web_e2e_wait_ratchet.py
 ci_run 'Web module boundary disables' 60 python3 scripts/ci/web_module_boundary_ratchet.py
 # Cross-client public placement parity, migrated Web hosts and legacy defaults (#28869).
 ci_run 'UI placement ratchet' 60 python3 scripts/ci/ui_placement_ratchet.py
+ci_run 'Core UI governance registry' 60 python3 scripts/ci/ui_governance/registry.py
 # Engineering jargon and UI anti-patterns in everyday web copy may stay or fall, never rise (#18027).
 ci_run 'Everyday web copy' 60 python3 scripts/ci/everyday_copy_ratchet.py
 # Lines of Chinese, Japanese or Korean text in docs/, and CLAUDE.md's length, may stay or fall, never rise (#22564).
