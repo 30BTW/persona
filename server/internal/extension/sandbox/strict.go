@@ -75,7 +75,7 @@ func ProbeNamespaces() error {
 		return err
 	}
 	args := []string{"--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-net", "--unshare-uts", "--cap-drop", "ALL"}
-	for _, d := range systemDirs {
+	for _, d := range sandboxSystemDirs() {
 		args = append(args, "--ro-bind-try", d, d)
 	}
 	args = append(args, "--ro-bind", "/proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--remount-ro", "/", "--", "/bin/sh", "-c",
