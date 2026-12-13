@@ -10,16 +10,28 @@ MCP tool descriptions and parameter explanations shown to models are also prompt
 
 ## Language migration
 
-User- and agent-facing prompts must carry the caller's language through a `Language` or `Lang` field. New or
-changed language-aware templates have en, zh-Hans and ja caller-level goldens. Source quotations, identifiers,
-recorded decisions and the owner's words remain data: do not translate or rewrite them to match the interface.
+Three boundaries govern prompt language; they are the repository's steady state, not a migration phase:
 
-The migration in #5976 establishes the contract, a wake-message example and a downward-only inventory. It does
-not claim that every historical prompt has been translated. The follow-ups below own the remaining areas; each
-must audit all production callers and any parser before changing the text. Use `answerLanguage(hello.Locale)`
-for the owner's native language name (`English`, `日本語`, empty for zh-Hans), or the existing i18n-code `Lang`
-pattern where the caller already uses it. Instruction-only language hints and fully translated templates are both
-supported; a hint alone is not evidence that user-visible injected instructions have been translated.
+1. **Human-facing product copy stays trilingual.** UI text and other copy people read go through the localization
+   resources (`web/src/i18n/locales/`, Apple `.xcstrings`, Android `strings.xml`, Harmony resources and
+   `server/internal/i18n/locales/`) in en, zh-Hans and ja. This document does not change that.
+2. **Engineering documentation and built-in skills are English.** `server/internal/assistantskills/builtin/` is
+   model- and Agent-facing source: concise English, with no CJK.
+3. **Model-facing prompts are English single-source.** `server/internal/prompts/` instructs the model in English.
+   Where a prompt generates user-facing prose, it states the output language explicitly (the owner's or interface
+   language, or the recording's language) instead of carrying whole zh-Hans / ja instruction branches. Source
+   quotations, identifiers, recorded decisions and the owner's words remain data: do not translate or rewrite them.
+   Protocol markers, enum values and other parser-bound literals keep their exact bytes.
+
+The policy applies to new and refactored prompts. The historical migration in #5976 and the Agent migration in
+#6268, with the compatibility sections below, stay valid for the prompts they already localized: their
+empty-language branches and existing goldens may remain byte-for-byte while those prompts are not otherwise
+changed. That compatibility is not a model for new prompts: a new template may not add `if .Language` /
+`if eq .Lang` instruction branches or CJK instruction text.
+Use `answerLanguage(hello.Locale)` for the owner's native language name (`English`, empty for zh-Hans), or the
+existing i18n-code `Lang` pattern where the caller already uses it. An output-language clause belongs only where
+the prompt produces user-facing prose; pure model instructions stay English. A hint alone is not evidence that
+user-visible injected instructions have been translated.
 
 ### Supervision delivery evidence
 
@@ -132,23 +144,37 @@ message as the owner's input.
 
 ### Ratchet and acceptance
 
-`scripts/ci/prompt_language_ratchet.py` runs in the repository CI guards. It counts CJK-bearing `.md` templates
-without an actual `if` on `.Language` or `.Lang`, including language handling inherited through a template called
-with the same data. Comments and quoted mentions do not qualify. The baseline records both directory counts and
-filenames: a new omission fails even when another file in that directory was removed. There are no source
-exemptions. The checker also compares the baseline against `CI_BASE_SHA` (otherwise `origin/main`) when it exists
-there, so editing the JSON cannot raise the allowance. Only a new omission fails: a resolved prompt still in the
-baseline passes with a notice, and with a base given (`--base` or `CI_BASE_SHA`, not the `origin/main` fallback) a
-prompt the merge base already handles may not lose its language handling again while the baseline still lists it
-(`docs/operations/testing.md`, "Count ratchets"). Removing resolved entries is
-tidying anyone can do, with `--update` (which refuses increases) or `python3 scripts/ci/lower_baselines.py`. This is
-a structural guard, not a check of translation quality, caller wiring or model behavior.
+Two guards in `scripts/ci/guards.sh` keep the boundaries:
 
-The initial inventory is computed from this checkout rather than the issue's earlier audit. A migration needs
-caller-level goldens, synthetic delivery and parser tests where applicable, and unchanged default/Chinese goldens.
-The checker has negative tests for new files/directories, replacing an omission at the same count, quoted/comment
-mentions, include cycles and attempts to raise the baseline. Judge behavior and recording-language live checks
-still follow the rules below when those prompts change.
+- `scripts/ci/prompt_language_ratchet.py` is the historical migration guard. It counts CJK-bearing `.md` templates
+  without an actual `if` on `.Language` or `.Lang`, including language handling inherited through a template called
+  with the same data. Comments and quoted mentions do not qualify. The baseline records both directory counts and
+  filenames: a new omission fails even when another file in that directory was removed. There are no source
+  exemptions. The checker also compares the baseline against `CI_BASE_SHA` (otherwise `origin/main`) when it exists
+  there, so editing the JSON cannot raise the allowance. Only a new omission fails: a resolved prompt still in the
+  baseline passes with a notice, and with a base given (`--base` or `CI_BASE_SHA`, not the `origin/main` fallback) a
+  prompt the merge base already handles may not lose its language handling again while the baseline still lists it
+  (`docs/operations/testing.md`, "Count ratchets"). Removing resolved entries is tidying anyone can do, with
+  `--update` (which refuses increases) or `python3 scripts/ci/lower_baselines.py`. This is a structural guard, not a
+  check of translation quality, caller wiring or model behavior.
+- `scripts/ci/prompt_english_ratchet.py` is the English single-source guard. It records every `.md` template under
+  `server/internal/prompts/` that still contains a CJK character, by directory and filename
+  (`scripts/ci/prompt_english_baseline.json`), including legacy trilingual templates; a new CJK-bearing file fails
+  even when it has `if .Language`. Built-in skills under `server/internal/assistantskills/builtin/` allow zero CJK,
+  with no baseline. The prompt baseline may only shrink: `--update` refuses a raise or an added file, the baseline is
+  compared with `CI_BASE_SHA` (otherwise `origin/main`) when it exists there, and with a base given a prompt the
+  merge base had already cleaned may not gain CJK again (`scripts/ci/ratchet_base.py`). `scripts/ci/lower_baselines.py`
+  lowers it with every other count ratchet. Source data, protocol markers and parser-bound literals stay untouched;
+  the guard only forbids CJK instruction text in the model-facing source.
+
+Acceptance for a prompt change: new or refactored instructions are English; user-facing output has an explicit
+language rule; no new CJK-bearing prompt file and no CJK in a built-in skill; caller-level goldens cover the
+output-language cases, with unchanged default and compatibility goldens unless the change's issue records a
+justified migration. A new language-aware template still gets en / zh-Hans / ja caller-level goldens for the
+generated prose, but those variants differ in the output-language clause and data, not in duplicated instruction
+text. The English guard has negative tests for a new CJK file with a language branch, a built-in skill with CJK, a
+same-count replacement, a raised baseline, a missing baseline and a prompt cleaned at the merge base. Judge behavior
+and recording-language live checks still follow the rules below when those prompts change.
 
 ### Channel, bot and shared prompts (#6275)
 
@@ -508,11 +534,24 @@ supervision procedures stay in the per-conversation policy. The setting defaults
   `Names()` parses every template, so the tests surface it first, and `TestEachTemplateParsesItsIncludes` checks that rendering any template on a fresh set parses everything it may include.
   Rendering errors (wrong field names) panic directly, never handing a partial prompt to a model. `TestEveryTemplateIsUsed` catches unused templates.
 - To write literal `{{` in a prompt: `{{"{{"}}`.
-- Where user-facing output instructions say "use Chinese", replace that with a `Language` field (the language's own name, `English`, `日本語`; callers use `assistant.answerLanguage(hello.Locale)`, passing empty for zh-Hans),
-  and `{{if .Language}}用{{.Language}}{{else}}用中文{{end}}` in the template ("use [Language]", otherwise "use Chinese"). Empty remains byte-for-byte identical to the original, leaving existing goldens unchanged; en / ja have separate `*.en.golden` / `*.ja.golden`
-  (`assistant/claude_md.md`, `inbox/triage.md`, `inbox/group.md`, `inbox/draft.md`, `tools/session_title.md`; `docs/protocol/i18n.md`).
-  Knowledge-base prompts (`kb/`) are Chinese too. Those that write for the user from a recording (`kb/recording.md`, `minutes.md`, `minutes_merge.md`, `day_recap.md`, `day_recap_merge.md`) take `KBOwner.Language`, for the recording's language (else the owner's), and include `kb/write_language.md`, which says to write everything in it whatever languages the transcript mixes (#5906, `docs/assistant/meeting-minutes.md`, "How the hub generates them"). Unlike the rule above, their empty value is not byte-for-byte the old text: the mixed-language rule applies to Chinese output too, so their zh goldens changed on purpose, in the one sentence that asked for Chinese (now the empty branch of `kb/write_language.md`) and nowhere else. Their en / ja goldens come from the engine (`modules/recording/writers/minutes_language_test.go`). Other `kb/` templates remain in the language-migration inventory until their follow-up classifies generated output and source-preserving data; persisted knowledge is never rewritten just because the UI language changes (`docs/protocol/i18n.md`, "Follow-up work").
-- Voice prompts (all under `voice/` since #3501; `instructions.md`, `target.md`, `agent_message.md`, `status.md`, `folded.md` in #3502, `ask.md`, `needs_you.md`, `answered.md` in #3504, `progress.md`, `observed.md`, `failure.md` in #3503, `nudge.md` in #2297, `read_aloud.md` in #5004, `meeting.md` in #3862 phase 4, `transcribe_caption.md` and `transcribe_verbatim.md` in #3862, `tts_after_ack.md` in #17843, `avatar.md` in #29854) have three whole-language versions. `Lang` is an i18n code (`en`, `ja`, otherwise Chinese),
+- **Model prompts are English single-source.** Write instructions in English; a new or refactored template does
+  not add `if .Language` / `if eq .Lang` instruction branches or CJK instruction text. Where the prompt generates
+  user-facing prose, pass the output language through a `Language` / `Lang` field and state it explicitly in one
+  clause (the language's own name `English`; callers use `assistant.answerLanguage(hello.Locale)`, empty for
+  zh-Hans, or the existing i18n code). Keep source quotations, identifiers, protocol markers and parser-bound
+  literals unchanged. Existing localized prompts keep their current empty-language bytes and en / ja goldens until
+  their own migration changes them (`assistant/claude_md.md`, `inbox/triage.md`, `inbox/group.md`, `inbox/draft.md`,
+  `tools/session_title.md`; `docs/protocol/i18n.md`).
+  Legacy knowledge-base prompts still carry Chinese instructions in the English ratchet's baseline. Those that write
+  for the user from a recording (`kb/recording.md`, `minutes.md`, `minutes_merge.md`, `day_recap.md`,
+  `day_recap_merge.md`) take `KBOwner.Language`, for the recording's language (else the owner's), and include
+  `kb/write_language.md`, which says to write everything in it whatever languages the transcript mixes (#5906,
+  `docs/assistant/meeting-minutes.md`, "How the hub generates them"). Their empty value is not byte-for-byte the old
+  text: the mixed-language rule applies to Chinese output too, so their zh goldens changed on purpose, in the one
+  sentence that asked for Chinese (now the empty branch of `kb/write_language.md`) and nowhere else. Their en / ja
+  goldens come from the engine (`modules/recording/writers/minutes_language_test.go`). Persisted knowledge is never
+  rewritten just because the UI language changes (`docs/protocol/i18n.md`, "Follow-up work").
+- Legacy voice prompts (all under `voice/` since #3501; `instructions.md`, `target.md`, `agent_message.md`, `status.md`, `folded.md` in #3502, `ask.md`, `needs_you.md`, `answered.md` in #3504, `progress.md`, `observed.md`, `failure.md` in #3503, `nudge.md` in #2297, `read_aloud.md` in #5004, `meeting.md` in #3862 phase 4, `transcribe_caption.md` and `transcribe_verbatim.md` in #3862, `tts_after_ack.md` in #17843, `avatar.md` in #29854) keep three whole-language versions until their own migration. `Lang` is an i18n code (`en`, `ja`, otherwise Chinese),
   with `{{if eq .Lang "en"}}…{{else if eq .Lang "ja"}}…{{else}}…{{end}}` in the template. Goldens are `voice/testdata/prompts/<name>.<branch>.<zh-Hans|en|ja>.golden`
   (`go test ./internal/modules/voice -run Golden`, `UPDATE_GOLDEN=1` to update). The fast layer speaks to the user; writing in the user's language makes the model continue in that language.
 

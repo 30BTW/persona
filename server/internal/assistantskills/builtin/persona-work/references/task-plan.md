@@ -32,7 +32,7 @@ When the matter is unclear, call `task_plan` with the proposed tasks and `previe
 
 ## Read-only and edits
 
-- Edits need `readonly=false` and write permission. `readonly: true` adds 「本任务只读：不改项目文件、不提交、不对外写入」 to the brief.
+- Edits need `readonly=false` and write permission. `readonly: true` adds the read-only task instruction to the brief (do not change project files, commit, or write to external systems).
 - With `readonly`, Claude uses `bypassPermissions` with the read-only brief. Codex uses `plan` unless `assistant.readonly_mode=prompt`. Pi and Cursor refuse.
 - Antigravity (`agy`) refuses a read-only start when the launcher has no supported read-only mode. Eligible companion or managed launches can use `bypassPermissions` with the read-only brief. A companion start in `plan` requires advertised read-only support.
 - On `continues`, a `plan` predecessor stays `plan` for read-only work (even in prompt mode). With `permission` omitted, `bypassPermissions` carries over only to an eligible allow-all target. Codex keeps `plan` (or `default` in prompt mode).

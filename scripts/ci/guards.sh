@@ -32,6 +32,8 @@ ci_run 'CLAUDE.md size' 60 python3 scripts/ci/claude_md_size_ratchet.py
 # may only go, never come: a new one fails (docs/operations/testing.md "Count ratchets", #15397). No Go needed.
 ci_run 'Migration enum and JSON checks' 60 python3 scripts/ci/migration_enum_check.py
 ci_run 'Prompt language migration' 60 python3 scripts/ci/prompt_language_ratchet.py
+# Model-facing prompts and built-in skills are English single-source; CJK may only disappear (#31001).
+ci_run 'Prompt English single source' 60 python3 scripts/ci/prompt_english_ratchet.py
 # A change to the voice module's code raises the official voice package version it records (#28665); with no
 # CI_BASE_SHA there is nothing to compare and it passes.
 ci_run 'Voice package record' 60 python3 scripts/ci/voice_package_record.py

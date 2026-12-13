@@ -350,7 +350,7 @@ func TestListAndDescriptions(t *testing.T) {
 	got := List(user, Selection{})
 	// The user's, then the built-in ones that need no connector (persona-office and persona-views).
 	if len(got) != 4 || got[0] != (Skill{"alpha", "quoted one", "user"}) || got[1] != (Skill{"folded", "first line second line", "user"}) ||
-		got[2].Name != "persona-office" || got[2].Source != "builtin" || !strings.HasPrefix(got[2].Description, "生成 Word") ||
+		got[2].Name != "persona-office" || got[2].Source != "builtin" || !strings.HasPrefix(got[2].Description, "Create Word") ||
 		got[3].Name != "persona-views" || got[3].Source != "builtin" || !strings.HasPrefix(got[3].Description, "Use before constructing persona-view") {
 		t.Fatalf("%+v", got)
 	}
@@ -469,9 +469,9 @@ func TestOfficeScript(t *testing.T) {
 	bin := filepath.Join(dir, "personad")
 	os.WriteFile(bin, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755)
 	script := filepath.Join(dir, "skill", "scripts", "office.sh")
-	cmd := exec.Command("sh", script, "docx", "周报.md", "-o", "周报.docx")
+	cmd := exec.Command("sh", script, "docx", "report.md", "-o", "report.docx")
 	cmd.Env = []string{"PERSONA_BIN=" + bin, "HOME=" + dir, "PATH=/usr/bin:/bin"}
-	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "office docx 周报.md -o 周报.docx" {
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "office docx report.md -o report.docx" {
 		t.Fatalf("%v %s", err, out)
 	}
 	cmd = exec.Command("sh", script, "check", "x.docx")

@@ -151,6 +151,8 @@ RATCHETS = (
             [PYTHON, "scripts/ci/migration_enum_check.py", "--update"], timeout=300),
     Ratchet("prompt-language", "prompt templates without language handling", ["scripts/ci/prompt_language_baseline.json"],
             [PYTHON, "scripts/ci/prompt_language_ratchet.py", "--update"], timeout=300),
+    Ratchet("prompt-english", "CJK-bearing model prompts and built-in skills", ["scripts/ci/prompt_english_baseline.json"],
+            [PYTHON, "scripts/ci/prompt_english_ratchet.py", "--update"], timeout=300),
     Ratchet("apple-design-rules", "SecureField, AppStyle reads outside the design layer and launchPersona() in Apple sources",
             ["scripts/test/apple_design_rules_baseline.json"],
             [PYTHON, "scripts/test/test_apple_design_rules.py", "--update"], timeout=300),

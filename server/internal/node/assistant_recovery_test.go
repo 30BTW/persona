@@ -107,7 +107,7 @@ done
 			t.Fatal(err)
 		}
 		for _, block := range line.Message.Content {
-			if strings.Contains(block.Text, "因模型服务的一次临时错误中断") {
+			if strings.Contains(block.Text, "temporary model-service error") {
 				retryText = block.Text
 			}
 		}

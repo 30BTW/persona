@@ -236,7 +236,7 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	if err := json.Unmarshal(startRaw, &startReq); err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{"MEMORY.md", sharedMem, "apply_patch", "跨对话保留的记忆"} {
+	for _, forbidden := range []string{"MEMORY.md", sharedMem, "apply_patch", "memory that persists across conversations"} {
 		if strings.Contains(startReq.Params.DeveloperInstructions, forbidden) {
 			t.Errorf("OriginInbox Codex developerInstructions leaked %q:\n%s", forbidden, startReq.Params.DeveloperInstructions)
 		}
@@ -403,7 +403,7 @@ func TestInboxRuntimeOmitsMemoryDirInstructionsAndRemoteMemoryTools(t *testing.T
 	if !strings.Contains(withGate, "## Example Gate") || !strings.Contains(withGate, "example_tool") {
 		t.Errorf("runtimeInstructionsWithTools without memDir lost gate section:\n%s", withGate)
 	}
-	for _, forbidden := range []string{"## 记忆", "MEMORY.md", "memory_write", "用文件工具（write / edit）改这个目录"} {
+	for _, forbidden := range []string{"## Memory", "MEMORY.md", "memory_write", "Use file tools (write / edit)"} {
 		if strings.Contains(withGate, forbidden) {
 			t.Errorf("runtimeInstructionsWithTools without memDir still contained %q:\n%s", forbidden, withGate)
 		}
@@ -563,7 +563,7 @@ func TestInboxBuiltinAgyDeniesSharedMemoryWithoutApprovalCard(t *testing.T) {
 		t.Errorf("OriginInbox built-in agy session.send must not include memory_dir: %#v", sendP["memory_dir"])
 	}
 	sendCtx, _ := sendP["context"].(string)
-	for _, forbidden := range []string{"## 记忆", "MEMORY.md", sharedMem, "用文件工具（write / edit）改这个目录"} {
+	for _, forbidden := range []string{"## Memory", "MEMORY.md", sharedMem, "Use file tools (write / edit)"} {
 		if strings.Contains(sendCtx, forbidden) {
 			t.Errorf("OriginInbox built-in agy context leaked %q:\n%s", forbidden, sendCtx)
 		}

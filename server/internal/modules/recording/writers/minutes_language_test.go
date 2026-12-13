@@ -156,7 +156,7 @@ func TestMinutesChunkedInTheRecordingsLanguage(t *testing.T) {
 		if strings.Contains(system, "已经分段整理过") {
 			return `{"title":"Long review","points":[{"text":"The opening","line":1}],"decisions":[{"text":"Keep the cap","line":1}]}`, nil
 		}
-		first := strings.SplitN(strings.SplitN(user, "转写：\n", 2)[1], " ", 2)[0] // "[N]"
+		first := strings.SplitN(strings.SplitN(user, "Transcript:\n", 2)[1], " ", 2)[0] // "[N]"
 		return fmt.Sprintf(`{"points":[{"text":"The opening","line":%q}]}`, first), nil
 	}}
 	e := goldenEngine(t, model)

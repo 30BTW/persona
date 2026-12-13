@@ -304,7 +304,7 @@ func TestMinutesPartStoppedEarly(t *testing.T) {
 		t.Fatalf("%d part calls, want 3", len(parts))
 	}
 	first := lineNumRe.FindStringSubmatch(parts[2])
-	if first == nil || first[1] != "361" || !strings.Contains(parts[2], "这是第 2 / 2 段") {
+	if first == nil || first[1] != "361" || !strings.Contains(parts[2], "This is part 2 of 2.") {
 		t.Errorf("asked again for:\n%.300s", parts[2])
 	}
 	m, err := e.Store.ReadMinutes(recID)
@@ -642,7 +642,7 @@ func TestMinutesOneCallStoppedEarly(t *testing.T) {
 		if n := e.WriteMinutes(context.Background(), 1); (n == 1) != c.wrote {
 			t.Fatalf("%s: wrote %d", c.name, n)
 		}
-		if len(users) != c.calls || !strings.Contains(users[1], "这是第 2 / 2 段") || lineNumRe.FindStringSubmatch(users[1])[1] != "41" { // i18n-ignore: the prompt's words
+		if len(users) != c.calls || !strings.Contains(users[1], "This is part 2 of 2.") || lineNumRe.FindStringSubmatch(users[1])[1] != "41" {
 			t.Fatalf("%s: %d calls", c.name, len(users))
 		}
 		if !c.wrote {

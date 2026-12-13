@@ -122,7 +122,7 @@ This is a public open-source repository; everyone and every Agent maintains it t
   device-native capabilities, and offline/low-latency UX (`docs/architecture/server-first-logic.md`).
 - **Prompts live in `server/internal/prompts/`** (MCP tool descriptions under `mcp/`): one prompt per file, composed with templates, never
   built with `fmt` / `+` in Go. Update the golden tests and read the diff (`docs/assistant/prompts.md`).
-- **Prompt language**: user- and agent-facing templates carry `Language` / `Lang` from the caller and add en / zh-Hans / ja goldens. Preserve source data and existing empty-language bytes; follow `docs/assistant/prompts.md` ("Language migration"). The prompt-language CI inventory may only shrink.
+- **Prompt language**: model-facing prompts (`server/internal/prompts/`) and built-in skills (`server/internal/assistantskills/builtin/`) are English single-source; a prompt that generates user-facing prose states its output language explicitly. Keep quoted source data, protocol markers and parser-bound identifiers; the CJK prompt inventory may only shrink. Human-facing product copy stays trilingual through the localization resources (`docs/assistant/prompts.md`, "Language migration").
 - **Phones reach the hub directly over the internet** (TLS, preferring IPv6; VPNs are the user's own business), with the LAN kept
   compatible (`docs/operations/network.md`) An organization can instead keep everything on its own network
   (`security.private_network_only`, "Office network mode" there).
