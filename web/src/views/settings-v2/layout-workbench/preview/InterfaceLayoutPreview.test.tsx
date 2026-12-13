@@ -16,9 +16,16 @@ import {
   conversationHeaderPlacementBinding, projectConversationHeaderPlacements, resolveConversationHeaderPlacements,
   type PlacementID,
 } from "../../../chat/conversation-header-placements";
+import {
+  NAV_CONVERSATION_CREATE as create, NAV_CONVERSATION_DISPLAY as display,
+  NAV_CONVERSATION_PINNED_SECTION as pinned, NAV_CONVERSATION_TAG_GROUPS as tags,
+  NAV_CONVERSATION_WAITING_SECTION as waiting, NAV_CONVERSATION_RECENT_SECTION as recent,
+  SIDEBAR_CONVERSATIONS_REGION, projectSidebarConversations, sidebarConversationsPlacementBinding,
+} from "../../../sidebar-placements";
 import { InterfaceLayoutPreview } from "../../InterfaceLayoutPreview";
 import type { WorkbenchScene } from "../../interface-layout-catalog";
 import { createWorkbenchProjection, withNavigationPreferences } from "../projection";
+import { PreviewSidebar } from "./PreviewSidebar";
 import { ChatScene } from "./scenes/ChatScene";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -71,6 +78,61 @@ function renderChat(
   ));
   return { snapshot, onSelectItem };
 }
+
+describe("sidebar conversation placement fidelity", () => {
+  const all = Object.keys(sidebarConversationsPlacementBinding.entries);
+  const region_id = uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION);
+  const scope = webUIPlacementScope("regular");
+  const bucket = (ids: string[]): UIPlacementBucket => ({
+    region_id, scope: uIPlacementScope("global"),
+    entries: ids.map((id) => ({ id: uIPlacementID(id), binding: { hosts: ["web"] }, visibility: "pinned" })),
+  });
+
+  it.each([
+    { name: "old baseline", adopted: [display, create], order: [], sections: [pinned, tags, waiting, recent] },
+    { name: "partial adoption", adopted: [display, create, waiting, recent],
+      order: [recent, waiting, create, display], sections: [pinned, tags, recent, waiting] },
+    { name: "Recent dragged before Pinned", adopted: [display, create, waiting, recent, pinned],
+      order: [recent, create, pinned, display, waiting], sections: [recent, tags, pinned, waiting] },
+    { name: "hidden entries", adopted: [display, create, waiting, recent], hidden: [create, recent],
+      order: [recent, waiting, create, display], sections: [pinned, tags, waiting] },
+    { name: "full baseline", adopted: all, order: [recent, create, waiting, display, tags, pinned],
+      sections: [recent, waiting, tags, pinned] },
+  ])("keeps the canvas and quick-edit rows in runtime order: $name", ({ adopted, order, sections, hidden = [] }) => {
+    const snapshot: PublicPlacements = {
+      layout: {
+        owner: { kind: "hub_public", hub_scope: "test", manager_id: uIPlacementManagerID("owner") },
+        revision: uIPlacementRevision("first"), baseline: [bucket(adopted)],
+        overrides: [{ region_id, scope, order: order.map(uIPlacementID),
+          entries: hidden.map((id) => ({ id: uIPlacementID(id), visibility: "hidden" })),
+        }],
+      },
+      recommendation: { digest: "catalog", baseline: [bucket(all)] },
+    };
+    const regions = createWorkbenchProjection(snapshot)(scope, "regular");
+    const { regionsById } = withNavigationPreferences(regions, [], false);
+    const rows = regionsById.get(region_id)!.items;
+    const runtime = projectSidebarConversations(snapshot, "regular");
+    expect(runtime.actions).toEqual(hidden.length ? [display] : order.length ? [create, display] : [display, create]);
+    expect(runtime.sectionOrder).toEqual(sections);
+    expect(rows.filter(({ source }) => source === "adoptable").map(({ item }) => item.id))
+      .toEqual(all.filter((id) => !adopted.includes(id)));
+    expect(rows.filter(({ visibility }) => visibility !== "hidden").map(({ item }) => item.id)).toEqual([
+      "protected/sidebar.main-chat", ...runtime.actions, ...all.slice(2, 5), ...runtime.sectionOrder, ...all.slice(9),
+    ]);
+
+    act(() => root.render(
+      <PreviewSidebar assistantName="Persona" regionsById={regionsById}
+        navArrangement={{ top: [], groups: [], more: [], ids: [], keys: [] }}
+        activeRegionId={region_id} focusedItemId={null} showHidden={false}
+        onSelectZone={vi.fn()} onSelectItem={vi.fn()} />,
+    ));
+    const orderedIds = new Set<string>([display, create, pinned, tags, waiting, recent]);
+    const placements = host.querySelectorAll<HTMLElement>("[data-ui-placement]");
+    expect(Array.from(placements, (node) => node.dataset.uiPlacement!).filter((id) => orderedIds.has(id)))
+      .toEqual([...runtime.actions, ...runtime.sectionOrder]);
+  });
+});
 
 describe("chat placement fidelity", () => {
   it.each([

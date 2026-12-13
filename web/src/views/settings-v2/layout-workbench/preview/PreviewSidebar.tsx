@@ -23,6 +23,8 @@ import { Icon } from "../../../../ui/icons";
 import type { PageArrangement } from "../../../SidebarPageList";
 import { pageIconStyle, type NavPage } from "../../../SidebarParts";
 import {
+  CONVERSATION_ACTION_IDS,
+  CONVERSATION_SECTION_IDS,
   NAV_FULLSCREEN,
   NAV_OPEN_SPLIT,
   NAV_SEARCH_CHATS,
@@ -230,10 +232,7 @@ export function PreviewSidebar({
   const sidebarCollapseEntry = sidebarHeaderRegion.items.find((entry) => entry.item.id === "protected/sidebar.collapse");
 
   const convActionButtons = sidebarConvRegion.items.filter(
-    (e) =>
-      (e.item.id === "core/navigation.conversation-display" ||
-        e.item.id === "core/navigation.conversation-create") &&
-      (e.visibility !== "hidden" || showHidden),
+    (entry) => CONVERSATION_ACTION_IDS.some((id) => id === entry.item.id) && shown(entry),
   );
   const convStatusCountsEntry = entryOf(sidebarConvRegion, "core/navigation.conversation-status-counts");
   const convHoverCardEntry = entryOf(sidebarConvRegion, "core/navigation.conversation-hover-card");
@@ -245,11 +244,8 @@ export function PreviewSidebar({
   const convRowOriginEntry = entryOf(sidebarConvRegion, "core/navigation.conversation-row-origin");
   const convRowTimestampEntry = entryOf(sidebarConvRegion, "core/navigation.conversation-row-timestamp");
   const convRowSecondaryHintsEntry = entryOf(sidebarConvRegion, "core/navigation.conversation-row-secondary-hints");
-  const convSectionEntries = sidebarConvRegion.items.filter((e) =>
-    e.item.id === "core/navigation.conversation-pinned-section" ||
-    e.item.id === "core/navigation.conversation-tag-groups" ||
-    e.item.id === "core/navigation.conversation-waiting-section" ||
-    e.item.id === "core/navigation.conversation-recent-section",
+  const convSectionEntries = sidebarConvRegion.items.filter(
+    (entry) => CONVERSATION_SECTION_IDS.some((id) => id === entry.item.id) && shown(entry),
   );
 
   const agentsSectionEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-section");
@@ -674,7 +670,6 @@ export function PreviewSidebar({
 
             {/* Ordered conversation subsections: Pinned, Tag Groups, Waiting, Recent */}
             {convSectionEntries.map((sectionEntry) => {
-              if (!shown(sectionEntry)) return null;
               const isSectionGhost = showHidden && sectionEntry.visibility === "hidden";
 
               if (sectionEntry.item.id === "core/navigation.conversation-pinned-section") {

@@ -130,22 +130,23 @@ export type SidebarAgentsEntryID = keyof typeof sidebarAgentsPlacementBinding.en
 export type SidebarFooterEntryID = keyof typeof sidebarFooterPlacementBinding.entries;
 
 const HEADER_BAR_IDS = new Set<string>([NAV_SEARCH_CHATS, NAV_OPEN_SPLIT, NAV_FULLSCREEN]);
-const CONVERSATION_ACTION_IDS = new Set<string>([NAV_CONVERSATION_DISPLAY, NAV_CONVERSATION_CREATE]);
-const CONVERSATION_SECTION_IDS = new Set<string>([
-  NAV_CONVERSATION_PINNED_SECTION,
-  NAV_CONVERSATION_TAG_GROUPS,
-  NAV_CONVERSATION_WAITING_SECTION,
-  NAV_CONVERSATION_RECENT_SECTION,
-]);
-
 const BUNDLED_HEADER_BAR: readonly SidebarHeaderBarEntryID[] = [NAV_SEARCH_CHATS, NAV_OPEN_SPLIT];
-const BUNDLED_CONV_ACTIONS: readonly SidebarConversationActionEntryID[] = [NAV_CONVERSATION_DISPLAY, NAV_CONVERSATION_CREATE];
-const BUNDLED_CONV_SECTIONS: readonly SidebarConversationSectionEntryID[] = [
+export const CONVERSATION_ACTION_IDS: readonly SidebarConversationActionEntryID[] = [NAV_CONVERSATION_DISPLAY, NAV_CONVERSATION_CREATE];
+export const CONVERSATION_SECTION_IDS: readonly SidebarConversationSectionEntryID[] = [
   NAV_CONVERSATION_PINNED_SECTION,
   NAV_CONVERSATION_TAG_GROUPS,
   NAV_CONVERSATION_WAITING_SECTION,
   NAV_CONVERSATION_RECENT_SECTION,
 ];
+
+export function orderPlacementGroup<EntryID extends string>(
+  catalog: readonly EntryID[], liveById: ReadonlyMap<string, unknown>,
+): EntryID[] {
+  const members = new Set<string>(catalog);
+  const projected = [...liveById.keys()].filter((id): id is EntryID => members.has(id));
+  let next = 0;
+  return catalog.map((id) => liveById.has(id) ? projected[next++]! : id);
+}
 
 const DEFAULT_HEADER_VARIANTS: Readonly<Record<SidebarHeaderEntryID, SidebarHeaderVariant>> = {
   [NAV_SEARCH_CHATS]: "icon",
@@ -283,8 +284,8 @@ export interface ProjectedSidebarConversations {
 }
 
 export const DEFAULT_SIDEBAR_CONVERSATIONS: ProjectedSidebarConversations = {
-  actions: BUNDLED_CONV_ACTIONS,
-  sectionOrder: BUNDLED_CONV_SECTIONS,
+  actions: CONVERSATION_ACTION_IDS,
+  sectionOrder: CONVERSATION_SECTION_IDS,
   showDisplay: true,
   showCreate: true,
   showStatusCounts: true,
@@ -338,44 +339,15 @@ export function projectSidebarConversations(
       : { ...DEFAULT_SIDEBAR_CONVERSATIONS, recentLimit: localRecentCount };
   }
 
-  const actions: SidebarConversationActionEntryID[] = [];
-  const presentSections: SidebarConversationSectionEntryID[] = [];
   const visById = new Map<string, UIPlacementVisibility>();
   for (const entry of bucket.entries ?? []) {
     if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
     visById.set(entry.id, entry.visibility);
-    if (CONVERSATION_ACTION_IDS.has(entry.id) && entry.visibility !== "hidden") {
-      actions.push(entry.id as SidebarConversationActionEntryID);
-    }
-    if (CONVERSATION_SECTION_IDS.has(entry.id)) {
-      presentSections.push(entry.id as SidebarConversationSectionEntryID);
-    }
   }
-
-  // Merge projected order for adopted sections with canonical order for unadopted sections.
-  const sectionOrder: SidebarConversationSectionEntryID[] = [];
-  const emitted = new Set<string>();
-  let cursor = 0;
-  for (const id of BUNDLED_CONV_SECTIONS) {
-    if (visById.has(id)) {
-      while (cursor < presentSections.length) {
-        const nextId = presentSections[cursor++]!;
-        if (emitted.has(nextId)) continue;
-        emitted.add(nextId);
-        if (visById.get(nextId) !== "hidden") sectionOrder.push(nextId);
-        break;
-      }
-    } else if (!emitted.has(id)) {
-      emitted.add(id);
-      sectionOrder.push(id);
-    }
-  }
-  for (const nextId of presentSections) {
-    if (!emitted.has(nextId)) {
-      emitted.add(nextId);
-      if (visById.get(nextId) !== "hidden") sectionOrder.push(nextId);
-    }
-  }
+  const actions = orderPlacementGroup(CONVERSATION_ACTION_IDS, visById)
+    .filter((id) => visById.has(id) && visById.get(id) !== "hidden");
+  const sectionOrder = orderPlacementGroup(CONVERSATION_SECTION_IDS, visById)
+    .filter((id) => visById.get(id) !== "hidden");
 
   const layers = scopeLayers(scope);
   const hasExplicitLimitOverride = placements.layout.overrides.some(

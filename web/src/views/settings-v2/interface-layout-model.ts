@@ -41,6 +41,7 @@ import {
   type UIPlacementSlotID,
   type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
+import { CONVERSATION_TASK_TRAY_BAR, CONVERSATION_TASK_TRAY_REGION } from "../assistant/conversation-task-tray-placements";
 import { COMPOSER_ACTIONS_REGION } from "../chat/composer-actions-placements";
 import { COMPOSER_STATUS_BAR_REGION } from "../chat/composer-status-bar-placements";
 import { planComposerBuckets, type ComposerLayoutPlan } from "../chat/composer-layout/resolve";
@@ -52,6 +53,9 @@ import { CONVERSATION_CHROME_REGION } from "../chat/conversation-chrome-placemen
 import {
   CONVERSATION_HEADER_REGION, CONVERSATION_TASKS, projectHeaderBucket, type ProjectedConversationHeader,
 } from "../chat/conversation-header-placements";
+import { DEFAULT_SIDEBAR_HOVER_CARD, SIDEBAR_HOVER_CARD_REGION } from "../sidebar-hover-card-placements";
+import { CONVERSATION_ACTION_IDS, CONVERSATION_SECTION_IDS, orderPlacementGroup, SIDEBAR_CONVERSATIONS_REGION } from "../sidebar-placements";
+import { DEFAULT_USAGE_POPOVER, USAGE_POPOVER_REGION } from "../usage-popover-placements";
 import {
   OVERVIEW_PLACEMENT_ID_BY_SECTION,
   WORKBENCH_REGIONS,
@@ -164,10 +168,7 @@ const BUCKET_SCOPED_FALLBACK_REGIONS = new Set<string>([
  * bucket exists without them; Phase 7-0 & Phase 8-1 entries (status counts, hover card, view all,
  * conversation sections, direction to-dos/details, and per-row metadata) fall back to `pinned` until adopted.
  */
-const SIDEBAR_CONVERSATIONS_BUCKET_GATED_ENTRIES = new Set<string>([
-  "core/navigation.conversation-display",
-  "core/navigation.conversation-create",
-]);
+const SIDEBAR_CONVERSATIONS_BUCKET_GATED_ENTRIES = new Set<string>(CONVERSATION_ACTION_IDS);
 
 /**
  * File preview header entries that `file-preview-toolbar-placements.ts` hides once the region
@@ -196,7 +197,7 @@ function adoptableVisibilityOf(
   if (hasProjectedBucket) {
     if (BUCKET_SCOPED_FALLBACK_REGIONS.has(regionId)) return "hidden";
     if (
-      regionId === "core/navigation.sidebar-conversations" &&
+      regionId === SIDEBAR_CONVERSATIONS_REGION &&
       SIDEBAR_CONVERSATIONS_BUCKET_GATED_ENTRIES.has(item.id)
     ) {
       return "hidden";
@@ -315,6 +316,33 @@ function overrideState(buckets: readonly UIPlacementBucket[]) {
   return { overriddenEntryIds, modified };
 }
 
+function workbenchOrderGroups(regionId: string, ids: string[]): string[][] {
+  const slots = (members: readonly string[]) => ids.filter((id) => members.includes(id));
+  switch (regionId) {
+    case SIDEBAR_CONVERSATIONS_REGION:
+      return [slots(CONVERSATION_ACTION_IDS), slots(CONVERSATION_SECTION_IDS)];
+    case SIDEBAR_HOVER_CARD_REGION:
+      return [slots(DEFAULT_SIDEBAR_HOVER_CARD.detailOrder)];
+    case USAGE_POPOVER_REGION:
+      return [slots(DEFAULT_USAGE_POPOVER.headerActionOrder)];
+    case CONVERSATION_TASK_TRAY_REGION:
+      return [ids.filter((id) => id !== CONVERSATION_TASK_TRAY_BAR)];
+    default:
+      return [ids];
+  }
+}
+
+function orderWorkbenchCatalog(regionId: string, items: WorkbenchItemDef[], liveById: ReadonlyMap<string, UIPlacementEntry>) {
+  const catalog = new Map<string, WorkbenchItemDef>();
+  for (const item of items) if (!item.hostProtected) catalog.set(item.id, item);
+  const replacements = new Map<string, WorkbenchItemDef>();
+  for (const slots of workbenchOrderGroups(regionId, [...catalog.keys()])) {
+    const ordered = orderPlacementGroup(slots, liveById);
+    slots.forEach((id, index) => replacements.set(id, catalog.get(ordered[index]!)!));
+  }
+  return items.map((item) => replacements.get(item.id) ?? item);
+}
+
 /** Resolve one workbench region against the canonical PublicPlacements snapshot (or bundled defaults when absent). */
 export function resolveWorkbenchRegion(
   region: WorkbenchRegionDef,
@@ -365,36 +393,10 @@ export function resolveWorkbenchRegion(
   const applicableItems = region.items.filter(
     (item) => !item.formFactors || item.formFactors.includes(formFactor),
   );
-  const catalogById = new Map(applicableItems.map((item) => [item.id as string, item]));
-
-  // Preserve projected order for live entries while keeping non-live catalog entries in their canonical positions.
-  const orderedCatalog: WorkbenchItemDef[] = [];
-  const emitted = new Set<string>();
   const supportsReorder = supportsWorkbenchReorder(region.id);
-  let liveCursor = 0;
-  for (const item of applicableItems) {
-    if (supportsReorder && liveById.has(item.id)) {
-      while (liveCursor < liveOrder.length) {
-        const nextLiveId = liveOrder[liveCursor++]!;
-        if (emitted.has(nextLiveId)) continue;
-        const found = catalogById.get(nextLiveId);
-        if (found) {
-          orderedCatalog.push(found);
-          emitted.add(nextLiveId);
-          break;
-        }
-      }
-    } else if (!emitted.has(item.id)) {
-      orderedCatalog.push(item);
-      emitted.add(item.id);
-    }
-  }
-  for (const item of applicableItems) {
-    if (!emitted.has(item.id)) {
-      orderedCatalog.push(item);
-      emitted.add(item.id);
-    }
-  }
+  const orderedCatalog = supportsReorder && liveById.size > 1
+    ? orderWorkbenchCatalog(region.id, applicableItems, liveById)
+    : applicableItems;
 
   const items: ResolvedWorkbenchItem[] = orderedCatalog.map((item) => {
     if (item.hostProtected) {
