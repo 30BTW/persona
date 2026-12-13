@@ -75,11 +75,11 @@ identity file, so a companion restart still treats it as an assistant conversati
   pre-generated for a new assistant chat) and `PERSONA_ASSISTANT=1` (plus their legacy names). The server is
   started by Kiro in the worker's process tree. A missing `personad` fails the assistant conversation with
   `unsupported` instead of running it without tools.
-- **Context.** When a send carries `context` (`<persona-context>…</persona-context>`), the prompt is the user's
-  text, then images, then one context text block. The context is not added to the chat; on replay the whole
-  prompt is stripped of the plain `<persona-context>` block (a context quoted from the phone carries attributes
-  and stays visible), and a turn left empty is dropped. The user text keeps its client message ID across a
-  reload.
+- **Context.** When a send carries `context` (`<persona-context>…</persona-context>`), the prompt is one context
+  text block, then the user's text, then images, so the model reads the context first. The context is not added
+  to the chat; on replay the prompt is stripped of plain `<persona-context>` and `<persona-view-errors>` blocks
+  (the shared runtime-sdk rule: a context quoted from the phone carries attributes and stays visible), and a turn
+  left empty is dropped. The user text keeps its client message ID across a reload.
 - **Permission modes.** Assistant sessions accept Persona's `default`, `acceptEdits`, `auto`, `plan` and
   `bypassPermissions` from `session.send.mode` or `session.modes`. Ordinary Agent sessions keep Kiro's
   **Launcher default** and **Allow all** only. Tool kinds map as follows:
@@ -87,18 +87,21 @@ identity file, so a companion restart still treats it as an assistant conversati
   | Kind | Plan | `acceptEdits` | `auto` / `bypassPermissions` | `default` |
   | --- | --- | --- | --- | --- |
   | `read`, `search`, `web_extract`, `fetch`, `think` | allow | ask | allow | ask |
-  | `edit`, `write`, `patch` | deny | allow | allow | ask |
+  | `edit`, `write`, `patch` | deny | allow | allow unless gated | ask |
   | `execute`, `terminal` | deny | ask | allow unless gated | ask |
-  | anything else | deny | ask | allow | ask |
+  | anything else | deny | ask | allow unless gated | ask |
 
   Writes whose paths resolve inside the send's `memory_dir` are allowed without asking outside plan mode; the
-  check normalizes the path and refuses `..` and symlink escapes. Plan mode refuses writes, shell calls and every
-  other non-read-only tool with `reject_once`.
+  check normalizes the path and refuses `..` and symlink escapes. A write that also carries a patch, a diff or a
+  path list (`patch`, `patchText`, `patch_text`, `diff`, `files`, `paths`, `locations`, `edits`) can name other
+  files and is not a memory write. Plan mode refuses writes, shell calls and every other non-read-only tool with
+  `reject_once`.
 - **Command gates.** Before the mode rules, the companion caches the tools `mcp.tools {assistant: true}` declares
-  with a `shell` list and refuses a matching shell command in every mode, including
-  `bypassPermissions`. The denial names the Persona tool to use. The cache is refreshed after a hub reconnect,
-  after a failed fetch, and on the next request that needs it. A shell command whose gates could not be loaded is
-  never auto-approved; it goes to the phone.
+  with a `shell` list and refuses a matching command in every mode, including `bypassPermissions`. Any tool input
+  with `command` or `cmd` is checked, whatever the tool kind, so a request whose kind Kiro did not report is
+  covered too. The denial names the Persona tool to use. The cache is refreshed after a hub reconnect, after a
+  failed fetch, and on the next request that needs it. A command that cannot be checked (the gates could not be
+  loaded, or `command` and `cmd` disagree) is never auto-approved; it goes to the phone.
 - **Worker PID.** Each assistant conversation runs in its own ACP process, reported through
   `rt.assistantPid` while it is alive and cleared when it exits or is retired. An idle assistant worker stays
   warm for five minutes; an active turn or an unanswered permission keeps it alive.

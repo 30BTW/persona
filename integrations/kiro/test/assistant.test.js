@@ -144,7 +144,7 @@ test('a missing personad fails an assistant start without spawning Kiro', async 
   assert.deepEqual(await f.calls(), [])
 })
 
-test('assistant context follows the user text and images, stays out of the chat, and keeps the client ID across reload', async (t) => {
+test('assistant context comes before the user text and images, stays out of the chat, and keeps the client ID across reload', async (t) => {
   const f = await setup(t)
   const sessionID = await startAssistant(f)
   const context = '<persona-context>private snapshot</persona-context>'
@@ -154,9 +154,10 @@ test('assistant context follows the user text and images, stays out of the chat,
   })
   await until('image reply', async () => (await f.items(sessionID)).some((item) => item.text === 'images: 1 image/png'))
   const prompt = (await f.calls()).find((entry) => entry.type === 'prompt').prompt
-  assert.deepEqual(prompt.map((block) => block.type), ['text', 'image', 'text'])
-  assert.equal(prompt[0].text, 'hello')
-  assert.equal(prompt[2].text, context)
+  // docs/integrations/runtimes.md: give `context` to the model before the user's text.
+  assert.deepEqual(prompt.map((block) => block.type), ['text', 'text', 'image'])
+  assert.equal(prompt[0].text, context)
+  assert.equal(prompt[1].text, 'hello')
   let visible = await f.items(sessionID)
   assert.equal(visible.some((item) => typeof item.text === 'string' && item.text.includes('private snapshot')), false)
   assert.ok(visible.some((item) => item.role === 'user' && item.kind === 'text' && item.text === 'hello'))
@@ -217,6 +218,31 @@ test('a gated shell command is refused in bypassPermissions and names the Person
 
   await sendAndReply(f, sessionID, { text: 'permission execute printf allowed', mode: 'bypassPermissions' }, 'once')
   assert.equal(f.node.asked.length, 0, 'a non-gated shell command still runs in bypassPermissions')
+})
+
+test('any tool input carrying a command meets the gates, whatever its kind', async (t) => {
+  const f = await setup(t, { tools: [{ name: 'mail_send', shell: ['mail-gate', '/skills/mail.sh'] }] })
+  const sessionID = await startAssistant(f)
+  f.node.resolve = () => ({ allow: true })
+  await sendAndReply(f, sessionID, { text: 'permission untracked mail-gate send', mode: 'bypassPermissions' }, 'deny')
+  assert.equal(f.node.asked.length, 0, 'a gated command is refused even when its kind is unknown')
+  await sendAndReply(f, sessionID, { text: 'permission untracked printf hi', mode: 'bypassPermissions' }, 'once')
+  assert.equal(f.node.asked.length, 0, 'an inspected, ungated command still runs on its own')
+  await sendAndReply(f, sessionID, { text: 'permission mixed printf hi', mode: 'bypassPermissions' }, 'once')
+  assert.equal(f.node.asked.length, 1, 'two different commands in one input go to the phone, whatever the kind')
+})
+
+test('a memory write that also carries a patch body is asked on the phone', async (t) => {
+  const f = await setup(t)
+  const sessionID = await startAssistant(f)
+  const memory = join(f.root, 'memory')
+  await mkdir(memory)
+  f.node.resolve = () => ({ allow: true })
+  await f.call('session.modes', { session_id: sessionID, permission_mode: 'default' })
+  await sendAndReply(f, sessionID, {
+    text: `permission patch ${join(memory, 'note.md')} ${join(f.root, 'outside.md')}`, memory_dir: memory,
+  }, 'once')
+  assert.equal(f.node.asked.length, 1, 'a patch body can name another file, so it is not a memory write')
 })
 
 test('a restarted companion still treats the assistant conversation as the assistant', async (t) => {

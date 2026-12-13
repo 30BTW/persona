@@ -1,26 +1,25 @@
 import { existsSync, lstatSync, readlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
-import { legacyEnvName } from '../../runtime-sdk/lib/compat.js'
+import { legacyEnvName, stripSnapshotBlocks } from '../../runtime-sdk/lib/compat.js'
 import { isAssistantDir, stateDir } from '../../runtime-sdk/lib/identity.js'
 
 const READ_ONLY_KINDS = new Set(['read', 'search', 'web_extract', 'fetch', 'think'])
 const WRITE_KINDS = new Set(['edit', 'write', 'patch'])
 const SHELL_KINDS = new Set(['execute', 'terminal'])
 const MEMORY_PATH_KEYS = ['file_path', 'path', 'target_file', 'filePath']
+const MEMORY_DENY_KEYS = ['files', 'paths', 'patch', 'patchText', 'patch_text', 'diff', 'locations', 'edits']
 const PATH_SEG_RE = sep === '\\' ? /[\\/]+/ : /\/+/
 const badWinPath = (p) => sep === '\\' && (/^[A-Za-z]:(?![\\/])/.test(p) || /^[/\\](?![/\\])/.test(p))
 const hasTildePrefix = (p) => p === '~' || /^~[^/\\]*[/\\]/.test(p)
 
-// A Persona context block the node adds to an assistant message is not part of the
-// conversation the user typed. A context quoted from the phone carries attributes and
-// stays visible, so only the plain opening tag matches.
-const ASSISTANT_CONTEXT_RE = /<persona-context>[\s\S]*?<\/persona-context>\s*/g
-
+// The Persona context and view-error blocks the node adds to an assistant message are not
+// part of the conversation the user typed. A context quoted from the phone carries
+// attributes and stays visible (the shared runtime-sdk rule).
 export function stripAssistantContext(text) {
   // The runtime trims user text before sending, so trimming what remains after the
-  // context block restores the text the user actually typed.
-  return typeof text === 'string' ? text.replace(ASSISTANT_CONTEXT_RE, '').trim() : text
+  // blocks restores the text the user actually typed.
+  return typeof text === 'string' ? stripSnapshotBlocks(text).trim() : text
 }
 
 export function userHome(env = process.env) {
@@ -74,11 +73,15 @@ function objectInput(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined
 }
 
+// Two different commands in one payload cannot be inspected: neither is checked against
+// the gates nor auto-approved.
 export function shellCommand(input) {
-  for (const key of ['command', 'cmd']) {
-    if (typeof input?.[key] === 'string' && input[key].trim()) return input[key]
-  }
-  return undefined
+  const found = ['command', 'cmd'].map((key) => input?.[key]).filter((value) => typeof value === 'string' && value.trim())
+  return new Set(found).size === 1 ? found[0] : undefined
+}
+
+export function hasCommandField(input) {
+  return ['command', 'cmd'].some((key) => typeof input?.[key] === 'string' && input[key].trim())
 }
 
 function realPath(p, base = '', st = { hops: 0 }) {
@@ -129,10 +132,12 @@ function isInside(root, p) {
 
 // A write whose every path field resolves inside the assistant memory directory.
 // Component-wise symlink resolution plus the lexical check refuse `..` and link escapes.
+// A patch, diff or path list can name other files, so a write carrying one is never a
+// memory write (the opencode companion's rule).
 export function isMemoryWrite(kind, input, memoryDir, cwd) {
   if (!WRITE_KINDS.has(kind) || !memoryDir) return false
   const value = objectInput(input)
-  if (!value) return false
+  if (!value || MEMORY_DENY_KEYS.some((key) => value[key] !== undefined)) return false
   const files = []
   for (const key of MEMORY_PATH_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(value, key) || value[key] === undefined) continue
