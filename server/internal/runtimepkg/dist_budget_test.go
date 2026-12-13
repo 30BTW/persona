@@ -541,7 +541,10 @@ func TestDistBudget(t *testing.T) {
 	// Supporting OpenCode 2.x `opencode api model.list` fallback with allowlisted metadata extraction and
 	// ACP `effort`/`thought_level` option parsing in `integrations/opencode/lib/{models,companion}.js` (#31226)
 	// adds 613 B packed (471,067 B to 471,680 B, measured on upstream/main 8db61337cd).
-	const budget = 471_680
+	// Keeping acknowledged Antigravity follow-ups across companion restarts (#17774), including the
+	// shared runtime-sdk queue journal, adds 4,315 B packed (471,680 B on 7aba74b4e7 to 475,995 B
+	// on 3bdc9fdd2a, measured with Go 1.27.1).
+	const budget = 475_995
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

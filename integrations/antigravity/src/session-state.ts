@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SESSION_STATE = ".persona-session.json";
@@ -42,8 +42,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-// Only explicit Persona starts get this marker. A native summary or an empty brain directory is not ownership.
-export function createSessionStateStore(agyDir: string, identity: SessionIdentity): SessionStateStore {
+// Conversation metadata and accepted inputs share the same private, symlink-safe directory.
+export function sessionFile(agyDir: string, name: typeof SESSION_STATE | `.persona-queue-${string}.json`) {
   function directory(rawId: string, create = false): string {
     if (!UUID.test(rawId)) throw new Error("Invalid Persona native session id");
     if (create) mkdirSync(agyDir, { recursive: true, mode: 0o700 });
@@ -64,11 +64,50 @@ export function createSessionStateStore(agyDir: string, identity: SessionIdentit
   }
 
   return {
+    read(rawId: string, maxBytes = Infinity): unknown {
+      // Most native sessions have neither file. Skip the parent checks when there is nothing to read.
+      if (!UUID.test(rawId)) throw new Error("Invalid Persona native session id");
+      const path = join(agyDir, "brain", rawId, name);
+      const entry = lstatSync(path, { throwIfNoEntry: false });
+      if (!entry) return undefined;
+      if (!entry.isFile()) throw new Error("Invalid Persona session file");
+      directory(rawId);
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const info = fstatSync(fd);
+        if (!info.isFile() || info.size > maxBytes) throw new Error("Invalid Persona session file");
+        return JSON.parse(readFileSync(fd, "utf8"));
+      } finally {
+        closeSync(fd);
+      }
+    },
+    write(rawId: string, contents: string, flush = false): void {
+      const dir = directory(rawId, true);
+      const temp = join(dir, `${name}.${process.pid}.${randomBytes(8).toString("hex")}`);
+      const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      try {
+        try {
+          writeFileSync(fd, contents);
+          if (flush) fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+        renameSync(temp, join(dir, name));
+      } catch (error) {
+        try { rmSync(temp, { force: true }); } catch { /* Preserve the write failure. */ }
+        throw error;
+      }
+    },
+  };
+}
+
+// Only explicit Persona starts get this marker. A native summary or an empty brain directory is not ownership.
+export function createSessionStateStore(agyDir: string, identity: SessionIdentity): SessionStateStore {
+  const file = sessionFile(agyDir, SESSION_STATE);
+  return {
     read(rawId: string): PersistedSessionState | undefined {
       try {
-        const file = join(directory(rawId), SESSION_STATE);
-        if (!lstatSync(file).isFile()) return undefined;
-        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+        const parsed = file.read(rawId);
         if (!isPlainObject(parsed)) return undefined;
         if (
           parsed.version !== 1 ||
@@ -97,23 +136,7 @@ export function createSessionStateStore(agyDir: string, identity: SessionIdentit
       }
     },
     write(rawId: string, state: SessionStateInput): void {
-      const dir = directory(rawId, true);
-      const temp = join(dir, `${SESSION_STATE}.${process.pid}.${randomBytes(8).toString("hex")}`);
-      try {
-        const fd = openSync(
-          temp,
-          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-          0o600,
-        );
-        try {
-          writeFileSync(fd, `${JSON.stringify({ ...state, ...identity, raw_id: rawId, version: 1 })}\n`);
-        } finally {
-          closeSync(fd);
-        }
-        renameSync(temp, join(dir, SESSION_STATE));
-      } finally {
-        rmSync(temp, { force: true });
-      }
+      file.write(rawId, `${JSON.stringify({ ...state, ...identity, raw_id: rawId, version: 1 })}\n`);
     },
   };
 }

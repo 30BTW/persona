@@ -143,6 +143,13 @@ the node with the keep the manager sends (`node.configure keep_sessions`), as th
 the keep accepts the ids the runtime uses: `setKept` took only hex ids and dropped every `agy-<uuid>`. Detail fields the
 protocol reserves for full session info stay out of whole lists and deltas even when the encoded row holds them.
 
+## Keep an acknowledged queue entry through the ACP write (#17774)
+
+A synthetic `USER_INPUT` can appear before ACP setup finishes. Removing the durable entry on that echo or on
+dequeue loses it if setup fails. Waiting until after the ACP write to mark dispatch leaves a crash window that
+can repeat work. Persist the marker in `beforeSend` and reconcile against the native export, including a late
+append after a client has primed the history cache. Test both sides of the write with a fresh companion.
+
 ## Flush finished turns and pre-publish dequeued inputs before slow setup (#22388)
 
 Between turns in Antigravity's `runQueue` (`integrations/antigravity/lib/runtime.js`), deferring `syncTranscriptAppend` until after `queuedTurns` shifts—and waiting for

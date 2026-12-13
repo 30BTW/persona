@@ -1,0 +1,125 @@
+import { createQueueJournal, type Input, type QueueState, type Receipt } from "../../runtime-sdk/lib/queue-journal.js";
+import { createHash } from "node:crypto";
+import { cleanUserText } from "./map.js";
+import { atOrAfter, comparableInput } from "./prompt-session.js";
+import { sessionFile, type SessionIdentity } from "./session-state.js";
+import { explicitInput, type TurnStep } from "./turn-lifecycle.js";
+
+interface Dispatch {
+  ordinal: number;
+  after: number;
+  at: number;
+}
+
+interface Echo {
+  ordinal: number;
+  digest: string;
+}
+
+type QueuedInput = Input<Dispatch>;
+type State = QueueState<Dispatch, Echo>;
+
+function digest(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+type NativeStep = TurnStep & { client_msg_id?: string; native_step_index?: number };
+
+function echoDigest(index: number | undefined, text: string, createdAt?: string) {
+  // A rewind can replace a prompt with identical text at the same ordinal and step.
+  return digest(JSON.stringify([index, comparableInput(text), createdAt]));
+}
+
+function matchesCursor(input: QueuedInput, step: NativeStep): boolean {
+  // agy normally omits the client ID. A previous identical prompt, a synthetic echo or a
+  // photo placeholder cannot establish delivery. Only use the native export at the captured cursor.
+  const d = input.dispatch!;
+  if (input.images.length || !(step.step_index! > d.after) || !atOrAfter(Date.parse(step.created_at!), d.at)) return false;
+  const text = comparableInput(cleanUserText(input.text));
+  return !!text && comparableInput(cleanUserText(step.content)) === text;
+}
+
+export function createQueuedInputs(agyDir: string, identity: SessionIdentity) {
+  const owner = digest(JSON.stringify([identity.runtime, identity.launcher, identity.prefix]));
+  const file = sessionFile(agyDir, `.persona-queue-${owner.slice(0, 16)}.json`);
+  const journal = createQueueJournal<Dispatch, Echo>({
+    owner,
+    read: file.read,
+    write: (id, json) => file.write(id, json, true),
+    validMarker: d => Number.isSafeInteger(d?.ordinal) && d.ordinal > 0 &&
+      Number.isSafeInteger(d.after) && Number.isSafeInteger(d.at) && d.at > 0,
+    validEcho: echo => Number.isSafeInteger(echo?.ordinal) && typeof echo.digest === "string",
+  });
+  const checked = new WeakMap<State, WeakRef<readonly NativeStep[]>>();
+  const ordinalIndex = new WeakMap<State, Map<number, Receipt<Echo>>>();
+
+  function reconcile(rawId: string, steps: readonly NativeStep[]) {
+    const state = journal.state(rawId);
+    if (!state || checked.get(state)?.deref() === steps) return;
+    const byId = new Map<string, QueuedInput>(), byOrdinal = new Map<number, QueuedInput | null>();
+    for (const input of state.inputs) {
+      if (!input.dispatch) continue;
+      if (input.clientMsgId) byId.set(input.clientMsgId, input);
+      const { ordinal } = input.dispatch;
+      byOrdinal.set(ordinal, byOrdinal.has(ordinal) ? null : input);
+    }
+    if (!byOrdinal.size) return;
+    const confirmed = new Map<QueuedInput, Echo>();
+    let ordinal = 0;
+    for (const step of steps) {
+      if (!explicitInput(step)) continue;
+      ordinal++;
+      const input = step.client_msg_id ? byId.get(step.client_msg_id) : byOrdinal.get(ordinal);
+      if (!input || confirmed.has(input) || !step.client_msg_id && !matchesCursor(input, step)) continue;
+      confirmed.set(input, {
+        ordinal, digest: echoDigest(step.native_step_index ?? step.step_index, cleanUserText(step.content), step.created_at),
+      });
+    }
+    if (!confirmed.size) {
+      checked.set(state, new WeakRef(steps));
+      return;
+    }
+    return journal.confirm(rawId, confirmed);
+  }
+
+  return {
+    ...journal,
+    reconcile,
+    dispatch(rawId: string, input: QueuedInput, ordinal: number, after: number) {
+      journal.dispatch(rawId, input, { ordinal, after, at: Date.now() });
+    },
+    contains: (rawId: string, input: QueuedInput) => journal.state(rawId)?.inputs.includes(input),
+    hasDispatch: (rawId: string) => journal.state(rawId)?.inputs.some(input => input.dispatch),
+    clientMsgId(rawId: string, index: number, text: string, ordinal: number, createdAt?: string, liveId?: string) {
+      const state = journal.state(rawId);
+      if (!state) return liveId;
+      let byOrdinal = ordinalIndex.get(state);
+      if (!byOrdinal) {
+        byOrdinal = new Map();
+        for (const r of state.receipts) if (r.echo) byOrdinal.set(r.echo.ordinal, r);
+        ordinalIndex.set(state, byOrdinal);
+      }
+      const receipt = byOrdinal.get(ordinal);
+      if (liveId && liveId !== receipt?.clientMsgId) return liveId;
+      return receipt?.echo && receipt.echo.digest === echoDigest(index, text, createdAt) ? receipt.clientMsgId : undefined;
+    },
+  };
+}
+
+const notices = {
+  unavailable: {
+    en: "The saved queue is unavailable. Check storage on your computer and try again.",
+    zh: "无法访问已保存的队列。请检查电脑的存储空间后重试。",
+    ja: "保存したキューを開けません。コンピュータのストレージを確認して再試行してください。",
+  },
+  review: {
+    en: "The conversation settings need to be refreshed. Move the queued messages back to the composer and send them again.",
+    zh: "需要刷新对话设置。请将排队的消息取回输入框后重新发送。",
+    ja: "会話の設定を更新する必要があります。キューのメッセージを入力欄に戻し、もう一度送信してください。",
+  },
+};
+
+export function queueNotice(kind: keyof typeof notices, locale = process.env.PERSONA_LANG || Intl.DateTimeFormat().resolvedOptions().locale) {
+  const messages: Record<string, string> = notices[kind];
+  return messages[locale.slice(0, 2).toLowerCase()] ?? notices[kind].en;
+}

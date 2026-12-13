@@ -37,8 +37,14 @@ async function fixture(t, options = {}, startParams = {}) {
   const calls = () => readFileSync(join(directory, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse)
   const update = (value) => appendFileSync(join(directory, 'updates.jsonl'), `${JSON.stringify(value)}\n`)
   const chunk = async (text, expected = text) => {
+    // The fake ACP can see the next prompt before the node receives the previous stream end.
+    // Identical replies must still wait for a new delta.
+    const previous = node.last('session.delta')
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
-    await until(`live text ${expected}`, () => node.last('session.delta')?.text === expected, 15_000)
+    await until(`live text ${expected}`, () => {
+      const current = node.last('session.delta')
+      return current !== previous && current?.text === expected
+    }, 15_000)
   }
   const promptCount = (count) => until(`${count} prompts started`, () => calls().filter((r) => r.method === 'session/prompt').length === count, 15_000)
   return { node, directory, calls, update, chunk, promptCount, runtime }
