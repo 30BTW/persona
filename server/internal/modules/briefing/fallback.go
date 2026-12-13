@@ -2,8 +2,6 @@ package briefing
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"time"
 
@@ -14,9 +12,12 @@ import (
 // snapshot for a possible model-failure fallback. Sent attaches it without a normal feed item, Claim and Push ignore it
 // on success, so a successful Report has exactly its old card/feed/push behavior.
 func (r *runner) StartReport(ctx context.Context, task modapi.BriefTaskInfo, now time.Time) string {
-	run := &modapi.BriefRun{Facts: r.FactsAt(ctx, now, task.ID), Label: task.Label, FallbackLabel: task.FallbackLabel, FallbackOnly: true}
-	run.Facts.Contributions = task.Contributions
-	r.SetTaskRun(task.ID, run)
+	run := r.ofTask(task.ID)
+	if run == nil || !run.FallbackOnly || !run.Facts.At.Equal(now) {
+		run = &modapi.BriefRun{Facts: r.FactsAt(ctx, now, task.ID), Label: task.Label, FallbackLabel: task.FallbackLabel, FallbackOnly: true}
+		run.Facts.Contributions = task.Contributions
+		r.SetTaskRun(task.ID, run)
+	}
 	if !run.Facts.NorthStar.HasStore || r.prompts == nil {
 		return ""
 	}
@@ -32,27 +33,16 @@ func (r *runner) IsFailure(session, asked string, cut bool) bool {
 	return strings.HasPrefix(strings.TrimSpace(r.stripContext(asked)), "⏰")
 }
 
-// FallbackKey is the durable receipt key for one routine occurrence.
-func FallbackKey(refID string, due time.Time) string {
-	return refID + "@" + due.UTC().Format(time.RFC3339Nano)
-}
-
-// FallbackID is stable across run IDs and retries: it names the routine and the one scheduled occurrence.
-func FallbackID(refID string, due time.Time) string {
-	sum := sha256.Sum256([]byte(refID + "\x00" + due.UTC().Format(time.RFC3339Nano)))
-	return hex.EncodeToString(sum[:16])
-}
-
 // Fallback is the one notification path for a failed Facts/Report turn. Retry failures and a new hub on the same store
 // see the same routine+due receipt. A later successful retry still uses briefMirror/briefPush normally and does not
 // retract this card.
 func (r *runner) Fallback(ctx context.Context, scheduled modapi.BriefScheduleRun, task modapi.BriefTaskInfo, device modapi.BriefDevice) {
-	r.fallbackRun(ctx, scheduled, task, device, r.of(scheduled.SessionID))
+	r.fallbackRun(ctx, scheduled, task, device, r.book.forOccurrence(scheduled), true)
 }
 
 // fallbackRun delivers one retained snapshot. A started turn finds it by session; a run that failed before its
 // conversation started passes the by-task snapshot directly. Both consume the same routine+due receipt.
-func (r *runner) fallbackRun(ctx context.Context, scheduled modapi.BriefScheduleRun, task modapi.BriefTaskInfo, device modapi.BriefDevice, run *modapi.BriefRun) {
+func (r *runner) fallbackRun(ctx context.Context, scheduled modapi.BriefScheduleRun, task modapi.BriefTaskInfo, device modapi.BriefDevice, run *modapi.BriefRun, started bool) {
 	if !task.Facts && !task.Report {
 		return
 	}
@@ -60,7 +50,7 @@ func (r *runner) fallbackRun(ctx context.Context, scheduled modapi.BriefSchedule
 		r.logf("task %s: model failed but its briefing facts are no longer available", task.ID)
 		return
 	}
-	if r.schedule == nil || !r.schedule.ClaimFallbackReceipt(ctx, FallbackKey(scheduled.RefID, scheduled.Due)) {
+	if r.delivery.claim == nil || !r.delivery.claim(ctx, FallbackKey(scheduled.RefID, scheduled.Due)) {
 		return
 	}
 	label := task.FallbackLabel
@@ -76,22 +66,14 @@ func (r *runner) fallbackRun(ctx context.Context, scheduled modapi.BriefSchedule
 	}
 	id := FallbackID(scheduled.RefID, scheduled.Due)
 
-	// The app item has its own deterministic ID, so even a caller retried within this process cannot append it twice.
-	body := r.Body(run.Facts, label)
-	body.Notice = header
-	if r.feed != nil {
-		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		if err := r.feed.AppendOnce(fctx, "feed_brief_fallback_"+id, scheduled.SessionID, modapi.FeedKindBrief, scheduled.RefID, body); err != nil {
-			r.logf("briefing fallback feed %s: %v", task.ID, err)
-		} else {
-			r.supervisionBriefed(fctx, run.Facts)
-		}
-		r.writeSourceSync(fctx, scheduled, run.Facts)
-		cancel()
+	prefix := "feed_brief_fallback_"
+	if started && !run.FallbackOnly {
+		prefix = "feed_brief_run_"
 	}
+	r.writeFeed(ctx, scheduled, label, header, run.Facts, prefix)
 
-	if r.delivery != nil {
-		r.delivery.SendFallback(ctx, modapi.BriefFallbackSend{
+	if r.delivery.fallback != nil {
+		r.delivery.fallback(ctx, modapi.BriefFallbackSend{
 			Run:    scheduled,
 			Task:   task,
 			Device: device,
@@ -112,7 +94,7 @@ func (r *runner) NotStarted(ctx context.Context, task modapi.BriefTaskInfo, fail
 		if sid, mid, mname, ok := r.schedule.ResolveFallbackTarget(ctx, task, failed); ok {
 			scheduled.SessionID = sid
 			scheduled.MachineID = mid
-			r.fallbackRun(ctx, scheduled, task, modapi.BriefDevice{ID: mid, Name: mname}, r.ofTask(task.ID))
+			r.fallbackRun(ctx, scheduled, task, modapi.BriefDevice{ID: mid, Name: mname}, r.ofTask(task.ID), false)
 		} else {
 			r.logf("task %s: model failed before a conversation started and no device can deliver its briefing facts", task.ID)
 		}

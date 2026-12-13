@@ -46,8 +46,9 @@ func (sc *Schedule) nextDue(ctx context.Context, now time.Time, loc *time.Locati
 const dailyCatchUp = 30 * time.Minute
 
 type dueTask struct {
-	t   Task
-	due time.Time
+	t      Task
+	due    time.Time
+	manual bool
 }
 
 type dueChecks struct {
@@ -65,6 +66,14 @@ type dueBatch struct {
 	skipped, ownerSkips []ScheduleRun
 	busy                map[string]struct{}
 	changed             bool
+}
+
+func (task *Task) advanceInterval(now time.Time) {
+	interval := time.Duration(task.EveryMinutes) * time.Minute
+	task.At = task.At.Add(interval)
+	if !task.At.After(now) {
+		task.At = now.Add(interval).UTC()
+	}
 }
 
 func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks) dueBatch {
@@ -171,7 +180,7 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 			t.Started(now)
 			changed = true
 			if now.Sub(next) < dailyCatchUp {
-				due = append(due, dueTask{*t, next})
+				due = append(due, dueTask{t: *t, due: next})
 			} else { // missed by a long hub outage: skip rather than send a stale briefing
 				t.ended(RunSkipped, i18n.T(checks.lang(), "assistant-schedule.missed"), now)
 				skipped = append(skipped, ScheduleRun{Kind: t.Kind(), RefID: t.ID, Title: t.Label(), Due: next.UTC(), At: now.UTC(),
@@ -181,19 +190,17 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 			if t.At.After(now) || busyHold(t) || waits(t, t.At) {
 				continue
 			}
-			due = append(due, dueTask{*t, t.At})
+			due = append(due, dueTask{t: *t, due: t.At})
 			t.Started(now)
 			t.Enabled, changed = false, true
 		case RepeatInterval:
 			if t.At.After(now) || busyHold(t) || waits(t, t.At) {
 				continue
 			}
-			due = append(due, dueTask{*t, t.At})
+			due = append(due, dueTask{t: *t, due: t.At})
 			t.Started(now)
 			changed = true
-			if t.At = t.At.Add(time.Duration(t.EveryMinutes) * time.Minute); !t.At.After(now) {
-				t.At = now.Add(time.Duration(t.EveryMinutes) * time.Minute).UTC() // missed several: once now, then on from here
-			}
+			t.advanceInterval(now)
 		}
 	}
 	sc.held = held

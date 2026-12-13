@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // ScheduledRunDispatch is the durable dispatch/watch identity for an initial scheduled run or an automatic retry.
@@ -85,6 +86,7 @@ type ScheduledRunWatch struct {
 type scheduledDispatchTracker struct {
 	ctx        context.Context
 	occurrence time.Time
+	briefingAt time.Time
 	failed     *ScheduleRun
 	authorize  func(context.Context) error
 	blocked    error
@@ -118,8 +120,12 @@ type scheduledDispatchPlan struct {
 }
 
 func NewScheduledDispatchWait(t Task, due, startedAt, readyAt time.Time) DelayedWait {
+	identity := startedAt
+	if t.isBriefing() && !due.IsZero() {
+		identity = due
+	}
 	return DelayedWait{
-		ID:   scheduledrun.DispatchWaitID(t.ID, due, startedAt),
+		ID:   scheduledrun.DispatchWaitID(t.ID, due, identity),
 		Kind: DelayedScheduledDispatch,
 		At:   readyAt.UTC(),
 		Dispatch: &ScheduledRunDispatch{
@@ -152,6 +158,9 @@ func findScheduledOccurrenceRun(runs []ScheduleRun, d *ScheduledRunDispatch) (Sc
 	}
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
+		if (d.Facts || d.Report) && d.PageID == "" && !d.Due.IsZero() && r.RefID == d.TaskID && r.Due.Equal(d.Due) {
+			return r, true
+		}
 		if scheduledrun.InitialRunMatches(d.TaskID, d.Due, d.StartedAt, r.RefID, r.Due, r.At, r.Manual, r.Retried) {
 			return r, true
 		}
@@ -293,9 +302,9 @@ func (s *Component) runScheduledDispatch(ctx context.Context, w DelayedWait, res
 	s.claimScheduledDispatch(ctx, w, restored, !restored)
 }
 
-func (s *Component) claimScheduledDispatch(ctx context.Context, w DelayedWait, restored, wakeEarly bool) {
+func (s *Component) claimScheduledDispatch(ctx context.Context, w DelayedWait, restored, wakeEarly bool) (proto.Session, error) {
 	if ctx.Err() != nil || s.host.IsStopping() {
-		return
+		return proto.Session{}, context.Canceled
 	}
 	token := randomHex(16)
 	now := s.scheduleNow()
@@ -305,10 +314,10 @@ func (s *Component) claimScheduledDispatch(ctx context.Context, w DelayedWait, r
 	claimed, ok, err := s.claimScheduledWait(ctx, w.ID, token, now)
 	if err != nil {
 		s.rearmScheduledWait(ctx, w, true, err)
-		return
+		return proto.Session{}, err
 	}
 	if !ok {
-		return
+		return proto.Session{}, ErrTaskBusy
 	}
 	if !restored {
 		now = claimed.Dispatch.StartedAt
@@ -316,24 +325,24 @@ func (s *Component) claimScheduledDispatch(ctx context.Context, w DelayedWait, r
 	plan, err := s.scheduledDispatchDecision(ctx, claimed, now)
 	if err != nil {
 		s.rearmScheduledWait(ctx, claimed, true, err)
-		return
+		return proto.Session{}, err
 	}
 	if plan.run {
-		s.dispatchClaimedScheduledRun(ctx, plan.task, claimed, token, restored)
-		return
+		return s.dispatchClaimedScheduledRun(ctx, plan.task, claimed, token, restored)
 	}
 	if plan.skip {
 		if err := s.recordScheduledDispatchSkip(ctx, plan.task, claimed, plan.skipReason, plan.skipEnded); err != nil {
 			s.rearmScheduledWait(ctx, claimed, true, err)
-			return
+			return proto.Session{}, err
 		}
 	}
 	if err := s.CompleteDelayedWait(context.Background(), claimed.ID, token); err != nil {
 		s.logf("finish scheduled dispatch %s: %v", claimed.ID, err)
 	}
+	return proto.Session{}, ErrTaskBusy
 }
 
-func (s *Component) dispatchClaimedScheduledRun(ctx context.Context, cur Task, w DelayedWait, token string, restored bool) {
+func (s *Component) dispatchClaimedScheduledRun(ctx context.Context, cur Task, w DelayedWait, token string, restored bool) (proto.Session, error) {
 	d := w.Dispatch
 	runNow := d.StartedAt
 	if restored {
@@ -349,21 +358,22 @@ func (s *Component) dispatchClaimedScheduledRun(ctx context.Context, cur Task, w
 		busyDeferrable: true,
 		onceID:         scheduledrun.DispatchOnceID(d.TaskID, d.Due, d.StartedAt),
 	}
-	_, _ = s.runTaskTracked(cur, d.Due, runNow, false, false, tracker)
+	session, err := s.runTaskTracked(cur, d.Due, runNow, d.RunManual, false, tracker)
 	if s.retainBlockedWait(ctx, w, tracker.blocked) {
-		return
+		return session, err
 	}
 	if tracker.busyDeferred {
 		// The claim is released back to pending with busy backoff (or the occurrence is settled at budget); the
 		// wait must NOT be completed here.
 		s.deferBusyScheduledDispatch(context.Background(), cur, w, token, tracker.busyErr, tracker.busyMachine, tracker.busySession)
-		return
+		return session, err
 	}
 	if !tracker.watching {
 		if err := s.CompleteDelayedWait(context.Background(), w.ID, token); err != nil {
 			s.logf("finish scheduled dispatch %s: %v", w.ID, err)
 		}
 	}
+	return session, err
 }
 
 func (s *Component) recordScheduledDispatchSkip(ctx context.Context, cur Task, w DelayedWait, reason string, ended bool) error {
@@ -382,6 +392,7 @@ func (s *Component) recordScheduledDispatchSkip(ctx context.Context, cur Task, w
 		RefID:  cur.ID,
 		Title:  cur.Label(),
 		Due:    due,
+		Manual: d.RunManual,
 		At:     at,
 		Status: RunSkipped,
 		Error:  reason,
@@ -532,6 +543,7 @@ func (s *Component) recoverUnknownScheduledDispatch(ctx context.Context, w Delay
 		RefID:           d.TaskID,
 		Title:           task.Label(),
 		Due:             d.Due,
+		Manual:          d.RunManual,
 		At:              at,
 		Status:          RunFailed,
 		Error:           body,

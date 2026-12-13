@@ -42,6 +42,7 @@ func (c *Component) admitDueLocked(ctx context.Context, sc *Schedule, batch dueB
 	pending := make([]DelayedWait, len(batch.due))
 	for index, item := range batch.due {
 		pending[index] = NewScheduledDispatchWait(item.t, item.due, now, ready)
+		pending[index].Dispatch.RunManual = item.manual
 	}
 	if cas, ok := store.(admissionStore); ok {
 		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

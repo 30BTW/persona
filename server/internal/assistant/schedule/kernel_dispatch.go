@@ -68,7 +68,7 @@ func (kernel dispatchKernel) permission(task Task, dispatch *scheduledDispatchTr
 }
 
 func (kernel dispatchKernel) run(t Task, due, now time.Time, manual, retried bool, initialAttempt int, dispatch *scheduledDispatchTracker) (proto.Session, error) {
-	if !manual && (!dispatch.occurrence.IsZero() || dispatch.failed != nil) {
+	if !dispatch.occurrence.IsZero() || dispatch.failed != nil {
 		dispatch.authorize = kernel.permission(t, dispatch)
 	}
 	attempt := initialAttempt

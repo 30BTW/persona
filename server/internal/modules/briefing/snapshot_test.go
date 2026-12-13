@@ -235,7 +235,7 @@ func TestBookDropsExpiredTasksAndSessions(t *testing.T) {
 	old := &modapi.BriefRun{Facts: &modapi.BriefSnapshot{At: time.Now().Add(-Keep)}, MirrorTurn: "old"}
 	run.SetTaskRun("stale", old)
 	run.SetSessionRun("chat", old)
-	if run.TaskRunCount() != 0 || run.attach("stale", "late") != nil || run.HasSession("chat") {
+	if run.TaskRunCount() != 0 || run.attach(modapi.BriefScheduleRun{RefID: "stale", SessionID: "late"}) != nil || run.HasSession("chat") {
 		t.Fatal("expired runs can still attach or remain in the task count")
 	}
 	if _, duplicate := run.Claim("chat", "⏰ Morning", "old", false); duplicate {
@@ -272,7 +272,7 @@ func TestBookConcurrentRetentionBoundary(t *testing.T) {
 		for index := range 32 {
 			group.Go(func() {
 				key := fmt.Sprint(index)
-				if run.attach(key, "late") != nil || run.HasSession(key) || run.ofTask(key) != nil {
+				if run.attach(modapi.BriefScheduleRun{RefID: key, SessionID: "late"}) != nil || run.HasSession(key) || run.ofTask(key) != nil {
 					t.Errorf("stale entry %s was retained", key)
 				}
 			})
@@ -317,7 +317,7 @@ func TestConcurrentRunClaimsAndPushes(t *testing.T) {
 	var group sync.WaitGroup
 	for range 32 {
 		group.Go(func() {
-			if run.attach("morning", "chat") != nil {
+			if run.attach(modapi.BriefScheduleRun{RefID: "morning", SessionID: "chat"}) != nil {
 				attached.Add(1)
 			}
 			if got, duplicate := run.Claim("chat", "⏰ Morning", "turn", false); got != nil {
@@ -355,7 +355,7 @@ func TestBookConcurrentReplacement(t *testing.T) {
 			input := &modapi.BriefRun{Label: fmt.Sprint(index), Facts: &modapi.BriefSnapshot{At: time.Now(), DoneTotal: index}}
 			for range 16 {
 				run.SetTaskRun("task", input)
-				run.attach("task", "chat")
+				run.attach(modapi.BriefScheduleRun{RefID: "task", SessionID: "chat"})
 				run.SetSessionRun("chat", input)
 				run.Claim("chat", "⏰ Morning", "turn", false)
 				run.Push("chat", "en", true)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -339,6 +340,7 @@ func (f *fakeLater) Rows(context.Context, string, string, time.Time, int) ([]mod
 }
 
 type fakeSchedule struct {
+	mu            sync.Mutex
 	morningDue    bool
 	claimed       map[string]bool
 	targetOK      bool
@@ -350,6 +352,8 @@ type fakeSchedule struct {
 
 func (f *fakeSchedule) MorningFactsDue(context.Context, int) bool { return f.morningDue }
 func (f *fakeSchedule) ClaimFallbackReceipt(_ context.Context, key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.claimed[key] {
 		return false
 	}

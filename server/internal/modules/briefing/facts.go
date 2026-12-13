@@ -105,6 +105,9 @@ func (r *runner) Start(ctx context.Context, task modapi.BriefTaskInfo, now time.
 }
 
 func (r *runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo, now time.Time, skip func() bool) (string, bool) {
+	if run := r.ofTask(task.ID); run != nil && !run.FallbackOnly && run.Facts.At.Equal(now) {
+		return r.ModelText(run.Facts), false
+	}
 	r.waitForFleet(ctx)
 	f, truncated := r.snapshotAt(ctx, now, task.ID)
 	run := &modapi.BriefRun{Facts: f, Label: task.Label, FallbackLabel: task.FallbackLabel}
@@ -130,12 +133,12 @@ func (r *runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo
 // of a run that failed (retried) adds no item: the conversation has the first one, and the retry's facts are the card's
 // and the model's.
 func (r *runner) Sent(scheduled modapi.BriefScheduleRun) {
-	run := r.attach(scheduled.RefID, scheduled.SessionID)
+	run := r.attach(scheduled)
 	if run == nil {
 		return
 	}
 	if !scheduled.Retried && !run.FallbackOnly {
-		r.writeFeed(scheduled, run.Label, run.Facts)
+		r.writeFeed(context.Background(), scheduled, run.Label, "", run.Facts, "feed_brief_run_")
 	}
 }
 
@@ -267,14 +270,14 @@ func (r *runner) Push(session, lang string, report bool) string {
 	if !report {
 		return ""
 	}
-	facts := r.book.takePush(session)
-	if facts == nil {
+	run := r.book.takePush(session)
+	if run == nil || !r.delivery.admit("push", run.occurrence) {
 		return ""
 	}
-	if r.delivery != nil {
-		r.delivery.MarkListed(facts)
+	if r.delivery.listed != nil {
+		r.delivery.listed(run.Facts)
 	}
-	return r.CountsIn(facts, lang)
+	return r.CountsIn(run.Facts, lang)
 }
 
 // Reached: the turn of the routine run that conversation session is on ended normally (watchScheduledRun). Its `brief`

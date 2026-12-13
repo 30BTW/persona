@@ -2844,6 +2844,20 @@ func (c *Component) runTaskAttempt(t Task, due, now time.Time, manual, retried b
 	if dispatch == nil {
 		dispatch = &scheduledDispatchTracker{ctx: c.host.RunCtx()}
 	}
+	if t.isBriefing() {
+		failed := dispatch.failed
+		if failed != nil && !failed.Due.IsZero() {
+			due = failed.Due
+		}
+		due = due.UTC()
+		attempt := due
+		if failed != nil && failed.SessionID != "" {
+			attempt = failed.At
+		}
+		if !due.IsZero() {
+			dispatch.onceID = scheduledrun.DispatchOnceID(t.ID, due, attempt)
+		}
+	}
 	kernel := dispatchKernel{
 		state: &c.sched, verify: c.verifyDispatchLocked, executor: c,
 		stopped: c.host.IsStopping, logf: c.logf, retry: c.transientRetryPolicy(), jitter: c.transientJitterRand(),
@@ -3137,7 +3151,11 @@ func (c *Component) startScheduledRunTracked(run ScheduleRun, t Task, m *assista
 	delete(c.sched.WaitTold, t.ID) // it runs again: a later wait on the user is news again
 	c.sched.Mu.Unlock()
 	if c.briefing != nil && (t.Facts || t.Report) {
-		c.briefing.Sent(run, t)
+		sent := run
+		if run.transientAttempt > 0 && dispatch != nil && dispatch.failed == nil {
+			sent.Retried = false
+		}
+		c.briefing.Sent(sent, t)
 	}
 	if !t.PushesOnlyAsked() {
 		c.host.NoteReportTurn(run.SessionID) // its answer is pushed however quick it was (#3438)
@@ -4543,14 +4561,25 @@ var errTaskNotFound = i18n.Err("assistant-schedule.gone")
 // schedule. Returns errScheduleUnavailable / errScheduleSave on storage failure, errTaskNotFound when id is missing,
 // or errTaskBusy when the task's last run is still active.
 func (c *Component) RunTaskNow(ctx context.Context, id string, now time.Time) (proto.Session, error) {
+	loc := c.location(ctx)
 	sc, err := c.LockedSchedule(ctx)
 	if err != nil {
 		return proto.Session{}, err
 	}
 	i := sc.IndexLocked(id)
 	var t Task
+	var slot time.Time
+	var pending []DelayedWait
 	if i >= 0 {
 		t = sc.Tasks[i]
+		if t.isBriefing() {
+			var existing proto.Session
+			slot, existing, err = sc.manualBriefing(t, now, loc)
+			if err != nil || existing.SessionID != "" {
+				sc.Mu.Unlock()
+				return existing, err
+			}
+		}
 		tasks := slices.Clone(sc.Tasks)
 		schedulebackoff.Reset(&tasks[i].DeterministicFails, &tasks[i].FailureBackoffUntil) // Run-now clears the backoff
 		// and the empty-answer streak: Run now is the owner's explicit retry (#26235).
@@ -4561,7 +4590,19 @@ func (c *Component) RunTaskNow(ctx context.Context, id string, now time.Time) (p
 		if t.Repeat == RepeatOnce {
 			tasks[i].Enabled = false
 		}
-		if err := c.SaveLocked(sc, tasks); err != nil {
+		if !slot.IsZero() {
+			if t.Repeat == RepeatInterval && !t.At.After(now) {
+				tasks[i].advanceInterval(now)
+			}
+			batch := dueBatch{tasks: tasks, due: []dueTask{{t: tasks[i], due: slot, manual: true}}}
+			pending, err = c.admitDueLocked(ctx, sc, batch, now)
+			if err != nil {
+				err = wrapScheduleSaveErr(err)
+			}
+		} else {
+			err = c.SaveLocked(sc, tasks)
+		}
+		if err != nil {
 			sc.Mu.Unlock()
 			return proto.Session{}, err
 		}
@@ -4571,6 +4612,12 @@ func (c *Component) RunTaskNow(ctx context.Context, id string, now time.Time) (p
 		return proto.Session{}, errTaskNotFound
 	}
 	c.BroadcastSchedule()
+	if len(pending) > 0 {
+		return c.claimScheduledDispatch(c.host.RunCtx(), pending[0], false, true)
+	}
+	if !slot.IsZero() {
+		return c.runTaskTracked(t, slot, now, true, false, &scheduledDispatchTracker{ctx: c.host.RunCtx(), occurrence: now})
+	}
 	return c.RunTask(t, now, now, true, false)
 }
 

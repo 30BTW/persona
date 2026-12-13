@@ -136,16 +136,18 @@ func (r *runner) Body(f *modapi.BriefSnapshot, title string) modapi.BriefBody {
 }
 
 // writeFeed writes a run's facts into its conversation, with the time it was sent as its time: after the run's ⏰ message.
-func (r *runner) writeFeed(run modapi.BriefScheduleRun, title string, f *modapi.BriefSnapshot) {
-	if r.feed == nil {
+func (r *runner) writeFeed(ctx context.Context, run modapi.BriefScheduleRun, title, notice string, f *modapi.BriefSnapshot, prefix string) {
+	if r.delivery.appendOnce == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	// Use the scheduled occurrence rather than the process-local start time: a
 	// redelivery after restart must resolve to the same chat entry.
-	id := "feed_brief_run_" + FallbackID(run.RefID, run.Due)
-	if err := r.feed.AppendOnce(ctx, id, run.SessionID, modapi.FeedKindBrief, run.RefID, r.Body(f, title)); err != nil {
+	id := prefix + FallbackID(run.RefID, run.Due)
+	body := r.Body(f, title)
+	body.Notice = notice
+	if err := r.delivery.appendOnce(ctx, id, run.SessionID, modapi.FeedKindBrief, run.RefID, body); err != nil {
 		r.logf("brief: the feed item of %s: %v", run.RefID, err)
 	} else {
 		r.supervisionBriefed(ctx, f)
@@ -165,7 +167,7 @@ func (r *runner) writeSourceSync(ctx context.Context, run modapi.BriefScheduleRu
 	}
 	id := "feed_brief_source_sync_" + FallbackID(run.RefID, run.Due)
 	body := assistantwire.FeedNoticeBody{Text: sourceSyncText(f)}
-	if err := r.feed.AppendOnce(ctx, id, run.SessionID, assistantwire.FeedNotice, "", body); err != nil {
+	if err := r.delivery.appendOnce(ctx, id, run.SessionID, assistantwire.FeedNotice, "", body); err != nil {
 		r.logf("brief: could not write source sync facts: %v", err)
 	}
 }

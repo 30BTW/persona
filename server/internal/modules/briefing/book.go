@@ -10,9 +10,15 @@ import (
 )
 
 type book struct {
-	mu                sync.Mutex
-	byTask, bySession map[string]modapi.BriefRun
-	mirrors           map[string]mirrorReceipt
+	mu        sync.Mutex
+	byTask    map[string]modapi.BriefRun
+	bySession map[string]sessionRun
+	mirrors   map[string]mirrorReceipt
+}
+
+type sessionRun struct {
+	modapi.BriefRun
+	occurrence string
 }
 
 type mirrorReceipt struct {
@@ -24,37 +30,24 @@ func (book *book) lockAndPrune() time.Time {
 	book.mu.Lock()
 	if book.byTask == nil {
 		book.byTask = make(map[string]modapi.BriefRun)
-		book.bySession = make(map[string]modapi.BriefRun)
+		book.bySession = make(map[string]sessionRun)
 		book.mirrors = make(map[string]mirrorReceipt)
 	}
 	cutoff := time.Now().Add(-Keep)
-	expired := func(_ string, run modapi.BriefRun) bool { return !run.Facts.At.After(cutoff) }
-	maps.DeleteFunc(book.byTask, expired)
-	maps.DeleteFunc(book.bySession, expired)
+	maps.DeleteFunc(book.byTask, func(_ string, run modapi.BriefRun) bool { return !run.Facts.At.After(cutoff) })
+	maps.DeleteFunc(book.bySession, func(_ string, run sessionRun) bool { return !run.Facts.At.After(cutoff) })
 	maps.DeleteFunc(book.mirrors, func(_ string, receipt mirrorReceipt) bool { return !receipt.claimedAt.After(cutoff) })
 	return cutoff
-}
-
-func storeRun(index map[string]modapi.BriefRun, key string, run *modapi.BriefRun, cutoff time.Time) {
-	if run == nil || run.Facts == nil || !run.Facts.At.After(cutoff) {
-		delete(index, key)
-		return
-	}
-	index[key] = *run
-}
-
-func lookupRun(index map[string]modapi.BriefRun, key string) *modapi.BriefRun {
-	run, ok := index[key]
-	if !ok {
-		return nil
-	}
-	return &run
 }
 
 func (r *runner) SetTaskRun(taskID string, run *modapi.BriefRun) {
 	cutoff := r.book.lockAndPrune()
 	defer r.book.mu.Unlock()
-	storeRun(r.book.byTask, taskID, run, cutoff)
+	if run == nil || run.Facts == nil || !run.Facts.At.After(cutoff) {
+		delete(r.book.byTask, taskID)
+		return
+	}
+	r.book.byTask[taskID] = *run
 }
 
 func (r *runner) SetSessionRun(session string, run *modapi.BriefRun) {
@@ -63,19 +56,35 @@ func (r *runner) SetSessionRun(session string, run *modapi.BriefRun) {
 	if run == nil || run.MirrorTurn != r.book.mirrors[session].turn {
 		delete(r.book.mirrors, session)
 	}
-	storeRun(r.book.bySession, session, run, cutoff)
+	if run == nil || run.Facts == nil || !run.Facts.At.After(cutoff) {
+		delete(r.book.bySession, session)
+		return
+	}
+	r.book.bySession[session] = sessionRun{BriefRun: *run}
 }
 
 func (r *runner) ofTask(id string) *modapi.BriefRun {
 	r.book.lockAndPrune()
 	defer r.book.mu.Unlock()
-	return lookupRun(r.book.byTask, id)
+	run, ok := r.book.byTask[id]
+	if !ok {
+		return nil
+	}
+	return &run
 }
 
 func (r *runner) of(session string) *modapi.BriefRun {
-	r.book.lockAndPrune()
-	defer r.book.mu.Unlock()
-	return lookupRun(r.book.bySession, session)
+	return r.book.forOccurrence(modapi.BriefScheduleRun{SessionID: session})
+}
+
+func (book *book) forOccurrence(scheduled modapi.BriefScheduleRun) *modapi.BriefRun {
+	book.lockAndPrune()
+	defer book.mu.Unlock()
+	run, ok := book.bySession[scheduled.SessionID]
+	if !ok || scheduled.RefID != "" && run.occurrence != "" && run.occurrence != FallbackID(scheduled.RefID, scheduled.Due) {
+		return nil
+	}
+	return &run.BriefRun
 }
 
 func (r *runner) HasSession(session string) bool { return r.of(session) != nil }
@@ -88,7 +97,8 @@ func (r *runner) TaskRunCount() int {
 	return len(r.book.byTask)
 }
 
-func (r *runner) attach(id, session string) *modapi.BriefRun {
+func (r *runner) attach(scheduled modapi.BriefScheduleRun) *modapi.BriefRun {
+	id, session := scheduled.RefID, scheduled.SessionID
 	book := &r.book
 	book.lockAndPrune()
 	defer book.mu.Unlock()
@@ -98,13 +108,27 @@ func (r *runner) attach(id, session string) *modapi.BriefRun {
 	}
 	delete(book.byTask, id)
 	delete(book.mirrors, session)
-	book.bySession[session] = run
+	bound := sessionRun{BriefRun: run}
+	if !run.FallbackOnly || scheduled.ID != "" {
+		bound.occurrence = FallbackID(id, scheduled.Due)
+	}
+	book.bySession[session] = bound
 	return &run
 }
 
 func (r *runner) Claim(session, asked, turn string, cut bool) (*modapi.BriefRun, bool) {
 	scheduled := strings.HasPrefix(strings.TrimSpace(r.stripContext(asked)), "⏰")
-	book := &r.book
+	run, claimed := r.book.takeMirror(session, turn, scheduled && !cut)
+	if run == nil {
+		return nil, claimed
+	}
+	if !r.delivery.admit("mirror", run.occurrence) {
+		return nil, true
+	}
+	return &run.BriefRun, false
+}
+
+func (book *book) takeMirror(session, turn string, eligible bool) (*sessionRun, bool) {
 	book.lockAndPrune()
 	defer book.mu.Unlock()
 	run, ok := book.bySession[session]
@@ -115,7 +139,7 @@ func (r *runner) Claim(session, asked, turn string, cut bool) (*modapi.BriefRun,
 	if run.MirrorTurn != "" {
 		return nil, run.MirrorTurn == turn
 	}
-	if run.FallbackOnly || cut || !scheduled {
+	if run.FallbackOnly || !eligible {
 		return nil, false
 	}
 	run.MirrorTurn = turn
@@ -124,7 +148,7 @@ func (r *runner) Claim(session, asked, turn string, cut bool) (*modapi.BriefRun,
 	return &run, false
 }
 
-func (book *book) takePush(session string) *modapi.BriefSnapshot {
+func (book *book) takePush(session string) *sessionRun {
 	book.lockAndPrune()
 	defer book.mu.Unlock()
 	run, ok := book.bySession[session]
@@ -133,5 +157,5 @@ func (book *book) takePush(session string) *modapi.BriefSnapshot {
 	}
 	run.Pushed = true
 	book.bySession[session] = run
-	return run.Facts
+	return &run
 }

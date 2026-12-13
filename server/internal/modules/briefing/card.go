@@ -1,7 +1,6 @@
 package briefing
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -47,15 +46,6 @@ func (r *runner) RenderCards(f *modapi.BriefSnapshot, label, answer, header, ope
 		title = header
 	}
 	return splitBriefAnswerCards(card, plain, title), plain, shown
-}
-
-// PostMirror keeps the briefing's page-to-delivery adaptation in the module. DeliveryPort owns the channel-specific send.
-func (r *runner) PostMirror(ctx context.Context, to assistantwire.LarkMirror, lang string, pages []modapi.BriefCardPage, key string, sent func()) {
-	cards, fallbacks := make([]*assistantwire.BotCard, len(pages)), make([]string, len(pages))
-	for i, page := range pages {
-		cards[i], fallbacks[i] = page.Card, page.Fallback
-	}
-	r.delivery.PostMirror(ctx, to, lang, cards, fallbacks, key, sent)
 }
 
 // briefCardWithHeader is briefCard with a fixed first line in place of the usual routine title. The model-failure

@@ -71,6 +71,9 @@ func (c *Component) startBriefingInNativeSession(ctx context.Context, task, snap
 	}
 	task.RunSessionID = sess.SessionID
 	params := TaskResumeParams(task, text, ex)
+	if dispatch.onceID != "" {
+		params["once_id"] = dispatch.onceID
+	}
 	launched := assistantwire.ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort}
 	if err := c.host.Models().FinishModel(ctx, "task."+task.ID, params, launched); err != nil {
 		return sess, false, err

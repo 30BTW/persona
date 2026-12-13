@@ -27,7 +27,7 @@ func (c *Component) finishFailure(result taskAttemptResult) (proto.Session, erro
 	ctx, cancel := context.WithTimeout(db.Background(context.Background()), 30*time.Second)
 	defer cancel()
 	if result.prepareFactsOnFail {
-		c.prepareRoutineFacts(ctx, &result.task, nil)
+		c.prepareRoutineFacts(ctx, &result.task, result.run.At, nil)
 	}
 	return c.failTaskRun(ctx, result.task, result.run, result.err, result.unknown)
 }
@@ -139,7 +139,10 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	if !hasRunIf {
 		skipQuiet = c.quietBriefingPreflight(ctx, t, run, loc)
 	}
-	if c.prepareRoutineFacts(ctx, &t, skipQuiet) {
+	if dispatch.briefingAt.IsZero() {
+		dispatch.briefingAt = time.Now()
+	}
+	if c.prepareRoutineFacts(ctx, &t, dispatch.briefingAt, skipQuiet) {
 		return taskAttemptResult{handled: true}
 	}
 	if t.TodoID != "" && t.Repeat != RepeatOnce {

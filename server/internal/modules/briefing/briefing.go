@@ -45,8 +45,7 @@ type runner struct {
 	tasks    routineTasks
 	todos    feedTodos
 	schedule modapi.SchedulePort
-	feed     modapi.FeedPort
-	delivery modapi.DeliveryPort
+	delivery delivery
 	prompts  modapi.PromptPort
 	book     book
 }
@@ -59,14 +58,14 @@ func newRunner(host modapi.Host) *runner {
 		return &runner{logf: func(string, ...any) {}}
 	}
 	tasks, todos := host.Tasks(), host.Todos()
+	schedule := host.Schedule()
 	return &runner{
 		logf:     host.Logf,
 		source:   hostFacts{tasks: tasks, todos: todos, inbox: host.Inbox(), later: host.Later(), dayRecap: host.DayRecap()},
 		tasks:    tasks,
 		todos:    todos,
-		schedule: host.Schedule(),
-		feed:     host.Feed(),
-		delivery: host.Delivery(),
+		schedule: schedule,
+		delivery: newDelivery(schedule, host.Feed(), host.Delivery()),
 		prompts:  host.Prompts(),
 	}
 }
