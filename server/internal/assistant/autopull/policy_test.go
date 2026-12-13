@@ -11,6 +11,31 @@ import (
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
+func TestSessionInFlight(t *testing.T) {
+	deleted := proto.Session{Status: proto.StatusWorking}
+	deleted.SetDeleted(true)
+	for _, test := range []struct {
+		name string
+		sess proto.Session
+		want bool
+	}{
+		{"working", proto.Session{Status: proto.StatusWorking}, true},
+		{"blocked", proto.Session{Status: proto.StatusBlocked}, false},
+		{"needs_you", proto.Session{Status: proto.StatusIdle, State: proto.StateNeedsYou}, false},
+		{"blocked_starting", proto.Session{Status: proto.StatusBlocked, Starting: true}, true},
+		{"blocked_background", proto.Session{Status: proto.StatusBlocked, BackgroundWorking: true}, true},
+		{"archived_working", proto.Session{Status: proto.StatusWorking, Archived: true}, false},
+		{"archived_background", proto.Session{Archived: true, BackgroundWorking: true}, false},
+		{"deleted", deleted, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := SessionInFlight(test.sess); got != test.want {
+				t.Fatalf("SessionInFlight = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
 func TestParseProjectDirHardening(t *testing.T) {
 	invalid := []string{
 		"", "   ", "/", "//", "///", "~", "~/", ".", "..",

@@ -590,8 +590,10 @@ func HealthUsageLimited(resetsAt *time.Time, limitResets map[string]time.Time, c
 
 // SessionInFlight reports whether sess holds an active execution slot.
 func SessionInFlight(sess proto.Session) bool {
+	if sess.Archived || sess.IsDeleted() {
+		return false
+	}
 	return sess.Status == proto.StatusWorking ||
-		sess.Status == proto.StatusBlocked ||
 		sess.Starting ||
 		sess.BackgroundWorking ||
 		len(sess.Background) > 0

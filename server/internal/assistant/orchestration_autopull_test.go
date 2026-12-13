@@ -1399,6 +1399,42 @@ func TestAutopullInFlightSlotsCapsLauncherGroupsAndBoundMachines(t *testing.T) {
 		}
 	})
 
+	t.Run("waiting_worker_releases_capacity", func(t *testing.T) {
+		s, f, st, _ := newAutopullFixture(t, base, "lead1")
+		limit := 1
+		if err := st.PutSetting(ctx, admissionSettingsKey, AdmissionSettings{
+			MaxClaudeProcs:    &limit,
+			HubMaxClaudeProcs: &limit,
+			LauncherGroups:    []models.LauncherGroup{{Name: "pool", Launchers: []string{"claude"}, Cap: 1}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.sessions["server"] = append(f.sessions["server"], proto.Session{
+			SessionID: "w1", MachineID: "server", Launcher: "claude", Status: proto.StatusBlocked, State: proto.StateNeedsYou,
+		})
+		putTestTodo(s, &Todo{ID: "waiting", Title: "Waiting", DirectionID: "lead1", Agents: []TodoAgent{{MachineID: "server", SessionID: "w1"}}, CreatedAt: base.Add(-24 * time.Hour)})
+		putTestTodo(s, &Todo{ID: "ready", Title: "Ready", DirectionID: "lead1", CreatedAt: base})
+		if got := s.autopullIdleDirectionsTick(ctx); got != 1 || f.sent() != 1 {
+			t.Fatalf("waiting worker should leave one slot: woken=%d sends=%d", got, f.sent())
+		}
+	})
+
+	t.Run("same_session_id_on_different_machines", func(t *testing.T) {
+		s, _, _, _ := newAutopullFixture(t, base, "lead1")
+		limit := 1
+		cfg := AdmissionSettings{MaxClaudeProcs: &limit, HubMaxClaudeProcs: &limit}
+		sessions := map[string]map[string]proto.Session{
+			"server": {"w1": {Status: proto.StatusBlocked}},
+			"box-b":  {"w1": {Status: proto.StatusWorking}},
+		}
+		readOK := map[string]bool{"server": true, "box-b": true}
+		for machine, want := range map[string]bool{"server": true, "box-b": false} {
+			if got := s.autopullMachineHasHeadroom(ctx, cfg, Device{ID: machine, Reachable: true}, sessions, readOK); got != want {
+				t.Errorf("headroom on %s = %t, want %t", machine, got, want)
+			}
+		}
+	})
+
 	t.Run("all_in_flight_slot_states_count_toward_direction_cap", func(t *testing.T) {
 		addWorker := func(s *Service, f *fakeHub, sess proto.Session) {
 			f.sessions["server"] = append(f.sessions["server"], sess)
@@ -1417,8 +1453,8 @@ func TestAutopullInFlightSlotsCapsLauncherGroupsAndBoundMachines(t *testing.T) {
 			{"background_tasks_slice_non_empty", func(s *Service, f *fakeHub, _ *autopullTestStore) {
 				addWorker(s, f, proto.Session{SessionID: "w1", MachineID: "server", Status: proto.StatusIdle, Launcher: "claude", Background: []proto.BackgroundTask{{ID: "bg1", Kind: proto.BackgroundTaskKindShell}}})
 			}},
-			{"blocked_session", func(s *Service, f *fakeHub, _ *autopullTestStore) {
-				addWorker(s, f, proto.Session{SessionID: "w1", MachineID: "server", Status: proto.StatusBlocked, Launcher: "claude"})
+			{"blocked_with_background_task", func(s *Service, f *fakeHub, _ *autopullTestStore) {
+				addWorker(s, f, proto.Session{SessionID: "w1", MachineID: "server", Status: proto.StatusBlocked, Launcher: "claude", Background: []proto.BackgroundTask{{ID: "bg1", Kind: proto.BackgroundTaskKindShell}}})
 			}},
 			{"approved_plan_queued_task", func(_ *Service, _ *fakeHub, st *autopullTestStore) {
 				tasksJSON, _ := json.Marshal([]PlanTask{{Title: "Queued", TodoID: "t_queued", Queue: &TaskQueue{Reason: "slot", QueuedAt: base}}})
