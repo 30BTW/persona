@@ -215,6 +215,9 @@ describe("TaskWorkspaceBoard", () => {
     expect([...host.querySelectorAll('[data-testid="tw-direction-section"]')].map((el) => el.getAttribute("data-direction-id")))
       .toEqual(["dir_release", "verify", "__uncategorized__"]);
     const loose = button("tw-direction-uncategorized");
+    const history = button("tw-history-section");
+    expect(loose.closest('[data-testid="tw-direction-section"]')?.nextElementSibling).toBe(history);
+    expect(history.querySelector(".tw-history-fold > .tw-history-toggle")).toBe(button("tw-history-directions"));
     const toggle = loose.parentElement!.querySelector("[aria-expanded]")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await click(loose);

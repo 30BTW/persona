@@ -22,7 +22,7 @@ import { DisclosureButton, DisclosureChevron, DisclosurePanel } from "../../ui/D
 import { Empty } from "../../ui/Empty";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 import { ListError, ListLoading } from "../../ui/ListError";
-import { DisclosureBody, DisclosureHeader, DisclosureSection } from "../../ui/DisclosureSection";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import type { MenuItem } from "../../ui/menu-model";
 import { SearchField } from "../../ui/SearchField";
@@ -219,6 +219,7 @@ export function TaskWorkspaceBoard({
   const [foldedProjects, setFoldedProjects] = useState<Record<string, boolean>>({});
   const [foldedStatuses, setFoldedStatuses] = useState<Record<string, boolean>>({});
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
+  const [pastDirectionsOpen, setPastDirectionsOpen] = useState(false);
   const [doneOpen, setDoneOpen] = useState(false);
   const [cancelledOpen, setCancelledOpen] = useState(false);
   const [doneDirectionFilter, setDoneDirectionFilter] = useState<string | null>(null);
@@ -266,6 +267,7 @@ export function TaskWorkspaceBoard({
     setRepoSearchQuery("");
     setStaleOnly(false);
     setFilterOpen(false);
+    setPastDirectionsOpen(false);
     setDoneOpen(false);
     setCancelledOpen(false);
     setDoneDirectionFilter(null);
@@ -2038,6 +2040,7 @@ export function TaskWorkspaceBoard({
                     </div>
                   )}
                   {grouping === "direction" && (railGroups?.active ?? directionSections).map(renderDirection)}
+                  {railGroups?.loose && renderDirection(railGroups.loose)}
 
                   {grouping === "status" &&
                     openStatusSections.map((group) => {
@@ -2132,25 +2135,28 @@ export function TaskWorkspaceBoard({
                       );
                     })}
 
-                  {/* Unified bottom folded Completed & Cancelled history sections */}
-                  {(railGroups?.loose || railGroups?.history.length || showDoneFold || showCancelledFold) && (
-                    <div className="tw-history-root" data-testid="tw-history-section">
-                      {railGroups?.loose && <div className="tw-history-fold">{renderDirection(railGroups.loose)}</div>}
+                  {(Boolean(railGroups?.history.length) || showDoneFold || showCancelledFold) && (
+                    <div className="tw-history-root" data-testid="tw-history-section" data-focused={railGroups ? "true" : undefined}>
                       {railGroups && railGroups.history.length > 0 && (
-                        <DisclosureSection
-                          key={currentScope}
-                          lazy
-                          headerTestId="tw-history-directions"
-                          className="tw-history-fold"
-                          headerClassName="tw-history-toggle"
-                          chevronSize={11}
-                          header={<>
-                            <Icon name="archive" size={12} className="shrink-0" />
-                            <span className="truncate">{t("task-workspace.past_directions", { count: railGroups.history.length })}</span>
-                          </>}
-                        >
-                          {railGroups.history.map(renderDirection)}
-                        </DisclosureSection>
+                        <div className="tw-history-fold">
+                          <DisclosureHeader
+                            testId="tw-history-directions"
+                            open={pastDirectionsOpen}
+                            onToggle={() => setPastDirectionsOpen((v) => !v)}
+                            className="tw-history-toggle"
+                            chevronSize={11}
+                            chevronClassName="text-ink-3"
+                          >
+                            <Icon name="archive" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
+                            <span className="truncate">
+                              {t("task-workspace.past_directions", { count: railGroups.history.length })}
+                            </span>
+                          </DisclosureHeader>
+
+                          <DisclosureBody open={pastDirectionsOpen} lazy>
+                            {railGroups.history.map(renderDirection)}
+                          </DisclosureBody>
+                        </div>
                       )}
                       {showDoneFold && (
                         <div ref={doneFoldRef} className="tw-history-fold">
