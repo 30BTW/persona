@@ -11,8 +11,8 @@ import re
 import sys
 
 import ratchet_base
-import ui_placement_parity as parity
-from ui_placement_parity import PlacementError
+from . import parity
+from .parity import PlacementError
 from .exemptions import CLASSIFICATION, FROZEN, MARKER, TARGET, core_web, raw_actions, web_findings, web_source
 from .lexical import ARRAY, ID, closing_tokens, object_fields, source_without_comments, tokens
 
@@ -214,8 +214,7 @@ def parity_paths(root):
 
 
 def parity_failures(sources):
-    return parity.failures({path: text if path == parity.BEHAVIOR else source_without_comments(text)
-                            for path, text in sources.items()})
+    return parity.failures(sources)
 
 
 def check_parity(root):

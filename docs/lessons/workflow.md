@@ -2,6 +2,10 @@
 
 Pitfalls, odd behavior and the trade-offs made at the time (formerly in `CLAUDE.md`; index in `docs/lessons/README.md`). Put new lessons in the matching section; if none fits, start a new one.
 
+- A host-wide union of placement IDs missed a phone-only binding moving to tablet and could not detect a changed
+  menu default (#28869). Compare each device scope after overlaying binding and visibility independently. Check
+  the same projection against the current target branch even when clients and the recommendation change together.
+
 - Permission-mode audits must observe each actual writer (#10308): assistant calls can bypass the hub, and plan
   hooks return `setMode` directly with a recorded `plan_then` fallback. Preserve authenticated actor metadata outside
   client bodies, and distinguish a returned hook decision from runtime confirmation.

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from ui_placement_parity import PlacementError
+from .parity import PlacementError
 from .lexical import ID, LEXEME, NAME, closing_tokens, literal, object_fields, opening
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))

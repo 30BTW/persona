@@ -17,7 +17,8 @@ baseline merges.
 
 A Go test file the change adds under a review-round name (`*_review8_test.go`, `*_r6_fix_test.go`) is refused (#22918).
 
-The UI placement gate (#28869) checks merged public bindings against client registries and freezes legacy defaults.
+The UI placement gate (#28869) checks merged bindings and defaults in each device scope. Newly supported optional
+entries must be hidden. Existing defaults cannot gain exposure, and protected entries must remain reachable.
 It also keeps migrated hosts guarded and holds their raw action and exemption counts to the base's counts or lower.
 Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-only for the lightweight PR gate.
 
@@ -67,6 +68,7 @@ import everyday_copy_ratchet  # noqa: E402
 import docs_english_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
+from ui_governance import policy
 
 GIT_TIMEOUT = 120  # seconds for one git command; a large change lists and reads its files in a few
 LS_TREE_CHUNK = 500  # paths per git ls-tree call, well under any command-line limit
@@ -369,7 +371,8 @@ def ui_merged(change, paths):
     merged = {}
     for path, data in change.as_merged(sorted(paths)).items():
         if data is CONFLICT:
-            if path.endswith(".go") and path not in placement.LEGACY_CONSTANTS and not placement.parity.catalog_source(path):
+            if (path.endswith(".go") and path not in placement.LEGACY_CONSTANTS and path not in placement.parity.SOURCES
+                    and not placement.parity.catalog_source(path)):
                 versions = (change.repo.blobs(rev, [path]).get(path, b"") for rev in
                             (change.base, change.head, change.ancestor))
                 if not any(placement.has_legacy_placement(text.decode("utf-8")) for text in versions):
@@ -396,12 +399,12 @@ def ui_parity_failures(change):
     if removed:
         return removed
 
-    def findings(files):
-        return Counter(placement.parity_failures({path: data.decode("utf-8") for path, data in files.items()
-                                                  if data is not None}))
+    def snapshot(files):
+        return parity.snapshot({path: data.decode("utf-8") for path, data in files.items() if data is not None})
 
-    problems = findings(merged)
-    return list((problems - findings(base)).elements()) if problems else []
+    before, after = snapshot(base), snapshot(merged)
+    problems = Counter(after.problems) - Counter(before.problems)
+    return list(problems.elements()) + policy.failures(before.defaults, after.defaults)
 
 
 def ui_placement_failures(change):

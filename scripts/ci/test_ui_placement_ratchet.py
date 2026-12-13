@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import changed_ratchets
 import ui_placement_parity as parity
 import ui_placement_ratchet as ratchet
+from ui_governance import policy
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = "web/src/views/ConversationActions.tsx"
@@ -366,6 +367,27 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual(status, 1, output)
                 self.assertIn(diagnostic, output)
 
+    def test_effective_defaults_and_form_factor_drift(self):
+        sources = {path: (self.root / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(self.root)}
+        chat = CATALOG + "recommendation_chat.go"
+        for path, old, new, scope, entry in (
+            (chat, "conversationShare, more", "conversationShare, pinned", "android:compact", "conversation.share"),
+            (CATALOG + "recommendation.go", "Visibility: visibility, Binding:", "Visibility: pinned, Binding:",
+             "android:compact", "conversation.share"),
+            (chat, '"harmony:compact", RegionID: ConversationHeader', '"harmony:regular", RegionID: ConversationHeader',
+             "harmony:compact", "conversation.files"),
+            (parity.HARMONY_CHAT, "formFactor === 'compact'", "formFactor === 'regular'", "harmony:regular", "conversation.files"),
+            (parity.ANDROID_HEADER, "UIPlacementVisibility.More", "UIPlacementVisibility.Pinned", "android:regular", "conversation.share"),
+            (parity.APPLE_HEADER, "self != .newChat", "true", "ios:regular", "conversation.new-chat"),
+            (parity.APPLE_HEADER, ".mac ? .pinned", ".mac ? .more", "macos:regular", "conversation.terminal"),
+            ("web/src/views/chat/conversation-header-placements.ts", 'return "hidden";', 'return "more";',
+             "web:regular", "conversation.chat-width"),
+        ):
+            with self.subTest(path=path, old=old):
+                self.assertIn(old, sources[path])
+                problems = ratchet.parity_failures({**sources, path: sources[path].replace(old, new, 1)})
+                self.assertTrue(any(scope in problem and entry in problem for problem in problems), problems)
+
     def test_scoped_model_binding_must_match_the_behavior_matrix(self):
         self.replace_catalog('"core/composer.model", pinned, "web", "android", "harmony", "ios"',
                              '"core/composer.model", pinned, "web", "android", "harmony"')
@@ -410,7 +432,8 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.run_guard()[0], 1)
         self.git("restore", "--source", base, "--", CATALOG)
         failures, _, _ = changed_ratchets.check(self.root, base, head)
-        self.assertEqual(len(failures), 2, failures)
+        self.assertEqual(len(failures), 3, failures)
+        self.assertIn("macos:regular core/conversation.header: core/conversation.tasks is newly supported", "\n".join(failures))
         self.assertIn("harmony: no server binding for core/conversation.header: core/conversation.files", "\n".join(failures))
         self.assertIn("macos: missing registration for core/conversation.header: core/conversation.tasks", "\n".join(failures))
 
@@ -474,7 +497,9 @@ class GuardTests(unittest.TestCase):
                 for finding in (f"missing registration for core/message.{region}: core/message.{new}",
                                 f"no server binding for core/message.{region}: core/message.{old}"):
                     self.assertIn(f"{host}: {finding}", output)
-                    self.assertIn(f"{host}: {finding}", failures)
+                    for client, size in parity.SCOPES:
+                        if client == host:
+                            self.assertIn(f"{host}: {finding} ({client}:{size})", failures)
 
     def test_pending_region_can_activate_without_an_allowance(self):
         self.write(HOST, "const actions = <><button /><IconButton /></>;")
@@ -592,15 +617,72 @@ class InventoryTests(unittest.TestCase):
         expected = {}
         for line in (ROOT / CATALOG / "testdata/public_projections.golden").read_text(encoding="utf-8").splitlines():
             scope, region, *entries = line.split()
-            if entries:
-                expected.setdefault(scope, set()).update(parity.core_pairs((region, item.split("=")[0]) for item in entries))
-        actual = dict(parity.server_scopes(catalog_sources(ROOT)))
-        self.assertEqual(actual, expected)
-        triples = {(scope.split(":")[0], *pair) for scope, pairs in actual.items() for pair in pairs}
+            for item in entries:
+                entry, visibility = item.split("=")
+                if region.startswith("core/") and entry.startswith("core/"):
+                    expected[parity.Key(region, entry, *scope.split(":"))] = visibility
+        actual = parity.server_projection(catalog_sources(ROOT))
+        self.assertEqual({key: value.default_visibility for key, value in actual.items() if value.supported}, expected)
+        self.assertEqual(len({key[2:] for key in expected}), 9)
+        triples = {(key.host, key.region, key.entry_id) for key in expected}
         self.assertIn(("web", "core/conversation.header", "core/conversation.chat-width"), triples)
         self.assertEqual(len({region for _, region, _ in triples}), 35)
         self.assertEqual(len({(region, entry) for _, region, entry in triples}), 280)
         self.assertEqual(len(triples), 579)
+
+    def test_policy_uses_the_effective_scope_not_the_global_declaration(self):
+        def project(global_default, compact_default, hosts='"web"'):
+            return parity.server_projection({CATALOG + "recommendation.go": f'''
+                func publicRecommendation() assistantwire.UIPlacementRecommendation {{
+                    return recommendation([]assistantwire.UIPlacementBucket{{
+                        {{Scope: "global", RegionID: "core/chat.header", Entries: []assistantwire.UIPlacementEntry{{
+                            hostedPlacement("core/chat.share", {global_default}, {hosts}),
+                        }}}},
+                        {{Scope: "compact", RegionID: "core/chat.header", Entries: []assistantwire.UIPlacementEntry{{
+                            {{ID: "core/chat.share", Visibility: {compact_default}}},
+                        }}}},
+                    }})
+                }}'''})
+
+        for old, new in (("hidden", "more"), ("hidden", "pinned"), ("more", "pinned")):
+            with self.subTest(old=old, new=new):
+                before, after = project("pinned", old), project("pinned", new)
+                self.assertEqual(policy.failures(before, before), [])
+                self.assertEqual(policy.failures(after, before), [])
+                problem, = policy.failures(before, after)
+                self.assertIn("web:compact", problem)
+                self.assertIn(f"{old} -> {new}", problem)
+        for value in ("more", "pinned"):
+            with self.subTest(value=value):
+                baseline = project(value, "hidden")
+                added, = policy.failures({}, baseline)
+                self.assertIn("web:regular", added)
+                expanded, = policy.failures(baseline, project(value, "hidden", '"web", "android"'))
+                self.assertIn("android:regular", expanded)
+                self.assertIn(f"must be hidden, not {value}", expanded)
+        self.assertEqual(policy.failures({}, project("hidden", "hidden")), [])
+        self.assertEqual(policy.failures(project("hidden", "hidden"), project("hidden", "hidden", '"web", "ios"')), [])
+
+    def test_policy_tracks_host_protection_and_removal_in_each_scope(self):
+        sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(ROOT)}
+        before = parity.snapshot(sources).defaults
+        for path, old, new, entry, count in (
+            (parity.WEB_SIDEBAR, '["settings"]', '[]', 'settings', 2),
+            (parity.NAV_PREFS, 'key != "settings" && ', '', 'settings', 2),
+            (parity.WEB, 'protectedSurface("core/composer.input-and-delivery")', 'surface("core/composer.input-and-delivery")',
+             'core/composer.input-and-delivery', 2),
+            ("web/src/views/chat/message-process-blocks-placements.ts", "nonHideable: true", "nonHideable: false", "answer-body", 2),
+            (parity.APPLE_PROCESS, "self != .answer", "true", "answer-body", 3),
+            (CATALOG + "recommendation_chat.go", '"core/message.answer-body", pinned', '"core/message.answer-body", more', 'answer-body', 5),
+            (CATALOG + "recommendation_chat.go", 'hostedPlacement("core/message.answer-body", pinned, "web", "ios", "macos"),',
+             '', 'answer-body', 5),
+        ):
+            with self.subTest(path=path, old=old):
+                self.assertIn(old, sources[path])
+                after = parity.snapshot({**sources, path: sources[path].replace(old, new, 1)}).defaults
+                failures = policy.failures(before, after)
+                self.assertEqual(len(failures), count, failures)
+                self.assertTrue(all(entry in problem and "protected" in problem for problem in failures))
 
     def test_split_helpers_resolve_only_public_buckets_and_local_defaults(self):
         monolith = {CATALOG + "recommendation.go": '''

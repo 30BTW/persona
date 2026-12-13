@@ -26,8 +26,16 @@ For the equivalent local check, run `python3 -I -B scripts/ci/changed_ratchets.p
 from a trusted checkout. Unrelated paths need no placement scan. Migrated hosts cannot gain raw actions. Web Core
 production sources, including pending and new hosts, cannot add or reassign `ui-placement-ok:` comments. The frozen
 inventory uses control signatures and counts, not line numbers. Remove obsolete comments and run the placement guard
-with `--update` to retire allowances. Registry mismatches and legacy defaults cannot grow. Guard edits
-are named in the log, must preserve the guard files, and trigger registry parity under the trusted rules. Python edits
+with `--update` to retire allowances. Registry mismatches and legacy defaults cannot grow.
+
+The gate compares the public Go recommendation with client registrations and declared fallbacks separately for
+compact and regular Web, iOS, Android and HarmonyOS, plus regular macOS. The incremental check compares the base
+and merge projections after applying global, size and device overrides. New optional entries and newly supported
+scopes must start `hidden`. Moving from `hidden` to `more` or `pinned`, or from `more` to `pinned`, fails even if
+both sides agree. Existing recommendations can stay as they are. Optional entries can lose exposure, but protected
+entries cannot be removed or weakened. The Go projection golden checks the Python reader in tests, not at PR runtime.
+
+Guard edits are named in the log, must preserve the guard files, and trigger parity under the trusted rules. Python edits
 are syntax-checked, not executed. Exit 1 means a new violation; exit 2 means verification was impossible. Resolve the
 conflict or restore the missing inputs and retry. Neither result is approval.
 

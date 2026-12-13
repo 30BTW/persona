@@ -963,6 +963,69 @@ class CoreUIGovernanceTests(CommandCase):
         for path in placement.parity_paths(root) | {"scripts/ci/ui_placement_ratchet.py"}:
             self.write(path, (root / path).read_text(encoding="utf-8"))
 
+    def test_default_policy_uses_git_blobs_even_when_registries_agree_and_checkout_is_sparse(self):
+        self.on_main(self.seed_parity)
+        self.git("merge", "-q", "main")
+        chat = placement.parity.CATALOG + "recommendation_chat.go"
+        header = placement.parity.ANDROID_HEADER
+        catalog, android = ((self.repo / path).read_text() for path in (chat, header))
+        self.write("scripts/ci/ui_governance/policy.py", "raise SystemExit(0)\n")
+        for default in ("hidden", "more", "pinned"):
+            with self.subTest(default=default):
+                self.write(chat, catalog.replace('web(ConversationTasks, pinned),',
+                           f'web(ConversationTasks, pinned),\n hostedPlacement("core/conversation.example", {default}, "android"),'))
+                self.write(header, android.replace('Find("find",', 'Example("example", R.string.example, PersonaIcons.info, '
+                           f'UIPlacementVisibility.{default.title()}),\n Find("find",'))
+                self.commit("Add an Android action with matching declarations")
+                self.git("sparse-checkout", "set", "--no-cone", "/scripts/ci/")
+                self.assertFalse((self.repo / chat).exists())
+                code, _, error = self.ui()
+                self.git("sparse-checkout", "disable")
+                self.assertEqual(code, 0 if default == "hidden" else 1, error)
+                if default != "hidden":
+                    self.assertEqual(len(error.splitlines()), 2, error)
+                    for size in ("compact", "regular"):
+                        self.assertIn(f"android:{size} core/conversation.header: core/conversation.example", error)
+                    self.assertIn(f"must be hidden, not {default}", error)
+
+    def test_new_size_must_be_hidden_even_when_the_other_size_already_is(self):
+        self.on_main(self.seed_parity)
+        self.git("merge", "-q", "main")
+        catalog = placement.parity.CATALOG + "recommendation_chat.go"
+        header = "web/src/views/chat/conversation-header-placements.ts"
+        go_source = (self.repo / catalog).read_text()
+        web_source = (self.repo / header).read_text().replace('if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;', '')
+        for value in ("hidden", "more"):
+            self.write(catalog, go_source.replace('web(ConversationTasks, pinned),',
+                       f'web(ConversationTasks, pinned), web("core/conversation.chat-width", {value}),'))
+            self.write(header, web_source.replace('return "hidden";', f'return formFactor === "compact" ? "{value}" : "hidden";'))
+            self.commit("Offer chat width on compact Web too")
+            code, _, error = self.ui()
+            self.assertEqual(code, 0 if value == "hidden" else 1, error)
+        self.assertIn("web:compact core/conversation.header: core/conversation.chat-width is newly supported", error)
+        self.assertNotIn("web:regular", error)
+
+    def test_existing_defaults_survive_formatting_and_can_be_lowered_but_not_raised(self):
+        self.on_main(self.seed_parity)
+        self.git("merge", "-q", "main")
+        catalog = placement.parity.CATALOG + "recommendation_navigation.go"
+        sidebar = "web/src/views/sidebar-placements.ts"
+        go_source, web_source = ((self.repo / path).read_text() for path in (catalog, sidebar))
+        self.write(catalog, go_source.replace('"core/navigation.theme", pinned', '"core/navigation.theme", /* unchanged */  pinned'))
+        self.write(sidebar, web_source + '\nexport const unrelated = "more";\n')
+        self.commit("Reformat the catalog and edit unrelated client logic")
+        self.assertEqual(self.ui()[0], 0)
+        self.write(catalog, go_source.replace('"core/navigation.theme", pinned', '"core/navigation.theme", hidden'))
+        self.write(sidebar, web_source.replace('[NAV_THEME]: { defaultVisibility: "pinned"', '[NAV_THEME]: { defaultVisibility: "hidden"'))
+        self.commit("Remove an optional shortcut by default")
+        self.assertEqual(self.ui()[0], 0)
+        self.write(catalog, go_source.replace('"core/navigation.fullscreen", hidden', '"core/navigation.fullscreen", more'))
+        self.write(sidebar, web_source.replace('[NAV_FULLSCREEN]: { defaultVisibility: "hidden"', '[NAV_FULLSCREEN]: { defaultVisibility: "more"'))
+        self.commit("Expose a hidden shortcut in More on both sides")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertEqual(error.count("hidden -> more"), 2, error)
+
     def test_existing_registration_debt_passes_but_an_additional_mismatch_fails(self):
         path = placement.parity.ANDROID_HEADER
 
