@@ -51,6 +51,11 @@ type VoiceInstructions struct {
 	// voice/avatar says an expression or a gesture the user asks for is that tool's, instead of that the expression
 	// cannot change. Only with Avatar.
 	Expressions bool
+	// Tags are the expression names the avatar's service declared, on a session whose text output streaming TTS speaks
+	// (5.13 "Controls"): voice/avatar_tags tells the model to open a reply that shows one with its name as a tag
+	// ("[smile] …"), which the call cuts from the reply's words, and voice/avatar no longer says the expression cannot
+	// change. Only with Avatar; none adds nothing.
+	Tags []string
 }
 
 // VoiceTarget is the conversation a call is bound to, as its session starts (voice/target, docs/assistant/voice.md "Context for the

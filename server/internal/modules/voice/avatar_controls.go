@@ -171,25 +171,16 @@ func avatarCtlAnswerOf(out *string, err error, took time.Duration) avatarCtlAnsw
 
 // avatarCtlJoined takes what session s's service declared (mu held), and keeps its looks, when it has more than one,
 // and its expressions, when it has any, for the upstream sessions that start from now on (Plugin.avatarLooks,
-// Plugin.avatarExpressions: they declare change_look and avatar_expression with them).
+// Plugin.avatarExpressions: they declare change_look and avatar_expression with them, and are told to tag their
+// replies with the expressions), and for the next start of the extension (avatar_controls_kept.go).
 func (c *conversation) avatarCtlJoined(s int, link avatarLink) {
 	a := c.av
 	a.ctl, a.ctlOff, a.ctlSent, a.asked = avatarControls{}, false, nil, time.Time{}
 	if cl, ok := link.(avatarControlLink); ok {
 		a.ctl = cl.controls()
 	}
-	if a.ctl.switchable() {
-		looks := slices.Clone(a.ctl.looks)
-		c.pl.avatarLooks.Store(&looks)
-	} else {
-		c.pl.avatarLooks.Store(nil)
-	}
-	if len(a.ctl.expressions) > 0 {
-		names := slices.Clone(a.ctl.expressions)
-		c.pl.avatarExpressions.Store(&names)
-	} else {
-		c.pl.avatarExpressions.Store(nil)
-	}
+	c.pl.knowAvatarControls(a.ctl)
+	c.pl.keepAvatarControls()
 	if len(a.ctl.expressions) > 0 || len(a.ctl.looks) > 0 {
 		c.logf("avatar: session %d takes controls: %d expressions, %d looks", s, len(a.ctl.expressions), len(a.ctl.looks))
 	}

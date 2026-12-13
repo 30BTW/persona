@@ -148,6 +148,8 @@ type conversation struct {
 	queue            []*sentWords          // what waits for the insertion gate
 	userAt           time.Time             // the user's open caption last grew
 	connectedAt      time.Time             // the upstream session came up
+	// tagCuts cut the expression tag the model's lines open with from their words, by the words' source (avatarTagged).
+	tagCuts map[string]*avatarTagCut
 	// kept is everything said in the call for its archive (archive.go, #13249), only with archive_machine set;
 	// keptDropped counts the lines past archiveLinesMost.
 	kept                   []keptLine

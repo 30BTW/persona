@@ -76,6 +76,9 @@ type Config struct {
 	AvatarRoomAPIKey    string `json:"-"`
 	AvatarRoomAPISecret string `json:"-"`
 
+	// DataDir is the extension's own data directory (PERSONA_EXTENSION_DATA, which the host makes for it), where it
+	// keeps what the avatar service last declared across restarts (avatar_controls_kept.go); "" keeps nothing.
+	DataDir string `json:"-"`
 	// Setup is what is missing before a conversation can start when no upstream is usable (SetupURLAndKey, SetupKey,
 	// SetupURL); "" when one is. The plugin runs either way.
 	Setup string `json:"-"`
@@ -312,12 +315,14 @@ func LoadConfig() (Config, error) {
 			return Config{}, errors.New("PERSONA_EXTENSION_SECRETS is not a JSON object of strings")
 		}
 	}
-	return Merge(Sources{Form: json.RawMessage(extensionEnv("CONFIG")), Key: secrets["key"], TTSKey: secrets["tts_key"],
+	cfg, err := Merge(Sources{Form: json.RawMessage(extensionEnv("CONFIG")), Key: secrets["key"], TTSKey: secrets["tts_key"],
 		AvatarKey: secrets["avatar_key"], AvatarRoomAPIKey: secrets["avatar_room_api_key"],
 		AvatarRoomAPISecret: secrets["avatar_room_api_secret"],
 		HubJSON:             json.RawMessage(identity.Getenv("PERSONA_VOICE_HUB_CONFIG")),
 		Gateway:             json.RawMessage(identity.Getenv("PERSONA_VOICE_GATEWAY_CONFIG")),
 		Volc:                json.RawMessage(identity.Getenv("PERSONA_VOICE_VOLC_CONFIG"))})
+	cfg.DataDir = extensionEnv("DATA")
+	return cfg, err
 }
 
 // isLoopbackHost reports whether h is a loopback host on this machine (127.0.0.1, localhost or ::1).

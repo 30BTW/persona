@@ -247,6 +247,7 @@ the hub forwards App HTTP / WS unchanged through `/api/v1/bus/relay` to the mana
 | Selected model / voice | Model-config purpose `plugin.<id>` / local App (by hub group + extension id) | Yes |
 | Captions, runs, currently asked card | Extension memory + App memory; App returns via `resume` on reconnect | **No** (caption persistence in phase two) |
 | A call's lines for its archive (#13249) | Extension memory during the call; then one Markdown file on the `archive_machine` computer | Only on that computer, only with `archive_machine` set (4.19) |
+| The expressions and looks the avatar service last declared (#31140) | Extension memory, and `avatar_controls.json` in the extension's data directory (`PERSONA_EXTENSION_DATA`), by service | Yes, until the service declares others or none (5.13 "Controls", "Kept across restarts") |
 
 ## 3. Protocol changes
 
@@ -782,6 +783,7 @@ How #3505 does it (`suspend.go`; constants from lessons "Recommended constants",
 | `meeting.md` | New (#3862 phase 4; #17843: optional `TTS` includes `tts_after_ack.md`) | A meeting call's instructions instead of `instructions.md` (4.17): others in the room hear it; it hears only Talk; every question about the meeting (earlier meetings, people, projects, anything to look up or do) goes to the meeting conversation with `delegate_task` (or a delegation without tools), and it says only the answer that comes back, nothing of its own; short answers; no prefixes. Only the owner's name and the language (`VoiceMeeting` has no `Notes`); the room's title and last questions and answers in `<agent_output>`; a resumed or reconnected session's "The conversation so far" (the call's own captions) and "Still waiting" |
 | `tts_after_ack.md` | New (#17843) | Included only when `TTS` is true on `instructions.md` and `meeting.md`: after a brief acknowledgement following an interruption, stop and wait for the user instead of adding an unprompted second line |
 | `avatar.md` | New (#29854) | Included only when `Avatar` is true on `instructions.md` (5.13, "What the model is told"): the user's screen shows its image, an animated face made from a portrait whose lips move with its voice while the video plays; it cannot see the screen or change the face, does not know the portrait, never says it is voice only, and brings it up only when asked or relevant |
+| `avatar_tags.md` | New (#31140) | Included from `avatar.md` only when `Tags` is set (5.13, "Expressions, which"): English in every language, as the tag is a parser-bound marker; to show an expression as a reply begins, open it with one of the declared names in square brackets; the tag is not spoken or shown; at most one, only at the very start; a neutral reply needs no tag |
 | `handoff.md` | Removed (#3501) | Nothing returned on delegation receipt (4.5 first "During the call" row) |
 | `delegated.md` | Changed (#3501) | Main-chat message: task first, then `<persona-context kind="context" title="语音对话">` (Voice chat) block (relayed speech, recognition errors possible, brief reply, recent original utterances) |
 | `agent_message.md` | New (#3502) | Agent message: "User speech relayed by voice assistant, possible recognition errors; ask for clarification if ambiguous" + originals |
@@ -1539,30 +1541,54 @@ calls while the avatar is off.
   in time, or a failure drops that one message. LiveKit's RPC error 1400 (the method is not supported there) stops
   every control message for the rest of that session, logged once; the next session (a wake) is read again. None of
   this ends the call or changes anything else in it.
-- **Expressions, which**: at most one per reply the avatar speaks, chosen by a fixed rule from the reply's opening (its
-  first sentence, at most 80 characters); the rule asks nothing of the model (an expression the user asks for is the
-  model's, "Expressions on request" below). The
-  rule knows tones by cues in English, Chinese and Japanese and a few emoji: an apology or bad news shows nothing; a
-  surprise shows `surprised` (else `eyes_wide`); joy, thanks or a laugh `smile`; an answer that begins with yes `nod`
-  (else `smile`); thinking it over or hedging `thinking` (else `tilt`); an opening that asks the user something `tilt`
-  (else `thinking`). The first of a tone's names the service declared is sent; a reply with no cue sends none.
-- **Expressions, when**: with streaming TTS (5.10) the text is the TTS turn's, which comes before its audio: the
-  expression goes on the sender right before the reply's stream opens, so it lands on the reply's first audio and no
-  audio waits for it. On a call without TTS it is the upstream's caption of the reply, read only on a service that
-  marks its replies: when the caption's first sentence came before the reply's first audio, the expression goes right
-  before the stream as with TTS; otherwise it goes as soon as the sentence comes, onto the stream already open, and
-  starts where the reply's audio has reached at the avatar. A reply that waits for a clear's answer takes its
-  expression with it when it goes. A cut reply's expression that has not started is dropped at the avatar, as its
-  audio is. A reply that begins at the avatar within 3 s of an expression the model sent on request shows none of the
-  rule's, so the reply that answers the request ("Sure!", which the rule would nod to) does not replace the face the
-  user asked for.
+- **Expressions, which** (#31140): at most one per reply the avatar speaks, chosen by the voice model itself where it
+  can, and by a fixed rule otherwise (an expression the user asks for is the tool's, "Expressions on request" below).
+  - **The model's tag**: an upstream session whose text output the call's streaming TTS speaks (5.10: text only, not a
+    service that refused it) on a call that negotiated the avatar is told, once an avatar session declared expressions
+    (in this run or, kept, an earlier one: "Kept across restarts" below), those names (`VoiceInstructions.Tags`, `voice/avatar_tags`, "What the model is told" below): to show one as a reply
+    begins, it opens the reply with the name in square brackets, `[smile] Sure!`; a neutral reply has no tag. The tag
+    may carry a weight, `[nod:0.7]` (0 to 1), which is read and dropped: controls v1 sends a name only. On every call
+    that negotiated the avatar, a tag the model's line opens with (after any spaces; `[` + a name of letters, digits
+    and `_` in any case + optional `:weight` + `]`, and the spaces after it) is cut from its words before anything
+    takes them: the TTS, the app's captions, the call's lines (history, a resumed or reconnected session's
+    "Previous conversation") and its archive. The words come as they did: what may still be a tag (a line that so far
+    is `[` and the start of a name, at most 48 bytes) is held until it is one or is not, and nothing else is, so a line
+    without one goes on at once, and the TTS gets the words after the tag with the same pieces it would have spoken.
+    Each source of the model's words (transcript, text) is cut on its own; a reply's start, end or cut begins them
+    again (half a tag then goes nowhere); a line whose opening was still undecided as it ended goes on as it came. A
+    tag whose name the current avatar session declared is the reply's expression, whatever the rule would say; one it
+    did not declare is cut all the same, and the rule chooses.
+  - **The rule** (the fallback: no tag, an undeclared tag, a session not told, and every call whose upstream speaks
+    itself, which is never told, as a tag would be spoken there): from the reply's opening, its first sentence (at most
+    80 characters) after the interjections it opens with (`嗯，`, `啊，`, `Oh,`, `Um,`, `あ、`, each before a pause; a <!-- i18n-ignore -->
+    bare interjection is the opening itself). It knows tones by cues in English, Chinese and Japanese and a few emoji:
+    an apology or bad news shows nothing; a surprise shows `surprised` (else `eyes_wide`); joy, thanks or a laugh
+    `smile`; a greeting at the start (`Hi`, `你好`, `您好`, `こんにちは`) `smile` (else `nod`); an answer that begins <!-- i18n-ignore -->
+    with yes, takes it on or says it is there (`Sure`, `好的`, `对的`, `知道了`, `我在呢`, `はい`) `nod` (else `smile`), <!-- i18n-ignore -->
+    a one-character answer (`好`, `对`, `在`) only before a pause or a particle (`呢`, `的`, `啊`…), so `行程` and <!-- i18n-ignore -->
+    `我在想` are not; thinking it over or hedging `thinking` (else `tilt`); an opening that asks the user something <!-- i18n-ignore -->
+    `tilt` (else `thinking`). The first of a tone's names the service declared is sent; a tone none of whose names it
+    declared gives way to the next tone with a cue (`哇，太好了！` smiles where the service has no `surprised`), while <!-- i18n-ignore -->
+    an apology still ends the search; a reply with no cue sends none. Japanese cues count only in an opening with kana,
+    as some are Chinese words too (`最高十二度` is a temperature, `十多分钟` a time). <!-- i18n-ignore -->
+- **Expressions, when**: nothing waits for the expression, tag or rule. With streaming TTS (5.10) the tag and the text
+  are the TTS turn's, which come before its audio: the expression goes on the sender right before the reply's stream
+  opens, so it lands on the reply's first audio and no audio waits for it. On a call without TTS it is the upstream's
+  caption of the reply, read only on a service that marks its replies: when the caption's tag (a declared name) or its
+  first sentence came before the reply's first audio, the expression goes right before the stream as with TTS;
+  otherwise it goes as soon as they come, onto the stream already open, and starts where the reply's audio has reached
+  at the avatar. A reply that waits for a clear's answer takes its expression with it when it goes. A cut reply's
+  expression that has not started is dropped at the avatar, as its audio is. A reply that begins at the avatar within
+  3 s of an expression the model sent on request shows none of its own (tag or rule), so the reply that answers the
+  request ("Sure!", which the rule would nod to) does not replace the face the user asked for.
 - **Expressions on request** (#31102): an avatar call's upstream sessions declare the function tool `avatar_expression`
   (`mcp/voice/avatar_expression`, English single-source) when the service's last session declared expressions, with
   those names as its `name` choices (`enum`); with the avatar on screen the instructions' avatar line says that its
   expression follows its words by itself and that an expression or a gesture the user asks for is that tool's, instead
   of that the expression cannot change ("What the model is told" below). It is for an explicit request ("smile",
   "give me a nod"), which the model would otherwise hand over to the conversation and the face show tens of seconds
-  late; its description tells the model never to call it for its own replies, whose expressions the rule chooses. When
+  late; its description tells the model never to call it for its own replies, whose expressions follow its words (its
+  tag, else the rule). When
   the model calls it, the extension puts `persona.avatar.expression` `{"name"}` on the current session's sender at
   once, right after what was queued for it (it lands where the speech already sent to the avatar has reached), within
   the 10-a-second limit, and answers the call at once, without waiting for the avatar's answer, so the model speaks
@@ -1570,10 +1596,11 @@ calls while the avatar is off.
   session declared: the model may call again with one of them); not now (`unavailable`: no session up, its controls
   stopped, or it declared none); not sent (`failed`: the limit was reached); or `bad_args`. A name is never sent unless
   the current session declared it; the avatar's answer is only logged. Like `change_look` it is learnt from an avatar
-  session's start answer and offered only to the upstream sessions that start after it: on the first avatar call after
-  the extension starts, and on the first after the service is switched to a character with other expressions, it is
-  declared from that call's next session (a reconnect, a wake), and a name of the earlier character that the current
-  session did not declare is answered `unknown_expression`. Which upstream dialects carry it:
+  session's start answer and offered only to the upstream sessions that start after it, and the names are kept across
+  the extension's restarts ("Kept across restarts" below): only on the first avatar call with a service never seen
+  before, and on the first after the service is switched to a character with other expressions, is it declared from
+  that call's next session (a reconnect, a wake); a name of the earlier character that the current session did not
+  declare is answered `unknown_expression`. Which upstream dialects carry it:
   - `live`: declared in `session.start`; the model calls it inside a client delegation (`response.event`
     `function_call`), answered by that delegation's `session.commentary.append`.
   - `realtime`: declared in `session.update`; called with `response.function_call_arguments.done`, answered by a
@@ -1598,17 +1625,37 @@ calls while the avatar is off.
   current variant, which its later sessions begin with and its poster shows. Looks are learnt from an avatar
   session's start answer and offered only to the upstream sessions that start after it, and a call's first upstream
   session starts beside its avatar session, nearly always before that answer: it declares the looks of the avatar's
-  session before (an earlier call's). So on the first avatar call after the extension starts, and on the first call
-  after the service is switched to a character with more than one look, the model cannot change looks: `change_look`
-  is declared only from that call's next session (a reconnect, a wake). From the second call it is declared from the
-  start. A switch from one character with several looks to another offers the earlier character's looks on that
-  first call; a look the current session did not declare is answered `unknown_look`, with the looks it did.
+  session before (an earlier call's, kept across the extension's restarts: "Kept across restarts" below). So only on
+  the first avatar call with a service never seen before, and on the first call after the service is switched to a
+  character with more than one look, the model cannot change looks: `change_look` is declared only from that call's
+  next session (a reconnect, a wake). From the second call it is declared from the start. A switch from one character
+  with several looks to another offers the earlier character's looks on that first call; a look the current session
+  did not declare is answered `unknown_look`, with the looks it did.
 - **Poster**: a look's answer naming a `poster` ETag other than the poster's the extension keeps asks for the poster
   again, as at a call's start ("Poster" above), and the `avatar` frame then carries its new version.
+- **Kept across restarts** (#31140, `avatar_controls_kept.go`): what the last avatar session declared (its expressions,
+  and its looks when more than one) is also written to `avatar_controls.json` in the extension's own data directory
+  (`PERSONA_EXTENSION_DATA`, which the host makes for every extension under its `extensions/` directory, backed up
+  with it), by avatar service: a digest of `avatar_dialect`, `avatar_url` and `avatar_id`, so the file holds no address
+  and another service or character is never offered these names. As the extension starts (a deploy, a settings change)
+  it reads them for its configured service, so the first call's first upstream session is told the tags and declares
+  `avatar_expression` and `change_look` with them at once; nothing waits for the avatar service. A session whose
+  declaration differs replaces them, one that declares none removes them, the write going in the background (a
+  temporary file renamed over the last, mode 0600), and at most 8 services are kept, the oldest going first. What a
+  call sends is still checked against its own avatar session's declaration, so a kept name the current session did
+  not declare is never sent (a tag of it falls back to the rule; the tool answers `unknown_expression` or
+  `unknown_look`). Without a data directory nothing is kept, as before; a file that cannot be read is logged and not
+  taken, and the next write replaces it.
 - **Log** (names and numbers only, never the reply's words): `avatar: session N takes controls: E expressions, L
-  looks`, one line per message `avatar ctl: <method> <name> -> ok|<error> in Nms`, `avatar: session N does not take
-  controls (RPC error 1400): none are sent to it from now on`, `call C: change_look <id>: ok|<code>`, and
-  `call C: avatar_expression <name>: sent|<code>`.
+  looks`, `avatar: controls kept from before: E expressions, L looks` (as it starts),
+  `avatar: controls kept for the next start: E expressions, L looks` or `avatar: no controls kept for the next start:
+  the service declared none` (when what is kept changes), `avatar: the controls kept from before could not be read
+  (<error>): …` and `avatar: could not keep the controls for the next start (<error>)` (never the path), one line per message `avatar ctl: <method> <name> -> ok|<error> in Nms`, `avatar: session N does not take
+  controls (RPC error 1400): none are sent to it from now on`, `call C: change_look <id>: ok|<code>`,
+  `call C: avatar_expression <name>: sent|<code>`, and one line per reply the avatar speaks while its session declared
+  expressions and takes controls, saying where its expression came from: `avatar: reply N expression: tag <name>`,
+  `rule <name>` or `none`, with ` (tag <name> not declared)` when the model's tag named one the session did not
+  declare, or `none (an asked one shows)` within 3 s of an expression on request.
 
 **The session** (`avatar_stage.go`, `avatar_link.go`, `avatar_dialects.go`):
 
@@ -1675,7 +1722,11 @@ calls while the avatar is off.
   like, never says it is voice only, and mentions it only when asked or relevant; a session that declares
   `change_look` ("Controls" above) is also told that what it wears and the background can change when the user asks,
   and one that declares `avatar_expression` that its expression follows its words by itself and that an expression or
-  a gesture the user asks for is that tool's (its line then no longer says the expression cannot change).
+  a gesture the user asks for is that tool's (its line then no longer says the expression cannot change). A session
+  told to tag its replies ("Expressions, which" above: `Tags`, a text-only session the TTS speaks once an avatar
+  session declared expressions) is told, in English in every language, to open a reply that shows an expression with
+  its name in square brackets, the names it may use, that the tag is not spoken or shown, and that a neutral reply
+  needs none; its line then neither says the expression cannot change nor that it follows by itself.
   Without that, the instructions are byte for byte a call's without the avatar, which say nothing about a face or
   about being voice only. When a session
   learns it depends on its dialect:

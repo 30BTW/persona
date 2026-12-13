@@ -55,9 +55,13 @@ type Plugin struct {
 	posters *avatarPosters
 	// avatarLooks are the looks the avatar service's last session declared when it had more than one (nil: none
 	// known), which the upstream sessions of avatar calls declare change_look with; avatarExpressions the expressions
-	// it declared (nil: none known), which they declare avatar_expression with (avatar_controls.go).
+	// it declared (nil: none known), which they declare avatar_expression with and are told to tag their replies with
+	// (avatar_controls.go). Both are kept in the data directory across restarts (avatar_controls_kept.go): kept guards
+	// the file, and keptNow is what it has for the configured service.
 	avatarLooks       atomic.Pointer[[]string]
 	avatarExpressions atomic.Pointer[[]string]
+	kept              sync.Mutex
+	keptNow           avatarKeptDeclared
 }
 
 func New(cfg Config, hubURL, hubToken string, logger *log.Logger) *Plugin {
@@ -71,6 +75,7 @@ func New(cfg Config, hubURL, hubToken string, logger *log.Logger) *Plugin {
 	if pl.posters != nil {
 		pl.posters.base = func() context.Context { return pl.stop } // Run sets stop: a request ends with the extension
 	}
+	pl.loadAvatarKept() // what the avatar service declared before this start, for the first call's first session
 	return pl
 }
 

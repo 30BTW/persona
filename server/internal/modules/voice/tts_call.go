@@ -30,9 +30,9 @@ type ttsCallTurn struct {
 	// to the avatar, and its reply frames follow the avatar's playback: avatar_stage.go). A reply the avatar does not
 	// answer in time, or one under way when the avatar goes away, is spoken as before from then on (avatar false).
 	routed, avatar bool
-	// lead is the start of the text it was given, on a call that negotiated the avatar: what its expression is chosen
-	// from (avatar_expression.go).
-	lead string
+	// lead is the start of the text it was given, on a call that negotiated the avatar, and tag the expression tag that
+	// text opened with ("" none), cut from it: what its expression is chosen from (avatar_expression.go).
+	lead, tag string
 }
 
 // ttsCallOutputRate returns the fixed call output rate announced in ready.output_rate when TTS is
@@ -326,7 +326,8 @@ func (c *conversation) feedTTSLocked(e event) {
 		if startedAt.IsZero() {
 			startedAt = time.Now()
 		}
-		c.ttsTurns = append(c.ttsTurns, &ttsCallTurn{gen: gen, replyID: c.ttsCurReply, startedAt: startedAt, cancelCh: make(chan struct{})})
+		c.ttsTurns = append(c.ttsTurns, &ttsCallTurn{gen: gen, replyID: c.ttsCurReply, startedAt: startedAt, cancelCh: make(chan struct{}),
+			tag: e.tag})
 	}
 	if delta != "" {
 		c.tts.Feed(c.ttsCurGen, delta)

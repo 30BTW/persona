@@ -280,6 +280,7 @@ func (c *conversation) startCallSession(ctx context.Context, up upLink, p *Provi
 // the rate of its audio. A failure closes up; the service's refusal is a *sessionRefused.
 func (c *conversation) startSession(ctx context.Context, up upLink, w wire, p *Provider, model, voice string,
 	in prompts.VoiceInstructions, tools []string, textOnly bool, onStarted ...func(event)) (int, error) {
+	in.Tags = c.expressionTags(in, textOnly)
 	instr, arts := c.instructionsWithArtifacts(in, tools)
 	decls := toolDecls(tools, c.meeting != nil, string(c.language()))
 	for i, d := range decls {
@@ -734,11 +735,19 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		if strings.TrimSpace(e.text) != "" && !(c.tts != nil && c.ttsDropText) {
 			c.modelActed(time.Now())
 		}
+		if c.av != nil {
+			// The expression tag its line opens with, cut from its words before the captions, the lines and the TTS take
+			// them (avatar_expression.go); nothing goes on while the opening may still be one.
+			var pass bool
+			if e, pass = c.avatarTagged(e); !pass {
+				return nil
+			}
+		}
 		c.asstText(e.text, e.replace, e.final, e.name)
 		if c.tts != nil {
 			c.feedTTSLocked(e)
 		} else if c.av != nil && (e.name != "text" || !c.sawTranscript) {
-			c.avatarUpText(e.text, e.replace, e.final) // its expression (avatar_expression.go)
+			c.avatarUpText(e.text, e.tag, e.replace, e.final) // its expression (avatar_expression.go)
 		}
 	case evReply:
 		now := time.Now()
@@ -750,6 +759,7 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		c.reply, c.replyVoiced, c.silencedTurn = e.id, false, false
 		c.dropAudio, c.cutAt = false, time.Time{}
 		c.replying = true
+		c.avatarTagsReset() // its lines begin anew
 		if c.tts != nil {
 			if c.ttsCurGen != 0 {
 				c.endTTSTextLocked()
@@ -770,6 +780,7 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 		wasSilenced := c.silencedTurn
 		c.dropAudio, c.cutAt, c.silencedTurn = false, time.Time{}, false
 		c.turnsEnd = true
+		c.avatarTagsReset()
 		c.replying = false
 		if c.createOwed {
 			c.createOwed = false
@@ -816,6 +827,7 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 			// either protocol (#4719): protocol 1's apps play behind the upstream the same way.
 			return nil
 		}
+		c.avatarTagsReset()
 		if c.tts != nil {
 			now := time.Now()
 			if c.ttsAlreadyCutLocked(now, e.id) {

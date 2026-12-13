@@ -63,6 +63,20 @@ var avatarExpressionsSentence = map[i18n.Lang]string{
 	i18n.ZhHans: "表情会跟着你说的话自己变；用户要你做个表情或动作（笑一个、点个头）时，调用 avatar_expression。",
 }
 
+// avatarTagsSentence is voice/avatar_tags for the 2D pack's expressions, which voice/avatar adds after its line in every
+// language when the session is told to tag its replies (Tags).
+const avatarTagsSentence = "To show an expression as you begin a reply, start the reply with its name in square brackets, " +
+	"such as [smile]: one of smile, thinking, blink, nod, tilt. The tag is not spoken or shown. Put at most one, only at " +
+	"the very start; a neutral reply needs no tag."
+
+// avatarTagsToolSentence is avatarExpressionsSentence on a session that is also told to tag its replies (Tags): only the
+// tool's part.
+var avatarTagsToolSentence = map[i18n.Lang]string{
+	i18n.En:     " When the user asks for an expression or a gesture (a smile, a nod), call avatar_expression.",
+	i18n.Ja:     "ユーザーに表情や仕草（笑って、うなずいて）を頼まれたら avatar_expression を呼んでください。",
+	i18n.ZhHans: "用户要你做个表情或动作（笑一个、点个头）时，调用 avatar_expression。",
+}
+
 // avatarLooksLine is what voice/avatar adds after its line when the session declares change_look (Looks).
 var avatarLooksLine = map[i18n.Lang]string{
 	i18n.En:     " What you wear and the background behind you can change: when the user asks for a different look, call change_look.",

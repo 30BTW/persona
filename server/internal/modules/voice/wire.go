@@ -95,6 +95,8 @@ type event struct {
 	rate             int
 	captions         bool     // evStarted: the interim-caption extension was granted
 	modalities       []string // evStarted: output_modalities echoed by the service, if any
+	// tag is an evAssistant's expression tag, cut from text by the call (avatarTagged), never by a wire ("" none).
+	tag string
 }
 
 func newWire(dialect string) wire {

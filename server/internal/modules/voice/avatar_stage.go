@@ -123,9 +123,10 @@ type avatarStage struct {
 	ctlSent []time.Time
 	asked   time.Time
 	// upLead is the opening of the upstream's reply under way, as its caption says it (a call without TTS whose
-	// service marks its replies), read for its expression (avatar_expression.go); upLeadDone: enough of it came.
-	upLead     string
-	upLeadDone bool
+	// service marks its replies), and upTag the expression tag its caption opened with ("" none), read for its
+	// expression (avatar_expression.go); upLeadDone: enough of it came.
+	upLead, upTag string
+	upLeadDone    bool
 }
 
 // avatarTurn is one reply pushed to the avatar.
@@ -254,7 +255,7 @@ var avatarUpGap = 1500 * time.Millisecond
 func (c *conversation) avatarUpReply(now time.Time) {
 	a := c.av
 	c.avatarEnd(0)
-	a.upLead, a.upLeadDone = "", false
+	a.upLead, a.upTag, a.upLeadDone = "", "", false
 	if c.avatarRoutes() {
 		a.upRoute = avatarRouteAvatar
 		return
