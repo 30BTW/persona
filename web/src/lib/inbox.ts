@@ -425,23 +425,6 @@ export function docTypeName(type?: string): string {
   }
 }
 
-/** Who wrote what: the row's line under the summary (or its second line before triage); `preview` is the hub's
- * translation of a foreign mail's when it is shown. */
-export function fromLine(it: InboxItem, preview?: string): string {
-  if (it.source === "assistant") return it.preview; // the assistant's own row: the tag already says who, so no "Assistant:" prefix
-  if (it.doc) return `${docTypeName(it.doc.type)} · ${it.preview}`; // the preview names who: "<name> mentioned you"
-  if (it.moment) return t("lib-inbox.sender_line", { sender: it.sender ?? "", text: it.preview });
-  if (it.connector) {
-    // example-org/example-repo#12 · bob: please take a look (full-width colon)
-    const who = [it.sender ?? "", it.preview].filter(Boolean).join(t("lib-inbox.sender_separator"));
-    return [connectorReference(it) ?? "", who].filter(Boolean).join(" · ");
-  }
-  if (preview && it.sender) return t("lib-inbox.sender_line", { sender: it.sender, text: preview });
-  // a Feishu direct chat's title already is the sender
-  if (!it.sender || (isLark(it) && it.lark && !it.lark.is_group)) return it.preview;
-  return t("lib-inbox.sender_line", { sender: it.sender, text: it.preview });
-}
-
 /** The mail's IMAP folder. The default inbox needs no label. */
 export function sourceMailbox(it: InboxItem): string | undefined {
   const mailbox = it.mail?.mailbox;
@@ -977,6 +960,10 @@ let stopWatching: (() => void) | undefined;
 let deferredRead: { promise: Promise<void>; launch: () => void } | undefined;
 let inFlight: Promise<void> | null = null;
 let again = false;
+// A push can wait for a visible tab. An explicit read still runs in the background.
+let hinted = false;
+const hidden = () => globalThis.document?.visibilityState === "hidden";
+const readDue = () => again || (hinted && !hidden());
 let fullInbox = false;
 
 /** The hub's last list as it came (before the marks were laid over it) and what names it: its cursor, so a reload asks
@@ -993,9 +980,20 @@ let deltaRetry: { at: number; delay: number } | undefined;
 
 function start() {
   if (stopWatching) return;
-  const stopInbox = onHubEvent("inbox", () => void reloadInbox());
-  const stopHello = onHubEvent("hello", (msg) => !isResumed(msg) && void reloadInbox()); // resumed: the missed inbox pushes are replayed
-  stopWatching = () => { stopInbox?.(); stopHello?.(); };
+  const tab = globalThis.document;
+  const flush = () => { if (!inFlight && readDue()) void reloadInbox(); };
+  const hint = () => {
+    hinted = true;
+    flush();
+  };
+  const stopInbox = onHubEvent("inbox", hint);
+  const stopHello = onHubEvent("hello", (msg) => !isResumed(msg) && hint()); // resumed: the missed inbox pushes are replayed
+  tab?.addEventListener("visibilitychange", flush);
+  stopWatching = () => {
+    stopInbox?.();
+    stopHello?.();
+    tab?.removeEventListener("visibilitychange", flush);
+  };
   if (fullInbox || !isMainFirstScreenPending()) {
     void reloadInbox();
     return;
@@ -1050,7 +1048,8 @@ export function reloadInbox(): Promise<void> {
     set({ loading: true });
     try {
       do {
-        again = false;
+        const coveringHiddenHint = hinted && hidden();
+        again = hinted = false;
         const seq = beginList();
         const full = fullInbox;
         try {
@@ -1086,13 +1085,13 @@ export function reloadInbox(): Promise<void> {
           if (list) set({ items: keepSameItems(state.items, withPending(list.items, seq)), triage: list.triage, storedSources: list.storedSources, loaded: true, fullPending: false, error: "",
             uncertainReplies: replyHintsAfterRead(status === 304 ? [] : r.items ?? [], observed) });
         } catch (e) {
-          if (full === fullInbox) throw e;
+          // A failed GET cannot cover a hidden hint or a push that arrived during the read.
+          if (coveringHiddenHint) hinted = true;
+          if (full === fullInbox) set({ error: errorText(e), loaded: true });
         } finally {
           endList(seq);
         }
-      } while (again);
-    } catch (e) {
-      set({ error: errorText(e), loaded: true });
+      } while (readDue());
     } finally {
       set({ loading: false });
       inFlight = null;
@@ -1806,7 +1805,7 @@ export function resetInboxForTests() {
   deferredRead = undefined;
   fullInbox = false;
   inFlight = null;
-  again = false;
+  again = hinted = false;
   lastList = null;
   deltaRetry = undefined;
   pendingDone.clear();

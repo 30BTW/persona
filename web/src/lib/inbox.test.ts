@@ -10,7 +10,8 @@ vi.mock("./store", () => ({
 }));
 vi.mock("../ui/atoms", () => ({ toast: vi.fn() }));
 
-import { applyInboxDelta, badgeCount, bulkMessage, connectorReference, conversationRoute, fromLine, getInbox, interactionAsk, interactionAskLine, interactionMuted, interactionTitle, itemPath, kindLabel, loadOlderDone, loadRoutedItem, mergeMessages, moveToFolder, needFullInbox, refreshInbox, reloadInbox, resetInboxForTests, sections, sendReply, setAllDone, setDocStatus, setDone, shortTime, triage, muteCovers, muteItem, unsentReplies, waitingAgents, withToken, type InboxFilter, type InboxItem, type InboxTriage, type LarkMessage } from "./inbox";
+import { applyInboxDelta, badgeCount, bulkMessage, connectorReference, conversationRoute, getInbox, interactionAsk, interactionAskLine, interactionMuted, interactionTitle, itemPath, kindLabel, loadOlderDone, loadRoutedItem, mergeMessages, moveToFolder, needFullInbox, refreshInbox, reloadInbox, resetInboxForTests, sections, sendReply, setAllDone, setDocStatus, setDone, shortTime, triage, muteCovers, muteItem, unsentReplies, waitingAgents, withToken, type InboxFilter, type InboxItem, type InboxTriage, type LarkMessage } from "./inbox";
+import { fromLine } from "./inbox-now";
 import { labelIsUrgent } from "./inbox-page";
 import { bulkScope, bulkScopeName, canDraft, cardText, connectorSources, contextXML, sourceLine, docChangeLine, emojiLabel, mailAccounts, openTitle, openURL, repeatsSummary, handOffMessage, momentText, nextLarkPosition, partRuns, replyLarkMessage, sendLarkMessage, triageBanner, TRIAGE_REASONS, TRIAGE_SETTINGS, listInboxMutes, muteLine, muteShortName, muteTitle, unmuteInbox } from "./inbox-page";
 import { lineSummary, markdownBody, markdownInSummary, withoutMarks } from "./inbox-markdown";
@@ -356,6 +357,14 @@ describe("inbox deltas (#9175)", () => {
   const b = item("lark:b:1", { manager: "m1", updated_at: at(20) });
   const c = item("lark:c:1", { manager: "m2", updated_at: at(5) });
   const folded = { ...bot, status: "noise", now: "folded" } satisfies InboxItem;
+  function browserTab() {
+    const tab = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", tab);
+    return (state: "visible" | "hidden") => {
+      tab.visibilityState = state;
+      tab.dispatchEvent(new Event("visibilitychange"));
+    };
+  }
 
   beforeEach(() => {
     resetInboxForTests();
@@ -417,6 +426,112 @@ describe("inbox deltas (#9175)", () => {
     hub.listeners.get("hello")?.forEach((listen) => listen({}));
     expect(asked(3)).toMatchObject({ folded: null, since: "full.next" });
     await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+  });
+
+  it("holds hidden Inbox pushes and reconnects for a single delta on return", async () => {
+    const visibility = browserTab();
+    vi.useFakeTimers();
+    try {
+      fetcher.mockResolvedValueOnce(ok({ items: [a, b, c], cursor: "base" }, 'W/"i1-base"'))
+        .mockResolvedValue(ok({ items: [{ ...a, title: "changed" }], removed: [c], delta: true, cursor: "next" }));
+      needFullInbox();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetcher).toHaveBeenCalledTimes(1); // No idle polling.
+      visibility("hidden");
+      for (let i = 0; i < 24; i++) {
+        hub.listeners.get("inbox")?.forEach((listen) => listen({}));
+        await vi.advanceTimersByTimeAsync(2_500);
+      }
+      hub.listeners.get("hello")?.forEach((listen) => listen({}));
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(getInbox().items).toEqual([a, b, c]);
+      visibility("visible");
+      expect(asked(1)).toMatchObject({ since: "base", tag: 'W/"i1-base"' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getInbox().items).toEqual([{ ...a, title: "changed" }, b]);
+      visibility("hidden");
+      hub.listeners.get("hello")?.forEach((listen) => listen({ resumed: true }));
+      visibility("visible");
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      hub.listeners.get("inbox")?.forEach((listen) => listen({}));
+      expect(asked(2).since).toBe("next"); // Foreground hints still read immediately.
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets an explicit read cover pending hidden changes and forgets them on reset", async () => {
+    const visibility = browserTab();
+    fetcher.mockResolvedValueOnce(ok({ items: [a], cursor: "base" }))
+      .mockResolvedValueOnce(ok({ items: [b], cursor: "fresh" }));
+    needFullInbox();
+    await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+    visibility("hidden");
+    hub.listeners.get("inbox")?.forEach((listen) => listen({}));
+    await reloadInbox();
+    expect(getInbox().items).toEqual([b]);
+    visibility("visible");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    visibility("hidden");
+    hub.listeners.get("hello")?.forEach((listen) => listen({}));
+    resetInboxForTests();
+    visibility("visible");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("catches up after the read already in flight at a hidden reconnect fails", async () => {
+    const visibility = browserTab();
+    let fail!: (reason: Error) => void;
+    fetcher.mockResolvedValueOnce(ok({ items: [a], cursor: "base" }))
+      .mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))
+      .mockResolvedValueOnce(ok({ items: [b], cursor: "replacement" }));
+    needFullInbox();
+    await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+    const pending = reloadInbox();
+    visibility("hidden");
+    hub.listeners.get("hello")?.forEach((listen) => listen({}));
+    visibility("visible");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    fail(new Error("connection lost"));
+    await pending;
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(asked(2).since).toBe("base");
+    expect(getInbox()).toMatchObject({ items: [b], loading: false, error: "" });
+  });
+
+  it("rechecks visibility before following a push queued during a visible read", async () => {
+    const visibility = browserTab();
+    let finish!: (v: unknown) => void;
+    fetcher.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(ok({ items: [b], cursor: "replacement" }));
+    needFullInbox();
+    hub.listeners.get("inbox")?.forEach((listen) => listen({}));
+    visibility("hidden");
+    finish(ok({ items: [a], cursor: "base" }));
+    await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    visibility("visible");
+    expect(asked(1).since).toBe("base");
+    await vi.waitFor(() => expect(getInbox().items).toEqual([b]));
+  });
+
+  it("keeps a hidden hint if the explicit read meant to cover it fails", async () => {
+    const visibility = browserTab();
+    fetcher.mockResolvedValueOnce(ok({ items: [a], cursor: "base" }))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(ok({ items: [b], cursor: "replacement" }));
+    needFullInbox();
+    await vi.waitFor(() => expect(getInbox().loading).toBe(false));
+    visibility("hidden");
+    hub.listeners.get("inbox")?.forEach((listen) => listen({}));
+    await reloadInbox();
+    expect(getInbox().error).toBeTruthy();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    visibility("visible");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(asked(2).since).toBe("base");
+    await vi.waitFor(() => expect(getInbox()).toMatchObject({ items: [b], error: "" }));
   });
 
   it.each(["success", "failure"])("discards an in-flight attention %s when the full list is requested", async (outcome) => {

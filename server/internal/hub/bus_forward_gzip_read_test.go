@@ -125,7 +125,7 @@ func TestBusReadGzipMergedInbox(t *testing.T) {
 			json.Unmarshal(packed.Body.Bytes(), &reply) != nil {
 			t.Fatalf("merged cursor: identity %d, gzip %d", plain.Code, packed.Code)
 		}
-		cursors := inboxCursors(reply.Cursor, true)
+		cursors := inboxCursors(reply.Cursor, true, []string{busAssistant, other})
 		if cursors[busAssistant] != "first-cursor" || cursors[other] != "second-cursor" {
 			t.Fatalf("merged cursor: %+v", cursors)
 		}

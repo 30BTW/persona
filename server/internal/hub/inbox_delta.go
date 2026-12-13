@@ -31,8 +31,9 @@ func inboxCursorHead(omitFolded bool) string {
 	return inboxCursorPrefix
 }
 
-// inboxCursors reads each manager's part of a merged cursor; nil for an invalid cursor or another shape.
-func inboxCursors(s string, omitFolded bool) map[string]string {
+// inboxCursors returns the parts only for the same shape and ordered managers.
+// No remaining manager can remove a departed manager's rows or change their order.
+func inboxCursors(s string, omitFolded bool, ids []string) map[string]string {
 	rest, ok := strings.CutPrefix(s, inboxCursorHead(omitFolded))
 	if !ok {
 		return nil
@@ -41,12 +42,15 @@ func inboxCursors(s string, omitFolded bool) map[string]string {
 	if err != nil {
 		return nil
 	}
-	var pairs [][2]string
-	if json.Unmarshal(raw, &pairs) != nil {
+	var pairs [][]string
+	if json.Unmarshal(raw, &pairs) != nil || len(pairs) != len(ids) {
 		return nil
 	}
 	out := make(map[string]string, len(pairs))
-	for _, p := range pairs {
+	for i, p := range pairs {
+		if len(p) != 2 || p[0] != ids[i] || p[1] == "" {
+			return nil
+		}
 		out[p[0]] = p[1]
 	}
 	return out
@@ -104,7 +108,7 @@ func sinceSet(r *http.Request, since *string) *http.Request {
 func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []string, ask func(w http.ResponseWriter, r *http.Request, id string)) bool {
 	q := r.URL.Query()
 	omitFolded := inboxOmitsFolded(q)
-	held := inboxCursors(q.Get("since"), omitFolded)
+	held := inboxCursors(q.Get("since"), omitFolded, ids)
 	askOne := func(id, since string) (listAnswer, inboxSinceHead, *bufferedWriter) {
 		bw := newBufferedWriter()
 		ask(bw, sinceSet(r, &since), id)

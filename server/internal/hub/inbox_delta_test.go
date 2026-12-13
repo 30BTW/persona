@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -127,7 +128,7 @@ func TestMergedInboxSince(t *testing.T) {
 	if !ok || whole.Delta || whole.Cursor == "" || !slices.Equal(stampedIDs(whole), []string{"assistant/1", "assistant/2", "m-b/x"}) {
 		t.Fatalf("since empty: %v %+v", ok, whole)
 	}
-	if got := inboxCursors(whole.Cursor, false); got["assistant"] != "c0" || got["m-b"] != "c0" {
+	if got := inboxCursors(whole.Cursor, false, order); got["assistant"] != "c0" || got["m-b"] != "c0" {
 		t.Fatalf("merged cursor %q holds %v", whole.Cursor, got)
 	}
 
@@ -162,6 +163,44 @@ func TestMergedInboxSince(t *testing.T) {
 	b.fail, b.noSince = false, true
 	if _, ok := askSince(t, managers, order, re.Cursor); ok {
 		t.Fatal("a manager without cursors was answered with one")
+	}
+}
+
+func TestMergedInboxSinceRosterChange(t *testing.T) {
+	both := []string{"assistant", "other"}
+	one := []string{"assistant"}
+	for _, tc := range []struct {
+		name          string
+		before, after []string
+	}{
+		{"left", both, one},
+		{"joined", one, both},
+		{"new default", both, []string{"other", "assistant"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			managers := map[string]*sinceManager{
+				"assistant": {lists: [][]string{{"same-id"}}},
+				"other":     {lists: [][]string{{"same-id"}}},
+			}
+			first, _ := askSince(t, managers, tc.before, "0")
+			want, _ := askSince(t, managers, tc.after, "0")
+			for _, m := range managers {
+				m.asked = nil
+			}
+			got, ok := askSince(t, managers, tc.after, first.Cursor)
+			if !ok || got.Delta || got.Cursor != want.Cursor || !slices.Equal(stampedIDs(got), stampedIDs(want)) {
+				t.Fatalf("roster change: got %+v, want a fresh list %+v", got, want)
+			}
+			for _, id := range tc.after {
+				if asked := managers[id].asked; !slices.Equal(asked, []string{""}) {
+					t.Fatalf("%s asked with %q, want a single whole-list read", id, asked)
+				}
+			}
+			next, ok := askSince(t, managers, tc.after, got.Cursor)
+			if !ok || !next.Delta || len(next.Items)+len(next.Removed) != 0 {
+				t.Fatalf("expected deltas to resume: %+v", next)
+			}
+		})
 	}
 }
 
@@ -219,12 +258,15 @@ func TestMergedInboxFoldedOmitCursor(t *testing.T) {
 }
 
 func TestInboxCursorsRoundTrip(t *testing.T) {
-	c := inboxCursor([]string{"assistant", "m<&>"}, []string{"e.1", "f.2"}, false)
-	if got := inboxCursors(c, false); got["assistant"] != "e.1" || got["m<&>"] != "f.2" || len(got) != 2 {
+	ids := []string{"assistant", "m<&>"}
+	c := inboxCursor(ids, []string{"e.1", "f.2"}, false)
+	if got := inboxCursors(c, false, ids); got["assistant"] != "e.1" || got["m<&>"] != "f.2" || len(got) != 2 {
 		t.Fatalf("%q → %v", c, got)
 	}
-	for _, bad := range []string{"", "x", "m1.!!", "m1." + "e30"} {
-		if got := inboxCursors(bad, false); len(got) != 0 {
+	// Decoding directly into [2]string would silently accept an extra field.
+	extra := inboxCursorPrefix + base64.RawURLEncoding.EncodeToString([]byte(`[["assistant","e.1","extra"],["m<&>","f.2"]]`))
+	for _, bad := range []string{"", "x", "m1.!!", "m1." + "e30", extra, inboxCursor(ids, []string{"e.1", ""}, false)} {
+		if got := inboxCursors(bad, false, ids); len(got) != 0 {
 			t.Fatalf("%q read as %v", bad, got)
 		}
 	}

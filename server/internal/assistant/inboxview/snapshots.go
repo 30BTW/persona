@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"hash/maphash"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,7 +56,7 @@ type Snapshots struct {
 	seed  maphash.Seed
 	epoch string
 	next  uint64
-	kept  []*Snapshot
+	kept  []*Snapshot // least recently returned first
 }
 
 func (k *Snapshots) start() {
@@ -102,18 +103,23 @@ func (k *Snapshots) Note(shape Shape, ids []string, raw [][]byte, now time.Time)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.expire(now)
-	for _, sn := range k.kept {
+	for i, sn := range k.kept {
 		if sn.shape == shape && sn.whole == sum && len(sn.items) == len(items) {
-			sn.used = now
+			// Another shape can change on every push while this list stays the same.
+			// Keep the cursor we return, not an old one used only as a delta base.
+			if now.After(sn.used) {
+				sn.used = now
+			}
+			k.kept = append(slices.Delete(k.kept, i, i+1), sn)
 			return sn
 		}
 	}
 	k.next++
 	sn := &Snapshot{n: k.next, shape: shape, whole: sum, items: items, used: now}
-	k.kept = append(k.kept, sn)
-	if len(k.kept) > SnapshotsMax {
-		k.kept = k.kept[len(k.kept)-SnapshotsMax:]
+	if len(k.kept) == SnapshotsMax {
+		k.kept = slices.Delete(k.kept, 0, 1)
 	}
+	k.kept = append(k.kept, sn)
 	return sn
 }
 

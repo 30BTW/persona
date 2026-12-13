@@ -157,6 +157,27 @@ func TestInboxSnapshotsExpire(t *testing.T) {
 	}
 }
 
+func TestInboxSnapshotsExpireFromLatestResponse(t *testing.T) {
+	var k inboxSnapshots
+	base := time.Unix(1000, 0)
+	all := inboxShape{all: true}
+	note := func(at time.Time) string {
+		return k.cursor(k.note(all, []string{"a"}, [][]byte{[]byte(`{"id":"a"}`)}, at))
+	}
+	cursor := note(base)
+	later := base.Add(inboxSnapshotTTL / 2)
+	// An older concurrent request finishes hashing after a more recent one.
+	if note(later) != cursor || note(base) != cursor {
+		t.Fatal("identical responses changed the cursor")
+	}
+	if k.find(cursor, all, base.Add(inboxSnapshotTTL)) == nil {
+		t.Fatal("a late request shortened the lifetime of a returned cursor")
+	}
+	if k.find(cursor, all, later.Add(inboxSnapshotTTL)) != nil {
+		t.Fatal("looking up a delta base extended its lifetime")
+	}
+}
+
 func mapsEqual(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false

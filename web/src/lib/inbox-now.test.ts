@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
-import { fromLine, matches, type InboxFilter, type InboxItem } from "./inbox";
-import { followWaitTarget, nowText, rowMeta } from "./inbox-now";
+import { matches, type InboxFilter, type InboxItem } from "./inbox";
+import { followWaitTarget, fromLine, nowText, rowMeta } from "./inbox-now";
 import { handOffContext, sourceLine } from "./inbox-page";
 import { taskID } from "./task-core-wire";
 

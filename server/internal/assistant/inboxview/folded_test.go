@@ -2,11 +2,13 @@ package inboxview_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -177,5 +179,42 @@ func TestInboxFoldedOmitDelta(t *testing.T) {
 	}
 	if next := get("", delta.Cursor); next.Delta || len(next.Removed) != 0 || next.Cursor == "" || len(next.Items) != 2 {
 		t.Fatalf("omit cursor used for full: %+v", next)
+	}
+}
+
+// A tab showing the Inbox reads every new folded row. The sidebar in another tab
+// keeps getting the same attention list, so its cursor should stay hot.
+func TestInboxFoldedOmitDeltaSurvivesFullListChurn(t *testing.T) {
+	s := assistant.New(assistant.Options{Hub: testHub{}, Modules: []modapi.Module{}})
+	now := time.Now().UTC()
+	collectFoldedTestItems(t, s, foldedTestItem("action", connectorwire.TierAction, now))
+	get := func(shape, cursor string) foldedPage {
+		t.Helper()
+		return request[foldedPage](t, s, "GET", foldedListPath+shape+"&since="+cursor, "", "", 200)
+	}
+	const omit = "&folded=omit"
+	first := get(omit, "0")
+	if first.Cursor == "" || len(first.Items) != 1 {
+		t.Fatalf("missing initial attention list: %+v", first)
+	}
+	oldest := get("", "0")
+	full := oldest
+	for i := range inboxview.SnapshotsMax {
+		collectFoldedTestItems(t, s, foldedTestItem(fmt.Sprintf("noise-%d", i), connectorwire.TierNoise, now))
+		full = get("", full.Cursor)
+		if !full.Delta || len(full.Items) != 1 {
+			t.Fatalf("round %d: expected one new folded row, got %+v", i, full)
+		}
+		if d := get(omit, first.Cursor); !d.Delta || d.Cursor != first.Cursor || len(d.Items)+len(d.Removed) != 0 {
+			t.Fatalf("round %d: reused attention cursor returned delta=%v, items=%d", i, d.Delta, len(d.Items))
+		}
+	}
+	// Capacity is still bounded. A cold cursor must yield a full, usable replacement.
+	replaced := get("", oldest.Cursor)
+	if replaced.Delta || replaced.Cursor != full.Cursor || !reflect.DeepEqual(replaced.Items, get("", "0").Items) {
+		t.Fatal("evicted cursor did not return the current full list")
+	}
+	if d := get("", replaced.Cursor); !d.Delta || len(d.Items)+len(d.Removed) != 0 {
+		t.Fatal("replacement cursor did not resume deltas")
 	}
 }
