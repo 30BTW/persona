@@ -18,8 +18,22 @@ for (const kind of ['fresh', 'existing', 'linked', 'dangling']) {
     t.after(() => rmSync(home, { recursive: true, force: true }))
     const root = join(home, '.persona')
     if (kind === 'existing') mkdirSync(root)
-    if (kind === 'linked') { mkdirSync(join(home, 'external')); symlinkSync('external', root) }
-    if (kind === 'dangling') symlinkSync('missing', root)
+    if (kind === 'linked') {
+      const target = join(home, 'external')
+      mkdirSync(target)
+      if (process.platform === 'win32') symlinkSync(target, root, 'junction')
+      else symlinkSync('external', root)
+    }
+    if (kind === 'dangling') {
+      if (process.platform === 'win32') {
+        const target = join(home, 'missing')
+        mkdirSync(target)
+        symlinkSync(target, root, 'junction')
+        rmSync(target, { recursive: true, force: true })
+      } else {
+        symlinkSync('missing', root)
+      }
+    }
     const before = readdirSync(home)
     assert.equal(stateDir(home, {}), root)
     assert.equal(socketDir(home, {}), root)
