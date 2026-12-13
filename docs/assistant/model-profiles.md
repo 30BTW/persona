@@ -119,7 +119,7 @@ field keeps the saved host during an edit. Send `"host": ""` to clear it.
   - Checked before the approval card: the tier name, that the launcher is plain `claude`, a provider added in Persona that runs as a launcher, or one a computer lists (the lists are asked again before refusing, so a launcher just added to an rc file is not refused), the model ID, the effort, the speed (`standard`, `fast` or `ultrafast`), the permission mode (when supported by that launcher), and the description.
   - The card shows each profile's tier before → after, every candidate in order. Approval saves at the revision the card was made from, and only what the card showed: profiles edited in the meantime (or templates not yet saved, made again from a configuration changed since) fail with a conflict and nothing is overwritten. Only the tiers are checked, and only the edited tier's model, so a deleted provider or another tier's old model does not block a tier edit.
 - **Permission mode precedence & safety**: when a tier or launcher-backed purpose sets `permission_mode`, effective precedence is `explicit caller/session override > tier preset > purpose binding > CLI native default`. Read-only task constraints (`readonly: true`), a read-only collaboration role's contract, Inbox AI twin allowlists, and guest tool sandboxes are never weakened by a tier or purpose `permission_mode`. For a read-only role the role-level `permission_mode` is a ceiling as well as a default: only `plan`/read-only candidate modes are accepted, and resolution forces the read-only capability. Unsupported modes for backends without permission modes (such as `omp` or `traex`) are rejected when saving and omitted when inherited.
-- **Dispatch record**: every start a tier gives its launcher records the candidate it took. A plan task carries the hub-owned `dispatch` field (`{tier, candidate, of, launcher, model, reason, args}`, the latest start's; a `task_plan` call cannot set it), and each Agent that starts writes one row to the manager table `model_routing` (time, to-do, plan task, session, profile, `active`, tier, candidate and how many, launcher, model, effort, reason, and every candidate as judged in `detail`). A non-default `candidate_policy` is recorded as `args.policy` on the dispatch and `detail.policy` on the routing row; the default `pace` is omitted. A read-only role adds `args.readonly_role: true`, and an `always` role adds `args.delegation_mode: "always"`. `reason` is `only` (one candidate), `first` (the first candidate, or the first because none was usable), `unavailable` (an earlier candidate cannot start on that computer, named in `args.passed_over`), `score` (a later candidate scored better under `pace`), `quota` (an earlier candidate has no headroom, named in `args.passed_over`), `over_pace` (every usable candidate is over pace: the first usable one), `kept` (the previous Agent's candidate, `args.from` its position then) or `switched` (the previous Agent's candidate was re-picked, `args.rule` `quota`, `rework` or `failed_starts` with its numbers). With several candidates `args.candidates` lists each one's score, headroom and 14-day results when the choice is not the first, and the `model_routing` detail always does; `dispatch.failed` counts the candidate's failed starts in a row. Rows of the profile in use are `active`; trials of profiles not in use (#14702) are not.
+- **Dispatch record**: every start a tier gives its launcher records the candidate it took. A plan task carries the hub-owned `dispatch` field (`{tier, candidate, of, launcher, model, reason, args}`, the latest start's; a `task_plan` call cannot set it), and each Agent that starts writes one row to the manager table `model_routing` (time, to-do, plan task, session, profile, `active`, tier, candidate and how many, launcher, model, effort, reason, and every candidate as judged in `detail`). A non-default `candidate_policy` is recorded as `args.policy` on the dispatch and `detail.policy` on the routing row; the default `pace` is omitted. A read-only role adds `args.readonly_role: true`, and an `always` role adds `args.delegation_mode: "always"`. `reason` is `only` (one candidate), `first` (the first candidate, or the first because none was usable), `unavailable` (an earlier candidate cannot start on that computer, named in `args.passed_over`), `score` (a later candidate scored better under `pace`), `quota` (an earlier candidate has no headroom, named in `args.passed_over`), `over_pace` (every usable candidate is over pace: the first usable one), `kept` (the previous Agent's candidate, `args.from` its position then) or `switched` (the previous Agent's candidate was re-picked, `args.rule` `quota`, `rework` or `failed_starts` with its numbers). With several candidates `args.candidates` lists each one's score, headroom and 14-day results when the choice is not the first, and the `model_routing` detail always does; `dispatch.failed` counts the candidate's failed starts in a row. Rows of the profile in use are `active`; trials of profiles not in use (#14702) are not. A decision on a tier with one candidate, or one that keeps the previous Agent's candidate (`kept`), also records that candidate's headroom as `detail.headroom` (`{known, percent, stale, recovers_at?}`, as in "Candidate status" below; `ModelRoutingDetail` in `server/internal/assistant/models/tier_pick.go`): for a task's only candidate it is what that candidate's quota check read; otherwise, or when that check left it neither known nor stale, it is read from the cached usage of the decision's target computer, with the launcher list already read and no new probe. A lookup without a target computer has no local usage to read and records `known: false`. Other decisions carry no `detail.headroom`; their candidates' headroom is in `detail.scores`.
 - **No silent fallback**: an unknown tier, or one whose launcher a computer lacks, fails with the reason; it never starts on another model. On a computer whose start goes to Paseo, which runs only its own providers, a tier whose launcher Paseo does not have runs on Paseo's provider of the same kind of agent, said on the task, its card and the session (its effort lowered to one the model offers, also said), or fails when Paseo has none of that kind (#8140, `docs/integrations/paseo.md` "A launcher Paseo does not have"). This is the rule for resolving an Agent preset. It does not define or disable the headless assistant's bounded transient recovery (#3204), which uses the current launcher's ordered `/model` list, not this unordered set of named presets.
 
 ## Candidates and aliases
@@ -172,7 +172,7 @@ To try a profile before switching to it, copy the active profile, add ordered ca
 
 ### Candidate status (#14702)
 
-`GET /api/v1/model-profiles/{id}/candidates` is a read-only endpoint returning each tier's candidates in 0-based order with their current quota headroom under that tier's `candidate_policy` and 14-day measured efficiency:
+`GET /api/v1/model-profiles/{id}/candidates` is a read-only endpoint returning each tier's candidates in 0-based order with their current quota headroom under that tier's `candidate_policy`, 14-day measured efficiency, and how a dispatch's scorer would judge them now:
 
 ```json
 {
@@ -180,18 +180,35 @@ To try a profile before switching to it, copy the active profile, add ordered ca
   "tiers": {
     "dev": [
       {
+        "score": 26.4,
+        "would_pick": true,
         "index": 0,
         "launcher": "coding",
         "model": "standard-coding",
         "headroom": { "known": true, "percent": 17.0, "stale": false },
         "stats": { "n": 5, "minutes_p50": 18.4, "first_pass": 0.6 }
+      },
+      {
+        "skip": "unavailable",
+        "index": 1,
+        "launcher": "backup",
+        "headroom": { "known": false, "percent": 0, "stale": false },
+        "stats": { "n": 0 }
       }
     ]
   }
 }
 ```
 
-When a candidate's quota cannot be read or all matching accounts are stale, `headroom.known` is `false` (and `headroom.stale` is `true` when accounts were present but out of date); unknown headroom is never reported as full. `recovers_at` is included only when `known` is `true` and headroom is at or below zero. `stats.minutes_p50` and `stats.first_pass` are present exactly when `stats.n > 0`, so a measured 0 is still sent. Headroom is read for the hub's own machine. An unknown profile ID returns 404.
+When a candidate's quota cannot be read or all matching accounts are stale, `headroom.known` is `false` (and `headroom.stale` is `true` when accounts were present but out of date); unknown headroom is never reported as full. `recovers_at` is included only when `known` is `true` and headroom is at or below zero. `stats.minutes_p50` and `stats.first_pass` are present exactly when `stats.n > 0`, so a measured 0 is still sent. An unknown profile ID returns 404.
+
+The optional `machine` query parameter (`?machine=<computer id>`, trimmed) names the computer whose launchers are judged: its cached launcher list, launcher health, model quota and capacity cool-downs, and usage headroom. When it is missing or empty, the assistant's configured computer (its settings' `machine_id`) is used (the route in `server/internal/assistant/models/model_profiles_routes.go` passes it to `ModelProfileCandidates` in `server/internal/assistant/models/profile_trial.go`). The preview reads cached inventory and health only: it never probes a node or records a quota event. Each tier's candidates are then judged by the scorer a dispatch uses (`scoreTier`):
+
+- **`score`**: the score of a usable candidate, unless its known headroom is at or below zero, rounded to two decimals; lower is better, and the choice follows "Choosing a candidate" above.
+- **`skip`**: why a candidate is passed over: `unavailable` (on that computer its launcher health marks it unusable, its model's quota is marked unavailable, it is in a capacity cool-down, or the launcher is refused there), or `quota` (known headroom at or below zero, or unusable while every matching usage account has a window used up until its reset).
+- **`would_pick`**: `true` on the candidate the scorer would choose. When no candidate is usable, no candidate carries it; when every usable one is out of headroom, the scorer still marks one (reason `over_pace`).
+
+Each of the three is omitted when empty.
 
 Before planning a task, a supervisor can see `quota_warnings` on a profile returned by `model_profiles_list` or
 `model_profile_get`. The tools use the same cached usage windows for the calling computer, defaulting to the
