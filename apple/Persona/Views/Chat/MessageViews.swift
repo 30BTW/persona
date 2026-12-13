@@ -535,6 +535,9 @@ struct PendingBubble: View {
     var animatesTransition = true
     var retry: () -> Void
     var discard: () -> Void
+    /// A failed one's Resend can go now: a new conversation's first message waits while another start holds the page
+    /// (`AssistantStarts`, #31254), and its Resend shows so.
+    var canRetry = true
     @State private var showSendingClock = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.viewImages) private var viewImages
@@ -602,6 +605,7 @@ struct PendingBubble: View {
                 case .failed:
                     Menu {
                         Button(action: retry) { Label("Resend", systemImage: Theme.Icon.retry) }
+                            .disabled(!canRetry)
                         Button(role: .destructive, action: discard) { Label("Delete", systemImage: Theme.Icon.delete) }
                     } label: {
                         ThemedIcon(Theme.Icon.errorFilled).font(Theme.Font.body).foregroundStyle(Theme.danger)
@@ -612,7 +616,7 @@ struct PendingBubble: View {
                     .accessibilityLabel("Failed to send. Resend or delete.")
                     // The menu's items as actions too: VoiceOver's Actions rotor, and the Runtime CLI (`activate`
                     // `action:`), which cannot touch a menu's items.
-                    .accessibilityAction(named: Text("Resend"), retry)
+                    .accessibilityAction(named: Text("Resend")) { if canRetry { retry() } }
                     .accessibilityAction(named: Text("Delete"), discard)
                 }
             }

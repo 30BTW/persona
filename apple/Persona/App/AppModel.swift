@@ -875,6 +875,8 @@ final class AppModel {
     var starterComposerFocus: UUID?
     @ObservationIgnored var homeQuickActionTask: Task<Void, Never>?
     #endif
+    /// The Persona page's one start at a time, typed or for a call (#31254 review B1, `AssistantStarts`).
+    let assistantStarts = AssistantStarts()
     @ObservationIgnored private var currentStore: SessionKey?
     var assistantCurrent: SessionKey? {
         get {

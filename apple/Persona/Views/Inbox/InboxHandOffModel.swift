@@ -191,8 +191,11 @@ final class InboxHandOffModel {
                     try await client.send(main, text: text, clientMsgID: clientID.uuidString, opID: clientID)
                     key = main
                 } else {
-                    let s = try await AssistantStart.run(receipts: model.hubFeatures.contains(AssistantStart.feature), op: clientID) { op in
-                        try await client.startConversation(prompt: text, main: true, opID: op)
+                    // The main conversation's start, as Persona's page's is: refused while another start holds it (#31254).
+                    let s = try await model.assistantStarts.run(clientID, kind: .typed, group: client.group) {
+                        try await AssistantStart.run(receipts: model.hubFeatures.contains(AssistantStart.feature), op: clientID) { op in
+                            try await client.startConversation(prompt: text, main: true, opID: op)
+                        }
                     }
                     try checkVisit()
                     model.began(s, text: text)
