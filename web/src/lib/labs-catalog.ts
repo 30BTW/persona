@@ -1,7 +1,7 @@
 import type { AssistantInfo } from "./types";
 
 export const ASSISTANT_LABS = ["timeline_highlights", "collaboration_roles", "agents_highlights"] as const;
-export const UI_LABS = ["focused_directions", "task_detail_tabs"] as const;
+export const UI_LABS = ["focused_directions", "task_detail_tabs", "rpg_role_icons"] as const;
 export type UILabId = (typeof UI_LABS)[number];
 export const TERMINAL_LABS_ID = "terminal";
 export const TERMINAL_LOCAL_OUTPUT_LABS_ID = "terminal-local-output";

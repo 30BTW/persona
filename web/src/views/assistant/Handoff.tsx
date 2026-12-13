@@ -1,3 +1,4 @@
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // The card an Agent the conversation handed work to is drawn as (#5096): cindy's SessionHandoffCard in Persona's tokens.
 // One card per Agent a dispatch started or a task took over, in the chat where it happened; a click opens that Agent's
 // own page (lib/handoff.ts), never a panel. Before its Agent is up the card stands for the task: starting, or why it
@@ -254,6 +255,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const shown = useShownManager();
   const manager = handoff.manager ?? todoItem?.manager ?? session?.manager ?? shown;
   const rolesEnabled = useStore((s) => s.assistant?.collaboration_roles === true && sameManager(s.assistant.manager, manager));
+  const rpgIcons = useRpgRoleIcons();
   const covered = !agent && Boolean(handoff.covered || (todoItem && isSupersededFailedStart(todoItem)));
   const coveredTargetId = covered ? (handoff.coveredTodoId || todoItem?.view?.line?.args?.todo_id?.trim() || undefined) : undefined;
   const coveredFallbackTitle = useStore((s) =>
@@ -384,7 +386,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
     wordState = reason === "rest" ? "not_started" : "starting";
   }
   const body = (
-    <RoleActivityContent title={title} mark={<span data-handoff-mark className="flex size-5 shrink-0 items-center justify-center">{mark}</span>}
+    <RoleActivityContent title={title} mark={<>{rpgIcons && !covered && <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(session)} size={22} />}<span data-handoff-mark className="flex size-5 shrink-0 items-center justify-center">{mark}</span></>}
       badge={badge && <span data-handoff-wake={wake} className="shrink-0 rounded-chip bg-field px-1.5 py-px text-submeta font-medium whitespace-nowrap text-ink-2">{badge}</span>}
       chip={binding && <span data-handoff-binding data-role-activity-binding={rolesEnabled || undefined} title={binding} className={ROLE_ACTIVITY_CHIP}>{binding}</span>}
       meta={(carriedOver || !result) && sub}

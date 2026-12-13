@@ -1,3 +1,4 @@
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // Collapsible summary card and consecutive-run batching for multi-task hand-offs (#17766).
 // Loaded with task feed entries, keeping the grouping and its copy off the cold first screen.
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react";
@@ -319,6 +320,12 @@ function HandoffGroup({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]
 }
 
 function DispatchGroup({ handoffs, groupKey }: { handoffs: Handoff[]; groupKey: string }) {
+  const rpgIcons = useRpgRoleIcons();
+  const groupRole = useStore((s) => {
+    if (!rpgIcons) return undefined;
+    const roles = handoffs.map((h) => rpgIcons.sessionRpgRole(h.mid && h.sid ? sessionIn(s, h.mid, h.sid) : undefined));
+    return roles.includes("orc") ? "orc" : roles.includes("goblin") ? "goblin" : "skeleton";
+  });
   const groupState = useContext(HandoffGroupStateContext);
   const [expanded, setExpanded] = useState(() => groupState?.get(groupKey) ?? false);
   const listId = useId();
@@ -353,7 +360,7 @@ function DispatchGroup({ handoffs, groupKey }: { handoffs: Handoff[]; groupKey: 
         onClick={toggle}
         className="group flex min-h-11 w-full min-w-0 items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:bg-hover"
       >
-        <Icon name="cornerDownRight" size={14} stroke={2} className="shrink-0 text-ink-2" />
+        {rpgIcons && groupRole ? <rpgIcons.RpgRoleIcon role={groupRole} size={22} /> : <Icon name="cornerDownRight" size={14} stroke={2} className="shrink-0 text-ink-2" />}
         <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
           <span className="min-w-0 truncate text-meta leading-5 font-medium text-ink tabular-nums">
             {dispatchedCount > 0

@@ -27,6 +27,7 @@ import { contextMenuProps } from "../../ui/context-menu";
 import { NARROW, NO_HOVER, useMedia } from "../../ui/media-query";
 import type { MenuAt } from "../../ui/menu-model";
 import { Icon, type IconName } from "../../ui/icons";
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { Pill } from "../settings/SettingsParts";
 import { Empty, IconTile, SectionTitle, Switch } from "./parts";
 import { lazyOverlay } from "../LazyOverlay";
@@ -80,6 +81,7 @@ export function Routines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
 }
 
 function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; viewKey: string; onToggleSidebar: () => void }) {
+  const rpgIcons = useRpgRoleIcons();
   const [origin] = useState(() => ({ manager: shownManager(), chosen: chosenManager(), token: getToken(), owner: credentialOwner() }));
   const alive = useRef(false);
   useLayoutEffect(() => {
@@ -362,6 +364,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         {/* ui-placement-ok: host-owned sidebar navigation toggle */}
         <IconButton icon="sidebar" label={t("assistant-routines.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
+        {rpgIcons && <rpgIcons.RpgRoleIcon role="courier" size={24} decorative />}
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{t("assistant-routines.title")}</h1>
         {/* ui-placement-ok: host-owned page refresh control */}
         <IconButton icon="retry" label={t("assistant-routines.refresh")} onClick={() => { void load(); setWatchRefresh((n) => n + 1); }} />

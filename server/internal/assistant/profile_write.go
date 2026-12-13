@@ -124,6 +124,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	_, hasExpectedTabs := in.ExpectedUILabs["task_detail_tabs"]
 	resetTabs := hasExpectedTabs && in.TaskDetailTabs == assistantwire.LabUnset && jsonHasKey(raw, "task_detail_tabs")
+	_, hasExpectedIcons := in.ExpectedUILabs["rpg_role_icons"]
+	resetIcons := hasExpectedIcons && in.RPGRoleIcons == assistantwire.LabUnset && jsonHasKey(raw, "rpg_role_icons")
 	_, hasExpectedFocus := in.ExpectedUILabs["focused_directions"]
 	resetFocus := hasExpectedFocus && in.FocusedDirections == nil && jsonHasKey(raw, "focused_directions")
 	if (in.Permission != nil || in.WorkGuide != nil || in.PromptRuntimeSlim != nil || in.ConversationTopicsContext != nil || in.ConversationTopicsAuto != nil ||
@@ -132,7 +134,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
-		in.IntegrationsV2 != nil || in.UILabs != (assistantwire.UILabs{}) || resetFocus || resetTabs || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.IntegrationsV2 != nil || in.UILabs != (assistantwire.UILabs{}) || resetFocus || resetTabs || resetIcons || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil || in.HealthStrengthAtlas != nil || in.SidebarDerivedNav != nil ||
 		in.MemoryDreaming != nil || in.OutboundVoiceGate != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
@@ -567,7 +569,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := s.updateSettingsSave(ctx, func(v *Settings) error {
 		beforeTodoSettings = *v
-		if err := settings.PatchUILabs(&v.UILabs, in.UILabs, in.ExpectedUILabs, resetFocus, resetTabs); err != nil {
+		if err := settings.PatchUILabs(&v.UILabs, in.UILabs, in.ExpectedUILabs, resetFocus, resetTabs, resetIcons); err != nil {
 			return err
 		}
 		if in.OwnerWordsTriagePatch != nil {

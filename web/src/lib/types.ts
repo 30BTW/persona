@@ -1613,6 +1613,7 @@ export interface AssistantInfo extends TodoReadMetadata {
   readable_work_rows?: boolean;
   /** Absent on older hubs, null until a shared choice is saved. */
   task_detail_tabs?: boolean | null;
+  rpg_role_icons?: boolean | null;
   /** Additive receipts for Labs experiments. Older managers omit the field. */
   labs_seen?: string[];
   conversations: Session[];

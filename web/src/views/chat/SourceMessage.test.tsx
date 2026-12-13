@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeLocalUILab } from "../../lib/ui-lab-preferences";
 import { segments } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { SegmentView } from "./SegmentView";
@@ -20,6 +21,18 @@ const render = async (input: Item[]) => {
 const input = (seq: number, text: string, kind = "conversation"): Item => ({ id: `${seq}#0`, seq, role: "user", kind: "text", text, source: { kind, title: "Build review", conversation_id: "test-source" } });
 
 describe("source messages in the actual transcript renderer", () => {
+  it.each(["supervision", "scheduled_task"])("updates the %s mark when the icon pack changes", async (kind) => {
+    const host = await render([input(1, "Check the schedule", kind)]);
+    expect(host.querySelector("[data-role-slot]")).toBeNull();
+    await act(async () => {
+      writeLocalUILab("rpg_role_icons", true);
+      await vi.dynamicImportSettled();
+    });
+    await vi.waitFor(() => expect(host.querySelector(`[data-role-slot="${kind}"]`)).not.toBeNull());
+    act(() => { writeLocalUILab("rpg_role_icons", false); });
+    expect(host.querySelector("[data-role-slot]")).toBeNull();
+  });
+
   it.each(["conversation", "patrol", "followup", "supervision", "future-kind"])("renders %s at the source, not the user", async (kind) => {
     const host = await render([input(1, "Checks passed", kind)]);
     expect(host.querySelector("[data-user-bubble]")).toBeNull();

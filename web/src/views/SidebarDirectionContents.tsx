@@ -14,6 +14,7 @@ import { stateName } from "../lib/state-labels";
 import { useStore } from "../lib/store";
 import type { Session } from "../lib/types";
 import { cx } from "../ui/atoms";
+import { useRpgRoleIcons } from "../ui/RpgRoleIcon";
 import { StatusMark } from "../ui/StatusMark";
 import type { GoFn, RegFn } from "./SidebarParts";
 import { SidebarFooterLink } from "./SidebarRows";
@@ -44,6 +45,7 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
   go,
 }: SidebarDirectionFiledProps) {
   const conversations = useStore((s) => s.assistant?.conversations ?? NO_CONVERSATIONS);
+  const rpgIcons = useRpgRoleIcons();
   const liveByKey = useMemo(
     () => new Map(agentSessions.map((s) => [`${s.machine_id}/${s.session_id}`, s])),
     [agentSessions],
@@ -82,6 +84,7 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
                 aria-label={word ? `${title}, ${word}` : title}
                 className="relative z-10 flex min-h-[var(--sidebar-row)] items-center gap-2 rounded-control py-1 sidebar-branch-start sidebar-direction-end text-tree-row text-ink transition-colors focus-visible:outline-2 focus-visible:outline-accent"
               >
+                {rpgIcons && <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(live)} size={18} />}
                 <StatusMark state={standing.dot} size="sm" label={false} />
                 <span className="min-w-0 flex-1 truncate">{title}</span>
                 {word && (

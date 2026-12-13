@@ -34,7 +34,7 @@ class Socket {
 const manager = "assistant";
 const happyView: AssistantInfo = {
   manager, machine_id: "example", conversations: [],
-  todos_v2: false, tasks_kernel: false, integrations_v2: true, timeline_highlights: false, collaboration_roles: false, agents_highlights: false, focused_directions: null, task_detail_tabs: null, labs_seen: [],
+  todos_v2: false, tasks_kernel: false, integrations_v2: true, timeline_highlights: false, collaboration_roles: false, agents_highlights: false, focused_directions: null, task_detail_tabs: null, rpg_role_icons: null, labs_seen: [],
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const noop = () => {};
@@ -116,7 +116,7 @@ describe("the Labs read receipt", () => {
     expect(labs().getAttribute("aria-label")).toBe(`${t("settings-v2.cat_labs")}, New Labs experiments`);
 
     await act(async () => labs().click());
-    const newOnEntry = ["assistant-timeline-highlights", "assistant-collaboration-roles", "assistant-agents-highlights", "focused_directions", "task_detail_tabs", "terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID];
+    const newOnEntry = ["assistant-timeline-highlights", "assistant-collaboration-roles", "assistant-agents-highlights", "focused_directions", "task_detail_tabs", "rpg_role_icons", "terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID];
     await vi.waitFor(() => expect(newCards()).toEqual(newOnEntry));
     await expectNoSettingsIndicator();
     expect(labs().getAttribute("aria-label")).toBeNull();

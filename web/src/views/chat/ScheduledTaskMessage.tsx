@@ -1,3 +1,4 @@
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isRelayContext, sourceLabel } from "../../lib/message-source";
 import { parseUserText } from "../../lib/turns";
@@ -13,6 +14,7 @@ import { FADE, type SourceProps } from "./SourceMessage";
 
 /** A Codex-style automation input: two lines that cannot scroll, with the rest behind a disclosure. */
 export default function ScheduledTaskMessage({ msg, mid, sid }: SourceProps) {
+  const rpgIcons = useRpgRoleIcons();
   const { scope } = useChatContext();
   const [open, setOpen] = useExpanded(`${scope}source:${msg.id}`);
   const item = msg.rawInput?.find((part) => part.id === msg.id);
@@ -44,8 +46,8 @@ export default function ScheduledTaskMessage({ msg, mid, sid }: SourceProps) {
   });
   return (
     <div className="ml-auto flex w-fit max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5" data-message-source="scheduled_task" data-items={msg.id}>
-      <span className="flex max-w-full items-center gap-1 text-right text-[length:var(--chat-secondary)] text-ink-3">
-        <Icon name="clock" size={13} className="shrink-0" />
+      <span className={cx("flex max-w-full items-center text-right text-[length:var(--chat-secondary)] text-ink-3", rpgIcons ? "gap-1.5" : "gap-1")}>
+        {rpgIcons ? <rpgIcons.RpgRoleIcon role="courier" size={26} decorative /> : <Icon name="clock" size={13} className="shrink-0" />}
         {sourceLabel(msg.source!)}
       </span>
       {contexts.length > 0 && <ContextGroup contexts={contexts} />}

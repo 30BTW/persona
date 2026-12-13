@@ -58,4 +58,5 @@ func LabChoiceOf(v *bool) LabChoice {
 type UILabs struct {
 	FocusedDirections *bool     `json:"focused_directions"`
 	TaskDetailTabs    LabChoice `json:"task_detail_tabs"`
+	RPGRoleIcons      LabChoice `json:"rpg_role_icons"`
 }

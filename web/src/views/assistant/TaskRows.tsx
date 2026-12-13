@@ -1,3 +1,4 @@
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { acceptanceRecheckText } from "./acceptance-recheck";
 import { TaskGoal, GoalReturn } from "./TaskGoal";
 // The Assistant's task rows and actions that only lazy parts draw: the trays' rows (In progress, Needs you, To verify,
@@ -160,6 +161,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
   }, [open]);
   const todo = useTodo(card.todo_id);
   const task = useTaskNow(todo);
+  const rpgIcons = useRpgRoleIcons();
   const plans = useFeed((s) => s.plans);
   const feed = useFeed((s) => s.feeds[conversation] ?? EMPTY_FEED);
   const planned = card.plan_id !== undefined && card.index !== undefined ? plans[card.plan_id]?.tasks[card.index] : undefined;
@@ -299,7 +301,8 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
         else window.dispatchEvent(new CustomEvent("persona:task-start", { detail: conversation }));
       }}
       markAttrs={{ "data-task-mark": isNew ? "just_finished" : rowIsFinished ? "done" : reviewing ? "follow_up" : agentKey }}
-      mark={isNew ? <StatusMark state="idle" finished size="sm" /> : rowIsFinished ? <TaskMark status="done" size={8} /> : reviewing ? <TaskMark status="follow_up" size={8} /> : <StatusMark state={agentRowMark(agentKey)} size="sm" />}
+      mark={rpgIcons && (task?.lead || todo?.agents?.length) ? <rpgIcons.RpgRoleIcon role={rpgIcons.taskRpgRole(task?.lead, todo?.agents, !!steps?.steps.length)} size={20} />
+        : isNew ? <StatusMark state="idle" finished size="sm" /> : rowIsFinished ? <TaskMark status="done" size={8} /> : reviewing ? <TaskMark status="follow_up" size={8} /> : <StatusMark state={agentRowMark(agentKey)} size="sm" />}
       textClass="@container/task-row"
       title={title}
       titleTooltip={title}
@@ -477,6 +480,7 @@ export function openWaitingSession(session: Session): void {
 }
 
 export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenChat, tray = false }: { item: NeedsYouItem; nested?: boolean; calmVerify?: boolean; onOpenChat?: () => void; /** Drawn by the Needs you tray: a decision offers Later and Don't handle only there (#24222). */ tray?: boolean }) {
+  const rpgIcons = useRpgRoleIcons();
   const rowKey = nested ? undefined : item.key;
   if (item.kind === "plan") return <div><PlanCard plan={item.plan} /><OpenEntry title={t("assistant-tasks.needs_group_another")} onOpen={() => navigate(conversationPage(item.plan.conversation, undefined, item.plan.manager))} /></div>;
   if (item.kind === "message") return <MessageCard item={item.item} />;
@@ -493,7 +497,17 @@ export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenC
   if (item.kind === "agent") {
     const { session } = item;
     return <button type="button" data-needs-row={rowKey} onClick={() => openWaitingSession(session)} className="flex items-center gap-2 rounded-control bg-field px-3 py-2 text-left text-sm">
-      <StatusMark state="needs_you" /><span className="min-w-0 flex-1 truncate">{waitingSessionTitle(session)}</span><span className="shrink-0 text-xs text-ink-2">{stateName("needs_you")}</span>
+      {rpgIcons ? (
+        <span className="relative inline-flex shrink-0" data-rpg-avatar-badge="">
+          <rpgIcons.RpgRoleIcon role={session.assistant ? "watcher-eye" : rpgIcons.sessionRpgRole(session)} size={20} />
+          <span className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-field p-[1px] ring-1 ring-field">
+            <StatusMark state="needs_you" size="sm" />
+          </span>
+        </span>
+      ) : (
+        <StatusMark state="needs_you" />
+      )}
+      <span className="min-w-0 flex-1 truncate">{waitingSessionTitle(session)}</span><span className="shrink-0 text-xs text-ink-2">{stateName("needs_you")}</span>
     </button>;
   }
   const { todo, status } = item;

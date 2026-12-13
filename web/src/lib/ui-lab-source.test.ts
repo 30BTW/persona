@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 const manager = "example";
-const labs = ["focused_directions", "task_detail_tabs"] as const;
+const labs = ["focused_directions", "task_detail_tabs", "rpg_role_icons"] as const;
 
 it.each(labs)("saves an unset %s and honors explicit opt-out", async (id) => {
   const source = uiLabSource(manager, id);

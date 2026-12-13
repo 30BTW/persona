@@ -67,6 +67,7 @@ afterEach(() => {
 const removeFromMenu = async (title: string) => {
   const row = rowOf(title)!;
   await act(async () => row.closest("div")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  await act(async () => vi.dynamicImportSettled());
   await flush();
   const item = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent?.includes(t("lib-agents.remove")));
   expect(item).toBeTruthy();

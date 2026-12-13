@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
@@ -13,6 +14,15 @@ import (
 )
 
 func TestTaskDetailTabsSettings(t *testing.T) {
+	testSharedUILab(t, "task_detail_tabs")
+}
+
+func TestRPGRoleIconsSettings(t *testing.T) {
+	testSharedUILab(t, "rpg_role_icons")
+}
+
+func testSharedUILab(t *testing.T, field string) {
+	t.Helper()
 	store := &platformtest.MemStore{}
 	hub := &visualAnswersTestHub{}
 	opts := assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}, Logf: t.Logf}
@@ -20,6 +30,7 @@ func TestTaskDetailTabsSettings(t *testing.T) {
 	const manager = "assistant"
 	request := func(method, target, body string, status int, want string, changed bool) {
 		t.Helper()
+		body = strings.ReplaceAll(body, "$lab", field)
 		before := len(hub.recordedEvents())
 		w := assistantHTTPRequest(t, s, method, "/api/v1/assistant", target, "full", body)
 		if w.Code != status {
@@ -29,8 +40,8 @@ func TestTaskDetailTabsSettings(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 			t.Fatal(err)
 		}
-		if status == http.StatusOK && string(view["task_detail_tabs"]) != want {
-			t.Fatalf("%s %s returned task_detail_tabs=%q, want %q", method, body, string(view["task_detail_tabs"]), want)
+		if status == http.StatusOK && string(view[field]) != want {
+			t.Fatalf("%s %s returned %s=%q, want %q", method, body, field, string(view[field]), want)
 		}
 		if status == http.StatusConflict && string(view["code"]) != `"configuration_conflict"` {
 			t.Fatalf("unexpected conflict: %s", w.Body)
@@ -41,21 +52,21 @@ func TestTaskDetailTabsSettings(t *testing.T) {
 		}
 	}
 
-	const enable = `{"task_detail_tabs":true,"expected_ui_labs":{"task_detail_tabs":null}}`
-	const disable = `{"task_detail_tabs":false,"expected_ui_labs":{"task_detail_tabs":true}}`
-	const stayOff = `{"task_detail_tabs":false,"expected_ui_labs":{"task_detail_tabs":false}}`
+	const enable = `{"$lab":true,"expected_ui_labs":{"$lab":null}}`
+	const disable = `{"$lab":false,"expected_ui_labs":{"$lab":true}}`
+	const stayOff = `{"$lab":false,"expected_ui_labs":{"$lab":false}}`
 	request(http.MethodGet, manager, "", http.StatusOK, "null", false)
 	request(http.MethodPut, "", enable, http.StatusBadRequest, "", false)
-	request(http.MethodPut, manager, `{"task_detail_tabs":"true"}`, http.StatusBadRequest, "", false)
-	request(http.MethodPut, manager, `{"task_detail_tabs":true,"expected_ui_labs":{"task_detail_tabs":0}}`, http.StatusBadRequest, "", false)
+	request(http.MethodPut, manager, `{"$lab":"true"}`, http.StatusBadRequest, "", false)
+	request(http.MethodPut, manager, `{"$lab":true,"expected_ui_labs":{"$lab":0}}`, http.StatusBadRequest, "", false)
 	request(http.MethodPut, manager, stayOff, http.StatusConflict, "", false)
 	request(http.MethodPut, manager, enable, http.StatusOK, "true", true)
 	s = assistant.New(opts)
 	request(http.MethodGet, manager, "", http.StatusOK, "true", false)
 	request(http.MethodPut, manager, stayOff, http.StatusConflict, "", false)
-	// Updating another shared Lab leaves the saved task layout alone.
+	// Updating another shared Lab leaves the saved choice alone.
 	request(http.MethodPut, manager, `{"focused_directions":true,"expected_ui_labs":{"focused_directions":null}}`, http.StatusOK, "true", true)
-	request(http.MethodPut, manager, `{"focused_directions":false,"task_detail_tabs":false,"expected_ui_labs":{"focused_directions":true,"task_detail_tabs":null}}`, http.StatusConflict, "", false)
+	request(http.MethodPut, manager, `{"focused_directions":false,"$lab":false,"expected_ui_labs":{"focused_directions":true,"$lab":null}}`, http.StatusConflict, "", false)
 	request(http.MethodPut, manager, disable, http.StatusOK, "false", true)
 	request(http.MethodPut, manager, enable, http.StatusConflict, "", false)
 	request(http.MethodPut, manager, stayOff, http.StatusOK, "false", false)
@@ -63,9 +74,9 @@ func TestTaskDetailTabsSettings(t *testing.T) {
 	request(http.MethodPut, manager, `{"notes":"Updated notes"}`, http.StatusOK, "false", false)
 	s = assistant.New(opts)
 	request(http.MethodGet, manager, "", http.StatusOK, "false", false)
-	const reset = `{"task_detail_tabs":null,"expected_ui_labs":{"task_detail_tabs":false}}`
-	request(http.MethodPut, manager, `{"task_detail_tabs":null}`, http.StatusOK, "false", false)
-	request(http.MethodPut, manager, `{"expected_ui_labs":{"task_detail_tabs":false}}`, http.StatusOK, "false", false)
+	const reset = `{"$lab":null,"expected_ui_labs":{"$lab":false}}`
+	request(http.MethodPut, manager, `{"$lab":null}`, http.StatusOK, "false", false)
+	request(http.MethodPut, manager, `{"expected_ui_labs":{"$lab":false}}`, http.StatusOK, "false", false)
 	request(http.MethodPut, "", reset, http.StatusBadRequest, "", false)
 	request(http.MethodPut, manager, reset, http.StatusOK, "null", true)
 	request(http.MethodPut, manager, reset, http.StatusConflict, "", false)

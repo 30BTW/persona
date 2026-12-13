@@ -13,6 +13,7 @@ export function uiLabSource(manager: string, id: UILabId): ConfigurationSource {
   const headers = { [MANAGER_HEADER]: manager };
   function document(profile: Profile): ConfigurationDocument {
     if (!sameManager(profile.manager, manager)) throw new ConfigurationError("configuration_unavailable");
+    const icons = id === "rpg_role_icons";
     const taskTabs = id === "task_detail_tabs";
     const raw = profile[id];
     const shared = raw !== undefined;
@@ -20,17 +21,17 @@ export function uiLabSource(manager: string, id: UILabId): ConfigurationSource {
     return {
       schema_version: CONFIGURATION_VERSION, id,
       revision: shared ? `hub:${raw}` : String(enabled),
-      title: t(taskTabs ? "tasks-core.title" : "settings-labs.todo_detail_area"),
+      title: t(icons ? "settings-labs.area_sidebar" : taskTabs ? "tasks-core.title" : "settings-labs.todo_detail_area"),
       groups: [{ id, title: t("settings-labs.trial"), fields: [{
         id, kind: "toggle", default: false,
-        title: t(taskTabs ? "settings-labs.task_tabs_title" : "settings-labs.focused_directions_title"),
-        description: t(taskTabs ? "settings-labs.task_tabs_hint" : "settings-labs.focused_directions_hint"),
+        title: t(icons ? "settings-labs.rpg_role_icons_title" : taskTabs ? "settings-labs.task_tabs_title" : "settings-labs.focused_directions_title"),
+        description: t(icons ? "settings-labs.rpg_role_icons_hint" : taskTabs ? "settings-labs.task_tabs_hint" : "settings-labs.focused_directions_hint"),
         details: [
           { title: t("settings-labs.scope"), description: shared
-            ? t(taskTabs ? "settings-labs.task_tabs_scope" : "settings-labs.focused_directions_scope")
+            ? t(taskTabs || icons ? "settings-labs.task_tabs_scope" : "settings-labs.focused_directions_scope")
             : t("settings-labs.scope_browser") },
           ...(taskTabs ? [{ title: t("settings-labs.activation"), description: t("settings-labs.task_tabs_activation") }] : []),
-          { title: t("settings-labs.rollback"), description: t(taskTabs ? "settings-labs.task_tabs_rollback" : "settings-labs.focused_directions_rollback") },
+          { title: t("settings-labs.rollback"), description: t(icons ? "settings-labs.rpg_role_icons_rollback" : taskTabs ? "settings-labs.task_tabs_rollback" : "settings-labs.focused_directions_rollback") },
         ],
       }] }],
       values: { [id]: enabled },

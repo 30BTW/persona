@@ -98,6 +98,7 @@ func TestSettingsInspectionAndPreview(t *testing.T) {
 func TestSettingsApply(t *testing.T) {
 	for _, tc := range []struct{ args, initial, patch, saved, wantError string }{
 		{"enable labs.work_guide", `"work_guide":false`, `{"expected_work_guide":false,"work_guide":true}`, `{"work_guide":true}`, ""},
+		{"enable labs.rpg_role_icons", `"rpg_role_icons":null`, `{"expected_ui_labs":{"rpg_role_icons":null},"rpg_role_icons":true}`, `{"rpg_role_icons":true}`, ""},
 		{"enable labs.focused_directions", `"focused_directions":null`, `{"expected_ui_labs":{"focused_directions":null},"focused_directions":true}`, `{"focused_directions":true}`, ""},
 		{"unset focused_directions", `"focused_directions":true`, `{"expected_ui_labs":{"focused_directions":true},"focused_directions":null}`, `{"focused_directions":null}`, ""},
 		{"unset focused_directions", `"focused_directions":true`, `{"expected_ui_labs":{"focused_directions":true},"focused_directions":null}`, `{}`, "mismatch"},

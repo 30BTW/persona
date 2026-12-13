@@ -15,6 +15,7 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 import { t } from "../i18n";
+import { writeLocalUILab } from "../lib/ui-lab-preferences";
 import { buildTodoTree } from "../lib/todo-tree";
 import type { Todo } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
@@ -78,6 +79,25 @@ describe("a group's row", () => {
 });
 
 describe("a to-do's row", () => {
+  it("keeps the checkbox and only replaces the agent link when role icons are on", async () => {
+    const tree = buildTodoTree([s("a", "working")], machines, todos, { spaces: [], sessions: [] });
+    tree.todos[0]!.taskState = "review";
+    act(() => root.render(<TodoTreeView tree={tree} activeKey="" {...stable} />));
+    const task = row("todo:ship");
+    const link = task.querySelector('a[href*="/m1/a"]')!;
+    expect(link.querySelector("svg")).not.toBeNull();
+    expect(task.querySelector("img")).toBeNull();
+    await act(async () => {
+      writeLocalUILab("rpg_role_icons", true);
+      await import("../ui/RoleIconImage");
+    });
+    expect(task.querySelector(":scope > svg")).not.toBeNull();
+    expect(link.querySelector('[data-role-slot="worker"]')).not.toBeNull();
+    act(() => { writeLocalUILab("rpg_role_icons", false); });
+    expect(link.querySelector("svg")).not.toBeNull();
+    expect(task.querySelector("img")).toBeNull();
+  });
+
   it("keeps a single Agent directly reachable without a child row or a static count", () => {
     const tree = buildTodoTree([s("a", "working")], machines, todos, { spaces: [], sessions: [] });
     tree.todos[0]!.taskState = "review";

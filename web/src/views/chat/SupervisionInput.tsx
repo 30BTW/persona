@@ -1,3 +1,4 @@
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { lazy, Suspense, useMemo, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { useDirectionName } from "../../lib/direction-names";
@@ -41,6 +42,7 @@ function matchingMachines(machines: Machine[], name: string | undefined, manager
 }
 
 function TaskSummary({ task, sid, embedded }: { task: SupervisionTask; sid: string; embedded: boolean }) {
+  const rpgIcons = useRpgRoleIcons();
   const manager = useLinkManager();
   const machines = useStore((s) => s.machines);
   const agents = useStore((s) => s.todos.find((todo) => todo.id === task.id && sameManager(todo.manager, manager))?.agents);
@@ -68,7 +70,7 @@ function TaskSummary({ task, sid, embedded }: { task: SupervisionTask; sid: stri
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
             <h3 className="flex min-w-0 items-start gap-2 font-semibold text-ink">
-              {!embedded && <span aria-hidden="true" className="mt-[0.45em] size-1.5 shrink-0 rounded-full bg-ink-3" />}
+              {rpgIcons ? <rpgIcons.RpgRoleIcon role="watcher-eye" size={22} decorative /> : !embedded && <span aria-hidden="true" className="mt-[0.45em] size-1.5 shrink-0 rounded-full bg-ink-3" />}
               <span className="min-w-0 self-baseline"><SummaryLink url={taskURL}>{task.title}</SummaryLink></span>
             </h3>
             <span className="inline-flex min-w-0 items-baseline gap-1">

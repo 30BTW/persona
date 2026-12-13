@@ -3,7 +3,7 @@
 // Link a tracking issue with a plan to graduate or remove the trial.
 // Put permanent module switches in General and other lasting preferences in their owning category. Keep irreversible
 // changes, internal debug controls and placeholder demos out of Labs. ConfigurationForm draws each trial's source.
-import { useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { t } from "../../i18n";
 import type { ConfigurationDocument, ConfigurationGroup, ConfigurationSource } from "../../lib/configuration/contract";
 import { ConfigurationController } from "../../lib/configuration/controller";
@@ -183,6 +183,8 @@ function TaskTabsPreview({ on }: { on: boolean }) {
   );
 }
 
+const RoleIconOverridesPanel = lazy(() => import("./RoleIconOverridesPanel"));
+
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
   const healthManager = useKnownDefault();
   const card = (id: LabId, source: ConfigurationSource, field: string = id) => (
@@ -209,6 +211,13 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
             <ConfigurationForm source={uiLabSource(manager, "task_detail_tabs")} tocTitle={labTocTitle}
               fieldBadge={newIds.includes("task_detail_tabs") ? { id: "task_detail_tabs", content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill> } : undefined}
               fieldExtra={(field, _ctl, state) => <TaskTabsPreview on={(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true} />}
+            />
+          </div>
+          <div data-settings-group="rpg-role-icons-lab" className="mb-6">
+            <ConfigurationForm source={uiLabSource(manager, "rpg_role_icons")} tocTitle={labTocTitle}
+              fieldBadge={newIds.includes("rpg_role_icons") ? { id: "rpg_role_icons", content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill> } : undefined}
+              fieldExtra={(field, _ctl, state) => state.doc?.values[field.id] === true
+                ? <Suspense fallback={null}><RoleIconOverridesPanel /></Suspense> : null}
             />
           </div>
           <div key={`labs:assistant-visual-answers:${manager}`} className="mb-6">

@@ -40,8 +40,9 @@ export function RoleActivityContent({ mark, title, badge, chip, meta, extra, sta
 }
 
 export function CollaborationHeader({
-  name, kind, quiet = false, running, failed, open, onToggle, meta, status, controls, roleActivity, title, binding, activityState,
+  leading, name, kind, quiet = false, running, failed, open, onToggle, meta, status, controls, roleActivity, title, binding, activityState,
 }: {
+  leading?: ReactNode;
   name?: string;
   kind: "role" | "source";
   /** A transcript round uses the quiet disclosure row, at home inside a larger fold or on its own. */
@@ -71,7 +72,7 @@ export function CollaborationHeader({
         data-testid={title ? "role-activity-card-toggle" : undefined}
         className={cx(ROLE_ACTIVITY_ROW, "bg-transparent focus-visible:-outline-offset-2 focus-visible:outline-ink")}>
         <RoleActivityContent title={title || t("chat-supervision.activity_title")}
-          mark={<span className="flex size-5 shrink-0 items-center justify-center"><StatusMark state={state} size="sm" label={false} /></span>}
+          mark={<>{leading}<span className="flex size-5 shrink-0 items-center justify-center"><StatusMark state={state} size="sm" label={false} /></span></>}
           chip={chip} meta={meta && <span className="min-w-0 truncate">{meta}</span>}
           status={<span title={stateLabel} className={cx("max-w-2/5 shrink-0 truncate text-label",
             state === "error" ? "font-medium text-red" : state === "needs_you" ? "font-medium text-status-needs-ink" : "text-ink-2")}>{stateLabel}</span>}
@@ -86,6 +87,7 @@ export function CollaborationHeader({
       <DisclosureHeader open={open} onToggle={onToggle} controls={controls} chevron="end" chevronSize={14}
         chevronClassName="text-ink-3"
         className="role-activity flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control px-2.5 py-1 text-label whitespace-nowrap text-ink-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ink pointer-coarse:min-h-11">
+        {leading}
         <span className="flex size-5 shrink-0 items-center justify-center"><StatusMark state={state} size="sm" label={false} /></span>
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <span title={title} className="min-w-0 truncate">{title}</span>
@@ -103,6 +105,7 @@ export function CollaborationHeader({
         "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control px-2.5 py-1 text-[length:var(--chat-secondary)] whitespace-nowrap text-ink-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent enabled:active:bg-hover-2 pointer-coarse:min-h-11",
         !quiet && "border border-line bg-surface hover:border-line-strong aria-expanded:border-line-strong aria-expanded:bg-inset aria-expanded:hover:bg-hover",
       )}>
+      {leading}
       <span title={name} className={cx("max-w-1/2 min-w-0 shrink-0 truncate rounded-full px-1.5 py-0.5 font-medium",
         kind === "role" ? "bg-accent-tint text-accent-ink" : "bg-inset text-ink-2")}>{kind === "role" ? role : name}</span>
       <span aria-hidden className="text-ink-3">{" · "}</span>

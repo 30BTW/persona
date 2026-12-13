@@ -1,3 +1,4 @@
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // Transcript notices, recaps and model errors. Background continuation belongs to the normal execution summary.
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { lineItemIds } from "../../lib/chat-search";
@@ -145,6 +146,7 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
   const summary = useMemo(() => summarizeBackgroundRound(line), [line]);
   const source = line.source ?? { kind: line.foldCategory ?? "supervision" };
   const role = source.kind === "supervision";
+  const rpgIcons = useRpgRoleIcons();
   const hasProgress = line.live && line.lines.some((child) => child.kind === "segment" && child.seg.answer?.text?.trim());
   const status = summary?.kind === "review" ? t(`chat-lines.bg_review_${summary.verdict}`, { title: summary.title })
     : summary?.text ?? (hasProgress ? t("chat-lines.background_progress")
@@ -167,7 +169,7 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
   return (
     <section className={cx("min-w-0", activity ? "overflow-hidden" : "flex flex-col gap-3", activity && ROLE_ACTIVITY_SURFACE)}
       data-supervision={line.live ? "running" : "done"} data-background-round={line.source?.kind} data-role-activity-card={activity || undefined}>
-      <CollaborationHeader name={!activity && name === status ? sourceLabel({ kind: source.kind }) : name} kind={role ? "role" : "source"} quiet running={line.live}
+      <CollaborationHeader leading={rpgIcons && role && <rpgIcons.RpgRoleIcon role="watcher-eye" size={26} decorative />} name={!activity && name === status ? sourceLabel({ kind: source.kind }) : name} kind={role ? "role" : "source"} quiet running={line.live}
         status={activity ? undefined : status} roleActivity={activity} failed={failed} binding={binding} title={title} meta={meta}
         open={open} controls={open ? detail : undefined} onToggle={() => setOpen((o) => !o)} />
       {open && <div id={detail} className={activity ? "min-w-0 border-t border-line px-3.5 py-2.5" : undefined}>

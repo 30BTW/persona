@@ -1,3 +1,4 @@
+import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AssistantView } from "../../lib/extension-wire";
 import { summaryStatus } from "../../lib/summary-card";
@@ -239,10 +240,20 @@ function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, ve
 
 /** An Agent that belongs to no task, working: one row of In progress that opens its page. */
 function RunningAgentRow({ session, activity }: { session: Session; activity?: BackgroundWork }) {
+  const rpgIcons = useRpgRoleIcons();
   const detail = backgroundWorkLine(activity) ?? session.activity?.trim();
   return (
     <button type="button" data-running-agent={`${session.machine_id}/${session.session_id}`} onClick={() => openAgent(session.machine_id, session.session_id)} className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left hover:bg-hover">
-      <span className="flex w-4 shrink-0 justify-center"><StatusMark state="working" /></span>
+      {rpgIcons ? (
+        <span className="relative inline-flex shrink-0" data-rpg-avatar-badge="">
+          <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(session)} size={20} />
+          <span className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-surface p-[1px] ring-1 ring-surface">
+            <StatusMark state="working" size="sm" />
+          </span>
+        </span>
+      ) : (
+        <span className="flex w-4 shrink-0 justify-center"><StatusMark state="working" /></span>
+      )}
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-semibold">{sessionTitle(session)}</div>
         {detail && <TaskActivityDetail activity={activity} detail={detail} />}
