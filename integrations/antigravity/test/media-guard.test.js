@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -271,4 +271,144 @@ test('readSmall loops across short readSync calls so valid images are not falsel
   const shrunk = decide({ toolCall: { name: 'read_file', args: { Path: jpgFile } } }, state, earlyEof)
   assert.equal(shrunk.decision, 'deny')
   assert.equal(eofCalls, 2, 'early EOF must stop looping and deny incomplete bytes')
+})
+
+test('readSmall reads only the 12-byte magic header for non-image files without full-file reads', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-media-guard-non-image-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const state = join(dir, 'state')
+
+  const trackRead = (maxChunk = Infinity) => {
+    let calls = 0
+    let totalBytes = 0
+    let maxLen = 0
+    const reads = []
+    const fn = (fd, buf, off, len, pos) => {
+      calls++
+      maxLen = Math.max(maxLen, len)
+      reads.push({ off, len, pos })
+      const n = readSync(fd, buf, off, Math.min(len, maxChunk), pos)
+      totalBytes += n
+      return n
+    }
+    return { fn, stats: () => ({ calls, totalBytes, maxLen, reads }) }
+  }
+
+  // Simulated 16 MiB log file: only the 12-byte header is read, never the full 16 MiB body.
+  const bigLog = join(dir, 'big.log')
+  writeFileSync(bigLog, '2026-12-13 log header line\n')
+  truncateSync(bigLog, 16 << 20)
+  const bigSpy = trackRead()
+  assert.deepEqual(decide({ toolCall: { name: 'read_file', args: { Path: bigLog } } }, state, bigSpy.fn), { decision: 'ask' })
+  assert.deepEqual(bigSpy.stats(), {
+    calls: 1,
+    totalBytes: 12,
+    maxLen: 12,
+    reads: [{ off: 0, len: 12, pos: 0 }],
+  })
+
+  // Non-WebP RIFF file (WAV) shares the first 4 bytes but differs at bytes 8..11: still stops at 12 bytes.
+  const wavFile = join(dir, 'clip.wav')
+  const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0xf4, 0xff, 0, 0]), Buffer.from('WAVEfmt '), Buffer.alloc(65520)])
+  writeFileSync(wavFile, wav)
+  const wavSpy = trackRead()
+  assert.deepEqual(decide({ toolCall: { name: 'view_file', args: { file_path: wavFile } } }, state, wavSpy.fn), { decision: 'ask' })
+  assert.equal(wavSpy.stats().calls, 1)
+  assert.equal(wavSpy.stats().totalBytes, 12)
+  assert.equal(wavSpy.stats().maxLen, 12)
+
+  // Non-image file smaller than 12 bytes reads only its exact byte length.
+  const tinyFile = join(dir, 'tiny.txt')
+  writeFileSync(tinyFile, 'plain')
+  const tinySpy = trackRead()
+  assert.deepEqual(decide({ toolCall: { name: 'read_file', args: { Path: tinyFile } } }, state, tinySpy.fn), { decision: 'ask' })
+  assert.deepEqual(tinySpy.stats(), {
+    calls: 1,
+    totalBytes: 5,
+    maxLen: 5,
+    reads: [{ off: 0, len: 5, pos: 0 }],
+  })
+
+  // Short-read loop on a 4 KiB text file stops as soon as the 12-byte magic header is read.
+  const textFile = join(dir, 'notes.md')
+  writeFileSync(textFile, '# Heading\n' + 'a'.repeat(4096))
+  const shortSpy = trackRead(4)
+  assert.deepEqual(decide({ toolCall: { name: 'read_file', args: { Path: textFile } } }, state, shortSpy.fn), { decision: 'ask' })
+  assert.equal(shortSpy.stats().calls, 3)
+  assert.equal(shortSpy.stats().totalBytes, 12)
+  assert.equal(shortSpy.stats().maxLen, 12)
+})
+
+test('header-first reading preserves short-read loops, tiny image denial, partial JPEG copy, and header EOF handling', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-media-guard-img-head-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const state = join(dir, 'state')
+
+  const makeChunked = (maxChunk = Infinity) => {
+    let calls = 0
+    let totalBytes = 0
+    const fn = (fd, buf, off, len, pos) => {
+      calls++
+      const n = readSync(fd, buf, off, Math.min(len, maxChunk), pos)
+      totalBytes += n
+      return n
+    }
+    return { fn, stats: () => ({ calls, totalBytes }) }
+  }
+
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([12, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(4)])
+  const gif = Buffer.from('GIF89a......;')
+  for (const [name, data] of [['ok.jpg', jpeg], ['ok.png', png], ['ok.gif', gif], ['ok.webp', webp]]) {
+    const file = join(dir, name)
+    writeFileSync(file, data)
+    const spy = makeChunked(4)
+    assert.deepEqual(decide({ toolCall: { name: 'read_file', args: { Path: file } } }, state, spy.fn), { decision: 'ask' })
+    assert.equal(spy.stats().totalBytes, data.length, `${name} must read every byte across short header+body reads`)
+    assert.ok(spy.stats().calls > 3, `${name} must loop across 4-byte short reads`)
+  }
+
+  // Truncated JPEG with 4-byte short reads still produces the identical .partial.jpg copy.
+  const cutJpg = jpeg.subarray(0, jpeg.length - 3)
+  const cutJpgFile = join(dir, 'cut.jpg')
+  writeFileSync(cutJpgFile, cutJpg)
+  const cutJpgSpy = makeChunked(4)
+  const cutJpgRes = decide({ toolCall: { name: 'read_file', args: { Path: cutJpgFile } } }, state, cutJpgSpy.fn)
+  assert.equal(cutJpgRes.decision, 'deny')
+  assert.equal(cutJpgSpy.stats().totalBytes, cutJpg.length)
+  const copy = /readable as a separate copy: (\S+)$/.exec(cutJpgRes.reason)?.[1]
+  assert.ok(copy)
+  assert.deepEqual(readFileSync(copy), Buffer.concat([cutJpg, Buffer.from([0xff, 0xd9])]))
+
+  // Truncated WebP across 4-byte short reads is still denied.
+  const cutWebp = webp.subarray(0, 14)
+  const cutWebpFile = join(dir, 'cut.webp')
+  writeFileSync(cutWebpFile, cutWebp)
+  const cutWebpSpy = makeChunked(4)
+  assert.equal(decide({ toolCall: { name: 'read_file', args: { Path: cutWebpFile } } }, state, cutWebpSpy.fn).decision, 'deny')
+  assert.equal(cutWebpSpy.stats().totalBytes, cutWebp.length)
+
+  // Tiny truncated images <= 12 bytes are still denied without a second read.
+  for (const [name, data] of [
+    ['tiny.jpg', Buffer.from([0xff, 0xd8, 0xff])],
+    ['tiny.png', png.subarray(0, 8)],
+    ['tiny.gif', Buffer.from('GIF89a')],
+    ['tiny.webp', webp.subarray(0, 12)],
+  ]) {
+    const file = join(dir, name)
+    writeFileSync(file, data)
+    const spy = makeChunked()
+    const res = decide({ toolCall: { name: 'read_file', args: { Path: file } } }, state, spy.fn)
+    assert.equal(res.decision, 'deny', `${name} must still be denied`)
+    assert.equal(spy.stats().calls, 1)
+    assert.equal(spy.stats().totalBytes, data.length)
+  }
+
+  // Early EOF during the 12-byte header read stops looping and denies incomplete image bytes.
+  const jpgFile = join(dir, 'eof-in-head.jpg')
+  writeFileSync(jpgFile, jpeg)
+  let eofCalls = 0
+  const headerEof = (fd, buf, off, len, pos) => (++eofCalls === 1 ? readSync(fd, buf, off, Math.min(len, 5), pos) : 0)
+  const denied = decide({ toolCall: { name: 'read_file', args: { Path: jpgFile } } }, state, headerEof)
+  assert.equal(denied.decision, 'deny')
+  assert.equal(eofCalls, 2)
 })
