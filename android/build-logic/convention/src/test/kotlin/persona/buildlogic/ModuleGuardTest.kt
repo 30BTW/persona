@@ -32,6 +32,12 @@ class ModuleGuardTest {
                 ":module:voice" to ":core:moduleapi"), emptyMap()))
     }
 
+    @Test fun onlyTheAppWiresSettingsToChat() {
+        val edges = listOf(":app" to ":feature:settings", ":app" to ":feature:chat",
+            ":feature:settings" to ":core:contracts", ":feature:settings" to ":feature:chat")
+        assertEquals(listOf(":feature:settings -> :feature:chat"), ModuleGuard.violations(edges, emptyMap()))
+    }
+
     @Test fun theBaselineOnlyShrinks() {
         val baseline = ModuleGuard.baseline("# known\n\n:core:data -> :feature:inbox\n")
         assertEquals(setOf(":core:data -> :feature:inbox"), baseline)

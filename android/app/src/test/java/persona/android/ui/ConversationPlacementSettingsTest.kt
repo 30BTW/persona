@@ -1,4 +1,6 @@
-package persona.feature.settings
+package persona.android.ui
+
+import persona.feature.settings.*
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
@@ -40,6 +42,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -87,10 +90,11 @@ import persona.feature.chat.SavedPromptPlacementSource
 import persona.feature.chat.savedPromptDraftOwner
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [35], qualifiers = "en-w400dp-h1000dp-xhdpi")
+@Config(application = android.app.Application::class, sdk = [35], qualifiers = "en-w400dp-h1000dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ConversationPlacementSettingsTest {
-    @get:Rule val rule = createComposeRule()
+    private val rule = createComposeRule()
+    @get:Rule val host = RuleChain.outerRule(ComponentActivityHostRule()).around(rule)
     private val editor = Editor()
     private val regular = mutableStateOf(false)
     private val appStyle = mutableStateOf(AppStyle.Glass)
@@ -615,7 +619,8 @@ class ConversationPlacementSettingsTest {
     private fun show(body: @Composable () -> Unit) {
         rule.setContent {
             PersonaTheme(darkTheme = dark.value, reduceMotion = true, style = appStyle.value) {
-                CompositionLocalProvider(LocalWindowLayout provides WindowLayout(regular = regular.value)) {
+                CompositionLocalProvider(LocalConversationPlacements provides AppConversationPlacements,
+                    LocalWindowLayout provides WindowLayout(regular = regular.value)) {
                     Box(Modifier.width(360.dp).background(PersonaTheme.palette.background).testTag("editor")) { body() }
                 }
             }
