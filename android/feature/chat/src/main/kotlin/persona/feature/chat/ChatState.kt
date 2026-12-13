@@ -163,6 +163,22 @@ internal class ChatTimeline(
 
     fun isFrozen(): Boolean = control.frozen
 
+    fun hasWithheld(items: List<Item>): Boolean = window.hasWithheld(items)
+
+    /** Admits newly arrived items into the frozen window while staying frozen so later arrivals stay withheld. */
+    internal fun advanceChanged(items: List<Item>): Boolean {
+        if (!control.frozen) return false
+        synchronized(stateLock) {
+            if (!control.frozen) return false
+            if (!window.advance(items)) return false
+            control = control.copy(
+                freezeToken = ++nextFreezeToken,
+                frozenItemsRef = items,
+            )
+            return true
+        }
+    }
+
     fun newMessageCount(items: List<Item>, below: Item?, lastRead: Item?, defer: Boolean = false): Int =
         window.newMessageCount(items, below, lastRead, defer)
 

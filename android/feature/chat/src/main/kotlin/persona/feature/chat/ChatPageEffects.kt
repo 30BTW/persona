@@ -139,6 +139,8 @@ internal fun ChatPageListEffects(
     reportedSeen: MutableState<Item?>,
     canonicalItemIds: Map<String, String> = emptyMap(),
     navigationKey: suspend (String) -> String = { it },
+    hasWithheld: State<Boolean>? = null,
+    onRevealWithheld: (() -> Unit)? = null,
 ) {
     val busy by rememberUpdatedState(headerBusy)
     LaunchedEffect(headerFold, foldsHeader, reduceMotion) {
@@ -161,6 +163,8 @@ internal fun ChatPageListEffects(
         hasOlder = hasOlder, loadingOlder = loadingOlder,
         onFreeze = onFreeze,
         onFollow = onFollow,
+        hasWithheld = hasWithheld?.value == true,
+        onRevealWithheld = onRevealWithheld,
         loadOlder = {
             try { repository.loadOlder(key) } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (feedback?.failure(e) != true) notice.value = persona.core.designsystem.operationFeedback(e).text.resolve(res) }

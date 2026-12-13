@@ -537,6 +537,7 @@ internal fun rememberChatPageReader(key: SessionKey, repository: ChatRepository,
     val newestVisibleItemState = remember {
         derivedStateOf {
             list.layoutInfo.visibleItemsInfo.mapNotNull { visible ->
+                if (visible.offset + visible.size <= 0) return@mapNotNull null
                 currentLinesByKey[transcriptLineKey(visible.key)]?.lastItem()
             }.maxWithOrNull(chatItemOrder)
         }

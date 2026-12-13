@@ -212,11 +212,12 @@ private fun LarkConversationScreen(repository: InboxRepository, route: LarkRoute
     var timelineVersion by remember(target, conversation.windowRevision) { mutableIntStateOf(0) }
     val liveMessages by rememberUpdatedState(conversation.messages)
     val confirmedReads by repository.messageReads.collectAsStateWithLifecycle()
-    val displayed = remember(conversation.messages, timelineVersion, timeline, confirmedReads, inbox.contentSource) {
-        timeline.items(conversation.messages).map { message ->
+    val (displayed, hasWithheld) = remember(conversation.messages, timelineVersion, timeline, confirmedReads, inbox.contentSource) {
+        val visible = timeline.items(conversation.messages).map { message ->
             if (message.position?.let { InboxMessageRead(inbox.contentSource?.scope.orEmpty(), route.feedId, message.id, it) in confirmedReads } == true)
                 message.copy(isRead = true) else message
         }
+        visible to timeline.hasWithheld(conversation.messages)
     }
     SideEffect { store?.observe(displayed) }
     var thread by remember(route.feedId) { mutableStateOf<LarkMessage?>(null) }
@@ -277,6 +278,8 @@ private fun LarkConversationScreen(repository: InboxRepository, route: LarkRoute
                 catch (_: Exception) { chatList.holdPosition(); error = res.getString(R.string.inbox_lark_latest_failed) }
             }
         },
+        hasWithheld = hasWithheld,
+        onRevealWithheld = { if (timeline.advance(liveMessages)) timelineVersion++ },
         loadOlder = {
             try { repository.loadOlder(route.feedId) }
             catch (e: CancellationException) { throw e }
