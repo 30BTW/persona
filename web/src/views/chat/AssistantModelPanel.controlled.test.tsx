@@ -857,6 +857,57 @@ describe("AssistantModelPanel default fallback compatibility", () => {
     expect(document.body.querySelector("[role=dialog]")?.textContent).toContain("Claude Code");
   });
 
+  it("keeps the open computer row stable through reconnect and validates the live destination", async () => {
+    const session = makeSession();
+    const current = { id: session.machine_id, name: "Laptop", online: true };
+    const other = { id: "other", name: "Desktop", online: true };
+    let finishPrepare!: (request: ConversationSwitchRequest) => void;
+    const prepared = new Promise<ConversationSwitchRequest>((resolve) => { finishPrepare = resolve; });
+    const props: AssistantModelPanelProps = {
+      chat: makeChat({ session }), mid: current.id, anchor, onClose,
+      canSwitch: true, typed: true, startServiceTier: false, launchersInfo,
+      getModelList: controlledListOf, supervisionRequired: false, quotas: {},
+      setup: { provider: "claude", model: "opus", effort: "high", source: "default" },
+      machines: [current, other], getLatestSession: () => session,
+      onPrepareSwitch: vi.fn(() => prepared), onSubmitSwitch: vi.fn(),
+    };
+    await mount(props);
+    const selector = () => host.querySelector<HTMLButtonElement>("[data-testid=panel-computer-select]");
+    const button = selector()!;
+    const currentLabel = button.textContent;
+    await act(async () => { button.click(); });
+    expect(document.querySelector('[role="menuitemradio"]')).not.toBeNull();
+    for (const change of [{ machines: [] }, { canSwitch: false }, { chat: makeChat({ session: undefined }) }, { machines: [current] }]) {
+      await mount({ ...props, ...change });
+      expect(selector()).toBe(button);
+      expect(button.textContent).toBe(currentLabel);
+      expect(button.disabled).toBe(true);
+      await act(async () => { button.click(); });
+      expect(document.querySelector('[role="menuitemradio"]')).toBeNull();
+    }
+    const restored = { ...props, machines: [current, { ...other, name: "Studio" }] };
+    await mount(restored);
+    expect(selector()).toBe(button);
+    expect(button.disabled).toBe(false);
+    await chooseComputer(button, "Studio");
+    await mount({ ...props, machines: [current, { ...other, online: false }] });
+    const confirm = dialogButton(t("chat-modelpanel.switch_confirm"));
+    expect(confirm.disabled).toBe(true);
+    await act(async () => { confirm.click(); });
+    expect(props.onPrepareSwitch).not.toHaveBeenCalled();
+
+    await mount(restored);
+    await act(async () => { dialogButton(t("chat-modelpanel.switch_confirm")).click(); });
+    expect(props.onPrepareSwitch).toHaveBeenCalledOnce();
+    await mount({ ...restored, canSwitch: false });
+    await act(async () => {
+      finishPrepare({ operation_id: "move", expected_epoch: 1, source_machine_id: current.id, machine_id: other.id, launcher: "claude" });
+    });
+    expect(props.onSubmitSwitch).not.toHaveBeenCalled();
+    await mount({ ...props, machines: [current], chat: makeChat({ session: makeSession({ session_id: "another" }) }) });
+    expect(selector()).toBeNull();
+  });
+
   it("shows a computer selector only when multiple computers exist and switches to the chosen targetMachineId", async () => {
     const session = makeSession();
     const oneMachine: Machine[] = [{ id: "example-machine", name: "Hub Mac", online: true }];

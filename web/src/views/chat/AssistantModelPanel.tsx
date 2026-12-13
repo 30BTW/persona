@@ -1,6 +1,6 @@
 // The model panel of a Persona chat (#5033, docs/web/web.md "Model pill and model panel"), loaded on its pill's first tap
 // (ModelPill.tsx AssistantModelPill). Opens by launcher in a 3-column layout, with model-first and advanced Engine × Channel views available.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { agentName, providerAgent, sessionAgent } from "../../lib/agent-kind";
 import { api, ApiError, errorText, sessionPath } from "../../lib/api";
@@ -314,6 +314,7 @@ interface ComputerMenuButtonProps {
   machines: readonly Machine[];
   value: string;
   currentId?: string;
+  fallbackLabel?: string;
   disabled?: boolean;
   size?: "sm" | "md";
   align?: "left" | "right";
@@ -327,6 +328,7 @@ function ComputerMenuButton({
   machines,
   value,
   currentId,
+  fallbackLabel,
   disabled = false,
   size = "sm",
   align = "right",
@@ -338,7 +340,7 @@ function ComputerMenuButton({
     if (disabled && menu.anchor) menu.close();
   }, [disabled, menu]);
   const selected = machines.find((m) => m.id === value);
-  const selectedLabel = selected ? labelOf(selected) : value;
+  const selectedLabel = selected ? labelOf(selected) : fallbackLabel ?? value;
   const keepEnabledId = currentId ?? value;
   const items: MenuItem[] = machines.map((m) => {
     const offline = !m.online;
@@ -479,7 +481,20 @@ function AssistantModelPanelView({
     return filtered.length > 0 ? filtered : machines;
   }, [machines, runningMachineId, chat.session?.machine_id]);
   const canChooseMachine = Boolean(switchingMode && chat.session && !chat.session.guest && eligibleMachines.length > 1);
-  const canChooseStartMachine = Boolean(!chat.session && !chat.isMain && !fixedMachine && eligibleMachines.length > 1);
+  // Keep the row in this open picker, but never cache destinations across reconnects.
+  const [computerRow, setComputerRow] = useState<{ machine: string; session: string; label?: string }>();
+  const currentComputer = eligibleMachines.find((m) => m.id === runningMachineId);
+  const currentLabel = currentComputer && t("chat-modelpanel.switch_computer_current", { name: currentComputer.name || currentComputer.id });
+  const sameConversation = computerRow?.machine === roleMachine && computerRow?.session === roleSession;
+  useEffect(() => {
+    if (canChooseMachine && roleMachine && roleSession) {
+      setComputerRow({ machine: roleMachine, session: roleSession, label: currentLabel });
+    } else if (roleSession) {
+      setComputerRow((row) => row && row.machine === roleMachine && row.session === roleSession ? row : undefined);
+    }
+  }, [canChooseMachine, roleMachine, roleSession, currentLabel]);
+  const showComputerRow = canChooseMachine || Boolean(computerRow && (!chat.session || (sameConversation && !chat.session.guest)));
+  const canChooseStartMachine = Boolean(!showComputerRow && !chat.session && !chat.isMain && !fixedMachine && eligibleMachines.length > 1);
   const handlePickStartMachine = (nextId: string) => {
     const fallbackDefault = defaultMachineId || mid;
     const chosen = nextId === fallbackDefault ? undefined : nextId;
@@ -491,7 +506,9 @@ function AssistantModelPanelView({
   };
   useEffect(() => {
     setTargetMachineId(runningMachineId);
-  }, [runningMachineId, chat.session?.session_id]);
+    setSwitchPick(null);
+    switchRequest.current = null;
+  }, [runningMachineId, roleMachine, roleSession]);
   const startingMode = !chat.session && startServiceTier;
   const { providers, state } = useMemo(
     () => {
@@ -707,9 +724,17 @@ function AssistantModelPanelView({
   const rowName = row?.providerDefault && setup.source !== "pick" ? row.runs || row.name : row?.name;
   const named = [launcher ? providerTitle(launcher) : (activeProvider?.name ?? canonicalLauncher(setup.provider)), rowName].filter(Boolean).join(" · ");
 
+  const targetMachine = eligibleMachines.find((m) => m.id === targetMachineId);
+  const switchAvailable = switchingMode && (targetMachineId === runningMachineId || (canChooseMachine && Boolean(targetMachine?.online)));
+  const availableDuringPrepare = useRef<ModelPick | null>(null);
+  useLayoutEffect(() => {
+    availableDuringPrepare.current = switchAvailable ? switchPick : null;
+    return () => { availableDuringPrepare.current = null; };
+  }, [switchAvailable, switchPick]);
+
   const confirmSwitch = async () => {
     const session = latest();
-    if (!session || !switchPick || switchFlight.current) return;
+    if (!session || !switchPick || !switchAvailable || switchFlight.current) return;
     switchFlight.current = true;
     setSwitching(true);
     setSwitchError("");
@@ -717,9 +742,11 @@ function AssistantModelPanelView({
     try {
       const currentMachine = executionMachineId(session);
       const destinationMachine = targetMachineId && targetMachineId !== currentMachine ? targetMachineId : undefined;
-      switchRequest.current ??= destinationMachine
+      const request = switchRequest.current ?? (destinationMachine
         ? await (onPrepareSwitch ?? prepareConversationSwitch)(session, switchPick, destinationMachine)
-        : await (onPrepareSwitch ?? prepareConversationSwitch)(session, switchPick);
+        : await (onPrepareSwitch ?? prepareConversationSwitch)(session, switchPick));
+      if (availableDuringPrepare.current !== switchPick) return;
+      switchRequest.current = request;
       submitted = true;
       await (onSubmitSwitch ?? submitConversationSwitch)(session, switchRequest.current);
       setSwitchPick(null);
@@ -750,7 +777,7 @@ function AssistantModelPanelView({
   };
   const startMachineSwitch = (nextMachineId: string) => {
     const s = latest();
-    if (!s || !nextMachineId || nextMachineId === executionMachineId(s)) return;
+    if (!s || !canChooseMachine || !eligibleMachines.some((m) => m.id === nextMachineId && m.online) || nextMachineId === executionMachineId(s)) return;
     const rawModel = s.model_pick?.model || (state.current?.model && state.current.model !== "default" ? state.current.model : undefined);
     const rawEffort = s.model_pick?.effort || state.current?.effort;
     const isAgyTarget = s.agent === "agy" || s.model_pick?.runtime === "agy" || s.model_pick?.launcher === "agy" || launcher?.agent === "agy";
@@ -771,19 +798,20 @@ function AssistantModelPanelView({
     setSwitchError("");
     setSwitchUncertain(false);
   };
-  const targetMachine = eligibleMachines.find((m) => m.id === targetMachineId);
   const targetMachineName = targetMachine?.name || targetMachineId;
   const crossMachineSwitch = Boolean(chat.session && targetMachineId && targetMachineId !== runningMachineId);
   const machineOptionLabel = (m: Machine) => {
     const label = m.name || m.id;
-    if (chat.session && m.id === runningMachineId) return t("chat-modelpanel.switch_computer_current", { name: label });
+    if (showComputerRow && m.id === runningMachineId && currentLabel) return currentLabel;
     if (!m.online) return t("chat-modelpanel.switch_computer_offline", { name: label });
     return label;
   };
 
   const keptSession = chat.kept && chat.session ? chat.session : undefined;
+  const missingSession = !chat.session && showComputerRow;
   const skipUncontrolledFetch = launchersInfo !== undefined && execution === undefined;
   useEffect(() => {
+    if (missingSession) return;
     if (!keptSession || skipUncontrolledFetch) {
       setLastGood(null);
       return;
@@ -795,7 +823,7 @@ function AssistantModelPanelView({
     return () => {
       live = false;
     };
-  }, [keptSession, skipUncontrolledFetch]);
+  }, [keptSession, missingSession, skipUncontrolledFetch]);
 
   const restoreLastGood = async () => {
     if (!keptSession || restoring) return;
@@ -835,13 +863,13 @@ function AssistantModelPanelView({
     () => (lastGood ? specText(exec.catalog, { model: lastGood.spec.model, effort: lastGood.spec.effort }) : ""),
     [lastGood, exec.catalog],
   );
-  const lastGoodBanner = keptSession && lastGood && (Boolean(keptSession.turn_error_code) || !matchesLastGood) ? (
+  const lastGoodBanner = (keptSession || missingSession) && lastGood && (Boolean(keptSession?.turn_error_code) || !matchesLastGood) ? (
     <div data-testid="panel-last-good" className="flex items-center gap-2 border-b border-line bg-inset/70 px-3.5 py-2 text-label leading-[1.4] text-ink-2">
       <span className="min-w-0 flex-1 truncate">{t("execution.last_good", { setup: lastGoodText || t("execution.model_default") })}</span>
       <button
         type="button"
         data-testid="panel-restore"
-        disabled={restoring}
+        disabled={!keptSession || restoring}
         onClick={() => void restoreLastGood()}
         className="shrink-0 font-medium whitespace-nowrap text-accent-ink hover:underline disabled:opacity-50"
       >
@@ -934,13 +962,15 @@ function AssistantModelPanelView({
         {canPin && chat.kept && chat.session?.model_pick && (
           <PinRow pinned={Boolean(chat.session.model_pick.pinned)} busy={pinBusy} onChange={(next) => void togglePin(next)} />
         )}
-        {canChooseMachine && chat.session && (
+        {showComputerRow && (
           <div data-testid="switch-computer-bar" className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-1.5 text-xs text-ink-2">
             <label htmlFor="assistant-panel-computer" className="shrink-0">{t("chat-modelpanel.switch_computer")}</label>
             <ComputerMenuButton
               id="assistant-panel-computer"
               testId="panel-computer-select"
               machines={eligibleMachines}
+              disabled={!canChooseMachine}
+              fallbackLabel={computerRow?.label}
               value={runningMachineId}
               currentId={runningMachineId}
               size="sm"
@@ -993,7 +1023,7 @@ function AssistantModelPanelView({
       <DefaultQuotasModelPanel {...panelProps} mid={mid} launchers={info?.launchers} active={activeQuotaTarget} />
     )}
     <Dialog open={Boolean(switchPick)} title={t("chat-modelpanel.switch_title")} onClose={cancelSwitch}
-      footer={<><Button disabled={switching} onClick={cancelSwitch}>{t(switchUncertain ? "common.close" : "common.cancel")}</Button><Button disabled={switching} busy={switching} onClick={() => void confirmSwitch()}>{t("chat-modelpanel.switch_confirm")}</Button></>}>
+      footer={<><Button disabled={switching} onClick={cancelSwitch}>{t(switchUncertain ? "common.close" : "common.cancel")}</Button><Button disabled={switching || !switchAvailable} busy={switching} onClick={() => void confirmSwitch()}>{t("chat-modelpanel.switch_confirm")}</Button></>}>
       <p>
         {crossMachineSwitch
           ? t("chat-modelpanel.switch_computer_explanation", { name: switchDisplayName, computer: targetMachineName })
