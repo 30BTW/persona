@@ -23,6 +23,7 @@ internal/approval
 internal/archguard
 internal/assistant
 internal/assistant/archiverecovery
+internal/assistant/kblark
 internal/assistant/kbsent
 internal/assistant/kernel
 internal/assistant/repository
@@ -125,7 +126,6 @@ internal/modules/lark/connector/larkcli
 internal/modules/lark/feishubot
 internal/modules/lark/larkcli
 internal/modules/mail
-internal/modules/office
 internal/modules/office/office
 internal/modules/phone-extra
 internal/modules/phone-extra/iphone
@@ -158,6 +158,7 @@ internal/nodeproto
 internal/nodesign
 internal/nodeupdate
 internal/operations/backup
+internal/operations/recovery
 internal/orcart
 internal/orcart/orcarttest
 internal/osproc
@@ -196,6 +197,8 @@ internal/shareproof
 internal/shareproxy
 internal/shellcmd
 internal/slowlinksoak
+internal/startdir
+internal/startdir/settle
 internal/streams
 internal/subscriptions
 internal/subscriptionsui
@@ -225,14 +228,3 @@ plugins
 scripts/fleetsoak
 scripts/pushrec
 scripts/transcribelive
-
-# Pending: the names the PRs open when this freeze landed were adding, each with its PRs
-# (python3 scripts/test/name_freezes.py pending --write, 2026-11-25; drafts idle more than 14 days left out).
-# A name stays when its PR merges; a rerun of --write drops one whose PRs have all closed. No PR opened later gets a
-# line here.
-internal/assistant/kblark #13449
-internal/larkperson #13145
-internal/operations/recovery #12876
-internal/rpcio #1507
-internal/startdir #14411
-internal/startdir/settle #14411

@@ -18,6 +18,7 @@ models                59   # embeds platform.Base, platform.Routes, platform.Ses
 views                 52   # embeds platform.Base, platform.Routes, platform.SessionLookup
 knowledge             30   # embeds platform.Base
 topics                28   # embeds platform.Base, platform.Routes
+webpublishadapt       27   # embeds nothing
 memorydream           25   # embeds platform.Base, platform.Routes
 logicalhistory        22   # embeds platform.Base, platform.Routes
 convswitch            21   # embeds platform.Base, platform.Routes
@@ -50,37 +51,53 @@ ownerwords/progress   8    # embeds triage.Host
 searchindex           8    # embeds platform.Base, platform.Routes
 suggestnext           8    # embeds platform.Base
 task/routes           8    # embeds platform.Base, platform.Routes
+tonecards             8    # embeds nothing
 infotag               7    # embeds platform.Base, platform.SessionLookup
+managedworkspace      7    # embeds platform.Base
 missingreply          7    # embeds platform.Base, platform.SessionLookup
+spaceborrow           7    # embeds nothing
+spacereview           7    # embeds nothing
 northstar             6    # embeds platform.Base, platform.Routes
 notifylog             6    # embeds platform.Base, platform.Routes
 ownerstyle            6    # embeds platform.Base, platform.Routes
 segmentrotate         6    # embeds nothing
 authrelay             5    # embeds platform.Base
+convtags              5    # embeds nothing
 inboxtranslate        5    # embeds platform.Base, platform.Routes
+maincompact           5    # embeds nothing
 task/taskapp          5    # embeds platform.Base
+activityread          4    # embeds agentdays.Host
 commandgate           4    # embeds nothing
 entitylinks           4    # embeds platform.Base, platform.Routes
 inboxvisibility       4    # embeds platform.Base
 launcherlist          4    # embeds nothing
 ownerwords/source     4    # embeds platform.Base
 ownerwords/triage     4    # embeds platform.Base
+promisecheck          4    # embeds nothing
 todo/categories       4    # embeds platform.Base, platform.Routes
 workouts              4    # embeds platform.Base, platform.Routes
+appointments          3    # embeds nothing
 attachments           3    # embeds platform.Base
 botmuxowner           3    # embeds platform.Base, platform.Routes
 convattention         3    # embeds platform.Base, platform.SessionLookup
 dictationsocket       3    # embeds nothing
 exttranscribe         3    # embeds platform.Base
+factbooks             3    # embeds nothing
 memorymerge           3    # embeds platform.Base
+repomirrors           3    # embeds platform.Base
+admissionapi          2    # embeds nothing
+hometerm              2    # embeds platform.Base
+inboxreconcile        2    # embeds nothing
 ownerwords            2    # embeds nothing
 sharedresources       2    # embeds platform.Base, platform.Routes
 task/supervision      2    # embeds platform.Base
 platform.SessionLookup 2   # one session as its machine lists it, raw or decorated (internal/assistant/platform)
 agentdays             1    # embeds platform.Base
 livecalls             1    # embeds platform.Base, platform.Routes
+machineresources      1    # embeds nothing
 platform.Routes       1    # the assistant's HTTP mux, as a component serves its own routes on it
 platform.Request      1    # what the request in front of the assistant says (its language)
 questionreads         1    # embeds platform.Base, platform.Routes
+askround              0    # embeds platform.Base
 savedplaces           0    # embeds platform.Base, platform.Routes
 settings              0    # embeds labsHost, tierHost, toolHost, approvalHost
