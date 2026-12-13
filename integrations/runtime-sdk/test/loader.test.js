@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs, { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startFakeNode, until } from '../testing/fake-node.js'
@@ -31,7 +32,7 @@ export async function start(host) {
 
 /** An integrations directory with the fixture runtime (impl/) beside a copy of this SDK. */
 function shippedRoot(version, extra) {
-  const root = mkdtempSync('/tmp/jrt-loader-')
+  const root = mkdtempSync(join(tmpdir(), 'jrt-loader-'))
   mkdirSync(join(root, 'impl'))
   writeFileSync(join(root, 'impl', 'package.json'), '{"type":"module"}\n')
   writeFileSync(join(root, 'impl', 'plugin.js'), impl(version, extra))
@@ -52,7 +53,7 @@ function packageOf(version, extra) {
 async function setup(t, { version = 'v1', root, store, autoUpdate } = {}) {
   const n = await startFakeNode(t)
   root ??= shippedRoot(version)
-  store ??= mkdtempSync('/tmp/jrt-store-')
+  store ??= mkdtempSync(join(tmpdir(), 'jrt-store-'))
   const host = { socket: n.path, starts: [], stops: [], instances: [], busy: () => false }
   const logs = []
   const loader = createLoader({ name: NAME, patterns: PATTERNS, root, entry: 'impl/plugin.js', store, autoUpdate, context: host,
