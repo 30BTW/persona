@@ -97,7 +97,7 @@ vi.mock("../../lib/ui-placements-client", async (original) => ({
 const { ChatView, Header } = await import("./ChatView");
 const { chooseManager } = await import("../../lib/manager-choice");
 const { applyCompleteSessions, reset, upsertSession } = await import("../../lib/store");
-const { closePanel, getPanel } = await import("../../lib/panel");
+const { closePanel, getPanel, openPanel } = await import("../../lib/panel");
 const { clearSidebarLocate, getPendingSidebarLocate } = await import("../../lib/sidebar-api");
 const { initI18n, t } = await import("../../i18n");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -280,6 +280,21 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     const copy = menuRows().find((row) => row.textContent?.includes(t("chat-chatview.copy_session_id")));
     await act(async () => copy!.click());
     expect(writeText).toHaveBeenCalledWith(uuid);
+  });
+
+  it("uses the existing overview button to return from a subagent opened from a card", async () => {
+    applyCompleteSessions([agentSession], []);
+    act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
+    await flush();
+    act(() => openPanel({ kind: "subagent", mid: "mac", sid: "s1@child", from: "card" }));
+    const buttons = host.querySelectorAll<HTMLButtonElement>("[data-session-overview-trigger]");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].classList.contains("bg-hover")).toBe(true);
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("false");
+    act(() => buttons[0].click());
+    await flush();
+    expect(getPanel()).toBeNull();
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
   });
 
   it("preserves exact online defaults on old Hub (no placements) and pre-Phase-3 frozen baseline", async () => {

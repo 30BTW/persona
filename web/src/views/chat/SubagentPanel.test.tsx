@@ -106,6 +106,10 @@ describe("SubagentPanel", () => {
     );
 
     const back = host.querySelector<HTMLButtonElement>("[data-subagent-back]")!;
+    const header = back.closest("header")!;
+    expect(header.classList.contains("h-14")).toBe(true);
+    expect(header.querySelector(":scope > h2")?.getAttribute("title")).toContain("Workstation · Codex");
+    expect(header.querySelector(":scope > [data-subagent-panel-status]")).not.toBeNull();
     expect(back.textContent).toContain("会话概览");
     expect(host.querySelector("[data-subagent-provenance]")?.textContent).toBe("Workstation · Codex");
     expect(host.querySelector('[data-mock-embedded-chat="workstation/c-remote"]')).not.toBeNull();

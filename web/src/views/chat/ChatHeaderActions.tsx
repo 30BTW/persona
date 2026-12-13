@@ -22,7 +22,7 @@ function ChatHeaderActionItem({ action }: { action: ChatHeaderAction }) {
         onClick={action.onSelect}
         className={cx(
           "touch-hit relative flex size-7 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-hover hover:text-ink disabled:opacity-40",
-          action.pressed ? "bg-hover text-ink" : "text-ink-3",
+          action.pressed || action.active ? "bg-hover text-ink" : "text-ink-3",
           action.className,
         )}
       >

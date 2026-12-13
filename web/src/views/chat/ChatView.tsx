@@ -5493,15 +5493,20 @@ export const Header = memo(function Header({
     });
   }
   if (overview) {
+    const showingSubagent = panelVisible && panel?.kind === "subagent";
     offeredHeaderActions.push({
       id: CONVERSATION_SESSION_OVERVIEW,
       overviewTrigger: true,
+      active: showingSubagent,
       pressed: overview.open,
       checked: overview.open,
       ariaDescription: running > 0 ? t("chat-chatview.background_running", { count: running }) : undefined,
       ariaControls: overview.open ? overview.id : undefined,
       badgeCount: running > 0 && !overview.open ? running : undefined,
-      onSelect: overview.toggle,
+      onSelect: () => {
+        if (showingSubagent) closePanel();
+        if (!showingSubagent || !overview.open) overview.toggle();
+      },
     });
   }
   if (showFiles) {

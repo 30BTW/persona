@@ -1429,12 +1429,8 @@ select:not([multiple], [size], .appearance-none) {
     height: 45px;
     -webkit-app-region: drag;
   }
-  [data-app-shell][data-mac-chrome="windowed"] > aside [data-subagent-panel] > header > :first-child {
-    -webkit-app-region: drag;
-  }
   [data-app-shell][data-mac-chrome="windowed"] > main > .min-h-0 :is(header.h-14, header[data-terminal-header]) :is(button, a, input, select, [role="button"], [data-chat-title]),
   [data-app-shell][data-mac-chrome="windowed"] > aside :is(header.h-14, header[data-terminal-header]) :is(button, a, input, select, [role="button"], [data-chat-title]),
-  [data-app-shell][data-mac-chrome="windowed"] > aside [data-subagent-panel] > header > :first-child :is(button, a, input, select, [role="button"]),
   [data-app-shell][data-mac-chrome="windowed"] [role="separator"] {
     -webkit-app-region: no-drag;
     app-region: no-drag;
