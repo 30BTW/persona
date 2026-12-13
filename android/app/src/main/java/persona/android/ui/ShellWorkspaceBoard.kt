@@ -15,7 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import persona.android.navigation.WorkspaceBoardRoute
+import persona.core.navigation.WorkspaceBoardRoute
 import persona.core.contracts.Interaction
 import persona.core.contracts.Session
 import persona.core.contracts.Todo

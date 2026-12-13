@@ -1009,7 +1009,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                             settingsSheetStack.add(SettingsRoute)
                             settingsOpened = true
                         },
-                        onInbox = { sidebarDestination(InboxRoute) }, onOverview = { sidebarDestination(persona.android.navigation.OverviewRoute) }, overviewCount = agentNeeds, overviewDot = needsYou.total > 0,
+                        onInbox = { sidebarDestination(InboxRoute) }, onOverview = { sidebarDestination(OverviewRoute) }, overviewCount = agentNeeds, overviewDot = needsYou.total > 0,
                         onKnowledge = { sidebarDestination(KnowledgeRoute) },
                         onTodos = { sidebarDestination(CoreTasksRoute) }, todoCount = uncompletedTodosCount, showTodos = todosSupported, tasksSplit = shellTasksSidebarSplit(currentAssistant, hubFeatures, session, ::sidebarDestination),
                         inboxCount = inboxUnread, settingsCount = slotBadge.count, settingsDot = slotBadge.dot, settingsBadge = demoBadge,
@@ -1019,7 +1019,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                                 key == "starred" -> sidebarDestination(persona.core.navigation.StarredMessagesRoute)
                                 key == "messages" && showLarkMessages -> sidebarDestination(LarkMessagesRoute)
                                 key == "machines" -> sidebarDestination(MachinesRoute)
-                                key == "workspace-board" -> sidebarDestination(persona.android.navigation.WorkspaceBoardRoute)
+                                key == "workspace-board" -> sidebarDestination(WorkspaceBoardRoute)
                                 else -> extensionPages.firstOrNull { extensionRailKey(it.extension, it.id) == key }?.let { page ->
                                     sidebarDestination(ExtensionUiRoute(page.extension, page.id, page.title.ifBlank { page.id }))
                                 }

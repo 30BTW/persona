@@ -169,6 +169,7 @@ class Router(
 
     /** Additional destinations accepted from a route-table link without changing RouteInput.Internal's old contract. */
     private fun resolveLinkedScreen(key: NavKey): ResolvedRoute? = when (key) {
+        OverviewRoute, WorkspaceBoardRoute, SidebarScheduleRoute, StarredMessagesRoute -> ResolvedRoute(AppTab.Persona, key)
         TodosRoute -> ResolvedRoute(AppTab.Agents, key)
         is TodoDetailRoute -> key.takeIf { it.todoId.isNotBlank() }?.let { ResolvedRoute(AppTab.Agents, it) }
         CoreTasksRoute -> ResolvedRoute(AppTab.Persona, key)
@@ -176,8 +177,10 @@ class Router(
         PersonalTodosRoute -> ResolvedRoute(AppTab.Persona, key)
         is PersonalTodoDetailRoute -> key.takeIf { it.manager.isNotBlank() && it.todoId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
         is CompareRunsRoute -> key.takeIf { it.groupId.isNotBlank() }?.let { ResolvedRoute(AppTab.Agents, it) }
+        is SpaceRoute -> key.takeIf { it.spaceId.isNotBlank() && '/' in it.spaceId }?.let { ResolvedRoute(AppTab.Agents, it) }
         MachinesRoute -> ResolvedRoute(AppTab.Persona, key)
         is MachineDetailRoute -> key.takeIf { it.machineId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
+        TerminalPanesRoute -> ResolvedRoute(AppTab.Agents, key)
         is TerminalRoute -> key.takeIf { it.machineId.isNotBlank() && it.sessionId.isNotBlank() }?.let { ResolvedRoute(AppTab.Agents, it) }
         is ModelPurposeRoute -> key.takeIf { it.purposeId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
         is ChannelRoute -> key.takeIf { it.channelId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }

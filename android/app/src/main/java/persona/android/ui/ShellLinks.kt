@@ -24,6 +24,8 @@ import persona.core.navigation.MachineDetailRoute
 import persona.core.navigation.MessageJumps
 import persona.core.navigation.Navigator
 import persona.core.navigation.ResolvedRoute
+import persona.core.navigation.SpaceRoute
+import persona.core.navigation.TerminalPanesRoute
 import persona.core.navigation.TerminalRoute
 import persona.core.navigation.TodoDetailRoute
 import persona.core.navigation.TodosRoute
@@ -211,10 +213,18 @@ internal fun resolveHubPage(page: HubPage, namespace: String?, sessions: List<Se
         is HubPage.Screen -> {
             val key = page.key.let {
                 // Named copying keeps the parsed range and all route defaults; manager-bearing screens navigate unchanged.
-                if (it is MachineDetailRoute) it.copy(machineId = machine(it.machineId)) else it
+                when (it) {
+                    is MachineDetailRoute -> it.copy(machineId = machine(it.machineId))
+                    is TerminalRoute -> it.copy(machineId = machine(it.machineId))
+                    is SpaceRoute -> {
+                        val slash = it.spaceId.indexOf('/')
+                        if (slash > 0) it.copy(spaceId = "${machine(it.spaceId.substring(0, slash))}${it.spaceId.substring(slash)}") else it
+                    }
+                    else -> it
+                }
             }
             val tab = when (key) {
-                AgentsRoute, TodosRoute, is TodoDetailRoute, is CompareRunsRoute -> AppTab.Agents
+                AgentsRoute, TodosRoute, is TodoDetailRoute, is CompareRunsRoute, is SpaceRoute, TerminalPanesRoute, is TerminalRoute -> AppTab.Agents
                 else -> AppTab.Persona
             }
             route(tab, key)

@@ -5,6 +5,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable @SerialName("persona.core.navigation.AssistantRoute") data object AssistantRoute : NavKey
+/** Global Overview Home route opened from the sidebar's top-level Overview (`home`) entry (`/overview`). */
+@Serializable @SerialName("persona.core.navigation.OverviewRoute") data object OverviewRoute : NavKey
+/** Hub-wide Workspace Board route (`/workspace-board`). */
+@Serializable @SerialName("persona.core.navigation.WorkspaceBoardRoute") data object WorkspaceBoardRoute : NavKey
+/** Scheduled Tasks / Routines screen (`/routines`). */
+@Serializable @SerialName("persona.core.navigation.SidebarScheduleRoute") data object SidebarScheduleRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.StarredMessagesRoute") data object StarredMessagesRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.UsageCalendarRoute") data object UsageCalendarRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.AgentsRoute") data object AgentsRoute : NavKey

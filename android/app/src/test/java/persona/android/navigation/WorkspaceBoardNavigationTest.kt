@@ -19,6 +19,7 @@ import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.SidebarIconColors
 import persona.core.navigation.AssistantRoute
 import persona.core.navigation.TodoDetailRoute
+import persona.core.navigation.WorkspaceBoardRoute
 
 @RunWith(AndroidJUnit4::class)
 @Config(application = Application::class, sdk = [35])

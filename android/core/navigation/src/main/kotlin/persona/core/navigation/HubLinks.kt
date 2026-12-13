@@ -39,6 +39,13 @@ sealed interface HubPage {
 }
 
 object HubLinks {
+    /** All `persona://` page hosts that [parse] accepts; `AndroidManifest.xml` must declare each one. */
+    val pageHosts: Set<String> = setOf("open", "session", "task", "kb", "settings", "extension")
+
+    private val PERSONAL_TODO_VIEWS = setOf("list", "board", "calendar")
+    private val CALENDAR_MODES = setOf("default", "day", "week", "month", "year")
+    private val ISO_DATE = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
     data class Hub(val id: String, val addresses: List<String>)
 
     sealed interface Result {
@@ -161,6 +168,10 @@ object HubLinks {
                 p.size == 2 -> HubPage.Conversation(p[1], at(query), query.value("machine"), query.value("manager"))
                 else -> null
             }
+            "overview" -> if (p.size == 1) HubPage.Screen(OverviewRoute) else null
+            "starred" -> if (p.size == 1) HubPage.Screen(StarredMessagesRoute) else null
+            "workspace-board" -> if (p.size == 1) HubPage.Screen(WorkspaceBoardRoute) else null
+            "routines" -> if (p.size == 1) HubPage.Screen(SidebarScheduleRoute) else null
             "agents", "a" -> if (p.size == 1) HubPage.Screen(AgentsRoute) else null
             "compare" -> if (p.size == 2) HubPage.Screen(CompareRunsRoute(p[1])) else null
             "inbox" -> when (p.size) {
@@ -170,9 +181,11 @@ object HubLinks {
             }
             "todos" -> when {
                 p.size == 2 -> HubPage.Screen(TodoDetailRoute(p[1]))
-                p.size == 1 -> query.value("id")?.let { HubPage.Screen(TodoDetailRoute(it)) } ?: HubPage.Screen(TodosRoute)
+                p.size == 1 -> query.value("id")?.let { HubPage.Screen(TodoDetailRoute(it)) }
+                    ?: if (query.value("view") == "calendar") HubPage.Screen(PersonalTodosRoute) else HubPage.Screen(TodosRoute)
                 else -> null
             }
+            "personal-todos" -> personalTodos(p, query)
             "tasks" -> when {
                 p.size == 2 -> query.value("manager")?.let { HubPage.Screen(CoreTaskDetailRoute(it, p[1])) }
                     ?: HubPage.Screen(TodoDetailRoute(p[1]))
@@ -188,11 +201,20 @@ object HubLinks {
                 3 -> knowledgeKind(p[1])?.let { HubPage.KnowledgeEntry(it.wire, p[2]) }
                 else -> null
             }
+            "space" -> if (p.size == 3 && '/' !in p[1]) HubPage.Screen(SpaceRoute("${p[1]}/${p[2]}", p[2])) else null
+            "terminal" -> when (p.size) {
+                1 -> HubPage.Screen(TerminalPanesRoute)
+                3 -> HubPage.Screen(TerminalRoute(p[1], p[2]))
+                else -> null
+            }
             "machines" -> when (p.size) {
                 1 -> HubPage.Screen(MachinesRoute)
                 2 -> HubPage.Screen(MachineDetailRoute(p[1], range = query.value("range")))
                 else -> null
             }
+            "subscriptions" -> if (p.size == 1) {
+                HubPage.Screen(ExtensionUiRoute(SUBSCRIPTIONS_UI, "pages", "", state = query.value("state"), manager = query.value("manager")))
+            } else null
             "settings" -> when {
                 p == listOf("settings", "sent") -> HubPage.Screen(SettingsPageRoute(SettingsPage.Sent))
                 p == listOf("settings", "labs") -> HubPage.Screen(SettingsPageRoute(SettingsPage.Labs))
@@ -210,6 +232,15 @@ object HubLinks {
     private fun agent(machine: String, session: String, query: Query) = HubPage.Agent(
         machine, session, at(query), query.value("view")?.takeIf { it == "chat" || it == "term" },
     )
+
+    private fun personalTodos(p: List<String>, query: Query): HubPage? = when {
+        p.size == 1 -> HubPage.Screen(PersonalTodosRoute)
+        p.size == 2 && p[1] in PERSONAL_TODO_VIEWS -> HubPage.Screen(PersonalTodosRoute)
+        p.size == 3 && p[1] == "calendar" && p[2] in CALENDAR_MODES -> HubPage.Screen(PersonalTodosRoute)
+        p.size == 4 && p[1] == "calendar" && p[2] in CALENDAR_MODES && ISO_DATE.matches(p[3]) -> HubPage.Screen(PersonalTodosRoute)
+        p.size == 3 && p[1] == "items" -> query.value("manager")?.let { HubPage.Screen(PersonalTodoDetailRoute(it, p[2])) }
+        else -> null
+    }
 
     private fun extension(extension: String, ui: String, query: Query) =
         HubPage.Screen(ExtensionUiRoute(extension, ui, "", state = query.value("state")))

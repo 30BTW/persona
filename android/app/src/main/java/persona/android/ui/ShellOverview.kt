@@ -19,8 +19,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import persona.core.designsystem.LocalIsSidebarRoot
-import persona.android.navigation.OverviewRoute
-import persona.android.navigation.SidebarScheduleRoute
+import persona.core.navigation.OverviewRoute
+import persona.core.navigation.SidebarScheduleRoute
 import persona.android.navigation.needsYouRoute
 import persona.core.contracts.Interaction
 import persona.core.contracts.Session

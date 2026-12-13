@@ -76,9 +76,9 @@ The `fs` subview opens Files on the addressed computer. Switching computers star
   stream, and take the header's title from the drawn page, so a page not pinned in the sidebar shows its title, not
   its id.
 - A page the iPhone has no screen for opens in the in-app web card, as any other link to the hub does.
-- **Not in the table**: every other path on the hub (`/admin`, `/share/…`, `/screen/…`, the web's own pages such as
-  `/overview` or `/history`). The iPhone and Android open them in the web card; the web and the desktop app treat them
-  as their own pages.
+- **Not in the table**: every other path on the hub (`/admin`, `/share/…`, `/screen/…`, and web-only pages such as
+  `/history`). The iPhone and Android open paths without a native screen in the web card; the web and the desktop app
+  treat them as their own pages.
 
 ### Older forms every client keeps accepting
 
@@ -190,9 +190,13 @@ checks; none of them is ever written by the hub's link builder.
   which applies the table; the desktop app itself only refuses malformed links and drops query keys no row lists, in
   both app-link forms (`persona://open<path>` and `persona://open?route=`; #9931, #10281). It hands `text` on only for
   the three Persona conversation paths, one value of at most 8,192 characters (`desktop/src/urls.ts`).
-- **Android**: `core/navigation` `HubLinks` reads paired hubs' web links, canonical and older app links, and every
-  route-table row. Cold starts and links in messages use the same native destinations. An app link's `hub` selects its
-  paired group; the page opens after that group's session is ready. Action links keep their own parsers (#9932).
+- **Android**: `core/navigation` `HubLinks` reads paired hubs' web links, canonical and older app links, every
+  route-table row, and Android's additional registered native screens (`/overview`, `/starred`, `/workspace-board`,
+  `/routines`, `/personal-todos`, `/space/<machine>/<space>`, `/terminal`, `/terminal/<machine>/<id>`, and
+  `/subscriptions`). `AndroidManifest.xml` declares every `persona://` page host (`open`, `session`, `task`, `kb`,
+  `settings`, `extension`) alongside action hosts. Cold starts and links in messages use the same native destinations.
+  An app link's `hub` selects its paired group; the page opens after that group's session is ready. Action links keep
+  their own parsers (#9932).
 - **The hub**: one builder writes every path in the table, and the web link from `public_url` (#9927). Push payloads
   keep their typed keys (`machine_id`, `session_id`, `todo`, …), which each app maps to the same pages.
 

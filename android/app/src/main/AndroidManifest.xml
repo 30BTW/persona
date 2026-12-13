@@ -51,6 +51,11 @@
                 <data android:scheme="persona" android:host="pair" />
                 <data android:scheme="persona" android:host="password-login" />
                 <data android:scheme="persona" android:host="open" />
+                <data android:scheme="persona" android:host="session" />
+                <data android:scheme="persona" android:host="task" />
+                <data android:scheme="persona" android:host="kb" />
+                <data android:scheme="persona" android:host="settings" />
+                <data android:scheme="persona" android:host="extension" />
                 <data android:scheme="persona" android:host="provider" />
                 <data android:scheme="@string/compatibility_legacy_scheme" android:host="pair" />
                 <data android:scheme="@string/compatibility_legacy_scheme" android:host="open" />
