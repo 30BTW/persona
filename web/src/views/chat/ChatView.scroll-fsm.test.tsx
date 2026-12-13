@@ -317,7 +317,7 @@ describe("ChatView scroll FSM regression guards", () => {
   it("ignores wide side-margin pointerdown, blur, and buttons:0 pointermove on uncompensated upward scroll, while real buttons:1 scrollbar drag detaches", async () => {
     const sc = setupOpened({ hasMore: true });
 
-    // 1. Click in the wide empty margin next to centered max-w-[880px] transcript (outside scrollbar track).
+    // 1. Click in the wide empty margin next to the centered max-w-(--chat-stream-max) transcript (outside scrollbar track).
     act(() => {
       sc.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 120, buttons: 1 }));
     });

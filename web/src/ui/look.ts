@@ -90,6 +90,26 @@ export function accentCSS(choice: AccentChoice, persona: Pair | null, extension 
   return rules.join("\n");
 }
 
+// ── Chat width ────────────────────────────────────────────
+
+/** How wide a conversation reads on a computer: "focus" narrows it, "comfort" is the default, "wide" broadens it. */
+export const CHAT_WIDTHS = ["focus", "comfort", "wide"] as const;
+export type ChatWidth = (typeof CHAT_WIDTHS)[number];
+export const CHAT_WIDTH_KEY = "persona.chat-width";
+/** "match" (the default) keeps the message box at the transcript's width; "wide" overhangs it by 64 px. */
+export const CHAT_COMPOSER_WIDTHS = ["match", "wide"] as const;
+export type ChatComposerWidth = (typeof CHAT_COMPOSER_WIDTHS)[number];
+export const CHAT_COMPOSER_WIDTH_KEY = "persona.chat-composer-width";
+
+/** The saved pair in one read, for applyLook and the Settings: [transcript width, message box width]. */
+export function chatWidths(): [ChatWidth, ChatComposerWidth] {
+  const value = read(CHAT_WIDTH_KEY);
+  return [
+    value === "focus" || value === "wide" ? value : "comfort",
+    read(CHAT_COMPOSER_WIDTH_KEY) === "wide" ? "wide" : "match",
+  ];
+}
+
 // ── Text size ─────────────────────────────────────────────
 
 /** "Small" / "Standard" / "Large": every font size in the page times --text-scale (styles.css, vite.config.ts's textScale). */
@@ -133,7 +153,7 @@ export const GLASS_TRANSLUCENCY_KEY = "persona.glass-translucency";
 
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
-const subscribe = (l: () => void) => {
+export const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => void listeners.delete(l);
 };
@@ -152,6 +172,13 @@ function write(key: string, value: string | null) {
   } catch {
     // not kept: the next page starts with the default
   }
+}
+
+/** Writes one saved choice (null removes it), then puts the choices on the page and tells the Settings. */
+export function saveLook(key: string, value: string | null) {
+  write(key, value);
+  applyLook();
+  notify();
 }
 
 export function accentChoice(): AccentChoice {
@@ -242,6 +269,11 @@ export function applyLook(doc: Document = document) {
   const size = textSize();
   if (size === "standard") delete root.dataset.textSize;
   else root.dataset.textSize = size;
+  const [width, composer] = chatWidths();
+  if (width === "comfort") delete root.dataset.chatWidth;
+  else root.dataset.chatWidth = width;
+  if (composer === "match") delete root.dataset.chatComposer;
+  else root.dataset.chatComposer = composer;
   root.style.setProperty("--assistant-dock-ratio", String(Number(trayHeight()) / 100));
   const style = surfaceStyle();
   if (style === "default") {
@@ -272,50 +304,38 @@ export function applyLook(doc: Document = document) {
 // (views/theme.ts), and its Settings show the choice it shows.
 if (typeof window !== "undefined")
   addEventListener("storage", (e) => {
-    if (e.key !== null && e.key !== ACCENT_KEY && e.key !== PERSONA_ACCENT_KEY && e.key !== TEXT_SIZE_KEY && e.key !== SURFACE_STYLE_KEY && e.key !== GLASS_TRANSLUCENCY_KEY && e.key !== UI_PRESET_KEY && e.key !== TRAY_HEIGHT_KEY) return;
+    if (e.key !== null && e.key !== ACCENT_KEY && e.key !== PERSONA_ACCENT_KEY && e.key !== TEXT_SIZE_KEY && e.key !== SURFACE_STYLE_KEY && e.key !== GLASS_TRANSLUCENCY_KEY && e.key !== UI_PRESET_KEY && e.key !== TRAY_HEIGHT_KEY && e.key !== CHAT_WIDTH_KEY && e.key !== CHAT_COMPOSER_WIDTH_KEY) return;
     applyLook();
     notify();
   });
-
-export function setAccentChoice(c: AccentChoice) {
-  write(ACCENT_KEY, c === "default" ? null : c);
-  applyLook();
-  notify();
-}
 
 /** The chosen persona's accent (Persona.tsx, each time the hub's list or the choice changes); null: it brings none. */
 export function setPersonaAccent(p: Pair | null) {
   const before = read(PERSONA_ACCENT_KEY);
   const next = p ? JSON.stringify(p) : null;
   if (before === next) return;
-  write(PERSONA_ACCENT_KEY, next);
-  applyLook();
-  notify();
-}
-
-export function setTextSize(s: TextSize) {
-  write(TEXT_SIZE_KEY, s === "standard" ? null : s);
-  applyLook();
-  notify();
+  saveLook(PERSONA_ACCENT_KEY, next);
 }
 
 export function setSurfaceStyle(s: SurfaceStyle) {
-  write(SURFACE_STYLE_KEY, s === "default" ? null : s);
-  applyLook();
-  notify();
+  saveLook(SURFACE_STYLE_KEY, s === "default" ? null : s);
 }
 
 export function setGlassTranslucency(value: number) {
   const clamped = clampTranslucency(value);
-  write(GLASS_TRANSLUCENCY_KEY, clamped === DEFAULT_GLASS_TRANSLUCENCY ? null : String(clamped));
-  applyLook();
-  notify();
+  saveLook(GLASS_TRANSLUCENCY_KEY, clamped === DEFAULT_GLASS_TRANSLUCENCY ? null : String(clamped));
 }
 
 export function setUiPreset(id: UiPreset) {
-  write(UI_PRESET_KEY, id === "default" ? null : id);
-  applyLook();
-  notify();
+  saveLook(UI_PRESET_KEY, id === "default" ? null : id);
+}
+
+export function setAccentChoice(c: AccentChoice) {
+  saveLook(ACCENT_KEY, c === "default" ? null : c);
+}
+
+export function setTextSize(s: TextSize) {
+  saveLook(TEXT_SIZE_KEY, s === "standard" ? null : s);
 }
 
 export const useAccentChoice = () => useSyncExternalStore(subscribe, accentChoice);
@@ -323,10 +343,9 @@ export const useTextSize = () => useSyncExternalStore(subscribe, textSize);
 export const useTrayHeight = () => useSyncExternalStore(subscribe, trayHeight);
 
 export function setTrayHeight(height: TrayHeight) {
-  write(TRAY_HEIGHT_KEY, height === DEFAULT_TRAY_HEIGHT ? null : height);
-  applyLook();
-  notify();
+  saveLook(TRAY_HEIGHT_KEY, height === DEFAULT_TRAY_HEIGHT ? null : height);
 }
+
 export const useSurfaceStyle = () => useSyncExternalStore(subscribe, surfaceStyle);
 export const useGlassTranslucency = () => useSyncExternalStore(subscribe, glassTranslucency);
 export const useUiPreset = () => useSyncExternalStore(subscribe, uiPreset);

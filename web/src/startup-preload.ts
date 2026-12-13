@@ -741,7 +741,9 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // eager UI or startup i18n strings; origin/main left 15 B under 488,227 B, and the new lazy chunk preload entry in App's
 // `__vite__mapDeps` plus brotli chunk-hash shifts measure en 485,943 B, ja 488,295 B, zh-Hans 486,930 B. Raise the budget
 // by 68 B to the measured ja size plus 10 B of room.
-export const FIRST_SCREEN_BUDGET = 488_305;
+// On the 2026-12-13 main (ja 488,267 B, 38 B room), the chat reading-width pair adds 232 B of first-screen code
+// and CSS (ja 488,499 B); rebase to 488,528 B with 29 B of room.
+export const FIRST_SCREEN_BUDGET = 488_528;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;

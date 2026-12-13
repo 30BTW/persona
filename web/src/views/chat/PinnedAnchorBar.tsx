@@ -312,7 +312,7 @@ export default function PinnedAnchorBar({
       data-pinned-anchor-bar
       className="relative z-10 shrink-0 border-b border-line bg-inset/70"
     >
-      <div className="mx-auto flex min-h-9 w-full max-w-[880px] items-center gap-1.5 px-5 py-1 sm:px-8">
+      <div className="mx-auto flex min-h-9 w-full reading items-center gap-1.5 px-5 py-1 sm:px-8">
         <button
           type="button"
           data-pinned-anchor-target

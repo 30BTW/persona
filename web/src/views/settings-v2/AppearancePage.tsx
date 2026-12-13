@@ -15,6 +15,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { setTheme, useTheme, type Theme } from "../theme";
 import {
   AgentIconStyleRows,
+  ChatWidthRows,
   ConversationTopicsBarRow,
   FontRows,
   NavRailSideRow,
@@ -74,6 +75,7 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
 
       <Group title={t("ui-look.typography")} anchor="typography">
         <TextSizeRow />
+        <ChatWidthRows />
         <FontRows />
       </Group>
 

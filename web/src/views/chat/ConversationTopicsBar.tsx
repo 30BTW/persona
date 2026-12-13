@@ -457,7 +457,7 @@ export default function ConversationTopicsBar({
         data-conversation-topics-bar="unavailable"
         className="shrink-0 border-b border-line bg-inset/70"
       >
-        <div className="mx-auto flex w-full max-w-[880px] items-center gap-2 px-5 py-1.5 text-xs text-ink-2 sm:px-8">
+        <div className="mx-auto flex w-full reading items-center gap-2 px-5 py-1.5 text-xs text-ink-2 sm:px-8">
           <Icon name="info" size={14} stroke={1.9} className="shrink-0 text-ink-3" />
           <span className="min-w-0 flex-1 truncate">{unavailableText}</span>
           <Button size="sm" tone="quiet" onClick={handleRetryUnavailable} busy={retrying} testId="topics-unavailable-retry">
@@ -500,7 +500,7 @@ export default function ConversationTopicsBar({
       onKeyDown={handleKeyDown}
       className="relative z-10 shrink-0 border-b border-line bg-surface"
     >
-      <div className="mx-auto flex w-full max-w-[880px] items-center gap-1 px-5 sm:px-8">
+      <div className="mx-auto flex w-full reading items-center gap-1 px-5 sm:px-8">
         <button
           ref={toggleRef}
           type="button"
@@ -577,7 +577,7 @@ export default function ConversationTopicsBar({
           data-testid="topics-drawer"
           className="border-t border-line bg-surface"
         >
-          <div className="mx-auto max-h-[min(56dvh,28rem)] w-full max-w-[880px] overflow-y-auto overscroll-contain px-5 py-3 sm:px-8">
+          <div className="mx-auto max-h-[min(56dvh,28rem)] w-full reading overflow-y-auto overscroll-contain px-5 py-3 sm:px-8">
             <div className="flex flex-col gap-2 pb-2.5 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0 flex-1">
                 {board.goal.trim() && (

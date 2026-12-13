@@ -38,6 +38,8 @@ const LEGACY_APPEARANCE_ANCHORS = new Set([
   "appearance",
   "theme",
   "text-size",
+  "chat-width",
+  "chat-composer-width",
   "surface-style",
   "glass-translucency",
   "theme-color",

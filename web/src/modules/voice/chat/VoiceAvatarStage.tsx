@@ -102,7 +102,7 @@ export function VoiceAvatarStage({ call, phase, statusText }: {
   if (place === "row") {
     const row = (
       <div data-testid="voice-avatar-collapsed" data-avatar-place="row" className="relative z-10 border-b border-line bg-surface">
-        <div className="mx-auto flex w-full max-w-[880px] items-center justify-between gap-2 px-4 py-1.5 sm:px-7">
+        <div className="mx-auto flex w-full composing items-center justify-between gap-2 px-4 py-1.5 sm:px-7">
           <div className="flex min-w-0 items-center gap-2">
             <Icon name="videoOff" size={14} stroke={2} className="shrink-0 text-ink-3" />
             <span className="truncate text-label font-medium text-ink">{t("voice.avatar_label")}</span>

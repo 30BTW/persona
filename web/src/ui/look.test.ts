@@ -8,7 +8,10 @@ import {
   PRESET_COLORS, savedPersonaAccent, setAccentChoice, setExtensionThemeActive, setGlassTranslucency, setPersonaAccent,
   setSurfaceStyle, setTextSize, setUiPreset, surfaceStyle, textSize, UI_PRESET_KEY, uiPreset,
   setTrayHeight, trayHeight, TRAY_HEIGHT_KEY,
+  CHAT_WIDTH_KEY, CHAT_COMPOSER_WIDTH_KEY,
 } from "./look";
+import { chatComposerWidth, chatWidth, cycleChatWidth, setChatComposerWidth, setChatWidth } from "./look-chat";
+
 
 const BACKGROUNDS = ["page", "canvas", "surface", "inset", "hover", "hover-2", "field"];
 
@@ -108,6 +111,83 @@ describe("主题色", () => {
     expect(personaAccent({ light: { primary: "#112233" } })).toBeNull();
     expect(personaAccent({ light: { accent: "red" } })).toBeNull();
     expect(personaAccent(undefined)).toBeNull();
+  });
+});
+
+describe("对话列宽", () => {
+  it("defaults to Comfort with nothing on the page, and keeps only a non-default choice", () => {
+    expect(chatWidth()).toBe("comfort");
+    expect(document.documentElement.dataset.chatWidth).toBeUndefined();
+    setChatWidth("wide");
+    expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBe("wide");
+    expect(document.documentElement.dataset.chatWidth).toBe("wide");
+    setChatWidth("focus");
+    expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBe("focus");
+    expect(document.documentElement.dataset.chatWidth).toBe("focus");
+    setChatWidth("comfort");
+    expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBeNull();
+    expect(document.documentElement.dataset.chatWidth).toBeUndefined();
+  });
+
+  it("ignores a saved value outside the three presets", () => {
+    localStorage.setItem(CHAT_WIDTH_KEY, "enormous");
+    expect(chatWidth()).toBe("comfort");
+    applyLook();
+    expect(document.documentElement.dataset.chatWidth).toBeUndefined();
+  });
+
+  it("cycles focus → comfort → wide → focus, one press at a time", () => {
+    localStorage.setItem(CHAT_WIDTH_KEY, "focus");
+    applyLook();
+    cycleChatWidth();
+    expect(chatWidth()).toBe("comfort");
+    expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBeNull();
+    cycleChatWidth();
+    expect(chatWidth()).toBe("wide");
+    expect(document.documentElement.dataset.chatWidth).toBe("wide");
+    cycleChatWidth();
+    expect(chatWidth()).toBe("focus");
+    expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBe("focus");
+  });
+
+  it("follows another tab's change at once", () => {
+    localStorage.setItem(CHAT_WIDTH_KEY, "wide");
+    window.dispatchEvent(new StorageEvent("storage", { key: CHAT_WIDTH_KEY }));
+    expect(document.documentElement.dataset.chatWidth).toBe("wide");
+    localStorage.removeItem(CHAT_WIDTH_KEY);
+    window.dispatchEvent(new StorageEvent("storage", { key: CHAT_WIDTH_KEY }));
+    expect(document.documentElement.dataset.chatWidth).toBeUndefined();
+  });
+
+  it("keeps the orthogonal stream/composer rules and the call cover's 680px dock", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toContain(":root { --chat-stream-max: 880px; --chat-composer-max: var(--chat-stream-max); }");
+    expect(css).toContain(':root[data-chat-width="focus"] { --chat-stream-max: 760px; }');
+    expect(css).toContain(':root[data-chat-width="wide"] { --chat-stream-max: 1160px; }');
+    expect(css).toContain(':root[data-chat-composer="wide"] { --chat-composer-max: calc(var(--chat-stream-max) + 64px); }');
+    expect(css).toContain("[data-chat-call]:has(> [data-chat-stage-cover]:not(:empty)) [data-chat-dock] { position: relative; z-index: 21; max-width: 680px; }");
+  });
+});
+
+describe("输入框宽度", () => {
+  it("defaults to matching the conversation with nothing on the page", () => {
+    expect(chatComposerWidth()).toBe("match");
+    expect(document.documentElement.dataset.chatComposer).toBeUndefined();
+    setChatComposerWidth("wide");
+    expect(localStorage.getItem(CHAT_COMPOSER_WIDTH_KEY)).toBe("wide");
+    expect(document.documentElement.dataset.chatComposer).toBe("wide");
+    setChatComposerWidth("match");
+    expect(localStorage.getItem(CHAT_COMPOSER_WIDTH_KEY)).toBeNull();
+    expect(document.documentElement.dataset.chatComposer).toBeUndefined();
+  });
+
+  it("follows another tab's change at once", () => {
+    localStorage.setItem(CHAT_COMPOSER_WIDTH_KEY, "wide");
+    window.dispatchEvent(new StorageEvent("storage", { key: CHAT_COMPOSER_WIDTH_KEY }));
+    expect(document.documentElement.dataset.chatComposer).toBe("wide");
+    localStorage.removeItem(CHAT_COMPOSER_WIDTH_KEY);
+    window.dispatchEvent(new StorageEvent("storage", { key: CHAT_COMPOSER_WIDTH_KEY }));
+    expect(document.documentElement.dataset.chatComposer).toBeUndefined();
   });
 });
 

@@ -7,7 +7,7 @@ import { PHONE_NAV_KEY, setPhoneNavMode } from "../../lib/phone-nav";
 import { setSidebarIconMode } from "../../lib/sidebar-icons";
 import { SIDEBAR_USAGE_ALERT_KEY } from "../../lib/sidebar-usage";
 import { avatarParts } from "../../ui/CodingAgentAvatar";
-import { GLASS_TRANSLUCENCY_KEY, SURFACE_STYLE_KEY, TRAY_HEIGHT_KEY } from "../../ui/look";
+import { CHAT_COMPOSER_WIDTH_KEY, CHAT_WIDTH_KEY, GLASS_TRANSLUCENCY_KEY, SURFACE_STYLE_KEY, TRAY_HEIGHT_KEY } from "../../ui/look";
 import { AppearancePage } from "../settings-v2/AppearancePage";
 import { CompactRowHints } from "./SettingsParts";
 
@@ -198,9 +198,37 @@ it("explains the sidebar quota prerequisite while keeping the alert level editab
   expect(controls.hasAttribute("aria-describedby")).toBe(false);
 });
 
+it("sets both chat widths from the Appearance rows and moves their shared sketch", () => {
+  const [focus, comfort, wide] = host.querySelectorAll<HTMLButtonElement>(`${row("chat-width")} [role="radio"]`);
+  const [match, wider] = host.querySelectorAll<HTMLButtonElement>(`${row("chat-composer-width")} [role="radio"]`);
+  const bar = (part: "stream" | "composer") => Number.parseFloat(preview("chat-width").querySelector<HTMLElement>(`[data-preview-chat-${part}]`)!.style.width);
+  expect([comfort.getAttribute("aria-checked"), match.getAttribute("aria-checked")]).toEqual(["true", "true"]);
+  expect([bar("stream"), bar("composer")]).toEqual([71.9, 71.9]);
+  act(() => wider.click());
+  expect(localStorage.getItem(CHAT_COMPOSER_WIDTH_KEY)).toBe("wide");
+  expect(document.documentElement.dataset.chatComposer).toBe("wide");
+  expect([bar("stream"), bar("composer")]).toEqual([71.9, 77.12]);
+  act(() => wide.click());
+  expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBe("wide");
+  expect(document.documentElement.dataset.chatWidth).toBe("wide");
+  expect([bar("stream"), bar("composer")]).toEqual([94.77, 100]);
+  act(() => focus.click());
+  expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBe("focus");
+  expect([bar("stream"), bar("composer")]).toEqual([62.09, 67.32]);
+  act(() => comfort.click());
+  expect(localStorage.getItem(CHAT_WIDTH_KEY)).toBeNull();
+  expect(document.documentElement.dataset.chatWidth).toBeUndefined();
+  act(() => match.click());
+  expect(localStorage.getItem(CHAT_COMPOSER_WIDTH_KEY)).toBeNull();
+  expect(document.documentElement.dataset.chatComposer).toBeUndefined();
+  expect([bar("stream"), bar("composer")]).toEqual([71.9, 71.9]);
+});
+
 it("keeps the appearance hints readable even in the compact Settings shell", () => {
   const hints = [
     ["tray-height", "tray_height_hint"],
+    ["chat-width", "chat_width_hint"],
+    ["chat-composer-width", "chat_composer_hint"],
     ["agent-icon-backdrop", "agent_icon_backdrop_hint"],
     ["agent-engine-badge", "agent_engine_badge_hint"],
     ["sidebar-icons", "sidebar_icons_hint"],

@@ -53,7 +53,7 @@ const LEGACY_TABS = new Map<string, SettingsV2Route>(Object.entries({
 const ANCHORED_CATEGORIES = {
   general: ["settings-translation", "translate-auto", "translate-model", "translate-reply-display", "about-persona"],
   appearance: [
-    "appearance", "theme", "text-size", "surface-style", "glass-translucency", "theme-color", "extension-theme",
+    "appearance", "theme", "text-size", "chat-width", "chat-composer-width", "surface-style", "glass-translucency", "theme-color", "extension-theme",
     "typography", "font", "icons-nav", "agent-icon-backdrop", "agent-engine-badge", "sidebar-icons", "sidebar-pages",
     "phone-nav", "turn-loading", "turn-loading-icon", "turn-loading-surface", "assistant-token-speed", "conversation-topics-bar", "nav-rail-side",
     "recent-chats", "sidebar-usage", "sidebar-usage-alert", "usage",

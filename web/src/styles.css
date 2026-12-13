@@ -1155,6 +1155,18 @@ a.path-link { text-decoration-color: transparent; }
 .prose-compact hr { margin: .4em 0; }
 
 [data-question-body] { --question-body-limit: 220px; }
+/* Chat reading width (Settings › Appearance, ui/look.ts; ChatView's header): the transcript column, and the message box
+   either matching it (the default) or, with data-chat-composer="wide", overhanging it by 64 px. Focus 760, Comfort 880,
+   Wide 1160; the orthogonal composer rule follows whichever transcript width is chosen. */
+:root { --chat-stream-max: 880px; --chat-composer-max: var(--chat-stream-max); }
+:root[data-chat-width="focus"] { --chat-stream-max: 760px; }
+:root[data-chat-width="wide"] { --chat-stream-max: 1160px; }
+:root[data-chat-composer="wide"] { --chat-composer-max: calc(var(--chat-stream-max) + 64px); }
+/* The transcript's aligned chrome (topics, a pinned message, a hand-back note, a closeout, the first message's row):
+   they read at the transcript's width rather than carry the long token class each time. */
+.reading { max-width: var(--chat-stream-max); }
+/* The dock and the rows above it (the first message's readiness cards, a live call's bar) follow the composer. */
+.composing { max-width: var(--chat-composer-max); }
 /* A module's stage over the whole conversation (a live call's avatar Full screen, ChatSlots `cover`): only the dock stays
    over it, narrower, floating; what is under it is out of sight and out of reach. */
 [data-chat-call]:has(> [data-chat-stage-cover]:not(:empty)) > :first-child > :not([data-chat-dock]) { visibility: hidden; }
