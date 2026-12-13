@@ -12,11 +12,10 @@ import { useCollaborationRole } from "../../lib/use-collaboration-role";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
 import { field, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { startFailureCardLine } from "../../lib/start-failure";
-import { interruption, isSupersededFailedStart, todoStatusLabel, TODO_STATUS_INFO, type Todo, type TodoAgent, type TodoStatus } from "../../lib/todos";
+import { interruption, isSupersededFailedStart, todoStatusLabel, TODO_STATUS_INFO, type Todo, type TodoStatus } from "../../lib/todos";
 import { stateOf, when } from "../../lib/format";
 import { stateName, waitName } from "../../lib/state-labels";
 import { ensureTodo, taskSessionLookup, useStore, type State } from "../../lib/store";
-import { missingTodoState, type MissingTodoSync } from "../../lib/handoff-todo-sync";
 import { PHONE, useMedia } from "../../lib/viewport";
 import type { BackgroundFoldCategory } from "../../lib/main-chat-fold";
 import { inboxForwardFallback } from "../../lib/message-source";
@@ -40,53 +39,9 @@ const LazyTaskResultStatus = lazy(() => import("./TaskResultStatus").then((m) =>
  *  or carry on an existing task (Continuation). */
 export type HandoffWake = "created" | "started" | "active" | "resumed" | "continuation";
 
-/** A `task` feed item's wake; anything else (none, an older hub) is New. */
-export function feedWake(wake: string | undefined): HandoffWake {
-  return wake === "active" || wake === "resumed" ? wake : "created";
-}
-
 /** Why a task's Agent did not start, from the hub's words on the to-do, its plan or the Agent's row. */
 export function whyNotStarted(todo: Todo, plans: Record<string, TaskPlan>): string | undefined {
   return startFailure(todo, plans) ?? todo.agents?.find((a) => a.start_error)?.start_error;
-}
-
-/** How long after a hand-off's first Agent another counts as handed off with it (the plan's several Agents, a retry): one
- *  linked later (a new Agent after every one stopped, #4754; a plan that continues the to-do, #11854) has its own card
- *  where that happened. */
-const SAME_HANDOFF_MS = 120_000;
-/** How long before a standalone task line an Agent may be linked and still be that line's: the line is written just
- *  after the link (agent_start, a takeover). A plan line takes none: it is written before its Agents start, so an Agent
- *  linked before it is an earlier hand-off's (a previous continuation's, however recent). */
-export const TASK_LINE_SLACK_MS = 30_000;
-
-/** The Agents a card stands for (#11854). `since`: the time of the card's feed line, which anchors it to the first
- *  Agents linked from then on, so a card under an older message keeps the Agents that started then and one under the
- *  newest plan has the plan's own, never an older one while its Agent is starting (none, and the card says so).
- *  Without an anchor (or with nothing linked since, for a task that took over a running Agent or a plan a later one
- *  continued): the newest batch still linked, else the Agent released last. `slack`: how long before `since` an Agent
- *  may be linked and still count (TASK_LINE_SLACK_MS for a task line; none for a plan line, so a previous
- *  continuation's Agent linked just before the plan never stands in for the plan's own). */
-export function handoffAgents(agents: TodoAgent[], since?: string, fallback = true, slack = 0): TodoAgent[] {
-  const started = agents.filter((a) => !a.start_error);
-  const at = (a: TodoAgent) => Date.parse(a.linked_at);
-  const anchor = since ? Date.parse(since) : NaN;
-  if (Number.isFinite(anchor) && started.every((a) => Number.isFinite(at(a)))) {
-    const after = started.filter((a) => at(a) >= anchor - slack);
-    if (after.length > 0) {
-      const first = Math.min(...after.map(at));
-      return after.filter((a) => at(a) - first <= SAME_HANDOFF_MS);
-    }
-    if (!fallback) return [];
-  }
-  const time = (a: TodoAgent) => Date.parse(a.linked_at) || 0;
-  const current = started.filter((a) => !a.released_at);
-  if (current.length > 0) {
-    const last = Math.max(...current.map(time));
-    return current.filter((a) => last - time(a) <= SAME_HANDOFF_MS);
-  }
-  const released = (a: TodoAgent) => Date.parse(a.released_at ?? "") || time(a);
-  const latest = started.reduce<TodoAgent | undefined>((best, a) => (!best || released(a) > released(best) ? a : best), undefined);
-  return latest ? [latest] : [];
 }
 
 /** What one card stands for; flat, so a list of them built by a store selector compares field by field. */
@@ -136,86 +91,6 @@ export interface Handoff {
   /** Covering to-do title, when known. */
   coveredTodoTitle?: string;
   taskStatus?: TodoStatus;
-}
-
-type HandoffPlan = Pick<Handoff, "key" | "title" | "preset" | "presetDisplayName" | "manager" | "agentKind" | "launcher" |
-  "placementWait" | "quotaNote" | "waitingPrerequisites" | "waitingPrerequisiteLine" | "waitingPrerequisiteTitles" | "startingFromQueue"> & {
-  error?: string;
-  todoId?: string;
-  todoWriteSeq?: number;
-  /** Legacy-hub confirmation: an explicit refetch finished, and when this id was first seen. */
-  legacyRefetchDone?: boolean;
-  firstSeenAt?: number;
-  superseded?: boolean;
-  excludeSpawned?: boolean;
-  coveredBy?: { id?: string; title?: string };
-};
-
-/** A task's cards: one per Agent the hand-off went to (handoffAgents), or one for the task while it has none: starting,
- *  why it did not start, covered by another task, or gone (removed since). `planned` is the feed's task before the
- *  to-do arrives (or after it was removed). A superseded plan with no Agent of its own shows the to-do's latest.
- *  `sync` carries the list watermark and in-flight state: only a caught-up read may call a missing task gone. `since`
- *  is the card's feed time, with `slack` allowing Agents linked just before a standalone task line. */
-export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | undefined, wake: HandoffWake, plans: Record<string, TaskPlan>, sync: MissingTodoSync, since?: string, slack = 0): Handoff[] {
-  // a task made of a running Agent, or resumed: its Agent may be linked before the line; one a plan started never is
-  const linked = (todo?.agents ?? []).filter((agent) => !planned?.excludeSpawned || agent.source !== "spawned");
-  const shown = handoffAgents(linked, since, wake === "active" || wake === "resumed" || Boolean(planned?.superseded), slack);
-  const { preset, presetDisplayName, manager, agentKind, launcher } = planned ?? {};
-  if (todo && shown.length > 0) {
-    return shown.map((a) => ({
-      key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id,
-      agentTitle: a.title, todo: todo.id, quotaNote: planned?.quotaNote,
-      preset, presetDisplayName, manager, agentKind: a.agent || agentKind, launcher,
-    }));
-  }
-  const viewSuperseded = Boolean(todo && isSupersededFailedStart(todo));
-  if (viewSuperseded || planned?.coveredBy) {
-    const targetId = todo?.view?.line?.args?.todo_id?.trim() || planned?.coveredBy?.id?.trim() || undefined;
-    const targetTitle = todo?.view?.line?.args?.todo_title?.trim() || planned?.coveredBy?.title?.trim() || undefined;
-    return [{
-      key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"),
-      title: todo?.title ?? planned?.title ?? "",
-      wake: wake === "started" ? "created" : wake,
-      todo: todo?.id,
-      covered: true,
-      coveredTodoId: targetId,
-      coveredTodoTitle: targetTitle,
-    }];
-  }
-  const failure = ((todo ? whyNotStarted(todo, plans) : undefined) ?? planned?.error)?.trim();
-  const firstSeenElapsed = planned?.firstSeenAt ? Date.now() - planned.firstSeenAt : 0;
-  const cardAt = since ? Date.parse(since) : NaN;
-  const legacyElapsed = Number.isFinite(cardAt) ? Math.max(firstSeenElapsed, Date.now() - cardAt) : firstSeenElapsed;
-  const missing = !todo && planned?.todoId ? missingTodoState({
-    todoId: planned.todoId,
-    entryWriteSeq: planned.todoWriteSeq,
-    placementWait: planned?.placementWait,
-    sync: {
-      ...sync,
-      legacyRefetchDone: planned.legacyRefetchDone,
-      legacyElapsedMs: legacyElapsed,
-    },
-  }) : undefined;
-  const gone = missing === "gone";
-  const ended = !failure && (todo ? Boolean(todo.done_at) : gone);
-  const waitingPrerequisites = !ended && !failure && Boolean(planned?.waitingPrerequisites);
-  return [{
-    key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"),
-    title: todo?.title ?? planned?.title ?? "",
-    wake: wake === "started" ? "created" : wake,
-    todo: todo?.id,
-    preset, presetDisplayName, manager, agentKind, launcher,
-    failure: failure || undefined,
-    ended: ended || undefined,
-    missingTodoId: !todo ? planned?.todoId : undefined,
-    todoWriteSeq: planned?.todoWriteSeq,
-    placementWait: !ended && !failure ? planned?.placementWait : undefined,
-    quotaNote: failure ? undefined : planned?.quotaNote,
-    waitingPrerequisites: waitingPrerequisites || undefined,
-    waitingPrerequisiteLine: waitingPrerequisites ? planned?.waitingPrerequisiteLine : undefined,
-    waitingPrerequisiteTitles: waitingPrerequisites ? planned?.waitingPrerequisiteTitles : undefined,
-    startingFromQueue: !ended && !failure && !waitingPrerequisites && planned?.startingFromQueue ? true : undefined,
-  }];
 }
 
 /** cindy's short id: the first 8 and last 4 characters ("83639512…7ed0"). Only in the card's tooltip: the Assistant's

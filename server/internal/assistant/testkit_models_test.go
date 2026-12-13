@@ -279,6 +279,7 @@ type profileTaskStore struct {
 	*memStore
 	planMu sync.Mutex
 	plans  map[string]db.TaskPlanRow
+	feed   []db.FeedRow
 }
 
 func (st *profileTaskStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
@@ -309,7 +310,42 @@ func (st *profileTaskStore) UpdateTaskPlan(_ context.Context, id, from, to strin
 	st.plans[id] = p
 	return true, nil
 }
-func (*profileTaskStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
+func (st *profileTaskStore) AppendFeed(_ context.Context, row db.FeedRow) error {
+	st.planMu.Lock()
+	defer st.planMu.Unlock()
+	row.Body = slices.Clone(row.Body)
+	st.feed = append(st.feed, row)
+	return nil
+}
+func (st *profileTaskStore) Feed(_ context.Context, conversation string, since time.Time, limit int) ([]db.FeedRow, error) {
+	st.planMu.Lock()
+	defer st.planMu.Unlock()
+	var out []db.FeedRow
+	for _, row := range st.feed {
+		if row.Conversation != conversation || (!since.IsZero() && !row.At.After(since)) {
+			continue
+		}
+		cp := row
+		cp.Body = slices.Clone(row.Body)
+		out = append(out, cp)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+func (st *profileTaskStore) FeedItem(_ context.Context, id string) (*db.FeedRow, error) {
+	st.planMu.Lock()
+	defer st.planMu.Unlock()
+	for _, row := range st.feed {
+		if row.ID == id {
+			cp := row
+			cp.Body = slices.Clone(row.Body)
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
 
 func profileMCPCall(t *testing.T, s *Service, session, name string, args any, assistant, guest bool) proto.ToolResult {
 	t.Helper()

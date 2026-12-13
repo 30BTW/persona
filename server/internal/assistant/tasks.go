@@ -314,6 +314,9 @@ type PlanTask struct {
 	rememberKind bool
 	// task_spawn preserves the caller's mode instead of applying a fresh task's Claude-family permission default.
 	preservePermission bool
+	// spawnedSubagent marks a worker-spawned child session (task_spawn): never serialized, and suppresses
+	// parent-feed startup notices that belong only to primary task starts.
+	spawnedSubagent bool
 	// freshRerun is set only by the owner handoff route after resolving the task's original request.
 	freshRerun bool
 	// handoffLauncherSwitch marks a continuation whose launcher or agent kind changed (not only machine);

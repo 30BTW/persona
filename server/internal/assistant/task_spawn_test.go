@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func spawnFixture(t *testing.T, launcher, mode string) (*Service, *fakeHub, Todo) {
@@ -644,6 +645,58 @@ func TestNativeSidecarAncestryAloneDoesNotLinkATodo(t *testing.T) {
 		SpawnFrom: todo.ID + "@box/s1", Cwd: "/code/app"}})
 	if a := onlyTodo(s).Agents; len(a) != 2 || a[1].Source != "spawned" || a[1].Via != "box/s1" {
 		t.Fatalf("explicit spawned marker was not attributed: %+v", a)
+	}
+}
+
+func TestTaskSpawnCodexEffortSkipsParentRouteNotice(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		mode         string
+		wantFallback any
+	}{
+		{name: "plan", mode: "plan", wantFallback: nil},
+		{name: "bypassPermissions", mode: "bypassPermissions", wantFallback: proto.CodexFallbackAnnounced},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, f, todo := spawnFixture(t, "codex", tc.mode)
+			f.setSessions("box", proto.Session{
+				MachineID: "box", SessionID: "s1", Agent: "codex", Launcher: "codex",
+				Cwd: "/code/app", PermissionMode: tc.mode, Effort: "high", Status: proto.StatusWorking,
+			})
+			beforeStarts := len(startsOf(f))
+			f.onStart = func(f *fakeHub, params map[string]any) {
+				f.failStart = nil
+				if params["codex_effort_fallback"] == proto.CodexFallbackNotify {
+					f.failStart = &rpc.Error{Code: proto.CodeCodexEffortTerminal}
+				}
+			}
+			res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
+			if res.IsError {
+				t.Fatalf("task_spawn failed: %+v", res.Content)
+			}
+			added := startsOf(f)[beforeStarts:]
+			if len(added) != 1 {
+				t.Fatalf("expected single start without preflight refusal, got %d (%v)", len(added), added)
+			}
+			if added[0]["codex_effort_fallback"] != tc.wantFallback {
+				t.Fatalf("codex_effort_fallback=%v, want %v", added[0]["codex_effort_fallback"], tc.wantFallback)
+			}
+			for _, conv := range []string{todo.Origin, todo.Supervision.Supervisor} {
+				if conv == "" {
+					continue
+				}
+				items, err := s.rawFeed(ctx, conv, time.Time{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, item := range items {
+					if item.Kind == feedNotice && item.Ref == todo.ID {
+						t.Fatalf("%s: spawned subagent emitted parent codex notice: %+v", conv, item)
+					}
+				}
+			}
+		})
 	}
 }
 

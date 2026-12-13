@@ -26,16 +26,14 @@ import { TODO_STATUS_INFO, type Todo, type TodoAgent } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import {
   groupAssistantLines,
-  handoffAgents,
   HandoffCard,
   HandoffFeedRun,
   HandoffGroupStateContext,
   lastActive,
   sessionIn,
   shortSessionId,
-  TASK_LINE_SLACK_MS,
 } from "./Handoff";
-import { handoffLiveBucket } from "./HandoffGroup";
+import { handoffAgents, handoffLiveBucket, TASK_LINE_SLACK_MS, taskHandoffs } from "./HandoffGroup";
 import { todoID } from "../../lib/ids-wire";
 import { AssistantActionBar, FeedLineView } from "./Tasks";
 
@@ -1409,5 +1407,63 @@ describe("covered and superseded hand-offs (#21809)", () => {
       );
     }, { timeout: 10_000 });
     expect(handoffLiveBucket({ key: "wait-1", title: "Waiting", wake: "created", waitingPrerequisites: true }, getState())).toBe("waiting_prerequisites");
+  });
+
+  it.each([false, true])("excludes worker-spawned subagents from dispatched task counts and handoff rows when collaboration_roles=%s", async (collaborationRoles) => {
+    const w1 = mkSession("worker-1", "Worker 1", "working");
+    const s1 = mkSession("spawned-1", "Subagent 1", "working");
+    const w2 = mkSession("worker-2", "Worker 2", "working");
+    const s2 = mkSession("spawned-2", "Subagent 2", "working");
+
+    const plan: TaskPlan = {
+      id: "plan-with-spawned",
+      conversation,
+      state: "started",
+      created_at: at,
+      tasks: [
+        { title: "Primary task A", prompt: "a", cwd: "/example", machine: "example-computer", todo_id: "todo_primary_a" },
+        { title: "Primary task B", prompt: "b", cwd: "/example", machine: "example-computer", todo_id: "todo_primary_b" },
+      ],
+    };
+    getFeedState().plans[plan.id] = plan;
+
+    const todoA: Todo = {
+      id: "todo_primary_a", title: "Primary task A", origin: conversation, plan_id: plan.id, created_at: at, updated_at: at,
+      agents: [
+        { machine_id: w1.machine_id, session_id: w1.session_id, title: w1.title, linked_at: at, source: "manual" },
+        { machine_id: s1.machine_id, session_id: s1.session_id, title: s1.title, linked_at: at, source: "spawned", via: `${w1.machine_id}/${w1.session_id}` },
+      ],
+    };
+    const todoB: Todo = {
+      id: "todo_primary_b", title: "Primary task B", origin: conversation, plan_id: plan.id, created_at: at, updated_at: at,
+      agents: [
+        { machine_id: w2.machine_id, session_id: w2.session_id, title: w2.title, linked_at: at, source: "manual" },
+        { machine_id: s2.machine_id, session_id: s2.session_id, title: s2.title, linked_at: at, source: "spawned", via: `${w2.machine_id}/${w2.session_id}` },
+      ],
+    };
+
+    // Direct unit check on taskHandoffs: spawned subagents are excluded by default.
+    const direct = taskHandoffs(todoA, { key: "k", title: todoA.title, todoId: todoA.id }, "started", {}, { loaded: true, syncedWriteSeq: 10, refreshPending: false }, at);
+    expect(direct.map((h) => h.sid)).toEqual(["worker-1"]);
+
+    await act(async () => patchAssistant({ manager: BUILTIN_MANAGER, collaboration_roles: collaborationRoles }));
+    await show({ id: "ev-plan-spawned", conversation, at, kind: "plan", ref: plan.id }, [todoA, todoB], [w1, s1, w2, s2]);
+
+    // 2 dispatched tasks (not 4), 2 working (not 4).
+    expect(head()?.textContent).toContain(t("assistant-tasks.multi_handoff_title", { count: 2 }));
+    expect(summaryEl()?.querySelector('[data-handoff-summary-state="working"]')?.textContent).toBe(stateCount("working", 2));
+    act(() => host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!.click());
+    expect(cards().map((c) => c.dataset.handoffCard)).toEqual(["example-computer/worker-1", "example-computer/worker-2"]);
+
+    // Standalone task feed item also excludes spawned subagents.
+    const solo: Todo = {
+      id: "todo_solo_spawned", title: "Solo task", origin: conversation, created_at: at, updated_at: at,
+      agents: [
+        { machine_id: w1.machine_id, session_id: w1.session_id, title: w1.title, linked_at: at, source: "manual" },
+        { machine_id: s1.machine_id, session_id: s1.session_id, title: s1.title, linked_at: at, source: "spawned", via: `${w1.machine_id}/${w1.session_id}` },
+      ],
+    };
+    await show({ id: "ev-solo-spawned", conversation, at, kind: "task", ref: solo.id }, [solo], [w1, s1]);
+    expect(cards().map((c) => c.dataset.handoffCard)).toEqual(["example-computer/worker-1"]);
   });
 });

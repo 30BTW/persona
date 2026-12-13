@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -952,7 +953,11 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		return s.startBackendTask(bindCtx, t, params, &res)
 	}
-	start := func() error { return s.startWithCodexRouteNotice(ctx, t.TodoID, fit.Agent, params, callNode) }
+	noticeTodoID := t.TodoID
+	if t.spawnedSubagent || ctx.Value(taskSpawnLaunchKey{}) != nil {
+		noticeTodoID = ""
+	}
+	start := func() error { return s.startWithCodexRouteNotice(ctx, noticeTodoID, fit.Agent, params, callNode) }
 	sentAt := time.Now()
 	err = start()
 	// Extras the agent it landed on cannot have (ultracode #3596, a start goal: start_defaults.go) are each dropped
@@ -1245,9 +1250,19 @@ func (s *Service) updatePlanTask(ctx context.Context, planID string, i int, t Pl
 
 // A typed pre-launch refusal is safe to retry once the task's conversations have
 // the fallback notice. Never replay an uncertain start.
+// Under bypassPermissions approvals never go to the terminal, so announce the
+// fallback up front without writing a chat notice. Worker-spawned subagents pass
+// an empty todoID so they never emit duplicate parent-task notices.
 func (s *Service) startWithCodexRouteNotice(ctx context.Context, todoID, agent string, params map[string]any, start func() error) error {
 	effort, _ := params["effort"].(string)
-	if todoID == "" || agent != "codex" || effort == "" || params["codex_effort_fallback"] == proto.CodexFallbackAnnounced {
+	if agent != "codex" || effort == "" || params["codex_effort_fallback"] == proto.CodexFallbackAnnounced {
+		return start()
+	}
+	if mode, _ := params["permission_mode"].(string); strings.TrimSpace(mode) == "bypassPermissions" {
+		params["codex_effort_fallback"] = proto.CodexFallbackAnnounced
+		return start()
+	}
+	if todoID == "" {
 		return start()
 	}
 	params["codex_effort_fallback"] = proto.CodexFallbackNotify
@@ -1260,16 +1275,21 @@ func (s *Service) startWithCodexRouteNotice(ctx context.Context, todoID, agent s
 		return err
 	}
 	notice := noticeBody{Text: i18n.T(s.lang(ctx), codexRouteNoticeKey)}
-	if _, err := s.appendFeed(ctx, task.Origin, feedNotice, todoID, notice); err != nil {
+	if _, err := s.appendFeedOnce(ctx, codexRouteNoticeFeedID(task.Origin, todoID), task.Origin, feedNotice, todoID, notice); err != nil {
 		return err
 	}
 	if v := task.Supervision; v != nil && v.Supervisor != "" && v.Supervisor != task.Origin {
-		if _, err := s.appendFeed(ctx, v.Supervisor, feedNotice, todoID, notice); err != nil {
+		if _, err := s.appendFeedOnce(ctx, codexRouteNoticeFeedID(v.Supervisor, todoID), v.Supervisor, feedNotice, todoID, notice); err != nil {
 			return err
 		}
 	}
 	params["codex_effort_fallback"] = proto.CodexFallbackAnnounced
 	return start()
+}
+
+func codexRouteNoticeFeedID(conversation, todoID string) string {
+	sum := sha256.Sum256([]byte(conversation + "\x00" + todoID))
+	return fmt.Sprintf("feed_codex_effort_%x", sum[:16])
 }
 
 const codexRouteNoticeKey = "assistant-tasks.codex_effort_terminal"

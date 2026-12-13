@@ -3,11 +3,11 @@ import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // Loaded with task feed entries, keeping the grouping and its copy off the cold first screen.
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react";
 import { feedItemManager, field, itemPlan, useFeed, type FeedItem, type PlanTask, type TaskPlan } from "../../lib/feed";
-import { interruption, isSupersededFailedStart, todoStatus, type Todo } from "../../lib/todos";
+import { interruption, isSupersededFailedStart, todoStatus, type Todo, type TodoAgent } from "../../lib/todos";
 import { supersededFailedStarts, supersededFailedStartTargets, type SupersededTarget } from "../../lib/todo-triage";
 import { stateOf } from "../../lib/format";
 import { stateCount } from "../../lib/state-labels";
-import { conversationManager, defaultManager, routedConversationManager, sameManager } from "../../lib/manager-choice";
+import { conversationManager, defaultManager, routedConversationManager } from "../../lib/manager-choice";
 import { taskPlacementWait } from "../../lib/start-retry";
 import { taskSessionLookup, useStore, type State } from "../../lib/store";
 import { missingTodoState, type MissingTodoSync } from "../../lib/handoff-todo-sync";
@@ -16,17 +16,124 @@ import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import {
-  feedWake,
   HANDOFF_COLLAPSE_MIN,
   HandoffCard,
   HandoffGroupStateContext,
   isMainHandover,
   planTaskTodo,
   sessionIn,
-  TASK_LINE_SLACK_MS,
-  taskHandoffs,
+  whyNotStarted,
   type Handoff,
+  type HandoffWake,
 } from "./Handoff";
+
+const SAME_HANDOFF_MS = 120_000;
+export const TASK_LINE_SLACK_MS = 30_000;
+
+/** A `task` feed item's wake; anything else (none, an older hub) is New. */
+export function feedWake(wake: string | undefined): HandoffWake {
+  return wake === "active" || wake === "resumed" ? wake : "created";
+}
+
+/** The Agents a card stands for (#11854). */
+export function handoffAgents(agents: TodoAgent[], since?: string, fallback = true, slack = 0): TodoAgent[] {
+  const started = agents.filter((a) => !a.start_error);
+  const at = (a: TodoAgent) => Date.parse(a.linked_at);
+  const anchor = since ? Date.parse(since) : NaN;
+  if (Number.isFinite(anchor) && started.every((a) => Number.isFinite(at(a)))) {
+    const after = started.filter((a) => at(a) >= anchor - slack);
+    if (after.length > 0) {
+      const first = Math.min(...after.map(at));
+      return after.filter((a) => at(a) - first <= SAME_HANDOFF_MS);
+    }
+    if (!fallback) return [];
+  }
+  const time = (a: TodoAgent) => Date.parse(a.linked_at) || 0;
+  const current = started.filter((a) => !a.released_at);
+  if (current.length > 0) {
+    const last = Math.max(...current.map(time));
+    return current.filter((a) => last - time(a) <= SAME_HANDOFF_MS);
+  }
+  const released = (a: TodoAgent) => Date.parse(a.released_at ?? "") || time(a);
+  const latest = started.reduce<TodoAgent | undefined>((best, a) => (!best || released(a) > released(best) ? a : best), undefined);
+  return latest ? [latest] : [];
+}
+
+type HandoffPlan = Pick<Handoff, "key" | "title" | "preset" | "presetDisplayName" | "manager" | "agentKind" | "launcher" |
+  "placementWait" | "quotaNote" | "waitingPrerequisites" | "waitingPrerequisiteLine" | "waitingPrerequisiteTitles" | "startingFromQueue"> & {
+  error?: string;
+  todoId?: string;
+  todoWriteSeq?: number;
+  /** Legacy-hub confirmation: an explicit refetch finished, and when this id was first seen. */
+  legacyRefetchDone?: boolean;
+  firstSeenAt?: number;
+  superseded?: boolean;
+  coveredBy?: { id?: string; title?: string };
+};
+
+/** A task's cards: one per primary Agent the hand-off went to (excluding worker-spawned subagents), or one for the
+ *  task while it has none: starting, why it did not start, covered by another task, or gone. */
+export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | undefined, wake: HandoffWake, plans: Record<string, TaskPlan>, sync: MissingTodoSync, since?: string, slack = 0): Handoff[] {
+  // a task made of a running Agent, or resumed: its Agent may be linked before the line; one a plan started never is
+  const linked = (todo?.agents ?? []).filter((agent) => agent.source !== "spawned");
+  const shown = handoffAgents(linked, since, wake === "active" || wake === "resumed" || Boolean(planned?.superseded), slack);
+  const { preset, presetDisplayName, manager, agentKind, launcher } = planned ?? {};
+  if (todo && shown.length > 0) {
+    return shown.map((a) => ({
+      key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id,
+      agentTitle: a.title, todo: todo.id, quotaNote: planned?.quotaNote,
+      preset, presetDisplayName, manager, agentKind: a.agent || agentKind, launcher,
+    }));
+  }
+  const viewSuperseded = Boolean(todo && isSupersededFailedStart(todo));
+  if (viewSuperseded || planned?.coveredBy) {
+    const targetId = todo?.view?.line?.args?.todo_id?.trim() || planned?.coveredBy?.id?.trim() || undefined;
+    const targetTitle = todo?.view?.line?.args?.todo_title?.trim() || planned?.coveredBy?.title?.trim() || undefined;
+    return [{
+      key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"),
+      title: todo?.title ?? planned?.title ?? "",
+      wake: wake === "started" ? "created" : wake,
+      todo: todo?.id,
+      covered: true,
+      coveredTodoId: targetId,
+      coveredTodoTitle: targetTitle,
+    }];
+  }
+  const failure = ((todo ? whyNotStarted(todo, plans) : undefined) ?? planned?.error)?.trim();
+  const firstSeenElapsed = planned?.firstSeenAt ? Date.now() - planned.firstSeenAt : 0;
+  const cardAt = since ? Date.parse(since) : NaN;
+  const legacyElapsed = Number.isFinite(cardAt) ? Math.max(firstSeenElapsed, Date.now() - cardAt) : firstSeenElapsed;
+  const missing = !todo && planned?.todoId ? missingTodoState({
+    todoId: planned.todoId,
+    entryWriteSeq: planned.todoWriteSeq,
+    placementWait: planned?.placementWait,
+    sync: {
+      ...sync,
+      legacyRefetchDone: planned.legacyRefetchDone,
+      legacyElapsedMs: legacyElapsed,
+    },
+  }) : undefined;
+  const gone = missing === "gone";
+  const ended = !failure && (todo ? Boolean(todo.done_at) : gone);
+  const waitingPrerequisites = !ended && !failure && Boolean(planned?.waitingPrerequisites);
+  return [{
+    key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"),
+    title: todo?.title ?? planned?.title ?? "",
+    wake: wake === "started" ? "created" : wake,
+    todo: todo?.id,
+    preset, presetDisplayName, manager, agentKind, launcher,
+    failure: failure || undefined,
+    ended: ended || undefined,
+    missingTodoId: !todo ? planned?.todoId : undefined,
+    todoWriteSeq: planned?.todoWriteSeq,
+    placementWait: !ended && !failure ? planned?.placementWait : undefined,
+    quotaNote: failure ? undefined : planned?.quotaNote,
+    waitingPrerequisites: waitingPrerequisites || undefined,
+    waitingPrerequisiteLine: waitingPrerequisites ? planned?.waitingPrerequisiteLine : undefined,
+    waitingPrerequisiteTitles: waitingPrerequisites ? planned?.waitingPrerequisiteTitles : undefined,
+    startingFromQueue: !ended && !failure && !waitingPrerequisites && planned?.startingFromQueue ? true : undefined,
+  }];
+}
 
 const HANDOFF_PREREQ_INLINE_LIMIT = 3;
 const PREREQ_QUEUE_KEYS = new Set(["todo_blockers", "request_prerequisites"]);
@@ -444,7 +551,6 @@ function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: St
       preset: task.resolved ? task.resolved.preset : task.dispatch?.tier || task.tier,
       presetDisplayName: task.resolved?.preset_display_name,
       manager,
-      excludeSpawned: state.assistant?.collaboration_roles === true && sameManager(state.assistant.manager, manager),
       agentKind: task.resolved?.agent || task.resolved?.runtime,
       launcher: task.resolved?.legacy_launcher || task.dispatch?.launcher || task.launcher,
       coveredBy,
@@ -525,7 +631,6 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
           todoWriteSeq: item.todo_write_seq,
           ...legacyRefetch(s, item.ref),
           manager,
-          excludeSpawned: s.assistant?.collaboration_roles === true && sameManager(s.assistant.manager, manager),
           preset: field(item, "preset"),
           presetDisplayName: field(item, "preset_display_name"),
           agentKind: field(item, "agent") || field(item, "runtime"),

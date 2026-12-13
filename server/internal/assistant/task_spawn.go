@@ -131,7 +131,7 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	child := PlanTask{TodoID: t.ID, Project: project, Supervisor: t.Supervision.Supervisor,
 		Title: a.Title, Prompt: a.Prompt, Machine: machine, Cwd: parent.Cwd,
 		Launcher: parent.Launcher, Model: parentDefaults.Model, Effort: parent.Effort,
-		Permission: mode, Readonly: mode == "plan", preservePermission: true,
+		Permission: mode, Readonly: mode == "plan", preservePermission: true, spawnedSubagent: true,
 		LauncherDefaultModel: launcherDefault}
 	if roleReadonly {
 		child.Capability = "readonly"
