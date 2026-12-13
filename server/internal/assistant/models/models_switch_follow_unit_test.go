@@ -64,6 +64,13 @@ func (h *multiStageFollowHost) LogicalUpdatePick(ctx context.Context, sid string
 	return false, nil
 }
 
+func testSwitchFollowSegment(id string, ordinal int, machine, sid, engine, launcher, model, state string) conversationlog.Segment {
+	var s conversationlog.Segment
+	s.ID, s.Ordinal, s.MachineID, s.SessionID = id, ordinal, machine, sid
+	s.Engine, s.Launcher, s.Model, s.State = engine, launcher, model, state
+	return s
+}
+
 func TestConversationPicksAndPlanFollowMultiStageAndRuntime(t *testing.T) {
 	c, base := newRoleLaunchComponent(t,
 		proto.Launcher{Name: "claude", Source: "builtin", Agent: "claude", Assistant: true},
@@ -73,14 +80,14 @@ func TestConversationPicksAndPlanFollowMultiStageAndRuntime(t *testing.T) {
 	activeSegConv := db.LogicalConversation{
 		MachineID: "box", SessionID: "lead-multi", Epoch: 2,
 		Segments: []conversationlog.Segment{
-			{ID: "seg-1", Ordinal: 1, MachineID: "box", SessionID: "lead-multi", Engine: "agy|runtime:agy", Launcher: "agy", State: "retired"},
-			{ID: "seg-2", Ordinal: 2, MachineID: "worker-b", SessionID: "phys-2", Engine: "claude", Launcher: "claude", Model: "claude-old", State: "active"},
+			testSwitchFollowSegment("seg-1", 1, "box", "lead-multi", "agy|runtime:agy", "agy", "", "retired"),
+			testSwitchFollowSegment("seg-2", 2, "worker-b", "phys-2", "claude", "claude", "claude-old", "active"),
 		},
 	}
 	deletedConv := db.LogicalConversation{
 		MachineID: "box", SessionID: "lead-deleted", Epoch: 2, Deleted: true,
 		Segments: []conversationlog.Segment{
-			{ID: "seg-d", Ordinal: 2, MachineID: "box", SessionID: "phys-d", Engine: "claude", Launcher: "claude", State: "active"},
+			testSwitchFollowSegment("seg-d", 2, "box", "phys-d", "claude", "claude", "", "active"),
 		},
 	}
 	h := &multiStageFollowHost{

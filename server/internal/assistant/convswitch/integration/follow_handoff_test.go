@@ -97,6 +97,14 @@ func (s *handoffTestStore) LogicalConversations(context.Context) ([]db.LogicalCo
 	return out, nil
 }
 
+func makeTestSegment(id string, ordinal int, machine, sid, engine, launcher, model, effort, history, state string) conversationlog.Segment {
+	var s conversationlog.Segment
+	s.ID, s.Ordinal, s.MachineID, s.SessionID = id, ordinal, machine, sid
+	s.Engine, s.Launcher, s.Model, s.Effort = engine, launcher, model, effort
+	s.SourceHistory, s.State = history, state
+	return s
+}
+
 func (s *handoffTestStore) AdoptConversationAliases(_ context.Context, machine, sid, segID, engine, history string, _ []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -104,7 +112,7 @@ func (s *handoffTestStore) AdoptConversationAliases(_ context.Context, machine, 
 		s.convs[[2]string{machine, sid}] = &db.LogicalConversation{
 			MachineID: machine, SessionID: sid, Epoch: 1,
 			Segments: []conversationlog.Segment{
-				{ID: segID, Ordinal: 1, MachineID: machine, SessionID: sid, Engine: engine, SourceHistory: history, State: "active"},
+				makeTestSegment(segID, 1, machine, sid, engine, "", "", "", history, "active"),
 			},
 		}
 	}
@@ -405,8 +413,8 @@ func TestMultiStageSecondAutoFollowHandoffAndBidirectionalRuntime(t *testing.T) 
 	store.putConv(&db.LogicalConversation{
 		MachineID: "server", SessionID: "lead-multi", Epoch: 2,
 		Segments: []conversationlog.Segment{
-			{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-multi", Engine: "agy|runtime:agy", Launcher: "agy", State: "retired"},
-			{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "active"},
+			makeTestSegment("seg-1", 1, "server", "lead-multi", "agy|runtime:agy", "agy", "", "", "", "retired"),
+			makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 		},
 	})
 
@@ -434,9 +442,9 @@ func TestMultiStageSecondAutoFollowHandoffAndBidirectionalRuntime(t *testing.T) 
 	store.putConv(&db.LogicalConversation{
 		MachineID: "server", SessionID: "lead-multi", Epoch: 3,
 		Segments: []conversationlog.Segment{
-			{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-multi", Engine: "agy|runtime:agy", Launcher: "agy", State: "retired"},
-			{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "retired"},
-			{ID: "seg-3", Ordinal: 3, MachineID: "server", SessionID: "phys-agy", Engine: "agy|runtime:agy", Launcher: "agy", State: "active"},
+			makeTestSegment("seg-1", 1, "server", "lead-multi", "agy|runtime:agy", "agy", "", "", "", "retired"),
+			makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "retired"),
+			makeTestSegment("seg-3", 3, "server", "phys-agy", "agy|runtime:agy", "agy", "", "", "", "active"),
 		},
 	})
 	if err := store.PutSetting(ctx, models.ModelRecordKey("assistant"), models.ModelRecord{
@@ -562,8 +570,8 @@ func TestMultiStageDirectionPinAppliesAndNeverHandsOff(t *testing.T) {
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-pinned", Epoch: 2,
 			Segments: []conversationlog.Segment{
-				{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-pinned", Engine: "codex", Launcher: "codex", State: "retired"},
-				{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "active"},
+				makeTestSegment("seg-1", 1, "server", "lead-pinned", "codex", "codex", "", "", "", "retired"),
+				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 			},
 		})
 		params, err := svc.SendParams(ctx, assistant.SendParams{
@@ -596,8 +604,8 @@ func TestMultiStageDirectionPinAppliesAndNeverHandsOff(t *testing.T) {
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-pinned", Epoch: 2,
 			Segments: []conversationlog.Segment{
-				{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-pinned", Engine: "codex", Launcher: "codex", State: "retired"},
-				{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "active"},
+				makeTestSegment("seg-1", 1, "server", "lead-pinned", "codex", "codex", "", "", "", "retired"),
+				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 			},
 		})
 		params, err := svc.SendParams(ctx, assistant.SendParams{
@@ -628,8 +636,8 @@ func TestMultiStageFollowDefaultsBoundaries(t *testing.T) {
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
 			Segments: []conversationlog.Segment{
-				{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-multi", Engine: "codex", Launcher: "codex", State: "retired"},
-				{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", Model: "claude-explicit", Effort: "medium", State: "active"},
+				makeTestSegment("seg-1", 1, "server", "lead-multi", "codex", "codex", "", "", "", "retired"),
+				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "claude-explicit", "medium", "", "active"),
 			},
 		})
 		params, err := svc.SendParams(ctx, assistant.SendParams{
@@ -657,8 +665,8 @@ func TestMultiStageFollowDefaultsBoundaries(t *testing.T) {
 			store.putConv(&db.LogicalConversation{
 				MachineID: "server", SessionID: "side-multi", Epoch: 2,
 				Segments: []conversationlog.Segment{
-					{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "side-multi", Engine: "codex", Launcher: "codex", State: "retired"},
-					{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "active"},
+					makeTestSegment("seg-1", 1, "server", "side-multi", "codex", "codex", "", "", "", "retired"),
+					makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 				},
 			})
 			if marked {
@@ -693,8 +701,8 @@ func TestMultiStageFollowDefaultsBoundaries(t *testing.T) {
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
 			Segments: []conversationlog.Segment{
-				{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-multi", Engine: "codex", Launcher: "codex", State: "retired"},
-				{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "active"},
+				makeTestSegment("seg-1", 1, "server", "lead-multi", "codex", "codex", "", "", "", "retired"),
+				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 			},
 		})
 		params, err := svc.SendParams(ctx, assistant.SendParams{

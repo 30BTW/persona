@@ -34,6 +34,13 @@ func TestFollowHandoffsHoldAFailedTargetForAWhile(t *testing.T) {
 	}
 }
 
+func testSegment(id string, ordinal int, machine, sid, engine, launcher, state string) conversationlog.Segment {
+	var s conversationlog.Segment
+	s.ID, s.Ordinal, s.MachineID, s.SessionID = id, ordinal, machine, sid
+	s.Engine, s.Launcher, s.State = engine, launcher, state
+	return s
+}
+
 func TestPlanFollowHandoffMultiStageUsesActiveSegmentNotRoot(t *testing.T) {
 	now := time.Unix(2000, 0)
 	agents := func(_ string, l string) string { return l }
@@ -46,8 +53,8 @@ func TestPlanFollowHandoffMultiStageUsesActiveSegmentNotRoot(t *testing.T) {
 		lc := &db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
 			Segments: []conversationlog.Segment{
-				{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-multi", Engine: "agy|runtime:agy", Launcher: "agy", State: "retired"},
-				{ID: "seg-2", Ordinal: 2, MachineID: "worker-b", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "active"},
+				testSegment("seg-1", 1, "server", "lead-multi", "agy|runtime:agy", "agy", "retired"),
+				testSegment("seg-2", 2, "worker-b", "phys-claude", "claude", "claude", "active"),
 			},
 		}
 		req, ok := convswitch.PlanFollowHandoff("server", "lead-multi", rootRow, true, lc,
@@ -66,8 +73,8 @@ func TestPlanFollowHandoffMultiStageUsesActiveSegmentNotRoot(t *testing.T) {
 		lc := &db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
 			Segments: []conversationlog.Segment{
-				{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "lead-multi", Engine: "claude", Launcher: "claude", State: "retired"},
-				{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-agy", Engine: "agy|runtime:agy", Launcher: "agy", State: "active"},
+				testSegment("seg-1", 1, "server", "lead-multi", "claude", "claude", "retired"),
+				testSegment("seg-2", 2, "server", "phys-agy", "agy|runtime:agy", "agy", "active"),
 			},
 		}
 		req, ok := convswitch.PlanFollowHandoff("server", "lead-multi", rootRow, true, lc,
@@ -86,7 +93,7 @@ func TestPlanFollowHandoffMultiStageUsesActiveSegmentNotRoot(t *testing.T) {
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
 			Switch: &db.ConversationSwitch{OperationID: "in-flight", Phase: "preparing"},
 			Segments: []conversationlog.Segment{
-				{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-claude", Engine: "claude", Launcher: "claude", State: "active"},
+				testSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "active"),
 			},
 		}
 		if _, ok := convswitch.PlanFollowHandoff("server", "lead-multi", proto.Session{}, false, lc,
@@ -153,7 +160,7 @@ func TestPlanFollowHandoffSupportsRuntimeBidirectionalAndRejectsExternal(t *test
 	extSeg := &db.LogicalConversation{
 		MachineID: "server", SessionID: "chat-ext-seg", Epoch: 2,
 		Segments: []conversationlog.Segment{
-			{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "phys-ext", Engine: "claude|external:" + extName, Launcher: extName, State: "active"},
+			testSegment("seg-2", 2, "server", "phys-ext", "claude|external:"+extName, extName, "active"),
 		},
 	}
 	if _, ok := convswitch.PlanFollowHandoff("server", "chat-ext-seg", proto.Session{}, false, extSeg,

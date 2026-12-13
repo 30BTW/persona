@@ -59,24 +59,24 @@ func (f *FollowHandoffs) Note(sid, target string, now time.Time, failed bool) {
 	f.failed[sid] = followHandoffFailure{target: target, at: now}
 }
 
-// FollowSource is what a conversation currently executes on when deciding whether a default change requires a
+// followSource is what a conversation currently executes on when deciding whether a default change requires a
 // cross-agent handoff.
-type FollowSource struct {
-	Epoch      int64
-	Machine    string
-	Launcher   string
-	EngineKind string
-	External   bool
+type followSource struct {
+	epoch      int64
+	machine    string
+	launcher   string
+	engineKind string
+	external   bool
 }
 
-// ResolveFollowSource determines the conversation's active execution identity. For a multi-stage conversation
+// resolveFollowSource determines the conversation's active execution identity. For a multi-stage conversation
 // (Epoch > 1 with active segment Ordinal > 1), the active segment c.Active() is authoritative rather than the retired
 // root session row. For an unswitched conversation, the live session row is used, allowing SourceRuntime adapters
 // such as agy while rejecting external adapters and unknown runtime engines.
-func ResolveFollowSource(machine string, row proto.Session, known bool, c *db.LogicalConversation, launcherAgent func(execMachine, launcher string) string) (FollowSource, bool) {
+func resolveFollowSource(machine string, row proto.Session, known bool, c *db.LogicalConversation, launcherAgent func(execMachine, launcher string) string) (followSource, bool) {
 	if c != nil {
 		if c.Deleted || c.Switch != nil {
-			return FollowSource{}, false
+			return followSource{}, false
 		}
 		if a, ok := c.Active(); ok && c.Epoch > 1 && a.Ordinal > 1 {
 			execMachine := cmp.Or(a.MachineID, machine)
@@ -85,17 +85,17 @@ func ResolveFollowSource(machine string, row proto.Session, known bool, c *db.Lo
 			if kind == "" && a.Launcher != "" && !external && launcherAgent != nil {
 				kind = models.AssistantKind(launcherAgent(execMachine, a.Launcher))
 			}
-			return FollowSource{
-				Epoch:      c.Epoch,
-				Machine:    execMachine,
-				Launcher:   a.Launcher,
-				EngineKind: kind,
-				External:   external,
+			return followSource{
+				epoch:      c.Epoch,
+				machine:    execMachine,
+				launcher:   a.Launcher,
+				engineKind: kind,
+				external:   external,
 			}, true
 		}
 	}
 	if !known {
-		return FollowSource{}, false
+		return followSource{}, false
 	}
 	epoch := int64(1)
 	if c != nil {
@@ -105,12 +105,12 @@ func ResolveFollowSource(machine string, row proto.Session, known bool, c *db.Lo
 	if agent == "" && row.SourceKind != proto.SourceRuntime {
 		agent = "claude"
 	}
-	return FollowSource{
-		Epoch:      epoch,
-		Machine:    machine,
-		Launcher:   row.Launcher,
-		EngineKind: models.AssistantKind(agent),
-		External:   proto.IsExternalLauncher(row.Launcher),
+	return followSource{
+		epoch:      epoch,
+		machine:    machine,
+		launcher:   row.Launcher,
+		engineKind: models.AssistantKind(agent),
+		external:   proto.IsExternalLauncher(row.Launcher),
 	}, true
 }
 
@@ -121,20 +121,20 @@ func PlanFollowHandoff(machine, sid string, row proto.Session, known bool, c *db
 	if !hasContent {
 		return LogicalSwitchRequest{}, false
 	}
-	src, ok := ResolveFollowSource(machine, row, known, c, launcherAgent)
-	if !ok || src.External || src.EngineKind == "" {
+	src, ok := resolveFollowSource(machine, row, known, c, launcherAgent)
+	if !ok || src.external || src.engineKind == "" {
 		return LogicalSwitchRequest{}, false
 	}
 	target, ok := strings.CutPrefix(binding.Provider, "launcher.")
-	if !ok || target == "" || proto.IsExternalLauncher(target) || target == src.Launcher {
+	if !ok || target == "" || proto.IsExternalLauncher(target) || target == src.launcher {
 		return LogicalSwitchRequest{}, false
 	}
 	var targetAgent string
 	if launcherAgent != nil {
-		targetAgent = launcherAgent(src.Machine, target)
+		targetAgent = launcherAgent(src.machine, target)
 	}
 	theirs := models.AssistantKind(targetAgent)
-	if theirs == "" || src.EngineKind == theirs {
+	if theirs == "" || src.engineKind == theirs {
 		return LogicalSwitchRequest{}, false
 	}
 	if handoffs != nil && handoffs.Held(sid, target, now) {
@@ -142,8 +142,8 @@ func PlanFollowHandoff(machine, sid string, row proto.Session, known bool, c *db
 	}
 	return LogicalSwitchRequest{
 		OperationID:    "follow-defaults-" + randomHex(12),
-		ExpectedEpoch:  src.Epoch,
-		MachineID:      src.Machine,
+		ExpectedEpoch:  src.epoch,
+		MachineID:      src.machine,
 		Launcher:       target,
 		Model:          binding.Model,
 		Effort:         binding.Effort,
