@@ -20,7 +20,7 @@ import java.time.ZoneId
 import java.util.Locale
 import persona.core.inbox.*
 
-// Inbox phase 1 (docs/assistant/inbox.md"Events, handling chains, and suggestions", docs/android/android.md"Inbox: events, suggestions, and handling chains"): the pure parts of
+// Inbox phase 1 (docs/assistant/inbox.md"Events and handling chain", docs/android/android.md"Inbox: events, suggestions and handling chain"): the pure parts of
 // how an event reads in the list and on its page. Older items have no event sections; chat and mail still open the detail
 // so their originals stay unmounted until an explicit source action.
 

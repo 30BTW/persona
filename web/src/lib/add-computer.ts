@@ -1,4 +1,4 @@
-// Machines › Add a computer (docs/assistant/onboarding.md 4.2 "Your computer ↔ hub", docs/protocol/protocol.md "Computer pairing codes"): a signed-in device adds a
+// Machines › Add a computer (docs/assistant/onboarding.md 4.2 "Your computers ↔ hub", docs/protocol/protocol.md "Computer pairing codes"): a signed-in device adds a
 // computer with POST /api/v1/auth/pair-codes {"add"}, hands its Persona Link the pairing link the hub returns, waits for
 // it to come online and then says whether it is the user's (POST /api/v1/machines/{id}/confirm | reject).
 import { t } from "../i18n";

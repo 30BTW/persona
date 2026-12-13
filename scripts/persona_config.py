@@ -285,7 +285,7 @@ def xcconfig(cfg: dict):
         # The Meta AI app's callback (MWDAT.AppLinkURLScheme) and, for an https one, the host Associated Domains names.
         f.write("PERSONA_META_CALLBACK_URL = %s\n" % meta_callback_url(cfg).replace("//", "/$()/"))
         f.write("PERSONA_META_LINK_HOST = %s\n" % meta_link_host(cfg))
-        # The in-app tunnel core (docs/operations/network.md"Connect to the hub through an in-app tunnel"): linked into device builds only when set.
+        # The in-app tunnel core (docs/operations/network.md"Connecting to hub through an in-app tunnel"): linked into device builds only when set.
         include, ldflags = tunnel_core(cfg)
         f.write("PERSONA_TUNNEL_INCLUDE = %s\n" % include)
         f.write("PERSONA_TUNNEL_LDFLAGS = %s\n" % ldflags)

@@ -81,7 +81,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.ceil
 
-// An assistant's `html` component (docs/assistant/assistant-views.md "Free-form HTML" "Security boundaries every client must verify").
+// An assistant's `html` component (docs/assistant/assistant-views.md "Free-form HTML" "Security boundaries each platform must verify").
 //
 // Android HTML sandbox security acceptance runs against a real WebView and loopback observer in
 // `AssistantHtmlSecurityInstrumentedTest` (network, redirects, forms, popups, dialogs, cookies/storage isolation,

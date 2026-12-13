@@ -3039,7 +3039,7 @@ not emulator, physical-device or production deployment evidence. Images go to th
 
 ### Extension model and declarative contributions (#2226)
 
-Specification [extensions.md](../extensions/extensions.md) ("Turning contributions on and off", "Dependencies, exports and bundles", "Declarative contributions", "Sandbox"). Android UI/HTTP only, no extension program execution or generated `ExtensionWire.kt` edits.
+Specification [extensions.md](../extensions/extensions.md) ("Turning contributions on and off", "Dependencies, exports and packs", "Purely declarative contributions", "Sandbox"). Android UI/HTTP only, no extension program execution or generated `ExtensionWire.kt` edits.
 
 - **Contribution toggles**: detail contributions listed individually, disableable via `setContribution` `PUT …/-/contributions/{point}/{id}`, update from detail response; unsaved settings retained, failure preserves state/reason. can_disable false status-only; via connector says controlled in connector settings; manager.json read-only. Legacy absent field uses contributes/Provides list.
 - **Dependencies/bundles**: preview depends/bundle/unresolved, manifest extension_pack. `BundlePreview` confirmation lists dependency status/members/every extension installed-upgraded/permissions/additions/warnings. Disabled/unknown dependencies or missing members block confirmation; flattened bundle evaluates member dependencies as group. Confirm returns all `{preview_id, permissions_digest}` in original order, never installs only main silently. Legacy previews unchanged.
