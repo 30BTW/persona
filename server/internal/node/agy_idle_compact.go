@@ -1114,7 +1114,7 @@ func isAgySkipPreInputCompactCommand(text string, images int) bool {
 
 // agyIdleCompactBeforeInput ensures a safe-idle Antigravity session over its idle thresholds—or an Assistant
 // conversation already at its warm compaction window—is compacted before delivering new input. If a silent
-// compaction is already in flight, it waits for it to finish so the input lands cleanly right after compaction.
+// compaction is in flight, a checkpoint lets the runtime queue or steer input while the prompt finishes.
 // Failures are logged and never block delivering the caller's message.
 func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id, text string, images []proto.Image, isAssistant, lockHeld bool) error {
 	if h == nil || h.agent() != agyAgent || id == "" {
@@ -1127,9 +1127,10 @@ func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id
 		return nil
 	}
 	// If an automatic silent compaction is already running (e.g. triggered by the idle sweep right before this input),
-	// wait for it to finish before taking the input lock or delivering the message.
+	// wait for its checkpoint or completion before taking the input lock or delivering the message.
 	if active := n.runtimes.activeCompaction(id); active != nil && active.silent {
 		select {
+		case <-active.checkpoint:
 		case <-active.done:
 		case <-ctx.Done():
 			return ctx.Err()
@@ -1151,6 +1152,7 @@ func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id
 		}
 		if active := n.runtimes.activeCompaction(id); active != nil && active.silent {
 			select {
+			case <-active.checkpoint:
 			case <-active.done:
 			case <-ctx.Done():
 				return ctx.Err()
@@ -1234,14 +1236,16 @@ func (n *Node) agyIdleCompactBeforeInput(ctx context.Context, h *runtimeConn, id
 	select {
 	case <-compaction.done:
 		recordFailure()
+		return nil
+	case <-compaction.checkpoint:
 	case <-ctx.Done():
-		handOffSlot = true
-		go func() {
-			defer n.releaseAgyIdleSlot()
-			<-compaction.done
-			recordFailure()
-		}()
-		return ctx.Err()
 	}
-	return nil
+	// The prompt still owns the slot until its final result, even when input can proceed.
+	handOffSlot = true
+	go func() {
+		defer n.releaseAgyIdleSlot()
+		<-compaction.done
+		recordFailure()
+	}()
+	return ctx.Err()
 }

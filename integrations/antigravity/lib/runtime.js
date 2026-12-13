@@ -957,8 +957,26 @@ function mapTranscriptItemsOpts(rawId,transcript,{full=!1,includeMedia=!0,captur
     states ??= readConversationStates();
     return (profileIdOf(acp.channelSpec.id) ? profileSummaryFailures.has(acp.channelSpec.id) : summaryReadFailure.count) || [...acp.loadedSessions.keys()].some(id => workerSessionBusy(acp, id, states, finite));
   }
-  // Settle /compact at its checkpoint before steering queued inputs.
-  function settleCompactionTurn(rawId,pid,turn,steps){if(turn.compaction&&Number.isInteger(turn.exportedBaseMax)){const cp=steps.find(s=>s.type==="CHECKPOINT"&&s.step_index>turn.exportedBaseMax);if(!cp)return;turn.compaction=void 0,turn.compactionCheckpoint=cp.step_index,rt.compactionSettled(pid),rt.sessionsChanged(0)}const at=turn.compactionCheckpoint;Number.isInteger(at)&&(turn.compactionContinued||=steps.some(s=>s.step_index>at&&s.type!=="CHECKPOINT"&&exportedWork(s)))&&steerQueuedIntoTurn(rawId,pid,turn)}
+  function settleCompactionTurn(pid, turn) {
+    turn.compaction = undefined;
+    rt.compactionSettled(pid);
+    rt.sessionsChanged(0);
+  }
+  function observeCompaction(rawId, pid, turn, steps, silent) {
+    if (turn.compaction && turn.compactionCheckpoint === undefined && Number.isInteger(turn.exportedBaseMax)) {
+      const cp = steps.find(s => s.type === "CHECKPOINT" && s.step_index > turn.exportedBaseMax);
+      if (!cp) return;
+      turn.compactionCheckpoint = cp.step_index;
+      // A silent prompt can still run tools and acknowledge the checkpoint. Allow input
+      // now, but keep that work classified as maintenance until completion or a steer.
+      if (silent) rt.compactionCheckpoint(pid);
+      else settleCompactionTurn(pid, turn);
+    }
+    const at = turn.compactionCheckpoint;
+    if (Number.isInteger(at) && (turn.compactionContinued ||= steps.some(s => s.step_index > at && s.type !== "CHECKPOINT" && exportedWork(s)))) {
+      steerQueuedIntoTurn(rawId, pid, turn);
+    }
+  }
   const released = turn => turn?.yielded || turn?.bgSettledIndex !== undefined;
   function steerEligible(rawId, runner, entry) {
     return !runner.turn?.cancelled && !cancelling.has(rawId) && !permissionAsks.get(rawId)?.size &&
@@ -4234,7 +4252,7 @@ const finish = () => {try{    if (compactPrompted) acp.invalidateMcp(rawId);
             syncTranscriptAppend(rawId);
           }
           replyIndex = lastRelevantStep(exported.steps)?.step_index;
-        }else{const settled=[...turn.priorPending,...turn.liveSteps];expectReply&&(turn.liveTextCommitted?replyIndex=settled.findLast(step=>step?.type==="PLANNER_RESPONSE")?.step_index:(settled.push({step_index:Math.max(curMax,settled.length?maxStepIndex(settled):turn.baseMaxIndex)+1,type:"PLANNER_RESPONSE",source:"MODEL",status:"DONE",created_at:new Date().toISOString(),content:turn.streamingText.trim()}),replyIndex=settled.at(-1)?.step_index)),settled.length&&(unexportedTurns.set(rawId,{base:turn.base,baseMaxIndex:turn.exportedBaseMax,seq:turn.historySeq??turn.seq,steps:settled,hasReply:expectReply,replyText:turn.streamingText,inputCount:turn.inputCount,waitForInput:recorded||missingSteers,expiresAt:Date.now()+exportSettleTimeoutMs}),awaitExport=!0)}!recorded&&!wasCancelled&&!turn.failed&&turn.bgSettledIndex===void 0&&rememberSettledTurn(rawId,turn,expectReply?exportedReply!==void 0?exported:null:exported,exportedReply??replyIndex)}else if(keepPrior){const exported=exportedTranscriptOf(rawId),curMax=maxStepIndex(exported.steps);curMax<=turn.exportedBaseMax&&(unexportedTurns.set(rawId,{base:turn.base,baseMaxIndex:turn.exportedBaseMax,seq:turn.historySeq??turn.seq,steps:turn.priorPending,hasReply:!1,replyText:"",inputCount:turn.inputCount-1,waitForInput:!1,expiresAt:Date.now()+exportSettleTimeoutMs}),awaitExport=!0)}}promptTurns.get(pid)===turn&&(promptTurns.delete(pid),turn.live?.end(),rt.streamEnd(pid)),rollbackEarly&&!stopped&&!archived.has(rawId)&&syncTranscriptAppend(rawId),(prepared||!readyResolve)&&(runner.hadTurn=!0),awaitExport&&(runner.exportPoll=[turn.exportedBaseMax,expectReply])}finally{turn.releaseTranscript?.(),compactPrompted&&!stopped&&!Number.isInteger(turn.compactionCheckpoint)&&rt.compactionSettled(pid,compactErr||(wasCancelled||archived.has(rawId)?"Compaction cancelled":turn.failed?"Compaction failed":void 0)),persistSessionMode(rawId),persistSessionModel(rawId),!stopped&&!turn.yielded&&!turn.signInReplaced&&turn.exportedBaseMax!==void 0&&(refreshUsageWindows({acp}),setImmediate(()=>{!stopped&&!activeTurns.has(pid)&&readNativeError(rawId)}))}
+        }else{const settled=[...turn.priorPending,...turn.liveSteps];expectReply&&(turn.liveTextCommitted?replyIndex=settled.findLast(step=>step?.type==="PLANNER_RESPONSE")?.step_index:(settled.push({step_index:Math.max(curMax,settled.length?maxStepIndex(settled):turn.baseMaxIndex)+1,type:"PLANNER_RESPONSE",source:"MODEL",status:"DONE",created_at:new Date().toISOString(),content:turn.streamingText.trim()}),replyIndex=settled.at(-1)?.step_index)),settled.length&&(unexportedTurns.set(rawId,{base:turn.base,baseMaxIndex:turn.exportedBaseMax,seq:turn.historySeq??turn.seq,steps:settled,hasReply:expectReply,replyText:turn.streamingText,inputCount:turn.inputCount,waitForInput:recorded||missingSteers,expiresAt:Date.now()+exportSettleTimeoutMs}),awaitExport=!0)}!recorded&&!wasCancelled&&!turn.failed&&turn.bgSettledIndex===void 0&&rememberSettledTurn(rawId,turn,expectReply?exportedReply!==void 0?exported:null:exported,exportedReply??replyIndex)}else if(keepPrior){const exported=exportedTranscriptOf(rawId),curMax=maxStepIndex(exported.steps);curMax<=turn.exportedBaseMax&&(unexportedTurns.set(rawId,{base:turn.base,baseMaxIndex:turn.exportedBaseMax,seq:turn.historySeq??turn.seq,steps:turn.priorPending,hasReply:!1,replyText:"",inputCount:turn.inputCount-1,waitForInput:!1,expiresAt:Date.now()+exportSettleTimeoutMs}),awaitExport=!0)}}promptTurns.get(pid)===turn&&(promptTurns.delete(pid),turn.live?.end(),rt.streamEnd(pid)),rollbackEarly&&!stopped&&!archived.has(rawId)&&syncTranscriptAppend(rawId),(prepared||!readyResolve)&&(runner.hadTurn=!0),awaitExport&&(runner.exportPoll=[turn.exportedBaseMax,expectReply])}finally{turn.releaseTranscript?.(),compactPrompted&&!stopped&&turn.compaction&&rt.compactionSettled(pid,compactErr||(wasCancelled||archived.has(rawId)?"Compaction cancelled":turn.failed?"Compaction failed":void 0)),persistSessionMode(rawId),persistSessionModel(rawId),!stopped&&!turn.yielded&&!turn.signInReplaced&&turn.exportedBaseMax!==void 0&&(refreshUsageWindows({acp}),setImmediate(()=>{!stopped&&!activeTurns.has(pid)&&readNativeError(rawId)}))}
 };
 try{!continuation&&entry.fromQueue&&!acp.guest&&!acp.inbox&&(!hasPolicy||nextPolicy===prevPolicy)&&!stopped&&!turn.cancelled&&!archived.has(rawId)&&(startLive(),earlyPrepared=!0);await (continuation ? withAcp : busyCall)(acp,async()=>{if(stopped||turn.cancelled||archived.has(rawId)){readyResolve?.();return}if(!readyResolve&&!hasPolicy)try{nextPolicy=resolveResumePolicy(rawId,readPolicy(policyRoot,rawId),params?.supervision_role),runner.activePolicy=nextPolicy}catch{}const cancelled=()=>{
   if(turn.cancelled||stopped||archived.has(rawId))return true;
@@ -4260,7 +4278,7 @@ prepared||(earlyPrepared||startLive(),turn.pollTimer=setInterval(() => {
     syncLiveWake(rawId, pid, turn, false, snapshot, snapshot.raw ? 0 : turn.exportBaseInputs);
     const at = exportProgress(turn, snapshot.exported, now, workEpoch);
     if (at !== undefined) markForeground(rawId, pid, turn, at);
-    settleCompactionTurn(rawId, pid, turn, steps);
+    observeCompaction(rawId, pid, turn, steps, params.silent_compaction === true);
     if (due && snapshot.raw || now >= turn.cancelDeadline) {
       pollForegroundTurn(rawId, pid, turn, acp, snapshot.exported, now);
     }
@@ -4302,6 +4320,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
         const clientMsgId = typeof steerEntry.params.client_msg_id === "string" && steerEntry.params.client_msg_id || undefined;
         send(steerBlocks, { ...delivery, onSent: () => {
           delivery?.onSent();
+          if (turn.compaction && params.silent_compaction === true) settleCompactionTurn(pid, turn);
           steered = true;
           turn.inputCount++;
           if (text || images.length) {

@@ -1443,10 +1443,14 @@ Antigravity Agent and Assistant sessions publish waiting messages in `Session.qu
 photo-only message. Send Now cancels only the active prompt and starts the next queued message when it settles.
 Interrupt cancels the active prompt and clears the queue.
 
-A `/compact` turn settles its compaction (`session.compaction.settled`) as soon as the export shows the `CHECKPOINT`
-agy wrote after the turn's base, not only when agy answers the prompt (#28400). agy can keep working in that prompt
-after the checkpoint, for example when a restart notice wakes the model and it leaves a background command running,
-and then not answer for a long time. Once exported work follows the checkpoint, the queued messages are steered into
+An explicit `/compact` settles (`session.compaction.settled`) as soon as the export shows a new `CHECKPOINT` (#28400).
+For automatic compaction the node sends `silent_compaction: true`. The companion reports `session.compaction.checkpoint`
+to let waiting input reach the queue, then settles when the prompt finishes or a new message is successfully steered
+into it (#31119). This keeps the previous reply and timestamp in the session list while agy runs tools or acknowledges
+the checkpoint. A runtime without checkpoint notifications releases waiting input on settlement.
+
+The prompt can stay open after the checkpoint, for example when a restart notice wakes the model and it leaves a
+background command running. Once exported work follows the checkpoint, the queued messages are steered into
 that prompt in order, under the same conditions as Send Now, and later messages are steered instead of queued. A
 `/compact` that answers at its checkpoint leaves its queue to run as turns of their own, and other turns keep the
 queue as described above.

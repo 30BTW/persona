@@ -27,7 +27,7 @@ func TestSilentCompactionPreservesUpdatedAt(t *testing.T) {
 	cwd := filepath.Join(n.home, "proj")
 	n.state.put(taskID, sessionState{Launcher: "agy", Cwd: cwd})
 	pushAgyRow(t, n, host, proto.Session{
-		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: base,
+		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 1, ContextTokens: 250_000, UpdatedAt: base, LastText: "Business reply",
 	})
 
 	clock.set(base.Add(10 * time.Minute))
@@ -37,11 +37,14 @@ func TestSilentCompactionPreservesUpdatedAt(t *testing.T) {
 	// While compaction runs, runtime reports Working with a newer UpdatedAt; silent compaction masks both Status and UpdatedAt.
 	runningAt := base.Add(10*time.Minute + 2*time.Second)
 	pushAgyRow(t, n, host, proto.Session{
-		SessionID: taskID, Cwd: cwd, Status: proto.StatusWorking, Rev: 2, ContextTokens: 250_000, UpdatedAt: runningAt,
+		SessionID: taskID, Cwd: cwd, Status: proto.StatusWorking, Rev: 2, ContextTokens: 250_000, UpdatedAt: runningAt, LastText: "Compacting",
 	})
 	rows := listed(t, n)
 	if rows[taskID].Status != proto.StatusDone {
 		t.Fatalf("running silent compaction changed status to %q, want %q", rows[taskID].Status, proto.StatusDone)
+	}
+	if got := rows[taskID].LastText; got != "Business reply" {
+		t.Fatalf("running silent preview = %q, want Business reply", got)
 	}
 	if !rows[taskID].UpdatedAt.Equal(base) {
 		t.Fatalf("running silent compaction bumped UpdatedAt to %s, want %s", rows[taskID].UpdatedAt, base)
@@ -50,35 +53,47 @@ func TestSilentCompactionPreservesUpdatedAt(t *testing.T) {
 	// When compaction settles with a bumped UpdatedAt, masked UpdatedAt must stay pinned to base so the session does not jump into Unread.
 	settledAt := time.Now().UTC()
 	pushAgyRow(t, n, host, proto.Session{
-		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 3, ContextTokens: 60_000, UpdatedAt: settledAt,
+		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 3, ContextTokens: 60_000, UpdatedAt: settledAt, LastText: "Context compacted",
 	})
 	waitFor(t, "compaction settled", func() bool { return !n.runtimes.compacting(taskID) })
 	rows = listed(t, n)
 	if !rows[taskID].UpdatedAt.Equal(base) {
 		t.Fatalf("settled silent compaction bumped UpdatedAt to %s, want %s", rows[taskID].UpdatedAt, base)
 	}
+	if got := rows[taskID].LastText; got != "Business reply" {
+		t.Fatalf("settled silent preview = %q, want Business reply", got)
+	}
 
 	// A trailing metadata update within the settlement grace still keeps UpdatedAt pinned to base.
 	pushAgyRow(t, n, host, proto.Session{
-		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 4, ContextTokens: 60_000, UpdatedAt: settledAt.Add(2 * time.Second),
+		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 4, ContextTokens: 60_000, UpdatedAt: settledAt.Add(2 * time.Second), LastText: "Context compacted",
 	})
 	rows = listed(t, n)
 	if !rows[taskID].UpdatedAt.Equal(base) {
 		t.Fatalf("grace-window update bumped UpdatedAt to %s, want %s", rows[taskID].UpdatedAt, base)
 	}
+	if got := rows[taskID].LastText; got != "Business reply" {
+		t.Fatalf("grace-window preview = %q, want Business reply", got)
+	}
 
 	// Real post-compact work unmasks UpdatedAt immediately.
 	workAt := settledAt.Add(time.Minute)
 	pushAgyRow(t, n, host, proto.Session{
-		SessionID: taskID, Cwd: cwd, Status: proto.StatusWorking, Rev: 5, ContextTokens: 65_000, UpdatedAt: workAt,
+		SessionID: taskID, Cwd: cwd, Status: proto.StatusWorking, Rev: 5, ContextTokens: 65_000, UpdatedAt: workAt, LastText: "New work",
 	})
+	if got := listed(t, n)[taskID]; got.LastText != "New work" || !got.UpdatedAt.Equal(workAt) {
+		t.Fatalf("new work kept the compact preview: %q at %s", got.LastText, got.UpdatedAt)
+	}
 	doneAt := settledAt.Add(2 * time.Minute)
 	pushAgyRow(t, n, host, proto.Session{
-		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 6, ContextTokens: 70_000, UpdatedAt: doneAt,
+		SessionID: taskID, Cwd: cwd, Status: proto.StatusDone, Rev: 6, ContextTokens: 70_000, UpdatedAt: doneAt, LastText: "New reply",
 	})
 	rows = listed(t, n)
 	if !rows[taskID].UpdatedAt.Equal(doneAt) {
 		t.Fatalf("post-compact real work kept stale UpdatedAt %s, want %s", rows[taskID].UpdatedAt, doneAt)
+	}
+	if got := rows[taskID].LastText; got != "New reply" {
+		t.Fatalf("post-compact preview = %q, want New reply", got)
 	}
 }
 

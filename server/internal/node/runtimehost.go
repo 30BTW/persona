@@ -1337,13 +1337,17 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		}
 		return
 	}
-	if event == "session.compaction.settled" {
+	if event == "session.compaction.settled" || event == "session.compaction.checkpoint" {
 		var p struct {
 			SessionID string `json:"session_id"`
 			Error     string `json:"error"`
 		}
 		if json.Unmarshal(params, &p) == nil && p.SessionID != "" {
-			rh.reg.settleCompaction(h, p.SessionID, p.Error)
+			if event == "session.compaction.checkpoint" {
+				rh.reg.compactionCheckpoint(h, p.SessionID)
+			} else {
+				rh.reg.settleCompaction(h, p.SessionID, p.Error)
+			}
 		}
 		return
 	}

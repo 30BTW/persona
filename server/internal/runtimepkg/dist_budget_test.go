@@ -536,7 +536,9 @@ func TestDistBudget(t *testing.T) {
 	// Checking an Antigravity launcher can resume the existing session before saving a switch (#31035)
 	// and routing a return to the native channel in antigravity and runtime-sdk add 326 B packed
 	// (470,655 B on 5d0251151a to 470,981 B on 13c3468337, measured with Go 1.27.1).
-	const budget = 470_981
+	// Separating silent Antigravity checkpoint notifications from prompt settlement (#31119) in
+	// antigravity and runtime-sdk adds 86 B packed (470,981 B to 471,067 B with Go 1.27.1).
+	const budget = 471_067
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

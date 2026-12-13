@@ -114,8 +114,8 @@ func TestAgyIdleAutoCompactSweepTaskAgentAndAssistant(t *testing.T) {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			t.Fatal(err)
 		}
-		if p["text"] != "/compact" {
-			t.Fatalf("expected /compact, got %v", p)
+		if p["text"] != "/compact" || p["silent_compaction"] != true {
+			t.Fatalf("expected silent /compact, got %v", p)
 		}
 		switch p["session_id"] {
 		case assistantID:
@@ -346,6 +346,56 @@ func TestAgyIdleAutoCompactWaitsForInFlightSweepBeforeAssistantInput(t *testing.
 	sends := host.got("session.send")
 	if len(sends) != 2 {
 		t.Fatalf("expected 1 sweep /compact + 1 user message, got %d: %s", len(sends), sends)
+	}
+}
+
+func TestAgySilentCompactionCheckpointAllowsInputWithoutSettling(t *testing.T) {
+	n, companion, _ := runtimeCompactFixture(t)
+	id := runtimeCompactTestID
+	row, host, _ := n.runtimes.rowOf(id)
+	row.Status, row.LastText = proto.StatusDone, "Business reply"
+	row.UpdatedAt = time.Now().UTC().Add(-time.Hour)
+	before := row.UpdatedAt
+	n.runtimes.setSessions(host, []proto.Session{row})
+	unlock := n.typing.lock(id)
+	compact, err := n.startRuntimeCompactionLocked(t.Context(), host, id, true, true, false)
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: time.Now().Add(-35 * time.Second)}
+	row.Status, row.Rev, row.UpdatedAt = proto.StatusWorking, 2, row.Compaction.StartedAt
+	n.runtimes.setSessions(host, []proto.Session{row})
+	row.Status, row.Rev = proto.StatusDone, 3 // The checkpoint alone can look idle.
+	n.runtimes.setSessions(host, []proto.Session{row})
+	if err := companion.peer.Notify("session.compaction.checkpoint", map[string]any{"session_id": id}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := n.agyIdleCompactBeforeInput(ctx, host, id, "follow-up", nil, true, false); err != nil {
+		t.Fatalf("input still blocked after checkpoint: %v", err)
+	}
+	row.Status, row.Rev, row.UpdatedAt, row.LastText = proto.StatusWorking, 6, time.Now().UTC(), "Context compacted"
+	n.runtimes.setSessions(host, []proto.Session{row})
+	if got := listed(t, n)[id]; !n.runtimes.compacting(id) || got.Status != proto.StatusDone || !got.UpdatedAt.Equal(before) || got.LastText != "Business reply" {
+		t.Fatalf("checkpoint exposed wrap-up work: %+v", got)
+	}
+	if err := companion.peer.Notify("session.compaction.settled", map[string]any{"session_id": id}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-compact.done:
+	case <-ctx.Done():
+		t.Fatal("prompt completion did not settle compaction")
+	}
+	if got := listed(t, n)[id]; got.Status != proto.StatusDone || !got.UpdatedAt.Equal(before) || got.LastText != "Business reply" {
+		t.Fatalf("settlement exposed the last working row: %+v", got)
+	}
+	row.Compaction, row.Status, row.Rev = nil, proto.StatusDone, 9
+	n.runtimes.setSessions(host, []proto.Session{row})
+	if got := listed(t, n)[id]; got.Compaction.State != proto.CompactionDone || !got.UpdatedAt.Equal(before) || got.LastText != "Business reply" {
+		t.Fatalf("final compact export replaced the preview: %+v", got)
 	}
 }
 

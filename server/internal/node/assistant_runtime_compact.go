@@ -21,14 +21,17 @@ type runtimeCompaction struct {
 	runtime          *runtimeConn
 	state            *proto.Compaction
 	prevStatus       string
+	prevLastText     string
 	prevUpdatedAt    time.Time
 	settledUpdatedAt time.Time
 	settledRev       int64
+	awaitingFinalRow bool
 	postCompactWork  bool
 	silent           bool
 	revision         int64
 	turnError        string
 	sawWork          bool
+	checkpoint       chan struct{}
 	settled          chan string
 	done             chan struct{}
 	doneOnce         sync.Once
@@ -139,6 +142,9 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		compactText = n.assistantCompactCommand(id)
 	}
 	params := map[string]any{"session_id": id, "text": compactText}
+	if silent {
+		params["silent_compaction"] = true
+	}
 	if main && host != nil && host.agent() == agyAgent {
 		writeProfile.apply(params, host)
 	}
@@ -292,6 +298,10 @@ func (b *runtimeRegistry) beginCompaction(ctx context.Context, host *runtimeConn
 		settled: make(chan string, 1), done: make(chan struct{}),
 		state: &proto.Compaction{State: proto.CompactionRunning, StartedAt: time.Now().UTC()},
 	}
+	if silent {
+		compaction.prevLastText = row.LastText
+		compaction.checkpoint = make(chan struct{})
+	}
 	if b.compactions == nil {
 		b.compactions = make(map[string]*runtimeCompaction)
 	}
@@ -306,6 +316,21 @@ func (c *runtimeCompaction) settle(failure string) {
 	select {
 	case c.settled <- failure:
 	default:
+	}
+}
+
+// A checkpoint lets waiting input reach the runtime queue even if the compact prompt stays open.
+func (b *runtimeRegistry) compactionCheckpoint(h *runtimeConn, id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c := b.compactions[id]
+	if c == nil || c.runtime != h || !c.state.Running() || c.checkpoint == nil {
+		return
+	}
+	select {
+	case <-c.checkpoint:
+	default:
+		close(c.checkpoint)
 	}
 }
 
@@ -331,6 +356,9 @@ func (c *runtimeCompaction) observe(row proto.Session) {
 	case proto.StatusWorking, proto.StatusBlocked:
 		c.sawWork = true
 	case proto.StatusIdle, proto.StatusDone:
+		if c.silent && row.Compaction.Running() {
+			return
+		}
 		if c.sawWork || row.Rev != c.revision || row.TurnError != c.turnError {
 			c.settle(row.TurnError)
 		}
@@ -361,6 +389,7 @@ func (n *Node) finishRuntimeCompaction(id string, compaction *runtimeCompaction,
 		if row, ok := compaction.runtime.row(id); ok {
 			compaction.settledUpdatedAt = row.UpdatedAt
 			compaction.settledRev = row.Rev
+			compaction.awaitingFinalRow = row.Compaction.Running()
 		}
 	}
 	finished := *compaction.state
