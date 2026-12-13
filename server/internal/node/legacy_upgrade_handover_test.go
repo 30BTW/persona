@@ -54,8 +54,7 @@ func TestLegacyUpgradeReclaimsUnrecordedCompanionAndStartsFresh(t *testing.T) {
 			agyBridgeProbeEvery = 10 * time.Millisecond
 			findAgyExecutable = func() string { return "/opt/agent/bin/agy" }
 			agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-				script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-				return exec.Command("/bin/sh", "-c", script), nil
+				return markedUntilTerm(marks, "start"), nil
 			}
 
 			oldPlatform := handoverPlatformSupported
@@ -223,8 +222,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		agyBridgeProbeEvery = 10 * time.Millisecond
 		findAgyExecutable = func() string { return "/opt/agent/bin/agy" }
 		agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-			script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-			return exec.Command("/bin/sh", "-c", script), nil
+			return markedUntilTerm(marks, "start"), nil
 		}
 
 		// Start a real Claude conversation runner and an unrecorded companion runner on predecessor v1.
@@ -350,8 +348,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		agyBridgeProbeEvery = 10 * time.Millisecond
 		findAgyExecutable = func() string { return "/opt/agent/bin/agy" }
 		agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
-			script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-			return exec.Command("/bin/sh", "-c", script), nil
+			return markedUntilTerm(marks, "start"), nil
 		}
 
 		// Predecessor with node_hot_update_v1 (no session_host_v1), 0 Claude conversations,

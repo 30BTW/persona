@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -142,8 +141,7 @@ func TestKiroBridgeSupervisesAndYieldsToExternal(t *testing.T) {
 	instances := make(chan string, 4)
 	stubKiroBridge(t, "/opt/agent/bin/kiro-cli", func(ctx context.Context, rh *RuntimeHost, kiroBin, instance string) (*exec.Cmd, error) {
 		instances <- instance
-		script := fmt.Sprintf("echo %s >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", kiroBin, marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, kiroBin), nil
 	})
 	var probes atomic.Int32
 	findKiroExecutable = func() string {

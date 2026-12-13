@@ -511,8 +511,8 @@ func TestAgyDesktopBridgeSupervisesExitAndRestart(t *testing.T) {
 	instances := make(chan string, 8)
 	agyDesktopBridgeCommand = func(ctx context.Context, rh *RuntimeHost, hub agyDesktopHub, instance string) (*exec.Cmd, error) {
 		instances <- instance
-		script := fmt.Sprintf("echo start-%d-%d >> %q; trap 'echo stop-%d >> %q; exit 0' TERM; while :; do sleep 0.02; done",
-			hub.PID, hub.HTTPPort, marks, hub.PID, marks)
+		script := fmt.Sprintf("trap 'echo stop-%d >> %q; exit 0' TERM; echo start-%d-%d >> %q; while :; do sleep 0.02; done",
+			hub.PID, marks, hub.PID, hub.HTTPPort, marks)
 		return exec.Command("/bin/sh", "-c", script), nil
 	}
 
@@ -626,8 +626,7 @@ func TestAgyDesktopBridgeYieldsToExternalAndCustomRuntime(t *testing.T) {
 	instances := make(chan string, 8)
 	agyDesktopBridgeCommand = func(ctx context.Context, rh *RuntimeHost, hub agyDesktopHub, instance string) (*exec.Cmd, error) {
 		instances <- instance
-		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
-		return exec.Command("/bin/sh", "-c", script), nil
+		return markedUntilTerm(marks, "start"), nil
 	}
 
 	n, hub := runtimeNode(t)
