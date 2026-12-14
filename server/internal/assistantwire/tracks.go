@@ -9,6 +9,7 @@ import (
 // trackRoutes are the assistant's tracks and track kinds (#13472, docs/assistant/health.md "Tracks and kinds"): only
 // a full-access client (the user in the app) creates or changes either.
 var trackRoutes = []string{
+	"PUT /api/v1/assistant/spaces/{slug}/supervisor",
 	"GET /api/v1/assistant/tracks",
 	"POST /api/v1/assistant/tracks",
 	"PUT /api/v1/assistant/tracks/{slug}",
@@ -169,6 +170,7 @@ type TrackSidebar struct {
 // Track is one track as the user's apps see it: its kind and its effective config (the kind's, with what the track
 // sets).
 type Track struct {
+	Supervisor        string          `json:"supervisor,omitempty"`
 	Slug              string          `json:"slug"`
 	Kind              string          `json:"kind"`
 	Title             string          `json:"title"`

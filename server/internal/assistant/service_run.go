@@ -19,6 +19,7 @@ func (s *Service) Run(ctx context.Context) {
 	// Everything below is the assistant's own work, not a request: it borrows from the background pool, so a stuck
 	// loop cannot take the connections requests need (#18578). s.running stays unmarked for the work requests start.
 	ctx = db.Background(ctx)
+	s.migrateSupervisors(ctx)
 	s.retireModelLedPolicy(ctx) // before any loop reads the tier (orchestration_policy.go)
 	recovered := make(chan struct{})
 	defer s.moduleRuntime.StartJobs(ctx, recovered, s.remindLoop)()

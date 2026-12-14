@@ -409,6 +409,9 @@ go server/internal/assistant/supervisequeue core
 go server/internal/assistant/supervisequeue/integration core
 go server/internal/assistant/supervisionrole core
 go server/internal/assistant/supervisionrole/supervisionroleadapt core
+go server/internal/assistant/supervisors core
+go server/internal/assistant/supervisors/supervisionstore core
+go server/internal/assistant/supervisors/supervisorsadapt core
 go server/internal/assistant/task core
 go server/internal/assistant/task/events core
 go server/internal/assistant/task/events/eventsadapt core

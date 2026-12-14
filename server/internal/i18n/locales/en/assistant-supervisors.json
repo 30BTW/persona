@@ -1,0 +1,5 @@
+{
+  "invalid": "Choose an active conversation in this space that does not already supervise another space or direction.",
+  "scope": "Choose direction, space, or all.",
+  "warning": "The supervisor for {space} could not be transferred. Check its assignment."
+}

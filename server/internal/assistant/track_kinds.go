@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -270,85 +271,10 @@ func kindWarnings(c assistantwire.TrackKindConfig) []string {
 	return nil
 }
 
-// The fields a track may set apart from its kind (config_override). Template and default categories are the track's
-// own columns, not part of its override.
-var trackOverridable = []string{"tag_focus", "rhythms", "attention", "usage", "capture_target", "sidebar", "supervisor", "workdir_root", "dispatch"}
-
-// applyTrackOverride is kind config c with what a track sets apart (override, a JSON object of trackOverridable
-// fields; the sidebar's icon only). The track's usage rules come on top of its kind's, so a track can only tighten.
-func applyTrackOverride(c assistantwire.TrackKindConfig, override []byte) (assistantwire.TrackKindConfig, error) {
-	if len(bytes.TrimSpace(override)) == 0 {
-		return c, nil
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(override, &fields); err != nil {
-		return c, fmt.Errorf("config_override: %w", err)
-	}
-	strict := func(raw json.RawMessage, v any) error {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		return dec.Decode(v)
-	}
-	out := c
-	out.Usage = slices.Clone(c.Usage)
-	for name, raw := range fields {
-		var err error
-		switch name {
-		case "tag_focus":
-			err = strict(raw, &out.TagFocus)
-		case "rhythms":
-			out.Rhythms = nil
-			err = strict(raw, &out.Rhythms)
-		case "attention":
-			err = strict(raw, &out.Attention) // only the fields given change
-		case "usage":
-			var more []assistantwire.TrackUsageRule
-			if err = strict(raw, &more); err == nil {
-				out.Usage = append(out.Usage, more...)
-			}
-		case "capture_target":
-			err = strict(raw, &out.CaptureTarget)
-		case "supervisor": // the space's supervisor conversation, read by custodyPlaces (spaceprofile)
-			err = spaceprofileadapt.CheckSupervisorJSON(string(raw))
-		case "sidebar":
-			var sb struct {
-				Icon *string `json:"icon"`
-			}
-			if err = strict(raw, &sb); err == nil && sb.Icon != nil {
-				out.Sidebar.Icon = *sb.Icon
-			}
-		case "workdir_root":
-			err = strict(raw, &out.WorkDirRoot)
-		case "dispatch":
-			if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-				out.Dispatch = nil
-			} else {
-				var dp assistantwire.TrackDispatchDefaults
-				if out.Dispatch != nil {
-					dp = *out.Dispatch
-				}
-				if err = strict(raw, &dp); err == nil {
-					out.Dispatch = &dp
-				}
-			}
-		default:
-			return c, fmt.Errorf("config_override: a track cannot set %q (only %q)", name, trackOverridable)
-		}
-		if err != nil {
-			return c, fmt.Errorf("config_override.%s: %w", name, err)
-		}
-	}
-	out, err := normalKindConfig(out)
-	if err != nil {
-		return c, fmt.Errorf("config_override: %w", err)
-	}
-	return out, nil
-}
-
 // effectiveTrackConfig is a track's effective config: its kind's, with the track's own template and default categories
 // and its override.
 func effectiveTrackConfig(kind assistantwire.TrackKindConfig, template string, cats []string, override []byte) (assistantwire.TrackKindConfig, error) {
-	c, err := applyTrackOverride(kind, override)
+	c, err := trackdispatch.ApplyOverride(kind, override, normalKindConfig)
 	if err != nil {
 		return kind, err
 	}
