@@ -1381,6 +1381,10 @@ with their description and arguments (#10756). Local verified setup uses the pro
 generation so both ends use the same receipt format. Other setups resolve `<store>/current/antigravity/mcp-proxy.mjs`
 when available. The proxy is self-contained across package pruning. It retains enum constraints that are nonempty
 arrays of nonempty strings for Gemini, and clips large tool results at UTF-16 character boundaries.
+Results past 9600 bytes (`PERSONA_MCP_RESULT_MAX_BYTES`) keep their head and tail around a marker. Before that guard can
+cut a read a second time, the proxy lowers a larger `max_bytes` on `conversation_read`, `agent_read`, `a2a_read`,
+`agents_list` and `kb_get` to 600 bytes under the cap, so the tool's own notice (what was left out, the offset to read
+on) describes what the caller sees, and puts `[max_bytes N lowered to M: …]` first in the result (#31561).
 For assistant sessions, when the upstream catalog marks core tools with `_meta["anthropic/alwaysLoad"] === true`,
 the proxy declares only those always-load tools (larger than `persona_call`) and keeps deferred tools reachable through
 `persona_call`; when all tools carry `alwaysLoad` (e.g. `assistant.load_all_tools = true`) or none do (older servers),

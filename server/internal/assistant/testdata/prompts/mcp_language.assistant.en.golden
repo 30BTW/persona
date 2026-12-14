@@ -780,7 +780,7 @@
   },
   {
     "name": "agent_read",
-    "description": "Read an agent's recent conversation (from agents_list). Keeps the newest tail; `turns` defaults to 2 (max 10). Use `mode=final_only` or `summary` for conclusions/links.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Read an agent's recent conversation (from agents_list; `turns` default 2, max 10). Keeps the newest; if cut, page by `offset`. Use `mode=final_only` or `summary` for conclusions/links.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -808,13 +808,13 @@
         },
         "include_tools": {
           "type": "boolean",
-          "default": false,
           "description": "Show tool calls/errors."
         },
         "max_bytes": {
-          "type": "integer",
-          "default": 9000,
-          "description": "256–40000 UTF-8 bytes."
+          "type": "integer"
+        },
+        "offset": {
+          "type": "integer"
         }
       }
     },
@@ -3107,7 +3107,7 @@
   },
   {
     "name": "conversation_read",
-    "description": "Read recent messages (`id` from conversations_list, 8-char prefix OK; `turns` default 2, max 10).\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Read messages (`id` from conversations_list or 8-char prefix; `turns` 2, max 10). If cut, page by `offset`.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3129,12 +3129,13 @@
           ]
         },
         "include_tools": {
-          "type": "boolean",
-          "default": false
+          "type": "boolean"
         },
         "max_bytes": {
-          "type": "integer",
-          "default": 9000
+          "type": "integer"
+        },
+        "offset": {
+          "type": "integer"
         }
       }
     },

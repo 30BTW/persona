@@ -825,3 +825,40 @@ describe('MCP proxy oversized tool-result head+tail guard (#26422)', { timeout: 
     assert.equal(searchRes.result.content[0].text, bigSearch)
   })
 })
+
+describe('MCP proxy lowers a read budget above its result cap (#31561)', { timeout: 15_000 }, () => {
+  it('sends a max_bytes the guard would not cut again and says so before the result', async (t) => {
+    const inputSchema = { type: 'object', properties: { id: { type: 'string' }, max_bytes: { type: 'integer' } } }
+    const tools = [
+      { name: 'conversation_read', description: 'Read a conversation', inputSchema },
+      { name: 'todo_create', description: 'Add a to-do', inputSchema },
+      { name: 'persona_tool_call', description: 'Invoke a deferred tool', inputSchema: { type: 'object', properties: {} } },
+    ]
+    const { call } = proxied(t, tools)
+    await call('tools/list', {})
+    const note = '[max_bytes 35000 lowered to 9000: this runtime keeps at most 9600 bytes of a tool result.]\n'
+    const echoed = (res) => {
+      const text = res.result.content[0].text
+      assert.ok(text.startsWith(note), `the note is not first: ${text}`)
+      return JSON.parse(text.slice(note.length))
+    }
+
+    const direct = await call('tools/call', { name: 'conversation_read', arguments: { id: 'c1', max_bytes: 35000 } })
+    assert.deepEqual(echoed(direct), { name: 'conversation_read', args: { id: 'c1', max_bytes: 9000 } })
+
+    const folded = await call('tools/call', {
+      name: 'persona_tool_call',
+      arguments: { name: 'conversation_read', arguments: { id: 'c1', max_bytes: 35000, turns: 10 } },
+    })
+    assert.deepEqual(echoed(folded), {
+      name: 'persona_tool_call',
+      args: { name: 'conversation_read', arguments: { id: 'c1', max_bytes: 9000, turns: 10 } },
+    })
+
+    // A budget the guard keeps, and a max_bytes on a tool that does not size its own result, pass unchanged.
+    const within = await call('tools/call', { name: 'conversation_read', arguments: { id: 'c1', max_bytes: 9000 } })
+    assert.deepEqual(JSON.parse(within.result.content[0].text), { name: 'conversation_read', args: { id: 'c1', max_bytes: 9000 } })
+    const other = await call('tools/call', { name: 'todo_create', arguments: { id: 'c1', max_bytes: 35000 } })
+    assert.deepEqual(JSON.parse(other.result.content[0].text), { name: 'todo_create', args: { id: 'c1', max_bytes: 35000 } })
+  })
+})

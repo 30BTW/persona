@@ -547,7 +547,10 @@ func TestDistBudget(t *testing.T) {
 	// Handing agy's ACP-reported version to the Antigravity MCP proxy (`PERSONA_AGY_VERSION`, `lib/acp.js`) and the
 	// proxy's check that keeps the whole folded tool list for agy 1.5.26 and later (`mcp-proxy.mjs`, #31520) add
 	// 167 B packed (475,995 B on main d4e5e00bd6 to 476,162 B); the owner approved this raise on 2026-12-14.
-	const budget = 476_162
+	// Lowering a read tool's max_bytes above the Antigravity MCP proxy's result cap before forwarding, and starting the
+	// result with a note saying so (`mcp-proxy.mjs`, #31561), adds 329 B packed (476,162 B on main 5046a376b8 to
+	// 476,491 B, measured with Go 1.27.1).
+	const budget = 476_491
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

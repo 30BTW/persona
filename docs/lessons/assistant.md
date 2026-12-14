@@ -850,6 +850,13 @@ For `agent_read` and `conversation_read` (#24564), a host can cut tool text at a
 the complete rendered result, including the header and omission notice, and keep the newest text. Clipping each
 reply from the front can discard its final conclusion or PR link before the result budget is applied.
 
+Two budgets in a row cut the middle out of a read (#31561). An Antigravity session asked `conversation_read` for
+35,000 bytes of a long chat; the hub returned the newest 35,000 bytes behind its notice, then the Antigravity MCP
+proxy cut that to its 9,600-byte result cap, keeping head and tail around a marker in the middle. The caller saw
+the notice, the start and the end, and took it for the whole. A layer that caps results lowers the budget it
+forwards instead of cutting again, and a cut read says on its first line what it left out and the `offset` that
+reads it.
+
 Claude Code refuses an MCP tool's output past 25,000 tokens (`MAX_MCP_OUTPUT_TOKENS`, which Persona does not set) and
 saves it to a file instead, so a result over it costs the call and the reads that recover it: on one install, 54 `kb_get`
 failures in 30 days, all on projects, then about 70 Bash / Read / sub-agent calls. Characters are a poor measure. With
