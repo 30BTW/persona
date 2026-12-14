@@ -42,6 +42,7 @@ const oldHubJSON = `{
   "trusted_extension_markets": ["https://market.example.com"],
   "extension_market": {"proxy": "socks5://[fd00::20]:1080"},
   "extension_resources": {"default_memory_mb": 384, "oom_score_adj": 600},
+  "extension_sandbox_grants": {"example": {"read": ["/opt/example"]}},
   "extension_runtime": {"path": "/runtime/deno", "version": "2.9.6", "sha256": "example-digest"},
   "ui_page_sessions": {"principal": 4, "extension": 32, "runtime": 128},
   "usage": {"sources": [{"id": "relay", "key": "secret-key"}]},

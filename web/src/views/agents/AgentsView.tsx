@@ -45,7 +45,10 @@ import { composing } from "../../lib/send-history";
 import { storedPageDraft, storePageDraft } from "../../lib/drafts";
 import { fetchHiddenSessions, personalHideDeps, personalOrder, personalSessions, restoreAgentSession, type AgentSession } from "../../lib/agents";
 import { SESSIONS_LIST_FEATURE } from "../../lib/session-list";
-import { useStore } from "../../lib/store";
+import { hubHas, useStore } from "../../lib/store";
+import { remoteImageURL, REMOTE_IMAGES_FEATURE } from "../../lib/reply-images";
+import { SignedImg } from "../../ui/SignedImg";
+import { ExternalImage } from "../../ui/ExternalImage";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { PagedSessionList } from "./PagedSessionList";
@@ -444,6 +447,7 @@ function MessageRow({ m }: { m: AgentMessage }) {
               {v.detail ? <pre className="mt-1 max-h-60 overflow-auto text-[11px] whitespace-pre-wrap text-ink-3">{v.detail}</pre> : <p className="mt-1 text-[11px] text-ink-3">{t("agents-agentsview.no_detail")}</p>}
             </DisclosureSection>
           );
+        if (v.kind === "attachment") return <AttachmentBlock key={i} name={v.name} image={v.image} url={v.url} />;
         return (
           <pre key={i} className="max-w-full overflow-auto rounded-control bg-inset px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-ink-3 shadow-hairline">{v.json}</pre>
         );
@@ -455,6 +459,53 @@ function MessageRow({ m }: { m: AgentMessage }) {
     </div>
   );
 }
+
+/** An attachment block (#31778). An image with a safe https:// address loads through the hub's remote image route
+ *  (docs/protocol/protocol.md "Remote images (#9473)": the picture's host sees the hub, never the reader, and only
+ *  checked picture types come back), lazily and bounded, and opens its original in a new tab without a referrer.
+ *  A hub without that route asks first through the shared consent gate (ui/ExternalImage.tsx), as any picture from
+ *  elsewhere does. Anything else, or a picture that fails, is a chip with its file name only, never the block's JSON or
+ *  a path on the source's computer. */
+function AttachmentBlock({ name, image, url }: { name: string; image: boolean; url: string | null }) {
+  const through = useStore((s) => hubHas(s.features, REMOTE_IMAGES_FEATURE));
+  const [failed, setFailed] = useState(false);
+  const label = name || t("agents-agentsview.attachment");
+  if (image && url && !through)
+    return (
+      <span className="block max-w-[min(100%,360px)]">
+        <ExternalImage src={url} alt={label} loading="lazy" decoding="async" className="block max-h-[320px] w-auto max-w-full rounded-control object-contain" />
+      </span>
+    );
+  if (image && url && !failed)
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer" className="block max-w-[min(100%,360px)] overflow-hidden rounded-control shadow-hairline" title={t("agents-agentsview.open_image", { name: label })}>
+        <SignedImg
+          src={remoteImageURL(url, ATTACHMENT_IMAGE_SIZE)}
+          alt={label}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="block max-h-[320px] w-auto max-w-full bg-inset object-contain"
+        />
+      </a>
+    );
+  const chipClass = "inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-control bg-inset px-2.5 py-1 text-label text-ink-2 shadow-hairline";
+  const chip = (
+    <>
+      <Icon name={image ? "image" : "file"} size={12} />
+      <span className="min-w-0 truncate">{label}</span>
+    </>
+  );
+  return url ? (
+    <a href={url} target="_blank" rel="noopener noreferrer" className={cx(chipClass, "hover:text-ink")} title={label}>{chip}</a>
+  ) : (
+    <span className={chipClass} title={label}>{chip}</span>
+  );
+}
+
+/** The long side an attachment picture is fetched at: twice its largest drawn box, for sharp high-density screens. */
+const ATTACHMENT_IMAGE_SIZE = 720;
 
 export function AgentComposer({ id, disabled, reason, onSend }: { id: string; disabled: boolean; reason: string; onSend: (text: string) => void }) {
   const draftKey = personalAgentDraftKey(id);

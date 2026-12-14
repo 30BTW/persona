@@ -13751,6 +13751,10 @@
     {
       "name": "admin_hub_hide_notice_policy_note",
       "value": "Hides routine Persona server update banners across clients. Compatibility alerts, active updates, and rollback notices still appear."
+    },
+    {
+      "name": "personal_agent_image_load",
+      "value": "Load image from {host}"
     }
   ]
 }

@@ -13751,6 +13751,10 @@
     {
       "name": "admin_hub_hide_notice_policy_note",
       "value": "各クライアントで通常の Persona サーバー更新バナーを非表示にします。互換性の警告、進行中の更新、ロールバック通知は引き続き表示されます。"
+    },
+    {
+      "name": "personal_agent_image_load",
+      "value": "{host} から画像を読み込む"
     }
   ]
 }

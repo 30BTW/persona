@@ -428,6 +428,12 @@ func (ps *extensions) confine(ctx context.Context, p *extension.Extension, hp *h
 			MemoryMB: limits.MemoryMB, CPUPercent: limits.CPUPercent, OOMScoreAdj: s.OOMScoreAdj, Scope: sup.Scope, Env: os.Environ()}
 		if runtime.GOOS == "darwin" {
 			plan.ProxyURL = proxyURL
+			// Checked again at every start, so a path changed since (a link moved, a folder made writable) is caught.
+			grants, err := ps.sandboxGrants(p.Record.ID, p.Record.StorageKey())
+			if err != nil {
+				return "", nil, nil, err
+			}
+			plan.Grants = grants
 			name, a, env := sandbox.Darwin(plan)
 			return name, a, env, nil
 		}
