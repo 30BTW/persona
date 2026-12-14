@@ -509,7 +509,12 @@ func (s *Service) editPin(ctx context.Context, command convpins.Command) (receip
 				}
 				session, ok := s.devs.Session(machine, id)
 				host, known := s.fleetMachine(machine)
-				return session, ok && known && (host.isAssistant(session) || session.LogicalPlaceholder && session.Assistant)
+				if !ok || !known {
+					return proto.Session{}, false
+				}
+				// Target consumes the manager's Assistant classification, which raw device rows can lack.
+				session.Assistant = host.isAssistant(session) || session.LogicalPlaceholder && session.Assistant
+				return session, session.Assistant
 			})
 			if err != nil {
 				return "", err

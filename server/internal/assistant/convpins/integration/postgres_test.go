@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -43,6 +44,40 @@ func observed(t *testing.T, observer *pgx.Conn) [3]g.Row {
 		t.Fatal(err)
 	}
 	return rows
+}
+
+func TestPostgresPinOrdinaryClaudeInventory(t *testing.T) {
+	const managerID = "m-010203"
+	store, _, _ := postgres(t)
+	host := g.Inventory("mac", g.Main, g.Other, second)
+	origins := map[string]any{}
+	for i, status := range []string{proto.StatusDone, proto.StatusOffline} {
+		row := &host.Rows[i+1]
+		// The manager sets Assistant on the public row. The device inventory has the headless Claude row.
+		row.Assistant = false
+		row.Cwd = "/home/u/.persona/assistant-" + managerID
+		row.Status = status
+		row.Launcher = "claude"
+		row.StartedByPersona = true
+		origins[row.SessionID] = map[string]string{"machine_id": host.Machine, "origin": assistant.OriginUser, "by": "start"}
+	}
+	g.Put(t, store, "assistant.origins", origins)
+	service := assistant.New(assistant.Options{ID: managerID, Store: func() assistant.Store { return store }, Hub: g.ObservedHub{Hub: host}, Devices: host.Fleet(), Modules: []modapi.Module{}})
+	for _, row := range host.Rows[1:] {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, g.Root+"/conversations/"+row.SessionID+"/pin", nil)
+		request.Header.Set(w.RoleHeader, "full")
+		request.Header.Set(w.ManagerHeader, managerID)
+		result := httptest.NewRecorder()
+		service.ServeHTTP(result, request)
+		if result.Code != http.StatusOK {
+			t.Fatalf("pin %s conversation: got %d %s, want 200", row.Status, result.Code, result.Body)
+		}
+		var receipt w.ConversationPinReceipt
+		if err := json.Unmarshal(result.Body.Bytes(), &receipt); err != nil || string(receipt.ConversationID) != row.SessionID || !receipt.Pinned || !receipt.Changed {
+			t.Fatalf("pin %s conversation: unexpected receipt %s", row.Status, result.Body)
+		}
+	}
+	wantPins(t, profile(t, store), second, g.Other)
 }
 
 func TestPostgresArchiveRollback(t *testing.T) {
