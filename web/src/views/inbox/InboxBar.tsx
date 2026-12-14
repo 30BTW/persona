@@ -11,6 +11,7 @@ import { type BarChoice, type BarEntry } from "../../lib/inbox-bar";
 import type { Grouping } from "../../lib/inbox-groups";
 import { cx, Menu, useMenu } from "../../ui/atoms";
 import { CountBadge } from "../../ui/CountBadge";
+import { Icon } from "../../ui/icons";
 import { nextTab } from "../../ui/roving";
 import { useSidewaysRow } from "../../ui/use-sideways-row";
 
@@ -59,9 +60,8 @@ function useBeyond(ref: RefObject<HTMLElement | null>, key: string): { left: num
   return { ...beyond, measure };
 }
 
-// How a list's rows are grouped (Lucide's list-tree), not which show: apart from the filter mark, as iOS keeps its
-// capsule's grouping control apart from its filter (DESIGN_SYSTEM 3.4 "List controls").
-const GROUPING_MARK = "M21 12h-8M21 6H8M21 18h-8M3 6v4c0 1.1.9 2 2 2h3M3 10v6c0 1.1.9 2 2 2h3";
+// How a list's rows are grouped (the icon library's list-tree), not which show: apart from the filter mark, as iOS keeps
+// its capsule's grouping control apart from its filter (DESIGN_SYSTEM 3.4 "List controls").
 
 /** The grouping menu's button: IconButton's look and size, the menu said to assistive technology, drawn here as the
  *  Agents list draws its own list menu button (Sidebar's ListMenuButton). Not IconButton with a mark in the icon set:
@@ -83,9 +83,7 @@ function GroupingButton({ open, onClick }: { open: boolean; onClick: MouseEventH
       )}
       style={{ width: 24, height: 24 }}
     >
-      <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d={GROUPING_MARK} />
-      </svg>
+      <Icon name="list-tree" size={13} />
     </button>
   );
 }

@@ -331,7 +331,7 @@ export default defineConfig({
   // Each test file's worker reuses the code V8 compiled for jsdom, React and Vitest in earlier ones (src/test-compile-cache.ts).
   test: {
     globalSetup: ["scripts/installed-deps.mjs"],
-    setupFiles: ["src/i18n/test-setup.ts", "src/test-compile-cache.ts"],
+    setupFiles: ["src/i18n/test-setup.ts", "src/test-compile-cache.ts", "src/ui/icon-library/test-setup.ts"],
     env: testCompileCacheEnv(),
     execArgv: ["--no-experimental-webstorage"],
     // A late console line (a React act warning from a lazy chunk that settles as the file ends) is forwarded to the

@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunStep } from "../../lib/run-step";
-import { Icon } from "../../ui/icons";
+import { Icon, iconStroke } from "../../ui/icons";
 import { FADE_OUT_MS, LINGER_MS } from "../../ui/motion";
 import { formatBackgroundWhat, RunningStatusView, statusWords, WaitingView } from "./RunningStatusBar";
 
@@ -192,7 +192,7 @@ describe("RunningStatusView", () => {
       expect(box.textContent).toContain("后台任务 · Build release");
       expect(box.querySelector("[data-running-done]")).toBeNull();
       expect(box.querySelector(".status-done")).toBeNull();
-      expect(box.querySelector("svg")?.getAttribute("stroke-width")).toBe("1.9");
+      expect(box.querySelector("svg")?.getAttribute("stroke-width")).toBe(String(iconStroke(14))); // the library's stroke at 14 px
       expect(box.querySelector("svg")?.outerHTML).toBe(statusIcon("terminal"));
       expect(box.innerHTML).not.toContain(statusIcon("sparkles"));
       act(() => { vi.advanceTimersByTime(LINGER_MS); });

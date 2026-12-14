@@ -21,26 +21,23 @@ import { useItemReadOnly } from "./item-write-gate";
 import { INBOX_DETAIL_STATUS, projectInboxDetailToolbar } from "./inbox-detail-toolbar-placements";
 import larkMark from "./lark.svg";
 
-// ── glyphs not in ui/icons (Beautiful UI grammar: 24 grid, round caps, currentColor) ──
+// ── the inbox's own glyph names, each an icon of the library (ui/icon-library) ──
 
 const GLYPHS = {
-  sheet: <g><rect x="3" y="3" width="18" height="18" rx="2.5" /><path d="M3 9h18M3 15h18M9 3v18" /></g>,
-  base: <g><rect x="3" y="3" width="7.5" height="7.5" rx="1.8" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8" /></g>,
-  doc: <g><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h5" /></g>,
-  moments: <g><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3.2" /><path d="M12 3v5.8M20.2 15.6l-5.4-2.4M3.8 15.6l5.4-2.4" /></g>,
-  hand: <g><path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15" /></g>,
-  question: <g><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z" /><path d="M9.6 9.6a2.4 2.4 0 0 1 4.7.8c0 1.6-2.3 2-2.3 3.4M12 16.3h.01" /></g>,
-  undo: <g><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></g>,
-  reply: <g><path d="M9 17 4 12l5-5" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></g>,
-};
+  sheet: "sheet",
+  base: "layout-grid",
+  doc: "file-text",
+  moments: "aperture",
+  hand: "hand",
+  question: "message-circle-question",
+  undo: "undo-2",
+  reply: "reply",
+} as const satisfies Record<string, IconName>;
 export type GlyphName = keyof typeof GLYPHS;
 
-export function Glyph({ name, size = 15, stroke = 1.9, className, style }: { name: GlyphName; size?: number; stroke?: number; className?: string; style?: CSSProperties }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className} style={style}>
-      {GLYPHS[name]}
-    </svg>
-  );
+/** `stroke` is kept so callers type-check; the library sets the stroke from the size. */
+export function Glyph({ name, size = 15, className, style }: { name: GlyphName; size?: number; stroke?: number; className?: string; style?: CSSProperties }) {
+  return <Icon name={GLYPHS[name]} size={size} className={className} style={style} />;
 }
 
 /** ✦ before an AI line (the summary, the AI twin's note); `ai`: in the AI's own color, as a list row's summary marks

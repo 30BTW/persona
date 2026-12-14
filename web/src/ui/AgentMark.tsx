@@ -23,6 +23,7 @@
 import { t } from "../i18n";
 import { agentLetter, agentName, isMarked, markId, sessionAgent, type AgentSurface, type MarkedAgent } from "../lib/agent-kind";
 import { cx } from "./atoms";
+import { Icon } from "./icons";
 import { useMarkFailed } from "./mark-file";
 import claudeMark from "./brands/claude.svg?no-inline";
 import codexMark from "./brands/codex.svg?no-inline";
@@ -126,39 +127,28 @@ function CliBadge({ size }: { size: number }) {
       className="absolute flex items-center justify-center rounded-[3px] bg-ink text-page ring-1 ring-page"
       style={{ width: side, height: side, right: -Math.round(side * 0.35), bottom: -Math.round(side * 0.3) }}
     >
-      <svg viewBox="0 0 12 12" width={side - 2} height={side - 2} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3.6 3.6 1.4 6l2.2 2.4M8.4 3.6 10.6 6 8.4 8.4M6.9 2.6 5.1 9.4" />
-      </svg>
+      <Icon name="code-xml" size={side - 2} />
     </span>
   );
 }
 
 /**
  * "On another computer" (#5421, cindy's RemoteSignalOverlay, the same mark its header and sidebar draw for an Agent that
- * runs elsewhere): one arc and a dot off the mark's upper right corner, in the mark's text color. It overhangs the box
- * without taking room, so a mark with it lines up with one without. Drawn on a 16-unit canvas whose lower-left 12.5 units
- * are the mark's box.
+ * runs elsewhere): arcs and a dot off the mark's upper right corner, in the mark's text color. It overhangs the box
+ * without taking room, so a mark with it lines up with one without.
  */
 export function RemoteSignal({ size }: { size: number }) {
-  const unit = size / 12.5;
-  const band = 3.5 * unit;
+  // the library's remote-signal: its dot at (5, 19) of the 24 grid, put on the mark's upper right corner
+  const side = Math.round(size * 0.55);
   return (
-    <svg
+    <span
       aria-hidden
       data-agent-remote
-      viewBox="0 0 16 16"
-      width={16 * unit}
-      height={16 * unit}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.4}
-      strokeLinecap="round"
       className="pointer-events-none absolute"
-      style={{ right: 0.1 * size - band, top: 0.1 * size - band }}
+      style={{ left: 0.9 * size - (side * 5) / 24, top: 0.1 * size - (side * 19) / 24, width: side, height: side }}
     >
-      <path d="M12 1.4A2.6 2.6 0 0 1 14.6 4" />
-      <circle cx="12.6" cy="3.4" r="0.95" fill="currentColor" stroke="none" />
-    </svg>
+      <Icon name="remote-signal" size={side} className="block" />
+    </span>
   );
 }
 

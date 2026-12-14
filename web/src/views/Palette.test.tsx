@@ -11,6 +11,7 @@ import type { Session } from "../lib/types";
 import { placeHits } from "../lib/palette";
 import { ShortcutHelp } from "./ShortcutHelp";
 import { ShortcutSettings } from "./settings/ShortcutSettings";
+import { iconNodes } from "../ui/icon-library/Icon";
 
 // the modules read the colour scheme and this browser's settings when they load
 vi.hoisted(() => {
@@ -173,7 +174,7 @@ describe("a Persona chat in the search", () => {
       const html = render("");
       expect(html).toContain(t("sidebar.main_chat"));
       expect(html).not.toContain(">Assistant name</span>");
-      expect(html).toContain('M3 10.5 12 3l9 7.5');
+      expect(html).toContain(iconNodes("house")?.[0]?.[1].d); // the home symbol
       expect(render(t("sidebar.main_chat"))).toContain(t("sidebar.main_chat"));
     } finally { Object.assign(getState(), { assistant: kept }); }
   });

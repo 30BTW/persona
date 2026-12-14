@@ -13,20 +13,10 @@ import { Icon } from "../../ui/icons";
 import { MOVE_MS } from "../../ui/motion";
 import { useEscapeClose } from "../../ui/overlay";
 
-// ── the marks (cindy's lucide Circle, CircleCheck and loader arc, in the 24-unit stroke grammar of ui/icons.tsx) ──
+// ── the marks (cindy's Circle, CircleCheck and loader arc: the icon library's circle, circle-check, loader-circle) ──
 
-const RING = { cx: 12, cy: 12, r: 10 };
-/** The marks' size and stroke (cindy's 18 at 1.5). */
+/** The marks' size (cindy's 18); the stroke is the library's for that size. */
 const MARK = 18;
-const MARK_STROKE = 1.5;
-
-function Svg({ className, children }: { className?: string; children: React.ReactNode }) {
-  return (
-    <svg width={MARK} height={MARK} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={MARK_STROKE} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" className={cx("shrink-0", className)}>
-      {children}
-    </svg>
-  );
-}
 
 /** One turn of the arc, while the turn runs (cindy's spinner cycle). */
 const ARC_TURN_MS = 1000;
@@ -38,21 +28,14 @@ const ARC_TURN_MS = 1000;
 function ActiveMark({ live }: { live?: boolean }) {
   return (
     <span className="inline-flex shrink-0 items-center justify-center text-ink" data-plan-arc={live ? "turning" : "still"} style={live ? spinStyle(ARC_TURN_MS) : undefined}>
-      <Svg>
-        <path d="M22 12a10 10 0 1 1-6.91-9.51" />
-      </Svg>
+      <Icon name="loader-circle" size={MARK} className="shrink-0" />
     </span>
   );
 }
 
 function TodoMark({ status, live }: { status: Todo["status"]; live?: boolean }) {
   if (status === "in_progress") return <ActiveMark live={live} />;
-  return (
-    <Svg className={status === "completed" ? "text-tool-ink" : "text-ink"}>
-      <circle {...RING} />
-      {status === "completed" && <path d="m9 12 2 2 4-4" />}
-    </Svg>
-  );
+  return <Icon name={status === "completed" ? "circle-check" : "circle"} size={MARK} className={cx("shrink-0", status === "completed" ? "text-tool-ink" : "text-ink")} />;
 }
 
 /** A step's words: done ones dimmed, the one in progress weighted (`active`: medium in the card, semibold in the

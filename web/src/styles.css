@@ -150,7 +150,7 @@
   --field: #efeff3;
   /* A dropdown's arrow (#2314, the select rule below): ui/icons.tsx `chevron` stroked in --ink-3. A background image
      cannot read var(), so the color is written out here; ui/select-chevron.test.tsx keeps it equal to --ink-3. */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a5a63' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a5a63' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe: #49494913;
   --stripe-bg: #f5f5f5;
   --accent: #0285ff;
@@ -233,7 +233,7 @@
   --line: #202024;
   --line-strong: #2e2e33;
   --field: #1b1b1e;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2392929b' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2392929b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe: #ffffff0e;
   --stripe-bg: #1b1c1e;
   --accent: #3d9aff;
@@ -468,7 +468,7 @@ body {
   --ink: #18181b;
   --ink-2: #4a4a52;
   --ink-3: #56565e;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2356565e' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2356565e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #efeff1;
   --accent-tint: #e0e0e4;
   --red-tint: #eeeef0;
@@ -490,7 +490,7 @@ body {
   --ink: #0f1720;
   --ink-2: #46515f;
   --ink-3: #525e6c;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23525e6c' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23525e6c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #f2f4f7;
   --accent-tint: #dce2ea;
   --red-tint: #f2f5f8;
@@ -514,7 +514,7 @@ body {
   --ink: #1f1e1b;
   --ink-2: #55524b;
   --ink-3: #5f5b53;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f5b53' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f5b53' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #f5f3ec;
   --accent-tint: #e3dfd4;
   --red-tint: #f6f4ee;
@@ -537,7 +537,7 @@ body {
   --ink: #121528;
   --ink-2: #4a4e66;
   --ink-3: #555a72;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555a72' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555a72' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #f2f3f9;
   --accent-tint: #dde0ef;
   --red-tint: #f3f4fa;
@@ -560,7 +560,7 @@ body {
   --ink: #0a0a0a;
   --ink-2: #444444;
   --ink-3: #545454;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23545454' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23545454' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #f1f1f1;
   --accent-tint: #e0e0e0;
   --red-tint: #f2f2f2;
@@ -583,7 +583,7 @@ body {
   --ink: #101e16;
   --ink-2: #415448;
   --ink-3: #4d6255;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234d6255' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234d6255' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #eef4f0;
   --accent-tint: #d8e5dc;
   --red-tint: #edf3ef;
@@ -607,7 +607,7 @@ body {
   --ink: #1b1629;
   --ink-2: #4e4766;
   --ink-3: #595273;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23595273' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23595273' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #f3f0f9;
   --accent-tint: #e3def2;
   --red-tint: #f3f0fa;
@@ -632,7 +632,7 @@ body {
   --ink: #1a1610;
   --ink-2: #4f4638;
   --ink-3: #5d5343;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235d5343' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235d5343' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #f3ece0;
   --accent-tint: #e9e0ce;
   --red-tint: #f3ede0;
@@ -655,7 +655,7 @@ body {
   --ink: #ececf0;
   --ink-2: #a8a8b2;
   --ink-3: #a0a0aa;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a0a0aa' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a0a0aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #242427;
   --accent-tint: #34343a;
   --red-tint: #1b1b1e;
@@ -679,7 +679,7 @@ body {
   --ink: #d6e0ea;
   --ink-2: #b0bccb;
   --ink-3: #a1aebd;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1aebd' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1aebd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #262c34;
   --accent-tint: #363e49;
   --red-tint: #1f242c;
@@ -705,7 +705,7 @@ body {
   --ink: #edeae3;
   --ink-2: #b4afa6;
   --ink-3: #aca79e;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aca79e' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aca79e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #292825;
   --accent-tint: #3b3935;
   --red-tint: #21201e;
@@ -731,7 +731,7 @@ body {
   --ink: #e6e9f5;
   --ink-2: #a9b0c9;
   --ink-3: #9aa2bf;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239aa2bf' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239aa2bf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #161b2c;
   --accent-tint: #283049;
   --red-tint: #141a2c;
@@ -757,7 +757,7 @@ body {
   --ink: #f7f7f9;
   --ink-2: #a8a8b0;
   --ink-3: #96969f;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2396969f' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2396969f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #121215;
   --accent-tint: #212126;
   --red-tint: #0b0b0d;
@@ -781,7 +781,7 @@ body {
   --ink: #e8f2ec;
   --ink-2: #a8bfb1;
   --ink-3: #99b1a3;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2399b1a3' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2399b1a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #17251e;
   --accent-tint: #283b31;
   --red-tint: #101b16;
@@ -807,7 +807,7 @@ body {
   --ink: #eeeaf8;
   --ink-2: #b4acc9;
   --ink-3: #a49bbb;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a49bbb' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a49bbb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #1e1a2d;
   --accent-tint: #322b47;
   --red-tint: #171322;
@@ -833,7 +833,7 @@ body {
   --ink: #f3ede2;
   --ink-2: #bab0a0;
   --ink-3: #aba08f;
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aba08f' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aba08f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9c0 0-4.4 6-6 6S6 9 6 9'/%3E%3C/svg%3E");
   --stripe-bg: #1e1a16;
   --accent-tint: #322c25;
   --red-tint: #161310;

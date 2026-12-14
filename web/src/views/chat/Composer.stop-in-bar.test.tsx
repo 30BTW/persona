@@ -6,6 +6,7 @@ import { t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { sendDraft } from "../../lib/drafts";
 import { COMPACT_COMPOSER } from "./composer-grow";
+import { iconNodes } from "../../ui/icon-library/Icon";
 
 const view = vi.hoisted(() => {
   const state = { wide: true };
@@ -103,7 +104,7 @@ describe("Composer Stop and Send", () => {
     expect(button.classList.contains("touch-hit")).toBe(true);
     expect(button.classList.contains("bg-ink")).toBe(false);
     expect(button.classList.contains("text-red")).toBe(true);
-    expect(button.querySelector('svg[aria-hidden="true"] rect')).not.toBeNull();
+    expect(button.querySelector('svg[aria-hidden="true"] path')?.getAttribute("d")).toBe(iconNodes("stop")?.[0]?.[1].d); // the stop square
     act(() => button.click());
     expect(onStop).toHaveBeenCalledOnce();
 
