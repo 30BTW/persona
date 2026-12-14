@@ -2875,6 +2875,13 @@ nothing is refused. Off, the map reads and draws what it did before and the topi
 parents and their points are kept. The mock hub's `MOCK_KB_TOPIC_TREE=1` (`scripts/mock/kb_topic_tree_mock.py`) has
 fictional nested topics, and `MOCK_KB_TOPICS_DIR=<topics dir>` reads a knowledge base's `topics/` directory instead.
 
+**Keeping the place on the topic tree map** (`web/src/lib/kb-map-place.ts`). With the switch on, the knowledge map
+remembers which topics the person opened or closed and the node they last picked, in this browser only
+(`localStorage`, one entry per assistant, at most 200 changes and a 16-level path) and draws them again on the next
+visit, so the map does not start from the root. Only the topic tree does this, since only its node ids (`t:<slug>`)
+stay the same when the map is rebuilt. A kept node that no longer exists is skipped; a picked one that is gone falls
+back to the nearest topic above it that is still there. Nothing is sent to the hub.
+
 **Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
 It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
 explicit manager with `PUT /api/v1/assistant` and checks `expected_collaboration_roles` to avoid overwriting another

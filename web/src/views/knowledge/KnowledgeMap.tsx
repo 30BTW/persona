@@ -10,6 +10,7 @@ import { api, enc, errorText, isAbort } from "../../lib/api";
 import { BASE } from "../../lib/base";
 import { type KBDetail, type KBDetailResponse, type KBEntry, type KBList } from "../../lib/kb";
 import { pointDay, pointSources, pointWarns, POINT_KINDS, pointKindLabel } from "../../lib/kb-points";
+import { applyFolds, pickAgain, readPlace, wayTo, withFold, withPick, writePlace, type Place } from "../../lib/kb-map-place";
 import { buildProjectMap, buildTopicMap, buildTopicTreeMap, layout, links, moved, pointsUnder, walk, type Box, type Layout, type MapNode, type Placed, type SummaryItem, type TopicData } from "../../lib/kb-map";
 import { buildTreeMap, canMove, nodeId, SUGGESTED_DEPTH, type Verdict } from "../../lib/kb-tree";
 import { navigate } from "../../lib/router";
@@ -21,6 +22,7 @@ import { Icon } from "../../ui/icons";
 import { onSegmentKey } from "../../ui/Segmented";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { settingsHref } from "../../lib/settings-href";
+import { currentKBScope } from "./cache";
 import { ErrorBox } from "./KBList";
 import { Card, SectionTitle, TonePill } from "./KBParts";
 import { moveProject, nodeMenu, ProjectHome, TreeRootPanel, useTreeData } from "./ProjectTree";
@@ -349,6 +351,19 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
   const [zoom, setZoom] = useState(1);
   const host = useRef<HTMLDivElement>(null);
   const root = load && "root" in load && !load.empty ? load.root : null;
+  // The topic tree keeps where it was left (lib/kb-map-place.ts): what was opened or closed is drawn again on each fresh
+  // build, before the layout; the picked node is picked again below, once the parents are known. Nothing of it for the
+  // other maps, whose ids change when they are rebuilt.
+  const scope = currentKBScope();
+  const keep = useRef<{ tree: boolean; scope: string; place: Place; parents: Map<string, MapNode | null> }>({ tree: false, scope: "", place: { folds: [], sel: [] }, parents: new Map() });
+  const restored = useMemo(() => {
+    if (!root?.tree) return null;
+    const place = readPlace(scope);
+    keep.current.place = place; // what changes from here on is added to what was read for this build
+    return { place, pick: pickAgain(applyFolds(root, place), place) };
+  }, [root, scope]);
+  keep.current.tree = Boolean(root?.tree);
+  keep.current.scope = scope;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `folds` stands for the folding the layout reads off the nodes
   const L = useMemo(() => (root ? layout(root, measure) : null), [root, folds]);
   // Opening or closing a branch keeps that node where it is on screen. The new layout is drawn moved by `shift`, so the node
@@ -387,6 +402,13 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
     if (root) walk(root, (n, p) => m.set(n.id, p));
     return m;
   }, [root]);
+  keep.current.parents = parents;
+  const remember = useCallback((fn: (p: Place) => Place) => {
+    const k = keep.current;
+    if (!k.tree) return;
+    k.place = fn(k.place);
+    writePlace(k.scope, k.place);
+  }, []);
   const pick = (v: View) => {
     if (v === view) return;
     setSel("");
@@ -399,16 +421,25 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
     kept.current = p ? { id: n.id, x: p.x + shift.x, y: p.y + shift.y } : null;
     n.collapsed = !n.collapsed;
     if (view === "tree") closed.current.set(n.id, n.collapsed);
+    remember((pl) => withFold(pl, n.id, n.collapsed === true));
     bump((x) => x + 1);
-  }, []);
+  }, [remember]);
   // Opened from the side panel: its branch opens, and the map brings it to the middle once it is laid out.
   const centerOn = useRef("");
   const reveal = useCallback((n: MapNode) => {
     for (let p = parents.get(n.id); p; p = parents.get(p.id)) p.collapsed = false;
     centerOn.current = n.id;
     setSel(n.id);
+    remember((pl) => withPick(pl, wayTo(n.id, parents)));
     bump((x) => x + 1);
-  }, [parents]);
+  }, [parents, remember]);
+  // A fresh build of the topic tree picks the kept node again, unless one is picked already.
+  const selNow = useRef("");
+  selNow.current = sel;
+  useEffect(() => {
+    const n = restored?.pick && byId.get(restored.pick);
+    if (n && !selNow.current) reveal(n);
+  }, [restored, byId, reveal]);
   useEffect(() => {
     const el = host.current, p = centerOn.current && L?.placed.find((x) => x.node.id === centerOn.current);
     if (!el || !p) return;
@@ -445,9 +476,12 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
   const drag = useMemo<DragApi>(() => ({ canDrop, onDrop: drop }), [canDrop, drop]);
   const dragEnabled = view === "tree" && mode === "tree" && tree.list ? drag : undefined;
   const onMenu = view === "tree" && tree.list ? (n: MapNode, at: MenuAt) => { if (n.project) setMenu({ node: n, at }); } : undefined;
+  // The topic tree (root.tree) opens its panel as a sheet on a narrow screen too, where the side panel is not shown.
+  const topicSheet = view === "topics" && root?.tree === true;
   const choose = (n: MapNode) => {
     setSel(n.id);
-    if (view === "tree" && n.project) setSheet(true);
+    remember((pl) => withPick(pl, n.kind === "root" ? [] : wayTo(n.id, parents)));
+    if ((view === "tree" && n.project) || (topicSheet && n.kind !== "root")) setSheet(true);
   };
   const panel = (n: MapNode) => view === "tree"
     ? n.project
@@ -501,7 +535,7 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
           <div className="relative min-w-0 flex-1">
             <div ref={host} onKeyDown={zoomKey} className="absolute inset-0 cursor-grab select-none overflow-auto bg-canvas active:cursor-grabbing"
               style={{ backgroundImage: "radial-gradient(var(--line-strong) 1px, transparent 1px)", backgroundSize: "22px 22px", touchAction: "pan-x pan-y", overflowAnchor: "none" }}>
-              {L && <MapCanvas key={view === "tree" ? `tree:${mode}` : view} L={L} shift={shift} title={load.root.title} sel={selected?.id ?? ""} zoom={zoom} onFit={setZoom} onSelect={choose} onToggle={toggle} drag={dragEnabled} onMenu={onMenu} />}
+              {L && <MapCanvas key={view === "tree" ? `tree:${mode}` : view} L={L} shift={shift} title={load.root.title} sel={selected?.id ?? ""} zoom={zoom} onFit={setZoom} start={restored?.pick} onSelect={choose} onToggle={toggle} drag={dragEnabled} onMenu={onMenu} />}
             </div>
             {view === "tree" && arrange("absolute top-3 left-3 z-10 inline-flex bg-surface md:hidden")}
             <div className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-0.5 rounded-[12px] bg-surface p-1 text-[12px] shadow-overlay">
@@ -514,7 +548,7 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
           <aside aria-label={t("knowledge-knowledgemap.details")} className="hidden w-[380px] shrink-0 overflow-y-auto border-l border-line bg-surface lg:block">
             {selected && panel(selected)}
           </aside>
-          {view === "tree" && sheet && selected?.project && (
+          {sheet && ((view === "tree" && selected?.project) || (topicSheet && selected && selected.kind !== "root")) && (
             // phone and narrow windows: the same panel as a sheet from the bottom
             <div className="fixed inset-x-0 bottom-0 z-30 max-h-[62vh] overflow-y-auto rounded-t-[16px] bg-surface shadow-overlay lg:hidden" data-tree-sheet="">
               <div className="sticky top-0 z-[1] flex justify-end bg-surface px-3 pt-2"><IconButton icon="x" label={t("knowledge-knowledgemap.close")} size={28} onClick={() => setSheet(false)} /></div>
@@ -567,8 +601,8 @@ type DragApi = { canDrop: (a: MapNode, b: MapNode) => Verdict; onDrop: (a: MapNo
 /** How far a press moves before it is a drag, and how long a finger holds for the node menu. */
 const DRAG_PX = 6, HOLD_MS = 450;
 
-function MapCanvas({ L, shift, title, sel, zoom, onFit, onSelect, onToggle, drag, onMenu }: {
-  L: Layout; shift: Shift; title: string; sel: string; zoom: number; onFit: (z: number) => void; onSelect: (n: MapNode) => void; onToggle: (n: MapNode) => void;
+function MapCanvas({ L, shift, title, sel, zoom, start, onFit, onSelect, onToggle, drag, onMenu }: {
+  L: Layout; shift: Shift; title: string; sel: string; zoom: number; start?: string; onFit: (z: number) => void; onSelect: (n: MapNode) => void; onToggle: (n: MapNode) => void;
   drag?: DragApi;
   /** a project node's menu (right click, Shift+F10, a long press) */
   onMenu?: (n: MapNode, at: MenuAt) => void;
@@ -669,7 +703,10 @@ function MapCanvas({ L, shift, title, sel, zoom, onFit, onSelect, onToggle, drag
     fitted.current = "done";
     const s = box.current!.getBoundingClientRect(), h = host.getBoundingClientRect();
     const left = s.left - h.left + host.scrollLeft, top = s.top - h.top + host.scrollTop; // where the map sits inside the padding
-    host.scrollTo({ left: left + L.cx * zoom - host.clientWidth / 2, top: top + L.cy * zoom - host.clientHeight / 2 });
+    // the topic tree comes back where it was left: the picked node in the middle, not the root
+    const at = start ? L.placed.find((x) => x.node.id === start) : undefined;
+    if (at) host.scrollTo({ left: left + (at.x + at.box.w / 2) * zoom - host.clientWidth / 2, top: top + at.y * zoom - host.clientHeight / 2 });
+    else host.scrollTo({ left: left + L.cx * zoom - host.clientWidth / 2, top: top + L.cy * zoom - host.clientHeight / 2 });
   });
   // The edges and nodes, kept while only the zoom changes: a zoom resizes the drawing, nothing in it.
   const drawing = useMemo(() => draw(drawn, sel, onSelect, onToggle, { dragging, verdicts, drag, down, onMenu, suppress }), [drawn, sel, onSelect, onToggle, dragging, verdicts, drag, onMenu]);
