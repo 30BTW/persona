@@ -645,6 +645,41 @@ func savedIMessageBuiltin() extension.Record {
 	}
 }
 
+// Run the production Manager over stdio under the real manifest. The synthetic
+// Darwin node records the launch and answers reader calls over the RPC pipe.
+func standardIMessagePackage(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../extensions/imessage/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := extension.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, command := range []extension.Command{m.Runtime.Command, m.Node.Command} {
+		for _, path := range command.ByPlatform {
+			file := filepath.Join(dir, path)
+			if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+				t.Fatal(err)
+			}
+			launcher := fmt.Sprintf("#!/bin/sh\nPERSONA_TEST_PLUGIN=imessage exec %q \"$@\"\n", self)
+			if err := os.WriteFile(file, []byte(launcher), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, extension.ManifestFile), raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestIMessageSameSourcePostgres(t *testing.T) {
 	for _, keep := range []bool{true, false} {
 		t.Run(fmt.Sprintf("keep=%t", keep), func(t *testing.T) {
@@ -667,13 +702,22 @@ func TestIMessageSameSourcePostgres(t *testing.T) {
 			}
 			manager := newTestManager(t)
 			manager.store, manager.opts.Store = store, store
-			mac, calls := extensionNodeMachine(t, manager, "mac", "darwin", "arm64", false)
+			hub := hubOf(manager)
+			hub.mu.Lock()
+			hub.app = func(method string, _ json.RawMessage) (any, error) {
+				if method == extwire.HubMachinesStatus {
+					return map[string]any{"machine_id": "mac", "exists": true, "name": "Saved Mac"}, nil
+				}
+				return struct{}{}, nil
+			}
+			hub.mu.Unlock()
+			mac, calls := extensionNodeMachineServing(t, manager, "mac", "darwin", "arm64", imessageHistoryAnswer, false)
 			setBuiltinHandoffs(mac, before.ID)
 			startTestExtensions(t, manager)
 			t.Cleanup(manager.stopIMessageProviderForShutdown)
 			reg := manager.extensions.reg
 			phone := deviceToken("dev_phone", roleFull)
-			mid := stageOfficialIMessageMarket(t, manager, phone, imessageAIPluginPackage(t, filepath.Join(t.TempDir(), "calls")))
+			mid := stageOfficialIMessageMarket(t, manager, phone, standardIMessagePackage(t))
 			record, entry, err := manager.marketEntry(mid, before.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -726,6 +770,10 @@ func TestIMessageSameSourcePostgres(t *testing.T) {
 			readPage := func() string {
 				t.Helper()
 				waitConnectorOK(t, manager, before.ID)
+				c := manager.connectors.Get(before.ID)
+				if st := connector.StatusOf(ctx, c); c.ID() != sub.Connector || st.Account != "Saved Mac" {
+					t.Fatalf("lost account: %s %+v", c.ID(), st)
+				}
 				params := json.RawMessage(`{"id":"imessage","cursor":"17","fence_version":1}`)
 				raw, handled, err := manager.AppCall(ctx, assistantwire.AppCall{AppID: assistantwire.AppConnectors, Method: assistantwire.ConnectorsChanges, Params: params})
 				var page assistantwire.ChangesResult

@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 // The read tools' JSON answers for subscriptions (CallJSON), pinned in testdata/readjson (UPDATE_GOLDEN=1 writes
@@ -70,5 +73,32 @@ func golden(t *testing.T, path string, got json.RawMessage) {
 	want, err := os.ReadFile(path)
 	if err != nil || b.String() != string(want) {
 		t.Errorf("%s: got\n%s\nwant (%v)\n%s", path, b.String(), err, want)
+	}
+}
+
+// The offline program cannot import the host's MCP templates. Keep one rendered
+// artifact for both builds and reject drift in names, descriptions or schemas.
+func TestPackagedToolDescriptors(t *testing.T) {
+	tool := func(name string) wire.ConnectorTool {
+		def := prompts.Tool("imessage_" + name)
+		return wire.ConnectorTool{Name: def.Name, Description: def.Description, InputSchema: def.InputSchema}
+	}
+	data, err := json.MarshalIndent(struct {
+		Read  []wire.ConnectorTool `json:"read"`
+		Inbox wire.ConnectorTool   `json:"inbox"`
+	}{[]wire.ConnectorTool{tool("chats"), tool("read"), tool("search")}, tool("inbox_things")}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	const path = "../../../extensions/imessage/tools.json"
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("%s differs from the MCP prompts (%v), regenerate with UPDATE_GOLDEN=1", path, err)
 	}
 }

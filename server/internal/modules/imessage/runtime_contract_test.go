@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	standard "github.com/nwverse/persona/server/extensions/imessage"
@@ -74,12 +73,12 @@ func TestReaderResumesArchiveAndSubscriptionHistory(t *testing.T) {
 	}
 	query := connectorwire.CatalogQuery{Tool: "read", Args: json.RawMessage(fmt.Sprintf(`{"chat":%q,"before":%q}`, thread, page.Before))}
 	answer, err := resumed.CatalogCall(ctx, query)
-	var history messagesJSON
+	var history struct{ Messages []struct{ ID, Thread string } }
 	if err != nil || json.Unmarshal([]byte(answer), &history) != nil || len(history.Messages) != 1 || history.Messages[0].ID != "18" || history.Messages[0].Thread != thread {
 		t.Fatalf("subscription lost its history position: %s %v", answer, err)
 	}
 	resumed.SetAI(false)
-	if answer, err := resumed.CatalogCall(ctx, query); answer != "" || !errors.Is(err, errNotHanded) {
+	if answer, err := resumed.CatalogCall(ctx, query); answer != "" || !errors.Is(err, standard.ErrNotHanded) {
 		t.Fatalf("disabled subscription returned history: %s %v", answer, err)
 	}
 	if owner, err := resumed.Messages(ctx, thread, 1, page.Before); err != nil || len(owner.Messages) != 1 || owner.Messages[0].ID != "18" {
@@ -105,7 +104,7 @@ func TestReaderRevocationDiscardsInFlightContent(t *testing.T) {
 				return json.Unmarshal([]byte(olderPage), out)
 			})
 			batches, next, more, err := remote.Changes(t.Context(), "17", 0)
-			if len(batches) != 0 || next != "17" || more || !errors.Is(err, errNotHanded) {
+			if len(batches) != 0 || next != "17" || more || !errors.Is(err, standard.ErrNotHanded) {
 				t.Errorf("retired archive page: %+v %q %t %v", batches, next, more, err)
 			}
 			remote.SetAI(true)
@@ -114,18 +113,6 @@ func TestReaderRevocationDiscardsInFlightContent(t *testing.T) {
 				t.Errorf("retired subscription returned history: %s %v", answer, err)
 			}
 		})
-	}
-}
-
-func TestReaderRevocationBeforeHistoryCacheWrite(t *testing.T) {
-	remote, _ := personaRemote(t, map[string]string{imessagewire.MethodOlder: olderPage})
-	remote.SetZone(func() *time.Location {
-		remote.SetAI(false)
-		remote.SetAI(true)
-		return time.UTC
-	})
-	if text := remote.context(t.Context(), "imessage-000000000001", "19"); text != "" || len(remote.contexts) != 0 {
-		t.Fatal("a transcript from a retired read survived re-authorization")
 	}
 }
 

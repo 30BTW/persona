@@ -195,6 +195,11 @@ func TestPluginIdentityCapabilityBeforeAnyDestructivePhase(t *testing.T) {
 // as one from before them), and says what it was asked.
 func extensionNodeMachine(t *testing.T, h *Manager, id, goos, goarch string, old bool, identity ...bool) (*Machine, func() []browserCallSeen) {
 	t.Helper()
+	return extensionNodeMachineServing(t, h, id, goos, goarch, nil, old, identity...)
+}
+
+func extensionNodeMachineServing(t *testing.T, h *Manager, id, goos, goarch string, answer func(string, json.RawMessage) (any, error), old bool, identity ...bool) (*Machine, func() []browserCallSeen) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h2nR, h2nW := io.Pipe()
 	n2hR, n2hW := io.Pipe()
@@ -246,6 +251,13 @@ func extensionNodeMachine(t *testing.T, h *Manager, id, goos, goarch string, old
 		case "plugin.node.status", "plugin.node.sync":
 			return proto.PluginNodeStates{Programs: []proto.PluginNodeState{}}, nil
 		case "plugin.node.call":
+			if answer != nil {
+				var call proto.PluginNodeCall
+				if err := json.Unmarshal(params, &call); err != nil {
+					return nil, err
+				}
+				return answer(call.Method, json.RawMessage(call.Params))
+			}
 			return json.RawMessage(`{"echo":` + string(must(json.Marshal(p["params"]))) + `}`), nil
 		}
 		return nil, &rpc.Error{Message: "unknown method " + method}

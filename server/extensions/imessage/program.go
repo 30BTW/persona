@@ -1,4 +1,4 @@
-// Package imessage serves read-only Messages requests on the Mac selected by the owner.
+// Package imessage serves the read-only Manager connector and its reader on the selected Mac.
 //
 //persona:layer application
 package imessage

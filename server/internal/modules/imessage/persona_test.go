@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	standard "github.com/nwverse/persona/server/extensions/imessage"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/modules/imessage/imessagetest"
 )
@@ -47,7 +48,7 @@ func personaRemote(t *testing.T, answers map[string]string) (*Remote, *scripted)
 	t.Helper()
 	n := &scripted{answers: answers}
 	c := NewRemote(Config{Machine: "m1"}, "示例 Mac", n.call)
-	c.Zone = func() *time.Location { return time.UTC }
+	c.SetZone(func() *time.Location { return time.UTC })
 	c.Check(context.Background())
 	return c, n
 }
@@ -81,7 +82,7 @@ func TestChangesGoToTheKnowledgeBase(t *testing.T) {
 	var lines []string
 	for _, m := range dm.Messages {
 		lines = append(lines, m.SenderName+"|"+m.Text)
-		if !m.Mine && (m.SenderID != PersonKey("+15550100") || strings.Contains(m.SenderID, "555")) {
+		if !m.Mine && (m.SenderID != standard.PersonKey("+15550100") || strings.Contains(m.SenderID, "555")) {
 			t.Errorf("sender id %q", m.SenderID)
 		}
 	}
@@ -247,6 +248,7 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 	inOlder := make(chan struct{})
 	releaseOlder := make(chan struct{})
 	var once sync.Once
+	var historyReads int
 	call := func(_ context.Context, method string, _, out any) error {
 		switch method {
 		case "connector.list":
@@ -254,6 +256,7 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 		case "connector.chats":
 			return json.Unmarshal([]byte(chatsJSON), out)
 		case "connector.older":
+			historyReads++
 			once.Do(func() {
 				close(inOlder)
 				<-releaseOlder
@@ -266,7 +269,7 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 	}
 
 	c := NewRemote(Config{Machine: "m1"}, "Example Mac", call)
-	c.Zone = func() *time.Location { return time.UTC }
+	c.SetZone(func() *time.Location { return time.UTC })
 	c.Check(ctx)
 
 	var scopesMu sync.Mutex
@@ -295,12 +298,6 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 	if len(gotOff) != 0 {
 		t.Errorf("in-flight look emitted scopes after SetAI(false): %v", gotOff)
 	}
-	c.inboxMu.Lock()
-	cached := len(c.contexts)
-	c.inboxMu.Unlock()
-	if cached != 0 {
-		t.Errorf("in-flight look repopulated c.contexts after SetAI(false): len=%d", cached)
-	}
 	if things, _ := c.Collect(ctx); len(things) != 0 {
 		t.Errorf("Collect after SetAI(false) = %d, want 0", len(things))
 	}
@@ -308,10 +305,17 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 	// Re-enabling AI must still emit ScopeChats and ScopeInbox for the messages that arrived.
 	c.SetAI(true)
 	c.look(ctx, changed)
+	if historyReads != 3 {
+		t.Fatalf("expected a fresh read of both unread conversations after reauthorization, got %d total reads", historyReads)
+	}
 	scopesMu.Lock()
 	gotOn := append([]string(nil), scopes...)
 	scopesMu.Unlock()
 	if strings.Join(gotOn, ",") != "chats,inbox" {
 		t.Fatalf("scopes after re-enabling AI = %v, want [chats inbox]", gotOn)
 	}
+}
+
+func (c *Remote) look(ctx context.Context, changed func(connectorwire.Scope)) {
+	c.Remote.Look(ctx, func(scope string) { changed(connectorwire.Scope(scope)) })
 }

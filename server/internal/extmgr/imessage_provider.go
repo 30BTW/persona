@@ -385,26 +385,24 @@ func imessageContentMethod(method string) bool {
 	return false
 }
 
-// providerReader is the host bridge for the approved official package's reader: the app's /api/v1/imessage routes
-// ask the picked Mac through the same imessageCall -> plugin.node.call {id: imessage} path the module Remote uses,
-// with only connector.list (status) and connector.chats/older (the app's pages, every conversation; no keep). Its
-// Check maps the list answer exactly as modules/imessage Remote.Check does, and Explain renders the new
-// hub-imessage.* keys; the zh-Hans text is byte-equal to the built-in Remote's hard-coded Chinese.
+// providerReader is the host's owner view while the official package holds
+// the connector slot. Its status stays available when sharing is off. The
+// host alone reads unfiltered pages and localizes failures per request.
 type providerReader struct {
 	machineID string
 	revision  time.Time
 	name      string // the Mac's display name, used in the owner-facing text
-	call      imessagewire.Caller
-	userLang  func() i18n.Lang
+	imessagewire.OwnerPages
+	call     imessagewire.Caller
+	userLang func() i18n.Lang
 
-	mu       sync.Mutex
-	status   string // the ReaderState / connectorwire state string for Detail
-	errText  string // the last rendered failure or the reader's own entry error (Check-time, user language)
-	guide    []string
-	via      string
-	lastSync time.Time
-	reason   error // the mapped list-call failure, for request-language re-rendering in Detail
-	noEntry  bool  // the last list had no imessage entry: not_a_mac, re-rendered per request language
+	mu      sync.Mutex
+	status  string // the ReaderState / connectorwire state string for Detail
+	errText string // the last rendered failure or the reader's own entry error (Check-time, user language)
+	guide   []string
+	via     string
+	reason  error // the mapped list-call failure, for request-language re-rendering in Detail
+	noEntry bool  // the last list had no imessage entry: not_a_mac, re-rendered per request language
 
 	ai   atomic.Bool
 	poke chan struct{} // wakes the status loop early (a page read failed, or the Mac connected)
@@ -416,7 +414,7 @@ var _ imessageSurface = (*providerReader)(nil)
 
 // How often the provider status loop checks: the same cadence as the module Remote's Run (5 minutes when all is
 // well, 1 minute while the status is not ok).
-var (
+const (
 	providerCheckOK    = 5 * time.Minute
 	providerCheckRetry = time.Minute
 )
@@ -443,6 +441,7 @@ func newProviderReader(h *Manager, machineID, name string) *providerReader {
 		errText: i18n.T(h.userLang(), "hub-imessage.checking",
 			i18n.Args{"name": name}),
 	}
+	p.OwnerPages = imessagewire.NewOwnerPages(p.call, p.pokeCheck)
 	p.ai.Store(true) // the stored Hand-to-Persona choice is applied by the caller immediately after construction
 	go p.run(ctx)
 	return p
@@ -491,8 +490,7 @@ func (p *providerReader) run(ctx context.Context) {
 	}
 }
 
-// Check asks the Mac whether its Messages can be read and keeps the answer for Detail, mirroring the module
-// Remote.Check line for line over the imessagewire contract types.
+// Check retains the failure as well as the display text for request-language rendering.
 func (p *providerReader) Check(ctx context.Context) {
 	var list imessagewire.ReaderList
 	err := p.call(ctx, imessagewire.MethodList, map[string]any{}, &list)
@@ -512,9 +510,6 @@ func (p *providerReader) Check(ctx context.Context) {
 			p.errText = string(entry.Error)
 			p.guide = entry.Guide
 			p.via = entry.Via
-			if entry.State == imessagewire.ReaderStateOK {
-				p.lastSync = time.Now().UTC()
-			}
 			return
 		}
 	}
@@ -557,41 +552,8 @@ func (p *providerReader) lastCheck() (status, errText string, guide []string, vi
 	return p.status, p.errText, slices.Clone(p.guide), p.via
 }
 
-// ChatsPage is the app's conversation page: connector.chats with id/limit/before and no keep (every conversation,
-// as the built-in Messages view reads).
-func (p *providerReader) ChatsPage(ctx context.Context, limit int, before string) (any, error) {
-	var page imessagewire.ChatsPage
-	err := p.readPage(ctx, imessagewire.MethodChats, map[string]any{
-		"id": imessagewire.ID, "limit": limit, "before": before,
-	}, &page)
-	return page, err
-}
-
-// MessagesPage is one conversation's page: the id shape is checked before anything is sent to the Mac, then
-// connector.older with id/chat/limit/before.
-func (p *providerReader) MessagesPage(ctx context.Context, chat string, limit int, before string) (any, error) {
-	if !imessagewire.ValidChat(chat) {
-		return imessagewire.MessagesPage{}, imessagewire.ErrNoChat
-	}
-	var page imessagewire.MessagesPage
-	err := p.readPage(ctx, imessagewire.MethodOlder, map[string]any{
-		"id": imessagewire.ID, "chat": chat, "limit": limit, "before": before,
-	}, &page)
-	return page, err
-}
-
-// readPage runs a content read and wakes an immediate status Check on the failures the built-in Remote also refreshes
-// for (missing permission, old node, offline), so the status and the settings steps catch up with the page error.
-func (p *providerReader) readPage(ctx context.Context, method string, params map[string]any, out any) error {
-	err := p.call(ctx, method, params, out)
-	if errors.Is(err, imessagewire.ErrNoPermission) || errors.Is(err, imessagewire.ErrNodeTooOld) || errors.Is(err, imessagewire.ErrOffline) {
-		p.pokeCheck()
-	}
-	return err
-}
-
-// Explain is err in the request language for the app; the zh-Hans renderings are byte-equal to the module Remote's
-// hard-coded Chinese explanations for the same Mac name.
+// Explain is err in the request language for the app; the zh-Hans renderings are byte-equal to the standard connector's
+// explanations for the same Mac name.
 func (p *providerReader) Explain(err error, lang i18n.Lang) string {
 	return p.explain(err, lang)
 }
@@ -637,13 +599,13 @@ func (m *Machine) handsOff(id string) bool {
 // The additional content condition that Hand to Persona is on and Inbox visibility does not block imessage is
 // enforced right after this scope check in nodesCall with the imessagewire.CodeNotHanded error (T16271-7).
 func imessageNodeCallScope(method string, params json.RawMessage) error {
-	var p struct {
-		Keep string `json:"keep"`
+	// The authenticated caller and outer machine selection bind the reader.
+	// A nested payload cannot supply its own routing or archive identity.
+	var p struct{ ID, Source, Machine, Keep string }
+	if len(params) != 0 && json.Unmarshal(params, &p) != nil || p.Source != "" || p.Machine != "" || p.ID != "" && p.ID != imessagewire.ID {
+		return &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: invalid Messages reader target"}
 	}
-	if method == imessagewire.MethodList {
-		return nil
-	}
-	if imessageContentMethod(method) && json.Unmarshal(params, &p) == nil && p.Keep == imessagewire.KeepContacts {
+	if method == imessagewire.MethodList || imessageContentMethod(method) && p.Keep == imessagewire.KeepContacts {
 		return nil
 	}
 	return &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: the Messages reader answers only connector.list, and connector.chats/older/changes/search with keep contacts"}

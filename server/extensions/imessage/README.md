@@ -1,22 +1,27 @@
-# Messages reader for Mac
+# Messages connector and Mac reader
 
-For maintainers packaging the reader, `node.json` supplies the node and configuration sections of the extension manifest. It has no Manager runtime or connector contribution of its own. The host checks the official provider, the owner's choice of one Mac and the computer's handoff capability. Only that node starts the packaged reader, under a lease.
+For maintainers packaging Messages, `manifest.json` describes the Manager connector and the Darwin reader. The connector keeps the `imessage` ID and reads the selected Mac through the host. The host checks the official provider, the owner's machine choice and sharing permissions. It assigns the archive source and owns the checkpoint. The connector only requests conversations with contacts and cannot send replies. The owner's Messages view can still read all conversations through the host.
 
-The built-in fallback uses the same dispatcher through `imessageport`. A running package with a live lease takes precedence for both direct `connector.*` and `plugin.node.call` requests. The reader keeps no machine choice or archive checkpoint.
+The built-in adapter uses the same connector and reader. A running package with a live lease takes precedence for both direct `connector.*` and `plugin.node.call` requests.
 
-To build the two node executables offline with Go 1.25 or later, run these commands from the repository root. The temporary module uses only the local Go SDK and this extension.
+## Offline build
+
+Use Go 1.25 or later and SQLite with JSON output. From the repository root, run the tests with the synthetic Messages home and stage the package outside the checkout.
 
 ```sh
-stage=$(mktemp -d)
-mkdir -p "$stage/server/extensions" "$stage/sdk"
-cp -R server/extensions/imessage "$stage/server/extensions/"
-cp -R sdk/go "$stage/sdk/"
-cd "$stage/server/extensions/imessage"
-mv standalone.mod go.mod
+cd server/extensions/imessage
 export GOWORK=off GOPROXY=off GOTOOLCHAIN=local
-go test -mod=readonly ./...
-mkdir node
+go build -mod=readonly ./...
+PERSONA_IMESSAGE_HOME="$PWD/reader/testdata/home" go test -mod=readonly -race -count=1 ./...
+go list -mod=readonly -deps -test ./...
+stage=$(mktemp -d)
+cp manifest.json "$stage/persona-extension.json"
 for arch in arm64 amd64; do
-  GOOS=darwin GOARCH=$arch go build -mod=readonly -o "node/imessage-node-darwin-$arch" ./cmd/imessage-node
+  for os in darwin linux; do
+    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -mod=readonly -o "$stage/bin/imessage-$os-$arch" ./cmd/imessage
+  done
+  CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -mod=readonly -o "$stage/node/imessage-node-darwin-$arch" ./cmd/imessage-node
 done
 ```
+
+The Manager embeds the read tool descriptions and schemas in `tools.json`. After changing the host prompts, regenerate the file from the `server` directory with `UPDATE_GOLDEN=1 go test -count=1 -run '^TestPackagedToolDescriptors$' ./internal/modules/imessage` and review the diff.

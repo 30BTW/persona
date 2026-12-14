@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
@@ -106,13 +107,28 @@ func TestRemoteReads(t *testing.T) {
 	}
 
 	// A read refused for want of permission asks the Mac again for the status (and its steps).
-	n.err = ErrNoPermission
+	checks := make(chan struct{}, 2)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c = NewRemote(Config{Machine: "m1"}, "Mac", func(ctx context.Context, method string, params, out any) error {
+		if method == "connector.list" {
+			checks <- struct{}{}
+			return nil
+		}
+		return ErrNoPermission
+	})
+	go c.Run(ctx)
+	waitCheck := func() {
+		t.Helper()
+		select {
+		case <-checks:
+		case <-ctx.Done():
+			t.Fatal("status was not refreshed")
+		}
+	}
+	waitCheck()
 	if _, err := c.Chats(ctx, 20, ""); !errors.Is(err, ErrNoPermission) {
 		t.Fatal(err)
 	}
-	select {
-	case <-c.poke:
-	default:
-		t.Error("no refresh after a refused read")
-	}
+	waitCheck()
 }

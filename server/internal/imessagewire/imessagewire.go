@@ -94,3 +94,45 @@ type Factory func(cfg Config, machine string, call Caller) Remote
 // LocalConnector answers the hub's connector.* RPCs (connector.list, .chats, .older, .changes, .search) on the node:
 // what the Messages data on this computer holds, read-only.
 type LocalConnector func(ctx context.Context, method string, params json.RawMessage) (any, error)
+
+// OwnerPages is the host route adapter for both providers. Only the owner's
+// Messages view can omit keep. The package connector never gets this caller.
+type OwnerPages struct {
+	call    Caller
+	refresh func()
+}
+
+func NewOwnerPages(call Caller, refresh func()) OwnerPages {
+	return OwnerPages{call: call, refresh: refresh}
+}
+
+func (p OwnerPages) Chats(ctx context.Context, limit int, before string) (ChatsPage, error) {
+	var page ChatsPage
+	err := p.read(ctx, MethodChats, map[string]any{"id": ID, "limit": limit, "before": before}, &page)
+	return page, err
+}
+
+func (p OwnerPages) Messages(ctx context.Context, chat string, limit int, before string) (MessagesPage, error) {
+	if !ValidChat(chat) {
+		return MessagesPage{}, ErrNoChat
+	}
+	var page MessagesPage
+	err := p.read(ctx, MethodOlder, map[string]any{"id": ID, "chat": chat, "limit": limit, "before": before}, &page)
+	return page, err
+}
+
+func (p OwnerPages) read(ctx context.Context, method string, params, out any) error {
+	err := p.call(ctx, method, params, out)
+	if errors.Is(err, ErrNoPermission) || errors.Is(err, ErrNodeTooOld) || errors.Is(err, ErrOffline) {
+		p.refresh()
+	}
+	return err
+}
+
+func (p OwnerPages) ChatsPage(ctx context.Context, limit int, before string) (any, error) {
+	return p.Chats(ctx, limit, before)
+}
+
+func (p OwnerPages) MessagesPage(ctx context.Context, chat string, limit int, before string) (any, error) {
+	return p.Messages(ctx, chat, limit, before)
+}

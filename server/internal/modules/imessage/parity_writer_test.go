@@ -291,7 +291,7 @@ func writeHubStatus(t *testing.T, ctx context.Context, hubDir string, readerResu
 	golden := make([]parityStatusGolden, 0, len(cases))
 	for _, tc := range cases {
 		c := NewRemote(Config{Machine: "m-studio"}, "Studio Mac", tc.caller)
-		c.Zone = func() *time.Location { return time.UTC }
+		c.SetZone(func() *time.Location { return time.UTC })
 		c.Check(ctx)
 		st := c.Status(ctx)
 		// Check stamps LastSync with the wall clock on an ok list; the golden records the state and words only.
@@ -446,7 +446,7 @@ func writeHubCatalog(t *testing.T, ctx context.Context, hubDir string, now time.
 	}
 	inboxOut, err := c.CatalogCall(ctx, connectorwire.CatalogQuery{
 		Source: ID,
-		Tool:   inboxThings,
+		Tool:   standard.InboxThings,
 		Args:   json.RawMessage(`{}`),
 	})
 	if err != nil {

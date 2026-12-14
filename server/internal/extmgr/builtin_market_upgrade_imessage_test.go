@@ -15,19 +15,14 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// The node fragment is not an installable Manager. Combine it with the
-// existing connector fixture to check the host's real admission policy.
+// Validate the packaged Manager and Node together against the host policy.
 func TestIMessageDarwinNodeManifest(t *testing.T) {
-	raw, err := os.ReadFile("../../extensions/imessage/node.json")
+	raw, err := os.ReadFile("../../extensions/imessage/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := imessageLike(imessageTestVersion)
-	m.Node, m.Configuration = nil, nil
-	if err := json.Unmarshal(raw, m); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Validate(); err != nil {
+	m, err := extension.Parse(raw)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !archivedReaderHandoff(m, json.RawMessage(`{"machines":["mac"]}`)) ||
