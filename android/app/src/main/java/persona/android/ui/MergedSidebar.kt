@@ -36,6 +36,7 @@ internal fun mergedSidebar(
     terminalsAvailable: Flow<Boolean>,
     listOwner: ViewModelStoreOwner,
     usage: @Composable () -> Unit,
+    homeTerminalAvailable: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
 ): MergedSidebarContent {
     var searchPick by remember { mutableStateOf<Session?>(null) }
     val knownAgents = remember(sessions, assistant, preferences.hiddenBotmuxHubs) {
@@ -60,6 +61,7 @@ internal fun mergedSidebar(
                     navigator, agents, machine, onMachineSelected, terminalsAvailable, listOwner,
                     sidebar = AgentsSidebarLayout(prefix, footer, waiting, search, searchPick) { searchPick = null },
                     providedListState = listState,
+                    homeTerminal = homeTerminalAvailable,
                 )
             }
         },

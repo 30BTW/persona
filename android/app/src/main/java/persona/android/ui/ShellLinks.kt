@@ -25,6 +25,7 @@ import persona.core.navigation.MessageJumps
 import persona.core.navigation.Navigator
 import persona.core.navigation.ResolvedRoute
 import persona.core.navigation.SpaceRoute
+import persona.core.navigation.HomeTerminalRoute
 import persona.core.navigation.TerminalPanesRoute
 import persona.core.navigation.TerminalRoute
 import persona.core.navigation.TodoDetailRoute
@@ -216,6 +217,7 @@ internal fun resolveHubPage(page: HubPage, namespace: String?, sessions: List<Se
                 when (it) {
                     is MachineDetailRoute -> it.copy(machineId = machine(it.machineId))
                     is TerminalRoute -> it.copy(machineId = machine(it.machineId))
+                    is HomeTerminalRoute -> it.machineId?.let { id -> it.copy(machineId = machine(id)) } ?: it
                     is SpaceRoute -> {
                         val slash = it.spaceId.indexOf('/')
                         if (slash > 0) it.copy(spaceId = "${machine(it.spaceId.substring(0, slash))}${it.spaceId.substring(slash)}") else it
@@ -224,7 +226,7 @@ internal fun resolveHubPage(page: HubPage, namespace: String?, sessions: List<Se
                 }
             }
             val tab = when (key) {
-                AgentsRoute, TodosRoute, is TodoDetailRoute, is CompareRunsRoute, is SpaceRoute, TerminalPanesRoute, is TerminalRoute -> AppTab.Agents
+                AgentsRoute, TodosRoute, is TodoDetailRoute, is CompareRunsRoute, is SpaceRoute, TerminalPanesRoute, is HomeTerminalRoute, is TerminalRoute -> AppTab.Agents
                 else -> AppTab.Persona
             }
             route(tab, key)

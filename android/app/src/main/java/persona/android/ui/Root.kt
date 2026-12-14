@@ -429,6 +429,10 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
     val terminalsAvailable = remember(shell.terminalPanes, session.demo) {
         shell.terminalPanes?.available?.takeIf { session.demo == null } ?: kotlinx.coroutines.flow.flowOf(false)
     }
+    val homeTerminalAvailable = remember(shell.terminalPanes, session.demo) {
+        shell.terminalPanes?.homeSpaceAvailable?.takeIf { session.demo == null } ?: kotlinx.coroutines.flow.flowOf(false)
+    }
+    val homeTerminalEnabled by homeTerminalAvailable.collectAsStateWithLifecycle(false)
     // With several hub groups paired the Persona menu's heading ends with the selected group's name, as on iOS.
     val hubGroups by session.groups.groups.collectAsStateWithLifecycle()
     val preferences by session.preferences.snapshots.collectAsStateWithLifecycle(AgentsPreferencesSnapshot())
@@ -816,7 +820,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
             extensionPages = extensionPages,
             showWorkspaceBoard = session.demo == null,
         )
-        val organizerPages = shellTasksRouting(currentAssistant, hubFeatures, session).let { r -> shellSidebarOrganizerPages(sidebarPages, todosSupported, !merged || session.demo == null, session.knowledge != null && (KnowledgeRoute::class in modulePlaces), session.demo == null, tasksSplit = true, showPersonalTodos = r.personalTodosAvailable) }
+        val organizerPages = shellTasksRouting(currentAssistant, hubFeatures, session).let { r -> shellSidebarOrganizerPages(sidebarPages, todosSupported, !merged || session.demo == null, session.knowledge != null && (KnowledgeRoute::class in modulePlaces), session.demo == null, tasksSplit = true, showPersonalTodos = r.personalTodosAvailable, showHomeTerminal = homeTerminalEnabled) }
         // Zero size is not compact: the first frame can be unmeasured, and a place route then stays pending.
         SideEffect { window.noteSize(windowWidth.value, windowHeight.value) }
         // Once, from the restored visible stack. A saved flag would skip this after process death, because
@@ -943,6 +947,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
             terminalsAvailable = terminalsAvailable,
             listOwner = agentsListOwner,
             usage = { SidebarUsageStrip(sidebarUsage.value) { sidebarDestination(MachinesRoute) } },
+            homeTerminalAvailable = homeTerminalAvailable,
         ) else null
         val rootKeys: Set<Any> = remember { listOf<NavKey>(AssistantRoute, AgentsRoute).map { NavEntry(it) {}.contentKey }.toSet() }
         val assistantRootKey: Any = remember { NavEntry<NavKey>(AssistantRoute) {}.contentKey }
@@ -1023,6 +1028,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                         onInbox = { sidebarDestination(InboxRoute) }, onOverview = { sidebarDestination(OverviewRoute) }, overviewCount = agentNeeds, overviewDot = needsYou.total > 0,
                         onKnowledge = { sidebarDestination(KnowledgeRoute) },
                         onTodos = { sidebarDestination(CoreTasksRoute) }, todoCount = uncompletedTodosCount, showTodos = todosSupported, tasksSplit = shellTasksSidebarSplit(currentAssistant, hubFeatures, session, ::sidebarDestination),
+                        onHomeTerminal = if (homeTerminalEnabled) ({ dismissSidebar(); navigator.navigate(persona.core.navigation.HomeTerminalRoute()) }) else null,
                         inboxCount = inboxUnread, settingsCount = slotBadge.count, settingsDot = slotBadge.dot, settingsBadge = demoBadge,
                         pages = sidebarPages,
                         onPage = { key ->
@@ -1236,7 +1242,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                 }
             }
             agentsEntries(navigator, agents, machine, { machine = it },
-                terminalPanes = terminalsAvailable, listNavigator = agentsListNavigator, listOwner = agentsListOwner,
+                terminalPanes = terminalsAvailable, homeTerminal = homeTerminalAvailable, listNavigator = agentsListNavigator, listOwner = agentsListOwner,
                 listReplacement = if (merged) ({ AgentsEmptyPage(null) }) else null)
             shellOverviewAndScheduleEntries(navigator, session, services, currentAssistant, sessions, todos, pending, shellNeedsYou, preferences.mutes, extensionSlots, ::showAssistantHome, ::sidebarDestination) { openWithCard(it, fromPage = true) }
             shellWorkspaceBoardEntry(navigator, session, currentAssistant, sessions, todos, pending, preferences.mutes) { dismissSidebar(); settingsSheetStack.clear(); settingsSheetStack.add(SettingsRoute); settingsOpened = true }
@@ -1276,11 +1282,16 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                 ?: run {
                     entry<TerminalRoute> { UnavailablePage(stringResource(R.string.app_demo_no_terminal), navigator) }
                     entry<persona.core.navigation.TerminalPanesRoute> { UnavailablePage(stringResource(R.string.app_demo_no_terminal), navigator) }
+                    entry<persona.core.navigation.HomeTerminalRoute> { UnavailablePage(stringResource(R.string.app_demo_no_terminal), navigator) }
                 }
             session.metrics?.let { machinesEntries(navigator, it, session.sessions, session.machines,
                 launcherPages = services.extensions?.takeUnless { services.demo }?.available ?: kotlinx.coroutines.flow.flowOf(false),
                 extensionSections = { id -> persona.feature.settings.rememberMachineExtensionSections(services.extensionSlots, id, onOpen = navigator::navigate) },
-                computers = session.computers, operationScope = session.identity, onMachineRemoved = { if (machine == it) machine = "" }) } ?: run {
+                computers = session.computers, operationScope = session.identity, onMachineRemoved = { if (machine == it) machine = "" },
+                homeTerminalFor = { mid ->
+                    val panesApi = shell.terminalPanes.takeIf { session.demo == null }
+                    if (panesApi?.supportsHomeSpace(mid) == true) ({ navigator.navigate(persona.core.navigation.HomeTerminalRoute(machineId = mid)) }) else null
+                }) } ?: run {
                 entry<MachinesRoute> { UnavailablePage(stringResource(R.string.app_demo_no_machines), navigator) }
                 entry<persona.core.navigation.AddComputerRoute> { UnavailablePage(stringResource(R.string.app_demo_no_machines), navigator) }
                 entry<MachineDetailRoute> { UnavailablePage(stringResource(R.string.app_demo_no_machines), navigator) }

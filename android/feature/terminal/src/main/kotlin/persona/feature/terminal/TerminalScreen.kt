@@ -79,6 +79,17 @@ class TerminalPaneQuickActions(
     val hasAny: Boolean get() = canSplit || canGit || canClose
 }
 
+/**
+ * Device-local saved commands bridge for [TerminalPage]: tapping a command types it into the terminal without Enter.
+ */
+internal class SavedCommandsController(
+    val commands: List<String>,
+    val onAdd: (String) -> Unit,
+    val onUpdate: (index: Int, command: String) -> Unit,
+    val onRemove: (index: Int) -> Unit,
+    val onReset: () -> Unit,
+)
+
 @Composable
 fun TerminalScreen(
     model: TerminalViewModel,
@@ -94,12 +105,15 @@ fun TerminalScreen(
 @Composable
 internal fun TerminalPage(
     model: TerminalViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     sessionTitle: String,
     grab: TerminalGrab?,
     /** Resume in Terminal (#5565): resume once when the not-running state offers it. */
     resumeOnOpen: Boolean = false,
     paneActions: TerminalPaneQuickActions? = null,
+    savedCommands: SavedCommandsController? = null,
+    extraTopBarActions: (@Composable () -> Unit)? = null,
+    headerBelowTopBar: (@Composable () -> Unit)? = null,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -110,6 +124,7 @@ internal fun TerminalPage(
     var paste by remember { mutableStateOf<String?>(null) }
     var selecting by remember { mutableStateOf<String?>(null) }
     var display by remember { mutableStateOf(false) }
+    var showSavedCommands by remember { mutableStateOf(false) }
     var showGitSheet by remember { mutableStateOf(false) }
     var confirmGitPush by remember { mutableStateOf(false) }
     var confirmClosePane by remember { mutableStateOf(false) }
@@ -214,13 +229,22 @@ internal fun TerminalPage(
         }
     }
     JPage(sessionTitle, modifier = Modifier.imePadding(), edges = grab == null, topBar = {
-        if (grab == null) JTopBar(sessionTitle, subtitle = terminalSubtitle(state), onBack = onBack, actions = { control(); tools() })
+        if (grab == null) JTopBar(sessionTitle, subtitle = terminalSubtitle(state), onBack = onBack, actions = { control(); tools(); extraTopBarActions?.invoke() })
         else TerminalCoverBar(terminalSubtitle(state), grab, control, tools)
     }, bottomBar = {
-        TerminalKeyBar(state.modifiers, typing, { key, action, quick -> if (typing) model.modifier(key, action, quick) }, model::press, keyboard,
-            toggleKeyboard = { if (typing) keyboard = !keyboard }, paste = { if (typing) pasteClipboard() })
+        TerminalKeyBar(
+            state.modifiers,
+            typing,
+            { key, action, quick -> if (typing) model.modifier(key, action, quick) },
+            model::press,
+            keyboard,
+            toggleKeyboard = { if (typing) keyboard = !keyboard },
+            paste = { if (typing) pasteClipboard() },
+            onSavedCommands = savedCommands?.let { { showSavedCommands = true } },
+        )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            headerBelowTopBar?.invoke()
             // OSC 8 links open where every link opens: the shell's in-app card (other schemes are confirmed first).
             val uriHandler = LocalUriHandler.current
             // The notice sits above the terminal, never over its text.
@@ -257,6 +281,19 @@ internal fun TerminalPage(
         confirm = stringResource(R.string.terminal_paste) to { model.type(text); paste = null }) }
     selecting?.let { text -> TerminalSelectText(text) { selecting = null } }
     if (display) TerminalDisplaySheet(state.fontSize, model::font, wrap, { wrap = it }, showWrap = placement.more(TerminalWrap), wrapEnabled = !active, onDismiss = { display = false })
+    if (showSavedCommands && savedCommands != null) {
+        SavedCommandsSheet(
+            commands = savedCommands.commands,
+            canType = typing,
+            onDismiss = { showSavedCommands = false },
+            // Typing only: never appends Enter/Return so the user reviews the command first.
+            onPick = { command -> model.type(command) },
+            onAdd = savedCommands.onAdd,
+            onUpdate = savedCommands.onUpdate,
+            onRemove = savedCommands.onRemove,
+            onReset = savedCommands.onReset,
+        )
+    }
     if (showGitSheet && paneActions != null && paneActions.canGit) {
         val gitTitle = if (paneActions.branch.isNotBlank()) {
             stringResource(R.string.terminal_git_section_branch, paneActions.branch)
@@ -471,6 +508,7 @@ private fun TerminalDisplaySheet(
 private fun TerminalKeyBar(
     modifiers: Map<TerminalModifiers.Key, ModifierState>, enabled: Boolean, modifierAction: (TerminalModifiers.Key, String, Boolean) -> Unit,
     press: (String) -> Unit, keyboard: Boolean, toggleKeyboard: () -> Unit, paste: () -> Unit,
+    onSavedCommands: (() -> Unit)? = null,
 ) {
     val currentModifierAction by rememberUpdatedState(modifierAction)
     val currentToggle by rememberUpdatedState(toggleKeyboard)
@@ -479,11 +517,23 @@ private fun TerminalKeyBar(
     val modifierStates = ModifierState.entries.associateWith { stringResource(it.description) }
     val keyNames = keyNameSources.mapValues { (_, name) -> if (name is Int) stringResource(name) else name.toString() }
     ComposerFrame(trailing = {
-        JChip(stringResource(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard_show), selected = keyboard, icon = PhIcons.Keyboard,
-                modifier = Modifier.heightIn(min = Tokens.MinTouch.android).semantics {
-                    role = Role.Button; contentDescription = keyboardDescription
-                    onClick { currentToggle(); true }
-                }.pointerInput(Unit) { detectTapGestures(onTap = { currentToggle() }, onDoubleTap = { currentPress("enter") }) })
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onSavedCommands != null) {
+                JIconButton(
+                    icon = PersonaIcons.backgroundTasks,
+                    contentDescription = stringResource(R.string.terminal_saved_commands_title),
+                    onClick = onSavedCommands,
+                )
+            }
+            JChip(stringResource(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard_show), selected = keyboard, icon = PhIcons.Keyboard,
+                    modifier = Modifier.heightIn(min = Tokens.MinTouch.android).semantics {
+                        role = Role.Button; contentDescription = keyboardDescription
+                        onClick { currentToggle(); true }
+                    }.pointerInput(Unit) { detectTapGestures(onTap = { currentToggle() }, onDoubleTap = { currentPress("enter") }) })
+        }
     }, field = {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), verticalAlignment = Alignment.CenterVertically) {

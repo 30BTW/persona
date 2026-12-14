@@ -50,6 +50,8 @@ internal fun MachinesScreen(
     canAdd: Boolean = false,
     /** Invoked after a computer is removed so app-level machine filters can clear a stale selection. */
     onMachineRemoved: (String) -> Unit = {},
+    /** One-step entry into this computer's home terminal space (My terminals) when its hub supports `pane_home_space`. */
+    onHomeTerminal: (() -> Unit)? = null,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val roster = LocalManagerRoster.current
@@ -290,7 +292,9 @@ internal fun MachinesScreen(
             if (machine != null && actions != null) machineControls(machine, acting.reconnecting,
                 // Reconnect goes through its manager: not while that one is offline
                 canReconnect = offlineManagerOf(roster, machine, managerGroup) == null && !linkSwitchBusy,
-                onEngine = { navigator.navigate(EngineRoute(machine.id)) }, onReconnect = { actions.reconnect(machine.id) },
+                onEngine = { navigator.navigate(EngineRoute(machine.id)) },
+                onHomeTerminal = onHomeTerminal?.takeIf { machine.online },
+                onReconnect = { actions.reconnect(machine.id) },
                 botmux = acting.botmux, botmuxSaving = acting.botmuxSaving, onBotmux = { actions.setBotmux(machine.id, it) },
                 move = owner?.let { id -> MachineMoveRow(roster?.manager(id)?.shownName ?: id, acting.moving) { choosingManager = true } },
                 rename = MachineRenameRow(acting.renaming) { renaming = true }.takeIf { renames && machine.kind != "hub" },

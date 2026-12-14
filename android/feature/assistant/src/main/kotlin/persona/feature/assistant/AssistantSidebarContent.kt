@@ -42,6 +42,7 @@ object AssistantSidebarShade {
     const val PersonalTodos = "personal-todos"
     const val Knowledge = "knowledge"
     const val Machines = "machines"
+    const val Terminal = "terminal"
     const val Schedule = "schedule"
     const val Health = "health"
     const val None = "none"
@@ -130,6 +131,7 @@ fun AssistantSidebarContent(
     overviewCount: Int = 0,
     overviewDot: Boolean = false,
     tasksSplit: SidebarTasksSplit? = null,
+    onHomeTerminal: (() -> Unit)? = null,
     pendingRequests: List<persona.core.contracts.Interaction> = emptyList(),
 ) {
     val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
@@ -374,7 +376,8 @@ fun AssistantSidebarContent(
                 frontSpace = sidebarHost?.spaceInFront,
                 navigation = sidebarNavigation?.state?.collectAsStateWithLifecycle()?.value ?: SidebarNavigationState(sidebarPrefs),
                 onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
-                tasksSplit = tasksSplit)
+                tasksSplit = tasksSplit,
+                onHomeTerminal = onHomeTerminal)
             JToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
     }

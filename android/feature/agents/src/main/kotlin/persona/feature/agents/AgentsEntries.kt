@@ -108,6 +108,8 @@ fun EntryProviderScope<NavKey>.agentsEntries(
     connectionSettingsContent: @Composable () -> Unit = { PlaceholderScreen(stringResource(R.string.agents_connection_settings)) },
     /** Whether a hub lists terminal panes (feature terminal_panes): the list menu then opens "Terminal". */
     terminalPanes: kotlinx.coroutines.flow.Flow<Boolean> = flowOf(false),
+    /** Whether a hub supports the personal Terminal home space (feature pane_home_space). */
+    homeTerminal: kotlinx.coroutines.flow.Flow<Boolean> = flowOf(false),
     /** Only the list's picks may replace an overlaid root detail; shared destinations use [navigator]. */
     listNavigator: Navigator = navigator,
     listOwner: androidx.lifecycle.ViewModelStoreOwner? = null,
@@ -115,7 +117,7 @@ fun EntryProviderScope<NavKey>.agentsEntries(
 ) {
     entry<AgentsRoute> {
         if (listReplacement != null) listReplacement()
-        else AgentsListHost(listNavigator, dependenciesOverride, initialMachine, onMachineSelected, terminalPanes, listOwner)
+        else AgentsListHost(listNavigator, dependenciesOverride, initialMachine, onMachineSelected, terminalPanes, listOwner, homeTerminal = homeTerminal)
     }
     entry<ConnectionSettingsRoute> { connectionSettingsContent() }
     entry<NewAgentRoute> { NewAgentDestination(it, navigator, dependenciesOverride) }
@@ -174,6 +176,7 @@ fun AgentsListHost(
     listOwner: androidx.lifecycle.ViewModelStoreOwner? = null,
     sidebar: AgentsSidebarLayout? = null,
     providedListState: LazyListState? = null,
+    homeTerminal: kotlinx.coroutines.flow.Flow<Boolean> = flowOf(false),
 ) {
     val owner = listOwner ?: checkNotNull(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current)
     val context = LocalContext.current.applicationContext
@@ -240,13 +243,14 @@ fun AgentsListHost(
         }
         val groups by dependencies.groups().groups.collectAsStateWithLifecycle()
         val panes by terminalPanes.collectAsStateWithLifecycle(false)
+        val homeTerm by homeTerminal.collectAsStateWithLifecycle(false)
         CompositionLocalProvider(
             persona.feature.agents.compareruns.LocalCompareRunsOpen provides { id ->
                 navigator.navigate(CompareRunsRoute(id))
             },
         ) {
             AgentsScreen(model, navigator, metadata.copy(rows = rows), creationModel, onMachineSelected, groups, panes,
-                sidebar = sidebar, providedListState = providedListState)
+                homeTerminal = homeTerm, sidebar = sidebar, providedListState = providedListState)
         }
     }
 }

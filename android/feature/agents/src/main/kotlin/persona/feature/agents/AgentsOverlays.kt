@@ -91,7 +91,7 @@ internal fun AgentsOverlaysHost(
     historySessionState: MutableState<String?>, allRequestsState: MutableState<Boolean>,
     requestDetailState: MutableState<Interaction?>, model: AgentsViewModel, navigator: Navigator, metadata: AgentsMetadata,
     creationModel: NewAgentViewModel?, onMachineSelected: (String) -> Unit,
-    groups: List<persona.core.contracts.api.HubGroupInfo>, terminalPanes: Boolean, sidebar: AgentsSidebarLayout?,
+    groups: List<persona.core.contracts.api.HubGroupInfo>, terminalPanes: Boolean, homeTerminal: Boolean, sidebar: AgentsSidebarLayout?,
     page: AgentsPageState, connection: ConnectionState, assistant: persona.core.contracts.api.CurrentAssistant,
     archives: AgentArchivesState?, todos: List<persona.core.contracts.Todo>, everyRequest: List<Interaction>,
     everySession: List<Session>, everyMachine: List<Machine>, requests: List<Interaction>,
@@ -117,7 +117,7 @@ internal fun AgentsOverlaysHost(
     var allRequests by allRequestsState
     var requestDetail by requestDetailState
     if (menu) AgentsListSettingsMenu(overlays.menu, showArchivesState, searchVisibleState, allRequestsState, model,
-        navigator, onMachineSelected, terminalPanes, sidebar, page, archives, groupings, homeChrome, requestsInMenu,
+        navigator, onMachineSelected, terminalPanes, homeTerminal, sidebar, page, archives, groupings, homeChrome, requestsInMenu,
         onNewAgent = {
             creationModel?.startIn(null)
             newAgent = true

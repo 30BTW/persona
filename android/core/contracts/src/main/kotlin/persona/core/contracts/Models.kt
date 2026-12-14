@@ -766,6 +766,8 @@ data class Session(
     @SerialName("opened_by") val openedBy: String? = null,
     @SerialName("space_id") val spaceId: String? = null,
     @SerialName("space_name") val spaceName: String? = null,
+    /** Role of the space this session runs in (`"home"` for My terminals; absent for ordinary spaces and older hubs). */
+    @SerialName("space_role") val spaceRole: String? = null,
     @SerialName("slot_name") val slotName: String? = null,
     @SerialName("slot_index") val slotIndex: Int? = null,
     /**

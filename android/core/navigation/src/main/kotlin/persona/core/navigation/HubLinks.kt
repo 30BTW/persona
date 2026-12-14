@@ -207,6 +207,12 @@ object HubLinks {
                 3 -> HubPage.Screen(TerminalRoute(p[1], p[2]))
                 else -> null
             }
+            "shell" -> when (p.size) {
+                1 -> HubPage.Screen(HomeTerminalRoute())
+                2 -> HubPage.Screen(HomeTerminalRoute(machineId = p[1]))
+                3 -> HubPage.Screen(HomeTerminalRoute(machineId = p[1], terminal = p[2]))
+                else -> null
+            }
             "machines" -> when (p.size) {
                 1 -> HubPage.Screen(MachinesRoute)
                 2 -> HubPage.Screen(MachineDetailRoute(p[1], range = query.value("range")))

@@ -88,6 +88,7 @@ internal fun shellSidebarOrganizerPages(
     showHealth: Boolean,
     tasksSplit: Boolean = false,
     showPersonalTodos: Boolean = false,
+    showHomeTerminal: Boolean = false,
 ): List<SidebarOrganizerPage> = buildList {
     add(SidebarOrganizerPage(
         key = "home",
@@ -138,6 +139,13 @@ internal fun shellSidebarOrganizerPages(
             key = "health",
             label = stringResource(persona.feature.assistant.R.string.assistant_health),
             icon = PersonaIcons.health,
+        ))
+    }
+    if (showHomeTerminal) {
+        add(SidebarOrganizerPage(
+            key = "terminal",
+            label = stringResource(persona.feature.assistant.R.string.assistant_terminal),
+            icon = PersonaIcons.terminal,
         ))
     }
     sidebarPages.forEach { page ->

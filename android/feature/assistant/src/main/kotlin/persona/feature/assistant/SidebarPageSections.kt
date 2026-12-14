@@ -67,6 +67,7 @@ internal fun buildSidebarPageEntries(
     overviewCount: Int = 0,
     overviewDot: Boolean = false,
     tasksSplit: SidebarTasksSplit? = null,
+    onHomeTerminal: (() -> Unit)? = null,
 ): List<SidebarPageEntry> = buildList {
     if (onOverview != null) {
         add(SidebarPageEntry(
@@ -144,6 +145,15 @@ internal fun buildSidebarPageEntries(
             icon = PersonaIcons.health,
             selected = shadedPlace == AssistantSidebarShade.Health,
             onClick = onHealth,
+        ))
+    }
+    if (onHomeTerminal != null) {
+        add(SidebarPageEntry(
+            navKey = "terminal",
+            label = stringResource(R.string.assistant_terminal),
+            icon = PersonaIcons.terminal,
+            selected = shadedPlace == AssistantSidebarShade.Terminal,
+            onClick = onHomeTerminal,
         ))
     }
     pages.forEach { page ->

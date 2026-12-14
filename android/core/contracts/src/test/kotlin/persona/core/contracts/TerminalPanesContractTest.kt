@@ -10,13 +10,18 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.api.AgentLauncher
+import persona.core.contracts.api.HomeShellFailureKind
+import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.MAX_TAB_LABEL_LENGTH
 import persona.core.contracts.api.NewPaneTab
+import persona.core.contracts.api.PANE_HOME_SPACE_FEATURE
 import persona.core.contracts.api.PaneAbilities
 import persona.core.contracts.api.PaneAgentResult
 import persona.core.contracts.api.PaneGitOp
 import persona.core.contracts.api.PaneGitResult
 import persona.core.contracts.api.PaneHost
+import persona.core.contracts.api.PaneSpace
+import persona.core.contracts.api.PaneSpaceRole
 import persona.core.contracts.api.PaneSplitDirection
 import persona.core.contracts.api.PaneSplitResult
 import persona.core.contracts.api.PanesResponse
@@ -168,5 +173,66 @@ class TerminalPanesContractTest {
         assertFalse(codexLegacy.canRunHere)
         assertFalse(claudeDesktop.canRunHere)
         assertFalse(codexApp.canRunHere)
+    }
+
+    @Test fun decodesHomeSpaceRoleAbilitiesSessionSpaceRoleAndTypedFailures() = runBlocking {
+        assertEquals("pane_home_space", PANE_HOME_SPACE_FEATURE)
+        val raw = """
+            {
+              "hosts": [
+                {
+                  "kind": "herdr",
+                  "new_tab": true,
+                  "abilities": { "rename": true, "close_tab": true, "home_space": true },
+                  "workspaces": [
+                    { "id": "w-home", "label": "Persona ~/", "role": "home" },
+                    { "id": "w-tilde", "label": "~" },
+                    { "id": "w-future", "label": "Next", "role": "experimental_v2" }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val decoded = JsonCodec.decodeFromString<PanesResponse>(raw)
+        val host = decoded.hosts.single()
+        assertTrue(host.abilities?.homeSpace == true)
+        assertEquals(PaneSpaceRole.Home, host.workspaces[0].spaceRole)
+        assertTrue(host.workspaces[0].isHome)
+        assertEquals(PaneSpaceRole.Ordinary, host.workspaces[1].spaceRole)
+        assertFalse(host.workspaces[1].isHome)
+        assertEquals(PaneSpaceRole.Unknown, host.workspaces[2].spaceRole)
+        assertFalse(host.workspaces[2].isHome)
+
+        val session = JsonCodec.decodeFromString<Session>(
+            """{"machine_id":"m1","session_id":"s1","space_name":"Persona ~/","space_role":"home"}""",
+        )
+        assertEquals("home", session.spaceRole)
+        assertEquals(PaneSpaceRole.Home, PaneSpaceRole.of(session.spaceRole))
+
+        val codedOutdated = object : RuntimeException("old node"), HubCodedFailure {
+            override val status: Int = 409
+            override val code: String = "node_outdated"
+        }
+        val codedForbidden = object : RuntimeException("read only"), HubCodedFailure {
+            override val status: Int = 403
+            override val code: String? = null
+        }
+        val codedOther = object : RuntimeException("boom"), HubCodedFailure {
+            override val status: Int = 500
+            override val code: String = "internal"
+        }
+        assertEquals(HomeShellFailureKind.NodeOutdated, HomeShellFailureKind.from(codedOutdated))
+        assertEquals(HomeShellFailureKind.Forbidden, HomeShellFailureKind.from(codedForbidden))
+        assertEquals(HomeShellFailureKind.Other, HomeShellFailureKind.from(codedOther))
+        assertEquals(HomeShellFailureKind.Other, HomeShellFailureKind.from(IllegalStateException("network")))
+
+        val minimal = object : TerminalPanes {
+            override val available = flowOf(true)
+            override suspend fun panes(machineId: String) = PanesResponse()
+            override suspend fun newTab(machineId: String, workspaceId: String, kind: String?, cwd: String?) =
+                NewPaneTab("p1", "pane:p1")
+        }
+        assertFalse(minimal.supportsHomeSpace("m1"))
+        assertTrue(runCatching { minimal.openHomeShell("m1", reuse = true) }.exceptionOrNull() is IllegalStateException)
     }
 }

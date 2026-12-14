@@ -136,6 +136,8 @@ internal fun AgentsScreen(
     groups: List<persona.core.contracts.api.HubGroupInfo> = emptyList(),
     /** The hub lists terminal panes (feature terminal_panes): the menu offers "Terminal" under "Machines", as the web's sidebar does. */
     terminalPanes: Boolean = false,
+    /** The hub offers each computer's personal Terminal home space (`pane_home_space`). */
+    homeTerminal: Boolean = false,
     /** A notification's card to open once it is listed (#4808). */
     cardRequests: CardOpenRequests = AgentsCardOpen,
     sidebar: AgentsSidebarLayout? = null,
@@ -795,7 +797,7 @@ internal fun AgentsScreen(
                             AgentsSpaceGroupHeader(
                                 entry = entry,
                                 group = group,
-                                groupTitle = groupTitle,
+                                groupTitle = if (space?.isHomeSpace == true) stringResource(R.string.agents_my_terminals) else groupTitle,
                                 space = space,
                                 project = project,
                                 page = page,
@@ -1046,7 +1048,7 @@ internal fun AgentsScreen(
     }
     AgentsOverlaysHost(overlays, showArchivesState, searchVisibleState, newAgentState, historyMachineState,
         historySessionState, allRequestsState, requestDetailState, model, navigator, metadata, creationModel,
-        onMachineSelected, groups, terminalPanes, sidebar, page, connection, assistant, archives, todos, everyRequest,
+        onMachineSelected, groups, terminalPanes, homeTerminal, sidebar, page, connection, assistant, archives, todos, everyRequest,
         everySession, everyMachine, requests, delivery, requestHistory, commandInputErrors, now, names, groupings,
         homeChrome, requestsInMenu, creation, takeoverClient, takeoverCoordinator, feedback, resources,
         open = { open(it) }, reachable = ::reachable)
@@ -1434,7 +1436,7 @@ private fun AgentsListPage(
 internal fun AgentsListSettingsMenu(
     menuState: MutableState<Boolean>, showArchivesState: MutableState<Boolean>, searchVisibleState: MutableState<Boolean>,
     allRequestsState: MutableState<Boolean>, model: AgentsViewModel, navigator: Navigator,
-    onMachineSelected: (String) -> Unit, terminalPanes: Boolean, sidebar: AgentsSidebarLayout?, page: AgentsPageState,
+    onMachineSelected: (String) -> Unit, terminalPanes: Boolean, homeTerminal: Boolean, sidebar: AgentsSidebarLayout?, page: AgentsPageState,
     archives: AgentArchivesState?, groupings: List<AgentGrouping>, homeChrome: Boolean, requestsInMenu: Boolean,
     onNewAgent: (() -> Unit)? = null,
 ) {
@@ -1486,6 +1488,8 @@ internal fun AgentsListSettingsMenu(
         }
         add(null to JAction(stringResource(R.string.agents_menu_machines), icon = PhIcons.Gauge,
             separatorBefore = recentFlat, onClick = { navigator.navigate(MachinesRoute) }))
+        if (homeTerminal) add(null to JAction(stringResource(R.string.agents_menu_home_terminal), icon = PhIcons.TerminalWindow,
+            onClick = { navigator.navigate(persona.core.navigation.HomeTerminalRoute()) }))
         if (terminalPanes && directory.more(DirectoryTerminalHistory)) add(DirectoryTerminalHistory to JAction(stringResource(R.string.agents_menu_terminals), icon = PhIcons.TerminalWindow,
             onClick = { navigator.navigate(persona.core.navigation.TerminalPanesRoute) }))
         if (requestsInMenu) add(null to JAction(stringResource(R.string.agents_requests_history), icon = PersonaIcons.waitsForYou,

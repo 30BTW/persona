@@ -417,6 +417,10 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
             if (list.isEmpty()) flowOf(false)
             else combine(list.map { it.connection.serverFeatures }) { features -> features.any { HttpTerminalPanes.TERMINAL_PANES in it } }
         }.distinctUntilChanged(),
+        homeSpaceAvailable = stacks.stacks.flatMapLatest { list ->
+            if (list.isEmpty()) flowOf(false)
+            else combine(list.map { it.connection.serverFeatures }) { features -> features.any { HttpTerminalPanes.HOME_SPACE in it } }
+        }.distinctUntilChanged(),
         lists = { machineId ->
             stacks.of(machineId)?.connection?.serverFeatures?.value?.contains(HttpTerminalPanes.TERMINAL_PANES) == true
         },
@@ -425,6 +429,9 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
         },
         opensInFolder = { machineId ->
             HttpTerminalPanes.PANE_CWD in stacks.of(machineId)?.connection?.serverFeatures?.value.orEmpty()
+        },
+        supportsHomeSpace = { machineId ->
+            HttpTerminalPanes.HOME_SPACE in stacks.of(machineId)?.connection?.serverFeatures?.value.orEmpty()
         },
         canWrite = { machineId ->
             stacks.of(machineId)?.connection?.currentHello?.value?.hello?.readOnly != true
@@ -466,9 +473,11 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
  */
 internal fun routedTerminalPanes(
     available: Flow<Boolean>,
+    homeSpaceAvailable: Flow<Boolean> = flowOf(false),
     lists: (String) -> Boolean = { true },
     opensNewSpaces: (String) -> Boolean = { true },
     opensInFolder: (String) -> Boolean = { false },
+    supportsHomeSpace: (String) -> Boolean = { false },
     canWrite: (String) -> Boolean = { true },
     onPanesRead: (machineId: String, PanesResponse) -> Unit = { _, _ -> },
     use: suspend (namespace: String?, block: suspend (TerminalPanes) -> Any?) -> Any?,
@@ -478,9 +487,11 @@ internal fun routedTerminalPanes(
         use(GroupKeys.namespaceOf(machineId)) { target -> block(target, GroupKeys.raw(machineId)) } as T
 
     override val available: Flow<Boolean> = available
+    override val homeSpaceAvailable: Flow<Boolean> = homeSpaceAvailable
     override fun lists(machineId: String): Boolean = lists(machineId)
     override fun opensNewSpaces(machineId: String): Boolean = opensNewSpaces(machineId)
     override fun opensInFolder(machineId: String): Boolean = opensInFolder(machineId)
+    override fun supportsHomeSpace(machineId: String): Boolean = supportsHomeSpace(machineId)
     override fun canWrite(machineId: String): Boolean = canWrite(machineId)
 
     override suspend fun panes(machineId: String): PanesResponse =
@@ -492,6 +503,9 @@ internal fun routedTerminalPanes(
 
     override suspend fun openInFolder(machineId: String, cwd: String, workspaceId: String?): NewPaneTab =
         call(machineId) { target, raw -> target.openInFolder(raw, cwd, workspaceId) }
+
+    override suspend fun openHomeShell(machineId: String, reuse: Boolean, cwd: String?, kind: String?): NewPaneTab =
+        call(machineId) { target, raw -> target.openHomeShell(raw, reuse, cwd, kind) }
 
     override suspend fun close(machineId: String, pane: String) {
         call(machineId) { target, raw -> target.close(raw, pane) }
