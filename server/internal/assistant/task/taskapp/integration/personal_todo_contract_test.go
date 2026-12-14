@@ -43,15 +43,24 @@ func taskModuleService(test *testing.T, store *repositorystore.Store, hub assist
 	return service
 }
 
-func TestCoreTasksWithoutWorkspace(test *testing.T) {
-	for name, enabled := range map[string][]string{"personal only": {modapi.PersonalTodosModule}, "both off": nil} {
-		test.Run(name, func(test *testing.T) {
+func TestCoreTaskLifecycleAcrossModuleSwitches(test *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled []string
+	}{
+		{"both off", nil},
+		{"personal only", []string{modapi.PersonalTodosModule}},
+		{"workspace only", []string{"task-workspace"}},
+		{"both on", []string{"task-workspace", modapi.PersonalTodosModule}},
+	} {
+		test.Run(tc.name, func(test *testing.T) {
 			database, store := openTerminalTestDB(test)
 			hub := &cleanupTestHub{workspaceStartHub: newWorkspaceStartHub("/example/home", "/code/app")}
-			service := taskModuleService(test, store, hub, enabled...)
+			service := taskModuleService(test, store, hub, tc.enabled...)
 			path := proposeInventoryCleanup(test, service, inventoryCleanupPrompt)
+			request[struct{}](test, service, http.MethodPost, path+"/start", "answer", nil, http.StatusForbidden)
 			card := request[struct{ Plan assistant.TaskPlan }](test, service, http.MethodGet, path, "full", nil, 200)
-			if card.Plan.State != "open" || hub.cleanupStarts() != 0 {
+			if card.Plan.State != "open" || card.Plan.Start == nil || card.Plan.Start.Reason != assistantwire.PlanStartReasonOwnerStep || hub.cleanupStarts() != 0 {
 				test.Fatal("the task did not wait for approval")
 			}
 			requireCleanupHTTP(test, service, http.MethodPost, path+"/start", nil)
@@ -64,8 +73,27 @@ func TestCoreTasksWithoutWorkspace(test *testing.T) {
 				taskID = id
 				return found && done == nil && len(agents) == 1 && hub.cleanupStarts() == 1
 			})
+			checkTask := func(phase assistantwire.CoreTaskPhase, counts assistantwire.TaskListCounts) {
+				test.Helper()
+				const tasks = "/api/v1/tasks"
+				list := request[assistantwire.TaskList](test, service, http.MethodGet, tasks, "full", nil, http.StatusOK)
+				detail := request[struct{ Task assistantwire.TaskSummary }](test, service, http.MethodGet, tasks+"/"+taskID, "full", nil, http.StatusOK)
+				if len(list.Tasks) != 1 || list.Counts != counts || list.Tasks[0].ID.String() != taskID ||
+					list.Tasks[0].Phase != phase || detail.Task.ID != list.Tasks[0].ID || detail.Task.Phase != phase || hub.cleanupStarts() != 1 {
+					test.Fatalf("want one %s task %s, got page %+v, detail %+v, starts %d", phase, taskID, list, detail, hub.cleanupStarts())
+				}
+			}
+			checkTask(assistantwire.CoreTaskPhaseWorking, assistantwire.TaskListCounts{Open: 1})
+			// A live switch must not lose or dispatch the running task again.
+			if slices.Contains(tc.enabled, "task-workspace") {
+				personal := slices.Contains(tc.enabled, modapi.PersonalTodosModule)
+				switchTaskModule(test, service, "task-workspace", assistantwire.ModuleSwitchStateDisabled, false, personal)
+				checkTask(assistantwire.CoreTaskPhaseWorking, assistantwire.TaskListCounts{Open: 1})
+				switchTaskModule(test, service, "task-workspace", assistantwire.ModuleSwitchStateEnabled, true, personal)
+			}
 			_, err := runToolJSON(test, service, "conv1", "task_review", map[string]any{"todo_id": taskID, "verdict": "cancelled", "note": "No longer needed"})
 			mustSeedSetting(test, err)
+			checkTask(assistantwire.CoreTaskPhaseCancelled, assistantwire.TaskListCounts{Closed: 1})
 			row, err := database.GetTodo(test.Context(), taskID)
 			if err != nil || row.DoneAt == nil || row.DoneBy != db.DoneByCancelled {
 				test.Fatalf("cancelled task = %+v, %v", row, err)
