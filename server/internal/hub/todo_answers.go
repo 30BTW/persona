@@ -12,8 +12,8 @@ import (
 
 const (
 	todoAnswersPerManager = 4
-	todoAnswersMaxSize    = 16 << 20
-	todoAnswerMaxSize     = 8 << 20
+	todoAnswersMaxSize    = 64 << 20 // full notes/review lists can exceed 8 MiB; oldest-entry eviction still bounds memory
+	todoAnswerMaxSize     = 32 << 20
 )
 
 type todoAnswerShape struct {

@@ -14,7 +14,7 @@ import (
 
 const (
 	todoListCacheEntries = 8
-	todoListCacheBytes   = 16 << 20
+	todoListCacheBytes   = 32 << 20 // full notes/review lists can exceed 16 MiB; the byte budget still bounds memory
 )
 
 type todoListQuery struct {

@@ -319,7 +319,7 @@ func TestTodoAnswersBounds(t *testing.T) {
 	shape := todoAnswerShape{path: todoAnswersTestPath}
 	gen := c.generation()
 	tag := todoAnswersTestTag(todoAnswersFirst)
-	large := listAnswer{header: http.Header{"Etag": {tag}}, body: make([]byte, 6<<20)}
+	large := listAnswer{header: http.Header{"Etag": {tag}}, body: make([]byte, todoAnswersMaxSize/3)}
 	for _, id := range []string{"m-first", "m-second", "m-third"} {
 		large.id = id
 		c.keep(shape, gen, large)
